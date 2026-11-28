@@ -131,3 +131,9 @@ type Reader interface {
 	List(ctx context.Context, f Filter) ([]Entry, int64, error)
 	Summary(ctx context.Context, since time.Time) (Summary, error)
 }
+
+// Discard is a Writer that stores nothing: for nodes that hold no tunnels (storage role "api"), so that no SQLite
+// file is opened for them.
+type Discard struct{}
+
+func (Discard) Write(context.Context, []Connection) error { return nil }

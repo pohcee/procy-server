@@ -40,6 +40,7 @@ import (
 	"github.com/pohcee/procy-server/server/ports"
 	"github.com/pohcee/procy-server/server/scheduler"
 	"github.com/pohcee/procy-server/server/signup"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/capabilities"
@@ -115,6 +116,10 @@ type Server struct {
 	cluster cluster.Coordinator
 	// signup is ServerOpts.Signup; nil: off
 	signup *signup.Service
+	// activity records the connections to this server's tunnels; nil: off
+	activity *tunnelactivity.Recorder
+	// activityStore is tunnel_activity.db when the server opened it (standalone)
+	activityStore *tunnelactivity.SQLiteStore
 }
 
 type ServerOpts struct {
@@ -274,6 +279,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}()
 	s.repos = repos
 	s.storageClosers = storage.shutdown
+	s.activityStore = storage.tunnelActivity
 
 	s.jobProvider = repos.Jobs
 	s.clientGroupProvider = repos.ClientGroups
@@ -302,6 +308,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			p.SetMeter(s.meter)
 		}
 	}
+	s.setupTunnelActivity(!opts.DisableClientListener)
 	s.billingOpts = opts.Billing
 	s.pauseSchedulesWhileReadOnly(opts.Billing)
 	s.setupBilling(opts.Billing)
@@ -556,6 +563,7 @@ func (s *Server) Run(ctx context.Context) error {
 		go s.meter.Run(ctx)
 		s.Infof("usage metering is on: counts are written every %s", s.config.Metering.FlushInterval)
 	}
+	s.runTunnelActivity(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task
 	if s.clientListener != nil {
@@ -742,6 +750,12 @@ func (s *Server) Close() error {
 	// the last counts, once the listeners stopped moving bytes; the database and a device process's outbox are
 	// closed only after the server stopped
 	_ = s.meter.Close()
+	_ = s.activity.Close()
+	if s.activityStore != nil {
+		if closeErr := s.activityStore.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
 
 	return err
 }

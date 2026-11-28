@@ -161,6 +161,8 @@ type ServerConfig struct {
 	InternalTunnelProxyConfig            clienttunnel.InternalTunnelProxyConfig `mapstructure:",squash"`
 	JobsMaxResults                       int                                    `mapstructure:"jobs_max_results"`
 	AcmeHTTPPort                         int                                    `mapstructure:"acme_http_port"`
+	// TunnelActivity records who connected to each tunnel this server holds (on by default).
+	TunnelActivity bool `mapstructure:"tunnel_activity"`
 
 	// DEPRECATED, only here for backwards compatibility
 	MaxRequestBytes       int64 `mapstructure:"max_request_bytes"`

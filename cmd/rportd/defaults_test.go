@@ -11,3 +11,8 @@ import (
 func TestAPIAcceptsTLS12ByDefault(t *testing.T) {
 	assert.Equal(t, "1.2", viperCfg.GetString("api.tls_min"))
 }
+
+// Tunnel activity is recorded unless [server] tunnel_activity = false.
+func TestTunnelActivityOnByDefault(t *testing.T) {
+	assert.True(t, viperCfg.GetBool("server.tunnel_activity"))
+}

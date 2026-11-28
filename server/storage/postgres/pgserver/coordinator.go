@@ -13,6 +13,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/storage/postgres/changefeed"
 	pgusage "github.com/pohcee/procy-server/server/storage/postgres/usage"
 	"github.com/pohcee/procy-server/share/logger"
@@ -343,8 +344,13 @@ func (c *Coordinator) prune(ctx context.Context) {
 				string(tid), IngestKeyRetention.Seconds(), UsageKeyRetention.Seconds()); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "DELETE FROM client_connection_events WHERE tenant_id = $1 AND at < now() - make_interval(secs => $2)",
-				string(tid), ConnectionEventRetention.Seconds())
+			if _, err := tx.ExecContext(ctx, "DELETE FROM client_connection_events WHERE tenant_id = $1 AND at < now() - make_interval(secs => $2)",
+				string(tid), ConnectionEventRetention.Seconds()); err != nil {
+				return err
+			}
+			// tunnel activity (migration 1900)
+			_, err := tx.ExecContext(ctx, "DELETE FROM tunnel_connections WHERE tenant_id = $1 AND started_at < now() - make_interval(secs => $2)",
+				string(tid), tunnelactivity.Retention.Seconds())
 			return err
 		})
 		if err != nil {

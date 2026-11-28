@@ -28,6 +28,7 @@ import (
 	jobsmigration "github.com/pohcee/procy-server/db/migration/jobs"
 	librarymigration "github.com/pohcee/procy-server/db/migration/library"
 	monitoringmigration "github.com/pohcee/procy-server/db/migration/monitoring"
+	tunnelactivitymigration "github.com/pohcee/procy-server/db/migration/tunnel_activity"
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/api/authorization"
@@ -45,6 +46,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/logger"
 )
@@ -62,6 +64,7 @@ type sqliteFile struct {
 // sqliteFileSet is every SQLite database rportd may keep in its data directory.
 type sqliteFileSet struct {
 	clients, jobs, clientGroups, monitoring, notifications, library, apiToken, apiSessions, auditLog, vault sqliteFile
+	tunnelActivity                                                                                          sqliteFile
 }
 
 func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
@@ -78,21 +81,23 @@ func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	clientsOpts.MaxOpenConnections = DefaultMaxClientDBConnections
 
 	return sqliteFileSet{
-		clients:       sqliteFile{path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
-		jobs:          file("jobs.db", jobsmigration.FS),
-		clientGroups:  file("client_groups.db", clientgroupsmigration.FS),
-		monitoring:    file("monitoring.db", monitoringmigration.FS),
-		notifications: file("notifications.db", notificationsSQLite.Migrations),
-		library:       file("library.db", librarymigration.FS),
-		apiToken:      file("api_token.db", apitokenmigration.FS),
-		apiSessions:   file("api_sessions.db", apisessionsmigration.FS),
-		auditLog:      file(auditLogDBName, auditlogmigration.FS),
-		vault:         sqliteFile{path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
+		clients:        sqliteFile{path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
+		jobs:           file("jobs.db", jobsmigration.FS),
+		clientGroups:   file("client_groups.db", clientgroupsmigration.FS),
+		monitoring:     file("monitoring.db", monitoringmigration.FS),
+		notifications:  file("notifications.db", notificationsSQLite.Migrations),
+		library:        file("library.db", librarymigration.FS),
+		apiToken:       file("api_token.db", apitokenmigration.FS),
+		apiSessions:    file("api_sessions.db", apisessionsmigration.FS),
+		auditLog:       file(auditLogDBName, auditlogmigration.FS),
+		tunnelActivity: file("tunnel_activity.db", tunnelactivitymigration.FS),
+		vault:          sqliteFile{path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
 	}
 }
 
 // sqliteDatabases returns the files the server opens at startup with this config, in opening order: every fixed
-// database, the audit log when it is enabled and the vault when it has been initialized (its file exists).
+// database, the audit log when it is enabled, the tunnel activity when it is on and the vault when it has been
+// initialized (its file exists).
 func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	set := newSQLiteFileSet(config)
 	files := []sqliteFile{
@@ -101,6 +106,9 @@ func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	}
 	if config.API.AuditLog.Enable {
 		files = append(files, set.auditLog)
+	}
+	if config.Server.TunnelActivity {
+		files = append(files, set.tunnelActivity)
 	}
 	vaultExists, err := fileExists(set.vault.path)
 	if err != nil {
@@ -226,6 +234,9 @@ type sqliteStorage struct {
 	opened []io.Closer
 	// shutdown closes the files no repository Close closes; the server runs them on shutdown.
 	shutdown []func() error
+	// tunnelActivity is tunnel_activity.db when it was opened; the server closes it after the last flush of what
+	// its tunnels recorded.
+	tunnelActivity *tunnelactivity.SQLiteStore
 }
 
 // closeAll closes everything that was opened, newest first. It is for startup failures and tests; a running server
@@ -363,6 +374,16 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 			return nil, nil, err
 		}
 		st.opened = append(st.opened, r.AuditLog)
+	}
+
+	if r.TunnelActivity == nil && r.TunnelActivityWriter == nil && config.Server.TunnelActivity {
+		db, err := open(set.tunnelActivity)
+		if err != nil {
+			return nil, nil, err
+		}
+		store := tunnelactivity.NewSQLiteStore(db, time.Now())
+		r.TunnelActivity, r.TunnelActivityWriter = store, store
+		st.tunnelActivity = store
 	}
 
 	if r.Users == nil || r.ClientAuth == nil {
