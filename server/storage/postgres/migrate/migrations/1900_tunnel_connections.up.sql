@@ -61,7 +61,8 @@ $$;
 -- hour ahead and not before started_at.
 --
 -- Writes are upserts by (tenant_id, conn_key): a write updates the end, status, reason, attempts and bytes of a
--- connection that hasn't ended, and changes nothing of one that has (reported 'duplicate'), so a write without
+-- connection that hasn't ended and was written by the same node_id, and changes nothing otherwise (reported
+-- 'duplicate'), so a write without
 -- ended_at never undoes one with it and shipping a write again changes nothing. No idempotency key is claimed
 -- (ingest_keys): the upsert is idempotent by itself, and the two writes of a connection must both apply.
 CREATE FUNCTION ingest_tunnel_connections(batch jsonb) RETURNS TABLE (out_key text, out_status text)
@@ -119,7 +120,7 @@ BEGIN
                     status = EXCLUDED.status, reason = EXCLUDED.reason, attempts = EXCLUDED.attempts,
                     ended_at = EXCLUDED.ended_at, bytes_to_device = EXCLUDED.bytes_to_device,
                     bytes_to_user = EXCLUDED.bytes_to_user
-                WHERE tunnel_connections.ended_at IS NULL;
+                WHERE tunnel_connections.ended_at IS NULL AND tunnel_connections.node_id = EXCLUDED.node_id;
                 IF NOT FOUND THEN
                     out_status := 'duplicate';
                 END IF;

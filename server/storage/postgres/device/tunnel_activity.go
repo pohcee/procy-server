@@ -21,18 +21,17 @@ type TunnelActivity struct {
 
 var _ tunnelactivity.Writer = TunnelActivity{}
 
-// Write adds cs to the outbox; a write whose key is there already is not added again.
+// Write adds cs to the outbox in one transaction; a write whose key is there already is not added again.
 func (a TunnelActivity) Write(ctx context.Context, cs []tunnelactivity.Connection) error {
+	items := make([]outbox.Item, 0, len(cs))
 	for _, c := range cs {
 		p, err := c.Payload()
 		if err != nil {
 			return err
 		}
-		if err := a.Outbox.Add(ctx, outbox.KindTunnelConnection, c.TenantID, c.Item().Key, p); err != nil {
-			return err
-		}
+		items = append(items, outbox.Item{Kind: outbox.KindTunnelConnection, Tenant: c.TenantID, Key: c.Item().Key, Payload: p})
 	}
-	return nil
+	return a.Outbox.AddAll(ctx, items)
 }
 
 // tunnelIngestBatch is the most items per ingest_tunnel_connections call (the function takes up to 1000).

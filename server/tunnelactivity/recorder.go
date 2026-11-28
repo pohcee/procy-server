@@ -191,7 +191,7 @@ drain:
 	if d := r.dropped.Load(); d > 0 && r.opts.Log != nil && (r.lastWarn.IsZero() || r.opts.Now().Sub(r.lastWarn) >= warnEvery || final) {
 		r.dropped.Add(-d)
 		r.lastWarn = r.opts.Now()
-		r.opts.Log.Infof("warning: tunnel activity: %d connection record(s) dropped, the queue was full", d)
+		r.opts.Log.Infof("warning: tunnel activity: %d connection record(s) dropped (the queue, the groups of denials or a UDP tunnel's flows were full)", d)
 	}
 }
 

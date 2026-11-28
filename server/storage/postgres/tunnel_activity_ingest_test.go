@@ -70,6 +70,12 @@ func TestIngestTunnelConnectionsUpserts(t *testing.T) {
 		tunnelConn("key", "n:2/open", "conn_key", "n:2"))))
 	assert.Equal(t, "failed", tunnelRowOf(t, d, "a", "n:2").Status)
 
+	// another node can't end (or change) a connection it didn't write
+	open4 := tunnelConn("key", "n:4/open", "conn_key", "n:4")
+	forged := tunnelConn("key", "n:4/end", "conn_key", "n:4", "node_id", "other", "ended_at", end, "bytes_to_user", 1)
+	assert.Equal(t, []string{"applied", "duplicate"}, statuses(ingest(t, d.Device, "ingest_tunnel_connections", open4, forged)))
+	assert.Nil(t, tunnelRowOf(t, d, "a", "n:4").EndedAt)
+
 	// grouped denials; the same conn_key in another tenant is another row
 	denied := tunnelConn("key", "n:3/end", "conn_key", "n:3", "status", "denied", "reason", "acl", "attempts", 42,
 		"source_port", 0, "ended_at", end, "source_ip", "2001:db8::7")

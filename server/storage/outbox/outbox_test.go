@@ -299,3 +299,16 @@ func TestTunnelConnectionsAreDroppedFirst(t *testing.T) {
 	assert.Equal(t, []string{"m1", "m2"}, keys(t, o, KindMeasurement))
 	assert.Equal(t, []string{"e1"}, keys(t, o, KindConnectionEvent))
 }
+
+func TestAddAll(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 2)
+	require.NoError(t, o.AddAll(ctx, []Item{
+		{Kind: KindTunnelConnection, Tenant: "a", Key: "t1", Payload: []byte(`{}`)},
+		{Kind: KindTunnelConnection, Tenant: "a", Key: "t1", Payload: []byte(`{}`)},
+		{Kind: KindTunnelConnection, Tenant: "a", Key: "t2", Payload: []byte(`{}`)},
+		{Kind: KindTunnelConnection, Tenant: "a", Key: "t3", Payload: []byte(`{}`)}, // full: drops t1
+	}))
+	assert.Equal(t, []string{"t2", "t3"}, keys(t, o, KindTunnelConnection))
+	assert.Error(t, o.AddAll(ctx, []Item{{Kind: KindAudit, Tenant: "", Key: "x"}}))
+	assert.NoError(t, o.AddAll(ctx, nil))
+}
