@@ -53,8 +53,9 @@ END
 $$;
 
 -- rport_operator_tunnel_connections: a page (p_limit 1 to 500 rows from p_offset) of the tunnel connections of
--- every organization, newest first, with the organization's and the device's name, the state (closed: ended;
--- active: not ended, on a node that heartbeats and whose process started before the connection; lost: otherwise),
+-- every organization, newest first, with the organization's and the device's name, the state (closed: ended, or
+-- denied or failed, which hold nothing open; active: not ended, on a node that heartbeats and whose process started
+-- before the connection; lost: otherwise),
 -- whether the source had an API session with that organization in the last 30 days, and in total how many match.
 -- NULL arguments don't filter; p_status is a list of statuses.
 CREATE FUNCTION rport_operator_tunnel_connections(p_org text, p_node text, p_client text, p_status text[],
@@ -71,7 +72,7 @@ BEGIN
     PERFORM set_config('rport.cross_tenant_read', 'on', true);
     RETURN QUERY
     WITH m AS (
-        SELECT c.*, CASE WHEN c.ended_at IS NOT NULL THEN 'closed'
+        SELECT c.*, CASE WHEN c.ended_at IS NOT NULL OR c.status <> 'allowed' THEN 'closed'
                          WHEN n.started_at <= c.started_at AND n.heartbeat_at > now() - rport_node_live_for() THEN 'active'
                          ELSE 'lost' END AS st
         FROM tunnel_connections c
@@ -201,8 +202,8 @@ BEGIN
     ), act AS (
         SELECT c.tenant_id AS tid, count(*) AS n
         FROM tunnel_connections c JOIN nodes n ON n.node_id = c.node_id
-        WHERE c.ended_at IS NULL AND n.started_at <= c.started_at AND n.heartbeat_at > now() - rport_node_live_for()
-          AND left(c.tenant_id, 1) <> '_'
+        WHERE c.ended_at IS NULL AND c.status = 'allowed' AND n.started_at <= c.started_at
+          AND n.heartbeat_at > now() - rport_node_live_for() AND left(c.tenant_id, 1) <> '_'
         GROUP BY 1
     ), opn AS (
         SELECT o.org AS tid, count(*) AS n FROM rport_operator_open_tunnels() o GROUP BY 1

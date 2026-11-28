@@ -275,6 +275,9 @@ type Service interface {
 	// NodeDevices returns a page of the devices with a live session on node id, by organization and name, and how
 	// many there are. ErrNodeNotFound.
 	NodeDevices(ctx context.Context, id string, limit, offset int) ([]NodeDevice, int, error)
+
+	// TunnelActivity: the tunnel security view.
+	TunnelActivity
 }
 
 // AuditApplicationOrganizationInvitation is an operator's change of an organization's invitation.

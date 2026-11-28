@@ -17,6 +17,10 @@ DELETE /operator/organizations/{id}/invitations/{username}
 GET /operator/nodes
 GET /operator/nodes/{node_id}
 GET /operator/nodes/{node_id}/devices
+GET /operator/tunnel-activity
+GET /operator/tunnel-activity/summary
+GET /operator/tunnel-activity/cross-org
+GET /operator/tunnel-activity/open-tunnels
 GET /operator/organizations/{id}/usage
 GET /operator/usage
 GET /operator/billing
