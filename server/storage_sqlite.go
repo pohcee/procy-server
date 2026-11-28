@@ -376,16 +376,6 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		st.opened = append(st.opened, r.AuditLog)
 	}
 
-	if r.TunnelActivity == nil && r.TunnelActivityWriter == nil && config.Server.TunnelActivity {
-		db, err := open(set.tunnelActivity)
-		if err != nil {
-			return nil, nil, err
-		}
-		store := tunnelactivity.NewSQLiteStore(db, time.Now())
-		r.TunnelActivity, r.TunnelActivityWriter = store, store
-		st.tunnelActivity = store
-	}
-
 	if r.Users == nil || r.ClientAuth == nil {
 		var authDB *sqlx.DB
 		if config.Database.Driver != "" {
@@ -412,7 +402,24 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
-	return &r, st, nil
+	// on an error the deferred closeAll closes what was opened; callers use nothing else
+	err = st.openTunnelActivity(config, set.tunnelActivity, &r, open)
+	return &r, st, err
+}
+
+// openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off
+// or r has a tunnel activity store already.
+func (s *sqliteStorage) openTunnelActivity(config *chconfig.Config, f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
+	if r.TunnelActivity != nil || r.TunnelActivityWriter != nil || !config.Server.TunnelActivity {
+		return nil
+	}
+	db, err := open(f)
+	if err != nil {
+		return err
+	}
+	s.tunnelActivity = tunnelactivity.NewSQLiteStore(db, time.Now())
+	r.TunnelActivity, r.TunnelActivityWriter = s.tunnelActivity, s.tunnelActivity
+	return nil
 }
 
 // openSQLiteVault returns the vault factory on f. The file is created and migrated when the vault is initialized; if
