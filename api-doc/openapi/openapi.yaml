@@ -320,6 +320,10 @@ paths:
     $ref: paths/library_entries_{entry_id}_versions_{version}_restore.yaml
   /auditlog:
     $ref: paths/auditlog.yaml
+  /tunnel-activity:
+    $ref: paths/tunnel-activity.yaml
+  /tunnel-activity/summary:
+    $ref: paths/tunnel-activity_summary.yaml
   /me/totp-secret:
     $ref: paths/me_totp-secret.yaml
   /clients/{client_id}/graph-metrics:

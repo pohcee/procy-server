@@ -69,12 +69,17 @@ const (
 	AttentionTrialEnding   = "trial_ending"
 	AttentionDevicesDrop   = "devices_drop"
 	AttentionSignupWaiting = "signup_waiting"
+	// AttentionCrossOrgSources: addresses used an organization's tunnels after signing in only to others.
+	AttentionCrossOrgSources = "cross_org_sources"
+	// AttentionOpenTunnels: tunnels without an ACL on devices that are online.
+	AttentionOpenTunnels = "open_tunnels"
 
 	SeverityCritical = "critical"
 	SeverityWarning  = "warning"
 )
 
-var attentionOrder = map[string]int{AttentionDeviceLimit: 0, AttentionTransferCap: 1, AttentionTrialEnding: 2, AttentionDevicesDrop: 3, AttentionSignupWaiting: 4}
+var attentionOrder = map[string]int{AttentionDeviceLimit: 0, AttentionTransferCap: 1, AttentionTrialEnding: 2, AttentionDevicesDrop: 3, AttentionSignupWaiting: 4,
+	AttentionCrossOrgSources: 5, AttentionOpenTunnels: 6}
 
 // AttentionItem is something an operator should look at. Organization is nil for platform-wide items.
 type AttentionItem struct {
@@ -206,6 +211,10 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Attention = attention(orgs, accounts, yesterday, waiting, h.billing != nil, h.usage != nil, h.signup, t)
+	if extra := h.tunnelAttention(ctx, t); len(extra) > 0 {
+		out.Attention = append(out.Attention, extra...)
+		sortAttention(out.Attention)
+	}
 	h.respond.JSON(w, http.StatusOK, api.NewSuccessPayload(out))
 }
 
@@ -324,6 +333,12 @@ func attention(orgs []OrganizationDetail, accounts map[string]billing.Account, y
 			out = append(out, AttentionItem{Kind: AttentionSignupWaiting, Severity: SeverityWarning, Message: msg, Value: i64(n)})
 		}
 	}
+	sortAttention(out)
+	return out
+}
+
+// sortAttention orders the items most severe first, then by kind and organization.
+func sortAttention(out []AttentionItem) {
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.Severity != b.Severity {
@@ -334,7 +349,6 @@ func attention(orgs []OrganizationDetail, accounts map[string]billing.Account, y
 		}
 		return a.Organization != nil && b.Organization != nil && strings.ToLower(a.Organization.Name) < strings.ToLower(b.Organization.Name)
 	})
-	return out
 }
 
 // statsRanges are the ranges GET /organizations?stats= takes.

@@ -55,6 +55,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/message"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 
 	extperm "github.com/pohcee/procy-server/plus/capabilities/extendedpermission"
@@ -162,6 +163,8 @@ type APIListener struct {
 	memberships membership.Service
 	// usage reads the usage for GET /usage; nil: metering off
 	usage metering.Reader
+	// tunnelActivity reads the organization's tunnel connections (Repositories.TunnelActivity); nil: no routes
+	tunnelActivity tunnelactivity.Reader
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
 	signupAPI *signup.Handler
 	// signup is APIListenerOptions.Signup (Google signup through [oidc]); nil without it
@@ -347,6 +350,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		tenantResolver:         o.TenantResolver,
 		memberships:            o.Memberships,
 		usage:                  o.Usage,
+		tunnelActivity:         repos.TunnelActivity,
 		meter:                  o.Meter,
 		billing:                o.Billing,
 		signInPolicies:         o.SignInPolicies,

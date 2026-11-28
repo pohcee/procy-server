@@ -52,6 +52,9 @@ type Capabilities struct {
 	// Billing: billing plans and limits are on (Postgres with [billing] enabled): GET /api/v1/billing for
 	// administrators and the operator billing routes. Reported only when true.
 	Billing bool `json:"billing,omitempty"`
+	// TunnelActivity: GET /api/v1/tunnel-activity and /api/v1/tunnel-activity/summary serve the organization's tunnel
+	// connections to users with the audit log permission. Reported only when true.
+	TunnelActivity bool `json:"tunnel_activity,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

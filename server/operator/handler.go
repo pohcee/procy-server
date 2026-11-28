@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/billing"
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -78,6 +79,7 @@ func (h *Handler) Mount(r *mux.Router) {
 	r.HandleFunc("/organizations/{id}/sign-in", h.setSignIn).Methods(http.MethodPut)
 	h.mountConsole(r)
 	h.mountNodes(r)
+	h.mountTunnels(r)
 	if h.usage != nil {
 		r.HandleFunc("/organizations/{id}/usage", h.organizationUsage).Methods(http.MethodGet)
 		r.HandleFunc("/usage", h.usageSummary).Methods(http.MethodGet)
@@ -246,7 +248,7 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	status := 0
 	switch {
-	case errors.Is(err, metering.ErrInvalid), errors.Is(err, billing.ErrInvalid):
+	case errors.Is(err, metering.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, tunnelactivity.ErrInvalid):
 		status = http.StatusBadRequest
 	case errors.Is(err, billing.ErrNotFound):
 		status = http.StatusNotFound

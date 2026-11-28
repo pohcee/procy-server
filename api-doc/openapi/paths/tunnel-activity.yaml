@@ -1,0 +1,103 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: List the organization's tunnel connections
+  operationId: TunnelActivityGet
+  description: >-
+    Who connected to the organization's tunnels, newest first. Needs the `auditlog` permission. Reported by
+    `capabilities.tunnel_activity` of `GET /status`. For more details
+    https://procy.sh/docs/remote-access/tunnel-activity/
+  parameters:
+    - name: filter[client_id]
+      in: query
+      schema:
+        type: string
+    - name: filter[tunnel_id]
+      in: query
+      schema:
+        type: string
+    - name: filter[node_id]
+      in: query
+      schema:
+        type: string
+    - name: filter[source_ip]
+      in: query
+      schema:
+        type: string
+    - name: filter[status]
+      in: query
+      description: A comma list of `allowed`, `denied` and `failed`
+      schema:
+        type: string
+    - name: filter[state]
+      in: query
+      schema:
+        type: string
+        enum: [active, closed, lost]
+    - name: filter[since]
+      in: query
+      description: Connections that started at or after this RFC 3339 time
+      schema:
+        type: string
+        format: date-time
+    - name: filter[until]
+      in: query
+      description: Connections that started before this RFC 3339 time
+      schema:
+        type: string
+        format: date-time
+    - name: page[limit]
+      in: query
+      schema:
+        type: integer
+        default: 50
+        minimum: 1
+        maximum: 500
+    - name: page[offset]
+      in: query
+      schema:
+        type: integer
+        default: 0
+        minimum: 0
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/TunnelConnection.yaml
+              meta:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    description: How many connections match the filters
+    '400':
+      description: Invalid status, state, time, limit or offset
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The user lacks the auditlog permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: The server doesn't offer tunnel activity
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
