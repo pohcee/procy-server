@@ -195,6 +195,29 @@ func TestOperatorTunnelCrossOrg(t *testing.T) {
 	assert.Equal(t, "beta", cs[0].Org)
 }
 
+func TestOperatorTunnelCrossOrgAuditedSignIns(t *testing.T) {
+	o, d := setupTunnels(t)
+	// acme signed in from its source (the session is gone): no longer a signal for acme
+	mustExec(t, d.Owner, `INSERT INTO auditlog (tenant_id, timestamp, application, action, username, remote_ip) VALUES
+		('acme', now() - interval '2 days', 'auth.oidc', 'success', 'alice', '198.51.100.9')`)
+	cs, err := o.TunnelCrossOrg(sysCtx(), time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, cs, 1)
+	assert.Equal(t, "beta", cs[0].Org)
+	// a sign-in of beta's (audit log only) from an address that used acme's tunnel makes one
+	mustExec(t, d.Owner, `DELETE FROM auditlog`)
+	mustExec(t, d.Owner, `DELETE FROM api_sessions WHERE tenant_id = 'beta'`)
+	mustExec(t, d.Owner, `INSERT INTO auditlog (tenant_id, timestamp, application, action, username, remote_ip) VALUES
+		('beta', now() - interval '2 days', 'auth.login', 'success', 'bob', '198.51.100.9:4000')`)
+	cs, err = o.TunnelCrossOrg(sysCtx(), time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, err)
+	var orgs []string
+	for _, c := range cs {
+		orgs = append(orgs, c.Org+"/"+c.SourceIP)
+	}
+	assert.Contains(t, orgs, "acme/198.51.100.9")
+}
+
 func TestOperatorTunnelSummary(t *testing.T) {
 	o, _ := setupTunnels(t)
 	s, err := o.TunnelSummary(sysCtx(), time.Now().Add(-7*24*time.Hour), time.Now().Add(time.Minute))

@@ -29,8 +29,24 @@ EXCEPTION WHEN invalid_text_representation OR data_exception THEN
 END
 $$;
 
--- The sources familiar to an organization: its API sessions by address.
+-- The sources familiar to an organization: its API sessions by address, and its sign-ins in the audit log (password
+-- and OIDC, which outlive the sessions: those are deleted when they expire).
 CREATE INDEX api_sessions_tenant_ip ON api_sessions (tenant_id, rport_ip(ip_address), last_access_at);
+CREATE INDEX auditlog_signin_ip ON auditlog (tenant_id, rport_ip(remote_ip), timestamp)
+    WHERE application IN ('auth.login', 'auth.oidc') AND action = 'success';
+
+-- rport_signin_addresses: the addresses the members of each organization used the API from since p_since: API
+-- sessions last used since then, and successful sign-ins (audit log). Not SECURITY DEFINER: it sees what the
+-- caller's row-level security lets it see (an organization: its own; the operator functions below: every tenant).
+CREATE FUNCTION rport_signin_addresses(p_since timestamptz) RETURNS TABLE (tenant_id text, ip inet)
+    LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+    SELECT s.tenant_id, rport_ip(s.ip_address) FROM api_sessions s
+    WHERE s.last_access_at >= p_since AND rport_ip(s.ip_address) IS NOT NULL
+    UNION ALL
+    SELECT a.tenant_id, rport_ip(a.remote_ip) FROM auditlog a
+    WHERE a.application IN ('auth.login', 'auth.oidc') AND a.action = 'success' AND a.timestamp >= p_since
+      AND rport_ip(a.remote_ip) IS NOT NULL
+$$;
 -- The allowed connections by address (cross-organization sources) and the filter by source.
 CREATE INDEX tunnel_connections_source ON tunnel_connections (source_ip, started_at DESC);
 
@@ -45,7 +61,7 @@ $$;
 DO $$
 DECLARE tbl text;
 BEGIN
-    FOREACH tbl IN ARRAY ARRAY['tunnel_connections', 'api_sessions'] LOOP
+    FOREACH tbl IN ARRAY ARRAY['tunnel_connections', 'api_sessions', 'auditlog'] LOOP
         EXECUTE format('CREATE POLICY cross_tenant_read ON %I FOR SELECT TO CURRENT_USER '
                        'USING (current_setting(''rport.cross_tenant_read'', true) = ''on'')', tbl);
     END LOOP;
@@ -93,9 +109,8 @@ BEGIN
                      WHERE r.tenant_id = f.tenant_id AND r.id = f.client_id LIMIT 1), ''),
            f.tunnel_id, f.protocol, f.scheme, f.local_port, f.remote, host(f.source_ip), f.source_port, f.status,
            f.reason, f.attempts, f.started_at, f.ended_at, f.bytes_to_device, f.bytes_to_user, f.st,
-           EXISTS (SELECT 1 FROM api_sessions s
-                   WHERE s.tenant_id = f.tenant_id AND rport_ip(s.ip_address) = rport_ip(host(f.source_ip))
-                     AND s.last_access_at > now() - interval '30 days'),
+           EXISTS (SELECT 1 FROM rport_signin_addresses(now() - interval '30 days') s
+                   WHERE s.tenant_id = f.tenant_id AND s.ip = rport_ip(host(f.source_ip))),
            f.n_total
     FROM f JOIN tenants t ON t.id = f.tenant_id
     ORDER BY f.started_at DESC, f.tenant_id, f.id DESC;
@@ -141,7 +156,7 @@ END
 $$;
 
 -- rport_operator_tunnel_cross_org: per organization A and source address, the allowed connections to A's tunnels
--- since p_from from an address that had API sessions (last used since p_from) in other organizations, the system
+-- since p_from from an address that had API sessions or sign-ins (rport_signin_addresses) in other organizations, the system
 -- tenant included (shown as "Operators"), but none in A: a hint that one organization's people use another's
 -- tunnels. other_orgs is a JSON array of {"org", "org_name"}. Newest last connection first.
 CREATE FUNCTION rport_operator_tunnel_cross_org(p_from timestamptz)
@@ -154,10 +169,9 @@ BEGIN
     PERFORM set_config('rport.cross_tenant_read', 'on', true);
     RETURN QUERY
     WITH sess AS (
-        SELECT DISTINCT s.tenant_id AS tid, rport_ip(s.ip_address) AS ip
-        FROM api_sessions s
-        WHERE s.last_access_at >= p_from AND rport_ip(s.ip_address) IS NOT NULL
-          AND (s.tenant_id = '_system' OR left(s.tenant_id, 1) <> '_')
+        SELECT DISTINCT s.tenant_id AS tid, s.ip
+        FROM rport_signin_addresses(p_from) s
+        WHERE s.tenant_id = '_system' OR left(s.tenant_id, 1) <> '_'
     ), conns AS (
         SELECT c.tenant_id AS tid, rport_ip(host(c.source_ip)) AS ip, count(*) AS n, min(c.started_at) AS first_at,
                max(c.started_at) AS last_at, array_agg(DISTINCT c.tunnel_id ORDER BY c.tunnel_id) AS tunnels,

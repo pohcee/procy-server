@@ -159,8 +159,9 @@ The operator API serves the same:
 * `GET /api/v1/operator/tunnel-activity/open-tunnels`: the open tunnels with their organization, device, server,
   public port and target.
 
-API sessions are kept only until they expire, so the cross-organization check sees the sign-ins of sessions that
-still exist, not every sign-in of the last 30 days.
+An address counts as an organization's when one of its members used the API from it: an API session (kept until
+it expires) or a successful password or OIDC sign-in in the organization's audit log. Sign-ins of the last 30 days
+count even after their session is gone; API tokens used without a session are not counted.
 
 ## Upgrading a cluster
 
@@ -168,6 +169,10 @@ Device processes record their tunnel activity through the database function `ing
 `rportd migrate --grant-to <application role> --grant-device-to <device role>` after installing this release, as
 for every release, so the device role may call it. A device process whose role lacks the grant still starts: it
 logs a warning once and keeps its tunnel activity in its outbox until the grant is given.
+
+A device process of an earlier release refuses to start while its role may execute `ingest_tunnel_connections`
+(it allows no SECURITY DEFINER function it doesn't know). Upgrade the device processes before granting, and to roll
+one back, revoke it first: `REVOKE EXECUTE ON FUNCTION ingest_tunnel_connections(jsonb) FROM <device role>`.
 
 To roll a device process back below this release, take the grant back first, because a device process refuses to
 start when its role may run a database function it doesn't know:

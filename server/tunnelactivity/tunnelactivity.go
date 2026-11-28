@@ -98,7 +98,8 @@ type Entry struct {
 	Connection
 	State      State  `json:"state"`
 	ClientName string `json:"client_name"`
-	// SourceFamiliar: the source had an API session with the organization in the last 30 days; nil: unknown.
+	// SourceFamiliar: the source had an API session with the organization or signed in to it in the last 30 days;
+	// nil: unknown.
 	SourceFamiliar *bool `json:"source_familiar"`
 }
 

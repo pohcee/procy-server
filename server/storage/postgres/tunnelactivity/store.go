@@ -33,9 +33,10 @@ const stateExpr = `CASE WHEN c.ended_at IS NOT NULL OR c.status <> 'allowed' THE
 	WHEN n.started_at <= c.started_at AND n.heartbeat_at > now() - rport_node_live_for() THEN 'active'
 	ELSE 'lost' END`
 
-// familiarExpr: the source of connection c had an API session with c's tenant last used in the last 30 days.
-const familiarExpr = `EXISTS (SELECT 1 FROM api_sessions s WHERE s.tenant_id = c.tenant_id
-	AND rport_ip(s.ip_address) = rport_ip(host(c.source_ip)) AND s.last_access_at > now() - interval '30 days')`
+// familiarExpr: the source of connection c had an API session with c's tenant or signed in to it (audit log) in the
+// last 30 days.
+const familiarExpr = `EXISTS (SELECT 1 FROM rport_signin_addresses(now() - interval '30 days') s
+	WHERE s.tenant_id = c.tenant_id AND s.ip = rport_ip(host(c.source_ip)))`
 
 type row struct {
 	Key           string     `db:"conn_key"`

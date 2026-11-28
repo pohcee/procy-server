@@ -272,3 +272,21 @@ func TestRportIP(t *testing.T) {
 }
 
 func sp(s string) *string { return &s }
+
+func TestFamiliarFromAuditedSignIns(t *testing.T) {
+	d := setup(t)
+	// k2's source: a's OIDC sign-in (its session gone) counts; a failed one, b's, and an old one don't
+	mustExec(t, d.Owner, `INSERT INTO auditlog (tenant_id, timestamp, application, action, username, remote_ip) VALUES
+		('a', now() - interval '45 days', 'auth.oidc', 'success', 'alice', '2001:db8::7'),
+		('a', now() - interval '3 days', 'auth.login', 'failed', 'mallory', '2001:db8::7'),
+		('b', now() - interval '3 days', 'auth.login', 'success', 'bob', '2001:db8::7'),
+		('a', now() - interval '3 days', 'auth.oidc', 'success', 'alice', '198.51.100.9')`)
+	es, _, err := pgta.New(d.App).List(ctxA(), ta.Filter{})
+	require.NoError(t, err)
+	byKey := map[string]ta.Entry{}
+	for _, e := range es {
+		byKey[e.Key] = e
+	}
+	assert.True(t, *byKey["k2"].SourceFamiliar, "a's OIDC sign-in from the address")
+	assert.False(t, *byKey["k4"].SourceFamiliar, "only a failed, an old and another organization's sign-in")
+}
