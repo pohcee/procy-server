@@ -24,7 +24,7 @@ var udpReadTimeout = time.Second
 const maxUDPFlows = 4096
 
 // flowSweepEvery is how often flows are checked for tunnelactivity.FlowIdle.
-var flowSweepEvery = 10 * time.Second
+const flowSweepEvery = 10 * time.Second
 
 type tunnelUDP struct {
 	*logger.Logger
@@ -32,6 +32,7 @@ type tunnelUDP struct {
 	sshConn     ssh.Conn
 	acl         atomic.Pointer[TunnelACL] // parsed Remote.ACL field
 	idleTimeout time.Duration
+	readTimeout time.Duration         // udpReadTimeout when made
 	bytes       *metering.TunnelBytes // nil: not metered
 	toUser      *throttle             // nil: not limited
 	toDevice    *throttle
@@ -45,10 +46,11 @@ type tunnelUDP struct {
 	lastActive time.Time
 
 	// activity records the flows (tunnel activity); nil: not recorded
-	activity *tunnelactivity.Tunnel
-	flowIdle time.Duration // tunnelactivity.FlowIdle (shorter in tests)
-	flowsMu  sync.Mutex
-	flows    map[netip.AddrPort]*udpFlow
+	activity  *tunnelactivity.Tunnel
+	flowIdle  time.Duration // tunnelactivity.FlowIdle (shorter in tests)
+	flowSweep time.Duration // flowSweepEvery (shorter in tests)
+	flowsMu   sync.Mutex
+	flows     map[netip.AddrPort]*udpFlow
 }
 
 // udpFlow is the datagrams of one source address: a recorded connection that ends after flowIdle without any.
@@ -67,7 +69,9 @@ func newTunnelUDP(logger *logger.Logger, ssh ssh.Conn, remote models.Remote, acl
 		done:        make(chan struct{}),
 		lastActive:  time.Now(),
 		idleTimeout: time.Duration(remote.IdleTimeoutMinutes) * time.Minute,
+		readTimeout: udpReadTimeout,
 		flowIdle:    tunnelactivity.FlowIdle,
+		flowSweep:   flowSweepEvery,
 	}
 	t.SetACL(acl)
 	return t
@@ -131,12 +135,12 @@ func (t *tunnelUDP) runInbound(ctx context.Context) error {
 		default:
 		}
 
-		err := t.conn.SetReadDeadline(time.Now().Add(udpReadTimeout))
+		err := t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))
 		if err != nil {
 			return err
 		}
 
-		if t.activity != nil && time.Since(lastSweep) >= flowSweepEvery {
+		if t.activity != nil && time.Since(lastSweep) >= t.flowSweep {
 			lastSweep = time.Now()
 			idleBefore := lastSweep.Add(-t.flowIdle).UnixNano()
 			t.endFlows(func(f *udpFlow) bool { return f.lastSeen.Load() < idleBefore })

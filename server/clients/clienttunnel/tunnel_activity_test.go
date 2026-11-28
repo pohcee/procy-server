@@ -190,10 +190,6 @@ func TestTCPWithoutActivityRecordsNothing(t *testing.T) {
 }
 
 func TestUDPRecordsFlows(t *testing.T) {
-	udpReadTimeout = time.Millisecond
-	oldSweep := flowSweepEvery
-	flowSweepEvery = 5 * time.Millisecond
-	t.Cleanup(func() { flowSweepEvery = oldSweep })
 
 	rec, w, act := newActivity()
 	l := logger.NewLogger("udp-activity-test", logger.LogOutput{File: os.Stdout}, logger.LogLevelError)
@@ -202,6 +198,8 @@ func TestUDPRecordsFlows(t *testing.T) {
 	tun := newTunnelUDP(l, nil, models.Remote{}, acl)
 	tun.activity = act.WithProtocol(tunnelactivity.ProtocolUDP)
 	tun.flowIdle = 50 * time.Millisecond
+	tun.flowSweep = 5 * time.Millisecond
+	tun.readTimeout = time.Millisecond
 	serverChannel, clientChannel := test.NewMockChannel()
 	channel := comm.NewUDPChannel(clientChannel)
 	require.NoError(t, tun.start(context.Background(), serverChannel))
