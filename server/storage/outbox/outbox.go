@@ -1,9 +1,9 @@
 // Package outbox is the local outbox of a device process: what devices report (job results, measurements,
-// connection events, audit entries, client state) is written to a SQLite file first and shipped to the database
-// in batches by a Shipper, so a device process loses nothing while the database is unreachable and pays the
-// database round trip once per batch. Items survive restarts. Each tenant's items are capped: when a tenant is
-// full the oldest measurement is dropped first, then the oldest connection event, audit entry or client state;
-// job results and usage are never dropped.
+// connection events, audit entries, client state, tunnel connections) is written to a SQLite file first and
+// shipped to the database in batches by a Shipper, so a device process loses nothing while the database is
+// unreachable and pays the database round trip once per batch. Items survive restarts. Each tenant's items are
+// capped: when a tenant is full the oldest tunnel connection is dropped first, then the oldest measurement,
+// connection event, audit entry or client state; job results and usage are never dropped.
 package outbox
 
 import (
@@ -33,13 +33,17 @@ const (
 	KindMeasurement     Kind = "measurement"
 	// KindUsage is a flush of usage metering (one item per tenant per flush): small and bounded, never dropped.
 	KindUsage Kind = "usage"
+	// KindTunnelConnection is a write of a tunnel connection (tunnel activity): its open or its end.
+	KindTunnelConnection Kind = "tunnel_connection"
 )
 
 // Kinds are all kinds in shipping order.
-var Kinds = []Kind{KindJobResult, KindUsage, KindClientState, KindConnectionEvent, KindAudit, KindMeasurement}
+var Kinds = []Kind{KindJobResult, KindUsage, KindClientState, KindConnectionEvent, KindTunnelConnection, KindAudit, KindMeasurement}
 
 // dropOrder is the order in which a full tenant's oldest items are dropped. Job results and usage are never dropped.
-var dropOrder = []Kind{KindMeasurement, KindConnectionEvent, KindAudit, KindClientState}
+// Tunnel connections go first: they pile up while a device role lacks the grant of ingest_tunnel_connections, and
+// must not push out what is still shipped.
+var dropOrder = []Kind{KindTunnelConnection, KindMeasurement, KindConnectionEvent, KindAudit, KindClientState}
 
 // DefaultMaxPerTenant is the cap of a tenant's items when Options.MaxPerTenant is 0.
 const DefaultMaxPerTenant = 100_000

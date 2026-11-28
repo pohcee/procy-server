@@ -240,3 +240,62 @@ func TestSameKeyInTwoTenants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 }
+
+// unavailableSink can't ship one kind (its ingest function isn't granted) and ships the others.
+type unavailableSink struct {
+	fakeSink
+	kind  Kind
+	tries int
+}
+
+func (s *unavailableSink) Ship(ctx context.Context, kind Kind, items []Item) ([]Status, error) {
+	if kind == s.kind {
+		s.mu.Lock()
+		s.tries++
+		s.mu.Unlock()
+		return nil, fmt.Errorf("permission denied: %w", ErrUnavailable)
+	}
+	return s.fakeSink.Ship(ctx, kind, items)
+}
+
+func TestUnavailableKindStaysAndDoesntHoldUpTheOthers(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 0)
+	require.NoError(t, o.Add(ctx, KindTunnelConnection, "a", "t1/open", []byte(`{}`)))
+	require.NoError(t, o.Add(ctx, KindMeasurement, "a", "m1", []byte(`{}`)))
+	sink := &unavailableSink{kind: KindTunnelConnection}
+	s := &Shipper{Outbox: o, Sink: sink}
+
+	n, err := s.ShipAll(ctx)
+	require.NoError(t, err, "not a failure: no backoff")
+	assert.Equal(t, 1, n)
+	assert.Equal(t, []string{"t1/open"}, keys(t, o, KindTunnelConnection))
+	assert.Empty(t, keys(t, o, KindMeasurement))
+
+	// set aside: the next rounds don't try it until UnavailableRetry is over
+	require.NoError(t, o.Add(ctx, KindMeasurement, "a", "m2", []byte(`{}`)))
+	_, err = s.ShipAll(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sink.tries)
+	assert.Empty(t, keys(t, o, KindMeasurement))
+
+	// once granted, it is shipped again
+	s.mu.Lock()
+	s.unavailable[KindTunnelConnection] = time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	sink.kind = ""
+	_, err = s.ShipAll(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, keys(t, o, KindTunnelConnection))
+	assert.Empty(t, s.unavailable)
+}
+
+func TestTunnelConnectionsAreDroppedFirst(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 3)
+	require.NoError(t, o.Add(ctx, KindMeasurement, "a", "m1", []byte(`{}`)))
+	require.NoError(t, o.Add(ctx, KindTunnelConnection, "a", "t1", []byte(`{}`)))
+	require.NoError(t, o.Add(ctx, KindConnectionEvent, "a", "e1", []byte(`{}`)))
+	require.NoError(t, o.Add(ctx, KindMeasurement, "a", "m2", []byte(`{}`)))
+	assert.Empty(t, keys(t, o, KindTunnelConnection))
+	assert.Equal(t, []string{"m1", "m2"}, keys(t, o, KindMeasurement))
+	assert.Equal(t, []string{"e1"}, keys(t, o, KindConnectionEvent))
+}

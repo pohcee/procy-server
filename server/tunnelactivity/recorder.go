@@ -263,6 +263,12 @@ func (r *Recorder) Tunnel(t Target) *Tunnel {
 	if r == nil {
 		return nil
 	}
+	if t.TenantID == "" {
+		t.TenantID = tenant.Default
+	}
+	if t.Protocol == "" {
+		t.Protocol = ProtocolTCP
+	}
 	return &Tunnel{r: r, t: t}
 }
 

@@ -24,6 +24,8 @@ var ingestFunctions = map[outbox.Kind]string{
 	outbox.KindAudit:           "ingest_audit",
 	outbox.KindClientState:     "report_client_state",
 	outbox.KindUsage:           "ingest_usage",
+	// tunnel activity (migration 1900); granted apart (postgres.TunnelActivityDeviceFunctions)
+	outbox.KindTunnelConnection: "ingest_tunnel_connections",
 }
 
 // Sink ships outbox items to Postgres through the ingest functions, one call per batch.
@@ -75,6 +77,9 @@ func (s Sink) call(ctx context.Context, fn string, items []outbox.Item) ([]outbo
 	}
 	// fn is one of the constants above
 	if err := s.DB.SelectContext(ctx, &rows, "SELECT out_key, out_status FROM "+fn+"($1::jsonb)", string(b)); err != nil {
+		if notGranted(err) {
+			return nil, unavailableError{fn: fn, err: err}
+		}
 		return nil, fmt.Errorf("device: %s: %w", fn, err)
 	}
 	out := make([]outbox.Status, len(rows))
@@ -97,3 +102,22 @@ func inData(err error) bool {
 	}
 	return false
 }
+
+// notGranted reports whether err is Postgres refusing the call itself: the role may not execute the function
+// (insufficient_privilege) or it doesn't exist (undefined_function, a database not migrated yet).
+func notGranted(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "42501" || pe.Code == "42883")
+}
+
+// unavailableError is a call the role isn't allowed to make: the items wait in the outbox (outbox.ErrUnavailable).
+type unavailableError struct {
+	fn  string
+	err error
+}
+
+func (e unavailableError) Error() string {
+	return fmt.Sprintf("device: %s: %v (grant it with rportd migrate --grant-device-to <role>)", e.fn, e.err)
+}
+
+func (e unavailableError) Unwrap() []error { return []error{outbox.ErrUnavailable, e.err} }

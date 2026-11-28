@@ -234,6 +234,11 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	for _, fn := range UsageFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
+	// tunnel activity (migration 1900): nodes with storage role "all" store what their tunnels record through
+	// ingest_tunnel_connections, as device processes do
+	for _, fn := range postgres.TunnelActivityDeviceFunctions {
+		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
+	}
 	// billing (migration 1450): the billing tables are written only through its functions
 	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON org_billing, billing_periods, billing_notices FROM "+q)
 	for _, fn := range BillingFunctions {
@@ -282,6 +287,7 @@ func GrantDevice(ctx context.Context, db *sqlx.DB, role string) error {
 		"GRANT USAGE ON SCHEMA public TO " + q,
 	}
 	fns := append(append([]string(nil), postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...)
+	fns = append(fns, postgres.TunnelActivityDeviceFunctions...)
 	for _, f := range append(fns, postgres.BillingDeviceFunctions...) {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+f+" TO "+q)
 	}
