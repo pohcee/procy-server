@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,12 +12,19 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 )
 
 var udpReadTimeout = time.Second
+
+// maxUDPFlows bounds the flows a UDP tunnel records at once; datagrams of further sources still pass, unrecorded.
+const maxUDPFlows = 4096
+
+// flowSweepEvery is how often flows are checked for tunnelactivity.FlowIdle.
+var flowSweepEvery = 10 * time.Second
 
 type tunnelUDP struct {
 	*logger.Logger
@@ -35,6 +43,20 @@ type tunnelUDP struct {
 
 	mtx        sync.Mutex
 	lastActive time.Time
+
+	// activity records the flows (tunnel activity); nil: not recorded
+	activity *tunnelactivity.Tunnel
+	flowIdle time.Duration // tunnelactivity.FlowIdle (shorter in tests)
+	flowsMu  sync.Mutex
+	flows    map[netip.AddrPort]*udpFlow
+}
+
+// udpFlow is the datagrams of one source address: a recorded connection that ends after flowIdle without any.
+type udpFlow struct {
+	rec      *tunnelactivity.Conn
+	lastSeen atomic.Int64 // unix nanoseconds
+	toDevice atomic.Int64
+	toUser   atomic.Int64
 }
 
 func newTunnelUDP(logger *logger.Logger, ssh ssh.Conn, remote models.Remote, acl *TunnelACL) *tunnelUDP {
@@ -45,6 +67,7 @@ func newTunnelUDP(logger *logger.Logger, ssh ssh.Conn, remote models.Remote, acl
 		done:        make(chan struct{}),
 		lastActive:  time.Now(),
 		idleTimeout: time.Duration(remote.IdleTimeoutMinutes) * time.Minute,
+		flowIdle:    tunnelactivity.FlowIdle,
 	}
 	t.SetACL(acl)
 	return t
@@ -96,6 +119,8 @@ func (t *tunnelUDP) start(ctx context.Context, sshChan io.ReadWriter) error {
 func (t *tunnelUDP) runInbound(ctx context.Context) error {
 	defer t.conn.Close()
 	defer close(t.done)
+	defer t.endFlows(func(*udpFlow) bool { return true })
+	lastSweep := time.Now()
 
 	const maxMTU = 9012
 	buff := make([]byte, maxMTU)
@@ -109,6 +134,12 @@ func (t *tunnelUDP) runInbound(ctx context.Context) error {
 		err := t.conn.SetReadDeadline(time.Now().Add(udpReadTimeout))
 		if err != nil {
 			return err
+		}
+
+		if t.activity != nil && time.Since(lastSweep) >= flowSweepEvery {
+			lastSweep = time.Now()
+			idleBefore := lastSweep.Add(-t.flowIdle).UnixNano()
+			t.endFlows(func(f *udpFlow) bool { return f.lastSeen.Load() < idleBefore })
 		}
 
 		n, sourceAddr, err := t.conn.ReadFromUDP(buff)
@@ -128,8 +159,12 @@ func (t *tunnelUDP) runInbound(ctx context.Context) error {
 		if acl != nil {
 			if !acl.CheckAccess(sourceAddr.IP) {
 				t.Debugf("Access rejected. Remote addr: %s", sourceAddr)
+				t.activity.Deny(sourceAddr.IP, "acl")
 				continue
 			}
+		}
+		if t.activity != nil {
+			t.flowIn(sourceAddr, n)
 		}
 
 		if err := t.toDevice.take(ctx, n); err != nil {
@@ -165,6 +200,9 @@ func (t *tunnelUDP) runOutbound(ctx context.Context) error {
 			return nil
 		}
 		t.bytes.ToUser(int64(len(data)))
+		if t.activity != nil {
+			t.flowOut(addr, len(data))
+		}
 		_, err = t.conn.WriteToUDP(data, addr)
 		if err != nil {
 			return err
@@ -195,4 +233,67 @@ func (t *tunnelUDP) setLastActive() {
 
 func (t *tunnelUDP) SetACL(acl *TunnelACL) {
 	t.acl.Store(acl)
+}
+
+func flowKey(a *net.UDPAddr) netip.AddrPort {
+	ap := a.AddrPort()
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+}
+
+// flowIn counts a datagram of n bytes from src toward the device, opening src's flow when it has none.
+func (t *tunnelUDP) flowIn(src *net.UDPAddr, n int) {
+	k := flowKey(src)
+	now := time.Now().UnixNano()
+	t.flowsMu.Lock()
+	f, ok := t.flows[k]
+	if !ok {
+		if len(t.flows) >= maxUDPFlows {
+			t.flowsMu.Unlock()
+			t.activity.Drop()
+			return
+		}
+		if t.flows == nil {
+			t.flows = map[netip.AddrPort]*udpFlow{}
+		}
+		f = &udpFlow{rec: t.activity.Open(src.IP, src.Port)}
+		f.lastSeen.Store(now)
+		t.flows[k] = f
+	}
+	t.flowsMu.Unlock()
+	f.lastSeen.Store(now)
+	f.toDevice.Add(int64(n))
+}
+
+// flowOut counts a datagram of n bytes toward the user at dst, when dst has a flow.
+func (t *tunnelUDP) flowOut(dst *net.UDPAddr, n int) {
+	if dst == nil {
+		return
+	}
+	k := flowKey(dst)
+	t.flowsMu.Lock()
+	f := t.flows[k]
+	t.flowsMu.Unlock()
+	if f != nil {
+		f.lastSeen.Store(time.Now().UnixNano())
+		f.toUser.Add(int64(n))
+	}
+}
+
+// endFlows ends the flows for which end is true.
+func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
+	if t.activity == nil {
+		return
+	}
+	var ended []*udpFlow
+	t.flowsMu.Lock()
+	for k, f := range t.flows {
+		if end(f) {
+			ended = append(ended, f)
+			delete(t.flows, k)
+		}
+	}
+	t.flowsMu.Unlock()
+	for _, f := range ended {
+		f.rec.CloseAt(time.Unix(0, f.lastSeen.Load()), f.toDevice.Load(), f.toUser.Load())
+	}
 }

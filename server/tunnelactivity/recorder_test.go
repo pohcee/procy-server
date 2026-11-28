@@ -335,3 +335,18 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	assert.Equal(t, 1600, n)
 }
+
+func TestCloseAt(t *testing.T) {
+	w := &fakeWriter{}
+	r, clk := newTestRecorder(w, Options{})
+	c := r.Tunnel(target).Open(net.ParseIP("203.0.113.7"), 1)
+	last := clk.now().Add(5 * time.Second)
+	clk.add(2 * time.Minute)
+	c.CloseAt(last, 3, 4)
+	r.Flush(context.Background(), false)
+	got := w.all()
+	require.Len(t, got, 1)
+	assert.True(t, got[0].EndedAt.Equal(last))
+	r.Tunnel(target).Drop()
+	assert.EqualValues(t, 1, r.dropped.Load())
+}

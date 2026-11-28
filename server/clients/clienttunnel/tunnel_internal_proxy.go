@@ -10,6 +10,8 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/rs/cors"
 
 	"github.com/pohcee/procy-server/server/acme"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/security"
@@ -115,6 +118,14 @@ type InternalTunnelProxy struct {
 	proxyServer          *http.Server
 	tunnelProxyConnector TunnelProxyConnector
 	acme                 *acme.Acme
+	// activity records each TCP connection to the proxy (tunnel activity); nil: not recorded
+	activity *tunnelactivity.Tunnel
+}
+
+// SetActivity records each TCP connection to the proxy through a (nil: not recorded), with the client's address
+// and the ACL's decision on its first request. Set before Start.
+func (tp *InternalTunnelProxy) SetActivity(a *tunnelactivity.Tunnel) {
+	tp.activity = a.WithProtocol(tunnelactivity.ProtocolProxy)
 }
 
 func NewInternalTunnelProxy(tunnel *Tunnel, logger *logger.Logger, config *InternalTunnelProxyConfig, host string, port string, acl *TunnelACL, acme *acme.Acme) *InternalTunnelProxy {
@@ -163,6 +174,9 @@ func (tp *InternalTunnelProxy) Start(_ context.Context) error {
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	if tp.activity != nil {
+		tp.proxyServer.ConnContext = withProxyConn
+	}
 
 	go tp.listen()
 
@@ -178,7 +192,15 @@ func (tp *InternalTunnelProxy) listen() {
 	if tp.Config.EnableAcme {
 		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
 	}
-	err := tp.proxyServer.ListenAndServeTLS(tp.Config.CertFile, tp.Config.KeyFile)
+	var err error
+	if tp.activity == nil {
+		err = tp.proxyServer.ListenAndServeTLS(tp.Config.CertFile, tp.Config.KeyFile)
+	} else {
+		var l net.Listener
+		if l, err = net.Listen("tcp", tp.proxyServer.Addr); err == nil {
+			err = tp.proxyServer.ServeTLS(proxyListener{l}, tp.Config.CertFile, tp.Config.KeyFile)
+		}
+	}
 	if err != nil && err == http.ErrServerClosed {
 		tp.Logger.Infof("tunnel proxy closed")
 		return
@@ -212,6 +234,9 @@ func (tp *InternalTunnelProxy) handleACL(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		acl := tp.acl.Load()
 		if acl == nil {
+			if tp.activity != nil {
+				tp.record(r, net.ParseIP(chshare.RemoteIP(r)), true)
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -223,11 +248,13 @@ func (tp *InternalTunnelProxy) handleACL(next http.Handler) http.Handler {
 		if ipv4 != nil {
 			tcpIP := &net.TCPAddr{IP: ipv4}
 			if acl.CheckAccess(tcpIP.IP) {
+				tp.record(r, ipv4, true)
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			tp.Logger.Infof("Proxy Access rejected. Remote addr: %s", clientIP)
+			tp.record(r, ipv4, false)
 		}
 		tp.sendHTML(w, http.StatusForbidden, "Access rejected by ACL")
 	})
@@ -268,4 +295,92 @@ func (tp *InternalTunnelProxy) noCache(next http.Handler) http.Handler {
 
 func (tp *InternalTunnelProxy) SetACL(acl *TunnelACL) {
 	tp.acl.Store(acl)
+}
+
+// record records the TCP connection r came on, with the client's address ip and whether the ACL let it in, when it
+// is the connection's first request.
+func (tp *InternalTunnelProxy) record(r *http.Request, ip net.IP, allowed bool) {
+	pc, _ := r.Context().Value(proxyConnKey{}).(*proxyConn)
+	if pc == nil || ip == nil || !pc.decided.CompareAndSwap(false, true) {
+		return
+	}
+	if !allowed {
+		tp.activity.Deny(ip, "acl")
+		return
+	}
+	// the peer's port, unless the address came from X-Forwarded-For
+	port := 0
+	if host, p, err := net.SplitHostPort(r.RemoteAddr); err == nil && net.ParseIP(host).Equal(ip) {
+		port, _ = strconv.Atoi(p)
+	}
+	pc.rec.Store(tp.activity.Open(ip, port))
+}
+
+type proxyConnKey struct{}
+
+// withProxyConn is the proxy server's ConnContext: it makes the connection's *proxyConn reachable from requests.
+func withProxyConn(ctx context.Context, c net.Conn) context.Context {
+	if pc := unwrapProxyConn(c); pc != nil {
+		return context.WithValue(ctx, proxyConnKey{}, pc)
+	}
+	return ctx
+}
+
+// unwrapProxyConn finds the *proxyConn under c (the TLS connection the server serves over it).
+func unwrapProxyConn(c net.Conn) *proxyConn {
+	for i := 0; i < 4 && c != nil; i++ {
+		switch v := c.(type) {
+		case *proxyConn:
+			return v
+		case interface{ NetConn() net.Conn }:
+			c = v.NetConn()
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// proxyListener wraps each accepted connection in a *proxyConn.
+type proxyListener struct {
+	net.Listener
+}
+
+func (l proxyListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &proxyConn{Conn: c}, nil
+}
+
+// proxyConn is a TCP connection to the proxy: it counts the bytes read from (toward the device) and written to
+// (toward the user) the client, and ends the connection's record when it is closed. Its record is made on its first
+// request (InternalTunnelProxy.record); a connection that never had one (a failed TLS handshake) isn't recorded.
+type proxyConn struct {
+	net.Conn
+	read, written atomic.Int64
+	decided       atomic.Bool
+	rec           atomic.Pointer[tunnelactivity.Conn]
+	closeOnce     sync.Once
+}
+
+func (c *proxyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+func (c *proxyConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.written.Add(int64(n))
+	return n, err
+}
+
+func (c *proxyConn) Close() error {
+	err := c.Conn.Close()
+	c.closeOnce.Do(func() {
+		c.rec.Load().Close(c.read.Load(), c.written.Load())
+	})
+	return err
 }

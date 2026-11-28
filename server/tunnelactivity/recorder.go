@@ -351,20 +351,28 @@ func (c *Conn) Key() string {
 
 // Fail ends the connection: the node couldn't reach the tunnel's target through the device.
 func (c *Conn) Fail(reason string) {
-	c.end(StatusFailed, clip(reason), 0, 0)
+	c.end(time.Time{}, StatusFailed, clip(reason), 0, 0)
 }
 
 // Close ends the connection with the bytes it carried.
 func (c *Conn) Close(bytesToDevice, bytesToUser int64) {
-	c.end(StatusAllowed, "", bytesToDevice, bytesToUser)
+	c.end(time.Time{}, StatusAllowed, "", bytesToDevice, bytesToUser)
 }
 
-func (c *Conn) end(status Status, reason string, toDevice, toUser int64) {
+// CloseAt is Close for a connection that ended at a time past (a UDP flow ends with its last datagram).
+func (c *Conn) CloseAt(at time.Time, bytesToDevice, bytesToUser int64) {
+	c.end(at, StatusAllowed, "", bytesToDevice, bytesToUser)
+}
+
+func (c *Conn) end(at time.Time, status Status, reason string, toDevice, toUser int64) {
 	if c == nil || !c.ended.CompareAndSwap(false, true) {
 		return
 	}
 	e := c.c
-	end := c.r.opts.Now().UTC()
+	end := at.UTC()
+	if at.IsZero() {
+		end = c.r.opts.Now().UTC()
+	}
 	if end.Before(e.StartedAt) {
 		end = e.StartedAt
 	}
@@ -384,4 +392,11 @@ func clip(s string) string {
 		n--
 	}
 	return s[:n]
+}
+
+// Drop counts a connection the tunnel couldn't record (it is reported with the queue's drops).
+func (t *Tunnel) Drop() {
+	if t != nil {
+		t.r.dropped.Add(1)
+	}
 }

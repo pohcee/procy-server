@@ -26,6 +26,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/ports"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
@@ -95,6 +96,8 @@ type ClientServiceProvider struct {
 
 	// meter counts the tunnels' bytes (usage metering); nil: off
 	meter *metering.Meter
+	// activity records the tunnels' connections (tunnel activity); nil: off
+	activity *tunnelactivity.Recorder
 	// tunnelRates gives the bandwidth of each tunnel connection per tenant (billing limits); nil: unlimited
 	tunnelRates TunnelRates
 
@@ -803,6 +806,35 @@ func (s *ClientServiceProvider) SetMeter(m *metering.Meter) {
 	s.meter = m
 }
 
+// SetTunnelActivity records the connections of the tunnels started from now on in r (tunnel activity; nil: not
+// recorded). Set during initialization.
+func (s *ClientServiceProvider) SetTunnelActivity(r *tunnelactivity.Recorder) {
+	s.activity = r
+}
+
+// tunnelActivity returns the handle that records the connections of client's tunnel id, which listens on localPort
+// and reaches remote's target; nil when recording is off.
+func (s *ClientServiceProvider) tunnelActivity(client *clientdata.Client, id string, remote *models.Remote, localPort string) *tunnelactivity.Tunnel {
+	if s.activity == nil {
+		return nil
+	}
+	tid, _ := tenant.FromContext(client.GetContext())
+	port, _ := strconv.Atoi(localPort)
+	scheme := ""
+	if remote.Scheme != nil {
+		scheme = *remote.Scheme
+	}
+	return s.activity.Tunnel(tunnelactivity.Target{
+		TenantID:  tid,
+		ClientID:  client.GetID(),
+		TunnelID:  id,
+		Protocol:  tunnelactivity.ProtocolTCP,
+		Scheme:    scheme,
+		LocalPort: port,
+		Remote:    remote.Remote(),
+	})
+}
+
 // TunnelRates gives the bandwidth of each tunnel connection of a tenant, in bytes per second in each direction
 // (billing.Enforcer).
 type TunnelRates interface {
@@ -957,7 +989,8 @@ func (s *ClientServiceProvider) startCaddyDownstreamProxy(
 func (s *ClientServiceProvider) startRegularTunnel(ctx context.Context, client *clientdata.Client, remote *models.Remote, acl *clienttunnel.TunnelACL) (*clienttunnel.Tunnel, error) {
 	tunnelID := client.NewTunnelID()
 
-	tunnel, err := clienttunnel.NewLimitedTunnel(client.Log(), client.GetConnection(), tunnelID, *remote, acl, s.tunnelBytes(client), s.tunnelRate(client))
+	tunnel, err := clienttunnel.NewRecordedTunnel(client.Log(), client.GetConnection(), tunnelID, *remote, acl, s.tunnelBytes(client), s.tunnelRate(client),
+		s.tunnelActivity(client, tunnelID, remote, remote.LocalPort))
 	if err != nil {
 		return nil, err
 	}
@@ -1003,7 +1036,8 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 
 	tunnelID := client.NewTunnelID()
 
-	// original tunnel will use the reconfigured original remote
+	// original tunnel will use the reconfigured original remote; reached only by the proxy, it is not recorded (the
+	// proxy records the connections to it)
 	t, err := clienttunnel.NewLimitedTunnel(clientLogger, client.GetConnection(), tunnelID, *remote, acl, s.tunnelBytes(client), s.tunnelRate(client))
 	if err != nil {
 		return nil, err
@@ -1017,6 +1051,7 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 
 	// create new proxy tunnel listening at the original tunnel local host addr
 	tProxy := clienttunnel.NewInternalTunnelProxy(t, clientLogger, s.tunnelProxyConfig, proxyHost, proxyPort, proxyACL, s.acme)
+	tProxy.SetActivity(s.tunnelActivity(client, tunnelID, remote, proxyPort))
 	clientLogger.Debugf("client %s starting tunnel proxy", clientID)
 	if err := tProxy.Start(ctx); err != nil {
 		clientLogger.Debugf("tunnel proxy could not be started, tunnel must be terminated: %v", err)
