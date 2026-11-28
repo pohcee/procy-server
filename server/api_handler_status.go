@@ -73,6 +73,8 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	// billing plans and limits (Postgres with [billing] enabled)
 	c.Billing = al.billing != nil
 	c.Organizations = al.memberships != nil
+	// tunnel activity (GET /tunnel-activity), wherever a reader is configured
+	c.TunnelActivity = al.tunnelActivity != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

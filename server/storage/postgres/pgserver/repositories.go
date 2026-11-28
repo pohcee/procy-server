@@ -19,6 +19,7 @@ import (
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	"github.com/pohcee/procy-server/server/storage/postgres/sessions"
 	pgstoredtunnels "github.com/pohcee/procy-server/server/storage/postgres/storedtunnels"
+	pgtunnelactivity "github.com/pohcee/procy-server/server/storage/postgres/tunnelactivity"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	pgvault "github.com/pohcee/procy-server/server/storage/postgres/vault"
 )
@@ -42,6 +43,8 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		Users:         pgusers.New(db),
 		ClientAuth:    clientauth.New(db),
 		OIDC:          pgoidc.New(db),
+		// the organizations' tunnel connections, on the application role under row-level security
+		TunnelActivity: pgtunnelactivity.New(db),
 	}
 }
 

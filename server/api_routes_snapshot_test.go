@@ -70,6 +70,9 @@ func TestAPIRouteSnapshot(t *testing.T) {
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {
 			al := newRouteSnapshotListener(cfg)
+			if name == "all" {
+				al.tunnelActivity = &fakeTunnelActivity{}
+			}
 			al.initRouter()
 			got := routeTable(t, al.router)
 

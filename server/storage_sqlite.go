@@ -391,6 +391,11 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
+	// TODO(tunnel activity, feat/ta-record): the standalone reader of tunnel_activity.db, e.g.
+	//   if r.TunnelActivity == nil { r.TunnelActivity = <the SQLite tunnel activity store> }
+	// (the store also implements tunnelactivity.Reader). Until then r.TunnelActivity stays nil: no tunnel activity
+	// routes and no capability on standalone servers.
+
 	return &r, st, nil
 }
 

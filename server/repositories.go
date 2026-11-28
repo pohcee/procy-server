@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 )
 
@@ -68,4 +69,8 @@ type Repositories struct {
 	// OIDC stores pending OIDC sign-ins and the identities pinned to accounts (api_sessions.db). It shares the
 	// file with APISessions; nil with APISessions injected: OIDC sign-in can't be enabled.
 	OIDC oidc.Store
+	// TunnelActivity reads the organizations' tunnel connections for GET /tunnel-activity and reports the
+	// tunnel_activity capability. nil: no tunnel activity routes (the Postgres repositories set it; standalone gets the
+	// SQLite store of tunnel_activity.db in openSQLiteRepositories).
+	TunnelActivity tunnelactivity.Reader
 }

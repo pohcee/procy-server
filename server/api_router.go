@@ -162,6 +162,10 @@ func (al *APIListener) initRouter() {
 
 	secureAPI.Handle("/tunnels", al.permissionsMiddleware(users.PermissionTunnels)(http.HandlerFunc(al.handleGetTunnels))).Methods(http.MethodGet)
 	secureAPI.Handle("/auditlog", al.permissionsMiddleware(users.PermissionsAuditLog)(http.HandlerFunc(al.handleListAuditLog))).Methods(http.MethodGet)
+	if al.tunnelActivity != nil {
+		secureAPI.Handle("/tunnel-activity", al.permissionsMiddleware(users.PermissionsAuditLog)(http.HandlerFunc(al.handleListTunnelActivity))).Methods(http.MethodGet)
+		secureAPI.Handle("/tunnel-activity/summary", al.permissionsMiddleware(users.PermissionsAuditLog)(http.HandlerFunc(al.handleTunnelActivitySummary))).Methods(http.MethodGet)
+	}
 	secureAPI.Handle("/files", al.permissionsMiddleware(users.PermissionUploads)(al.transferGuard(http.HandlerFunc(al.uploads.HandleFileUploads)))).Methods(http.MethodPost).Name(routes.FilesUploadRouteName)
 
 	secureAPI.HandleFunc("/client-groups", al.handleGetClientGroups).Methods(http.MethodGet)
