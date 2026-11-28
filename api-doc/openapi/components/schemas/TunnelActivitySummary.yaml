@@ -1,0 +1,39 @@
+type: object
+properties:
+  since:
+    type: string
+    format: date-time
+  allowed:
+    type: integer
+  denied:
+    type: integer
+    description: Denied entries (each a group of attempts)
+  denied_attempts:
+    type: integer
+    description: The attempts of the denied entries
+  failed:
+    type: integer
+  active:
+    type: integer
+    description: Connections active now, whenever they started
+  distinct_sources:
+    type: integer
+  unfamiliar_sources:
+    type: integer
+    nullable: true
+    description: Distinct addresses of allowed connections that weren't familiar; null when the server can't tell
+  by_node:
+    type: array
+    items:
+      type: object
+      properties:
+        node_id:
+          type: string
+        allowed:
+          type: integer
+        denied:
+          type: integer
+        denied_attempts:
+          type: integer
+        failed:
+          type: integer

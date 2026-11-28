@@ -1,0 +1,70 @@
+type: object
+description: >-
+  A connection, UDP flow or proxied connection to a tunnel, or a group of denied attempts of one address within a
+  minute. Only addresses, ports, counts and timing.
+properties:
+  id:
+    type: string
+    description: The entry's id
+  client_id:
+    type: string
+  client_name:
+    type: string
+    description: The device's name; empty when it isn't known
+  tunnel_id:
+    type: string
+  node_id:
+    type: string
+    description: The server that carried it
+  protocol:
+    type: string
+    enum: [tcp, udp, proxy]
+  scheme:
+    type: string
+    description: The tunnel's scheme (ssh, rdp, ...)
+  local_port:
+    type: integer
+    description: The tunnel's public port on the server
+  remote:
+    type: string
+    description: The tunnel's target on the device's side, host:port
+  source_ip:
+    type: string
+  source_port:
+    type: integer
+    description: 0 for grouped denials
+  status:
+    type: string
+    enum: [allowed, denied, failed]
+  reason:
+    type: string
+    description: Why it was denied or failed
+  attempts:
+    type: integer
+    description: The attempts a grouped denial stands for (1 otherwise)
+  started_at:
+    type: string
+    format: date-time
+  ended_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: null while the connection is open (or was lost)
+  state:
+    type: string
+    enum: [active, closed, lost]
+    description: >-
+      active: open, on a server running since it started; closed: ended, denied or failed; lost: never reported as
+      ended, and its server restarted or went away since
+  bytes_to_device:
+    type: integer
+    format: int64
+  bytes_to_user:
+    type: integer
+    format: int64
+  source_familiar:
+    type: boolean
+    nullable: true
+    description: >-
+      The address had an API session with the organization in the last 30 days; null when the server can't tell
+      (standalone)
