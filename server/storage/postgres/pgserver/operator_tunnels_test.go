@@ -18,7 +18,7 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// clientDoc is a device document as the device process reports it, with the tunnels marshalled by their own type.
+// clientDoc is a device document as the device process reports it, with the tunnels marshaled by their own type.
 func clientDoc(t *testing.T, name string, tunnels ...*clienttunnel.Tunnel) string {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"name": name, "os": "linux", "tunnels": tunnels})

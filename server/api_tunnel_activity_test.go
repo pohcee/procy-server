@@ -43,7 +43,7 @@ func (f *fakeTunnelActivity) Summary(ctx context.Context, since time.Time) (tunn
 	return tunnelactivity.Summary{Since: since, Allowed: 2, ByNode: []tunnelactivity.NodeCount{{NodeID: "n1", Allowed: 2}}}, nil
 }
 
-func tunnelActivityRequest(t *testing.T, al *APIListener, h http.HandlerFunc, url string) *httptest.ResponseRecorder {
+func tunnelActivityRequest(t *testing.T, h http.HandlerFunc, url string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, url, nil).WithContext(tenant.WithID(context.Background(), "a")))
@@ -54,7 +54,7 @@ func TestTunnelActivityList(t *testing.T) {
 	f := &fakeTunnelActivity{}
 	al := newStatusTestListener(&chconfig.Config{}, nil)
 	al.tunnelActivity = f
-	rec := tunnelActivityRequest(t, al, al.handleListTunnelActivity,
+	rec := tunnelActivityRequest(t, al.handleListTunnelActivity,
 		"/api/v1/tunnel-activity?filter[client_id]=c1&filter[status]=allowed,denied&filter[state]=active&filter[source_ip]=::ffff:203.0.113.7"+
 			"&filter[since]=2026-11-27T00:00:00Z&page[limit]=10&page[offset]=20&filter[tenant_id]=b")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -72,7 +72,7 @@ func TestTunnelActivityList(t *testing.T) {
 		"ended_at": null, "state": "active", "bytes_to_device": 0, "bytes_to_user": 0, "source_familiar": true}],
 		"meta": {"count": 123}}`, rec.Body.String())
 
-	rec = tunnelActivityRequest(t, al, al.handleListTunnelActivity, "/api/v1/tunnel-activity")
+	rec = tunnelActivityRequest(t, al.handleListTunnelActivity, "/api/v1/tunnel-activity")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, tunnelactivity.DefaultLimit, f.filter.Limit)
 }
@@ -82,7 +82,7 @@ func TestTunnelActivityListRejectsBadParameters(t *testing.T) {
 	al.tunnelActivity = &fakeTunnelActivity{}
 	for _, q := range []string{"filter[status]=open", "filter[state]=gone", "filter[since]=yesterday", "filter[until]=2026-11-27",
 		"page[limit]=0", "page[limit]=501", "page[limit]=x", "page[offset]=-1", "filter[source_ip]=203.0.113.0/24"} {
-		rec := tunnelActivityRequest(t, al, al.handleListTunnelActivity, "/api/v1/tunnel-activity?"+q)
+		rec := tunnelActivityRequest(t, al.handleListTunnelActivity, "/api/v1/tunnel-activity?"+q)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, q)
 	}
 }
@@ -92,7 +92,7 @@ func TestTunnelActivitySummary(t *testing.T) {
 	al := newStatusTestListener(&chconfig.Config{}, nil)
 	al.tunnelActivity = f
 	before := time.Now()
-	rec := tunnelActivityRequest(t, al, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary?hours=48")
+	rec := tunnelActivityRequest(t, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary?hours=48")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.WithinDuration(t, before.Add(-48*time.Hour), f.since, 5*time.Second)
 	var body struct {
@@ -105,10 +105,10 @@ func TestTunnelActivitySummary(t *testing.T) {
 	assert.JSONEq(t, `[{"node_id": "n1", "allowed": 2, "denied": 0, "denied_attempts": 0, "failed": 0}]`, string(body.Data["by_node"]))
 	assert.Equal(t, "null", string(body.Data["unfamiliar_sources"]))
 
-	tunnelActivityRequest(t, al, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary")
+	tunnelActivityRequest(t, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary")
 	assert.WithinDuration(t, time.Now().Add(-24*time.Hour), f.since, 5*time.Second)
 	for _, q := range []string{"hours=0", "hours=721", "hours=x"} {
-		rec := tunnelActivityRequest(t, al, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary?"+q)
+		rec := tunnelActivityRequest(t, al.handleTunnelActivitySummary, "/api/v1/tunnel-activity/summary?"+q)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, q)
 	}
 }
