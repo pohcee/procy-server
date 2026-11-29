@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 )
 
@@ -68,4 +69,9 @@ type Repositories struct {
 	// OIDC stores pending OIDC sign-ins and the identities pinned to accounts (api_sessions.db). It shares the
 	// file with APISessions; nil with APISessions injected: OIDC sign-in can't be enabled.
 	OIDC oidc.Store
+	// TunnelActivity reads the tunnel activity for the API (tunnel_activity.db with [server] tunnel_activity on).
+	TunnelActivity tunnelactivity.Reader
+	// TunnelActivityWriter stores what the tunnels of this server record (tunnel_activity.db). The file is opened
+	// when both TunnelActivity and TunnelActivityWriter are nil.
+	TunnelActivityWriter tunnelactivity.Writer
 }

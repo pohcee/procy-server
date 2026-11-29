@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -244,4 +245,30 @@ func TestNewServerOnExistingDataDir(t *testing.T) {
 	// the dir is at the latest version: skipping migrations works on it too
 	_, err = openTestRepositories(t, config, nil, true)
 	require.NoError(t, err)
+}
+
+func TestTunnelActivityDatabase(t *testing.T) {
+	config := storageTestConfig(t)
+	config.Server.TunnelActivity = true
+	dir := config.Server.DataDir
+	require.NoError(t, MigrateSQLite(config, testLog))
+	requireMigrated(t, filepath.Join(dir, "tunnel_activity.db"), "tunnel_activity")
+
+	repos, err := openTestRepositories(t, config, nil, true)
+	require.NoError(t, err)
+	require.NotNil(t, repos.TunnelActivity)
+	assert.Same(t, repos.TunnelActivity, repos.TunnelActivityWriter)
+
+	// injected (a Postgres node), or off: no file
+	off := storageTestConfig(t)
+	off.Server.TunnelActivity = true
+	repos, err = openTestRepositories(t, off, &Repositories{TunnelActivityWriter: tunnelactivity.Discard{}}, false)
+	require.NoError(t, err)
+	assert.Nil(t, repos.TunnelActivity)
+	assert.NoFileExists(t, filepath.Join(off.Server.DataDir, "tunnel_activity.db"))
+	off.Server.TunnelActivity = false
+	repos, err = openTestRepositories(t, off, nil, false)
+	require.NoError(t, err)
+	assert.Nil(t, repos.TunnelActivityWriter)
+	assert.NoFileExists(t, filepath.Join(off.Server.DataDir, "tunnel_activity.db"))
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/db/migration/jobs"
 	"github.com/pohcee/procy-server/db/migration/library"
 	"github.com/pohcee/procy-server/db/migration/monitoring"
+	"github.com/pohcee/procy-server/db/migration/tunnel_activity"
 	"github.com/pohcee/procy-server/db/migration/vaults"
 	notifications "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 )
@@ -35,5 +36,6 @@ func All() []Set {
 		{Name: "api_sessions", FS: api_sessions.FS},
 		{Name: "vaults", FS: vaults.FS},
 		{Name: "auditlog", FS: auditlog.FS},
+		{Name: "tunnel_activity", FS: tunnel_activity.FS},
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -197,6 +198,22 @@ func TestPostgresNodeDevicesOfEveryTenant(t *testing.T) {
 	var clientB map[string]any
 	bob.mustAPI(http.MethodGet, "/clients/client-b", nil, &clientB)
 	assert.Len(t, clientB["tunnels"], 1, "%v", clientB)
+
+	// a connection to it is recorded in b's tunnel activity (storage role "all": through ingest_tunnel_connections)
+	tunnels, _ := clientB["tunnels"].([]any)
+	require.Len(t, tunnels, 1)
+	lport := fmt.Sprint(tunnels[0].(map[string]any)["lport"])
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+lport, 5*time.Second)
+	require.NoError(t, err)
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Read(make([]byte, 1))
+	_ = conn.Close()
+	require.Eventually(t, func() bool {
+		var n int
+		_ = d.Owner.Get(&n, `SELECT count(*) FROM tunnel_connections WHERE tenant_id = 'b' AND client_id = 'client-b'
+			AND local_port = $1 AND host(source_ip) = '127.0.0.1' AND ended_at IS NOT NULL`, lport)
+		return n == 1
+	}, 20*time.Second, 200*time.Millisecond, "tunnel connection recorded:\n%s", bob.log.String())
 
 	// the client limit: b may have 1 client; a new one is refused, the known one reconnects
 	_, err = d.Owner.Exec("UPDATE tenants SET max_clients = 1 WHERE id = 'b'")

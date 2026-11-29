@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
@@ -27,6 +28,8 @@ type tunnelTCP struct {
 	acl     atomic.Pointer[TunnelACL] // parsed Remote.ACL field
 	bytes   *metering.TunnelBytes     // nil: not metered
 	rate    RateFunc                  // nil: not limited
+	// activity records the connections (tunnel activity); nil: not recorded
+	activity *tunnelactivity.Tunnel
 
 	stopFn                    func()
 	connectionIDAutoIncrement int
@@ -107,10 +110,10 @@ func (t *tunnelTCP) listen(ctx context.Context, l net.Listener) {
 			return
 		}
 
+		tcpAddr, isTCP := conn.RemoteAddr().(*net.TCPAddr)
 		acl := t.acl.Load()
 		if acl != nil {
-			tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr)
-			if !ok {
+			if !isTCP {
 				t.Errorf("Unsupported remote address type. Expected net.TCPAddr. %v", conn.RemoteAddr())
 				conn.Close()
 				continue
@@ -118,14 +121,19 @@ func (t *tunnelTCP) listen(ctx context.Context, l net.Listener) {
 
 			if !acl.CheckAccess(tcpAddr.IP) {
 				t.Debugf("Access rejected. Remote addr: %s", tcpAddr)
+				t.activity.Deny(tcpAddr.IP, "acl")
 				conn.Close()
 				continue
 			}
 		}
+		var rec *tunnelactivity.Conn
+		if isTCP {
+			rec = t.activity.Open(tcpAddr.IP, tcpAddr.Port)
+		}
 
 		t.wg.Add(1)
 		go func() {
-			t.accept(ctx, conn)
+			t.accept(ctx, conn, rec)
 			t.wg.Done()
 			atomic.StoreInt64(&t.lastConnClose, time.Now().Unix())
 		}()
@@ -139,7 +147,8 @@ func (t *tunnelTCP) LastActive() time.Time {
 	return time.Unix(atomic.LoadInt64(&t.lastConnClose), 0)
 }
 
-func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser) {
+// accept pipes src to the tunnel's remote through the device; rec (nil: not recorded) ends with the connection.
+func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tunnelactivity.Conn) {
 	defer src.Close()
 	t.connectionIDAutoIncrement++
 	atomic.AddInt32(&t.connCount, 1)
@@ -165,12 +174,14 @@ func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser) {
 
 	if t.sshConn == nil {
 		l.Debugf("No remote connection")
+		rec.Fail("no remote connection")
 		return
 	}
 	// ssh request to open connection to this tunnel's remote
 	dst, reqs, err := t.sshConn.OpenChannel("rport", []byte(t.Remote.Remote()))
 	if err != nil {
 		l.Errorf("Could not establish TCP tunnel: %v", err)
+		rec.Fail("could not reach the target: " + err.Error())
 		return
 	}
 
@@ -186,6 +197,7 @@ func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser) {
 	// limited around the counting: counting and limiting share the path of every byte
 	dstRWC = newThrottledChannel(ctx, dstRWC, t.rate)
 	s, r := chshare.Pipe(src, dstRWC)
+	rec.Close(s, r)
 	l.Debugf("Close (sent %s received %s)", sizestr.ToString(s), sizestr.ToString(r))
 	close(done)
 }

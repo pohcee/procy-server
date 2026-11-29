@@ -14,9 +14,11 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
+	"github.com/pohcee/procy-server/server/storage/postgres/device"
 	"github.com/pohcee/procy-server/server/storage/postgres/migrate"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	pgusage "github.com/pohcee/procy-server/server/storage/postgres/usage"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/server/vault/vaultkms"
 	"github.com/pohcee/procy-server/share/files"
@@ -121,6 +123,14 @@ func NodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, base *chse
 	if cfg.Storage.Role == chconfig.StorageRoleAPI {
 		// the clients are connected to another node: loading them must not mark them disconnected
 		opts.Repositories.Clients = clients.KeepConnectionStateOnLoad(opts.Repositories.Clients)
+	}
+	if cfg.Storage.Role == chconfig.StorageRoleAPI {
+		// no tunnels here: nothing to record (and no tunnel_activity.db)
+		opts.Repositories.TunnelActivityWriter = tunnelactivity.Discard{}
+	} else {
+		// what this node's tunnels record goes straight to ingest_tunnel_connections, as a device process's outbox
+		opts.Repositories.TunnelActivityWriter = &device.TunnelActivityIngest{DB: db,
+			Log: logger.NewLogger("tunnel-activity", cfg.Logging.LogOutput, cfg.Logging.LogLevel)}
 	}
 	if cfg.Metering.Enabled {
 		opts.Metering = &chserver.MeteringOpts{

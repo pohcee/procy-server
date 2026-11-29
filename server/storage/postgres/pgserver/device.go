@@ -173,6 +173,15 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 		Users:         device.NoUsers{},
 		ClientAuth:    device.ClientAuth{DB: db},
 	}
+	// tunnel activity is shipped with the rest of the outbox; without the grant (a database migrated, but the role
+	// granted, by an earlier release) it waits there until the grant is given
+	opts.Repositories.TunnelActivityWriter = device.TunnelActivity{Outbox: ob}
+	if cfg.Server.TunnelActivity {
+		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {
+			log.Infof("warning: tunnel activity waits in the outbox: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> (%v)",
+				strings.Join(postgres.TunnelActivityDeviceFunctions, ", "), err)
+		}
+	}
 	if cfg.Metering.Enabled {
 		// what this process counts is shipped with the rest of the outbox; the api processes serve the usage API
 		opts.Metering = &chserver.MeteringOpts{Writer: device.Usage{Outbox: ob}}

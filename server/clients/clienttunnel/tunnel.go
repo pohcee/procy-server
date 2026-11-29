@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 )
@@ -119,6 +120,12 @@ func NewMeteredTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote mod
 // NewLimitedTunnel is NewMeteredTunnel limiting each connection of the tunnel to rate in each direction (nil: not
 // limited; a TCP connection and the UDP datagrams each have their own token buckets).
 func NewLimitedTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote models.Remote, acl *TunnelACL, bytes *metering.TunnelBytes, rate RateFunc) (*Tunnel, error) {
+	return NewRecordedTunnel(logger, ssh, id, remote, acl, bytes, rate, nil)
+}
+
+// NewRecordedTunnel is NewLimitedTunnel recording each connection (TCP) and flow (UDP) of the tunnel through
+// activity (nil: not recorded; tunnel activity).
+func NewRecordedTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote models.Remote, acl *TunnelACL, bytes *metering.TunnelBytes, rate RateFunc, activity *tunnelactivity.Tunnel) (*Tunnel, error) {
 	logger = logger.Fork("tunnel#%s:%s", id, remote)
 	logger.Debugf("new tunnel with remote = %#v", remote)
 
@@ -127,16 +134,20 @@ func NewLimitedTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote mod
 	case models.ProtocolUDP:
 		u := newTunnelUDP(logger, ssh, remote, acl)
 		u.bytes, u.toUser, u.toDevice = bytes, newThrottle(rate), newThrottle(rate)
+		u.activity = activity.WithProtocol(tunnelactivity.ProtocolUDP)
 		tunnelProtocol = u
 	case models.ProtocolTCP:
 		t := newTunnelTCP(logger, ssh, remote, acl)
 		t.bytes, t.rate = bytes, rate
+		t.activity = activity.WithProtocol(tunnelactivity.ProtocolTCP)
 		tunnelProtocol = t
 	case models.ProtocolTCPUDP:
 		t := newTunnelTCP(logger, ssh, remote, acl)
 		t.bytes, t.rate = bytes, rate
+		t.activity = activity.WithProtocol(tunnelactivity.ProtocolTCP)
 		u := newTunnelUDP(logger, ssh, remote, acl)
 		u.bytes, u.toUser, u.toDevice = bytes, newThrottle(rate), newThrottle(rate)
+		u.activity = activity.WithProtocol(tunnelactivity.ProtocolUDP)
 		tunnelProtocol = &MultiProtocolTunnel{Protocols: []TunnelProtocol{t, u}}
 	default:
 		bytes.Close()

@@ -2,7 +2,9 @@ package outbox
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pohcee/procy-server/share/logger"
@@ -15,6 +17,14 @@ type Status struct {
 	// Outcome is "applied", "duplicate" or "rejected: <why>".
 	Outcome string
 }
+
+// ErrUnavailable, wrapped in the error of a Sink's Ship, means that items of the kind can't be shipped for now
+// (the database role may not execute the kind's ingest function): they stay in the outbox, the kind is set aside
+// for UnavailableRetry without counting as a failure, and the other kinds are shipped as usual.
+var ErrUnavailable = errors.New("outbox: kind can't be shipped for now")
+
+// UnavailableRetry is how long a kind whose Ship returned ErrUnavailable is set aside.
+const UnavailableRetry = time.Minute
 
 // Sink delivers items to the database.
 type Sink interface {
@@ -39,6 +49,10 @@ type Shipper struct {
 	// MinBackoff and MaxBackoff bound the wait after a failure (defaults 500 ms and 30 s).
 	MinBackoff, MaxBackoff time.Duration
 	Log                    *logger.Logger
+
+	mu sync.Mutex
+	// unavailable holds the kinds set aside (ErrUnavailable) and when to try them again
+	unavailable map[Kind]time.Time
 }
 
 func (s *Shipper) defaults() {
@@ -107,8 +121,16 @@ func (s *Shipper) ShipAll(ctx context.Context) (int, error) {
 	total := 0
 	var firstErr error
 	for _, kind := range Kinds {
+		if s.setAside(kind) {
+			continue
+		}
 		n, err := s.shipKind(ctx, kind)
 		total += n
+		if errors.Is(err, ErrUnavailable) {
+			s.markUnavailable(kind, err)
+			continue
+		}
+		s.markAvailable(kind)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -117,6 +139,39 @@ func (s *Shipper) ShipAll(ctx context.Context) (int, error) {
 		}
 	}
 	return total, firstErr
+}
+
+// setAside reports whether kind is set aside for now (ErrUnavailable).
+func (s *Shipper) setAside(kind Kind) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.unavailable[kind]
+	return ok && time.Now().Before(until)
+}
+
+// markUnavailable sets kind aside for UnavailableRetry, with a warning the first time.
+func (s *Shipper) markUnavailable(kind Kind, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unavailable == nil {
+		s.unavailable = map[Kind]time.Time{}
+	}
+	if _, was := s.unavailable[kind]; !was && s.Log != nil {
+		s.Log.Infof("warning: outbox: %s items can't be shipped and stay in the outbox (trying again every %s): %v", kind, UnavailableRetry, err)
+	}
+	s.unavailable[kind] = time.Now().Add(UnavailableRetry)
+}
+
+// markAvailable ends kind's being set aside, after it was shipped again.
+func (s *Shipper) markAvailable(kind Kind) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, was := s.unavailable[kind]; was {
+		delete(s.unavailable, kind)
+		if s.Log != nil {
+			s.Log.Infof("outbox: %s items are shipped again", kind)
+		}
+	}
 }
 
 func (s *Shipper) shipKind(ctx context.Context, kind Kind) (int, error) {

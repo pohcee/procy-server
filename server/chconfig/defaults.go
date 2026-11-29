@@ -48,6 +48,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("server.excluded_ports", []string{DefaultExcludedPorts})
 	v.SetDefault("server.data_dir", DefaultDataDirectory)
 	v.SetDefault("server.sqlite_wal", true)
+	v.SetDefault("server.tunnel_activity", true)
 	v.SetDefault("server.keep_disconnected_clients", DefaultKeepDisconnectedClients)
 	v.SetDefault("server.max_concurrent_ssh_handshakes", DefaultMaxConcurrentSSHConnectionHandshakes)
 	v.SetDefault("server.purge_disconnected_clients_interval", DefaultPurgeDisconnectedClientsInterval)

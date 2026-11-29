@@ -234,6 +234,11 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	for _, fn := range UsageFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
+	// tunnel activity (migration 1900): nodes with storage role "all" store what their tunnels record through
+	// ingest_tunnel_connections, as device processes do
+	for _, fn := range postgres.TunnelActivityDeviceFunctions {
+		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
+	}
 	// billing (migration 1450): the billing tables are written only through its functions
 	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON org_billing, billing_periods, billing_notices FROM "+q)
 	for _, fn := range BillingFunctions {
@@ -282,6 +287,7 @@ func GrantDevice(ctx context.Context, db *sqlx.DB, role string) error {
 		"GRANT USAGE ON SCHEMA public TO " + q,
 	}
 	fns := append(append([]string(nil), postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...)
+	fns = append(fns, postgres.TunnelActivityDeviceFunctions...)
 	for _, f := range append(fns, postgres.BillingDeviceFunctions...) {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+f+" TO "+q)
 	}
@@ -398,6 +404,11 @@ var OperatorFunctions = []string{
 	"rport_operator_node_organizations(text)",
 	"rport_operator_node_events(text, integer)",
 	"rport_operator_node_devices(text, integer, integer)",
+	// tunnel activity across organizations (migration 1910)
+	"rport_operator_tunnel_connections(text, text, text, text[], text, inet, integer, integer)",
+	"rport_operator_open_tunnels()",
+	"rport_operator_tunnel_cross_org(timestamptz)",
+	"rport_operator_tunnel_summary(timestamptz, timestamptz)",
 }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

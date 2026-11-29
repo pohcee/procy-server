@@ -42,6 +42,28 @@ var MeteringDeviceFunctions = []string{"ingest_usage(jsonb)"}
 // by CheckDeviceBilling.
 var BillingDeviceFunctions = []string{"device_transfer_policy()"}
 
+// TunnelActivityDeviceFunctions are the functions through which a device process stores tunnel activity (migration
+// 1900). Granted by migrate.GrantDevice, allowed by CheckDeviceRole, never required: a device process whose role
+// lacks them starts, and its tunnel activity waits in the outbox until they are granted. Kept apart from
+// DeviceFunctions so that a device process of an earlier release starts as long as they aren't granted.
+var TunnelActivityDeviceFunctions = []string{"ingest_tunnel_connections(jsonb)"}
+
+// DeviceMayStoreTunnelActivity reports whether the role db connects as may execute TunnelActivityDeviceFunctions
+// (false too when the database hasn't the functions yet).
+func DeviceMayStoreTunnelActivity(ctx context.Context, db *sqlx.DB) (bool, error) {
+	for _, f := range TunnelActivityDeviceFunctions {
+		var ok bool
+		if err := db.GetContext(ctx, &ok, `SELECT to_regprocedure($1) IS NOT NULL
+			AND has_function_privilege(current_user, to_regprocedure($1), 'EXECUTE')`, f); err != nil {
+			return false, fmt.Errorf("pg: check role: function %s: %w", f, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // CheckDeviceBilling returns an error unless the role db connects as may execute BillingDeviceFunctions.
 func CheckDeviceBilling(ctx context.Context, db *sqlx.DB) error {
 	return requireExecute(ctx, db, BillingDeviceFunctions)
@@ -128,6 +150,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	}
 	allowed := append(append([]string(nil), DeviceFunctions...), existingFunctions(ctx, db, MeteringDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, BillingDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, TunnelActivityDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

@@ -1,0 +1,50 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Summarise the organization's tunnel connections
+  operationId: TunnelActivitySummaryGet
+  description: >-
+    The connections to the organization's tunnels that started in the last `hours`, per outcome and per server, and
+    those active now. Needs the `auditlog` permission.
+  parameters:
+    - name: hours
+      in: query
+      schema:
+        type: integer
+        default: 24
+        minimum: 1
+        maximum: 720
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/TunnelActivitySummary.yaml
+    '400':
+      description: hours out of range
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The user lacks the auditlog permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: The server doesn't offer tunnel activity
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
