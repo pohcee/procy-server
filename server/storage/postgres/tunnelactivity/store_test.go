@@ -290,3 +290,14 @@ func TestFamiliarFromAuditedSignIns(t *testing.T) {
 	assert.True(t, *byKey["k2"].SourceFamiliar, "a's OIDC sign-in from the address")
 	assert.False(t, *byKey["k4"].SourceFamiliar, "only a failed, an old and another organization's sign-in")
 }
+
+func TestABadClientDocumentDoesntFailTheList(t *testing.T) {
+	d := setup(t)
+	mustExec(t, d.Owner, `UPDATE clients SET details = '{not json' WHERE tenant_id = 'a' AND id = 'c1'`)
+	es, _, err := pgta.New(d.App).List(ctxA(), ta.Filter{})
+	require.NoError(t, err)
+	require.NotEmpty(t, es)
+	for _, e := range es {
+		assert.Equal(t, "", e.ClientName)
+	}
+}

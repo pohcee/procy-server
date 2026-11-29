@@ -29,6 +29,17 @@ EXCEPTION WHEN invalid_text_representation OR data_exception THEN
 END
 $$;
 
+-- rport_doc: a stored client document (text) as jsonb, or NULL when it can't be read as jsonb: one bad document
+-- doesn't fail a whole list (as rport_admin_groups, migration 1100).
+CREATE FUNCTION rport_doc(doc text) RETURNS jsonb
+    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
+BEGIN
+    RETURN doc::jsonb;
+EXCEPTION WHEN invalid_text_representation OR data_exception THEN
+    RETURN NULL;
+END
+$$;
+
 -- The sources familiar to an organization: its API sessions by address, and its sign-ins in the audit log (password
 -- and OIDC, which outlive the sessions: those are deleted when they expire).
 CREATE INDEX api_sessions_tenant_ip ON api_sessions (tenant_id, rport_ip(ip_address), last_access_at);
@@ -105,7 +116,7 @@ BEGIN
         LIMIT least(greatest(coalesce(p_limit, 50), 1), 500) OFFSET greatest(coalesce(p_offset, 0), 0)
     )
     SELECT f.tenant_id, t.name, f.conn_key, f.node_id, f.client_id,
-           coalesce((SELECT r.details::jsonb ->> 'name' FROM client_records r
+           coalesce((SELECT rport_doc(r.details) ->> 'name' FROM client_records r
                      WHERE r.tenant_id = f.tenant_id AND r.id = f.client_id LIMIT 1), ''),
            f.tunnel_id, f.protocol, f.scheme, f.local_port, f.remote, host(f.source_ip), f.source_port, f.status,
            f.reason, f.attempts, f.started_at, f.ended_at, f.bytes_to_device, f.bytes_to_user, f.st,
@@ -135,7 +146,7 @@ BEGIN
                s.node_id AS nid, x.tun
         FROM client_sessions s
         JOIN tenants t ON t.id = s.tenant_id
-        JOIN LATERAL (SELECT y.details::jsonb AS doc FROM client_records y
+        JOIN LATERAL (SELECT rport_doc(y.details) AS doc FROM client_records y
                       WHERE y.tenant_id = s.tenant_id AND y.id = s.client_id LIMIT 1) r ON true
         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.doc -> 'tunnels') = 'array'
                                                      THEN r.doc -> 'tunnels' ELSE '[]'::jsonb END) AS x(tun)

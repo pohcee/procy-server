@@ -348,8 +348,9 @@ func (c *Coordinator) prune(ctx context.Context) {
 				string(tid), ConnectionEventRetention.Seconds()); err != nil {
 				return err
 			}
-			// tunnel activity (migration 1900)
-			_, err := tx.ExecContext(ctx, "DELETE FROM tunnel_connections WHERE tenant_id = $1 AND started_at < now() - make_interval(secs => $2)",
+			// tunnel activity (migration 1900): 30 days from the end; one still open (or lost) is kept 90 days from its
+			// start, the most ingest_tunnel_connections takes
+			_, err := tx.ExecContext(ctx, "DELETE FROM tunnel_connections WHERE tenant_id = $1 AND coalesce(ended_at, started_at + interval '60 days') < now() - make_interval(secs => $2)",
 				string(tid), tunnelactivity.Retention.Seconds())
 			return err
 		})

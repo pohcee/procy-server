@@ -57,13 +57,15 @@ $$;
 -- status ('allowed', 'denied' or 'failed'), started_at (RFC 3339) and, optional, node_id (up to 200), tunnel_id (up
 -- to 50), scheme (up to 50), remote (up to 300), reason (up to 200), local_port and source_port (0 to 65535),
 -- attempts (1 to 1000000000, default 1), ended_at (null or missing: still open), bytes_to_device and bytes_to_user
--- (0 to 2^60). started_at must be within the retention (30 days) and at most an hour ahead; ended_at at most an
--- hour ahead and not before started_at.
+-- (0 to 2^60). started_at must be within the last 90 days (a connection may stay open past the 30-day retention,
+-- which counts from its end) and at most an hour ahead; ended_at at most an hour ahead and not before started_at.
 --
--- Writes are upserts by (tenant_id, conn_key): a write updates the end, status, reason, attempts and bytes of a
--- connection that hasn't ended and was written by the same node_id, and changes nothing otherwise (reported
--- 'duplicate'), so a write without
--- ended_at never undoes one with it and shipping a write again changes nothing. No idempotency key is claimed
+-- Writes are upserts by (tenant_id, conn_key): a write updates the end, status (allowed to failed only), reason,
+-- attempts and bytes of a connection that hasn't ended and was written by the same node_id, and changes nothing
+-- otherwise (reported 'duplicate'), so a write without ended_at never undoes one with it and shipping a write again
+-- changes nothing. The node_id check guards against mixed-up keys, not against a hostile caller: node_id comes from
+-- the batch, and a compromised device process can write any device data (design, "blast radius"), tunnel
+-- activity included. No idempotency key is claimed
 -- (ingest_keys): the upsert is idempotent by itself, and the two writes of a connection must both apply.
 CREATE FUNCTION ingest_tunnel_connections(batch jsonb) RETURNS TABLE (out_key text, out_status text)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -90,8 +92,8 @@ BEGIN
                     RAISE EXCEPTION 'source_ip must be one address' USING ERRCODE = 'data_exception';
                 END IF;
                 v_started := rport_ingest_text(it, 'started_at', 40)::timestamptz;
-                IF v_started < now() - interval '30 days' OR v_started > now() + interval '1 hour' THEN
-                    RAISE EXCEPTION 'started_at must be within the last 30 days' USING ERRCODE = 'data_exception';
+                IF v_started < now() - interval '90 days' OR v_started > now() + interval '1 hour' THEN
+                    RAISE EXCEPTION 'started_at must be within the last 90 days' USING ERRCODE = 'data_exception';
                 END IF;
                 v_ended := NULL;
                 IF it ? 'ended_at' AND jsonb_typeof(it -> 'ended_at') <> 'null' THEN
@@ -116,10 +118,18 @@ BEGIN
                         rport_ingest_integer(it, 'attempts', 1, 1000000000, 1), v_started, v_ended,
                         rport_ingest_integer(it, 'bytes_to_device', 0, 1152921504606846976, 0),
                         rport_ingest_integer(it, 'bytes_to_user', 0, 1152921504606846976, 0))
+                -- only what an end can change: an allowed connection may fail, never turn into a denial; the
+                -- end is never before the stored start; byte counts and attempts only grow
                 ON CONFLICT (tenant_id, conn_key) DO UPDATE SET
-                    status = EXCLUDED.status, reason = EXCLUDED.reason, attempts = EXCLUDED.attempts,
-                    ended_at = EXCLUDED.ended_at, bytes_to_device = EXCLUDED.bytes_to_device,
-                    bytes_to_user = EXCLUDED.bytes_to_user
+                    status = CASE WHEN tunnel_connections.status = 'allowed' AND EXCLUDED.status = 'failed'
+                                  THEN 'failed' ELSE tunnel_connections.status END,
+                    reason = CASE WHEN tunnel_connections.status = 'allowed' AND EXCLUDED.status = 'failed'
+                                  THEN EXCLUDED.reason ELSE tunnel_connections.reason END,
+                    attempts = greatest(tunnel_connections.attempts, EXCLUDED.attempts),
+                    ended_at = CASE WHEN EXCLUDED.ended_at IS NULL THEN NULL
+                                    ELSE greatest(EXCLUDED.ended_at, tunnel_connections.started_at) END,
+                    bytes_to_device = greatest(tunnel_connections.bytes_to_device, EXCLUDED.bytes_to_device),
+                    bytes_to_user = greatest(tunnel_connections.bytes_to_user, EXCLUDED.bytes_to_user)
                 WHERE tunnel_connections.ended_at IS NULL AND tunnel_connections.node_id = EXCLUDED.node_id;
                 IF NOT FOUND THEN
                     out_status := 'duplicate';

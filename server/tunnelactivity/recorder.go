@@ -19,6 +19,10 @@ const (
 	DefaultFlushInterval = 2 * time.Second
 	DefaultQueueSize     = 10_000
 	DefaultMaxDenyGroups = 10_000
+	// MaxDenyGroupsPerTunnel bounds the groups of one tunnel in a window: further sources denied by the tunnel in
+	// that window are counted into one group of OverflowSource, so a flood of (spoofable, for UDP) sources against
+	// one tunnel neither fills the groups of every other tunnel nor goes unseen.
+	MaxDenyGroupsPerTunnel = 200
 	// writeBatch is the most connections per Writer.Write (ingest_tunnel_connections takes up to 1000).
 	writeBatch = 500
 	// warnEvery is the least time between two warnings about drops or failed writes.
@@ -58,6 +62,8 @@ type Recorder struct {
 
 	mu      sync.Mutex
 	denials map[denyKey]*Connection
+	// perTunnel counts the groups of each tunnel and window in denials
+	perTunnel map[denyKey]int
 
 	flushMu    sync.Mutex // one flush at a time; guards the fields below
 	retry      []Connection
@@ -92,10 +98,11 @@ func New(o Options) *Recorder {
 		node = node[:100]
 	}
 	return &Recorder{
-		opts:    o,
-		queue:   make(chan Connection, o.QueueSize),
-		prefix:  node + ":" + hex.EncodeToString(b) + ":",
-		denials: map[denyKey]*Connection{},
+		opts:      o,
+		queue:     make(chan Connection, o.QueueSize),
+		prefix:    node + ":" + hex.EncodeToString(b) + ":",
+		denials:   map[denyKey]*Connection{},
+		perTunnel: map[denyKey]int{},
 	}
 }
 
@@ -236,6 +243,7 @@ func (r *Recorder) endedDenials(final bool) []Connection {
 		if final || !now.Before(time.Unix(0, k.window).Add(DenyWindow)) {
 			out = append(out, *c)
 			delete(r.denials, k)
+			delete(r.perTunnel, denyKey{target: k.target, window: k.window})
 		}
 	}
 	return out
@@ -328,10 +336,22 @@ func (t *Tunnel) Deny(ip net.IP, reason string) {
 		c.EndedAt = &end
 		return
 	}
+	tk := denyKey{target: t.t, window: k.window}
+	if r.perTunnel[tk] >= MaxDenyGroupsPerTunnel {
+		k.ip, reason = OverflowSource, "acl: more sources than recorded one by one"
+		if c, ok := r.denials[k]; ok {
+			c.Attempts++
+			end := now
+			c.EndedAt = &end
+			return
+		}
+		ip = net.ParseIP(OverflowSource)
+	}
 	if len(r.denials) >= r.opts.MaxDenyGroups {
 		r.dropped.Add(1)
 		return
 	}
+	r.perTunnel[tk]++
 	c := t.connection(ip, 0, StatusDenied)
 	c.StartedAt = now
 	c.Reason = clip(reason)
@@ -339,6 +359,10 @@ func (t *Tunnel) Deny(ip net.IP, reason string) {
 	c.EndedAt = &end
 	r.denials[k] = &c
 }
+
+// OverflowSource is the source of the group that counts a tunnel's denied sources past MaxDenyGroupsPerTunnel in
+// a window.
+const OverflowSource = "0.0.0.0"
 
 // Conn is the handle of an open connection. A nil *Conn records nothing; only its first Fail or Close counts.
 type Conn struct {

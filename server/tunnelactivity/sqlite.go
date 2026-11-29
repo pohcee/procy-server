@@ -65,9 +65,15 @@ func (s *SQLiteStore) Write(ctx context.Context, cs []Connection) error {
 	return nil
 }
 
-// DeleteBefore deletes the connections of every tenant that started before t (the retention).
+// openKeptFor is how much longer than the retention a connection without an end is kept, counted from its start:
+// a connection may stay open for weeks. Lost ones (the process restarted) go after it too.
+const openKeptFor = 60 * 24 * time.Hour
+
+// DeleteBefore deletes the connections of every tenant that ended before t (the retention), and those without an
+// end that started openKeptFor before it.
 func (s *SQLiteStore) DeleteBefore(ctx context.Context, t time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM tunnel_connections WHERE started_at < ?", nanos(t))
+	res, err := s.db.ExecContext(ctx, "DELETE FROM tunnel_connections WHERE coalesce(ended_at, started_at + ?) < ?",
+		openKeptFor.Nanoseconds(), nanos(t))
 	if err != nil {
 		return 0, fmt.Errorf("tunnel activity: delete: %w", err)
 	}

@@ -193,6 +193,36 @@ func TestDenyGroupsAreBounded(t *testing.T) {
 	assert.Len(t, w.all(), 2)
 }
 
+func TestOneTunnelsFloodOfSourcesOverflowsIntoOneGroup(t *testing.T) {
+	w := &fakeWriter{}
+	r, clk := newTestRecorder(w, Options{})
+	flooded, other := r.Tunnel(target), r.Tunnel(Target{TenantID: "org-b", ClientID: "c9", TunnelID: "1"})
+	for i := 0; i < MaxDenyGroupsPerTunnel+300; i++ {
+		flooded.Deny(net.IPv4(198, 51, byte(i/256), byte(i%256)), "acl") //nolint:gosec // i < 65536
+	}
+	other.Deny(net.ParseIP("203.0.113.1"), "acl")
+	assert.Zero(t, r.dropped.Load(), "nothing dropped: the rest is counted in the overflow group")
+	clk.add(DenyWindow)
+	r.Flush(context.Background(), false)
+	var overflow *Connection
+	n := map[string]int{}
+	for _, c := range w.all() {
+		n[c.ClientID]++
+		if c.SourceIP == OverflowSource {
+			overflow = &c
+		}
+	}
+	assert.Equal(t, MaxDenyGroupsPerTunnel+1, n[target.ClientID], "one by one up to the limit, then the overflow group")
+	assert.Equal(t, 1, n["c9"], "the other tunnel's denial is recorded")
+	require.NotNil(t, overflow)
+	assert.Equal(t, 300, overflow.Attempts)
+
+	// the next window starts over
+	flooded.Deny(net.ParseIP("203.0.113.50"), "acl")
+	r.Flush(context.Background(), true)
+	assert.Equal(t, "203.0.113.50", w.all()[len(w.all())-1].SourceIP)
+}
+
 func TestFullQueueDrops(t *testing.T) {
 	w := &fakeWriter{}
 	r, _ := newTestRecorder(w, Options{QueueSize: 3})

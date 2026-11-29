@@ -152,7 +152,7 @@ func (s *Store) List(ctx context.Context, f ta.Filter) ([]ta.Entry, int64, error
 		q := `SELECT c.conn_key, c.node_id, c.client_id, c.tunnel_id, c.protocol, c.scheme, c.local_port, c.remote,
 			host(c.source_ip) AS source_ip, c.source_port, c.status, c.reason, c.attempts, c.started_at, c.ended_at,
 			c.bytes_to_device, c.bytes_to_user, ` + stateExpr + ` AS state,
-			coalesce((SELECT r.details::jsonb ->> 'name' FROM client_records r
+			coalesce((SELECT rport_doc(r.details) ->> 'name' FROM client_records r
 			          WHERE r.tenant_id = c.tenant_id AND r.id = c.client_id LIMIT 1), '') AS client_name,
 			` + familiarExpr + ` AS source_familiar` + from + w +
 			fmt.Sprintf(" ORDER BY c.started_at DESC, c.id DESC LIMIT %d OFFSET %d", limit, offset)

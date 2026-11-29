@@ -96,6 +96,38 @@ func TestIngestTunnelConnectionsUpserts(t *testing.T) {
 		tunnelConn("key", "app/open", "conn_key", "app"))))
 }
 
+func TestIngestTunnelConnectionsEndsChangeOnlyTheEnd(t *testing.T) {
+	d := pgtest.New(t, "a")
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	in := func(items ...map[string]any) []string {
+		t.Helper()
+		return statuses(ingest(t, d.Device, "ingest_tunnel_connections", items...))
+	}
+	require.Equal(t, []string{"applied"}, in(tunnelConn("started_at", start, "bytes_to_device", 50)))
+	// an end claiming an earlier start, a denial, fewer bytes: the end is kept at the stored start at the earliest,
+	// the status stays allowed, the bytes don't shrink
+	early := start.Add(-30 * time.Minute)
+	assert.Equal(t, []string{"applied"}, in(tunnelConn("key", "n:1/end", "started_at", early, "ended_at", early.Add(time.Minute),
+		"status", "denied", "bytes_to_device", 0, "bytes_to_user", 7)))
+	r := tunnelRowOf(t, d, "a", "n:1")
+	assert.Equal(t, "allowed", r.Status)
+	require.NotNil(t, r.EndedAt)
+	assert.True(t, r.EndedAt.Equal(start), "never before the stored start")
+	assert.EqualValues(t, 50, r.BytesToDevice)
+	assert.EqualValues(t, 7, r.BytesToUser)
+
+	// an open connection may fail
+	require.Equal(t, []string{"applied", "applied"}, in(tunnelConn("key", "n:2/open", "conn_key", "n:2"),
+		tunnelConn("key", "n:2/end", "conn_key", "n:2", "status", "failed", "reason", "device unreachable", "ended_at", time.Now().UTC())))
+	assert.Equal(t, "failed", tunnelRowOf(t, d, "a", "n:2").Status)
+
+	// a connection open for 40 days can still be ended
+	long := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	assert.Equal(t, []string{"applied", "applied"}, in(tunnelConn("key", "n:3/open", "conn_key", "n:3", "started_at", long),
+		tunnelConn("key", "n:3/end", "conn_key", "n:3", "started_at", long, "ended_at", time.Now().UTC())))
+	assert.NotNil(t, tunnelRowOf(t, d, "a", "n:3").EndedAt)
+}
+
 func TestIngestTunnelConnectionsRejectsInvalidItems(t *testing.T) {
 	d := pgtest.New(t, "a")
 	exec(t, d.Owner, "INSERT INTO tenants (id, status) VALUES ('s', 'suspended')")
@@ -119,7 +151,7 @@ func TestIngestTunnelConnectionsRejectsInvalidItems(t *testing.T) {
 		tunnelConn("bytes_to_user", -5),
 		tunnelConn("bytes_to_device", 1e30),
 		tunnelConn("started_at", "not a time"),
-		tunnelConn("started_at", now.Add(-31*24*time.Hour)),
+		tunnelConn("started_at", now.Add(-91*24*time.Hour)),
 		tunnelConn("started_at", now.Add(2*time.Hour)),
 		tunnelConn("started_at", "infinity"),
 		tunnelConn("ended_at", now.Add(-time.Hour)), // before started_at

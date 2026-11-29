@@ -297,23 +297,33 @@ func (tp *InternalTunnelProxy) SetACL(acl *TunnelACL) {
 	tp.acl.Store(acl)
 }
 
-// record records the TCP connection r came on, with the client's address ip and whether the ACL let it in, when it
-// is the connection's first request.
+// record records request r on the TCP connection it came on, from the client's address ip, as the ACL decided.
+// Every denied request counts as a denied attempt (the recorder groups them per source and minute). An allowed
+// request opens a record for its source unless the connection's current record is of the same source: a connection
+// can carry the requests of several users (a pooling or HTTP/2 proxy in front), so a new source ends the current
+// record and opens one of its own.
 func (tp *InternalTunnelProxy) record(r *http.Request, ip net.IP, allowed bool) {
 	pc, _ := r.Context().Value(proxyConnKey{}).(*proxyConn)
-	if pc == nil || ip == nil || !pc.decided.CompareAndSwap(false, true) {
+	if pc == nil || ip == nil {
 		return
 	}
 	if !allowed {
 		tp.activity.Deny(ip, "acl")
 		return
 	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if pc.closed || (pc.rec != nil && pc.src.Equal(ip)) {
+		return
+	}
+	pc.endLocked()
 	// the peer's port, unless the address came from X-Forwarded-For
 	port := 0
 	if host, p, err := net.SplitHostPort(r.RemoteAddr); err == nil && net.ParseIP(host).Equal(ip) {
 		port, _ = strconv.Atoi(p)
 	}
-	pc.rec.Store(tp.activity.Open(ip, port))
+	pc.rec, pc.src = tp.activity.Open(ip, port), ip
+	pc.readAt, pc.writtenAt = pc.read.Load(), pc.written.Load()
 }
 
 type proxyConnKey struct{}
@@ -360,9 +370,12 @@ func (l proxyListener) Accept() (net.Conn, error) {
 type proxyConn struct {
 	net.Conn
 	read, written atomic.Int64
-	decided       atomic.Bool
-	rec           atomic.Pointer[tunnelactivity.Conn]
-	closeOnce     sync.Once
+
+	mu                sync.Mutex
+	rec               *tunnelactivity.Conn // the current source's record; nil: none yet
+	src               net.IP
+	readAt, writtenAt int64 // the byte counts when rec was opened
+	closed            bool
 }
 
 func (c *proxyConn) Read(p []byte) (int, error) {
@@ -377,10 +390,22 @@ func (c *proxyConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// endLocked ends the current record with the bytes since it was opened (read: toward the device).
+func (c *proxyConn) endLocked() {
+	if c.rec == nil {
+		return
+	}
+	c.rec.Close(c.read.Load()-c.readAt, c.written.Load()-c.writtenAt)
+	c.rec = nil
+}
+
 func (c *proxyConn) Close() error {
 	err := c.Conn.Close()
-	c.closeOnce.Do(func() {
-		c.rec.Load().Close(c.read.Load(), c.written.Load())
-	})
+	c.mu.Lock()
+	if !c.closed {
+		c.closed = true
+		c.endLocked()
+	}
+	c.mu.Unlock()
 	return err
 }

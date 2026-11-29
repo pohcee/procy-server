@@ -108,3 +108,31 @@ func TestSQLiteStore(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
 }
+
+func TestSQLiteRetentionKeepsLongOpenConnections(t *testing.T) {
+	now := time.Now().UTC()
+	s := newSQLiteStore(t, now.Add(-100*24*time.Hour))
+	ctx := tenant.WithID(context.Background(), "default")
+	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	c := func(key string, started time.Duration, ended *time.Time) Connection {
+		return Connection{Key: key, TenantID: "default", ClientID: "c1", Protocol: ProtocolTCP, SourceIP: "203.0.113.7",
+			Status: StatusAllowed, Attempts: 1, StartedAt: now.Add(-started), EndedAt: ended}
+	}
+	day := 24 * time.Hour
+	require.NoError(t, s.Write(ctx, []Connection{
+		c("open-40d", 40*day, nil),              // open for 40 days: kept
+		c("ended-recently", 40*day, at(day)),    // started 40 days ago, ended yesterday: kept
+		c("ended-long-ago", 40*day, at(35*day)), // gone
+		c("open-95d", 95*day, nil),              // without an end for longer than 90 days: gone
+	}))
+	n, err := s.DeleteBefore(context.Background(), now.Add(-Retention))
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, n)
+	es, _, err := s.List(ctx, Filter{})
+	require.NoError(t, err)
+	var keys []string
+	for _, e := range es {
+		keys = append(keys, e.Key)
+	}
+	assert.ElementsMatch(t, []string{"open-40d", "ended-recently"}, keys)
+}

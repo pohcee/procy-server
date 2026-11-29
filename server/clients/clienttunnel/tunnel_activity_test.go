@@ -266,7 +266,7 @@ func TestUDPRecordsFlows(t *testing.T) {
 	assert.Equal(t, 1, deniedRows)
 }
 
-func TestProxyRecordsEachConnectionWithItsFirstDecision(t *testing.T) {
+func TestProxyRecordsEachConnectionAndItsDenials(t *testing.T) {
 	rec, w, act := newActivity()
 	acl, err := ParseTunnelACL("127.0.0.1")
 	require.NoError(t, err)
@@ -285,7 +285,7 @@ func TestProxyRecordsEachConnectionWithItsFirstDecision(t *testing.T) {
 		req.RemoteAddr = remote
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
-		// a second request on the same connection doesn't record again
+		// a second request of the same source on the same connection opens no second record (denials count)
 		h.ServeHTTP(httptest.NewRecorder(), req)
 		return pc, rr.Code
 	}
@@ -315,7 +315,45 @@ func TestProxyRecordsEachConnectionWithItsFirstDecision(t *testing.T) {
 	assert.EqualValues(t, 4000, a.BytesToUser)
 	d := byStatus[tunnelactivity.StatusDenied]
 	assert.Equal(t, "198.51.100.7", d.SourceIP)
-	assert.Equal(t, 1, d.Attempts)
+	assert.Equal(t, 2, d.Attempts, "both denied requests")
+}
+
+func TestProxyConnectionOfSeveralSources(t *testing.T) {
+	rec, w, act := newActivity()
+	acl, err := ParseTunnelACL("203.0.113.0/24")
+	require.NoError(t, err)
+	tp := &InternalTunnelProxy{Logger: logger.NewLogger("proxy-activity-test", logger.LogOutput{File: os.Stdout}, logger.LogLevelError)}
+	tp.SetACL(acl)
+	tp.SetActivity(act)
+	h := tp.handleACL(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	a, b := net.Pipe()
+	defer b.Close()
+	pc := &proxyConn{Conn: a}
+	ctx := withProxyConn(context.Background(), pc)
+	send := func(remote string) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		req.RemoteAddr = remote
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	// a pooled connection: denied first, then two users one after the other
+	send("198.51.100.7:1")
+	send("203.0.113.5:2")
+	pc.read.Add(10)
+	send("203.0.113.5:2")
+	send("203.0.113.6:3")
+	pc.read.Add(5)
+	_ = pc.Close()
+	got := w.ended(rec)
+	bySource := map[string]tunnelactivity.Connection{}
+	for _, c := range got {
+		bySource[c.SourceIP] = c
+	}
+	require.Len(t, bySource, 3)
+	assert.Equal(t, tunnelactivity.StatusDenied, bySource["198.51.100.7"].Status)
+	assert.Equal(t, tunnelactivity.StatusAllowed, bySource["203.0.113.5"].Status, "allowed after a denial on the same connection")
+	assert.EqualValues(t, 10, bySource["203.0.113.5"].BytesToDevice)
+	assert.Equal(t, tunnelactivity.StatusAllowed, bySource["203.0.113.6"].Status)
+	assert.EqualValues(t, 5, bySource["203.0.113.6"].BytesToDevice, "bytes since its record opened")
 }
 
 func TestProxyWithoutACLRecordsToo(t *testing.T) {
