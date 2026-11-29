@@ -25,7 +25,7 @@ The server that holds a tunnel records each attempt to use it:
 Each entry has:
 
 | Field | Meaning |
-|---|---|
+| --- | --- |
 | `id` | the entry's id |
 | `client_id`, `client_name` | the device (`client_name` is empty when it isn't known) |
 | `tunnel_id`, `scheme`, `protocol` | the tunnel, its service (ssh, rdp, ...) and `tcp`, `udp` or `proxy` |
