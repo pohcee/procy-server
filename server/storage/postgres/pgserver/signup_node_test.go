@@ -753,3 +753,25 @@ func TestSignupWithoutBilling(t *testing.T) {
 	assert.Nil(t, data(t, out)["plan"])
 	assert.Equal(t, false, data(t, out)["checkout_required"])
 }
+
+// With [signup] on, an administrator's invitation emails the login (an email address), never with its password.
+func TestNodeInviteEmailsTheLogin(t *testing.T) {
+	h, sink := startSignupNode(t, "")
+	bob := h.login(t, "bob")
+	code, out := h.do(t, http.MethodPost, "/organization/members", bob, map[string]any{"username": "dee@example.com", "groups": []string{"Administrators"}})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	data := out["data"].(map[string]any)
+	assert.Equal(t, true, data["notified"])
+	m := sink.last(t, "dee@example.com")
+	assert.Equal(t, "You were added to b", m.subject)
+	assert.Contains(t, m.body, "bob added you to the organization \"b\" as an administrator")
+	assert.Contains(t, m.body, "https://ui.example/auth")
+	assert.NotContains(t, m.body, data["password"].(string), "the password is never emailed")
+
+	// a login that isn't an email address gets none
+	n := len(sink.all())
+	code, out = h.do(t, http.MethodPost, "/organization/members", bob, map[string]any{"username": "kiosk", "groups": []string{"Viewers"}})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	assert.Equal(t, false, out["data"].(map[string]any)["notified"])
+	assert.Len(t, sink.all(), n)
+}
