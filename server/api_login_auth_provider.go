@@ -20,6 +20,22 @@ type AuthProviderInfo struct {
 	MaxTokenLifetime  int    `json:"max_token_lifetime"`
 	// OIDC is set when [oidc] sign-in is enabled: what the login page shows (no secrets).
 	OIDC *oidcProviderInfo `json:"oidc,omitempty"`
+	// Analytics is set when api.gtm_container_id is: the UI loads Google Tag Manager on its public pages only,
+	// behind a consent banner. Absent (the default): no analytics.
+	Analytics *analyticsInfo `json:"analytics,omitempty"`
+}
+
+// analyticsInfo is the analytics configuration of the web UI's public pages (no secrets: the container ID is in
+// every page that loads it).
+type analyticsInfo struct {
+	GTMContainerID string `json:"gtm_container_id"`
+}
+
+func (al *APIListener) analyticsInfo() *analyticsInfo {
+	if al.config.API.GTMContainerID == "" {
+		return nil
+	}
+	return &analyticsInfo{GTMContainerID: al.config.API.GTMContainerID}
 }
 
 // AuthSettings contains the auth info to be used by a regular web app
@@ -47,6 +63,7 @@ func (al *APIListener) handleGetAuthProvider(w http.ResponseWriter, _ *http.Requ
 			SettingsURI:       routes.AllRoutesPrefix + routes.AuthRoutesPrefix + routes.AuthSettingsRoute,
 			DeviceSettingsURI: routes.AllRoutesPrefix + routes.AuthRoutesPrefix + routes.AuthDeviceSettingsRoute,
 			MaxTokenLifetime:  maxTokenLifetime,
+			Analytics:         al.analyticsInfo(),
 		}
 		response = api.NewSuccessPayload(OAuthProvider)
 	} else {
@@ -55,6 +72,7 @@ func (al *APIListener) handleGetAuthProvider(w http.ResponseWriter, _ *http.Requ
 			SettingsURI:      "",
 			MaxTokenLifetime: maxTokenLifetime,
 			OIDC:             al.oidcInfo(),
+			Analytics:        al.analyticsInfo(),
 		}
 		response = api.NewSuccessPayload(builtInAuthProvider)
 	}

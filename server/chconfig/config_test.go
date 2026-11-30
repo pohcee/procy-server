@@ -836,6 +836,30 @@ func TestShouldConvertHourOrDayStringToDuration(t *testing.T) {
 	}
 }
 
+func TestParseAndValidateGTMContainerID(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		wantErr  bool
+	}{
+		{in: "", want: ""},
+		{in: "GTM-W5KPHR34", want: "GTM-W5KPHR34"},
+		{in: "  GTM-ABC1234 ", want: "GTM-ABC1234"},
+		{in: "G-ABC1234", wantErr: true},
+		{in: "gtm-abc1234", wantErr: true},
+		{in: "GTM-ABC1234<script>", wantErr: true},
+		{in: "GTM-", wantErr: true},
+	} {
+		c := APIConfig{GTMContainerID: tc.in}
+		err := c.parseAndValidateGTMContainerID()
+		if tc.wantErr {
+			assert.Error(t, err, tc.in)
+			continue
+		}
+		require.NoError(t, err, tc.in)
+		assert.Equal(t, tc.want, c.GTMContainerID)
+	}
+}
+
 func TestParseAndValidateCORS(t *testing.T) {
 	input := []string{
 		// ok
