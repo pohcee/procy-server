@@ -159,6 +159,8 @@ type APIListener struct {
 	uploads *uploads.Handler
 	// operatorAPI serves the operator routes; nil without APIListenerOptions.Operator
 	operatorAPI *operator.Handler
+	// notifier emails the logins added or invited to an organization (the signup mailer); nil without [signup]
+	notifier membership.Notifier
 	// memberships: logins in several organizations; nil without APIListenerOptions.Memberships (standalone)
 	memberships membership.Service
 	// usage reads the usage for GET /usage; nil: metering off
@@ -372,7 +374,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
 		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
-			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil})
+			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup)})
 	}
 
 	logGroupPermissionsNotice(userService, a.Logger)
@@ -844,5 +846,15 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 	}
 	al.signupAPI = signup.NewHandler(o.Signup, al.responder(), al.getUserModelForAuth)
 	al.signup = o.Signup
+	al.notifier = notifierOf(o.Signup)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil
+}
+
+// notifierOf returns the signup service as the notifier of added and invited logins; nil without [signup] (no
+// mailer and no public address for the links).
+func notifierOf(s *signup.Service) membership.Notifier {
+	if s == nil {
+		return nil
+	}
+	return s
 }

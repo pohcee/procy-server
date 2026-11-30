@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,7 +14,9 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -625,6 +628,8 @@ func (h *Handler) resendInvitation(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	inv.Notified = h.notify(r.Context(), membership.Notice{Organization: inv.Organization, Login: inv.Username,
+		Kind: membership.NoticeInvitation, Administrator: slices.Contains(inv.Groups, users.Administrators)})
 	h.respond.JSON(w, http.StatusOK, api.NewSuccessPayload(inv))
 }
 

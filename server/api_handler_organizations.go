@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gorilla/mux"
 
@@ -197,6 +198,12 @@ func (al *APIListener) handleInviteMember(w http.ResponseWriter, req *http.Reque
 		WithHTTPRequest(req).
 		WithID(in.Username).
 		Save()
+	if al.notifier != nil {
+		tid, _ := tenant.FromContext(req.Context())
+		// a failed email doesn't undo the invitation: the signup mailer logs it, and the answer says it wasn't sent
+		invited.Notified, _ = al.notifier.NotifyAdded(req.Context(), membership.Notice{Organization: string(tid), Login: in.Username,
+			InvitedBy: by.Username, Kind: membership.KindOf(invited), Administrator: slices.Contains(in.Groups, users.Administrators)})
+	}
 	al.writeJSONResponse(w, http.StatusCreated, api.NewSuccessPayload(invited))
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -44,6 +45,8 @@ type Options struct {
 	OIDCEnabled bool
 	// Signup: [signup] is enabled (the overview counts the signups awaiting approval).
 	Signup bool
+	// Notifier, when set, emails the logins an operator adds or invites (and re-invites).
+	Notifier membership.Notifier
 }
 
 // Handler serves the operator API.
@@ -57,12 +60,13 @@ type Handler struct {
 	mounts      []func(r *mux.Router)
 	oidcEnabled bool
 	signup      bool
+	notifier    membership.Notifier
 }
 
 // NewHandler returns the operator API handler.
 func NewHandler(o Options) *Handler {
 	return &Handler{svc: o.Service, usage: o.Usage, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
-		oidcEnabled: o.OIDCEnabled, signup: o.Signup}
+		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier}
 }
 
 // Mount registers the operator routes on r, a router for RoutePrefix behind authentication.
@@ -219,7 +223,22 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	if !a.Joined {
+		// the operator adding itself needs no email
+		kind := membership.KindOf(&membership.Invited{NewAccount: a.NewAccount, Password: a.Password, Pending: a.Pending})
+		a.Notified = h.notify(r.Context(), membership.Notice{Organization: a.Organization, Login: a.Username, Kind: kind, Administrator: true})
+	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
+}
+
+// notify emails n through the notifier, if any, and reports whether it was sent. A failure is the notifier's to
+// log: the change it is about is made.
+func (h *Handler) notify(ctx context.Context, n membership.Notice) bool {
+	if h.notifier == nil {
+		return false
+	}
+	sent, _ := h.notifier.NotifyAdded(ctx, n)
+	return sent
 }
 
 func (h *Handler) members(w http.ResponseWriter, r *http.Request) {

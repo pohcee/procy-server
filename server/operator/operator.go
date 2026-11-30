@@ -92,6 +92,8 @@ type Admin struct {
 	Pending         bool   `json:"pending"`
 	// Joined: an existing account that became a member at once (an operator adding itself), not invited.
 	Joined bool `json:"joined,omitempty"`
+	// Notified: an email told the login (with [signup] mail set up and an email-address login).
+	Notified bool `json:"notified"`
 	// NoPassword: the new login has no password; it signs in through OIDC only (operators, and organizations that
 	// require OIDC, with [oidc] enabled).
 	NoPassword bool `json:"no_password,omitempty"`
@@ -169,6 +171,8 @@ type Invitation struct {
 	Groups           []string  `json:"groups"`
 	InvitedBy        string    `json:"invited_by"`
 	CreatedAt        time.Time `json:"created_at"`
+	// Notified: a resend emailed the invitee (with [signup] mail set up and an email-address login).
+	Notified bool `json:"notified,omitempty"`
 }
 
 // Activity log sources.

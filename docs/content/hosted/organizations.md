@@ -57,7 +57,9 @@ What happens next depends on whether the address already has a Procy account:
 - **Existing account.** The person gets an invitation. They become a member when they accept it. Until then it's
   listed under **Pending invitations** on the Users page, where you can withdraw it.
 
-Procy doesn't email invitations. Tell the person to sign in at [procy.sh](https://procy.sh).
+Procy emails the person when the login is an email address: a new member gets a "You were added to …" email
+that says how to sign in (never a password), and an existing account gets an "Invitation to join …" email with a
+link to its Invitations page. The dialog says whether the email went out; if it didn't, tell them yourself.
 
 ### Accept an invitation
 

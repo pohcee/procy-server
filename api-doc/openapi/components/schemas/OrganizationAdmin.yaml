@@ -25,3 +25,8 @@ properties:
     description: >-
       True when the new login got no password: with `[oidc]` enabled, platform operators and administrators of
       organizations that require OIDC sign in through OIDC only
+  notified:
+    type: boolean
+    description: >-
+      True when an email told the login it was added or invited (with `[signup]` mail set up and a login that is an
+      email address). The addition stands either way.

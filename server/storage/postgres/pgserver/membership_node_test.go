@@ -71,7 +71,7 @@ func TestNodeAccountInTwoOrganizations(t *testing.T) {
 	code, out = h.do(t, http.MethodPost, "/organization/members", bob, map[string]any{"username": "alice", "groups": []string{"Viewers"},
 		"two_fa_send_to": "attacker@example.com"})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true}, out["data"])
+	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true, "notified": false}, out["data"])
 	code, out = h.do(t, http.MethodGet, "/organization/invitations", bob, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	require.Len(t, out["data"], 1)
@@ -321,7 +321,7 @@ func TestNodeInviteNewLoginAndSuspendedOrganization(t *testing.T) {
 	// the operator adds an existing account as an admin: an invitation, no password; it keeps its own
 	code, out = h.do(t, http.MethodPost, "/operator/organizations/b/admins", op, map[string]any{"username": "alice"})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true}, out["data"])
+	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true, "notified": false}, out["data"])
 	code, out = h.do(t, http.MethodPost, "/operator/organizations/b/admins", op, map[string]any{"username": "dave@example.com"})
 	assert.Equal(t, http.StatusConflict, code, "a member already: %s", out["_raw"])
 }

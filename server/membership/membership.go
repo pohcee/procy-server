@@ -51,6 +51,8 @@ type Invited struct {
 	// Pending is true for an existing account: it becomes a member when its owner accepts the invitation
 	// (POST /me/invitations/{organization}).
 	Pending bool `json:"pending"`
+	// Notified: an email told the login (Notifier; never when the login isn't an email address or no mail is set up).
+	Notified bool `json:"notified"`
 }
 
 // MyInvitation is a pending invitation of the current login into an organization.

@@ -17,3 +17,8 @@ properties:
   pending:
     type: boolean
     description: True for an existing account; it becomes a member when its owner accepts the invitation
+  notified:
+    type: boolean
+    description: >-
+      True when an email told the login it was added or invited (with `[signup]` mail set up and a login that is an
+      email address). The addition stands either way.
