@@ -30,8 +30,9 @@ type Store struct {
 }
 
 var (
-	_ clientsauth.Provider = (*Store)(nil)
-	_ clientsauth.Verifier = (*Store)(nil)
+	_ clientsauth.Provider       = (*Store)(nil)
+	_ clientsauth.Verifier       = (*Store)(nil)
+	_ clientsauth.PasswordSetter = (*Store)(nil)
 )
 
 // New returns a Store on db (migrated).
@@ -193,6 +194,34 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("client auth: delete %q: %w", id, err)
 	}
 	return nil
+}
+
+// SetPassword replaces the password of the credentials id in the context's tenant with its argon2id hash and returns
+// false when the tenant has no such credentials. A device connected with the old password stays connected; its next
+// login is checked against the new hash.
+func (s *Store) SetPassword(ctx context.Context, id, password string) (bool, error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	hash, err := clientsauth.HashPassword(password)
+	if err != nil {
+		return false, err
+	}
+	updated := false
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE clients_auth SET password = $1 WHERE tenant_id = $2 AND id = $3", hash, string(tid), id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		updated = n == 1
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("client auth: set password %q: %w", id, err)
+	}
+	return updated, nil
 }
 
 // Verify reports whether password is the one of the credentials id in the context's tenant. A password stored

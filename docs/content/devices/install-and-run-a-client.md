@@ -49,6 +49,14 @@ few seconds later the device shows up on the **Devices** page.
 The command contains a code that works once and expires after an hour. For a new code, open **Settings → Client
 access**, find the device's ID and choose **Install client** in its actions menu.
 
+On hosted Procy, and any server on Postgres, the password is stored only as a hash, so it can't be shown again once
+the **Add device** dialog is closed. **Install client** then offers **Generate a new password**: it replaces the
+credential's password with a new one, shows it once and creates the install command with it. A device already
+using the old password stays connected until its next login (a reconnect or a restart), then stops connecting until
+you reinstall the client with the new command or put the new password in its `auth` setting. The
+[API](/docs/self-hosting/client-authentication/#manage-credentials-through-the-api) does the same with
+`POST /clients-auth/{id}/password`.
+
 {{< hint type=note >}}
 Each set of credentials is meant for one device. To add another device, choose **Add device** again.
 {{< /hint >}}

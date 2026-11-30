@@ -68,6 +68,7 @@ GET /api/v1/clients-auth
 GET /api/v1/clients-auth/{client_auth_id}
 POST /api/v1/clients-auth
 DELETE /api/v1/clients-auth/{client_auth_id}
+POST /api/v1/clients-auth/{client_auth_id}/password
 GET /api/v1/notification-logs
 GET /api/v1/notification-logs/{notification_id}
 - /api/v1

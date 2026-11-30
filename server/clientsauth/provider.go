@@ -23,3 +23,12 @@ type Provider interface {
 	// Source returns a provider source
 	Source() enums.ProviderSource
 }
+
+// PasswordSetter is a Provider that can give existing credentials a new password. It stores the password its own
+// way (a Verifier stores its hash). A device connected with the old password stays connected: the new one is
+// checked at its next login.
+type PasswordSetter interface {
+	// SetPassword replaces the password of the credentials id in the context's tenant and returns true, or false
+	// when there are no such credentials.
+	SetPassword(ctx context.Context, id, password string) (bool, error)
+}

@@ -112,7 +112,7 @@ passwords, so clients carry on without changes.
 
 ## Manage credentials through the API
 
-The `/clients-auth` endpoint of the [API](/docs/api/) lists, adds and deletes credentials (administrators only). It
+The `/clients-auth` endpoint of the [API](/docs/api/) lists, adds and deletes credentials and sets new passwords (administrators only). It
 isn't available with a single credential.
 
 List the credentials (standalone servers show the passwords, Postgres servers don't):
@@ -131,6 +131,23 @@ curl -X POST https://procy.example.com/api/v1/clients-auth \
 ```
 
 Ids and passwords need at least 3 characters. The API supports filtering and pagination.
+
+Give an existing credential a new password (an empty body, or `{}`, makes the server generate one; or send
+`{"password": "<NEW_PASSWORD>"}`). The response carries the new password, once:
+
+```shell
+curl -X POST https://procy.example.com/api/v1/clients-auth/client4/password \
+  -u admin:$PASSWORD
+```
+
+```json
+{"data": {"id": "client4", "password": "<NEW_PASSWORD>"}}
+```
+
+The new password replaces the old one, which is how you get a password to show again on Postgres, where the old one
+can't be read. A device connected with the old password stays connected, but the server refuses the old password at
+the device's next login (a reconnect or a restart), so update the device's `auth` setting or reinstall the client with
+the new password. An unknown id gets HTTP 404. The change is recorded in the audit log, without the password.
 
 If a third-party tool writes the file or the table directly, turn the API's write access off in `[server]`; writes then
 get HTTP 403:

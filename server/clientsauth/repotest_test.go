@@ -24,3 +24,10 @@ func TestDatabaseProviderContract(t *testing.T) {
 		return clientsauth.NewDatabaseProvider(db, "clients_auth")
 	}, repotest.ClientAuthOptions{OnlyTenant: tenant.Default})
 }
+
+// The auth file serves only the default tenant.
+func TestFileProviderContract(t *testing.T) {
+	repotest.ClientAuth(t, func(t *testing.T) clientsauth.Provider {
+		return clientsauth.NewMockFileProvider(nil, t)
+	}, repotest.ClientAuthOptions{OnlyTenant: tenant.Default})
+}
