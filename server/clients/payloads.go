@@ -1,6 +1,8 @@
 package clients
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,11 +59,13 @@ func ConvertToClientsPayload(clientsList []*clientdata.CalculatedClient, fields 
 	return r
 }
 
+// ConvertToClientPayload returns the requested fields of client. The payload holds copies taken under the client's
+// lock, never pointers into the client: it is encoded after the lock is released, while the client may change (a
+// cache refresh merging the user groups, the client reporting).
 func ConvertToClientPayload(client *clientdata.CalculatedClient, fields []query.FieldsOption) ClientPayload { //nolint:gocyclo
 	requestedFields := query.RequestedFields(fields, "clients")
 	p := ClientPayload{}
 
-	//Source Fellows change
 	client.GetLock().RLock()
 	defer client.GetLock().RUnlock()
 
@@ -72,83 +76,80 @@ func ConvertToClientPayload(client *clientdata.CalculatedClient, fields []query.
 
 		switch field {
 		case "id":
-			id := client.ID
-			p.ID = &id
+			p.ID = ptr(client.ID)
 		case "name":
-			name := client.Name
-			p.Name = &name
+			p.Name = ptr(client.Name)
 		case "os":
-			val := strings.Clone(client.OS)
-			p.OS = &val
+			p.OS = ptr(strings.Clone(client.OS))
 		case "os_arch":
-			p.OSArch = &client.OSArch
+			p.OSArch = ptr(client.OSArch)
 		case "os_family":
-			p.OSFamily = &client.OSFamily
+			p.OSFamily = ptr(client.OSFamily)
 		case "os_kernel":
-			p.OSKernel = &client.OSKernel
+			p.OSKernel = ptr(client.OSKernel)
 		case "hostname":
-			val := client.Hostname
-			p.Hostname = &val
+			p.Hostname = ptr(client.Hostname)
 		case "ipv4":
-			p.IPv4 = &client.IPv4
+			p.IPv4 = ptr(slices.Clone(client.IPv4))
 		case "ipv6":
-			p.IPv6 = &client.IPv6
+			p.IPv6 = ptr(slices.Clone(client.IPv6))
 		case "tags":
-			p.Tags = &client.Tags
+			p.Tags = ptr(slices.Clone(client.Tags))
 		case "labels":
-			p.Labels = &client.Labels
+			p.Labels = ptr(maps.Clone(client.Labels))
 		case "version":
-			p.Version = &client.Version
+			p.Version = ptr(client.Version)
 		case "address":
-			p.Address = &client.Address
+			p.Address = ptr(client.Address)
 		case "connected_host":
-			p.ConnectedHost = &client.ConnectedHost
+			p.ConnectedHost = ptr(client.ConnectedHost)
 		case "tunnels":
-			p.Tunnels = &client.Tunnels
+			p.Tunnels = ptr(slices.Clone(client.Tunnels))
 		case "disconnected_at":
-			disconnectedAt := client.DisconnectedAt
-			p.DisconnectedAt = &disconnectedAt
+			p.DisconnectedAt = ptr(client.DisconnectedAt)
 		case "last_heartbeat_at":
-			lastHeartbeatAt := client.LastHeartbeatAt
-			p.LastHeartbeatAt = &lastHeartbeatAt
+			p.LastHeartbeatAt = ptr(client.LastHeartbeatAt)
 		case "client_auth_id":
-			p.ClientAuthID = &client.ClientAuthID
+			p.ClientAuthID = ptr(client.ClientAuthID)
 		case "os_full_name":
-			p.OSFullName = &client.OSFullName
+			p.OSFullName = ptr(client.OSFullName)
 		case "os_version":
-			p.OSVersion = &client.OSVersion
+			p.OSVersion = ptr(client.OSVersion)
 		case "os_virtualization_system":
-			p.OSVirtualizationSystem = &client.OSVirtualizationSystem
+			p.OSVirtualizationSystem = ptr(client.OSVirtualizationSystem)
 		case "os_virtualization_role":
-			p.OSVirtualizationRole = &client.OSVirtualizationRole
+			p.OSVirtualizationRole = ptr(client.OSVirtualizationRole)
 		case "cpu_family":
-			p.CPUFamily = &client.CPUFamily
+			p.CPUFamily = ptr(client.CPUFamily)
 		case "cpu_model":
-			p.CPUModel = &client.CPUModel
+			p.CPUModel = ptr(client.CPUModel)
 		case "cpu_model_name":
-			p.CPUModelName = &client.CPUModelName
+			p.CPUModelName = ptr(client.CPUModelName)
 		case "cpu_vendor":
-			p.CPUVendor = &client.CPUVendor
+			p.CPUVendor = ptr(client.CPUVendor)
 		case "timezone":
-			p.Timezone = &client.Timezone
+			p.Timezone = ptr(client.Timezone)
 		case "num_cpus":
-			p.NumCPUs = &client.NumCPUs
+			p.NumCPUs = ptr(client.NumCPUs)
 		case "mem_total":
-			p.MemoryTotal = &client.MemoryTotal
+			p.MemoryTotal = ptr(client.MemoryTotal)
 		case "allowed_user_groups":
-			p.AllowedUserGroups = &client.AllowedUserGroups
+			p.AllowedUserGroups = ptr(slices.Clone(client.AllowedUserGroups))
 		case "updates_status":
-			p.UpdatesStatus = &client.UpdatesStatus
+			// the setters replace these pointers, never what they point to: copying the pointer is enough
+			p.UpdatesStatus = ptr(client.UpdatesStatus)
 		case "ip_addresses":
-			p.IPAddresses = &client.IPAddresses
+			p.IPAddresses = ptr(client.IPAddresses)
 		case "client_configuration":
-			p.ClientConfiguration = &client.ClientConfiguration
+			p.ClientConfiguration = ptr(client.ClientConfiguration)
 		case "groups":
-			p.Groups = &client.Groups
+			p.Groups = ptr(slices.Clone(client.Groups))
 		case "connection_state":
-			connectionState := string(client.GetConnectionState())
-			p.ConnectionState = &connectionState
+			p.ConnectionState = ptr(string(client.GetConnectionState()))
 		}
 	}
 	return p
 }
+
+// ptr returns a pointer to a copy of v.
+func ptr[T any](v T) *T { return &v }
