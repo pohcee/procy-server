@@ -29,5 +29,6 @@ jobs:
           go-version-file: go.mod
 
       # the repository contract suites (server/repotest) run on Postgres here and on SQLite in the main test job
+      # pgserver alone takes 7-10 minutes under -race here: more than go test's default 10m timeout allows
       - name: Test
-        run: go test -race ./server/storage/... ./server/vault/... ./server/chconfig/... ./cmd/rportd/...
+        run: go test -race -timeout 20m ./server/storage/... ./server/vault/... ./server/chconfig/... ./cmd/rportd/...
