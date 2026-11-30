@@ -107,8 +107,48 @@ func (m *ClientMover) MoveClient(ctx context.Context, mv chserver.ClientMove) (*
 func reservedTenant(id tenant.ID) bool { return id == "" || strings.HasPrefix(string(id), "_") }
 
 func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove) (*chserver.MovedClient, error) {
-	src, dst, id := string(mv.From), string(mv.To), mv.ClientID
+	s, err := m.readSource(ctx, tx, mv)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkTarget(ctx, tx, mv); err != nil {
+		return nil, err
+	}
+	if err := m.transfer(ctx, tx, mv, s); err != nil {
+		return nil, err
+	}
+	id, authID, tunnels := mv.ClientID, s.authID, s.tunnels
+	out := &chserver.MovedClient{ClientID: id, ClientAuthID: authID, From: mv.From, To: mv.To, StoredTunnels: len(tunnels)}
+	audited := []tenant.ID{mv.From, mv.To}
+	if mv.Operator {
+		audited = append(audited, operator.SystemTenant)
+	}
+	for _, tid := range audited {
+		if err := m.audit(ctx, tx, tid, mv.By, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
 
+// movedSource is what a move takes from the source organization, read under lock.
+type movedSource struct {
+	rec     *movedClientRow
+	state   *movedStateRow
+	authID  string
+	cred    movedCredential
+	tunnels []movedTunnelRow
+}
+
+type movedCredential struct {
+	ID       string         `db:"id"`
+	Password sql.NullString `db:"password"`
+}
+
+// readSource locks and reads the client of mv in the source: its rows, its credential (refused when other
+// clients log in with it) and its stored tunnels.
+func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove) (*movedSource, error) {
+	src, id := string(mv.From), mv.ClientID
 	// the source: the client's rows, locked until the commit
 	var rec *movedClientRow
 	var recs []movedClientRow
@@ -140,10 +180,7 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		authID = state.ClientAuthID
 	}
 
-	var cred struct {
-		ID       string         `db:"id"`
-		Password sql.NullString `db:"password"`
-	}
+	var cred movedCredential
 	err := tx.GetContext(ctx, &cred, "SELECT id, password FROM clients_auth WHERE tenant_id = $1 AND id = $2 FOR UPDATE", src, authID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, chserver.ErrMoveNoCredential
@@ -167,57 +204,72 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		return nil, fmt.Errorf("move client: read the stored tunnels: %w", err)
 	}
 
+	return &movedSource{rec: rec, state: state, authID: authID, cred: cred, tunnels: tunnels}, nil
+}
+
+// checkTarget checks the target of mv in tx: the mover administers it (unless an operator moves), it is active,
+// has no client of the same id, and admits one more device (its admission lock is held until the commit).
+func (m *ClientMover) checkTarget(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove) error {
+	dst, id := string(mv.To), mv.ClientID
 	// the target
 	var status string
-	err = tx.GetContext(ctx, &status, "SELECT status FROM tenants WHERE id = $1", dst)
+	err := tx.GetContext(ctx, &status, "SELECT status FROM tenants WHERE id = $1", dst)
 	missing := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !missing {
-		return nil, fmt.Errorf("move client: read the target: %w", err)
+		return fmt.Errorf("move client: read the target: %w", err)
 	}
 	if err := setTenant(ctx, tx, mv.To); err != nil {
-		return nil, err
+		return err
 	}
 	if !mv.Operator {
 		// the same answer whether the organization exists or not
 		var admin bool
 		if err := tx.GetContext(ctx, &admin, `SELECT EXISTS (SELECT 1 FROM user_groups
 			WHERE tenant_id = $1 AND username = $2 AND group_name = $3)`, dst, mv.By.Username, users.Administrators); err != nil {
-			return nil, fmt.Errorf("move client: check the target's administrators: %w", err)
+			return fmt.Errorf("move client: check the target's administrators: %w", err)
 		}
 		if !admin {
-			return nil, chserver.ErrMoveNotAdmin
+			return chserver.ErrMoveNotAdmin
 		}
 	}
 	if missing || status == "reserved" {
-		return nil, chserver.ErrMoveTargetUnknown
+		return chserver.ErrMoveTargetUnknown
 	}
 	if status != chserver.TenantStatusActive {
-		return nil, fmt.Errorf("%w (it is %s)", chserver.ErrMoveTargetInactive, status)
+		return fmt.Errorf("%w (it is %s)", chserver.ErrMoveTargetInactive, status)
 	}
 	var taken bool
 	if err := tx.GetContext(ctx, &taken, "SELECT EXISTS (SELECT 1 FROM client_records WHERE tenant_id = $1 AND id = $2)", dst, id); err != nil {
-		return nil, fmt.Errorf("move client: check the target's clients: %w", err)
+		return fmt.Errorf("move client: check the target's clients: %w", err)
 	}
 	if taken {
-		return nil, chserver.ErrMoveIDTaken
+		return chserver.ErrMoveIDTaken
 	}
 	// the device limit, as for a device connecting there: under the target's admission lock until the commit, and
 	// the client takes its place at once
 	a, err := m.admit(ctx, tx, mv.To, id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	switch a.Refused {
 	case "":
 	case chserver.RefusedLimit:
-		return nil, fmt.Errorf("%w (%d of %d devices)", chserver.ErrMoveTargetLimit, a.Clients, a.MaxClients)
+		return fmt.Errorf("%w (%d of %d devices)", chserver.ErrMoveTargetLimit, a.Clients, a.MaxClients)
 	default:
-		return nil, fmt.Errorf("%w (it is %s)", chserver.ErrMoveTargetInactive, a.Status)
+		return fmt.Errorf("%w (it is %s)", chserver.ErrMoveTargetInactive, a.Status)
 	}
 
+	return nil
+}
+
+// transfer moves the client of s from the source of mv to its target in tx: the credential, the client, its state
+// and its stored tunnels; it arrives disconnected and its session in the source ends.
+func (m *ClientMover) transfer(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove, s *movedSource) error {
+	src, dst, id := string(mv.From), string(mv.To), mv.ClientID
+	rec, state, authID, cred, tunnels := s.rec, s.state, s.authID, s.cred, s.tunnels
 	// out of the source; the credential first leaves (its id is unique across tenants)
 	if err := setTenant(ctx, tx, mv.From); err != nil {
-		return nil, err
+		return err
 	}
 	for _, q := range []string{
 		"DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2",
@@ -225,14 +277,14 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		"DELETE FROM clients WHERE tenant_id = $1 AND id = $2",
 	} {
 		if _, err := tx.ExecContext(ctx, q, src, id); err != nil {
-			return nil, fmt.Errorf("move client: delete from the source: %w", err)
+			return fmt.Errorf("move client: delete from the source: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM clients_auth WHERE tenant_id = $1 AND id = $2", src, authID); err != nil {
-		return nil, fmt.Errorf("move client: delete the credential from the source: %w", err)
+		return fmt.Errorf("move client: delete the credential from the source: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "SELECT rport_release_moved_client($1, $2)", src, id); err != nil {
-		return nil, fmt.Errorf("move client: end its session in the source: %w", grantHint(err))
+		return fmt.Errorf("move client: end its session in the source: %w", grantHint(err))
 	}
 
 	// into the target, disconnected: the connection it has (to the source) ends, and its login to the target stores
@@ -245,47 +297,37 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		state.DisconnectedAt = &now
 	}
 	if err := setTenant(ctx, tx, mv.To); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO clients_auth (tenant_id, id, password) VALUES ($1, $2, $3)", dst, cred.ID, cred.Password); err != nil {
-		return nil, fmt.Errorf("move client: add the credential to the target: %w", err)
+		return fmt.Errorf("move client: add the credential to the target: %w", err)
 	}
 	if rec != nil {
 		details, err := withoutACL(id, rec)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO clients (tenant_id, id, client_auth_id, disconnected_at, details)
 			VALUES ($1, $2, $3, $4, $5)`, dst, id, rec.ClientAuthID, rec.DisconnectedAt, details); err != nil {
-			return nil, fmt.Errorf("move client: add the client to the target: %w", err)
+			return fmt.Errorf("move client: add the client to the target: %w", err)
 		}
 	}
 	if state != nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO client_state (tenant_id, client_id, client_auth_id, disconnected_at, details, first_seen_at, reported_at)
 			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`, dst, id, state.ClientAuthID, state.DisconnectedAt, state.Details,
 			state.FirstSeenAt, state.ReportedAt); err != nil {
-			return nil, fmt.Errorf("move client: add the client's state to the target: %w", err)
+			return fmt.Errorf("move client: add the client's state to the target: %w", err)
 		}
 	}
-	for _, s := range tunnels {
+	for _, t := range tunnels {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO stored_tunnels (tenant_id, id, client_id, created_at, name, scheme, remote_ip,
 			remote_port, acl, public_port, further_options) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			dst, s.ID, id, s.CreatedAt, s.Name, s.Scheme, s.RemoteIP, s.RemotePort, s.ACL, s.PublicPort, s.FurtherOptions); err != nil {
-			return nil, fmt.Errorf("move client: add stored tunnel %q to the target: %w", s.ID, err)
+			dst, t.ID, id, t.CreatedAt, t.Name, t.Scheme, t.RemoteIP, t.RemotePort, t.ACL, t.PublicPort, t.FurtherOptions); err != nil {
+			return fmt.Errorf("move client: add stored tunnel %q to the target: %w", t.ID, err)
 		}
 	}
 
-	out := &chserver.MovedClient{ClientID: id, ClientAuthID: authID, From: mv.From, To: mv.To, StoredTunnels: len(tunnels)}
-	audited := []tenant.ID{mv.From, mv.To}
-	if mv.Operator {
-		audited = append(audited, operator.SystemTenant)
-	}
-	for _, tid := range audited {
-		if err := m.audit(ctx, tx, tid, mv.By, out); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return nil
 }
 
 // admit runs device_admit_client for the target in tx (it sets and restores rport.tenant_id itself).
