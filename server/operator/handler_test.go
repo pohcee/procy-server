@@ -3,6 +3,7 @@ package operator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -34,6 +36,8 @@ type fakeService struct {
 	invs      []Invitation
 	entries   []ActivityEntry
 	activityQ ActivityQuery
+	// admin, when set, is what AddAdmin returns
+	admin *Admin
 }
 
 func (f *fakeService) List(context.Context) ([]Organization, error) {
@@ -71,6 +75,9 @@ func (f *fakeService) SetDeviceLimit(_ context.Context, by Actor, id string, lim
 func (f *fakeService) AddAdmin(_ context.Context, by Actor, id string, a NewAdmin) (*Admin, error) {
 	f.calls = append(f.calls, "admin "+id+" "+a.Username)
 	f.by = by
+	if f.admin != nil {
+		return f.admin, f.err
+	}
 	return &Admin{Organization: id, Username: a.Username, NewAccount: true, Password: "pw", PasswordExpired: true}, f.err
 }
 
@@ -201,7 +208,7 @@ func TestOperatorRoutes(t *testing.T) {
 
 	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"carol"}`)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	assert.Equal(t, map[string]any{"organization": "acme", "username": "carol", "new_account": true, "password": "pw", "password_expired": true, "pending": false}, out["data"])
+	assert.Equal(t, map[string]any{"organization": "acme", "username": "carol", "new_account": true, "password": "pw", "password_expired": true, "pending": false, "notified": false}, out["data"])
 
 	code, out = do(t, r, http.MethodGet, "/operator/organizations/acme/members", "")
 	require.Equal(t, http.StatusOK, code, out["_raw"])
@@ -276,4 +283,64 @@ func TestIsOperator(t *testing.T) {
 	h := NewHandler(Options{Service: &fakeService{}, CurrentUser: func(context.Context) (*users.User, error) { return nil, nil }})
 	assert.False(t, h.IsOperator(tenant.WithID(context.Background(), SystemTenant)), "no user")
 	assert.False(t, h.IsOperator(context.Background()), "no tenant")
+}
+
+type fakeNotifier struct {
+	sent []membership.Notice
+	err  error
+}
+
+func (f *fakeNotifier) NotifyAdded(_ context.Context, n membership.Notice) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	f.sent = append(f.sent, n)
+	return true, nil
+}
+
+// Operators' additions and resends email the login; the operator adding itself gets no email, and a failed
+// email doesn't fail the addition.
+func TestOperatorNotifiesAddedLogins(t *testing.T) {
+	log := logger.NewLogger("test", logger.LogOutput{File: nil}, logger.LogLevelError)
+	svc := &fakeService{}
+	n := &fakeNotifier{}
+	h := NewHandler(Options{Service: svc, Notifier: n, Respond: &api.Responder{Log: log},
+		CurrentUser: func(context.Context) (*users.User, error) { return operatorUser.user, nil }})
+	r := mux.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req.WithContext(tenant.WithID(req.Context(), SystemTenant)))
+		})
+	})
+	h.Mount(r.PathPrefix(routes.AllRoutesPrefix + RoutePrefix).Subrouter())
+
+	svc.admin = &Admin{Organization: "acme", Username: "g@example.com", NewAccount: true, NoPassword: true}
+	code, out := do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"g@example.com"}`)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	assert.Equal(t, true, out["data"].(map[string]any)["notified"])
+
+	svc.admin = &Admin{Organization: "acme", Username: "e@example.com", Pending: true}
+	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"e@example.com"}`)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+
+	svc.admin = &Admin{Organization: "acme", Username: "op@example.com", Joined: true}
+	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"op@example.com"}`)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	assert.Equal(t, false, out["data"].(map[string]any)["notified"], "the operator adding itself")
+
+	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/invitations/e@example.com/resend", "")
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Equal(t, true, out["data"].(map[string]any)["notified"])
+
+	assert.Equal(t, []membership.Notice{
+		{Organization: "acme", Login: "g@example.com", Kind: membership.NoticeMember, Administrator: true},
+		{Organization: "acme", Login: "e@example.com", Kind: membership.NoticeInvitation, Administrator: true},
+		{Organization: "acme", Login: "e@example.com", Kind: membership.NoticeInvitation},
+	}, n.sent)
+
+	n.err = errors.New("smtp down")
+	svc.admin = &Admin{Organization: "acme", Username: "h@example.com", NewAccount: true, NoPassword: true}
+	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"h@example.com"}`)
+	require.Equal(t, http.StatusCreated, code, "a failed email doesn't fail the addition: %s", out["_raw"])
+	assert.Equal(t, false, out["data"].(map[string]any)["notified"])
 }

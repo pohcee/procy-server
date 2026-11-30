@@ -3,7 +3,8 @@ post:
     - Operator
   summary: Renew a pending invitation. Platform operators only
   description: >-
-    Invitations have no email: the invitee sees them in the app after signing in. Renewing sets created_at to now
+    The invitee sees invitations in the app after signing in; with `[signup]` mail set up, a resend also emails
+    them (`notified`). Renewing sets created_at to now
     and invited_by to `operator:<login>`, which moves it to the top of the invitee's list. Written to the audit log of
     `_system` (operator.organization.invitation, resend).
   operationId: OperatorInvitationResendPost
