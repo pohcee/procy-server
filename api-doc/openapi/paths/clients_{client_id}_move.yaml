@@ -1,0 +1,90 @@
+post:
+  tags:
+    - Clients and Tunnels
+  summary: Move a client to another organization (Postgres servers only)
+  description: >-
+    Moves the client from the organization of the session to another one. The user must be an administrator of
+    both: of this organization (as for every administrator route) and of the target, which must be active and have a
+    place left under its device limit (the same check as for a new device connecting there). The target's sign-in
+    policy applies as when switching to it (POST /me/organization). Needs a session token (Bearer): API tokens and
+    passwords sent with basic auth are bound to one organization (403).
+
+
+    What moves, in one transaction: the client's record, the state it reported, its stored tunnels and its credential
+    (client auth id and password hash), so the device logs in to the target with the credential it has, without any
+    change on the device. The credential must be the client's own: when other clients log in with it, the move is
+    refused (409). The client's ACL (allowed user groups) is cleared, since it names the groups of this organization.
+    The client arrives disconnected. A connected client is disconnected (at once when this server holds its
+    connection, otherwise within a session renewal, about 20 seconds) and reconnects by itself into the target.
+
+
+    What stays here as history: its jobs and command results, schedules naming it, monitoring data, tunnel activity,
+    connection events, usage until the move, and the audit log. Client groups match it no longer. Both
+    organizations' audit logs get an entry (application `client`, action `move`, the request names `from` and `to`).
+    Not available on standalone servers (404).
+  operationId: ClientsMovePost
+  security:
+    - bearer_auth: []
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - organization
+          properties:
+            organization:
+              type: string
+              description: ID of the target organization
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/MovedClient.yaml
+    '400':
+      description: Invalid request parameters, or the target is this organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        Basic auth, not an administrator of this organization, not an administrator (or not a member) of the target
+        (the same answer whether it exists or not), or the target's sign-in policy refuses how the session signed in
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Not available on this server (standalone), no such client, or the target is a reserved organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        The target is not active or has reached its device limit, has a client with the same id, or the client's
+        credential is not stored in this organization or is shared with other clients
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

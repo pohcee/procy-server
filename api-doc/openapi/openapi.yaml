@@ -136,6 +136,8 @@ paths:
     $ref: paths/operator_organizations_{id}_devices.yaml
   /operator/organizations/{id}/activity:
     $ref: paths/operator_organizations_{id}_activity.yaml
+  /operator/organizations/{id}/clients/{client_id}/move:
+    $ref: paths/operator_organizations_{id}_clients_{client_id}_move.yaml
   /operator/invitations:
     $ref: paths/operator_invitations.yaml
   /operator/organizations/{id}/invitations/{username}:
@@ -242,6 +244,8 @@ paths:
     $ref: paths/clients_{client_id}_tunnels_{tunnel_id}_acl.yaml
   /clients/{client_id}/acl:
     $ref: paths/clients_{client_id}_acl.yaml
+  /clients/{client_id}/move:
+    $ref: paths/clients_{client_id}_move.yaml
   /clients/{client_id}/updates-status:
     $ref: paths/clients_{client_id}_updates-status.yaml
   /clients/{client_id}/commands:

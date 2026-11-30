@@ -202,7 +202,7 @@ func Check(ctx context.Context, db *sqlx.DB) error {
 // (written by triggers and the account functions), the change
 // feed (changes, changes_horizon; written by triggers and rport_prune_changes), the cluster registry (nodes,
 // client_sessions; written through RegistryFunctions), client_admissions (written by device_admit_client) and
-// schema_migrations, and EXECUTE on the operator, registry and admission
+// schema_migrations, and EXECUTE on the operator, registry, admission and client move
 // functions, which are the application's only way to change tenants and the registry. role must not own the tables
 // and must not be a superuser or have
 // BYPASSRLS, or row-level security does not hold for it (postgres.CheckAppRole).
@@ -264,6 +264,10 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	// the payment provider's tables (migration 1500) are read-only; they change through BillingProviderFunctions
 	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON "+strings.Join(BillingProviderTables, ", ")+" FROM "+q)
 	for _, fn := range BillingProviderFunctions {
+		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
+	}
+	// moving a client to another organization (migration 1930): its session and admission in the old one
+	for _, fn := range ClientMoveFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
 	for _, s := range stmts {
@@ -409,6 +413,12 @@ var OperatorFunctions = []string{
 	"rport_operator_open_tunnels()",
 	"rport_operator_tunnel_cross_org(timestamptz)",
 	"rport_operator_tunnel_summary(timestamptz, timestamptz)",
+}
+
+// ClientMoveFunctions are the SECURITY DEFINER functions of moving a client to another organization (migration
+// 1930), for the application role only: the device role never gets them.
+var ClientMoveFunctions = []string{
+	"rport_release_moved_client(text, text)",
 }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

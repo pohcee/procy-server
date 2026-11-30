@@ -11,6 +11,8 @@ const (
 	ActionExecuteDone  = "execute.done"
 	ActionSuccess      = "success"
 	ActionFailed       = "failed"
+	// ActionMove: a client moved to another organization (both organizations' audit logs record it)
+	ActionMove = "move"
 )
 
 const (
