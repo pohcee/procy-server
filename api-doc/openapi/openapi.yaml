@@ -96,6 +96,10 @@ paths:
     $ref: paths/organization_sign-in.yaml
   /users/{user_id}/oidc-identity:
     $ref: paths/users_{user_id}_oidc-identity.yaml
+  /users/{user_id}/tokens:
+    $ref: paths/users_{user_id}_tokens.yaml
+  /users/{user_id}/tokens/{prefix}:
+    $ref: paths/users_{user_id}_tokens_{prefix}.yaml
   /organization/invitations:
     $ref: paths/organization_invitations.yaml
   /organization/invitations/{username}:

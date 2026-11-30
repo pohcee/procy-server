@@ -17,6 +17,8 @@ const (
 	ApplicationAuthUser        = "auth.user"
 	ApplicationAuthUserMe      = "auth.user.me"
 	ApplicationAuthUserMeToken = "auth.user.me.token" //nolint:gosec
+	// ApplicationAuthUserToken: an administrator's change of a service account's API tokens.
+	ApplicationAuthUserToken   = "auth.user.token" //nolint:gosec
 	ApplicationAuthUserTotP    = "auth.user.totp"
 	ApplicationAuthUserGroup   = "auth.user.group"
 	ApplicationAuthAPISession  = "auth.api.session"

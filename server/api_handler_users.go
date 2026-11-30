@@ -150,6 +150,13 @@ func (al *APIListener) handleChangeUser(w http.ResponseWriter, req *http.Request
 			return
 		}
 		al.policyCache.forget()
+		if method == oidc.MethodService && userIDExists {
+			// a service account has no sessions (its API tokens stay)
+			if err := al.apiSessions.DeleteAllByUser(req.Context(), name); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+		}
 	}
 
 	if user.PasswordExpired != nil && *user.PasswordExpired {
@@ -368,7 +375,7 @@ func (al *APIListener) revokeUserAccess(ctx context.Context, username string) er
 // userChangeRequest is the body of POST /users and PUT /users/{user_id}.
 type userChangeRequest struct {
 	users.User
-	// SignIn sets the member's sign-in method (Postgres): both, password or oidc.
+	// SignIn sets the member's sign-in method (Postgres): both, password, oidc or service (a service account).
 	SignIn string `json:"sign_in"`
 
 	// target is the user changed (the route's user id, "" on create); authMethod how the request's session
@@ -405,6 +412,26 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 		}
 		method = m
 	}
+	if method == oidc.MethodService {
+		// a service account never signs in: no password, and admins manage its API tokens
+		if in.Password != "" {
+			return "", false, errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: "a service account has no password: it uses API tokens"}
+		}
+		if !create && al.isCurrentUser(ctx, in.target) {
+			return "", false, errors2.APIError{HTTPStatus: http.StatusConflict, Message: "you can't make yourself a service account"}
+		}
+		if !create && al.memberships != nil {
+			shared, err := al.memberships.MemberElsewhere(ctx, in.target)
+			if err != nil {
+				return "", false, err
+			}
+			if shared {
+				return "", false, errors2.APIError{HTTPStatus: http.StatusConflict,
+					Message: "the login is a member of other organizations too: only a login of this organization alone can be a service account"}
+			}
+		}
+		return method, create, nil
+	}
 	if al.oidcLogin == nil {
 		return method, false, nil
 	}
@@ -415,17 +442,20 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 	if !create || in.Password != "" {
 		return method, false, nil
 	}
-	if system || method == oidc.MethodOIDC {
-		return method, true, nil
-	}
-	if al.signInPolicies != nil {
+	passwordless := system || method == oidc.MethodOIDC
+	if !passwordless && al.signInPolicies != nil {
 		require, err := al.signInPolicies.RequireOIDC(ctx)
 		if err != nil {
 			return "", false, err
 		}
-		return method, require, nil
+		passwordless = require
 	}
-	return method, false, nil
+	if passwordless && !users.IsEmailLogin(in.Username) {
+		// OIDC sign-in finds the account by its email address: any other login could never sign in
+		return "", false, errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: fmt.Sprintf(
+			"%q would sign in with Google only, which finds the account by its email address: use the email address as the username (or make it a service account)", in.Username)}
+	}
+	return method, passwordless, nil
 }
 
 // unlinkStandalone drops the OIDC identity pinned to a deleted or renamed login of a standalone server, so a later

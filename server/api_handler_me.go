@@ -246,13 +246,8 @@ func (al *APIListener) handleTokenGone(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (al *APIListener) handleGetToken(w http.ResponseWriter, req *http.Request) {
-	user, err := al.getUserModel(req.Context())
-	if err != nil {
-		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
-		return
-	}
-	if user == nil {
-		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
+	user, ok := al.tokenUser(w, req)
+	if !ok {
 		return
 	}
 	type APITokenPayload struct {
@@ -286,13 +281,8 @@ func (al *APIListener) handleGetToken(w http.ResponseWriter, req *http.Request) 
 }
 
 func (al *APIListener) handlePostToken(w http.ResponseWriter, req *http.Request) {
-	user, err := al.getUserModel(req.Context())
-	if err != nil {
-		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
-		return
-	}
-	if user == nil {
-		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
+	user, ok := al.tokenUser(w, req)
+	if !ok {
 		return
 	}
 	var r struct {
@@ -300,7 +290,7 @@ func (al *APIListener) handlePostToken(w http.ResponseWriter, req *http.Request)
 		Name      string                      `json:"name"`
 		ExpiresAt *time.Time                  `json:"expires_at"`
 	}
-	err = parseRequestBody(req.Body, &r)
+	err := parseRequestBody(req.Body, &r)
 	if err != nil {
 		al.jsonErrorResponseWithDetail(w, http.StatusBadRequest, "", "Invalid JSON data", err.Error())
 		return
@@ -354,7 +344,7 @@ func (al *APIListener) handlePostToken(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	al.auditLog.Entry(auditlog.ApplicationAuthUserMeToken, auditlog.ActionCreate).
+	al.auditLog.Entry(tokenAuditApplication(req), auditlog.ActionCreate).
 		WithHTTPRequest(req).
 		WithID(fmt.Sprintf("[%s,%s]", user.Username, newPrefix)).
 		Save()
@@ -378,13 +368,8 @@ func (al *APIListener) handlePutToken(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	user, err := al.getUserModel(req.Context())
-	if err != nil {
-		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
-		return
-	}
-	if user == nil {
-		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
+	user, ok := al.tokenUser(w, req)
+	if !ok {
 		return
 	}
 
@@ -392,7 +377,7 @@ func (al *APIListener) handlePutToken(w http.ResponseWriter, req *http.Request) 
 		ExpiresAt *time.Time `json:"expires_at"`
 		Name      string     `json:"name"`
 	}
-	err = parseRequestBody(req.Body, &r)
+	err := parseRequestBody(req.Body, &r)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -410,7 +395,7 @@ func (al *APIListener) handlePutToken(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	al.auditLog.Entry(auditlog.ApplicationAuthUserMeToken, auditlog.ActionUpdate).
+	al.auditLog.Entry(tokenAuditApplication(req), auditlog.ActionUpdate).
 		WithHTTPRequest(req).
 		WithID(user.Username).
 		WithRequest(r).
@@ -433,22 +418,17 @@ func (al *APIListener) handleDeleteToken(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	user, err := al.getUserModel(req.Context())
-	if err != nil {
-		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
-		return
-	}
-	if user == nil {
-		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
+	user, ok := al.tokenUser(w, req)
+	if !ok {
 		return
 	}
 
-	err = al.tokenManager.Delete(req.Context(), user.Username, prefix)
+	err := al.tokenManager.Delete(req.Context(), user.Username, prefix)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	al.auditLog.Entry(auditlog.ApplicationAuthUserMeToken, auditlog.ActionDelete).
+	al.auditLog.Entry(tokenAuditApplication(req), auditlog.ActionDelete).
 		WithHTTPRequest(req).
 		WithID(user.Username).
 		WithRequest(req).

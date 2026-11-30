@@ -78,8 +78,11 @@ func (al *APIListener) handlePutOrganizationSignIn(w http.ResponseWriter, req *h
 }
 
 // checkMethod validates the sign-in method m for username in the tenant of ctx: OIDC only needs [oidc] enabled,
-// and password only is refused where OIDC is required.
+// password only is refused where OIDC is required, and the platform operators have no service accounts.
 func (al *APIListener) checkMethod(ctx context.Context, m oidc.Method) error {
+	if m == oidc.MethodService && al.inSystemTenant(ctx) {
+		return errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: "platform operators can't be service accounts"}
+	}
 	if m == oidc.MethodOIDC && al.oidcLogin == nil {
 		return errors2.APIError{HTTPStatus: http.StatusConflict, Message: "OIDC sign-in is not enabled on this server ([oidc])"}
 	}
@@ -120,6 +123,10 @@ func (al *APIListener) handlePutMeSignIn(w http.ResponseWriter, req *http.Reques
 	m, err := parseMethod(in.Method)
 	if err != nil {
 		al.jsonError(w, err)
+		return
+	}
+	if m == oidc.MethodService {
+		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, "an administrator makes a member a service account (PUT /users/{user_id})")
 		return
 	}
 	user, err := al.getUserModelForAuth(ctx)
