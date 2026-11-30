@@ -278,6 +278,14 @@ func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, i
 	case err != nil:
 		return nil, err
 	}
+	joined := false
+	if inv.Pending && in.Username == by.Username {
+		// an operator adding itself: there is nobody else to accept the invitation
+		if err := o.memberships.store.AcceptInvitation(tenant.WithID(ctx, tenant.ID(id)), in.Username); err != nil {
+			return nil, fmt.Errorf("admin %q invited to %q, but joining failed: %w", in.Username, id, err)
+		}
+		inv.Pending, joined = false, true
+	}
 	err = o.inSystem(ctx, func(tx *sqlx.Tx) error {
 		return o.audit(ctx, tx, by, operator.AuditApplicationOrganizationAdmin, operator.AuditActionCreate, id, in)
 	})
@@ -285,7 +293,7 @@ func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, i
 		return nil, fmt.Errorf("admin %q added to %q, but the audit log entry failed: %w", in.Username, id, err)
 	}
 	return &operator.Admin{Organization: id, Username: in.Username, NewAccount: inv.NewAccount, Password: inv.Password,
-		PasswordExpired: inv.PasswordExpired, Pending: inv.Pending, NoPassword: inv.NewAccount && inv.Password == ""}, nil
+		PasswordExpired: inv.PasswordExpired, Pending: inv.Pending, Joined: joined, NoPassword: inv.NewAccount && inv.Password == ""}, nil
 }
 
 // SetRequireOIDC implements operator.Service.

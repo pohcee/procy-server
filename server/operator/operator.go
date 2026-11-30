@@ -90,6 +90,8 @@ type Admin struct {
 	Password        string `json:"password,omitempty"`
 	PasswordExpired bool   `json:"password_expired"`
 	Pending         bool   `json:"pending"`
+	// Joined: an existing account that became a member at once (an operator adding itself), not invited.
+	Joined bool `json:"joined,omitempty"`
 	// NoPassword: the new login has no password; it signs in through OIDC only (operators, and organizations that
 	// require OIDC, with [oidc] enabled).
 	NoPassword bool `json:"no_password,omitempty"`
@@ -232,8 +234,9 @@ type Service interface {
 	SetDeviceLimit(ctx context.Context, by Actor, id string, limit *int) (*Organization, error)
 	// AddAdmin adds a login to the organization's Administrators group: a new login gets an account with a
 	// generated password that must be changed at the first login, an existing account (of other organizations) gets
-	// an invitation its owner accepts. ErrExists when it is a member already. id may be SystemTenant, which
-	// adds another operator.
+	// an invitation its owner accepts (the acting operator itself joins at once). ErrExists when it is a member
+	// already. id may be SystemTenant, which adds another operator. With OIDC-only sign-in (operators, and
+	// organizations that require OIDC) a new login must be an email address: ErrInvalid otherwise.
 	AddAdmin(ctx context.Context, by Actor, id string, a NewAdmin) (*Admin, error)
 	// Members lists the members of the organization id with their groups, by login.
 	Members(ctx context.Context, id string) ([]Member, error)
