@@ -119,6 +119,11 @@ func (m *Memberships) invite(ctx context.Context, id tenant.ID, in membership.In
 		}
 	}
 	if in.NoPassword {
+		// OIDC sign-in finds the account by its email address: any other login could never sign in
+		if !users.IsEmailLogin(in.Username) {
+			return nil, fmt.Errorf("%w: %q signs in with Google only, which finds the account by its email address: use the email address as the login",
+				membership.ErrInvalid, in.Username)
+		}
 		u := &users.User{Username: in.Username, Groups: in.Groups, TwoFASendTo: in.TwoFASendTo}
 		if err := m.users.AddWithoutPassword(ctx, u); err != nil {
 			return nil, err

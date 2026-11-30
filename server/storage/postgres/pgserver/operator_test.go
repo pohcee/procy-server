@@ -376,3 +376,42 @@ func TestOperatorDeviceCountCountsDeviceProcessClients(t *testing.T) {
 	_, _, all := twoDeviceProcesses(t, d, &cfg.Server.KeepDisconnectedClients)
 	assert.Equal(t, 3, admit(t, all, "acme", "a-new-one").Clients, "the admission counts the same (and the new one)")
 }
+
+func TestOperatorAddAdminWithOIDC(t *testing.T) {
+	d := pgtest.New(t)
+	ctx := context.Background()
+	o := NewOperator(d.App, &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}, OIDC: chconfig.OIDCConfig{Enabled: true}})
+	_, err := o.Create(ctx, ops, operator.NewOrganization{ID: "acme"})
+	require.NoError(t, err)
+
+	// operators sign in with Google only, which finds the account by its email address
+	_, err = o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: "jason"})
+	assert.ErrorIs(t, err, operator.ErrInvalid, "a login Google sign-in could never find")
+	op, err := o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, operator.Admin{Organization: "_system", Username: "jason@example.com", NewAccount: true, NoPassword: true}, *op)
+
+	// another operator's account is invited; the operator adding itself joins at once
+	invited, err := o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Pending: true}, *invited)
+	require.NoError(t, pgusers.New(d.App).DeleteInvitation(tenant.WithID(ctx, "acme"), "jason@example.com"))
+
+	self := operator.Actor{Username: "jason@example.com", RemoteIP: "192.0.2.1"}
+	joined, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Joined: true}, *joined)
+	u, err := pgusers.New(d.App).GetByUsername(tenant.WithID(ctx, "acme"), "jason@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, u, "a member without accepting")
+	assert.Equal(t, []string{users.Administrators}, u.Groups)
+	orgs, err := pgusers.New(d.App).Organizations(ctx, "jason@example.com")
+	require.NoError(t, err)
+	ids := []string{}
+	for _, org := range orgs {
+		ids = append(ids, org.ID)
+	}
+	assert.ElementsMatch(t, []string{"_system", "acme"}, ids, "an operator and an administrator of acme")
+	_, err = o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com"})
+	assert.ErrorIs(t, err, operator.ErrExists)
+}
