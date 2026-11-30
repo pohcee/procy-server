@@ -23,7 +23,10 @@ type FileProvider struct {
 	cache    *cache.Cache
 }
 
-var _ Provider = &FileProvider{}
+var (
+	_ Provider       = &FileProvider{}
+	_ PasswordSetter = &FileProvider{}
+)
 
 func NewFileProvider(fileName string, cache *cache.Cache) *FileProvider {
 	return &FileProvider{
@@ -140,6 +143,26 @@ func (c *FileProvider) Delete(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+// SetPassword replaces the password of the credentials id in the file and returns false when there are none.
+func (c *FileProvider) SetPassword(ctx context.Context, id, password string) (bool, error) {
+	if err := tenant.RequireDefault(ctx); err != nil {
+		return false, err
+	}
+	idPswdPairs, err := c.load()
+	if err != nil {
+		return false, fmt.Errorf("failed to decode rport clients auth file: %v", err)
+	}
+	if _, ok := idPswdPairs[id]; !ok {
+		return false, nil
+	}
+	idPswdPairs[id] = password
+	c.cache.Delete(c.CacheKey(tenant.Default, id))
+	if err := c.save(idPswdPairs); err != nil {
+		return false, fmt.Errorf("failed to encode rport clients auth file: %v", err)
+	}
+	return true, nil
 }
 
 func (c *FileProvider) IsWriteable() bool {

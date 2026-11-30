@@ -23,7 +23,10 @@ type DatabaseProvider struct {
 	converter *query.SQLConverter
 }
 
-var _ Provider = &DatabaseProvider{}
+var (
+	_ Provider       = &DatabaseProvider{}
+	_ PasswordSetter = &DatabaseProvider{}
+)
 
 func NewDatabaseProvider(DB *sqlx.DB, tableName string) *DatabaseProvider {
 	return &DatabaseProvider{
@@ -92,6 +95,20 @@ func (c *DatabaseProvider) Delete(ctx context.Context, id string) error {
 	}
 	_, err := c.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE id = ?", c.tableName), id)
 	return err
+}
+
+// SetPassword replaces the password of the credentials id (stored as it is, like Add) and returns false when there
+// are none.
+func (c *DatabaseProvider) SetPassword(ctx context.Context, id, password string) (bool, error) {
+	if err := tenant.RequireDefault(ctx); err != nil {
+		return false, err
+	}
+	res, err := c.db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET password = ? WHERE id = ?", c.tableName), password, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (c *DatabaseProvider) IsWriteable() bool {

@@ -93,6 +93,37 @@ func ClientAuth(t *testing.T, newRepo Factory[clientsauth.Provider], opts Client
 		assert.NoError(t, p.Delete(ctx, "c1"), "deleting a missing id is not an error")
 	})
 
+	t.Run("SetPassword", func(t *testing.T) {
+		p := newRepo(t)
+		setter, ok := p.(clientsauth.PasswordSetter)
+		if !ok {
+			t.Skip("the provider can't change passwords")
+		}
+		added, err := p.Add(ctx, &clientsauth.ClientAuth{ID: "c1", Password: "old-pw"})
+		require.NoError(t, err)
+		require.True(t, added)
+		_, err = p.Get(ctx, "c1") // a caching provider has it cached now
+		require.NoError(t, err)
+
+		updated, err := setter.SetPassword(ctx, "c1", "new-pw")
+		require.NoError(t, err)
+		assert.True(t, updated)
+		got, err := p.Get(ctx, "c1")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assertPassword(ctx, t, p, opts, got, "new-pw")
+		ok, err = clientsauth.Verify(ctx, p, "c1", []byte("old-pw"))
+		require.NoError(t, err)
+		assert.False(t, ok, "the old password is refused")
+
+		updated, err = setter.SetPassword(ctx, "nope", "new-pw")
+		require.NoError(t, err)
+		assert.False(t, updated, "missing credentials are reported")
+		missing, err := p.Get(ctx, "nope")
+		require.NoError(t, err)
+		assert.Nil(t, missing, "and not created")
+	})
+
 	t.Run("GetFiltered", func(t *testing.T) {
 		p := newRepo(t)
 		for i := 5; i >= 1; i-- {
@@ -180,6 +211,15 @@ func ClientAuth(t *testing.T, newRepo Factory[clientsauth.Provider], opts Client
 		assert.Equal(t, 1, count)
 		assert.Equal(t, []string{"a1"}, clientAuthIDs(list))
 
+		if setter, ok := p.(clientsauth.PasswordSetter); ok {
+			updated, err := setter.SetPassword(b, "a1", "taken-over")
+			require.NoError(t, err)
+			assert.False(t, updated, "b can't change a's password")
+			ok, err := clientsauth.Verify(a, p, "a1", []byte("pw-a1"))
+			require.NoError(t, err)
+			assert.True(t, ok, "a's password is kept")
+		}
+
 		require.NoError(t, p.Delete(b, "a1"))
 		got, err = p.Get(a, "a1")
 		require.NoError(t, err)
@@ -196,6 +236,10 @@ func assertClientAuthRefuses(ctx context.Context, t *testing.T, p clientsauth.Pr
 	_, err = p.Add(ctx, &clientsauth.ClientAuth{ID: "c1", Password: "x"})
 	assert.ErrorIs(t, err, want, "Add")
 	assert.ErrorIs(t, p.Delete(ctx, "c1"), want, "Delete")
+	if setter, ok := p.(clientsauth.PasswordSetter); ok {
+		_, err = setter.SetPassword(ctx, "c1", "x")
+		assert.ErrorIs(t, err, want, "SetPassword")
+	}
 }
 
 func idFilter(values ...string) query.FilterOption {
