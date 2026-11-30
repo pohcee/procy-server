@@ -62,9 +62,19 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     banner.addEventListener('click', function (e) {
       var choice = e.target && e.target.getAttribute && e.target.getAttribute('data-consent');
       if (choice !== 'granted' && choice !== 'denied') return;
+      var before = stored();
       try { window.localStorage.setItem(KEY, JSON.stringify({ v: 1, choice: choice, at: Date.now() })); } catch (err) { /* this page only */ }
       if (typeof window.gtag === 'function') window.gtag('consent', 'update', { analytics_storage: choice });
       if (choice === 'denied') dropGaCookies();
+      // This page's view went out while consent was still denied: count it now (as in ui/composables/useAnalyticsConsent.ts).
+      if (choice === 'granted' && before !== 'granted' && window.dataLayer) {
+        window.dataLayer.push({
+          event: 'procy_page_view',
+          page_path: location.pathname,
+          page_location: location.origin + location.pathname,
+          page_title: document.title
+        });
+      }
       hide();
     });
     banner.addEventListener('keydown', function (e) {
