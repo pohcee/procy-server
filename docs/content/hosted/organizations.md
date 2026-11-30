@@ -106,6 +106,44 @@ From then on:
 The setting belongs to the organization. If a member also belongs to another organization that allows passwords, they
 can still use their password there.
 
+## Move a device to another organization
+
+If you belong to several organizations, you can move a device from one to another, for example from a test
+organization to production. You must be an **Administrator** of both. Open the device and choose **Move to
+organization…**, or use the action in the device list, then pick the target organization.
+
+The device keeps working without changes on the device itself: its credential moves with it, and it reconnects into
+the target organization by itself. A connected device drops its connection for a moment. It reconnects within about
+half a minute.
+
+What moves:
+
+- the device, with its name, tags and reported details
+- its credential (client ID and password)
+- its stored tunnels
+
+What stays in the old organization as history:
+
+- command and script results, schedules and job history
+- monitoring data, tunnel activity and connection history
+- usage up to the move, and the audit log
+
+The device's access rules (the user groups allowed to reach it) are cleared, because they name the old
+organization's groups. Set them again in the target. Device groups in the old organization no longer include it.
+Both organizations' audit logs record the move.
+
+The move is refused when:
+
+- the target organization is suspended, or it has reached its device limit
+- the target already has a device with the same ID
+- other devices log in with the same credential. A credential moves with only one device, so give the device a
+  credential of its own first.
+
+Platform operators can move a device between any two organizations with the operator API.
+
+The API call is `POST /api/v1/clients/{client_id}/move` with `{"organization": "<target id>"}`. It needs a sign-in
+session: API tokens belong to one organization and can't move devices.
+
 ## Export your organization
 
 Under **Settings → Organization**, **Download export** gives you the organization's configuration as JSON: users and

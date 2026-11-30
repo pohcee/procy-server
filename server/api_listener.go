@@ -128,6 +128,8 @@ type APIListenerOptions struct {
 	OIDCClient *http.Client
 	// LoginRecorder, when set (Postgres), records when members last signed in.
 	LoginRecorder LoginRecorder
+	// ClientMover, when set (Postgres), serves POST /clients/{id}/move; nil: no such route.
+	ClientMover ClientMover
 }
 
 // apiServices holds the options under the names the handler code uses.
@@ -182,6 +184,8 @@ type APIListener struct {
 	// loginRecorder records full sign-ins; nil: standalone
 	loginRecorder LoginRecorder
 	policyCache   signInPolicyCache
+	// clientMover moves clients between organizations; nil: standalone
+	clientMover ClientMover
 
 	fingerprint       string
 	apiSessions       *session.Cache
@@ -357,6 +361,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		billing:                o.Billing,
 		signInPolicies:         o.SignInPolicies,
 		loginRecorder:          o.LoginRecorder,
+		clientMover:            o.ClientMover,
 	}
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err

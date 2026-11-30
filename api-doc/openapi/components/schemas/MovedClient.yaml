@@ -1,0 +1,22 @@
+type: object
+description: A client moved to another organization
+properties:
+  client_id:
+    type: string
+    example: web01
+  client_auth_id:
+    type: string
+    description: The credential that moved with the client; the device logs in with it to the target
+    example: web01-auth
+  from:
+    type: string
+    description: The organization the client was in
+    example: acme
+  to:
+    type: string
+    description: The organization the client is in now
+    example: acme-labs
+  stored_tunnels:
+    type: integer
+    description: How many stored tunnels moved with the client
+    example: 2

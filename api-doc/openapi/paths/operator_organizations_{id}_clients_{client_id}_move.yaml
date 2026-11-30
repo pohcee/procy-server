@@ -1,0 +1,78 @@
+post:
+  tags:
+    - Operator
+  summary: Move a client of an organization to another one. Platform operators only
+  description: >-
+    As POST /clients/{client_id}/move, for a client of any organization (active or suspended) and without being a
+    member of either. The target must be active and have a place left under its device limit. Written to the audit
+    logs of both organizations and of `_system`.
+  operationId: OperatorOrganizationClientMovePost
+  parameters:
+    - name: id
+      in: path
+      description: ID of the organization the client is in
+      required: true
+      schema:
+        type: string
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - organization
+          properties:
+            organization:
+              type: string
+              description: ID of the target organization
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/MovedClient.yaml
+    '400':
+      description: Invalid request parameters, or the target is the client's organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: >-
+        No operator API on this server (standalone), the request is not from the system organization, no such
+        client, or the target doesn't exist or is reserved
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        The target is not active or has reached its device limit, has a client with the same id, or the client's
+        credential is not stored in its organization or is shared with other clients
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

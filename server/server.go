@@ -188,6 +188,9 @@ type ServerOpts struct {
 	SignInPolicies oidc.Policies
 	// LoginRecorder, when set (Postgres), records when members last signed in (the operator console).
 	LoginRecorder LoginRecorder
+	// ClientMover, when set (Postgres), moves clients between organizations (POST /clients/{id}/move and the
+	// operator route). nil: no such routes, as on standalone servers.
+	ClientMover ClientMover
 }
 
 // NewServer creates and returns a new rport server
@@ -430,6 +433,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		Signup:         opts.Signup,
 		SignInPolicies: opts.SignInPolicies,
 		LoginRecorder:  opts.LoginRecorder,
+		ClientMover:    opts.ClientMover,
 		Meter:          s.meter,
 		Billing:        s.billingAPI(opts.Billing),
 		// in a cluster old notifications are deleted per tenant by a leased task (Run)

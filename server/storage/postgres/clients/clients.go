@@ -119,6 +119,9 @@ func (s *Store) Save(ctx context.Context, c *clientdata.Client) error {
 		return err
 	}
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		if err := checkNotMoved(ctx, tx, tid, sc.ClientAuthID); err != nil {
+			return err
+		}
 		// a node saving the client as disconnected while it has a live session elsewhere is the node that held an
 		// older session (it ended its own session first): the newer session's record stays
 		res, err := tx.ExecContext(ctx, `INSERT INTO clients (tenant_id, id, client_auth_id, disconnected_at, details)
@@ -138,6 +141,22 @@ func (s *Store) Save(ctx context.Context, c *clientdata.Client) error {
 		}
 		return dropReportedState(ctx, tx, tid, sc.ID)
 	})
+}
+
+// checkNotMoved returns clients.ErrClientMoved when the credential clientAuthID belongs to another tenant than tid
+// (client_auth_ids, kept by a trigger on clients_auth): its client was moved there (POST /clients/{id}/move). The
+// node that held its connection saves it once more when the connection closes, which must not bring it back here.
+// A credential no tenant stores (static credentials, tests) doesn't stop the save.
+func checkNotMoved(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientAuthID string) error {
+	var elsewhere bool
+	if err := tx.GetContext(ctx, &elsewhere, "SELECT EXISTS (SELECT 1 FROM client_auth_ids WHERE id = $1 AND tenant_id <> $2)",
+		clientAuthID, string(tid)); err != nil {
+		return err
+	}
+	if elsewhere {
+		return clients.ErrClientMoved
+	}
+	return nil
 }
 
 // dropReportedState deletes the state a device process reported for client id: a node that holds the client's
@@ -321,6 +340,9 @@ func (s *Store) SaveKeepingACL(ctx context.Context, c *clientdata.Client) error 
 		return err
 	}
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		if err := checkNotMoved(ctx, tx, tid, c.GetClientAuthID()); err != nil {
+			return err
+		}
 		stored, err := lockedRow(ctx, tx, tid, c.GetID())
 		if err != nil {
 			return err

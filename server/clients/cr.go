@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -33,6 +34,10 @@ type ClientRepository struct {
 
 	mu sync.RWMutex
 }
+
+// ErrClientMoved is returned by a ClientStore's Save for a client whose credential belongs to another tenant now
+// (the client was moved there): nothing is written, and the repository drops the client from the tenant it saved in.
+var ErrClientMoved = errors.New("the client was moved to another organization")
 
 type User interface {
 	IsAdmin() bool
@@ -120,6 +125,10 @@ func (r *ClientRepository) save(ctx context.Context, cl *clientdata.Client, admi
 	if store != nil {
 		// the store write is not canceled with ctx (e.g. when a disconnect is saved during shutdown)
 		err := storeSave(context.WithoutCancel(ctx), store, cl, admin)
+		if errors.Is(err, ErrClientMoved) {
+			// the client is in another tenant now: gone from this one (a connection held here closes)
+			r.removeClient(tid, cl.GetID())
+		}
 		if err != nil {
 			return fmt.Errorf("failed to save client: %w", err)
 		}

@@ -118,6 +118,13 @@ func (al *APIListener) initRouter() {
 	clientDetails.HandleFunc("", al.handleGetClient).Methods(http.MethodGet)
 	clientDetails.HandleFunc("", al.handleDeleteClient).Methods(http.MethodDelete)
 	clientDetails.Handle("/acl", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handlePostClientACL))).Methods(http.MethodPost)
+	if al.clientMover != nil {
+		clientDetails.Handle("/move", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleMoveClient))).Methods(http.MethodPost)
+		if operatorRouter != nil {
+			// behind the operator check of operatorRouter (operator.Handler.Mount)
+			operatorRouter.HandleFunc("/organizations/{id}/clients/{"+routes.ParamClientID+"}/move", al.handleOperatorMoveClient).Methods(http.MethodPost)
+		}
+	}
 	clientDetails.Handle("/scripts", al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleExecuteScript))).Methods(http.MethodPost)
 
 	clientAttributes := clientDetails.PathPrefix("/attributes").Subrouter()
