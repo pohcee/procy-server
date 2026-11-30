@@ -36,4 +36,13 @@ properties:
         type: string
         description: Where the browser goes to start a sign-in (GET /oidc/login)
         example: /api/v1/oidc/login
+  analytics:
+    type: object
+    description: >-
+      Set only when `[api] gtm_container_id` is: the web UI loads this Google Tag Manager container on its public
+      pages (home, sign-in, signup), behind a consent banner. Absent by default (no analytics).
+    properties:
+      gtm_container_id:
+        type: string
+        example: GTM-ABC1234
 description: Response returned by the `/auth/provider` endpoint

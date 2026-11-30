@@ -87,6 +87,21 @@ type APIConfig struct {
 	TotPEnabled             bool            `mapstructure:"totp_enabled"`
 	TotPLoginSessionTimeout time.Duration   `mapstructure:"totp_login_session_ttl"`
 	TotPAccountName         string          `mapstructure:"totp_account_name"`
+
+	// GTMContainerID turns on Google Tag Manager on the web UI's public pages (home, sign-in, signup) behind a
+	// consent banner. Empty (the default): no analytics. The UI reads it from GET /auth/provider.
+	GTMContainerID string `mapstructure:"gtm_container_id"`
+}
+
+// gtmContainerIDRe is the format of a Google Tag Manager web container ID (GTM-XXXXXXX).
+var gtmContainerIDRe = regexp.MustCompile(`^GTM-[A-Z0-9]{4,16}$`)
+
+func (c *APIConfig) parseAndValidateGTMContainerID() error {
+	c.GTMContainerID = strings.TrimSpace(c.GTMContainerID)
+	if c.GTMContainerID != "" && !gtmContainerIDRe.MatchString(c.GTMContainerID) {
+		return fmt.Errorf("invalid api.gtm_container_id %q: expected a Google Tag Manager container ID such as GTM-ABC1234", c.GTMContainerID)
+	}
+	return nil
 }
 
 func (c *APIConfig) IsTwoFAOn() bool {
@@ -595,6 +610,10 @@ func (c *Config) parseAndValidateAPI(mLog *logger.MemLogger) error {
 		}
 
 		c.API.CORS = parseAndValidateCORS(mLog, c.API.CORS)
+
+		if err = c.API.parseAndValidateGTMContainerID(); err != nil {
+			return err
+		}
 
 	} else {
 		// API disabled

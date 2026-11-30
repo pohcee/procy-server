@@ -43,11 +43,21 @@ jobs:
         run: npx @redocly/cli build-docs api-doc/openapi/openapi.yaml -o docs/static/api/index.html
 
       - name: Build with Hugo
+        # procy.sh's analytics: Google Tag Manager behind a consent banner (docs/layouts/partials/analytics/). The
+        # default config.toml has no gtm_id, so forks and local builds load nothing; only this repository's build
+        # adds it, as an extra config file.
+        env:
+          GTM_ID: ${{ github.repository == 'pohcee/procy-server' && 'GTM-W5KPHR34' || '' }}
         run: |
           curl -sL https://github.com/gohugoio/hugo/releases/download/v0.101.0/hugo_0.101.0_Linux-64bit.tar.gz|tar xzf - hugo
           mv hugo ~/
           cd docs
-          ~/hugo --minify
+          config=config.toml
+          if [ -n "$GTM_ID" ]; then
+            printf '[params]\n  gtm_id = "%s"\n' "$GTM_ID" > "$RUNNER_TEMP/procy-sh.toml"
+            config="config.toml,$RUNNER_TEMP/procy-sh.toml"
+          fi
+          ~/hugo --minify --config "$config"
 
       - name: Upload the site
         uses: actions/upload-artifact@v4

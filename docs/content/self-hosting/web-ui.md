@@ -62,3 +62,32 @@ SQLite shows devices, tunnels, commands, scripts, schedules, the library, the va
 on [Postgres](/docs/self-hosting/postgres/) can also show organizations, members and invitations, usage, billing and
 the operator console, depending on what you turn on. With [Sign in with Google](/docs/self-hosting/oidc/) the login
 page shows a Google button next to the password form.
+
+## Analytics (off by default)
+
+The UI sends nothing to third parties unless you turn it on. To measure visits to the public pages with your own
+[Google Tag Manager](https://tagmanager.google.com/) container, set its ID in the `[api]` section:
+
+```text
+[api]
+  gtm_container_id = "GTM-XXXXXXX"
+```
+
+With it set, and only then:
+
+* Tag Manager loads on the public pages only, while nobody is signed in: the home page, the sign-in page (and its
+  Google return page) and the signup pages. Signed-in pages never load it. Leaving a page that loaded it for a
+  signed-in page (signing in, for example) is a full page load, so nothing is sent from the app.
+* Page views carry the page's path only, never its query string or fragment, where sign-in codes and email-link tokens
+  travel. A page opened with a query string or a fragment, such as an email link, doesn't load Tag Manager at all.
+* [Consent Mode v2](https://developers.google.com/tag-platform/security/guides/consent) defaults deny all storage
+  (`ad_storage`, `ad_user_data`, `ad_personalization`, `analytics_storage`) before the container loads. A banner asks
+  for analytics cookies: *Accept* grants `analytics_storage` only, ads consent stays denied. The browser keeps the
+  choice for 12 months, and *Cookie settings* in the page footer changes it.
+* `rportd` sends no Content-Security-Policy, so there is none to change. If your reverse proxy adds one, allow
+  `https://www.googletagmanager.com` (script, img, connect) and `https://*.google-analytics.com` and
+  `https://*.analytics.google.com` (connect, img) on the UI's pages.
+
+The tags themselves, such as a Google Analytics 4 tag that requires `analytics_storage`, are set up in the Tag Manager
+container. On every public page view, the first one included, the UI pushes a `procy_page_view` event with
+`page_path`, `page_location` and `page_title` to `dataLayer`.

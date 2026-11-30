@@ -72,6 +72,46 @@ func TestHandleGetBuiltInAuthProvider(t *testing.T) {
 	assert.Equal(t, BuiltInAuthProviderName, info.AuthProvider)
 	assert.Equal(t, "", info.SettingsURI)
 	assert.Equal(t, 999, info.MaxTokenLifetime)
+	// No api.gtm_container_id: no analytics, and no "analytics" key at all.
+	assert.Nil(t, info.Analytics)
+}
+
+func TestHandleGetAuthProviderAnalytics(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		gtmID  string
+		inBody string
+	}{
+		{name: "off by default", gtmID: "", inBody: ""},
+		{name: "on", gtmID: "GTM-ABC1234", inBody: `"analytics":{"gtm_container_id":"GTM-ABC1234"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			al := APIListener{
+				apiServices: &apiServices{
+					config: &chconfig.Config{
+						API:        chconfig.APIConfig{GTMContainerID: tc.gtmID},
+						PlusConfig: rportplus.PlusConfig{},
+					},
+					plusManager: nil,
+				},
+				bannedUsers: security.NewBanList(0),
+				apiSessions: newEmptyAPISessionCache(t),
+			}
+			al.initRouter()
+
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", routes.AllRoutesPrefix+routes.AuthRoutesPrefix+routes.AuthProviderRoute, nil)
+			al.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			body := w.Body.String()
+			if tc.inBody == "" {
+				assert.NotContains(t, body, "analytics")
+				return
+			}
+			assert.Contains(t, body, tc.inBody)
+		})
+	}
 }
 
 func TestHandleGetAuthSettingsWhenNoPlusOAuth(t *testing.T) {

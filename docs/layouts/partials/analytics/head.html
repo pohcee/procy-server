@@ -1,0 +1,44 @@
+{{- /*
+  Google Tag Manager behind a consent banner (Google Consent Mode v2), only when the site param gtm_id is set to a
+  container ID. The default config sets none: only procy.sh's docs build does (.github/workflows/build-docs.yml).
+  The consent choice is shared with the web UI on the same origin (ui/utils/analytics.ts: key, format, 12 months).
+*/ -}}
+{{- $id := .Site.Params.gtm_id | default "" -}}
+{{- if findRE `^GTM-[A-Z0-9]{4,16}$` $id -}}
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag() { dataLayer.push(arguments); }
+  // Before the container loads: everything denied until the visitor accepts analytics cookies.
+  gtag('consent', 'default', {
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+    analytics_storage: 'denied',
+    wait_for_update: 500
+  });
+  (function () {
+    var granted = false;
+    try {
+      var c = JSON.parse(window.localStorage.getItem('procy.analytics.consent') || 'null');
+      granted = !!c && c.v === 1 && c.choice === 'granted' && typeof c.at === 'number' &&
+        Date.now() - c.at < 365 * 24 * 3600 * 1000;
+    } catch (e) { granted = false; }
+    // Analytics only: ads consent stays denied.
+    if (granted) gtag('consent', 'update', { analytics_storage: 'granted' });
+    // The same page view event as the web UI's public pages: the path only, no query string or fragment.
+    dataLayer.push({
+      event: 'procy_page_view',
+      page_path: location.pathname,
+      page_location: location.origin + location.pathname,
+      page_title: document.title
+    });
+  })();
+</script>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','{{ $id }}');</script>
+<!-- End Google Tag Manager -->
+{{- end -}}
