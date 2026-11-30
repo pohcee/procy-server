@@ -315,8 +315,23 @@ func TestUpkeepKeepsAnOperatorsDeviceLimit(t *testing.T) {
 	assert.Equal(t, 3, *maxClients(t, e, "acme"), "a limit set by hand stays")
 }
 
+// The upkeep ends trials on any day of the month: the test's clock is pinned to dates around month ends.
 func TestUpkeepEndsTrials(t *testing.T) {
+	for _, at := range []time.Time{
+		time.Date(2026, 11, 24, 12, 30, 0, 0, time.UTC),
+		time.Date(2026, 11, 30, 23, 30, 0, 0, time.UTC), // the last hour of a 30-day month
+		time.Date(2026, 12, 1, 0, 30, 0, 0, time.UTC),
+		time.Date(2027, 1, 31, 12, 0, 0, 0, time.UTC),
+		time.Date(2027, 2, 28, 12, 0, 0, 0, time.UTC),
+		time.Date(2028, 2, 29, 12, 0, 0, 0, time.UTC),
+	} {
+		t.Run(at.Format("2006-01-02T15:04"), func(t *testing.T) { testUpkeepEndsTrials(t, at) })
+	}
+}
+
+func testUpkeepEndsTrials(t *testing.T, now time.Time) {
 	e := newEnv(t, "card", "nocard")
+	e.clock = now
 	ends := e.clock.Add(2 * 24 * time.Hour)
 	for _, id := range []string{"card", "nocard"} {
 		_, err := e.op.SetPlan(ctx, op, id, "team")
@@ -324,6 +339,9 @@ func TestUpkeepEndsTrials(t *testing.T) {
 		_, err = e.op.SetStatus(ctx, op, id, billing.StatusChange{Status: billing.StatusTrial, TrialEndsAt: &ends})
 		require.NoError(t, err)
 		e.admin(t, tenant.ID(id), id+"@example.com")
+		// billing started before this month (a whole month's allowance): the record's default is the database's
+		// clock, not the test's, and late in a month would prorate Team's allowance below the trial's ceiling
+		e.startedAt(t, tenant.ID(id), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	}
 	_, err := e.d.Owner.Exec("UPDATE org_billing SET has_payment_method = true WHERE tenant_id = 'card'")
 	require.NoError(t, err)
