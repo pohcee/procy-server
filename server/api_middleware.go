@@ -82,6 +82,11 @@ func (al *APIListener) wrapWithAuthMiddleware(isBearerOnly bool) mux.MiddlewareF
 				al.jsonErrorResponse(w, http.StatusUnauthorized, errors.New("unauthorized"))
 				return
 			}
+			if errors.Is(err, ErrThatPasswordHasExpired) {
+				// the right password, but expired: sign in and change it (not a server error)
+				al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, err.Error())
+				return
+			}
 			if err != nil {
 				al.Logf(logger.LogLevelError, err.Error())
 				if errors.Is(err, ErrTooManyRequests) {

@@ -579,13 +579,14 @@ func (al *APIListener) handleBasicAuth(ctx context.Context, httpverb, urlpath, u
 		return false, username, nil
 	}
 
-	if user.PasswordExpired != nil && *user.PasswordExpired {
-		return false, username, ErrThatPasswordHasExpired
-	}
-
 	// skip basic auth with password when 2fa is enabled
 	if !al.config.API.IsTwoFAOn() && !al.config.API.TotPEnabled {
 		if verifyPassword(user.Password, password) {
+			// an expired password must be changed first; API tokens (below) are separate credentials and keep
+			// working, as for members who sign in with Google and never use their password
+			if user.PasswordExpired != nil && *user.PasswordExpired {
+				return false, username, ErrThatPasswordHasExpired
+			}
 			if al.passwordAllowed(ctx, username) == nil {
 				return true, username, nil
 			}
@@ -804,6 +805,11 @@ func (al *APIListener) wsAuth(f http.Handler) http.HandlerFunc {
 			if bearer.IsStale(err) {
 				// not a failed login: no ban
 				al.jsonErrorResponse(w, http.StatusUnauthorized, errUnauthorized)
+				return
+			}
+			if errors.Is(err, ErrThatPasswordHasExpired) {
+				// the right password, but expired: sign in and change it (not a server error)
+				al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, err.Error())
 				return
 			}
 			al.jsonErrorResponse(w, http.StatusInternalServerError, err)
