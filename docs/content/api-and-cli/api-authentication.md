@@ -78,6 +78,48 @@ secrets store), give it the smallest scope that works, and set an expiry for tok
 | `PUT /me/tokens/{prefix}` | Change the `name` and `expires_at`. |
 | `DELETE /me/tokens/{prefix}` | Revoke the token. |
 
+## Service accounts
+
+A script or CI job shouldn't use a person's token: it stops working when that person leaves, and in an organization
+that requires Google sign-in the job has no Google account to sign in with. Use a **service account** instead
+(servers with `[storage] backend = "postgres"`, such as hosted Procy):
+
+* It is a member whose sign-in method is **service**. It never signs in: no password, no Google, no sessions. Its
+  login can be any name, such as `ci-rollout`; it doesn't need to be an email address.
+* Its groups decide what it may do, as for anyone else. Give it the smallest set that works.
+* An administrator creates and revokes its API tokens; the job sends one with basic authentication as
+  `<login>:<token>`. Token changes are in the organization's audit log.
+
+On the **Users** page, choose **Add service account**, then **API tokens** on its row. Through the API:
+
+```shell
+# create the service account (an administrator's session or token)
+curl -s -u "$ADMIN:$ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"username": "ci-rollout", "sign_in": "service", "groups": ["ci-rollout"]}' \
+  https://procy.example.com/api/v1/users
+# give it a token (the response holds it, once)
+curl -s -u "$ADMIN:$ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "ci 2026-12", "scope": "read+write", "expires_at": "2027-12-01T00:00:00Z"}' \
+  https://procy.example.com/api/v1/users/ci-rollout/tokens | jq -r .data.token
+```
+
+| Method and path (administrators) | What it does |
+| --- | --- |
+| `GET /users/{login}/tokens` | List the service account's tokens. |
+| `POST /users/{login}/tokens` | Create one (as `POST /me/tokens`). |
+| `PUT /users/{login}/tokens/{prefix}` | Change its `name` and `expires_at`. |
+| `DELETE /users/{login}/tokens/{prefix}` | Revoke it. |
+
+These routes answer `409` for anyone who isn't a service account: people manage their own tokens.
+
+An existing member becomes a service account with `PUT /users/{login}` `{"sign_in": "service"}` (or **Edit** on the
+Users page): its sessions end at once, its password stops working, and the tokens it already has keep working. A login
+that belongs to other organizations too can't become one, and nobody can make themselves one.
+
+**Rotating a token:** create the new token, switch the job to it, then revoke the old one. A request with a revoked
+token counts as a failed sign-in, and after several the server answers `429` for the whole login for a while, which
+would block the new token too.
+
 ## Session tokens
 
 The web interface uses short-lived session tokens (JWTs). You can get one for a script too, by signing in to

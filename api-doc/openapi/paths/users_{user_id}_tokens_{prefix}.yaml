@@ -1,0 +1,57 @@
+parameters:
+  - name: user_id
+    in: path
+    required: true
+    description: the service account's login
+    schema:
+      type: string
+  - name: prefix
+    in: path
+    required: true
+    description: the token's prefix
+    schema:
+      type: string
+put:
+  tags:
+    - Users
+  summary: Rename a service account's API token or change its expiry (administrators; Postgres servers)
+  operationId: UserTokenPut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            name:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/APIToken.yaml
+    '409':
+      description: Not a service account
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Users
+  summary: Revoke a service account's API token (administrators; Postgres servers)
+  operationId: UserTokenDelete
+  responses:
+    '204':
+      description: Revoked
+    '409':
+      description: Not a service account
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

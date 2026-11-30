@@ -130,15 +130,18 @@ const (
 	MethodBoth     Method = "both"
 	MethodPassword Method = "password"
 	MethodOIDC     Method = "oidc"
+	// MethodService is a service account: it never signs in (no password, no OIDC, no sessions) and uses API
+	// tokens only, which the organization's administrators manage.
+	MethodService Method = "service"
 )
 
 // ParseMethod validates s.
 func ParseMethod(s string) (Method, error) {
 	switch m := Method(s); m {
-	case MethodBoth, MethodPassword, MethodOIDC:
+	case MethodBoth, MethodPassword, MethodOIDC, MethodService:
 		return m, nil
 	}
-	return "", fmt.Errorf("sign_in must be %q, %q or %q, not %q", MethodBoth, MethodPassword, MethodOIDC, s)
+	return "", fmt.Errorf("sign_in must be %q, %q, %q or %q, not %q", MethodBoth, MethodPassword, MethodOIDC, MethodService, s)
 }
 
 // Policy is the sign-in policy of one membership.
@@ -153,13 +156,21 @@ type Policy struct {
 
 // PasswordAllowed reports whether the membership may sign in with a password.
 func (p Policy) PasswordAllowed() bool {
-	return !p.System && !p.RequireOIDC && p.Method != MethodOIDC
+	return !p.System && !p.RequireOIDC && p.Method != MethodOIDC && p.Method != MethodService
 }
 
-// OIDCAllowed reports whether the membership may sign in through OIDC: always where OIDC is required, otherwise
-// unless the member is set to password only.
+// OIDCAllowed reports whether the membership may sign in through OIDC: never for a service account, always where
+// OIDC is required, otherwise unless the member is set to password only.
 func (p Policy) OIDCAllowed() bool {
+	if p.Method == MethodService {
+		return false
+	}
 	return p.System || p.RequireOIDC || p.Method != MethodPassword
+}
+
+// Service reports whether the membership is a service account (API tokens only).
+func (p Policy) Service() bool {
+	return p.Method == MethodService
 }
 
 // Policies stores the sign-in settings (Postgres). Standalone servers have none: every user is MethodBoth.

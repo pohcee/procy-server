@@ -206,10 +206,6 @@ func (as *APIService) AddWithoutPassword(ctx context.Context, usr *User) error {
 	if usr.Password != "" {
 		return errors2.APIError{Message: "a user without a password must not have one", HTTPStatus: http.StatusBadRequest}
 	}
-	if usr.Username != "" && !IsEmailLogin(usr.Username) {
-		return errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: fmt.Sprintf(
-			"%q would sign in with Google only, which finds the account by its email address: use the email address as the username", usr.Username)}
-	}
 	if err := as.validate(ctx, usr, "", false); err != nil {
 		return err
 	}
@@ -217,7 +213,7 @@ func (as *APIService) AddWithoutPassword(ctx context.Context, usr *User) error {
 }
 
 // IsEmailLogin reports whether login is a bare email address (no display name or angle brackets): the only kind
-// of login OIDC sign-in can find, so the only kind a login without a password may have.
+// of login OIDC sign-in can find, so the only kind a login without a password may have (service accounts aside).
 func IsEmailLogin(login string) bool {
 	a, err := mail.ParseAddress(login)
 	return err == nil && a.Address == login && a.Name == ""

@@ -42,10 +42,12 @@ const (
 	oidcCookie = "procy_oidc"
 	// maxReturnTo bounds the path a sign-in returns to.
 	maxReturnTo = 512
-	// signInPolicyTTL is how long a membership's sign-in policy is cached for password sessions.
+	// signInPolicyTTL is how long a membership's sign-in policy is cached for sessions.
 	signInPolicyTTL = 15 * time.Second
 	// errCodeOIDCRequired is the error code of a password sign-in that is not allowed.
 	errCodeOIDCRequired = "oidc_required"
+	// errCodeServiceAccount is the error code of a sign-in of a service account.
+	errCodeServiceAccount = "service_account"
 	// auditApplicationOIDC is the audit log application of OIDC sign-ins.
 	auditApplicationOIDC = "auth.oidc"
 )
@@ -153,11 +155,19 @@ func (c *signInPolicyCache) forget() {
 	c.m = nil
 }
 
-// signInPolicy returns the sign-in policy of username in the tenant of ctx. Without [oidc] nothing is enforced
-// (the zero policy allows both); standalone servers (no policy store) enforce nothing but [oidc] itself.
+// signInPolicy returns the sign-in policy of username in the tenant of ctx. Without [oidc] only service accounts
+// are enforced (otherwise the zero policy allows both); standalone servers (no policy store) enforce nothing but
+// [oidc] itself.
 func (al *APIListener) signInPolicy(ctx context.Context, username string) (oidc.Policy, error) {
 	if al.oidcLogin == nil {
-		return oidc.Policy{}, nil
+		if al.signInPolicies == nil {
+			return oidc.Policy{}, nil
+		}
+		p, err := al.signInPolicies.Policy(ctx, username)
+		if err != nil || !p.Service() {
+			return oidc.Policy{}, err
+		}
+		return oidc.Policy{Method: oidc.MethodService}, nil
 	}
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
@@ -175,7 +185,7 @@ func (al *APIListener) signInPolicy(ctx context.Context, username string) (oidc.
 
 // cachedSignInPolicy is signInPolicy, cached for signInPolicyTTL.
 func (al *APIListener) cachedSignInPolicy(ctx context.Context, username string) (oidc.Policy, error) {
-	if al.oidcLogin == nil {
+	if al.oidcLogin == nil && al.signInPolicies == nil {
 		return oidc.Policy{}, nil
 	}
 	now := time.Now()
@@ -211,11 +221,18 @@ func (al *APIListener) respondSignInError(w http.ResponseWriter, err error) {
 	al.jsonError(w, err)
 }
 
+// errServiceAccount answers a sign-in of a service account.
+var errServiceAccount = errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: errCodeServiceAccount,
+	Message: "This is a service account: it doesn't sign in, it uses API tokens that an administrator creates."}
+
 // passwordAllowed checks that username may sign in with a password in the tenant of ctx.
 func (al *APIListener) passwordAllowed(ctx context.Context, username string) error {
 	p, err := al.signInPolicy(ctx, username)
 	if err != nil {
 		return err
+	}
+	if p.Service() {
+		return errServiceAccount
 	}
 	if !p.PasswordAllowed() {
 		return al.errOIDCRequired()
@@ -224,14 +241,18 @@ func (al *APIListener) passwordAllowed(ctx context.Context, username string) err
 }
 
 // sessionAllowed reports whether a session (bearer token) of username that signed in as claims says may still be
-// used in the tenant of ctx: a password session stops when its organization (or the member) requires OIDC.
+// used in the tenant of ctx: a password session stops when its organization (or the member) requires OIDC, and
+// every session of a member that became a service account stops.
 func (al *APIListener) sessionAllowed(ctx context.Context, claims *bearer.AppTokenClaims) (bool, error) {
-	if al.oidcLogin == nil || claims.IsOIDC() {
-		return true, nil
-	}
 	p, err := al.cachedSignInPolicy(ctx, claims.Username)
 	if err != nil {
 		return false, err
+	}
+	if p.Service() {
+		return false, nil
+	}
+	if al.oidcLogin == nil || claims.IsOIDC() {
+		return true, nil
 	}
 	return p.PasswordAllowed(), nil
 }

@@ -46,6 +46,9 @@ default):
   `POST /api/v1/users` and `PUT /api/v1/users/{user}`). Members change their own on their profile
   (`PUT /api/v1/me/sign-in`); "Google only" needs one Google sign-in first.
 * **API tokens** are not passwords: they keep working.
+* **Service accounts** are for automation (CI, scripts) in organizations that sign in with Google: they never sign in,
+  so they need no Google account and no email login. See
+  [service accounts](/docs/api-and-cli/api-authentication/#service-accounts).
 
 The policy applies only while `[oidc]` is enabled, so a provider outage or a configuration mistake can be fixed by
 turning `[oidc]` off. Accounts created without a password still can't sign in with one: an empty password never

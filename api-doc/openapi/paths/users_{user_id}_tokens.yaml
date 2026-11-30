@@ -1,0 +1,94 @@
+get:
+  tags:
+    - Users
+  summary: List a service account's API tokens (administrators; Postgres servers)
+  description: >-
+    The tokens of a member whose `sign_in` is `service`, like GET /me/tokens (never the secret). 409 for any other
+    member: people manage their own tokens.
+  operationId: UserTokensGet
+  parameters:
+    - name: user_id
+      in: path
+      required: true
+      description: the service account's login
+      schema:
+        type: string
+  responses:
+    '200':
+      description: The tokens
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/APIToken.yaml
+    '404':
+      description: No such member
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: Not a service account
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Users
+  summary: Create an API token for a service account (administrators; Postgres servers)
+  description: >-
+    Like POST /me/tokens, for a member whose `sign_in` is `service`. The response holds the token once; the service
+    account sends it with basic authentication as `<login>:<token>`. Recorded in the organization's audit log
+    (`auth.user.token`).
+  operationId: UserTokensPost
+  parameters:
+    - name: user_id
+      in: path
+      required: true
+      description: the service account's login
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [name, scope]
+          properties:
+            name:
+              type: string
+              description: unique per service account, 250 characters max
+            scope:
+              enum:
+                - read
+                - read+write
+                - clients-auth
+            expires_at:
+              type: string
+              format: date-time
+              description: default one year from now
+  responses:
+    '200':
+      description: The new token (shown only this once)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/APIToken.yaml
+    '400':
+      description: Invalid name or scope, or a token of that name exists
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: Not a service account
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
