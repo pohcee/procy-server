@@ -154,3 +154,24 @@ func (h *nodeFixture) login2(t *testing.T, user, password string) string {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	return out["data"].(map[string]any)["token"].(string)
 }
+
+// An expired password blocks only the password: the account's API tokens keep working (Google-only members
+// never change a password they don't use), and the password gets 401, not a server error.
+func TestNodeTokenWorksWithExpiredPassword(t *testing.T) {
+	d := pgtest.New(t)
+	seedTenants(t, d)
+	h := startNodeOn(t, d, nodeSettings{})
+	alice := h.login(t, "alice")
+	code, out := h.do(t, http.MethodPost, "/me/tokens", alice, map[string]string{"name": "cli", "scope": "read+write"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	tok := out["data"].(map[string]any)["token"].(string)
+
+	_, err := d.Owner.Exec("UPDATE accounts SET password_expired = true WHERE username = 'alice'")
+	require.NoError(t, err)
+
+	code, out = h.basic(t, http.MethodGet, "/clients", "alice", tok)
+	assert.Equal(t, http.StatusOK, code, "the token works: %s", out["_raw"])
+	code, out = h.basic(t, http.MethodGet, "/clients", "alice", testPassword)
+	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+	assert.Contains(t, out["_raw"], "password has expired")
+}
