@@ -128,9 +128,9 @@ func (u *Upkeep) organization(ctx context.Context, r *row, newest, now time.Time
 		}
 	}
 	err = inSystem(ctx, u.DB, func(tx *sqlx.Tx) error {
-		_, err := tx.ExecContext(ctx, "SELECT rport_billing_set_policy($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+		_, err := tx.ExecContext(ctx, "SELECT rport_billing_set_policy($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
 			b.Organization, string(p.State), p.AllowanceBytes, p.UsedBytes, p.SoftCapBytes, p.HardCapBytes, p.OverageCents,
-			int64(p.TunnelRate), int64(p.ThrottleRate), p.MaxClients, p.FailOpen)
+			int64(p.TunnelRate), int64(p.ThrottleRate), p.MaxClients, p.FailOpen, now) // the clock that checks fail_open_at
 		return err
 	})
 	if err != nil {
