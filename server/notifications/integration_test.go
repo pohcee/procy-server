@@ -80,7 +80,7 @@ func (suite *NotificationsIntegrationTestSuite) TestDispatcherCreatesNotificatio
 		Content:     "test-content-mail",
 		ContentType: notifications.ContentTypeTextHTML,
 	}
-	_, err := suite.dispatcher.Dispatch(tenant.WithID(context.Background(), tenant.Default), problemIdentifiable, notification)
+	mail, err := suite.dispatcher.Dispatch(tenant.WithID(context.Background(), tenant.Default), problemIdentifiable, notification)
 	suite.NoError(err)
 
 	notification = notifications.NotificationData{
@@ -92,7 +92,16 @@ func (suite *NotificationsIntegrationTestSuite) TestDispatcherCreatesNotificatio
 	}
 	d, err := suite.dispatcher.Dispatch(tenant.WithID(context.Background(), tenant.Default), problemIdentifiable, notification)
 	suite.NoError(err)
-	time.Sleep(time.Millisecond * 100)
+	// Both are delivered in the background: wait until both are processed (the script has exited, the mail is
+	// sent) instead of a fixed sleep, which flaked on CI. Polling the store, not the SMTP mock, which races.
+	ctx := tenant.WithID(context.Background(), tenant.Default)
+	for _, id := range []string{mail.ID(), d.ID()} {
+		suite.Eventually(func() bool {
+			details, found, err := suite.store.Details(ctx, id)
+			return err == nil && found &&
+				(details.State == notifications.ProcessingStateDone || details.State == notifications.ProcessingStateError)
+		}, 10*time.Second, 10*time.Millisecond, "notification %s processed", id)
+	}
 	suite.T().Log(suite.store.Details(tenant.WithID(context.Background(), tenant.Default), d.ID()))
 
 	suite.ExpectedMessages(1)
