@@ -1,3 +1,5 @@
+version: 2
+
 env:
   - CGO_ENABLED=0
   - PROJECT=github.com/pohcee/procy-server
@@ -60,11 +62,11 @@ archives:
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
       {{- if .Mips }}_{{ .Mips }}{{ end }}
-    builds:
+    ids:
       - rport
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
     files:
       - rport.example.conf
       - LICENSE
@@ -78,7 +80,7 @@ archives:
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
       {{- if .Mips }}_{{ .Mips }}{{ end }}
-    builds:
+    ids:
       - rportd
     files:
       - rportd.example.conf
@@ -88,7 +90,7 @@ archives:
 checksum:
   name_template: 'checksums.txt'
 snapshot:
-  name_template: '{{ .Tag }}'
+  version_template: '{{ .Tag }}'
 changelog:
   sort: asc
 release:

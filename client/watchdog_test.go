@@ -43,7 +43,9 @@ func TestWatchdog(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.state, func(t *testing.T) {
+			before := time.Now()
 			w.Ping(tc.state, tc.msg)
+			after := time.Now()
 			s, err := os.ReadFile(stateFile)
 			require.NoError(t, err)
 			var ws watchdogState
@@ -51,7 +53,8 @@ func TestWatchdog(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, ws.LastState)
 			assert.Equal(t, tc.msg, ws.LastMessage)
-			assert.WithinDurationf(t, ws.LastUpdate, time.Now(), 10*time.Millisecond, "")
+			// Bracket the Ping instead of comparing with a fixed tolerance, which flaked under -race on busy runners.
+			assert.WithinRange(t, ws.LastUpdate, before, after)
 		})
 	}
 }
