@@ -19,7 +19,9 @@ var dso = sqlite.DataSourceOptions{WALEnabled: true}
 func TestRotation(t *testing.T) {
 	ctx := ctxFor(tenant.Default)
 	dir := t.TempDir()
-	period := 300 * time.Millisecond
+	// Rotation runs on a ticker: a short period lets a slow runner see two ticks where the test expects one, and the
+	// second renames an empty file over the first rotated one (same daily file name).
+	period := time.Second
 
 	// Prepare sqlite with 1 entry
 	sqlite, err := openSQLiteProvider(dir, dso)
@@ -59,12 +61,11 @@ func TestRotation(t *testing.T) {
 	assert.Equal(t, 1, len(entries))
 	assert.Equal(t, "test2", entries[0].Username)
 
-	time.Sleep(period)
-
-	// Should be rotated after period
-	entries, err = rotation.List(ctx, &query.ListOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, 0, len(entries))
+	// Should be rotated after period; stop the ticker right after the first rotation
+	require.Eventually(t, func() bool {
+		entries, err = rotation.List(ctx, &query.ListOptions{})
+		return err == nil && len(entries) == 0
+	}, 3*period, 10*time.Millisecond)
 	err = rotation.Close()
 	require.NoError(t, err)
 	assertRotatedSqlite(t, dir, "test2")
