@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Markdown Lint
         run: |
@@ -60,7 +60,7 @@ jobs:
           ~/hugo --minify --config "$config"
 
       - name: Upload the site
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: procy-docs
           path: docs/public
@@ -82,7 +82,7 @@ jobs:
       DEST: gs://procyon-callidus-procy-prod-static/docs
     steps:
       - name: Download the site
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: procy-docs
           path: site

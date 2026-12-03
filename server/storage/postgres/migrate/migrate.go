@@ -357,6 +357,7 @@ var BillingFunctions = []string{
 	"rport_billing_ensure(text)",
 	"rport_billing_transition(text, text, text, integer)",
 	"rport_billing_set_policy(text, text, bigint, bigint, bigint, bigint, bigint, bigint, bigint, integer, text)",
+	"rport_billing_set_policy(text, text, bigint, bigint, bigint, bigint, bigint, bigint, bigint, integer, text, timestamptz)", // migration 1940
 	"rport_billing_close_period(jsonb)",
 	"rport_billing_claim_notice(text, date, text)",
 	"rport_billing_newest_usage()",
