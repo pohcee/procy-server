@@ -158,3 +158,31 @@ func TestUpdates(t *testing.T) {
 		})
 	}
 }
+
+// A status refreshed before the connection is set reaches the server when it is set, not at the next refresh.
+func TestUpdatesSendsKnownStatusOnSetConn(t *testing.T) {
+	logger := chshare.NewLogger("test", chshare.NewLogOutput(""), chshare.LogLevelDebug)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	packageManagers = []PackageManager{&mockPackageManager{status: &models.UpdatesStatus{UpdatesAvailable: 7}, isAvailable: true}}
+	updates := New(logger, time.Hour)
+	updates.Start(ctx)
+	require.Eventually(t, func() bool {
+		updates.mtx.RLock()
+		defer updates.mtx.RUnlock()
+		return updates.status != nil
+	}, 5*time.Second, time.Millisecond)
+
+	mockConn := &mockSSHConn{requests: make(chan mockSSHRequest, 1)}
+	updates.SetConn(mockConn)
+
+	select {
+	case request := <-mockConn.requests:
+		var result models.UpdatesStatus
+		require.NoError(t, json.Unmarshal(request.Data, &result))
+		assert.Equal(t, 7, result.UpdatesAvailable)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the known status wasn't sent on SetConn")
+	}
+}
