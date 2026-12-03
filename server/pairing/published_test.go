@@ -64,7 +64,7 @@ func TestPublishedVersion(t *testing.T) {
 }
 
 func TestPublishedVersionWithoutDownloadsURL(t *testing.T) {
-	var p *publishedVersion = newPublishedVersion("", nil, time.Now)
+	p := newPublishedVersion("", nil, time.Now)
 	assert.Nil(t, p)
 	assert.Equal(t, "", p.Get())
 }
