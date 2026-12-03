@@ -32,6 +32,7 @@ func (al *APIListener) handleGetStatus(w http.ResponseWriter, req *http.Request)
 		"connect_url":               al.config.Server.URL,
 		"pairing_url":               al.pairingURL(req),
 		"pairing_builtin":           al.config.Pairing.Enabled,
+		"latest_client_version":     al.latestClientVersion(),
 		"clients_auth_source":       al.clientAuthProvider.Source(),
 		"clients_auth_mode":         al.getClientsAuthMode(),
 		"users_auth_source":         al.userService.GetProviderType(),

@@ -57,6 +57,8 @@ type Service struct {
 	codes   *store
 	limiter *failureLimiter
 	now     func() time.Time
+	// published is the client version on the downloads site's stable channel (nil without DownloadsURL).
+	published *publishedVersion
 }
 
 // NewService creates the pairing service. Codes live in memory only.
@@ -76,7 +78,16 @@ func newService(opts Options, log *logger.Logger, now func() time.Time) *Service
 		codes:   newStore(now),
 		limiter: newFailureLimiter(maxFailedLookups, failedLookupsWindow, now),
 		now:     now,
+
+		published: newPublishedVersion(opts.DownloadsURL, log, now),
 	}
+}
+
+// LatestClientVersion returns the client version published on the downloads site's stable channel, the one
+// the update script installs; "" while unknown or without a downloads URL. It never blocks: the first call
+// starts the fetch, later ones see its result.
+func (s *Service) LatestClientVersion() string {
+	return s.published.Get()
 }
 
 // URL returns the public URL of the pairing endpoints for the given request, e.g.

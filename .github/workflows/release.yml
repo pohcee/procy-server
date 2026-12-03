@@ -91,4 +91,38 @@ jobs:
           REPO_SSH_KNOWN_HOSTS: ${{ secrets.REPO_SSH_KNOWN_HOSTS }}
         run: bash .github/scripts/pkg-publish.sh
 
+  # The client archives of this release on procy.sh/downloads/rport/<channel>/, where the install and update
+  # scripts (and GET /status latest_client_version) look. Signs in to Google Cloud without a key: the
+  # workload identity provider admits only tags pushed in this workflow of this repository, and the service
+  # account may only write under downloads/rport/ (procy control: envs/prod/clients_publish.tf).
+  publish-clients:
+    name: Publish client packages
+    needs: release
+    if: github.repository == 'pohcee/procy-server'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: publish-clients
+      cancel-in-progress: false
+    env:
+      DEST: gs://procyon-callidus-procy-prod-static/downloads/rport
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/1072829012060/locations/global/workloadIdentityPools/procy-prod-github/providers/github-actions
+          service_account: procy-clients-publisher@procyon-callidus.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Publish
+        run: bash .github/scripts/publish-client-packages.sh
+
 # trigger workflow registration

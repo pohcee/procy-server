@@ -21,6 +21,16 @@ func (al *APIListener) initPairing() {
 		CodeTTL:        cfg.CodeTTL,
 		AllowCodeReuse: cfg.AllowCodeReuse,
 	}, al.Logger)
+	// start fetching the published client version, so the first GET /status after startup has it
+	al.pairing.LatestClientVersion()
+}
+
+// latestClientVersion is the client version the built-in pairing service's update script installs.
+func (al *APIListener) latestClientVersion() string {
+	if al.pairing == nil {
+		return ""
+	}
+	return al.pairing.LatestClientVersion()
 }
 
 // registerPairingRoutes serves the built-in pairing service, outside the /api/v1 prefix

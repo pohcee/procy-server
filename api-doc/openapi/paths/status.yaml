@@ -17,6 +17,12 @@ get:
                 properties:
                   version:
                     type: string
+                  latest_client_version:
+                    type: string
+                    description: >-
+                      The client version published on the stable channel of the downloads site
+                      (`[pairing] downloads_url`), the one the update script installs. Empty while unknown
+                      or without the built-in pairing service. Fetched in the background and cached for 10 minutes.
                   clients_connected:
                     type: integer
                   clients_disconnected:
