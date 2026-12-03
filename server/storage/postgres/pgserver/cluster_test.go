@@ -73,8 +73,12 @@ func TestUserDeletedOnOneNodeRefusedOnOther(t *testing.T) {
 	code, out = a.do(t, http.MethodDelete, "/users/carol", alice, nil)
 	require.Less(t, code, 300, out["_raw"])
 	waitConsumed(t, d, b, "users")
-	code, out = b.do(t, http.MethodGet, "/me", carol, nil)
-	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+	// The user's sessions go with it, as a later change than the user's: until B has consumed that one too, the
+	// token still authenticates and /me answers 404 (user not found). Refused either way; 401 once B caught up.
+	assert.Eventually(t, func() bool {
+		code, out = b.do(t, http.MethodGet, "/me", carol, nil)
+		return code == http.StatusUnauthorized
+	}, 15*time.Second, 50*time.Millisecond, "B refuses the deleted user's token")
 }
 
 func clientField(t *testing.T, h *nodeFixture, tok, field string) any {
