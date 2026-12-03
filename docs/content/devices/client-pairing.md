@@ -133,6 +133,10 @@ powershell -ExecutionPolicy Bypass -File .\rport-update.ps1 -m
 
 On a self-hosted server, use your own server's address instead of `https://procy.sh`.
 
+The Devices page counts a client as outdated when it is older than the newest client in your fleet or the
+version published on the stable channel of your downloads site (`<downloads_url>/rport/stable/VERSION`, the one
+the update script installs), whichever is newer. The server reads that file every 10 minutes.
+
 The update is supervised, so a failed update doesn't leave a device unreachable:
 
 1. The script downloads the latest client, checks it against `SHA256SUMS`, and backs up the current program and
