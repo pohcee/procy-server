@@ -65,11 +65,13 @@ func newAPIErrorPayload(err errors2.APIError) ErrorPayload {
 func newAPIErrorPayloadItem(err errors2.APIError) ErrorPayloadItem {
 	if err.Err != nil && err.Message != "" {
 		return ErrorPayloadItem{
+			Code:   err.ErrCode,
 			Title:  err.Message,
 			Detail: err.Err.Error(),
 		}
 	}
 	return ErrorPayloadItem{
+		Code:   err.ErrCode,
 		Title:  err.Error(),
 		Detail: "",
 	}

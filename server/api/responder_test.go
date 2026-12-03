@@ -38,3 +38,21 @@ func TestResponderLogsServerErrors(t *testing.T) {
 	assert.Contains(t, string(b), "peer unreachable")
 	assert.NotContains(t, string(b), "not allowed")
 }
+
+// An APIError's code reaches the response, with or without a wrapped error (the transfer limit's 403 is refused
+// through either, depending on which node refuses it first).
+func TestResponderKeepsErrCode(t *testing.T) {
+	r := &Responder{Log: logger.NewLogger("api", logger.LogOutput{File: os.Stderr}, logger.LogLevelError)}
+	for name, err := range map[string]error{
+		"wrapped": errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: "ERR_CODE_X", Message: "refused", Err: errors.New("why")},
+		"plain":   errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: "ERR_CODE_X", Message: "refused"},
+		"several": errors2.APIErrors{{HTTPStatus: http.StatusForbidden, ErrCode: "ERR_CODE_X", Message: "refused"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.Error(w, err)
+			assert.Equal(t, http.StatusForbidden, w.Code)
+			assert.Contains(t, w.Body.String(), `"code":"ERR_CODE_X"`)
+		})
+	}
+}
