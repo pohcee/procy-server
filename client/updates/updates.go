@@ -139,11 +139,17 @@ func (u *Updates) sendUpdates() {
 	}
 }
 
+// SetConn sets the connection to report on and sends the status known so far, if any: a status refreshed
+// before the connection came up would otherwise wait for the next refresh (hours) to reach the server.
 func (u *Updates) SetConn(c ssh.Conn) {
 	u.mtx.Lock()
-	defer u.mtx.Unlock()
-
 	u.conn = c
+	known := u.status != nil
+	u.mtx.Unlock()
+
+	if known && c != nil {
+		go u.sendUpdates()
+	}
 }
 
 func (u *Updates) Stop() {
