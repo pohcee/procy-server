@@ -66,6 +66,9 @@ tunnel and remote access tool we decided is a feature, not a bug.
 Download the server and client packages from the [latest release](https://github.com/pohcee/procy-server/releases/latest),
 then follow the [quick start](https://procy.sh/docs/self-hosting/quick-start/).
 
+Coming from OpenRPort? Clients keep working and the server upgrades in place; see
+[upgrading from OpenRPort](https://procy.sh/docs/self-hosting/upgrading-from-openrport/).
+
 ### Client pairing
 
 Pairing (the "Install client" one-liners in the web UI) is built into `rportd`. Enable it in `/etc/rport/rportd.conf`:
