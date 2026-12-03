@@ -78,7 +78,15 @@ jobs:
       - name: Attach DEB/RPM packages to the GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${GITHUB_REF_NAME}" *.deb *.rpm --clobber
+        # retried: a GitHub API timeout here (0.22.0's first run) fails the job after goreleaser has published,
+        # and a rerun of the whole job can't re-upload goreleaser's assets
+        run: |
+          for i in 1 2 3 4 5; do
+            gh release upload "${GITHUB_REF_NAME}" *.deb *.rpm --clobber && exit 0
+            echo "upload failed (attempt $i), retrying in $((i * 15))s"
+            sleep $((i * 15))
+          done
+          exit 1
 
       - name: Publish RPM and DEB packages
         id: publish_pkgs
