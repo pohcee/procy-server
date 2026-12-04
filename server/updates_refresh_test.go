@@ -51,7 +51,7 @@ func TestRefreshUpdatesAfterOSUpdates(t *testing.T) {
 		})
 	}
 
-	t.Run("refresh error is only logged", func(t *testing.T) {
+	t.Run("refresh error is only logged", func(_ *testing.T) {
 		job := &models.Job{ClientID: "c1", LibraryEntryID: "ou"}
 		refreshUpdatesAfterOSUpdates(context.Background(), job, getEntry, func(context.Context, string) error {
 			return errors.New("client disconnected")
