@@ -109,6 +109,8 @@ type listenerServices struct {
 	sessions           dispatch.Sessions
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
+	// onJobResult, when set, runs in the background after a client's job result is saved.
+	onJobResult func(ctx context.Context, job *models.Job)
 }
 
 type ClientListener struct {
@@ -135,6 +137,11 @@ type ClientListener struct {
 	outputWait time.Duration
 
 	mu sync.RWMutex
+}
+
+// OnJobResult sets what runs in the background after a client's job result is saved. Set it before Start.
+func (cl *ClientListener) OnJobResult(hook func(ctx context.Context, job *models.Job)) {
+	cl.server.onJobResult = hook
 }
 
 func (cl *ClientListener) log() (l *logger.Logger) {
@@ -736,6 +743,11 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				WithResponse(job).
 				WithClientID(clientID).
 				Save()
+
+			if hook := cl.server.onJobResult; hook != nil {
+				// in the background: it may send requests the client answers on this connection
+				go hook(clientCtx, job)
+			}
 
 			if job.MultiJobID != nil {
 				done := cl.server.jobsDoneChannel.Get(*job.MultiJobID)

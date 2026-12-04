@@ -380,6 +380,12 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	if err != nil {
 		return nil, err
 	}
+	if s.clientListener != nil {
+		lm, dispatcher, log := s.libraryManager, s.dispatcher, s.clientListener.log()
+		s.clientListener.OnJobResult(func(ctx context.Context, job *models.Job) {
+			refreshUpdatesAfterOSUpdates(ctx, job, lm.Get, dispatcher.RefreshUpdatesStatus, log)
+		})
+	}
 
 	s.jobRunner, err = jobrunner.New(jobrunner.Options{
 		Jobs:       repos.Jobs,
