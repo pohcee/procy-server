@@ -12,15 +12,19 @@ import (
 func TestBuiltinsLoad(t *testing.T) {
 	bs, err := Builtins()
 	require.NoError(t, err)
-	require.Len(t, bs, 3)
+	require.Len(t, bs, 4)
 	assert.Equal(t, "client-update", bs[0].Key)
 	assert.Equal(t, "os-updates", bs[1].Key)
-	assert.Equal(t, "server-switch", bs[2].Key)
+	assert.Equal(t, "restart", bs[2].Key)
+	assert.Equal(t, "server-switch", bs[3].Key)
 	assert.Equal(t, "Client update", bs[0].Content.Name)
 	assert.Equal(t, "OS updates", bs[1].Content.Name)
-	assert.Equal(t, "Switch server", bs[2].Content.Name)
+	assert.Equal(t, "Restart", bs[2].Content.Name)
+	assert.Equal(t, "Switch server", bs[3].Content.Name)
 
-	want := map[string][2]int{"client-update": {300, 300}, "os-updates": {1800, 3600}, "server-switch": {300, 300}}
+	want := map[string][2]int{"client-update": {300, 300}, "os-updates": {1800, 3600}, "restart": {120, 120}, "server-switch": {300, 300}}
+	// the entries that run the client update script from the pairing service
+	usesPairing := map[string]bool{"client-update": true, "server-switch": true}
 	for _, b := range bs {
 		assert.Contains(t, b.Content.Tags, "procy")
 		assert.Contains(t, b.Content.Tags, b.Key)
@@ -31,18 +35,25 @@ func TestBuiltinsLoad(t *testing.T) {
 		assert.Equal(t, "powershell", w.Interpreter)
 		for _, impl := range []Implementation{l, w} {
 			assert.NotContains(t, impl.Code, "rport.safebridge.io")
-			assert.Equal(t, b.Key != "os-updates", strings.Contains(impl.Code, "{{server_url}}/pairing/update"))
+			assert.Equal(t, usesPairing[b.Key], strings.Contains(impl.Code, "{{server_url}}/pairing/update"))
 		}
 	}
 	// "& $script" alone leaves the job successful when the update script exits 1 (its trap turns
 	// errors into exit 1); the wrapper must pass the exit code on.
-	for _, b := range bs[0:3:3] {
-		if b.Key == "os-updates" {
+	for _, b := range bs {
+		if !usesPairing[b.Key] {
 			continue
 		}
 		assert.True(t, strings.HasSuffix(strings.TrimSpace(b.Content.Implementations[OSWindows].Code), "exit $LASTEXITCODE"), b.Key)
 	}
-	sw := bs[2].Content.Implementations
+	// restart never restarts a host that runs the Procy server unless forced
+	rs := bs[2].Content.Implementations
+	assert.Contains(t, rs[OSLinux].Code, `FORCE=${FORCE:-no}`)
+	assert.Contains(t, rs[OSLinux].Code, "systemctl is-active -q rportd")
+	assert.Contains(t, rs[OSLinux].Code, "shutdown -r +1")
+	assert.Contains(t, rs[OSWindows].Code, "Get-Service rportd")
+	assert.Contains(t, rs[OSWindows].Code, "shutdown.exe /r /t 60")
+	sw := bs[3].Content.Implementations
 	assert.Contains(t, sw[OSLinux].Code, "rport-update.sh -S\n")
 	assert.Contains(t, sw[OSWindows].Code, "& $script -s\n")
 }

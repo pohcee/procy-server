@@ -38,10 +38,14 @@ Through the API, each device has an `updates_status` object:
 }
 ```
 
-`POST /api/v1/clients/{client_id}/updates-status` asks a connected device to check again now.
+Click **Refresh** next to the status to have a connected device check again now; through the API,
+`POST /api/v1/clients/{client_id}/updates-status` does the same.
 
 To install the updates, run the built-in **OS updates** entry from the **Script library** on a device or a client
 group. It installs all pending updates and restarts the device if needed.
+When it finishes, the device reports its status again. A device that still shows **Reboot pending** (for example
+a host that runs the Procy server, which OS updates never restarts) can be restarted with the built-in **Restart**
+entry; the Devices page can filter by **Reboot pending** and restart the selected devices.
 
 ## Supported systems
 

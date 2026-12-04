@@ -74,12 +74,20 @@ shows "Updated with Procy _version_"). Click **Duplicate** to make your own edit
 | --- | --- | --- | --- |
 | **Client update** | Updates the client to the latest stable version if newer; rolls back if it doesn't reconnect. | sh, sudo | PowerShell |
 | **OS updates** | Installs all pending OS updates and restarts the host if needed. | sh, sudo, 30 min | PowerShell, 60 min |
+| **Restart** | Restarts the host 1 minute after reporting; refuses on a host that runs the Procy server. | sh, sudo | PowerShell |
 | **Switch server** | Points the client at the server's connect addresses; rolls back if it doesn't reconnect. | sh, sudo | PowerShell |
 
 **OS updates** on Linux works with apt (Debian, Ubuntu, Proxmox VE), dnf or yum (RHEL family) and zypper (SUSE). It
 waits for automatic updates that are already running, respects package holds and keeps local configuration files. A
 host that runs the Procy server is never restarted automatically. The result is written to
 `/var/lib/procy-os-updates/last.json` on the device.
+When the run ends, the server asks the device to report its OS update status again, so the device list
+shows the result without waiting for the client's next check.
+
+**Restart** schedules the restart 1 minute out, so the run reports back first. Run it on the devices that show
+**Reboot pending**: on the Devices page, filter by **Reboot pending**, select them and click **Restart**. A host that
+runs the Procy server is not restarted; duplicate the entry and set `FORCE=yes` (Linux) or `$Force = $true`
+(Windows) if you mean it. The result is written to `/var/lib/procy-restart/last.json` on Linux.
 
 Built-in entries run as scripts and use sudo on Linux, so the device needs **Enable remote script and command** and
 **Give remote scripts and command sudo rights** (installer options `-x` and `-s`).
