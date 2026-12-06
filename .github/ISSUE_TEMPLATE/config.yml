@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and chat
+    url: https://discord.gg/uyTU7WkCrx
+    about: Ask how to do something, or talk with the team and other users on the Procy Discord.
+  - name: Hosted Procy support
+    url: mailto:support@procy.sh
+    about: Account, billing or service problems on procy.sh.
+  - name: Security reports
+    url: mailto:security@procy.sh
+    about: Please report security issues by email, not in a public issue.

@@ -103,13 +103,12 @@ If you encounter errors while installing or using Procy, please let us know.
 
 If you have difficulties installing or using Procy, don't hesitate to ask us anything. Often questions give us a hint
 on how to improve the documentation. Do not use issue reports for asking questions.
-Use the [discussion forum](https://github.com/pohcee/procy-server/discussions) instead.
+Ask in the [Procy Discord](https://discord.gg/uyTU7WkCrx) instead.
 
 ### Positive Feedback
 
 Please share positive feedback also. Give us a star. Write a review. Share our project page on your social media.
-Contribute to the [discussion](https://github.com/pohcee/procy-server/discussions). Is Procy suitable for your
-needs? What is missing?
+Join the conversation on [Discord](https://discord.gg/uyTU7WkCrx). Is Procy suitable for your needs? What is missing?
 
 ### Stay tuned
 

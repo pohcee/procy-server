@@ -9,7 +9,7 @@ assignees: ''
 **Describe the bug**
 A clear and concise description of what the bug is.
 
-A feature request is not a bug. Feature requests are welcome. Follow [this link](https://github.com/pohcee/procy-server/discussions).
+A feature request is not a bug. Feature requests are welcome: open a separate issue, or talk it over on [Discord](https://discord.gg/uyTU7WkCrx).
 
 In case you know it. Is the bug related to `rportd` (server) or `rport` (client)?
 
