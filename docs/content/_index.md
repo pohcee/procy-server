@@ -48,7 +48,7 @@ The programs, packages and config files still use the `rport` names: `rportd` (s
 ## Help and feedback
 
 - **Bugs and feature requests:** [open an issue](https://github.com/pohcee/procy-server/issues) on GitHub.
-- **Questions:** ask in the [discussions](https://github.com/pohcee/procy-server/discussions).
+- **Questions and chat:** join the [Procy Discord](https://discord.gg/uyTU7WkCrx).
 - **Hosted Procy support:** [support@procy.sh](mailto:support@procy.sh).
 - **Security reports:** [security@procy.sh](mailto:security@procy.sh). Please don't open a public issue.
 
