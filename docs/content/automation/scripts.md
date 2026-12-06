@@ -78,7 +78,10 @@ shows "Updated with Procy _version_"). Click **Duplicate** to make your own edit
 | **Switch server** | Points the client at the server's connect addresses; rolls back if it doesn't reconnect. | sh, sudo | PowerShell |
 
 **OS updates** on Linux works with apt (Debian, Ubuntu, Proxmox VE), dnf or yum (RHEL family) and zypper (SUSE). It
-waits for automatic updates that are already running, respects package holds and keeps local configuration files. A
+waits up to 10 minutes for automatic updates that are already running, respects package holds and keeps local
+configuration files. An `apt-get update` that has held the package lists lock for over an hour is taken as hung and
+stopped. When the mirror no longer has some packages (404, common once an OS release is out of support), the run
+refreshes the package lists, tries once more and then fails with that reason: upgrade the OS. A
 host that runs the Procy server is never restarted automatically. The result is written to
 `/var/lib/procy-os-updates/last.json` on the device.
 When the run ends, the server asks the device to report its OS update status again, so the device list

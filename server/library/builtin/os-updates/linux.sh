@@ -1,14 +1,16 @@
 #!/bin/sh
 # Procy OS updates (Linux): installs all pending OS updates and restarts the host if they need it.
-# Works alongside automatic updates (unattended-upgrades, dnf-automatic): it waits for their lock and
-# installs whatever is still pending. Package holds are respected; local config files are kept.
+# Works alongside automatic updates (unattended-upgrades, dnf-automatic): it waits for their locks and
+# installs whatever is still pending. An `apt-get update` that has held the package lists lock for over
+# an hour is taken as hung and stopped (it only downloads indexes, so this is safe). Package holds are respected; local config files are kept.
 #   apt (Debian, Ubuntu; full upgrade on Proxmox VE), dnf/yum (RHEL family), zypper (SUSE).
 # Restart: when an update needs one, the host restarts 1 minute after this script reports. A host that
 # runs the Procy server (rportd) is never restarted automatically. Set REBOOT=never to skip restarts.
 # Result: /var/lib/procy-os-updates/last.json
 REBOOT=${REBOOT:-auto}
 STATE_DIR=/var/lib/procy-os-updates
-LOCK_WAIT=600
+LOCK_WAIT=${LOCK_WAIT:-600}
+STALE_UPDATE_SEC=${STALE_UPDATE_SEC:-3600}
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 out=$(mktemp)
@@ -67,6 +69,52 @@ restart_services_later() {
   fi
 }
 
+# apt's DPkg::Lock::Timeout only waits for the dpkg lock: the package lists and download cache locks
+# fail at once. Runs "$@" (output in $out) and, while it fails on a lock, waits up to LOCK_WAIT.
+apt_locked() {
+  grep -qE 'Could not get lock|Unable to lock|locked by another process' "$out"
+}
+lock_holder() {
+  sed -n 's/.*held by process \([0-9][0-9]*\).*/\1/p; s/.*another process with pid \([0-9][0-9]*\).*/\1/p' "$out" | head -1
+}
+# A hung `apt-get update` / `apt update` (never dpkg or an upgrade) running for over STALE_UPDATE_SEC.
+stale_update() {
+  age=$(ps -o etimes= -p "$1" 2>/dev/null | tr -d ' ')
+  args=$(ps -o args= -p "$1" 2>/dev/null)
+  [ -n "$age" ] && [ "$age" -gt "$STALE_UPDATE_SEC" ] || return 1
+  case " $args " in
+    *dpkg*|*upgrade*|*install*) return 1 ;;
+    *apt-get\ *\ update\ *|*apt-get\ update\ *|*/apt\ update\ *|*apt\ update\ *) return 0 ;;
+  esac
+  return 1
+}
+with_apt_lock() {
+  waited=0
+  while :; do
+    "$@" >"$out" 2>&1 && return 0
+    apt_locked || return 1
+    holder=$(lock_holder)
+    if [ -n "$holder" ] && stale_update "$holder"; then
+      log "stopping a hung '$(ps -o args= -p "$holder")' (pid $holder, running $(ps -o etime= -p "$holder" | tr -d ' '))"
+      pkill -TERM -P "$holder" 2>/dev/null; kill -TERM "$holder" 2>/dev/null; sleep 5
+      kill -0 "$holder" 2>/dev/null && { pkill -KILL -P "$holder" 2>/dev/null; kill -KILL "$holder" 2>/dev/null; sleep 1; }
+      continue
+    fi
+    if [ "$waited" -ge "$LOCK_WAIT" ]; then
+      [ -n "$holder" ] && log "still locked by: $(ps -o pid=,etime=,args= -p "$holder" 2>/dev/null || echo "pid $holder")"
+      return 1
+    fi
+    [ "$waited" -eq 0 ] && log "waiting up to ${LOCK_WAIT}s for the apt lock (held by ${holder:+pid $holder: }$(ps -o args= -p "${holder:-0}" 2>/dev/null || echo 'another process'))"
+    sleep 10
+    waited=$((waited + 10))
+  done
+}
+
+# Packages the mirror no longer has (404), e.g. after an OS release has gone out of support.
+missing_downloads() {
+  grep -qE 'Failed to fetch .* 404|404 +Not Found' "$out"
+}
+
 boot_space_ok() {
   mountpoint -q /boot 2>/dev/null || return 0
   free_kb=$(df -Pk /boot | awk 'NR==2{print $4}')
@@ -89,10 +137,11 @@ case $pm in
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 APT_LISTCHANGES_FRONTEND=none
     APT="apt-get -q -y -o DPkg::Lock::Timeout=$LOCK_WAIT -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
     # Finish an install that was interrupted earlier.
-    dpkg --configure -a >"$out" 2>&1 || { cat "$out"; fail "dpkg --configure -a failed"; }
+    with_apt_lock dpkg --configure -a || { cat "$out"; fail "dpkg --configure -a failed (see above)"; }
     n=0
-    until apt-get -q -o DPkg::Lock::Timeout=$LOCK_WAIT update >"$out" 2>&1; do
+    until with_apt_lock apt-get -q -o DPkg::Lock::Timeout=$LOCK_WAIT update; do
       n=$((n + 1))
+      if apt_locked; then cat "$out"; fail "apt-get update failed: another process holds the apt lock (see above)"; fi
       if [ $n -ge 3 ]; then cat "$out"; fail "apt-get update failed (see above)"; fi
       log "apt-get update failed, retrying in 60s"; sleep 60
     done
@@ -106,8 +155,22 @@ case $pm in
     log "$pending package(s) to update ($mode)"
     if [ "$pending" -gt 0 ]; then
       apt-get -s $mode 2>/dev/null | awk '/^Inst /{print "  " $2}' | head -100
+      ok=no
       # shellcheck disable=SC2086
-      $APT $mode >"$out" 2>&1 || { tail -40 "$out"; fail "apt-get $mode failed (see above)"; }
+      with_apt_lock $APT $mode && ok=yes
+      if [ $ok = no ] && missing_downloads; then
+        # The package index may have changed under us: refresh it and try once more.
+        log "some packages could not be downloaded (404); refreshing the package lists and retrying"
+        with_apt_lock apt-get -q -o DPkg::Lock::Timeout=$LOCK_WAIT update
+        # shellcheck disable=SC2086
+        with_apt_lock $APT $mode && ok=yes
+      fi
+      if [ $ok = no ]; then
+        tail -40 "$out"
+        missing_downloads && fail "the package mirror no longer has some updates (404, see above); if ${PRETTY_NAME:-this OS release} is out of support, upgrade the OS"
+        apt_locked && fail "apt-get $mode failed: another process holds the apt lock (see above)"
+        fail "apt-get $mode failed (see above)"
+      fi
       grep -E '^[0-9]+ upgraded' "$out"
       updated=$pending
     fi
