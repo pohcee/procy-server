@@ -2,6 +2,7 @@ package oidcfake
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // StoreContract runs the behavior every oidc.Store must have on s. addAccount creates a login (an account) that
@@ -105,5 +107,124 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 		u, err = s.Resolve(ctx, oidc.Identity{Issuer: iss, Subject: "sub-carol-2", Email: "dave@example.com", EmailVerified: true, Linkable: true})
 		require.NoError(t, err)
 		assert.Equal(t, "carol@example.com", u, "the pinned subject names carol, not dave")
+	})
+
+	t.Run("CLI sign-ins", func(t *testing.T) { cliLoginContract(ctx, t, s) })
+}
+
+// cliLoginContract is the behavior of the CLI sign-ins of a store; the approvals name the tenant of ctx.
+func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
+	tid := string(tenant.Default)
+	if id, err := tenant.FromContext(ctx); err == nil {
+		tid = string(id)
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	n := 0
+	newLogin := func(t *testing.T, ttl time.Duration) oidc.CLILogin {
+		t.Helper()
+		n++
+		l := oidc.CLILogin{DeviceCodeHash: oidc.Hash(fmt.Sprintf("device-%s-%d", t.Name(), n)), UserCodeHash: oidc.Hash(fmt.Sprintf("user-%s-%d", t.Name(), n)),
+			ClientName: "laptop", IP: "192.0.2.1", UserAgent: "procy-cli/1", CreatedAt: now, ExpiresAt: now.Add(ttl), Interval: 5}
+		require.NoError(t, s.SaveCLILogin(ctx, l))
+		return l
+	}
+
+	t.Run("approve, poll, use once", func(t *testing.T) {
+		l := newLogin(t, oidc.CLILoginTTL)
+		got, err := s.CLILoginByUserCode(ctx, l.UserCodeHash)
+		require.NoError(t, err)
+		assert.Equal(t, l.DeviceCodeHash, got.DeviceCodeHash)
+		assert.Equal(t, "laptop", got.ClientName)
+		assert.Equal(t, "192.0.2.1", got.IP)
+		assert.Equal(t, "procy-cli/1", got.UserAgent)
+		assert.Equal(t, 5, got.Interval)
+		assert.True(t, got.ExpiresAt.Equal(l.ExpiresAt), got.ExpiresAt)
+		assert.Equal(t, oidc.CLIStatePending, got.State(now))
+		assert.Nil(t, got.LastPollAt)
+
+		// polled before the approval: pending, and the poll is recorded
+		p, err := s.PollCLILogin(ctx, l.DeviceCodeHash, now)
+		require.NoError(t, err)
+		assert.Nil(t, p.LastPollAt, "the record as it was before this poll")
+		assert.Empty(t, p.ApprovedBy)
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired, "not approved")
+		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(time.Second))
+		require.NoError(t, err)
+		require.NotNil(t, p.LastPollAt)
+		assert.True(t, p.LastPollAt.Equal(now), p.LastPollAt)
+
+		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid, AuthMethod: "oidc"}, now))
+		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{Denied: true}, now), oidc.ErrDecided)
+		got, err = s.CLILoginByUserCode(ctx, l.UserCodeHash)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.CLIStateApproved, got.State(now))
+		assert.Equal(t, "ann@example.com", got.ApprovedBy)
+		assert.Equal(t, tid, got.TenantID)
+		assert.Equal(t, "oidc", got.AuthMethod)
+
+		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(10*time.Second))
+		require.NoError(t, err)
+		assert.Equal(t, "ann@example.com", p.ApprovedBy)
+		require.NoError(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now))
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired, "used once")
+		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(20*time.Second))
+		require.NoError(t, err)
+		assert.True(t, p.Used)
+	})
+
+	t.Run("denied", func(t *testing.T) {
+		l := newLogin(t, oidc.CLILoginTTL)
+		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{Denied: true}, now))
+		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid}, now), oidc.ErrDecided)
+		got, err := s.CLILoginByUserCode(ctx, l.UserCodeHash)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.CLIStateDenied, got.State(now))
+		assert.Empty(t, got.TenantID)
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired)
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		l := newLogin(t, time.Minute)
+		later := now.Add(2 * time.Minute)
+		got, err := s.CLILoginByUserCode(ctx, l.UserCodeHash)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.CLIStateExpired, got.State(later))
+		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid}, later), oidc.ErrExpired)
+
+		// approved in time, fetched too late
+		l = newLogin(t, time.Minute)
+		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid}, now))
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, later), oidc.ErrExpired)
+	})
+
+	t.Run("unknown codes", func(t *testing.T) {
+		_, err := s.CLILoginByUserCode(ctx, oidc.Hash("never"))
+		assert.ErrorIs(t, err, oidc.ErrNotFound)
+		_, err = s.PollCLILogin(ctx, oidc.Hash("never"), now)
+		assert.ErrorIs(t, err, oidc.ErrNotFound)
+		assert.ErrorIs(t, s.DecideCLILogin(ctx, oidc.Hash("never"), oidc.CLIDecision{Denied: true}, now), oidc.ErrNotFound)
+		assert.ErrorIs(t, s.UseCLILogin(ctx, oidc.Hash("never"), now), oidc.ErrExpired)
+	})
+
+	t.Run("codes are unique", func(t *testing.T) {
+		l := newLogin(t, oidc.CLILoginTTL)
+		dup := l
+		dup.DeviceCodeHash = oidc.Hash("another device code")
+		assert.ErrorIs(t, s.SaveCLILogin(ctx, dup), oidc.ErrConflict, "same user code")
+		dup = l
+		dup.UserCodeHash = oidc.Hash("another user code")
+		assert.ErrorIs(t, s.SaveCLILogin(ctx, dup), oidc.ErrConflict, "same device code")
+	})
+
+	t.Run("long expired ones are deleted on save", func(t *testing.T) {
+		old := oidc.CLILogin{DeviceCodeHash: oidc.Hash("old-device"), UserCodeHash: oidc.Hash("old-user"), CreatedAt: now.Add(-3 * time.Hour),
+			ExpiresAt: now.Add(-2 * time.Hour), Interval: 5}
+		require.NoError(t, s.SaveCLILogin(ctx, old))
+		recent := newLogin(t, -time.Minute)
+		newLogin(t, oidc.CLILoginTTL)
+		_, err := s.CLILoginByUserCode(ctx, old.UserCodeHash)
+		assert.ErrorIs(t, err, oidc.ErrNotFound)
+		_, err = s.CLILoginByUserCode(ctx, recent.UserCodeHash)
+		assert.NoError(t, err, "expired within the grace period: kept, so a late poll learns it expired")
 	})
 }

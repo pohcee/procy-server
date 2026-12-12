@@ -19,6 +19,8 @@ type SQLiteStore struct {
 	// mu serializes Resolve: the lookup and the pin are one step
 	mu     sync.Mutex
 	logins func(ctx context.Context) ([]string, error)
+	// cliMu serializes the read-then-write steps of CLI sign-ins
+	cliMu sync.Mutex
 }
 
 var _ Store = (*SQLiteStore)(nil)
