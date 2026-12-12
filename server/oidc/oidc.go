@@ -129,9 +129,11 @@ type Store interface {
 	// DecideCLILogin approves or denies the pending CLI sign-in of userCodeHash: ErrNotFound when there is none,
 	// ErrExpired when it expired, ErrDecided when it was approved or denied already.
 	DecideCLILogin(ctx context.Context, userCodeHash string, d CLIDecision, now time.Time) error
-	// PollCLILogin returns the CLI sign-in of deviceCodeHash as it was before this poll and records now as its last
-	// poll; ErrNotFound when there is none.
-	PollCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) (*CLILogin, error)
+	// PollCLILogin returns the CLI sign-in of deviceCodeHash and whether this poll came too soon after the last
+	// accepted one (CLIPollTooSoon, on the store's clock: the database's on Postgres, so the nodes' clocks don't
+	// matter). An accepted poll is recorded as the last poll; one too soon writes nothing. ErrNotFound when there is
+	// none.
+	PollCLILogin(ctx context.Context, deviceCodeHash string) (l *CLILogin, tooSoon bool, err error)
 	// UseCLILogin consumes the approved CLI sign-in of deviceCodeHash (its session is issued once); ErrExpired when it
 	// is not approved, was denied, used or expired.
 	UseCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) error

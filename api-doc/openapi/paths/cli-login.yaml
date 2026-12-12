@@ -9,7 +9,8 @@ post:
     `POST /cli-login/token` with `device_code` every `interval` seconds until it gets a session. Works with or
     without `[oidc]`. Only hashes of both codes are stored. `verification_uri` is below the web UI's address:
     `[oidc] ui_url`, else `[signup] public_url`, else `[api] base_url`, else the scheme and host of the request.
-    Rate limited per address (429, error code `rate_limited`).
+    Rate limited per address (an IPv6 /64 counts as one) and per server node (429, error code `rate_limited`). Not
+    audited; approvals, denials, issued sessions and refused or failed ones are.
   operationId: CLILoginPost
   security: []
   requestBody:

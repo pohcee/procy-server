@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/oidc"
-	"github.com/pohcee/procy-server/server/operator"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -37,6 +37,8 @@ const (
 	// cliLoginStartsPerIP and cliLoginStartsWindow bound how many CLI sign-ins one address starts.
 	cliLoginStartsPerIP  = 10
 	cliLoginStartsWindow = 10 * time.Minute
+	// cliLoginStartsPerNode bounds how many CLI sign-ins one node starts per minute, from anywhere.
+	cliLoginStartsPerNode = 120
 	// auditApplicationCLILogin is the audit log application of CLI sign-ins.
 	auditApplicationCLILogin = "auth.cli_login"
 )
@@ -57,15 +59,20 @@ const (
 type cliLogin struct {
 	store oidc.Store
 	now   func() time.Time
-	// starts counts the CLI sign-ins started per address (this node)
-	starts *windowCounter
+	// interval is the polling interval the CLI is told (whole seconds)
+	interval time.Duration
+	// starts counts the CLI sign-ins started per network (an IPv4 address, an IPv6 /64), allStarts all of them
+	// (this node)
+	starts, allStarts *windowCounter
 }
 
 func newCLILogin(store oidc.Store) *cliLogin {
 	if store == nil {
 		return nil
 	}
-	return &cliLogin{store: store, now: time.Now, starts: newWindowCounter(cliLoginStartsPerIP, cliLoginStartsWindow)}
+	return &cliLogin{store: store, now: time.Now, interval: oidc.CLILoginInterval,
+		starts:    newWindowCounter(cliLoginStartsPerIP, cliLoginStartsWindow),
+		allStarts: newWindowCounter(cliLoginStartsPerNode, time.Minute)}
 }
 
 // windowCounter counts events per key in a fixed window.
@@ -124,12 +131,17 @@ func (al *APIListener) uiOrigin(req *http.Request) string {
 	return scheme + "://" + req.Host
 }
 
-// auditCLILogin writes action of the CLI sign-in l to the audit log of ctx's tenant as username.
-func (al *APIListener) auditCLILogin(ctx context.Context, req *http.Request, username, action string, l *oidc.CLILogin) {
+// auditCLILogin writes action of the CLI sign-in l to the audit log of ctx's tenant as username, with why ("" for
+// no reason).
+func (al *APIListener) auditCLILogin(ctx context.Context, req *http.Request, username, action string, l *oidc.CLILogin, reason string) {
+	details := map[string]string{"client_name": l.ClientName, "ip": l.IP, "user_agent": l.UserAgent}
+	if reason != "" {
+		details["reason"] = reason
+	}
 	al.auditLog.Entry(auditApplicationCLILogin, action).
 		WithHTTPRequest(req.WithContext(api.WithUser(ctx, username))).
 		WithID(cliLoginAuditID(l.UserCodeHash)).
-		WithRequest(map[string]string{"client_name": l.ClientName, "ip": l.IP, "user_agent": l.UserAgent}).
+		WithRequest(details).
 		Save()
 }
 
@@ -173,7 +185,7 @@ func (al *APIListener) handleCLILoginStart(w http.ResponseWriter, req *http.Requ
 	}
 	ip := chshare.RemoteIP(req)
 	now := c.now()
-	if !c.starts.allow(ip, now) {
+	if !c.starts.allow(networkOf(ip), now) || !c.allStarts.allow("", now) {
 		al.jsonErrorResponseWithErrCode(w, http.StatusTooManyRequests, cliErrRateLimited, "too many CLI sign-ins from this address: try again later")
 		return
 	}
@@ -199,7 +211,7 @@ func (al *APIListener) handleCLILoginStart(w http.ResponseWriter, req *http.Requ
 			UserAgent:      userAgent,
 			CreatedAt:      now,
 			ExpiresAt:      now.Add(oidc.CLILoginTTL),
-			Interval:       int(oidc.CLILoginInterval / time.Second),
+			Interval:       int(c.interval / time.Second),
 		}
 		if err = c.store.SaveCLILogin(ctx, l); !errors.Is(err, oidc.ErrConflict) {
 			break
@@ -209,12 +221,7 @@ func (al *APIListener) handleCLILoginStart(w http.ResponseWriter, req *http.Requ
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
 	}
-	actx := ctx
-	if al.memberships != nil {
-		// a CLI sign-in belongs to no organization yet: the platform operators' audit log has it
-		actx = tenant.WithID(ctx, operator.SystemTenant)
-	}
-	al.auditCLILogin(actx, req, "", "request", &l)
+	// no audit entry: anyone may start one; approvals, denials, sessions and refusals are audited
 	shown := oidc.FormatUserCode(userCode)
 	uri := al.uiOrigin(req) + cliLoginUIPath
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(cliLoginStartResponse{
@@ -273,7 +280,7 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	}
 	now := c.now()
 	deviceCodeHash := oidc.Hash(in.DeviceCode)
-	l, err := c.store.PollCLILogin(ctx, deviceCodeHash, now)
+	l, tooSoon, err := c.store.PollCLILogin(ctx, deviceCodeHash)
 	switch {
 	case errors.Is(err, oidc.ErrNotFound):
 		// a device code that never existed (or expired long ago) is guessed: it counts for the IP ban
@@ -292,8 +299,8 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 		al.cliTokenError(w, cliErrExpired, "the sign-in expired or was used already: start again")
 		return
 	}
-	// a poll sooner than the interval (with some slack for the network) is told to slow down
-	if interval := time.Duration(l.Interval) * time.Second; l.LastPollAt != nil && now.Sub(*l.LastPollAt) < interval*4/5 {
+	// a poll sooner than the interval (with some slack for the network; on the store's clock) is told to slow down
+	if tooSoon {
 		al.cliTokenError(w, cliErrSlowDown, "polling too fast: wait longer between polls")
 		return
 	}
@@ -310,10 +317,12 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	if user == nil {
+		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_refused", l, "no longer a member")
 		al.cliTokenError(w, cliErrAccessDenied, "the account is no longer a member of the organization")
 		return
 	}
 	if err := al.cliSessionAllowed(tctx, l.ApprovedBy, l.AuthMethod); err != nil {
+		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_refused", l, "sign-in policy: "+err.Error())
 		al.cliTokenError(w, cliErrAccessDenied, "the organization's sign-in policy no longer allows this sign-in")
 		return
 	}
@@ -333,10 +342,12 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	tokenStr, err := bearer.CreateAuthToken(tctx, al.apiSessions, al.config.API.JWTSecret, lifetime, l.ApprovedBy,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
+		// the sign-in is consumed already (consuming it first is what issues one session only): the CLI starts again
+		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_failed", l, err.Error())
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
 	}
-	al.auditCLILogin(tctx, req, l.ApprovedBy, "token", l)
+	al.auditCLILogin(tctx, req, l.ApprovedBy, "token", l, "")
 	al.loginSucceeded(tctx, l.ApprovedBy)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(cliLoginTokenResponse{
 		Token:        tokenStr,
@@ -378,6 +389,9 @@ type cliLoginInfo struct {
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	State      string    `json:"state"`
+	// SameIP: the CLI sign-in was started from the network of the request (the same IPv4 address, the same IPv6
+	// /64). The web UI asks for the code to be typed and warns when it wasn't: a link sent by someone else.
+	SameIP bool `json:"same_ip"`
 }
 
 // cliLoginOf returns the CLI sign-in named by the {user_code} of req for a session (basic auth is refused, like
@@ -414,7 +428,7 @@ func (al *APIListener) handleGetCLILogin(w http.ResponseWriter, req *http.Reques
 	if l == nil {
 		return
 	}
-	info := newCLILoginInfo(l, code, al.cliLogin.now())
+	info := newCLILoginInfo(req, l, code, al.cliLogin.now())
 	if info.State == oidc.CLIStateExpired {
 		al.handleBannedIPs(req, false)
 	}
@@ -482,12 +496,12 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 		al.jsonError(w, err)
 		return
 	}
-	al.auditCLILogin(ctx, req, user.Username, action, l)
+	al.auditCLILogin(ctx, req, user.Username, action, l, "")
 	l.ApprovedBy, l.TenantID, l.AuthMethod, l.Denied = d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(newCLILoginInfo(l, code, al.cliLogin.now())))
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(newCLILoginInfo(req, l, code, al.cliLogin.now())))
 }
 
-func newCLILoginInfo(l *oidc.CLILogin, code string, now time.Time) cliLoginInfo {
+func newCLILoginInfo(req *http.Request, l *oidc.CLILogin, code string, now time.Time) cliLoginInfo {
 	return cliLoginInfo{
 		UserCode:   oidc.FormatUserCode(code),
 		ClientName: l.ClientName,
@@ -496,5 +510,29 @@ func newCLILoginInfo(l *oidc.CLILogin, code string, now time.Time) cliLoginInfo 
 		CreatedAt:  l.CreatedAt.UTC(),
 		ExpiresAt:  l.ExpiresAt.UTC(),
 		State:      l.State(now),
+		SameIP:     sameNetwork(l.IP, chshare.RemoteIP(req)),
 	}
+}
+
+// networkOf names the network of the address ip: the address itself, or its /64 for IPv6 (one subscriber's
+// network); ip itself when it doesn't parse.
+func networkOf(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return a.String()
+	}
+	return p.String()
+}
+
+// sameNetwork reports whether the addresses a and b are of the same network (networkOf).
+func sameNetwork(a, b string) bool {
+	return a != "" && networkOf(a) == networkOf(b)
 }

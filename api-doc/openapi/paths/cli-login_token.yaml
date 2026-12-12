@@ -52,7 +52,7 @@ post:
     '400':
       description: >-
         Not (yet) a session; the error code says why: `authorization_pending` (not approved yet), `slow_down` (polled
-        sooner than `interval`), `expired_token` (expired, already used or unknown: start again), `access_denied`
+        sooner than `interval` after the last accepted poll; such a poll is not recorded), `expired_token` (expired, already used or unknown: start again), `access_denied`
         (denied, or the approval no longer holds), `invalid_request` (no device_code)
       content:
         application/json:

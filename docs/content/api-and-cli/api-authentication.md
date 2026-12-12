@@ -147,7 +147,9 @@ Google or a password, and two-factor sign-in done in the browser:
 1. `POST /cli-login` (no authentication, optional `{"client_name": "laptop"}`) returns a `device_code`, a short
    `user_code` such as `ABCD-EFGH`, a `verification_uri` (the web interface's `/cli-login` page), `expires_in`
    (600 seconds) and `interval` (5 seconds).
-2. You open the page, signed in to the organization the tool is to use, check the code and approve it.
+2. You open the page, signed in to the organization the tool is to use, check the code and approve it. The page
+   warns when the sign-in was started from another network than yours (`same_ip`): approve only codes your own tool
+   shows you.
 3. The tool polls `POST /cli-login/token` with `{"device_code": "..."}` every `interval` seconds. Until you approve,
    it gets a 400 error with the code `authorization_pending` (or `slow_down`, `expired_token`, `access_denied`);
    then, once, `{"token", "username", "organization", "expires_at"}`. Add `"token_lifetime"` in seconds to choose

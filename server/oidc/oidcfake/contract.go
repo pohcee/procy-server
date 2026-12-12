@@ -124,7 +124,7 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		t.Helper()
 		n++
 		l := oidc.CLILogin{DeviceCodeHash: oidc.Hash(fmt.Sprintf("device-%s-%d", t.Name(), n)), UserCodeHash: oidc.Hash(fmt.Sprintf("user-%s-%d", t.Name(), n)),
-			ClientName: "laptop", IP: "192.0.2.1", UserAgent: "procy-cli/1", CreatedAt: now, ExpiresAt: now.Add(ttl), Interval: 5}
+			ClientName: "laptop", IP: "192.0.2.1", UserAgent: "procy-cli/1", CreatedAt: now, ExpiresAt: now.Add(ttl), Interval: 1}
 		require.NoError(t, s.SaveCLILogin(ctx, l))
 		return l
 	}
@@ -137,21 +137,32 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.Equal(t, "laptop", got.ClientName)
 		assert.Equal(t, "192.0.2.1", got.IP)
 		assert.Equal(t, "procy-cli/1", got.UserAgent)
-		assert.Equal(t, 5, got.Interval)
+		assert.Equal(t, 1, got.Interval)
 		assert.True(t, got.ExpiresAt.Equal(l.ExpiresAt), got.ExpiresAt)
 		assert.Equal(t, oidc.CLIStatePending, got.State(now))
 		assert.Nil(t, got.LastPollAt)
 
 		// polled before the approval: pending, and the poll is recorded
-		p, err := s.PollCLILogin(ctx, l.DeviceCodeHash, now)
+		p, tooSoon, err := s.PollCLILogin(ctx, l.DeviceCodeHash)
 		require.NoError(t, err)
+		assert.False(t, tooSoon, "the first poll")
 		assert.Nil(t, p.LastPollAt, "the record as it was before this poll")
 		assert.Empty(t, p.ApprovedBy)
 		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired, "not approved")
-		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(time.Second))
+		p, tooSoon, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
 		require.NoError(t, err)
+		assert.True(t, tooSoon, "polled again at once")
 		require.NotNil(t, p.LastPollAt)
-		assert.True(t, p.LastPollAt.Equal(now), p.LastPollAt)
+		first := *p.LastPollAt
+		p, tooSoon, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
+		require.NoError(t, err)
+		assert.True(t, tooSoon)
+		assert.True(t, p.LastPollAt.Equal(first), "a poll too soon writes nothing")
+		time.Sleep(time.Second)
+		p, tooSoon, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
+		require.NoError(t, err)
+		assert.False(t, tooSoon, "after the interval")
+		assert.True(t, p.LastPollAt.Equal(first))
 
 		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid, AuthMethod: "oidc"}, now))
 		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{Denied: true}, now), oidc.ErrDecided)
@@ -162,12 +173,13 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.Equal(t, tid, got.TenantID)
 		assert.Equal(t, "oidc", got.AuthMethod)
 
-		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(10*time.Second))
+		time.Sleep(time.Second)
+		p, _, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
 		require.NoError(t, err)
 		assert.Equal(t, "ann@example.com", p.ApprovedBy)
 		require.NoError(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now))
 		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired, "used once")
-		p, err = s.PollCLILogin(ctx, l.DeviceCodeHash, now.Add(20*time.Second))
+		p, _, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
 		require.NoError(t, err)
 		assert.True(t, p.Used)
 	})
@@ -200,7 +212,7 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	t.Run("unknown codes", func(t *testing.T) {
 		_, err := s.CLILoginByUserCode(ctx, oidc.Hash("never"))
 		assert.ErrorIs(t, err, oidc.ErrNotFound)
-		_, err = s.PollCLILogin(ctx, oidc.Hash("never"), now)
+		_, _, err = s.PollCLILogin(ctx, oidc.Hash("never"))
 		assert.ErrorIs(t, err, oidc.ErrNotFound)
 		assert.ErrorIs(t, s.DecideCLILogin(ctx, oidc.Hash("never"), oidc.CLIDecision{Denied: true}, now), oidc.ErrNotFound)
 		assert.ErrorIs(t, s.UseCLILogin(ctx, oidc.Hash("never"), now), oidc.ErrExpired)

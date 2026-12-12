@@ -22,6 +22,8 @@ const (
 	CLILoginInterval = 5 * time.Second
 	// CLILoginGrace is how long an expired CLI sign-in is kept, so that a late poll learns it expired.
 	CLILoginGrace = time.Hour
+	// CLIPollSlack is the share of the interval a poll must wait after the last accepted one (network jitter).
+	CLIPollSlack = 0.8
 	// CLIClientNameMax bounds the client name a CLI gives.
 	CLIClientNameMax = 64
 	// userCodeLen is the length of a user code (without the dash).
@@ -87,6 +89,14 @@ type CLIDecision struct {
 	TenantID   string
 	AuthMethod string
 	Denied     bool
+}
+
+// PollTooSoon reports whether a poll at now comes too soon after the last accepted poll of l.
+func (l *CLILogin) PollTooSoon(now time.Time) bool {
+	if l.LastPollAt == nil {
+		return false
+	}
+	return now.Sub(*l.LastPollAt) < time.Duration(float64(l.Interval)*CLIPollSlack*float64(time.Second))
 }
 
 // NewUserCode returns a random user code: userCodeLen characters of userCodeAlphabet, without the dash.

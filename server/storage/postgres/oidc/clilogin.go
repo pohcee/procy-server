@@ -74,24 +74,37 @@ func (s *Store) DecideCLILogin(ctx context.Context, userCodeHash string, d oidc.
 	return oidc.ErrExpired
 }
 
-// PollCLILogin implements oidc.Store.
-func (s *Store) PollCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) (*oidc.CLILogin, error) {
+// PollCLILogin implements oidc.Store. Whether a poll comes too soon is decided on the database's clock, so the
+// clocks of the nodes don't matter; a poll too soon writes nothing.
+func (s *Store) PollCLILogin(ctx context.Context, deviceCodeHash string) (*oidc.CLILogin, bool, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+		return nil, false, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	l, err := cliLogin(ctx, tx, "device_code_hash = $1 FOR UPDATE", deviceCodeHash)
-	if err != nil {
-		return nil, err
+	var row struct {
+		oidc.CLILogin
+		TooSoon bool `db:"too_soon"`
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE cli_logins SET last_poll_at = $2 WHERE device_code_hash = $1", deviceCodeHash, now); err != nil {
-		return nil, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+	err = tx.GetContext(ctx, &row, "SELECT "+cliColumns+`,
+			coalesce(clock_timestamp() - last_poll_at < make_interval(secs => poll_interval * $2::float8), false) AS too_soon
+		FROM cli_logins WHERE device_code_hash = $1 FOR UPDATE`, deviceCodeHash, oidc.CLIPollSlack)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, oidc.ErrNotFound
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+	}
+	if row.TooSoon {
+		return &row.CLILogin, true, nil
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE cli_logins SET last_poll_at = clock_timestamp() WHERE device_code_hash = $1", deviceCodeHash); err != nil {
+		return nil, false, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+		return nil, false, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
 	}
-	return l, nil
+	return &row.CLILogin, false, nil
 }
 
 // UseCLILogin implements oidc.Store.

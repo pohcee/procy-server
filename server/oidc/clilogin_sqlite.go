@@ -79,18 +79,22 @@ func undecidable(l *CLILogin, now time.Time) error {
 	return ErrDecided
 }
 
-// PollCLILogin implements Store.
-func (s *SQLiteStore) PollCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) (*CLILogin, error) {
+// PollCLILogin implements Store. A standalone server is one process: its clock is the store's.
+func (s *SQLiteStore) PollCLILogin(ctx context.Context, deviceCodeHash string) (*CLILogin, bool, error) {
 	s.cliMu.Lock()
 	defer s.cliMu.Unlock()
 	l, err := s.cliLogin(ctx, "device_code_hash", deviceCodeHash)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE cli_logins SET last_poll_at = ? WHERE device_code_hash = ?", now.UTC(), deviceCodeHash); err != nil {
-		return nil, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+	now := time.Now().UTC()
+	if l.PollTooSoon(now) {
+		return l, true, nil
 	}
-	return l, nil
+	if _, err := s.db.ExecContext(ctx, "UPDATE cli_logins SET last_poll_at = ? WHERE device_code_hash = ?", now, deviceCodeHash); err != nil {
+		return nil, false, fmt.Errorf("oidc: poll CLI sign-in: %w", err)
+	}
+	return l, false, nil
 }
 
 // UseCLILogin implements Store.

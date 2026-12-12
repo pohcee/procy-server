@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,8 @@ func (c *cliClock) Add(d time.Duration) {
 func useCLIClock(s *Server) *cliClock {
 	c := &cliClock{now: time.Now()}
 	s.apiListener.cliLogin.now = c.Now
+	// slow_down is decided on the store's clock: the shortest interval keeps the tests short
+	s.apiListener.cliLogin.interval = time.Second
 	return c
 }
 
@@ -128,7 +131,7 @@ func dataOf(out map[string]any) map[string]any {
 
 func TestCLILoginWithPasswordSession(t *testing.T) {
 	base, s := startPasswordServer(t)
-	clock := useCLIClock(s)
+	useCLIClock(s)
 	session := passwordSession(t, base)
 
 	st := startCLILogin(t, base, "laptop")
@@ -138,7 +141,7 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 	assert.Equal(t, base+"/cli-login", st.URI, "no ui_url, signup or base_url: the address of the request")
 	assert.Equal(t, base+"/cli-login?code="+st.UserCode, st.URIComplete)
 	assert.Equal(t, 600.0, st.ExpiresIn)
-	assert.Equal(t, 5.0, st.Interval)
+	assert.Equal(t, 1.0, st.Interval)
 
 	// pending, then too fast
 	code, ec, _ := pollCLI(t, base, st.DeviceCode, 0)
@@ -146,7 +149,7 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 	assert.Equal(t, "authorization_pending", ec)
 	_, ec, _ = pollCLI(t, base, st.DeviceCode, 0)
 	assert.Equal(t, "slow_down", ec)
-	clock.Add(5 * time.Second)
+	time.Sleep(time.Second)
 
 	// the confirmation page; the code is typed in any case, with or without the dash
 	code, out := oidcCall(t, http.MethodGet, base+"/api/v1/cli-login/"+strings.ToLower(strings.ReplaceAll(st.UserCode, "-", "")), session, nil)
@@ -157,6 +160,7 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", info["ip"])
 	assert.Equal(t, "Go-http-client/1.1", info["user_agent"])
 	assert.Equal(t, "pending", info["state"])
+	assert.Equal(t, true, info["same_ip"], "approved from where it was started")
 	assert.NotEmpty(t, info["created_at"])
 	assert.NotEmpty(t, info["expires_at"])
 
@@ -196,7 +200,7 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 	assert.NotEqual(t, "oidc", dataOf(out)["auth_method"])
 
 	// issued once
-	clock.Add(5 * time.Second)
+	time.Sleep(time.Second)
 	_, ec, _ = pollCLI(t, base, st.DeviceCode, 0)
 	assert.Equal(t, "expired_token", ec)
 
@@ -210,7 +214,7 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 		for _, e := range out["data"].([]any) {
 			actions[e.(map[string]any)["action"].(string)] = true
 		}
-		return actions["request"] && actions["approve"] && actions["token"]
+		return actions["approve"] && actions["token"] && !actions["request"]
 	}, 5*time.Second, 50*time.Millisecond)
 
 	// logout revokes it
@@ -320,7 +324,7 @@ func TestCLILoginGuessedCodesCountForTheIPBan(t *testing.T) {
 func TestCLILoginWithOIDCSession(t *testing.T) {
 	f := startOIDCServer(t)
 	f.srv.apiListener.oidcLogin.cfg.UIURL = "https://ui.example.com/"
-	clock := useCLIClock(f.srv)
+	useCLIClock(f.srv)
 	f.fake.SignInAs(oidcfake.User{Subject: "google-ann", Email: oidcTestUser, EmailVerified: true})
 	b := oidcfake.NewBrowser(t)
 	frag := b.SignIn(t, f.startURL(""))
@@ -352,7 +356,7 @@ func TestCLILoginWithOIDCSession(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	f.srv.apiListener.signInPolicies = fakePolicies{p: oidc.Policy{Method: oidc.MethodService}}
 	t.Cleanup(func() { f.srv.apiListener.signInPolicies = nil })
-	clock.Add(5 * time.Second)
+	time.Sleep(time.Second)
 	_, ec, _ = pollCLI(t, f.base, st.DeviceCode, 0)
 	assert.Equal(t, "access_denied", ec)
 }
@@ -400,4 +404,59 @@ func TestUserCodes(t *testing.T) {
 		_, ok := oidc.NormalizeUserCode(bad)
 		assert.False(t, ok, bad)
 	}
+}
+
+func TestCLILoginTokenRefusalsAreAudited(t *testing.T) {
+	base, s := startPasswordServer(t)
+	useCLIClock(s)
+	session := passwordSession(t, base)
+	st := startCLILogin(t, base, "")
+	code, out := oidcCall(t, http.MethodPost, base+"/api/v1/cli-login/"+st.UserCode+"/approve", session, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	// the member became a service account after the approval
+	s.apiListener.signInPolicies = fakePolicies{p: oidc.Policy{Method: oidc.MethodService}}
+	_, ec, _ := pollCLI(t, base, st.DeviceCode, 0)
+	assert.Equal(t, "access_denied", ec)
+	s.apiListener.signInPolicies = nil
+	s.apiListener.policyCache.forget()
+	assert.Eventually(t, func() bool {
+		status, out := oidcCall(t, http.MethodGet, base+"/api/v1/auditlog?filter[application]=auth.cli_login", session, nil)
+		if status != http.StatusOK {
+			return false
+		}
+		for _, e := range out["data"].([]any) {
+			if e := e.(map[string]any); e["action"] == "token_refused" && strings.Contains(fmt.Sprint(e["request"]), "service account") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func TestCLILoginStartsAreCappedPerNode(t *testing.T) {
+	base, s := startPasswordServer(t)
+	useCLIClock(s)
+	s.apiListener.cliLogin.allStarts = newWindowCounter(1, time.Minute)
+	startCLILogin(t, base, "")
+	code, out := oidcCall(t, http.MethodPost, base+"/api/v1/cli-login", "", nil)
+	assert.Equal(t, http.StatusTooManyRequests, code)
+	assert.Equal(t, "rate_limited", errCode(out))
+}
+
+func TestCLILoginNetworks(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"192.0.2.1", "192.0.2.1", true},
+		{"192.0.2.1", "192.0.2.2", false},
+		{"::ffff:192.0.2.1", "192.0.2.1", true},
+		{"2001:db8:1:2::1", "2001:db8:1:2:ffff::9", true},
+		{"2001:db8:1:2::1", "2001:db8:1:3::1", false},
+		{"", "", false},
+	} {
+		assert.Equal(t, tc.same, sameNetwork(tc.a, tc.b), "%s %s", tc.a, tc.b)
+	}
+	assert.Equal(t, "2001:db8:1:2::/64", networkOf("2001:db8:1:2:abcd::1"))
+	assert.Equal(t, "192.0.2.7", networkOf("192.0.2.7"))
 }

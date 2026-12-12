@@ -24,3 +24,9 @@ properties:
       - approved
       - denied
       - expired
+  same_ip:
+    type: boolean
+    description: >-
+      The CLI sign-in was started from the network of this request (the same IPv4 address, the same IPv6 /64). When
+      false, the code may come from someone else (a link sent to phish a session): the web UI asks for the code to be
+      typed and warns.
