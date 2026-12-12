@@ -34,6 +34,8 @@ var vueHistoryPaths = []string{
 	"settings",
 	// the platform operators' console (/operator/...)
 	"operator",
+	// the confirmation page of a CLI sign-in (procy login)
+	"cli-login",
 }
 
 func (al *APIListener) initRouter() {
@@ -100,6 +102,13 @@ func (al *APIListener) initRouter() {
 		secureAPI.HandleFunc("/me/invitations", al.handleGetMyInvitations).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/invitations/{organization}", al.handleAcceptInvitation).Methods(http.MethodPost)
 		secureAPI.HandleFunc("/me/invitations/{organization}", al.handleDeclineInvitation).Methods(http.MethodDelete)
+	}
+
+	if al.cliLogin != nil {
+		// approving a CLI sign-in ("procy login") with the session of the web UI
+		secureAPI.HandleFunc(cliLoginRoute+"/{user_code}", al.handleGetCLILogin).Methods(http.MethodGet)
+		secureAPI.HandleFunc(cliLoginRoute+"/{user_code}/approve", al.handleApproveCLILogin).Methods(http.MethodPost)
+		secureAPI.HandleFunc(cliLoginRoute+"/{user_code}/deny", al.handleDenyCLILogin).Methods(http.MethodPost)
 	}
 
 	secureAPI.HandleFunc("/me/token", al.handleTokenGone).Methods(http.MethodGet)
@@ -283,6 +292,10 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc(oidcRoutePrefix+"/login", al.handleOIDCLogin).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/callback", al.handleOIDCCallback).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/token", al.handleOIDCToken).Methods(http.MethodPost)
+	}
+	if al.cliLogin != nil {
+		api.HandleFunc(cliLoginRoute, al.handleCLILoginStart).Methods(http.MethodPost)
+		api.HandleFunc(cliLoginRoute+"/token", al.handleCLILoginToken).Methods(http.MethodPost)
 	}
 	if al.signupAPI != nil {
 		al.signupAPI.MountPublic(api)

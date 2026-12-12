@@ -1,0 +1,58 @@
+post:
+  tags:
+    - Login
+  summary: Deny a CLI sign-in
+  description: >-
+    The CLI's next poll gets `access_denied`. Needs a session token (Bearer): API tokens and passwords sent with each request are bound to one
+    organization (403). An unknown or expired code counts for the IP ban.
+  operationId: CLILoginDeny
+  security:
+    - bearer_auth: []
+  parameters:
+    - name: user_code
+      in: path
+      description: The user code the CLI shows (any case, with or without the dash)
+      required: true
+      schema:
+        type: string
+        example: ABCD-EFGH
+  responses:
+    '200':
+      description: Decided; the CLI sign-in as it is now
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/CLILogin.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Basic auth, the platform operators' organization, or the sign-in policy refuses it
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such code (error code `unknown_code`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: Approved or denied already (error code `already_decided`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '410':
+      description: Expired (error code `expired_token`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

@@ -139,6 +139,25 @@ With two-factor sign-in on, `/login` returns a token that is good only for `/ver
 that token to get a full session token; see
 [two-factor authentication](/docs/self-hosting/user-authentication/#two-factor-auth).
 
+### Session tokens for a CLI, without a password
+
+A command-line tool can get a session token the way a TV signs in (a device authorization, as in RFC 8628), with
+Google or a password, and two-factor sign-in done in the browser:
+
+1. `POST /cli-login` (no authentication, optional `{"client_name": "laptop"}`) returns a `device_code`, a short
+   `user_code` such as `ABCD-EFGH`, a `verification_uri` (the web interface's `/cli-login` page), `expires_in`
+   (600 seconds) and `interval` (5 seconds).
+2. You open the page, signed in to the organization the tool is to use, check the code and approve it.
+3. The tool polls `POST /cli-login/token` with `{"device_code": "..."}` every `interval` seconds. Until you approve,
+   it gets a 400 error with the code `authorization_pending` (or `slow_down`, `expired_token`, `access_denied`);
+   then, once, `{"token", "username", "organization", "expires_at"}`. Add `"token_lifetime"` in seconds to choose
+   the session's lifetime: 30 days by default, at most 90 days.
+
+The session is for the login that approved it, in the organization of the approving session, and signed in the same
+way (Google or password), so the organization's sign-in policy applies. It can switch organizations with
+`POST /me/organization`, is listed with your other sessions, and `DELETE /logout` ends it. The page's address comes
+from `[oidc] ui_url`, else `[signup] public_url`, else `[api] base_url`, else the address the tool called.
+
 ## Basic authentication with a password
 
 A self-hosted server also accepts your username and password on every request, the same way as a token:

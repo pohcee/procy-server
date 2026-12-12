@@ -1,0 +1,60 @@
+post:
+  tags:
+    - Login
+  summary: Poll a CLI sign-in for its session
+  description: >-
+    Public. The CLI polls with its `device_code` every `interval` seconds. Until the sign-in is approved the answer is
+    400 with an RFC 8628 error code; once approved, 200 with a session token, once: the sign-in is consumed. The
+    session is created as `POST /me/organization` creates one: for the approving login, in the organization of the
+    approving session, signed in as that session was (OIDC or password); the membership and the organization's
+    sign-in policy are checked again here. It is listed and revoked like any session (`DELETE /logout`). A device code
+    that never existed counts for the IP ban.
+  operationId: CLILoginTokenPost
+  security: []
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - device_code
+          properties:
+            device_code:
+              type: string
+            token_lifetime:
+              type: integer
+              description: >-
+                Lifetime of the session in seconds; default 30 days, capped at 90 days (`max_token_lifetime` of
+                GET /auth/provider)
+  responses:
+    '200':
+      description: The session
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: A session token (Bearer)
+                  username:
+                    type: string
+                  organization:
+                    type: string
+                    description: The organization (tenant) ID of the session
+                  expires_at:
+                    type: string
+                    format: date-time
+    '400':
+      description: >-
+        Not (yet) a session; the error code says why: `authorization_pending` (not approved yet), `slow_down` (polled
+        sooner than `interval`), `expired_token` (expired, already used or unknown: start again), `access_denied`
+        (denied, or the approval no longer holds), `invalid_request` (no device_code)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

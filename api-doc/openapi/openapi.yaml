@@ -72,6 +72,16 @@ paths:
     $ref: paths/oidc_token.yaml
   /oidc/signup:
     $ref: paths/oidc_signup.yaml
+  /cli-login:
+    $ref: paths/cli-login.yaml
+  /cli-login/token:
+    $ref: paths/cli-login_token.yaml
+  /cli-login/{user_code}:
+    $ref: paths/cli-login_{user_code}.yaml
+  /cli-login/{user_code}/approve:
+    $ref: paths/cli-login_{user_code}_approve.yaml
+  /cli-login/{user_code}/deny:
+    $ref: paths/cli-login_{user_code}_deny.yaml
   /plans:
     $ref: paths/plans.yaml
   /logout:

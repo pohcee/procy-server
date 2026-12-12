@@ -1,0 +1,26 @@
+type: object
+properties:
+  user_code:
+    type: string
+    example: ABCD-EFGH
+  client_name:
+    type: string
+    description: The name the CLI gave, "" for none
+  ip:
+    type: string
+    description: The address the CLI sign-in was started from
+  user_agent:
+    type: string
+  created_at:
+    type: string
+    format: date-time
+  expires_at:
+    type: string
+    format: date-time
+  state:
+    type: string
+    enum:
+      - pending
+      - approved
+      - denied
+      - expired
