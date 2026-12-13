@@ -158,19 +158,29 @@ func CreateAuthToken(
 	return tokenStr, nil
 }
 
-func IncreaseSessionLifetime(
-	ctx context.Context,
-	sessionUpdater APISessionUpdater,
-	s session.APISession) error {
-	newExpirationDate := time.Now().Add(DefaultTokenLifetime)
+// Access is what a request records on its login session.
+type Access struct {
+	At         time.Time
+	UserAgent  string
+	RemoteAddr string
+}
+
+// TouchSession extends the session's lifetime by a short amount, so in-progress activities can complete, and
+// records the access, in one write. A session deleted meanwhile (logged out while the request ran) is not an
+// error: the next request with its token fails authentication.
+func TouchSession(ctx context.Context, sessionUpdater APISessionUpdater, s session.APISession, a Access) error {
+	newExpirationDate := a.At.Add(DefaultTokenLifetime)
 	if s.ExpiresAt.Before(newExpirationDate) {
 		s.ExpiresAt = newExpirationDate
 	}
+	s.LastAccessAt = a.At
+	s.UserAgent = a.UserAgent
+	s.IPAddress = a.RemoteAddr
 	_, err := sessionUpdater.Save(ctx, s)
-	if err != nil {
-		return err
+	if errors.Is(err, session.ErrNotFound) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 func currentURIMatchesTokenScopes(currentURI, currentMethod string, tokenScopes []Scope) bool {

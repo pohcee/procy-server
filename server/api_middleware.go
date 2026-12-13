@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/gorilla/mux"
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
-	"github.com/pohcee/procy-server/server/api/session"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
@@ -107,16 +105,8 @@ func (al *APIListener) wrapWithAuthMiddleware(isBearerOnly bool) mux.MiddlewareF
 				return
 			}
 
+			// a bearer token's session was extended and recorded the access while it was checked (checkBearerToken)
 			newCtx := api.WithUser(r.Context(), username)
-
-			token, hasBearerToken := bearer.GetBearerToken(r)
-			if hasBearerToken {
-				err = al.updateTokenAccess(newCtx, token, time.Now(), r.UserAgent(), r.RemoteAddr)
-				if err != nil {
-					al.jsonError(w, err)
-					return
-				}
-			}
 
 			f.ServeHTTP(w, r.WithContext(newCtx))
 		})
@@ -242,44 +232,4 @@ func (al *APIListener) permissionsMiddleware(permission string) mux.MiddlewareFu
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-func (al *APIListener) updateTokenAccess(ctx context.Context, token string, accessTime time.Time, userAgent string, remoteAddress string) (err error) {
-	tokenCtx, err := bearer.ParseToken(token, al.config.API.JWTSecret)
-	if err != nil {
-		al.Debugf("failed to parse jwt token: %v", err)
-		return err
-	}
-
-	// at least make sure the source jwt was valid. not quite sure why ParseToken doesn't do this.
-	if !tokenCtx.JwtToken.Valid {
-		err := errors.New("jwt token is invalid")
-		al.Debugf("%v", err)
-		return err
-	}
-
-	found, sessionInfo, err := al.apiSessions.Get(ctx, tokenCtx.AppClaims.SessionID)
-	if err != nil {
-		return err
-	}
-
-	// if no session cache yet, then don't try to update
-	if !found {
-		return nil
-	}
-
-	sessionInfo.LastAccessAt = accessTime
-	sessionInfo.UserAgent = userAgent
-	sessionInfo.IPAddress = remoteAddress
-
-	_, err = al.apiSessions.Save(ctx, sessionInfo)
-	if errors.Is(err, session.ErrNotFound) {
-		// logged out while this request was running; the next request with the token fails authentication
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	return nil
 }
