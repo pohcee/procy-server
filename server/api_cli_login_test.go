@@ -1,12 +1,16 @@
 package chserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -15,10 +19,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/api/session"
+	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/oidc/oidcfake"
+	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // cliClock is the clock of the CLI sign-ins of a test server.
@@ -459,4 +467,147 @@ func TestCLILoginNetworks(t *testing.T) {
 	}
 	assert.Equal(t, "2001:db8:1:2::/64", networkOf("2001:db8:1:2:abcd::1"))
 	assert.Equal(t, "192.0.2.7", networkOf("192.0.2.7"))
+}
+
+// cliCallFrom is oidcCall through a reverse proxy that forwards for the client at xff ("" for none).
+func cliCallFrom(t *testing.T, method, u, token, xff string, body any) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		require.NoError(t, err)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, u, rd)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	out["_raw"] = string(raw)
+	return resp.StatusCode, out
+}
+
+// behindProxy makes the test server believe X-Forwarded-For from the loopback address, as from a load balancer.
+func behindProxy(t *testing.T) {
+	chshare.SetTrustedProxies([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	t.Cleanup(func() { chshare.SetTrustedProxies(nil) })
+}
+
+func startCLILoginFrom(t *testing.T, base, xff string) (int, string) {
+	t.Helper()
+	code, out := cliCallFrom(t, http.MethodPost, base+"/api/v1/cli-login", "", xff, map[string]string{"client_name": "laptop"})
+	if code != http.StatusOK {
+		return code, errCode(out)
+	}
+	return code, dataOf(out)["user_code"].(string)
+}
+
+func TestCLILoginSameIP(t *testing.T) {
+	base, s := startPasswordServer(t)
+	useCLIClock(s)
+	behindProxy(t)
+	session := passwordSession(t, base)
+
+	info := func(userCode, xff string) map[string]any {
+		t.Helper()
+		code, out := cliCallFrom(t, http.MethodGet, base+"/api/v1/cli-login/"+userCode, session, xff, nil)
+		require.Equal(t, http.StatusOK, code, out["_raw"])
+		return dataOf(out)
+	}
+
+	// IPv4: the same address only
+	_, v4 := startCLILoginFrom(t, base, "198.51.100.7")
+	got := info(v4, "198.51.100.7")
+	assert.Equal(t, "198.51.100.7", got["ip"])
+	assert.Equal(t, true, got["same_ip"])
+	assert.Equal(t, false, info(v4, "198.51.100.8")["same_ip"], "another address")
+	assert.Equal(t, false, info(v4, "")["same_ip"], "the proxy itself")
+
+	// IPv6: the same /64
+	_, v6 := startCLILoginFrom(t, base, "2001:db8:1:2::1")
+	assert.Equal(t, true, info(v6, "2001:db8:1:2:ffff::9")["same_ip"], "same /64")
+	assert.Equal(t, false, info(v6, "2001:db8:1:3::1")["same_ip"], "another /64")
+
+	// the approval reports it too
+	code, out := cliCallFrom(t, http.MethodPost, base+"/api/v1/cli-login/"+v4+"/approve", session, "203.0.113.5", nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Equal(t, false, dataOf(out)["same_ip"])
+	assert.Equal(t, "approved", dataOf(out)["state"])
+}
+
+func TestCLILoginStartsAreLimitedPerNetwork(t *testing.T) {
+	base, s := startPasswordServer(t)
+	useCLIClock(s)
+	behindProxy(t)
+	s.apiListener.cliLogin.starts = newWindowCounter(1, time.Minute)
+
+	code, _ := startCLILoginFrom(t, base, "2001:db8:1:2::1")
+	require.Equal(t, http.StatusOK, code)
+	code, ec := startCLILoginFrom(t, base, "2001:db8:1:2::2")
+	assert.Equal(t, http.StatusTooManyRequests, code, "another address of the same /64")
+	assert.Equal(t, "rate_limited", ec)
+	code, _ = startCLILoginFrom(t, base, "2001:db8:1:3::1")
+	assert.Equal(t, http.StatusOK, code, "another /64")
+	code, _ = startCLILoginFrom(t, base, "198.51.100.7")
+	assert.Equal(t, http.StatusOK, code, "an IPv4 address")
+	code, _ = startCLILoginFrom(t, base, "198.51.100.8")
+	assert.Equal(t, http.StatusOK, code, "the next IPv4 address is another network")
+}
+
+// failingSessions is a session storage that can't save.
+type failingSessions struct{ session.StorageProvider }
+
+func (failingSessions) GetAll(context.Context) ([]session.APISession, error) { return nil, nil }
+func (failingSessions) Save(context.Context, session.APISession) (int64, error) {
+	return 0, errors.New("session storage unavailable")
+}
+
+func TestCLILoginTokenFailuresAreAudited(t *testing.T) {
+	base, s := startPasswordServer(t)
+	useCLIClock(s)
+	session := passwordSession(t, base)
+	st := startCLILogin(t, base, "")
+	code, out := oidcCall(t, http.MethodPost, base+"/api/v1/cli-login/"+st.UserCode+"/approve", session, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+
+	sessions := s.apiListener.apiSessions
+	failing, err := newFailingSessionCache()
+	require.NoError(t, err)
+	s.apiListener.apiSessions = failing
+	code, _, _ = pollCLI(t, base, st.DeviceCode, 0)
+	assert.Equal(t, http.StatusInternalServerError, code)
+	s.apiListener.apiSessions = sessions
+
+	// consumed: the CLI starts again
+	time.Sleep(time.Second)
+	_, ec, _ := pollCLI(t, base, st.DeviceCode, 0)
+	assert.Equal(t, "expired_token", ec)
+
+	assert.Eventually(t, func() bool {
+		status, out := oidcCall(t, http.MethodGet, base+"/api/v1/auditlog?filter[application]=auth.cli_login", session, nil)
+		if status != http.StatusOK {
+			return false
+		}
+		for _, e := range out["data"].([]any) {
+			if e := e.(map[string]any); e["action"] == "token_failed" && strings.Contains(fmt.Sprint(e["request"]), "session storage unavailable") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func newFailingSessionCache() (*session.Cache, error) {
+	return session.NewCache(tenant.WithID(context.Background(), tenant.Default), bearer.DefaultTokenLifetime, time.Hour, failingSessions{}, nil)
 }
