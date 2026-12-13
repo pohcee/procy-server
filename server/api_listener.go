@@ -179,6 +179,8 @@ type APIListener struct {
 	meter *metering.Meter
 	// oidcLogin is OIDC sign-in; nil without [oidc] enabled
 	oidcLogin *oidcLogin
+	// cliLogin is the CLI sign-in ("procy login"); nil when the storage has no OIDC store
+	cliLogin *cliLogin
 	// signInPolicies stores the sign-in policy; nil: standalone
 	signInPolicies oidc.Policies
 	// loginRecorder records full sign-ins; nil: standalone

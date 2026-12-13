@@ -99,6 +99,7 @@ func (al *APIListener) initOIDC(repos *Repositories, client *http.Client) error 
 		return err
 	}
 	al.oidcLogin = o
+	al.cliLogin = newCLILogin(repos.OIDC)
 	if s, ok := repos.OIDC.(interface {
 		SetLogins(func(context.Context) ([]string, error))
 	}); ok {

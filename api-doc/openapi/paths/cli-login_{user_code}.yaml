@@ -1,0 +1,47 @@
+get:
+  tags:
+    - Login
+  summary: A CLI sign-in, for its confirmation page
+  description: >-
+    Needs a session token (Bearer): API tokens and passwords sent with each request are bound to one organization
+    (403). Not served to the platform operators' organization. An unknown code, or an expired one, counts for the IP
+    ban.
+  operationId: CLILoginGet
+  security:
+    - bearer_auth: []
+  parameters:
+    - name: user_code
+      in: path
+      description: The user code the CLI shows (any case, with or without the dash)
+      required: true
+      schema:
+        type: string
+        example: ABCD-EFGH
+  responses:
+    '200':
+      description: The CLI sign-in
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/CLILogin.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Basic auth, or the platform operators' organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such code (error code `unknown_code`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

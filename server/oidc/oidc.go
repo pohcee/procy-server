@@ -120,6 +120,23 @@ type Store interface {
 	// Unlink removes the identities pinned to username (a member of the tenant of ctx on Postgres); the next
 	// sign-in pins again.
 	Unlink(ctx context.Context, username string) error
+
+	// SaveCLILogin stores a CLI sign-in and deletes those expired for longer than CLILoginGrace; ErrConflict when its
+	// device or user code is in use.
+	SaveCLILogin(ctx context.Context, l CLILogin) error
+	// CLILoginByUserCode returns the CLI sign-in of userCodeHash, in any state; ErrNotFound when there is none.
+	CLILoginByUserCode(ctx context.Context, userCodeHash string) (*CLILogin, error)
+	// DecideCLILogin approves or denies the pending CLI sign-in of userCodeHash: ErrNotFound when there is none,
+	// ErrExpired when it expired, ErrDecided when it was approved or denied already.
+	DecideCLILogin(ctx context.Context, userCodeHash string, d CLIDecision, now time.Time) error
+	// PollCLILogin returns the CLI sign-in of deviceCodeHash and whether this poll came too soon after the last
+	// accepted one (CLIPollTooSoon, on the store's clock: the database's on Postgres, so the nodes' clocks don't
+	// matter). An accepted poll is recorded as the last poll; one too soon writes nothing. ErrNotFound when there is
+	// none.
+	PollCLILogin(ctx context.Context, deviceCodeHash string) (l *CLILogin, tooSoon bool, err error)
+	// UseCLILogin consumes the approved CLI sign-in of deviceCodeHash (its session is issued once); ErrExpired when it
+	// is not approved, was denied, used or expired.
+	UseCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) error
 }
 
 // Method is how a member of an organization may sign in.
