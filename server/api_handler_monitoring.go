@@ -125,25 +125,6 @@ func (al *APIListener) handleGetClientGraphMetricsGraph(w http.ResponseWriter, r
 	al.writeJSONResponse(w, http.StatusOK, payload)
 }
 
-// handleGetClientProcesses handles GET /clients/{client_id}/processes
-func (al *APIListener) handleGetClientProcesses(w http.ResponseWriter, req *http.Request) {
-	vars := mux.Vars(req)
-	clientID := vars[routes.ParamClientID]
-
-	queryOptions := query.NewOptions(req, monitoring.ClientProcessesSortDefault, monitoring.ClientProcessesFilterDefault, monitoring.ClientProcessesFieldsDefault)
-
-	payload, err := al.monitoringService.ListClientProcesses(req.Context(), clientID, queryOptions)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("processes for client with id %q not found", clientID))
-			return
-		}
-		al.jsonError(w, err)
-		return
-	}
-	al.writeJSONResponse(w, http.StatusOK, payload)
-}
-
 // handleGetClientMountpoints handles GET /clients/{client_id}/mountpoints
 func (al *APIListener) handleGetClientMountpoints(w http.ResponseWriter, req *http.Request) {
 	vars := mux.Vars(req)

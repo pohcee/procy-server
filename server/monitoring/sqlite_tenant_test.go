@@ -33,7 +33,6 @@ func tenantMeasurement(clientID string, ts time.Time, cpu float64) *models.Measu
 		ClientID:        clientID,
 		Timestamp:       ts,
 		CPUUsagePercent: cpu,
-		Processes:       "[]",
 		Mountpoints:     "{}",
 	}
 }
@@ -50,8 +49,6 @@ func TestMeasurementsRequireTenant(t *testing.T) {
 	_, err = p.CountByClientID(ctx, "c1", createMetricsDefaultOptions())
 	assert.ErrorIs(t, err, tenant.ErrMissing)
 	_, err = p.ListMetricsByClientID(ctx, "c1", createMetricsDefaultOptions())
-	assert.ErrorIs(t, err, tenant.ErrMissing)
-	_, err = p.ListProcessesByClientID(ctx, "c1", createProcessesDefaultOptions())
 	assert.ErrorIs(t, err, tenant.ErrMissing)
 	_, err = p.ListMountpointsByClientID(ctx, "c1", createMountpointsDefaultOptions())
 	assert.ErrorIs(t, err, tenant.ErrMissing)
@@ -85,9 +82,6 @@ func TestMeasurementsIsolateTenants(t *testing.T) {
 	require.Len(t, metrics, 1)
 	assert.Equal(t, 20.0, metrics[0].CPUUsagePercent)
 
-	procs, err := p.ListProcessesByClientID(b, "c1", &query.ListOptions{Fields: query.ParseFieldsOptions(ClientProcessesFieldsDefault)})
-	require.NoError(t, err)
-	assert.Len(t, procs, 1)
 	mps, err := p.ListMountpointsByClientID(b, "c1", &query.ListOptions{Fields: query.ParseFieldsOptions(ClientMountpointsFieldsDefault)})
 	require.NoError(t, err)
 	assert.Len(t, mps, 1)

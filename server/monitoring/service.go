@@ -23,7 +23,6 @@ type Service interface {
 	ListClientGraph(context.Context, string, *query.ListOptions, string, *models.NetworkCard, *models.NetworkCard) (*api.SuccessPayload, error)
 	ListClientGraphMetrics(context.Context, string, *query.ListOptions, *query.RequestInfo, bool, bool) (*api.SuccessPayload, error)
 	ListClientMountpoints(context.Context, string, *query.ListOptions) (*api.SuccessPayload, error)
-	ListClientProcesses(context.Context, string, *query.ListOptions) (*api.SuccessPayload, error)
 }
 
 const layoutAPI = time.RFC3339
@@ -32,8 +31,6 @@ const defaultLimitMetrics = 1
 const maxLimitMetrics = 120
 const defaultLimitMountpoints = 1
 const maxLimitMountpoints = 100
-const defaultLimitProcesses = 1
-const maxLimitProcesses = 10
 const minDownsamplingHours = 2
 const minDownsamplingDuration = time.Duration(minDownsamplingHours) * time.Hour
 const maxDownsamplingHours = 48
@@ -294,33 +291,6 @@ func (s *monitoringService) ListClientMountpoints(ctx context.Context, clientID 
 	}
 
 	entries, err := s.DBProvider.ListMountpointsByClientID(ctx, clientID, options)
-	if err != nil {
-		return nil, err
-	}
-	count, err := s.DBProvider.CountByClientID(ctx, clientID, options)
-	if err != nil {
-		return nil, err
-	}
-
-	return &api.SuccessPayload{
-		Data: entries,
-		Meta: api.NewMeta(count),
-	}, nil
-}
-
-func (s *monitoringService) ListClientProcesses(ctx context.Context, clientID string, options *query.ListOptions) (*api.SuccessPayload, error) {
-	err := query.ValidateListOptions(options, ClientProcessesSortFields, ClientProcessesFilterFields, ClientProcessesFields, &query.PaginationConfig{
-		DefaultLimit: defaultLimitProcesses,
-		MaxLimit:     maxLimitProcesses,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := parseAndConvertFilterValues(options.Filters); err != nil {
-		return nil, err
-	}
-
-	entries, err := s.DBProvider.ListProcessesByClientID(ctx, clientID, options)
 	if err != nil {
 		return nil, err
 	}

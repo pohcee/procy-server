@@ -354,8 +354,6 @@ paths:
     $ref: paths/clients_{client_id}_metrics.yaml
   /clients/{client_id}/mountpoints:
     $ref: paths/clients_{client_id}_mountpoints.yaml
-  /clients/{client_id}/processes:
-    $ref: paths/clients_{client_id}_processes.yaml
   /clients/{client_id}/stored-tunnels:
     $ref: paths/clients_{client_id}_stored-tunnels.yaml
   /clients/{client_id}/stored-tunnels/{id}:

@@ -102,14 +102,8 @@ func TestListClientMetrics(t *testing.T) {
 	}
 	lcmp := []*monitoring.ClientMetricsPayload{cmp1, cmp2}
 
-	cpp1 := &monitoring.ClientProcessesPayload{
-		Timestamp: m1,
-		Processes: `[{"pid":30212,"parent_pid":4711,"name":"chrome"}]`,
-	}
-	lcpp := []*monitoring.ClientProcessesPayload{cpp1}
 	dbProvider := &monitoring.DBProviderMock{
 		MetricsListPayload:     lcmp,
-		ProcessesListPayload:   lcpp,
 		MountpointsListPayload: nil,
 	}
 	monitoringService := monitoring.NewService(dbProvider, testLog)
@@ -157,12 +151,6 @@ func TestListClientMetrics(t *testing.T) {
 			ExpectedStatus: http.StatusOK,
 			ExpectedJSON:   `{"data":[{"timestamp":"2021-09-01T00:00:00Z","cpu_usage_percent":10.5,"memory_usage_percent":2.5,"io_usage_percent":20},{"timestamp":"2021-09-01T00:01:00Z","cpu_usage_percent":20.5,"memory_usage_percent":2.5,"io_usage_percent":25}],"meta":{"count":10}}`,
 		},
-		{
-			Name:           "processes default, no filter, no fields",
-			URL:            "processes",
-			ExpectedStatus: http.StatusOK,
-			ExpectedJSON:   `{"data":[{"timestamp":"2021-09-01T00:00:00Z","processes":[{"pid":30212,"parent_pid":4711,"name":"chrome"}]}],"meta":{"count":10}}`,
-		},
 	}
 
 	for _, tc := range testCases {
@@ -196,14 +184,8 @@ func TestMonitoringDisabled(t *testing.T) {
 	}
 	lcmp := []*monitoring.ClientMetricsPayload{cmp1, cmp2}
 
-	cpp1 := &monitoring.ClientProcessesPayload{
-		Timestamp: m1,
-		Processes: `[{"pid":30212,"parent_pid":4711,"name":"chrome"}]`,
-	}
-	lcpp := []*monitoring.ClientProcessesPayload{cpp1}
 	dbProvider := &monitoring.DBProviderMock{
 		MetricsListPayload:     lcmp,
-		ProcessesListPayload:   lcpp,
 		MountpointsListPayload: nil,
 	}
 
@@ -224,18 +206,6 @@ func TestMonitoringDisabled(t *testing.T) {
 		{
 			Name:           "metrics, monitoring disabled",
 			URL:            "metrics",
-			Enabled:        false,
-			ExpectedStatus: http.StatusNotFound,
-		},
-		{
-			Name:           "processes, monitoring enabled",
-			URL:            "processes",
-			Enabled:        true,
-			ExpectedStatus: http.StatusOK,
-		},
-		{
-			Name:           "processes, monitoring disabled",
-			URL:            "processes",
 			Enabled:        false,
 			ExpectedStatus: http.StatusNotFound,
 		},

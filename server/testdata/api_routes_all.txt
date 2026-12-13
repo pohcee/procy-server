@@ -38,7 +38,6 @@ POST /api/v1/clients/{client_id}/updates-status
 GET /api/v1/clients/{client_id}/graph-metrics
 GET /api/v1/clients/{client_id}/graph-metrics/{graph_name}
 GET /api/v1/clients/{client_id}/metrics
-GET /api/v1/clients/{client_id}/processes
 GET /api/v1/clients/{client_id}/mountpoints
 GET /api/v1/client-tags
 GET /api/v1/tunnels

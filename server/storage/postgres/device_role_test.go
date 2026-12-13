@@ -183,9 +183,12 @@ func TestIngestIdempotent(t *testing.T) {
 	assert.Equal(t, []string{"duplicate"}, statuses(ingest(t, d.Device, "ingest_job_results", job)))
 	assert.Equal(t, 1, count(t, d.Owner, "SELECT count(*) FROM jobs WHERE tenant_id = 'a' AND jid = 'jid-1' AND status = 'successful'"))
 
+	// "processes" is what a device process of an earlier release still sends (process lists are no longer kept,
+	// migration 1960): ignored, the measurement is applied.
 	m := map[string]any{"tenant_id": "a", "key": "m1", "client_id": "c1", "timestamp": t0, "cpu_usage_percent": 1.5,
-		"memory_usage_percent": 2, "io_usage_percent": 3, "processes": `[]`, "net_lan_in": 7}
+		"memory_usage_percent": 2, "io_usage_percent": 3, "processes": `[{"pid":1}]`, "net_lan_in": 7}
 	assert.Equal(t, []string{"applied"}, statuses(ingest(t, d.Device, "ingest_measurements", m)))
+	assert.Equal(t, 0, count(t, d.Owner, "SELECT count(*) FROM information_schema.columns WHERE table_name = 'measurements' AND column_name = 'processes'"))
 	m["key"] = "m1-again"
 	assert.Equal(t, []string{"duplicate"}, statuses(ingest(t, d.Device, "ingest_measurements", m)), "one per client and time")
 

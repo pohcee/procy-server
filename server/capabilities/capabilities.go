@@ -24,7 +24,7 @@ type Capabilities struct {
 	BrowserVNC bool `json:"browser_vnc"`
 	// BrowserRDP: RDP sessions in the browser (guacd).
 	BrowserRDP bool `json:"browser_rdp"`
-	// Monitoring: clients report metrics, processes and mountpoints.
+	// Monitoring: clients report metrics and mountpoints.
 	Monitoring bool `json:"monitoring"`
 	// Alerting: alerting rules, templates and problems.
 	Alerting bool `json:"alerting"`

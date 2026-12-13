@@ -353,7 +353,7 @@ func (m Monitoring) CreateMeasurement(ctx context.Context, ms *models.Measuremen
 	item := map[string]any{
 		"client_id": ms.ClientID, "timestamp": ms.Timestamp, "cpu_usage_percent": ms.CPUUsagePercent,
 		"memory_usage_percent": ms.MemoryUsagePercent, "io_usage_percent": ms.IoUsagePercent,
-		"processes": ms.Processes, "mountpoints": ms.Mountpoints,
+		"mountpoints": ms.Mountpoints,
 	}
 	if ms.NetLan != nil {
 		item["net_lan_in"], item["net_lan_out"] = ms.NetLan.In, ms.NetLan.Out
@@ -378,9 +378,6 @@ func (Monitoring) ListMetricsByClientID(context.Context, string, *query.ListOpti
 	return nil, nil
 }
 func (Monitoring) ListMountpointsByClientID(context.Context, string, *query.ListOptions) ([]*monitoring.ClientMountpointsPayload, error) {
-	return nil, nil
-}
-func (Monitoring) ListProcessesByClientID(context.Context, string, *query.ListOptions) ([]*monitoring.ClientProcessesPayload, error) {
 	return nil, nil
 }
 func (Monitoring) CountByClientID(context.Context, string, *query.ListOptions) (int, error) {

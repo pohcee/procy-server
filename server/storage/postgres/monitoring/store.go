@@ -77,15 +77,6 @@ func (s *Store) ListMountpointsByClientID(ctx context.Context, clientID string, 
 	return val, err
 }
 
-func (s *Store) ListProcessesByClientID(ctx context.Context, clientID string, o *query.ListOptions) ([]*monitoring.ClientProcessesPayload, error) {
-	val := []*monitoring.ClientProcessesPayload{}
-	err := s.list(ctx, "processes", clientID, o, &val)
-	for _, v := range val {
-		v.Timestamp = v.Timestamp.UTC()
-	}
-	return val, err
-}
-
 func (s *Store) ListMetricsByClientID(ctx context.Context, clientID string, o *query.ListOptions) ([]*monitoring.ClientMetricsPayload, error) {
 	val := []*monitoring.ClientMetricsPayload{}
 	err := s.list(ctx, "metrics", clientID, o, &val)
@@ -177,9 +168,9 @@ func (s *Store) CreateMeasurement(ctx context.Context, m *models.Measurement) er
 			wanIn, wanOut = &m.NetWan.In, &m.NetWan.Out
 		}
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO measurements (tenant_id, client_id, timestamp, cpu_usage_percent, memory_usage_percent, io_usage_percent, processes, mountpoints, net_lan_in, net_lan_out, net_wan_in, net_wan_out)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			tid, m.ClientID, m.Timestamp, m.CPUUsagePercent, m.MemoryUsagePercent, m.IoUsagePercent, m.Processes, m.Mountpoints, lanIn, lanOut, wanIn, wanOut)
+			`INSERT INTO measurements (tenant_id, client_id, timestamp, cpu_usage_percent, memory_usage_percent, io_usage_percent, mountpoints, net_lan_in, net_lan_out, net_wan_in, net_wan_out)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			tid, m.ClientID, m.Timestamp, m.CPUUsagePercent, m.MemoryUsagePercent, m.IoUsagePercent, m.Mountpoints, lanIn, lanOut, wanIn, wanOut)
 		return err
 	})
 }

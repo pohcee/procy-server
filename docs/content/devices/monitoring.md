@@ -18,7 +18,6 @@ The client collects:
 - memory usage (percent)
 - IO usage (percent)
 - the fill level of disks and mount points
-- the list of running processes
 - optionally, the bandwidth of up to two network cards
 
 ## Where to see it
@@ -26,8 +25,8 @@ The client collects:
 Open a device and go to its **Monitoring** tab. It shows CPU, memory and disk usage over the last 2 to 48 hours.
 Users need the `monitoring` [permission](/docs/hosted/permissions-model/).
 
-Through the API, `/api/v1/clients/{client_id}/metrics`, `/graph-metrics`, `/mountpoints` and `/processes` return the
-data. See the [API reference](/docs/api/).
+Through the API, `/api/v1/clients/{client_id}/metrics`, `/graph-metrics` and `/mountpoints` return the data. See
+the [API reference](/docs/api/).
 
 Procy doesn't send alerts. To alert on thresholds, fetch the data through the API and feed it into your own alerting.
 
@@ -44,9 +43,6 @@ The `[monitoring]` section of `rport.conf` controls what the client collects:
   ## Which file systems and mount points to watch.
   #fs_type_include = ['ext3','ext4','xfs','jfs','ntfs','btrfs','hfs','apfs','exfat','smbfs','nfs']
   #fs_path_exclude = ['/mnt/*','h:']
-  ## Process monitoring.
-  pm_enabled = true
-  #pm_max_number_monitored_processes = 500
   ## Bandwidth of two network cards: device name and maximum speed in Mbit/s.
   #net_lan = ['eth0', '1000']
   #net_wan = ['', '1000']

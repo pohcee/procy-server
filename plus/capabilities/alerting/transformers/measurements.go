@@ -30,14 +30,6 @@ func TransformRportMeasurementToMeasure(rm *models.Measurement) (m *measures.Mea
 		m.NetWan = *rm.NetWan
 	}
 
-	if rm.Processes != "" {
-		pl, err := TransformProcessesJSONToProcesses(rm.Processes)
-		if err != nil {
-			return nil, err
-		}
-		m.Processes = pl
-	}
-
 	if rm.Mountpoints != "" {
 		mp, err := TransformMountPointsJSONToMountPoints(rm.Mountpoints)
 		if err != nil {
@@ -47,17 +39,6 @@ func TransformRportMeasurementToMeasure(rm *models.Measurement) (m *measures.Mea
 	}
 
 	return m, nil
-}
-
-func TransformProcessesJSONToProcesses(ps string) (processList []measures.Process, err error) {
-	processList = make([]measures.Process, 0)
-
-	err = json.Unmarshal([]byte(ps), &processList)
-	if err != nil {
-		return nil, err
-	}
-
-	return processList, nil
 }
 
 func TransformMountPointsJSONToMountPoints(mpJSON string) (mountPoints []measures.MountPoint, err error) {

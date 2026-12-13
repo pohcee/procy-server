@@ -12,16 +12,11 @@ type DBProviderMock struct {
 	GraphMetricsListPayload      []*ClientGraphMetricsPayload
 	GraphMetricsGraphListPayload []*ClientGraphMetricsGraphPayload
 	MetricsListPayload           []*ClientMetricsPayload
-	ProcessesListPayload         []*ClientProcessesPayload
 	MountpointsListPayload       []*ClientMountpointsPayload
 }
 
 func (p *DBProviderMock) CountByClientID(_ context.Context, _ string, _ *query.ListOptions) (int, error) {
 	return 10, nil
-}
-
-func (p *DBProviderMock) ListProcessesByClientID(_ context.Context, _ string, _ *query.ListOptions) ([]*ClientProcessesPayload, error) {
-	return p.ProcessesListPayload, nil
 }
 
 func (p *DBProviderMock) ListMountpointsByClientID(_ context.Context, _ string, _ *query.ListOptions) ([]*ClientMountpointsPayload, error) {
