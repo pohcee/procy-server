@@ -549,7 +549,7 @@ func (al *APIListener) lookupUser(r *http.Request, isBearerOnly bool) (authorize
 	}
 
 	if bearerToken, bearerAuthProvided := bearer.GetBearerToken(r); bearerAuthProvided {
-		isAuthorized, token, err := al.checkBearerToken(r.Context(), bearerToken, r.URL.Path, r.Method)
+		isAuthorized, token, err := al.checkBearerToken(r, bearerToken)
 		if err != nil {
 			return isAuthorized, "", err
 		}
@@ -650,7 +650,10 @@ func isClientsAuthRoute(urlpath string) bool {
 	return rest == "/clients-auth" || strings.HasPrefix(rest, "/clients-auth/")
 }
 
-func (al *APIListener) checkBearerToken(ctx context.Context, bearerToken, uri, method string) (bool, *bearer.TokenContext, error) {
+// checkBearerToken authenticates bearerToken for r. A valid one's session is extended and records the access
+// (time, user agent, address) in one write.
+func (al *APIListener) checkBearerToken(r *http.Request, bearerToken string) (bool, *bearer.TokenContext, error) {
+	ctx, uri, method := r.Context(), r.URL.Path, r.Method
 	tokenCtx, err := bearer.ParseToken(bearerToken, al.config.API.JWTSecret)
 	if err != nil {
 		// A malformed, wrongly signed or expired token means "not authenticated": respond
@@ -693,10 +696,10 @@ func (al *APIListener) checkBearerToken(ctx context.Context, bearerToken, uri, m
 		if !allowed {
 			return false, nil, bearer.ErrStaleSession
 		}
-		// extend the token lifetime by a short amount so that in-progress activities can complete
-		if err := bearer.IncreaseSessionLifetime(ctx, al.apiSessions, apiSession); err != nil {
-			// do not return error since it should respond with 401 instead of 500, just log it
-			al.Errorf("Failed to increase jwt token lifetime: %v", err)
+		access := bearer.Access{At: time.Now(), UserAgent: r.UserAgent(), RemoteAddr: r.RemoteAddr}
+		if err := bearer.TouchSession(ctx, al.apiSessions, apiSession, access); err != nil {
+			// the request is authenticated: a failed bookkeeping write is logged, not answered with an error
+			al.Errorf("Failed to update the login session: %v", err)
 		}
 	}
 	return authorized, tokenCtx, nil
@@ -798,7 +801,7 @@ func (al *APIListener) wsAuth(f http.Handler) http.HandlerFunc {
 			}
 		} else {
 			var token *bearer.TokenContext
-			authorized, token, err = al.checkBearerToken(r.Context(), tokenStr, r.URL.Path, r.Method)
+			authorized, token, err = al.checkBearerToken(r, tokenStr)
 			if authorized && err == nil {
 				username = token.AppClaims.Username
 			}
