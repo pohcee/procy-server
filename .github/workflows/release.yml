@@ -133,4 +133,24 @@ jobs:
       - name: Publish
         run: bash .github/scripts/publish-client-packages.sh
 
+  # Release post in the Procy Discord: highlights, whether devices need the client update, how to upgrade.
+  # Stable releases only, once the clients are downloadable; without the DISCORD_RELEASE_WEBHOOK secret it only
+  # logs the message. A failed post doesn't fail the release.
+  announce:
+    name: Announce on Discord
+    needs: [release, publish-clients]
+    if: github.repository == 'pohcee/procy-server' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Post the release
+        continue-on-error: true
+        env:
+          DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+        run: bash .github/scripts/discord-release.sh "$GITHUB_REF_NAME"
+
 # trigger workflow registration
