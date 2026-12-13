@@ -104,7 +104,7 @@ func writeHistory(t *testing.T, d *dataDir) *history {
 		p := monitoring.NewSqliteProvider(db, testLog)
 		for i := 0; i < 3; i++ {
 			require.NoError(t, p.CreateMeasurement(ctxDefault, &models.Measurement{ClientID: "c1", Timestamp: start.Add(time.Duration(i) * time.Minute),
-				CPUUsagePercent: float64(10 + i), MemoryUsagePercent: 20.5, IoUsagePercent: 1, Processes: "[]", Mountpoints: "{}",
+				CPUUsagePercent: float64(10 + i), MemoryUsagePercent: 20.5, IoUsagePercent: 1, Mountpoints: "{}",
 				NetLan: &models.NetBytes{In: 100, Out: 200}}))
 		}
 		var err error

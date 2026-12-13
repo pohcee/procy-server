@@ -306,13 +306,6 @@ function Add-Monitoring
   ## What appears first in /proc/self/mountinfo is considered as the original.
   ## Applies only to Linux
   #fs_identify_mountpoints_by_device = true
-  ## RPort monitors all running processes
-  ## Process monitoring is enabled by default
-  pm_enabled = true
-  ## Monitor kernel tasks identified by process group 0
-  #pm_enable_kerneltask_monitoring = true
-  ## The process list is sorted by PID descending. Only the top N processes are monitored.
-  #pm_max_number_monitored_processes = 500
   ## Monitor the bandwidth usage of the following maximum two network cards:
   ## 'net_lan' and 'net_wan'.
   ## You must specify the device name and the maximum speed in Megabits.

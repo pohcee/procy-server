@@ -24,7 +24,6 @@ type DBProvider interface {
 	ListGraphMetricsByClientID(context.Context, string, float64, *query.ListOptions) ([]*ClientGraphMetricsPayload, error)
 	ListMetricsByClientID(context.Context, string, *query.ListOptions) ([]*ClientMetricsPayload, error)
 	ListMountpointsByClientID(context.Context, string, *query.ListOptions) ([]*ClientMountpointsPayload, error)
-	ListProcessesByClientID(context.Context, string, *query.ListOptions) ([]*ClientProcessesPayload, error)
 	CountByClientID(context.Context, string, *query.ListOptions) (int, error)
 	Close() error
 }
@@ -68,20 +67,6 @@ func (p *SqliteProvider) ListMountpointsByClientID(ctx context.Context, clientID
 	q, params = p.converter.AppendOptionsToQuery(o, q, params)
 
 	val := []*ClientMountpointsPayload{}
-	err = p.db.SelectContext(ctx, &val, q, params...)
-	return val, err
-}
-
-func (p *SqliteProvider) ListProcessesByClientID(ctx context.Context, clientID string, o *query.ListOptions) ([]*ClientProcessesPayload, error) {
-	tid, err := tenantOf(ctx)
-	if err != nil {
-		return nil, err
-	}
-	q := "SELECT * FROM `measurements` as `processes` WHERE `tenant_id` = ? AND `client_id` = ? "
-	params := []interface{}{tid, clientID}
-	q, params = p.converter.AppendOptionsToQuery(o, q, params)
-
-	val := []*ClientProcessesPayload{}
 	err = p.db.SelectContext(ctx, &val, q, params...)
 	return val, err
 }
@@ -205,8 +190,8 @@ func (p *SqliteProvider) CreateMeasurement(ctx context.Context, measurement *mod
 	if err != nil {
 		return err
 	}
-	q := `INSERT INTO measurements (tenant_id, client_id, timestamp, cpu_usage_percent, memory_usage_percent, io_usage_percent, processes, mountpoints, net_lan_in, net_lan_out, net_wan_in, net_wan_out) 
-		VALUES (:tenant_id, :client_id, :timestamp, :cpu_usage_percent, :memory_usage_percent, :io_usage_percent, :processes, :mountpoints, `
+	q := `INSERT INTO measurements (tenant_id, client_id, timestamp, cpu_usage_percent, memory_usage_percent, io_usage_percent, mountpoints, net_lan_in, net_lan_out, net_wan_in, net_wan_out) 
+		VALUES (:tenant_id, :client_id, :timestamp, :cpu_usage_percent, :memory_usage_percent, :io_usage_percent, :mountpoints, `
 	if measurement.NetLan == nil {
 		q = q + `null, null, `
 	} else {

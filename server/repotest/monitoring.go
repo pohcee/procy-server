@@ -29,19 +29,16 @@ func monTestData() []*models.Measurement {
 	return []*models.Measurement{
 		{
 			ClientID: "test_client_1", Timestamp: mon1, CPUUsagePercent: 10, MemoryUsagePercent: 30, IoUsagePercent: 2,
-			Processes:   `{[{"pid":30210, "parent_pid": 4711, "name": "chrome"}]}`,
 			Mountpoints: `{"free_b./":34182758400,"free_b./home":128029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 			NetLan:      &models.NetBytes{In: 3000, Out: 2000},
 		},
 		{
 			ClientID: "test_client_1", Timestamp: mon2, CPUUsagePercent: 15, MemoryUsagePercent: 35, IoUsagePercent: 3,
-			Processes:   `{[{"pid":30211, "parent_pid": 4711, "name": "idea"}]}`,
 			Mountpoints: `{"free_b./":44182758400,"free_b./home":228029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 			NetLan:      &models.NetBytes{In: 3300, Out: 2200},
 		},
 		{
 			ClientID: "test_client_1", Timestamp: mon3, CPUUsagePercent: 20, MemoryUsagePercent: 40, IoUsagePercent: 4,
-			Processes:   `{[{"pid":30212, "parent_pid": 4711, "name": "cinnamon"}]}`,
 			Mountpoints: `{"free_b./":54182758400,"free_b./home":328029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 			NetLan:      &models.NetBytes{In: 3330, Out: 2220},
 		},
@@ -83,10 +80,6 @@ func monMetricsOptions() *query.ListOptions {
 	return monListOptions(monitoring.ClientMetricsFieldsDefault, "1")
 }
 
-func monProcessesOptions() *query.ListOptions {
-	return monListOptions(monitoring.ClientProcessesFieldsDefault, "1")
-}
-
 func monMountpointsOptions() *query.ListOptions {
 	return monListOptions(monitoring.ClientMountpointsFieldsDefault, "1")
 }
@@ -107,7 +100,7 @@ func monGraphOptions(start time.Time, hours float64) *query.ListOptions {
 }
 
 func monMeasurement(clientID string, ts time.Time, cpu float64) *models.Measurement {
-	return &models.Measurement{ClientID: clientID, Timestamp: ts, CPUUsagePercent: cpu, Processes: "[]", Mountpoints: "{}"}
+	return &models.Measurement{ClientID: clientID, Timestamp: ts, CPUUsagePercent: cpu, Mountpoints: "{}"}
 }
 
 // Monitoring runs the contract tests of monitoring.DBProvider.
@@ -124,8 +117,6 @@ func Monitoring(t *testing.T, newProvider Factory[monitoring.DBProvider]) {
 		_, err = p.CountByClientID(ctx, "c1", monMetricsOptions())
 		assert.ErrorIs(t, err, tenant.ErrMissing)
 		_, err = p.ListMetricsByClientID(ctx, "c1", monMetricsOptions())
-		assert.ErrorIs(t, err, tenant.ErrMissing)
-		_, err = p.ListProcessesByClientID(ctx, "c1", monProcessesOptions())
 		assert.ErrorIs(t, err, tenant.ErrMissing)
 		_, err = p.ListMountpointsByClientID(ctx, "c1", monMountpointsOptions())
 		assert.ErrorIs(t, err, tenant.ErrMissing)
@@ -187,24 +178,6 @@ func Monitoring(t *testing.T, newProvider Factory[monitoring.DBProvider]) {
 		count, err = p.CountByClientID(a, "nope", monMetricsOptions())
 		require.NoError(t, err)
 		assert.Zero(t, count)
-	})
-
-	t.Run("Processes", func(t *testing.T) {
-		p := newProvider(t)
-		monCreateTestData(a, t, p)
-
-		latest, err := p.ListProcessesByClientID(a, "test_client_1", monProcessesOptions())
-		require.NoError(t, err)
-		require.Len(t, latest, 1)
-		assert.Equal(t, types.JSONString(`{[{"pid":30212, "parent_pid": 4711, "name": "cinnamon"}]}`), latest[0].Processes)
-		assert.True(t, mon3.Equal(latest[0].Timestamp))
-
-		third := monProcessesOptions()
-		third.Pagination.Offset = "2"
-		oldest, err := p.ListProcessesByClientID(a, "test_client_1", third)
-		require.NoError(t, err)
-		require.Len(t, oldest, 1)
-		assert.Equal(t, types.JSONString(`{[{"pid":30210, "parent_pid": 4711, "name": "chrome"}]}`), oldest[0].Processes)
 	})
 
 	t.Run("Mountpoints", func(t *testing.T) {
@@ -362,9 +335,6 @@ func Monitoring(t *testing.T, newProvider Factory[monitoring.DBProvider]) {
 		require.Len(t, metrics, 1)
 		assert.Equal(t, 20.0, metrics[0].CPUUsagePercent)
 
-		procs, err := p.ListProcessesByClientID(b, "c1", &query.ListOptions{Fields: query.ParseFieldsOptions(monitoring.ClientProcessesFieldsDefault)})
-		require.NoError(t, err)
-		assert.Len(t, procs, 1)
 		mps, err := p.ListMountpointsByClientID(b, "c1", &query.ListOptions{Fields: query.ParseFieldsOptions(monitoring.ClientMountpointsFieldsDefault)})
 		require.NoError(t, err)
 		assert.Len(t, mps, 1)

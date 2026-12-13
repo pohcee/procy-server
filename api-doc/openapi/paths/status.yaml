@@ -119,7 +119,7 @@ get:
                         description: RDP sessions in the browser (guacd)
                       monitoring:
                         type: boolean
-                        description: Client monitoring (metrics, processes, mountpoints)
+                        description: Client monitoring (metrics, mountpoints)
                       alerting:
                         type: boolean
                         description: Alerting rules, templates and problems

@@ -47,9 +47,6 @@ func BindPFlagsToViperConfig(pFlags *pflag.FlagSet, viperCfg *viper.Viper) {
 	_ = viperCfg.BindPFlag("monitoring.fs_path_exclude", pFlags.Lookup("monitoring-fs-path-exclude"))
 	_ = viperCfg.BindPFlag("monitoring.fs_path_exclude_recurse", pFlags.Lookup("monitoring-fs-path-exclude-recurse"))
 	_ = viperCfg.BindPFlag("monitoring.fs_identify_mountpoints_by_device", pFlags.Lookup("monitoring-fs-identify-mountpoints-by-device"))
-	_ = viperCfg.BindPFlag("monitoring.pm_enabled", pFlags.Lookup("monitoring-pm-enabled"))
-	_ = viperCfg.BindPFlag("monitoring.pm_kerneltasks_enabled", pFlags.Lookup("monitoring-pm-kerneltasks-enabled"))
-	_ = viperCfg.BindPFlag("monitoring.pm_max_number_processes", pFlags.Lookup("monitoring-pm-max-number-processes"))
 	_ = viperCfg.BindPFlag("monitoring.net_lan", pFlags.Lookup("monitoring-net-lan"))
 	_ = viperCfg.BindPFlag("monitoring.net_wan", pFlags.Lookup("monitoring-net-wan"))
 
@@ -100,9 +97,14 @@ func SetPFlags(pFlags *pflag.FlagSet) {
 	pFlags.StringArray("monitoring-fs-path-exclude", []string{}, "")
 	pFlags.Bool("monitoring-fs-path-exclude-recurse", false, "")
 	pFlags.Bool("monitoring-fs-identify-mountpoints-by-device", false, "")
+	// Process lists are no longer collected; the flags stay accepted (and do nothing) so a client started with
+	// them still starts.
 	pFlags.Bool("monitoring-pm-enabled", false, "")
 	pFlags.Bool("monitoring-pm-kerneltasks-enabled", false, "")
 	pFlags.Int("monitoring-pm-max-number-processes", 0, "")
+	for _, f := range []string{"monitoring-pm-enabled", "monitoring-pm-kerneltasks-enabled", "monitoring-pm-max-number-processes"} {
+		_ = pFlags.MarkDeprecated(f, "process lists are no longer collected; the flag does nothing")
+	}
 	pFlags.StringArray("monitoring-net-lan", []string{}, "")
 	pFlags.StringArray("monitoring-net-wan", []string{}, "")
 	pFlags.StringArray("file-reception-protected", []string{}, "")
@@ -135,9 +137,6 @@ func SetViperConfigDefaults(viperCfg *viper.Viper) {
 	viperCfg.SetDefault("monitoring.interval", chclient.DefaultMonitoringInterval)
 	viperCfg.SetDefault("monitoring.fs_type_include", []string{"ext3", "ext4", "xfs", "jfs", "ntfs", "btrfs", "hfs", "apfs", "exfat", "smbfs", "nfs"})
 	viperCfg.SetDefault("monitoring.fs_identify_mountpoints_by_device", true)
-	viperCfg.SetDefault("monitoring.pm_enabled", true)
-	viperCfg.SetDefault("monitoring.pm_kerneltasks_enabled", true)
-	viperCfg.SetDefault("monitoring.pm_max_number_processes", 500)
 
 	viperCfg.SetDefault("file-reception.protected", chclient.FileReceptionGlobs)
 	viperCfg.SetDefault("file-reception.enabled", true)

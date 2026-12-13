@@ -33,7 +33,7 @@ func seed(t *testing.T, d *pgtest.DB) {
 	t.Helper()
 	s := monitoring.New(d.App)
 	for _, id := range []tenant.ID{repotest.TenantA, repotest.TenantB} {
-		require.NoError(t, s.CreateMeasurement(repotest.Ctx(id), &models.Measurement{ClientID: "c1", Timestamp: t0, Processes: "[]", Mountpoints: "{}"}))
+		require.NoError(t, s.CreateMeasurement(repotest.Ctx(id), &models.Measurement{ClientID: "c1", Timestamp: t0, Mountpoints: "{}"}))
 	}
 }
 

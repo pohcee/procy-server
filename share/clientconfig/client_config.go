@@ -102,9 +102,6 @@ type MonitoringConfig struct {
 	FSPathExclude                 []string      `json:"fs_path_exclude" mapstructure:"fs_path_exclude"`
 	FSPathExcludeRecurse          bool          `json:"fs_path_exclude_recurse" mapstructure:"fs_path_exclude_recurse"`
 	FSIdentifyMountpointsByDevice bool          `json:"fs_identify_mountpoints_by_device" mapstructure:"fs_identify_mountpoints_by_device"`
-	PMEnabled                     bool          `json:"pm_enabled" mapstructure:"pm_enabled"`
-	PMKerneltasksEnabled          bool          `json:"pm_kerneltasks_enabled" mapstructure:"pm_kerneltasks_enabled"`
-	PMMaxNumberProcesses          uint          `json:"pm_max_number_processes" mapstructure:"pm_max_number_processes"`
 	NetLan                        []string      `json:"net_lan" mapstructure:"net_lan"`
 	NetWan                        []string      `json:"net_wan" mapstructure:"net_wan"`
 

@@ -116,9 +116,6 @@ func (extMonitoring) ListMetricsByClientID(context.Context, string, *query.ListO
 func (extMonitoring) ListMountpointsByClientID(context.Context, string, *query.ListOptions) ([]*monitoring.ClientMountpointsPayload, error) {
 	return nil, nil
 }
-func (extMonitoring) ListProcessesByClientID(context.Context, string, *query.ListOptions) ([]*monitoring.ClientProcessesPayload, error) {
-	return nil, nil
-}
 func (extMonitoring) CountByClientID(context.Context, string, *query.ListOptions) (int, error) {
 	return 0, nil
 }

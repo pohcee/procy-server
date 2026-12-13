@@ -707,7 +707,7 @@ func (im *importer) writeAuditLog(w *writer) error {
 func (im *importer) writeMonitoring(w *writer) error {
 	cols := []col{
 		c("client_id", kText), c("timestamp", kTime), c("cpu_usage_percent", kFloat), c("memory_usage_percent", kFloat),
-		c("io_usage_percent", kFloat), c("processes", kNText), c("mountpoints", kNText), c("net_lan_in", kNInt),
+		c("io_usage_percent", kFloat), c("mountpoints", kNText), c("net_lan_in", kNInt),
 		c("net_lan_out", kNInt), c("net_wan_in", kNInt), c("net_wan_out", kNInt),
 	}
 	return im.copyTable(w, entMonitoring, fileMonitoring, "measurements", cols, names(cols), "client_id, timestamp")

@@ -30,7 +30,6 @@ var testData = []models.Measurement{
 		CPUUsagePercent:    10,
 		MemoryUsagePercent: 30,
 		IoUsagePercent:     2,
-		Processes:          `{[{"pid":30210, "parent_pid": 4711, "name": "chrome"}]}`,
 		Mountpoints:        `{"free_b./":34182758400,"free_b./home":128029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 		NetLan: &models.NetBytes{
 			In:  3000,
@@ -44,7 +43,6 @@ var testData = []models.Measurement{
 		CPUUsagePercent:    15,
 		MemoryUsagePercent: 35,
 		IoUsagePercent:     3,
-		Processes:          `{[{"pid":30211, "parent_pid": 4711, "name": "idea"}]}`,
 		Mountpoints:        `{"free_b./":44182758400,"free_b./home":228029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 		NetLan: &models.NetBytes{
 			In:  3300,
@@ -58,7 +56,6 @@ var testData = []models.Measurement{
 		CPUUsagePercent:    20,
 		MemoryUsagePercent: 40,
 		IoUsagePercent:     4,
-		Processes:          `{[{"pid":30212, "parent_pid": 4711, "name": "cinnamon"}]}`,
 		Mountpoints:        `{"free_b./":54182758400,"free_b./home":328029413376,"total_b./":105555197952,"total_b./home":364015185920}`,
 		NetLan: &models.NetBytes{
 			In:  3330,
@@ -84,7 +81,6 @@ func TestSqliteProvider_CreateMeasurement(t *testing.T) {
 		CPUUsagePercent:    0,
 		MemoryUsagePercent: 0,
 		IoUsagePercent:     0,
-		Processes:          `{[{"pid":30000, "parent_pid": 4712, "name": "firefox"}]}`,
 		Mountpoints:        "{}",
 		NetLan: &models.NetBytes{
 			In:  10000,
@@ -242,48 +238,6 @@ func TestSqliteProvider_ListGraphMetricsGraphByClientID(t *testing.T) {
 	}
 }
 
-func TestSqliteProvider_ListProcessesLatestByClientID(t *testing.T) {
-	dbProvider, err := openTestSqliteProvider(":memory:", DataSourceOptions, testLog)
-	require.NoError(t, err)
-	defer dbProvider.Close()
-
-	ctx := ctxFor(tenant.Default)
-
-	err = createTestData(ctx, dbProvider)
-	require.NoError(t, err)
-
-	// get the latest processes of client
-	options := createProcessesDefaultOptions()
-	pC1, err := dbProvider.ListProcessesByClientID(ctx, "test_client_1", options)
-	require.NoError(t, err)
-	require.NotNil(t, pC1)
-	require.Equal(t, 1, len(pC1))
-	var expectedJSON types.JSONString = `{[{"pid":30212, "parent_pid": 4711, "name": "cinnamon"}]}`
-	require.Equal(t, expectedJSON, pC1[0].Processes)
-}
-
-func TestSqliteProvider_ListProcessesNextByClientID(t *testing.T) {
-	dbProvider, err := openTestSqliteProvider(":memory:", DataSourceOptions, testLog)
-	require.NoError(t, err)
-	defer dbProvider.Close()
-
-	ctx := ctxFor(tenant.Default)
-
-	err = createTestData(ctx, dbProvider)
-	require.NoError(t, err)
-
-	// get the third page, which is the third entry on page limit=1)
-	options := createProcessesDefaultOptions()
-	options.Pagination.Offset = "2"
-
-	pC1, err := dbProvider.ListProcessesByClientID(ctx, "test_client_1", options)
-	require.NoError(t, err)
-	require.NotNil(t, pC1)
-	require.Equal(t, 1, len(pC1))
-	var expectedJSON types.JSONString = `{[{"pid":30210, "parent_pid": 4711, "name": "chrome"}]}`
-	require.Equal(t, expectedJSON, pC1[0].Processes)
-}
-
 func TestSqliteProvider_ListMountpointsLatestByClientID(t *testing.T) {
 	dbProvider, err := openTestSqliteProvider(":memory:", DataSourceOptions, testLog)
 	require.NoError(t, err)
@@ -335,7 +289,6 @@ func createTestData(ctx context.Context, dbProvider DBProvider) error {
 			CPUUsagePercent:    testData[i].CPUUsagePercent,
 			MemoryUsagePercent: testData[i].MemoryUsagePercent,
 			IoUsagePercent:     testData[i].IoUsagePercent,
-			Processes:          testData[i].Processes,
 			Mountpoints:        testData[i].Mountpoints,
 		}
 		if err := dbProvider.CreateMeasurement(ctx, m); err != nil {
@@ -358,7 +311,6 @@ func createDownsamplingData(ctx context.Context, dbProvider DBProvider) error {
 			CPUUsagePercent:    10.0 + r*10,
 			MemoryUsagePercent: 10.0 + r*10,
 			IoUsagePercent:     10.0 + r*10,
-			Processes:          "",
 			Mountpoints:        "",
 			NetLan: &models.NetBytes{
 				In:  10000 + i*10,
@@ -433,20 +385,6 @@ func createMetricsDefaultOptions() *query.ListOptions {
 	qOptions.Sorts = query.ParseSortOptions(ClientMetricsSortDefault)
 	qOptions.Filters = query.ParseFilterOptions(ClientMetricsFilterDefault)
 	qOptions.Fields = query.ParseFieldsOptions(ClientMetricsFieldsDefault)
-	qOptions.Pagination = &query.Pagination{
-		Limit:  "1",
-		Offset: "0",
-	}
-
-	return qOptions
-}
-
-func createProcessesDefaultOptions() *query.ListOptions {
-	qOptions := &query.ListOptions{}
-
-	qOptions.Sorts = query.ParseSortOptions(ClientProcessesSortDefault)
-	qOptions.Filters = query.ParseFilterOptions(ClientProcessesFilterDefault)
-	qOptions.Fields = query.ParseFieldsOptions(ClientProcessesFieldsDefault)
 	qOptions.Pagination = &query.Pagination{
 		Limit:  "1",
 		Offset: "0",

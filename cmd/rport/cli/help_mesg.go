@@ -149,9 +149,6 @@ var ClientHelp = `
    --monitoring-fs-path-exclude-recurse, enable or disable recursive handling
    --monitoring-fs-identify-mountpoints-by-device, enable or disable the identification of mountpoints by device
 
-   --monitoring-pm-enabled, enable or disable process-monitoring
-   --monitoring-pm-kerneltasks-enabled, enable or disable monitoring of kerneltasks
-   --monitoring-pm-max-number-processes, maximum number of processes in process monitoring list
 
    --monitoring-net-lan, enable monitoring of lan network card
    --monitoring-net-wan, enable monitoring of wan network card

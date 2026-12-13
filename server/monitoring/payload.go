@@ -116,11 +116,6 @@ type ClientMetricsPayload struct {
 	IOUsagePercent     float64   `json:"io_usage_percent" db:"io_usage_percent"`
 }
 
-type ClientProcessesPayload struct {
-	Timestamp time.Time        `json:"timestamp" db:"timestamp"`
-	Processes types.JSONString `json:"processes" db:"processes"`
-}
-
 type ClientMountpointsPayload struct {
 	Timestamp   time.Time        `json:"timestamp" db:"timestamp"`
 	Mountpoints types.JSONString `json:"mountpoints" db:"mountpoints"`
@@ -149,10 +144,6 @@ var ClientMetricsSortFields = map[string]bool{
 	"timestamp": true,
 }
 
-var ClientProcessesSortFields = map[string]bool{
-	"timestamp": true,
-}
-
 var ClientMountpointsSortFields = map[string]bool{
 	"timestamp": true,
 }
@@ -165,13 +156,6 @@ var ClientMetricsFilterFields = map[string]bool{
 }
 
 var ClientGraphMetricsFilterFields = map[string]bool{
-	"timestamp[gt]":    true,
-	"timestamp[lt]":    true,
-	"timestamp[since]": true,
-	"timestamp[until]": true,
-}
-
-var ClientProcessesFilterFields = map[string]bool{
 	"timestamp[gt]":    true,
 	"timestamp[lt]":    true,
 	"timestamp[since]": true,
@@ -202,13 +186,6 @@ var ClientMetricsFields = map[string]map[string]bool{
 	},
 }
 
-var ClientProcessesFields = map[string]map[string]bool{
-	"processes": {
-		"timestamp": true,
-		"processes": true,
-	},
-}
-
 var ClientMountpointsFields = map[string]map[string]bool{
 	"mountpoints": {
 		"timestamp":   true,
@@ -223,10 +200,6 @@ var ClientGraphMetricsFieldsDefault = map[string][]string{}
 var ClientMetricsSortDefault = map[string][]string{"sort": {"-timestamp"}}
 var ClientMetricsFilterDefault = map[string][]string{}
 var ClientMetricsFieldsDefault = map[string][]string{"fields[metrics]": {"timestamp", "cpu_usage_percent", "memory_usage_percent", "io_usage_percent"}}
-
-var ClientProcessesSortDefault = map[string][]string{"sort": {"-timestamp"}}
-var ClientProcessesFilterDefault = map[string][]string{}
-var ClientProcessesFieldsDefault = map[string][]string{"fields[processes]": {"timestamp", "processes"}}
 
 var ClientMountpointsSortDefault = map[string][]string{"sort": {"-timestamp"}}
 var ClientMountpointsFilterDefault = map[string][]string{}

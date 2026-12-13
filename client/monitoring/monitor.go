@@ -10,7 +10,6 @@ import (
 
 	"github.com/pohcee/procy-server/client/monitoring/fs"
 	"github.com/pohcee/procy-server/client/monitoring/networking"
-	"github.com/pohcee/procy-server/client/monitoring/processes"
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
@@ -27,7 +26,6 @@ type Monitor struct {
 	measurement       *models.Measurement
 	systemInfo        system.SysInfo
 	fileSystemWatcher *fs.FileSystemWatcher
-	processHandler    *processes.ProcessHandler
 	netHandler        *networking.NetHandler
 }
 
@@ -39,9 +37,8 @@ func NewMonitor(logger *logger.Logger, config clientconfig.MonitoringConfig, sys
 		Metrics:                     fs.DefaultMetrics(),
 		IdentifyMountpointsByDevice: config.FSIdentifyMountpointsByDevice,
 	}, logger)
-	processHandler := processes.NewProcessHandler(config, logger)
 	netHandler := networking.NewNetHandler(&config)
-	return &Monitor{logger: logger, config: config, systemInfo: systemInfo, fileSystemWatcher: fsWatcher, processHandler: processHandler, netHandler: netHandler}
+	return &Monitor{logger: logger, config: config, systemInfo: systemInfo, fileSystemWatcher: fsWatcher, netHandler: netHandler}
 }
 
 func (m *Monitor) Start(ctx context.Context) {
@@ -109,13 +106,6 @@ func (m *Monitor) createMeasurement(ctx context.Context) *models.Measurement {
 		newMeasurement.IoUsagePercent = cpuPercentIOWait
 	} else {
 		m.logger.Debugf("Cannot measure io_usage_percent:" + err.Error())
-	}
-
-	processes, err := m.processHandler.GetProcessesJSON(memStats)
-	if err == nil {
-		newMeasurement.Processes = processes
-	} else {
-		m.logger.Debugf("Cannot measure processes:" + err.Error())
 	}
 
 	fsMap, err := m.fileSystemWatcher.Results()
