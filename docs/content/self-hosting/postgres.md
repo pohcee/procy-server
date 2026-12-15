@@ -113,7 +113,7 @@ lacks them refuses to start (or a feature fails) with a message naming the fix. 
 
 In a cluster, upgrade the device processes before the API processes: an API process may need something of a device
 process that older ones don't offer, such as the connections of the
-[browser terminal](/docs/remote-access/terminal/).
+[browser terminal](/docs/remote-access/terminal/) and the [remote desktop](/docs/remote-access/remote-desktop/).
 
 ## The vault
 

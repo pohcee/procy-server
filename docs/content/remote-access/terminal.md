@@ -17,7 +17,10 @@ password, and offers **Save to this device** if you have the `vault` permission.
 If the SSH server asks for more, such as a one-time code or a new password in place of an expired one, Procy shows its
 question. A saved password is only given as the answer to a question for the password.
 
-The menu next to the button has **Other connection…** for another port, another username, or another machine on the
+On Windows the button opens a [remote desktop](/docs/remote-access/remote-desktop/) if the server offers it, and the
+terminal is in the menu next to it.
+
+The menu has **Other connection…** for another port, another username, or another machine on the
 device's network.
 
 Windows devices have **Remote desktop** as their main button. Their terminal is in the menu next to it.
@@ -98,7 +101,7 @@ A session ends when:
 * nothing was sent either way for 30 minutes, or you typed nothing for 12 hours;
 * the server restarts, or the device goes offline.
 
-Each user can have 10 sessions open. Use `screen` or `tmux` on the device for work that has to outlive a session.
+Each user can have 10 sessions open, terminals and remote desktops together. Use `screen` or `tmux` on the device for work that has to outlive a session.
 
 ## When the device's identity changed
 
