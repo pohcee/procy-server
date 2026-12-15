@@ -367,7 +367,7 @@ type storedSecret struct {
 	PrivateKey  string `json:"private_key"`
 }
 
-const secretPurpose = "personal-ssh-key"
+const secretPurpose = "personal-ssh-key" //nolint:gosec // G101: not a secret
 
 // Add stores p for a user in the organization of ctx, encrypted with its key. session is as in CheckUnlocked.
 func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session int64) (*Key, error) {

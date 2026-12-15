@@ -174,36 +174,36 @@ func TestRefusedKeyIsNotTriedAgainForAWhile(t *testing.T) {
 		s.device.config = s.device.accounts(nil)
 		s.device.exec = shellDevice(home, "sh")
 		s.backend.plan.SignIns = []SignIn{keySignIn(key, "jason"), deviceSignIn}
-		open := func() (*browser, string, int) {
+		open := func() (string, int) {
 			before := s.device.dialed()
-			p, ready := s.open()
+			_, ready := s.open()
 			notice, _ := ready["notice"].(string)
-			return p, notice, s.device.dialed() - before
+			return notice, s.device.dialed() - before
 		}
-		_, notice, dials := open()
+		notice, dials := open()
 		assert.Equal(t, "Your key wasn't accepted for jason. Signed in as ubuntu with the device credential.", notice)
 		assert.Equal(t, 2, dials)
-		_, notice, dials = open()
+		notice, dials = open()
 		assert.Equal(t, "Your key wasn't tried: the device refused it for jason a few minutes ago. Signed in as ubuntu with the device credential.", notice)
 		assert.Equal(t, 1, dials)
 
 		// for the same account of the same device only, and not if the person chooses it
 		s.backend.plan.SignIns[0].Username = "root"
-		_, _, dials = open()
+		_, dials = open()
 		assert.Equal(t, 2, dials)
 		s.backend.plan.SignIns[0].Username = "jason"
 		s.backend.plan.Explicit = true
 		s.device.config = s.device.accounts(map[string]ssh.PublicKey{"jason": public})
-		_, notice, _ = open()
+		notice, _ = open()
 		assert.Empty(t, notice)
 		s.backend.plan.Explicit = false
-		_, notice, _ = open()
+		notice, _ = open()
 		assert.Empty(t, notice, "it works now")
 
 		s.device.config = s.device.accounts(nil)
 		open()
 		time.Sleep(refuseFor + time.Second)
-		_, notice, _ = open()
+		notice, _ = open()
 		assert.Contains(t, notice, "wasn't accepted")
 	})
 	run(t, Options{}, func(s *setup) { // added to the device

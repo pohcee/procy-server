@@ -76,7 +76,7 @@ func TestNodeSSHKeys(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	plain["all_organizations"] = true
 	code, out = h.do(t, http.MethodPost, "/me/ssh-keys", out["data"].(map[string]any)["token"].(string), plain)
-	require.Equal(t, http.StatusConflict, code, "somebody may have passed the password on")
+	require.Equal(t, http.StatusConflict, code, "somebody may have passed the password on: %s", out["_raw"])
 	// also in another organization and back
 	for _, org := range []string{"b", "a"} {
 		code, out = h.do(t, http.MethodPost, "/me/organization", alice, map[string]string{"organization": org})
