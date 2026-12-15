@@ -26,6 +26,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/library"
@@ -39,6 +40,7 @@ import (
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/signup"
 
@@ -208,7 +210,11 @@ type APIListener struct {
 	vaultManager  *vault.Manager
 	tokenManager  *authorization.Manager
 	storedTunnels *storedtunnels.Manager
-	pairing       *pairing.Service
+	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
+	credentials *credentials.Service
+	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
+	preferences preferences.Store
+	pairing     *pairing.Service
 
 	notificationsStorage   notifications.Repository
 	notificationsProcessor notifications.Processor
@@ -364,7 +370,9 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		signInPolicies:         o.SignInPolicies,
 		loginRecorder:          o.LoginRecorder,
 		clientMover:            o.ClientMover,
+		preferences:            repos.Preferences,
 	}
+	a.initCredentials(repos)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
 	}

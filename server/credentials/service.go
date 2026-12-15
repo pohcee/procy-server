@@ -197,7 +197,7 @@ func (s *Service) Use(ctx context.Context, clientID string, id int64, u User) (*
 	return &r.Credential, secret, nil
 }
 
-// storedSecret is the document that is encrypted. Secret itself can't be marshalled, on purpose.
+// storedSecret is the document that is encrypted. Secret itself can't be marshaled, on purpose.
 type storedSecret struct {
 	Password   string `json:"password,omitempty"`
 	PrivateKey string `json:"private_key,omitempty"`
@@ -250,7 +250,7 @@ func (s *Service) setSecret(ctx context.Context, r *Record, in Input) error {
 }
 
 func (s *Service) encrypt(ctx context.Context, r *Record, doc storedSecret) error {
-	plain, err := json.Marshal(doc)
+	plain, err := json.Marshal(doc) //nolint:gosec // G117: encrypted below
 	if err != nil {
 		return errors.New("credential secret can't be encoded")
 	}

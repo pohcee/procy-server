@@ -1,0 +1,43 @@
+type: object
+properties:
+  dry_run:
+    type: boolean
+  converted:
+    type: array
+    items:
+      type: object
+      properties:
+        client_id:
+          type: string
+        client_name:
+          type: string
+        username:
+          type: string
+        has_password:
+          type: boolean
+        required_group:
+          type: string
+  skipped:
+    type: array
+    items:
+      type: object
+      properties:
+        client_id:
+          type: string
+        client_name:
+          type: string
+          description: Empty when the client is gone or you have no access to it
+        reason:
+          type: string
+          description: |-
+            * `has_credential`: it has an SSH credential already
+            * `no_username`: it has no usable `ssh-user` entry
+            * `groups_differ`: `ssh-user` and `ssh-pass` are for different user groups
+            * `not_readable`: you have no access to the client, or aren't in the group of an entry
+            * `device_not_found`: the client doesn't exist any more
+          enum:
+            - has_credential
+            - no_username
+            - groups_differ
+            - not_readable
+            - device_not_found

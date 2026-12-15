@@ -13,6 +13,10 @@ const (
 	ActionFailed       = "failed"
 	// ActionMove: a client moved to another organization (both organizations' audit logs record it)
 	ActionMove = "move"
+	// ActionReveal: the password of a credential was shown
+	ActionReveal = "reveal"
+	// ActionConvert: the ssh-user and ssh-pass vault entries of a client became a credential
+	ActionConvert = "convert"
 )
 
 const (
@@ -20,22 +24,23 @@ const (
 	ApplicationAuthUserMe      = "auth.user.me"
 	ApplicationAuthUserMeToken = "auth.user.me.token" //nolint:gosec
 	// ApplicationAuthUserToken: an administrator's change of a service account's API tokens.
-	ApplicationAuthUserToken   = "auth.user.token" //nolint:gosec
-	ApplicationAuthUserTotP    = "auth.user.totp"
-	ApplicationAuthUserGroup   = "auth.user.group"
-	ApplicationAuthAPISession  = "auth.api.session"
-	ApplicationAuthAPISessions = "auth.api.sessions"
-	ApplicationClient          = "client"
-	ApplicationClientACL       = "client.acl"
-	ApplicationClientAuth      = "client.auth"
-	ApplicationClientGroup     = "client.group"
-	ApplicationClientTunnel    = "client.tunnel"
-	ApplicationClientCommand   = "client.command"
-	ApplicationClientScript    = "client.script"
-	ApplicationLibraryCommand  = "library.command"
-	ApplicationLibraryScript   = "library.script"
-	ApplicationLibraryEntry    = "library.entry"
-	ApplicationVault           = "vault"
-	ApplicationSchedule        = "schedule"
-	ApplicationUploads         = "uploads"
+	ApplicationAuthUserToken    = "auth.user.token" //nolint:gosec
+	ApplicationAuthUserTotP     = "auth.user.totp"
+	ApplicationAuthUserGroup    = "auth.user.group"
+	ApplicationAuthAPISession   = "auth.api.session"
+	ApplicationAuthAPISessions  = "auth.api.sessions"
+	ApplicationClient           = "client"
+	ApplicationClientACL        = "client.acl"
+	ApplicationClientAuth       = "client.auth"
+	ApplicationClientCredential = "client.credential" //nolint:gosec
+	ApplicationClientGroup      = "client.group"
+	ApplicationClientTunnel     = "client.tunnel"
+	ApplicationClientCommand    = "client.command"
+	ApplicationClientScript     = "client.script"
+	ApplicationLibraryCommand   = "library.command"
+	ApplicationLibraryScript    = "library.script"
+	ApplicationLibraryEntry     = "library.entry"
+	ApplicationVault            = "vault"
+	ApplicationSchedule         = "schedule"
+	ApplicationUploads          = "uploads"
 )

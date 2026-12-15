@@ -1,0 +1,72 @@
+get:
+  tags:
+    - Profile & Info
+  summary: Your preferences
+  description: |-
+    A JSON object that clients such as the web UI keep for you on the server, `{}` when nothing is stored. The server doesn't
+    interpret it.
+  operationId: MePreferencesGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                additionalProperties: true
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Profile & Info
+  summary: Change your preferences
+  description: |-
+    Merges the body into the stored object: each member replaces the stored one of the same name as a whole, `null` removes
+    it, and what the body doesn't name stays. Returns the whole object, which may have at most 64 KiB.
+  operationId: MePreferencesPut
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          additionalProperties: true
+          example:
+            theme: dark
+            command_history: null
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                additionalProperties: true
+    '400':
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '413':
+      description: The document would be larger than 64 KiB
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

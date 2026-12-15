@@ -76,6 +76,8 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.Organizations = al.memberships != nil
 	// tunnel activity (GET /tunnel-activity), wherever a reader is configured
 	c.TunnelActivity = al.tunnelActivity != nil
+	// credentials of clients, wherever the storage keeps them
+	c.Credentials = al.credentials != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

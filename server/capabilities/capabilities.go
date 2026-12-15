@@ -55,6 +55,9 @@ type Capabilities struct {
 	// TunnelActivity: GET /api/v1/tunnel-activity and /api/v1/tunnel-activity/summary serve the organization's tunnel
 	// connections to users with the audit log permission. Reported only when true.
 	TunnelActivity bool `json:"tunnel_activity,omitempty"`
+	// Credentials: sign-in details of clients (/api/v1/clients/{client_id}/credentials, /ssh-username and
+	// /api/v1/credentials/convert-legacy). Reported only when true, unlike the older ones: missing means no.
+	Credentials bool `json:"credentials,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

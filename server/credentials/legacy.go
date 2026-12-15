@@ -65,7 +65,7 @@ func (s *Service) SSHUsername(ctx context.Context, clientID string, u User) (use
 type SkipReason string
 
 const (
-	SkipHasCredential  SkipReason = "has_credential"   // it has an SSH credential already
+	SkipHasCredential  SkipReason = "has_credential"   //nolint:gosec // it has an SSH credential already
 	SkipNoUsername     SkipReason = "no_username"      // no usable ssh-user
 	SkipGroupsDiffer   SkipReason = "groups_differ"    // ssh-user and ssh-pass are for different groups
 	SkipNotReadable    SkipReason = "not_readable"     // the user isn't in the group of an entry, or may not access the device
