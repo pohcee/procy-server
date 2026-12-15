@@ -381,10 +381,10 @@ func TestHostKeyIsCheckedBeforeThePassphrase(t *testing.T) {
 	})
 }
 
-func (b *browser) expectErrorAfter(frame, code string) {
-	b.t.Helper()
-	b.expect(frame)
-	b.expectError(code)
+func (p *browser) expectErrorAfter(frame, code string) {
+	p.t.Helper()
+	p.expect(frame)
+	p.expectError(code)
 }
 
 func TestKeySessionIsNotResumedByAScript(t *testing.T) {

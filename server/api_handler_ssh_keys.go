@@ -109,8 +109,8 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 		}
 	}
 	for _, id := range tenants {
-		ctx := tenant.WithID(ctx, id)
-		sessions, err := al.apiSessions.GetAllByUser(ctx, username)
+		there := tenant.WithID(ctx, id)
+		sessions, err := al.apiSessions.GetAllByUser(there, username)
 		if err != nil {
 			return err
 		}
@@ -118,7 +118,7 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 			if id == here && s.SessionID == but {
 				continue
 			}
-			if err := al.apiSessions.DeleteByID(ctx, username, s.SessionID); err != nil {
+			if err := al.apiSessions.DeleteByID(there, username, s.SessionID); err != nil {
 				return err
 			}
 		}
