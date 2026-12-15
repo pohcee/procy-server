@@ -148,6 +148,15 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 	if si.Password == "" {
 		return nil, errRefused // can't happen with a form that insists on one
 	}
+	owner := f.b.Owner()
+	if busy := f.m.takeDesktop(owner); busy != nil {
+		return nil, busy
+	}
+	defer func() {
+		if s == nil {
+			f.m.leaveDesktop(owner)
+		}
+	}()
 	f.k.send(statusFrame{Type: "status", Stage: stageSigningIn})
 	ctx, cancel := context.WithCancel(f.m.ctxFor(f.b))
 	unlink := context.AfterFunc(f.k.ctx, cancel)
@@ -163,6 +172,7 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
 	}, f.k.getSize())
 	s.ctx, s.cancel = ctx, cancel
+	s.release = func() { f.m.leaveDesktop(owner) }
 	s.desktop = &desktop{target: f.target, signIn: si, nla: f.identity.NLA, trusted: f.identity.Fingerprint, turn: make(chan struct{}, 1)}
 	s.stdin = desktopInput{s}
 	l, err := s.connectDesktop(ctx, f.b, f.open.Desktop)
@@ -175,9 +185,6 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		return nil, context.Canceled
 	}
 	s.desktop.first, s.desktop.link = l, l
-	if f.open.Save && !s.desktop.nla {
-		f.notice = "If the desktop now asks for a password itself, the one you typed was wrong."
-	}
 	return s, nil
 }
 
@@ -224,6 +231,13 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 	defer unlink()
 
 	s.mu.Lock()
+	s.reconnecting++
+	defer func() {
+		s.mu.Lock()
+		s.reconnecting--
+		s.mu.Unlock()
+		signal(s.changed)
+	}()
 	before, old := s.att, s.desktop.link
 	if before != nil {
 		s.att = nil
@@ -320,7 +334,7 @@ func (s *session) showDesktop(l *link) {
 			}
 			return
 		}
-		if _, err = s.output(instruction, drawn); err != nil {
+		if _, err = s.output(instruction, drawn, l); err != nil {
 			return
 		}
 	}

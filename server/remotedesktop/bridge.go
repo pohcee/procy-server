@@ -27,8 +27,9 @@ import (
 
 const (
 	firstMessageTimeout = 5 * time.Second
-	// maxUnproven is how many connections may be about to show the secret. The oldest one makes room for another.
-	maxUnproven   = 8
+	// maxUnproven is how many connections may be about to show the secret. Any one of them makes room for another, not
+	// the oldest, so that a program that keeps connecting can't push out guacd, which shows it at once.
+	maxUnproven   = 256
 	maxConnectMsg = 1024
 )
 
@@ -100,8 +101,10 @@ func (b *bridge) accept(ctx context.Context) (conn net.Conn, request []byte, err
 			}
 			mu.Lock()
 			if len(waiting) == maxUnproven {
-				_ = waiting[0].Close()
-				waiting = waiting[1:]
+				n := mathrand.IntN(maxUnproven)
+				_ = waiting[n].Close()
+				waiting[n] = waiting[maxUnproven-1]
+				waiting = waiting[:maxUnproven-1]
 			}
 			waiting = append(waiting, c)
 			mu.Unlock()

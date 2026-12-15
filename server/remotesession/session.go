@@ -60,26 +60,27 @@ type session struct {
 	changed chan struct{} // the time limits must be looked at again
 	done    chan struct{} // the session has ended
 
-	mu          sync.Mutex
-	backend     Backend
-	generation  int // counts attached sockets, to tell backends apart
-	ring        *ring
-	att         *socket
-	pos         int64 // next byte for att
-	acked       int64 // bytes that att has received
-	pinged      int64 // position in the last ping that output caused
-	in          []byte
-	inBlocked   bool // the reader waits, so there are no acknowledgements to wait for
-	inClosed    bool
-	size        size
-	token       tokenHash
-	previous    *tokenHash // works until the browser confirms token
-	detachedAt  time.Time
-	lastTraffic time.Time
-	lastInput   time.Time
-	ended       bool
-	reason      string
-	code        *int
+	mu           sync.Mutex
+	backend      Backend
+	reconnecting int // a desktop: attempts to connect again that are under way
+	generation   int // counts attached sockets, to tell backends apart
+	ring         *ring
+	att          *socket
+	pos          int64 // next byte for att
+	acked        int64 // bytes that att has received
+	pinged       int64 // position in the last ping that output caused
+	in           []byte
+	inBlocked    bool // the reader waits, so there are no acknowledgements to wait for
+	inClosed     bool
+	size         size
+	token        tokenHash
+	previous     *tokenHash // works until the browser confirms token
+	detachedAt   time.Time
+	lastTraffic  time.Time
+	lastInput    time.Time
+	ended        bool
+	reason       string
+	code         *int
 }
 
 func newSession(m *Manager, b Backend, info Info, at size) *session {
@@ -110,16 +111,17 @@ func randomText(n int) string {
 
 // Write takes output of the shell. It waits for the browser if there is one, so that a program can't
 // print faster than it is shown.
-func (s *session) Write(p []byte) (int, error) { return s.output(p, true) }
+func (s *session) Write(p []byte) (int, error) { return s.output(p, true, nil) }
 
-// output is Write. traffic is false for what is sent also if nothing happens.
-func (s *session) output(p []byte, traffic bool) (int, error) {
+// output is Write. traffic is false for what is sent also if nothing happens. from is the connection of a desktop that
+// it comes from: after another has taken its place, nothing more is accepted.
+func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	total := len(p)
 	for len(p) > 0 {
 		s.mu.Lock()
-		if s.ended {
+		if s.ended || from != nil && s.desktop.link != from {
 			s.mu.Unlock()
 			return 0, errEnded
 		}
@@ -481,7 +483,7 @@ func (s *session) keepTime() {
 		s.mu.Lock()
 		left := min(time.Until(s.lastTraffic.Add(s.m.o.IdleAfter)), time.Until(s.lastInput.Add(s.m.o.NoInputAfter)))
 		reason := ReasonIdle
-		if s.att == nil {
+		if s.att == nil && s.reconnecting == 0 {
 			if resume := time.Until(s.detachedAt.Add(s.m.o.ResumeFor)); resume < left {
 				left, reason = resume, ReasonDisconnected
 			}

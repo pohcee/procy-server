@@ -27,6 +27,8 @@ type RemoteDesktopConfig struct {
 	BridgePorts string `mapstructure:"bridge_ports"`
 	// MaxSessions is how many desktops this process has open at once (default 10).
 	MaxSessions int `mapstructure:"max_sessions"`
+	// MaxSessionsPerOrganization is how many of them one organization may have (default: all).
+	MaxSessionsPerOrganization int `mapstructure:"max_sessions_per_organization"`
 
 	ParsedBridgePorts remotedesktop.PortRange `mapstructure:"-"`
 }
@@ -34,7 +36,7 @@ type RemoteDesktopConfig struct {
 func (c *Config) parseAndValidateRemoteDesktop() error {
 	r := &c.RemoteDesktop
 	if r.GuacdAddress == "" {
-		if r.BridgeAddress != "" || r.BridgePorts != "" || r.MaxSessions != 0 {
+		if r.BridgeAddress != "" || r.BridgePorts != "" || r.MaxSessions != 0 || r.MaxSessionsPerOrganization != 0 {
 			return errors.New("[remote_desktop] settings are given but guacd_address is missing")
 		}
 		return nil
@@ -62,8 +64,8 @@ func (c *Config) parseAndValidateRemoteDesktop() error {
 				minBridgePorts, r.BridgePorts)
 		}
 	}
-	if r.MaxSessions < 0 {
-		return errors.New("[remote_desktop] max_sessions must not be negative")
+	if r.MaxSessions < 0 || r.MaxSessionsPerOrganization < 0 {
+		return errors.New("[remote_desktop] max_sessions and max_sessions_per_organization must not be negative")
 	}
 	if r.MaxSessions == 0 {
 		r.MaxSessions = remotesession.DefaultMaxDesktops

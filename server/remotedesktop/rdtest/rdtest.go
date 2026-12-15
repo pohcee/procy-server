@@ -230,6 +230,10 @@ type Guacd struct {
 
 	// Deaf makes it miss the end of the connection to the machine, as the real one sometimes does.
 	Deaf atomic.Bool
+	// Slow makes it go on drawing when it is told to leave, until its connection is closed.
+	Slow atomic.Bool
+	// Chatty makes it send pointers without end in place of the desktop.
+	Chatty atomic.Bool
 
 	mu       sync.Mutex
 	args     []string
@@ -435,6 +439,11 @@ func (g *Guacd) serve(u *user) {
 	send("ready", "$connection")
 	send("cursor", "0", "0", "-2", "0", "0", "64", "64")
 	send("nop")
+	for g.Chatty.Load() {
+		if _, err = u.c.Write(Instruction("cursor", strings.Repeat("x", 4000))); err != nil {
+			return
+		}
+	}
 	go g.desktop(u, p, send)
 	for {
 		if i, err = ReadInstruction(r); err != nil {
@@ -444,6 +453,12 @@ func (g *Guacd) serve(u *user) {
 			g.mu.Lock()
 			g.goodbyes++
 			g.mu.Unlock()
+			for g.Slow.Load() {
+				if _, err = u.c.Write(Instruction("rect", "stale")); err != nil {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
 			return
 		}
 		if i[0] != "nop" {

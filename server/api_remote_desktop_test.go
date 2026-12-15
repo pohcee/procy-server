@@ -159,6 +159,18 @@ func TestDesktopSaveAndChangedCertificate(t *testing.T) {
 	p.send(openDesktop())
 	p.next("", "ready") // with what was saved
 
+	// Without NLA nobody knows whether a password is right: it doesn't take the place of the saved one.
+	o["password"] = "Mistyped-1"
+	a.machine.SetPassword("Mistyped-1")
+	p, _ = a.dial("vault-tunnels", "")
+	p.send(o)
+	assert.Contains(t, p.next("", "ready")["notice"], "was kept")
+	o["password"] = "Desk-Pass-1"
+	a.machine.SetPassword("Desk-Pass-1")
+	p, _ = a.dial("tunnels", "")
+	p.send(openDesktop())
+	p.next("", "ready")
+
 	// Saved for a machine with NLA next to it: the one without isn't made stricter, nor the other one weaker.
 	a.machine.OfferNLA(true)
 	delete(o, "security")

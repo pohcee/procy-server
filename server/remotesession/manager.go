@@ -71,6 +71,8 @@ type SignIn struct {
 	Keyboard   string // wins over the person's; may be empty
 	Console    bool
 	RequireNLA bool // never send the password to a server without network level authentication
+	// Unverified is set for Save when the machine doesn't say whether the password was right.
+	Unverified bool
 }
 
 // Plan is what to connect to and how.
@@ -150,7 +152,9 @@ type Options struct {
 	Log            *logger.Logger
 
 	Guacd       *remotedesktop.Guacd // opens desktops; nil if this server has none
-	MaxDesktops int                  // of all users, counted like MaxPerUser
+	MaxDesktops int                  // of all users
+	// MaxDesktopsPerTenant is how many of them one organization may have; 0: all.
+	MaxDesktopsPerTenant int
 }
 
 // Manager holds all sessions of this process.
@@ -166,7 +170,9 @@ type Manager struct {
 	sockets  map[*socket]struct{}
 	sessions map[string]*session
 	perUser  map[Owner]int
-	desktops int
+
+	openDesktops int // of all users, with those being opened and those waiting to be resumed
+	desktops     map[Owner]int
 }
 
 // New returns a Manager without sessions.
@@ -188,6 +194,7 @@ func New(o Options) *Manager {
 		sockets:  map[*socket]struct{}{},
 		sessions: map[string]*session{},
 		perUser:  map[Owner]int{},
+		desktops: map[Owner]int{},
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	return m
@@ -260,14 +267,18 @@ func (m *Manager) open(k *socket, b Backend, o Open) {
 	f := &flow{m: m, k: k, b: b, open: o}
 	s, err := f.run()
 	if err != nil {
-		m.giveBack(owner, o.Kind)
+		m.giveBack(owner)
 		if k.ctx.Err() == nil {
 			k.fail(m.explain(o.ClientID, err))
 		}
 		return
 	}
 
-	s.release = func() { m.giveBack(owner, o.Kind) }
+	release := s.release
+	s.release = func() {
+		release()
+		m.giveBack(owner)
+	}
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,
 		s.info.Target, s.info.ClientID, s.info.Username)
 	b.Started(s.info)
@@ -323,24 +334,85 @@ func (m *Manager) explain(clientID string, err error) *Error {
 	return &Error{CodeInternal, "Something went wrong on the server. Try again."}
 }
 
-// desktopWaits is how long a desktop without a browser keeps its place at least when somebody else wants it.
-const desktopWaits = 30 * time.Second
-
-// reserve takes a place in the limits. When all desktops are taken, one whose browser has been gone for longest, such
-// as that of a closed tab, makes room.
+// reserve takes a place in the limit for one user, also while that user is being asked for a password. A remote
+// desktop takes its place in the server's limit only when it is opened (takeDesktop), but it is no use to ask for a
+// password before that if there is none.
 func (m *Manager) reserve(owner Owner, kind string) *Error {
-	err := m.tryReserve(owner, kind)
-	if err != nil && err.Code == CodeServerBusy && m.endAbandonedDesktop() {
-		err = m.tryReserve(owner, kind)
+	if kind == KindRDP {
+		if err := m.takeDesktop(owner); err != nil {
+			return err
+		}
+		m.leaveDesktop(owner)
 	}
-	return err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.perUser[owner] >= m.o.MaxPerUser {
+		return &Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."}
+	}
+	m.perUser[owner]++
+	return nil
 }
 
-func (m *Manager) endAbandonedDesktop() bool {
+func (m *Manager) giveBack(owner Owner) {
 	m.mu.Lock()
-	desktops := make([]*session, 0, m.desktops)
+	defer m.mu.Unlock()
+	if m.perUser[owner]--; m.perUser[owner] <= 0 {
+		delete(m.perUser, owner)
+	}
+}
+
+// desktopWaits is how long a desktop without a browser keeps its place at least when another one needs it.
+const desktopWaits = 30 * time.Second
+
+// takeDesktop takes a place in the limits for desktops. One user gets half of them at most, so that nobody can keep
+// all others out. When the places are taken, the desktop whose browser has been gone for longest, such as that of a
+// closed tab, makes room.
+func (m *Manager) takeDesktop(owner Owner) *Error {
+	for {
+		m.mu.Lock()
+		var err *Error
+		var rival func(Owner) bool // whose end would help
+		tenants := 0
+		for o, n := range m.desktops {
+			if o.Tenant == owner.Tenant {
+				tenants += n
+			}
+		}
+		switch {
+		case m.desktops[owner] >= (m.o.MaxDesktops+1)/2:
+			err = &Error{CodeTooManySessions, "You have too many open remote desktops. Close one, and try again."}
+			rival = func(o Owner) bool { return o == owner }
+		case m.o.MaxDesktopsPerTenant > 0 && tenants >= m.o.MaxDesktopsPerTenant:
+			err = &Error{CodeServerBusy, "Your organization has as many remote desktops open as it can have at once. Try again later."}
+			rival = func(o Owner) bool { return o.Tenant == owner.Tenant }
+		case m.openDesktops >= m.o.MaxDesktops:
+			err = &Error{CodeServerBusy, "The server is busy: it has as many remote desktops open as it can serve. Try again later."}
+			rival = func(Owner) bool { return true }
+		default:
+			m.desktops[owner]++
+			m.openDesktops++
+		}
+		m.mu.Unlock()
+		if err == nil || !m.endAbandonedDesktop(rival) {
+			return err
+		}
+	}
+}
+
+func (m *Manager) leaveDesktop(owner Owner) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.openDesktops--
+	if m.desktops[owner]--; m.desktops[owner] <= 0 {
+		delete(m.desktops, owner)
+	}
+}
+
+func (m *Manager) endAbandonedDesktop(of func(Owner) bool) bool {
+	m.mu.Lock()
+	var desktops []*session
 	for _, s := range m.sessions {
-		if s.desktop != nil {
+		if s.desktop != nil && of(s.owner) {
 			desktops = append(desktops, s)
 		}
 	}
@@ -349,7 +421,7 @@ func (m *Manager) endAbandonedDesktop() bool {
 	since := time.Now().Add(-desktopWaits)
 	for _, s := range desktops {
 		s.mu.Lock()
-		if s.att == nil && !s.ended && s.detachedAt.Before(since) {
+		if s.att == nil && s.reconnecting == 0 && !s.ended && s.detachedAt.Before(since) {
 			oldest, since = s, s.detachedAt
 		}
 		s.mu.Unlock()
@@ -359,33 +431,6 @@ func (m *Manager) endAbandonedDesktop() bool {
 	}
 	oldest.end(ReasonDisconnected, nil)
 	return true
-}
-
-func (m *Manager) tryReserve(owner Owner, kind string) *Error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.perUser[owner] >= m.o.MaxPerUser {
-		return &Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."}
-	}
-	if kind == KindRDP {
-		if m.desktops >= m.o.MaxDesktops {
-			return &Error{CodeServerBusy, "The server is busy: it has as many remote desktops open as it can serve. Try again later."}
-		}
-		m.desktops++
-	}
-	m.perUser[owner]++
-	return nil
-}
-
-func (m *Manager) giveBack(owner Owner, kind string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if kind == KindRDP {
-		m.desktops--
-	}
-	if m.perUser[owner]--; m.perUser[owner] <= 0 {
-		delete(m.perUser, owner)
-	}
 }
 
 func (m *Manager) add(s *session) bool {

@@ -48,7 +48,8 @@ func newDesktops(t *testing.T, o Options) *desktopSetup {
 		s.m.Close()
 		assert.Empty(t, s.m.perUser)
 		assert.Empty(t, s.m.sessions)
-		assert.Zero(t, s.m.desktops)
+		assert.Zero(t, s.m.openDesktops)
+		assert.Empty(t, s.m.desktops)
 		assert.Eventually(t, func() bool { return s.guacd.Desktops() == 0 }, 5*time.Second, 5*time.Millisecond)
 	})
 	s.backend = &fakeBackend{
@@ -475,6 +476,58 @@ func TestDesktopLimit(t *testing.T) {
 	q = s.page(second)
 	q.send(desktopFrame())
 	q.expect("ready")
+}
+
+// Nobody keeps the others out: with a form that waits, or with more than half of the desktops.
+func TestDesktopLimitIsFair(t *testing.T) {
+	s := newDesktops(t, Options{MaxDesktops: 3, MaxDesktopsPerTenant: 2})
+	asked := s.backend.plan
+	asked.SignIns = nil
+	for range 4 {
+		form := s.page(&fakeBackend{records: s.backend.records, owner: testOwner, dial: s.dial, plan: asked})
+		form.send(desktopFrame())
+		form.expect("auth_required")
+	}
+	s.open()
+	s.open()
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	p.expectError(CodeTooManySessions)
+
+	open := func(owner Owner) *browser {
+		p := s.page(&fakeBackend{records: s.backend.records, owner: owner, dial: s.dial, plan: s.backend.plan})
+		p.send(desktopFrame())
+		return p
+	}
+	open(Owner{testOwner.Tenant, "joe"}).expectError(CodeServerBusy)
+	open(Owner{"another", "joe"}).expect("ready")
+	open(Owner{"another", "jim"}).expectError(CodeServerBusy)
+}
+
+// The connection before may take a while to end. What it still draws isn't for the new picture.
+func TestDesktopResumedWhileTheOldOneEnds(t *testing.T) {
+	s := newDesktops(t, Options{})
+	p, ready := s.open()
+	s.guacd.Slow.Store(true)
+	p.drop()
+	p = s.resume(ready, nil)
+	p.expect("ready")
+	p.expectOutput("4.size,1.0,")
+	time.Sleep(100 * time.Millisecond)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	assert.NotContains(t, string(p.output), "stale")
+}
+
+func TestSavedWithoutNLA(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.machine.OfferNLA(false)
+	s.backend.plan.SignIns, s.backend.plan.RequireNLA = nil, false
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	p.expect("auth_required")
+	p.send(map[string]any{"type": "auth", "username": "ann", "password": "Right-1", "save": true})
+	assert.Contains(t, p.expect("ready")["notice"], "the one you typed was wrong")
 }
 
 // A closed tab doesn't keep others out until nobody can come back to it.

@@ -25,6 +25,9 @@ const guacdGrace = 2 * time.Second
 // there any more, it keeps the desktop's memory and a busy processor for half a minute.
 const goodbye = 2 * time.Second
 
+// maxEarly bounds what is kept until there is a picture. It is the pointer, a few kilobytes.
+const maxEarly = 4 << 20
+
 // Errors of Connect, besides ErrUnavailable, ErrBusy, a *StatusError and those of DialFunc.
 var (
 	// ErrRefused: the machine didn't accept the username and password.
@@ -44,6 +47,7 @@ type Desktop struct {
 	early  [][]byte // output that came before the desktop was known to work
 
 	bridged    atomic.Bool   // guacd is connected to the machine
+	leaving    atomic.Bool   // nothing but the goodbye is written any more
 	bridgeOver chan struct{} // closed when it no longer is
 
 	writeMu sync.Mutex
@@ -159,6 +163,7 @@ func (d *Desktop) sayGoodbye() {
 	if !d.bridged.Load() {
 		return
 	}
+	d.leaving.Store(true)
 	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye)) // for a write that is stuck
 	d.writeMu.Lock()
 	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye))
@@ -250,6 +255,7 @@ func (d *Desktop) keepAwake(ctx context.Context) {
 func (d *Desktop) waitForPicture() error {
 	_ = d.conn.SetReadDeadline(time.Now().Add(signInTimeout))
 	defer func() { _ = d.conn.SetReadDeadline(time.Time{}) }()
+	size := 0
 	for {
 		raw, opcode, err := d.conn.in.next()
 		if err != nil {
@@ -264,6 +270,9 @@ func (d *Desktop) waitForPicture() error {
 			return ErrRefused
 		case "disconnect":
 			return io.EOF
+		}
+		if size += len(raw); size > maxEarly {
+			return errors.New("guacd sends too much before the first picture")
 		}
 		d.early = append(d.early, append([]byte(nil), raw...))
 		if opcode == "size" {
@@ -321,6 +330,10 @@ func (d *Desktop) write(p []byte) error {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
 	_ = d.conn.SetWriteDeadline(time.Now().Add(guacdWrite))
+	if d.leaving.Load() { // checked after the deadline was set, which must not undo that of sayGoodbye
+		_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye))
+		return net.ErrClosed
+	}
 	_, err := d.conn.Write(p)
 	return err
 }

@@ -2,8 +2,9 @@
 // speaks RDP and turns the screen into drawing instructions for a browser.
 //
 // guacd parses what remote machines send, in C, so it is treated as something that may be taken over: it runs apart,
-// with access to nothing but the bridges of this package, and gets one password at a time, only for a machine whose
-// certificate has been checked.
+// with access to nothing but the bridges of this package, and gets a password only for a machine whose certificate has
+// been checked. It has a process for each desktop, all of one user: the system has to keep those apart (see the docs on
+// setting it up).
 package remotedesktop
 
 import (
@@ -82,7 +83,7 @@ type Guacd struct {
 	c Config
 
 	mu        sync.Mutex
-	asking    bool
+	asking    chan struct{} // closed when the question under way is answered, nil if there is none
 	askedAt   time.Time
 	available bool
 	now       func() time.Time
@@ -97,29 +98,32 @@ func New(c Config) *Guacd {
 }
 
 // Available says whether desktops can be opened, without waiting: the answer is at most a few minutes old, and asking
-// for it makes a new one if needed. Only the first call waits, for at most a few seconds.
+// for it makes a new one if needed. Only the first calls wait, for at most a few seconds.
 func (g *Guacd) Available(ctx context.Context) bool {
 	g.mu.Lock()
 	age, known := g.now().Sub(g.askedAt), !g.askedAt.IsZero()
 	fresh := known && (age < unavailableFor || g.available && age < availableFor)
-	if fresh || g.asking {
-		defer g.mu.Unlock()
-		return g.available
+	if !fresh && g.asking == nil {
+		g.asking = make(chan struct{})
+		go g.ask() // for everybody, so not with the context of one
 	}
-	g.asking = true
+	answer, last := g.asking, g.available
 	g.mu.Unlock()
-
 	if known {
-		go g.ask(context.WithoutCancel(ctx))
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		return g.available
+		return last
 	}
-	return g.ask(ctx)
+
+	select {
+	case <-answer:
+	case <-ctx.Done():
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.available
 }
 
-func (g *Guacd) ask(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, guacdDialTimeout)
+func (g *Guacd) ask() {
+	ctx, cancel := context.WithTimeout(context.Background(), guacdDialTimeout)
 	defer cancel()
 	conn, err := g.dial(ctx)
 	if err == nil {
@@ -132,8 +136,8 @@ func (g *Guacd) ask(ctx context.Context) bool {
 	} else if changed {
 		g.c.Log.Infof("remote desktops in the browser: guacd answers at %s", g.c.Address)
 	}
-	g.asking, g.askedAt, g.available = false, g.now(), err == nil
-	return g.available
+	close(g.asking)
+	g.asking, g.askedAt, g.available = nil, g.now(), err == nil
 }
 
 // failed makes Available ask again soon.

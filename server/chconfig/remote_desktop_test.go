@@ -18,7 +18,7 @@ func TestRemoteDesktop(t *testing.T) {
 	require.NoError(t, validate(c))
 	assert.Equal(t, RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4822", BridgeAddress: "127.0.0.1", MaxSessions: 10}, c.RemoteDesktop)
 
-	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "guacd:4822", BridgeAddress: "172.30.0.2", BridgePorts: "47000-47099", MaxSessions: 3}
+	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "guacd:4822", BridgeAddress: "172.30.0.2", BridgePorts: "47000-47099", MaxSessions: 3, MaxSessionsPerOrganization: 2}
 	require.NoError(t, validate(c))
 	assert.Equal(t, remotedesktop.PortRange{First: 47000, Last: 47099}, c.RemoteDesktop.ParsedBridgePorts)
 
@@ -36,6 +36,7 @@ func TestRemoteDesktop(t *testing.T) {
 		"few ports":      {GuacdAddress: guacd, BridgePorts: "47000-47003"},
 		"high ports":     {GuacdAddress: guacd, BridgePorts: "65000-66000"},
 		"negative":       {GuacdAddress: guacd, MaxSessions: -1},
+		"negative too":   {GuacdAddress: guacd, MaxSessionsPerOrganization: -1},
 	} {
 		c := &Config{Server: defaultValidMinServerConfig, RemoteDesktop: r}
 		assert.ErrorContains(t, validate(c), "[remote_desktop]", name)

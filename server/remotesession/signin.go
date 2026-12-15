@@ -102,8 +102,12 @@ func (f *flow) save(used SignIn) {
 	}
 	ctx, cancel := context.WithTimeout(f.k.ctx, storeTimeout)
 	defer cancel()
+	used.Unverified = f.identity != nil && !f.identity.NLA
 	err := f.b.Save(ctx, f.open.ClientID, f.open.Kind, f.target, used)
 	if err == nil {
+		if used.Unverified {
+			f.notice = "The sign-in is saved. If the desktop now asks for a password itself, the one you typed was wrong."
+		}
 		return
 	}
 	f.notice = "The sign-in could not be saved."

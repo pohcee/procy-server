@@ -66,7 +66,7 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 	case "key":
 		return len(args) >= 2 && numbers(args), true
 	case "size":
-		if len(args) < 2 || !numbers(args[:2]) {
+		if len(args) != 2 || !numbers(args) {
 			return false, false
 		}
 		w, _ := strconv.Atoi(args[0])
@@ -91,9 +91,11 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 			delete(f.clipboards, args[0])
 		}
 		return ok, false
-	case "ack", "sync":
-		// For what guacd sent: how fast the browser is.
-		return len(args) > 0, false
+	// For what guacd sent: how fast the browser is.
+	case "ack":
+		return len(args) == 3 && numbers([]string{args[0], args[2]}), false
+	case "sync":
+		return (len(args) == 1 || len(args) == 2) && numbers(args), false
 	}
 	return false, false
 }

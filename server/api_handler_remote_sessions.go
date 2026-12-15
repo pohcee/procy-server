@@ -54,6 +54,8 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 		Log:          al.Logger,
 		Guacd:        al.guacd,
 		MaxDesktops:  desktops.MaxSessions,
+
+		MaxDesktopsPerTenant: desktops.MaxSessionsPerOrganization,
 	})
 	context.AfterFunc(ctx, al.remoteSessions.Close)
 }
@@ -570,6 +572,10 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, 
 	for _, c := range list {
 		if c.Type == in.Type && c.Username == in.Username && strings.EqualFold(c.Domain, in.Domain) && addressOf(c) == t &&
 			c.SecretKind != credentials.SecretPrivateKey && signInOf(c, client).RequireNLA == used.RequireNLA {
+			if used.Unverified && c.SecretKind == credentials.SecretPassword {
+				return &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "This machine doesn't tell Procy whether the " +
+					"password was right, so the password saved before was kept. Change it on the device's Meta-data tab."}
+			}
 			id = c.ID
 			in.Domain, in.Label, in.Default, in.RequiredGroup, in.Settings = c.Domain, c.Label, c.Default, c.RequiredGroup, c.Settings
 			break

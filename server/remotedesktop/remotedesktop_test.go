@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,6 +67,11 @@ func TestInputFilter(t *testing.T) {
 		{[]string{"key", "x", "1"}, nil, true},
 		{[]string{"sync", "12"}, []string{"sync", "12"}, false},
 		{[]string{"ack", "1", "OK", "0"}, []string{"ack", "1", "OK", "0"}, false},
+		{[]string{"sync"}, nil, false},
+		{[]string{"sync", "x"}, nil, false},
+		{[]string{"ack", "1"}, nil, false},
+		{[]string{"ack", "1", "OK", "x"}, nil, false},
+		{[]string{"size", "1024", "700", "x"}, nil, false},
 		{[]string{"nop"}, nil, false},
 		{[]string{"size", "100000", "100"}, []string{"size", "4096", "200"}, false},
 		{[]string{"size", "1025", "700"}, []string{"size", "1024", "700"}, false},
@@ -208,6 +214,56 @@ func TestBridgeOnlyServesWhoKnowsTheSecret(t *testing.T) {
 	_, err = io.ReadFull(r.conn, buf)
 	require.NoError(t, err)
 	assert.Equal(t, "hello", string(buf))
+}
+
+// A program that keeps connecting doesn't keep guacd out.
+func TestBridgeUnderFlood(t *testing.T) {
+	for range 5 {
+		b, err := newBridge("127.0.0.1", PortRange{})
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		flood, stop := context.WithCancel(ctx)
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				var open []net.Conn
+				for flood.Err() == nil {
+					c, err := net.Dial("tcp", b.ln.Addr().String())
+					if err != nil {
+						break
+					}
+					if open = append(open, c); len(open) > 100 {
+						_ = open[0].Close()
+						open = open[1:]
+					}
+				}
+				for _, c := range open {
+					_ = c.Close()
+				}
+			})
+		}
+		wg.Go(func() {
+			time.Sleep(50 * time.Millisecond)
+			for flood.Err() == nil { // almost always once
+				c, err := net.Dial("tcp", b.ln.Addr().String())
+				if err != nil {
+					return
+				}
+				_, _ = c.Write(request(b.secret))
+				_, err = c.Read(make([]byte, 1))
+				_ = c.Close()
+				if err == nil {
+					return
+				}
+			}
+		})
+		conn, _, err := b.accept(ctx)
+		require.NoError(t, err)
+		_ = conn.Close()
+		stop()
+		wg.Wait()
+		cancel()
+	}
 }
 
 func TestBridgeEndsWithItsContext(t *testing.T) {
@@ -382,6 +438,13 @@ func TestMachineGoneUnnoticed(t *testing.T) {
 	assert.NoError(t, ctx.Err())
 }
 
+func TestConnectBoundsWhatComesBeforeThePicture(t *testing.T) {
+	g, fake, m, dial := newPair(t)
+	fake.Chatty.Store(true)
+	_, err := g.Connect(context.Background(), dial, Login{Username: "anna", Password: "pw", Fingerprint: m.Fingerprint(), NLA: true}, Options{})
+	require.ErrorContains(t, err, "too much")
+}
+
 func TestConnectFailures(t *testing.T) {
 	g, fake, m, dial := newPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -428,6 +491,19 @@ func TestConnectFailures(t *testing.T) {
 	fake.Stop()
 	_, err = g.Connect(ctx, dial, good, Options{})
 	require.ErrorIs(t, err, ErrUnavailable)
+}
+
+// The first answer is for all who ask, also when the first of them has gone.
+func TestAvailableIsAskedOnce(t *testing.T) {
+	g, _, _, _ := newPair(t)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	g.Available(gone)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { assert.True(t, g.Available(context.Background())) })
+	}
+	wg.Wait()
 }
 
 func TestAvailable(t *testing.T) {
