@@ -86,3 +86,22 @@ func checkKDFRounds(key []byte) error {
 	}
 	return nil
 }
+
+// ParsePrivateKey checks that text is a private key that passphrase opens, as a credential's key is checked, and
+// returns the key itself with its passphrase ("" when text isn't encrypted). Its errors are 400s and never hold
+// anything of the key.
+func ParsePrivateKey(text, passphrase string) (key any, usedPassphrase string, err error) {
+	p, err := parsePrivateKey(text, passphrase)
+	if err != nil {
+		return nil, "", err
+	}
+	if p.passphrase == "" {
+		key, err = ssh.ParseRawPrivateKey(p.pem)
+	} else {
+		key, err = ssh.ParseRawPrivateKeyWithPassphrase(p.pem, []byte(p.passphrase))
+	}
+	if err != nil {
+		return nil, "", badRequest("the private key can't be read: %s", readableKeys)
+	}
+	return key, p.passphrase, nil
+}

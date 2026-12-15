@@ -18,14 +18,15 @@ import (
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 )
 
 // Repositories is the storage the server runs on, one repository per data domain. Pass it in
 // ServerOpts.Repositories to replace any of them: a nil field gets the SQLite implementation in the data directory,
-// and the SQLite file of a field that is set is not opened. The exceptions are Credentials, KnownHosts and Preferences,
-// see there. Every repository method keeps the tenant rules of its
+// and the SQLite file of a field that is set is not opened. The exceptions are Credentials, KnownHosts, Preferences and
+// SSHKeys, see there. Every repository method keeps the tenant rules of its
 // interface (a ctx without a tenant is refused).
 //
 // On shutdown the server calls Close on Jobs, ClientGroups, Notifications, Library, APISessions, the Vault's current
@@ -85,4 +86,6 @@ type Repositories struct {
 	Credentials credentials.Store
 	KnownHosts  knownhosts.Store
 	Preferences preferences.Store
+	// SSHKeys stores the personal SSH keys of users (clients.db), under the same rule as Credentials.
+	SSHKeys sshkeys.Store
 }

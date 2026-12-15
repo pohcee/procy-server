@@ -32,8 +32,45 @@ type Provider interface {
 	Delete(ctx context.Context, usernameToDelete string) error
 }
 
+// Guard is told of changes of users before and after they are stored: of those that may let somebody else sign in as
+// a user, or that give a name to somebody new. An error of a Before method stops the change.
+type Guard interface {
+	// BeforeAdd runs before a user is added, or gets this name.
+	BeforeAdd(ctx context.Context, username string) error
+	// AfterAdd runs after a user was added. The password is hashed.
+	AfterAdd(ctx context.Context, u *User) error
+	// BeforeUpdate and AfterUpdate run around a change of the user current. The password is hashed.
+	BeforeUpdate(ctx context.Context, current, change *User) error
+	AfterUpdate(ctx context.Context, current, change *User) error
+	BeforeDelete(ctx context.Context, username string) error
+}
+
+// Owner is how users who change their own account signed in.
+type Owner struct {
+	// WithPassword: with the account's password, which somebody else may have chosen and still know.
+	WithPassword bool
+	// SessionID is the API session of the change, 0 for none.
+	SessionID int64
+}
+
+type ownerKey struct{}
+
+// AsOwner returns ctx for a change that users make of their own account. A change without it counts as made by
+// somebody else.
+func AsOwner(ctx context.Context, o Owner) context.Context {
+	return context.WithValue(ctx, ownerKey{}, o)
+}
+
+// OwnerOf returns the owner of AsOwner.
+func OwnerOf(ctx context.Context) (Owner, bool) {
+	o, ok := ctx.Value(ownerKey{}).(Owner)
+	return o, ok
+}
+
 type APIService struct {
-	DeliverySrv            message.Service
+	DeliverySrv message.Service
+	// Guard may be nil.
+	Guard                  Guard
 	Provider               Provider
 	TwoFAOn                bool
 	TotPOn                 bool
@@ -317,11 +354,18 @@ func (as *APIService) addUser(ctx context.Context, dataToChange *User) error {
 		}
 	}
 
+	if as.Guard != nil {
+		if err := as.Guard.BeforeAdd(ctx, dataToChange.Username); err != nil {
+			return err
+		}
+	}
 	err = as.Provider.Add(ctx, dataToChange)
 	if err != nil {
 		return err
 	}
-
+	if as.Guard != nil {
+		return as.Guard.AfterAdd(ctx, dataToChange)
+	}
 	return nil
 }
 
@@ -340,11 +384,11 @@ func (as *APIService) updateUser(ctx context.Context, dataToChange *User, userna
 	}
 
 	if dataToChange.Username != "" && dataToChange.Username != usernameToFind {
-		existingUser, err := as.Provider.GetByUsername(ctx, dataToChange.Username)
+		taken, err := as.Provider.GetByUsername(ctx, dataToChange.Username)
 		if err != nil {
 			return err
 		}
-		if existingUser != nil {
+		if taken != nil {
 			return errors2.APIError{
 				Message:    "Another user with this username already exists",
 				HTTPStatus: http.StatusBadRequest,
@@ -352,12 +396,20 @@ func (as *APIService) updateUser(ctx context.Context, dataToChange *User, userna
 		}
 	}
 
+	before := *existingUser // the provider may change the one it returned
+	if as.Guard != nil {
+		if err := as.Guard.BeforeUpdate(ctx, &before, dataToChange); err != nil {
+			return err
+		}
+	}
 	err = as.Provider.Update(ctx, dataToChange, usernameToFind)
 	if err != nil {
 		return err
 	}
 	// TODO: if a username changes needs to update username in api tokens table also
-
+	if as.Guard != nil {
+		return as.Guard.AfterUpdate(ctx, &before, dataToChange)
+	}
 	return nil
 }
 
@@ -375,6 +427,11 @@ func (as *APIService) Delete(ctx context.Context, usernameToDelete string) error
 		}
 	}
 
+	if as.Guard != nil {
+		if err := as.Guard.BeforeDelete(ctx, user.Username); err != nil {
+			return err
+		}
+	}
 	return as.Provider.Delete(ctx, usernameToDelete)
 }
 

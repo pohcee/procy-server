@@ -374,6 +374,8 @@ var AccountFunctions = []string{
 	"rport_invitations_of(text)",
 	// the operator console (migration 1750): a full sign-in's time
 	"rport_record_login(text)",
+	// SSH keys (migration 1980): the password that somebody else set
+	"rport_set_foreign_password(text, text)",
 }
 
 // SignupAccountFunctions are the SECURITY DEFINER functions of signup on accounts (migration 1550).

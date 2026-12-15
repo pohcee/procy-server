@@ -14,6 +14,7 @@ import (
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/repotest"
+	"github.com/pohcee/procy-server/server/sshkeys"
 
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
@@ -22,7 +23,7 @@ import (
 
 func TestMain(m *testing.M) { pgtest.Main(m) }
 
-var tables = []string{"client_credentials", "client_known_hosts", "user_preferences"}
+var tables = []string{"client_credentials", "client_known_hosts", "user_preferences", "user_ssh_keys", "user_ssh_logins"}
 
 // newDB returns a database with the users alice and bob in both tenants.
 func newDB(t *testing.T) *pgtest.DB {
@@ -55,6 +56,13 @@ func TestKnownHostsContract(t *testing.T) {
 	})
 }
 
+func TestSSHKeysContract(t *testing.T) {
+	repotest.SSHKeys(t, func(t *testing.T, keep *time.Duration) repotest.SSHKeyRepos {
+		d := newDB(t)
+		return repotest.SSHKeyRepos{Clients: pgclients.New(d.App, keep), SSHKeys: NewSSHKeys(d.App)}
+	})
+}
+
 func TestPreferencesContract(t *testing.T) {
 	repotest.Preferences(t, func(t *testing.T) preferences.Store { return NewPreferences(newDB(t).App) })
 }
@@ -75,7 +83,55 @@ func seed(t *testing.T, d *pgtest.DB) {
 		require.NoError(t, NewKnownHosts(d.App).Put(ctx, "c1", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}, AddedAt: t0}, ""))
 		_, err := NewPreferences(d.App).Merge(ctx, "alice", json.RawMessage(`{"theme":"dark"}`))
 		require.NoError(t, err)
+		require.NoError(t, NewSSHKeys(d.App).Insert(ctx, "alice", repotest.SSHKeyRecord("k", false)))
+		require.NoError(t, NewSSHKeys(d.App).SetLastLogin(ctx, "alice", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22}, "jane"))
 	}
+}
+
+// SSH keys follow their user: renamed and deleted with the membership, whoever removes it, and refused for one who
+// doesn't exist. The mark of the password is the account's, in every organization, and goes with it.
+func TestSSHKeysFollowTheUser(t *testing.T) {
+	d := newDB(t)
+	seed(t, d)
+	a, b, s := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB), NewSSHKeys(d.App)
+	require.ErrorIs(t, s.Insert(a, "nobody", repotest.SSHKeyRecord("k", false)), sshkeys.ErrUserNotFound)
+	keys := func(ctx context.Context, user string) int {
+		t.Helper()
+		all, err := s.List(ctx, user)
+		require.NoError(t, err)
+		return len(all)
+	}
+	exec := func(ctx context.Context, q string) {
+		t.Helper()
+		require.NoError(t, postgres.InTenant(ctx, d.App, func(tx *sqlx.Tx) error { _, err := tx.Exec(q); return err }))
+	}
+
+	require.NoError(t, s.SetForeignPassword(a, "alice", "m"))
+	mark, err := s.ForeignPassword(b, "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "m", mark, "the password is the same in every organization")
+
+	exec(b, "DELETE FROM users WHERE username = 'alice'")
+	assert.Zero(t, keys(b, "alice"))
+	assert.Equal(t, 1, keys(a, "alice"))
+	require.NoError(t, s.SetForeignPassword(b, "alice", "other")) // not a member any more
+	mark, err = s.ForeignPassword(a, "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "m", mark)
+
+	exec(a, "UPDATE users SET username = 'alicia' WHERE username = 'alice'")
+	require.NoError(t, s.Rename(a, "alice", "alicia"))
+	assert.Equal(t, 1, keys(a, "alicia"))
+	login, err := s.LastLogin(a, "alicia", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22})
+	require.NoError(t, err)
+	assert.Equal(t, "jane", login)
+
+	exec(a, "DELETE FROM users WHERE username = 'alicia'")
+	exec(a, "INSERT INTO users (tenant_id, username) VALUES ('a', 'alicia')")
+	assert.Zero(t, keys(a, "alicia"))
+	mark, err = s.ForeignPassword(a, "alicia")
+	require.NoError(t, err)
+	assert.Empty(t, mark)
 }
 
 func TestRLSBackstop(t *testing.T) {

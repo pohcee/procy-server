@@ -1,0 +1,411 @@
+package sshkeys_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/repotest"
+	"github.com/pohcee/procy-server/server/sshkeys"
+)
+
+// fakeVault "encrypts" by reversing.
+type fakeVault struct{ locked bool }
+
+var errLocked = errors.New("locked")
+
+func reverse(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i := range b {
+		out[len(b)-1-i] = b[i]
+	}
+	return out
+}
+
+func (v *fakeVault) Encrypt(_ context.Context, plain []byte) (string, error) {
+	if v.locked {
+		return "", errLocked
+	}
+	return string(reverse(plain)), nil
+}
+
+func (v *fakeVault) Decrypt(_ context.Context, encoded string) ([]byte, error) {
+	if v.locked {
+		return nil, errLocked
+	}
+	return reverse([]byte(encoded)), nil
+}
+
+func (v *fakeVault) IsLocked(context.Context) bool { return v.locked }
+
+type fixture struct {
+	*sshkeys.Service
+	ctx     context.Context
+	vault   *fakeVault
+	store   sshkeys.Store
+	removed []string // "user reason name,name"
+	ended   []string // "user session"
+}
+
+func newFixture(t *testing.T) *fixture {
+	f := &fixture{ctx: repotest.Ctx(repotest.TenantA), vault: &fakeVault{}, store: newRepos(t, nil).SSHKeys}
+	f.Service = sshkeys.NewService(f.store, f.vault, sshkeys.Events{
+		Removed: func(_ context.Context, user string, keys []sshkeys.Key, reason string) {
+			names := []string{}
+			for _, k := range keys {
+				names = append(names, k.Name)
+			}
+			f.removed = append(f.removed, user+" "+reason+" "+strings.Join(names, ","))
+		},
+		EndSessions: func(_ context.Context, user string, but int64) error {
+			f.ended = append(f.ended, fmt.Sprintf("%s %d", user, but))
+			return nil
+		},
+	})
+	return f
+}
+
+func (f *fixture) add(t *testing.T, user, name, passphrase string) *sshkeys.Key {
+	t.Helper()
+	p, err := sshkeys.Prepare(user, sshkeys.Input{Name: name, Generate: true, Passphrase: passphrase})
+	require.NoError(t, err)
+	k, err := f.Add(f.ctx, user, p)
+	require.NoError(t, err)
+	return k
+}
+
+func (f *fixture) names(t *testing.T, user string) []string {
+	t.Helper()
+	keys, err := f.List(f.ctx, user)
+	require.NoError(t, err)
+	out := []string{}
+	for _, k := range keys {
+		out = append(out, k.Name)
+	}
+	return out
+}
+
+func TestGenerate(t *testing.T) {
+	f := newFixture(t)
+	k := f.add(t, "jane\nroot ssh-rsa x", " laptop ", "")
+	assert.Equal(t, "laptop", k.Name)
+	assert.True(t, k.Default)
+	assert.False(t, k.HasPassphrase)
+	public, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
+	require.NoError(t, err)
+	assert.Empty(t, rest)
+	assert.Equal(t, "janeroot ssh-rsa x (Procy)", comment, "one line, whatever the login")
+	assert.Equal(t, ssh.KeyAlgoED25519, public.Type())
+	assert.Equal(t, ssh.FingerprintSHA256(public), k.Fingerprint)
+
+	private, err := f.PrivateKey(f.ctx, "jane\nroot ssh-rsa x", k.ID)
+	require.NoError(t, err)
+	signer, err := ssh.ParsePrivateKey(private)
+	require.NoError(t, err)
+	assert.Equal(t, public.Marshal(), signer.PublicKey().Marshal())
+	_, err = f.PrivateKey(f.ctx, "bob", k.ID)
+	assert.ErrorIs(t, err, sshkeys.ErrNotFound)
+	_, err = f.PrivateKey(repotest.Ctx(repotest.TenantB), "jane\nroot ssh-rsa x", k.ID)
+	assert.ErrorIs(t, err, sshkeys.ErrNotFound)
+
+	f.vault.locked = true
+	_, err = f.PrivateKey(f.ctx, "jane\nroot ssh-rsa x", k.ID)
+	assert.ErrorIs(t, err, errLocked)
+	p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "x", Generate: true})
+	require.NoError(t, err)
+	_, err = f.Add(f.ctx, "jane", p)
+	assert.ErrorIs(t, err, errLocked)
+}
+
+// A passphrase locks what is stored, whatever protection the imported key had.
+func TestImport(t *testing.T) {
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	rs, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	openssh := func(key any, passphrase string) string {
+		block, err := ssh.MarshalPrivateKey(key, "")
+		if passphrase != "" {
+			block, err = ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte(passphrase))
+		}
+		require.NoError(t, err)
+		return string(pem.EncodeToMemory(block))
+	}
+	pkcs1 := &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rs)}
+	oldLocked, err := x509.EncryptPEMBlock(rand.Reader, pkcs1.Type, pkcs1.Bytes, []byte("old"), x509.PEMCipherAES128) //nolint:staticcheck // such keys exist
+	require.NoError(t, err)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(ed)
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		key, passphrase string
+		public          any
+	}{
+		"ed25519":            {openssh(ed, ""), "", ed.Public()},
+		"ed25519 locked":     {openssh(ed, "pw"), "pw", ed.Public()},
+		"locked on import":   {openssh(ed, ""), "long enough", ed.Public()},
+		"ecdsa":              {openssh(ec, ""), "", ec.Public()},
+		"rsa":                {openssh(rs, ""), "", rs.Public()},
+		"pem rsa":            {string(pem.EncodeToMemory(pkcs1)), "", rs.Public()},
+		"pem rsa old cipher": {string(pem.EncodeToMemory(oldLocked)), "old", rs.Public()},
+		"pkcs8":              {string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})), "", ed.Public()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Login: "root", PrivateKey: tc.key, Passphrase: tc.passphrase})
+			require.NoError(t, err)
+			k, err := f.Add(f.ctx, "jane", p)
+			require.NoError(t, err)
+			assert.Equal(t, tc.passphrase != "", k.HasPassphrase)
+			want, err := ssh.NewPublicKey(tc.public)
+			require.NoError(t, err)
+			assert.Equal(t, ssh.FingerprintSHA256(want), k.Fingerprint)
+
+			private, err := f.PrivateKey(f.ctx, "jane", k.ID)
+			require.NoError(t, err)
+			assert.Contains(t, string(private), "BEGIN OPENSSH PRIVATE KEY")
+			signer, err := ssh.ParsePrivateKey(private)
+			if tc.passphrase != "" {
+				var missing *ssh.PassphraseMissingError
+				require.ErrorAs(t, err, &missing)
+				signer, err = ssh.ParsePrivateKeyWithPassphrase(private, []byte(tc.passphrase))
+			}
+			require.NoError(t, err)
+			assert.Equal(t, want.Marshal(), signer.PublicKey().Marshal())
+
+			// the same key again
+			_, err = f.Add(f.ctx, "jane", p)
+			assert.ErrorIs(t, err, sshkeys.ErrExists)
+		})
+	}
+}
+
+func TestPrepareRefuses(t *testing.T) {
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(ed, "", []byte("pw"))
+	require.NoError(t, err)
+	locked := string(pem.EncodeToMemory(block))
+	public, err := ssh.NewPublicKey(ed.Public())
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		in   sshkeys.Input
+		want string
+	}{
+		"no name":          {sshkeys.Input{Generate: true}, "name is required"},
+		"control":          {sshkeys.Input{Name: "a\x00b", Generate: true}, "control characters"},
+		"control in login": {sshkeys.Input{Name: "a", Login: "a\nb", Generate: true}, "control characters"},
+		"nothing":          {sshkeys.Input{Name: "a"}, "private_key is required"},
+		"both":             {sshkeys.Input{Name: "a", Generate: true, PrivateKey: "x"}, "not both"},
+		"short":            {sshkeys.Input{Name: "a", Generate: true, Passphrase: "1234567"}, "at least 8"},
+		"ppk":              {sshkeys.Input{Name: "a", PrivateKey: "PuTTY-User-Key-File-3: ssh-ed25519\n"}, "PuTTYgen"},
+		"public":           {sshkeys.Input{Name: "a", PrivateKey: string(ssh.MarshalAuthorizedKey(public))}, "public key"},
+		"no passphrase":    {sshkeys.Input{Name: "a", PrivateKey: locked}, "passphrase"},
+		"wrong passphrase": {sshkeys.Input{Name: "a", PrivateKey: locked, Passphrase: "SECRET-WRONG"}, "doesn't open"},
+		"junk":             {sshkeys.Input{Name: "a", PrivateKey: "SECRET-JUNK"}, "can't be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := sshkeys.Prepare("jane", tc.in)
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "SECRET")
+		})
+	}
+}
+
+// Nothing that could be logged by accident shows a secret.
+func TestNothingPrintsSecrets(t *testing.T) {
+	in := sshkeys.Input{Name: "k", PrivateKey: "SECRET", Passphrase: "SECRET"}
+	doc, err := json.Marshal(in)
+	require.NoError(t, err)
+	p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true})
+	require.NoError(t, err)
+	r := sshkeys.Record{Key: sshkeys.Key{Name: "k"}, Secret: "SECRET"}
+	record, err := json.Marshal(r)
+	require.NoError(t, err)
+	all := fmt.Sprintf("%s %v %+v %#v %s %v %+v %#v %s %v %+v %#v %s", in, in, in, in, p, p, p, p, r, r, r, r, doc) + string(record)
+	assert.NotContains(t, all, "SECRET")
+	assert.NotContains(t, all, "PRIVATE KEY")
+}
+
+func user(name, hash string) *users.User { return &users.User{Username: name, Password: hash} }
+
+func TestProtectedFromOthers(t *testing.T) {
+	expired, valid := true, false
+	for name, tc := range map[string]struct {
+		change *users.User
+		keeps  bool
+	}{
+		"password":       {&users.User{Password: "new"}, false},
+		"totp":           {&users.User{TotP: " "}, false},
+		"2fa address":    {&users.User{TwoFASendTo: "x@example.com"}, false},
+		"groups":         {&users.User{Groups: []string{"g"}}, true},
+		"expire":         {&users.User{PasswordExpired: &expired}, true},
+		"same name":      {&users.User{Username: "jane", PasswordExpired: &valid}, true},
+		"groups and 2fa": {&users.User{Groups: []string{"g"}, TwoFASendTo: "x"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.add(t, "jane", "open", "")
+			f.add(t, "jane", "locked", "long enough")
+			f.add(t, "bob", "bobs", "")
+			require.NoError(t, f.BeforeUpdate(f.ctx, user("jane", "old"), tc.change))
+			want := []string{"locked"}
+			if tc.keeps {
+				want = []string{"open", "locked"}
+			} else {
+				assert.Equal(t, []string{"jane sign_in_changed open"}, f.removed)
+			}
+			assert.Equal(t, want, f.names(t, "jane"))
+			f.add(t, "jane", "meanwhile", "")
+			require.NoError(t, f.AfterUpdate(f.ctx, user("jane", "old"), tc.change))
+			if tc.keeps {
+				want = append(want, "meanwhile")
+			}
+			assert.Equal(t, want, f.names(t, "jane"))
+			assert.Equal(t, []string{"bobs"}, f.names(t, "bob"))
+
+			// the same change by the owner keeps all
+			f = newFixture(t)
+			f.add(t, "jane", "open", "")
+			own := users.AsOwner(f.ctx, users.Owner{WithPassword: true, SessionID: 7})
+			require.NoError(t, f.BeforeUpdate(own, user("jane", "old"), tc.change))
+			require.NoError(t, f.AfterUpdate(own, user("jane", "old"), tc.change))
+			assert.Equal(t, []string{"open"}, f.names(t, "jane"))
+			assert.Empty(t, f.ended)
+		})
+	}
+}
+
+func TestRenameAndReuseOfNames(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, "jane", "open", "")
+	f.add(t, "jane", "locked", "long enough")
+	f.add(t, "mary", "left over", "long enough")
+	change := &users.User{Username: "mary"}
+	require.NoError(t, f.BeforeUpdate(f.ctx, user("jane", "old"), change))
+	require.NoError(t, f.AfterUpdate(f.ctx, user("jane", "old"), change))
+	assert.Equal(t, []string{"locked"}, f.names(t, "mary"))
+	assert.Empty(t, f.names(t, "jane"))
+	assert.Equal(t, []string{"mary name_reused left over", "jane sign_in_changed open"}, f.removed)
+
+	require.NoError(t, f.BeforeDelete(f.ctx, "mary"))
+	assert.Empty(t, f.names(t, "mary"))
+
+	f.add(t, "jane", "left over", "long enough")
+	require.NoError(t, f.BeforeAdd(f.ctx, "jane"))
+	assert.Empty(t, f.names(t, "jane"))
+
+	// a rename by the owner takes the keys along
+	f.add(t, "jane", "open", "")
+	own := users.AsOwner(f.ctx, users.Owner{})
+	require.NoError(t, f.BeforeUpdate(own, user("jane", "old"), change))
+	require.NoError(t, f.AfterUpdate(own, user("jane", "old"), change))
+	assert.Equal(t, []string{"open"}, f.names(t, "mary"))
+}
+
+// Whoever set a password can sign in with it until the user chooses another one.
+func TestPasswordsOfOthers(t *testing.T) {
+	expired, valid := true, false
+	ok := func(t *testing.T, f *fixture, u *users.User, withPassword bool) {
+		t.Helper()
+		assert.NoError(t, f.CheckUnlocked(f.ctx, u, withPassword))
+	}
+	refused := func(t *testing.T, f *fixture, u *users.User, withPassword bool) {
+		t.Helper()
+		assert.ErrorIs(t, f.CheckUnlocked(f.ctx, u, withPassword), sshkeys.ErrPassphraseNeeded)
+	}
+	change := func(t *testing.T, f *fixture, ctx context.Context, current, c *users.User) {
+		t.Helper()
+		require.NoError(t, f.BeforeUpdate(ctx, current, c))
+		require.NoError(t, f.AfterUpdate(ctx, current, c))
+	}
+	password := func(f *fixture) context.Context {
+		return users.AsOwner(f.ctx, users.Owner{WithPassword: true, SessionID: 7})
+	}
+	google := func(f *fixture) context.Context { return users.AsOwner(f.ctx, users.Owner{SessionID: 8}) }
+
+	t.Run("their own", func(t *testing.T) {
+		f := newFixture(t)
+		ok(t, f, user("jane", "h"), true)
+		ok(t, f, user("jane", "h"), false)
+		ok(t, f, user("jane", ""), false)
+		change(t, f, password(f), user("jane", "h"), &users.User{Password: "h2"})
+		ok(t, f, user("jane", "h2"), false)
+		assert.Empty(t, f.ended)
+	})
+	t.Run("set when the user was added", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, f.AfterAdd(f.ctx, user("jane", "h")))
+		refused(t, f, user("jane", "h"), true)
+		refused(t, f, user("jane", "h"), false)
+		ok(t, f, user("bob", "h"), true)
+		change(t, f, password(f), user("jane", "h"), &users.User{Password: "mine"})
+		ok(t, f, user("jane", "mine"), true)
+		assert.Equal(t, []string{"jane 7"}, f.ended, "who set the password may be signed in")
+		change(t, f, password(f), user("jane", "mine"), &users.User{Password: "mine2"})
+		ok(t, f, user("jane", "mine2"), true)
+	})
+	t.Run("added by signing in", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, f.AfterAdd(users.AsOwner(f.ctx, users.Owner{}), user("jane", "random")))
+		ok(t, f, user("jane", "random"), true)
+	})
+	t.Run("reset", func(t *testing.T) {
+		f := newFixture(t)
+		change(t, f, f.ctx, user("jane", "h"), &users.User{Password: "reset"})
+		refused(t, f, user("jane", "reset"), true)
+		ok(t, f, user("jane", "h"), true) // had the change failed
+		// twice, the second one failing
+		require.NoError(t, f.BeforeUpdate(f.ctx, user("jane", "reset"), &users.User{Password: "again"}))
+		refused(t, f, user("jane", "reset"), true)
+		refused(t, f, user("jane", "again"), true)
+	})
+	t.Run("who set it changes it as the user", func(t *testing.T) {
+		f := newFixture(t)
+		change(t, f, f.ctx, user("jane", ""), &users.User{Password: "reset"})
+		change(t, f, password(f), user("jane", "reset"), &users.User{Password: "theirs"})
+		refused(t, f, user("jane", "theirs"), false) // jane signs in with Google
+		change(t, f, password(f), user("jane", "theirs"), &users.User{Password: "theirs2"})
+		refused(t, f, user("jane", "theirs2"), false)
+		// jane changes it from her own session
+		change(t, f, google(f), user("jane", "theirs2"), &users.User{Password: "mine"})
+		ok(t, f, user("jane", "mine"), false)
+		assert.Equal(t, "jane 8", f.ended[len(f.ended)-1])
+	})
+	t.Run("the change of a reset password fails", func(t *testing.T) {
+		f := newFixture(t)
+		change(t, f, f.ctx, user("jane", ""), &users.User{Password: "reset"})
+		require.NoError(t, f.BeforeUpdate(password(f), user("jane", "reset"), &users.User{Password: "mine"}))
+		refused(t, f, user("jane", "reset"), true)
+	})
+	t.Run("expired", func(t *testing.T) {
+		f := newFixture(t)
+		old := &users.User{Username: "jane", Password: "generated", PasswordExpired: &expired}
+		refused(t, f, old, true)
+		// made valid without the user choosing one
+		change(t, f, f.ctx, old, &users.User{PasswordExpired: &valid})
+		refused(t, f, user("jane", "generated"), true)
+
+		f = newFixture(t)
+		change(t, f, password(f), old, &users.User{Password: "mine", PasswordExpired: &valid})
+		ok(t, f, user("jane", "mine"), true)
+		assert.Equal(t, []string{"jane 7"}, f.ended)
+	})
+}
