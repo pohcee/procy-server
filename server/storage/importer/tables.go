@@ -18,6 +18,8 @@ const (
 	entCredentials      = "client credentials"
 	entKnownHosts       = "known hosts"
 	entPreferences      = "user preferences"
+	entSSHKeys          = "user ssh keys"
+	entSSHLogins        = "user ssh logins"
 	entClientGroups     = "client groups"
 	entUsers            = "users"
 	entUserGroups       = "user group memberships"

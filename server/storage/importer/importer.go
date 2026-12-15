@@ -98,6 +98,8 @@ type importer struct {
 	// clientCreds are the credentials of clients, per row the columns of credentialCols, the secret encrypted as it
 	// will be written
 	clientCreds [][]any
+	// sshKeys are the personal SSH keys of users, per row the columns of sshKeyCols, the secret as in clientCreds
+	sshKeys [][]any
 	// hasSecrets: the source has something encrypted with its vault
 	hasSecrets bool
 }
@@ -387,6 +389,8 @@ func (im *importer) write(w *writer) error {
 		im.writeCredentials,
 		im.writeKnownHosts,
 		im.writePreferences,
+		im.writeSSHKeys,
+		im.writeSSHLogins,
 		im.writeHistory,
 	}
 	for _, step := range steps {
@@ -402,6 +406,7 @@ var sequences = []struct{ table, column string }{
 	{"api_sessions", "session_id"},
 	{"client_credentials", "id"},
 	{"notifications_log", "id"},
+	{"user_ssh_keys", "id"},
 	{"vault_values", "id"},
 	{"vault_status", "id"},
 }
