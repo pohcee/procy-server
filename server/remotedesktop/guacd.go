@@ -105,7 +105,7 @@ func (g *Guacd) Available(ctx context.Context) bool {
 	fresh := known && (age < unavailableFor || g.available && age < availableFor)
 	if !fresh && g.asking == nil {
 		g.asking = make(chan struct{})
-		go g.ask() // for everybody, so not with the context of one
+		go g.ask() //nolint:gosec // G118: for everybody who asks, so not with the context of one
 	}
 	answer, last := g.asking, g.available
 	g.mu.Unlock()
