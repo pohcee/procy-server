@@ -1,0 +1,537 @@
+package remotesession
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	maxInput         = 1 << 20 // typed or pasted, and not yet taken by the device
+	authorizeTimeout = 15 * time.Second
+	authorizeRetries = 3 // failed checks in a row, not refusals
+	keepaliveEvery   = 20 * time.Second
+	keepaliveTimeout = 60 * time.Second
+	tokenBytes       = 32
+	sessionIDBytes   = 16
+)
+
+var errEnded = errors.New("the session has ended")
+
+type tokenHash [sha256.Size]byte
+
+// session is one shell on a device. It outlives its websockets. Of those, at most one is attached:
+// it gets the output, in order, from pos on, and only its input counts.
+//
+// While a socket is attached, the device has to wait for the browser, so that output that hasn't
+// arrived is never dropped. While none is attached the device never waits, and the oldest output
+// goes.
+type session struct {
+	m       *Manager
+	info    Info
+	owner   Owner
+	release func() // gives back the place in the per-user limit
+
+	client *ssh.Client
+	shell  *ssh.Session
+	stdin  io.Writer
+	conn   *streamConn
+	ctx    context.Context // ends the connection to the device
+	cancel context.CancelFunc
+
+	window int // how much may be under way to the browser, and how much may wait to be sent
+
+	outMu   sync.Mutex    // stdout and stderr, one after the other
+	space   chan struct{} // there may be room for output
+	inReady chan struct{} // there is input for the device
+	inSpace chan struct{} // there may be room for input
+	resized chan struct{}
+	changed chan struct{} // the time limits must be looked at again
+	done    chan struct{} // the session has ended
+
+	mu          sync.Mutex
+	backend     Backend
+	generation  int // counts attached sockets, to tell backends apart
+	ring        *ring
+	att         *socket
+	pos         int64 // next byte for att
+	acked       int64 // bytes that att has received
+	pinged      int64 // position in the last ping that output caused
+	in          []byte
+	inBlocked   bool // the reader waits, so there are no acknowledgements to wait for
+	inClosed    bool
+	size        size
+	token       tokenHash
+	previous    *tokenHash // works until the browser confirms token
+	detachedAt  time.Time
+	lastTraffic time.Time
+	lastInput   time.Time
+	ended       bool
+	reason      string
+	code        *int
+}
+
+func newSession(m *Manager, b Backend, info Info, at size) *session {
+	now := time.Now()
+	return &session{
+		m: m, info: info, owner: b.Owner(), backend: b, release: func() {},
+		window:  max(1, m.o.BufferBytes/4),
+		ring:    newRing(m.o.BufferBytes),
+		space:   make(chan struct{}, 1),
+		inReady: make(chan struct{}, 1),
+		inSpace: make(chan struct{}, 1),
+		resized: make(chan struct{}, 1),
+		changed: make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		size:    at, detachedAt: now, lastTraffic: now, lastInput: now,
+	}
+}
+
+func randomText(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // never fails
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Write takes output of the shell. It waits for the browser if there is one, so that a program can't
+// print faster than it is shown.
+func (s *session) Write(p []byte) (int, error) {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	total := len(p)
+	for len(p) > 0 {
+		s.mu.Lock()
+		if s.ended {
+			s.mu.Unlock()
+			return 0, errEnded
+		}
+		k, room := s.att, len(p)
+		if k != nil {
+			// With next's limit on what is under way, this also keeps unacknowledged bytes in the ring.
+			room = min(room, s.window-int(s.ring.end-s.pos))
+		}
+		if room > 0 {
+			s.ring.write(p[:room])
+			s.lastTraffic = time.Now()
+			p = p[room:]
+		}
+		s.mu.Unlock()
+		if room > 0 {
+			if k != nil {
+				signal(k.wake)
+			}
+			continue
+		}
+		select {
+		case <-s.space:
+		case <-s.done:
+		}
+	}
+	return total, nil
+}
+
+// next copies the next output for k to buf. ping is a position to send a ping with, or -1. exit is
+// set when the session has ended and k has all it should get.
+func (s *session) next(k *socket, buf []byte) (n int, ping int64, exit *exitFrame) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.att != k {
+		return 0, -1, nil
+	}
+	limit := s.ring.end
+	switch {
+	case s.ended && s.reason != ReasonExited && s.reason != ReasonDeviceOffline:
+		limit = s.pos // what is left is not to be shown any more
+	case !s.ended && !s.inBlocked:
+		limit = min(limit, s.acked+int64(s.window))
+	}
+	if limit > s.pos {
+		n = s.ring.read(buf[:min(int64(len(buf)), limit-s.pos)], s.pos)
+		s.pos += int64(n)
+		signal(s.space)
+	}
+	if n == 0 && s.ended {
+		e := newExit(s.reason, s.code)
+		return 0, -1, &e
+	}
+	if s.pos-s.pinged >= int64(max(1, s.window/4)) {
+		s.pinged = s.pos
+		return n, s.pos, nil
+	}
+	return n, -1, nil
+}
+
+func (s *session) position(k *socket) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.att != k {
+		return 0
+	}
+	return s.pos
+}
+
+// acknowledge notes that k has received everything before off.
+func (s *session) acknowledge(k *socket, off int64) {
+	s.mu.Lock()
+	ok := s.att == k && off > s.acked && off <= s.pos
+	if ok {
+		s.acked = off
+	}
+	s.mu.Unlock()
+	if ok {
+		signal(k.wake)
+	}
+}
+
+// input queues what was typed. If the device doesn't take it, it waits, and so does the browser.
+func (s *session) input(k *socket, p []byte) {
+	for {
+		s.mu.Lock()
+		if s.ended || s.att != k || s.inClosed {
+			s.mu.Unlock()
+			signal(s.inSpace) // the socket that took over may wait for the same signal
+			return
+		}
+		if len(s.in)+len(p) <= maxInput {
+			s.in = append(s.in, p...)
+			s.lastInput = time.Now()
+			s.lastTraffic = s.lastInput
+			s.inBlocked = false
+			s.mu.Unlock()
+			signal(s.inReady)
+			return
+		}
+		// Acknowledgements can't be read while this waits. If output waited for them, a program
+		// that prints what it reads would wait forever.
+		s.inBlocked = true
+		s.mu.Unlock()
+		k.stalled.Store(true)
+		signal(k.wake)
+		select {
+		case <-s.inSpace:
+		case <-s.done:
+		case <-k.over:
+		}
+		k.lastPong.Store(time.Now().UnixNano())
+		k.stalled.Store(false)
+	}
+}
+
+func (s *session) sendInput() {
+	for {
+		select {
+		case <-s.inReady:
+		case <-s.done:
+			return
+		}
+		s.mu.Lock()
+		p := s.in
+		s.in = nil
+		s.mu.Unlock()
+		signal(s.inSpace)
+		if len(p) == 0 {
+			continue
+		}
+		if _, err := s.stdin.Write(p); err != nil {
+			s.mu.Lock()
+			s.inClosed, s.in = true, nil
+			s.mu.Unlock()
+			signal(s.inSpace)
+			return
+		}
+	}
+}
+
+func (s *session) resize(k *socket, to size) {
+	s.mu.Lock()
+	ok := s.att == k && !s.ended && to.valid()
+	if ok {
+		s.size = to.clamped()
+	}
+	s.mu.Unlock()
+	if ok {
+		signal(s.resized)
+	}
+}
+
+func (s *session) sendSize(current size) {
+	for {
+		select {
+		case <-s.resized:
+		case <-s.done:
+			return
+		}
+		s.mu.Lock()
+		to := s.size
+		s.mu.Unlock()
+		if to != current {
+			current = to
+			_ = s.shell.WindowChange(to.rows, to.cols)
+		}
+	}
+}
+
+// opens is true if token may resume the session.
+func (s *session) opens(token tokenHash) bool {
+	ok := subtle.ConstantTimeCompare(token[:], s.token[:])
+	if s.previous != nil {
+		ok |= subtle.ConstantTimeCompare(token[:], s.previous[:])
+	}
+	return ok == 1
+}
+
+func (s *session) mayResume(owner Owner, token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.ended && s.owner == owner && s.opens(sha256.Sum256([]byte(token)))
+}
+
+// start attaches the first socket.
+func (s *session) start(k *socket, notice string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.ended && s.attach(k, readyFrame{Notice: notice})
+}
+
+// resume attaches another socket in place of the one before, if any.
+func (s *session) resume(k *socket, b Backend, token string, received int64) bool {
+	hash := tokenHash(sha256.Sum256([]byte(token)))
+	s.mu.Lock()
+	before := s.att
+	off, truncated := s.ring.resumeAt(received)
+	ok := !s.ended && s.opens(hash) && s.attach(k, readyFrame{Resumed: true, Offset: off, Truncated: truncated})
+	if ok {
+		s.backend = b
+		s.previous = &hash
+	}
+	s.mu.Unlock()
+	if ok && before != nil {
+		before.finish(newExit(ReasonTakenOver, nil))
+	}
+	return ok
+}
+
+// attach makes k the socket of the session, with a new token. s.mu is held.
+func (s *session) attach(k *socket, ready readyFrame) bool {
+	token := randomText(tokenBytes)
+	ready.Type = "ready"
+	ready.SessionID = s.info.SessionID
+	ready.ResumeToken = token
+	ready.Username = s.info.Username
+	ready.CredentialID = s.info.CredentialID
+	ready.CredentialLabel = s.info.CredentialLabel
+	if !k.begin(s, ready) {
+		return false
+	}
+	s.token = sha256.Sum256([]byte(token))
+	s.att = k
+	s.generation++
+	s.pos, s.acked, s.pinged = ready.Offset, ready.Offset, ready.Offset
+	s.inBlocked = false
+	if to := k.getSize(); to != s.size {
+		s.size = to
+		signal(s.resized)
+	}
+	signal(s.space)
+	signal(s.changed)
+	return true
+}
+
+// confirmToken is called when the browser has stored the token it got with ready.
+func (s *session) confirmToken(k *socket) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.att == k {
+		s.previous = nil
+	}
+}
+
+func (s *session) detach(k *socket) {
+	s.mu.Lock()
+	if s.att != k {
+		s.mu.Unlock()
+		return
+	}
+	s.att = nil
+	s.inBlocked = false
+	s.detachedAt = time.Now()
+	lost := s.generation == 1 && !k.gotReady()
+	s.mu.Unlock()
+	if lost { // the browser has no token to come back with
+		s.end(ReasonDisconnected, nil)
+		return
+	}
+	signal(s.space)
+	signal(s.changed)
+}
+
+func (s *session) disconnect(k *socket) {
+	s.mu.Lock()
+	ok := s.att == k
+	s.mu.Unlock()
+	if ok {
+		s.end(ReasonDisconnected, nil)
+	}
+}
+
+// end ends the session. Only the first call counts. It doesn't wait for anything.
+func (s *session) end(reason string, code *int) {
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return
+	}
+	s.ended, s.reason, s.code = true, reason, code
+	s.in, s.previous = nil, nil
+	k := s.att
+	s.mu.Unlock()
+
+	s.m.forget(s)
+	s.release()
+	close(s.done)
+	s.cancel()
+	if k != nil {
+		signal(k.wake)
+	}
+}
+
+// run starts the session's work. It must be called once, also if the session has already ended.
+// finished is called after everything is over.
+func (s *session) run(current size, finished func()) {
+	var wg sync.WaitGroup
+	wg.Go(s.waitForShell)
+	wg.Go(s.sendInput)
+	wg.Go(func() { s.sendSize(current) })
+	wg.Go(s.keepTime)
+	wg.Go(s.keepAuthorized)
+	wg.Go(s.keepAlive)
+	go func() {
+		defer finished()
+		<-s.done
+		s.mu.Lock()
+		b, reason := s.backend, s.reason
+		s.mu.Unlock()
+		b.Ended(s.info, reason)
+		wg.Wait()
+	}()
+}
+
+func (s *session) waitForShell() {
+	err := s.shell.Wait() // returns after all output was taken
+	var exit *ssh.ExitError
+	switch {
+	case err == nil:
+		s.end(ReasonExited, new(int))
+	case errors.As(err, &exit):
+		code := exit.ExitStatus()
+		s.end(ReasonExited, &code)
+	case s.conn.isClosed():
+		s.end(ReasonDeviceOffline, nil)
+	default: // some servers don't say how the shell ended
+		s.end(ReasonExited, nil)
+	}
+}
+
+// keepTime ends a session that nobody uses.
+func (s *session) keepTime() {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+		case <-s.changed:
+		case <-s.done:
+			return
+		}
+		s.mu.Lock()
+		left := min(time.Until(s.lastTraffic.Add(s.m.o.IdleAfter)), time.Until(s.lastInput.Add(s.m.o.NoInputAfter)))
+		reason := ReasonIdle
+		if s.att == nil {
+			if resume := time.Until(s.detachedAt.Add(s.m.o.ResumeFor)); resume < left {
+				left, reason = resume, ReasonDisconnected
+			}
+		}
+		s.mu.Unlock()
+		if left <= 0 {
+			s.end(reason, nil)
+			return
+		}
+		timer.Reset(left)
+	}
+}
+
+// keepAuthorized ends the session of a user who has lost access.
+func (s *session) keepAuthorized() {
+	ticker := time.NewTicker(s.m.o.AuthorizeEvery)
+	defer ticker.Stop()
+	failed := 0
+	for {
+		select {
+		case <-ticker.C:
+		case <-s.done:
+			return
+		}
+		s.mu.Lock()
+		b, generation := s.backend, s.generation
+		s.mu.Unlock()
+		err := authorize(s.ctx, b, s.info.ClientID)
+		s.mu.Lock()
+		same := s.generation == generation
+		s.mu.Unlock()
+		switch {
+		case err == nil:
+			failed = 0
+		case !same: // resumed with another sign-in meanwhile, which counts from now on
+		case isCheckFailure(err) && failed+1 < authorizeRetries:
+			failed++
+			s.m.log.Errorf("session %s: checking access: %v", s.info.SessionID, err)
+		default:
+			s.end(ReasonAccessLost, nil)
+			return
+		}
+	}
+}
+
+func authorize(ctx context.Context, b Backend, clientID string) error {
+	ctx, cancel := context.WithTimeout(ctx, authorizeTimeout)
+	defer cancel()
+	return b.Authorize(ctx, clientID)
+}
+
+func isCheckFailure(err error) bool {
+	return errors.Is(err, ErrCheckFailed) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// keepAlive notices a device or host that is gone without a word. Anything it sends counts as life:
+// behind a lot of output, the answer itself can take long.
+func (s *session) keepAlive() {
+	ticker := time.NewTicker(keepaliveEvery)
+	defer ticker.Stop()
+	var waiting atomic.Bool
+	for {
+		select {
+		case <-ticker.C:
+		case <-s.done:
+			return
+		}
+		if s.conn.silence() > keepaliveTimeout {
+			s.end(ReasonDeviceOffline, nil)
+			return
+		}
+		if waiting.CompareAndSwap(false, true) {
+			go func() {
+				defer waiting.Store(false)
+				_, _, _ = s.client.SendRequest("keepalive@openssh.com", true, nil)
+			}()
+		}
+	}
+}
