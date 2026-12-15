@@ -18,6 +18,7 @@ const (
 	ParamProblemID        = "problem_id"
 	ParamNotificationID   = "notification_id"
 	ParamSampleDataChoice = "sample_data_choice"
+	ParamCredentialID     = "credential_id" //nolint:gosec // G101: a parameter name
 
 	AllRoutesPrefix             = "/api/v1"
 	AuthRoutesPrefix            = "/auth"
@@ -34,4 +35,6 @@ const (
 	Verify2FaRoute              = "/verify-2fa"
 	FilesUploadRouteName        = "files"
 	LibraryEntryWriteRouteName  = "library-entry-write"
+	CredentialWriteRouteName    = "client-credential-write"
+	PreferencesWriteRouteName   = "me-preferences-write"
 )

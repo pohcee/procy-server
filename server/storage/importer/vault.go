@@ -31,10 +31,86 @@ var vaultValueCols = []col{
 
 const vaultValueIndex = 8 // of "value" in vaultValueCols
 
-// prepareVault reads the source vault. For a managed target it checks the passphrase against the vault's check
-// value (as the server's unlock does) and re-encrypts every value with the target key, so a wrong or missing
-// passphrase fails before anything is written.
+// secretCount says in an error what of the source is encrypted with its vault.
+func secretCount(values, creds int) string {
+	if creds == 0 {
+		return fmt.Sprintf("%d values", values)
+	}
+	return fmt.Sprintf("%d values and credentials of clients", values+creds)
+}
+
+// prepareVault reads the source vault and the credentials of clients (clients.db), whose secrets are encrypted with
+// it. For a managed target it checks the passphrase against the vault's check value (as the server's unlock does)
+// and re-encrypts every value and secret with the target key, so a wrong or missing passphrase fails before anything
+// is written.
 func (im *importer) prepareVault(ctx context.Context) error {
+	if err := im.readCredentials(); err != nil {
+		return err
+	}
+	if err := im.readVault(); err != nil {
+		return err
+	}
+	var secrets [][]any
+	for _, vals := range im.clientCreds {
+		if vals[credentialSecretIndex] != "" {
+			secrets = append(secrets, vals)
+		}
+	}
+	var status *vaultStatus
+	var values [][]any
+	if im.vault != nil {
+		status, values = im.vault.status, im.vault.values
+	}
+	setUp := status != nil && status.DBStatus == vault.DbStatusInit && status.EncCheck.String != ""
+	if len(secrets) > 0 && !setUp {
+		return fmt.Errorf("the source has %d credentials of clients with a secret, but its vault is not set up with a passphrase: the secrets can't be decrypted", len(secrets))
+	}
+	im.hasSecrets = len(values)+len(secrets) > 0
+	if im.o.VaultKeys == nil || !im.hasSecrets {
+		return nil
+	}
+
+	// managed target: decrypt with the source passphrase, encrypt with the target key
+	what := secretCount(len(values), len(secrets))
+	if !setUp {
+		return fmt.Errorf("the source vault has %s but is not set up with a passphrase: its values can't be decrypted", what)
+	}
+	if im.o.VaultPassphrase == "" {
+		return fmt.Errorf("the source vault has %s: the source vault passphrase is needed to re-encrypt them for the target's vault key", what)
+	}
+	pass := vault.PassphraseKey(im.o.VaultPassphrase)
+	if _, err := vault.DecryptValue(status.EncCheck.String, pass); err != nil {
+		return errors.New("the vault passphrase does not match the source vault")
+	}
+	key, err := im.targetVaultKey(ctx)
+	if err != nil {
+		return err
+	}
+	if err := reencrypt("vault value", values, vaultValueIndex, pass, key); err != nil {
+		return err
+	}
+	return reencrypt("client credential", secrets, credentialSecretIndex, pass, key)
+}
+
+// reencrypt replaces column i of rows, encrypted with from, by the same encrypted with to. what names a row (with
+// its id, the first column) in errors.
+func reencrypt(what string, rows [][]any, i int, from, to []byte) error {
+	for _, vals := range rows {
+		plain, err := vault.DecryptValue(vals[i].(string), from)
+		if err != nil {
+			return fmt.Errorf("%s %d can't be decrypted with the passphrase: %w", what, vals[0], err)
+		}
+		enc, err := vault.EncryptValue(plain, to)
+		if err != nil {
+			return fmt.Errorf("%s %d: %w", what, vals[0], err)
+		}
+		vals[i] = enc
+	}
+	return nil
+}
+
+// readVault reads the source vault into im.vault; it stays nil without a vault file.
+func (im *importer) readVault() error {
 	d := im.dbs[fileVault]
 	if d == nil {
 		return nil
@@ -56,43 +132,10 @@ func (im *importer) prepareVault(ctx context.Context) error {
 	if ok, err := hasTable(d.db, "values"); err != nil || !ok {
 		return err
 	}
-	if err := readRows(d, "values", vaultValueCols, "id", func(vals []any) error {
+	return readRows(d, "values", vaultValueCols, "id", func(vals []any) error {
 		v.values = append(v.values, vals)
 		return nil
-	}); err != nil {
-		return err
-	}
-	if im.o.VaultKeys == nil || len(v.values) == 0 {
-		return nil
-	}
-
-	// managed target: decrypt with the source passphrase, encrypt with the target key
-	if v.status == nil || v.status.DBStatus != vault.DbStatusInit || !v.status.EncCheck.Valid || v.status.EncCheck.String == "" {
-		return fmt.Errorf("the source vault has %d values but is not set up with a passphrase: its values can't be decrypted", len(v.values))
-	}
-	if im.o.VaultPassphrase == "" {
-		return fmt.Errorf("the source vault has %d values: the source vault passphrase is needed to re-encrypt them for the target's vault key", len(v.values))
-	}
-	pass := vault.PassphraseKey(im.o.VaultPassphrase)
-	if _, err := vault.DecryptValue(v.status.EncCheck.String, pass); err != nil {
-		return errors.New("the vault passphrase does not match the source vault")
-	}
-	key, err := im.targetVaultKey(ctx)
-	if err != nil {
-		return err
-	}
-	for _, vals := range v.values {
-		plain, err := vault.DecryptValue(vals[vaultValueIndex].(string), pass)
-		if err != nil {
-			return fmt.Errorf("vault value %d can't be decrypted with the passphrase: %w", vals[0], err)
-		}
-		enc, err := vault.EncryptValue(plain, key)
-		if err != nil {
-			return fmt.Errorf("vault value %d: %w", vals[0], err)
-		}
-		vals[vaultValueIndex] = enc
-	}
-	return nil
+	})
 }
 
 // targetVaultKey returns the tenant's managed vault key. A dry run re-encrypts with a throwaway key instead: asking
@@ -138,7 +181,7 @@ func (im *importer) writeVault(w *writer) error {
 	}
 	switch {
 	case im.o.VaultKeys != nil:
-		if targetPassphrase && len(v.values) > 0 {
+		if targetPassphrase && im.hasSecrets {
 			return fmt.Errorf("the vault of tenant %s is set up with a passphrase: values for its managed vault key can't be added", w.tid)
 		}
 		if v.status != nil {

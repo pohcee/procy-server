@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -333,6 +334,12 @@ func (m *Manager) List(ctx context.Context, re *http.Request) ([]ValueKey, error
 	return db.List(ctx, listOptions)
 }
 
+// ErrGroupAccess is returned for a value whose required group the user isn't in.
+var ErrGroupAccess = errors2.APIError{
+	Message:    "your group doesn't allow access to this value",
+	HTTPStatus: http.StatusForbidden,
+}
+
 func (m *Manager) checkGroupAccess(val *StoredValue, user UserDataProvider) error {
 	if val == nil || val.RequiredGroup == "" {
 		return nil
@@ -346,10 +353,7 @@ func (m *Manager) checkGroupAccess(val *StoredValue, user UserDataProvider) erro
 		break
 	}
 	if !userGroupMatches {
-		return errors2.APIError{
-			Message:    "your group doesn't allow access to this value",
-			HTTPStatus: http.StatusForbidden,
-		}
+		return ErrGroupAccess
 	}
 
 	return nil
@@ -372,22 +376,110 @@ func (m *Manager) GetOne(ctx context.Context, id int, user UserDataProvider) (St
 		return StoredValue{}, false, nil
 	}
 
-	err = m.checkGroupAccess(&val, user)
+	return m.open(ctx, val, user)
+}
+
+// open returns val decrypted for user, or ErrGroupAccess.
+func (m *Manager) open(ctx context.Context, val StoredValue, user UserDataProvider) (StoredValue, bool, error) {
+	if err := m.checkGroupAccess(&val, user); err != nil {
+		return StoredValue{}, false, err
+	}
+	plain, err := m.decrypt(ctx, val.Value)
 	if err != nil {
 		return StoredValue{}, false, err
 	}
+	val.Value = string(plain)
+	return val, true, nil
+}
 
+// decrypt decrypts with the key of ctx's tenant; the caller checked that the vault is unlocked and initialized.
+func (m *Manager) decrypt(ctx context.Context, encoded string) ([]byte, error) {
 	key, err := m.keys.Key(ctx)
 	if err != nil {
+		return nil, err
+	}
+	plain, err := decryptValue(encoded, key)
+	if err != nil {
+		return nil, m.managedCryptoError(err)
+	}
+	return plain, nil
+}
+
+func (m *Manager) encrypt(ctx context.Context, plain []byte) (string, error) {
+	key, err := m.keys.Key(ctx)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := encryptValue(plain, key)
+	if err != nil {
+		return "", m.managedCryptoError(err)
+	}
+	return encoded, nil
+}
+
+// Encrypt encrypts plain with the vault key of ctx's tenant, for a secret that is stored outside the vault
+// (server/credentials). It fails like Store when the vault is locked or not set up.
+func (m *Manager) Encrypt(ctx context.Context, plain []byte) (string, error) {
+	if err := m.checkUnlockedAndInitialized(ctx); err != nil {
+		return "", err
+	}
+	return m.encrypt(ctx, plain)
+}
+
+// Decrypt reverses Encrypt.
+func (m *Manager) Decrypt(ctx context.Context, encoded string) ([]byte, error) {
+	if err := m.checkUnlockedAndInitialized(ctx); err != nil {
+		return nil, err
+	}
+	return m.decrypt(ctx, encoded)
+}
+
+// GetByKey returns the decrypted value stored with key for a client. Unlike GetOne it finds nothing, without an
+// error, in a vault that was never set up. A locked vault gives ErrLocked, a value of a group user isn't in
+// ErrGroupAccess.
+func (m *Manager) GetByKey(ctx context.Context, key, clientID string, user UserDataProvider) (StoredValue, bool, error) {
+	if ok, err := m.readable(ctx); err != nil || !ok {
 		return StoredValue{}, false, err
 	}
-	decryptedValue, err := decryptValue(val.Value, key)
-	if err != nil {
-		return StoredValue{}, false, m.managedCryptoError(err)
+	val, found, err := m.dbFactory.GetDbProvider().FindByKeyAndClientID(ctx, key, clientID)
+	if err != nil || !found {
+		return StoredValue{}, false, err
 	}
-	val.Value = string(decryptedValue)
+	return m.open(ctx, val, user)
+}
 
-	return val, true, nil
+// ClientIDsWithKey returns the ids of the clients that have a value with one of keys, sorted. Like GetByKey it finds
+// none in a vault that was never set up.
+func (m *Manager) ClientIDsWithKey(ctx context.Context, keys ...string) ([]string, error) {
+	if ok, err := m.readable(ctx); err != nil || !ok {
+		return nil, err
+	}
+	values, err := m.dbFactory.GetDbProvider().List(ctx, &query.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, v := range values {
+		if v.ClientID != "" && slices.Contains(keys, v.Key) {
+			ids = append(ids, v.ClientID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
+// readable reports whether the vault of ctx's tenant can be read: false without an error when it was never set up and
+// so has no values, an error when it can't be read.
+func (m *Manager) readable(ctx context.Context) (bool, error) {
+	if _, err := vaultTenant(ctx); err != nil {
+		return false, err
+	}
+	if m.passphrase != nil {
+		if isInit, err := m.isDatabaseInitialized(ctx); err != nil || !isInit {
+			return false, err
+		}
+	}
+	return true, m.checkUnlockedAndInitialized(ctx)
 }
 
 func (m *Manager) Store(ctx context.Context, existingID int64, valueToStore *InputValue, user UserDataProvider) (StoredValueID, error) {
@@ -434,13 +526,9 @@ func (m *Manager) Store(ctx context.Context, existingID int64, valueToStore *Inp
 		}
 	}
 
-	key, err := m.keys.Key(ctx)
+	encValue, err := m.encrypt(ctx, []byte(valueToStore.Value))
 	if err != nil {
 		return StoredValueID{}, err
-	}
-	encValue, err := encryptValue([]byte(valueToStore.Value), key)
-	if err != nil {
-		return StoredValueID{}, m.managedCryptoError(err)
 	}
 
 	valueToStore.Value = encValue
@@ -487,7 +575,8 @@ func (m *Manager) Delete(ctx context.Context, id int, user UserDataProvider) err
 	return nil
 }
 
-var errVaultLocked = errors2.APIError{
+// ErrLocked is returned by everything that needs the key of a locked vault (also of one that was never set up).
+var ErrLocked = errors2.APIError{
 	Message:    "vault is locked",
 	HTTPStatus: http.StatusConflict,
 }
@@ -498,7 +587,7 @@ func (m *Manager) checkUnlocked(ctx context.Context) error {
 		return err
 	}
 	if !m.keys.Unlocked(ctx) {
-		return errVaultLocked
+		return ErrLocked
 	}
 	return nil
 }

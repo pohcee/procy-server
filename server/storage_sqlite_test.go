@@ -204,6 +204,24 @@ func TestInjectedRepositoryIsUsed(t *testing.T) {
 	assert.FileExists(t, filepath.Join(config.Server.DataDir, "clients.db"))
 }
 
+// Credentials, known hosts and preferences are stored with the clients: an injected client store without them has
+// none, and doesn't get ones whose rows nothing would delete.
+func TestClientDataFollowsTheClients(t *testing.T) {
+	config := storageTestConfig(t)
+	src := openRepos(t)
+	require.NotNil(t, src.Credentials)
+	require.NotNil(t, src.KnownHosts)
+	require.NotNil(t, src.Preferences)
+
+	// StoredTunnels nil: clients.db is opened all the same
+	repos, err := openTestRepositories(t, config, &Repositories{Clients: src.Clients, KnownHosts: src.KnownHosts}, false)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(config.Server.DataDir, "clients.db"))
+	assert.Nil(t, repos.Credentials)
+	assert.Nil(t, repos.Preferences)
+	assert.Same(t, src.KnownHosts, repos.KnownHosts)
+}
+
 func TestInjectedSharedFileIsNotOpened(t *testing.T) {
 	config := storageTestConfig(t)
 	dir := config.Server.DataDir

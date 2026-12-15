@@ -17,6 +17,7 @@ import (
 	pgmonitoring "github.com/pohcee/procy-server/server/storage/postgres/monitoring"
 	pgnotifications "github.com/pohcee/procy-server/server/storage/postgres/notifications"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
+	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	"github.com/pohcee/procy-server/server/storage/postgres/sessions"
 	pgstoredtunnels "github.com/pohcee/procy-server/server/storage/postgres/storedtunnels"
 	pgtunnelactivity "github.com/pohcee/procy-server/server/storage/postgres/tunnelactivity"
@@ -45,6 +46,9 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		OIDC:          pgoidc.New(db),
 		// the organizations' tunnel connections, on the application role under row-level security
 		TunnelActivity: pgtunnelactivity.New(db),
+		Credentials:    remoteaccess.NewCredentials(db),
+		KnownHosts:     remoteaccess.NewKnownHosts(db),
+		Preferences:    remoteaccess.NewPreferences(db),
 	}
 }
 

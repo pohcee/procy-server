@@ -38,7 +38,7 @@ func c(src string, k kind) col { return col{src: src, kind: k} }
 
 // selectExpr reads the column so that the SQLite driver hands over what is stored: times are cast to text (a column
 // declared DATE or DATETIME would otherwise be parsed by the driver, which yields the zero time for a form it
-// doesn't know).
+// doesn't know), and booleans to integers (a column declared BOOLEAN would be read as a bool).
 func (c col) selectExpr() string {
 	ident := c.src
 	if !strings.ContainsAny(ident, "( ") {
@@ -47,6 +47,8 @@ func (c col) selectExpr() string {
 	switch c.kind {
 	case kTime, kNTime:
 		return "CAST(" + ident + " AS TEXT)"
+	case kBool:
+		return "CAST(" + ident + " AS INTEGER)"
 	case kBytes:
 		return "CAST(" + ident + " AS BLOB)"
 	}

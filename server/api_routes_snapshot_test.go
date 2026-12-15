@@ -16,6 +16,8 @@ import (
 	rportplus "github.com/pohcee/procy-server/plus"
 	"github.com/pohcee/procy-server/plus/capabilities/oauth"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/preferences"
 )
 
 var updateRouteSnapshot = flag.Bool("update-routes", false, "rewrite testdata/api_routes_*.txt")
@@ -93,5 +95,7 @@ func newRouteSnapshotListener(cfg *chconfig.Config) *APIListener {
 		insecureForTests: true,
 		apiServices:      &apiServices{config: cfg},
 		Logger:           testLog,
+		credentials:      credentials.NewService(nil, nil),
+		preferences:      preferences.NewSQLiteStore(nil, testLog),
 	}
 }

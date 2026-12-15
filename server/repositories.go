@@ -11,17 +11,21 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 )
 
 // Repositories is the storage the server runs on, one repository per data domain. Pass it in
 // ServerOpts.Repositories to replace any of them: a nil field gets the SQLite implementation in the data directory,
-// and the SQLite file of a field that is set is not opened. Every repository method keeps the tenant rules of its
+// and the SQLite file of a field that is set is not opened. The exceptions are Credentials, KnownHosts and Preferences,
+// see there. Every repository method keeps the tenant rules of its
 // interface (a ctx without a tenant is refused).
 //
 // On shutdown the server calls Close on Jobs, ClientGroups, Notifications, Library, APISessions, the Vault's current
@@ -74,4 +78,11 @@ type Repositories struct {
 	// TunnelActivityWriter stores what the tunnels of this server record (tunnel_activity.db). The file is opened
 	// when both TunnelActivity and TunnelActivityWriter are nil.
 	TunnelActivityWriter tunnelactivity.Writer
+	// Credentials stores the credentials saved for each client, KnownHosts the SSH host keys of the hosts reached
+	// through it and Preferences each user's preferences (all three in clients.db). The rows of a client must go
+	// away with it, so they belong to the same storage as Clients: with Clients injected, one that is nil stays nil
+	// and the server doesn't offer what needs it (no credentials API, no preferences API).
+	Credentials credentials.Store
+	KnownHosts  knownhosts.Store
+	Preferences preferences.Store
 }
