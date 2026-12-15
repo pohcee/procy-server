@@ -467,6 +467,61 @@ func (w *slowWriter) Write([]byte) (int, error) {
 	return 0, os.ErrDeadlineExceeded
 }
 
+// smallDisk is a device whose disk has room for some bytes. The usual server only says "failure" when it is full.
+type smallDisk struct {
+	sftp.FileCmder
+	sftp.FileWriter
+	room, used atomic.Int64
+}
+
+type smallFile struct {
+	io.WriterAt
+	d *smallDisk
+}
+
+func (d *smallDisk) Filewrite(r *sftp.Request) (io.WriterAt, error) {
+	w, err := d.FileWriter.Filewrite(r)
+	return smallFile{w, d}, err
+}
+
+func (f smallFile) WriteAt(p []byte, off int64) (int, error) {
+	if f.d.used.Add(int64(len(p))) > f.d.room.Load() {
+		return 0, sftp.ErrSSHFxFailure
+	}
+	return f.WriterAt.WriteAt(p, off)
+}
+
+func (d *smallDisk) Filecmd(r *sftp.Request) error {
+	if r.Method == "Remove" {
+		d.used.Store(0)
+	}
+	return d.FileCmder.Filecmd(r)
+}
+
+func (d *smallDisk) StatVFS(*sftp.Request) (*sftp.StatVFS, error) {
+	free := uint64(max(d.room.Load()-d.used.Load(), 0))                                      //nolint:gosec // not negative
+	return &sftp.StatVFS{Frsize: 1, Blocks: 1 << 40, Bfree: free + 5<<20, Bavail: free}, nil // a part is for root
+}
+
+func TestFullDisk(t *testing.T) {
+	disk := &smallDisk{}
+	disk.room.Store(8 << 20)
+	h := sftp.InMemHandler()
+	disk.FileCmder, disk.FileWriter = h.FileCmd, h.FilePut
+	h.FileCmd, h.FilePut = disk, disk
+	d := connect(t, func(ch ssh.Channel) { _ = sftp.NewRequestServer(ch, h).Serve() })
+
+	_, err := d.files.PrepareUpload(t.Context(), "/big", 20<<20, false)
+	requireIs(t, errDiskFull, err)
+	_, err = d.upload("/big", make([]byte, 10<<20), false)
+	requireIs(t, errDiskFull, err)
+	folder, err := d.files.List(t.Context(), "/")
+	require.NoError(t, err)
+	require.Empty(t, folder.Entries)
+	_, err = d.upload("/small", make([]byte, 1<<20), false)
+	require.NoError(t, err)
+}
+
 func TestDownloadEndsWithSession(t *testing.T) {
 	servers(t, func(t *testing.T, serve func(ssh.Channel)) {
 		d := connect(t, serve)

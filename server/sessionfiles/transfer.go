@@ -156,7 +156,8 @@ func (f *Files) PrepareUpload(ctx context.Context, p Path, size int64, overwrite
 		if !dir.IsDir() {
 			return nil, errNotFound
 		}
-		if free := c.free(path.Dir(u.target)); free >= 0 && free < size {
+		// Including what is reserved for root, who this may be.
+		if free, _ := c.space(path.Dir(u.target)); free >= 0 && free < size {
 			return nil, errDiskFull
 		}
 		return u, nil
@@ -266,11 +267,11 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 		return written, nil
 	}
 	c.kill()
+	if isStatus(err) && f.isFull(path.Dir(u.target)) { // before the unfinished file is gone
+		err = errDiskFull
+	}
 	if !inPlace && (opened || !isStatus(err)) {
 		f.remove(part)
-	}
-	if isStatus(err) && f.isFull(path.Dir(u.target)) {
-		err = errDiskFull
 	}
 	if inPlace && opened {
 		var known *Error
@@ -342,8 +343,11 @@ func (f *Files) remove(part string) {
 }
 
 func (f *Files) isFull(dir string) bool {
-	free, err := request(f.ctx, f, requestTimeout, func(c *channel) (int64, error) { return c.free(dir), nil })
-	return err == nil && free >= 0 && free < stillFreeSpace
+	available, err := request(f.ctx, f, requestTimeout, func(c *channel) (int64, error) {
+		_, available := c.space(dir)
+		return available, nil
+	})
+	return err == nil && available >= 0 && available < stillFreeSpace
 }
 
 type chunk struct {

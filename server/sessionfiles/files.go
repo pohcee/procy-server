@@ -473,15 +473,15 @@ func (f *Files) Delete(ctx context.Context, p Path) (Entry, error) {
 	})
 }
 
-// free returns how many bytes are free at p, or -1 if the device doesn't tell.
-func (c *channel) free(p string) int64 {
+// space returns the free bytes of the file system of p, and those that everyone but root may use; -1 if the device
+// doesn't tell.
+func (c *channel) space(p string) (free, available int64) {
 	if _, ok := c.HasExtension("statvfs@openssh.com"); !ok {
-		return -1
+		return -1, -1
 	}
 	s, err := c.StatVFS(p)
-	if err != nil || s.Blocks == 0 || s.Frsize == 0 || s.Bfree > (1<<63-1)/s.Frsize {
-		return -1
+	if err != nil || s.Blocks == 0 || s.Frsize == 0 || max(s.Bfree, s.Bavail) > (1<<63-1)/s.Frsize {
+		return -1, -1
 	}
-	// Including what is reserved for root, who this may be.
-	return int64(s.Bfree * s.Frsize) //nolint:gosec // checked above
+	return int64(s.Bfree * s.Frsize), int64(s.Bavail * s.Frsize) //nolint:gosec // checked above
 }
