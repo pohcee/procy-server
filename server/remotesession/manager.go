@@ -158,6 +158,8 @@ type Manager struct {
 	cancel context.CancelFunc
 	work   sync.WaitGroup // websockets and sessions
 
+	refusals refusals
+
 	mu       sync.Mutex
 	closed   bool
 	sockets  map[*socket]struct{}

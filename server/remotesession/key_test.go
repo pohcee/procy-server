@@ -116,17 +116,183 @@ func TestSecondOwnKeyWorks(t *testing.T) {
 	})
 }
 
-func TestAtMostThreeAttemptsWithKeys(t *testing.T) {
+// OpenSSH counts each connection that ends without a sign-in, and locks the device's own address out after a few.
+func TestKeysAndTheDeviceCredentialShareAConnection(t *testing.T) {
+	_, one := newPrivateKey(t, "")
+	_, two := newPrivateKey(t, "")
+	private, _ := newPrivateKey(t, "")
+	saved, savedPublic := newPrivateKey(t, "")
+	withKey := SignIn{CredentialID: 7, Username: "ubuntu", PrivateKey: saved}
+	for name, credential := range map[string]SignIn{"password": deviceSignIn, "private key": withKey} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				first, second := s.addOwnKey(3, "laptop", "", private, one), s.addOwnKey(4, "phone", "", private, two)
+				s.device.config = s.device.accounts(map[string]ssh.PublicKey{"ubuntu": savedPublic})
+				s.backend.plan.SignIns = []SignIn{keySignIn(first, "ubuntu"), keySignIn(second, "ubuntu"), credential}
+				_, ready := s.open()
+				assert.Equal(t, "Your key wasn't accepted for ubuntu. Signed in as ubuntu with the device credential.", ready["notice"])
+				assert.EqualValues(t, 7, ready["credential_id"])
+				assert.Nil(t, ready["key_id"])
+				assert.Equal(t, 1, s.device.dialed())
+				assert.Empty(t, s.backend.loads)
+				assert.Empty(t, s.backend.logins, "the username is right")
+			})
+		})
+	}
+	t.Run("a server that allows one try", func(t *testing.T) {
+		run(t, Options{}, func(s *setup) {
+			first, second := s.addOwnKey(3, "laptop", "", private, one), s.addOwnKey(4, "phone", "", private, two)
+			accounts := s.device.accounts(nil)
+			s.device.config = func() *ssh.ServerConfig {
+				c := accounts()
+				c.MaxAuthTries = 1
+				return c
+			}
+			s.backend.plan.SignIns = []SignIn{keySignIn(first, "ubuntu"), keySignIn(second, "ubuntu"), deviceSignIn}
+			_, ready := s.open()
+			assert.Equal(t, "Your key wasn't accepted for ubuntu. Signed in as ubuntu with the device credential.", ready["notice"])
+			assert.Equal(t, 2, s.device.dialed())
+		})
+	})
+	t.Run("the default credential stays the first one", func(t *testing.T) {
+		run(t, Options{}, func(s *setup) {
+			key := s.addOwnKey(3, "laptop", "", private, one)
+			s.device.config = s.device.acceptPasswords(map[string]string{"ubuntu": "right", "root": "right"})
+			s.backend.plan.SignIns = []SignIn{keySignIn(key, "root"), deviceSignIn, {CredentialID: 8, Username: "root", Password: "right"}}
+			_, ready := s.open()
+			assert.EqualValues(t, 7, ready["credential_id"])
+		})
+	})
+}
+
+// A connection with nothing but a key that was refused a moment ago would only add to the failures.
+func TestRefusedKeyIsNotTriedAgainForAWhile(t *testing.T) {
 	private, public := newPrivateKey(t, "")
+	home := t.TempDir()
 	run(t, Options{}, func(s *setup) {
 		key := s.addOwnKey(3, "laptop", "", private, public)
 		s.device.config = s.device.accounts(nil)
-		wrong := SignIn{CredentialID: 7, Username: "ubuntu", Password: "old"}
-		s.backend.plan.SignIns = []SignIn{keySignIn(key, "a"), keySignIn(key, "b"), wrong, deviceSignIn}
+		s.device.exec = shellDevice(home, "sh")
+		s.backend.plan.SignIns = []SignIn{keySignIn(key, "jason"), deviceSignIn}
+		open := func() (*browser, string, int) {
+			before := s.device.dialed()
+			p, ready := s.open()
+			notice, _ := ready["notice"].(string)
+			return p, notice, s.device.dialed() - before
+		}
+		_, notice, dials := open()
+		assert.Equal(t, "Your key wasn't accepted for jason. Signed in as ubuntu with the device credential.", notice)
+		assert.Equal(t, 2, dials)
+		_, notice, dials = open()
+		assert.Equal(t, "Your key wasn't tried: the device refused it for jason a few minutes ago. Signed in as ubuntu with the device credential.", notice)
+		assert.Equal(t, 1, dials)
+
+		// for the same account of the same device only, and not if the person chooses it
+		s.backend.plan.SignIns[0].Username = "root"
+		_, _, dials = open()
+		assert.Equal(t, 2, dials)
+		s.backend.plan.SignIns[0].Username = "jason"
+		s.backend.plan.Explicit = true
+		s.device.config = s.device.accounts(map[string]ssh.PublicKey{"jason": public})
+		_, notice, _ = open()
+		assert.Empty(t, notice)
+		s.backend.plan.Explicit = false
+		_, notice, _ = open()
+		assert.Empty(t, notice, "it works now")
+
+		s.device.config = s.device.accounts(nil)
+		open()
+		time.Sleep(refuseFor + time.Second)
+		_, notice, _ = open()
+		assert.Contains(t, notice, "wasn't accepted")
+	})
+	run(t, Options{}, func(s *setup) { // added to the device
+		key := s.addOwnKey(3, "laptop", "", private, public)
+		s.device.config = s.device.accounts(nil)
+		s.device.exec = shellDevice(home, "sh")
+		s.backend.plan = Plan{SignIns: []SignIn{keySignIn(key, "ubuntu")}}
 		p := s.page()
 		p.send(openFrame())
-		p.expectError(CodeSignInFailed)
-		assert.Equal(t, 3, s.device.dialed())
+		p.expect("auth_required")
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
+		p.expect("ready")
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		assert.Equal(t, true, p.expect("key_added")["ok"])
+		s.device.config = s.device.accounts(map[string]ssh.PublicKey{"ubuntu": public})
+		_, ready := s.open()
+		assert.Equal(t, "laptop", ready["key_name"])
+	})
+}
+
+// Keys that the device doesn't know take no attempt away, and the form always comes.
+func TestRefusedKeysAreNoAttempts(t *testing.T) {
+	private, one := newPrivateKey(t, "")
+	_, two := newPrivateKey(t, "")
+	for name, stale := range map[string][]SignIn{
+		"nothing saved":        nil,
+		"a stale password":     {{CredentialID: 7, Username: "ubuntu", Password: "old"}},
+		"three stale ones":     {{CredentialID: 7, Username: "ubuntu", Password: "a"}, {CredentialID: 8, Username: "ubuntu", Password: "b"}, {CredentialID: 9, Username: "root", Password: "c"}},
+		"for another username": {{CredentialID: 7, Username: "root", Password: "old"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				first, second := s.addOwnKey(3, "laptop", "", private, one), s.addOwnKey(4, "phone", "", private, two)
+				s.device.config = s.device.accounts(nil)
+				s.backend.plan.SignIns = append([]SignIn{keySignIn(first, "a"), keySignIn(second, "ubuntu")}, stale...)
+				p := s.page()
+				p.send(openFrame())
+				typos := maxAttempts - 1 - min(len(stale), maxAttempts-1)
+				for i := range typos {
+					p.expect("auth_required")
+					p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "typo" + string(rune('0'+i))})
+				}
+				p.expect("auth_required")
+				p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
+				p.expect("ready")
+			})
+		})
+	}
+}
+
+// Who thinks about the passphrase for so long that the server hangs up still gets the saved sign-in.
+func TestServerHangsUpBeforeTheKeyIsSkipped(t *testing.T) {
+	private, public := newPrivateKey(t, "secret phrase")
+	run(t, Options{}, func(s *setup) {
+		key := s.addOwnKey(3, "laptop", "secret phrase", private, public)
+		s.device.config = s.device.accounts(map[string]ssh.PublicKey{"ubuntu": public})
+		s.backend.plan.SignIns = []SignIn{keySignIn(key, "ubuntu"), deviceSignIn}
+		p := s.page()
+		p.send(openFrame())
+		p.expect("prompt")
+		s.device.cut()
+		time.Sleep(time.Second)
+		p.send(map[string]any{"type": "answers", "skip": true})
+		ready := p.expect("ready")
+		assert.Equal(t, "Your key was skipped. Signed in as ubuntu with the device credential.", ready["notice"])
+		assert.Equal(t, []string{"right"}, s.device.seen())
+	})
+}
+
+// The saved password is for a sign-in of its own: the second factor after a key is the person's to give.
+func TestKeyThenPasswordDoesNotGetTheSavedOne(t *testing.T) {
+	private, public := newPrivateKey(t, "")
+	run(t, Options{}, func(s *setup) {
+		key := s.addOwnKey(3, "laptop", "", private, public)
+		passwords := s.device.acceptPasswords(map[string]string{"ubuntu": "right"})().PasswordCallback
+		s.device.config = func() *ssh.ServerConfig {
+			return &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+				return nil, &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{PasswordCallback: passwords}}
+			}}
+		}
+		s.backend.plan.SignIns = []SignIn{keySignIn(key, "ubuntu"), deviceSignIn}
+		p := s.page()
+		p.send(openFrame())
+		p.expect("prompt")
+		assert.Empty(t, s.device.seen())
+		p.answer("right")
+		ready := p.expect("ready")
+		assert.Equal(t, "laptop", ready["key_name"])
+		assert.Nil(t, ready["credential_id"])
 	})
 }
 

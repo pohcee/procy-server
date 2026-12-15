@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 const (
@@ -49,8 +53,9 @@ var errReconnect = errors.New("the device closed the connection while a passphra
 // keySigner signs with a personal key. The ssh package shows the public half to the server first, so a key that the
 // server doesn't know is never decrypted, and its passphrase not asked for.
 type keySigner struct {
-	a   *attempt
-	key *Key
+	a    *attempt
+	key  *Key
+	skip *keySkipped // why it didn't sign, if another way to sign in may follow
 }
 
 func (s *keySigner) PublicKey() ssh.PublicKey { return s.key.Public }
@@ -62,7 +67,9 @@ func (s *keySigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
 func (s *keySigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	signer, err := s.a.unlock(s.key)
 	if err != nil {
-		s.a.err = err
+		if !errors.As(err, &s.skip) {
+			s.a.err = err
+		}
 		return nil, err
 	}
 	if with, ok := signer.(ssh.AlgorithmSigner); ok && algorithm != "" {
@@ -143,6 +150,47 @@ func (a *attempt) askPassphrase(key *Key, private []byte) (ssh.Signer, error) {
 		}
 	}
 	return nil, &keySkipped{why: "Your key wasn't used: the passphrase was wrong."}
+}
+
+// refuseFor is how long a personal key isn't offered again, if that would be all a connection is for.
+const refuseFor = 5 * time.Minute
+
+// refusal is a personal key that a device didn't accept for a username.
+type refusal struct {
+	tenant   tenant.ID
+	clientID string
+	target   Target
+	username string
+	key      string // its public half
+}
+
+// refusals remembers them for a while.
+type refusals struct {
+	mu    sync.Mutex
+	until map[refusal]time.Time
+}
+
+func (r *refusals) add(k refusal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(r.until, func(_ refusal, t time.Time) bool { return now.After(t) })
+	if r.until == nil {
+		r.until = map[refusal]time.Time{}
+	}
+	r.until[k] = now.Add(refuseFor)
+}
+
+func (r *refusals) has(k refusal) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return time.Now().Before(r.until[k])
+}
+
+func (r *refusals) forget(k refusal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.until, k)
 }
 
 // tell adds a sentence to what the person is told of keys that didn't work.
@@ -279,6 +327,7 @@ func (s *session) putKey(b Backend, id int64) (result, message string) {
 	if key.Login != "" && key.Login != as {
 		message += " It always signs in as " + key.Login + ": to use it as " + as + ", clear its username in your profile."
 	}
+	s.m.refusals.forget(refusal{b.Owner().Tenant, s.info.ClientID, s.info.Target, as, string(key.Public.Marshal())})
 	b.KeyAdded(s.info, *key, result == "added")
 	b.Remember(ctx, s.info.ClientID, s.info.Target, as, true)
 	return result, message

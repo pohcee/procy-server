@@ -350,8 +350,10 @@ func TestThreeAttemptsAtMost(t *testing.T) {
 		}
 		p := s.page()
 		p.send(openFrame())
-		p.expectError(CodeSignInFailed)
+		p.expect("auth_required") // the person may know better, once
 		assert.Equal(t, []string{"1", "2", "3"}, s.device.seen())
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "4"})
+		p.expectError(CodeSignInFailed)
 		assert.Empty(t, s.backend.started)
 	})
 	run(t, Options{}, func(s *setup) { // typed ones count too

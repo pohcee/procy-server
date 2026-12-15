@@ -30,6 +30,8 @@ const (
 var (
 	// errRefused means that the server didn't accept a sign-in.
 	errRefused = errors.New("sign-in refused")
+	// errSkipped means that nothing was refused: the person's keys couldn't be used, or they didn't want to.
+	errSkipped = errors.New("the keys were skipped")
 	// errDeviceGaveUp means that the server closed the connection while a person was asked.
 	errDeviceGaveUp = errors.New("the device closed the connection")
 )
@@ -232,14 +234,18 @@ type attempt struct {
 
 	// Used by the goroutine that signs in only.
 	user         string
+	offer        *offer
+	trying       *keySigner // the personal key that was offered last
+	skipped      bool       // a personal key was left out
 	password     string
-	signer       ssh.Signer
-	passwordUsed bool // given to the server, or asked for
-	sent         bool // something secret went to the server
-	refused      bool // the server accepts nothing that we have
-	prompted     bool // a person answered a question
-	retry        bool // their answers in the attempt before were refused
+	signer       ssh.Signer // of the saved private key
+	passwordUsed bool       // given to the server, or asked for
+	sent         bool       // something secret went to the server
+	refused      bool       // the server accepts nothing that we have
+	prompted     bool       // a person answered a question
+	retry        bool       // their answers in the attempt before were refused
 	rounds       int
+	passed       int    // methods that the server accepted, wanting another one
 	info         string // what the server said without a question, for the next one
 	err          error  // ends the attempt
 
@@ -297,6 +303,7 @@ func saying(message, words string) string {
 func (a *attempt) forgetSecrets() {
 	a.password = ""
 	a.signer = nil
+	a.trying = nil
 }
 
 func (a *attempt) hostKeyResult() (ssh.PublicKey, error) {
@@ -326,26 +333,99 @@ func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	return nil
 }
 
-// nextMethod chooses how to sign in next. Every method gets one try.
+// keyTried notes what became of the personal key that was offered last.
+func (a *attempt) keyTried(accepted bool) {
+	s, o := a.trying, a.offer
+	if s == nil {
+		return
+	}
+	a.trying = nil
+	if a.err != nil {
+		return // it wasn't refused; with errReconnect, it is offered again
+	}
+	si := o.keys[0]
+	o.keys = o.keys[1:]
+	switch {
+	case accepted:
+		a.use(si)
+	case s.skip != nil:
+		a.skipped = true
+		a.flow.tell(s.skip.why)
+		if s.skip.byPerson {
+			o.keys, a.flow.noKeys = nil, true
+		}
+	default:
+		o.refused = append(o.refused, si)
+	}
+}
+
+// use notes what the server accepted first.
+func (a *attempt) use(si SignIn) {
+	if !a.offer.accepted {
+		a.offer.accepted, a.offer.used = true, si
+	}
+}
+
+// closeOffer notes how the last method ended.
+func (a *attempt) closeOffer(signedIn bool) {
+	a.keyTried(signedIn)
+	switch {
+	case !signedIn:
+	case a.offer.then != nil:
+		a.use(*a.offer.then)
+	default:
+		a.use(SignIn{Username: a.user}) // the server wanted nothing
+	}
+}
+
+// nextMethod chooses how to sign in next. Every method gets one try, but publickey one for each key.
 func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+	passed := len(c.PartialSuccessMethods)
+	a.keyTried(passed > a.passed)
+	if passed > a.passed && a.offer.then != nil {
+		a.use(*a.offer.then)
+	}
+	a.passed = passed
 	if a.err != nil {
 		return nil, a.err
 	}
+	o := a.offer
 	done := func(method string) bool { return slices.Contains(c.PartialSuccessMethods, method) }
 	can := func(method string) bool {
 		return slices.Contains(c.AllowedMethods, method) && !slices.Contains(c.TriedMethods, method)
 	}
-	halfway := len(c.PartialSuccessMethods) > 0
+	halfway := passed > 0
+	if o.used.Key != nil {
+		a.password = "" // a saved one is for a sign-in of its own, and not a second factor
+	}
+	keys := slices.Contains(c.AllowedMethods, "publickey") && !done("publickey")
 	switch {
-	case a.signer != nil && can("publickey") && !done("publickey"):
+	case keys && len(o.keys) > 0:
 		a.sent = true
-		return ssh.PublicKeys(a.signer), nil
+		a.trying = &keySigner{a: a, key: o.keys[0].Key}
+		return ssh.PublicKeys(a.trying), nil
+	case o.then != nil && !o.tried && !halfway && a.conn.isClosed():
+		a.err = errReconnect // the person took too long to unlock a key, or to skip it
+		return nil, a.err
+	case keys && a.signer != nil:
+		a.sent, o.tried = true, true
+		signer := a.signer
+		a.signer = nil
+		return ssh.PublicKeys(signer), nil
 	// Before "password", since it can ask for a one-time code too. A refused key isn't followed by
 	// questions: the next sign-in is more useful.
-	case can("keyboard-interactive") && (a.signer == nil || halfway):
+	case can("keyboard-interactive") && (halfway || o.then != nil && len(o.then.PrivateKey) == 0):
+		o.tried = o.tried || !halfway
 		return ssh.KeyboardInteractive(a.answer), nil
 	case can("password") && !a.passwordUsed && (a.password != "" || halfway):
+		o.tried = o.tried || !halfway
 		return ssh.PasswordCallback(a.givePassword), nil
+	}
+	if o.then != nil {
+		o.tried = true // the server doesn't want it
+	} else if a.skipped && len(o.refused) == 0 && !halfway {
+		a.err = errSkipped
+		return nil, a.err
 	}
 	a.refused = true
 	return nil, errRefused
