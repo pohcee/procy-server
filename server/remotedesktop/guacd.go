@@ -382,6 +382,14 @@ func (c *guacConn) start(l Login, o Options, host string, port int, secret strin
 	case opcode != "ready":
 		return fmt.Errorf("unexpected answer %q", opcode)
 	}
+	// Once connected, guacd waits for the network for up to a second, although FreeRDP has often read the first picture
+	// already (guac_rdp_handle_connection in guacd 1.6). It doesn't wait if somebody has done something. This is
+	// nothing: a mouse button that doesn't exist goes down and up again, of which guacd tells the desktop nothing.
+	for _, buttons := range []string{"128", "0"} {
+		if err = c.send("mouse", "0", "0", buttons); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

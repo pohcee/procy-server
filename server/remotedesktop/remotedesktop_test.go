@@ -375,9 +375,11 @@ func TestConnect(t *testing.T) {
 		early, _ = io.ReadAll(c)
 	}
 	login := Login{Username: "anna", Domain: "CORP", Password: "pw", Fingerprint: m.Fingerprint(), NLA: true}
+	start := time.Now()
 	d, err := g.Connect(ctx, dial, login, Options{Width: 1024, Height: 700, Keyboard: "de-de-qwertz", Timezone: "Europe/Berlin"})
 	require.NoError(t, err)
 	defer d.Close()
+	assert.Less(t, time.Since(start), 900*time.Millisecond, "guacd sat on the picture")
 	assert.Empty(t, early)
 	assert.Equal(t, []string{`CORP\anna pw de-de-qwertz`}, m.Received())
 	require.Len(t, m.Requests(), 1, "only guacd got to the machine")
@@ -408,7 +410,8 @@ func TestConnect(t *testing.T) {
 	assert.True(t, human)
 	_, err = d.Write(out)
 	require.NoError(t, err)
-	assert.Eventually(t, func() bool { return len(fake.Received()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Eventually(t, func() bool { return len(fake.Received()) == 3 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, [][]string{{"mouse", "0", "0", "128"}, {"mouse", "0", "0", "0"}, {"key", "65", "1"}}, fake.Received())
 
 	fake.Send("error", "Disconnected by other connection.", "521")
 	_, _, err = d.Next()

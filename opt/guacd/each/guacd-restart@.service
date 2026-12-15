@@ -1,5 +1,7 @@
 [Unit]
 Description=Restart a guacd
+# at a shutdown, rportd stops first
+Before=rportd.service
 CollectMode=inactive-or-failed
 
 [Service]

@@ -1,5 +1,6 @@
 [Unit]
 Description=Where rportd has a guacd restarted
+Before=rportd.service
 
 [Socket]
 ListenStream=/run/guacd-restart.sock

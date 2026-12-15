@@ -248,6 +248,7 @@ type user struct {
 	c       net.Conn
 	mu      sync.Mutex
 	machine net.Conn
+	input   chan struct{} // somebody has done something
 }
 
 // Args are those of guacd 1.6 that matter.
@@ -278,7 +279,7 @@ func listenGuacd(address string) (*Guacd, error) {
 			if err != nil {
 				return
 			}
-			u := &user{c: c}
+			u := &user{c: c, input: make(chan struct{}, 1)}
 			g.mu.Lock()
 			g.conns = append(g.conns, u)
 			g.mu.Unlock()
@@ -469,6 +470,12 @@ func (g *Guacd) serve(u *user) {
 			}
 			return
 		}
+		if i[0] == "mouse" || i[0] == "key" {
+			select {
+			case u.input <- struct{}{}:
+			default:
+			}
+		}
 		if i[0] != "nop" {
 			g.mu.Lock()
 			g.received = append(g.received, i)
@@ -519,6 +526,12 @@ func (g *Guacd) desktop(u *user, p map[string]string, send func(...string)) {
 	u.mu.Lock()
 	u.machine = c
 	u.mu.Unlock()
+	// The real one now waits for the network, although it has the picture already, until a second is over or somebody
+	// has done something.
+	select {
+	case <-u.input:
+	case <-time.After(time.Second):
+	}
 	send("size", "-2", "11", "16")
 	send("size", "0", p["width"], p["height"])
 	send("sync", "1", "1")
