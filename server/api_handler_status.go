@@ -78,6 +78,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.TunnelActivity = al.tunnelActivity != nil
 	// credentials of clients, wherever the storage keeps them
 	c.Credentials = al.credentials != nil
+	c.BrowserTerminal = al.remoteSessions != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

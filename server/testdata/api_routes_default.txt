@@ -134,6 +134,7 @@ GET /api/v1/ws/commands
 GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
+GET /api/v1/ws/remote-sessions
 - /api/v1/plus
 GET /api/v1/plus/status
 - /api/v1/auth

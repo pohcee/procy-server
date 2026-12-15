@@ -150,6 +150,7 @@ GET /api/v1/ws/commands
 GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
+GET /api/v1/ws/remote-sessions
 - /api/v1/test/commands/ui
 - /api/v1/test/scripts/ui
 - /api/v1/test/uploads/ui

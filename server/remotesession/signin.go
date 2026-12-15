@@ -164,7 +164,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 			return nil, SignIn{}, &Error{CodeBadRequest, "The username is missing."}
 		}
 		if typed.Username == form.Username {
-			typed.CredentialID, typed.Label = form.CredentialID, form.Label
+			typed.CredentialID, typed.Label, typed.FirstCommand = form.CredentialID, form.Label, form.FirstCommand
 		}
 		if typed.Username == wrong.Username && typed.Password == wrong.Password {
 			// It is still wrong. This may be the second half of a double click, too.
@@ -343,7 +343,7 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 	if err = shell.Shell(); err != nil {
 		return nil, err
 	}
-	if command := strings.TrimSpace(f.plan.FirstCommand); command != "" {
+	if command := strings.TrimSpace(si.FirstCommand); command != "" {
 		s.in = []byte(strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(command) + "\r")
 		signal(s.inReady)
 	}

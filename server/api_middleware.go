@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/logger"
@@ -226,6 +227,19 @@ func (al *APIListener) checkAnyPermission(ctx context.Context, user *users.User,
 		Message:    fmt.Sprintf("user does not have %s permission", `"`+strings.Join(permissions, `" or "`)+`"`),
 		HTTPStatus: http.StatusForbidden,
 	}
+}
+
+// checkUnrestrictedTunnels refuses users whose tunnels the plus plugin restricts (to ports, schemes, ...): it judges
+// tunnel requests only, so a terminal would get around it.
+func (al *APIListener) checkUnrestrictedTunnels(ctx context.Context, user *users.User) error {
+	if !rportplus.IsPlusEnabled(al.config.PlusConfig) {
+		return nil
+	}
+	if restrictions, _ := al.userService.GetEffectiveUserExtendedPermissions(ctx, user); restrictions != nil {
+		return &remotesession.Error{Code: remotesession.CodeTargetNotAllowed,
+			Message: "Your tunnel permission is restricted, so you can't open terminals. Open a tunnel instead."}
+	}
+	return nil
 }
 
 func (al *APIListener) permissionsMiddleware(permission string) mux.MiddlewareFunc {

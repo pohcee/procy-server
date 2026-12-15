@@ -332,6 +332,7 @@ func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, e
 func (a *attempt) failure(err error) error {
 	key, hostErr := a.hostKeyResult()
 	var negotiation *ssh.AlgorithmNegotiationError
+	var known *Error // of the stream to the device, which may learn late that the target can't be reached
 	switch {
 	case a.flow.k.ctx.Err() != nil:
 		return a.flow.k.ctx.Err()
@@ -343,6 +344,8 @@ func (a *attempt) failure(err error) error {
 		return a.err
 	case !a.dog.stop():
 		return &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " did not answer in time."}
+	case errors.As(err, &known):
+		return known
 	case errors.As(err, &negotiation):
 		return &Error{CodeTargetUnreachable, "The SSH server at " + a.target +
 			" only offers outdated encryption (" + negotiation.What + "). Update it to connect."}

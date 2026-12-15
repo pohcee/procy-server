@@ -62,6 +62,7 @@ type SignIn struct {
 	Password     string
 	PrivateKey   []byte
 	Passphrase   string
+	FirstCommand string // typed into the new shell
 }
 
 // Plan is what to connect to and how.
@@ -74,7 +75,6 @@ type Plan struct {
 	Explicit         bool
 	CanSave          bool
 	CanAcceptHostKey bool
-	FirstCommand     string // typed into the new shell
 }
 
 // Info describes a session for the audit log. It holds no secrets.

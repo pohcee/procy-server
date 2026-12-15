@@ -276,6 +276,8 @@ paths:
     $ref: paths/commands_{job_id}_jobs.yaml
   /ws/commands:
     $ref: paths/ws_commands.yaml
+  /ws/remote-sessions:
+    $ref: paths/ws_remote-sessions.yaml
   /ws/scripts:
     $ref: paths/ws_scripts.yaml
   /ws/uploads:

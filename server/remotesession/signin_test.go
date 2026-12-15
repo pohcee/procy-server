@@ -18,7 +18,7 @@ func TestSignInWithSavedPassword(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		var got *terminal
 		var first size
-		s.backend.plan.FirstCommand = "tmux attach\n"
+		s.backend.plan.SignIns[0].FirstCommand = "tmux attach\n"
 		s.device.shell = func(c *terminal) {
 			got, first = c, <-c.sizes
 			echoShell(c)
@@ -353,6 +353,24 @@ func TestTypedSignInIsSavedAfterItWorked(t *testing.T) {
 	})
 }
 
+func TestFirstCommandBelongsToTheSignIn(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		s.backend.plan.SignIns = []SignIn{{Username: "deploy", Password: "x", FirstCommand: "theirs"}, {Username: "ubuntu", Password: "right", FirstCommand: "ours"}}
+		p := s.page()
+		p.send(openFrame())
+		p.expect("ready")
+		p.expectOutput("<ours>")
+		assert.NotContains(t, string(p.output), "theirs")
+
+		s.backend.plan.SignIns = []SignIn{{Username: "ubuntu", FirstCommand: "asked"}}
+		p = s.page()
+		p.send(openFrame())
+		p.expect("auth_required")
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
+		p.expectOutput("<asked>")
+	})
+}
+
 func TestUsernameOnlyCredentialAsks(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.backend.plan.SignIns = []SignIn{{CredentialID: 5, Label: "main", Username: "ubuntu"}, {CredentialID: 6, Username: "deploy", Password: "x"}}
@@ -503,6 +521,24 @@ func TestUnreachable(t *testing.T) {
 		_ = theirs.Close()
 		return ours, nil
 	}, CodeTargetUnreachable, "like an SSH server")
+}
+
+// lateError fails at the first read, as a device stream does when the device takes long to say no.
+type lateError struct{ io.ReadWriteCloser }
+
+func (lateError) Read([]byte) (int, error) {
+	return 0, &Error{CodeDeviceOffline, "The device is gone."}
+}
+func (lateError) Write(p []byte) (int, error) { return len(p), nil }
+func (lateError) Close() error                { return nil }
+
+func TestStreamThatFailsLateIsExplained(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		s.backend.dial = func(context.Context) (io.ReadWriteCloser, error) { return lateError{}, nil }
+		p := s.page()
+		p.send(openFrame())
+		assert.Equal(t, "The device is gone.", p.expectError(CodeDeviceOffline)["message"])
+	})
 }
 
 func TestOutdatedServer(t *testing.T) {

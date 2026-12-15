@@ -58,6 +58,8 @@ type Capabilities struct {
 	// Credentials: sign-in details of clients (/api/v1/clients/{client_id}/credentials, /ssh-username and
 	// /api/v1/credentials/convert-legacy). Reported only when true, unlike the older ones: missing means no.
 	Credentials bool `json:"credentials,omitempty"`
+	// BrowserTerminal: terminals on clients over the websocket /api/v1/ws/remote-sessions. Reported only when true.
+	BrowserTerminal bool `json:"browser_terminal,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

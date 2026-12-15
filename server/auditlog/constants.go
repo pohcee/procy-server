@@ -17,6 +17,9 @@ const (
 	ActionReveal = "reveal"
 	// ActionConvert: the ssh-user and ssh-pass vault entries of a client became a credential
 	ActionConvert = "convert"
+	// ActionStart and ActionEnd: a browser terminal was opened, and ended
+	ActionStart = "start"
+	ActionEnd   = "end"
 )
 
 const (
@@ -34,13 +37,15 @@ const (
 	ApplicationClientAuth       = "client.auth"
 	ApplicationClientCredential = "client.credential" //nolint:gosec
 	ApplicationClientGroup      = "client.group"
-	ApplicationClientTunnel     = "client.tunnel"
-	ApplicationClientCommand    = "client.command"
-	ApplicationClientScript     = "client.script"
-	ApplicationLibraryCommand   = "library.command"
-	ApplicationLibraryScript    = "library.script"
-	ApplicationLibraryEntry     = "library.entry"
-	ApplicationVault            = "vault"
-	ApplicationSchedule         = "schedule"
-	ApplicationUploads          = "uploads"
+	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
+	ApplicationClientRemoteSession = "client.remote_session"
+	ApplicationClientTunnel        = "client.tunnel"
+	ApplicationClientCommand       = "client.command"
+	ApplicationClientScript        = "client.script"
+	ApplicationLibraryCommand      = "library.command"
+	ApplicationLibraryScript       = "library.script"
+	ApplicationLibraryEntry        = "library.entry"
+	ApplicationVault               = "vault"
+	ApplicationSchedule            = "schedule"
+	ApplicationUploads             = "uploads"
 )

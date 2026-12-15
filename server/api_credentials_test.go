@@ -87,7 +87,7 @@ func newCredentialsAPI(t *testing.T) *credentialsAPI {
 	u := &groupUsers{
 		groups: map[string][]string{
 			"root": {users.Administrators}, "tunnels": {"tunnels"}, "vault": {"vault"}, "commands": {"commands"},
-			"ops": {"ops", "vault"},
+			"ops": {"ops", "vault"}, "vault-tunnels": {"vault", "tunnels"},
 		},
 		permissions: map[string][]string{"tunnels": {users.PermissionTunnels}, "vault": {users.PermissionVault}, "commands": {users.PermissionCommands}},
 	}

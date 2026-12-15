@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/remotesession"
 )
 
 var updateRouteSnapshot = flag.Bool("update-routes", false, "rewrite testdata/api_routes_*.txt")
@@ -96,6 +97,7 @@ func newRouteSnapshotListener(cfg *chconfig.Config) *APIListener {
 		apiServices:      &apiServices{config: cfg},
 		Logger:           testLog,
 		credentials:      credentials.NewService(nil, nil),
+		remoteSessions:   remotesession.New(remotesession.Options{}),
 		preferences:      preferences.NewSQLiteStore(nil, testLog),
 	}
 }
