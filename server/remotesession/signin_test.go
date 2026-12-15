@@ -157,6 +157,112 @@ func TestOneTimeCodeBeforeThePassword(t *testing.T) {
 	})
 }
 
+func TestOnlyAQuestionForThePasswordGetsIt(t *testing.T) {
+	for question, want := range map[string]bool{
+		"Password: ": true, "Password for jane@host:": true, "(current) UNIX password: ": true, "Passwort: ": true, "Пароль:": true, "密码：": true,
+		"Verification code: ": false, "TOTP: ": false, "Password & verification code: ": false, "One-time password (OATH) for `jane': ": false,
+		"Enter PASSCODE: ": false, "Yubikey for `jane': ": false, "Challenge: ": false, "Response: ": false, "动态密码：": false,
+		"New password: ": false, "Retype new password: ": false, "": false,
+	} {
+		assert.Equal(t, want, asksForPassword(question), question)
+	}
+	run(t, Options{}, func(s *setup) {
+		s.device.config = s.device.interactive(map[string]string{"TOTP: ": "123456"}, map[string]string{"Password: ": "right"})
+		p := s.page()
+		p.send(openFrame())
+		assert.Equal(t, []any{map[string]any{"text": "TOTP: ", "echo": false}}, p.expect("prompt")["prompts"])
+		assert.Empty(t, s.device.seen())
+		p.send(map[string]any{"type": "answers", "answers": []string{"123456"}})
+		p.expect("ready")
+		assert.Equal(t, []string{"123456", "right"}, s.device.seen())
+	})
+}
+
+// An approval on a phone happens after the answer, and a person needs longer for it than a server.
+func TestServerMayWaitForAnApproval(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		s.device.config = func() *ssh.ServerConfig {
+			return &ssh.ServerConfig{KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+				if _, err := ask("", "Pushed a request to your \x1b[1mphone\x1b[0m.", nil, nil); err != nil {
+					return nil, err
+				}
+				_, err := ask("", "", []string{"Passcode or option (1-3): "}, []bool{true})
+				time.Sleep(90 * time.Second)
+				return nil, err
+			}}
+		}
+		p := s.page()
+		p.send(openFrame())
+		assert.Equal(t, "Pushed a request to your phone.", p.expect("prompt")["instruction"])
+		p.send(map[string]any{"type": "answers", "answers": []string{"1"}})
+		p.expect("ready")
+	})
+}
+
+func TestRefusalsComeWithTheServersWords(t *testing.T) {
+	refuse := func(s *setup) func() *ssh.ServerConfig {
+		return func() *ssh.ServerConfig {
+			c := s.device.acceptPasswords(nil)()
+			c.BannerCallback = func(ssh.ConnMetadata) string { return "Closed for \x1b[31mmaintenance\x1b[0m\a.\r\nCall us.\r\n" }
+			return c
+		}
+	}
+	const said = "Closed for maintenance.\nCall us."
+	run(t, Options{}, func(s *setup) {
+		s.device.config = refuse(s)
+		p := s.page()
+		p.send(openFrame())
+		assert.Equal(t, said, p.expect("auth_required")["said"])
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "a"})
+		assert.Equal(t, said, p.expect("auth_required")["said"])
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "b"})
+		assert.Contains(t, p.expectError(CodeSignInFailed)["message"], "for ubuntu. It said: “"+said+"”")
+	})
+	run(t, Options{}, func(s *setup) { // a form before any attempt has nothing to tell
+		s.device.config = refuse(s)
+		s.backend.plan.SignIns = nil
+		p := s.page()
+		p.send(openFrame())
+		assert.NotContains(t, p.expect("auth_required"), "said")
+		p.send(map[string]any{"type": "disconnect"})
+		p.expectExit(ReasonDisconnected)
+	})
+	refused := func(greeting, want string, closed bool) { // before the sign-in starts
+		run(t, Options{}, func(s *setup) {
+			s.backend.dial = func(context.Context) (io.ReadWriteCloser, error) {
+				ours, theirs := pipe()
+				_, _ = io.WriteString(theirs, greeting)
+				theirs.out.close()
+				if closed { // nothing can be written any more either
+					theirs.in.close()
+				}
+				return ours, nil
+			}
+			p := s.page()
+			p.send(openFrame())
+			assert.Contains(t, p.expectError(CodeTargetUnreachable)["message"], want)
+		})
+	}
+	for _, closed := range []bool{false, true} {
+		refused("Not allowed at this time\r\n", "It said: “Not allowed at this time”", closed)
+		refused("SSH-2.0-OpenSSH_9.9\r\n", "The SSH server at 127.0.0.1:22 closed the connection.", closed)
+	}
+}
+
+func TestServerWithLargeGroupsOnly(t *testing.T) {
+	for _, algorithm := range []string{ssh.KeyExchangeDH16SHA512, ssh.KeyExchangeDHGEXSHA256, ssh.InsecureKeyExchangeDH14SHA1} {
+		run(t, Options{}, func(s *setup) {
+			accept := s.device.config
+			s.device.config = func() *ssh.ServerConfig {
+				c := accept()
+				c.KeyExchanges = []string{algorithm}
+				return c
+			}
+			s.open()
+		})
+	}
+}
+
 func TestPasswordMethodThenOneTimeCode(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.device.config = func() *ssh.ServerConfig {
@@ -207,8 +313,9 @@ func TestWrongOneTimeCodeTriesTheSameSignInOnceMore(t *testing.T) {
 			map[string]string{"Password: ": "right"}, map[string]string{"Code: ": "123456"})
 		p := s.page()
 		p.send(openFrame())
-		for range 2 {
-			p.expect("prompt")
+		for i := range 2 {
+			prompt := p.expect("prompt")
+			assert.Equal(t, i == 1, prompt["retry"] == true, "the second one says why it is asked again")
 			p.send(map[string]any{"type": "answers", "answers": []string{"1"}})
 		}
 		assert.Equal(t, "refused", p.expect("auth_required")["reason"])
