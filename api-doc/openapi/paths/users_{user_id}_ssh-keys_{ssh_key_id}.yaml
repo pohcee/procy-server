@@ -1,0 +1,39 @@
+delete:
+  tags:
+    - Users
+  summary: Delete an SSH key of a user (administrators)
+  operationId: UserSSHKeyDelete
+  parameters:
+    - name: user_id
+      in: path
+      description: the username
+      required: true
+      schema:
+        type: string
+    - name: ssh_key_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  responses:
+    '204':
+      description: Deleted
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such user or key
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

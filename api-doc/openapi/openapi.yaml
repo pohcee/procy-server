@@ -106,6 +106,14 @@ paths:
     $ref: paths/organization_members.yaml
   /organization/sign-in:
     $ref: paths/organization_sign-in.yaml
+  /me/ssh-keys:
+    $ref: paths/me_ssh-keys.yaml
+  /me/ssh-keys/{ssh_key_id}:
+    $ref: paths/me_ssh-keys_{ssh_key_id}.yaml
+  /users/{user_id}/ssh-keys:
+    $ref: paths/users_{user_id}_ssh-keys.yaml
+  /users/{user_id}/ssh-keys/{ssh_key_id}:
+    $ref: paths/users_{user_id}_ssh-keys_{ssh_key_id}.yaml
   /users/{user_id}/oidc-identity:
     $ref: paths/users_{user_id}_oidc-identity.yaml
   /users/{user_id}/tokens:

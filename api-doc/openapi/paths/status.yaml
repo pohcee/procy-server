@@ -137,6 +137,11 @@ get:
                         description: >-
                           Sign-in details saved per client (`/clients/{client_id}/credentials`). Reported only when
                           true, so here a missing field means not available.
+                      ssh_keys:
+                        type: boolean
+                        description: >-
+                          Personal SSH keys (`/me/ssh-keys`) that the terminal signs in with. Reported only when true, so
+                          here a missing field means not available.
                       library:
                         type: boolean
                         description: The script and command library

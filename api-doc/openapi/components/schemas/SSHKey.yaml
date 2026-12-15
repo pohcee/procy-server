@@ -1,0 +1,33 @@
+type: object
+description: A personal SSH key, without its private half
+properties:
+  id:
+    type: integer
+    format: int64
+  name:
+    type: string
+  username:
+    type: string
+    description: The username it signs in with on every device. Empty means that it depends on the device.
+  public_key:
+    type: string
+    description: The public half, as a line for `authorized_keys`
+  fingerprint:
+    type: string
+    description: SHA256 fingerprint of the public half
+  has_passphrase:
+    type: boolean
+    description: The stored key is locked with a passphrase that is asked for when the key is used
+  default:
+    type: boolean
+    description: Tried first. Someone with keys has exactly one default.
+  created_at:
+    type: string
+    format: date-time
+  updated_at:
+    type: string
+    format: date-time
+  last_used_at:
+    type: string
+    format: date-time
+    nullable: true
