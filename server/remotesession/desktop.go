@@ -149,7 +149,7 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		return nil, errRefused // can't happen with a form that insists on one
 	}
 	owner := f.b.Owner()
-	if busy := f.m.takeDesktop(owner); busy != nil {
+	if busy := f.m.takeDesktop(f.k.ctx, owner); busy != nil {
 		return nil, busy
 	}
 	defer func() {
@@ -246,13 +246,6 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 	defer unlink()
 
 	s.mu.Lock()
-	s.reconnecting++
-	defer func() {
-		s.mu.Lock()
-		s.reconnecting--
-		s.mu.Unlock()
-		signal(s.changed)
-	}()
 	before, old := s.att, s.desktop.link
 	if before != nil {
 		s.att = nil

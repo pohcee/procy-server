@@ -60,27 +60,28 @@ type session struct {
 	changed chan struct{} // the time limits must be looked at again
 	done    chan struct{} // the session has ended
 
-	mu           sync.Mutex
-	backend      Backend
-	reconnecting int // a desktop: attempts to connect again that are under way
-	generation   int // counts attached sockets, to tell backends apart
-	ring         *ring
-	att          *socket
-	pos          int64 // next byte for att
-	acked        int64 // bytes that att has received
-	pinged       int64 // position in the last ping that output caused
-	in           []byte
-	inBlocked    bool // the reader waits, so there are no acknowledgements to wait for
-	inClosed     bool
-	size         size
-	token        tokenHash
-	previous     *tokenHash // works until the browser confirms token
-	detachedAt   time.Time
-	lastTraffic  time.Time
-	lastInput    time.Time
-	ended        bool
-	reason       string
-	code         *int
+	mu          sync.Mutex
+	backend     Backend
+	returning   int       // attempts to resume that are under way; the session isn't given up then
+	triedAt     time.Time // the end of the last one
+	generation  int       // counts attached sockets, to tell backends apart
+	ring        *ring
+	att         *socket
+	pos         int64 // next byte for att
+	acked       int64 // bytes that att has received
+	pinged      int64 // position in the last ping that output caused
+	in          []byte
+	inBlocked   bool // the reader waits, so there are no acknowledgements to wait for
+	inClosed    bool
+	size        size
+	token       tokenHash
+	previous    *tokenHash // works until the browser confirms token
+	detachedAt  time.Time
+	lastTraffic time.Time
+	lastInput   time.Time
+	ended       bool
+	reason      string
+	code        *int
 }
 
 func newSession(m *Manager, b Backend, info Info, at size) *session {
@@ -312,10 +313,39 @@ func (s *session) opens(token tokenHash) bool {
 	return ok == 1
 }
 
-func (s *session) mayResume(owner Owner, token string) bool {
+// returns is true if somebody may resume the session, and keeps it until returned is called.
+func (s *session) returns(owner Owner, token string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.ended && s.owner == owner && s.opens(sha256.Sum256([]byte(token)))
+	if s.ended || s.owner != owner || !s.opens(sha256.Sum256([]byte(token))) {
+		return false
+	}
+	s.returning++
+	return true
+}
+
+func (s *session) returned() {
+	s.mu.Lock()
+	s.returning--
+	s.triedAt = time.Now()
+	s.mu.Unlock()
+	signal(s.changed)
+}
+
+// abandoned says when the session may be ended to make room for another one of owner. It returns false if it is in use.
+// s.mu is held.
+func (s *session) abandoned(owner Owner) (time.Time, bool) {
+	switch {
+	case s.ended || s.att != nil || s.returning > 0:
+		return time.Time{}, false
+	case s.desktop == nil:
+		return s.detachedAt.Add(sessionWaits), true
+	case s.owner != owner:
+		return s.detachedAt.Add(desktopWaits), true
+	case s.triedAt.After(s.detachedAt): // the tab is there, and is going to try again
+		return s.triedAt.Add(desktopWaits), true
+	}
+	return s.detachedAt.Add(ownDesktopWaits), true
 }
 
 // start attaches the first socket.
@@ -409,8 +439,13 @@ func (s *session) disconnect(k *socket) {
 
 // end ends the session. Only the first call counts. It doesn't wait for anything.
 func (s *session) end(reason string, code *int) {
+	s.endIf(func() bool { return true }, reason, code)
+}
+
+// endIf is end if ok, which is asked while s.mu is held.
+func (s *session) endIf(ok func() bool, reason string, code *int) {
 	s.mu.Lock()
-	if s.ended {
+	if s.ended || !ok() {
 		s.mu.Unlock()
 		return
 	}
@@ -483,7 +518,7 @@ func (s *session) keepTime() {
 		s.mu.Lock()
 		left := min(time.Until(s.lastTraffic.Add(s.m.o.IdleAfter)), time.Until(s.lastInput.Add(s.m.o.NoInputAfter)))
 		reason := ReasonIdle
-		if s.att == nil && s.reconnecting == 0 {
+		if s.att == nil && s.returning == 0 {
 			if resume := time.Until(s.detachedAt.Add(s.m.o.ResumeFor)); resume < left {
 				left, reason = resume, ReasonDisconnected
 			}

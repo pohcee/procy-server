@@ -159,7 +159,8 @@ Add this to `rportd.conf` and restart `rportd`:
 ```
 
 One user can have at most half of `max_sessions`, so that nobody keeps the others out. When all are in use, the
-desktop of a tab that was closed more than 30 seconds ago makes room for a new one.
+desktop of a tab that was closed more than 30 seconds ago makes room for a new one, or after 3 seconds for a new one of the
+same user.
 
 Keep `guacd` on the same machine as `rportd`: the connection between them isn't encrypted, and passwords go
 over it.

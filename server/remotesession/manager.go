@@ -266,7 +266,7 @@ func (m *Manager) open(k *socket, b Backend, o Open) {
 		k.fail(errDesktopUnavailable())
 		return
 	}
-	if err := m.reserve(owner, o.Kind); err != nil {
+	if err := m.reserve(k.ctx, owner, o.Kind); err != nil {
 		k.fail(err)
 		return
 	}
@@ -307,10 +307,11 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 	m.mu.Lock()
 	s := m.sessions[f.SessionID]
 	m.mu.Unlock()
-	if s == nil || !s.mayResume(b.Owner(), f.Token) {
+	if s == nil || !s.returns(b.Owner(), f.Token) {
 		k.fail(failed)
 		return
 	}
+	defer s.returned()
 	if err := authorize(k.ctx, b, s.info.ClientID); err != nil && !isCheckFailure(err) {
 		k.fail(failed)
 		return
@@ -347,20 +348,27 @@ func (m *Manager) explain(clientID string, err error) *Error {
 // reserve takes a place in the limit for one user, also while that user is being asked for a password. A remote
 // desktop takes its place in the server's limit only when it is opened (takeDesktop), but it is no use to ask for a
 // password before that if there is none.
-func (m *Manager) reserve(owner Owner, kind string) *Error {
+func (m *Manager) reserve(ctx context.Context, owner Owner, kind string) *Error {
 	if kind == KindRDP {
-		if err := m.takeDesktop(owner); err != nil {
+		if err := m.takeDesktop(ctx, owner); err != nil {
 			return err
 		}
 		m.leaveDesktop(owner)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.perUser[owner] >= m.o.MaxPerUser {
-		return &Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."}
+	for {
+		m.mu.Lock()
+		ok := m.perUser[owner] < m.o.MaxPerUser
+		if ok {
+			m.perUser[owner]++
+		}
+		m.mu.Unlock()
+		if ok {
+			return nil
+		}
+		if !m.makeRoom(ctx, owner, func(s *session) bool { return s.owner == owner }) {
+			return &Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."}
+		}
 	}
-	m.perUser[owner]++
-	return nil
 }
 
 func (m *Manager) giveBack(owner Owner) {
@@ -371,13 +379,20 @@ func (m *Manager) giveBack(owner Owner) {
 	}
 }
 
-// desktopWaits is how long a desktop without a browser keeps its place at least when another one needs it.
-const desktopWaits = 30 * time.Second
+// How long a session without a browser keeps its place at least when another one needs it.
+const (
+	desktopWaits = 30 * time.Second
+	// ownDesktopWaits is for the next desktop of the same user, who has probably closed the tab. It is enough for a tab
+	// that is only loaded again.
+	ownDesktopWaits = 3 * time.Second
+	// sessionWaits is for the next session of the same user if it is a terminal, where a program may be running.
+	sessionWaits = 30 * time.Second
+)
 
 // takeDesktop takes a place in the limits for desktops. One user gets half of them at most, so that nobody can keep
 // all others out. When the places are taken, the desktop whose browser has been gone for longest, such as that of a
-// closed tab, makes room.
-func (m *Manager) takeDesktop(owner Owner) *Error {
+// closed tab, makes room. If that is about to be possible, this waits for it.
+func (m *Manager) takeDesktop(ctx context.Context, owner Owner) *Error {
 	for {
 		m.mu.Lock()
 		var err *Error
@@ -403,7 +418,7 @@ func (m *Manager) takeDesktop(owner Owner) *Error {
 			m.openDesktops++
 		}
 		m.mu.Unlock()
-		if err == nil || !m.endAbandonedDesktop(rival) {
+		if err == nil || !m.makeRoom(ctx, owner, func(s *session) bool { return s.desktop != nil && rival(s.owner) }) {
 			return err
 		}
 	}
@@ -418,29 +433,52 @@ func (m *Manager) leaveDesktop(owner Owner) {
 	}
 }
 
-func (m *Manager) endAbandonedDesktop(of func(Owner) bool) bool {
+// makeRoom ends the session among those that would help whose browser has been gone for longest, if it may be ended for
+// the sake of owner. It waits for that for a moment, if needed. It returns false if there is none.
+func (m *Manager) makeRoom(ctx context.Context, owner Owner, helps func(*session) bool) bool {
 	m.mu.Lock()
-	var desktops []*session
+	var sessions []*session
 	for _, s := range m.sessions {
-		if s.desktop != nil && of(s.owner) {
-			desktops = append(desktops, s)
+		if helps(s) {
+			sessions = append(sessions, s)
 		}
 	}
 	m.mu.Unlock()
-	var oldest *session
-	since := time.Now().Add(-desktopWaits)
-	for _, s := range desktops {
+	now := time.Now()
+	var first *session
+	var since, next time.Time
+	for _, s := range sessions {
 		s.mu.Lock()
-		if s.att == nil && s.reconnecting == 0 && !s.ended && s.detachedAt.Before(since) {
-			oldest, since = s, s.detachedAt
-		}
+		at, ok := s.abandoned(owner)
+		gone := s.detachedAt
 		s.mu.Unlock()
+		switch {
+		case !ok:
+		case at.After(now):
+			if next.IsZero() || at.Before(next) {
+				next = at
+			}
+		case first == nil || gone.Before(since):
+			first, since = s, gone
+		}
 	}
-	if oldest == nil {
+	if first != nil {
+		first.endIf(func() bool { // it may have come back just now
+			at, ok := first.abandoned(owner)
+			return ok && !at.After(now)
+		}, ReasonDisconnected, nil)
+		return true
+	}
+	wait := next.Sub(now)
+	if next.IsZero() || wait > ownDesktopWaits {
 		return false
 	}
-	oldest.end(ReasonDisconnected, nil)
-	return true
+	select {
+	case <-time.After(wait + time.Millisecond):
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (m *Manager) add(s *session) bool {

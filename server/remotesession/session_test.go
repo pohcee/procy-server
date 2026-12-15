@@ -509,7 +509,7 @@ func TestLostAccessEndsTheSession(t *testing.T) {
 	})
 	run(t, Options{}, func(s *setup) { // also if the old one is being asked just then
 		asked, answer := make(chan struct{}), make(chan struct{})
-		slow := &slowBackend{fakeBackend: s.backend, asked: asked, answer: answer}
+		slow := &slowBackend{fakeBackend: s.backend, asked: asked, answer: answer, authorizeErr: errors.New("signed out")}
 		p := s.connect(slow)
 		go p.readLoop()
 		p.send(openFrame())
@@ -529,12 +529,13 @@ func TestLostAccessEndsTheSession(t *testing.T) {
 type slowBackend struct {
 	*fakeBackend
 	asked, answer chan struct{}
+	authorizeErr  error
 }
 
 func (b *slowBackend) Authorize(context.Context, string) error {
 	close(b.asked)
 	<-b.answer
-	return errors.New("signed out")
+	return b.authorizeErr
 }
 
 func TestSessionsPerUser(t *testing.T) {
@@ -557,6 +558,29 @@ func TestSessionsPerUser(t *testing.T) {
 		pages[1].send(map[string]any{"type": "disconnect"})
 		pages[1].expectExit(ReasonDisconnected)
 		s.open()
+	})
+}
+
+// The terminals of closed tabs don't keep their user from opening others until nobody can come back to them.
+func TestAbandonedSessionMakesRoom(t *testing.T) {
+	run(t, Options{MaxPerUser: 2}, func(s *setup) {
+		stays, _ := s.open()
+		p, ready := s.open()
+		p.drop()
+		time.Sleep(sessionWaits - 5*time.Second)
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions) // a program may be running in it
+
+		time.Sleep(5 * time.Second)
+		s.open()
+		p = s.page()
+		p.send(resumeFrame(ready, 0))
+		p.expectError(CodeResumeFailed)
+		stays.typed("\r")
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions) // nobody else's is ended, and none that is in use
 	})
 }
 

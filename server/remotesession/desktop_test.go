@@ -619,6 +619,78 @@ func TestDesktopLimitAndClosedTab(t *testing.T) {
 	s.resume(ready, nil).expectError(CodeResumeFailed)
 }
 
+// Somebody who closes a tab and opens another desktop doesn't wait for long, whichever limit it is.
+func TestDesktopMakesRoomForTheNextOfTheSameUser(t *testing.T) {
+	joe := Owner{testOwner.Tenant, "joe"}
+	for name, c := range map[string]struct {
+		o     Options
+		other []Owner // who has a desktop open, too
+	}{
+		"user":         {Options{MaxDesktops: 3}, []Owner{testOwner}},
+		"organization": {Options{MaxDesktops: 10, MaxDesktopsPerTenant: 2}, []Owner{testOwner}},
+		"server":       {Options{MaxDesktops: 3}, []Owner{{"another", "jim"}, {"a third", "kim"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newDesktops(t, c.o)
+			open := func(owner Owner) *browser {
+				p := s.page(&fakeBackend{records: s.backend.records, owner: owner, dial: s.dial, plan: s.backend.plan})
+				p.send(desktopFrame())
+				return p
+			}
+			var stay []*browser
+			for _, o := range c.other {
+				p := open(o)
+				p.expect("ready")
+				stay = append(stay, p)
+			}
+			closed, ready := s.open()
+			closed.drop()
+			if name != "user" {
+				open(joe).expectError(CodeServerBusy)
+			}
+			start := time.Now()
+			s.open()
+			assert.Less(t, time.Since(start), ownDesktopWaits+2*time.Second)
+			s.resume(ready, nil).expectError(CodeResumeFailed)
+			for _, p := range stay { // are still there
+				p.send(map[string]any{"type": "disconnect"})
+				p.expectExit(ReasonDisconnected)
+			}
+		})
+	}
+}
+
+// The other tab is only being loaded again, or has just tried to come back.
+func TestDesktopThatComesBackKeepsItsPlace(t *testing.T) {
+	s := newDesktops(t, Options{MaxDesktops: 3})
+	s.open()
+	p, ready := s.open()
+	p.drop()
+	slow := &slowBackend{fakeBackend: s.backend, asked: make(chan struct{}), answer: make(chan struct{})}
+	back := s.page(slow)
+	back.send(resumeFrame(ready, 0))
+	<-slow.asked
+
+	time.Sleep(ownDesktopWaits)
+	third := s.page(s.backend)
+	third.send(desktopFrame())
+	third.expectError(CodeTooManySessions)
+	s.backend.emu.Lock()
+	s.backend.credErr = errors.New("the database doesn't answer")
+	s.backend.emu.Unlock()
+	slow.authorizeErr = ErrCheckFailed
+	close(slow.answer)
+	back.expectError(CodeInternal)
+	s.backend.emu.Lock()
+	s.backend.credErr = nil
+	s.backend.emu.Unlock()
+
+	third = s.page(s.backend) // the page is going to try again
+	third.send(desktopFrame())
+	third.expectError(CodeTooManySessions)
+	s.resume(ready, nil).expect("ready")
+}
+
 func TestDesktopWithoutGuacd(t *testing.T) {
 	s := newDesktops(t, Options{})
 	s.guacd.Stop()
