@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -79,6 +80,7 @@ type ClientService interface {
 	FindTunnelByRemote(c *clientdata.Client, r *models.Remote) *clienttunnel.Tunnel
 	TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error
 	SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error
+	OpenStream(ctx context.Context, c *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error)
 }
 
 type ClientServiceProvider struct {
@@ -866,6 +868,21 @@ func (s *ClientServiceProvider) tunnelBytes(client *clientdata.Client) *metering
 	}
 	tid, _ := tenant.FromContext(client.GetContext())
 	return s.meter.Tunnel(tid, client.GetID())
+}
+
+// OpenStream connects to req's target through client (clienttunnel.OpenStream), counted and limited as the client's
+// tunnels, and recorded as a proxied connection without a tunnel.
+func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error) {
+	conn := client.GetConnection()
+	if conn == nil {
+		return nil, clienttunnel.ErrDeviceGone
+	}
+	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
+	return clienttunnel.OpenStream(ctx, conn, req, clienttunnel.StreamOptions{
+		Bytes:    s.tunnelBytes(client),
+		Rate:     s.tunnelRate(client),
+		Activity: s.tunnelActivity(client, "", remote, "").WithProtocol(tunnelactivity.ProtocolProxy),
+	})
 }
 
 func (s *ClientServiceProvider) SetTunnelHostInTunnels(on bool) {
