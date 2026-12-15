@@ -1,0 +1,91 @@
+package remotesession
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"net/http"
+	"time"
+
+	"github.com/pohcee/procy-server/server/sessionfiles"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// CodeSessionGone is the code of ErrNoSession.
+const CodeSessionGone = "ERR_CODE_SESSION_GONE"
+
+// ErrNoSession is the answer for a session that isn't here, also for one that the caller may not use: nothing can be
+// learned from it.
+var ErrNoSession = &sessionfiles.Error{Status: http.StatusNotFound, Code: CodeSessionGone,
+	Message: "This terminal session has ended, or it runs on another server. Reconnect the terminal and try again."}
+
+var errAccessLost = &sessionfiles.Error{Status: http.StatusForbidden, Message: "You don't have access to this device anymore."}
+
+// FilesAccess are the files of a session for one request. Done must be called at its end.
+type FilesAccess struct {
+	*sessionfiles.Files
+	Info  Info
+	Owner Owner
+	Done  func()
+}
+
+// Files returns the files of a session. token is the one that the page with the session has got, so another sign-in of
+// the same user can't use them.
+func (m *Manager) Files(ctx context.Context, owner Owner, sessionID, token string) (*FilesAccess, error) {
+	hash := sha256.Sum256([]byte(token))
+	return m.files(ctx, sessionID, func(s *session) bool {
+		return s.owner == owner && subtle.ConstantTimeCompare(hash[:], s.filesToken[:]) == 1
+	})
+}
+
+// FilesOfOwner is Files for a request with the id of an upload, which only somebody with the token can have got.
+func (m *Manager) FilesOfOwner(ctx context.Context, owner Owner, sessionID string) (*FilesAccess, error) {
+	return m.files(ctx, sessionID, func(s *session) bool { return s.owner == owner })
+}
+
+// FilesForTicket is Files for a request with the ticket of a download and no sign-in.
+func (m *Manager) FilesForTicket(ctx context.Context, id tenant.ID, sessionID string) (*FilesAccess, error) {
+	return m.files(ctx, sessionID, func(s *session) bool { return s.owner.Tenant == id })
+}
+
+func (m *Manager) files(ctx context.Context, sessionID string, may func(*session) bool) (*FilesAccess, error) {
+	m.mu.Lock()
+	s := m.sessions[sessionID]
+	if s == nil || m.closed {
+		m.mu.Unlock()
+		return nil, ErrNoSession
+	}
+	m.work.Add(1) // Close waits for the end of the request
+	m.mu.Unlock()
+
+	s.mu.Lock()
+	ok := !s.ended && may(s)
+	b := s.backend
+	s.mu.Unlock()
+	if !ok {
+		m.work.Done()
+		return nil, ErrNoSession
+	}
+	// As when a session is resumed. While the request runs, the session's own checks end it.
+	if err := authorize(tenant.WithID(ctx, s.owner.Tenant), b, s.info.ClientID); err != nil && !isCheckFailure(err) {
+		m.work.Done()
+		return nil, errAccessLost
+	}
+	s.usedFiles()
+	return &FilesAccess{Files: s.files, Info: s.info, Owner: s.owner, Done: m.work.Done}, nil
+}
+
+// usedFiles notes that a person did something with files, which is as good as typing.
+func (s *session) usedFiles() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastInput = time.Now()
+	s.lastTraffic = s.lastInput
+}
+
+// movedFiles notes that a transfer goes on.
+func (s *session) movedFiles() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastTraffic = time.Now()
+}
