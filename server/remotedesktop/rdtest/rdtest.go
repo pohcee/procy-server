@@ -233,6 +233,7 @@ type Guacd struct {
 
 	mu       sync.Mutex
 	args     []string
+	goodbyes int
 	received [][]string
 	conns    []*user
 	connects []map[string]string
@@ -324,6 +325,13 @@ func (g *Guacd) Connects() []map[string]string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.connects...)
+}
+
+// Goodbyes returns how many desktops were ended properly.
+func (g *Guacd) Goodbyes() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.goodbyes
 }
 
 // Received returns the instructions sent to guacd after the handshakes, without those that only keep it awake.
@@ -430,6 +438,12 @@ func (g *Guacd) serve(u *user) {
 	go g.desktop(u, p, send)
 	for {
 		if i, err = ReadInstruction(r); err != nil {
+			return
+		}
+		if i[0] == "disconnect" {
+			g.mu.Lock()
+			g.goodbyes++
+			g.mu.Unlock()
 			return
 		}
 		if i[0] != "nop" {

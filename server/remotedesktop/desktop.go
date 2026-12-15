@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,10 @@ const (
 // guacdGrace is how long guacd may take to say why the connection to the machine has ended. It doesn't always notice:
 // with an idle desktop it can go on forever.
 const guacdGrace = 2 * time.Second
+
+// goodbye is how long guacd may take to leave the machine when it is told to. Left to find out by itself that nobody is
+// there any more, it keeps the desktop's memory and a busy processor for half a minute.
+const goodbye = 2 * time.Second
 
 // Errors of Connect, besides ErrUnavailable, ErrBusy, a *StatusError and those of DialFunc.
 var (
@@ -37,6 +42,9 @@ type Desktop struct {
 	conn   *guacConn
 	cancel context.CancelFunc
 	early  [][]byte // output that came before the desktop was known to work
+
+	bridged    atomic.Bool   // guacd is connected to the machine
+	bridgeOver chan struct{} // closed when it no longer is
 
 	writeMu sync.Mutex
 	in      inputFilter
@@ -72,15 +80,21 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 	}
 
 	life, cancel := context.WithCancel(ctx)
-	d := &Desktop{conn: conn, cancel: cancel}
-	context.AfterFunc(life, func() { _ = conn.Close() })
+	line, cut := context.WithCancel(context.WithoutCancel(ctx)) // lives as long as life and the goodbye
+	d := &Desktop{conn: conn, cancel: cancel, bridgeOver: make(chan struct{})}
+	context.AfterFunc(life, func() {
+		d.sayGoodbye()
+		cut()
+		_ = conn.Close()
+	})
 	defer func() {
 		if err != nil {
 			cancel()
 		}
 	}()
 	go func() {
-		d.bridge(life, b, dial)
+		d.bridge(line, b, dial)
+		close(d.bridgeOver)
 		d.bridgeEnded(life)
 	}()
 	if err = conn.start(l, o, g.c.BridgeHost, b.port(), b.secret); err != nil {
@@ -116,6 +130,7 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 		_ = device.Close()
 	})
 	defer unlink()
+	d.bridged.Store(true)
 
 	if _, err = device.Write(request); err != nil {
 		d.deviceEnded(err)
@@ -139,6 +154,25 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 	<-over
 }
 
+// sayGoodbye tells guacd to leave, and waits until it has closed its connection to the machine.
+func (d *Desktop) sayGoodbye() {
+	if !d.bridged.Load() {
+		return
+	}
+	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye)) // for a write that is stuck
+	d.writeMu.Lock()
+	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye))
+	_, err := d.conn.Write(appendInstruction(nil, "disconnect"))
+	d.writeMu.Unlock()
+	if err != nil {
+		return
+	}
+	select {
+	case <-d.bridgeOver:
+	case <-time.After(goodbye):
+	}
+}
+
 // bridgeEnded ends the desktop if guacd doesn't.
 func (d *Desktop) bridgeEnded(ctx context.Context) {
 	select {
@@ -146,7 +180,7 @@ func (d *Desktop) bridgeEnded(ctx context.Context) {
 		d.mu.Lock()
 		d.dropped = true
 		d.mu.Unlock()
-		_ = d.conn.Close()
+		d.cancel()
 	case <-ctx.Done():
 	}
 }

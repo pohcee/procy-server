@@ -362,6 +362,7 @@ func TestConnect(t *testing.T) {
 	assert.NoError(t, d.DeviceError())
 	d.Close()
 	assert.Eventually(t, func() bool { return fake.Desktops() == 0 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, 1, fake.Goodbyes())
 }
 
 // With an idle desktop guacd doesn't always notice that the machine is gone.
