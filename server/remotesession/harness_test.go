@@ -345,6 +345,7 @@ type device struct {
 	keys   []ssh.Signer
 	shell  func(*terminal)
 	exec   func(ch ssh.Channel, command string) // nil: the server refuses commands
+	mute   bool                                 // it never answers when a second channel is opened
 	single bool                                 // one channel per connection only
 
 	mu        sync.Mutex
@@ -397,6 +398,9 @@ func (d *device) serve(conn net.Conn) {
 		open, ok := <-channels
 		if !ok {
 			break
+		}
+		if d.mute && n > 0 {
+			continue
 		}
 		if d.single && n > 0 {
 			_ = open.Reject(ssh.ResourceShortage, "no more")

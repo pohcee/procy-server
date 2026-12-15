@@ -160,7 +160,8 @@ func (f *flow) remember(username string, works bool) {
 }
 
 // addKeyScript appends a public key to authorized_keys. It is in braces so that a shell runs it as a whole or not at
-// all. %[1]s is the key's base64 text, %[2]s the quoted line.
+// all. %[1]s is the key's base64 text, %[2]s the quoted line and %[3]s the type of the key; neither text has a
+// character that grep treats as special.
 const addKeyScript = `{
 say() { printf 'procy-key:%%s\n' "$1"; exit 0; }
 umask 077
@@ -171,8 +172,10 @@ dir=$HOME/.ssh file=$HOME/.ssh/authorized_keys line=%[2]s
 [ -e "$file" ] || (: >>"$file") 2>/dev/null || say failed
 [ -r "$file" ] || say failed
 result=added
-if grep -v '^[[:space:]]*#' "$file" | grep -F -e '%[1]s' >/dev/null; then
+if grep '^[[:space:]]*%[3]s[[:space:]][[:space:]]*%[1]s' "$file" >/dev/null; then
 	result=exists
+elif grep -v '^[[:space:]]*#' "$file" | grep -F -e '%[1]s' >/dev/null; then
+	result=restricted
 else
 	end=
 	if [ -s "$file" ]; then
@@ -195,17 +198,21 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 func (k *Key) addScript() string {
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
 	kind, blob, _ := strings.Cut(line, " ")
-	return fmt.Sprintf(addKeyScript, blob, shellQuote(kind+" "+blob+" Procy"))
+	return fmt.Sprintf(addKeyScript, blob, shellQuote(kind+" "+blob+" Procy"), kind)
 }
 
-// firstBytes keeps the start of what is written to it.
-type firstBytes struct{ bytes.Buffer }
+// lastBytes keeps the end of what is written to it: a device may print a lot before the script runs, or never stop. The
+// buffer isn't embedded, as io.Copy would then use its ReadFrom, which has no limit.
+type lastBytes struct{ kept []byte }
 
-func (w *firstBytes) Write(p []byte) (int, error) {
-	if room := maxAddKeyOutput - w.Len(); room > 0 {
-		w.Buffer.Write(p[:min(room, len(p))])
+func (w *lastBytes) Write(p []byte) (int, error) {
+	n := len(p)
+	p = p[max(0, n-maxAddKeyOutput):]
+	if over := len(w.kept) + len(p) - maxAddKeyOutput; over > 0 {
+		w.kept = w.kept[:copy(w.kept, w.kept[over:])]
 	}
-	return len(p), nil
+	w.kept = append(w.kept, p...)
+	return n, nil
 }
 
 // addKey puts the public half of a personal key into authorized_keys of the account that the session is signed in to.
@@ -225,7 +232,7 @@ func (s *session) addKey(k *socket, id int64) {
 	s.m.work.Go(func() {
 		defer s.addingKey.Store(false)
 		result, message := s.putKey(b, id)
-		k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists",
+		k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists" || result == "restricted",
 			Result: result, Message: message})
 	})
 }
@@ -240,6 +247,9 @@ func (s *session) putKey(b Backend, id int64) (result, message string) {
 	as := s.info.Username
 	byHand := " Copy the public key from your profile and add it by hand."
 	out, err := s.runScript(ctx, key.addScript())
+	if errors.Is(err, errStillRunning) {
+		return "failed", "Your key was not added: the device did not answer the last time either." + byHand
+	}
 	if err != nil {
 		return "failed", "Your key was not added: the SSH server doesn't allow a second connection next to this terminal." + byHand
 	}
@@ -250,6 +260,9 @@ func (s *session) putKey(b Backend, id int64) (result, message string) {
 		message = "Your key was added for " + as + "."
 	case "exists":
 		message = "Your key is already on this device, for " + as + "."
+	case "restricted":
+		// Whoever set the options wanted them.
+		return result, "Your key is already on this device, for " + as + ", but with options that restrict it. It may not open a terminal."
 	case "failed":
 		return result, "Your key was not added: ~/.ssh/authorized_keys of " + as + " can't be changed." + byHand
 	case "home":
@@ -271,6 +284,8 @@ func (s *session) putKey(b Backend, id int64) (result, message string) {
 	return result, message
 }
 
+var errStillRunning = errors.New("the last script is still running")
+
 // runScript runs a script of sh next to the terminal and returns what it printed, nothing if it can't run. An error
 // means that there can be no second channel.
 func (s *session) runScript(ctx context.Context, script string) (string, error) {
@@ -278,8 +293,13 @@ func (s *session) runScript(ctx context.Context, script string) (string, error) 
 		printed string
 		err     error
 	}
+	// A device may never answer. Only one goroutine waits for that, until the connection ends.
+	if !s.runningScript.CompareAndSwap(false, true) {
+		return "", errStillRunning
+	}
 	over := make(chan outcome, 1)
 	go func() {
+		defer s.runningScript.Store(false)
 		ch, err := s.client.NewSession()
 		if err != nil {
 			over <- outcome{err: err}
@@ -287,11 +307,11 @@ func (s *session) runScript(ctx context.Context, script string) (string, error) 
 		}
 		defer context.AfterFunc(ctx, func() { _ = ch.Close() })()
 		defer ch.Close()
-		var out firstBytes
+		var out lastBytes
 		ch.Stdout = &out
 		ch.Stdin = strings.NewReader(script)
 		_ = ch.Run("sh -s") // what it printed tells more
-		over <- outcome{printed: out.String()}
+		over <- outcome{printed: string(out.kept)}
 	}()
 	select {
 	case o := <-over:

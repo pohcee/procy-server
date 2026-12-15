@@ -171,6 +171,34 @@ func TestKeyWithoutAUsername(t *testing.T) {
 	})
 }
 
+func TestKeyWithoutAUsernameDoesNotStopTheNext(t *testing.T) {
+	private, public := newPrivateKey(t, "")
+	_, other := newPrivateKey(t, "")
+	for name, works := range map[string]bool{"works": true, "refused": false} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				first, second := s.addOwnKey(3, "laptop", "", nil, other), s.addOwnKey(4, "phone", "", private, public)
+				accounts := map[string]ssh.PublicKey{}
+				if works {
+					accounts["root"] = public
+				}
+				s.device.config = s.device.accounts(accounts)
+				s.backend.plan.SignIns = []SignIn{keySignIn(first, ""), keySignIn(second, "root")}
+				p := s.page()
+				p.send(openFrame())
+				if works {
+					assert.Equal(t, "root", p.expect("ready")["username"])
+					return
+				}
+				ask := p.expect("auth_required")
+				assert.EqualValues(t, 3, ask["key_id"])
+				assert.Equal(t, AskRefused, ask["reason"])
+				p.send(map[string]any{"type": "cancel"})
+			})
+		})
+	}
+}
+
 func TestKeyOfSomebodyElseInTheForm(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.backend.plan.SignIns = nil
@@ -456,6 +484,69 @@ func TestAddKeyToTheDevice(t *testing.T) {
 	assert.Empty(t, rest)
 }
 
+func TestAddKeyThatIsRestrictedThere(t *testing.T) {
+	_, public := newPrivateKey(t, "")
+	home := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(home, ".ssh"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "authorized_keys"), append([]byte(`command="/bin/false" `), ssh.MarshalAuthorizedKey(public)...), 0o600))
+	run(t, Options{}, func(s *setup) {
+		s.addOwnKey(3, "laptop", "", nil, public)
+		s.device.exec = shellDevice(home, "sh")
+		p, _ := s.open()
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		f := p.expect("key_added")
+		assert.Equal(t, "restricted", f["result"])
+		assert.Contains(t, f["message"], "options that restrict it")
+		assert.NotContains(t, s.backend.logins, "+ubuntu")
+	})
+}
+
+// A shell may print more than is kept before it runs the script.
+func TestAddKeyAfterALotOfOutput(t *testing.T) {
+	_, public := newPrivateKey(t, "")
+	run(t, Options{}, func(s *setup) {
+		s.addOwnKey(3, "laptop", "", nil, public)
+		s.device.exec = func(ch ssh.Channel, _ string) {
+			_, _ = io.WriteString(ch, strings.Repeat("welcome\n", maxAddKeyOutput)+"procy-key:added\n")
+			_ = ch.Close()
+		}
+		p, _ := s.open()
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		assert.Equal(t, "added", p.expect("key_added")["result"])
+	})
+}
+
+func TestLastBytes(t *testing.T) {
+	var w lastBytes
+	_, direct := any(&w).(io.ReaderFrom)
+	assert.False(t, direct, "io.Copy would fill it without Write")
+	n, err := io.Copy(&w, io.MultiReader(strings.NewReader(strings.Repeat("x", 10<<20)), strings.NewReader("the end")))
+	require.NoError(t, err)
+	assert.EqualValues(t, 10<<20+7, n)
+	assert.Len(t, w.kept, maxAddKeyOutput)
+	assert.LessOrEqual(t, cap(w.kept), 4*maxAddKeyOutput)
+	assert.True(t, strings.HasSuffix(string(w.kept), "xthe end"))
+	for range 3 {
+		_, _ = w.Write([]byte("ab"))
+	}
+	assert.True(t, strings.HasSuffix(string(w.kept), "the endababab"))
+	assert.Len(t, w.kept, maxAddKeyOutput)
+}
+
+// Each try would leave something waiting on a device that doesn't even answer whether there can be a channel.
+func TestAddKeyToADeviceThatHangs(t *testing.T) {
+	_, public := newPrivateKey(t, "")
+	run(t, Options{}, func(s *setup) {
+		s.addOwnKey(3, "laptop", "", nil, public)
+		s.device.mute = true
+		p, _ := s.open()
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		assert.Contains(t, p.expect("key_added")["message"], "in time")
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		assert.Contains(t, p.expect("key_added")["message"], "the last time")
+	})
+}
+
 func TestAddKeyWhereItCannotWork(t *testing.T) {
 	_, public := newPrivateKey(t, "")
 	printing := func(text string) func(ssh.Channel, string) {
@@ -525,7 +616,8 @@ func TestAddKeyScript(t *testing.T) {
 			"no final newline":   {ptr(existing), existing + "\n" + added, "added", 0o600},
 			"CRLF":               {ptr(existing + "\r\n"), existing + "\r\n" + added, "added", 0o600},
 			"there already":      {ptr(line + " me@laptop"), line + " me@laptop", "exists", 0o600},
-			"there with options": {ptr(`from="10.0.0.0/8" ` + line + "\n"), `from="10.0.0.0/8" ` + line + "\n", "exists", 0o600},
+			"there with options": {ptr(`command="/bin/false" ` + line + "\n"), `command="/bin/false" ` + line + "\n", "restricted", 0o600},
+			"with and without":   {ptr(`from="10.0.0.0/8" ` + line + "\n \t" + line + "\n"), `from="10.0.0.0/8" ` + line + "\n \t" + line + "\n", "exists", 0o600},
 			"commented out":      {ptr("# " + line + "\n"), "# " + line + "\n" + added, "added", 0o600},
 			"writable by others": {ptr(existing + "\n"), existing + "\n" + added, "added", 0o666},
 		} {

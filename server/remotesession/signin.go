@@ -153,6 +153,13 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		queue[0] = SignIn{}
 		queue = queue[1:]
 		if next.Password == "" && len(next.PrivateKey) == 0 && (next.Key == nil || next.Username == "") {
+			if next.Key != nil {
+				// Nobody knows whom this key signs in as. Another one may.
+				if form.Key == nil {
+					form = next
+				}
+				continue
+			}
 			// Only a username is saved. It isn't skipped for another account.
 			form = next
 			break
