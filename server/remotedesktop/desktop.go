@@ -147,7 +147,7 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
-		_, _ = io.Copy(device, guacd)
+		_, _ = io.Copy(device, promptReader{guacd})
 		_ = device.Close() // a closed RDP client reads nothing more
 	}()
 	_, err = io.Copy(guacd, device)
