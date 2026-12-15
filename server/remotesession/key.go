@@ -230,8 +230,8 @@ func (s *session) addKey(k *socket, id int64) {
 		return
 	}
 	s.m.work.Go(func() {
-		defer s.addingKey.Store(false)
 		result, message := s.putKey(b, id)
+		s.addingKey.Store(false) // first: the answer may bring the next request
 		k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists" || result == "restricted",
 			Result: result, Message: message})
 	})
