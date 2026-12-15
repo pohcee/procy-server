@@ -38,6 +38,8 @@ type flow struct {
 	attempts int
 	refused  []string // usernames of saved sign-ins that weren't accepted
 	notice   string
+	said     string // by the server that refused the last attempt
+	retry    bool   // the next attempt repeats one with refused answers
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -126,6 +128,7 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		s, answered, err := f.try(next)
 		if errors.Is(err, errRefused) && answered && f.attempts < maxAttempts {
 			// A mistyped one-time code doesn't mean that the saved password is wrong.
+			f.retry = true
 			s, _, err = f.try(next)
 		}
 		if !errors.Is(err, errRefused) {
@@ -151,7 +154,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 	var wrong SignIn // the last one that was refused
 	for {
 		reply, err := f.k.ask(authRequiredFrame{
-			Type: "auth_required", Username: form.Username, CanSave: f.plan.CanSave, Reason: reason,
+			Type: "auth_required", Username: form.Username, CanSave: f.plan.CanSave, Reason: reason, Said: f.said,
 		}, "auth", nil)
 		if err != nil {
 			return nil, SignIn{}, err
@@ -193,8 +196,8 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 }
 
 func (f *flow) signInFailed(username string) *Error {
-	return &Error{CodeSignInFailed, "The SSH server at " + f.target.String() + " did not accept the sign-in for " +
-		username + "."}
+	return &Error{CodeSignInFailed, saying("The SSH server at "+f.target.String()+" did not accept the sign-in for "+
+		username+".", f.said)}
 }
 
 // try makes one attempt. If the host key has changed and a person accepts the new one, it connects
@@ -284,8 +287,9 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 	}()
 	a := &attempt{
 		flow: f, target: f.target.String(), ctx: ctx, dog: newWatchdog(handshakeTimeout, cancel),
-		user: si.Username, password: si.Password, signer: signer,
+		user: si.Username, password: si.Password, signer: signer, retry: f.retry,
 	}
+	f.retry = false
 	defer a.dog.stop()
 	defer a.forgetSecrets()
 
@@ -308,12 +312,15 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 	context.AfterFunc(ctx, func() { _ = a.conn.Close() })
 
 	conn, channels, requests, err := ssh.NewClientConn(a.conn, a.target, &ssh.ClientConfig{
+		Config:            ssh.Config{KeyExchanges: keyExchanges()},
 		User:              si.Username,
 		ClientVersion:     clientVersion,
 		HostKeyCallback:   a.checkHostKey,
 		HostKeyAlgorithms: hostKeyAlgorithms(f.algorithm),
 		AuthCallback:      a.nextMethod,
+		BannerCallback:    a.note,
 	})
+	f.said = a.notes()
 	if err != nil {
 		return nil, a.prompted, a.failure(err)
 	}

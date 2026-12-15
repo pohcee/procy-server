@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -18,9 +19,12 @@ import (
 const (
 	clientVersion    = "SSH-2.0-Procy"
 	handshakeTimeout = 30 * time.Second // from dialing to a shell, without the time a person takes
+	answerTimeout    = 2 * time.Minute  // after an answer: the server may wait for an approval on a phone
 	maxPromptRounds  = 12
 	maxPrompts       = 10
 	maxPromptText    = 4 << 10
+	maxSaid          = 1 << 10
+	maxGreeting      = 200
 )
 
 var (
@@ -45,6 +49,9 @@ type streamConn struct {
 	lastRead atomic.Int64
 	once     sync.Once
 	gone     chan struct{}
+
+	mu       sync.Mutex
+	greeting []byte // the first bytes, which tell what answered
 }
 
 func newStreamConn(rwc io.ReadWriteCloser) *streamConn {
@@ -57,9 +64,22 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(p)
 	if n > 0 {
 		c.lastRead.Store(time.Now().UnixNano())
+		c.mu.Lock()
+		c.greeting = append(c.greeting, p[:min(n, maxGreeting-len(c.greeting))]...)
+		c.mu.Unlock()
 	}
 	if err != nil {
 		c.once.Do(func() { close(c.gone) })
+	}
+	return n, err
+}
+
+// Write reads what is left if a server has closed the connection before saying hello: it may have
+// said why, and the ssh package doesn't look at it any more.
+func (c *streamConn) Write(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Write(p)
+	if line, _ := c.greeted(); err != nil && line == "" {
+		_, _ = c.Read(make([]byte, maxGreeting))
 	}
 	return n, err
 }
@@ -76,6 +96,16 @@ func (c *streamConn) isClosed() bool {
 	default:
 		return false
 	}
+}
+
+// greeted returns the first line that came, and whether an SSH server introduced itself. One that
+// refuses before that may say why in the line.
+func (c *streamConn) greeted() (line string, isSSH bool) {
+	c.mu.Lock()
+	text := string(c.greeting)
+	c.mu.Unlock()
+	line, _, _ = strings.Cut(text, "\n")
+	return line, strings.Contains("\n"+text, "\nSSH-")
 }
 
 // silence is how long the device has sent nothing at all.
@@ -174,6 +204,12 @@ func hostKeyAlgorithms(remembered string) []string {
 	return plain
 }
 
+// keyExchanges are all that the ssh package considers secure, and the one insecure one it offers by
+// default. Without this, hardened servers with only the larger groups would be refused.
+func keyExchanges() []string {
+	return append(ssh.SupportedAlgorithms().KeyExchanges, ssh.InsecureKeyExchangeDH14SHA1)
+}
+
 // parseKey reads a private key, which the Backend has already checked when it was saved.
 func parseKey(key []byte, passphrase string) (ssh.Signer, error) {
 	signer, err := ssh.ParsePrivateKey(key)
@@ -202,13 +238,60 @@ type attempt struct {
 	sent         bool // something secret went to the server
 	refused      bool // the server accepts nothing that we have
 	prompted     bool // a person answered a question
+	retry        bool // their answers in the attempt before were refused
 	rounds       int
-	err          error // ends the attempt
+	info         string // what the server said without a question, for the next one
+	err          error  // ends the attempt
 
 	// The host key is checked by a goroutine of the ssh package, also later, when keys are renewed.
 	mu      sync.Mutex
 	key     ssh.PublicKey // accepted for this connection
 	hostErr error
+	said    string // the server's banners and notices
+}
+
+// note keeps what the server says besides questions: often the reason for a refusal, such as an
+// expired account or maintenance.
+func (a *attempt) note(text string) error {
+	if text = plainText(text); text == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !strings.Contains(a.said, text) {
+		a.said = shorten(strings.TrimSpace(a.said+"\n"+text), maxSaid)
+	}
+	return nil
+}
+
+func (a *attempt) notes() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.said
+}
+
+var escapeSequence = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|.)")
+
+// plainText removes what only a terminal understands.
+func plainText(s string) string {
+	s = escapeSequence.ReplaceAllString(strings.ToValidUTF8(s, ""), "")
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r != '\n' && !unicode.IsPrint(r) {
+			if r == '\t' {
+				return ' '
+			}
+			return -1
+		}
+		return r
+	}, s))
+}
+
+// saying appends the server's own words to a message for the person.
+func saying(message, words string) string {
+	if words = plainText(words); words == "" {
+		return message
+	}
+	return message + " It said: “" + words + "”"
 }
 
 func (a *attempt) forgetSecrets() {
@@ -281,8 +364,19 @@ func (a *attempt) givePassword() (string, error) {
 	return answers[0], nil
 }
 
-// A prompt for a one-time code must reach the person even if it comes before the password's.
-var codePrompt = regexp.MustCompile(`(?i)\b(code|passcode|otp|one[- ]?time|token|pin|verification|authenticator)\b`)
+// The password is given without asking only to a question for a password, in the languages of common
+// servers. Any other question, such as for a one-time code, must reach the person, also if it comes
+// before the password's: an answer that is wrong can use up the attempt, or lock the account.
+var (
+	passwordPrompt = regexp.MustCompile(`(?i)password|passwort|kennwort|passphrase|mot de passe|contraseña|senha|palavra-passe|` +
+		`wachtwoord|lösenord|adgangskode|passord|salasana|hasło|heslo|jelszó|parola|parolă|şifre|пароль|密码|密碼|口令|パスワード|암호|비밀번호`)
+	otherPrompt = regexp.MustCompile(`(?i)\b(code|passcode|one[- ]?time|token|pin|verification|authenticator|2fa|mfa|duo|` +
+		`dynamic|new|retype|repeat|again)\b|otp|einmal|动态|動態|验证码|驗證碼|ワンタイム|일회용`)
+)
+
+func asksForPassword(question string) bool {
+	return passwordPrompt.MatchString(question) && !otherPrompt.MatchString(question)
+}
 
 // answer is the keyboard-interactive challenge.
 func (a *attempt) answer(name, instruction string, questions []string, echos []bool) ([]string, error) {
@@ -291,23 +385,26 @@ func (a *attempt) answer(name, instruction string, questions []string, echos []b
 		a.err = errRefused
 		return nil, a.err
 	}
+	text := plainText(name + "\n" + instruction)
 	if len(questions) == 0 {
-		return nil, nil
+		a.info = strings.TrimSpace(a.info + "\n" + text)
+		return nil, a.note(text)
 	}
-	if len(questions) == 1 && !echos[0] && a.password != "" && !a.passwordUsed && !codePrompt.MatchString(questions[0]) {
+	if len(questions) == 1 && !echos[0] && a.password != "" && !a.passwordUsed && asksForPassword(questions[0]) {
 		a.passwordUsed, a.sent = true, true
 		return []string{a.password}, nil
 	}
 	prompts := make([]promptQuestion, len(questions))
 	for i := range questions {
-		prompts[i] = promptQuestion{Text: shorten(questions[i]), Echo: echos[i]}
+		prompts[i] = promptQuestion{Text: shorten(questions[i], maxPromptText), Echo: echos[i]}
 	}
-	return a.ask(shorten(strings.TrimSpace(name+"\n"+instruction)), prompts)
+	text, a.info = strings.TrimSpace(a.info+"\n"+text), ""
+	return a.ask(shorten(text, maxPromptText), prompts)
 }
 
-func shorten(s string) string {
-	if len(s) > maxPromptText {
-		s = s[:maxPromptText]
+func shorten(s string, limit int) string {
+	if len(s) > limit {
+		s = s[:limit]
 	}
 	return strings.ToValidUTF8(s, "")
 }
@@ -315,8 +412,9 @@ func shorten(s string) string {
 // ask lets a person answer the server's questions.
 func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, error) {
 	a.dog.pause()
-	defer a.dog.resume(handshakeTimeout)
-	f, err := a.flow.k.ask(promptFrame{Type: "prompt", Instruction: instruction, Prompts: prompts}, "answers", a.conn.gone)
+	defer a.dog.resume(answerTimeout)
+	f, err := a.flow.k.ask(promptFrame{Type: "prompt", Instruction: instruction, Prompts: prompts, Retry: a.retry}, "answers", a.conn.gone)
+	a.retry = false
 	if err == nil && len(f.Answers) != len(prompts) {
 		err = errNotUnderstood()
 	}
@@ -331,6 +429,7 @@ func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, e
 // failure explains why the connection didn't come about.
 func (a *attempt) failure(err error) error {
 	key, hostErr := a.hostKeyResult()
+	greeting, isSSH := a.conn.greeted()
 	var negotiation *ssh.AlgorithmNegotiationError
 	var known *Error // of the stream to the device, which may learn late that the target can't be reached
 	switch {
@@ -349,11 +448,11 @@ func (a *attempt) failure(err error) error {
 	case errors.As(err, &negotiation):
 		return &Error{CodeTargetUnreachable, "The SSH server at " + a.target +
 			" only offers outdated encryption (" + negotiation.What + "). Update it to connect."}
-	case key == nil:
-		return &Error{CodeTargetUnreachable, "Nothing at " + a.target +
-			" answered like an SSH server. Check that an SSH server is running there."}
+	case key == nil && !isSSH:
+		return &Error{CodeTargetUnreachable, saying("Nothing at "+a.target+
+			" answered like an SSH server. Check that an SSH server is running there.", greeting)}
 	case a.sent || a.refused:
 		return errRefused
 	}
-	return &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " closed the connection."}
+	return &Error{CodeTargetUnreachable, saying("The SSH server at "+a.target+" closed the connection.", a.notes())}
 }

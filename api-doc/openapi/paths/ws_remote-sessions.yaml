@@ -21,9 +21,10 @@ get:
 
     Frames from the server:
       * `status` (`stage`: `connecting`, `signing_in`)
-      * `auth_required` (`username`, `can_save`, `reason`: `none_saved`, `refused`, `vault_locked`)
-      * `prompt` (`instruction`, `prompts`: list of `text` and `echo`): questions of the SSH server, such as a
-        one-time code
+      * `auth_required` (`username`, `can_save`, `reason`: `none_saved`, `refused`, `vault_locked`; `said`: what the
+        SSH server gave as a notice when it refused)
+      * `prompt` (`instruction`, `prompts`: list of `text` and `echo`; `retry` is true if the answers before were
+        refused): questions of the SSH server, such as a one-time code
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
         `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end` was printed before.

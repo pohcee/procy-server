@@ -113,6 +113,7 @@ type authRequiredFrame struct {
 	Username string `json:"username"`
 	CanSave  bool   `json:"can_save"`
 	Reason   string `json:"reason"`
+	Said     string `json:"said,omitempty"` // by the SSH server, when it refused
 }
 
 type promptQuestion struct {
@@ -124,6 +125,7 @@ type promptFrame struct {
 	Type        string           `json:"type"`
 	Instruction string           `json:"instruction"`
 	Prompts     []promptQuestion `json:"prompts"`
+	Retry       bool             `json:"retry,omitempty"` // the answers before were refused
 }
 
 type hostKeyChangedFrame struct {

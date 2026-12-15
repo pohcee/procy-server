@@ -14,6 +14,9 @@ Open the device and click **Terminal**. The session opens in a new browser tab, 
 phone. If the device has a saved credential you are signed in right away. Otherwise Procy asks for a username and
 password, and offers **Save to this device** if you have the `vault` permission.
 
+If the SSH server asks for more, such as a one-time code or a new password in place of an expired one, Procy shows its
+question. A saved password is only given as the answer to a question for the password.
+
 The menu next to the button has **Other connection…** for another port, another username, or another machine on the
 device's network.
 
@@ -21,6 +24,9 @@ device's network.
 [permissions](/docs/hosted/permissions-model/)). **The device needs** a running SSH server. On Windows that is the
 optional feature "OpenSSH Server". The Procy client must allow the connection: its `tunnel_allowed` setting applies to
 terminals as it does to tunnels.
+
+Very old SSH servers, such as those that only know `diffie-hellman-group1-sha1` or CBC ciphers, are refused because
+their encryption can be broken. Update them, or reach them from another machine.
 
 ## Credentials
 
