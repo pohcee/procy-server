@@ -82,8 +82,8 @@ A session ends when:
 * nothing changed on the screen and nobody did anything for 30 minutes, or you did nothing for 12 hours;
 * the server restarts, or the device goes offline.
 
-Terminals and remote desktops count together: each user can have 10 open. The server has a limit for remote desktops, too.
-When it is reached, Procy says that the server is busy. A desktop whose tab was closed makes room for a new one after 30
+Terminals and remote desktops count together: each user can have 10 open. The server has a limit for remote desktops, too,
+and one user or organization gets only a part of it. When it is reached, Procy says so. A desktop whose tab was closed makes room for a new one after 30
 seconds then.
 
 ## Is it really that machine?
@@ -112,6 +112,10 @@ turned it off. Procy insists on it for Windows and for machines behind a device,
 Procy accepts that for a Linux device. For another machine, or a Windows without NLA, allow it in the credential (**Allow a
 machine without NLA**) or in **Other connection…**. Turning on NLA is better.
 
+Without NLA, Procy can't see whether a password that you typed was right. If you save it and it was wrong, the desktop asks
+for it again: change it on the device's **Meta-data** tab. For the same reason such a password never replaces one that is
+saved already.
+
 Machines that offer only the old RDP encryption, without TLS, are refused.
 
 {{< hint type=tip >}}
@@ -134,5 +138,10 @@ your IP address.
 | No network level authentication | Turn on NLA on the machine, or see above. |
 | The wrong characters | The keyboard in the settings must be the layout of the remote desktop. |
 | The server is busy | The server's limit of remote desktops is reached. Try again later, or ask who runs it. |
+
+### What isn't supported
+
+Machines that send the connection on to another machine or ask for a second one: farms with a connection broker, and the
+remote login of GNOME (`gnome-remote-desktop`). Open the final machine directly, or use an app of your own.
 
 To use an app of your own instead, choose **Open in my remote desktop app** in the device's menu.

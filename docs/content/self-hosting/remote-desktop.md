@@ -38,6 +38,7 @@ table inet guacd_fence {
   chain output {
     type filter hook output priority filter; policy accept;
     meta skuid 4822 jump guacd
+    oifname "lo" ip daddr 127.0.0.1 tcp dport 31000-31099 ct state new meta skuid != 4822 reject with tcp reset
   }
   chain guacd {
     ct state established accept
@@ -70,8 +71,25 @@ systemctl daemon-reload
 systemctl enable --now guacd-fence
 ```
 
-`PartOf` loads it again when `nftables.service` is restarted, which on Debian removes all rules first. If another tool
-on your server replaces all rules, such as your own `nft flush ruleset`, include the file there too.
+`nftables.service` removes all rules when it starts or reloads. Let it load the fence again, with
+`systemctl edit nftables`:
+
+```ini
+[Service]
+ExecStartPost=-/usr/sbin/nft -f /etc/guacd.nft
+ExecReload=-/usr/sbin/nft -f /etc/guacd.nft
+```
+
+If another tool on your server replaces all rules, such as your own `nft flush ruleset`, include the file there too.
+
+`guacd` runs a process for each desktop, all as the same user. Keep them out of each other's memory, where the passwords are:
+
+```shell
+echo 'kernel.yama.ptrace_scope = 1' > /etc/sysctl.d/60-guacd.conf
+sysctl -p /etc/sysctl.d/60-guacd.conf
+```
+
+Many distributions have this value already, but Debian doesn't. Leave a higher one as it is (`sysctl kernel.yama.ptrace_scope`).
 
 ## 2. Install guacd
 
@@ -87,7 +105,8 @@ docker run -d --name guacd --restart unless-stopped \
 ```
 
 Use it as it is: `--network host` with `--user 4822:4822` is what the fence applies to, and `-b 127.0.0.1` keeps others from
-connecting to it. Don't publish the port with `-p`.
+connecting to it. Don't publish the port with `-p`. With rootless Docker or user namespaces (`userns-remap`), the fence
+doesn't apply, because the user ID is another one on the server.
 
 ### As a package
 
@@ -97,6 +116,8 @@ missing, so use Docker there.
 ```shell
 dnf install epel-release
 dnf install guacd libguac-client-rdp
+groupadd --system --gid 4822 procy-guacd
+useradd --system --uid 4822 --gid 4822 --no-create-home --shell /sbin/nologin procy-guacd
 ```
 
 Give it the user ID of the fence and take away what it doesn't need, with `systemctl edit guacd`:
@@ -130,7 +151,12 @@ Add this to `rportd.conf` and restart `rportd`:
   bridge_ports = "31000-31099"
   ## how many desktops may be open at once, of all users
   max_sessions = 10
+  ## how many of them one organization may have; without it, all
+  # max_sessions_per_organization = 5
 ```
+
+One user can have at most half of `max_sessions`, so that nobody keeps the others out. When all are in use, the
+desktop of a tab that was closed more than 30 seconds ago makes room for a new one.
 
 Keep `guacd` on the same machine as `rportd`: the connection between them isn't encrypted, and passwords go
 over it.
@@ -151,11 +177,13 @@ setpriv --reuid 4822 --regid 4822 --clear-groups curl -m 3 https://example.com
 setpriv --reuid 4822 --regid 4822 --clear-groups curl -m 3 http://127.0.0.1:3000   # the address of your Procy API
 ```
 
+Try it again after `systemctl reload nftables`.
+
 ## Memory
 
 A desktop of 1920 × 1080 needs about 80 MB: 75 MB in `guacd` and 5 MB in `rportd`, measured with `xrdp`. Windows may use
-up to 100 MB more, because it keeps pictures at the other end to send them only once. So plan 200 MB for each, and more for
-larger screens. `max_sessions` times that is what `guacd` needs; its memory limit above should match.
+up to 100 MB more, because it keeps pictures at the other end to send them only once. So plan 200 MB for each. The largest
+desktop, 3840 × 2160, needs about 260 MB with `xrdp`; plan 400 MB if your users have such screens. `max_sessions` times that is what `guacd` needs; its memory limit above should match.
 
 A desktop where little moves needs hardly any CPU. One that shows a full-screen video uses a whole CPU core or more. Give
 `guacd` a limit (`--cpus 1.5`, or `CPUQuota=150%` for the package) on a small server that also serves your devices.
