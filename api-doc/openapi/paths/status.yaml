@@ -137,6 +137,14 @@ get:
                         description: >-
                           Sign-in details saved per client (`/clients/{client_id}/credentials`). Reported only when
                           true, so here a missing field means not available.
+                      browser_terminal:
+                        type: boolean
+                        description: Terminals over the web socket `/ws/remote-sessions`. Reported only when true.
+                      remote_desktop:
+                        type: boolean
+                        description: >-
+                          Remote desktops over the web socket `/ws/remote-sessions` (`kind` `rdp`). Reported only when
+                          true: the server is set up for them and its guacd answers.
                       library:
                         type: boolean
                         description: The script and command library

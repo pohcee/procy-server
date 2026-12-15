@@ -1,0 +1,17 @@
+#!/usr/sbin/nft -f
+# What guacd may connect to: rportd's listeners for desktops ([remote_desktop] bridge_ports in rportd.conf), and
+# nothing else on this machine or elsewhere. 4822 is the user ID that guacd runs as. Loading it again replaces it.
+table inet guacd_fence
+delete table inet guacd_fence
+table inet guacd_fence {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid 4822 jump guacd
+  }
+  chain guacd {
+    # answers to rportd, which connects to guacd
+    ct state established accept
+    oifname "lo" ip daddr 127.0.0.1 tcp dport 31000-31099 accept
+    counter reject
+  }
+}
