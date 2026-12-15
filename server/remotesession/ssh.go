@@ -32,6 +32,8 @@ var (
 	errRefused = errors.New("sign-in refused")
 	// errSkipped means that nothing was refused: the person's keys couldn't be used, or they didn't want to.
 	errSkipped = errors.New("the keys were skipped")
+	// errHungUp means that the server closed the connection before it had seen all that was to be offered.
+	errHungUp = errors.New("the server hung up")
 	// errDeviceGaveUp means that the server closed the connection while a person was asked.
 	errDeviceGaveUp = errors.New("the device closed the connection")
 )
@@ -49,6 +51,7 @@ func (h *hostKeyChanged) Error() string { return "the host key has changed" }
 type streamConn struct {
 	io.ReadWriteCloser
 	lastRead atomic.Int64
+	received atomic.Int64 // bytes
 	once     sync.Once
 	gone     chan struct{}
 
@@ -66,6 +69,7 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(p)
 	if n > 0 {
 		c.lastRead.Store(time.Now().UnixNano())
+		c.received.Add(int64(n))
 		c.mu.Lock()
 		c.greeting = append(c.greeting, p[:min(n, maxGreeting-len(c.greeting))]...)
 		c.mu.Unlock()
@@ -236,7 +240,9 @@ type attempt struct {
 	user         string
 	offer        *offer
 	trying       *keySigner // the personal key that was offered last
+	offeredAt    int64      // what the server had sent before that, in bytes
 	skipped      bool       // a personal key was left out
+	counted      bool       // its end was counted as a failure already
 	password     string
 	signer       ssh.Signer // of the saved private key
 	passwordUsed bool       // given to the server, or asked for
@@ -333,8 +339,8 @@ func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	return nil
 }
 
-// keyTried notes what became of the personal key that was offered last.
-func (a *attempt) keyTried(accepted bool) {
+// keyTried notes what became of the personal key that was offered last. answered is false if the server said nothing.
+func (a *attempt) keyTried(accepted, answered bool) {
 	s, o := a.trying, a.offer
 	if s == nil {
 		return
@@ -354,10 +360,20 @@ func (a *attempt) keyTried(accepted bool) {
 		if s.skip.byPerson {
 			o.keys, a.flow.noKeys = nil, true
 		}
+	case !answered:
+		a.flow.tell("Your key wasn't used: the device closed the connection.")
 	default:
 		o.refused = append(o.refused, si)
 	}
 }
+
+// silent reports whether the connection ended without an answer to what was offered last.
+func (a *attempt) silent() bool { return a.conn.isClosed() && a.conn.received.Load() == a.offeredAt }
+
+// disconnectRefusal is the text of the ssh package for a server that ends the connection because there were too many tries, or
+// nothing is left to try: the reasons SSH_DISCONNECT_PROTOCOL_ERROR, which OpenSSH gives, and
+// SSH_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE. Its type isn't exported.
+var disconnectRefusal = regexp.MustCompile(`ssh: disconnect, reason (2|14):`)
 
 // use notes what the server accepted first.
 func (a *attempt) use(si SignIn) {
@@ -367,8 +383,9 @@ func (a *attempt) use(si SignIn) {
 }
 
 // closeOffer notes how the last method ended.
-func (a *attempt) closeOffer(signedIn bool) {
-	a.keyTried(signedIn)
+func (a *attempt) closeOffer(err error) {
+	signedIn := err == nil
+	a.keyTried(signedIn, !signedIn && disconnectRefusal.MatchString(err.Error()))
 	switch {
 	case !signedIn:
 	case a.offer.then != nil:
@@ -381,7 +398,8 @@ func (a *attempt) closeOffer(signedIn bool) {
 // nextMethod chooses how to sign in next. Every method gets one try, but publickey one for each key.
 func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 	passed := len(c.PartialSuccessMethods)
-	a.keyTried(passed > a.passed)
+	silent := a.trying != nil && a.trying.skip == nil && a.silent()
+	a.keyTried(passed > a.passed, !silent)
 	if passed > a.passed && a.offer.then != nil {
 		a.use(*a.offer.then)
 	}
@@ -399,14 +417,25 @@ func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		a.password = "" // a saved one is for a sign-in of its own, and not a second factor
 	}
 	keys := slices.Contains(c.AllowedMethods, "publickey") && !done("publickey")
+	if !halfway && a.conn.isClosed() && (len(o.keys) > 0 || o.then != nil && !o.tried) {
+		a.err = errHungUp
+		if a.skipped && !silent {
+			a.err = errReconnect // the person took too long
+		}
+		return nil, a.err
+	}
+	if silent {
+		a.err = errHungUp
+		return nil, a.err
+	}
+	if !keys || len(o.keys) == 0 {
+		a.flow.giveTurn()
+	}
 	switch {
 	case keys && len(o.keys) > 0:
 		a.sent = true
-		a.trying = &keySigner{a: a, key: o.keys[0].Key}
+		a.trying, a.offeredAt = &keySigner{a: a, key: o.keys[0].Key}, a.conn.received.Load()
 		return ssh.PublicKeys(a.trying), nil
-	case o.then != nil && !o.tried && !halfway && a.conn.isClosed():
-		a.err = errReconnect // the person took too long to unlock a key, or to skip it
-		return nil, a.err
 	case keys && a.signer != nil:
 		a.sent, o.tried = true, true
 		signer := a.signer
@@ -421,11 +450,15 @@ func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		o.tried = o.tried || !halfway
 		return ssh.PasswordCallback(a.givePassword), nil
 	}
-	if o.then != nil {
-		o.tried = true // the server doesn't want it
-	} else if a.skipped && len(o.refused) == 0 && !halfway {
+	switch {
+	case o.then != nil:
+		// The server doesn't want it. After a key, it wasn't for it.
+		o.tried = o.tried || o.used.Key == nil
+	case a.skipped && len(o.refused) == 0 && !halfway:
 		a.err = errSkipped
 		return nil, a.err
+	case !halfway:
+		o.refused, o.keys = append(o.refused, o.keys...), nil // the server takes no keys
 	}
 	a.refused = true
 	return nil, errRefused

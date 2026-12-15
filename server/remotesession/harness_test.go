@@ -353,6 +353,7 @@ type device struct {
 	users     []string
 	conns     []io.Closer
 	dials     int
+	failed    int // connections that ended without a sign-in
 }
 
 func (d *device) note(user, password string) {
@@ -374,6 +375,13 @@ func (d *device) dialed() int {
 	return d.dials
 }
 
+// closed is how many connections ended without a sign-in.
+func (d *device) closed() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.failed
+}
+
 // cut breaks all connections.
 func (d *device) cut() {
 	d.mu.Lock()
@@ -391,6 +399,9 @@ func (d *device) serve(conn net.Conn) {
 	}
 	c, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
+		d.mu.Lock()
+		d.failed++
+		d.mu.Unlock()
 		return
 	}
 	go ssh.DiscardRequests(requests)

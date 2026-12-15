@@ -158,7 +158,9 @@ type Manager struct {
 	cancel context.CancelFunc
 	work   sync.WaitGroup // websockets and sessions
 
-	refusals refusals
+	refusals keyMemory // personal keys that were refused
+	known    keyMemory // personal keys that were accepted, so that their passphrase can be asked for without a connection
+	turns    turns
 
 	mu       sync.Mutex
 	closed   bool

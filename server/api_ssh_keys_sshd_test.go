@@ -24,8 +24,9 @@ import (
 )
 
 // startOpenSSH runs a real sshd with default settings, for the user of the test only, and returns its address and a
-// private key that it accepts. The test is skipped without one that locks out addresses (9.8 and newer).
-func startOpenSSH(t *testing.T) (addr, username, private string) {
+// private key that it accepts. options are more lines for its configuration, and allow adds a line to authorized_keys.
+// The test is skipped without one that locks out addresses (9.8 and newer).
+func startOpenSSH(t *testing.T, options string) (addr, username, private string, allow func(line string)) {
 	t.Helper()
 	path, err := exec.LookPath("sshd")
 	if err != nil {
@@ -65,8 +66,9 @@ func startOpenSSH(t *testing.T) (addr, username, private string) {
 	addr = l.Addr().String()
 	require.NoError(t, l.Close())
 	_, port, _ := net.SplitHostPort(addr)
-	config := write("config", fmt.Sprintf("ListenAddress 127.0.0.1\nPort %s\nHostKey %s\nAuthorizedKeysFile %s\nStrictModes no\nPidFile none\n",
-		port, write("host", string(pem.EncodeToMemory(block))), write("authorized", string(ssh.MarshalAuthorizedKey(authorized)))))
+	keys := write("authorized", string(ssh.MarshalAuthorizedKey(authorized)))
+	config := write("config", fmt.Sprintf("ListenAddress 127.0.0.1\nPort %s\nHostKey %s\nAuthorizedKeysFile %s\nStrictModes no\nPidFile none\n%s\n",
+		port, write("host", string(pem.EncodeToMemory(block))), keys, options))
 	cmd := exec.Command(path, "-D", "-e", "-f", config) //nolint:gosec // a test
 	log, err := os.Create(filepath.Join(dir, "log"))
 	require.NoError(t, err)
@@ -88,14 +90,20 @@ func startOpenSSH(t *testing.T) (addr, username, private string) {
 		}
 		return err == nil
 	}, 10*time.Second, 20*time.Millisecond)
-	return addr, me.Username, string(pem.EncodeToMemory(mine))
+	return addr, me.Username, string(pem.EncodeToMemory(mine)), func(line string) {
+		f, err := os.OpenFile(keys, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		defer f.Close()
+		_, err = f.WriteString(line + "\n")
+		require.NoError(t, err)
+	}
 }
 
 // OpenSSH locks out an address after some failed sign-ins, which here is the device's own: everybody's terminals.
 func TestOwnKeysDoNotLockTheDeviceOut(t *testing.T) {
-	for name, login := range map[string]string{"for the same username": "", "for another username": "somebody-else"} {
+	for name, login := range map[string]string{"for the same username": "", "for another username": "root"} {
 		t.Run(name, func(t *testing.T) {
-			addr, username, private := startOpenSSH(t)
+			addr, username, private, _ := startOpenSSH(t, "")
 			a := newSSHKeysAPI(t)
 			a.device.addr = addr
 			a.create("vault", "c1", credentials.Input{Type: credentials.TypeSSH, Username: username, SecretKind: credentials.SecretPrivateKey, PrivateKey: private})
@@ -115,5 +123,110 @@ func TestOwnKeysDoNotLockTheDeviceOut(t *testing.T) {
 				assert.Equal(t, username, f["username"])
 			}
 		})
+	}
+}
+
+// sshdAPI is the API with a device on which a real sshd runs, and a credential for that.
+func sshdAPI(t *testing.T, options string) (a *sshKeysAPI, username string, allow func(line string)) {
+	addr, username, private, allow := startOpenSSH(t, options)
+	a = newSSHKeysAPI(t)
+	a.device.addr = addr
+	a.create("vault", "c1", credentials.Input{Type: credentials.TypeSSH, Username: username, SecretKind: credentials.SecretPrivateKey, PrivateKey: private})
+	return a, username, allow
+}
+
+// openTab opens a terminal and returns the first frame of these types.
+func (a *sshKeysAPI) openTab(token string, types ...string) (*page, map[string]any) {
+	p, status := a.dial("", token)
+	require.Equal(a.t, http.StatusSwitchingProtocols, status)
+	p.send(openC1())
+	return p, p.next("", append(types, "error", "auth_required", "ready")...)
+}
+
+// A server that allows so few tries that the keys use them up hangs up before it has seen the credential.
+func TestServerWithFewTriesDoesNotLockTheDeviceOut(t *testing.T) {
+	for keys := 1; keys <= 2; keys++ {
+		t.Run(strconv.Itoa(keys), func(t *testing.T) {
+			a, username, _ := sshdAPI(t, "MaxAuthTries "+strconv.Itoa(keys))
+			for i := range keys {
+				a.addKey("tunnels", "key "+strconv.Itoa(i), "long enough")
+			}
+			token, _ := a.login("tunnels")
+			for range 8 {
+				_, f := a.openTab(token)
+				require.Equal(t, "ready", f["type"], f)
+				assert.Equal(t, username, f["username"])
+			}
+		})
+	}
+}
+
+// Several terminals at once, each with a key for an account that doesn't know it.
+func TestTerminalsAtOnceDoNotLockTheDeviceOut(t *testing.T) {
+	for name, users := range map[string][]string{
+		"one user":      {"tunnels", "tunnels", "tunnels", "tunnels", "tunnels"},
+		"several users": {"tunnels", "root", "vault-tunnels"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, username, _ := sshdAPI(t, "")
+			tokens := map[string]string{}
+			for _, u := range users {
+				if tokens[u] == "" {
+					for i := range 2 {
+						a.setLogin(u, a.addKey(u, "key "+strconv.Itoa(i), "long enough"), []string{"root", "daemon"}[i]) // sshd counts less for unknown ones
+					}
+					tokens[u], _ = a.login(u)
+				}
+			}
+			var pages []*page
+			for _, u := range users {
+				p, status := a.dial("", tokens[u])
+				require.Equal(t, http.StatusSwitchingProtocols, status)
+				pages = append(pages, p)
+			}
+			for _, p := range pages {
+				p.send(openC1())
+			}
+			for _, p := range pages {
+				f := p.next("", "ready", "error", "auth_required")
+				require.Equal(t, "ready", f["type"], f)
+				assert.Equal(t, username, f["username"])
+			}
+			_, f := a.openTab(tokens[users[0]])
+			require.Equal(t, "ready", f["type"], f)
+		})
+	}
+}
+
+// A passphrase that nobody types for longer than LoginGraceTime. It takes more than two minutes.
+func TestForgottenPassphraseQuestionsDoNotLockTheDeviceOut(t *testing.T) {
+	if os.Getenv("RPORT_TEST_SLOW") == "" {
+		t.Skip("slow: set RPORT_TEST_SLOW=1")
+	}
+	a, username, allow := sshdAPI(t, "")
+	var pages []*page
+	for _, u := range []string{"tunnels", "root"} {
+		k := a.addKey(u, "key", "long enough")
+		allow(k.PublicKey)
+		token, _ := a.login(u)
+		for range 2 {
+			p, f := a.openTab(token, "prompt")
+			require.Equal(t, "prompt", f["type"], f)
+			pages = append(pages, p)
+		}
+	}
+	for range 13 {
+		time.Sleep(10 * time.Second)
+		for _, p := range pages { // or the server would take them for gone
+			p.send(map[string]any{"type": "ping"})
+			p.next("", "pong")
+		}
+	}
+	for _, p := range pages {
+		p.send(map[string]any{"type": "answers", "answers": []string{"long enough"}})
+		f := p.next("", "ready", "error", "auth_required")
+		require.Equal(t, "ready", f["type"], f)
+		assert.Equal(t, username, f["username"])
+		assert.Equal(t, "key", f["key_name"])
 	}
 }

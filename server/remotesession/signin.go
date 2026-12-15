@@ -48,6 +48,8 @@ type flow struct {
 	noKeys     bool                 // they did
 	asking     bool                 // the form was shown
 	keyTrouble []string             // sentences about keys that didn't work
+	turn       func()               // gives back the turn at the server, nil without one
+	waitUntil  time.Time            // for turns
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -227,12 +229,6 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		o := offerOf(next)
 		if !f.plan.Explicit {
 			queue = o.share(queue)
-			if o.onlyKeys() && f.refusedBefore(o) {
-				if form.Username == "" {
-					form.Username = next.Username
-				}
-				continue
-			}
 		}
 		s, answered, err := f.try(o)
 		if errors.Is(err, errRefused) && answered && f.attempts < maxAttempts {
@@ -250,6 +246,11 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		}
 		if form.Username == "" {
 			form.Username = next.Username
+		}
+		if o.used.Key != nil && o.then != nil && !o.tried {
+			// The key was only the first factor. What is saved may do without the second.
+			f.tell("Your key was accepted for " + o.username + ", but what the device asked for after it was not.")
+			queue = slices.Insert(queue, 0, *o.then)
 		}
 		if errors.Is(err, errSkipped) {
 			continue
@@ -270,40 +271,126 @@ func (f *flow) signIn() (*session, SignIn, error) {
 	return f.askForSignIn(form, reason)
 }
 
-// refusedBefore takes the personal keys from o that the device refused for this username a short while ago, and reports
-// whether none is left. Nothing else would come of the connection than another failure.
-func (f *flow) refusedBefore(o *offer) bool {
-	o.keys = slices.DeleteFunc(o.keys, func(si SignIn) bool {
-		if !f.m.refusals.has(f.refusal(o.username, si.Key)) {
-			return false
-		}
-		f.tell("Your key wasn't tried: the device refused it for " + o.username + " a few minutes ago.")
-		return true
-	})
-	return len(o.keys) == 0
+func (f *flow) place() place { return place{f.b.Owner().Tenant, f.open.ClientID, f.target} }
+
+func (f *flow) keyAt(username string, k *Key) keyAt {
+	return keyAt{f.place(), username, string(k.Public.Marshal())}
 }
 
-func (f *flow) refusal(username string, k *Key) refusal {
-	return refusal{f.b.Owner().Tenant, f.open.ClientID, f.target, username, string(k.Public.Marshal())}
+// hangsUp stands for a server in refusals: it closed a connection before it had seen the saved sign-in, so it allows
+// few tries, and offering keys in front of that may cost a failure.
+func (f *flow) hangsUp() keyAt { return keyAt{place: f.place()} }
+
+func (f *flow) giveTurn() {
+	if f.turn != nil {
+		f.turn()
+		f.turn = nil
+	}
 }
 
-// settle tells the person, and remembers, what became of the personal keys of o. err is how the connection ended.
-func (f *flow) settle(o *offer, err error) {
-	refused := o.refused
-	if errors.Is(err, errRefused) && !o.accepted && !o.tried {
-		refused = append(refused, o.keys...) // the server took no keys, or not that many
+// prepareKeys takes the personal keys from o that had better not be offered now: OpenSSH would lock everybody out
+// after some more failures. It may wait until others have tried theirs. A key that the person has chosen is always
+// offered.
+func (f *flow) prepareKeys(o *offer) error {
+	byHand := f.plan.Explicit || f.asking
+	for len(o.keys) > 0 {
+		if !byHand {
+			o.keys = slices.DeleteFunc(o.keys, func(si SignIn) bool {
+				if !f.m.refusals.has(f.keyAt(o.username, si.Key)) {
+					return false
+				}
+				f.tell("Your key wasn't tried: the device refused it for " + o.username + " a few minutes ago.")
+				return true
+			})
+		}
+		i := slices.IndexFunc(o.keys, func(si SignIn) bool { return f.m.known.has(f.keyAt(o.username, si.Key)) })
+		if i >= 0 {
+			f.giveTurn()
+			key := o.keys[i].Key
+			if !key.HasPassphrase || f.unlocked[key.ID] != nil {
+				return nil
+			}
+			// No connection has to wait for the passphrase.
+			_, err := f.unlock(f.k.ctx, key)
+			var skip *keySkipped
+			switch {
+			case err == nil:
+				return nil
+			case !errors.As(err, &skip):
+				return err
+			}
+			f.tell(skip.why)
+			o.keys = slices.Delete(o.keys, i, i+1)
+			if skip.byPerson {
+				o.keys, f.noKeys = nil, true
+			}
+			continue
+		}
+		if byHand || len(o.keys) == 0 {
+			break
+		}
+		if f.turn == nil {
+			if f.waitUntil.IsZero() {
+				f.waitUntil = time.Now().Add(turnTimeout)
+			}
+			ctx, cancel := context.WithDeadline(f.k.ctx, f.waitUntil)
+			turn, err := f.m.turns.wait(ctx, f.place())
+			cancel()
+			switch {
+			case f.k.ctx.Err() != nil:
+				if turn != nil {
+					turn()
+				}
+				return f.k.ctx.Err()
+			case err != nil:
+				f.tell("Your key wasn't tried: others are signing in on this device.")
+				o.keys = nil
+			default:
+				f.turn = turn
+			}
+			continue // the others may have learned something
+		}
+		if (o.onlyKeys() || f.m.refusals.has(f.hangsUp())) && !f.m.turns.mayFail(f.place()) {
+			f.tell("Your key wasn't tried: too many sign-ins have just failed on this device.")
+			o.keys = nil
+		}
+		break
 	}
-	for _, si := range refused {
-		f.tell("Your key wasn't accepted for " + o.username + ".")
-		if o.onlyKeys() && errors.Is(err, errRefused) {
-			f.m.refusals.add(f.refusal(o.username, si.Key))
+	if len(o.keys) > 0 {
+		return nil
+	}
+	f.giveTurn()
+	if o.then == nil {
+		return errSkipped
+	}
+	return nil
+}
+
+// learn remembers what became of the personal keys of o. hungUp is true if the server closed the connection before it
+// had seen the rest.
+func (f *flow) learn(o *offer, hungUp bool, err error) {
+	for _, si := range o.refused {
+		k := f.keyAt(o.username, si.Key)
+		f.m.known.forget(k)
+		if hungUp || o.onlyKeys() && errors.Is(err, errRefused) {
+			f.m.refusals.add(k)
 		}
 	}
-	if len(refused) > 0 && errors.Is(err, errRefused) {
-		f.remember(o.username, false)
+	if hungUp {
+		f.m.refusals.add(f.hangsUp())
 	}
 	if err == nil && o.used.Key != nil {
-		f.m.refusals.forget(f.refusal(o.username, o.used.Key))
+		f.m.refusals.forget(f.keyAt(o.username, o.used.Key))
+	}
+}
+
+// settle tells the person what became of the personal keys of o. err is how the connection ended.
+func (f *flow) settle(o *offer, err error) {
+	for range o.refused {
+		f.tell("Your key wasn't accepted for " + o.username + ".")
+	}
+	if len(o.refused) > 0 && errors.Is(err, errRefused) {
+		f.remember(o.username, false)
 	}
 	o.refused = nil
 }
@@ -407,6 +494,10 @@ func (f *flow) try(o *offer) (s *session, answered bool, err error) {
 		}
 		f.settle(o, err)
 	}()
+	defer f.giveTurn()
+	if err = f.prepareKeys(o); err != nil {
+		return nil, false, err
+	}
 	s, answered, err = f.connectOnce(o)
 	var changed *hostKeyChanged
 	if !errors.As(err, &changed) {
@@ -479,9 +570,16 @@ func (f *flow) connectOnce(o *offer) (s *session, answered bool, err error) {
 	if errors.Is(err, errReconnect) {
 		err = errRefused
 	}
-	if errors.Is(err, errRefused) && !o.accepted && !o.tried && o.then != nil {
-		o.refused, o.keys = append(o.refused, o.keys...), nil
+	failed := errors.Is(err, errRefused) || errors.Is(err, errHungUp)
+	hungUp := failed && !o.accepted && !o.tried && o.then != nil
+	f.learn(o, hungUp, err)
+	f.giveTurn()
+	if hungUp {
+		o.keys = nil
 		s, answered, err = f.connect(o)
+	}
+	if errors.Is(err, errHungUp) {
+		err = errRefused
 	}
 	return s, answered, err
 }
@@ -544,8 +642,11 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		BannerCallback:    a.note,
 	})
 	f.said = a.notes()
-	a.closeOffer(err == nil)
+	a.closeOffer(err)
 	if err != nil {
+		if key, _ := a.hostKeyResult(); key != nil && !a.counted {
+			f.m.turns.fail(f.place())
+		}
 		return nil, a.prompted, a.failure(err)
 	}
 	si := o.used

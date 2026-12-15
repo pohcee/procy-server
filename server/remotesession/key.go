@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-
-	"github.com/pohcee/procy-server/share/tenant"
 )
 
 const (
@@ -65,10 +63,14 @@ func (s *keySigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
 }
 
 func (s *keySigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
-	signer, err := s.a.unlock(s.key)
+	a := s.a
+	a.flow.m.known.add(a.flow.keyAt(a.user, s.key))
+	a.flow.giveTurn()
+	signer, err := a.unlock(s.key)
+	a.offeredAt = a.conn.received.Load()
 	if err != nil {
 		if !errors.As(err, &s.skip) {
-			s.a.err = err
+			a.err = err
 		}
 		return nil, err
 	}
@@ -83,16 +85,15 @@ func (a *attempt) unlock(key *Key) (ssh.Signer, error) {
 	f := a.flow
 	signer := f.unlocked[key.ID]
 	if signer == nil {
-		ctx, cancel := context.WithTimeout(a.ctx, storeTimeout)
-		private, err := f.b.LoadKey(ctx, key.ID)
-		cancel()
+		a.dog.pause()
+		keep := a.hangUpLater()
+		var err error
+		signer, err = f.unlock(a.ctx, key)
+		keep()
+		a.dog.resume(handshakeTimeout)
 		if err != nil {
-			return nil, skipped(err)
-		}
-		if signer, err = a.askPassphrase(key, private); err != nil {
 			return nil, err
 		}
-		f.unlocked[key.ID] = signer
 		if a.conn.isClosed() {
 			return nil, errReconnect
 		}
@@ -106,6 +107,55 @@ func (a *attempt) unlock(key *Key) (ssh.Signer, error) {
 	return signer, nil
 }
 
+// A connection isn't kept open for longer while a person thinks about a passphrase. Closing it counts as a failed
+// sign-in, so that waits a little if there were others, but being thrown out by the server would count twice.
+const (
+	hangUpAfter    = time.Minute
+	hangUpAtLatest = 100 * time.Second
+)
+
+// hangUpLater closes the connection after a while, unless the function that it returns is called before.
+func (a *attempt) hangUpLater() (keep func()) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	over := make(chan struct{})
+	opened := time.Now()
+	go func() {
+		defer close(over)
+		for wait := hangUpAfter; ; wait = time.Second {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if a.conn.isClosed() {
+				return
+			}
+			if t := &a.flow.m.turns; t.mayFail(a.flow.place()) || time.Since(opened) >= hangUpAtLatest {
+				t.fail(a.flow.place())
+				a.counted = true
+				_ = a.conn.Close()
+				return
+			}
+		}
+	}()
+	return func() { cancel(); <-over }
+}
+
+// unlock opens the private half of key, with the help of the person if it is locked, until they are signed in.
+func (f *flow) unlock(ctx context.Context, key *Key) (ssh.Signer, error) {
+	load, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	private, err := f.b.LoadKey(load, key.ID)
+	if err != nil {
+		return nil, skipped(err)
+	}
+	signer, err := f.askPassphrase(key, private)
+	if err == nil {
+		f.unlocked[key.ID] = signer
+	}
+	return signer, err
+}
+
 func skipped(err error) error {
 	var known *KeyError
 	if errors.As(err, &known) {
@@ -115,23 +165,21 @@ func skipped(err error) error {
 }
 
 // askPassphrase opens a private key, with the help of the person if it is locked.
-func (a *attempt) askPassphrase(key *Key, private []byte) (ssh.Signer, error) {
+func (f *flow) askPassphrase(key *Key, private []byte) (ssh.Signer, error) {
 	unusable := &keySkipped{why: "Your key wasn't used: it can't be read. Delete it and add it again."}
 	if !key.HasPassphrase {
 		signer, err := ssh.ParsePrivateKey(private)
 		if err != nil || !bytes.Equal(signer.PublicKey().Marshal(), key.Public.Marshal()) {
-			a.flow.m.log.Errorf("SSH key %d can't be read", key.ID)
+			f.m.log.Errorf("SSH key %d can't be read", key.ID)
 			return nil, unusable
 		}
 		return signer, nil
 	}
-	a.dog.pause()
-	defer a.dog.resume(handshakeTimeout)
 	for try := range maxPassphraseTries {
 		// The server may hang up meanwhile. That isn't a reason to take the question away.
-		reply, err := a.flow.k.ask(promptFrame{
+		reply, err := f.k.ask(promptFrame{
 			Type: "prompt", Prompts: []promptQuestion{{Text: "Passphrase for your key “" + key.Name + "”:"}},
-			KeyID: key.ID, CanSkip: a.flow.canSkip, Wrong: try > 0,
+			KeyID: key.ID, CanSkip: f.canSkip, Wrong: try > 0,
 		}, "answers", nil)
 		switch {
 		case err != nil:
@@ -152,42 +200,41 @@ func (a *attempt) askPassphrase(key *Key, private []byte) (ssh.Signer, error) {
 	return nil, &keySkipped{why: "Your key wasn't used: the passphrase was wrong."}
 }
 
-// refuseFor is how long a personal key isn't offered again, if that would be all a connection is for.
+// refuseFor is how long a personal key isn't offered again after it made a connection fail, and how long it is
+// remembered that a server knows one.
 const refuseFor = 5 * time.Minute
 
-// refusal is a personal key that a device didn't accept for a username.
-type refusal struct {
-	tenant   tenant.ID
-	clientID string
-	target   Target
+// keyAt is a personal key for a username at a server.
+type keyAt struct {
+	place
 	username string
 	key      string // its public half
 }
 
-// refusals remembers them for a while.
-type refusals struct {
+// keyMemory remembers them for a while.
+type keyMemory struct {
 	mu    sync.Mutex
-	until map[refusal]time.Time
+	until map[keyAt]time.Time
 }
 
-func (r *refusals) add(k refusal) {
+func (r *keyMemory) add(k keyAt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
-	maps.DeleteFunc(r.until, func(_ refusal, t time.Time) bool { return now.After(t) })
+	maps.DeleteFunc(r.until, func(_ keyAt, t time.Time) bool { return now.After(t) })
 	if r.until == nil {
-		r.until = map[refusal]time.Time{}
+		r.until = map[keyAt]time.Time{}
 	}
 	r.until[k] = now.Add(refuseFor)
 }
 
-func (r *refusals) has(k refusal) bool {
+func (r *keyMemory) has(k keyAt) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return time.Now().Before(r.until[k])
 }
 
-func (r *refusals) forget(k refusal) {
+func (r *keyMemory) forget(k keyAt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.until, k)
@@ -333,7 +380,7 @@ func (s *session) putKey(b Backend, id int64) (result, message string) {
 	if key.Login != "" && key.Login != as {
 		message += " It always signs in as " + key.Login + ": to use it as " + as + ", clear its username in your profile."
 	}
-	s.m.refusals.forget(refusal{b.Owner().Tenant, s.info.ClientID, s.info.Target, as, string(key.Public.Marshal())})
+	s.m.refusals.forget(keyAt{place{b.Owner().Tenant, s.info.ClientID, s.info.Target}, as, string(key.Public.Marshal())})
 	b.KeyAdded(s.info, *key, result == "added")
 	b.Remember(ctx, s.info.ClientID, s.info.Target, as, true)
 	return result, message
