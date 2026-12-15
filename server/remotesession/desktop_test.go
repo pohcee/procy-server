@@ -581,6 +581,19 @@ func TestDesktopResumedWithOneInstance(t *testing.T) {
 	assert.Len(t, manager.Restarts(), 2)
 }
 
+// The instances aren't restarted for a server that stops: the next one does that.
+func TestDesktopsEndWithTheServer(t *testing.T) {
+	manager, addresses := rdtest.NewInstances(t, 1)
+	g := remotedesktop.New(remotedesktop.Config{Instances: []remotedesktop.Instance{{Address: addresses[0]}},
+		RestartSocket: manager.Socket, BridgeHost: "127.0.0.1"})
+	s := newDesktops(t, Options{Guacd: g, MaxDesktops: 1})
+	p, _ := s.open()
+	s.m.Close()
+	p.expectExit(ReasonServerStopping)
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, manager.Restarts(), 1)
+}
+
 func TestSavedWithoutNLA(t *testing.T) {
 	s := newDesktops(t, Options{})
 	s.machine.OfferNLA(false)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/remotedesktop/rdtest"
+	"github.com/pohcee/procy-server/share/logger"
 )
 
 func portOf(address string) string {
@@ -147,6 +150,44 @@ func TestInstancesThatCantBeRestarted(t *testing.T) {
 	g := New(Config{Instances: []Instance{{Address: "127.0.0.1:1"}}, RestartSocket: t.TempDir() + "/none"})
 	defer g.Close()
 	assert.False(t, g.Available(ctx))
+}
+
+// At the first start, the service manager may still be setting the instances up. That isn't an error, and neither is
+// what goes wrong because this server stops.
+func TestInstancesAndTheLog(t *testing.T) {
+	path := t.TempDir() + "/log"
+	output := logger.NewLogOutput(path)
+	require.NoError(t, output.Start())
+	t.Cleanup(output.Shutdown)
+	logged := func(text string) func() bool {
+		return func() bool {
+			log, err := os.ReadFile(path)
+			return err == nil && strings.Contains(string(log), text)
+		}
+	}
+	manager, addresses := rdtest.NewInstances(t, 1)
+	later := t.TempDir() + "/restart.sock"
+	g := New(Config{Instances: []Instance{{Address: addresses[0]}}, RestartSocket: later, BridgeHost: "127.0.0.1",
+		Log: logger.NewLogger("test", output, logger.LogLevelDebug), retryEvery: 10 * time.Millisecond})
+	require.Eventually(t, logged("isn't there yet"), 5*time.Second, time.Millisecond)
+	require.NoError(t, os.Symlink(manager.Socket, later))
+	require.Eventually(t, func() bool { return g.Available(context.Background()) }, 5*time.Second, 5*time.Millisecond)
+	assert.False(t, logged("error")())
+
+	release := manager.Hold()
+	l, err := g.lease(context.Background())
+	require.NoError(t, err)
+	l.release()
+	time.Sleep(50 * time.Millisecond) // it is being restarted
+	g.Close()
+	release()
+	time.Sleep(50 * time.Millisecond)
+	assert.False(t, logged("error")())
+
+	g = New(Config{Instances: []Instance{{Address: addresses[0]}}, RestartSocket: t.TempDir(), BridgeHost: "127.0.0.1",
+		Log: logger.NewLogger("test", output, logger.LogLevelDebug)})
+	defer g.Close()
+	assert.Eventually(t, logged("can't be used"), 5*time.Second, 5*time.Millisecond)
 }
 
 // One that died while it waited for a desktop is found, and restarted.

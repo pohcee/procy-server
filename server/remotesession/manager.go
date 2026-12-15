@@ -497,7 +497,7 @@ func (m *Manager) forget(s *session) {
 	delete(m.sessions, s.info.SessionID)
 }
 
-// Close ends every session with server_stopping, and refuses new ones. It returns when all have
+// Close ends every session with server_stopping, and refuses new ones. It also closes the Guacd. It returns when all have
 // ended, or after a few seconds.
 func (m *Manager) Close() {
 	m.mu.Lock()
@@ -512,6 +512,9 @@ func (m *Manager) Close() {
 	}
 	m.mu.Unlock()
 
+	if m.o.Guacd != nil {
+		m.o.Guacd.Close() // first: no instance has to be restarted for the desktops that end now
+	}
 	for _, s := range sessions {
 		s.end(ReasonServerStopping, nil)
 	}

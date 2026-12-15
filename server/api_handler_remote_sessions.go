@@ -60,12 +60,7 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 
 		MaxDesktopsPerTenant: desktops.MaxSessionsPerOrganization,
 	})
-	context.AfterFunc(ctx, func() {
-		al.remoteSessions.Close()
-		if al.guacd != nil {
-			al.guacd.Close()
-		}
-	})
+	context.AfterFunc(ctx, al.remoteSessions.Close)
 }
 
 // CloseRemoteSessions ends the browser terminals. It must run while the audit log, the storage and the connections to

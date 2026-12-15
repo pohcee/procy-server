@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pohcee/procy-server/share/logger"
 )
 
 // guacd has one process that accepts connections, and starts another one for each desktop. Those inherit everything
@@ -36,6 +39,9 @@ const (
 	readyEvery   = 20 * time.Millisecond
 	// leaseTimeout is how long a desktop waits for an instance: all may be restarting.
 	leaseTimeout = 15 * time.Second
+	// setUpFor is how long after the start the service manager's socket may be missing: on a new machine the instances
+	// may be installed while this server runs already.
+	setUpFor = 5 * time.Minute
 )
 
 // Instance is a guacd for one desktop at a time.
@@ -57,6 +63,8 @@ type slot struct {
 	state slotState
 	known bool // renewed or failed once
 	works bool
+
+	waiting, reported bool // what the log says about it
 }
 
 // lease is the right to open one desktop.
@@ -70,7 +78,8 @@ type lease struct {
 type pool struct {
 	ctx     context.Context
 	renewed func(ctx context.Context, i Instance) error
-	log     func(format string, args ...any)
+	log     *logger.Logger
+	since   time.Time
 
 	retryEvery time.Duration
 
@@ -94,9 +103,7 @@ func (p *pool) renew(s *slot) {
 			return
 		}
 		p.mu.Lock()
-		if err != nil && (!s.known || s.works) {
-			p.log("remote desktops: guacd at %s can't be used: %v", s.Address, err)
-		}
+		p.report(s, err)
 		s.known, s.works = true, err == nil
 		if err == nil {
 			s.state = slotFresh
@@ -111,6 +118,26 @@ func (p *pool) renew(s *slot) {
 		case <-p.ctx.Done():
 			return
 		}
+	}
+}
+
+// report logs when an instance begins or stops to be useless. p.mu is held.
+func (p *pool) report(s *slot, err error) {
+	switch {
+	case err == nil:
+		if s.reported {
+			p.log.Infof("remote desktops: guacd at %s can be used again", s.Address)
+		}
+		s.waiting, s.reported = false, false
+	case s.reported:
+	case errors.Is(err, fs.ErrNotExist) && time.Since(p.since) < setUpFor:
+		if !s.waiting {
+			p.log.Infof("remote desktops: guacd at %s isn't there yet: %v", s.Address, err)
+		}
+		s.waiting = true
+	default:
+		p.log.Errorf("remote desktops: guacd at %s can't be used: %v", s.Address, err)
+		s.reported = true
 	}
 }
 
