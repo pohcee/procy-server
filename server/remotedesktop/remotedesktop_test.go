@@ -364,6 +364,23 @@ func TestConnect(t *testing.T) {
 	assert.Eventually(t, func() bool { return fake.Desktops() == 0 }, 5*time.Second, 5*time.Millisecond)
 }
 
+// With an idle desktop guacd doesn't always notice that the machine is gone.
+func TestMachineGoneUnnoticed(t *testing.T) {
+	g, fake, m, dial := newPair(t)
+	fake.Deaf.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	d, err := g.Connect(ctx, dial, Login{Username: "anna", Password: "pw", Fingerprint: m.Fingerprint(), NLA: true}, Options{})
+	require.NoError(t, err)
+	defer d.Close()
+	m.Drop()
+	for err == nil {
+		_, _, err = d.Next()
+	}
+	require.ErrorIs(t, err, ErrDropped)
+	assert.NoError(t, ctx.Err())
+}
+
 func TestConnectFailures(t *testing.T) {
 	g, fake, m, dial := newPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

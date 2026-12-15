@@ -16,6 +16,10 @@ const (
 	signInTimeout = 60 * time.Second
 )
 
+// guacdGrace is how long guacd may take to say why the connection to the machine has ended. It doesn't always notice:
+// with an idle desktop it can go on forever.
+const guacdGrace = 2 * time.Second
+
 // Errors of Connect, besides ErrUnavailable, ErrBusy, a *StatusError and those of DialFunc.
 var (
 	// ErrRefused: the machine didn't accept the username and password.
@@ -24,6 +28,8 @@ var (
 	ErrOtherCertificate = errors.New("the machine's certificate is not the expected one")
 	// ErrTimeout: no picture came in time.
 	ErrTimeout = errors.New("the remote desktop did not answer in time")
+	// ErrDropped: the connection to the machine is gone and nobody said why. Desktop.Next returns it too.
+	ErrDropped = errors.New("the connection to the machine was dropped")
 )
 
 // Desktop is an open desktop. It ends when it is closed, when the context of Connect ends, or at the other end.
@@ -37,11 +43,12 @@ type Desktop struct {
 
 	mu        sync.Mutex
 	deviceErr error // why the connection to the machine ended, if it wasn't the machine that closed it
+	dropped   bool  // guacd was closed because it didn't notice that the machine was gone
 }
 
 // Connect opens a desktop. It returns when there is a picture, or when it is known that there won't be one. The
 // connection lives until ctx ends.
-func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) (d *Desktop, err error) {
+func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) (_ *Desktop, err error) {
 	if l.Fingerprint == "" || l.Password == "" || l.Username == "" {
 		return nil, errors.New("a desktop needs a username, a password and the fingerprint of the machine")
 	}
@@ -65,15 +72,17 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 	}
 
 	life, cancel := context.WithCancel(ctx)
-	d = &Desktop{conn: conn, cancel: cancel}
+	d := &Desktop{conn: conn, cancel: cancel}
 	context.AfterFunc(life, func() { _ = conn.Close() })
 	defer func() {
 		if err != nil {
 			cancel()
-			d = nil
 		}
 	}()
-	go d.bridge(life, b, dial)
+	go func() {
+		d.bridge(life, b, dial)
+		d.bridgeEnded(life)
+	}()
 	if err = conn.start(l, o, g.c.BridgeHost, b.port(), b.secret); err != nil {
 		return nil, d.explain(ctx, err)
 	}
@@ -130,6 +139,18 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 	<-over
 }
 
+// bridgeEnded ends the desktop if guacd doesn't.
+func (d *Desktop) bridgeEnded(ctx context.Context) {
+	select {
+	case <-time.After(guacdGrace):
+		d.mu.Lock()
+		d.dropped = true
+		d.mu.Unlock()
+		_ = d.conn.Close()
+	case <-ctx.Done():
+	}
+}
+
 func (d *Desktop) deviceEnded(err error) {
 	d.mu.Lock()
 	if d.deviceErr == nil {
@@ -145,6 +166,12 @@ func (d *Desktop) DeviceError() error {
 	return d.deviceErr
 }
 
+func (d *Desktop) wasDropped() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dropped
+}
+
 // explain finds the reason for a failure: guacd only knows that its connection was closed.
 func (d *Desktop) explain(ctx context.Context, err error) error {
 	var status *StatusError
@@ -154,6 +181,8 @@ func (d *Desktop) explain(ctx context.Context, err error) error {
 		return ctx.Err()
 	case device != nil:
 		return device
+	case d.wasDropped():
+		return ErrDropped
 	case errors.As(err, &status) && status.Code == StatusUnauthorized:
 		return ErrRefused
 	case errors.As(err, &status) && strings.Contains(status.Message, "SSL/TLS"):
@@ -212,8 +241,8 @@ func (d *Desktop) waitForPicture() error {
 }
 
 // Next returns the next instruction for the browser. drawn is false for one that only keeps time. The instruction is
-// valid until the next call. The error is a *StatusError if the machine or guacd said why the desktop has ended, and
-// io.EOF if not.
+// valid until the next call. The error is a *StatusError if the machine or guacd said why the desktop has ended,
+// ErrDropped if the connection to the machine is gone, and io.EOF otherwise.
 func (d *Desktop) Next() (instruction []byte, drawn bool, err error) {
 	if len(d.early) > 0 {
 		instruction = d.early[0]
@@ -223,6 +252,9 @@ func (d *Desktop) Next() (instruction []byte, drawn bool, err error) {
 	for {
 		raw, opcode, err := d.conn.in.next()
 		if err != nil {
+			if d.wasDropped() {
+				return nil, false, ErrDropped
+			}
 			return nil, false, io.EOF
 		}
 		switch opcode {

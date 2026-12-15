@@ -431,6 +431,13 @@ func TestDesktopEnds(t *testing.T) {
 		s.m.Close()
 		p.expectExit(ReasonServerStopping)
 	})
+	t.Run("machine goes and guacd doesn't notice", func(t *testing.T) {
+		s := newDesktops(t, Options{})
+		s.guacd.Deaf.Store(true)
+		p, _ := s.open()
+		s.machine.Drop()
+		p.expectExit(ReasonConnectionLost)
+	})
 	t.Run("device goes", func(t *testing.T) {
 		s := newDesktops(t, Options{})
 		var last *brokenConn

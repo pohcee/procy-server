@@ -331,6 +331,8 @@ func desktopEnded(err, deviceErr error) string {
 	switch {
 	case deviceErr != nil:
 		return ReasonDeviceOffline
+	case errors.Is(err, remotedesktop.ErrDropped):
+		return ReasonConnectionLost
 	case !errors.As(err, &status): // signed out
 		return ReasonExited
 	case status.Code == remotedesktop.StatusSessionConflict:

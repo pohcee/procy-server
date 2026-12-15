@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -226,6 +227,9 @@ type Guacd struct {
 	ln net.Listener
 	// BeforeDial, if set, runs before the desktop is dialed, with its address.
 	BeforeDial func(address string)
+
+	// Deaf makes it miss the end of the connection to the machine, as the real one sometimes does.
+	Deaf atomic.Bool
 
 	mu       sync.Mutex
 	args     []string
@@ -481,5 +485,7 @@ func (g *Guacd) desktop(u *user, p map[string]string, send func(...string)) {
 	send("size", "0", p["width"], p["height"])
 	send("sync", "1", "1")
 	_, _ = io.Copy(io.Discard, s)
-	send("error", "Upstream error.", "515")
+	if !g.Deaf.Load() {
+		send("error", "Upstream error.", "515")
+	}
 }
