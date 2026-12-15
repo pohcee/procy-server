@@ -210,7 +210,7 @@ func TestBrokenConnectionIsNoRefusal(t *testing.T) {
 				s.device.config = func() *ssh.ServerConfig {
 					c := accounts()
 					check := c.PublicKeyCallback
-					c.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+					c.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) { //nolint:gosec // G408: a test
 						if breaks {
 							breaks = false
 							s.device.cut()

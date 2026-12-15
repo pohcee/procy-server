@@ -519,9 +519,9 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 	}
 	if !deny {
 		if ended, err := al.sessionEnded(req); err != nil || ended {
-			ctx, cancel := afterRequest(ctx)
+			after, cancel := afterRequest(ctx)
 			defer cancel()
-			if err := al.cliLogin.store.EndSignIns(ctx, user.Username, string(tid)); err != nil {
+			if err := al.cliLogin.store.EndSignIns(after, user.Username, string(tid)); err != nil {
 				al.jsonError(w, err)
 				return
 			}

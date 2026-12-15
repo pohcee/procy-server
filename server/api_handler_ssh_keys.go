@@ -334,7 +334,7 @@ type sshKeyOrganization struct {
 
 func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	u, session, _, err := al.sshKeyOwner(req)
+	u, _, _, err := al.sshKeyOwner(req)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -350,7 +350,8 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	// that may have taken a while: reading the request, waiting for other imports, and unlocking the key
-	if u, session, _, err = al.sshKeyOwner(req); err != nil {
+	u, session, _, err := al.sshKeyOwner(req)
+	if err != nil {
 		al.jsonError(w, err)
 		return
 	}

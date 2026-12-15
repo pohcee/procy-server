@@ -19,9 +19,9 @@ import (
 
 // Who has an account gets it renamed and passes it on with its password.
 func TestSSHKeysOfARenamedAccount(t *testing.T) {
-	for name, by := range map[string]func(a *sshKeysAPI) string{
-		"by an administrator": func(a *sshKeysAPI) string { return "/users/tunnels" },
-		"by themselves":       func(a *sshKeysAPI) string { return "/me" },
+	for name, path := range map[string]string{
+		"by an administrator": "/users/tunnels",
+		"by themselves":       "/me",
 	} {
 		for _, hash := range []string{userPassword, ""} {
 			t.Run(name+" "+hash, func(t *testing.T) {
@@ -36,7 +36,7 @@ func TestSSHKeysOfARenamedAccount(t *testing.T) {
 				} else {
 					a.addKey("tunnels", "open", "")
 				}
-				if path := by(a); path == "/me" {
+				if path == "/me" {
 					user = a.asGoogle("tunnels")
 					a.ok(http.StatusNoContent, user, http.MethodPut, path, map[string]any{"username": "alice"})
 				} else {
