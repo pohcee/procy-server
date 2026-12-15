@@ -210,7 +210,12 @@ func (f *flow) remember(username string, works bool) {
 // addKeyScript appends a public key to authorized_keys. It is in braces so that a shell runs it as a whole or not at
 // all. %[1]s is the key's base64 text, %[2]s the quoted line and %[3]s the type of the key; neither text has a
 // character that grep treats as special.
+//
+// Comments may have any bytes: in the C locale they are text, and only the answer of grep is used, not its output, as it
+// prints no lines of a file that it takes for binary. A file with NUL bytes is damaged, and sshd reads other lines in it
+// than the tools here, so it is left alone.
 const addKeyScript = `{
+LC_ALL=C; export LC_ALL
 say() { printf 'procy-key:%%s\n' "$1"; exit 0; }
 umask 077
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) say windows ;; esac
@@ -219,10 +224,11 @@ dir=$HOME/.ssh file=$HOME/.ssh/authorized_keys line=%[2]s
 [ -d "$dir" ] || mkdir "$dir" 2>/dev/null || say failed
 [ -e "$file" ] || (: >>"$file") 2>/dev/null || say failed
 [ -r "$file" ] || say failed
+[ "$(tr -d '\000' <"$file" 2>/dev/null | cksum)" = "$(cksum <"$file" 2>/dev/null)" ] || say failed
 result=added
 if grep '^[[:space:]]*%[3]s[[:space:]][[:space:]]*%[1]s' "$file" >/dev/null; then
 	result=exists
-elif grep -v '^[[:space:]]*#' "$file" | grep -F -e '%[1]s' >/dev/null; then
+elif sed '/^[[:space:]]*#/d' "$file" | grep -F -e '%[1]s' >/dev/null; then
 	result=restricted
 else
 	end=

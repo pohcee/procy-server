@@ -605,8 +605,8 @@ func TestKeySessionIsNotResumedByAScript(t *testing.T) {
 // shellDevice runs commands with a real sh, as a user whose home is home.
 func shellDevice(home, sh string) func(ssh.Channel, string) {
 	return func(ch ssh.Channel, command string) {
-		cmd := exec.CommandContext(context.Background(), sh, "-c", command) //nolint:gosec // a test
-		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		cmd := exec.CommandContext(context.Background(), sh, "-c", command)               //nolint:gosec // a test
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8"} // glibc, musl and macOS 15 know it
 		in, _ := cmd.StdinPipe()
 		go func() {
 			_, _ = io.Copy(in, ch)
@@ -785,6 +785,7 @@ func TestAddKeyScript(t *testing.T) {
 			"there with options": {ptr(`command="/bin/false" ` + line + "\n"), `command="/bin/false" ` + line + "\n", "restricted", 0o600},
 			"with and without":   {ptr(`from="10.0.0.0/8" ` + line + "\n \t" + line + "\n"), `from="10.0.0.0/8" ` + line + "\n \t" + line + "\n", "exists", 0o600},
 			"commented out":      {ptr("# " + line + "\n"), "# " + line + "\n" + added, "added", 0o600},
+			"Latin-1 comment":    {ptr(existing + " caf\xe9\n" + `from="10.0.0.0/8" ` + line + " caf\xe9\n"), existing + " caf\xe9\n" + `from="10.0.0.0/8" ` + line + " caf\xe9\n", "restricted", 0o600},
 			"writable by others": {ptr(existing + "\n"), existing + "\n" + added, "added", 0o666},
 		} {
 			t.Run(name+"/"+what, func(t *testing.T) {
@@ -815,6 +816,23 @@ func TestAddKeyScript(t *testing.T) {
 				assert.Equal(t, test.after, string(again))
 			})
 		}
+		// such a file is damaged: grep and sshd read it differently
+		t.Run(name+"/NUL bytes", func(t *testing.T) {
+			for _, before := range []string{
+				existing + "\x00\n" + `from="10.0.0.0/8" ` + line + "\n",
+				"# \x00" + line + "\n",
+				existing + "\x00",
+			} {
+				home := t.TempDir()
+				file := filepath.Join(home, ".ssh", "authorized_keys")
+				require.NoError(t, os.Mkdir(filepath.Dir(file), 0o700))
+				require.NoError(t, os.WriteFile(file, []byte(before), 0o600))
+				assert.Equal(t, "procy-key:failed\n", runSh(t, shell, home, key.addScript()))
+				after, err := os.ReadFile(file)
+				require.NoError(t, err)
+				assert.Equal(t, before, string(after))
+			}
+		})
 		t.Run(name+"/not writable", func(t *testing.T) {
 			home := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh"), nil, 0o600)) // works for root too
@@ -841,8 +859,8 @@ func TestAddKeyScript(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 func runSh(t *testing.T, shell []string, home, script string) string {
-	cmd := exec.CommandContext(t.Context(), shell[0], shell[1:]...) //nolint:gosec // a test
-	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	cmd := exec.CommandContext(t.Context(), shell[0], shell[1:]...)                   //nolint:gosec // a test
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8"} // glibc, musl and macOS 15 know it
 	cmd.Stdin = strings.NewReader(script)
 	out, _ := cmd.Output()
 	return string(out)
