@@ -48,6 +48,7 @@ func (al *APIListener) initRouter() {
 		resolver = tenant.DefaultResolver{}
 	}
 	r.Use(tenant.Middleware(resolver))
+	r.Use(fileStreams)
 	if al.meter != nil {
 		r.Use(meterResponses(al.meter))
 	}
@@ -328,6 +329,10 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc("/ws/remote-sessions", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionTunnels)(al.transferGuard(http.HandlerFunc(al.handleRemoteSessionsWS))))))).Methods(http.MethodGet)
 	}
 
+	if al.remoteSessions != nil {
+		al.addSessionFilesRoutes(api, secureAPI, systemGuard)
+	}
+
 	if al.config.API.EnableWsTestEndpoints {
 		api.HandleFunc("/test/commands/ui", al.wsCommands)
 		api.HandleFunc("/test/scripts/ui", al.wsScripts)
@@ -406,7 +411,7 @@ func (al *APIListener) initRouter() {
 				http.MethodPut,
 				http.MethodDelete,
 			},
-			AllowedHeaders: []string{"Authorization", "Content-Type"},
+			AllowedHeaders: []string{"Authorization", "Content-Type", filesTokenHeader},
 		}).Handler)
 
 		// gorilla/mux only applies r.Use() middlewares to matched routes. None of the routes above
@@ -425,7 +430,7 @@ func (al *APIListener) initRouter() {
 }
 
 // applyMaxBytes limits the request body of every route of r. File uploads,
-// library entry writes, credentials and preferences have their own limits, all other routes use
+// session files, library entry writes, credentials and preferences have their own limits, all other routes use
 // api.max_request_bytes.
 func (al *APIListener) applyMaxBytes(r *mux.Router) {
 	_ = r.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
@@ -434,6 +439,10 @@ func (al *APIListener) applyMaxBytes(r *mux.Router) {
 		case name == billing.WebhookRouteName:
 			// provider events (Stripe: invoices with many lines) are larger than API requests
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), billing.MaxWebhookBody))
+		case name == routes.SessionFileUploadRouteName:
+			// as large as was prepared; it isn't kept here
+		case name == routes.SessionFilesRouteName:
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, maxSessionFilesRequest)))
 		case name == routes.FilesUploadRouteName:
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), al.config.API.MaxFilePushSize))
 		case strings.HasPrefix(name, routes.LibraryEntryWriteRouteName):

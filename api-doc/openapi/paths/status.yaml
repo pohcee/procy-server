@@ -137,6 +137,11 @@ get:
                         description: >-
                           Sign-in details saved per client (`/clients/{client_id}/credentials`). Reported only when
                           true, so here a missing field means not available.
+                      session_files:
+                        type: boolean
+                        description: >-
+                          Files of a client in a browser terminal (`/remote-sessions/{session_id}/files`). Present only
+                          when true.
                       library:
                         type: boolean
                         description: The script and command library
