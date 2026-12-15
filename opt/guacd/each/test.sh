@@ -40,15 +40,15 @@ def serve(s, text):
         except OSError: pass
         c.close()
 def reach(host, port, proto=0):
-    "open if the other end says something"
+    "shut if it can't connect, or if a relay hangs up at once; a server that waits for us to speak (a database) is open"
     try:
         s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM, proto)
         s.settimeout(3); s.connect((host, int(port)))
-        if port == "443": return "open"
-        if port == "80": s.sendall(b"GET / HTTP/1.0\r\n\r\n")
-        return "open" if s.recv(10) else "shut"
     except OSError as e:
         return "unsupported" if e.errno == errno.EPROTONOSUPPORT else "shut"
+    try: return "open" if s.recv(10) else "shut"
+    except socket.timeout: return "open"
+    except OSError: return "shut"
 def unix(how):
     "a socket that can have an abstract name; a pair of sockets is another way to one, past RestrictAddressFamilies"
     if how == "socket": return socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
