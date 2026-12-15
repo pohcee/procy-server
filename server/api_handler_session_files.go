@@ -14,6 +14,7 @@ import (
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/sessionfiles"
@@ -331,12 +332,7 @@ func (al *APIListener) handleSessionDownload(w http.ResponseWriter, req *http.Re
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Referrer-Policy", "no-referrer")
-	id, err := tenant.FromContext(req.Context())
-	if err != nil {
-		al.jsonError(w, err)
-		return
-	}
-	a, err := al.remoteSessions.FilesForTicket(req.Context(), id, mux.Vars(req)[routes.ParamSessionID])
+	a, err := al.remoteSessions.FilesForTicket(req.Context(), mux.Vars(req)[routes.ParamSessionID])
 	if err != nil {
 		al.filesError(w, err)
 		return
@@ -361,6 +357,9 @@ func (al *APIListener) handleSessionDownload(w http.ResponseWriter, req *http.Re
 		}
 	}
 	n, err := d.Copy(req.Context(), w, stop)
+	if al.meter != nil { // meterResponses doesn't know whose request this is
+		al.meter.Add(a.Owner.Tenant, "", metering.APIBytesOut, n)
+	}
 	if err != nil {
 		stop() // the answer must not look complete, also if its size wasn't announced
 	} else if rc != nil {

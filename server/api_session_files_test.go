@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,8 +22,10 @@ import (
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/share/query"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // filesAPI is a browser with an open terminal.
@@ -34,8 +37,11 @@ type filesAPI struct {
 	token string
 }
 
-func newFilesAPI(t *testing.T) *filesAPI {
+func newFilesAPI(t *testing.T) *filesAPI { return newFilesAPIWith(t, func(*APIListener) {}) }
+
+func newFilesAPIWith(t *testing.T, change func(*APIListener)) *filesAPI {
 	a := newTerminalAPI(t)
+	change(a.al)
 	// all that may wrap a response
 	a.al.requestLogOptions = &requestlog.Options{Writer: io.Discard}
 	log, err := os.Create(filepath.Join(t.TempDir(), "access"))
@@ -369,3 +375,63 @@ func TestLargeSessionFile(t *testing.T) {
 type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// anonymousElsewhere is a server with several organizations: without a sign-in, a request isn't of the user's.
+type anonymousElsewhere struct{}
+
+func (anonymousElsewhere) Resolve(r *http.Request) (tenant.ID, error) {
+	if r.Header.Get("Authorization") == "" && !strings.Contains(r.URL.Path, "/ws/") {
+		return "elsewhere", nil
+	}
+	return tenant.Default, nil
+}
+
+type usageRecords struct {
+	mu  sync.Mutex
+	out map[tenant.ID]int64
+}
+
+func (u *usageRecords) WriteUsage(_ context.Context, records []metering.Record) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, r := range records {
+		for _, d := range r.Deltas {
+			if d.Metric == metering.APIBytesOut {
+				u.out[r.Tenant] += d.Value
+			}
+		}
+	}
+	return nil
+}
+
+// The address of a download is all the browser has. It must lead to the organization of the session.
+func TestDownloadInAnOrganization(t *testing.T) {
+	usage := &usageRecords{out: map[tenant.ID]int64{}}
+	meter := metering.New(metering.Options{Node: "n", Writer: usage})
+	f := newFilesAPIWith(t, func(al *APIListener) {
+		al.tenantResolver = anonymousElsewhere{}
+		al.meter = meter
+	})
+	content := strings.Repeat("x", 300_000)
+	require.NoError(t, os.WriteFile(f.dir+"/f", []byte(content), 0o600))
+	ticket := f.prepareDownload("f")
+	require.NoError(t, meter.Flush(t.Context()))
+	before := usage.out[tenant.Default]
+
+	res := f.request("", http.MethodGet, "/downloads/"+ticket, "", nil)
+	b, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode, "%.200s", b)
+	assert.Equal(t, content, string(b))
+	f.answer(http.StatusNotFound, f.request("", http.MethodGet, "/downloads/"+ticket, "", nil))
+
+	require.Eventually(t, func() bool {
+		_ = meter.Flush(t.Context())
+		usage.mu.Lock()
+		defer usage.mu.Unlock()
+		return usage.out[tenant.Default]-before >= int64(len(content))
+	}, 5*time.Second, 20*time.Millisecond, "the traffic is the session's organization's")
+	usage.mu.Lock()
+	defer usage.mu.Unlock()
+	assert.Less(t, usage.out["elsewhere"], int64(1000))
+}

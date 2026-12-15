@@ -61,9 +61,9 @@ func TestFilesBelongToTheSession(t *testing.T) {
 		}
 		_, err = s.m.Files(ctx, testOwner, "other", token)
 		requireNoSession(t, err)
-		_, err = s.m.FilesForTicket(ctx, "other", id)
+		_, err = s.m.FilesForTicket(ctx, "other")
 		requireNoSession(t, err)
-		a, err = s.m.FilesForTicket(ctx, "acme", id)
+		a, err = s.m.FilesForTicket(ctx, id)
 		require.NoError(t, err)
 		a.Done()
 

@@ -43,9 +43,10 @@ func (m *Manager) FilesOfOwner(ctx context.Context, owner Owner, sessionID strin
 	return m.files(ctx, sessionID, func(s *session) bool { return s.owner == owner })
 }
 
-// FilesForTicket is Files for a request with the ticket of a download and no sign-in.
-func (m *Manager) FilesForTicket(ctx context.Context, id tenant.ID, sessionID string) (*FilesAccess, error) {
-	return m.files(ctx, sessionID, func(s *session) bool { return s.owner.Tenant == id })
+// FilesForTicket is Files for a request with the ticket of a download and no sign-in, whose organization is therefore
+// unknown: that is the Owner's. Only the ticket gives access, so nothing else may be done with the result.
+func (m *Manager) FilesForTicket(ctx context.Context, sessionID string) (*FilesAccess, error) {
+	return m.files(ctx, sessionID, func(*session) bool { return true })
 }
 
 func (m *Manager) files(ctx context.Context, sessionID string, may func(*session) bool) (*FilesAccess, error) {
