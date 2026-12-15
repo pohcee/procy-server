@@ -75,12 +75,20 @@ func NewServer(o ServerOptions) (*Server, error) {
 	mux.HandleFunc("POST "+pathCall, s.handleCall)
 	mux.HandleFunc("POST "+pathRunJob, s.handleRunJob)
 	mux.HandleFunc("POST "+pathUpload, s.handleUpload)
+	mux.HandleFunc("POST "+pathStream, s.handleStream)
 	s.http = &http.Server{
 		Handler:           s.authorized(mux),
 		TLSConfig:         o.Auth.serverTLS(),
 		ReadHeaderTimeout: 10 * time.Second,
+		// notices an api process that went away without closing its connections, which would keep its streams open
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
 		// refused handshakes and the like
 		ErrorLog: log.New(debugWriter{o.Log}, "", 0),
+	}
+	if o.Auth.certs == nil { // development: HTTP/2 without TLS, for device streams
+		s.http.Protocols = new(http.Protocols)
+		s.http.Protocols.SetHTTP1(true)
+		s.http.Protocols.SetUnencryptedHTTP2(true)
 	}
 	return s, nil
 }

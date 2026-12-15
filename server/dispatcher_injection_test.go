@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,6 +66,9 @@ func (d *recordingDispatcher) StartTunnels(context.Context, string, []*models.Re
 func (d *recordingDispatcher) CloseTunnel(context.Context, string, string, bool) error { return nil }
 func (d *recordingDispatcher) SetTunnelACL(context.Context, string, string, *string) error {
 	return nil
+}
+func (d *recordingDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
+	return nil, dispatch.ErrStreamUnsupported
 }
 func (d *recordingDispatcher) RefreshUpdatesStatus(context.Context, string) error { return nil }
 func (d *recordingDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
