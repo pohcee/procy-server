@@ -6,8 +6,8 @@ slug: cli
 {{< toc >}}
 
 procy-cli is a set of `procy-*` shell commands for working with devices from your terminal: list them, open SSH
-sessions, copy and sync files, mount folders and open tunnels, all through the Procy API. It works with hosted Procy
-and with self-hosted servers. The source is at [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
+sessions and remote desktops, copy and sync files, mount folders and open tunnels, all through the Procy API. It works
+with hosted Procy and with self-hosted servers. The source is at [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
 
 ## Install
 
@@ -82,6 +82,26 @@ procy-ssh client-01 "ls -l /tmp"
 
 `-v` prints what it does, for troubleshooting. Host key checks are skipped, because the tunnel's host and port are
 reused for different devices.
+
+### procy-rdp
+
+Open your computer's own remote desktop program on a device:
+
+```text
+procy rdp client-01
+procy rdp -u 'CORP\jo' client-01
+procy rdp client-01 3389 192.168.1.50
+```
+
+The device port is `3389` unless you give another one. With a third argument you connect through the device to another
+host on its network.
+
+It starts the first program it finds: Remote Desktop Connection (Windows, from Git Bash or WSL), FreeRDP, Remmina, KRDC,
+rdesktop, or the app for `.rdp` files on macOS (Windows App). If there is none, it says so and opens no tunnel.
+
+The username is the one of the device's default remote desktop [credential](/docs/remote-access/terminal/#credentials),
+or the one you give with `-u`. The program asks for the password: saved passwords are not used. `procy rdp` needs
+procy-cli 1.3.0 or newer.
 
 ### procy-scp
 
