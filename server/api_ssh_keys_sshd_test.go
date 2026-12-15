@@ -24,9 +24,10 @@ import (
 )
 
 // startOpenSSH runs a real sshd with default settings, for the user of the test only, and returns its address and a
-// private key that it accepts. options are more lines for its configuration, and allow adds a line to authorized_keys.
+// private key that it accepts. options are more lines for its configuration. allow adds a line to authorized_keys, and
+// what it returns removes that again.
 // The test is skipped without one that locks out addresses (9.8 and newer).
-func startOpenSSH(t *testing.T, options string) (addr, username, private string, allow func(line string)) {
+func startOpenSSH(t *testing.T, options string) (addr, username, private string, allow func(line string) (remove func())) {
 	t.Helper()
 	path, err := exec.LookPath("sshd")
 	if err != nil {
@@ -90,12 +91,15 @@ func startOpenSSH(t *testing.T, options string) (addr, username, private string,
 		}
 		return err == nil
 	}, 10*time.Second, 20*time.Millisecond)
-	return addr, me.Username, string(pem.EncodeToMemory(mine)), func(line string) {
+	return addr, me.Username, string(pem.EncodeToMemory(mine)), func(line string) func() {
+		before, err := os.ReadFile(keys)
+		require.NoError(t, err)
 		f, err := os.OpenFile(keys, os.O_APPEND|os.O_WRONLY, 0)
 		require.NoError(t, err)
 		defer f.Close()
 		_, err = f.WriteString(line + "\n")
 		require.NoError(t, err)
+		return func() { require.NoError(t, os.WriteFile(keys, before, 0o600)) } //nolint:gosec // a test
 	}
 }
 
@@ -127,7 +131,7 @@ func TestOwnKeysDoNotLockTheDeviceOut(t *testing.T) {
 }
 
 // sshdAPI is the API with a device on which a real sshd runs, and a credential for that.
-func sshdAPI(t *testing.T, options string) (a *sshKeysAPI, username string, allow func(line string)) {
+func sshdAPI(t *testing.T, options string) (a *sshKeysAPI, username string, allow func(line string) (remove func())) {
 	addr, username, private, allow := startOpenSSH(t, options)
 	a = newSSHKeysAPI(t)
 	a.device.addr = addr
@@ -228,5 +232,89 @@ func TestForgottenPassphraseQuestionsDoNotLockTheDeviceOut(t *testing.T) {
 		require.Equal(t, "ready", f["type"], f)
 		assert.Equal(t, username, f["username"])
 		assert.Equal(t, "key", f["key_name"])
+	}
+}
+
+// letsIn fails if the address is locked out at addr.
+func letsIn(t *testing.T, addr, username, private string) {
+	t.Helper()
+	time.Sleep(time.Second) // sshd counts a connection a moment after its end
+	signer, err := ssh.ParsePrivateKey([]byte(private))
+	require.NoError(t, err)
+	c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: username, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey()}) //nolint:gosec // a test
+	require.NoError(t, err)
+	_ = c.Close()
+}
+
+// A key that worked here, until somebody removed it on the device. There is nothing else to sign in with.
+func TestRemovedKeyDoesNotLockTheDeviceOut(t *testing.T) {
+	addr, username, private, allow := startOpenSSH(t, "")
+	a := newSSHKeysAPI(t)
+	a.device.addr = addr
+	k := a.addKey("tunnels", "laptop", "long enough")
+	a.setLogin("tunnels", k, username)
+	remove := allow(k.PublicKey)
+	token, _ := a.login("tunnels")
+	answer := map[string]any{"type": "answers", "answers": []string{"long enough"}}
+	p, f := a.openTab(token, "prompt")
+	require.Equal(t, "prompt", f["type"], f)
+	p.send(answer)
+	f = p.next("", "ready", "error", "auth_required")
+	require.Equal(t, "ready", f["type"], f)
+	assert.Equal(t, "laptop", f["key_name"])
+
+	remove()
+	var pages []*page
+	for range 5 {
+		p, f := a.openTab(token, "prompt")
+		require.Equal(t, "prompt", f["type"], f)
+		pages = append(pages, p)
+	}
+	for _, p := range pages {
+		p.send(answer)
+	}
+	for _, p := range pages {
+		f := p.next("", "ready", "error", "auth_required")
+		require.Equal(t, "auth_required", f["type"], f)
+	}
+	letsIn(t, addr, username, private)
+}
+
+// What somebody types or picks is tried each time, however quick they are.
+func TestQuickSignInsByHandDoNotLockTheDeviceOut(t *testing.T) {
+	for _, name := range []string{"key", "password"} {
+		for _, tabs := range []string{"one after the other", "at once"} {
+			t.Run(name+" "+tabs, func(t *testing.T) {
+				t.Parallel() // each waits for some seconds
+				addr, username, private, _ := startOpenSSH(t, "")
+				a := newSSHKeysAPI(t)
+				a.device.addr = addr
+				auth := map[string]any{"type": "auth", "username": "root", "password": "wrong"}
+				if name == "key" {
+					auth = map[string]any{"type": "auth", "username": username, "key_id": a.addKey("tunnels", "laptop", "").ID}
+				}
+				token, _ := a.login("tunnels")
+				refused := func(p *page) {
+					f := p.next("", "ready", "error", "auth_required")
+					require.Equal(t, "auth_required", f["type"], f)
+					require.Equal(t, "refused", f["reason"], f)
+				}
+				var pages []*page
+				for range 5 {
+					p, f := a.openTab(token)
+					require.Equal(t, "auth_required", f["type"], f)
+					p.send(auth)
+					if tabs == "at once" {
+						pages = append(pages, p)
+					} else {
+						refused(p)
+					}
+				}
+				for _, p := range pages {
+					refused(p)
+				}
+				letsIn(t, addr, username, private)
+			})
+		}
 	}
 }

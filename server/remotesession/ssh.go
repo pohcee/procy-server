@@ -51,7 +51,6 @@ func (h *hostKeyChanged) Error() string { return "the host key has changed" }
 type streamConn struct {
 	io.ReadWriteCloser
 	lastRead atomic.Int64
-	received atomic.Int64 // bytes
 	once     sync.Once
 	gone     chan struct{}
 
@@ -69,7 +68,6 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(p)
 	if n > 0 {
 		c.lastRead.Store(time.Now().UnixNano())
-		c.received.Add(int64(n))
 		c.mu.Lock()
 		c.greeting = append(c.greeting, p[:min(n, maxGreeting-len(c.greeting))]...)
 		c.mu.Unlock()
@@ -240,7 +238,6 @@ type attempt struct {
 	user         string
 	offer        *offer
 	trying       *keySigner // the personal key that was offered last
-	offeredAt    int64      // what the server had sent before that, in bytes
 	skipped      bool       // a personal key was left out
 	counted      bool       // its end was counted as a failure already
 	password     string
@@ -249,7 +246,8 @@ type attempt struct {
 	sent         bool       // something secret went to the server
 	refused      bool       // the server accepts nothing that we have
 	prompted     bool       // a person answered a question
-	typed        bool       // and typed a password
+	saved        bool       // the secret of the saved sign-in is the last thing that was given for this step
+	byItself     bool       // that was accepted, for one step at least
 	retry        bool       // their answers in the attempt before were refused
 	rounds       int
 	passed       int    // methods that the server accepted, wanting another one
@@ -355,6 +353,7 @@ func (a *attempt) keyTried(accepted, answered bool) {
 	switch {
 	case accepted:
 		a.use(si)
+		o.used.Key = si.Key // whatever was accepted before it
 	case s.skip != nil:
 		a.skipped = true
 		a.flow.tell(s.skip.why)
@@ -368,9 +367,6 @@ func (a *attempt) keyTried(accepted, answered bool) {
 	}
 }
 
-// silent reports whether the connection ended without an answer to what was offered last.
-func (a *attempt) silent() bool { return a.conn.isClosed() && a.conn.received.Load() == a.offeredAt }
-
 // disconnectRefusal is the text of the ssh package for a server that ends the connection because there were too many tries, or
 // nothing is left to try: the reasons SSH_DISCONNECT_PROTOCOL_ERROR, which OpenSSH gives, and
 // SSH_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE. Its type isn't exported.
@@ -383,16 +379,22 @@ func (a *attempt) use(si SignIn) {
 	}
 }
 
-// byItself reports whether the secret of a saved credential signed in, perhaps with a code that a person added, and not
-// what a person has.
-func (a *attempt) byItself() bool {
-	return a.offer.used.Key == nil && (!a.prompted || a.passed > 0 || a.passwordUsed && !a.typed)
+// stepPassed notes whose secret the server has just accepted.
+func (a *attempt) stepPassed() {
+	a.byItself, a.saved = a.byItself || a.saved, false
 }
+
+// mayRunCommand reports whether the saved sign-in signed in by its own secret, and no key of the person. Nobody who can
+// save one may have a command typed into what the person signed in to.
+func (a *attempt) mayRunCommand() bool { return a.byItself && a.offer.used.Key == nil }
 
 // closeOffer notes how the last method ended.
 func (a *attempt) closeOffer(err error) {
 	signedIn := err == nil
 	a.keyTried(signedIn, !signedIn && disconnectRefusal.MatchString(err.Error()))
+	if signedIn {
+		a.stepPassed()
+	}
 	switch {
 	case !signedIn:
 	case a.offer.then != nil:
@@ -405,12 +407,17 @@ func (a *attempt) closeOffer(err error) {
 // nextMethod chooses how to sign in next. Every method gets one try, but publickey one for each key.
 func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 	passed := len(c.PartialSuccessMethods)
-	silent := a.trying != nil && a.trying.skip == nil && a.silent()
+	// A server that ends the connection says so, and that doesn't come here. Who can't be sure whether its answer arrived
+	// doesn't call it a refusal.
+	silent := a.trying != nil && a.trying.skip == nil && a.conn.isClosed()
 	a.keyTried(passed > a.passed, !silent)
-	if passed > a.passed && a.offer.then != nil {
-		a.use(*a.offer.then)
+	if passed > a.passed {
+		if a.offer.then != nil {
+			a.use(*a.offer.then)
+		}
+		a.stepPassed()
 	}
-	a.passed = passed
+	a.passed, a.saved = passed, false
 	if a.err != nil {
 		return nil, a.err
 	}
@@ -435,16 +442,17 @@ func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		a.err = errHungUp
 		return nil, a.err
 	}
-	if !keys || len(o.keys) == 0 {
+	// Without a saved sign-in, the others first learn what becomes of the key.
+	if o.then != nil && (!keys || len(o.keys) == 0) {
 		a.flow.giveTurn()
 	}
 	switch {
 	case keys && len(o.keys) > 0:
 		a.sent = true
-		a.trying, a.offeredAt = &keySigner{a: a, key: o.keys[0].Key}, a.conn.received.Load()
+		a.trying = &keySigner{a: a, key: o.keys[0].Key}
 		return ssh.PublicKeys(a.trying), nil
 	case keys && a.signer != nil:
-		a.sent, o.tried = true, true
+		a.sent, a.saved, o.tried = true, true, true
 		signer := a.signer
 		a.signer = nil
 		return ssh.PublicKeys(signer), nil
@@ -474,7 +482,7 @@ func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 func (a *attempt) givePassword() (string, error) {
 	a.passwordUsed = true
 	if a.password != "" {
-		a.sent = true
+		a.sent, a.saved = true, true
 		return a.password, nil
 	}
 	answers, err := a.ask("", []promptQuestion{{Text: "Password for " + a.user + ":"}})
@@ -507,11 +515,13 @@ func (a *attempt) answer(name, instruction string, questions []string, echos []b
 	}
 	text := plainText(name + "\n" + instruction)
 	if len(questions) == 0 {
+		// Text without a question may be about something that the person does elsewhere, such as following a link.
+		a.saved = a.saved && text == ""
 		a.info = strings.TrimSpace(a.info + "\n" + text)
 		return nil, a.note(text)
 	}
 	if len(questions) == 1 && !echos[0] && a.password != "" && !a.passwordUsed && asksForPassword(questions[0]) {
-		a.passwordUsed, a.sent = true, true
+		a.passwordUsed, a.sent, a.saved = true, true, true
 		return []string{a.password}, nil
 	}
 	prompts := make([]promptQuestion, len(questions))
@@ -542,8 +552,7 @@ func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, e
 		a.err = err
 		return nil, err
 	}
-	a.prompted, a.sent = true, true
-	a.typed = a.typed || slices.ContainsFunc(prompts, func(q promptQuestion) bool { return asksForPassword(q.Text) })
+	a.prompted, a.sent, a.saved = true, true, false
 	return f.Answers, nil
 }
 

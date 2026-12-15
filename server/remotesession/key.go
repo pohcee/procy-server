@@ -66,8 +66,8 @@ func (s *keySigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm str
 	a := s.a
 	a.flow.m.known.add(a.flow.keyAt(a.user, s.key))
 	a.flow.giveTurn()
+	a.flow.finish(false) // it will work, if the person goes on
 	signer, err := a.unlock(s.key)
-	a.offeredAt = a.conn.received.Load()
 	if err != nil {
 		if !errors.As(err, &s.skip) {
 			a.err = err
@@ -130,8 +130,11 @@ func (a *attempt) hangUpLater() (keep func()) {
 			if a.conn.isClosed() {
 				return
 			}
-			if t := &a.flow.m.turns; t.mayFail(a.flow.place()) || time.Since(opened) >= hangUpAtLatest {
-				t.fail(a.flow.place())
+			when := few
+			if time.Since(opened) >= hangUpAtLatest {
+				when = anytime
+			}
+			if a.flow.m.turns.reserve(a.flow.place(), when) != nil {
 				a.counted = true
 				_ = a.conn.Close()
 				return
@@ -150,6 +153,7 @@ func (f *flow) unlock(ctx context.Context, key *Key) (ssh.Signer, error) {
 		return nil, skipped(err)
 	}
 	signer, err := f.askPassphrase(key, private)
+	f.waitUntil = time.Time{} // the person was slow, not the others
 	if err == nil {
 		f.unlocked[key.ID] = signer
 	}

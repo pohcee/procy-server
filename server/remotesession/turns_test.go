@@ -2,9 +2,13 @@ package remotesession
 
 import (
 	"context"
+	"io"
+	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -254,5 +258,141 @@ func TestSavedSignInAfterAKeyWithAWrongCode(t *testing.T) {
 		assert.EqualValues(t, 7, ready["credential_id"])
 		assert.Equal(t, "Your key was accepted for ubuntu, but what the device asked for after it was not. Signed in as ubuntu with the device credential.", ready["notice"])
 		assert.Equal(t, []string{"000000", "000000", "right"}, s.device.seen())
+	})
+}
+
+// A key that has worked here is no proof that it still does.
+func TestKnownKeyThatWasRemovedOnTheDevice(t *testing.T) {
+	for name, passphrase := range map[string]string{"without a passphrase": "", "with a passphrase": "secret phrase"} {
+		t.Run(name, func(t *testing.T) {
+			private, public := newPrivateKey(t, passphrase)
+			run(t, Options{}, func(s *setup) {
+				key := s.addOwnKey(3, "laptop", passphrase, private, public)
+				s.device.config = s.device.accounts(map[string]ssh.PublicKey{"jason": public})
+				s.backend.plan.SignIns = []SignIn{keySignIn(key, "jason"), deviceSignIn}
+				p := s.page()
+				p.send(openFrame())
+				if passphrase != "" {
+					p.expect("prompt")
+					p.answer(passphrase)
+				}
+				assert.Equal(t, "laptop", p.expect("ready")["key_name"])
+
+				s.device.config = s.device.accounts(nil)
+				pages := []*browser{}
+				for range 5 {
+					p := s.page()
+					p.send(openFrame())
+					pages = append(pages, p)
+				}
+				if passphrase != "" {
+					for _, p := range pages {
+						p.expect("prompt")
+					}
+					for _, p := range pages {
+						p.answer(passphrase)
+					}
+				}
+				for _, p := range pages {
+					assert.EqualValues(t, 7, p.expect("ready")["credential_id"])
+				}
+				assert.Equal(t, 1, s.device.closed())
+			})
+		})
+	}
+}
+
+// What a person types or picks is always tried, but not so fast that the device's address is locked out.
+func TestSignInsByHandAreSpacedOut(t *testing.T) {
+	private, public := newPrivateKey(t, "")
+	for name, auth := range map[string]map[string]any{
+		"password": {"type": "auth", "username": "jason", "password": "wrong"},
+		"key":      {"type": "auth", "username": "jason", "key_id": 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				s.addOwnKey(3, "laptop", "", private, public)
+				s.device.config = s.device.accounts(nil)
+				s.backend.plan.SignIns = nil
+				start := time.Now()
+				for i := range 5 {
+					p := s.page()
+					p.send(openFrame())
+					p.expect("auth_required")
+					p.send(auth)
+					assert.Equal(t, AskRefused, p.expect("auth_required")["reason"])
+					synctest.Wait()
+					assert.Equal(t, i+1, s.device.closed())
+					p.drop()
+					// two at once, then one in 5 seconds
+					assert.InDelta(t, max(0, i-failuresAtATime+1)*int(failurePace/time.Second), time.Since(start).Seconds(), 1.5)
+				}
+				// nobody waits for long, however many there are
+				pages := []*browser{}
+				for range 6 {
+					p := s.page()
+					p.send(openFrame())
+					p.expect("auth_required")
+					pages = append(pages, p)
+				}
+				start = time.Now()
+				for _, p := range pages {
+					p.send(auth)
+				}
+				for _, p := range pages {
+					p.expect("auth_required")
+				}
+				synctest.Wait()
+				assert.Equal(t, 11, s.device.closed())
+				assert.Less(t, time.Since(start), paceTimeout+time.Second)
+			})
+		})
+	}
+}
+
+// cutConn breaks in the middle of what is written next, once cut is set.
+type cutConn struct {
+	net.Conn
+	cut atomic.Bool
+}
+
+func (c *cutConn) Write(p []byte) (int, error) {
+	if !c.cut.Load() {
+		return c.Conn.Write(p)
+	}
+	n, _ := c.Conn.Write(p[:3])
+	_ = c.Close()
+	return n, io.ErrClosedPipe
+}
+
+func TestAnswerThatBreaksOffIsNoRefusal(t *testing.T) {
+	private, public := newPrivateKey(t, "")
+	run(t, Options{}, func(s *setup) {
+		key := s.addOwnKey(3, "laptop", "", private, public)
+		accounts := s.device.accounts(map[string]ssh.PublicKey{"jason": public})
+		var conn *cutConn
+		s.backend.dial = func(context.Context) (io.ReadWriteCloser, error) {
+			ours, theirs := pipe()
+			c := &cutConn{Conn: theirs}
+			if conn == nil {
+				conn = c
+			}
+			go s.device.serve(c)
+			return ours, nil
+		}
+		s.device.config = func() *ssh.ServerConfig {
+			c := accounts()
+			check := c.PublicKeyCallback
+			c.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) { //nolint:gosec // G408: a test
+				conn.cut.Store(true) // only the first one
+				return check(m, k)
+			}
+			return c
+		}
+		s.backend.plan.SignIns = []SignIn{keySignIn(key, "jason"), deviceSignIn}
+		_, ready := s.open()
+		assert.Equal(t, "Your key wasn't used: the device closed the connection. Signed in as ubuntu with the device credential.", ready["notice"])
+		_, ready = s.open()
+		assert.Equal(t, "laptop", ready["key_name"])
 	})
 }

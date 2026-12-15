@@ -16,6 +16,11 @@ const (
 	failuresAtATime = 2
 	failureWindow   = 15 * time.Second
 	turnTimeout     = 15 * time.Second // in all, for one that opens a terminal
+	// One more failure than that does no harm if the last one was this long ago: the address has got over it. Who is
+	// asked to wait for that waits no longer than paceTimeout.
+	failurePace = 5 * time.Second
+	paceTimeout = 10 * time.Second
+	paceCheck   = 200 * time.Millisecond
 )
 
 // place is an SSH server.
@@ -26,7 +31,7 @@ type place struct {
 }
 
 // turns lets the connections that offer personal keys to a server go one at a time, as each may learn something that
-// saves the next one a failure, and counts those that ended without a sign-in.
+// saves the next one a failure, and counts those that ended without a sign-in, or may do so.
 type turns struct {
 	mu sync.Mutex
 	at map[place]*queue
@@ -35,14 +40,17 @@ type turns struct {
 type queue struct {
 	users  int // who waits or has the turn
 	turn   chan struct{}
-	failed []time.Time
+	failed []*failure
 }
+
+// failure is a connection that ended without a sign-in, or may do so: whoever reserved it isn't done yet.
+type failure struct{ at time.Time }
 
 // get returns the queue of p. It also drops those that nobody needs any more.
 func (t *turns) get(p place) *queue {
 	now := time.Now()
 	for other, q := range t.at {
-		q.failed = slices.DeleteFunc(q.failed, func(at time.Time) bool { return now.Sub(at) >= failureWindow })
+		q.failed = slices.DeleteFunc(q.failed, func(f *failure) bool { return now.Sub(f.at) >= failureWindow })
 		if other != p && q.users == 0 && len(q.failed) == 0 {
 			delete(t.at, other)
 		}
@@ -78,17 +86,37 @@ func (t *turns) wait(ctx context.Context, p place) (done func(), err error) {
 	}
 }
 
-// fail counts a connection that ended without a sign-in.
-func (t *turns) fail(p place) {
+// pace says when a connection may fail.
+type pace int
+
+const (
+	few     pace = iota // if there were few failures lately
+	spaced              // also if the last one was a while ago
+	anytime             // whatever happened
+)
+
+// reserve counts a connection before it fails, so that others that start meanwhile know of it. It returns nil if there
+// were too many.
+func (t *turns) reserve(p place, when pace) *failure {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	q, now := t.get(p), time.Now()
+	recent := func(f *failure) bool { return now.Sub(f.at) < failurePace }
+	if len(q.failed) >= failuresAtATime && when != anytime && (when == few || slices.ContainsFunc(q.failed, recent)) {
+		return nil
+	}
+	f := &failure{now}
+	q.failed = append(q.failed, f)
+	return f
+}
+
+// finish tells how a connection ended. reserved is nil if nothing was.
+func (t *turns) finish(p place, reserved *failure, failed bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	q := t.get(p)
-	q.failed = append(q.failed, time.Now())
-}
-
-// mayFail reports whether another one now would do no harm.
-func (t *turns) mayFail(p place) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.get(p).failed) < failuresAtATime
+	q.failed = slices.DeleteFunc(q.failed, func(f *failure) bool { return f == reserved })
+	if failed {
+		q.failed = append(q.failed, &failure{time.Now()})
+	}
 }

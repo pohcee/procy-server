@@ -50,6 +50,7 @@ type flow struct {
 	keyTrouble []string             // sentences about keys that didn't work
 	turn       func()               // gives back the turn at the server, nil without one
 	waitUntil  time.Time            // for turns
+	reserved   *failure             // the next connection, or the current one, if it may fail
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -150,7 +151,7 @@ type offer struct {
 
 	tried    bool     // then was offered
 	refused  []SignIn // personal keys that the server didn't accept
-	used     SignIn   // what it accepted first
+	used     SignIn   // what it accepted first, with the personal key that it accepted at any time
 	accepted bool     // it accepted something
 }
 
@@ -189,7 +190,7 @@ func (o *offer) share(queue []SignIn) []SignIn {
 // again makes o offer once more what the server accepted before it refused the rest.
 func (o *offer) again() {
 	if o.used.Key != nil {
-		o.keys = []SignIn{o.used}
+		o.keys = []SignIn{{Key: o.used.Key, Username: o.username}}
 	}
 	o.used, o.accepted, o.tried = SignIn{}, false, false
 }
@@ -289,8 +290,8 @@ func (f *flow) giveTurn() {
 }
 
 // prepareKeys takes the personal keys from o that had better not be offered now: OpenSSH would lock everybody out
-// after some more failures. It may wait until others have tried theirs. A key that the person has chosen is always
-// offered.
+// after some more failures. It may wait until others have tried theirs, but not while a passphrase is asked. A key that
+// the person has chosen is always offered.
 func (f *flow) prepareKeys(o *offer) error {
 	byHand := f.plan.Explicit || f.asking
 	for len(o.keys) > 0 {
@@ -304,18 +305,14 @@ func (f *flow) prepareKeys(o *offer) error {
 			})
 		}
 		i := slices.IndexFunc(o.keys, func(si SignIn) bool { return f.m.known.has(f.keyAt(o.username, si.Key)) })
-		if i >= 0 {
+		if i >= 0 && o.keys[i].Key.HasPassphrase && f.unlocked[o.keys[i].Key.ID] == nil {
+			// No connection has to wait for the passphrase, and nobody for this one.
 			f.giveTurn()
-			key := o.keys[i].Key
-			if !key.HasPassphrase || f.unlocked[key.ID] != nil {
-				return nil
-			}
-			// No connection has to wait for the passphrase.
-			_, err := f.unlock(f.k.ctx, key)
+			_, err := f.unlock(f.k.ctx, o.keys[i].Key)
 			var skip *keySkipped
 			switch {
 			case err == nil:
-				return nil
+				continue // it may have been removed from the device meanwhile
 			case !errors.As(err, &skip):
 				return err
 			}
@@ -350,9 +347,15 @@ func (f *flow) prepareKeys(o *offer) error {
 			}
 			continue // the others may have learned something
 		}
-		if (o.onlyKeys() || f.m.refusals.has(f.hangsUp())) && !f.m.turns.mayFail(f.place()) {
-			f.tell("Your key wasn't tried: too many sign-ins have just failed on this device.")
-			o.keys = nil
+		if o.onlyKeys() || f.m.refusals.has(f.hangsUp()) {
+			// a key that worked is worth a moment
+			if err := f.reserve(i >= 0); err != nil {
+				return err
+			}
+			if f.reserved == nil {
+				f.tell("Your key wasn't tried: too many sign-ins have just failed on this device.")
+				o.keys = nil
+			}
 		}
 		break
 	}
@@ -364,6 +367,56 @@ func (f *flow) prepareKeys(o *offer) error {
 		return errSkipped
 	}
 	return nil
+}
+
+// prepare is called before each connection that offers personal keys, or what the person has just typed or chosen.
+func (f *flow) prepare(o *offer) error {
+	if err := f.prepareKeys(o); err != nil {
+		return err
+	}
+	if !f.plan.Explicit && !f.asking && !f.retry || f.reserved != nil {
+		return nil
+	}
+	if err := f.reserve(true); err != nil {
+		return err
+	}
+	if f.reserved == nil { // the person knows better
+		f.reserved = f.m.turns.reserve(f.place(), anytime)
+	}
+	return nil
+}
+
+// reserve counts the next connection as one that may fail, unless there were too many. With wait, it waits a little
+// until it would do no harm.
+func (f *flow) reserve(wait bool) error {
+	when := few
+	if wait {
+		when = spaced
+	}
+	told := false
+	for start := time.Now(); ; {
+		f.reserved = f.m.turns.reserve(f.place(), when)
+		if f.reserved != nil || !wait || time.Since(start) >= paceTimeout {
+			return nil
+		}
+		if !told {
+			f.k.send(statusFrame{Type: "status", Stage: stageConnecting})
+			told = true
+		}
+		select {
+		case <-time.After(paceCheck):
+		case <-f.k.ctx.Done():
+			return f.k.ctx.Err()
+		}
+	}
+}
+
+// finish tells the others how the connection ended.
+func (f *flow) finish(failed bool) {
+	if f.reserved != nil || failed {
+		f.m.turns.finish(f.place(), f.reserved, failed)
+		f.reserved = nil
+	}
 }
 
 // learn remembers what became of the personal keys of o. hungUp is true if the server closed the connection before it
@@ -494,7 +547,8 @@ func (f *flow) try(o *offer) (s *session, answered bool, err error) {
 		f.settle(o, err)
 	}()
 	defer f.giveTurn()
-	if err = f.prepareKeys(o); err != nil {
+	defer f.finish(false)
+	if err = f.prepare(o); err != nil {
 		return nil, false, err
 	}
 	s, answered, err = f.connectOnce(o)
@@ -520,6 +574,9 @@ func (f *flow) try(o *offer) (s *session, answered bool, err error) {
 		return nil, false, &Error{CodeHostKeyRejected, "The accepted fingerprint is not that of the server's new host key."}
 	}
 	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
+	if err = f.prepare(o); err != nil {
+		return nil, false, err
+	}
 	s, answered, err = f.connectOnce(o)
 	if errors.As(err, &changed) {
 		err = &Error{CodeHostKeyRejected, "Somebody else accepted another host key in the meantime. Connect again to compare them."}
@@ -561,9 +618,12 @@ func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
 // connectOnce is connect, again if the server hung up before everything of o was offered: while the person typed the
 // passphrase of their key, or because it doesn't let anybody try that often.
 func (f *flow) connectOnce(o *offer) (s *session, answered bool, err error) {
-	for range maxReconnects {
-		if s, answered, err = f.connect(o); !errors.Is(err, errReconnect) {
+	for try := 1; ; try++ {
+		if s, answered, err = f.connect(o); !errors.Is(err, errReconnect) || try == maxReconnects {
 			break
+		}
+		if err = f.prepare(o); err != nil {
+			return nil, answered, err
 		}
 	}
 	if errors.Is(err, errReconnect) {
@@ -643,13 +703,13 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	f.said = a.notes()
 	a.closeOffer(err)
 	if err != nil {
-		if key, _ := a.hostKeyResult(); key != nil && !a.counted {
-			f.m.turns.fail(f.place())
-		}
+		key, _ := a.hostKeyResult()
+		f.finish(key != nil && !a.counted)
 		return nil, a.prompted, a.failure(err)
 	}
+	f.finish(false)
 	si := o.used
-	if !a.byItself() {
+	if !a.mayRunCommand() {
 		si.FirstCommand = "" // others chose it, and it would run as this person
 	}
 	key, _ := a.hostKeyResult()

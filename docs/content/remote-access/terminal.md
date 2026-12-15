@@ -54,7 +54,9 @@ private key, or only a username.
   and don't count as attempts.
   If you pick a credential or a key yourself, only that one is tried.
 * **A first command** that is saved with a credential (with the API: `first_command`) is typed into the shell only if
-  the credential itself signed in. It never runs when you sign in with your own key or type the password.
+  the device accepted the credential's own password or private key. It never runs when you sign in with your own key, not
+  even if the device wants the saved password too, or when you type the password. It also doesn't run if the device asks
+  for a one-time code in the same step as the password, or wants you to approve the sign-in somewhere else.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
 {{< hint type=tip >}}
@@ -100,7 +102,8 @@ keys**, and it works in the terminal on every device that knows its public half.
 Your default key is tried first, then another one of yours, then the device's credential. If your key wasn't accepted,
 the terminal says so and which sign-in worked. For the next five minutes Procy may skip that key with that username on
 this device: a device may lock out who is refused too often. For the same reason it skips your keys for a few seconds
-when several sign-ins to a device have just failed. Pick the key in the sign-in form to try it at once.
+when several sign-ins to a device have just failed. Pick the key in the sign-in form to try it anyway. That, like a
+password that you type, may then wait up to ten seconds before it is sent.
 
 ### Who can use a key
 
