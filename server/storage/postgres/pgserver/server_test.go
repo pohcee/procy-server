@@ -23,6 +23,7 @@ import (
 	chserver "github.com/pohcee/procy-server/server"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/operator"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
@@ -41,6 +42,8 @@ type nodeFixture struct {
 	stop func()
 	// coord is the node's cluster coordinator
 	coord *Coordinator
+	// dispatcher is the node's way to the clients (nil: the server's own)
+	dispatcher dispatch.Dispatcher
 }
 
 func freeAddr(t *testing.T) string {
@@ -212,7 +215,7 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 		return true
 	}, 10*time.Second, 50*time.Millisecond)
 	coord, _ := opts.Cluster.(*Coordinator)
-	return &nodeFixture{base: base, stop: stop, coord: coord, db: d}
+	return &nodeFixture{base: base, stop: stop, coord: coord, db: d, dispatcher: opts.Dispatcher}
 }
 
 func (h *nodeFixture) do(t *testing.T, method, path, token string, body any) (int, map[string]any) {
