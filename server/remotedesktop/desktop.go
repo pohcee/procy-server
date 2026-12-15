@@ -1,0 +1,263 @@
+package remotedesktop
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"time"
+)
+
+// How long guacd may take from the start to the bridge, and the desktop from there to the first picture.
+const (
+	bridgeTimeout = 15 * time.Second
+	signInTimeout = 60 * time.Second
+)
+
+// Errors of Connect, besides ErrUnavailable, ErrBusy, a *StatusError and those of DialFunc.
+var (
+	// ErrRefused: the machine didn't accept the username and password.
+	ErrRefused = errors.New("sign-in refused")
+	// ErrOtherCertificate: the machine showed another certificate than the one in Login. It got no password.
+	ErrOtherCertificate = errors.New("the machine's certificate is not the expected one")
+	// ErrTimeout: no picture came in time.
+	ErrTimeout = errors.New("the remote desktop did not answer in time")
+)
+
+// Desktop is an open desktop. It ends when it is closed, when the context of Connect ends, or at the other end.
+type Desktop struct {
+	conn   *guacConn
+	cancel context.CancelFunc
+	early  [][]byte // output that came before the desktop was known to work
+
+	writeMu sync.Mutex
+	in      inputFilter
+
+	mu        sync.Mutex
+	deviceErr error // why the connection to the machine ended, if it wasn't the machine that closed it
+}
+
+// Connect opens a desktop. It returns when there is a picture, or when it is known that there won't be one. The
+// connection lives until ctx ends.
+func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) (d *Desktop, err error) {
+	if l.Fingerprint == "" || l.Password == "" || l.Username == "" {
+		return nil, errors.New("a desktop needs a username, a password and the fingerprint of the machine")
+	}
+	o.Width, o.Height = FitSize(o.Width, o.Height)
+
+	b, err := newBridge(g.c.BridgeHost, g.c.BridgePorts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			b.close()
+		}
+	}()
+	conn, err := g.dial(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			g.failed()
+		}
+		return nil, err
+	}
+
+	life, cancel := context.WithCancel(ctx)
+	d = &Desktop{conn: conn, cancel: cancel}
+	context.AfterFunc(life, func() { _ = conn.Close() })
+	defer func() {
+		if err != nil {
+			cancel()
+			d = nil
+		}
+	}()
+	go d.bridge(life, b, dial)
+	if err = conn.start(l, o, g.c.BridgeHost, b.port(), b.secret); err != nil {
+		return nil, d.explain(ctx, err)
+	}
+	go d.keepAwake(life)
+	if err = d.waitForPicture(); err != nil {
+		return nil, d.explain(ctx, err)
+	}
+	return d, nil
+}
+
+// bridge connects guacd to the machine.
+func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
+	waiting, stop := context.WithTimeout(ctx, bridgeTimeout)
+	guacd, request, err := b.accept(waiting)
+	stop()
+	if err != nil {
+		if ctx.Err() == nil {
+			d.deviceEnded(err)
+		}
+		return
+	}
+	defer guacd.Close()
+	device, err := dial(ctx)
+	if err != nil {
+		d.deviceEnded(err)
+		return
+	}
+	defer device.Close()
+	unlink := context.AfterFunc(ctx, func() {
+		_ = guacd.Close()
+		_ = device.Close()
+	})
+	defer unlink()
+
+	if _, err = device.Write(request); err != nil {
+		d.deviceEnded(err)
+		return
+	}
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		_, _ = io.Copy(device, guacd)
+		_ = device.Close() // a closed RDP client reads nothing more
+	}()
+	_, err = io.Copy(guacd, device)
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		select {
+		case <-over: // closed here
+		default:
+			d.deviceEnded(err)
+		}
+	}
+	_ = guacd.Close()
+	<-over
+}
+
+func (d *Desktop) deviceEnded(err error) {
+	d.mu.Lock()
+	if d.deviceErr == nil {
+		d.deviceErr = err
+	}
+	d.mu.Unlock()
+}
+
+// DeviceError is why the connection through the device broke, nil if it didn't, or if the machine closed it.
+func (d *Desktop) DeviceError() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.deviceErr
+}
+
+// explain finds the reason for a failure: guacd only knows that its connection was closed.
+func (d *Desktop) explain(ctx context.Context, err error) error {
+	var status *StatusError
+	device := d.DeviceError()
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case device != nil:
+		return device
+	case errors.As(err, &status) && status.Code == StatusUnauthorized:
+		return ErrRefused
+	case errors.As(err, &status) && strings.Contains(status.Message, "SSL/TLS"):
+		return ErrOtherCertificate
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return ErrTimeout
+	}
+	return err
+}
+
+// keepAwake tells guacd that somebody is there.
+func (d *Desktop) keepAwake(ctx context.Context) {
+	ticker := time.NewTicker(keepGuacdEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if d.write(appendInstruction(nil, "nop")) != nil {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// waitForPicture reads until guacd gives the screen its size, which it does once the machine has accepted the
+// connection. What comes before is the pointer.
+func (d *Desktop) waitForPicture() error {
+	_ = d.conn.SetReadDeadline(time.Now().Add(signInTimeout))
+	defer func() { _ = d.conn.SetReadDeadline(time.Time{}) }()
+	for {
+		raw, opcode, err := d.conn.in.next()
+		if err != nil {
+			return err
+		}
+		switch opcode {
+		case "nop":
+			continue
+		case "error":
+			return statusOf(raw)
+		case "required": // a password is missing after all
+			return ErrRefused
+		case "disconnect":
+			return io.EOF
+		}
+		d.early = append(d.early, append([]byte(nil), raw...))
+		if opcode == "size" {
+			if i, _, err := splitInstruction(raw); err == nil && len(i) > 1 && i[1] == "0" {
+				return nil
+			}
+		}
+	}
+}
+
+// Next returns the next instruction for the browser. drawn is false for one that only keeps time. The instruction is
+// valid until the next call. The error is a *StatusError if the machine or guacd said why the desktop has ended, and
+// io.EOF if not.
+func (d *Desktop) Next() (instruction []byte, drawn bool, err error) {
+	if len(d.early) > 0 {
+		instruction = d.early[0]
+		d.early = d.early[1:]
+		return instruction, true, nil
+	}
+	for {
+		raw, opcode, err := d.conn.in.next()
+		if err != nil {
+			return nil, false, io.EOF
+		}
+		switch opcode {
+		case "nop":
+			continue
+		case "error":
+			return nil, false, statusOf(raw)
+		case "disconnect":
+			return nil, false, io.EOF
+		}
+		return raw, opcode != "sync", nil
+	}
+}
+
+// Filter checks what the browser sent, whole instructions, and returns what Write may send. human is true if a person
+// did something. The result is valid until the next call; only one goroutine may use Filter.
+func (d *Desktop) Filter(message []byte) (out []byte, human bool, err error) {
+	return d.in.filter(message)
+}
+
+// Write sends filtered instructions.
+func (d *Desktop) Write(p []byte) (int, error) {
+	if err := d.write(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (d *Desktop) write(p []byte) error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	_ = d.conn.SetWriteDeadline(time.Now().Add(guacdWrite))
+	_, err := d.conn.Write(p)
+	return err
+}
+
+// Close ends the connection. The machine keeps the desktop, as after any lost connection.
+func (d *Desktop) Close() { d.cancel() }
