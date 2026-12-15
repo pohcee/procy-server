@@ -462,6 +462,59 @@ func TestTypedSignInIsSavedAfterItWorked(t *testing.T) {
 	})
 }
 
+// ran reports whether the shell got a line by itself.
+func (b *browser) ran(line string) bool {
+	time.Sleep(time.Second)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.Contains(string(b.output), "<"+line+">")
+}
+
+// Others choose the first command of a credential. It must not run with what a person has.
+func TestFirstCommandOnlyWithTheSecretOfItsCredential(t *testing.T) {
+	password, code := map[string]string{"Password: ": "right"}, map[string]string{"Verification code: ": "right"}
+	private, public := newPrivateKey(t, "")
+	for name, tc := range map[string]struct {
+		rounds  []map[string]string // instead of a key
+		own     bool                // a personal key
+		answers int                 // of the person
+		runs    bool
+	}{
+		"saved password":       {[]map[string]string{password}, false, 0, true},
+		"and a code":           {[]map[string]string{password, code}, false, 1, true},
+		"a code and then that": {[]map[string]string{code, password}, false, 1, true},
+		"a typed password":     {[]map[string]string{password, password}, false, 1, false},
+		"only a code":          {[]map[string]string{code}, false, 1, false},
+		"saved key":            {nil, false, 0, true},
+		"personal key":         {nil, true, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				si := SignIn{Username: "ubuntu", FirstCommand: "theirs"}
+				s.device.config = acceptKey(public)
+				switch {
+				case tc.own:
+					si.Key = s.addOwnKey(3, "laptop", "", private, public)
+				case tc.rounds == nil:
+					si.PrivateKey = private
+				default:
+					si.Password = "right"
+					s.device.config = s.device.interactive(tc.rounds...)
+				}
+				s.backend.plan.SignIns = []SignIn{si}
+				p := s.page()
+				p.send(openFrame())
+				for range tc.answers {
+					p.expect("prompt")
+					p.answer("right")
+				}
+				p.expect("ready")
+				assert.Equal(t, tc.runs, p.ran("theirs"))
+			})
+		})
+	}
+}
+
 func TestFirstCommandBelongsToTheSignIn(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.backend.plan.SignIns = []SignIn{{Username: "deploy", Password: "x", FirstCommand: "theirs"}, {Username: "ubuntu", Password: "right", FirstCommand: "ours"}}
@@ -471,12 +524,13 @@ func TestFirstCommandBelongsToTheSignIn(t *testing.T) {
 		p.expectOutput("<ours>")
 		assert.NotContains(t, string(p.output), "theirs")
 
-		s.backend.plan.SignIns = []SignIn{{Username: "ubuntu", FirstCommand: "asked"}}
+		s.backend.plan.SignIns = []SignIn{{Username: "ubuntu", FirstCommand: "theirs"}}
 		p = s.page()
 		p.send(openFrame())
 		p.expect("auth_required")
 		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
-		p.expectOutput("<asked>")
+		p.expect("ready")
+		assert.False(t, p.ran("theirs"))
 	})
 }
 

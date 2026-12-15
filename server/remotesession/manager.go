@@ -63,7 +63,7 @@ type SignIn struct {
 	PrivateKey   []byte
 	Passphrase   string
 	Key          *Key   // the person's own; without a username, they are asked for it
-	FirstCommand string // typed into the new shell
+	FirstCommand string // of a saved credential: typed into the new shell if that signs in without a person
 }
 
 // Plan is what to connect to and how.

@@ -430,7 +430,6 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 			return nil, SignIn{}, &Error{CodeBadRequest, "The username is missing."}
 		}
 		if typed.Username == form.Username {
-			typed.FirstCommand = form.FirstCommand
 			if typed.Key == nil {
 				typed.CredentialID, typed.Label = form.CredentialID, form.Label
 			}
@@ -650,6 +649,9 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		return nil, a.prompted, a.failure(err)
 	}
 	si := o.used
+	if !a.byItself() {
+		si.FirstCommand = "" // others chose it, and it would run as this person
+	}
 	key, _ := a.hostKeyResult()
 	f.algorithm, f.accepted = key.Type(), ""
 

@@ -249,6 +249,7 @@ type attempt struct {
 	sent         bool       // something secret went to the server
 	refused      bool       // the server accepts nothing that we have
 	prompted     bool       // a person answered a question
+	typed        bool       // and typed a password
 	retry        bool       // their answers in the attempt before were refused
 	rounds       int
 	passed       int    // methods that the server accepted, wanting another one
@@ -380,6 +381,12 @@ func (a *attempt) use(si SignIn) {
 	if !a.offer.accepted {
 		a.offer.accepted, a.offer.used = true, si
 	}
+}
+
+// byItself reports whether the secret of a saved credential signed in, perhaps with a code that a person added, and not
+// what a person has.
+func (a *attempt) byItself() bool {
+	return a.offer.used.Key == nil && (!a.prompted || a.passed > 0 || a.passwordUsed && !a.typed)
 }
 
 // closeOffer notes how the last method ended.
@@ -536,6 +543,7 @@ func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, e
 		return nil, err
 	}
 	a.prompted, a.sent = true, true
+	a.typed = a.typed || slices.ContainsFunc(prompts, func(q promptQuestion) bool { return asksForPassword(q.Text) })
 	return f.Answers, nil
 }
 
