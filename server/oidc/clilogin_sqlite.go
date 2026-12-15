@@ -111,3 +111,20 @@ func (s *SQLiteStore) UseCLILogin(ctx context.Context, deviceCodeHash string, no
 	}
 	return nil
 }
+
+// EndSignIns implements Store.
+func (s *SQLiteStore) EndSignIns(ctx context.Context, username, tenantID string) error {
+	s.cliMu.Lock()
+	defer s.cliMu.Unlock()
+	if _, err := s.db.ExecContext(ctx, "UPDATE cli_logins SET used = true WHERE approved_by = ? AND (? = '' OR tenant_id = ?) AND NOT used",
+		username, tenantID, tenantID); err != nil {
+		return fmt.Errorf("oidc: end CLI sign-ins: %w", err)
+	}
+	if tenantID != "" {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE oidc_tickets SET used_at = ? WHERE username = ? AND used_at IS NULL", time.Now().UTC(), username); err != nil {
+		return fmt.Errorf("oidc: end sign-in codes: %w", err)
+	}
+	return nil
+}

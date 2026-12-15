@@ -106,12 +106,16 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
   Users → SSH keys**). They can't use it.
 * **If somebody else could sign in as you, your keys go.** When an administrator resets your password, changes your
   two-factor settings or login name, or unlinks your Google account, your keys without a passphrase are deleted. For the
-  same reason you need a passphrase as long as your password is one that somebody else gave you.
+  same reason you need a passphrase as long as your password is one that somebody else gave you, or that you chose before
+  your server had this feature: change your password once, and your other sessions end.
 * **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
   terminal asks for it, and can remember it until you close or reload the tab. It can't be recovered or changed. If you
   forget it, delete the key and add a new one.
 * **Each organization has its own copy.** With **Also add to my other organizations** you add it to all of them at once.
   Your keys in an organization are deleted when you leave it.
+
+Delete users in the web UI or with the API. On a standalone server, `rportd user delete` doesn't reach their sessions and
+keys, which somebody who gets the same username later would find.
 
 Deleting a key doesn't end terminals that are open, and devices keep the public key until you remove it from
 `authorized_keys` there.

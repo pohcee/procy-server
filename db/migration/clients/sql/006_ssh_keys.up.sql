@@ -35,7 +35,7 @@ BEGIN
     DELETE FROM user_ssh_logins WHERE tenant_id = OLD.tenant_id AND client_id = OLD.id;
 END;
 
--- Names the last password (a digest of its stored hash) that somebody else set for a user.
+-- Whose the current password of a user is, with a digest of its stored hash (sshkeys.passwordOf).
 CREATE TABLE user_foreign_passwords (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     username TEXT NOT NULL,

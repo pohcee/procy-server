@@ -4,20 +4,24 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/scrypt"
 	"golang.org/x/crypto/ssh"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
@@ -53,8 +57,13 @@ type Service struct {
 type Events struct {
 	// Removed is told of keys that the service deleted to protect them, and why.
 	Removed func(ctx context.Context, username string, keys []Key, reason string)
-	// EndSessions ends the API sessions of a user but one, in every organization.
+	// EndSessions ends the API sessions of a user but one, in every organization, and the sign-ins that were approved
+	// but not used yet.
 	EndSessions func(ctx context.Context, username string, but int64) error
+	// EndAccess ends everything that signs in as username in the organization of ctx, because the name gets another
+	// owner: what is left must not become the access of that one. gone: its owner just lost it. Otherwise it is about
+	// to be taken, and may still be somebody's in another organization.
+	EndAccess func(ctx context.Context, username string, gone bool) error
 }
 
 // NewService returns a service that keeps keys in store, encrypted with v's key.
@@ -65,6 +74,9 @@ func NewService(store Store, v Vault, e Events) *Service {
 	if e.EndSessions == nil {
 		e.EndSessions = func(context.Context, string, int64) error { return nil }
 	}
+	if e.EndAccess == nil {
+		e.EndAccess = func(context.Context, string, bool) error { return nil }
+	}
 	return &Service{store: store, vault: v, events: e, now: func() time.Time { return time.Now().UTC().Truncate(time.Second) }}
 }
 
@@ -74,7 +86,7 @@ func badRequest(format string, args ...any) error {
 
 // ErrPassphraseNeeded is returned by CheckUnlocked.
 var ErrPassphraseNeeded = errors2.APIError{
-	Message: "somebody else set the password of your account and may be able to sign in as you, so an SSH key without " +
+	Message: "somebody else may know the password of your account and could sign in as you, so an SSH key without " +
 		"a passphrase would not be yours alone: give the key a passphrase, or change your password first",
 	HTTPStatus: http.StatusConflict,
 }
@@ -103,9 +115,9 @@ const (
 	passwordTaken
 )
 
-// passwordOf returns whose the current password of u is. Storing a key without a passphrase marks the password of
-// that time, as every change through the API does. If there is such a key and no mark, the password was changed behind
-// the server's back (the command line, the user database): the key goes, and the password is foreign.
+// passwordOf returns whose the current password of u is. Every change through the API marks it. One without a mark is
+// foreign until its owner changes it: it is from before there were marks, or was set behind the server's back (the
+// command line, the user database). Keys that are stored without a passphrase then go.
 func (s *Service) passwordOf(ctx context.Context, u *users.User) (passwordState, error) {
 	if u.Password == "" { // signs in without one
 		return passwordOwn, nil
@@ -115,29 +127,14 @@ func (s *Service) passwordOf(ctx context.Context, u *users.User) (passwordState,
 		return 0, err
 	}
 	for _, m := range strings.Fields(marks) {
-		for _, state := range []passwordState{passwordOwn, passwordForeign, passwordTaken} {
-			if m == passwordMark(state, u.Password) {
-				return state, nil
-			}
+		if state, ok := readPasswordMark(m, u.Password); ok {
+			return state, nil
 		}
 	}
-	// administrators give new users an expired password
-	if u.PasswordExpired != nil && *u.PasswordExpired {
-		return passwordForeign, nil
-	}
-	keys, err := s.store.List(ctx, u.Username)
-	if err != nil {
+	if err := s.store.SetForeignPassword(ctx, u.Username, passwordMark(passwordForeign, u.Password)); err != nil {
 		return 0, err
 	}
-	for _, k := range keys {
-		if !k.HasPassphrase {
-			if err := s.store.SetForeignPassword(ctx, u.Username, passwordMark(passwordForeign, u.Password)); err != nil {
-				return 0, err
-			}
-			return passwordForeign, s.Protect(ctx, u.Username)
-		}
-	}
-	return passwordOwn, nil
+	return passwordForeign, s.Protect(ctx, u.Username)
 }
 
 // markPassword remembers state for the password with this hash, and what is known of the current one of u, if any:
@@ -154,10 +151,45 @@ func (s *Service) markPassword(ctx context.Context, u *users.User, hash string, 
 	return s.store.SetForeignPassword(ctx, u.Username, marks)
 }
 
+// OwnPasswordMark is what the store keeps of a password that its owner chose, given as its stored hash.
+func OwnPasswordMark(hash string) string { return passwordMark(passwordOwn, hash) }
+
 // passwordMark names a stored password hash without repeating it.
 func passwordMark(state passwordState, hash string) string {
-	sum := sha256.Sum256([]byte("foreign-password:" + hash))
-	return fmt.Sprintf("%d:%s", state, hex.EncodeToString(sum[:]))
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt) // never fails
+	return fmt.Sprintf("%d:%s:%s", state, hex.EncodeToString(salt), hex.EncodeToString(passwordDigest(salt, hash)))
+}
+
+// readPasswordMark returns the state of mark, if it is one of the password with this hash.
+func readPasswordMark(mark, hash string) (passwordState, bool) {
+	parts := strings.Split(mark, ":")
+	if len(parts) != 3 {
+		return 0, false
+	}
+	state, err := strconv.Atoi(parts[0])
+	if err != nil || state < int(passwordOwn) || state > int(passwordTaken) {
+		return 0, false
+	}
+	salt, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return 0, false
+	}
+	digest, err := hex.DecodeString(parts[2])
+	return passwordState(state), err == nil && subtle.ConstantTimeCompare(digest, passwordDigest(salt, hash)) == 1
+}
+
+// passwordDigest is slow for a password that is stored as it is, which file and database users may have: a fast digest
+// would make it easy to guess for who reads only this database.
+func passwordDigest(salt []byte, hash string) []byte {
+	if !strings.HasPrefix(hash, "$2") {
+		if key, err := scrypt.Key([]byte(hash), salt, 1<<14, 8, 1, sha256.Size); err == nil {
+			return key
+		}
+	}
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(hash))
+	return mac.Sum(nil)
 }
 
 func checkLine(field, v string, limit int) error {
@@ -281,16 +313,6 @@ func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, withPassw
 	if !p.key.HasPassphrase {
 		if err := s.CheckUnlocked(ctx, u, withPassword); err != nil {
 			return nil, err
-		}
-		if u.Password != "" {
-			// see passwordOf
-			state, err := s.passwordOf(ctx, u)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.markPassword(ctx, u, u.Password, state); err != nil {
-				return nil, err
-			}
 		}
 	}
 	plain, err := json.Marshal(storedSecret{PrivateKey: string(p.private)}) //nolint:gosec // G117: encrypted below
@@ -442,17 +464,25 @@ func (s *Service) deleteAll(ctx context.Context, username string, onlyUnlocked b
 
 var _ users.Guard = (*Service)(nil)
 
-// BeforeAdd implements users.Guard: a new user never gets what an earlier one of the same name left.
+// BeforeAdd implements users.Guard: a new user never gets what an earlier one of the same name left, and the earlier
+// one isn't signed in as the new one.
 func (s *Service) BeforeAdd(ctx context.Context, username string) error {
+	if err := s.events.EndAccess(ctx, username, false); err != nil {
+		return err
+	}
 	return s.deleteAll(ctx, username, false, ReasonNameReused)
 }
 
 // AfterAdd implements users.Guard.
 func (s *Service) AfterAdd(ctx context.Context, u *users.User) error {
-	if _, owner := users.OwnerOf(ctx); owner || u.Password == "" {
+	if u.Password == "" {
 		return nil
 	}
-	return s.markPassword(ctx, u, u.Password, passwordForeign)
+	state := passwordForeign
+	if _, owner := users.OwnerOf(ctx); owner {
+		state = passwordOwn
+	}
+	return s.markPassword(ctx, u, u.Password, state)
 }
 
 // BeforeUpdate implements users.Guard.
@@ -509,6 +539,9 @@ func (s *Service) AfterUpdate(ctx context.Context, current, change *users.User) 
 		if err := s.store.Rename(ctx, current.Username, username); err != nil {
 			return err
 		}
+		if err := s.events.EndAccess(ctx, current.Username, true); err != nil {
+			return err
+		}
 	}
 	owner, ok := users.OwnerOf(ctx)
 	if !ok {
@@ -531,5 +564,8 @@ func (s *Service) AfterUpdate(ctx context.Context, current, change *users.User) 
 
 // BeforeDelete implements users.Guard.
 func (s *Service) BeforeDelete(ctx context.Context, username string) error {
+	if err := s.events.EndAccess(ctx, username, true); err != nil {
+		return err
+	}
 	return s.deleteAll(ctx, username, false, ReasonUserDeleted)
 }

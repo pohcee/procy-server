@@ -329,22 +329,27 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	if l.AuthMethod == bearer.AuthMethodOIDC {
 		tctx = bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC)
 	}
-	if err := c.store.UseCLILogin(ctx, deviceCodeHash, now); err != nil {
-		if errors.Is(err, oidc.ErrExpired) {
-			al.cliTokenError(w, cliErrExpired, "the sign-in expired or was used already: start again")
-			return
-		}
-		al.jsonError(w, err)
-		return
-	}
 	lifetime := cliTokenLifetime(in.TokenLifetime)
 	expiresAt := time.Now().Add(lifetime)
 	tokenStr, err := bearer.CreateAuthToken(tctx, al.apiSessions, al.config.API.JWTSecret, lifetime, l.ApprovedBy,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
-		// the sign-in is consumed already (consuming it first is what issues one session only): the CLI starts again
 		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_failed", l, err.Error())
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Using the sign-in comes last: one session only is given out, and none after endSessions, which either finds the
+	// session or ends the sign-in.
+	if err := c.store.UseCLILogin(ctx, deviceCodeHash, now); err != nil {
+		if err := al.dropSession(tctx, tokenStr); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if errors.Is(err, oidc.ErrExpired) {
+			al.cliTokenError(w, cliErrExpired, "the sign-in expired or was used already: start again")
+			return
+		}
+		al.jsonError(w, err)
 		return
 	}
 	al.auditCLILogin(tctx, req, l.ApprovedBy, "token", l, "")
@@ -495,6 +500,16 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 	case err != nil:
 		al.jsonError(w, err)
 		return
+	}
+	if !deny {
+		if ended, err := al.sessionEnded(req); err != nil || ended {
+			if err := al.cliLogin.store.EndSignIns(ctx, user.Username, string(tid)); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
+			return
+		}
 	}
 	al.auditCLILogin(ctx, req, user.Username, action, l, "")
 	l.ApprovedBy, l.TenantID, l.AuthMethod, l.Denied = d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied

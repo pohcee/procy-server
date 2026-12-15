@@ -137,6 +137,9 @@ type Store interface {
 	// UseCLILogin consumes the approved CLI sign-in of deviceCodeHash (its session is issued once); ErrExpired when it
 	// is not approved, was denied, used or expired.
 	UseCLILogin(ctx context.Context, deviceCodeHash string, now time.Time) error
+	// EndSignIns makes the CLI sign-ins that username approved for the organization tenantID useless, if their
+	// session wasn't issued yet. With tenantID "" it does so for every organization, and for sign-in codes too.
+	EndSignIns(ctx context.Context, username, tenantID string) error
 }
 
 // Method is how a member of an organization may sign in.

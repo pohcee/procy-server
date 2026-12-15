@@ -34,7 +34,7 @@ get:
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
         `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end`
         was printed before. Answer it with `token_received`.
-      * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `no_shell`, `failed`; `message`)
+      * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`; `code`)
       * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,

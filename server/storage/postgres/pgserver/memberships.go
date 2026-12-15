@@ -78,6 +78,11 @@ func (m *Memberships) Organizations(ctx context.Context, username string) ([]mem
 	return out, nil
 }
 
+// AllOrganizationIDs implements membership.Service.
+func (m *Memberships) AllOrganizationIDs(ctx context.Context, username string) ([]string, error) {
+	return m.store.TenantIDs(ctx, username)
+}
+
 // MemberElsewhere implements membership.Service.
 func (m *Memberships) MemberElsewhere(ctx context.Context, username string) (bool, error) {
 	return m.store.MemberElsewhere(ctx, username)

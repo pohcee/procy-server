@@ -60,6 +60,7 @@ type fixture struct {
 	store   sshkeys.Store
 	removed []string // "user reason name,name"
 	ended   []string // "user session"
+	access  []string // "user gone"
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -76,12 +77,28 @@ func newFixture(t *testing.T) *fixture {
 			f.ended = append(f.ended, fmt.Sprintf("%s %d", user, but))
 			return nil
 		},
+		EndAccess: func(_ context.Context, user string, gone bool) error {
+			f.access = append(f.access, fmt.Sprintf("%s %t", user, gone))
+			return nil
+		},
 	})
 	return f
 }
 
+// chose makes the password with this hash one that user chose, if nothing is known of their password.
+func (f *fixture) chose(t *testing.T, user, hash string) {
+	t.Helper()
+	known, err := f.store.ForeignPassword(f.ctx, user)
+	require.NoError(t, err)
+	if known == "" {
+		require.NoError(t, f.store.SetForeignPassword(f.ctx, user, sshkeys.OwnPasswordMark(hash)))
+	}
+}
+
+// add adds a key of a user whose password is "old" and their own.
 func (f *fixture) add(t *testing.T, user, name, passphrase string) *sshkeys.Key {
 	t.Helper()
+	f.chose(t, user, "old")
 	p, err := sshkeys.Prepare(user, sshkeys.Input{Name: name, Generate: true, Passphrase: passphrase})
 	require.NoError(t, err)
 	k, err := f.Add(f.ctx, &users.User{Username: user, Password: "old"}, p, true)
@@ -304,9 +321,11 @@ func TestRenameAndReuseOfNames(t *testing.T) {
 	assert.Equal(t, []string{"locked"}, f.names(t, "mary"))
 	assert.Empty(t, f.names(t, "jane"))
 	assert.Equal(t, []string{"mary name_reused left over", "jane sign_in_changed open"}, f.removed)
+	assert.Equal(t, []string{"mary false", "jane true"}, f.access)
 
 	require.NoError(t, f.BeforeDelete(f.ctx, "mary"))
 	assert.Empty(t, f.names(t, "mary"))
+	assert.Equal(t, "mary true", f.access[len(f.access)-1])
 
 	f.add(t, "jane", "left over", "long enough")
 	require.NoError(t, f.BeforeAdd(f.ctx, "jane"))
@@ -343,6 +362,7 @@ func TestPasswordsOfOthers(t *testing.T) {
 
 	t.Run("their own", func(t *testing.T) {
 		f := newFixture(t)
+		f.chose(t, "jane", "h")
 		ok(t, f, user("jane", "h"), true)
 		ok(t, f, user("jane", "h"), false)
 		ok(t, f, user("jane", ""), false)
@@ -350,12 +370,33 @@ func TestPasswordsOfOthers(t *testing.T) {
 		ok(t, f, user("jane", "h2"), false)
 		assert.Empty(t, f.ended)
 	})
+	t.Run("nobody knows whose", func(t *testing.T) {
+		f := newFixture(t)
+		refused(t, f, user("jane", "h"), true)
+		refused(t, f, user("jane", "h"), false)
+		change(t, f, password(f), user("jane", "h"), &users.User{Password: "mine"})
+		ok(t, f, user("jane", "mine"), true)
+		refused(t, f, user("jane", "mine"), false)
+		assert.Equal(t, []string{"jane 7"}, f.ended)
+		change(t, f, google(f), user("jane", "mine"), &users.User{Password: "mine2"})
+		ok(t, f, user("jane", "mine2"), false)
+	})
+	t.Run("a mark says nothing of the password", func(t *testing.T) {
+		for _, stored := range []string{"plain text", "$2a$10$hash"} {
+			one, two := sshkeys.OwnPasswordMark(stored), sshkeys.OwnPasswordMark(stored)
+			assert.NotEqual(t, one, two)
+			assert.NotContains(t, one, stored)
+			f := newFixture(t)
+			f.chose(t, "jane", stored)
+			ok(t, f, user("jane", stored), true)
+			refused(t, f, user("jane", stored+"2"), true)
+		}
+	})
 	t.Run("set when the user was added", func(t *testing.T) {
 		f := newFixture(t)
 		require.NoError(t, f.AfterAdd(f.ctx, user("jane", "h")))
 		refused(t, f, user("jane", "h"), true)
 		refused(t, f, user("jane", "h"), false)
-		ok(t, f, user("bob", "h"), true)
 		change(t, f, password(f), user("jane", "h"), &users.User{Password: "mine"})
 		ok(t, f, user("jane", "mine"), true)
 		assert.Equal(t, []string{"jane 7"}, f.ended, "who set the password may be signed in")
@@ -369,6 +410,7 @@ func TestPasswordsOfOthers(t *testing.T) {
 	})
 	t.Run("reset", func(t *testing.T) {
 		f := newFixture(t)
+		f.chose(t, "jane", "h")
 		change(t, f, f.ctx, user("jane", "h"), &users.User{Password: "reset"})
 		refused(t, f, user("jane", "reset"), true)
 		ok(t, f, user("jane", "h"), true) // had the change failed

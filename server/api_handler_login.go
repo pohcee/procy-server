@@ -286,6 +286,24 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
 	}
+	if !skipPasswordValidation {
+		// The password may have been changed since it was checked, and the sessions of who knew it ended.
+		now, err := al.userService.GetByUsername(req.Context(), username)
+		known := pwd
+		if newpwd != "" {
+			known = newpwd
+		}
+		if err == nil && (now == nil || now.Password != user.Password && !verifyPassword(now.Password, known)) {
+			err = errors2.APIError{HTTPStatus: http.StatusUnauthorized, Message: "unauthorized"}
+		}
+		if err != nil {
+			if err := al.dropSession(req.Context(), tokenStr); err != nil {
+				al.Errorf("end the session of %q: %v", username, err)
+			}
+			al.jsonError(w, err)
+			return
+		}
+	}
 	al.passwordLoginSucceeded(req, username)
 
 	al.writeLoginResponse(w, req, username, loginResponse{Token: &tokenStr})
@@ -311,6 +329,14 @@ func (al *APIListener) sendJWTToken(username string, w http.ResponseWriter, req 
 	)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+	if ended, err := al.sessionEnded(req); err != nil || ended {
+		if err := errors.Join(err, al.dropSession(req.Context(), tokenStr)); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
 		return
 	}
 	al.passwordLoginSucceeded(req, username)

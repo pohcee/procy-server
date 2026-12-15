@@ -12,7 +12,10 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/server/storage/postgres/apitokens"
+	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
+	"github.com/pohcee/procy-server/server/storage/postgres/sessions"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -91,8 +94,34 @@ func newPostgresUserService(cfg *chconfig.Config, tid tenant.ID) (UserService, e
 	}
 	ctx = tenant.WithID(ctx, tid)
 	svc := users.NewAPIServiceFromConfig(ctx, pgusers.New(db), cfg)
-	svc.Guard = sshkeys.NewService(remoteaccess.NewSSHKeys(db), nil, sshkeys.Events{}) // who gives a password knows it
+	// who gives a password knows it, and a name that is used again must not come with the access of the one before
+	svc.Guard = sshkeys.NewService(remoteaccess.NewSSHKeys(db), nil, sshkeys.Events{
+		EndAccess: func(ctx context.Context, username string, gone bool) error {
+			return endAccess(ctx, db, tid, username, gone)
+		},
+	})
 	return &userServiceImpl{ctx: ctx, apiUserService: svc}, nil
+}
+
+// endAccess is sshkeys.Events.EndAccess. The nodes learn of it from the database.
+func endAccess(ctx context.Context, db *sqlx.DB, tid tenant.ID, username string, gone bool) error {
+	if err := sessions.New(db).DeleteAllByUser(ctx, username); err != nil {
+		return err
+	}
+	tokens := apitokens.New(db)
+	all, err := tokens.GetAll(ctx, username)
+	if err != nil {
+		return err
+	}
+	for _, t := range all {
+		if err := tokens.Delete(ctx, username, t.Prefix); err != nil {
+			return err
+		}
+	}
+	if gone {
+		tid = "" // sign-ins for other organizations too
+	}
+	return pgoidc.New(db).EndSignIns(ctx, username, string(tid))
 }
 
 type userServiceImpl struct {

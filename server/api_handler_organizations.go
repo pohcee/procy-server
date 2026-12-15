@@ -154,6 +154,14 @@ func (al *APIListener) handleSwitchOrganization(w http.ResponseWriter, req *http
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
 	}
+	if ended, err := al.sessionEnded(req); err != nil || ended {
+		if err := errors.Join(err, al.dropSession(target, tokenStr)); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
+		return
+	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(switchOrganizationResponse{Token: tokenStr, Organization: in.Organization}))
 }
 

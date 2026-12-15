@@ -102,3 +102,29 @@ func TestNodeSSHKeys(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, out["_raw"])
 	assert.Equal(t, []string{fp}, keysIn(t, d, "a", "alice"), "those without a passphrase are gone")
 }
+
+// A name that another person gets doesn't come with the sessions of the one before, also when the command line is used.
+func TestNodeSessionsOfAnEarlierUser(t *testing.T) {
+	d, h := moveFixture(t)
+	root := h.login(t, "bob")
+	add := func(name string) {
+		code, out := h.do(t, http.MethodPost, "/users", root, map[string]any{"username": name, "password": testPassword, "groups": []string{"Administrators"}})
+		require.Equal(t, http.StatusCreated, code, out["_raw"])
+	}
+	add("former")
+	old := h.login(t, "former")
+	code, out := h.do(t, http.MethodPut, "/me", old, map[string]any{"username": "renamed"})
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	add("former")
+	code, out = h.do(t, http.MethodGet, "/me/ssh-keys", old, nil)
+	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+
+	old = h.login(t, "former")
+	var n int
+	require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM api_sessions WHERE username = 'former'"))
+	require.Equal(t, 1, n)
+	d.Owner.MustExec("DELETE FROM users WHERE username = 'former'")
+	add("former")
+	code, out = h.do(t, http.MethodGet, "/me/ssh-keys", old, nil)
+	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+}

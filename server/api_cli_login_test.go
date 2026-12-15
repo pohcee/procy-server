@@ -589,9 +589,12 @@ func TestCLILoginTokenFailuresAreAudited(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, code)
 	s.apiListener.apiSessions = sessions
 
-	// consumed: the CLI starts again
+	// nothing was given out, so the CLI may ask again
 	time.Sleep(time.Second)
-	_, ec, _ := pollCLI(t, base, st.DeviceCode, 0)
+	code, ec, _ := pollCLI(t, base, st.DeviceCode, 0)
+	assert.Equal(t, http.StatusOK, code, ec)
+	time.Sleep(time.Second)
+	_, ec, _ = pollCLI(t, base, st.DeviceCode, 0)
 	assert.Equal(t, "expired_token", ec)
 
 	assert.Eventually(t, func() bool {

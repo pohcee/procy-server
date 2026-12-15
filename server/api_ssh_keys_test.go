@@ -48,8 +48,14 @@ func (a *sshKeysAPI) asGoogle(user string) string {
 	return "session " + token
 }
 
+// addKey adds a key of a user who chose their password, unless something else is known of it.
 func (a *sshKeysAPI) addKey(user, name, passphrase string) sshkeys.Key {
 	a.t.Helper()
+	known, err := a.repos.SSHKeys.ForeignPassword(storageTestCtx(), user)
+	require.NoError(a.t, err)
+	if known == "" {
+		require.NoError(a.t, a.repos.SSHKeys.SetForeignPassword(storageTestCtx(), user, sshkeys.OwnPasswordMark(userPassword)))
+	}
 	var k sshkeys.Key
 	require.NoError(a.t, json.Unmarshal(a.ok(http.StatusCreated, a.as(user), http.MethodPost, "/me/ssh-keys",
 		map[string]any{"name": name, "generate": true, "passphrase": passphrase}), &k))
@@ -229,6 +235,8 @@ func (f *fakeIdentities) Unlink(_ context.Context, username string) error {
 	return nil
 }
 
+func (f *fakeIdentities) EndSignIns(context.Context, string, string) error { return nil }
+
 func (f *fakeIdentities) Linked(context.Context, []string) (map[string]bool, error) { return nil, nil }
 
 type memberPolicies struct {
@@ -330,6 +338,153 @@ func TestSSHKeysWithAPasswordOfSomebodyElse(t *testing.T) {
 	a.ok(http.StatusOK, "", http.MethodPost, "/login", map[string]any{"username": "vault", "password": "reset-password", "new_password": "my-new-password"})
 	a.ok(http.StatusUnauthorized, theirs, http.MethodGet, "/me", nil)
 	a.addKey("vault", "open", "")
+}
+
+// approveCLI starts a CLI sign-in, approves it as user, and returns how to fetch its session.
+func (a *sshKeysAPI) approveCLI(user string) (poll func() (int, string)) {
+	a.t.Helper()
+	var start struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+	}
+	require.NoError(a.t, json.Unmarshal(a.ok(http.StatusOK, "", http.MethodPost, "/cli-login", nil), &start))
+	a.ok(http.StatusOK, user, http.MethodPost, "/cli-login/"+start.UserCode+"/approve", nil)
+	return func() (int, string) {
+		return a.do("", http.MethodPost, "/cli-login/token", map[string]any{"device_code": start.DeviceCode})
+	}
+}
+
+// Who knew the password can't keep a way in for later.
+func TestSSHKeysAndApprovedCLISignIns(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/tunnels", map[string]any{"password": "reset-password"})
+	poll := a.approveCLI(a.as("tunnels"))
+	mine := a.as("tunnels")
+	a.ok(http.StatusNoContent, mine, http.MethodPut, "/me", map[string]any{"password": "my-new-password", "old_password": "reset-password"})
+	code, body := poll()
+	assert.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, "expired_token")
+	sessions, err := a.al.apiSessions.GetAllByUser(storageTestCtx(), "tunnels")
+	require.NoError(t, err)
+	assert.Len(t, sessions, 1, "the one that changed the password")
+
+	// otherwise it works, once
+	poll = a.approveCLI(mine)
+	code, body = poll()
+	require.Equal(t, http.StatusOK, code, body)
+	sessions, err = a.al.apiSessions.GetAllByUser(storageTestCtx(), "tunnels")
+	require.NoError(t, err)
+	assert.Len(t, sessions, 2)
+
+	// nor for the next one of that name
+	poll = a.approveCLI(mine)
+	a.ok(http.StatusNoContent, a.as("root"), http.MethodDelete, "/users/tunnels", nil)
+	a.ok(http.StatusCreated, a.as("root"), http.MethodPost, "/users", map[string]any{"username": "tunnels", "password": "another-password", "groups": []string{}})
+	code, body = poll()
+	assert.Equal(t, http.StatusBadRequest, code, body)
+}
+
+// The sessions of a name don't become those of the next user who has it.
+func TestSSHKeysAndSessionsOfAnEarlierUser(t *testing.T) {
+	add := map[string]any{"username": "tunnels", "password": "another-password", "groups": []string{}}
+	token := func(a *sshKeysAPI) string {
+		a.ok(http.StatusOK, a.as("tunnels"), http.MethodPost, "/me/tokens", map[string]any{"name": "t", "scope": "read"})
+		all, err := a.al.tokenManager.GetAll(storageTestCtx(), "tunnels")
+		require.NoError(t, err)
+		require.Len(t, all, 1)
+		return all[0].Prefix
+	}
+	for name, change := range map[string]func(a *sshKeysAPI, old string){
+		"renamed themselves": func(a *sshKeysAPI, old string) {
+			a.ok(http.StatusNoContent, old, http.MethodPut, "/me", map[string]any{"username": "former"})
+			a.ok(http.StatusCreated, a.as("root"), http.MethodPost, "/users", add)
+		},
+		"renamed by an administrator": func(a *sshKeysAPI, _ string) {
+			a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/tunnels", map[string]any{"username": "former"})
+			a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/vault", map[string]any{"username": "tunnels"})
+		},
+		"deleted behind the server's back, then added": func(a *sshKeysAPI, _ string) {
+			a.users.store("tunnels", nil)
+			a.ok(http.StatusCreated, a.as("root"), http.MethodPost, "/users", add)
+		},
+		"deleted behind the server's back, then another is renamed": func(a *sshKeysAPI, _ string) {
+			a.users.store("tunnels", nil)
+			a.ok(http.StatusNoContent, a.as("vault"), http.MethodPut, "/me", map[string]any{"username": "tunnels"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newSSHKeysAPI(t)
+			store := &fakeIdentities{}
+			old := a.as("tunnels")
+			prefix := token(a)
+			a.al.oidcLogin = &oidcLogin{store: store}
+			change(a, old)
+			a.ok(http.StatusUnauthorized, old, http.MethodGet, "/me/ssh-keys", nil)
+			left, err := a.al.tokenManager.Get(storageTestCtx(), "tunnels", prefix)
+			require.NoError(t, err)
+			assert.Nil(t, left)
+			assert.Contains(t, store.unlinked, "tunnels", "nor can they sign in with Google as the next one")
+			// the next one is not affected
+			a.ok(http.StatusOK, a.as("tunnels"), http.MethodGet, "/me/ssh-keys", nil)
+		})
+	}
+}
+
+// A password that nobody is known to have chosen may be known to an administrator.
+func TestSSHKeysWithAPasswordOfUnknownOrigin(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	theirs, mine := a.as("tunnels"), a.as("tunnels")
+	add := map[string]any{"name": "open", "generate": true}
+	a.ok(http.StatusConflict, mine, http.MethodPost, "/me/ssh-keys", add)
+	a.ok(http.StatusNoContent, mine, http.MethodPut, "/me", map[string]any{"password": "my-new-password", "old_password": userPassword})
+	a.ok(http.StatusCreated, mine, http.MethodPost, "/me/ssh-keys", add)
+	a.ok(http.StatusUnauthorized, theirs, http.MethodGet, "/me", nil)
+}
+
+// Suspended organizations come back, and so would the sessions there.
+func TestEndSessionsInEveryOrganization(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	a.al.memberships = &fakeMemberships{orgs: []membership.Organization{{ID: "default"}, {ID: "b"}}}
+	there := tenant.WithID(context.Background(), "b")
+	_, err := bearer.CreateAuthToken(there, a.al.apiSessions, a.al.config.API.JWTSecret, time.Minute, "tunnels", bearer.ScopesAllExcluding2FaCheck, "", "")
+	require.NoError(t, err)
+	_, keep := a.login("tunnels")
+	a.login("tunnels")
+	require.NoError(t, a.al.endSessions(storageTestCtx(), "tunnels", keep))
+	left, err := a.al.apiSessions.GetAllByUser(storageTestCtx(), "tunnels")
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	assert.Equal(t, keep, left[0].SessionID)
+	left, err = a.al.apiSessions.GetAllByUser(there, "tunnels")
+	require.NoError(t, err)
+	assert.Empty(t, left)
+}
+
+// changingUsers changes the password of a user right after a sign-in has read it.
+type changingUsers struct {
+	*groupUsers
+	reads int
+}
+
+func (u *changingUsers) GetByUsername(ctx context.Context, name string) (*users.User, error) {
+	found, err := u.groupUsers.GetByUsername(ctx, name)
+	if u.reads++; u.reads == 1 && found != nil {
+		changed := *found
+		changed.Password = "my-new-password"
+		u.store(name, &changed)
+	}
+	return found, err
+}
+
+func TestLoginWithAPasswordThatIsChangedMeanwhile(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	a.al.userService.(*users.APIService).Provider = &changingUsers{groupUsers: a.users}
+	code, body := a.do("", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": userPassword})
+	assert.Equal(t, http.StatusUnauthorized, code, body)
+	left, err := a.al.apiSessions.GetAllByUser(storageTestCtx(), "tunnels")
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	a.ok(http.StatusOK, "", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": "my-new-password"})
 }
 
 // TestSSHKeyInOtherOrganizations: each organization gets its own copy, if the session may be used there.

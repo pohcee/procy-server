@@ -97,7 +97,7 @@ post:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
       description: >-
-        You have this key already or too many, the vault is locked or not set up, or somebody else set your password, so
+        You have this key already or too many, the vault is locked or not set up, or somebody else may know your password, so
         that the key needs a passphrase
       content:
         application/json:

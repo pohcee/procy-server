@@ -145,9 +145,9 @@ type Store interface {
 	// SetLastLogin remembers it.
 	SetLastLogin(ctx context.Context, username string, t Target, login string) error
 
-	// ForeignPassword returns the marks of the last passwords that somebody else set for the user's login, "" for
-	// none. They belong to the login, in every organization it is a member of.
+	// ForeignPassword returns what the service knows of who chose the last passwords of the user's login, "" for
+	// nothing. It belongs to the login, in every organization it is a member of.
 	ForeignPassword(ctx context.Context, username string) (string, error)
-	// SetForeignPassword stores them in place of the earlier ones.
+	// SetForeignPassword stores that.
 	SetForeignPassword(ctx context.Context, username, mark string) error
 }

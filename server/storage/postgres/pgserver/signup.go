@@ -13,7 +13,9 @@ import (
 	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/signup"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	pgsignup "github.com/pohcee/procy-server/server/storage/postgres/signup"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	"github.com/pohcee/procy-server/server/vault"
@@ -50,7 +52,16 @@ func accountStatus(ctx context.Context, db *sqlx.DB, login string) (signup.Accou
 }
 
 func (a accounts) SetPasswordHash(ctx context.Context, org, login, hash string) error {
+	a.markOwnPassword(ctx, org, login, hash)
 	return pgusers.New(a.db).Update(tenant.WithID(ctx, tenant.ID(org)), &users.User{Password: hash, PasswordExpired: users.PasswordExpired(false)}, login)
+}
+
+// markOwnPassword remembers that the owner of login chose the password. Without that they would have to change it
+// before they can have an SSH key without a passphrase, which is no reason to fail a signup.
+func (a accounts) markOwnPassword(ctx context.Context, org, login, hash string) {
+	if hash != "" {
+		_ = remoteaccess.NewSSHKeys(a.db).SetForeignPassword(tenant.WithID(ctx, tenant.ID(org)), login, sshkeys.OwnPasswordMark(hash))
+	}
 }
 
 func (a accounts) MarkVerified(ctx context.Context, login string) error {
@@ -64,6 +75,9 @@ func (a accounts) TakeOver(ctx context.Context, login, hash, org string) (ok boo
 	err = postgres.InTenantID(ctx, a.db, operator.SystemTenant, func(tx *sqlx.Tx) error {
 		return tx.GetContext(ctx, &ok, "SELECT rport_account_take_over($1, $2, $3)", login, hash, org)
 	})
+	if err == nil && ok {
+		a.markOwnPassword(ctx, org, login, hash)
+	}
 	return ok, grantHint(err)
 }
 

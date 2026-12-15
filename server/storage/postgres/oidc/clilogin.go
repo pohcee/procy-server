@@ -119,3 +119,18 @@ func (s *Store) UseCLILogin(ctx context.Context, deviceCodeHash string, now time
 	}
 	return nil
 }
+
+// EndSignIns implements oidc.Store.
+func (s *Store) EndSignIns(ctx context.Context, username, tenantID string) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE cli_logins SET used = true WHERE approved_by = $1 AND ($2 = '' OR tenant_id = $2) AND NOT used",
+		username, tenantID); err != nil {
+		return fmt.Errorf("oidc: end CLI sign-ins: %w", err)
+	}
+	if tenantID != "" {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE oidc_tickets SET used_at = now() WHERE username = $1 AND used_at IS NULL", username); err != nil {
+		return fmt.Errorf("oidc: end sign-in codes: %w", err)
+	}
+	return nil
+}

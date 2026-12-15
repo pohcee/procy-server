@@ -38,6 +38,7 @@ func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APISe
 			}
 		},
 		EndSessions: al.endSessions,
+		EndAccess:   al.endAccess,
 	})
 	userService.Guard = al.sshKeys
 }
@@ -90,7 +91,53 @@ func (al *APIListener) protectSSHKeys(ctx context.Context, username string) erro
 	return al.sshKeys.Protect(ctx, username)
 }
 
-// endSessions ends the login sessions of a user but one, in all their organizations.
+// endAccess is sshkeys.Events.EndAccess.
+func (al *APIListener) endAccess(ctx context.Context, username string, gone bool) error {
+	if err := al.revokeUserAccess(ctx, username); err != nil {
+		return err
+	}
+	al.unlinkStandalone(ctx, username)
+	if al.cliLogin == nil {
+		return nil
+	}
+	here := ""
+	if al.memberships != nil && !gone {
+		id, err := tenant.FromContext(ctx)
+		if err != nil {
+			return err
+		}
+		here = string(id)
+	}
+	return al.cliLogin.store.EndSignIns(ctx, username, here)
+}
+
+// sessionEnded reports whether the login session of req was ended while req is being served. A request that makes
+// another session out of it asks after that, so that nobody escapes endSessions.
+func (al *APIListener) sessionEnded(req *http.Request) (bool, error) {
+	s := al.loginSession(req)
+	if s == nil {
+		return false, nil
+	}
+	id, err := tenant.FromContext(req.Context())
+	if err != nil {
+		return false, err
+	}
+	al.apiSessions.Forget(id, s.SessionID) // another node may have ended it
+	found, _, err := al.apiSessions.Get(req.Context(), s.SessionID)
+	return !found, err
+}
+
+// dropSession deletes the session of a token that is not given out.
+func (al *APIListener) dropSession(ctx context.Context, token string) error {
+	parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
+	if err != nil {
+		return err
+	}
+	return al.apiSessions.Delete(ctx, parsed.AppClaims.SessionID)
+}
+
+// endSessions ends the login sessions of a user but one, in all their organizations, and what would become another
+// one.
 func (al *APIListener) endSessions(ctx context.Context, username string, but int64) error {
 	here, err := tenant.FromContext(ctx)
 	if err != nil {
@@ -98,12 +145,12 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 	}
 	tenants := []tenant.ID{here}
 	if al.memberships != nil {
-		orgs, err := al.memberships.Organizations(ctx, username)
+		ids, err := al.memberships.AllOrganizationIDs(ctx, username)
 		if err != nil {
 			return err
 		}
-		for _, o := range orgs {
-			if id := tenant.ID(o.ID); id != here {
+		for _, id := range ids {
+			if id := tenant.ID(id); id != here {
 				tenants = append(tenants, id)
 			}
 		}
@@ -123,7 +170,10 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 			}
 		}
 	}
-	return nil
+	if al.cliLogin == nil {
+		return nil
+	}
+	return al.cliLogin.store.EndSignIns(ctx, username, "")
 }
 
 // sshKeyAudit is what the audit log keeps of a key.

@@ -209,6 +209,38 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, later), oidc.ErrExpired)
 	})
 
+	t.Run("ended", func(t *testing.T) {
+		approve := func(who string) oidc.CLILogin {
+			l := newLogin(t, oidc.CLILoginTTL)
+			require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: who, TenantID: tid}, now))
+			return l
+		}
+		ticket := func(who, code string) {
+			require.NoError(t, s.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.Hash(code), Username: who, BindingHash: "b", ExpiresAt: now.Add(time.Minute)}))
+		}
+		l, other, pending := approve("ann@example.com"), approve("bob@example.com"), newLogin(t, oidc.CLILoginTTL)
+		ticket("ann@example.com", "ann's code")
+		ticket("bob@example.com", "bob's code")
+		require.NoError(t, s.EndSignIns(ctx, "ann@example.com", "another-organization"))
+		p, _, err := s.PollCLILogin(ctx, l.DeviceCodeHash)
+		require.NoError(t, err)
+		assert.False(t, p.Used)
+		require.NoError(t, s.EndSignIns(ctx, "ann@example.com", tid))
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired)
+		_, err = s.GetTicket(ctx, oidc.Hash("ann's code"), now)
+		require.NoError(t, err)
+
+		l = approve("ann@example.com")
+		require.NoError(t, s.EndSignIns(ctx, "ann@example.com", ""))
+		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired)
+		_, err = s.GetTicket(ctx, oidc.Hash("ann's code"), now)
+		assert.ErrorIs(t, err, oidc.ErrExpired)
+		_, err = s.GetTicket(ctx, oidc.Hash("bob's code"), now)
+		assert.NoError(t, err)
+		assert.NoError(t, s.UseCLILogin(ctx, other.DeviceCodeHash, now))
+		assert.NoError(t, s.DecideCLILogin(ctx, pending.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid}, now))
+	})
+
 	t.Run("unknown codes", func(t *testing.T) {
 		_, err := s.CLILoginByUserCode(ctx, oidc.Hash("never"))
 		assert.ErrorIs(t, err, oidc.ErrNotFound)

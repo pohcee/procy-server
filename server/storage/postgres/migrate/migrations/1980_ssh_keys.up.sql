@@ -40,8 +40,8 @@ CREATE TABLE user_ssh_logins (
 CREATE INDEX user_ssh_logins_client ON user_ssh_logins (tenant_id, client_id);
 SELECT rport_enable_rls('user_ssh_logins');
 
--- Names the last password (a digest of its stored hash) that somebody else set for the login. While it is the
--- current one, its owner can't store an SSH key without a passphrase in any organization.
+-- Whose the current password of the login is, with a digest of its stored hash (sshkeys.passwordOf). Unless its owner
+-- is known to have chosen it, they can't store an SSH key without a passphrase in any organization.
 ALTER TABLE accounts ADD COLUMN foreign_password text NOT NULL DEFAULT '';
 
 -- rport_set_foreign_password sets it for a member of the transaction's tenant (see rport_set_account). Returns false
