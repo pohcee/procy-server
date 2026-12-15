@@ -78,6 +78,8 @@ type remoteSessionBackend struct {
 	owner      remotesession.Owner
 	remoteIP   string
 	remotePort int // 0 behind a proxy
+	// signedIn: the request has the token of a login session, and not that of a script.
+	signedIn bool
 	// recheck authenticates the request's login again.
 	recheck func(ctx context.Context) error
 }
@@ -95,6 +97,7 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 		al:       al,
 		owner:    remotesession.Owner{Tenant: tid, Username: user.Username},
 		remoteIP: chshare.RemoteIP(req),
+		signedIn: req.URL.Query().Get(WebSocketAccessTokenQueryParam) != "", // goes first (wsAuth)
 		recheck:  al.loginRecheck(req),
 	}
 	if host, port, err := net.SplitHostPort(req.RemoteAddr); err == nil && host == b.remoteIP {
@@ -255,6 +258,10 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	}
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
 	switch {
+	case o.CredentialID != 0 && o.KeyID != 0:
+		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}
+	case o.KeyID != 0:
+		err = b.planKey(ctx, p, o, u)
 	case o.CredentialID != 0:
 		err = b.planCredential(ctx, p, o, u)
 	case o.Username != "" || o.Password != "":
@@ -311,24 +318,42 @@ func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesess
 	return errCredentialNotFound()
 }
 
-// planSaved chooses the target, and the sign-ins saved for it.
-func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, mayVault bool) error {
-	list, err := b.al.credentials.List(ctx, o.ClientID, u) // the default first
-	if err != nil {
-		return err
-	}
-	p.Target = targetOf(o.Host, o.Port)
+// savedFor returns the address that o connects to, that of the first SSH credential in list if it names none, and the
+// SSH credentials saved for it.
+func savedFor(list []credentials.Credential, o remotesession.Open) (target remotesession.Target, saved []credentials.Credential) {
+	target = targetOf(o.Host, o.Port)
 	chosen := o.Host != "" || o.Port != 0
 	for _, c := range list {
 		if c.Type != credentials.TypeSSH {
 			continue
 		}
 		if !chosen {
-			p.Target, chosen = addressOf(c), true
+			target, chosen = addressOf(c), true
 		}
-		if addressOf(c) != p.Target || len(p.SignIns) == maxSavedSignIns {
-			continue
+		if addressOf(c) == target {
+			saved = append(saved, c)
 		}
+	}
+	return target, saved
+}
+
+// planSaved chooses the target, and the sign-ins for it: the user's own keys, then what is saved for the device.
+func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, mayVault bool) error {
+	list, err := b.al.credentials.List(ctx, o.ClientID, u) // the default first
+	if err != nil {
+		return err
+	}
+	var saved []credentials.Credential
+	p.Target, saved = savedFor(list, o)
+	if err := b.planDevice(ctx, p, o, saved, u, mayVault); err != nil {
+		return err
+	}
+	return b.addOwnKeys(ctx, p, o.ClientID, saved, u)
+}
+
+// planDevice adds the sign-ins saved for the device.
+func (b *remoteSessionBackend) planDevice(ctx context.Context, p *remotesession.Plan, o remotesession.Open, saved []credentials.Credential, u *users.User, mayVault bool) error {
+	for _, c := range saved[:min(len(saved), maxSavedSignIns)] {
 		if err := b.addCredential(ctx, p, c, u); err != nil && !errors.Is(err, credentials.ErrNotFound) {
 			return err
 		}
@@ -538,12 +563,16 @@ type remoteSessionAudit struct {
 	Username        string `json:"username"`
 	CredentialID    int64  `json:"credential_id,omitempty"`
 	CredentialLabel string `json:"credential_label,omitempty"`
+	KeyID           int64  `json:"key_id,omitempty"` // a personal key
+	KeyName         string `json:"key_name,omitempty"`
+	KeyFingerprint  string `json:"key_fingerprint,omitempty"`
 }
 
 func (b *remoteSessionBackend) auditSession(action string, s remotesession.Info) *auditlog.Entry {
 	return b.audit(auditlog.ApplicationClientRemoteSession, action, s.ClientID).WithID(s.SessionID).WithRequest(remoteSessionAudit{
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Username: s.Username,
 		CredentialID: s.CredentialID, CredentialLabel: s.CredentialLabel,
+		KeyID: s.KeyID, KeyName: s.KeyName, KeyFingerprint: s.KeyFingerprint,
 	})
 }
 
