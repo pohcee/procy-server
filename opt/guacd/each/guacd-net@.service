@@ -11,4 +11,6 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'
 ExecStart=/bin/sh -c 'ip netns add guacd-%i && nsenter --net=/run/netns/guacd-%i ip link set lo up'
+# The relay waits with a small message until the one before it is acknowledged, which takes up to 40 ms without quickack.
+ExecStart=-nsenter --net=/run/netns/guacd-%i ip route replace table local local 127.0.0.1 dev lo src 127.0.0.1 quickack 1
 ExecStopPost=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'

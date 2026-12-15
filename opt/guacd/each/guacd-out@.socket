@@ -10,4 +10,5 @@ Before=shutdown.target
 
 [Socket]
 ListenStream=127.0.0.1:2%i
+NoDelay=yes
 NetworkNamespacePath=/run/netns/guacd-%i

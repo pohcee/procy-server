@@ -26,7 +26,7 @@ finish() {
 trap finish EXIT
 
 cat > "$work/t.py" <<'PY'
-import array, ctypes, errno, os, socket, sys, time
+import array, ctypes, errno, os, select, socket, sys, time
 def out(*a): print("T:", *a, flush=True)
 def listener(port, host="127.0.0.1"):
     s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
@@ -57,6 +57,15 @@ def unix(how):
     ctypes.CDLL(None).connect(a.fileno(), b"\0" * 16, 16) # AF_UNSPEC: no peer any more
     return a
 keep = []
+def places():
+    "every directory that it can write to, except the test's own"
+    for d, below, _ in os.walk("/"):
+        if d == "/": below[:] = [b for b in below if b not in ("proc", "mnt", "srv")]
+        if os.access(d, os.W_OK | os.X_OK): yield d
+def handovers():
+    "where two instances could meet: an abstract name, or a socket in a directory"
+    return ["\0guacd-test"] + [d + "/guacd-test" for d in places()]
+def shown(name): return "abstract" if name[0] == "\0" else os.path.dirname(name)
 what, *args = sys.argv[1:]
 if what == "serve": # <host> <port> <text>
     serve(listener(int(args[1]), args[0]), args[2].encode())
@@ -65,26 +74,35 @@ elif what == "reachall":
     for t in args: out(t, reach(*t.split("/")[:2], *map(int, t.split("/")[2:])))
 elif what == "give": # what listens at its port, to another instance
     s = listener(int(args[0]))
-    for d in ("/dev/shm", "/tmp"):
+    for d in places():
         try: open(d + "/leftover", "w").write("x")
         except OSError: pass
+    names = handovers()
+    out("tries", *map(shown, names))
     for i in range(6):
-        for how in ("socket", "pair"):
-            try:
-                unix(how).sendmsg([b"x"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [s.fileno()]))], 0, "\0guacd-test")
-                out("gave", how); time.sleep(1000)
-            except OSError: pass
+        for name in names:
+            for how in ("socket", "pair"):
+                try:
+                    unix(how).sendmsg([b"x"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [s.fileno()]))], 0, name)
+                    out("gave", shown(name), how); time.sleep(1000)
+                except OSError: pass
         time.sleep(.5)
     out("gave nothing"); time.sleep(1000)
 elif what == "take":
-    for how in ("socket", "pair"):
-        try:
-            u = unix(how); u.bind("\0guacd-test"); out("waits", how)
-            _, got, _, _ = u.recvmsg(10, 100)
-            out("took"); serve(socket.socket(fileno=array.array("i", got[0][2])[0]), b"stolen")
-        except OSError: pass
+    waits = {}
+    for name in handovers():
+        for how in ("socket", "pair"):
+            try:
+                u = unix(how); u.bind(name)
+                if name[0] != "\0": os.chmod(name, 0o777)
+                waits[u] = name; break
+            except OSError: pass
+    out("waits", *map(shown, waits.values()))
+    u = select.select(list(waits), [], [])[0][0]
+    _, got, _, _ = u.recvmsg(10, 100)
+    out("took", shown(waits[u])); serve(socket.socket(fileno=array.array("i", got[0][2])[0]), b"stolen")
 elif what == "left":
-    out(" ".join(d for d in ("/dev/shm", "/tmp") if os.path.exists(d + "/leftover")) or "nothing")
+    out(*[d for d in places() if os.path.exists(d + "/leftover")] or ["nothing"])
 elif what == "fill":
     for d in ("/dev/shm", "/tmp", "/var/tmp", "/run"):
         n = 0
@@ -203,9 +221,17 @@ inside 4831 "" queue; is "message queues" "$(result 4831 10)" refused
 inside 4831 "" uring; is "io_uring: ended when it tries" "$(result 4831 10)" tries
 
 echo "--- an instance hands its port to another one, and is restarted"
+mkdir "$work/shared"; chmod 1777 "$work/shared"
+inside 4832 "BindPaths=$work/shared:/media" take; said 4832 waits
+inside 4831 "BindPaths=$work/shared:/media" give 4831; said 4831 gave; said 4832 took
+is "it could with a directory that both can write to" "$(sed -n 's/^T: took //p' "$work/out.4832")" /media
 inside 4832 "" take; said 4832 waits
 inside 4831 "" give 4831; said 4831 gave
-is "it can't" "$(sed -n 's/^T: //p' "$work/out.4831")" "gave nothing"
+for way in abstract /tmp /dev/shm; do
+  yes "both try it with $way" [ "$(grep -hE '^T: (waits|tries) ' "$work"/out.483[12] | grep -cE " $way( |$)")" = 2 ]
+done
+say ok "all ways: $(sed -n 's/^T: tries //p' "$work/out.4831")"
+is "it can't" "$(sed -n 's/^T: gave //p' "$work/out.4831")" nothing
 yes "the other one gets nothing" not grep -q took "$work/out.4832"
 rm "/run/systemd/system/$name@4831.service.d/zz-test.conf"; systemctl daemon-reload
 said=$(restart 4831) got=$(guacd 4831)
