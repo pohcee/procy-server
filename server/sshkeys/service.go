@@ -33,7 +33,8 @@ import (
 const (
 	maxName       = 100 // bytes
 	maxLogin      = 255
-	minPassphrase = 8 // characters of one that is chosen here; an imported key keeps the one it has
+	minPassphrase = 8    // characters of one that is chosen here; an imported key keeps the one it has
+	minRSABits    = 2048 // many devices refuse shorter ones
 	maxPassphrase = 1024
 )
 
@@ -262,8 +263,12 @@ func (p *Prepared) String() string { return "prepared ssh key " + p.key.Fingerpr
 // GoString is String.
 func (p *Prepared) GoString() string { return p.String() }
 
-// Prepare checks in and generates the key if that is wanted. Its errors are 400s and never hold anything of the key.
-func Prepare(username string, in Input) (*Prepared, error) {
+// importing limits how many keys are read at a time: each may take a second of a CPU to unlock, as its author chooses.
+var importing = make(chan struct{}, 2)
+
+// Prepare checks in and generates the key if that is wanted. Its errors are 400s and never hold anything of the key,
+// or that of ctx if it ends before it is the turn of an imported key.
+func Prepare(ctx context.Context, username string, in Input) (*Prepared, error) {
 	if err := cleanNames(&in.Name, &in.Login); err != nil {
 		return nil, err
 	}
@@ -271,7 +276,8 @@ func Prepare(username string, in Input) (*Prepared, error) {
 		return nil, badRequest("the passphrase is too long: at most %d bytes", maxPassphrase)
 	}
 	var private any
-	locked := false
+	var locked []byte
+	minimum := minPassphrase
 	switch {
 	case in.Generate && in.PrivateKey != "":
 		return nil, badRequest("give either generate or private_key, not both")
@@ -282,16 +288,28 @@ func Prepare(username string, in Input) (*Prepared, error) {
 		}
 		private = key
 	default:
-		key, used, err := credentials.ParsePrivateKey(in.PrivateKey, in.Passphrase)
+		select {
+		case importing <- struct{}{}:
+			defer func() { <-importing }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		key, err := credentials.ParsePrivateKey(in.PrivateKey, in.Passphrase)
 		if err != nil {
 			return nil, err
 		}
-		private, locked = key, used != ""
+		if k, ok := key.Key.(*rsa.PrivateKey); ok && k.N.BitLen() < minRSABits {
+			return nil, badRequest("this RSA key has only %d bits: use one with at least %d, or an Ed25519 key", k.N.BitLen(), minRSABits)
+		}
+		private, locked = key.Key, key.Locked
+		if key.Passphrase != "" {
+			minimum = 0 // it opens the key, whatever its length
+		}
 	}
-	if in.Passphrase != "" && !locked && utf8.RuneCountInString(in.Passphrase) < minPassphrase {
+	if in.Passphrase != "" && utf8.RuneCountInString(in.Passphrase) < minimum {
 		return nil, badRequest("the passphrase is too short: at least %d characters", minPassphrase)
 	}
-	p, err := marshal(private, in.Passphrase)
+	p, err := marshal(private, in.Passphrase, locked)
 	if err != nil {
 		return nil, err
 	}
@@ -307,8 +325,9 @@ func Prepare(username string, in Input) (*Prepared, error) {
 }
 
 // marshal writes a private key in the OpenSSH format, whatever it was read from, locked with passphrase if there is
-// one: the older formats lock much weaker.
-func marshal(private any, passphrase string) (*Prepared, error) {
+// one: the older formats lock much weaker. locked is the key as it is already locked so, if it is: it may be locked
+// better than it would be here.
+func marshal(private any, passphrase string, locked []byte) (*Prepared, error) {
 	switch k := private.(type) {
 	case *ed25519.PrivateKey:
 		private = *k
@@ -320,27 +339,35 @@ func marshal(private any, passphrase string) (*Prepared, error) {
 	if err != nil {
 		return nil, badRequest("this kind of key is not supported: use an RSA, ECDSA or Ed25519 key")
 	}
-	var block *pem.Block
-	if passphrase == "" {
-		block, err = ssh.MarshalPrivateKey(private, "")
-	} else {
-		block, err = ssh.MarshalPrivateKeyWithPassphrase(private, "", []byte(passphrase))
-	}
-	if err != nil {
-		return nil, badRequest("this kind of key is not supported: use an RSA, ECDSA or Ed25519 key")
+	if locked == nil {
+		var block *pem.Block
+		if passphrase == "" {
+			block, err = ssh.MarshalPrivateKey(private, "")
+		} else {
+			block, err = ssh.MarshalPrivateKeyWithPassphrase(private, "", []byte(passphrase))
+		}
+		if err != nil {
+			return nil, badRequest("this kind of key is not supported: use an RSA, ECDSA or Ed25519 key")
+		}
+		locked = pem.EncodeToMemory(block)
 	}
 	public := signer.PublicKey()
-	return &Prepared{private: pem.EncodeToMemory(block), key: Key{
+	return &Prepared{private: locked, key: Key{
 		PublicKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
 		Fingerprint:   ssh.FingerprintSHA256(public),
 		HasPassphrase: passphrase != "",
 	}}, nil
 }
 
-// storedSecret is the document that is encrypted.
+// storedSecret is the document that is encrypted. It says what it is, so that nothing else that is encrypted with the
+// same key can be put in its place: a credential of a device or another SSH key.
 type storedSecret struct {
-	PrivateKey string `json:"private_key"`
+	Purpose     string `json:"purpose"`     // secretPurpose
+	Fingerprint string `json:"fingerprint"` // as in the record
+	PrivateKey  string `json:"private_key"`
 }
+
+const secretPurpose = "personal-ssh-key"
 
 // Add stores p for a user in the organization of ctx, encrypted with its key. session is as in CheckUnlocked.
 func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session int64) (*Key, error) {
@@ -349,7 +376,7 @@ func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session i
 			return nil, err
 		}
 	}
-	plain, err := json.Marshal(storedSecret{PrivateKey: string(p.private)}) //nolint:gosec // G117: encrypted below
+	plain, err := json.Marshal(storedSecret{Purpose: secretPurpose, Fingerprint: p.key.Fingerprint, PrivateKey: string(p.private)}) //nolint:gosec // G117: encrypted below
 	if err != nil {
 		return nil, errors.New("the SSH key can't be encoded")
 	}
@@ -431,7 +458,8 @@ func (s *Service) PrivateKey(ctx context.Context, username string, id int64) ([]
 		return nil, err
 	}
 	var doc storedSecret
-	if json.Unmarshal(plain, &doc) != nil { // its error may quote the document
+	if json.Unmarshal(plain, &doc) != nil || doc.Purpose != secretPurpose || doc.Fingerprint != r.Fingerprint {
+		// the error of Unmarshal may quote the document
 		return nil, errors.New("the stored SSH key can't be read")
 	}
 	return []byte(doc.PrivateKey), nil

@@ -16,7 +16,9 @@ properties:
     description: Make a new Ed25519 key
   private_key:
     type: string
-    description: The private key to keep, in OpenSSH or PEM format (RSA, ECDSA or Ed25519), instead of `generate`
+    description: >-
+      The private key to keep, in OpenSSH or PEM format (RSA with at least 2048 bits, ECDSA or Ed25519), instead of
+      `generate`
   passphrase:
     type: string
     description: >-

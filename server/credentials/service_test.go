@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
@@ -285,6 +287,18 @@ func TestPrivateKey(t *testing.T) {
 	_, secret, err = f.Use(ctxA, "c1", c.ID, bob)
 	require.NoError(t, err)
 	assert.Equal(t, &credentials.Secret{Password: secretPW}, secret)
+}
+
+// Old devices have small RSA keys: what is too weak for a personal key is still fine here.
+func TestSmallRSAKey(t *testing.T) {
+	f := unlocked(t)
+	key, err := rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // see above
+	require.NoError(t, err)
+	text := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	c := f.create("c1", sshKey("deploy", text, ""))
+	_, secret, err := f.Use(ctxA, "c1", c.ID, bob)
+	require.NoError(t, err)
+	assert.Equal(t, text, string(secret.PrivateKey))
 }
 
 // manyRounds rewrites the number of KDF rounds of an encrypted OpenSSH key.

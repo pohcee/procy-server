@@ -316,7 +316,7 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	key, err := sshkeys.Prepare(u.Username, in.Input)
+	key, err := sshkeys.Prepare(ctx, u.Username, in.Input)
 	if err != nil {
 		al.jsonError(w, err)
 		return

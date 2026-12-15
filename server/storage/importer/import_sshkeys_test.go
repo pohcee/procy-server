@@ -36,7 +36,7 @@ func (k fixedKey) IsLocked(context.Context) bool { return false }
 // addSSHKey stores a new key of a user in clients.db, encrypted with the vault's passphrase.
 func addSSHKey(t *testing.T, db *sqlx.DB, u *users.User, name, passphrase string) *sshkeys.Key {
 	t.Helper()
-	p, err := sshkeys.Prepare(u.Username, sshkeys.Input{Name: name, Login: "root", Generate: true, Passphrase: passphrase})
+	p, err := sshkeys.Prepare(t.Context(), u.Username, sshkeys.Input{Name: name, Login: "root", Generate: true, Passphrase: passphrase})
 	require.NoError(t, err)
 	store := sshkeys.NewSQLiteStore(db, testLog)
 	require.NoError(t, store.SetForeignPassword(ctxDefault, u.Username, sshkeys.OwnPasswordMark(u.Password))) // they chose it
@@ -108,7 +108,7 @@ func TestImportSSHKeys(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, theirs)
 
-			later, err := sshkeys.Prepare("alice", sshkeys.Input{Name: "later", Generate: true})
+			later, err := sshkeys.Prepare(t.Context(), "alice", sshkeys.Input{Name: "later", Generate: true})
 			require.NoError(t, err)
 			k, err := s.Add(ctxDefault, u, later, 0)
 			require.NoError(t, err)

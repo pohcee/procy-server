@@ -81,7 +81,9 @@ post:
                               type: string
                               description: Why it wasn't added
     '400':
-      description: The key can't be read, its passphrase is wrong or missing, or it is a PuTTY (.ppk) key
+      description: >-
+        The key can't be read, its passphrase is wrong or missing, it is an RSA key with fewer than 2048 bits, or it is a
+        PuTTY (.ppk) key
       content:
         application/json:
           schema:

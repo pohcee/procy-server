@@ -50,7 +50,8 @@ private key, or only a username.
 * **Each time a password is shown**, it is written to the audit log. Private keys can be replaced but never shown.
 * **A saved password is only ever sent to its own address:** the device itself, or the host and port saved with the
   credential. The password for another address is always asked for.
-* **The default credential is tried first**, then the others, three attempts at most. Your own SSH keys go before them.
+* **The default credential is tried first**, then the others, three attempts at most. Your own SSH keys go before them
+  and don't count as attempts.
   If you pick a credential or a key yourself, only that one is tried.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
@@ -87,7 +88,7 @@ With a key of your own you sign in as yourself, and no password is shared. You k
 keys**, and it works in the terminal on every device that knows its public half.
 
 1. Choose **Generate a key**, or **Import a key** that you have, in OpenSSH or PEM format. A PuTTY key (`.ppk`) has to
-   be converted first: in PuTTYgen, choose **Conversions → Export OpenSSH key**.
+   be converted first: in PuTTYgen, choose **Conversions → Export OpenSSH key**. An RSA key needs at least 2048 bits.
 2. Give it a name. A **username** is only needed if you sign in with the same one everywhere. Without it, Procy takes
    the one you last used on the device, then that of the device's default credential.
 3. Put the public key on your devices. Open a terminal with a saved credential and choose **Add my key to this device**
@@ -95,7 +96,8 @@ keys**, and it works in the terminal on every device that knows its public half.
    key and add it yourself, for example on Windows, or where `sshd_config` names another file.
 
 Your default key is tried first, then another one of yours, then the device's credential. If your key wasn't accepted,
-the terminal says so and which sign-in worked.
+the terminal says so and which sign-in worked. For the next five minutes Procy may skip that key with that username on
+this device: a device may lock out who is refused too often. Pick the key in the sign-in form to try it at once.
 
 ### Who can use a key
 

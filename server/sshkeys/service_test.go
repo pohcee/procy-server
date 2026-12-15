@@ -8,10 +8,15 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,7 +106,7 @@ func (f *fixture) chose(t *testing.T, user, hash string) {
 func (f *fixture) add(t *testing.T, user, name, passphrase string) *sshkeys.Key {
 	t.Helper()
 	f.chose(t, user, "old")
-	p, err := sshkeys.Prepare(user, sshkeys.Input{Name: name, Generate: true, Passphrase: passphrase})
+	p, err := sshkeys.Prepare(t.Context(), user, sshkeys.Input{Name: name, Generate: true, Passphrase: passphrase})
 	require.NoError(t, err)
 	k, err := f.Add(f.ctx, &users.User{Username: user, Password: "old"}, p, 7)
 	require.NoError(t, err)
@@ -145,7 +150,7 @@ func TestGenerate(t *testing.T) {
 	f.vault.locked = true
 	_, err = f.PrivateKey(f.ctx, "jane\nroot ssh-rsa x", k.ID)
 	assert.ErrorIs(t, err, errLocked)
-	p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "x", Generate: true})
+	p, err := sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "x", Generate: true})
 	require.NoError(t, err)
 	_, err = f.Add(f.ctx, user("jane", ""), p, 7)
 	assert.ErrorIs(t, err, errLocked)
@@ -188,7 +193,7 @@ func TestImport(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Login: "root", PrivateKey: tc.key, Passphrase: tc.passphrase})
+			p, err := sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "k", Login: "root", PrivateKey: tc.key, Passphrase: tc.passphrase})
 			require.NoError(t, err)
 			k, err := f.Add(f.ctx, user("jane", ""), p, 7)
 			require.NoError(t, err)
@@ -216,7 +221,104 @@ func TestImport(t *testing.T) {
 	}
 }
 
+// A key that is locked as well as a new one would be keeps its protection, also what ssh-keygen -a made of it.
+func TestImportKeepsTheLock(t *testing.T) {
+	f := newFixture(t)
+	stored := func(key string) string {
+		p, err := sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "k", PrivateKey: key, Passphrase: "pass phrase"})
+		require.NoError(t, err)
+		k, err := f.Add(f.ctx, user("jane", ""), p, 7)
+		require.NoError(t, err)
+		assert.True(t, k.HasPassphrase)
+		private, err := f.PrivateKey(f.ctx, "jane", k.ID)
+		require.NoError(t, err)
+		signer, err := ssh.ParsePrivateKeyWithPassphrase(private, []byte("pass phrase"))
+		require.NoError(t, err)
+		assert.Equal(t, k.Fingerprint, ssh.FingerprintSHA256(signer.PublicKey()))
+		return string(private)
+	}
+	newKey := func() (string, *pem.Block) {
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		block, err := ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte("pass phrase"))
+		require.NoError(t, err)
+		return string(pem.EncodeToMemory(block)), block
+	}
+	key, _ := newKey()
+	assert.Equal(t, key, stored("a note\n"+key))
+
+	// the public half in front of the locked part isn't protected: it may be that of another key
+	a, blockA := newKey()
+	_, blockB := newKey()
+	const start, size = 15 + 4 + 10 + 4 + 6 + 4 + 24 + 4 + 4, 51 // magic, cipher, KDF, its options, number of keys, length
+	copy(blockA.Bytes[start:start+size], blockB.Bytes[start:start+size])
+	mixed := string(pem.EncodeToMemory(blockA))
+	require.NotEqual(t, a, mixed)
+	got := stored(mixed)
+	assert.NotEqual(t, mixed, got)
+	var missing *ssh.PassphraseMissingError
+	_, err := ssh.ParsePrivateKey([]byte(got))
+	require.ErrorAs(t, err, &missing)
+	signer, err := ssh.ParsePrivateKeyWithPassphrase([]byte(got), []byte("pass phrase"))
+	require.NoError(t, err)
+	assert.Equal(t, signer.PublicKey().Marshal(), missing.PublicKey.Marshal())
+
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("no ssh-keygen")
+	}
+	for _, rounds := range []uint32{1, 16, 64} {
+		file := filepath.Join(t.TempDir(), "key")
+		out, err := exec.CommandContext(t.Context(), keygen, "-q", "-t", "ed25519", "-a", strconv.Itoa(int(rounds)), "-N", "pass phrase", "-f", file).CombinedOutput() //nolint:gosec // a test
+		require.NoError(t, err, string(out))
+		key, err := os.ReadFile(file)
+		require.NoError(t, err)
+		block, _ := pem.Decode([]byte(stored(string(key))))
+		i := strings.Index(string(block.Bytes), "bcrypt") + 6 + 4 + 4 + 16
+		assert.Equal(t, max(rounds, 16), binary.BigEndian.Uint32(block.Bytes[i:]), "never less than a new key has")
+	}
+}
+
+// What is stored for one key can't be put in the place of another one.
+func TestStoredKeyBelongsToItsRow(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.add(t, "jane", "a", ""), f.add(t, "jane", "b", "")
+	ra, err := f.store.Get(f.ctx, "jane", a.ID)
+	require.NoError(t, err)
+	var doc map[string]string
+	plain, err := f.vault.Decrypt(f.ctx, ra.Secret)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(plain, &doc))
+	private := doc["private_key"]
+	credential, err := json.Marshal(map[string]string{"private_key": private})
+	require.NoError(t, err)
+	other, err := json.Marshal(map[string]string{"private_key": private, "purpose": "credential", "fingerprint": b.Fingerprint})
+	require.NoError(t, err)
+	for what, secret := range map[string]string{
+		"another key":            ra.Secret,
+		"a device's credential":  string(reverse(credential)),
+		"something else":         string(reverse(other)),
+		"not a document, SECRET": "SECRET",
+	} {
+		_, err := f.store.Delete(f.ctx, "jane", b.ID)
+		require.NoError(t, err)
+		r := &sshkeys.Record{Key: *b, Secret: secret}
+		require.NoError(t, f.store.Insert(f.ctx, "jane", r))
+		b.ID = r.ID
+		_, err = f.PrivateKey(f.ctx, "jane", b.ID)
+		if !assert.ErrorContains(t, err, "can't be read", what) {
+			continue
+		}
+		assert.NotContains(t, err.Error(), "SECRET")
+	}
+	_, err = f.PrivateKey(f.ctx, "jane", a.ID)
+	require.NoError(t, err)
+}
+
 func TestPrepareRefuses(t *testing.T) {
+	small, err := rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // it is refused
+	require.NoError(t, err)
+	smallPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(small)}))
 	_, ed, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	block, err := ssh.MarshalPrivateKeyWithPassphrase(ed, "", []byte("pw"))
@@ -238,10 +340,11 @@ func TestPrepareRefuses(t *testing.T) {
 		"public":           {sshkeys.Input{Name: "a", PrivateKey: string(ssh.MarshalAuthorizedKey(public))}, "public key"},
 		"no passphrase":    {sshkeys.Input{Name: "a", PrivateKey: locked}, "passphrase"},
 		"wrong passphrase": {sshkeys.Input{Name: "a", PrivateKey: locked, Passphrase: "SECRET-WRONG"}, "doesn't open"},
+		"small RSA":        {sshkeys.Input{Name: "a", PrivateKey: smallPEM, Passphrase: "long enough"}, "only 1024 bits"},
 		"junk":             {sshkeys.Input{Name: "a", PrivateKey: "SECRET-JUNK"}, "can't be read"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := sshkeys.Prepare("jane", tc.in)
+			_, err := sshkeys.Prepare(t.Context(), "jane", tc.in)
 			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, err.Error(), "SECRET")
 		})
@@ -253,7 +356,7 @@ func TestNothingPrintsSecrets(t *testing.T) {
 	in := sshkeys.Input{Name: "k", PrivateKey: "SECRET", Passphrase: "SECRET"}
 	doc, err := json.Marshal(in)
 	require.NoError(t, err)
-	p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true})
+	p, err := sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "k", Generate: true})
 	require.NoError(t, err)
 	r := sshkeys.Record{Key: sshkeys.Key{Name: "k"}, Secret: "SECRET"}
 	record, err := json.Marshal(r)
@@ -512,11 +615,11 @@ func TestPasswordsOfOthers(t *testing.T) {
 	t.Run("a key without passphrase is refused when it is stored", func(t *testing.T) {
 		f := newFixture(t)
 		change(t, f, f.ctx, user("jane", "h"), &users.User{Password: "reset"})
-		p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true})
+		p, err := sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "k", Generate: true})
 		require.NoError(t, err)
 		_, err = f.Add(f.ctx, user("jane", "reset"), p, 7)
 		assert.ErrorIs(t, err, sshkeys.ErrPassphraseNeeded)
-		p, err = sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true, Passphrase: "long enough"})
+		p, err = sshkeys.Prepare(t.Context(), "jane", sshkeys.Input{Name: "k", Generate: true, Passphrase: "long enough"})
 		require.NoError(t, err)
 		_, err = f.Add(f.ctx, user("jane", "reset"), p, 7)
 		assert.NoError(t, err)
