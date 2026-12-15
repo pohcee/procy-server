@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -109,9 +110,9 @@ func (s *SSHKeys) Insert(ctx context.Context, username string, r *sshkeys.Record
 			}
 		}
 		rows, err := sqlx.NamedQueryContext(ctx, tx, `INSERT INTO user_ssh_keys (tenant_id, username, name, login, public_key,
-				fingerprint, has_passphrase, is_default, secret, created_at, updated_at, last_used_at)
+				fingerprint, has_passphrase, is_default, secret, created_at, updated_at, last_used_at, choice)
 			VALUES (:tenant_id, :username, :name, :login, :public_key, :fingerprint, :has_passphrase, :is_default, :secret,
-				:created_at, :updated_at, :last_used_at)
+				:created_at, :updated_at, :last_used_at, :choice)
 			RETURNING id`, sshkeys.Row{TenantID: tid, Username: username, Record: out})
 		if err != nil {
 			return err
@@ -196,7 +197,21 @@ func (s *SSHKeys) Delete(ctx context.Context, username string, id int64) (bool, 
 	return found && err == nil, err
 }
 
-func (s *SSHKeys) DeleteAll(ctx context.Context, username string, onlyUnlocked bool) ([]sshkeys.Key, error) {
+// DeleteAll implements sshkeys.Store. The mark of the password stays: it belongs to the account, which may be a member of
+// other organizations.
+func (s *SSHKeys) DeleteAll(ctx context.Context, username string) ([]sshkeys.Key, error) {
+	return s.deleteAll(ctx, username, func(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, username string) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM user_ssh_logins WHERE tenant_id = $1 AND username = $2", string(tid), username)
+		return err
+	}, "true")
+}
+
+func (s *SSHKeys) DeleteUnlocked(ctx context.Context, username, choice string) ([]sshkeys.Key, error) {
+	return s.deleteAll(ctx, username, fillDefaultKey, "NOT has_passphrase AND ($3::text = '' OR choice <> $3::text)", choice)
+}
+
+// deleteAll deletes the keys of a user that match where, and runs then.
+func (s *SSHKeys) deleteAll(ctx context.Context, username string, then func(context.Context, *sqlx.Tx, tenant.ID, string) error, where string, args ...any) ([]sshkeys.Key, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return nil, err
@@ -208,15 +223,10 @@ func (s *SSHKeys) DeleteAll(ctx context.Context, username string, onlyUnlocked b
 			return err
 		}
 		if err := tx.SelectContext(ctx, &gone, `DELETE FROM user_ssh_keys WHERE tenant_id = $1 AND username = $2
-			AND (NOT has_passphrase OR NOT $3) RETURNING `+sshkeys.Columns, string(tid), username, onlyUnlocked); err != nil {
+			AND (`+where+") RETURNING "+sshkeys.Columns, append([]any{string(tid), username}, args...)...); err != nil {
 			return err
 		}
-		if onlyUnlocked {
-			return fillDefaultKey(ctx, tx, tid, username)
-		}
-		// the mark of the password belongs to the account, which may be a member of other organizations
-		_, err = tx.ExecContext(ctx, "DELETE FROM user_ssh_logins WHERE tenant_id = $1 AND username = $2", string(tid), username)
-		return err
+		return then(ctx, tx, tid, username)
 	})
 	return gone, err
 }
@@ -296,8 +306,13 @@ func (s *SSHKeys) SetForeignPassword(ctx context.Context, username, mark string)
 	if err != nil {
 		return err
 	}
-	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		_, err := tx.ExecContext(ctx, "SELECT rport_set_foreign_password($1, $2)", username, mark)
 		return err
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42501" { // insufficient_privilege: granted before migration 1980
+		return fmt.Errorf("%w (give the application role the new privileges: run \"rportd migrate --grant-to ROLE\" as the schema owner)", err)
+	}
+	return err
 }

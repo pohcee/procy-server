@@ -10,7 +10,7 @@ import (
 )
 
 const sqliteCLIColumns = `device_code_hash, user_code_hash, client_name, ip, user_agent, created_at, expires_at, poll_interval,
-	last_poll_at, approved_by, tenant_id, auth_method, denied, used`
+	last_poll_at, approved_by, tenant_id, auth_method, denied, used, approved_session, approver_signed_in_at`
 
 // SaveCLILogin implements Store.
 func (s *SQLiteStore) SaveCLILogin(ctx context.Context, l CLILogin) error {
@@ -52,9 +52,10 @@ func (s *SQLiteStore) CLILoginByUserCode(ctx context.Context, userCodeHash strin
 func (s *SQLiteStore) DecideCLILogin(ctx context.Context, userCodeHash string, d CLIDecision, now time.Time) error {
 	s.cliMu.Lock()
 	defer s.cliMu.Unlock()
-	res, err := s.db.ExecContext(ctx, `UPDATE cli_logins SET approved_by = ?, tenant_id = ?, auth_method = ?, denied = ?
+	res, err := s.db.ExecContext(ctx, `UPDATE cli_logins SET approved_by = ?, tenant_id = ?, auth_method = ?, denied = ?, approved_session = ?,
+			approver_signed_in_at = ?
 		WHERE user_code_hash = ? AND approved_by = '' AND NOT denied AND expires_at > ?`,
-		d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, userCodeHash, now.UTC())
+		d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, d.SessionID, d.SignedInAt, userCodeHash, now.UTC())
 	if err != nil {
 		return fmt.Errorf("oidc: decide CLI sign-in: %w", err)
 	}

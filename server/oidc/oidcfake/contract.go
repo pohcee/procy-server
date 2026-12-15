@@ -164,7 +164,8 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.False(t, tooSoon, "after the interval")
 		assert.True(t, p.LastPollAt.Equal(first))
 
-		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid, AuthMethod: "oidc"}, now))
+		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid, AuthMethod: "oidc",
+			SessionID: 1 << 48, SignedInAt: now.UnixMilli()}, now))
 		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{Denied: true}, now), oidc.ErrDecided)
 		got, err = s.CLILoginByUserCode(ctx, l.UserCodeHash)
 		require.NoError(t, err)
@@ -177,6 +178,8 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		p, _, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
 		require.NoError(t, err)
 		assert.Equal(t, "ann@example.com", p.ApprovedBy)
+		assert.EqualValues(t, 1<<48, p.SessionID)
+		assert.Equal(t, now.UnixMilli(), p.SignedInAt)
 		require.NoError(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now))
 		assert.ErrorIs(t, s.UseCLILogin(ctx, l.DeviceCodeHash, now), oidc.ErrExpired, "used once")
 		p, _, err = s.PollCLILogin(ctx, l.DeviceCodeHash)

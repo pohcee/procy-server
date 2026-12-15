@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,9 @@ const (
 	minRSABits    = 2048 // many devices refuse shorter ones
 	maxPassphrase = 1024
 )
+
+// finishTimeout is for what follows a change, see finish.
+const finishTimeout = 30 * time.Second
 
 // Vault is what the service needs of the vault (*vault.Manager). Both fail when it is locked or not set up.
 type Vault interface {
@@ -90,7 +94,7 @@ func badRequest(format string, args ...any) error {
 	return errors2.APIError{Message: fmt.Sprintf(format, args...), HTTPStatus: http.StatusBadRequest}
 }
 
-// ErrPassphraseNeeded is returned by CheckUnlocked.
+// ErrPassphraseNeeded is returned for a key without a passphrase of a user as whom somebody else may be able to sign in.
 var ErrPassphraseNeeded = errors2.APIError{
 	Message: "somebody else may know the password of your account and could sign in as you, so an SSH key without " +
 		"a passphrase would not be yours alone: give the key a passphrase. If you can change your password, you can also " +
@@ -98,20 +102,19 @@ var ErrPassphraseNeeded = errors2.APIError{
 	HTTPStatus: http.StatusConflict,
 }
 
+// ErrOldSession is returned for a key without a passphrase if the session is from before the way that the user signs in
+// was changed: it may be somebody else's.
+var ErrOldSession = errors2.APIError{
+	Message:    "how you sign in was changed after you signed in here: sign out and in again to use SSH keys without a passphrase",
+	HTTPStatus: http.StatusForbidden,
+}
+
 var errSignedOut = errors2.APIError{Message: "you were signed out", HTTPStatus: http.StatusUnauthorized}
 
-// CheckUnlocked refuses keys without a passphrase for a user as whom somebody else may be able to sign in, because they
-// set the current password. session is the user's API session.
-func (s *Service) CheckUnlocked(ctx context.Context, u *users.User, session int64) error {
-	by, err := s.passwordOf(ctx, u)
-	if err != nil {
-		return err
-	}
-	if by.state == passwordOwn || by.state == passwordTaken && by.session != 0 && by.session == session {
-		return nil
-	}
-	return ErrPassphraseNeeded
-}
+// A key without a passphrase is as safe as the sign-in of its owner. Whether it may be used isn't left to the many
+// events that change that sign-in: each key is stored with the id of the choice (below) that was valid then, and is
+// good only as long as that is still the choice. A choice is in turn bound to the name, the password and the second
+// factor of the account by digests, so any change that this service isn't told of ends it.
 
 type passwordState int
 
@@ -125,105 +128,168 @@ const (
 	passwordTaken
 )
 
-// choice is who chose a password.
+// choice is who chose how an account signs in, and when.
 type choice struct {
-	state   passwordState
-	session int64 // of passwordTaken; 0 if it isn't known yet
+	state passwordState
+	id    string // random; "" for that of a user without a password which wasn't needed yet
+	// session made the choice; 0 if it isn't known (yet).
+	session int64
+	// since: sessions that were signed in to before that may be somebody else's. Unix milliseconds. Later ones are
+	// the user's: whatever makes a choice, or the first key of it, ends the others.
+	since int64
 }
 
-// passwordOf returns whose the current password of u is. Every change through the API marks it. One without a mark is
-// foreign until its owner changes it: it is from before there were marks, or was set behind the server's back (the
-// command line, the user database). Keys that are stored without a passphrase then go.
-func (s *Service) passwordOf(ctx context.Context, u *users.User) (choice, error) {
-	if u.Password == "" { // signs in without one
-		return choice{}, nil
+// Session is an API session that wants to use keys.
+type Session struct {
+	ID int64
+	// SignedInAt is when its user signed in, in Unix milliseconds; 0 if that isn't known.
+	SignedInAt int64
+}
+
+func newChoice(state passwordState) choice {
+	id := make([]byte, 16)
+	_, _ = rand.Read(id) // never fails
+	return choice{state: state, id: hex.EncodeToString(id), since: time.Now().UnixMilli()}
+}
+
+// by returns c as made by a session. Those that are made of it, for another organization, have its sign-in time.
+func (c choice) by(se Session) choice {
+	c.session = se.ID
+	if se.ID != 0 {
+		c.since = se.SignedInAt
 	}
+	return c
+}
+
+func (c choice) madeBy(session int64) bool { return session != 0 && c.session == session }
+
+// knows reports whether a session is from after the choice, or made it.
+func (c choice) knows(se Session) bool { return c.madeBy(se.ID) || se.SignedInAt >= c.since }
+
+// mayAdd returns why a session can't add a key without a passphrase.
+func (c choice) mayAdd(se Session) error {
+	switch {
+	case c.state == passwordForeign, c.state == passwordTaken && !c.madeBy(se.ID):
+		return ErrPassphraseNeeded
+	case !c.knows(se):
+		return ErrOldSession
+	}
+	return nil
+}
+
+// find returns the choice that is valid for u, as the store knows it. ok is false without one.
+func (s *Service) find(ctx context.Context, u *users.User) (c choice, ok bool, err error) {
 	marks, err := s.store.ForeignPassword(ctx, u.Username)
 	if err != nil {
-		return choice{}, err
+		return choice{}, false, err
 	}
+	var almost *choice
 	for _, m := range strings.Fields(marks) {
-		if by, ok := readPasswordMark(m, u.Password); ok {
-			return by, nil
+		c, password, second := readMark(m, u)
+		if password && second {
+			return c, true, nil
+		}
+		if password && almost == nil {
+			almost = &c
 		}
 	}
-	by := choice{state: passwordForeign}
-	if err := s.store.SetForeignPassword(ctx, u.Username, passwordMark(by, u.Password)); err != nil {
-		return choice{}, err
+	if almost == nil {
+		return choice{}, false, nil
 	}
-	return by, s.Protect(ctx, u.Username)
+	// The second factor was changed behind the server's back.
+	next := newChoice(almost.state)
+	return next, true, s.mark(ctx, u.Username, next, u)
+}
+
+// choiceOf returns the choice that is valid for u. Every change through the API marks it. A password without a mark is
+// foreign until its owner changes it: it is from before there were marks, or was set behind the server's back (the
+// command line, the user database).
+func (s *Service) choiceOf(ctx context.Context, u *users.User) (choice, error) {
+	c, ok, err := s.find(ctx, u)
+	if err != nil || ok || u.Password == "" { // one without a password signs in as nobody else could
+		return c, err
+	}
+	c = newChoice(passwordForeign)
+	return c, s.mark(ctx, u.Username, c, u)
 }
 
 // Continue tells that the session to belongs to whoever the session from belonged to. from is 0 for the login that just
-// changed the password, whose stored hash is in u.
+// changed the password of u.
 func (s *Service) Continue(ctx context.Context, u *users.User, from, to int64) error {
-	if u.Password == "" {
-		return nil
-	}
-	by, err := s.passwordOf(ctx, u)
-	if err != nil || by.state != passwordTaken || by.session != from {
+	c, ok, err := s.find(ctx, u)
+	if err != nil || !ok || c.session != from || from == 0 && c.state != passwordTaken {
 		return err
 	}
-	by.session = to
-	return s.store.SetForeignPassword(ctx, u.Username, passwordMark(by, u.Password))
+	c.session = to
+	return s.mark(ctx, u.Username, c, u)
 }
 
-// markPassword remembers who chose the password with this hash, and what is known of the current one of u, if any:
-// the change may fail yet.
-func (s *Service) markPassword(ctx context.Context, u *users.User, hash string, by choice) error {
-	marks := passwordMark(by, hash)
-	if u.Password != "" && u.Password != hash {
-		now, err := s.passwordOf(ctx, u)
-		if err != nil {
-			return err
-		}
-		marks = passwordMark(now, u.Password) + " " + marks
+// mark stores that c is the choice for u.
+func (s *Service) mark(ctx context.Context, username string, c choice, u *users.User) error {
+	return s.store.SetForeignPassword(ctx, username, newMark(c, u))
+}
+
+// markChange stores that next is the choice for changed, and what is known of current: the change may fail yet.
+func (s *Service) markChange(ctx context.Context, current *users.User, now choice, changed *users.User, next choice) error {
+	marks := newMark(next, changed)
+	if now.id != "" {
+		marks += " " + newMark(now, current)
 	}
-	return s.store.SetForeignPassword(ctx, u.Username, marks)
+	return s.store.SetForeignPassword(ctx, current.Username, marks)
 }
 
-// OwnPasswordMark is what the store keeps of a password that its owner chose, given as its stored hash.
-func OwnPasswordMark(hash string) string { return passwordMark(choice{}, hash) }
-
-// passwordMark names a stored password hash without repeating it.
-func passwordMark(by choice, hash string) string {
-	salt := make([]byte, 16)
-	_, _ = rand.Read(salt) // never fails
-	return fmt.Sprintf("%d:%d:%s:%s", by.state, by.session, hex.EncodeToString(salt), hex.EncodeToString(passwordDigest(salt, hash)))
+// OwnPasswordMark is what the store keeps for a user who chooses their password themselves now, outside of a session.
+func OwnPasswordMark(u *users.User) string {
+	return newMark(newChoice(passwordOwn), u)
 }
 
-// readPasswordMark returns what mark says, if it is one of the password with this hash.
-func readPasswordMark(mark, hash string) (choice, bool) {
+// newMark binds c to the name, the password and the second factor of u without repeating them.
+func newMark(c choice, u *users.User) string {
+	return fmt.Sprintf("%d:%d:%d:%s:%s:%s", c.state, c.session, c.since, c.id,
+		hex.EncodeToString(passwordDigest(c.id, u)), hex.EncodeToString(secondDigest(c.id, u)))
+}
+
+// readMark returns the choice in mark, and whether it is one for the name and password, and for the second factor of u.
+func readMark(mark string, u *users.User) (c choice, password, second bool) {
 	parts := strings.Split(mark, ":")
-	if len(parts) != 4 {
-		return choice{}, false
+	if len(parts) != 6 || parts[3] == "" {
+		return choice{}, false, false
 	}
 	state, err := strconv.Atoi(parts[0])
 	if err != nil || state < int(passwordOwn) || state > int(passwordTaken) {
-		return choice{}, false
+		return choice{}, false, false
 	}
-	session, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil {
-		return choice{}, false
+	c = choice{state: passwordState(state), id: parts[3]}
+	var err2 error
+	c.session, err = strconv.ParseInt(parts[1], 10, 64)
+	c.since, err2 = strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || err2 != nil {
+		return choice{}, false, false
 	}
-	salt, err := hex.DecodeString(parts[2])
-	if err != nil {
-		return choice{}, false
+	is := func(digest string, want []byte) bool {
+		got, err := hex.DecodeString(digest)
+		return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 	}
-	digest, err := hex.DecodeString(parts[3])
-	return choice{passwordState(state), session}, err == nil && subtle.ConstantTimeCompare(digest, passwordDigest(salt, hash)) == 1
+	return c, is(parts[4], passwordDigest(c.id, u)), is(parts[5], secondDigest(c.id, u))
+}
+
+func secondDigest(salt string, u *users.User) []byte {
+	mac := hmac.New(sha256.New, []byte(salt))
+	fmt.Fprintf(mac, "%q %q", strings.TrimSpace(u.TotP), u.TwoFASendTo)
+	return mac.Sum(nil)
 }
 
 // passwordDigest is slow for a password that is stored as it is, which file and database users may have: a fast digest
 // would make it easy to guess for who reads only this database.
-func passwordDigest(salt []byte, hash string) []byte {
-	if !strings.HasPrefix(hash, "$2") {
-		if key, err := scrypt.Key([]byte(hash), salt, 1<<14, 8, 1, sha256.Size); err == nil {
+func passwordDigest(salt string, u *users.User) []byte {
+	text := fmt.Appendf(nil, "%q %q", u.Username, u.Password)
+	if u.Password != "" && !strings.HasPrefix(u.Password, "$2") {
+		if key, err := scrypt.Key(text, []byte(salt), 1<<14, 8, 1, sha256.Size); err == nil {
 			return key
 		}
 	}
-	mac := hmac.New(sha256.New, salt)
-	mac.Write([]byte(hash))
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write(text)
 	return mac.Sum(nil)
 }
 
@@ -369,18 +435,21 @@ type storedSecret struct {
 
 const secretPurpose = "personal-ssh-key" //nolint:gosec // G101: not a secret
 
-// Add stores p for a user in the organization of ctx, encrypted with its key. session is as in CheckUnlocked.
-func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session int64) (*Key, error) {
+// Add stores p for a user in the organization of ctx, encrypted with its key. session is the user's API session. Time
+// may have passed since u was read: again returns the user as stored now, and fails if the session is over.
+func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session Session, again func(context.Context) (*users.User, error)) (*Key, error) {
+	r := &Record{Key: p.key}
 	if !p.key.HasPassphrase {
-		if err := s.CheckUnlocked(ctx, u, session); err != nil {
+		c, err := s.claim(ctx, u, session)
+		if err != nil {
 			return nil, err
 		}
+		r.Choice = c.id
 	}
 	plain, err := json.Marshal(storedSecret{Purpose: secretPurpose, Fingerprint: p.key.Fingerprint, PrivateKey: string(p.private)}) //nolint:gosec // G117: encrypted below
 	if err != nil {
 		return nil, errors.New("the SSH key can't be encoded")
 	}
-	r := &Record{Key: p.key}
 	if r.Secret, err = s.vault.Encrypt(ctx, plain); err != nil {
 		return nil, err
 	}
@@ -389,7 +458,62 @@ func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session i
 	if err := s.store.Insert(ctx, u.Username, r); err != nil {
 		return nil, err
 	}
+	// Whoever ended the session, or changed how the user signs in, after the checks looks for keys after that. One of
+	// the two finds the other.
+	ctx, cancel := finish(ctx)
+	defer cancel()
+	now, err := again(ctx)
+	if err == nil && (now == nil || now.Username != u.Username || now.Password != u.Password) {
+		err = errSignedOut
+	}
+	if err == nil && !r.HasPassphrase {
+		var c choice
+		if c, err = s.choiceOf(ctx, now); err == nil && c.id != r.Choice {
+			err = ErrPassphraseNeeded
+		} else if err == nil {
+			err = c.mayAdd(session)
+		}
+	}
+	if err != nil {
+		if _, gone := s.store.Delete(ctx, u.Username, r.ID); gone != nil {
+			return nil, errors.Join(err, gone)
+		}
+		return nil, err
+	}
 	return &r.Key, nil
+}
+
+// claim returns the choice for a key without a passphrase that session adds. Before the first one, the other sessions
+// of the user end: one may be left of somebody who could sign in as them once.
+func (s *Service) claim(ctx context.Context, u *users.User, session Session) (choice, error) {
+	c, err := s.choiceOf(ctx, u)
+	if err != nil {
+		return c, err
+	}
+	// what can't be used any more isn't in the way of the same key
+	if err := s.sweep(ctx, u.Username, c); err != nil {
+		return c, err
+	}
+	if err := c.mayAdd(session); err != nil {
+		return c, err
+	}
+	keys, err := s.store.List(ctx, u.Username)
+	if err != nil || c.id != "" && slices.ContainsFunc(keys, func(k Key) bool { return !k.HasPassphrase && k.Choice == c.id }) {
+		return c, err
+	}
+	next := c.by(session)
+	if c.id == "" {
+		next = newChoice(c.state).by(session)
+	}
+	if err := s.mark(ctx, u.Username, next, u); err != nil {
+		return c, err
+	}
+	return next, s.events.EndSessions(ctx, u.Username, session.ID)
+}
+
+// finish returns a context for steps that must be made although the request may be over.
+func finish(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 }
 
 // List returns the keys of a user, the default first.
@@ -465,20 +589,46 @@ func (s *Service) PrivateKey(ctx context.Context, username string, id int64) ([]
 	return []byte(doc.PrivateKey), nil
 }
 
-// CheckPassword deletes the keys without a passphrase of u if somebody else changed the password of u and the service
-// wasn't told. Call it before the keys are used.
-func (s *Service) CheckPassword(ctx context.Context, u *users.User) error {
-	by, err := s.passwordOf(ctx, u)
-	if err == nil && by.state == passwordForeign {
-		err = s.Protect(ctx, u.Username)
+// Check deletes the keys of u without a passphrase that are from before the last change of how u signs in, by somebody
+// else or by another session (see choice). Call it before the keys are shown.
+func (s *Service) Check(ctx context.Context, u *users.User) error {
+	keys, err := s.store.List(ctx, u.Username)
+	if err != nil || !slices.ContainsFunc(keys, func(k Key) bool { return !k.HasPassphrase }) {
+		return err
 	}
-	return err
+	c, err := s.choiceOf(ctx, u)
+	if err != nil {
+		return err
+	}
+	return s.sweep(ctx, u.Username, c)
 }
 
-// Use records that a key is about to sign, and fails if the user doesn't have it any more.
-func (s *Service) Use(ctx context.Context, u *users.User, id int64) error {
-	if err := s.CheckPassword(ctx, u); err != nil {
+// sweep deletes the keys without a passphrase that aren't from the time of c.
+func (s *Service) sweep(ctx context.Context, username string, c choice) error {
+	gone, err := s.store.DeleteUnlocked(ctx, username, c.id)
+	return s.removed(ctx, username, gone, ReasonSignInChanged, err)
+}
+
+// Use records that a key is about to sign, and fails if the user doesn't have it any more, or if it has no passphrase
+// and may not be used by session. This is the check that counts.
+func (s *Service) Use(ctx context.Context, u *users.User, id int64, session Session) error {
+	r, err := s.store.Get(ctx, u.Username, id)
+	if err != nil {
 		return err
+	}
+	if r == nil {
+		return ErrNotFound
+	}
+	if !r.HasPassphrase {
+		c, err := s.choiceOf(ctx, u)
+		switch {
+		case err != nil:
+			return err
+		case c.state == passwordForeign || c.id == "" || r.Choice != c.id:
+			return errors.Join(ErrNotFound, s.sweep(ctx, u.Username, c))
+		case !c.knows(session):
+			return ErrOldSession
+		}
 	}
 	ok, err := s.store.Touch(ctx, u.Username, id, s.now())
 	if err == nil && !ok {
@@ -507,14 +657,26 @@ const (
 	ReasonNameReused    = "name_reused"
 )
 
-// Protect deletes the keys without a passphrase of a user, because somebody else changes how the user signs in and
-// could now sign in as them. It must succeed before that change is made.
-func (s *Service) Protect(ctx context.Context, username string) error {
-	return s.deleteAll(ctx, username, true, ReasonSignInChanged)
+// Protect ends the keys without a passphrase of a user in every organization, because somebody else changes how the
+// user signs in and could now sign in as them. It must succeed before that change is made.
+func (s *Service) Protect(ctx context.Context, u *users.User) error {
+	c, err := s.choiceOf(ctx, u)
+	if err != nil {
+		return err
+	}
+	next := newChoice(c.state)
+	if err := s.mark(ctx, u.Username, next, u); err != nil {
+		return err
+	}
+	return s.sweep(ctx, u.Username, next)
 }
 
-func (s *Service) deleteAll(ctx context.Context, username string, onlyUnlocked bool, reason string) error {
-	gone, err := s.store.DeleteAll(ctx, username, onlyUnlocked)
+func (s *Service) deleteAll(ctx context.Context, username, reason string) error {
+	gone, err := s.store.DeleteAll(ctx, username)
+	return s.removed(ctx, username, gone, reason, err)
+}
+
+func (s *Service) removed(ctx context.Context, username string, gone []Key, reason string, err error) error {
 	if err != nil {
 		return fmt.Errorf("delete the SSH keys of %q: %w", username, err)
 	}
@@ -532,7 +694,7 @@ func (s *Service) BeforeAdd(ctx context.Context, username string) error {
 	if err := s.events.EndAccess(ctx, username, false); err != nil {
 		return err
 	}
-	return s.deleteAll(ctx, username, false, ReasonNameReused)
+	return s.deleteAll(ctx, username, ReasonNameReused)
 }
 
 // AfterAdd implements users.Guard.
@@ -540,74 +702,85 @@ func (s *Service) AfterAdd(ctx context.Context, u *users.User) error {
 	if u.Password == "" {
 		return nil
 	}
-	by := choice{state: passwordForeign}
+	state := passwordForeign
 	if _, owner := users.OwnerOf(ctx); owner {
-		by = choice{}
+		state = passwordOwn
 	}
-	return s.markPassword(ctx, u, u.Password, by)
+	return s.mark(ctx, u.Username, newChoice(state), u)
 }
 
-// BeforeUpdate implements users.Guard.
+// BeforeUpdate implements users.Guard. It marks what the user will be like; the keys from before are useless as soon as
+// that is stored.
 func (s *Service) BeforeUpdate(ctx context.Context, current, change *users.User) error {
 	owner, own := users.OwnerOf(ctx)
 	if own {
-		if err := s.beforeOwnUpdate(ctx, owner, current, change); err != nil {
+		if owner.Password != "" && owner.Password != current.Password {
+			return errors2.APIError{Message: "the password was changed meanwhile", HTTPStatus: http.StatusUnauthorized}
+		}
+		if err := s.checkSession(ctx, owner); err != nil {
 			return err
 		}
 	}
-	if change.Username != "" && change.Username != current.Username {
+	renamed := change.Username != "" && change.Username != current.Username
+	if renamed {
 		if err := s.BeforeAdd(ctx, change.Username); err != nil {
 			return err
 		}
 	}
-	if own {
+	// probably a password that an administrator made, and the user never changed
+	kept := !own && change.PasswordExpired != nil && !*change.PasswordExpired && current.PasswordExpired != nil &&
+		*current.PasswordExpired && current.Password != ""
+	if !decidesSignIn(current, change) && !kept {
 		return nil
 	}
-	switch {
-	case change.Password != "":
-		if err := s.markPassword(ctx, current, change.Password, choice{state: passwordForeign}); err != nil {
-			return err
-		}
-	case change.PasswordExpired != nil && !*change.PasswordExpired && current.PasswordExpired != nil && *current.PasswordExpired && current.Password != "":
-		// probably one that an administrator made, and the user never changed
-		if err := s.markPassword(ctx, current, current.Password, choice{state: passwordForeign}); err != nil {
-			return err
-		}
-	}
-	if decidesSignIn(current, change) {
-		return s.Protect(ctx, current.Username)
-	}
-	return nil
-}
-
-// beforeOwnUpdate is BeforeUpdate for a change that the user makes, or somebody who is signed in as them.
-func (s *Service) beforeOwnUpdate(ctx context.Context, owner users.Owner, current, change *users.User) error {
-	if owner.Password != "" && owner.Password != current.Password {
-		return errors2.APIError{Message: "the password was changed meanwhile", HTTPStatus: http.StatusUnauthorized}
-	}
-	if err := s.checkSession(ctx, owner); err != nil || change.Password == "" {
-		return err
-	}
-	by, err := s.passwordOf(ctx, current)
+	now, err := s.choiceOf(ctx, current)
 	if err != nil {
 		return err
 	}
-	if by.state == passwordForeign {
-		// one that was stored while somebody set the password
-		if err := s.Protect(ctx, current.Username); err != nil {
-			return err
-		}
-	}
-	if by.state != passwordOwn && owner.WithPassword {
-		by = choice{passwordTaken, owner.SessionID}
-	} else {
-		by = choice{}
-	}
-	if err := s.markPassword(ctx, current, change.Password, by); err != nil {
+	after := afterChange(current, change)
+	if err := s.markChange(ctx, current, now, after, nextChoice(now, after, change, owner, own, renamed || kept)); err != nil || !own {
 		return err
 	}
-	// Again: whoever chose a password meanwhile ended this session, and may have stored keys since.
+	// Again: whoever chose a password meanwhile ended this session.
 	return s.checkSession(ctx, owner)
+}
+
+// nextChoice is the choice after change, which makes the user after. handed: the account with its password may be
+// somebody else's now, also if its owner made the change.
+func nextChoice(now choice, after, change *users.User, owner users.Owner, own, handed bool) choice {
+	session := Session{ID: owner.SessionID, SignedInAt: owner.SignedInAt}
+	switch {
+	case after.Password == "": // nobody knows a password, but the name or the second factor changed
+		if own && !handed && now.id != "" {
+			return now
+		}
+		return newChoice(passwordOwn)
+	case handed, !own && change.Password != "":
+		return newChoice(passwordForeign)
+	case !own: // only the second factor
+		return newChoice(now.state)
+	case now.id == "": // the first password
+		return newChoice(passwordOwn).by(session)
+	case change.Password == "", now.state == passwordOwn, now.state == passwordTaken && now.madeBy(owner.SessionID) && owner.WithPassword:
+		return now
+	case owner.WithPassword:
+		return newChoice(passwordTaken).by(session)
+	}
+	return newChoice(passwordOwn).by(session)
+}
+
+// afterChange returns what u is like after change, as far as it decides who can sign in.
+func afterChange(u, change *users.User) *users.User {
+	after := *u
+	for _, f := range []struct {
+		to   *string
+		from string
+	}{{&after.Username, change.Username}, {&after.Password, change.Password}, {&after.TotP, change.TotP}, {&after.TwoFASendTo, change.TwoFASendTo}} {
+		if f.from != "" {
+			*f.to = f.from
+		}
+	}
+	return &after
 }
 
 // checkSession fails if the session of owner is over: it may have been somebody else's.
@@ -631,33 +804,27 @@ func decidesSignIn(current, change *users.User) bool {
 
 // AfterUpdate implements users.Guard.
 func (s *Service) AfterUpdate(ctx context.Context, current, change *users.User) error {
-	username := current.Username
-	if change.Username != "" && change.Username != username {
-		username = change.Username
-		if err := s.store.Rename(ctx, current.Username, username); err != nil {
+	ctx, cancel := finish(ctx) // the change is stored: what it needs must not depend on who waits for the answer
+	defer cancel()
+	after := afterChange(current, change)
+	renamed := after.Username != current.Username
+	if renamed {
+		if err := s.store.Rename(ctx, current.Username, after.Username); err != nil {
 			return err
 		}
 		if err := s.events.EndAccess(ctx, current.Username, true); err != nil {
 			return err
 		}
 	}
-	owner, ok := users.OwnerOf(ctx)
-	if !ok {
-		if decidesSignIn(current, change) {
-			return s.Protect(ctx, username) // again, for a key added while the change was made
+	if owner, own := users.OwnerOf(ctx); own && change.Password != "" && !renamed {
+		if was, known, err := s.find(ctx, current); err != nil || !known && current.Password != "" || known && was.state != passwordOwn {
+			// who set the old password may have signed in with it
+			if err := errors.Join(err, s.events.EndSessions(ctx, current.Username, owner.SessionID)); err != nil {
+				return err
+			}
 		}
-		return nil
 	}
-	if change.Password == "" {
-		return nil
-	}
-	was := *current
-	was.Username = username
-	if by, err := s.passwordOf(ctx, &was); err != nil || by.state == passwordOwn {
-		return err
-	}
-	// who set the old password may have signed in with it
-	return s.events.EndSessions(ctx, username, owner.SessionID)
+	return s.Check(ctx, after)
 }
 
 // BeforeDelete implements users.Guard.
@@ -665,5 +832,5 @@ func (s *Service) BeforeDelete(ctx context.Context, username string) error {
 	if err := s.events.EndAccess(ctx, username, true); err != nil {
 		return err
 	}
-	return s.deleteAll(ctx, username, false, ReasonUserDeleted)
+	return s.deleteAll(ctx, username, ReasonUserDeleted)
 }

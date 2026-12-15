@@ -51,6 +51,8 @@ type Owner struct {
 	WithPassword bool
 	// SessionID is the API session of the change, 0 for none.
 	SessionID int64
+	// SignedInAt is when its user signed in, in Unix milliseconds, 0 if that isn't known.
+	SignedInAt int64
 	// Password is the stored hash that the password was checked against, if the change depends on that: it fails if
 	// the account has another one by now.
 	Password string

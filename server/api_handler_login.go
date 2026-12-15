@@ -202,7 +202,9 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 			}
 		}
 		if changed != nil {
-			al.continueSession(req.Context(), &users.User{Username: username, Password: changed.Password}, 0, token)
+			if u, err := al.userService.GetByUsername(req.Context(), username); err == nil && u != nil {
+				al.continueSession(req.Context(), u, 0, token)
+			}
 		}
 		return token, nil
 	}
@@ -309,7 +311,7 @@ func (al *APIListener) sendJWTToken(username string, w http.ResponseWriter, req 
 
 	// login token, after 2fa
 	tokenStr, err := bearer.CreateAuthToken(
-		req.Context(),
+		al.fromSession(req.Context(), req),
 		al.apiSessions,
 		al.config.API.JWTSecret,
 		lifetime,

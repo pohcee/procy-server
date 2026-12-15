@@ -101,7 +101,13 @@ func TestSignInOrderWithSSHKeys(t *testing.T) {
 	p, err := b.Prepare(ctx, remotesession.Open{ClientID: "c1", KeyID: first.ID, Username: "ubuntu"})
 	require.NoError(t, err)
 	assert.True(t, p.Explicit)
-	assert.Equal(t, "tmux", p.SignIns[0].FirstCommand, "what the credential of the same account runs")
+	assert.Empty(t, p.SignIns[0].FirstCommand, "others chose it")
+	p, err = b.Prepare(ctx, remotesession.Open{ClientID: "c1"})
+	require.NoError(t, err)
+	require.Len(t, p.SignIns, 3)
+	for i, want := range []string{"", "", "tmux"} {
+		assert.Equal(t, want, p.SignIns[i].FirstCommand, p.SignIns[i].Username)
+	}
 	p, err = b.Prepare(ctx, remotesession.Open{ClientID: "c1", KeyID: first.ID, Host: "10.1.1.1", Port: 23})
 	require.NoError(t, err)
 	assert.Equal(t, remotesession.Target{Host: "10.1.1.1", Port: 23}, p.Target)

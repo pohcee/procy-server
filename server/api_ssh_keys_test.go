@@ -54,7 +54,7 @@ func (a *sshKeysAPI) addKey(user, name, passphrase string) sshkeys.Key {
 	known, err := a.repos.SSHKeys.ForeignPassword(storageTestCtx(), user)
 	require.NoError(a.t, err)
 	if known == "" {
-		require.NoError(a.t, a.repos.SSHKeys.SetForeignPassword(storageTestCtx(), user, sshkeys.OwnPasswordMark(userPassword)))
+		require.NoError(a.t, a.repos.SSHKeys.SetForeignPassword(storageTestCtx(), user, sshkeys.OwnPasswordMark(&users.User{Username: user, Password: userPassword})))
 	}
 	var k sshkeys.Key
 	require.NoError(a.t, json.Unmarshal(a.ok(http.StatusCreated, a.as(user), http.MethodPost, "/me/ssh-keys",
@@ -99,6 +99,8 @@ func TestSSHKeyRoutes(t *testing.T) {
 	assert.JSONEq(t, `[]`, string(a.ok(http.StatusOK, jane, http.MethodGet, "/me/ssh-keys", nil)))
 	one := a.addKey("tunnels", "laptop", "")
 	two := a.addKey("tunnels", "phone", "long enough")
+	a.ok(http.StatusUnauthorized, jane, http.MethodGet, "/me", nil) // the first one without a passphrase ended it
+	jane = a.as("tunnels")
 	assert.True(t, one.Default)
 	assert.True(t, two.HasPassphrase)
 	assert.Regexp(t, `^ssh-ed25519 \S+ tunnels \(Procy\)$`, one.PublicKey)
@@ -533,6 +535,7 @@ func TestSSHKeysStaySecret(t *testing.T) {
 	a.ok(http.StatusBadRequest, s, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "broken", "private_key": private[:80], "passphrase": "S3CRET-passphrase"})
 	a.ok(http.StatusBadRequest, s, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "unknown field", "private": private})
 	a.addKey("tunnels", "generated", "")
+	s = a.as("tunnels") // that ended the other sessions
 	for _, path := range []string{"/me/ssh-keys", "/me", "/me/preferences", "/clients/c1/credentials"} {
 		a.ok(http.StatusOK, s, http.MethodGet, path, nil)
 	}

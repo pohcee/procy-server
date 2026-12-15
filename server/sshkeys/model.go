@@ -31,6 +31,8 @@ type Key struct {
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at" db:"updated_at"`
 	LastUsedAt    *time.Time `json:"last_used_at" db:"last_used_at"`
+	// Choice is the id of the choice of how the user signs in that a key without a passphrase belongs to (Service.Use).
+	Choice string `json:"-" db:"choice"`
 }
 
 // Summary is what administrators see of a member's key.
@@ -131,9 +133,11 @@ type Store interface {
 	Update(ctx context.Context, username string, k *Key) (bool, error)
 	// Delete deletes a key and reports whether it existed. The oldest one left becomes the default if it was.
 	Delete(ctx context.Context, username string, id int64) (bool, error)
-	// DeleteAll deletes the keys of a user, only those without a passphrase if onlyUnlocked, and returns them.
-	// Otherwise everything else that the store keeps of the user goes too.
-	DeleteAll(ctx context.Context, username string, onlyUnlocked bool) ([]Key, error)
+	// DeleteAll deletes the keys of a user, and everything else that the store keeps of them, and returns the keys.
+	DeleteAll(ctx context.Context, username string) ([]Key, error)
+	// DeleteUnlocked deletes the keys without a passphrase of a user that have another Choice, all with "", and returns
+	// them.
+	DeleteUnlocked(ctx context.Context, username, choice string) ([]Key, error)
 	// Touch sets when a key was last used and reports whether the user still has the key.
 	Touch(ctx context.Context, username string, id int64, at time.Time) (bool, error)
 	// Rename gives everything of a user to another username, in place of what that had. It does nothing where the
@@ -145,7 +149,7 @@ type Store interface {
 	// SetLastLogin remembers it.
 	SetLastLogin(ctx context.Context, username string, t Target, login string) error
 
-	// ForeignPassword returns what the service knows of who chose the last passwords of the user's login, "" for
+	// ForeignPassword returns what the service knows of who chose how the user's login signs in, "" for
 	// nothing. It belongs to the login, in every organization it is a member of.
 	ForeignPassword(ctx context.Context, username string) (string, error)
 	// SetForeignPassword stores that.

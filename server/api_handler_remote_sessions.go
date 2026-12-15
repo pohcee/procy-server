@@ -21,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/remotesession"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -80,7 +81,7 @@ type remoteSessionBackend struct {
 	remotePort int // 0 behind a proxy
 	// signedIn: the request has the token of a login session, and not that of a script.
 	signedIn bool
-	session  int64 // that login session
+	session  sshkeys.Session // that login session
 	// recheck authenticates the request's login again.
 	recheck func(ctx context.Context) error
 }
@@ -104,7 +105,7 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 		parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
 		// not with a session of an older server that isn't found by the user's name (errOtherName)
 		if err == nil && parsed.AppClaims.Username == user.Username {
-			b.signedIn, b.session = true, parsed.AppClaims.SessionID
+			b.signedIn, b.session = true, keySession(parsed.AppClaims)
 		}
 	}
 	if host, port, err := net.SplitHostPort(req.RemoteAddr); err == nil && host == b.remoteIP {
@@ -402,7 +403,7 @@ func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesessi
 	default:
 		b.al.Errorf("client %q: the secret of credential %d can't be read: %v", c.ClientID, c.ID, err)
 	}
-	p.SignIns = append(p.SignIns, remotesession.SignIn{Username: c.Username, FirstCommand: c.Settings.FirstCommand})
+	p.SignIns = append(p.SignIns, remotesession.SignIn{Username: c.Username})
 	return nil
 }
 

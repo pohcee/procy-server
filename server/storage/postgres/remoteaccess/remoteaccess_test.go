@@ -134,6 +134,14 @@ func TestSSHKeysFollowTheUser(t *testing.T) {
 	assert.Empty(t, mark)
 }
 
+// A migration that was run without --grant-to.
+func TestSetForeignPasswordNamesTheMissingGrant(t *testing.T) {
+	d := newDB(t)
+	d.Owner.MustExec("REVOKE EXECUTE ON FUNCTION rport_set_foreign_password(text, text) FROM PUBLIC, " + pgtest.AppRole)
+	err := NewSSHKeys(d.App).SetForeignPassword(repotest.Ctx(repotest.TenantA), "alice", "m")
+	assert.ErrorContains(t, err, "rportd migrate --grant-to ROLE")
+}
+
 func TestRLSBackstop(t *testing.T) {
 	d := newDB(t)
 	seed(t, d)

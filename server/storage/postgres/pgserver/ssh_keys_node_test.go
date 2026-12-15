@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/cmd/rportd/usercli"
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 )
 
@@ -155,4 +157,68 @@ func TestNodeMembersWithTheNameOfAnEarlierUser(t *testing.T) {
 	var used bool
 	require.NoError(t, d.Owner.Get(&used, "SELECT used FROM cli_logins WHERE device_code_hash = 'd'"))
 	assert.True(t, used)
+}
+
+// ownPassword lets a user choose a password and returns the session that did.
+func (h *nodeFixture) ownPassword(t *testing.T, user, org, password string) string {
+	t.Helper()
+	s := h.loginTo(t, user, org)
+	code, out := h.do(t, http.MethodPut, "/me", s, map[string]any{"password": password, "old_password": testPassword})
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	return s
+}
+
+// The account with the password of somebody is given to another person by its name.
+func TestNodeSSHKeysOfARenamedAccount(t *testing.T) {
+	d, h := moveFixture(t)
+	bob, own := h.login(t, "bob"), "a password of their own"
+	for _, name := range []string{"first", "second"} {
+		code, out := h.do(t, http.MethodPost, "/users", bob, map[string]any{"username": name, "password": testPassword, "groups": []string{"Administrators"}})
+		require.Equal(t, http.StatusCreated, code, out["_raw"])
+		s := h.ownPassword(t, name, "b", own)
+		code, out = h.do(t, http.MethodPost, "/me/ssh-keys", s, map[string]any{"name": "plain", "generate": true})
+		require.Equal(t, http.StatusCreated, code, out["_raw"])
+		by, path := bob, "/users/first"
+		if name == "second" {
+			by, path = s, "/me"
+		}
+		code, out = h.do(t, http.MethodPut, path, by, map[string]any{"username": "jane-" + name})
+		require.Equal(t, http.StatusNoContent, code, out["_raw"])
+		assert.Empty(t, keysIn(t, d, "b", "jane-"+name))
+		_, data := h.loginAs(t, map[string]string{"username": "jane-" + name, "password": own})
+		jane, _ := data["token"].(string)
+		require.NotEmpty(t, jane, data)
+		code, out = h.do(t, http.MethodPost, "/me/ssh-keys", jane, map[string]any{"name": "hers", "generate": true})
+		assert.Equal(t, http.StatusConflict, code, out["_raw"])
+	}
+}
+
+// The command line changes a login for one organization, which signs in to all of them.
+func TestNodeSSHKeysInEveryOrganizationOfALogin(t *testing.T) {
+	for name, in := range map[string]usercli.UserInput{
+		"password":    {Password: "a password from the command line"},
+		"2fa address": {TwoFASendTo: "somebody@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, h := moveFixture(t)
+			alice := h.ownPassword(t, "alice", "a", "a password of her own")
+			code, out := h.do(t, http.MethodPost, "/me/ssh-keys", alice, map[string]any{"name": "plain", "generate": true, "all_organizations": true})
+			require.Equal(t, http.StatusCreated, code, out["_raw"])
+			require.Len(t, keysIn(t, d, "c", "alice"), 1)
+
+			cfg := &chconfig.Config{Storage: chconfig.StorageConfig{Backend: "postgres", DSN: d.AppURL}}
+			cfg.API.TwoFATokenDelivery = "smtp"
+			svc, err := usercli.NewUserService(cfg, "c")
+			require.NoError(t, err)
+			in.Username = "alice"
+			require.NoError(t, svc.Change(in))
+			assert.Empty(t, keysIn(t, d, "c", "alice"))
+
+			// her session goes on, but the keys don't
+			code, out = h.do(t, http.MethodGet, "/me/ssh-keys", alice, nil)
+			require.Equal(t, http.StatusOK, code, out["_raw"])
+			assert.Empty(t, out["data"])
+			assert.Empty(t, keysIn(t, d, "a", "alice"))
+		})
+	}
 }

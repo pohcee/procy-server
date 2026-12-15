@@ -148,7 +148,7 @@ func (al *APIListener) handleSwitchOrganization(w http.ResponseWriter, req *http
 		al.respondSignInError(w, al.errOIDCRequired())
 		return
 	}
-	tokenStr, err := bearer.CreateAuthToken(target, al.apiSessions, al.config.API.JWTSecret, lifetime, user.Username,
+	tokenStr, err := bearer.CreateAuthToken(al.fromSession(target, req), al.apiSessions, al.config.API.JWTSecret, lifetime, user.Username,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)

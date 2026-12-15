@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -39,8 +40,11 @@ func addSSHKey(t *testing.T, db *sqlx.DB, u *users.User, name, passphrase string
 	p, err := sshkeys.Prepare(t.Context(), u.Username, sshkeys.Input{Name: name, Login: "root", Generate: true, Passphrase: passphrase})
 	require.NoError(t, err)
 	store := sshkeys.NewSQLiteStore(db, testLog)
-	require.NoError(t, store.SetForeignPassword(ctxDefault, u.Username, sshkeys.OwnPasswordMark(u.Password))) // they chose it
-	k, err := sshkeys.NewService(store, fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{}).Add(ctxDefault, u, p, 0)
+	if known, err := store.ForeignPassword(ctxDefault, u.Username); err != nil || known == "" {
+		require.NoError(t, err)
+		require.NoError(t, store.SetForeignPassword(ctxDefault, u.Username, sshkeys.OwnPasswordMark(u))) // they chose it
+	}
+	k, err := sshkeys.NewService(store, fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{}).Add(ctxDefault, u, p, sshkeys.Session{ID: 1, SignedInAt: time.Now().UnixMilli()}, func(context.Context) (*users.User, error) { return u, nil })
 	require.NoError(t, err)
 	return k
 }
@@ -94,7 +98,7 @@ func TestImportSSHKeys(t *testing.T) {
 			s := sshkeys.NewService(remoteaccess.NewSSHKeys(pg.App), fixedKey(tc.key), sshkeys.Events{})
 			u, err := pgusers.New(pg.App).GetByUsername(ctxDefault, "alice")
 			require.NoError(t, err)
-			require.NoError(t, s.CheckPassword(ctxDefault, u))
+			require.NoError(t, s.Check(ctxDefault, u))
 			got, err := s.List(ctxDefault, "alice")
 			require.NoError(t, err)
 			sameJSON(t, []sshkeys.Key{*plain, *locked}, got)
@@ -110,7 +114,7 @@ func TestImportSSHKeys(t *testing.T) {
 
 			later, err := sshkeys.Prepare(t.Context(), "alice", sshkeys.Input{Name: "later", Generate: true})
 			require.NoError(t, err)
-			k, err := s.Add(ctxDefault, u, later, 0)
+			k, err := s.Add(ctxDefault, u, later, sshkeys.Session{ID: 1, SignedInAt: time.Now().UnixMilli()}, func(context.Context) (*users.User, error) { return u, nil })
 			require.NoError(t, err)
 			assert.Greater(t, k.ID, locked.ID)
 			rep = run(t, pg, o)

@@ -569,6 +569,9 @@ func TestCLILoginStartsAreLimitedPerNetwork(t *testing.T) {
 type failingSessions struct{ session.StorageProvider }
 
 func (failingSessions) GetAll(context.Context) ([]session.APISession, error) { return nil, nil }
+func (failingSessions) Get(_ context.Context, id int64) (bool, session.APISession, error) {
+	return true, session.APISession{SessionID: id, ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
 func (failingSessions) Save(context.Context, session.APISession) (int64, error) {
 	return 0, errors.New("session storage unavailable")
 }

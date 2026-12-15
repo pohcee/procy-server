@@ -14,6 +14,8 @@ CREATE TABLE user_ssh_keys (
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
     last_used_at DATETIME NULL,
+    -- a key without a passphrase is good only as long as the mark of its user (below) has this id
+    choice TEXT NOT NULL DEFAULT '',
     UNIQUE (tenant_id, username, fingerprint)
 );
 -- at most one default per user
@@ -35,7 +37,7 @@ BEGIN
     DELETE FROM user_ssh_logins WHERE tenant_id = OLD.tenant_id AND client_id = OLD.id;
 END;
 
--- Whose the current password of a user is, with a digest of its stored hash (sshkeys.passwordOf).
+-- Who chose how a user signs in, with digests of the name, password hash and second factor (sshkeys.choice).
 CREATE TABLE user_foreign_passwords (
     tenant_id TEXT NOT NULL DEFAULT 'default',
     username TEXT NOT NULL,

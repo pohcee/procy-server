@@ -276,12 +276,15 @@ func (extSSHKeys) List(context.Context, string) ([]sshkeys.Key, error) { return 
 func (extSSHKeys) Get(context.Context, string, int64) (*sshkeys.Record, error) {
 	return nil, nil
 }
-func (extSSHKeys) Insert(context.Context, string, *sshkeys.Record) error          { return nil }
-func (extSSHKeys) Update(context.Context, string, *sshkeys.Key) (bool, error)     { return false, nil }
-func (extSSHKeys) Delete(context.Context, string, int64) (bool, error)            { return false, nil }
-func (extSSHKeys) DeleteAll(context.Context, string, bool) ([]sshkeys.Key, error) { return nil, nil }
-func (extSSHKeys) Touch(context.Context, string, int64, time.Time) (bool, error)  { return false, nil }
-func (extSSHKeys) Rename(context.Context, string, string) error                   { return nil }
+func (extSSHKeys) Insert(context.Context, string, *sshkeys.Record) error      { return nil }
+func (extSSHKeys) Update(context.Context, string, *sshkeys.Key) (bool, error) { return false, nil }
+func (extSSHKeys) Delete(context.Context, string, int64) (bool, error)        { return false, nil }
+func (extSSHKeys) DeleteAll(context.Context, string) ([]sshkeys.Key, error)   { return nil, nil }
+func (extSSHKeys) DeleteUnlocked(context.Context, string, string) ([]sshkeys.Key, error) {
+	return nil, nil
+}
+func (extSSHKeys) Touch(context.Context, string, int64, time.Time) (bool, error) { return false, nil }
+func (extSSHKeys) Rename(context.Context, string, string) error                  { return nil }
 func (extSSHKeys) LastLogin(context.Context, string, sshkeys.Target) (string, error) {
 	return "", nil
 }

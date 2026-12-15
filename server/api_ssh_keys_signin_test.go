@@ -74,13 +74,14 @@ func TestSSHKeysWithAPasswordThatSomebodyPassedOn(t *testing.T) {
 
 			a.ok(http.StatusNoContent, mine, http.MethodPut, "/me", map[string]any{"password": "my-new-password", "old_password": "passed-on-password"})
 			a.ok(http.StatusUnauthorized, theirs, http.MethodGet, "/me", nil)
+			assert.Empty(t, a.keyNames("tunnels"), "what the other one left")
 			a.ok(http.StatusCreated, mine, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "mine", "generate": true})
 			// nor is it later: nobody can tell the two apart
 			again := a.signIn("tunnels", "my-new-password", "")
 			a.ok(http.StatusConflict, again, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "more", "generate": true})
 			a.ok(http.StatusNoContent, again, http.MethodPut, "/me", map[string]any{"password": "my-other-password", "old_password": "my-new-password"})
 			a.ok(http.StatusConflict, a.signIn("tunnels", "my-other-password", ""), http.MethodPost, "/me/ssh-keys", map[string]any{"name": "more", "generate": true})
-			assert.Equal(t, []string{"open", "mine"}, a.keyNames("tunnels"), "they keep what they have")
+			assert.Empty(t, a.keyNames("tunnels"))
 		})
 	}
 }

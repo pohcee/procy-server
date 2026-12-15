@@ -37,7 +37,7 @@ func tenantOf(ctx context.Context) (tenant.ID, error) {
 }
 
 // Columns are the columns of a Key in the table user_ssh_keys.
-const Columns = "id, name, login, public_key, fingerprint, has_passphrase, is_default, created_at, updated_at, last_used_at"
+const Columns = "id, name, login, public_key, fingerprint, has_passphrase, is_default, created_at, updated_at, last_used_at, choice"
 
 // Row is a record with the rest of its primary key, for named parameters.
 type Row struct {
@@ -80,9 +80,9 @@ func (s *SQLiteStore) Insert(ctx context.Context, username string, r *Record) er
 		return err
 	}
 	q := fmt.Sprintf(`INSERT INTO user_ssh_keys (tenant_id, username, name, login, public_key, fingerprint, has_passphrase,
-			is_default, secret, created_at, updated_at, last_used_at)
+			is_default, secret, created_at, updated_at, last_used_at, choice)
 		SELECT :tenant_id, :username, :name, :login, :public_key, :fingerprint, :has_passphrase, FALSE, :secret,
-			:created_at, :updated_at, :last_used_at
+			:created_at, :updated_at, :last_used_at, :choice
 		WHERE (SELECT count(*) FROM user_ssh_keys WHERE tenant_id = :tenant_id AND username = :username) < %d
 			AND NOT EXISTS (SELECT 1 FROM user_ssh_keys
 				WHERE tenant_id = :tenant_id AND username = :username AND fingerprint = :fingerprint)`, MaxPerUser)
@@ -190,7 +190,16 @@ func (s *SQLiteStore) Delete(ctx context.Context, username string, id int64) (fo
 	return found && err == nil, err
 }
 
-func (s *SQLiteStore) DeleteAll(ctx context.Context, username string, onlyUnlocked bool) ([]Key, error) {
+func (s *SQLiteStore) DeleteAll(ctx context.Context, username string) ([]Key, error) {
+	return s.deleteAll(ctx, username, sqliteForget, "true")
+}
+
+func (s *SQLiteStore) DeleteUnlocked(ctx context.Context, username, choice string) ([]Key, error) {
+	return s.deleteAll(ctx, username, sqliteFillDefault, "NOT has_passphrase AND (? = '' OR choice <> ?)", choice, choice)
+}
+
+// deleteAll deletes the keys of a user that match where, and runs then.
+func (s *SQLiteStore) deleteAll(ctx context.Context, username string, then func(context.Context, *sqlx.Tx, tenant.ID, string) error, where string, args ...any) ([]Key, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return nil, err
@@ -199,13 +208,10 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context, username string, onlyUnlock
 	err = sqlite.InTx(ctx, s.db, "delete ssh keys", s.log, func(tx *sqlx.Tx) error {
 		gone = []Key{}
 		if err := tx.SelectContext(ctx, &gone, `DELETE FROM user_ssh_keys WHERE tenant_id = ? AND username = ?
-			AND (NOT has_passphrase OR NOT ?) RETURNING `+Columns, tid, username, onlyUnlocked); err != nil {
+			AND (`+where+") RETURNING "+Columns, append([]any{tid, username}, args...)...); err != nil {
 			return err
 		}
-		if onlyUnlocked {
-			return sqliteFillDefault(ctx, tx, tid, username)
-		}
-		return sqliteForget(ctx, tx, tid, username)
+		return then(ctx, tx, tid, username)
 	})
 	return gone, err
 }

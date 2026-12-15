@@ -17,6 +17,8 @@ CREATE TABLE user_ssh_keys (
     created_at     timestamptz NOT NULL,
     updated_at     timestamptz NOT NULL,
     last_used_at   timestamptz NULL,
+    -- a key without a passphrase is good only as long as the mark of the account (below) has this id
+    choice         text        NOT NULL DEFAULT '',
     PRIMARY KEY (tenant_id, id),
     CONSTRAINT user_ssh_keys_fingerprint UNIQUE (tenant_id, username, fingerprint),
     FOREIGN KEY (tenant_id, username) REFERENCES users (tenant_id, username) ON DELETE CASCADE ON UPDATE CASCADE
@@ -40,8 +42,8 @@ CREATE TABLE user_ssh_logins (
 CREATE INDEX user_ssh_logins_client ON user_ssh_logins (tenant_id, client_id);
 SELECT rport_enable_rls('user_ssh_logins');
 
--- Whose the current password of the login is, with a digest of its stored hash (sshkeys.passwordOf). Unless its owner
--- is known to have chosen it, they can't store an SSH key without a passphrase in any organization.
+-- Who chose how the login signs in, with digests of its name, password hash and second factor (sshkeys.choice): after any
+-- change of those that this doesn't know of, or that somebody else made, SSH keys without a passphrase are useless.
 ALTER TABLE accounts ADD COLUMN foreign_password text NOT NULL DEFAULT '';
 
 -- rport_set_foreign_password sets it for a member of the transaction's tenant (see rport_set_account). Returns false
@@ -59,6 +61,10 @@ BEGIN
 END
 $$;
 REVOKE EXECUTE ON FUNCTION rport_set_foreign_password(text, text) FROM PUBLIC;
+
+-- The session that approved a CLI sign-in, and when its user signed in (Unix milliseconds).
+ALTER TABLE cli_logins ADD COLUMN approved_session bigint NOT NULL DEFAULT 0;
+ALTER TABLE cli_logins ADD COLUMN approver_signed_in_at bigint NOT NULL DEFAULT 0;
 
 -- rport_account_take_over (migration 1550) ends approved CLI sign-ins and sign-in codes too.
 CREATE OR REPLACE FUNCTION rport_account_take_over(p_username text, p_password text, p_org text) RETURNS boolean

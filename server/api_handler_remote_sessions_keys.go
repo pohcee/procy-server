@@ -33,7 +33,7 @@ func (b *remoteSessionBackend) ownKey(ctx context.Context, u *users.User, id int
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest,
 			Message: "Only a person who is signed in can use their SSH keys, not an API token or a script."}
 	}
-	if err := b.al.sshKeys.CheckPassword(ctx, u); err != nil {
+	if err := b.al.sshKeys.Check(ctx, u); err != nil {
 		return nil, err
 	}
 	k, err := b.al.sshKeys.Get(ctx, u.Username, id)
@@ -90,7 +90,7 @@ func (b *remoteSessionBackend) UseKey(ctx context.Context, clientID string, t re
 	if !b.MayUseKeys() {
 		return errNoSSHKey()
 	}
-	b.al.apiSessions.Forget(b.owner.Tenant, b.session) // another node may have ended it
+	b.al.apiSessions.Forget(b.owner.Tenant, b.session.ID) // another node may have ended it
 	if err := b.Authorize(ctx, clientID); err != nil {
 		if errors.Is(err, remotesession.ErrCheckFailed) {
 			return err
@@ -102,8 +102,10 @@ func (b *remoteSessionBackend) UseKey(ctx context.Context, clientID string, t re
 	if err != nil {
 		return err
 	}
-	if err := b.al.sshKeys.Use(ctx, u, key.ID); errors.Is(err, sshkeys.ErrNotFound) {
+	if err := b.al.sshKeys.Use(ctx, u, key.ID, b.session); errors.Is(err, sshkeys.ErrNotFound) {
 		return errKeyRemoved()
+	} else if errors.Is(err, sshkeys.ErrOldSession) {
+		return &remotesession.KeyError{Message: "how you sign in was changed since. Sign out of Procy and in again to use it."}
 	} else if err != nil {
 		return err
 	}
@@ -158,16 +160,6 @@ func (b *remoteSessionBackend) keyLogin(ctx context.Context, k *remotesession.Ke
 	return saved, nil
 }
 
-// firstCommand returns what to run for username: the choice belongs to the saved credential, however one signs in.
-func firstCommand(saved []credentials.Credential, username string) string {
-	for _, c := range saved {
-		if c.Username == username {
-			return c.Settings.FirstCommand
-		}
-	}
-	return ""
-}
-
 // planKey signs in with one personal key.
 func (b *remoteSessionBackend) planKey(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User) error {
 	k, err := b.ownKey(ctx, u, o.KeyID)
@@ -195,7 +187,7 @@ func (b *remoteSessionBackend) planKey(ctx context.Context, p *remotesession.Pla
 		}
 	}
 	p.Target, p.Explicit = target, true
-	p.SignIns = []remotesession.SignIn{{Key: k, Username: username, FirstCommand: firstCommand(saved, username)}}
+	p.SignIns = []remotesession.SignIn{{Key: k, Username: username}}
 	return nil
 }
 
@@ -204,7 +196,7 @@ func (b *remoteSessionBackend) addOwnKeys(ctx context.Context, p *remotesession.
 	if !b.MayUseKeys() {
 		return nil
 	}
-	if err := b.al.sshKeys.CheckPassword(ctx, u); err != nil {
+	if err := b.al.sshKeys.Check(ctx, u); err != nil {
 		return err
 	}
 	keys, err := b.al.sshKeys.List(ctx, u.Username) // the default first
@@ -232,7 +224,7 @@ func (b *remoteSessionBackend) addOwnKeys(ctx context.Context, p *remotesession.
 		if err != nil {
 			return err
 		}
-		own = append(own, remotesession.SignIn{Key: k, Username: username, FirstCommand: firstCommand(saved, username)})
+		own = append(own, remotesession.SignIn{Key: k, Username: username})
 	}
 	p.SignIns = append(own, p.SignIns...)
 	return nil

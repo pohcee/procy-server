@@ -71,7 +71,8 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 			"insert":    func() error { return s.Insert(ctx, "alice", SSHKeyRecord("k", false)) },
 			"update":    func() error { _, err := s.Update(ctx, "alice", &sshkeys.Key{ID: 1}); return err },
 			"delete":    func() error { _, err := s.Delete(ctx, "alice", 1); return err },
-			"deleteall": func() error { _, err := s.DeleteAll(ctx, "alice", false); return err },
+			"deleteall": func() error { _, err := s.DeleteAll(ctx, "alice"); return err },
+			"deleteold": func() error { _, err := s.DeleteUnlocked(ctx, "alice", ""); return err },
 			"touch":     func() error { _, err := s.Touch(ctx, "alice", 1, credentialT0); return err },
 			"rename":    func() error { return s.Rename(ctx, "alice", "bob") },
 			"last":      func() error { _, err := s.LastLogin(ctx, "alice", target); return err },
@@ -128,7 +129,10 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 			ok, err = s.Delete(as.ctx, as.user, id)
 			require.NoError(t, err, name)
 			assert.False(t, ok, name)
-			gone, err := s.DeleteAll(as.ctx, as.user, false)
+			gone, err := s.DeleteAll(as.ctx, as.user)
+			require.NoError(t, err, name)
+			assert.Empty(t, gone, name)
+			gone, err = s.DeleteUnlocked(as.ctx, as.user, "")
 			require.NoError(t, err, name)
 			assert.Empty(t, gone, name)
 		}
@@ -204,16 +208,36 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 		add(a, t, s, "alice", "locked", true)
 		add(a, t, s, "bob", "bobs", false)
 		add(b, t, s, "alice", "elsewhere", false)
-		gone, err := s.DeleteAll(a, "alice", true)
+		gone, err := s.DeleteUnlocked(a, "alice", "")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"open"}, namesOf(gone))
 		assert.Equal(t, []string{"locked*"}, names(a, t, s, "alice"))
-		gone, err = s.DeleteAll(a, "alice", false)
+		gone, err = s.DeleteAll(a, "alice")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"locked"}, namesOf(gone))
 		assert.Empty(t, names(a, t, s, "alice"))
 		assert.Equal(t, []string{"bobs*"}, names(a, t, s, "bob"))
 		assert.Equal(t, []string{"elsewhere*"}, names(b, t, s, "alice"))
+	})
+
+	t.Run("delete those of another choice", func(t *testing.T) {
+		s := newStore(t)
+		for name, choice := range map[string]string{"old": "one", "new": "two", "none": ""} {
+			r := SSHKeyRecord(name, false)
+			r.Choice = choice
+			require.NoError(t, s.Insert(a, "alice", r))
+			got, err := s.Get(a, "alice", r.ID)
+			require.NoError(t, err)
+			assert.Equal(t, choice, got.Choice)
+		}
+		add(a, t, s, "alice", "locked", true)
+		gone, err := s.DeleteUnlocked(a, "alice", "two")
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"old", "none"}, namesOf(gone))
+		list, err := s.List(a, "alice")
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"new", "locked"}, namesOf(list))
+		assert.True(t, list[0].Default)
 	})
 
 	t.Run("last login", func(t *testing.T) {
@@ -246,10 +270,10 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 		assert.Empty(t, last(a, "alice", local), "goes with the device")
 
 		require.NoError(t, s.SetLastLogin(b, "alice", local, "jane"))
-		_, err := s.DeleteAll(b, "alice", true)
+		_, err := s.DeleteUnlocked(b, "alice", "")
 		require.NoError(t, err)
 		assert.Equal(t, "jane", last(b, "alice", local))
-		_, err = s.DeleteAll(b, "alice", false)
+		_, err = s.DeleteAll(b, "alice")
 		require.NoError(t, err)
 		assert.Empty(t, last(b, "alice", local))
 	})

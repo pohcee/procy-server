@@ -8,7 +8,7 @@ var (
 	sshKeyCols = []col{
 		c("id", kInt), c("username", kText), c("name", kText), c("login", kText), c("public_key", kText), c("fingerprint", kText),
 		c("has_passphrase", kBool), c("is_default", kBool), c("secret", kText), c("created_at", kTime), c("updated_at", kTime),
-		c("last_used_at", kNTime),
+		c("last_used_at", kNTime), c("choice", kText),
 	}
 	sshLoginCols = []col{c("username", kText), c("client_id", kText), c("host", kText), c("port", kInt), c("login", kText)}
 )

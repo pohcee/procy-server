@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -83,7 +84,7 @@ func (al *APIListener) loginSession(req *http.Request) *bearer.AppTokenClaims {
 func (al *APIListener) asOwner(req *http.Request, username string) context.Context {
 	ctx := req.Context()
 	if s := al.loginSession(req); s != nil && s.Username == username {
-		return users.AsOwner(ctx, users.Owner{WithPassword: !s.IsOIDC(), SessionID: s.SessionID})
+		return users.AsOwner(ctx, users.Owner{WithPassword: !s.IsOIDC(), SessionID: s.SessionID, SignedInAt: s.SignedInAt})
 	}
 	return ctx
 }
@@ -94,7 +95,11 @@ func (al *APIListener) protectSSHKeys(ctx context.Context, username string) erro
 	if al.sshKeys == nil {
 		return nil
 	}
-	return al.sshKeys.Protect(ctx, username)
+	u, err := al.userService.GetByUsername(ctx, username)
+	if err != nil || u == nil {
+		return err
+	}
+	return al.sshKeys.Protect(ctx, u)
 }
 
 // endAccess is sshkeys.Events.EndAccess.
@@ -131,7 +136,22 @@ func (al *APIListener) sessionEnded(req *http.Request) (bool, error) {
 	if s == nil {
 		return false, nil
 	}
-	return al.sessionIDEnded(req.Context(), s.SessionID)
+	ctx, cancel := afterRequest(req.Context())
+	defer cancel()
+	return al.sessionIDEnded(ctx, s.SessionID)
+}
+
+// afterRequest returns a context for steps that must be made although the client may have hung up.
+func afterRequest(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
+// fromSession returns ctx for a session that is made of the login session of req.
+func (al *APIListener) fromSession(ctx context.Context, req *http.Request) context.Context {
+	if s := al.loginSession(req); s != nil {
+		return bearer.WithSignedInAt(ctx, s.SignedInAt)
+	}
+	return ctx
 }
 
 // sessionIDEnded is sshkeys.Events.SessionEnded.
@@ -188,11 +208,11 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 			}
 		}
 	}
-	return al.endSignIns(ctx, username, "", func() error { return al.endSessionsIn(ctx, tenants, username, here, but) })
+	return al.endSignIns(ctx, username, "", func() error { return al.endSessionsIn(ctx, tenants, username, but) })
 }
 
-// endSessionsIn ends the sessions of a user in tenants, but one in the tenant here.
-func (al *APIListener) endSessionsIn(ctx context.Context, tenants []tenant.ID, username string, here tenant.ID, but int64) error {
+// endSessionsIn ends the sessions of a user in tenants, but one.
+func (al *APIListener) endSessionsIn(ctx context.Context, tenants []tenant.ID, username string, but int64) error {
 	for _, id := range tenants {
 		there := tenant.WithID(ctx, id)
 		sessions, err := al.apiSessions.GetAllByUser(there, username)
@@ -200,7 +220,7 @@ func (al *APIListener) endSessionsIn(ctx context.Context, tenants []tenant.ID, u
 			return err
 		}
 		for _, s := range sessions {
-			if id == here && s.SessionID == but {
+			if s.SessionID == but {
 				continue
 			}
 			if err := al.apiSessions.DeleteByID(there, username, s.SessionID); err != nil {
@@ -276,12 +296,20 @@ func (al *APIListener) handleGetMySSHKeys(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	keys, err := al.sshKeys.List(req.Context(), u.Username)
+	keys, err := al.currentSSHKeys(req.Context(), u)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(keys))
+}
+
+// currentSSHKeys returns the keys that u can still use.
+func (al *APIListener) currentSSHKeys(ctx context.Context, u *users.User) ([]sshkeys.Key, error) {
+	if err := al.sshKeys.Check(ctx, u); err != nil {
+		return nil, err
+	}
+	return al.sshKeys.List(ctx, u.Username)
 }
 
 type addSSHKeyRequest struct {
@@ -321,11 +349,12 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	if err := al.beforeFirstUnlockedKey(ctx, u, session, key); err != nil {
+	// that may have taken a while: reading the request, waiting for other imports, and unlocking the key
+	if u, session, _, err = al.sshKeyOwner(req); err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	added, err := al.sshKeys.Add(ctx, u, key, session.SessionID)
+	added, err := al.addSSHKey(ctx, ctx, u, session, key)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -336,25 +365,6 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		res.Organizations = al.addSSHKeyElsewhere(req, u.Username, session, key)
 	}
 	al.writeJSONResponse(w, http.StatusCreated, api.NewSuccessPayload(res))
-}
-
-// beforeFirstUnlockedKey ends the other sessions of a user who signs in without a password before their first key
-// without a passphrase is stored: one may be left of somebody who could sign in as them once. With a password, its
-// change does that.
-func (al *APIListener) beforeFirstUnlockedKey(ctx context.Context, u *users.User, session *bearer.AppTokenClaims, key *sshkeys.Prepared) error {
-	if u.Password != "" || key.HasPassphrase() {
-		return nil
-	}
-	keys, err := al.sshKeys.List(ctx, u.Username)
-	if err != nil {
-		return err
-	}
-	for _, k := range keys {
-		if !k.HasPassphrase {
-			return nil
-		}
-	}
-	return al.endSessions(ctx, u.Username, session.SessionID)
 }
 
 // addSSHKeyElsewhere adds key to the other organizations of the user, each with its own encrypted copy. The key exists
@@ -377,7 +387,7 @@ func (al *APIListener) addSSHKeyElsewhere(req *http.Request, username string, se
 		}
 		entry := sshKeyOrganization{ID: o.ID, Name: o.Name}
 		there := tenant.WithID(ctx, tenant.ID(o.ID))
-		added, err := al.addSSHKeyIn(there, username, session, key)
+		added, err := al.addSSHKeyIn(there, ctx, username, session, key)
 		var refused errors2.APIError
 		switch {
 		case err == nil:
@@ -396,7 +406,7 @@ func (al *APIListener) addSSHKeyElsewhere(req *http.Request, username string, se
 	return res
 }
 
-func (al *APIListener) addSSHKeyIn(ctx context.Context, username string, session *bearer.AppTokenClaims, key *sshkeys.Prepared) (*sshkeys.Key, error) {
+func (al *APIListener) addSSHKeyIn(ctx, here context.Context, username string, session *bearer.AppTokenClaims, key *sshkeys.Prepared) (*sshkeys.Key, error) {
 	// as for switching to the organization: the session must be good enough for it
 	policy, err := al.signInPolicy(ctx, username)
 	if err != nil {
@@ -412,7 +422,27 @@ func (al *APIListener) addSSHKeyIn(ctx context.Context, username string, session
 	if u == nil {
 		return nil, sshkeys.ErrUserNotFound
 	}
-	return al.sshKeys.Add(ctx, u, key, session.SessionID)
+	return al.addSSHKey(ctx, here, u, session, key)
+}
+
+// addSSHKey adds key to the organization of ctx, for a session in that of here.
+func (al *APIListener) addSSHKey(ctx, here context.Context, u *users.User, session *bearer.AppTokenClaims, key *sshkeys.Prepared) (*sshkeys.Key, error) {
+	return al.sshKeys.Add(ctx, u, key, keySession(session), func(ctx context.Context) (*users.User, error) {
+		at, err := tenant.FromContext(here)
+		if err != nil {
+			return nil, err
+		}
+		if ended, err := al.sessionIDEnded(tenant.WithID(ctx, at), session.SessionID); err != nil {
+			return nil, err
+		} else if ended {
+			return nil, errors2.APIError{HTTPStatus: http.StatusUnauthorized, Message: "you were signed out"}
+		}
+		return al.userService.GetByUsername(ctx, u.Username)
+	})
+}
+
+func keySession(c *bearer.AppTokenClaims) sshkeys.Session {
+	return sshkeys.Session{ID: c.SessionID, SignedInAt: c.SignedInAt}
 }
 
 func (al *APIListener) handlePutMySSHKey(w http.ResponseWriter, req *http.Request) {
@@ -461,7 +491,7 @@ func (al *APIListener) handleGetUserSSHKeys(w http.ResponseWriter, req *http.Req
 		al.jsonError(w, err)
 		return
 	}
-	keys, err := al.sshKeys.List(req.Context(), u.Username)
+	keys, err := al.currentSSHKeys(req.Context(), u)
 	if err != nil {
 		al.jsonError(w, err)
 		return

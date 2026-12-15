@@ -198,6 +198,9 @@ func TestSignupFullFlow(t *testing.T) {
 	// the new administrator logs in with the password they chose, in the new organization
 	code, dana := h.loginPw(t, "dana@example.com", signupPassword)
 	require.Equal(t, http.StatusOK, code)
+	var keyCode int // they chose their password
+	keyCode, out = h.do(t, http.MethodPost, "/me/ssh-keys", dana, map[string]any{"name": "plain", "generate": true})
+	require.Equal(t, http.StatusCreated, keyCode, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/me", dana, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, []any{"Administrators"}, data(t, out)["groups"])
@@ -655,6 +658,9 @@ func TestSignupTakesOverUnprovenAccount(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code, "and so is the session")
 	code, ceo := h.loginPw(t, "ceo@corp.example", signupPassword)
 	require.Equal(t, http.StatusOK, code)
+	var keyCode int // they chose their password
+	keyCode, out = h.do(t, http.MethodPost, "/me/ssh-keys", ceo, map[string]any{"name": "plain", "generate": true})
+	require.Equal(t, http.StatusCreated, keyCode, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/me", ceo, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, []any{"Administrators"}, data(t, out)["groups"])

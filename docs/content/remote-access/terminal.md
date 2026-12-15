@@ -53,6 +53,8 @@ private key, or only a username.
 * **The default credential is tried first**, then the others, three attempts at most. Your own SSH keys go before them
   and don't count as attempts.
   If you pick a credential or a key yourself, only that one is tried.
+* **A first command** that is saved with a credential (with the API: `first_command`) is typed into the shell only if
+  the credential itself signed in. It never runs when you sign in with your own key or type the password.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
 {{< hint type=tip >}}
@@ -97,7 +99,8 @@ keys**, and it works in the terminal on every device that knows its public half.
 
 Your default key is tried first, then another one of yours, then the device's credential. If your key wasn't accepted,
 the terminal says so and which sign-in worked. For the next five minutes Procy may skip that key with that username on
-this device: a device may lock out who is refused too often. Pick the key in the sign-in form to try it at once.
+this device: a device may lock out who is refused too often. For the same reason it skips your keys for a few seconds
+when several sign-ins to a device have just failed. Pick the key in the sign-in form to try it at once.
 
 ### Who can use a key
 
@@ -106,13 +109,21 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
 
 * **Administrators** can see the name, the fingerprint and when a key was last used, and can remove it (**Settings →
   Users → SSH keys**). They can't use it.
-* **If somebody else could sign in as you, your keys go.** When an administrator resets your password, changes your
-  two-factor settings or login name, or unlinks your Google account, your keys without a passphrase are deleted.
+* **If somebody else could sign in as you, your keys without a passphrase go.** Procy deletes them when:
+  * an administrator resets your password, changes your two-factor settings, or unlinks your Google account;
+  * an administrator lets you keep a password that you had to change;
+  * your login name changes, also if you change it yourself;
+  * you change your password or two-factor settings with an API token or basic authentication, not signed in;
+  * you change a password that somebody else gave you, in another session than the one that added the keys.
+* **Look at the keys that are left** after you changed a password that somebody gave you. Whoever signed in with it may
+  have added a key with a passphrase of theirs. Delete what you don't know, and never add it to a device.
 * **You may need a passphrase.** Somebody else may know your password if an administrator gave it to you, or if you
   chose it before your server had this feature. To add a key without a passphrase, change the password first, and add the
-  key before you sign out. Your other sessions end. When you sign in again and want to add another one, change the
+  key before you sign out. When you sign in again and want to add another one, change the
   password again: Procy can't tell whether you chose it yourself or got it from somebody. If you can't change your
-  password, for example because you only sign in with Google and never got one, give the key a passphrase.
+  password, give the key a passphrase.
+* **Your first key without a passphrase ends your other sessions.** If Procy says that you signed in before your way to
+  sign in was changed, sign out and in again.
 * **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
   terminal asks for it, and can remember it until you close or reload the tab. It can't be recovered or changed. If you
   forget it, delete the key and add a new one.
@@ -172,14 +183,15 @@ The terminal needs no setup. To change how long sessions may stay unused, set in
 Behind a reverse proxy, let websockets under `/api/v1/ws/` stay open for long, for example `proxy_read_timeout 24h;` in
 nginx. A proxy that cuts them earlier only causes a short reconnect.
 
-Before upgrading a server that keeps its data in SQLite, copy `clients.db` from its data directory: an older version
-doesn't start with the upgraded file.
+Before upgrading a server that keeps its data in SQLite, copy `clients.db` and `api_sessions.db` from its data
+directory: an older version doesn't start with the upgraded files.
 
 On a standalone server the [vault](/docs/automation/vault/#self-hosted-initialize-unlock-and-lock) must be unlocked to
 use or save passwords and keys, also your own SSH keys. While it's locked, Procy asks for the password.
 
-If you change a user's password with the `rportd user` command or in the user database, the user's SSH keys without a
-passphrase are deleted, as after a reset in the web interface.
+If you change a user's password or two-factor address with the `rportd user` command or in the user database, the user's
+SSH keys without a passphrase are useless from then on, in every organization, and are deleted when they are next looked
+at.
 
 In a [cluster](/docs/self-hosting/postgres/), upgrade the device processes before the API processes. Until then the
 terminal says that the server is being updated. Upgrade all API processes before people add SSH keys: an older one

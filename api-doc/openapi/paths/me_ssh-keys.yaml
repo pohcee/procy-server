@@ -42,7 +42,9 @@ post:
     the terminal asks for it. The first key is the default; one added with `default` takes that over. You can have 20.
 
     If somebody else set your password, a key without a passphrase is accepted only in the session that you changed the
-    password in, or if you changed it at the sign-in, in the one that started there.
+    password in, or if you changed it at the sign-in, in the one that started there. The first key without a passphrase
+    ends your other sessions. Such keys are deleted when somebody else changes how you sign in, or your login name
+    changes.
 
     Needs a login session, and an unlocked vault. Written to the audit log with the fingerprint.
   operationId: MeSSHKeysPost
@@ -95,7 +97,9 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: Not with your own login session, or in the system organization
+      description: >-
+        Not with your own login session, or in the system organization, or the key has no passphrase and you signed in
+        before the way you sign in was changed
       content:
         application/json:
           schema:

@@ -59,8 +59,10 @@ func (a accounts) SetPasswordHash(ctx context.Context, org, login, hash string) 
 // markOwnPassword remembers that the owner of login chose the password. Without that they would have to change it
 // before they can have an SSH key without a passphrase, which is no reason to fail a signup.
 func (a accounts) markOwnPassword(ctx context.Context, org, login, hash string) {
-	if hash != "" {
-		_ = remoteaccess.NewSSHKeys(a.db).SetForeignPassword(tenant.WithID(ctx, tenant.ID(org)), login, sshkeys.OwnPasswordMark(hash))
+	ctx = tenant.WithID(ctx, tenant.ID(org))
+	if u, err := pgusers.New(a.db).GetByUsername(ctx, login); err == nil && u != nil && hash != "" {
+		u.Password = hash
+		_ = remoteaccess.NewSSHKeys(a.db).SetForeignPassword(ctx, login, sshkeys.OwnPasswordMark(u))
 	}
 }
 
