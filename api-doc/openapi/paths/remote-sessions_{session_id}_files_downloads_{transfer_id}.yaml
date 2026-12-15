@@ -45,3 +45,10 @@ get:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: >-
+        Too many transfers at once
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

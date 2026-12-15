@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -67,7 +68,8 @@ func secret() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// forget removes what has expired, and refuses to remember too much. f.mu is held.
+// forget removes what has expired, and the oldest results if there are too many. It refuses to remember too much that
+// was prepared and not done. f.mu is held.
 func (f *Files) forget() error {
 	now := time.Now()
 	for id, u := range f.uploads {
@@ -80,8 +82,17 @@ func (f *Files) forget() error {
 			delete(f.downloads, id)
 		}
 	}
-	if len(f.uploads)+len(f.downloads) >= maxRemembered {
-		return errBusy
+	for len(f.uploads)+len(f.downloads) >= maxRemembered {
+		oldest := ""
+		for id, u := range f.uploads {
+			if (u.state == StateDone || u.state == StateFailed) && (oldest == "" || u.expiresAt.Before(f.uploads[oldest].expiresAt)) {
+				oldest = id
+			}
+		}
+		if oldest == "" {
+			return errBusy
+		}
+		delete(f.uploads, oldest)
 	}
 	return nil
 }
@@ -258,25 +269,38 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 		written, err = f.write(ctx, fail, file, body, u.size)
 	}
 	if err == nil {
-		err = run(ctx, file.Close) // some file systems only notice now that they are full
+		end, stop := f.within(ctx, finishTimeout)
+		err = run(end, file.Close) // some file systems only notice now that they are full
+		stop()
 	}
+	keep := false
 	if err == nil && !inPlace {
-		err = run(ctx, func() error { return finishPart(c, part, u.target, u.old != nil) })
+		// From here it is brought to an end, also if the browser has gone: in between, no file may have the name.
+		end, stop := f.within(context.WithoutCancel(ctx), finishTimeout)
+		keep, err = finish(end, c, part, u.target, u.old != nil)
+		stop()
 	}
 	if err == nil {
 		return written, nil
 	}
 	c.kill()
+	if f.ctx.Err() == nil {
+		select { // some systems don't delete what is still open
+		case <-c.gone:
+		case <-f.ctx.Done():
+		case <-time.After(closeTimeout):
+		}
+	}
 	if isStatus(err) && f.isFull(path.Dir(u.target)) { // before the unfinished file is gone
 		err = errDiskFull
 	}
-	if !inPlace && (opened || !isStatus(err)) {
+	if !inPlace && !keep && (opened || !isStatus(err)) {
 		f.remove(part)
 	}
 	if inPlace && opened {
 		var known *Error
 		errors.As(f.explain(err), &known)
-		err = &Error{known.Status, known.Code, known.Message + " The file on the device is incomplete now."}
+		err = &Error{known.Status, CodeIncomplete, known.Message + " The file on the device is incomplete now."}
 	}
 	return written, err
 }
@@ -316,25 +340,37 @@ func createPart(c *channel, part string, old *sftp.FileStat) (*sftp.File, error)
 	return file, nil
 }
 
-func finishPart(c *channel, part, target string, replace bool) error {
-	if replace {
-		if _, ok := c.HasExtension("posix-rename@openssh.com"); ok {
-			return c.PosixRename(part, target)
-		}
-		if err := c.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+// finish gives part the name target. keep is true if part must stay, as it may be the only good file.
+func finish(ctx context.Context, c *channel, part, target string, replace bool) (keep bool, err error) {
+	if _, ok := c.HasExtension("posix-rename@openssh.com"); ok && replace {
+		return false, run(ctx, func() error { return c.PosixRename(part, target) })
+	}
+	if !replace {
+		return false, run(ctx, func() error {
+			// Most servers refuse to rename over something. The others only notice what was there before.
+			taken := func() bool { _, err := c.Lstat(target); return err == nil }
+			if taken() {
+				return errExists
+			}
+			err := c.Rename(part, target)
+			if err != nil && isStatus(err) && taken() {
+				return errExists
+			}
 			return err
+		})
+	}
+	old := strings.TrimSuffix(part, ".part") + ".old"
+	if err := run(ctx, func() error { return c.Rename(target, old) }); err != nil {
+		return !isStatus(err), err
+	}
+	if err := run(ctx, func() error { return c.Rename(part, target) }); err != nil {
+		if isStatus(err) && run(ctx, func() error { return c.Rename(old, target) }) == nil {
+			return false, err
 		}
+		return true, errNotRestored
 	}
-	// Most servers refuse to rename over something. The others only notice what was there before.
-	taken := func() bool { _, err := c.Lstat(target); return err == nil }
-	if !replace && taken() {
-		return errExists
-	}
-	err := c.Rename(part, target)
-	if err != nil && isStatus(err) && !replace && taken() {
-		return errExists
-	}
-	return err
+	_ = run(ctx, func() error { return c.Remove(old) })
+	return false, nil
 }
 
 // remove deletes an unfinished file, if the connection is still there.
@@ -378,13 +414,20 @@ func (f *Files) write(ctx context.Context, fail context.CancelCauseFunc, file *s
 		return nil
 	}
 	body = io.LimitReader(body, size+1)
+	silent := time.NewTimer(f.silence)
+	defer silent.Stop()
 	for more := true; more || underWay > 0; {
 		for underWay > 0 && (!more || underWay >= w.limit(time.Now())) {
+			silent.Reset(f.silence)
 			select {
 			case c := <-results:
 				if err := take(c); err != nil {
 					return written, err
 				}
+			case <-silent.C:
+				// Without this, the place would be taken until the session ends: while nothing reads the body, the HTTP
+				// server doesn't notice either that the browser has gone.
+				return written, errTimeout
 			case <-ctx.Done():
 				return written, context.Cause(ctx)
 			}
@@ -577,6 +620,8 @@ func (d *Download) copy(ctx context.Context, to io.Writer) (written int64, err e
 	var queue []*chunk // in the order of the file
 	var spare [][]byte
 	var off int64
+	silent := time.NewTimer(d.f.silence)
+	defer silent.Stop()
 	for {
 		// Without a size, the end is only known when it is reached.
 		for (d.Size < 0 && len(queue) == 0) || (off < d.Size && len(queue) < w.limit(time.Now())) {
@@ -607,8 +652,11 @@ func (d *Download) copy(ctx context.Context, to io.Writer) (written int64, err e
 		}
 		c := queue[0]
 		queue = queue[1:]
+		silent.Reset(d.f.silence)
 		select {
 		case <-c.done:
+		case <-silent.C:
+			return written, errTimeout
 		case <-ctx.Done():
 			return written, context.Cause(ctx)
 		}

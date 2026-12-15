@@ -71,6 +71,13 @@ put:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: >-
+        Too many transfers at once; the id stays valid
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
     '501':
       description: >-
         `ERR_CODE_NO_SFTP`: the SSH server of the device has no SFTP
@@ -137,6 +144,10 @@ get:
                   error:
                     type: string
                     description: Why it failed
+                  code:
+                    type: string
+                    description: >-
+                      `ERR_CODE_FILE_INCOMPLETE` if the file was written directly, and is incomplete now
     '401':
       description: >-
         Not authenticated

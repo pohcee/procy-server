@@ -16,6 +16,8 @@ const (
 	CodeExists = "ERR_CODE_FILE_EXISTS"
 	// CodeNoSFTP: the device's SSH server has no file transfer.
 	CodeNoSFTP = "ERR_CODE_NO_SFTP"
+	// CodeIncomplete: an upload that failed has left half a file in place of the old one.
+	CodeIncomplete = "ERR_CODE_FILE_INCOMPLETE"
 )
 
 // Error is a failure to show to the person. It never holds text from the device.
@@ -34,8 +36,10 @@ var (
 	errDenied   = &Error{http.StatusForbidden, "", "The account of this terminal doesn't have the permission for this on the device."}
 	errNoSFTP   = &Error{http.StatusNotImplemented, CodeNoSFTP,
 		"The SSH server of this device doesn't offer file transfer (SFTP)."}
-	errBusy      = &Error{http.StatusTooManyRequests, "", "Too many file transfers at once. Wait until one is done."}
-	errDiskFull  = &Error{http.StatusInsufficientStorage, "", "There is not enough space on the device."}
+	errBusy        = &Error{http.StatusTooManyRequests, "", "Too many file transfers at once. Wait until one is done."}
+	errDiskFull    = &Error{http.StatusInsufficientStorage, "", "There is not enough space on the device."}
+	errNotRestored = &Error{http.StatusConflict, "", "The file could not be replaced. The old and the new one are still next to it: " +
+		"hidden files that end in .old and .part."}
 	errTimeout   = &Error{http.StatusGatewayTimeout, "", "The device did not answer in time."}
 	errBroken    = &Error{http.StatusBadGateway, "", "The file connection to the device broke. Try again."}
 	errBadAnswer = &Error{http.StatusBadGateway, "", "The device sent an answer that can't be understood."}

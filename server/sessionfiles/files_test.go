@@ -12,7 +12,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,6 +376,13 @@ func TestOverwrite(t *testing.T) {
 		require.NoError(t, err)
 		b, _ = os.ReadFile(name)
 		assert.Equal(t, "in place", string(b))
+		id, err = d.files.PrepareUpload(t.Context(), Path(name), 100, true)
+		require.NoError(t, err)
+		_, err = d.files.Upload(t.Context(), id, strings.NewReader("half"), func() {})
+		var incomplete *Error
+		require.ErrorAs(t, err, &incomplete)
+		assert.Equal(t, CodeIncomplete, incomplete.Code)
+		assert.Contains(t, incomplete.Message, "is incomplete now")
 		_, err = d.upload(dir+"/new", nil, true)
 		requireIs(t, errDenied, err)
 		_, err = d.files.Delete(t.Context(), Path(name))
@@ -520,6 +529,145 @@ func TestFullDisk(t *testing.T) {
 	require.Empty(t, folder.Entries)
 	_, err = d.upload("/small", make([]byte, 1<<20), false)
 	require.NoError(t, err)
+}
+
+// refusing is a device that does something before a command, or refuses it.
+type refusing struct {
+	sftp.FileCmder
+	before func(*sftp.Request) error
+}
+
+func (r refusing) Filecmd(q *sftp.Request) error {
+	if err := r.before(q); err != nil {
+		return err
+	}
+	return r.FileCmder.Filecmd(q)
+}
+
+// Without posix-rename, replacing takes three steps. The old file or the new one is there whatever happens.
+func TestReplaceInSteps(t *testing.T) {
+	require.NoError(t, sftp.SetSFTPExtensions())
+	defer func() {
+		_ = sftp.SetSFTPExtensions("hardlink@openssh.com", "posix-rename@openssh.com", "statvfs@openssh.com")
+	}()
+	contents := func(d *device) map[string]string {
+		t.Helper()
+		folder, err := d.files.List(t.Context(), "/")
+		require.NoError(t, err)
+		res := map[string]string{}
+		for _, e := range folder.Entries {
+			var b bytes.Buffer
+			_, _, err := d.download("/"+string(e.Name), &b)
+			require.NoError(t, err)
+			name := string(e.Name)
+			if strings.HasPrefix(name, ".f.") {
+				name = path.Ext(name)
+			}
+			res[name] = b.String()
+		}
+		return res
+	}
+	for name, c := range map[string]struct {
+		refuse func(step int) bool
+		cancel bool
+		want   error
+		left   map[string]string
+	}{
+		"works":            {left: map[string]string{"f": "new"}},
+		"browser goes":     {cancel: true, left: map[string]string{"f": "new"}},
+		"can't move old":   {refuse: func(step int) bool { return step == 1 }, want: errFailed, left: map[string]string{"f": "old"}},
+		"can't move new":   {refuse: func(step int) bool { return step == 2 }, want: errFailed, left: map[string]string{"f": "old"}},
+		"can't move again": {refuse: func(step int) bool { return step >= 2 }, want: errNotRestored, left: map[string]string{".old": "old", ".part": "new"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := sftp.InMemHandler()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var armed atomic.Bool
+			step := 0
+			h.FileCmd = refusing{h.FileCmd, func(q *sftp.Request) error {
+				if !armed.Load() || q.Method != "Rename" {
+					return nil
+				}
+				step++
+				if c.cancel && step == 1 {
+					cancel()
+					time.Sleep(50 * time.Millisecond)
+				}
+				if c.refuse != nil && c.refuse(step) {
+					return sftp.ErrSSHFxFailure
+				}
+				return nil
+			}}
+			d := connect(t, func(ch ssh.Channel) { _ = sftp.NewRequestServer(ch, h).Serve() })
+			_, err := d.upload("/f", []byte("old"), false)
+			require.NoError(t, err)
+			armed.Store(true)
+			id, err := d.files.PrepareUpload(t.Context(), "/f", 3, true)
+			require.NoError(t, err)
+			_, err = d.files.Upload(ctx, id, strings.NewReader("new"), func() {})
+			if c.want == nil {
+				require.NoError(t, err)
+			} else {
+				require.Equal(t, c.want, err)
+			}
+			require.Equal(t, c.left, contents(d))
+		})
+	}
+}
+
+func TestManyUploads(t *testing.T) {
+	servers(t, func(t *testing.T, serve func(ssh.Channel)) {
+		d := connect(t, serve)
+		dir := t.TempDir()
+		for i := range maxRemembered + 10 {
+			_, err := d.upload(fmt.Sprintf("%s/%d", dir, i), []byte("x"), false)
+			require.NoError(t, err, i)
+		}
+		for range maxRemembered {
+			_, err := d.files.PrepareUpload(t.Context(), Path(dir+"/new"), 1, false)
+			require.NoError(t, err)
+		}
+		_, err := d.files.PrepareUpload(t.Context(), Path(dir+"/new"), 1, false)
+		requireIs(t, errBusy, err)
+	})
+}
+
+func TestRenameOfCase(t *testing.T) {
+	servers(t, func(t *testing.T, serve func(ssh.Channel)) {
+		d := connect(t, serve)
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(dir+"/readme", []byte("a"), 0o600))
+		require.NoError(t, os.WriteFile(dir+"/README", []byte("b"), 0o600))
+		requireIs(t, errTaken, d.rename(t.Context(), Path(dir+"/readme"), Path(dir+"/README")))
+		b, err := os.ReadFile(dir + "/README")
+		require.NoError(t, err)
+		require.Equal(t, "b", string(b))
+		require.NoError(t, os.Remove(dir+"/README"))
+		require.NoError(t, d.rename(t.Context(), Path(dir+"/readme"), Path(dir+"/README")))
+	})
+	// A device where they are the same
+	status := func(code byte) []byte { return append([]byte{0, 0, 0, code}, append(text(""), text("")...)...) }
+	var renamed atomic.Bool
+	read := false
+	d := connect(t, hostile(func(kind byte, _ []byte) (byte, []byte) {
+		switch kind {
+		case 7: // lstat
+			return 105, []byte{0, 0, 0, 0}
+		case 11: // opendir
+			return 102, text("h")
+		case 12: // readdir
+			if read = !read; read {
+				return 104, append(append([]byte{0, 0, 0, 1}, text("readme")...), append(text(""), 0, 0, 0, 0)...)
+			}
+			return 101, status(1)
+		case 18:
+			renamed.Store(true)
+		}
+		return 101, status(0)
+	}))
+	require.NoError(t, d.rename(t.Context(), "/a/readme", "/a/README"))
+	require.True(t, renamed.Load())
 }
 
 func TestDownloadEndsWithSession(t *testing.T) {
@@ -670,6 +818,60 @@ func TestHostileDevice(t *testing.T) {
 			assert.Error(t, err)
 		}
 	})
+	t.Run("countless attributes", func(t *testing.T) {
+		for _, count := range [][]byte{{0xff, 0xff, 0xff, 0xff}, {0, 0x98, 0x96, 0x80}} {
+			d := connect(t, hostile(func(byte, []byte) (byte, []byte) { return attrs, append([]byte{0x80, 0, 0, 0}, count...) }))
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := d.files.Delete(t.Context(), "/a")
+			assert.Error(t, err)
+			runtime.ReadMemStats(&after)
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(20<<20))
+		}
+	})
+	t.Run("many tiny entries", func(t *testing.T) {
+		const each = 19_000
+		many := append([]byte{0, 0, each >> 8, each & 0xff}, bytes.Repeat(append(append(text("a"), text("")...), 0, 0, 0, 0), each)...)
+		var sent atomic.Int64
+		d := connect(t, hostile(func(kind byte, _ []byte) (byte, []byte) {
+			switch kind {
+			case 11:
+				return handle, text("h")
+			case readdir:
+				sent.Add(each)
+				return names, many
+			}
+			return names, onePath
+		}))
+		_, err := d.files.List(t.Context(), "")
+		requireIs(t, errTooMany, err)
+		assert.Less(t, sent.Load(), int64(200_000))
+	})
+	t.Run("silence in a transfer", func(t *testing.T) {
+		d := connect(t, hostile(func(kind byte, _ []byte) (byte, []byte) {
+			switch kind {
+			case 3:
+				return handle, text("h")
+			case 5, 6:
+				return 0, nil
+			case 7, 8, 17:
+				return attrs, regular
+			}
+			return 101, append([]byte{0, 0, 0, 0}, append(text(""), text("")...)...)
+		}))
+		d.files.silence = 100 * time.Millisecond
+		ticket, _, err := d.files.PrepareDownload(t.Context(), "/a")
+		require.NoError(t, err)
+		res, err := d.files.Download(t.Context(), ticket)
+		require.NoError(t, err)
+		_, err = res.Copy(t.Context(), io.Discard, func() {})
+		requireIs(t, errTimeout, err)
+		res.Close()
+		d.files.uploads["id"] = &upload{path: "/a", target: "/a", size: 10 << 20, state: StateWaiting, expiresAt: time.Now().Add(time.Hour)}
+		_, err = d.files.Upload(t.Context(), "id", bytes.NewReader(make([]byte, 10<<20)), func() {})
+		requireIs(t, errTimeout, err)
+		assert.Zero(t, d.files.running)
+	})
 	t.Run("endless folder", func(t *testing.T) {
 		entry := append(append(text(strings.Repeat("x", 200)), text("")...), 0, 0, 0, 0)
 		many := []byte{0, 0, 1, 0}
@@ -703,7 +905,7 @@ func TestHostileDevice(t *testing.T) {
 			return attrs, regular
 		}))
 		_, _, err := d.download("/a", io.Discard)
-		requireIs(t, errBadAnswer, err)
+		requireIs(t, errBroken, err)
 	})
 	t.Run("silent", func(t *testing.T) {
 		d := connect(t, hostile(func(byte, []byte) (byte, []byte) { return 0, nil }))

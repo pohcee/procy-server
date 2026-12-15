@@ -6,10 +6,13 @@
 package sessionfiles
 
 import (
+	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,14 +31,19 @@ const (
 	openTimeout    = 20 * time.Second
 	requestTimeout = 30 * time.Second
 	listTimeout    = 2 * time.Minute
+	finishTimeout  = 2 * time.Minute // a slow disk may still have to write much
+	silenceTimeout = time.Minute     // of the device, during a transfer
+	closeTimeout   = 3 * time.Second
 	// preparedFor is how long a transfer waits to be started.
 	preparedFor = time.Minute
 	// resultFor is how long the end of an upload can be asked for.
 	resultFor     = 5 * time.Minute
 	maxRemembered = 200
 
-	// maxListBytes is how much a device may send for one folder: about 80,000 entries.
-	maxListBytes = 16 << 20
+	// maxListBytes is how much a device may send for one folder, where each entry counts for entryCost more: it takes
+	// that much memory here, however short it is. That is about 70,000 usual entries.
+	maxListBytes = 32 << 20
+	entryCost    = 300
 	// maxLinks is how many links of a folder are followed, some at once, to tell whether they lead to a folder.
 	maxLinks       = 1000
 	linksAtOnce    = 16
@@ -49,9 +57,10 @@ type Conn interface {
 
 // Files are the files that the account of one SSH connection can reach.
 type Files struct {
-	ctx    context.Context // ends with the connection
-	conn   Conn
-	active func() // called whenever bytes are moved
+	ctx     context.Context // ends with the connection
+	conn    Conn
+	active  func()        // called whenever bytes are moved
+	silence time.Duration // silenceTimeout
 
 	channels chan struct{} // one for each open channel, also those that the device hasn't closed yet
 	control  chan struct{} // held by the one small request that runs
@@ -67,7 +76,7 @@ type Files struct {
 // a transfer moves bytes.
 func New(ctx context.Context, conn Conn, active func()) *Files {
 	return &Files{
-		ctx: ctx, conn: conn, active: active,
+		ctx: ctx, conn: conn, active: active, silence: silenceTimeout,
 		channels:  make(chan struct{}, maxChannels),
 		control:   make(chan struct{}, 1),
 		uploads:   map[string]*upload{},
@@ -97,17 +106,61 @@ type budget struct {
 	io.Reader
 	on   atomic.Bool
 	left atomic.Int64
+
+	// Of the packet that is being read, so that the entries of a folder can be counted before they are decoded.
+	head []byte // its length, type, id and the number of entries; at most headBytes
+	rest int    // what is still to come after head
 }
+
+const (
+	headBytes  = 4 + 1 + 4 + 4
+	packetName = 104 // SSH_FXP_NAME: entries of a folder
+)
 
 func (b *budget) set(n int64) { b.left.Store(n); b.on.Store(true) }
 func (b *budget) spent() bool { return b.on.Load() && b.left.Load() < 0 }
 
 func (b *budget) Read(p []byte) (int, error) {
 	n, err := b.Reader.Read(p)
-	if b.on.Load() && b.left.Add(int64(-n)) < 0 {
+	cost := int64(n) + entryCost*b.entries(p[:n])
+	if b.on.Load() && b.left.Add(-cost) < 0 {
 		return 0, errTooMany
 	}
 	return n, err
+}
+
+// entries returns how many entries the packets have of which p holds the beginning.
+func (b *budget) entries(p []byte) (count int64) {
+	for len(p) > 0 {
+		if b.rest > 0 {
+			n := min(b.rest, len(p))
+			b.rest -= n
+			p = p[n:]
+			continue
+		}
+		want := headBytes
+		if len(b.head) >= 4 {
+			want = min(want, 4+int(binary.BigEndian.Uint32(b.head)))
+		} else {
+			want = 4
+		}
+		n := min(want-len(b.head), len(p))
+		b.head = append(b.head, p[:n]...)
+		p = p[n:]
+		if len(b.head) < 4 {
+			continue
+		}
+		length := 4 + int(binary.BigEndian.Uint32(b.head))
+		if len(b.head) < min(headBytes, length) {
+			continue
+		}
+		if len(b.head) == headBytes && b.head[4] == packetName {
+			count += int64(binary.BigEndian.Uint32(b.head[9:]))
+		}
+		b.rest = length - len(b.head)
+		b.head = b.head[:0]
+	}
+	return count
 }
 
 // pipe is what the sftp package writes to and closes.
@@ -344,13 +397,7 @@ func (f *Files) List(ctx context.Context, p Path) (*Folder, error) {
 		if len(full) > maxPath {
 			return nil, errBadAnswer
 		}
-		c.budget.set(maxListBytes)
-		defer func() {
-			if !c.budget.spent() {
-				c.budget.on.Store(false)
-			}
-		}()
-		infos, err := c.ReadDir(full)
+		infos, err := c.readDir(full)
 		if err != nil {
 			if isStatus(err) {
 				if fi, statErr := c.Stat(full); statErr == nil && !fi.IsDir() {
@@ -376,6 +423,17 @@ func (f *Files) List(ctx context.Context, p Path) (*Folder, error) {
 		follow(c, folder, links[:min(len(links), maxLinks)])
 		return folder, nil
 	})
+}
+
+// readDir is ReadDir for a device that may have or invent any number of entries.
+func (c *channel) readDir(p string) ([]os.FileInfo, error) {
+	c.budget.set(maxListBytes)
+	defer func() {
+		if !c.budget.spent() {
+			c.budget.on.Store(false)
+		}
+	}()
+	return c.ReadDir(p)
 }
 
 // follow completes the entries of links with what they lead to. One that leads nowhere stays as it is.
@@ -434,12 +492,28 @@ func (f *Files) Rename(ctx context.Context, from, to Path) (Entry, error) {
 		if err != nil {
 			return e, err
 		}
-		// On some systems "readme" is there already when it becomes "README".
-		if _, err := c.Lstat(string(to)); err == nil && !strings.EqualFold(string(from), string(to)) {
-			return e, errTaken
+		if _, err := c.Lstat(string(to)); err == nil {
+			if same, err := c.isSame(from, to); err != nil || !same {
+				return e, cmp.Or(err, error(errTaken))
+			}
 		}
 		return e, c.Rename(string(from), string(to))
 	})
+}
+
+// isSame is true if to is only there because from is: on some systems "readme" is also "README".
+func (c *channel) isSame(from, to Path) (bool, error) {
+	dir := path.Dir(string(from))
+	if from == to || !strings.EqualFold(string(from), string(to)) || path.Dir(string(to)) != dir {
+		return false, nil
+	}
+	infos, err := c.readDir(dir)
+	for _, fi := range infos {
+		if fi.Name() == to.base() {
+			return false, nil
+		}
+	}
+	return err == nil, err
 }
 
 // entry returns what is at p itself, without following a link.

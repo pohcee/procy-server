@@ -30,9 +30,9 @@ post:
             path:
               type: string
               description: >-
-                The file to write. A path on the device, at most 4096 bytes, with `/` between its parts. One that
-                doesn't start with `/` is below the home directory. Bytes that are not UTF-8 are escaped as lone
-                surrogates `\udc80` to `\udcff`.
+                The file to write. The path on the device, at most 4096 bytes, with `/` between its parts. It starts
+                with `/`, also on Windows (`/C:/Users`). Bytes that are not UTF-8 are escaped as lone surrogates
+                `\udc80` to `\udcff`.
             size:
               type: integer
               format: int64

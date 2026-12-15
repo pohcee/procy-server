@@ -95,8 +95,9 @@ OpenSSH usually does.
 * **Keep the terminal open.** A transfer stops when its terminal ends, also for a download that your browser shows in
   its own list. A stopped transfer can't be continued, only started again.
 * **An upload is complete or not there.** Until it is done, it's a hidden file that ends in `.part`, next to its final
-  place. If the terminal ends or the device goes offline in the middle, that file stays; delete it yourself. Where you
-  may write a file but not its folder, the file is written directly, and Procy says so if it's incomplete.
+  place. If the terminal ends or the device goes offline in the middle, that file stays; delete it yourself. The
+  exception: where you may write a file but not its folder, the file itself is written to, and is incomplete if the
+  upload stops.
 * **Replacing a file is asked for first.** The new file keeps the old one's permissions. Renaming never replaces
   anything.
 * **Only empty folders can be deleted.** For a whole folder, use `rm -r` in the terminal.

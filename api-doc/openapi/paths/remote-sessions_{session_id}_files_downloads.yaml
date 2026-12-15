@@ -31,9 +31,9 @@ post:
             path:
               type: string
               description: >-
-                The file. A path on the device, at most 4096 bytes, with `/` between its parts. One that doesn't start
-                with `/` is below the home directory. Bytes that are not UTF-8 are escaped as lone surrogates `\udc80`
-                to `\udcff`.
+                The file. The path on the device, at most 4096 bytes, with `/` between its parts. It starts with `/`,
+                also on Windows (`/C:/Users`). Bytes that are not UTF-8 are escaped as lone surrogates `\udc80` to
+                `\udcff`.
   responses:
     '200':
       description: Successful Operation
@@ -53,7 +53,7 @@ post:
                   size:
                     type: integer
                     format: int64
-                    description: In bytes. -1 if the device doesn't know it, as for files in `/proc`.
+                    description: In bytes. 0 also if the device doesn't know it, as for files in `/proc`.
     '400':
       description: >-
         Invalid path, or not a regular file

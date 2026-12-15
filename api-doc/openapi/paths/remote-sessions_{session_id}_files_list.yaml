@@ -30,7 +30,7 @@ post:
             path:
               type: string
               description: >-
-                The folder; empty is the home directory. A path on the device, at most 4096 bytes, with `/` between
+                The folder; empty is the home directory. The path on the device, at most 4096 bytes, with `/` between
                 its parts. One that doesn't start with `/` is below the home directory. Bytes that are not UTF-8 are
                 escaped as lone surrogates `\udc80` to `\udcff`.
   responses:
@@ -99,7 +99,7 @@ post:
             $ref: ../components/schemas/ErrorPayload.yaml
     '413':
       description: >-
-        The folder has too many entries to show (its listing is over 16 MB)
+        The folder has too many entries to show
       content:
         application/json:
           schema:

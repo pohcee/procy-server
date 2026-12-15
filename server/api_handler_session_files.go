@@ -259,9 +259,11 @@ func (al *APIListener) handleSessionUpload(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	defer a.Done()
-	unblock := func() {}
-	if rc := streamControl(req); rc != nil {
-		unblock = func() { _ = rc.SetReadDeadline(past) }
+	rc := streamControl(req)
+	unblock := func() {
+		if rc != nil {
+			_ = rc.SetReadDeadline(past)
+		}
 	}
 	u, err := a.Upload(req.Context(), mux.Vars(req)[routes.ParamTransferID], req.Body, unblock)
 	if u != nil {
@@ -270,6 +272,9 @@ func (al *APIListener) handleSessionUpload(w http.ResponseWriter, req *http.Requ
 	if err != nil {
 		al.filesError(w, err)
 		return
+	}
+	if rc != nil {
+		_ = rc.SetReadDeadline(time.Time{}) // the session may have ended at the last moment
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -288,9 +293,14 @@ func (al *APIListener) handleGetSessionUpload(w http.ResponseWriter, req *http.R
 	res := struct {
 		State string `json:"state"`
 		Error string `json:"error,omitempty"`
+		Code  string `json:"code,omitempty"`
 	}{State: state.State}
 	if state.Err != nil {
 		res.Error = state.Err.Error()
+		var known *sessionfiles.Error
+		if errors.As(state.Err, &known) {
+			res.Code = known.Code
+		}
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))
 }
@@ -353,6 +363,8 @@ func (al *APIListener) handleSessionDownload(w http.ResponseWriter, req *http.Re
 	n, err := d.Copy(req.Context(), w, stop)
 	if err != nil {
 		stop() // the answer must not look complete, also if its size wasn't announced
+	} else if rc != nil {
+		_ = rc.SetWriteDeadline(time.Time{}) // the session may have ended at the last moment
 	}
 	what := sessionFileAudit{Path: d.Path.Text()}
 	if d.Size >= 0 {
