@@ -20,6 +20,8 @@ question. A saved password is only given as the answer to a question for the pas
 The menu next to the button has **Other connection…** for another port, another username, or another machine on the
 device's network.
 
+Windows devices have **Remote desktop** as their main button. Their terminal is in the menu next to it.
+
 **You need:** the `tunnels` permission and access to the device (see
 [permissions](/docs/hosted/permissions-model/)). **The device needs** a running SSH server. On Windows that is the
 optional feature "OpenSSH Server". The Procy client must allow the connection: its `tunnel_allowed` setting applies to
@@ -27,6 +29,12 @@ terminals as it does to tunnels.
 
 Very old SSH servers, such as those that only know `diffie-hellman-group1-sha1` or CBC ciphers, are refused because
 their encryption can be broken. Update them, or reach them from another machine.
+
+### Use your own SSH client instead
+
+Choose **Open in my SSH app** in the same menu. Procy opens a tunnel for your IP address and starts your SSH client with
+the saved username; see [open a device in your own app](/docs/remote-access/managing-tunnels/#open-a-device-in-your-own-app).
+To make that what **Terminal** does, set **Open sessions in** under **Settings → Profile → Preferences**.
 
 ## Credentials
 

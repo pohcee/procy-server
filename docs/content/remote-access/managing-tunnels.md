@@ -22,6 +22,37 @@ The device keeps one outbound connection to the server. When you ask for a tunne
 To create tunnels your user group needs the **tunnels** permission (see [permissions](/docs/hosted/permissions-model/)),
 and you only see the devices you have access to.
 
+## Open a device in your own app
+
+For SSH and remote desktop you don't have to set up a tunnel yourself. The device must be online.
+
+* **SSH:** open the menu next to **Terminal** on the device's page and choose **Open in my SSH app**.
+* **Remote desktop:** click **Remote desktop** on a Windows device, or choose **Open in my remote desktop app** in its
+  menu. Other devices have this entry in the **...** menu when they have a saved remote desktop credential.
+
+Both are also in the **...** menu of the device's page and of the device list, on phones too.
+
+Procy then opens a tunnel to the device that only your current IP address can use, and hands the address and the saved
+username to your app: as an `ssh://` link, and for remote desktop as an `.rdp` file or an `rdp://` link, depending on
+your preference. The tunnel closes after 5 minutes without a connection. If you already have a suitable tunnel, it is
+used again; one that is open to everyone, or only to other addresses, never is.
+
+* **If no app opens**, use the command or address in the window, with **Copy**. A website can't see which apps you have.
+* **Your app asks for the password**, or uses your own SSH key. Procy doesn't pass on saved passwords.
+* **The port** is the one saved with the device's [credential](/docs/remote-access/terminal/#credentials), else 22 for
+  SSH and 3389 for remote desktop. The username is the credential's. If you change it in the window, this browser
+  remembers it for the device.
+* **If your IP address changes**, for example from Wi-Fi to mobile data, open it again. Tunnels need an IPv4 address.
+
+To make your own app the way the main button works, set **Settings → Profile → Preferences → Open sessions in**, for SSH
+and remote desktop separately. The setting is kept in your browser.
+
+{{< hint type=note >}}
+Server ports are used again for other devices. Your SSH client may then warn that the host key of an address has changed,
+because it saw another device there. Remove the old entry with `ssh-keygen -R '[<host>]:<port>'`. If you get the warning
+for a tunnel to the same device as before, find out why before you continue.
+{{< /hint >}}
+
 ## Create a tunnel in the web interface
 
 You can start from the **Tunnels** page (pick the device under **New tunnel**) or from a device's page, tab
