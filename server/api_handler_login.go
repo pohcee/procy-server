@@ -173,7 +173,7 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 	// Only set the new password after the old password has been verified.
 	if newpwd != "" {
 		if err := al.userService.Change(
-			req.Context(),
+			users.AsOwner(req.Context(), users.Owner{WithPassword: true}),
 			&users.User{
 				Password:        newpwd,
 				PasswordExpired: users.PasswordExpired(false)},

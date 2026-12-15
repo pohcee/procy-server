@@ -55,6 +55,17 @@ func APISessions(t *testing.T, newRepo Factory[session.StorageProvider]) {
 		assert.False(t, found)
 	})
 
+	// a token names its session by the id only
+	t.Run("IDOfADeletedSessionIsNotReused", func(t *testing.T) {
+		p := newRepo(t)
+		id, err := p.Save(a, liveAPISession("u"))
+		require.NoError(t, err)
+		require.NoError(t, p.DeleteByID(a, "u", id))
+		again, err := p.Save(a, liveAPISession("u"))
+		require.NoError(t, err)
+		assert.NotEqual(t, id, again)
+	})
+
 	t.Run("SaveUpdatesExisting", func(t *testing.T) {
 		p := newRepo(t)
 		id, err := p.Save(a, expiredAPISession("u"))

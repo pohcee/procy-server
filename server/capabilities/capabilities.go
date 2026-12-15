@@ -60,6 +60,9 @@ type Capabilities struct {
 	Credentials bool `json:"credentials,omitempty"`
 	// BrowserTerminal: terminals on clients over the websocket /api/v1/ws/remote-sessions. Reported only when true.
 	BrowserTerminal bool `json:"browser_terminal,omitempty"`
+	// SSHKeys: personal SSH keys of users (/api/v1/me/ssh-keys, and /api/v1/users/{user_id}/ssh-keys for
+	// administrators), which browser terminals sign in with. Reported only when true.
+	SSHKeys bool `json:"ssh_keys,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

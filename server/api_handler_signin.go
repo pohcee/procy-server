@@ -9,6 +9,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/oidc"
@@ -173,6 +174,13 @@ func (al *APIListener) handleDeleteUserOIDCIdentity(w http.ResponseWriter, req *
 	}
 	if al.refuseSharedAccountChange(w, req, username, nil) {
 		return
+	}
+	// the next one who signs in with the address gets the account
+	if _, own := users.OwnerOf(al.asOwner(req, user.Username)); !own {
+		if err := al.protectSSHKeys(req.Context(), user.Username); err != nil {
+			al.jsonError(w, err)
+			return
+		}
 	}
 	err = al.oidcLogin.store.Unlink(req.Context(), username)
 	if errors.Is(err, oidc.ErrNoSuchUser) {

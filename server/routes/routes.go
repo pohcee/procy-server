@@ -19,6 +19,7 @@ const (
 	ParamNotificationID   = "notification_id"
 	ParamSampleDataChoice = "sample_data_choice"
 	ParamCredentialID     = "credential_id" //nolint:gosec // G101: a parameter name
+	ParamSSHKeyID         = "ssh_key_id"
 
 	AllRoutesPrefix             = "/api/v1"
 	AuthRoutesPrefix            = "/auth"
@@ -37,4 +38,5 @@ const (
 	LibraryEntryWriteRouteName  = "library-entry-write"
 	CredentialWriteRouteName    = "client-credential-write"
 	PreferencesWriteRouteName   = "me-preferences-write"
+	SSHKeyWriteRouteName        = "me-ssh-key-write"
 )

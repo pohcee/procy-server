@@ -103,7 +103,9 @@ const (
 	passwordTaken
 )
 
-// passwordOf returns whose the current password of u is.
+// passwordOf returns whose the current password of u is. Storing a key without a passphrase marks the password of
+// that time, as every change through the API does. If there is such a key and no mark, the password was changed behind
+// the server's back (the command line, the user database): the key goes, and the password is foreign.
 func (s *Service) passwordOf(ctx context.Context, u *users.User) (passwordState, error) {
 	if u.Password == "" { // signs in without one
 		return passwordOwn, nil
@@ -113,16 +115,27 @@ func (s *Service) passwordOf(ctx context.Context, u *users.User) (passwordState,
 		return 0, err
 	}
 	for _, m := range strings.Fields(marks) {
-		switch m {
-		case passwordMark(passwordForeign, u.Password):
-			return passwordForeign, nil
-		case passwordMark(passwordTaken, u.Password):
-			return passwordTaken, nil
+		for _, state := range []passwordState{passwordOwn, passwordForeign, passwordTaken} {
+			if m == passwordMark(state, u.Password) {
+				return state, nil
+			}
 		}
 	}
 	// administrators give new users an expired password
 	if u.PasswordExpired != nil && *u.PasswordExpired {
 		return passwordForeign, nil
+	}
+	keys, err := s.store.List(ctx, u.Username)
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range keys {
+		if !k.HasPassphrase {
+			if err := s.store.SetForeignPassword(ctx, u.Username, passwordMark(passwordForeign, u.Password)); err != nil {
+				return 0, err
+			}
+			return passwordForeign, s.Protect(ctx, u.Username)
+		}
 	}
 	return passwordOwn, nil
 }
@@ -136,9 +149,7 @@ func (s *Service) markPassword(ctx context.Context, u *users.User, hash string, 
 		if err != nil {
 			return err
 		}
-		if now != passwordOwn {
-			marks = passwordMark(now, u.Password) + " " + marks
-		}
+		marks = passwordMark(now, u.Password) + " " + marks
 	}
 	return s.store.SetForeignPassword(ctx, u.Username, marks)
 }
@@ -265,8 +276,23 @@ type storedSecret struct {
 	PrivateKey string `json:"private_key"`
 }
 
-// Add stores p for a user in the organization of ctx, encrypted with its key. CheckUnlocked is the caller's to ask.
-func (s *Service) Add(ctx context.Context, username string, p *Prepared) (*Key, error) {
+// Add stores p for a user in the organization of ctx, encrypted with its key. withPassword is as in CheckUnlocked.
+func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, withPassword bool) (*Key, error) {
+	if !p.key.HasPassphrase {
+		if err := s.CheckUnlocked(ctx, u, withPassword); err != nil {
+			return nil, err
+		}
+		if u.Password != "" {
+			// see passwordOf
+			state, err := s.passwordOf(ctx, u)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.markPassword(ctx, u, u.Password, state); err != nil {
+				return nil, err
+			}
+		}
+	}
 	plain, err := json.Marshal(storedSecret{PrivateKey: string(p.private)}) //nolint:gosec // G117: encrypted below
 	if err != nil {
 		return nil, errors.New("the SSH key can't be encoded")
@@ -277,7 +303,7 @@ func (s *Service) Add(ctx context.Context, username string, p *Prepared) (*Key, 
 	}
 	r.CreatedAt = s.now()
 	r.UpdatedAt = r.CreatedAt
-	if err := s.store.Insert(ctx, username, r); err != nil {
+	if err := s.store.Insert(ctx, u.Username, r); err != nil {
 		return nil, err
 	}
 	return &r.Key, nil
@@ -355,9 +381,22 @@ func (s *Service) PrivateKey(ctx context.Context, username string, id int64) ([]
 	return []byte(doc.PrivateKey), nil
 }
 
+// CheckPassword deletes the keys without a passphrase of u if somebody else changed the password of u and the service
+// wasn't told. Call it before the keys are used.
+func (s *Service) CheckPassword(ctx context.Context, u *users.User) error {
+	state, err := s.passwordOf(ctx, u)
+	if err == nil && state == passwordForeign {
+		err = s.Protect(ctx, u.Username)
+	}
+	return err
+}
+
 // Use records that a key is about to sign, and fails if the user doesn't have it any more.
-func (s *Service) Use(ctx context.Context, username string, id int64) error {
-	ok, err := s.store.Touch(ctx, username, id, s.now())
+func (s *Service) Use(ctx context.Context, u *users.User, id int64) error {
+	if err := s.CheckPassword(ctx, u); err != nil {
+		return err
+	}
+	ok, err := s.store.Touch(ctx, u.Username, id, s.now())
 	if err == nil && !ok {
 		err = ErrNotFound
 	}
@@ -424,14 +463,19 @@ func (s *Service) BeforeUpdate(ctx context.Context, current, change *users.User)
 		}
 	}
 	if owner, ok := users.OwnerOf(ctx); ok {
-		if change.Password == "" || !owner.WithPassword {
+		if change.Password == "" {
 			return nil
 		}
 		state, err := s.passwordOf(ctx, current)
-		if err != nil || state == passwordOwn {
+		if err != nil {
 			return err
 		}
-		return s.markPassword(ctx, current, change.Password, passwordTaken)
+		if state != passwordOwn && owner.WithPassword {
+			state = passwordTaken
+		} else {
+			state = passwordOwn
+		}
+		return s.markPassword(ctx, current, change.Password, state)
 	}
 	switch {
 	case change.Password != "":

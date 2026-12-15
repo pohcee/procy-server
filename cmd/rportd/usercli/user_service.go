@@ -10,7 +10,9 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -88,10 +90,9 @@ func newPostgresUserService(cfg *chconfig.Config, tid tenant.ID) (UserService, e
 		return nil, fmt.Errorf("tenant %q is %s; users can be managed only in active tenants", tid, status)
 	}
 	ctx = tenant.WithID(ctx, tid)
-	return &userServiceImpl{
-		ctx:            ctx,
-		apiUserService: users.NewAPIServiceFromConfig(ctx, pgusers.New(db), cfg),
-	}, nil
+	svc := users.NewAPIServiceFromConfig(ctx, pgusers.New(db), cfg)
+	svc.Guard = sshkeys.NewService(remoteaccess.NewSSHKeys(db), nil, sshkeys.Events{}) // who gives a password knows it
+	return &userServiceImpl{ctx: ctx, apiUserService: svc}, nil
 }
 
 type userServiceImpl struct {

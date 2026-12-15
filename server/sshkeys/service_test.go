@@ -84,7 +84,7 @@ func (f *fixture) add(t *testing.T, user, name, passphrase string) *sshkeys.Key 
 	t.Helper()
 	p, err := sshkeys.Prepare(user, sshkeys.Input{Name: name, Generate: true, Passphrase: passphrase})
 	require.NoError(t, err)
-	k, err := f.Add(f.ctx, user, p)
+	k, err := f.Add(f.ctx, &users.User{Username: user, Password: "old"}, p, true)
 	require.NoError(t, err)
 	return k
 }
@@ -128,7 +128,7 @@ func TestGenerate(t *testing.T) {
 	assert.ErrorIs(t, err, errLocked)
 	p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "x", Generate: true})
 	require.NoError(t, err)
-	_, err = f.Add(f.ctx, "jane", p)
+	_, err = f.Add(f.ctx, user("jane", ""), p, true)
 	assert.ErrorIs(t, err, errLocked)
 }
 
@@ -171,7 +171,7 @@ func TestImport(t *testing.T) {
 			f := newFixture(t)
 			p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Login: "root", PrivateKey: tc.key, Passphrase: tc.passphrase})
 			require.NoError(t, err)
-			k, err := f.Add(f.ctx, "jane", p)
+			k, err := f.Add(f.ctx, user("jane", ""), p, true)
 			require.NoError(t, err)
 			assert.Equal(t, tc.passphrase != "", k.HasPassphrase)
 			want, err := ssh.NewPublicKey(tc.public)
@@ -191,7 +191,7 @@ func TestImport(t *testing.T) {
 			assert.Equal(t, want.Marshal(), signer.PublicKey().Marshal())
 
 			// the same key again
-			_, err = f.Add(f.ctx, "jane", p)
+			_, err = f.Add(f.ctx, user("jane", ""), p, true)
 			assert.ErrorIs(t, err, sshkeys.ErrExists)
 		})
 	}
@@ -394,6 +394,44 @@ func TestPasswordsOfOthers(t *testing.T) {
 		change(t, f, f.ctx, user("jane", ""), &users.User{Password: "reset"})
 		require.NoError(t, f.BeforeUpdate(password(f), user("jane", "reset"), &users.User{Password: "mine"}))
 		refused(t, f, user("jane", "reset"), true)
+	})
+	// rportd user change, or the user database
+	t.Run("changed behind the server's back", func(t *testing.T) {
+		f := newFixture(t)
+		k := f.add(t, "jane", "open", "")
+		f.add(t, "jane", "locked", "long enough")
+		require.NoError(t, f.Use(f.ctx, user("jane", "old"), k.ID))
+		assert.ErrorIs(t, f.Use(f.ctx, user("jane", "reset"), k.ID), sshkeys.ErrNotFound)
+		assert.Equal(t, []string{"locked"}, f.names(t, "jane"))
+		refused(t, f, user("jane", "reset"), true)
+
+		// who did it signs in and changes it first
+		f = newFixture(t)
+		f.add(t, "jane", "open", "")
+		change(t, f, password(f), user("jane", "reset"), &users.User{Password: "theirs"})
+		assert.Empty(t, f.names(t, "jane"))
+		refused(t, f, user("jane", "theirs"), false)
+		assert.Equal(t, []string{"jane 7"}, f.ended)
+
+		// the user's own change is none of this
+		f = newFixture(t)
+		k = f.add(t, "jane", "open", "")
+		change(t, f, password(f), user("jane", "old"), &users.User{Password: "mine"})
+		change(t, f, google(f), user("jane", "mine"), &users.User{Password: "mine2"})
+		require.NoError(t, f.Use(f.ctx, user("jane", "mine2"), k.ID))
+		assert.Empty(t, f.ended)
+	})
+	t.Run("a key without passphrase is refused when it is stored", func(t *testing.T) {
+		f := newFixture(t)
+		change(t, f, f.ctx, user("jane", "h"), &users.User{Password: "reset"})
+		p, err := sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true})
+		require.NoError(t, err)
+		_, err = f.Add(f.ctx, user("jane", "reset"), p, true)
+		assert.ErrorIs(t, err, sshkeys.ErrPassphraseNeeded)
+		p, err = sshkeys.Prepare("jane", sshkeys.Input{Name: "k", Generate: true, Passphrase: "long enough"})
+		require.NoError(t, err)
+		_, err = f.Add(f.ctx, user("jane", "reset"), p, true)
+		assert.NoError(t, err)
 	})
 	t.Run("expired", func(t *testing.T) {
 		f := newFixture(t)
