@@ -1,0 +1,362 @@
+// Package remotesession runs terminals on devices for browsers: it signs in to the SSH server of a
+// device, and connects the shell to a websocket that may drop and come back.
+//
+// It knows nothing of users, credentials or how a device is reached. All of that is behind Backend.
+package remotesession
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// Defaults of Options.
+const (
+	DefaultResumeFor      = 5 * time.Minute
+	DefaultIdleAfter      = 30 * time.Minute
+	DefaultNoInputAfter   = 12 * time.Hour
+	DefaultAuthorizeEvery = 30 * time.Second
+	DefaultMaxPerUser     = 10
+	DefaultBufferBytes    = 1 << 20
+
+	minBufferBytes = 4 << 10
+)
+
+// How long Close waits for browsers to be told, and then for the rest.
+const (
+	closeGrace = 2 * time.Second
+	closeLimit = 5 * time.Second
+)
+
+// ErrCheckFailed may be returned, also wrapped, by Backend.Authorize when it can't tell whether the
+// user still has access, for example because the database doesn't answer. The session then goes on
+// until that has happened three times in a row. Running into the context's deadline counts as such.
+var ErrCheckFailed = errors.New("access could not be checked")
+
+// Target is an address as seen from the device.
+type Target struct {
+	Host string
+	Port int
+}
+
+// Owner is who a session belongs to. Nobody else can resume it.
+type Owner struct {
+	Tenant   tenant.ID
+	Username string
+}
+
+// SignIn is one way to sign in. One without a password and a key is a known username whose password
+// the person is asked for.
+type SignIn struct {
+	CredentialID int64 // 0 if it isn't a saved credential
+	Label        string
+	Username     string
+	Password     string
+	PrivateKey   []byte
+	Passphrase   string
+}
+
+// Plan is what to connect to and how.
+type Plan struct {
+	Target      Target // 127.0.0.1:22 where empty
+	SignIns     []SignIn
+	AskUsername string // suggested if the person is asked
+	AskReason   string // why, if no sign-in was refused: AskNoneSaved (default) or AskVaultLocked
+	// Explicit means that the person chose the sign-in: only the first of SignIns is tried.
+	Explicit         bool
+	CanSave          bool
+	CanAcceptHostKey bool
+	FirstCommand     string // typed into the new shell
+}
+
+// Info describes a session for the audit log. It holds no secrets.
+type Info struct {
+	SessionID       string
+	ClientID        string
+	Kind            string
+	Target          Target
+	Username        string
+	CredentialID    int64
+	CredentialLabel string
+	StartedAt       time.Time
+}
+
+// Backend is one websocket's view of the server: its user, with the permissions of the sign-in that
+// opened it. Its methods outlive the request, and may be called from several goroutines.
+//
+// The contexts carry the owner's tenant. An *Error is passed on to the browser; any other error is
+// logged and shown as an internal one, so it must not hold a secret either.
+type Backend interface {
+	Owner() Owner
+	// Prepare checks the request and chooses the target and the sign-ins.
+	Prepare(ctx context.Context, req Open) (*Plan, error)
+	// Dial connects to the target through the device. The connection lives until ctx ends, or until it
+	// is closed. Dial must return when ctx ends.
+	Dial(ctx context.Context, clientID string, t Target) (io.ReadWriteCloser, error)
+	// KnownHost returns the remembered host key, or an empty fingerprint. The fingerprint is that of
+	// ssh.FingerprintSHA256, the algorithm that of ssh.PublicKey.Type.
+	KnownHost(ctx context.Context, clientID string, t Target) (fingerprint, algorithm string, err error)
+	// TrustHost remembers a host key in place of the one with the fingerprint old ("" for the first one).
+	// It is called before anything secret is sent, and an error stops the connection.
+	TrustHost(ctx context.Context, clientID string, t Target, key ssh.PublicKey, old string) error
+	// Save stores a sign-in that has just worked.
+	Save(ctx context.Context, clientID string, t Target, username, password string) error
+	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
+	// for ErrCheckFailed.
+	Authorize(ctx context.Context, clientID string) error
+	// Started and Ended are called once each, in this order, and only for sessions with a shell. Ended
+	// is called on the Backend of the last websocket. A session that nobody resumed ends with
+	// ReasonDisconnected.
+	Started(s Info)
+	Ended(s Info, reason string)
+}
+
+// Options of a Manager. A value that is zero or less means the default.
+type Options struct {
+	ResumeFor      time.Duration // how long a session is kept without a websocket
+	IdleAfter      time.Duration // ends a session without input and output
+	NoInputAfter   time.Duration // ends a session without input
+	AuthorizeEvery time.Duration
+	MaxPerUser     int // sessions, with those being signed in and those waiting to be resumed
+	BufferBytes    int // output kept per session
+	Log            *logger.Logger
+}
+
+// Manager holds all sessions of this process.
+type Manager struct {
+	o      Options
+	log    *logger.Logger
+	ctx    context.Context // ends all connections to devices
+	cancel context.CancelFunc
+	work   sync.WaitGroup // websockets and sessions
+
+	mu       sync.Mutex
+	closed   bool
+	sockets  map[*socket]struct{}
+	sessions map[string]*session
+	perUser  map[Owner]int
+}
+
+// New returns a Manager without sessions.
+func New(o Options) *Manager {
+	orDefault(&o.ResumeFor, DefaultResumeFor)
+	orDefault(&o.IdleAfter, DefaultIdleAfter)
+	orDefault(&o.NoInputAfter, DefaultNoInputAfter)
+	orDefault(&o.AuthorizeEvery, DefaultAuthorizeEvery)
+	orDefault(&o.MaxPerUser, DefaultMaxPerUser)
+	orDefault(&o.BufferBytes, DefaultBufferBytes)
+	o.BufferBytes = max(o.BufferBytes, minBufferBytes)
+	if o.Log == nil {
+		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError) // writes nowhere
+	}
+	m := &Manager{
+		o:        o,
+		log:      o.Log.Fork("remote-session"),
+		sockets:  map[*socket]struct{}{},
+		sessions: map[string]*session{},
+		perUser:  map[Owner]int{},
+	}
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	return m
+}
+
+func orDefault[T int | time.Duration](v *T, value T) {
+	if *v <= 0 {
+		*v = value
+	}
+}
+
+// ctxFor returns a context for work that may outlive the websocket.
+func (m *Manager) ctxFor(b Backend) context.Context {
+	return tenant.WithID(m.ctx, b.Owner().Tenant)
+}
+
+// Serve runs one websocket until it closes. The session goes on without it, for a while.
+func (m *Manager) Serve(conn *websocket.Conn, b Backend) {
+	k := newSocket(m.ctxFor(b), conn)
+	m.mu.Lock()
+	closed := m.closed
+	if !closed {
+		m.sockets[k] = struct{}{}
+		m.work.Add(1)
+	}
+	m.mu.Unlock()
+	if closed {
+		k.finish(newExit(ReasonServerStopping, nil))
+	} else {
+		defer m.work.Done()
+	}
+	defer func() {
+		m.mu.Lock()
+		delete(m.sockets, k)
+		m.mu.Unlock()
+	}()
+
+	go k.writeLoop()
+	k.readLoop(func(f clientFrame) { m.first(k, b, f) })
+	k.kill()
+	<-k.over
+}
+
+// first handles the first frame of a websocket. It doesn't block.
+func (m *Manager) first(k *socket, b Backend, f clientFrame) {
+	if to := (size{f.Cols, f.Rows}); to.valid() {
+		k.setSize(to)
+	}
+	switch {
+	case f.Type == "open" && f.ClientID != "" && len(f.ClientID) <= maxClientID && f.Kind == KindSSH && f.Port >= 0 && f.Port <= 65535:
+		m.work.Go(func() { m.open(k, b, f.Open) })
+	case f.Type == "resume" && f.Received >= 0:
+		m.work.Go(func() { m.resume(k, b, f) })
+	default:
+		k.fail(errNotUnderstood())
+	}
+}
+
+// open signs in and starts a session.
+func (m *Manager) open(k *socket, b Backend, o Open) {
+	owner := b.Owner()
+	if !m.reserve(owner) {
+		k.fail(&Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."})
+		return
+	}
+	f := &flow{m: m, k: k, b: b, open: o}
+	s, err := f.run()
+	if err != nil {
+		m.giveBack(owner)
+		if k.ctx.Err() == nil {
+			k.fail(m.explain(o.ClientID, err))
+		}
+		return
+	}
+
+	s.release = func() { m.giveBack(owner) }
+	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,
+		s.info.Target, s.info.ClientID, s.info.Username)
+	b.Started(s.info)
+	m.work.Add(1)
+	current := s.size
+	if !m.add(s) {
+		s.end(ReasonServerStopping, nil)
+	} else if !s.start(k, f.notice) {
+		s.end(ReasonDisconnected, nil)
+	}
+	s.run(current, func() {
+		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
+		m.work.Done()
+	})
+}
+
+// resume continues a session. All failures look the same, so that nothing can be learned from them.
+func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
+	failed := &Error{CodeResumeFailed, "The session has ended. Connect again to start a new one."}
+	m.mu.Lock()
+	s := m.sessions[f.SessionID]
+	m.mu.Unlock()
+	if s == nil || !s.mayResume(b.Owner(), f.Token) {
+		k.fail(failed)
+		return
+	}
+	if err := authorize(k.ctx, b, s.info.ClientID); err != nil && !isCheckFailure(err) {
+		k.fail(failed)
+		return
+	}
+	if !s.resume(k, b, f.Token, f.Received) {
+		k.fail(failed)
+	}
+}
+
+// explain turns any error into one for the browser.
+func (m *Manager) explain(clientID string, err error) *Error {
+	var known *Error
+	if errors.As(err, &known) {
+		return known
+	}
+	m.log.Errorf("client %q: opening a session: %v", clientID, err)
+	return &Error{CodeInternal, "Something went wrong on the server. Try again."}
+}
+
+func (m *Manager) reserve(owner Owner) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.perUser[owner] >= m.o.MaxPerUser {
+		return false
+	}
+	m.perUser[owner]++
+	return true
+}
+
+func (m *Manager) giveBack(owner Owner) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.perUser[owner]--; m.perUser[owner] <= 0 {
+		delete(m.perUser, owner)
+	}
+}
+
+func (m *Manager) add(s *session) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	m.sessions[s.info.SessionID] = s
+	return true
+}
+
+func (m *Manager) forget(s *session) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, s.info.SessionID)
+}
+
+// Close ends every session with server_stopping, and refuses new ones. It returns when all have
+// ended, or after a few seconds.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	sessions := make([]*session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		sessions = append(sessions, s)
+	}
+	sockets := make([]*socket, 0, len(m.sockets))
+	for k := range m.sockets {
+		sockets = append(sockets, k)
+	}
+	m.mu.Unlock()
+
+	for _, s := range sessions {
+		s.end(ReasonServerStopping, nil)
+	}
+	for _, k := range sockets {
+		k.finish(newExit(ReasonServerStopping, nil))
+	}
+	m.cancel()
+
+	over := make(chan struct{})
+	go func() {
+		m.work.Wait()
+		close(over)
+	}()
+	select {
+	case <-over:
+		return
+	case <-time.After(closeGrace):
+	}
+	for _, k := range sockets {
+		k.kill()
+	}
+	select {
+	case <-over:
+	case <-time.After(closeLimit - closeGrace):
+		m.log.Errorf("some sessions did not end in time")
+	}
+}
