@@ -173,6 +173,9 @@ func (a *terminalAPI) prepare(user string, o remotesession.Open) (*remotesession
 	if o.ClientID == "" {
 		o.ClientID = "c1"
 	}
+	if o.Kind == "" {
+		o.Kind = remotesession.KindSSH
+	}
 	return a.backend(user).Prepare(storageTestCtx(), o)
 }
 

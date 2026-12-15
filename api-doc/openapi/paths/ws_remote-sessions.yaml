@@ -53,7 +53,8 @@ get:
       * `host_key_changed` shows the fingerprints of the machine's certificate.
       * `resume` signs in again with the same user, and starts with an empty screen: `offset` is the number of the next
         byte, and `received` is ignored. If the machine can't be reached then, the `error` is that of `open`, and the
-        token can be used again within the 5 minutes.
+        token can be used again within the 5 minutes. If the saved credential was changed or deleted, or can't be used
+        by the user any more, the `error` is `credential_not_found`, and the session ends.
 
     Needs the `tunnels` permission and access to the client. Saving a credential and accepting a changed host key need
     the `vault` permission. The start and end of a session are written to the audit log.
