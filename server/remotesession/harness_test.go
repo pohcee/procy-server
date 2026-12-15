@@ -539,7 +539,7 @@ func (b *fakeBackend) Prepare(ctx context.Context, o Open) (*Plan, error) {
 	return &p, nil
 }
 
-func (b *fakeBackend) Dial(ctx context.Context, _ string, _ Target) (io.ReadWriteCloser, error) {
+func (b *fakeBackend) Dial(ctx context.Context, _, _ string, _ Target) (io.ReadWriteCloser, error) {
 	if b.dial != nil {
 		return b.dial(ctx)
 	}
@@ -558,11 +558,14 @@ func (b *fakeBackend) KnownHost(context.Context, string, Target) (string, string
 	return b.fingerprint, b.algorithm, nil
 }
 
-func (b *fakeBackend) TrustHost(_ context.Context, _ string, _ Target, key ssh.PublicKey, old string) error {
+func (b *fakeBackend) TrustHost(_ context.Context, _ string, _ Target, key HostKey, old string) error {
 	if b.trust != nil {
 		return b.trust
 	}
-	n := len(b.device.seen())
+	n := 0
+	if b.device != nil {
+		n = len(b.device.seen())
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if old != b.fingerprint {
@@ -570,17 +573,17 @@ func (b *fakeBackend) TrustHost(_ context.Context, _ string, _ Target, key ssh.P
 	}
 	b.passwordsAt = n
 	b.replaced = append(b.replaced, old)
-	b.fingerprint, b.algorithm = ssh.FingerprintSHA256(key), key.Type()
+	b.fingerprint, b.algorithm = key.Fingerprint, key.Algorithm
 	return nil
 }
 
-func (b *fakeBackend) Save(_ context.Context, _ string, _ Target, username, password string) error {
+func (b *fakeBackend) Save(_ context.Context, _, _ string, _ Target, used SignIn) error {
 	if b.saveErr != nil {
 		return b.saveErr
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.saved = append(b.saved, saved{username, password})
+	b.saved = append(b.saved, saved{used.Username, used.Password})
 	return nil
 }
 

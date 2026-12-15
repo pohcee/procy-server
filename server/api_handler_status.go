@@ -58,6 +58,7 @@ func (al *APIListener) handleGetStatus(w http.ResponseWriter, req *http.Request)
 // requestCapabilities returns statusCapabilities with those that depend on the requesting user.
 func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capabilities {
 	c := al.statusCapabilities()
+	c.RemoteDesktop = al.guacd != nil && al.guacd.Available(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
 	return c
 }

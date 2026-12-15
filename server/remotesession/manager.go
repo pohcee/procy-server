@@ -1,5 +1,5 @@
-// Package remotesession runs terminals on devices for browsers: it signs in to the SSH server of a
-// device, and connects the shell to a websocket that may drop and come back.
+// Package remotesession runs terminals and remote desktops on devices for browsers: it signs in to the
+// SSH or RDP server of a device, and connects the shell or screen to a websocket that may drop and come back.
 //
 // It knows nothing of users, credentials or how a device is reached. All of that is behind Backend.
 package remotesession
@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -26,8 +26,11 @@ const (
 	DefaultAuthorizeEvery = 30 * time.Second
 	DefaultMaxPerUser     = 10
 	DefaultBufferBytes    = 1 << 20
+	DefaultMaxDesktops    = 10
 
 	minBufferBytes = 4 << 10
+	// A desktop is redrawn after a drop, so this isn't history: a quarter of it may be under way to the browser.
+	desktopBufferBytes = 2 << 20
 )
 
 // How long Close waits for browsers to be told, and then for the rest.
@@ -63,11 +66,16 @@ type SignIn struct {
 	PrivateKey   []byte
 	Passphrase   string
 	FirstCommand string // typed into the new shell
+
+	// For desktops. The domain, if any, is in Username: DOMAIN\user.
+	Keyboard   string // wins over the person's; may be empty
+	Console    bool
+	RequireNLA bool // never send the password to a server without network level authentication
 }
 
 // Plan is what to connect to and how.
 type Plan struct {
-	Target      Target // 127.0.0.1:22 where empty
+	Target      Target // 127.0.0.1, and 22 or 3389, where empty
 	SignIns     []SignIn
 	AskUsername string // suggested if the person is asked
 	AskReason   string // why, if no sign-in was refused: AskNoneSaved (default) or AskVaultLocked
@@ -75,7 +83,19 @@ type Plan struct {
 	Explicit         bool
 	CanSave          bool
 	CanAcceptHostKey bool
+	RequireNLA       bool // of a sign-in that the person types
 }
+
+// HostKey is what a machine proves its identity with: the host key of an SSH server, or the certificate
+// of an RDP server.
+type HostKey struct {
+	Algorithm   string // ssh.PublicKey.Type, or CertificateAlgorithm
+	Fingerprint string // ssh.FingerprintSHA256, or remotedesktop.Identity.Fingerprint
+	Key         []byte // ssh.PublicKey.Marshal, or the certificate (DER)
+}
+
+// CertificateAlgorithm is the HostKey.Algorithm of certificates.
+const CertificateAlgorithm = "x509"
 
 // Info describes a session for the audit log. It holds no secrets.
 type Info struct {
@@ -100,16 +120,15 @@ type Backend interface {
 	Prepare(ctx context.Context, req Open) (*Plan, error)
 	// Dial connects to the target through the device. The connection lives until ctx ends, or until it
 	// is closed. Dial must return when ctx ends.
-	Dial(ctx context.Context, clientID string, t Target) (io.ReadWriteCloser, error)
-	// KnownHost returns the remembered host key, or an empty fingerprint. The fingerprint is that of
-	// ssh.FingerprintSHA256, the algorithm that of ssh.PublicKey.Type.
+	Dial(ctx context.Context, clientID, kind string, t Target) (io.ReadWriteCloser, error)
+	// KnownHost returns the HostKey.Fingerprint and Algorithm of the remembered key, or an empty fingerprint.
 	KnownHost(ctx context.Context, clientID string, t Target) (fingerprint, algorithm string, err error)
 	// TrustHost remembers a host key in place of the one with the fingerprint old ("" for the first one).
 	// It is called before anything secret is sent, and an error stops the connection. If another key than
 	// old is remembered by now, it changes nothing and returns ErrOtherHostKey.
-	TrustHost(ctx context.Context, clientID string, t Target, key ssh.PublicKey, old string) error
+	TrustHost(ctx context.Context, clientID string, t Target, key HostKey, old string) error
 	// Save stores a sign-in that has just worked.
-	Save(ctx context.Context, clientID string, t Target, username, password string) error
+	Save(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
@@ -129,6 +148,9 @@ type Options struct {
 	MaxPerUser     int // sessions, with those being signed in and those waiting to be resumed
 	BufferBytes    int // output kept per session
 	Log            *logger.Logger
+
+	Guacd       *remotedesktop.Guacd // opens desktops; nil if this server has none
+	MaxDesktops int                  // of all users, counted like MaxPerUser
 }
 
 // Manager holds all sessions of this process.
@@ -144,6 +166,7 @@ type Manager struct {
 	sockets  map[*socket]struct{}
 	sessions map[string]*session
 	perUser  map[Owner]int
+	desktops int
 }
 
 // New returns a Manager without sessions.
@@ -154,6 +177,7 @@ func New(o Options) *Manager {
 	orDefault(&o.AuthorizeEvery, DefaultAuthorizeEvery)
 	orDefault(&o.MaxPerUser, DefaultMaxPerUser)
 	orDefault(&o.BufferBytes, DefaultBufferBytes)
+	orDefault(&o.MaxDesktops, DefaultMaxDesktops)
 	o.BufferBytes = max(o.BufferBytes, minBufferBytes)
 	if o.Log == nil {
 		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError) // writes nowhere
@@ -213,7 +237,7 @@ func (m *Manager) first(k *socket, b Backend, f clientFrame) {
 		k.setSize(to)
 	}
 	switch {
-	case f.Type == "open" && f.ClientID != "" && len(f.ClientID) <= maxClientID && f.Kind == KindSSH && f.Port >= 0 && f.Port <= 65535:
+	case f.Type == "open" && f.ClientID != "" && len(f.ClientID) <= maxClientID && (f.Kind == KindSSH || f.Kind == KindRDP) && f.Port >= 0 && f.Port <= 65535:
 		m.work.Go(func() { m.open(k, b, f.Open) })
 	case f.Type == "resume" && f.Received >= 0:
 		m.work.Go(func() { m.resume(k, b, f) })
@@ -225,21 +249,25 @@ func (m *Manager) first(k *socket, b Backend, f clientFrame) {
 // open signs in and starts a session.
 func (m *Manager) open(k *socket, b Backend, o Open) {
 	owner := b.Owner()
-	if !m.reserve(owner) {
-		k.fail(&Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."})
+	if o.Kind == KindRDP && m.o.Guacd == nil {
+		k.fail(errDesktopUnavailable())
+		return
+	}
+	if err := m.reserve(owner, o.Kind); err != nil {
+		k.fail(err)
 		return
 	}
 	f := &flow{m: m, k: k, b: b, open: o}
 	s, err := f.run()
 	if err != nil {
-		m.giveBack(owner)
+		m.giveBack(owner, o.Kind)
 		if k.ctx.Err() == nil {
 			k.fail(m.explain(o.ClientID, err))
 		}
 		return
 	}
 
-	s.release = func() { m.giveBack(owner) }
+	s.release = func() { m.giveBack(owner, o.Kind) }
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,
 		s.info.Target, s.info.ClientID, s.info.Username)
 	b.Started(s.info)
@@ -258,7 +286,7 @@ func (m *Manager) open(k *socket, b Backend, o Open) {
 
 // resume continues a session. All failures look the same, so that nothing can be learned from them.
 func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
-	failed := &Error{CodeResumeFailed, "The session has ended. Connect again to start a new one."}
+	failed := errResumeFailed()
 	m.mu.Lock()
 	s := m.sessions[f.SessionID]
 	m.mu.Unlock()
@@ -270,9 +298,19 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 		k.fail(failed)
 		return
 	}
+	if s.desktop != nil {
+		if err := s.reconnect(k, b, f); err != nil && k.ctx.Err() == nil {
+			k.fail(m.explain(s.info.ClientID, err))
+		}
+		return
+	}
 	if !s.resume(k, b, f.Token, f.Received) {
 		k.fail(failed)
 	}
+}
+
+func errResumeFailed() *Error {
+	return &Error{CodeResumeFailed, "The session has ended. Connect again to start a new one."}
 }
 
 // explain turns any error into one for the browser.
@@ -285,19 +323,28 @@ func (m *Manager) explain(clientID string, err error) *Error {
 	return &Error{CodeInternal, "Something went wrong on the server. Try again."}
 }
 
-func (m *Manager) reserve(owner Owner) bool {
+func (m *Manager) reserve(owner Owner, kind string) *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.perUser[owner] >= m.o.MaxPerUser {
-		return false
+		return &Error{CodeTooManySessions, "You have too many open sessions. Close one, and try again."}
+	}
+	if kind == KindRDP {
+		if m.desktops >= m.o.MaxDesktops {
+			return &Error{CodeServerBusy, "The server is busy: it has as many remote desktops open as it can serve. Try again later."}
+		}
+		m.desktops++
 	}
 	m.perUser[owner]++
-	return true
+	return nil
 }
 
-func (m *Manager) giveBack(owner Owner) {
+func (m *Manager) giveBack(owner Owner, kind string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if kind == KindRDP {
+		m.desktops--
+	}
 	if m.perUser[owner]--; m.perUser[owner] <= 0 {
 		delete(m.perUser, owner)
 	}

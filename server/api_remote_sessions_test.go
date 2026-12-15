@@ -27,8 +27,10 @@ import (
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/remotedesktop/rdtest"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/files"
@@ -149,8 +151,8 @@ type terminalAPI struct {
 	server *httptest.Server
 }
 
-func newTerminalAPI(t *testing.T) *terminalAPI {
-	a := newCredentialsAPI(t)
+func newTerminalAPI(t *testing.T, change ...func(*chconfig.Config)) *terminalAPI {
+	a := newCredentialsAPI(t, change...)
 	d := &dialingDispatcher{}
 	a.al.dispatcher = d
 	a.initVault()
@@ -503,15 +505,15 @@ func TestTerminalWebsocketPermissions(t *testing.T) {
 }
 
 func TestTerminalStreamErrors(t *testing.T) {
-	target := targetOf("", 0)
+	target := targetOf(remotesession.KindSSH, "", 0)
 	for err, code := range map[error]string{
 		dispatch.ErrClientNotConnected: remotesession.CodeDeviceOffline, dispatch.ErrTargetNotAllowed: remotesession.CodeTargetNotAllowed,
 		dispatch.ErrTargetUnreachable: remotesession.CodeTargetUnreachable, dispatch.ErrStreamUnsupported: remotesession.CodeServerUpdating,
 	} {
-		requireCode(t, code, streamError(fmt.Errorf("wrapped: %w", err), target))
+		requireCode(t, code, streamError(fmt.Errorf("wrapped: %w", err), remotesession.KindSSH, target))
 	}
 	other := errors.New("other")
-	assert.Equal(t, other, streamError(other, target))
+	assert.Equal(t, other, streamError(other, remotesession.KindSSH, target))
 }
 
 func TestTerminalChangedHostKeyAndSave(t *testing.T) {
@@ -571,8 +573,9 @@ func TestTerminalSaveKeepsTheCredential(t *testing.T) {
 	c := a.create("vault", "c1", credentials.Input{Type: credentials.TypeSSH, Username: "u", Label: "L", RequiredGroup: "vault",
 		Settings: credentials.Settings{FirstCommand: "top"}})
 	b := a.backend("vault-tunnels")
-	require.NoError(t, b.Save(ctx, "c1", targetOf("", 0), "u", "new-pw"))
-	require.NoError(t, b.Save(ctx, "c1", targetOf("10.0.0.5", 2222), "u", "pw-there"))
+	const kind = remotesession.KindSSH
+	require.NoError(t, b.Save(ctx, "c1", kind, targetOf(kind, "", 0), remotesession.SignIn{Username: "u", Password: "new-pw"}))
+	require.NoError(t, b.Save(ctx, "c1", kind, targetOf(kind, "10.0.0.5", 2222), remotesession.SignIn{Username: "u", Password: "pw-there"}))
 	u, err := a.users.GetByUsername(ctx, "vault-tunnels")
 	require.NoError(t, err)
 	got, secret, err := a.al.credentials.Use(ctx, "c1", c.ID, u)
@@ -591,7 +594,7 @@ func TestTerminalSaveKeepsTheCredential(t *testing.T) {
 		assert.NotContains(t, e.Request+e.Response, "new-pw")
 	}
 
-	requireCode(t, remotesession.CodeBadRequest, a.backend("tunnels").Save(ctx, "c1", targetOf("", 0), "u", "x"))
+	requireCode(t, remotesession.CodeBadRequest, a.backend("tunnels").Save(ctx, "c1", kind, targetOf(kind, "", 0), remotesession.SignIn{Username: "u", Password: "x"}))
 }
 
 func (a *terminalAPI) login(user string) (token string, id int64) {
@@ -751,6 +754,8 @@ func TestTerminalEndToEnd(t *testing.T) {
 	config.Server.URL = []string{"http://" + config.Server.ListenAddress}
 	config.Server.UsedPortsRaw = []string{"20000-30000"}
 	config.Server.Auth = "client:a-long-client-secret"
+	guacd, desktop := rdtest.NewGuacd(t), rdtest.NewMachine(t, "Desk-1")
+	config.RemoteDesktop.GuacdAddress = guacd.Address()
 	mLog := logger.NewMemLogger()
 	require.NoError(t, config.ParseAndValidate(&mLog))
 	s, err := NewServer(context.Background(), config, &ServerOpts{FilesAPI: files.NewFileSystem()})
@@ -827,9 +832,19 @@ func TestTerminalEndToEnd(t *testing.T) {
 	p3.send(o)
 	assert.Equal(t, "target_unreachable", p3.next("", "error")["code"])
 
+	// a desktop, through the same client
+	p5, _ := dialPage(t, base, "admin", "")
+	p5.send(map[string]any{"type": "open", "client_id": "c1", "kind": "rdp", "port": desktop.Port(), "username": "ann",
+		"password": "Desk-1", "security": "nla", "desktop": map[string]any{"width": 1024, "height": 768}})
+	p5.next("", "ready")
+	p5.next("4.sync,1.1,1.1;")
+	assert.Contains(t, p5.out, "4.size,1.0,4.1024,3.768;")
+	assert.Equal(t, []string{`\ann Desk-1 en-us-qwerty`}, desktop.Received())
+
 	// the device goes away
 	stopClient()
 	c.Close()
+	assert.Equal(t, "connection_lost", p5.next("", "exit")["reason"], "it looks the same as a machine that closes the connection")
 	assert.Equal(t, "device_offline", p2.next("", "exit")["reason"])
 	p4, _ := dialPage(t, base, "admin", "")
 	p4.send(openC1())

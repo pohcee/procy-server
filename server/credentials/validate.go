@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/remotedesktop"
 )
 
 // Limits of the fields, in bytes.
@@ -90,6 +92,9 @@ func (s Settings) clean(t Type) (Settings, error) {
 	if s.Port < 0 || s.Port > 65535 {
 		return s, badRequest("settings.port must be between 1 and 65535, or 0 for the default")
 	}
+	if err := s.checkRDP(t); err != nil {
+		return s, err
+	}
 	s.FirstCommand = strings.TrimSpace(strings.ReplaceAll(s.FirstCommand, "\r\n", "\n"))
 	if s.FirstCommand == "" {
 		return s, nil
@@ -104,4 +109,17 @@ func (s Settings) clean(t Type) (Settings, error) {
 		return s, badRequest("settings.first_command must not contain control characters")
 	}
 	return s, nil
+}
+
+// checkRDP checks the settings that only remote desktops have.
+func (s Settings) checkRDP(t Type) error {
+	switch {
+	case t != TypeRDP && (s.Security != "" || s.Keyboard != "" || s.Console):
+		return badRequest("settings.security, settings.keyboard and settings.console are only for type rdp")
+	case s.Security != "" && s.Security != SecurityNLA && s.Security != SecurityTLS:
+		return badRequest(`settings.security must be "nla", "tls" or empty`)
+	case s.Keyboard != "" && !slices.Contains(remotedesktop.Keyboards, s.Keyboard):
+		return badRequest("settings.keyboard must be one of %s, or empty", strings.Join(remotedesktop.Keyboards, ", "))
+	}
+	return nil
 }

@@ -8,18 +8,19 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/knownhosts"
+	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
@@ -41,10 +42,18 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 		return
 	}
 	al.knownHosts = repos.KnownHosts
+	desktops := al.config.RemoteDesktop
+	if desktops.GuacdAddress != "" {
+		al.guacd = remotedesktop.New(remotedesktop.Config{
+			Address: desktops.GuacdAddress, BridgeHost: desktops.BridgeAddress, BridgePorts: desktops.ParsedBridgePorts, Log: al.Logger,
+		})
+	}
 	al.remoteSessions = remotesession.New(remotesession.Options{
 		IdleAfter:    al.config.Server.RemoteSessionIdleTimeout,
 		NoInputAfter: al.config.Server.RemoteSessionInputTimeout,
 		Log:          al.Logger,
+		Guacd:        al.guacd,
+		MaxDesktops:  desktops.MaxSessions,
 	})
 	context.AfterFunc(ctx, al.remoteSessions.Close)
 }
@@ -256,26 +265,62 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
 	switch {
 	case o.CredentialID != 0:
-		err = b.planCredential(ctx, p, o, u)
+		err = b.planCredential(ctx, p, o, u, client)
 	case o.Username != "" || o.Password != "":
 		if o.Username == "" {
 			return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "The username is missing."}
 		}
 		p.Explicit = true
-		p.Target = targetOf(o.Host, o.Port)
+		p.Target = targetOf(o.Kind, o.Host, o.Port)
 		p.SignIns = []remotesession.SignIn{{Username: o.Username, Password: o.Password}}
 	default:
-		err = b.planSaved(ctx, p, o, u, mayVault)
+		err = b.planSaved(ctx, p, o, u, client, mayVault)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if o.Kind == remotesession.KindRDP {
+		p.RequireNLA = requireNLA(o.Security, client, p.Target)
+		if p.Explicit && o.CredentialID == 0 {
+			p.SignIns[0].RequireNLA = p.RequireNLA
+		}
+	}
 	return p, nil
 }
 
-// targetOf returns the address a terminal connects to, written as credentials.Credential.Address writes it.
-func targetOf(host string, port int) remotesession.Target {
-	return addressOf(credentials.Credential{Type: credentials.TypeSSH, Settings: credentials.Settings{Host: host, Port: port}})
+// credentialType returns the type of the credentials for a kind of session.
+func credentialType(kind string) credentials.Type {
+	if kind == remotesession.KindRDP {
+		return credentials.TypeRDP
+	}
+	return credentials.TypeSSH
+}
+
+// targetOf returns the address a session connects to, written as credentials.Credential.Address writes it.
+func targetOf(kind, host string, port int) remotesession.Target {
+	return addressOf(credentials.Credential{Type: credentialType(kind), Settings: credentials.Settings{Host: host, Port: port}})
+}
+
+// requireNLA decides whether a desktop gets a password only with network level authentication. security is the choice
+// for this sign-in (credentials.Settings.Security). Without one it is needed, except on a device that is known not to
+// run Windows: xrdp doesn't have it.
+func requireNLA(security string, client *clientdata.Client, t remotesession.Target) bool {
+	switch security {
+	case credentials.SecurityNLA:
+		return true
+	case credentials.SecurityTLS:
+		return false
+	}
+	kernel := client.GetOSKernel()
+	return t.Host != credentials.DeviceHost || kernel == "" || kernel == "windows"
+}
+
+// accountName is how a session shows a user, and takes one that a person types: DOMAIN\user with a domain.
+func accountName(domain, username string) string {
+	if domain == "" {
+		return username
+	}
+	return domain + `\` + username
 }
 
 func addressOf(c credentials.Credential) remotesession.Target {
@@ -284,19 +329,19 @@ func addressOf(c credentials.Credential) remotesession.Target {
 }
 
 // planCredential signs in with one saved credential, at its own address only.
-func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User) error {
+func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, client *clientdata.Client) error {
 	list, err := b.al.credentials.List(ctx, o.ClientID, u)
 	if err != nil {
 		return err
 	}
 	for _, c := range list {
-		if c.ID != o.CredentialID || c.Type != credentials.TypeSSH {
+		if c.ID != o.CredentialID || c.Type != credentialType(o.Kind) {
 			continue
 		}
 		p.Target = addressOf(c)
 		wanted := p.Target
 		if o.Host != "" {
-			wanted.Host = targetOf(o.Host, 0).Host
+			wanted.Host = targetOf(o.Kind, o.Host, 0).Host
 		}
 		if o.Port != 0 {
 			wanted.Port = o.Port
@@ -306,21 +351,21 @@ func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesess
 				Message: "This credential is saved for " + p.Target.String() + ", and is never sent to another address."}
 		}
 		p.Explicit = true
-		return b.addCredential(ctx, p, c, u)
+		return b.addCredential(ctx, p, c, u, client)
 	}
 	return errCredentialNotFound()
 }
 
 // planSaved chooses the target, and the sign-ins saved for it.
-func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, mayVault bool) error {
+func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, client *clientdata.Client, mayVault bool) error {
 	list, err := b.al.credentials.List(ctx, o.ClientID, u) // the default first
 	if err != nil {
 		return err
 	}
-	p.Target = targetOf(o.Host, o.Port)
+	p.Target = targetOf(o.Kind, o.Host, o.Port)
 	chosen := o.Host != "" || o.Port != 0
 	for _, c := range list {
-		if c.Type != credentials.TypeSSH {
+		if c.Type != credentialType(o.Kind) {
 			continue
 		}
 		if !chosen {
@@ -329,11 +374,11 @@ func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.P
 		if addressOf(c) != p.Target || len(p.SignIns) == maxSavedSignIns {
 			continue
 		}
-		if err := b.addCredential(ctx, p, c, u); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+		if err := b.addCredential(ctx, p, c, u, client); err != nil && !errors.Is(err, credentials.ErrNotFound) {
 			return err
 		}
 	}
-	if len(p.SignIns) > 0 || p.Target != targetOf("", 0) {
+	if len(p.SignIns) > 0 || p.Target != targetOf(remotesession.KindSSH, "", 0) { // the old entries are for SSH
 		return nil
 	}
 	username, password, found, err := b.al.credentials.Legacy(ctx, o.ClientID, u, mayVault)
@@ -349,17 +394,17 @@ func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.P
 }
 
 // addCredential adds a saved credential to p. If its secret can't be read, the person is asked for the password.
-func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesession.Plan, c credentials.Credential, u *users.User) error {
+func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesession.Plan, c credentials.Credential, u *users.User, client *clientdata.Client) error {
 	used, secret, err := b.al.credentials.Use(ctx, c.ClientID, c.ID, u)
 	switch {
 	case err == nil:
 		if addressOf(*used) != p.Target { // changed since it was listed
 			return errCredentialNotFound()
 		}
-		p.SignIns = append(p.SignIns, remotesession.SignIn{
-			CredentialID: used.ID, Label: used.Label, Username: used.Username, Password: secret.Password,
-			PrivateKey: secret.PrivateKey, Passphrase: secret.Passphrase, FirstCommand: used.Settings.FirstCommand,
-		})
+		si := signInOf(*used, client)
+		si.CredentialID, si.Label = used.ID, used.Label
+		si.Password, si.PrivateKey, si.Passphrase = secret.Password, secret.PrivateKey, secret.Passphrase
+		p.SignIns = append(p.SignIns, si)
 		return nil
 	case errors.Is(err, credentials.ErrNotFound):
 		return errCredentialNotFound()
@@ -370,8 +415,18 @@ func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesessi
 	default:
 		b.al.Errorf("client %q: the secret of credential %d can't be read: %v", c.ClientID, c.ID, err)
 	}
-	p.SignIns = append(p.SignIns, remotesession.SignIn{Username: c.Username, FirstCommand: c.Settings.FirstCommand})
+	p.SignIns = append(p.SignIns, signInOf(c, client))
 	return nil
+}
+
+// signInOf returns what a credential says besides its secret.
+func signInOf(c credentials.Credential, client *clientdata.Client) remotesession.SignIn {
+	si := remotesession.SignIn{Username: accountName(c.Domain, c.Username), FirstCommand: c.Settings.FirstCommand}
+	if c.Type == credentials.TypeRDP {
+		si.Keyboard, si.Console = c.Settings.Keyboard, c.Settings.Console
+		si.RequireNLA = requireNLA(c.Settings.Security, client, addressOf(c))
+	}
+	return si
 }
 
 func errDeviceOffline() *remotesession.Error {
@@ -382,32 +437,33 @@ func errCredentialNotFound() *remotesession.Error {
 	return &remotesession.Error{Code: remotesession.CodeCredentialNotFound, Message: "The saved credential doesn't exist anymore, or you can't use it."}
 }
 
-func (b *remoteSessionBackend) Dial(ctx context.Context, clientID string, t remotesession.Target) (io.ReadWriteCloser, error) {
+func (b *remoteSessionBackend) Dial(ctx context.Context, clientID, kind string, t remotesession.Target) (io.ReadWriteCloser, error) {
 	s, err := b.al.dispatcher.OpenStream(ctx, clientID, dispatch.StreamRequest{
-		Host: t.Host, Port: t.Port, Scheme: "ssh", SourceIP: b.remoteIP, SourcePort: b.remotePort,
+		Host: t.Host, Port: t.Port, Scheme: kind, SourceIP: b.remoteIP, SourcePort: b.remotePort,
 	})
 	if err != nil {
-		return nil, streamError(err, t)
+		return nil, streamError(err, kind, t)
 	}
-	return &remoteSessionStream{ReadWriteCloser: s, target: t}, nil
+	return &remoteSessionStream{ReadWriteCloser: s, kind: kind, target: t}, nil
 }
 
 // remoteSessionStream explains the errors that a device stream reports only when it is read.
 type remoteSessionStream struct {
 	io.ReadWriteCloser
+	kind   string
 	target remotesession.Target
 }
 
 func (s *remoteSessionStream) Read(p []byte) (int, error) {
 	n, err := s.ReadWriteCloser.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
-		err = streamError(err, s.target)
+		err = streamError(err, s.kind, s.target)
 	}
 	return n, err
 }
 
 // streamError returns the error the browser is told for one of a device stream; others are returned as they are.
-func streamError(err error, t remotesession.Target) error {
+func streamError(err error, kind string, t remotesession.Target) error {
 	var refused errors2.APIError
 	switch {
 	case errors.Is(err, dispatch.ErrClientNotConnected):
@@ -416,8 +472,11 @@ func streamError(err error, t remotesession.Target) error {
 		return &remotesession.Error{Code: remotesession.CodeTargetNotAllowed,
 			Message: "The device doesn't allow connections to " + t.String() + " (tunnel_allowed in its configuration)."}
 	case errors.Is(err, dispatch.ErrTargetUnreachable):
-		return &remotesession.Error{Code: remotesession.CodeTargetUnreachable,
-			Message: "The device can't reach " + t.String() + ". Check that an SSH server is running there."}
+		hint := "Check that an SSH server is running there."
+		if kind == remotesession.KindRDP {
+			hint = "Check that Remote Desktop is turned on there (Windows Home doesn't have it), or that xrdp is running."
+		}
+		return &remotesession.Error{Code: remotesession.CodeTargetUnreachable, Message: "The device can't reach " + t.String() + ". " + hint}
 	case errors.Is(err, dispatch.ErrStreamUnsupported):
 		return &remotesession.Error{Code: remotesession.CodeServerUpdating, Message: "The server is being updated. Try again in a few minutes."}
 	case errors.As(err, &refused) && refused.HTTPStatus < 500:
@@ -434,15 +493,14 @@ func (b *remoteSessionBackend) KnownHost(ctx context.Context, clientID string, t
 	return k.Fingerprint, k.Algorithm, nil
 }
 
-func (b *remoteSessionBackend) TrustHost(ctx context.Context, clientID string, t remotesession.Target, key ssh.PublicKey, old string) error {
+func (b *remoteSessionBackend) TrustHost(ctx context.Context, clientID string, t remotesession.Target, key remotesession.HostKey, old string) error {
 	if old != "" {
 		if err := b.requireVault(ctx); err != nil {
 			return err
 		}
 	}
-	fingerprint := ssh.FingerprintSHA256(key)
 	err := b.al.knownHosts.Put(ctx, clientID, t.Host, t.Port, knownhosts.Key{
-		Algorithm: key.Type(), Fingerprint: fingerprint, PublicKey: key.Marshal(),
+		Algorithm: key.Algorithm, Fingerprint: key.Fingerprint, PublicKey: key.Key,
 		AddedBy: b.owner.Username, AddedAt: time.Now().UTC().Truncate(time.Second),
 	}, old)
 	if errors.Is(err, knownhosts.ErrChanged) {
@@ -453,7 +511,7 @@ func (b *remoteSessionBackend) TrustHost(ctx context.Context, clientID string, t
 	}
 	if old != "" {
 		b.audit(auditlog.ApplicationClientRemoteSession, auditlog.ActionUpdate, clientID).
-			WithRequest(map[string]any{"host": t.Host, "port": t.Port, "old_host_key": old, "new_host_key": fingerprint}).
+			WithRequest(map[string]any{"host": t.Host, "port": t.Port, "old_host_key": old, "new_host_key": key.Fingerprint}).
 			Save()
 	}
 	return nil
@@ -473,8 +531,8 @@ func (b *remoteSessionBackend) requireVault(ctx context.Context) error {
 }
 
 // Save keeps a password that worked: in the credential of the same user and address if there is one that has no key,
-// otherwise in a new one.
-func (b *remoteSessionBackend) Save(ctx context.Context, clientID string, t remotesession.Target, username, password string) error {
+// otherwise in a new one. A credential that insists on network level authentication isn't changed to one that doesn't.
+func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, t remotesession.Target, used remotesession.SignIn) error {
 	if err := b.requireVault(ctx); err != nil {
 		return err
 	}
@@ -486,22 +544,38 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID string, t remo
 	if err != nil {
 		return err
 	}
-	in := credentials.Input{Type: credentials.TypeSSH, Username: username}
+	client, err := b.al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		return errDeviceOffline()
+	}
+	in := credentials.Input{Type: credentialType(kind), Username: used.Username}
+	if in.Type == credentials.TypeRDP {
+		if domain, username, ok := strings.Cut(used.Username, `\`); ok {
+			in.Domain, in.Username = domain, username
+		}
+		if !used.RequireNLA && requireNLA("", client, t) {
+			in.Settings.Security = credentials.SecurityTLS
+		}
+	}
 	if t.Host != credentials.DeviceHost {
 		in.Settings.Host = t.Host
 	}
-	if t.Port != targetOf("", 0).Port {
+	if t.Port != targetOf(kind, "", 0).Port {
 		in.Settings.Port = t.Port
 	}
 	var id int64
 	for _, c := range list {
-		if c.Type == credentials.TypeSSH && c.Username == username && addressOf(c) == t && c.SecretKind != credentials.SecretPrivateKey {
+		if c.Type == in.Type && c.Username == in.Username && strings.EqualFold(c.Domain, in.Domain) && addressOf(c) == t &&
+			c.SecretKind != credentials.SecretPrivateKey && signInOf(c, client).RequireNLA == used.RequireNLA {
 			id = c.ID
 			in.Domain, in.Label, in.Default, in.RequiredGroup, in.Settings = c.Domain, c.Label, c.Default, c.RequiredGroup, c.Settings
 			break
 		}
 	}
-	in.SecretKind, in.Password = credentials.SecretPassword, password
+	in.SecretKind, in.Password = credentials.SecretPassword, used.Password
 	var saved *credentials.Credential
 	action := auditlog.ActionUpdate
 	if id != 0 {

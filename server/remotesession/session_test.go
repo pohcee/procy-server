@@ -570,7 +570,7 @@ func TestDeviceGoesAway(t *testing.T) {
 		silent := make(chan struct{})
 		s.backend.dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
 			s.backend.dial = nil
-			c, err := s.backend.Dial(ctx, "", Target{})
+			c, err := s.backend.Dial(ctx, "", KindSSH, Target{})
 			return &mutedConn{c, silent}, err
 		}
 		p, _ := s.open()
@@ -625,7 +625,7 @@ func TestGarbage(t *testing.T) {
 		"wrong type":   []byte(`{"type":"open","client_id":5}`),
 		"unknown":      []byte(`{"type":"dance"}`),
 		"no client":    []byte(`{"type":"open","kind":"ssh"}`),
-		"unknown kind": []byte(`{"type":"open","kind":"rdp","client_id":"c"}`),
+		"unknown kind": []byte(`{"type":"open","kind":"vnc","client_id":"c"}`),
 		"long client":  []byte(`{"type":"open","kind":"ssh","client_id":"` + strings.Repeat("c", 300) + `"}`),
 		"wrong port":   []byte(`{"type":"open","kind":"ssh","client_id":"c","port":70000}`),
 		"negative":     []byte(`{"type":"resume","session_id":"a","token":"b","received":-1}`),

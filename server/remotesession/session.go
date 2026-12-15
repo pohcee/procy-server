@@ -29,7 +29,7 @@ var errEnded = errors.New("the session has ended")
 
 type tokenHash [sha256.Size]byte
 
-// session is one shell on a device. It outlives its websockets. Of those, at most one is attached:
+// session is one shell or desktop on a device. It outlives its websockets. Of those, at most one is attached:
 // it gets the output, in order, from pos on, and only its input counts.
 //
 // While a socket is attached, the device has to wait for the browser, so that output that hasn't
@@ -46,7 +46,9 @@ type session struct {
 	stdin  io.Writer
 	conn   *streamConn
 	ctx    context.Context // ends the connection to the device
-	cancel context.CancelFunc
+
+	desktop *desktop // instead of client, shell and conn
+	cancel  context.CancelFunc
 
 	window int // how much may be under way to the browser, and how much may wait to be sent
 
@@ -82,10 +84,14 @@ type session struct {
 
 func newSession(m *Manager, b Backend, info Info, at size) *session {
 	now := time.Now()
+	buffer := m.o.BufferBytes
+	if info.Kind == KindRDP {
+		buffer = desktopBufferBytes
+	}
 	return &session{
 		m: m, info: info, owner: b.Owner(), backend: b, release: func() {},
-		window:  max(1, m.o.BufferBytes/4),
-		ring:    newRing(m.o.BufferBytes),
+		window:  max(1, buffer/4),
+		ring:    newRing(buffer),
 		space:   make(chan struct{}, 1),
 		inReady: make(chan struct{}, 1),
 		inSpace: make(chan struct{}, 1),
@@ -104,7 +110,10 @@ func randomText(n int) string {
 
 // Write takes output of the shell. It waits for the browser if there is one, so that a program can't
 // print faster than it is shown.
-func (s *session) Write(p []byte) (int, error) {
+func (s *session) Write(p []byte) (int, error) { return s.output(p, true) }
+
+// output is Write. traffic is false for what is sent also if nothing happens.
+func (s *session) output(p []byte, traffic bool) (int, error) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	total := len(p)
@@ -121,7 +130,9 @@ func (s *session) Write(p []byte) (int, error) {
 		}
 		if room > 0 {
 			s.ring.write(p[:room])
-			s.lastTraffic = time.Now()
+			if traffic {
+				s.lastTraffic = time.Now()
+			}
 			p = p[room:]
 		}
 		s.mu.Unlock()
@@ -194,6 +205,12 @@ func (s *session) acknowledge(k *socket, off int64) {
 
 // input queues what was typed. If the device doesn't take it, it waits, and so does the browser.
 func (s *session) input(k *socket, p []byte) {
+	human := true
+	if s.desktop != nil {
+		if p, human = s.desktopInput(k, p); len(p) == 0 {
+			return
+		}
+	}
 	for {
 		s.mu.Lock()
 		if s.ended || s.att != k || s.inClosed {
@@ -203,8 +220,10 @@ func (s *session) input(k *socket, p []byte) {
 		}
 		if len(s.in)+len(p) <= maxInput {
 			s.in = append(s.in, p...)
-			s.lastInput = time.Now()
-			s.lastTraffic = s.lastInput
+			if human {
+				s.lastInput = time.Now()
+				s.lastTraffic = s.lastInput
+			}
 			s.inBlocked = false
 			s.mu.Unlock()
 			signal(s.inReady)
@@ -366,6 +385,7 @@ func (s *session) detach(k *socket) {
 	s.att = nil
 	s.inBlocked = false
 	s.detachedAt = time.Now()
+	s.dropDesktop()
 	lost := s.generation == 1 && !k.gotReady()
 	s.mu.Unlock()
 	if lost { // the browser has no token to come back with
@@ -410,12 +430,16 @@ func (s *session) end(reason string, code *int) {
 // finished is called after everything is over.
 func (s *session) run(current size, finished func()) {
 	var wg sync.WaitGroup
-	wg.Go(s.waitForShell)
 	wg.Go(s.sendInput)
-	wg.Go(func() { s.sendSize(current) })
 	wg.Go(s.keepTime)
 	wg.Go(s.keepAuthorized)
-	wg.Go(s.keepAlive)
+	if s.desktop != nil {
+		wg.Go(s.runDesktop)
+	} else {
+		wg.Go(s.waitForShell)
+		wg.Go(func() { s.sendSize(current) })
+		wg.Go(s.keepAlive)
+	}
 	go func() {
 		defer finished()
 		<-s.done

@@ -27,6 +27,12 @@ const (
 	SecretPrivateKey SecretKind = "private_key"
 )
 
+// What Settings.Security may be. Either way the machine's certificate is checked first.
+const (
+	SecurityNLA = "nla"
+	SecurityTLS = "tls" // also without network level authentication
+)
+
 // Settings are the connection settings of a credential.
 type Settings struct {
 	// Host is the machine to sign in to, reached through the device; "" is the device itself.
@@ -35,6 +41,13 @@ type Settings struct {
 	Port int `json:"port,omitempty"`
 	// FirstCommand is typed into the shell after signing in (SSH).
 	FirstCommand string `json:"first_command,omitempty"`
+	// Security is what the remote desktop must offer before the password is sent (RDP): SecurityNLA, SecurityTLS, or ""
+	// to insist on NLA unless the target is the device itself and doesn't run Windows.
+	Security string `json:"security,omitempty"`
+	// Keyboard is the layout the remote desktop is told (RDP), one of remotedesktop.Keyboards; "" is the user's own.
+	Keyboard string `json:"keyboard,omitempty"`
+	// Console connects to the machine's own screen instead of a new session, on Windows Server (RDP).
+	Console bool `json:"console,omitempty"`
 }
 
 // Value stores the settings as a JSON document.

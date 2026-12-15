@@ -369,6 +369,11 @@ func TestInvalidInput(t *testing.T) {
 			in.SecretKind, in.Passphrase, in.Password = credentials.SecretPassword, "x", secretPW
 		}),
 		"rdp with a key":           {Type: credentials.TypeRDP, Username: "x", SecretKind: credentials.SecretPrivateKey, PrivateKey: key},
+		"ssh with a security":      with(func(in *credentials.Input) { in.Settings.Security = "nla" }),
+		"ssh with a keyboard":      with(func(in *credentials.Input) { in.Settings.Keyboard = "de-de-qwertz" }),
+		"ssh with a console":       with(func(in *credentials.Input) { in.Settings.Console = true }),
+		"rdp with other security":  {Type: credentials.TypeRDP, Username: "x", Settings: credentials.Settings{Security: "any"}},
+		"rdp with other keyboard":  {Type: credentials.TypeRDP, Username: "x", Settings: credentials.Settings{Keyboard: "xx"}},
 		"rdp with a first command": {Type: credentials.TypeRDP, Username: "x", Settings: credentials.Settings{FirstCommand: "ls"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -379,8 +384,9 @@ func TestInvalidInput(t *testing.T) {
 	}
 
 	in := credentials.Input{Type: credentials.TypeRDP, Username: "Administrator", Domain: " CORP ", Label: " Desk ", RequiredGroup: "ops",
-		Settings: credentials.Settings{Host: " DB.Example.com ", Port: 3390}}
+		Settings: credentials.Settings{Host: " DB.Example.com ", Port: 3390, Security: "tls", Keyboard: "de-de-qwertz", Console: true}}
 	c := f.create("c1", in)
+	assert.Equal(t, credentials.Settings{Host: "db.example.com", Port: 3390, Security: "tls", Keyboard: "de-de-qwertz", Console: true}, c.Settings)
 	assert.Equal(t, []string{"CORP", "Desk", "db.example.com"}, []string{c.Domain, c.Label, c.Settings.Host})
 	in.Type = credentials.TypeSSH
 	_, err := f.Update(ctxA, "c1", c.ID, in, alice)

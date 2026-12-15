@@ -5,8 +5,11 @@ import (
 	"errors"
 )
 
-// KindSSH is the only kind of session so far.
-const KindSSH = "ssh"
+// Kinds of sessions.
+const (
+	KindSSH = "ssh" // a terminal
+	KindRDP = "rdp" // a remote desktop
+)
 
 // Error codes of the websocket contract.
 const (
@@ -21,6 +24,9 @@ const (
 	CodeTooManySessions        = "too_many_sessions"
 	CodeResumeFailed           = "resume_failed"
 	CodeHostKeyRejected        = "host_key_rejected"
+	CodeServerBusy             = "server_busy"         // all desktops of this server are in use
+	CodeDesktopUnavailable     = "desktop_unavailable" // guacd doesn't answer, or isn't set up
+	CodeNLARequired            = "nla_required"
 	CodeInternal               = "internal"
 )
 
@@ -33,6 +39,8 @@ const (
 	ReasonDeviceOffline  = "device_offline"
 	ReasonServerStopping = "server_stopping"
 	ReasonTakenOver      = "taken_over"
+	ReasonDesktopTaken   = "desktop_taken"   // somebody else signed in to the desktop
+	ReasonConnectionLost = "connection_lost" // the machine, the device or guacd dropped the desktop
 )
 
 // Why the person is asked for a username and password.
@@ -79,6 +87,19 @@ type Open struct {
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
 	Save         bool   `json:"save"`
+	// Security "tls" allows a desktop without NLA for a sign-in that the person types.
+	Security string         `json:"security"`
+	Desktop  DesktopOptions `json:"desktop"`
+}
+
+// DesktopOptions are the person's choices for a remote desktop. They may change with each resume.
+type DesktopOptions struct {
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Keyboard string `json:"keyboard"`
+	Timezone string `json:"timezone"`
+	Quality  string `json:"quality"`
+	Sound    bool   `json:"sound"`
 }
 
 // clientFrame is any text frame of the browser.

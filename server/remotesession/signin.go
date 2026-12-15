@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/remotedesktop"
 )
 
 const (
@@ -40,6 +42,8 @@ type flow struct {
 	notice   string
 	said     string // by the server that refused the last attempt
 	retry    bool   // the next attempt repeats one with refused answers
+
+	identity *remotedesktop.Identity // of a desktop's machine, checked and remembered
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -64,9 +68,17 @@ func (f *flow) run() (*session, error) {
 	}
 	if f.target.Port == 0 {
 		f.target.Port = 22
+		if f.open.Kind == KindRDP {
+			f.target.Port = 3389
+		}
 	}
 	if _, f.algorithm, err = f.b.KnownHost(ctx, f.open.ClientID, f.target); err != nil {
 		return nil, err
+	}
+	if f.open.Kind == KindRDP {
+		if err := f.identify(); err != nil {
+			return nil, err
+		}
 	}
 
 	s, used, err := f.signIn()
@@ -90,7 +102,7 @@ func (f *flow) save(used SignIn) {
 	}
 	ctx, cancel := context.WithTimeout(f.k.ctx, storeTimeout)
 	defer cancel()
-	err := f.b.Save(ctx, f.open.ClientID, f.target, used.Username, used.Password)
+	err := f.b.Save(ctx, f.open.ClientID, f.open.Kind, f.target, used)
 	if err == nil {
 		return
 	}
@@ -110,7 +122,7 @@ func (f *flow) signIn() (*session, SignIn, error) {
 	if f.plan.Explicit && len(queue) > 1 {
 		queue = queue[:1]
 	}
-	form := SignIn{Username: f.plan.AskUsername}
+	form := SignIn{Username: f.plan.AskUsername, RequireNLA: f.plan.RequireNLA}
 	reason := f.plan.AskReason
 	if reason == "" {
 		reason = AskNoneSaved
@@ -136,7 +148,7 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		}
 		reason = AskRefused
 		if form.Username == "" {
-			form.Username = next.Username
+			form.Username = next.Username // but not its settings: they are for its own password
 		}
 		if !slices.Contains(f.refused, next.Username) {
 			f.refused = append(f.refused, next.Username)
@@ -159,7 +171,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 		if err != nil {
 			return nil, SignIn{}, err
 		}
-		typed := SignIn{Username: reply.Username, Password: reply.Password}
+		typed := SignIn{Username: reply.Username, Password: reply.Password, RequireNLA: f.plan.RequireNLA}
 		if typed.Username == "" {
 			typed.Username = form.Username
 		}
@@ -167,7 +179,9 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 			return nil, SignIn{}, &Error{CodeBadRequest, "The username is missing."}
 		}
 		if typed.Username == form.Username {
-			typed.CredentialID, typed.Label, typed.FirstCommand = form.CredentialID, form.Label, form.FirstCommand
+			password := typed.Password
+			typed = form
+			typed.Password = password
 		}
 		if typed.Username == wrong.Username && typed.Password == wrong.Password {
 			// It is still wrong. This may be the second half of a double click, too.
@@ -190,14 +204,18 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 			wrong = SignIn{}
 		}
 		if typed.Username != form.Username {
-			form = SignIn{Username: typed.Username}
+			form = SignIn{Username: typed.Username, RequireNLA: f.plan.RequireNLA}
 		}
 	}
 }
 
 func (f *flow) signInFailed(username string) *Error {
-	return &Error{CodeSignInFailed, saying("The SSH server at "+f.target.String()+" did not accept the sign-in for "+
-		username+".", f.said)}
+	server := "The SSH server at "
+	if f.open.Kind == KindRDP {
+		server = "The remote desktop at "
+	}
+	return &Error{CodeSignInFailed, saying(server+f.target.String()+" did not accept the sign-in for "+username+".",
+		f.said)}
 }
 
 // try makes one attempt. If the host key has changed and a person accepts the new one, it connects
@@ -210,29 +228,45 @@ func (f *flow) try(si SignIn) (s *session, answered bool, err error) {
 	if !errors.As(err, &changed) {
 		return s, answered, err
 	}
+	if err = f.acceptHostKey(changed); err != nil {
+		return nil, false, err
+	}
+	s, answered, err = f.connect(si)
+	if errors.As(err, &changed) {
+		err = errKeyChangedAgain()
+	}
+	return s, answered, err
+}
+
+func errKeyChangedAgain() *Error {
+	return &Error{CodeHostKeyRejected, "Somebody else accepted another host key in the meantime. Connect again to compare them."}
+}
+
+// acceptHostKey asks the person whether to go on with a changed key.
+func (f *flow) acceptHostKey(changed *hostKeyChanged) error {
+	what := "host key"
+	if f.open.Kind == KindRDP {
+		what = "certificate"
+	}
 	question := hostKeyChangedFrame{
 		Type: "host_key_changed", OldFingerprint: changed.old, NewFingerprint: changed.new, CanAccept: f.plan.CanAcceptHostKey,
 	}
 	if !f.plan.CanAcceptHostKey {
 		f.k.send(question)
-		return nil, false, &Error{CodeHostKeyRejected, "The host key of " + f.target.String() +
+		return &Error{CodeHostKeyRejected, "The " + what + " of " + f.target.String() +
 			" has changed, and you don't have the permission to accept a new one."}
 	}
 	reply, err := f.k.ask(question, "accept_host_key", nil)
 	switch {
 	case errors.Is(err, errNobodyAnswered):
-		return nil, false, &Error{CodeHostKeyRejected, "Nobody accepted the changed host key within five minutes."}
+		return &Error{CodeHostKeyRejected, "Nobody accepted the changed " + what + " within five minutes."}
 	case err != nil:
-		return nil, false, err
+		return err
 	case reply.Fingerprint != changed.new:
-		return nil, false, &Error{CodeHostKeyRejected, "The accepted fingerprint is not that of the server's new host key."}
+		return &Error{CodeHostKeyRejected, "The accepted fingerprint is not that of the server's new " + what + "."}
 	}
 	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
-	s, answered, err = f.connect(si)
-	if errors.As(err, &changed) {
-		err = &Error{CodeHostKeyRejected, "Somebody else accepted another host key in the meantime. Connect again to compare them."}
-	}
-	return s, answered, err
+	return nil
 }
 
 // ErrOtherHostKey is returned by Backend.TrustHost.
@@ -241,8 +275,8 @@ var ErrOtherHostKey = errors.New("another host key is remembered by now")
 // checkHostKey decides whether to go on with a server. It runs before anything secret is sent. What is
 // remembered is read again each time: a person may have taken minutes to answer, and somebody else may
 // have connected meanwhile.
-func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
-	fingerprint := ssh.FingerprintSHA256(key)
+func (f *flow) checkHostKey(ctx context.Context, key HostKey) error {
+	fingerprint := key.Fingerprint
 	if f.accepted != "" && fingerprint != f.accepted {
 		return &Error{CodeHostKeyRejected, "The server's host key changed again: it is not the one you accepted."}
 	}
@@ -257,7 +291,7 @@ func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
 			return nil
 		case known != "" && (f.accepted == "" || known != f.replaces):
 			// Also if a key was accepted: it was to replace another one than this.
-			return &hostKeyChanged{algorithm: key.Type(), old: known, new: fingerprint}
+			return &hostKeyChanged{algorithm: key.Algorithm, old: known, new: fingerprint}
 		}
 		if err = f.b.TrustHost(ctx, f.open.ClientID, f.target, key, known); !errors.Is(err, ErrOtherHostKey) {
 			return err
@@ -268,6 +302,10 @@ func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
 
 // connect signs in once and opens a shell.
 func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
+	if f.open.Kind == KindRDP {
+		s, err = f.openDesktop(si)
+		return s, false, err
+	}
 	var signer ssh.Signer
 	if len(si.PrivateKey) > 0 {
 		if signer, err = parseKey(si.PrivateKey, si.Passphrase); err != nil {
@@ -294,7 +332,7 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 	defer a.forgetSecrets()
 
 	f.k.send(statusFrame{Type: "status", Stage: stageConnecting})
-	stream, err := f.b.Dial(ctx, f.open.ClientID, f.target)
+	stream, err := f.b.Dial(ctx, f.open.ClientID, KindSSH, f.target)
 	if err != nil {
 		var known *Error
 		switch {

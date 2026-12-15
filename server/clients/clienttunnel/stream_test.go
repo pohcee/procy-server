@@ -283,6 +283,29 @@ func TestStreamLateRefusal(t *testing.T) {
 	assert.Equal(t, "0.0.0.0", ended[0].SourceIP, "an unknown source is recorded all the same")
 }
 
+// A remote desktop waits for the first message, so nothing is gained by waiting for it.
+func TestStreamForRDPIsThereAtOnce(t *testing.T) {
+	d := newDevice(t, func(ch ssh.NewChannel) {
+		s, reqs, err := ch.Accept()
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		go func() { _, _ = io.Copy(s, s) }()
+	})
+	start := time.Now()
+	s, err := OpenStream(context.Background(), d.conn, StreamRequest{Host: "127.0.0.1", Port: 3389, Scheme: "rdp"}, StreamOptions{firstAnswer: time.Minute})
+	require.NoError(t, err)
+	defer s.Close()
+	assert.Less(t, time.Since(start), 10*time.Second)
+	_, err = s.Write([]byte("hello"))
+	require.NoError(t, err)
+	b := make([]byte, 5)
+	_, err = io.ReadFull(s, b)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", string(b))
+}
+
 // What the target sent before it closed arrives, also when it is read later.
 func TestStreamDeliversEverythingBeforeTheEnd(t *testing.T) {
 	d := newDevice(t, nil)

@@ -314,7 +314,9 @@ func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 		return ssh.FixedHostKey(accepted)("", nil, key)
 	}
 
-	err := a.flow.checkHostKey(a.ctx, key)
+	err := a.flow.checkHostKey(a.ctx, HostKey{
+		Algorithm: key.Type(), Fingerprint: ssh.FingerprintSHA256(key), Key: key.Marshal(),
+	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {

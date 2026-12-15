@@ -73,3 +73,8 @@ func (r *ring) resumeAt(received int64) (off int64, truncated bool) {
 	}
 	return off, true
 }
+
+// drop forgets what was kept. Positions go on from where they are.
+func (r *ring) drop() {
+	r.buf, r.start = nil, r.end
+}

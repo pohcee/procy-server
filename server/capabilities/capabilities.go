@@ -60,6 +60,9 @@ type Capabilities struct {
 	Credentials bool `json:"credentials,omitempty"`
 	// BrowserTerminal: terminals on clients over the websocket /api/v1/ws/remote-sessions. Reported only when true.
 	BrowserTerminal bool `json:"browser_terminal,omitempty"`
+	// RemoteDesktop: remote desktops over the same websocket (kind rdp). Reported only when true, which takes a guacd
+	// that answers ([remote_desktop] guacd_address).
+	RemoteDesktop bool `json:"remote_desktop,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

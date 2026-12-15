@@ -42,6 +42,7 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/signup"
@@ -217,7 +218,9 @@ type APIListener struct {
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
-	knownHosts     knownhosts.Store
+	// guacd opens remote desktops; nil if it isn't configured.
+	guacd      *remotedesktop.Guacd
+	knownHosts knownhosts.Store
 	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
 	preferences preferences.Store
 	pairing     *pairing.Service

@@ -71,7 +71,7 @@ type credentialsAPI struct {
 	seen strings.Builder
 }
 
-func newCredentialsAPI(t *testing.T) *credentialsAPI {
+func newCredentialsAPI(t *testing.T, change ...func(*chconfig.Config)) *credentialsAPI {
 	t.Helper()
 	ctx := storageTestCtx()
 	logFile := filepath.Join(t.TempDir(), "server.log")
@@ -84,6 +84,9 @@ func newCredentialsAPI(t *testing.T) *credentialsAPI {
 	config.API.AuditLog.Enable = true
 	config.API.MaxRequestBytes = 10 * 1024 // the default
 	config.Logging = chconfig.LogConfig{LogOutput: out, LogLevel: logger.LogLevelDebug}
+	for _, f := range change {
+		f(config)
+	}
 	u := &groupUsers{
 		groups: map[string][]string{
 			"root": {users.Administrators}, "tunnels": {"tunnels"}, "vault": {"vault"}, "commands": {"commands"},
