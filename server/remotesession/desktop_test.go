@@ -365,12 +365,9 @@ func TestDesktopResumesToAnotherMachine(t *testing.T) {
 	s.resume(ready, nil).expectError(CodeHostKeyRejected)
 	assert.Len(t, s.machine.Received(), 1, "no password for the other one")
 
-	_, ready = func() (*browser, map[string]any) {
-		s.backend.fingerprint = ""
-		p, ready := s.open()
-		p.drop()
-		return p, ready
-	}()
+	s.backend.fingerprint = ""
+	p, ready = s.open()
+	p.drop()
 	s.machine.OfferNLA(false)
 	s.resume(ready, nil).expectError(CodeTargetUnreachable)
 	assert.Len(t, s.machine.Received(), 2)
@@ -478,6 +475,33 @@ func TestDesktopLimit(t *testing.T) {
 	q = s.page(second)
 	q.send(desktopFrame())
 	q.expect("ready")
+}
+
+// A closed tab doesn't keep others out until nobody can come back to it.
+func TestDesktopLimitAndClosedTab(t *testing.T) {
+	s := newDesktops(t, Options{MaxDesktops: 1})
+	p, ready := s.open()
+	p.drop()
+	id, _ := ready["session_id"].(string)
+	s.m.mu.Lock()
+	left := s.m.sessions[id]
+	s.m.mu.Unlock()
+	require.NotNil(t, left)
+	require.Eventually(t, func() bool {
+		left.mu.Lock()
+		defer left.mu.Unlock()
+		if left.att != nil {
+			return false
+		}
+		left.detachedAt = time.Now().Add(-desktopWaits)
+		return true
+	}, 5*time.Second, 5*time.Millisecond)
+
+	second := &fakeBackend{records: s.backend.records, owner: Owner{testOwner.Tenant, "joe"}, dial: s.dial, plan: s.backend.plan}
+	q := s.page(second)
+	q.send(desktopFrame())
+	q.expect("ready")
+	s.resume(ready, nil).expectError(CodeResumeFailed)
 }
 
 func TestDesktopWithoutGuacd(t *testing.T) {

@@ -323,7 +323,45 @@ func (m *Manager) explain(clientID string, err error) *Error {
 	return &Error{CodeInternal, "Something went wrong on the server. Try again."}
 }
 
+// desktopWaits is how long a desktop without a browser keeps its place at least when somebody else wants it.
+const desktopWaits = 30 * time.Second
+
+// reserve takes a place in the limits. When all desktops are taken, one whose browser has been gone for longest, such
+// as that of a closed tab, makes room.
 func (m *Manager) reserve(owner Owner, kind string) *Error {
+	err := m.tryReserve(owner, kind)
+	if err != nil && err.Code == CodeServerBusy && m.endAbandonedDesktop() {
+		err = m.tryReserve(owner, kind)
+	}
+	return err
+}
+
+func (m *Manager) endAbandonedDesktop() bool {
+	m.mu.Lock()
+	desktops := make([]*session, 0, m.desktops)
+	for _, s := range m.sessions {
+		if s.desktop != nil {
+			desktops = append(desktops, s)
+		}
+	}
+	m.mu.Unlock()
+	var oldest *session
+	since := time.Now().Add(-desktopWaits)
+	for _, s := range desktops {
+		s.mu.Lock()
+		if s.att == nil && !s.ended && s.detachedAt.Before(since) {
+			oldest, since = s, s.detachedAt
+		}
+		s.mu.Unlock()
+	}
+	if oldest == nil {
+		return false
+	}
+	oldest.end(ReasonDisconnected, nil)
+	return true
+}
+
+func (m *Manager) tryReserve(owner Owner, kind string) *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.perUser[owner] >= m.o.MaxPerUser {

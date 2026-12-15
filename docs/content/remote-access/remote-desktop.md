@@ -83,7 +83,8 @@ A session ends when:
 * the server restarts, or the device goes offline.
 
 Terminals and remote desktops count together: each user can have 10 open. The server has a limit for remote desktops, too.
-When it is reached, Procy says that the server is busy.
+When it is reached, Procy says that the server is busy. A desktop whose tab was closed makes room for a new one after 30
+seconds then.
 
 ## Is it really that machine?
 

@@ -86,7 +86,7 @@ func NewCertificate(t testing.TB, serial *big.Int) tls.Certificate {
 	}
 	if serial.Sign() < 0 {
 		i := bytes.Index(der, []byte{2, 1, 0x55})
-		der[i+2] = byte(serial.Int64())
+		der[i+2] = byte(serial.Int64()) //nolint:gosec // G115: see above
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
@@ -470,6 +470,7 @@ func (g *Guacd) desktop(u *user, p map[string]string, send func(...string)) {
 	if p["security"] == "nla" {
 		protocol = 2
 	}
+	//nolint:gosec // G115: the token is short
 	request := append([]byte{3, 0, 0, byte(19 + len(token)), byte(14 + len(token)), 0xe0, 0, 0, 0, 0, 0}, token...)
 	request = append(request, 1, 0, 8, 0, protocol, 0, 0, 0)
 	if _, err = c.Write(request); err != nil {

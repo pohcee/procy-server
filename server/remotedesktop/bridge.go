@@ -198,6 +198,7 @@ func splitConnectRequest(msg []byte) (token, rest []byte, err error) {
 // connectRequest returns a connection request without a token. negotiation is what a client asks for.
 func connectRequest(negotiation []byte) []byte {
 	size := tpktHeader + x224Header + len(negotiation)
+	//nolint:gosec // G115: negotiation is a part of a message of at most maxConnectMsg bytes, or our own
 	msg := []byte{3, 0, byte(size >> 8), byte(size), byte(size - tpktHeader - 1), x224ConnectReq, 0, 0, 0, 0, 0}
 	return append(msg, negotiation...)
 }
