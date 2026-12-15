@@ -197,8 +197,8 @@ over: proving the mailbox is the stronger claim to an email login.
 An organization's administrators can, on the **Organization** page or through the API:
 
 * **Export** the configuration as JSON (`GET /api/v1/organization/export`): users and groups, clients and client
-  groups, stored tunnels, schedules and library entries. No passwords, TOTP secrets, API tokens, client credentials or
-  vault values.
+  groups, stored tunnels, schedules and library entries. No passwords, TOTP secrets, API tokens, client credentials,
+  sign-ins saved for devices or vault values.
 * **Delete** the organization (`POST /api/v1/organization/deletion`). It is suspended at once, its administrators get
   an email with a link to cancel, and after `deletion_hold` it is deleted with all its data; its vault key is
   destroyed and its id is never given out again. An operator who reactivates the organization during the hold calls

@@ -10,6 +10,7 @@ import (
 // ClientMover moves a client (device) from one organization (tenant) to another (Postgres nodes): its record, the
 // state it reported, its stored tunnels and its credential go to the target in one transaction, so the device logs in
 // to the target with the credential it has, and nothing of it is left that would let it connect to the source.
+// The credentials saved for it and the SSH host keys it was trusted with are deleted: they are the source's.
 // History (jobs, audit log, monitoring, tunnel activity, usage) stays with the source.
 type ClientMover interface {
 	// MoveClient moves m.ClientID from m.From to m.To, or returns one of the ErrMove* errors (possibly wrapped).

@@ -26,7 +26,7 @@ Open **Settings → Vault**. Entries are grouped into global entries and entries
 Click **Add entry** and fill in:
 
 **Key**
-: A name for the entry, such as `ssh-user` or `router admin password`.
+: A name for the entry, such as `router admin password`.
 
 **Type**
 : `secret` (default), `text`, `string` or `markdown`. The type tells the interface how to show the value.
@@ -44,8 +44,9 @@ Click **Add entry** and fill in:
 Use the menu next to an entry to view, edit or delete it.
 
 {{< hint type=tip >}}
-[procy-cli](/docs/api-and-cli/cli/) reads per-device entries: `procy-ssh` and `procy-tunnel` take the SSH user from
-the device's `ssh-user` entry, and `procy-metadata` prints all of a device's entries.
+For SSH and remote desktop sign-ins, use the device's [credentials](/docs/remote-access/terminal/#credentials) instead
+of vault entries: people can then use a password without seeing it. An `ssh-user` entry still works on devices without
+an SSH credential. `procy-metadata` prints all of a device's vault entries.
 {{< /hint >}}
 
 ## Use the vault through the API
@@ -65,8 +66,8 @@ curl -s -u "$CREDS" -X POST "$PROCY/vault" \
   --data-raw '{
     "client_id": "client123",
     "required_group": "",
-    "key": "ssh-user",
-    "value": "admin",
+    "key": "asset-tag",
+    "value": "A-1042",
     "type": "string"
   }' | jq
 ```
@@ -91,8 +92,8 @@ curl -s -u "$CREDS" "$PROCY/vault/5" | jq
     "id": 5,
     "client_id": "client123",
     "required_group": "",
-    "key": "ssh-user",
-    "value": "admin",
+    "key": "asset-tag",
+    "value": "A-1042",
     "type": "string",
     "created_at": "2026-11-25T09:46:07Z",
     "created_by": "you@example.com",

@@ -31,7 +31,7 @@ func (c cleaner) Close() error {
 }
 
 // StartCleaner periodically deletes the notifications of ctx's tenant that are older than keepFor. It stops on
-// Close or when ctx is done.
+// Close or when ctx is done. Without an interval it only cleans once, at the start.
 func StartCleaner(ctx context.Context, logger *logger.Logger, r Cleanable, keepFor time.Duration, checkEvery time.Duration) Closeable {
 	c := cleaner{
 		ctx:     ctx,
@@ -44,6 +44,9 @@ func StartCleaner(ctx context.Context, logger *logger.Logger, r Cleanable, keepF
 	logger.Infof("started notifications cleaner id: %s", jam)
 	go func() {
 		c.cleanOld()
+		if checkEvery <= 0 {
+			return
+		}
 		for {
 			select {
 			case <-time.After(checkEvery):
@@ -64,7 +67,7 @@ func StartCleaner(ctx context.Context, logger *logger.Logger, r Cleanable, keepF
 
 func (c cleaner) cleanOld() {
 	before := time.Now().Add(-c.keepFor).UTC()
-	c.logger.Infof("cleaning ", before.Format("2006-01-02 15:04:05"))
+	c.logger.Infof("cleaning what is older than %s", before.Format("2006-01-02 15:04:05"))
 	err := c.repo.DeleteBefore(c.ctx, before)
 	if err != nil {
 		c.logger.Errorf("cleaning notifications failed: %v", err)

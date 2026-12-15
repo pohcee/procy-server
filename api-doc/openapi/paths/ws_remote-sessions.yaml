@@ -1,0 +1,65 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Web Socket Connection of a terminal on a client
+  operationId: WsRemoteSessionsGet
+  description: |2
+    NOTE: swagger is not designed to document WebSocket API. This is a temporary solution.
+
+    The server signs in to an SSH server through the client, and connects its shell to the web socket.
+    Binary frames are the input and output of the terminal. Text frames are JSON objects with a `type`.
+
+    The first frame is one of:
+      * `open`: `client_id`, `kind` (`ssh`), `cols`, `rows`, and optionally `credential_id` (a saved credential, used
+        at its own address only), or `username` and `password`; `host` and `port` as the client sees them (default
+        `127.0.0.1` and `22`); `save` to keep a typed password as a credential.
+      * `resume`: `session_id`, `token` and `received` (the bytes of output seen so far, 0 to get all that is kept),
+        `cols`, `rows`.
+
+    Later frames to the server: `auth` (`username`, `password`, `save`), `answers` (`answers`), `accept_host_key`
+    (`fingerprint`), `token_received`, `resize` (`cols`, `rows`), `disconnect`, `ping`.
+
+    Frames from the server:
+      * `status` (`stage`: `connecting`, `signing_in`)
+      * `auth_required` (`username`, `can_save`, `reason`: `none_saved`, `refused`, `vault_locked`)
+      * `prompt` (`instruction`, `prompts`: list of `text` and `echo`): questions of the SSH server, such as a
+        one-time code
+      * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
+      * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
+        `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end` was printed before.
+        Answer it with `token_received`.
+      * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
+        `taken_over`; `code`)
+      * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,
+        `target_not_allowed`, `target_unreachable`, `server_updating`, `sign_in_failed`, `credential_not_found`,
+        `credential_wrong_address`, `too_many_sessions`, `resume_failed`, `host_key_rejected`, `internal`.
+      * `pong`, also without a `ping` while the server waits for the client to take input
+
+    When the web socket drops, the session is kept for 5 minutes, and `resume` continues it.
+
+    Needs the `tunnels` permission and access to the client. Saving a credential and accepting a changed host key need
+    the `vault` permission. The start and end of a session are written to the audit log.
+  parameters:
+    - name: access_token
+      in: query
+      description: >-
+        JWT token that is created by 'login' API endpoint. Without it, basic authentication with a password or an API
+        token is used.
+      required: false
+      schema:
+        type: string
+  responses:
+    '101':
+      description: On success upgrades current connection to websocket
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission, or the transfer limit of the organization is reached
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

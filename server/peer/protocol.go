@@ -18,9 +18,12 @@ const (
 	pathCall   = "/peer/v1/call"
 	pathRunJob = "/peer/v1/run-job"
 	pathUpload = "/peer/v1/upload"
+	pathStream = "/peer/v1/stream"
 
 	// headerUpload carries the upload request (JSON) of a pathUpload call, whose body is the file.
 	headerUpload = "X-Rport-Peer-Upload"
+	// headerStream carries the streamRequest (JSON) of a pathStream call, whose bodies are the stream.
+	headerStream = "X-Rport-Peer-Stream"
 )
 
 // Operations of a pathCall request.
@@ -93,6 +96,16 @@ type uploadResponse struct {
 	Error    *wireError      `json:"error,omitempty"`
 }
 
+type streamRequest struct {
+	target
+	Stream dispatch.StreamRequest `json:"stream"`
+}
+
+// streamResponse answers a pathStream call that opened no stream.
+type streamResponse struct {
+	Error *wireError `json:"error"`
+}
+
 // wireError carries an error of the local dispatcher across a peer call so that the api process answers the
 // request exactly as when the client is connected to it.
 type wireError struct {
@@ -108,6 +121,8 @@ const (
 	kindUploadsDisabled = "uploads_disabled"
 	kindClientError     = "client_error"
 	kindAPIError        = "api_error"
+	kindNotAllowed      = "target_not_allowed"
+	kindUnreachable     = "target_unreachable"
 	kindOther           = "other"
 )
 
@@ -124,6 +139,10 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindTunnelNotFound, Message: err.Error()}
 	case errors.Is(err, errors3.ErrUploadsDisabled):
 		return &wireError{Kind: kindUploadsDisabled, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrTargetNotAllowed):
+		return &wireError{Kind: kindNotAllowed, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrTargetUnreachable):
+		return &wireError{Kind: kindUnreachable, Message: err.Error()}
 	case errors.As(err, &ce):
 		return &wireError{Kind: kindClientError, Message: err.Error()}
 	case errors.As(err, &ae):
@@ -144,6 +163,10 @@ func (w *wireError) err() error {
 		return dispatch.ErrTunnelNotFound
 	case kindUploadsDisabled:
 		return errors3.ErrUploadsDisabled
+	case kindNotAllowed:
+		return dispatch.ErrTargetNotAllowed
+	case kindUnreachable:
+		return dispatch.ErrTargetUnreachable
 	case kindClientError:
 		return comm.NewClientError(errors.New(w.Message))
 	case kindAPIError:

@@ -92,6 +92,8 @@ paths:
     $ref: paths/me.yaml
   /me/ip:
     $ref: paths/me_ip.yaml
+  /me/preferences:
+    $ref: paths/me_preferences.yaml
   /me/tokens:
     $ref: paths/me_token.yaml
   /me/sign-in:
@@ -274,6 +276,8 @@ paths:
     $ref: paths/commands_{job_id}_jobs.yaml
   /ws/commands:
     $ref: paths/ws_commands.yaml
+  /ws/remote-sessions:
+    $ref: paths/ws_remote-sessions.yaml
   /ws/scripts:
     $ref: paths/ws_scripts.yaml
   /ws/uploads:
@@ -354,6 +358,16 @@ paths:
     $ref: paths/clients_{client_id}_metrics.yaml
   /clients/{client_id}/mountpoints:
     $ref: paths/clients_{client_id}_mountpoints.yaml
+  /clients/{client_id}/credentials:
+    $ref: paths/clients_{client_id}_credentials.yaml
+  /clients/{client_id}/credentials/{credential_id}:
+    $ref: paths/clients_{client_id}_credentials_{credential_id}.yaml
+  /clients/{client_id}/credentials/{credential_id}/reveal:
+    $ref: paths/clients_{client_id}_credentials_{credential_id}_reveal.yaml
+  /clients/{client_id}/ssh-username:
+    $ref: paths/clients_{client_id}_ssh-username.yaml
+  /credentials/convert-legacy:
+    $ref: paths/credentials_convert-legacy.yaml
   /clients/{client_id}/stored-tunnels:
     $ref: paths/clients_{client_id}_stored-tunnels.yaml
   /clients/{client_id}/stored-tunnels/{id}:

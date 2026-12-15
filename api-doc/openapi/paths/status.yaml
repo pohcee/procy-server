@@ -132,6 +132,11 @@ get:
                       scheduled_jobs:
                         type: boolean
                         description: Scheduled commands and scripts
+                      credentials:
+                        type: boolean
+                        description: >-
+                          Sign-in details saved per client (`/clients/{client_id}/credentials`). Reported only when
+                          true, so here a missing field means not available.
                       library:
                         type: boolean
                         description: The script and command library

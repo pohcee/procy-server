@@ -79,8 +79,9 @@ func (c *peerCerts) cluster(t *testing.T, node, peerAddr string, roles ...peer.R
 	return s
 }
 
-// connectClient connects a real rport client to the client listener at addr.
-func connectClient(t *testing.T, addr string) {
+// connectClient connects a real rport client to the client listener at addr; without tunnelAllowed it allows every
+// target.
+func connectClient(t *testing.T, addr string, tunnelAllowed ...string) {
 	t.Helper()
 	dataDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "scripts"), 0o700))
@@ -91,6 +92,8 @@ func connectClient(t *testing.T, addr string) {
 			ID:      peerClientID,
 			Name:    peerClientID,
 			DataDir: dataDir,
+
+			TunnelAllowed: tunnelAllowed,
 		},
 		RemoteCommands:      clientconfig.CommandsConfig{Enabled: true, SendBackLimit: 4096, Allow: []string{".*"}, Order: [2]string{"allow", "deny"}},
 		FileReceptionConfig: clientconfig.FileReceptionConfig{Enabled: true},

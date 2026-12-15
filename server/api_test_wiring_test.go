@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"io"
 	"sync"
 
 	"github.com/pohcee/procy-server/server/chconfig"
@@ -36,6 +37,10 @@ func (c liveClients) TerminateTunnel(ctx context.Context, client *clientdata.Cli
 
 func (c liveClients) SetTunnelACL(ctx context.Context, client *clientdata.Client, t *clienttunnel.Tunnel, acl *string) error {
 	return c.al.clientService.SetTunnelACL(ctx, client, t, acl)
+}
+
+func (c liveClients) OpenStream(ctx context.Context, client *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error) {
+	return c.al.clientService.OpenStream(ctx, client, req)
 }
 
 // liveJobs is al's jobs provider as it is when a job is saved.

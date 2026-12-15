@@ -3,6 +3,7 @@ package pgserver
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
@@ -54,4 +55,8 @@ func (NotConnectedDispatcher) RefreshUpdatesStatus(context.Context, string) erro
 
 func (NotConnectedDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return ErrNotConnected
+}
+
+func (NotConnectedDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
+	return nil, ErrNotConnected
 }

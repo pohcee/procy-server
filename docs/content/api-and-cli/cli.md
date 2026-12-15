@@ -45,8 +45,9 @@ Commands take a device by its **name**, which must match exactly one device. To 
 reuses) an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/) to the device's SSH port, allowed only from your
 current public IP address and closed after 5 idle minutes. Your SSH client then connects through it.
 
-The SSH username comes from the [vault](/docs/automation/vault/): create an entry for the device with the key
-`ssh-user` and the username as its value. Authenticate to SSH as usual, for example with your SSH key.
+The SSH username comes from the device's default SSH [credential](/docs/remote-access/terminal/#credentials); add one on
+the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used. Only the username is read:
+authenticate to SSH as usual, for example with your SSH key.
 
 ## Commands
 
@@ -140,6 +141,14 @@ $ procy-metadata client-01
 }
 ```
 
+### procy credentials
+
+List the saved credentials of a device, without passwords or keys. `--json` prints them as JSON:
+
+```shell
+procy credentials client-01
+```
+
 ## Troubleshooting
 
 * **Authentication failed (HTTP 401):** check `PROCY_CREDENTIALS` (username and token). The commands stop at the
@@ -147,4 +156,4 @@ $ procy-metadata client-01
 * **Rate limited (HTTP 429):** too many failed attempts; wait before trying again.
 * **Unable to find exact match for client:** the name matches no device, or several. Check with `procy-clients`.
 * **Client is not connected:** the device is offline.
-* **Failed to look up 'ssh-user' in vault:** add the `ssh-user` entry for the device.
+* **No SSH username for the device:** add an SSH credential on the device's Meta-data tab.

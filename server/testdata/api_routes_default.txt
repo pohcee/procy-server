@@ -4,6 +4,8 @@ GET /api/v1/status
 GET /api/v1/me
 PUT /api/v1/me
 GET /api/v1/me/ip
+GET /api/v1/me/preferences
+PUT /api/v1/me/preferences [me-preferences-write]
 GET /api/v1/me/token
 POST /api/v1/me/token
 PUT /api/v1/me/token/{_}
@@ -34,11 +36,20 @@ POST /api/v1/clients/{client_id}/stored-tunnels
 DELETE /api/v1/clients/{client_id}/stored-tunnels/{tunnel_id}
 PUT /api/v1/clients/{client_id}/stored-tunnels/{tunnel_id}
 - /api/v1/clients/{client_id}
+GET /api/v1/clients/{client_id}/credentials
+GET /api/v1/clients/{client_id}/ssh-username
+- /api/v1/clients/{client_id}
+POST /api/v1/clients/{client_id}/credentials [client-credential-write-create]
+PUT /api/v1/clients/{client_id}/credentials/{credential_id} [client-credential-write-update]
+DELETE /api/v1/clients/{client_id}/credentials/{credential_id}
+POST /api/v1/clients/{client_id}/credentials/{credential_id}/reveal
+- /api/v1/clients/{client_id}
 POST /api/v1/clients/{client_id}/updates-status
 GET /api/v1/clients/{client_id}/graph-metrics
 GET /api/v1/clients/{client_id}/graph-metrics/{graph_name}
 GET /api/v1/clients/{client_id}/metrics
 GET /api/v1/clients/{client_id}/mountpoints
+POST /api/v1/credentials/convert-legacy
 GET /api/v1/client-tags
 GET /api/v1/tunnels
 GET /api/v1/auditlog
@@ -123,6 +134,7 @@ GET /api/v1/ws/commands
 GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
+GET /api/v1/ws/remote-sessions
 - /api/v1/plus
 GET /api/v1/plus/status
 - /api/v1/auth

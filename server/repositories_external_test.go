@@ -6,6 +6,7 @@ package chserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -26,9 +27,12 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
+	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/files"
@@ -241,6 +245,38 @@ func (extClientAuth) Delete(context.Context, string) error                      
 func (extClientAuth) IsWriteable() bool                                          { return false }
 func (extClientAuth) Source() enums.ProviderSource                               { return enums.ProviderSourceStatic }
 
+type extCredentials struct{}
+
+func (extCredentials) List(context.Context, string) ([]credentials.Record, error) { return nil, nil }
+func (extCredentials) Get(context.Context, string, int64) (*credentials.Record, error) {
+	return nil, nil
+}
+func (extCredentials) Insert(context.Context, *credentials.Record) error { return nil }
+func (extCredentials) InsertFirst(context.Context, *credentials.Record) (bool, error) {
+	return false, nil
+}
+func (extCredentials) Update(context.Context, *credentials.Record, bool) (bool, error) {
+	return false, nil
+}
+func (extCredentials) Delete(context.Context, string, int64) (bool, error) { return false, nil }
+
+type extKnownHosts struct{}
+
+func (extKnownHosts) Get(context.Context, string, string, int) (*knownhosts.Key, error) {
+	return nil, nil
+}
+func (extKnownHosts) Put(context.Context, string, string, int, knownhosts.Key, string) error {
+	return nil
+}
+
+type extPreferences struct{}
+
+func (extPreferences) Get(context.Context, string) (json.RawMessage, error) { return nil, nil }
+func (extPreferences) Delete(context.Context, string) error                 { return nil }
+func (extPreferences) Merge(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+	return nil, nil
+}
+
 // Compile-time proof that every stub satisfies its interface.
 var (
 	_ clients.ClientStore         = extClients{}
@@ -258,6 +294,9 @@ var (
 	_ auditlog.Provider           = extAuditLog{}
 	_ users.Provider              = extUsers{}
 	_ clientsauth.Provider        = extClientAuth{}
+	_ credentials.Store           = extCredentials{}
+	_ knownhosts.Store            = extKnownHosts{}
+	_ preferences.Store           = extPreferences{}
 )
 
 func TestRepositoriesImplementableOutsideThePackage(t *testing.T) {
@@ -276,6 +315,9 @@ func TestRepositoriesImplementableOutsideThePackage(t *testing.T) {
 		AuditLog:      extAuditLog{},
 		Users:         extUsers{},
 		ClientAuth:    extClientAuth{},
+		Credentials:   extCredentials{},
+		KnownHosts:    extKnownHosts{},
+		Preferences:   extPreferences{},
 	}
 	opts := chserver.ServerOpts{Repositories: &r, SkipMigrations: true}
 	if opts.Repositories.Clients == nil || !opts.SkipMigrations {

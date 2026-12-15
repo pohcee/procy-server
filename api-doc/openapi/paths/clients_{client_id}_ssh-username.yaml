@@ -1,0 +1,62 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Who to sign in to a client as with SSH
+  description: |-
+    The username of the first SSH credential for the client itself that you may use, the default first. Without one, the value
+    of the vault entry `ssh-user` of the client, if you are in its group.
+
+    Needs the `tunnels` or the `vault` permission, and access to the client.
+  operationId: ClientSSHUsernameGet
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  username:
+                    type: string
+                    description: empty when there is none
+                  source:
+                    type: string
+                    description: '`credential`, `ssh-user` (the vault entry), or empty when there is none'
+                    enum:
+                      - credential
+                      - ssh-user
+                      - ''
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The client has no SSH credential and the vault with its `ssh-user` entry is locked
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

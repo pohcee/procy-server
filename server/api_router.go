@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/uploads"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/security"
@@ -36,6 +37,8 @@ var vueHistoryPaths = []string{
 	"operator",
 	// the confirmation page of a CLI sign-in (procy login)
 	"cli-login",
+	// a terminal on a device (/connect/<client id>), opened in a tab of its own
+	"connect",
 }
 
 func (al *APIListener) initRouter() {
@@ -95,6 +98,10 @@ func (al *APIListener) initRouter() {
 	secureAPI.HandleFunc("/me", al.handleGetMe).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/me", al.handleChangeMe).Methods(http.MethodPut)
 	secureAPI.HandleFunc("/me/ip", al.handleGetIP).Methods(http.MethodGet)
+	if al.preferences != nil {
+		secureAPI.HandleFunc("/me/preferences", al.handleGetPreferences).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/preferences", al.handlePutPreferences).Methods(http.MethodPut).Name(routes.PreferencesWriteRouteName)
+	}
 	if al.memberships != nil {
 		secureAPI.HandleFunc("/me/organizations", al.handleGetMyOrganizations).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/organization", al.handleGetMyOrganization).Methods(http.MethodGet)
@@ -156,6 +163,10 @@ func (al *APIListener) initRouter() {
 	clientTunnels.HandleFunc("/stored-tunnels", al.handlePostStoredTunnels).Methods(http.MethodPost)
 	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handleDeleteStoredTunnel).Methods(http.MethodDelete)
 	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handlePutStoredTunnel).Methods(http.MethodPut)
+
+	if al.credentials != nil {
+		al.addCredentialRoutes(secureAPI, clientDetails)
+	}
 
 	clientMonitoring := clientDetails.NewRoute().Subrouter()
 	clientMonitoring.Use(al.permissionsMiddleware(users.PermissionMonitoring))
@@ -313,6 +324,9 @@ func (al *APIListener) initRouter() {
 	api.HandleFunc("/ws/library-entries", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleLibraryEntriesWS)))))).Methods(http.MethodGet)
 	api.HandleFunc("/ws/scripts", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleScriptsWS)))))).Methods(http.MethodGet)
 	api.HandleFunc("/ws/uploads", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionUploads)(http.HandlerFunc(al.uploads.HandleUploadsWS)))))).Methods(http.MethodGet)
+	if al.remoteSessions != nil {
+		api.HandleFunc("/ws/remote-sessions", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionTunnels)(al.transferGuard(http.HandlerFunc(al.handleRemoteSessionsWS))))))).Methods(http.MethodGet)
+	}
 
 	if al.config.API.EnableWsTestEndpoints {
 		api.HandleFunc("/test/commands/ui", al.wsCommands)
@@ -410,8 +424,8 @@ func (al *APIListener) initRouter() {
 	al.router = r
 }
 
-// applyMaxBytes limits the request body of every route of r. File uploads and
-// library entry writes have their own limits, all other routes use
+// applyMaxBytes limits the request body of every route of r. File uploads,
+// library entry writes, credentials and preferences have their own limits, all other routes use
 // api.max_request_bytes.
 func (al *APIListener) applyMaxBytes(r *mux.Router) {
 	_ = r.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
@@ -428,6 +442,11 @@ func (al *APIListener) applyMaxBytes(r *mux.Router) {
 				limit = al.config.API.MaxRequestBytes
 			}
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), limit))
+		case strings.HasPrefix(name, routes.CredentialWriteRouteName):
+			// a private key is larger than other requests
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, credentials.MaxInputBytes)))
+		case name == routes.PreferencesWriteRouteName:
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, maxPreferencesRequest)))
 		default:
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), al.config.API.MaxRequestBytes))
 		}

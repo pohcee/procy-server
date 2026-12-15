@@ -715,6 +715,8 @@ func (s *Server) Wait() error {
 
 func (s *Server) Close() error {
 	s.Logger.Debugf("closing server")
+	// first, while the clients are connected and the audit log takes entries
+	s.apiListener.CloseRemoteSessions()
 	wg := &errgroup.Group{}
 
 	if s.clientListener != nil {

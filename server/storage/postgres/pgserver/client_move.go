@@ -32,7 +32,9 @@ import (
 //     and device_admit_client (migration 1350) must admit it (an active tenant with a place left under its device
 //     limit, counted across the cluster and serialized with devices connecting there); then the same rows are
 //     written there, the credential with the same hash, so the device logs in to the target without a change. The
-//     client's ACL (allowed user groups) is cleared: the groups are the source's.
+//     client's ACL (allowed user groups) is cleared: the groups are the source's. The saved credentials
+//     (client_credentials) and known hosts (client_known_hosts) go away with the source's row and aren't written:
+//     they are the source's, and its vault key encrypts them.
 //
 // The client_auth_ids trigger moves the credential's tenant with the row, so a device logging in after the commit
 // lands in the target and before it in the source, never in both. The audit logs of both tenants (and with an

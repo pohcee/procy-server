@@ -1,0 +1,357 @@
+package clienttunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/tunnelactivity"
+)
+
+// Errors of OpenStream and of the stream it returns. The dispatch package exports them.
+var (
+	// ErrTargetNotAllowed: the client's tunnel_allowed setting doesn't allow the target. A client that limits its
+	// targets also answers so for a host name it can't resolve.
+	ErrTargetNotAllowed = errors.New("the device doesn't allow connections to this address")
+	// ErrTargetUnreachable: the device couldn't connect to the target, or the target closed the connection without
+	// sending anything (a client doesn't tell the two apart).
+	ErrTargetUnreachable = errors.New("the device can't reach this address, or it closed the connection")
+	// ErrDeviceGone: the device's connection ended or doesn't answer.
+	ErrDeviceGone = errors.New("the device doesn't answer")
+)
+
+const (
+	// streamOpenTimeout bounds the device's answer to opening a channel.
+	streamOpenTimeout = 20 * time.Second
+	// streamFirstAnswer is how long OpenStream waits to learn whether the target could be reached. A client accepts
+	// the channel before it connects to the target, and closes it again when it can't. A target that speaks first
+	// (SSH) ends the wait with its first bytes; one that waits for the user's (RDP) costs the whole wait.
+	streamFirstAnswer = time.Second
+	// streamChunk is the most bytes moved at once.
+	streamChunk = 32 << 10
+)
+
+// StreamRequest asks for a connection to Host:Port as the device sees it.
+type StreamRequest struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	// Scheme is what is spoken over the stream ("ssh"), for the activity log.
+	Scheme string `json:"scheme"`
+	// SourceIP and SourcePort are the user's address, for the activity log.
+	SourceIP   string `json:"source_ip"`
+	SourcePort int    `json:"source_port"`
+}
+
+// source is the user's address; an unknown one is recorded as 0.0.0.0, so that the stream is always recorded.
+func (r StreamRequest) source() (net.IP, int) {
+	port := r.SourcePort
+	if port < 0 || port > 65535 {
+		port = 0
+	}
+	addr, err := netip.ParseAddr(r.SourceIP)
+	if err != nil {
+		return net.IPv4zero, port
+	}
+	return net.IP(addr.Unmap().WithZone("").AsSlice()), port
+}
+
+// StreamOptions account for a stream as for a tunnel's connection.
+type StreamOptions struct {
+	Bytes    *metering.TunnelBytes  // nil: not metered; OpenStream and the stream close it
+	Rate     RateFunc               // nil: not limited
+	Activity *tunnelactivity.Tunnel // nil: not recorded
+
+	// tests; 0: the constants above
+	openTimeout, firstAnswer time.Duration
+}
+
+// stream is a connection to a target through a device. Reads and writes of the SSH channel run in two goroutines,
+// so that closing the stream frees its users at once, also when the device doesn't answer anymore.
+type stream struct {
+	ch     io.ReadWriter // limited and counted
+	raw    io.Closer
+	rec    *tunnelactivity.Conn
+	bytes  *metering.TunnelBytes
+	cancel context.CancelFunc // of the limits' waits
+
+	stopWatch func() bool // releases the hook on the caller's context
+
+	reads   chan chunk
+	readMu  sync.Mutex // guards rest and readErr
+	rest    []byte
+	readErr error
+
+	writeMu sync.Mutex // guards wbuf until the stream ends
+	wbuf    []byte
+	writes  chan []byte
+	written chan writeResult
+
+	closeOnce sync.Once
+	closed    chan struct{} // the user closed the stream, or the context ended
+	closeErr  error         // set before closed is closed
+	endOnce   sync.Once
+	ended     chan struct{} // closed, or the device's end is over
+}
+
+type chunk struct {
+	b   []byte
+	err error
+}
+
+type writeResult struct {
+	n   int
+	err error
+}
+
+// OpenStream connects to req's target through the device's SSH connection, as a tunnel's connection does, but for the
+// caller instead of a listening port. The stream ends when the caller closes it, ctx ends, or the device's end is
+// over; then its counting and its activity record end too. What the target sent before it closed can still be read.
+// The caller must close the stream, or end ctx.
+//
+// When the device's connection to the target takes longer than streamFirstAnswer, the stream is returned before the
+// outcome is known; its Read then returns ErrTargetUnreachable.
+func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions) (io.ReadWriteCloser, error) {
+	if o.openTimeout == 0 {
+		o.openTimeout = streamOpenTimeout
+	}
+	if o.firstAnswer == 0 {
+		o.firstAnswer = streamFirstAnswer
+	}
+	if o.Bytes == nil {
+		o.Bytes = &metering.TunnelBytes{} // belongs to no Meter: only the totals for the activity record
+	}
+	rec := o.Activity.Open(req.source())
+
+	ch, err := openStreamChannel(ctx, conn, net.JoinHostPort(req.Host, strconv.Itoa(req.Port)), o.openTimeout)
+	if err != nil {
+		rec.Fail("could not reach the target: " + err.Error())
+		o.Bytes.Close()
+		return nil, err
+	}
+
+	limitCtx, cancel := context.WithCancel(ctx)
+	s := &stream{
+		ch:      newThrottledChannel(limitCtx, &countingChannel{ReadWriteCloser: ch, bytes: o.Bytes}, o.Rate),
+		raw:     ch,
+		rec:     rec,
+		bytes:   o.Bytes,
+		cancel:  cancel,
+		reads:   make(chan chunk),
+		writes:  make(chan []byte),
+		written: make(chan writeResult, 1),
+		closed:  make(chan struct{}),
+		ended:   make(chan struct{}),
+	}
+	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
+	go s.pumpReads()
+	go s.pumpWrites()
+
+	wait := time.NewTimer(o.firstAnswer)
+	defer wait.Stop()
+	select {
+	case c := <-s.reads:
+		if errors.Is(c.err, ErrTargetUnreachable) {
+			s.Close()
+			return nil, c.err
+		}
+		s.rest, s.readErr = c.b, c.err
+	case <-wait.C:
+	case <-s.closed:
+		return nil, s.closeErr
+	}
+	return s, nil
+}
+
+// openStreamChannel opens a channel to remote; the caller gets an answer when ctx ends or after timeout, also from a
+// device that gives none.
+func openStreamChannel(ctx context.Context, conn ssh.Conn, remote string, timeout time.Duration) (ssh.Channel, error) {
+	type opened struct {
+		ch  ssh.Channel
+		err error
+	}
+	res := make(chan opened, 1)
+	go func() {
+		ch, reqs, err := conn.OpenChannel("rport", []byte(remote))
+		if err == nil {
+			go ssh.DiscardRequests(reqs)
+		}
+		res <- opened{ch, err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	abandon := func() {
+		if r := <-res; r.err == nil {
+			_ = r.ch.Close()
+		}
+	}
+	select {
+	case r := <-res:
+		var refused *ssh.OpenChannelError
+		switch {
+		case r.err == nil:
+			return r.ch, nil
+		case errors.As(r.err, &refused) && refused.Reason == ssh.Prohibited:
+			return nil, fmt.Errorf("%w: %s", ErrTargetNotAllowed, refused.Message)
+		case errors.As(r.err, &refused):
+			return nil, fmt.Errorf("%w: %w", ErrTargetUnreachable, r.err)
+		default:
+			return nil, fmt.Errorf("%w: %w", ErrDeviceGone, r.err)
+		}
+	case <-ctx.Done():
+		go abandon()
+		return nil, ctx.Err()
+	case <-timer.C:
+		go abandon()
+		return nil, fmt.Errorf("%w within %s", ErrDeviceGone, timeout)
+	}
+}
+
+// pumpReads hands what the device sends to Read. It alternates between two buffers: the reader is done with one when
+// it takes the other.
+func (s *stream) pumpReads() {
+	bufs := [2][]byte{make([]byte, streamChunk), make([]byte, streamChunk)}
+	answered := false
+	for i := 0; ; i++ {
+		buf := bufs[i%2]
+		n, err := s.ch.Read(buf)
+		answered = answered || n > 0
+		if err != nil {
+			if errors.Is(err, io.EOF) && !answered {
+				err = ErrTargetUnreachable
+			}
+			s.end(err)
+		}
+		select {
+		case s.reads <- chunk{buf[:n], err}:
+		case <-s.closed:
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *stream) pumpWrites() {
+	for {
+		select {
+		case b := <-s.writes:
+			n, err := s.ch.Write(b)
+			s.written <- writeResult{n, err}
+		case <-s.ended:
+			return
+		}
+	}
+}
+
+func (s *stream) Read(p []byte) (int, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		select {
+		case <-s.closed:
+			return 0, s.closeErr
+		default:
+		}
+		if len(s.rest) > 0 {
+			n := copy(p, s.rest)
+			s.rest = s.rest[n:]
+			return n, nil
+		}
+		if s.readErr != nil {
+			return 0, s.readErr
+		}
+		select {
+		case c := <-s.reads:
+			s.rest, s.readErr = c.b, c.err
+		case <-s.closed:
+		}
+	}
+}
+
+// Write returns once p is handed to the device's connection, or the stream has ended.
+func (s *stream) Write(p []byte) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	done := 0
+	for done < len(p) {
+		select {
+		case <-s.ended: // checked first: the pump may still hold wbuf
+			return done, s.writeErr()
+		default:
+		}
+		s.wbuf = append(s.wbuf[:0], p[done:min(len(p), done+streamChunk)]...)
+		select {
+		case s.writes <- s.wbuf:
+		case <-s.ended:
+			return done, s.writeErr()
+		}
+		select {
+		case r := <-s.written:
+			done += r.n
+			if errors.Is(r.err, io.EOF) {
+				return done, io.ErrClosedPipe // the device closed the channel
+			}
+			if r.err != nil {
+				return done, r.err
+			}
+		case <-s.ended:
+			return done, s.writeErr()
+		}
+	}
+	return done, nil
+}
+
+// writeErr is the error of writes after the stream ended.
+func (s *stream) writeErr() error {
+	select {
+	case <-s.closed:
+		return s.closeErr
+	default:
+		return io.ErrClosedPipe
+	}
+}
+
+// Close ends the stream in both directions; what was written before is still sent.
+func (s *stream) Close() error {
+	s.stopWatch()
+	s.closeWith(io.ErrClosedPipe)
+	return nil
+}
+
+func (s *stream) closeWith(err error) {
+	s.closeOnce.Do(func() {
+		s.closeErr = err
+		close(s.closed)
+		s.end(err)
+	})
+}
+
+// end closes the device's end and ends the accounting.
+func (s *stream) end(err error) {
+	s.endOnce.Do(func() {
+		close(s.ended)
+		s.cancel()
+		if errors.Is(err, ErrTargetUnreachable) {
+			s.rec.Fail("the target could not be reached, or closed the connection without answering")
+		} else {
+			toUser, toDevice := s.bytes.Totals()
+			s.rec.Close(toDevice, toUser)
+		}
+		s.bytes.Close()
+		// it waits for the device's connection, which may be stuck
+		go func() { _ = s.raw.Close() }()
+	})
+}

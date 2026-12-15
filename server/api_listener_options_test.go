@@ -11,8 +11,10 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/targeting"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -30,6 +32,21 @@ func TestNewAPIListenerFromOptions(t *testing.T) {
 
 	clientService := clients.NewClientService(nil, nil, clients.NewClientRepository(nil, nil, testLog), testLog, nil)
 	d := &recordingDispatcher{}
+	al := newListenerOn(t, config, repos, clientService, d)
+	assert.Same(t, d, al.dispatcher)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	req.SetBasicAuth("admin", "foobaz")
+	w := httptest.NewRecorder()
+	al.router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"fingerprint":"fp"`)
+}
+
+// newListenerOn returns an API listener for the default tenant on repos.
+func newListenerOn(t *testing.T, config *chconfig.Config, repos *Repositories, clientService clients.ClientService, d dispatch.Dispatcher) *APIListener {
+	t.Helper()
+	ctx := storageTestCtx()
 	lib := library.NewManager(repos.Library, time.Now)
 	runner, err := jobrunner.New(jobrunner.Options{
 		Jobs:       repos.Jobs,
@@ -61,14 +78,7 @@ func TestNewAPIListenerFromOptions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = al.Close() })
-	assert.Same(t, d, al.dispatcher)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
-	req.SetBasicAuth("admin", "foobaz")
-	w := httptest.NewRecorder()
-	al.router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), `"fingerprint":"fp"`)
+	return al
 }
 
 func TestNewAPIListenerRequiresOptions(t *testing.T) {

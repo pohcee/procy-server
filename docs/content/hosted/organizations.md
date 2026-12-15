@@ -119,7 +119,7 @@ half a minute.
 What moves:
 
 - the device, with its name, tags and reported details
-- its credential (client ID and password)
+- its client login (client ID and password)
 - its stored tunnels
 
 What stays in the old organization as history:
@@ -130,6 +130,8 @@ What stays in the old organization as history:
 
 The device's access rules (the user groups allowed to reach it) are cleared, because they name the old
 organization's groups. Set them again in the target. Device groups in the old organization no longer include it.
+Its saved [credentials](/docs/remote-access/terminal/#credentials) and remembered SSH host keys are deleted. Add the
+credentials again in the target.
 Both organizations' audit logs record the move.
 
 The move is refused when:

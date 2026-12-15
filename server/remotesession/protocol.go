@@ -1,0 +1,178 @@
+package remotesession
+
+import (
+	"encoding/json"
+	"errors"
+)
+
+// KindSSH is the only kind of session so far.
+const KindSSH = "ssh"
+
+// Error codes of the websocket contract.
+const (
+	CodeBadRequest             = "bad_request"
+	CodeDeviceOffline          = "device_offline"
+	CodeTargetNotAllowed       = "target_not_allowed"
+	CodeTargetUnreachable      = "target_unreachable"
+	CodeServerUpdating         = "server_updating"
+	CodeSignInFailed           = "sign_in_failed"
+	CodeCredentialNotFound     = "credential_not_found"     //nolint:gosec // not a credential
+	CodeCredentialWrongAddress = "credential_wrong_address" //nolint:gosec // not a credential
+	CodeTooManySessions        = "too_many_sessions"
+	CodeResumeFailed           = "resume_failed"
+	CodeHostKeyRejected        = "host_key_rejected"
+	CodeInternal               = "internal"
+)
+
+// Why a session ended, or why a websocket lost it (ReasonTakenOver, which never ends a session).
+const (
+	ReasonExited         = "exited"
+	ReasonDisconnected   = "disconnected"
+	ReasonIdle           = "idle"
+	ReasonAccessLost     = "access_lost"
+	ReasonDeviceOffline  = "device_offline"
+	ReasonServerStopping = "server_stopping"
+	ReasonTakenOver      = "taken_over"
+)
+
+// Why the person is asked for a username and password.
+const (
+	AskNoneSaved   = "none_saved"
+	AskRefused     = "refused"
+	AskVaultLocked = "vault_locked"
+)
+
+const (
+	stageConnecting = "connecting"
+	stageSigningIn  = "signing_in"
+)
+
+// Sizes of what a browser may send. The first frame is larger for a pasted key.
+const (
+	maxFirstFrame = 1 << 20
+	maxFrame      = 64 << 10
+)
+
+const maxClientID = 256
+
+// Terminals larger than this are taken to be a mistake.
+const maxCells = 2000
+
+// Error is a failure the browser is told about. Message is shown to the person and must never
+// contain a secret.
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Open is the first frame of a new session. Password is cleared after Backend.Prepare.
+type Open struct {
+	ClientID     string `json:"client_id"`
+	Kind         string `json:"kind"`
+	Cols         int    `json:"cols"`
+	Rows         int    `json:"rows"`
+	CredentialID int64  `json:"credential_id"`
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Save         bool   `json:"save"`
+}
+
+// clientFrame is any text frame of the browser.
+type clientFrame struct {
+	Type string `json:"type"`
+	Open
+	SessionID   string   `json:"session_id"`
+	Token       string   `json:"token"`
+	Received    int64    `json:"received"`
+	Answers     []string `json:"answers"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+var errBadFrame = errors.New("not a JSON object of the expected form")
+
+// parseFrame never repeats the frame in its error: it may hold a password.
+func parseFrame(data []byte) (clientFrame, error) {
+	var f clientFrame
+	if err := json.Unmarshal(data, &f); err != nil || f.Type == "" {
+		return clientFrame{}, errBadFrame
+	}
+	return f, nil
+}
+
+type statusFrame struct {
+	Type  string `json:"type"`
+	Stage string `json:"stage"`
+}
+
+type authRequiredFrame struct {
+	Type     string `json:"type"`
+	Username string `json:"username"`
+	CanSave  bool   `json:"can_save"`
+	Reason   string `json:"reason"`
+}
+
+type promptQuestion struct {
+	Text string `json:"text"`
+	Echo bool   `json:"echo"`
+}
+
+type promptFrame struct {
+	Type        string           `json:"type"`
+	Instruction string           `json:"instruction"`
+	Prompts     []promptQuestion `json:"prompts"`
+}
+
+type hostKeyChangedFrame struct {
+	Type           string `json:"type"`
+	OldFingerprint string `json:"old_fingerprint"`
+	NewFingerprint string `json:"new_fingerprint"`
+	CanAccept      bool   `json:"can_accept"`
+}
+
+type readyFrame struct {
+	Type            string `json:"type"`
+	SessionID       string `json:"session_id"`
+	ResumeToken     string `json:"resume_token"`
+	Username        string `json:"username"`
+	CredentialID    int64  `json:"credential_id,omitempty"`
+	CredentialLabel string `json:"credential_label,omitempty"`
+	Notice          string `json:"notice,omitempty"`
+	Resumed         bool   `json:"resumed"`
+	Offset          int64  `json:"offset"`
+	End             int64  `json:"end"` // the output up to here was printed before
+	Truncated       bool   `json:"truncated"`
+}
+
+type exitFrame struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
+	Code   *int   `json:"code,omitempty"`
+}
+
+type errorFrame struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type pongFrame struct {
+	Type string `json:"type"`
+}
+
+func newExit(reason string, code *int) exitFrame {
+	return exitFrame{Type: "exit", Reason: reason, Code: code}
+}
+
+// size is a terminal's size in characters.
+type size struct{ cols, rows int }
+
+// valid is false for sizes that no terminal has, such as those of a hidden browser tab.
+func (s size) valid() bool { return s.cols > 0 && s.rows > 0 }
+
+func (s size) clamped() size {
+	return size{cols: min(s.cols, maxCells), rows: min(s.rows, maxCells)}
+}

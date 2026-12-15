@@ -178,6 +178,10 @@ type ServerConfig struct {
 	AcmeHTTPPort                         int                                    `mapstructure:"acme_http_port"`
 	// TunnelActivity records who connected to each tunnel this server holds (on by default).
 	TunnelActivity bool `mapstructure:"tunnel_activity"`
+	// RemoteSessionIdleTimeout ends a browser terminal without input and output, RemoteSessionInputTimeout one without
+	// input.
+	RemoteSessionIdleTimeout  time.Duration `mapstructure:"remote_session_idle_timeout"`
+	RemoteSessionInputTimeout time.Duration `mapstructure:"remote_session_input_timeout"`
 
 	// DEPRECATED, only here for backwards compatibility
 	MaxRequestBytes       int64 `mapstructure:"max_request_bytes"`

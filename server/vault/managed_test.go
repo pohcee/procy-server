@@ -143,7 +143,7 @@ func TestManagedLockedRefusesData(t *testing.T) {
 	keys.locked = true
 	m := newManagedSqliteManager(t, keys)
 	_, err := m.Store(ctxFor("a"), 0, input("c1", "k1", "v"), UserDataProviderMock{UsernameToGive: "u"})
-	assert.Equal(t, errVaultLocked, err)
+	assert.Equal(t, ErrLocked, err)
 }
 
 func TestManagedKeyErrorNothingWritten(t *testing.T) {

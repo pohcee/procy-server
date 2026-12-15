@@ -1,0 +1,125 @@
+---
+title: "Terminal in the browser"
+weight: 5
+slug: terminal
+---
+{{< toc >}}
+
+Open a terminal on a device from any browser, also on a phone. You need no SSH client, extension or app, and no open
+port: the connection uses the one the Procy client already holds open.
+
+## Open a terminal
+
+Open the device and click **Terminal**. The session opens in a new browser tab, or full screen in the same tab on a
+phone. If the device has a saved credential you are signed in right away. Otherwise Procy asks for a username and
+password, and offers **Save to this device** if you have the `vault` permission.
+
+The menu next to the button has **Other connection…** for another port, another username, or another machine on the
+device's network.
+
+**You need:** the `tunnels` permission and access to the device (see
+[permissions](/docs/hosted/permissions-model/)). **The device needs** a running SSH server. On Windows that is the
+optional feature "OpenSSH Server". The Procy client must allow the connection: its `tunnel_allowed` setting applies to
+terminals as it does to tunnels.
+
+## Credentials
+
+A device's sign-in details are on its **Meta-data** tab, in the **Credentials** card: a username with a password or a
+private key, or only a username.
+
+| You want to | You need |
+| --- | --- |
+| open a terminal with a saved credential | `tunnels`, access to the device, and to be in the credential's user group if it has one |
+| see a saved password, or add, change or delete credentials | `vault`, and the credential's user group if it has one |
+
+* **Using isn't seeing.** Someone with `tunnels` can sign in with a saved password without it being shown to them.
+* **Each time a password is shown**, it is written to the audit log. Private keys can be replaced but never shown.
+* **A saved password is only ever sent to its own address:** the device itself, or the host and port saved with the
+  credential. The password for another address is always asked for.
+* **The default credential is tried first**, then the others, three attempts at most. If you pick one yourself, only
+  that one is tried.
+* Credentials are deleted with the device, and when the device moves to another organization.
+
+{{< hint type=tip >}}
+Someone who controls the device can capture a password sent to it. A private key doesn't have this problem, so
+prefer keys.
+{{< /hint >}}
+
+### Move `ssh-user` and `ssh-pass` entries
+
+Earlier versions kept the SSH username in a [vault](/docs/automation/vault/) entry called `ssh-user`. It still works:
+a device without an SSH credential uses it. If there is an `ssh-pass` entry too, it is used only for people with the
+`vault` permission.
+
+To turn them into a credential, choose **Move to credentials** on the device's Meta-data tab. For the whole
+organization, use the API. Look at the result of a dry run first:
+
+```shell
+curl -s -u "$CREDS" -X POST "$PROCY/credentials/convert-legacy" \
+  -H 'Content-Type: application/json' --data-raw '{"dry_run": true}' | jq
+```
+
+Then run it with `"dry_run": false`. Devices that have an SSH credential are skipped, so you can run it again. The old
+entries stay until you delete them.
+
+{{< hint type=important >}}
+Moving a password lets more people use it: from those with the `vault` permission to everyone who can open tunnels to
+the device. Set a user group on the credential to limit that.
+{{< /hint >}}
+
+## Settings
+
+Font size, colors, cursor, scrollback, copying on selection and screen reader support are in the terminal's own settings
+and, as the default for every terminal, under **Settings → Profile → Preferences**.
+
+## When the connection drops
+
+A session goes on for 5 minutes without your browser, for example when a phone locks or changes networks. The tab
+reconnects by itself and continues where it was, and so does reloading it.
+
+A session ends when:
+
+* you click **Disconnect** or leave the shell;
+* you sign out, lose the permission or the access to the device, or your organization is suspended (within a minute);
+* nothing was sent either way for 30 minutes, or you typed nothing for 12 hours;
+* the server restarts, or the device goes offline.
+
+Each user can have 10 sessions open. Use `screen` or `tmux` on the device for work that has to outlive a session.
+
+## When the device's identity changed
+
+Procy remembers the SSH host key of each device the first time it connects. If the key is different later, Procy stops
+before it sends a password and shows both fingerprints. That is expected after the device was reinstalled. If it
+wasn't, find out why first. Accepting the new key needs the `vault` permission.
+
+## Audit log
+
+The audit log records the start and end of each session, with the user, the device and the
+credential. What was typed or shown is not recorded. The connection is also listed in the
+[tunnel activity](/docs/remote-access/tunnel-activity/) with your IP address.
+
+## Self-hosted settings
+
+The terminal needs no setup. To change how long sessions may stay unused, set in the `[server]` section of
+`rportd.conf`:
+
+```toml
+[server]
+  ## end a session after this long without traffic in either direction
+  remote_session_idle_timeout = "30m"
+  ## end a session after this long without input
+  remote_session_input_timeout = "12h"
+```
+
+Behind a reverse proxy, let websockets under `/api/v1/ws/` stay open for long, for example `proxy_read_timeout 24h;` in
+nginx. A proxy that cuts them earlier only causes a short reconnect.
+
+Before upgrading a server that keeps its data in SQLite, copy `clients.db` from its data directory: an older version
+doesn't start with the upgraded file.
+
+On a standalone server the [vault](/docs/automation/vault/#self-hosted-initialize-unlock-and-lock) must be unlocked to
+use or save passwords and keys. While it's locked, Procy asks for the password.
+
+In a [cluster](/docs/self-hosting/postgres/), upgrade the device processes before the API processes. Until then the
+terminal says that the server is being updated. With several API processes, the load balancer must send a browser to the
+same one each time (cookie affinity), or a dropped session can't be continued.

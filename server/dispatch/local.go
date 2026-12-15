@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"io"
 	"net/http"
 
 	"golang.org/x/crypto/ssh"
@@ -26,6 +27,7 @@ type LocalClients interface {
 	FindTunnel(c *clientdata.Client, id string) *clienttunnel.Tunnel
 	TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error
 	SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error
+	OpenStream(ctx context.Context, c *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error)
 }
 
 // Local is the Dispatcher for clients connected to this process: it sends each request over the

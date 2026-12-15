@@ -1,6 +1,8 @@
 package sqlite_test
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,4 +129,21 @@ func TestStartCleanerAcceptsExportedRepository(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type countingRepository struct{ calls atomic.Int32 }
+
+func (r *countingRepository) DeleteBefore(context.Context, time.Time) error {
+	r.calls.Add(1)
+	return nil
+}
+
+func TestCleanerWithoutIntervalRunsOnce(t *testing.T) {
+	r := &countingRepository{}
+	c := db.StartCleaner(context.Background(), logger.NewLogger("cleaner", logger.LogOutput{}, logger.LogLevelError), r, time.Hour, 0)
+	time.Sleep(100 * time.Millisecond)
+	if n := r.calls.Load(); n != 1 {
+		t.Fatalf("cleaned %d times", n)
+	}
+	_ = c.Close()
 }

@@ -14,6 +14,7 @@ post:
     (client auth id and password hash), so the device logs in to the target with the credential it has, without any
     change on the device. The credential must be the client's own: when other clients log in with it, the move is
     refused (409). The client's ACL (allowed user groups) is cleared, since it names the groups of this organization.
+    The sign-in details saved for it (`/clients/{client_id}/credentials`) and its known SSH host keys are deleted.
     The client arrives disconnected. A connected client is disconnected (at once when this server holds its
     connection, otherwise within a session renewal, about 20 seconds) and reconnects by itself into the target.
 

@@ -26,10 +26,10 @@ A user who isn't an administrator can do nothing until one of their user groups 
 | Permission | Lets the user |
 | --- | --- |
 | `commands` | run commands and scripts on devices, and use the script library |
-| `tunnels` | open and close tunnels |
+| `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), signing in with the device's saved credentials without seeing them |
 | `scheduler` | create and change schedules |
 | `uploads` | send files to devices |
-| `vault` | read and use the vault |
+| `vault` | read and use the vault, and see and manage the devices' saved credentials |
 | `monitoring` | see monitoring data |
 | `auditlog` | read the audit log |
 

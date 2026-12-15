@@ -1,0 +1,359 @@
+package remotesession
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	clientVersion    = "SSH-2.0-Procy"
+	handshakeTimeout = 30 * time.Second // from dialing to a shell, without the time a person takes
+	maxPromptRounds  = 12
+	maxPrompts       = 10
+	maxPromptText    = 4 << 10
+)
+
+var (
+	// errRefused means that the server didn't accept a sign-in.
+	errRefused = errors.New("sign-in refused")
+	// errDeviceGaveUp means that the server closed the connection while a person was asked.
+	errDeviceGaveUp = errors.New("the device closed the connection")
+)
+
+// hostKeyChanged stops a connection before anything secret is sent.
+type hostKeyChanged struct {
+	old, new  string // fingerprints
+	algorithm string // of the new key
+}
+
+func (h *hostKeyChanged) Error() string { return "the host key has changed" }
+
+// streamConn makes a net.Conn of the stream to the device, for the ssh package, which uses neither
+// the addresses nor the deadlines.
+type streamConn struct {
+	io.ReadWriteCloser
+	lastRead atomic.Int64
+	once     sync.Once
+	gone     chan struct{}
+}
+
+func newStreamConn(rwc io.ReadWriteCloser) *streamConn {
+	c := &streamConn{ReadWriteCloser: rwc, gone: make(chan struct{})}
+	c.lastRead.Store(time.Now().UnixNano())
+	return c
+}
+
+func (c *streamConn) Read(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(p)
+	if n > 0 {
+		c.lastRead.Store(time.Now().UnixNano())
+	}
+	if err != nil {
+		c.once.Do(func() { close(c.gone) })
+	}
+	return n, err
+}
+
+func (c *streamConn) Close() error {
+	c.once.Do(func() { close(c.gone) })
+	return c.ReadWriteCloser.Close()
+}
+
+func (c *streamConn) isClosed() bool {
+	select {
+	case <-c.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// silence is how long the device has sent nothing at all.
+func (c *streamConn) silence() time.Duration {
+	return time.Since(time.Unix(0, c.lastRead.Load()))
+}
+
+func (c *streamConn) LocalAddr() net.Addr              { return streamAddr{} }
+func (c *streamConn) RemoteAddr() net.Addr             { return streamAddr{} }
+func (c *streamConn) SetDeadline(time.Time) error      { return nil }
+func (c *streamConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *streamConn) SetWriteDeadline(time.Time) error { return nil }
+
+type streamAddr struct{}
+
+func (streamAddr) Network() string { return "procy" }
+func (streamAddr) String() string  { return "device" }
+
+// watchdog calls onTimeout if a connection doesn't get ready in time. It can be paused while a
+// person is asked.
+type watchdog struct {
+	mu              sync.Mutex
+	timer           *time.Timer
+	paused, stopped bool
+	fired           bool
+}
+
+func newWatchdog(d time.Duration, onTimeout func()) *watchdog {
+	w := &watchdog{}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.timer = time.AfterFunc(d, func() {
+		w.mu.Lock()
+		fire := !w.paused && !w.stopped && !w.fired
+		w.fired = w.fired || fire
+		w.mu.Unlock()
+		if fire {
+			onTimeout()
+		}
+	})
+	return w
+}
+
+func (w *watchdog) pause() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.paused = true
+	w.timer.Stop()
+}
+
+func (w *watchdog) resume(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.paused = false
+	if !w.stopped && !w.fired {
+		w.timer.Reset(d)
+	}
+}
+
+// stop is false if the time was already over.
+func (w *watchdog) stop() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	w.timer.Stop()
+	return !w.fired
+}
+
+// hostKeyAlgorithms are what the ssh package offers by default, except certificates, whose
+// fingerprint changes with every renewal. Those of the remembered key come first, or else a server
+// with several keys could show another one, which looks like a changed key.
+func hostKeyAlgorithms(remembered string) []string {
+	plain := slices.DeleteFunc(append(ssh.SupportedAlgorithms().HostKeys, ssh.KeyAlgoRSA), func(a string) bool {
+		return strings.Contains(a, "-cert-")
+	})
+	family := func(a string) string {
+		if strings.HasPrefix(a, "rsa-sha2-") {
+			return ssh.KeyAlgoRSA
+		}
+		return a
+	}
+	slices.SortStableFunc(plain, func(a, b string) int {
+		rank := func(algorithm string) int {
+			switch {
+			case remembered != "" && family(algorithm) == family(remembered):
+				return 0
+			case algorithm == ssh.KeyAlgoED25519:
+				return 1
+			case algorithm == ssh.KeyAlgoRSA:
+				return 3
+			}
+			return 2
+		}
+		return rank(a) - rank(b)
+	})
+	return plain
+}
+
+// parseKey reads a private key, which the Backend has already checked when it was saved.
+func parseKey(key []byte, passphrase string) (ssh.Signer, error) {
+	signer, err := ssh.ParsePrivateKey(key)
+	var locked *ssh.PassphraseMissingError
+	if errors.As(err, &locked) && passphrase != "" {
+		return ssh.ParsePrivateKeyWithPassphrase(key, []byte(passphrase))
+	}
+	return signer, err
+}
+
+// attempt is one connection with one sign-in. The ssh package keeps references to its callbacks for
+// as long as the connection lives, so the secrets are removed from here when they aren't needed
+// any more.
+type attempt struct {
+	flow   *flow
+	target string
+	dog    *watchdog
+	conn   *streamConn
+	ctx    context.Context
+
+	// Used by the goroutine that signs in only.
+	user         string
+	password     string
+	signer       ssh.Signer
+	passwordUsed bool // given to the server, or asked for
+	sent         bool // something secret went to the server
+	refused      bool // the server accepts nothing that we have
+	prompted     bool // a person answered a question
+	rounds       int
+	err          error // ends the attempt
+
+	// The host key is checked by a goroutine of the ssh package, also later, when keys are renewed.
+	mu      sync.Mutex
+	key     ssh.PublicKey // accepted for this connection
+	hostErr error
+}
+
+func (a *attempt) forgetSecrets() {
+	a.password = ""
+	a.signer = nil
+}
+
+func (a *attempt) hostKeyResult() (ssh.PublicKey, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.key, a.hostErr
+}
+
+// checkHostKey runs before any sign-in is sent, and after the server has proven to own the key.
+func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
+	a.mu.Lock()
+	accepted := a.key
+	a.mu.Unlock()
+	if accepted != nil {
+		return ssh.FixedHostKey(accepted)("", nil, key)
+	}
+
+	err := a.flow.checkHostKey(a.ctx, key)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		a.hostErr = err
+		return err
+	}
+	a.key = key
+	a.flow.k.send(statusFrame{Type: "status", Stage: stageSigningIn})
+	return nil
+}
+
+// nextMethod chooses how to sign in next. Every method gets one try.
+func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	done := func(method string) bool { return slices.Contains(c.PartialSuccessMethods, method) }
+	can := func(method string) bool {
+		return slices.Contains(c.AllowedMethods, method) && !slices.Contains(c.TriedMethods, method)
+	}
+	halfway := len(c.PartialSuccessMethods) > 0
+	switch {
+	case a.signer != nil && can("publickey") && !done("publickey"):
+		a.sent = true
+		return ssh.PublicKeys(a.signer), nil
+	// Before "password", since it can ask for a one-time code too. A refused key isn't followed by
+	// questions: the next sign-in is more useful.
+	case can("keyboard-interactive") && (a.signer == nil || halfway):
+		return ssh.KeyboardInteractive(a.answer), nil
+	case can("password") && !a.passwordUsed && (a.password != "" || halfway):
+		return ssh.PasswordCallback(a.givePassword), nil
+	}
+	a.refused = true
+	return nil, errRefused
+}
+
+func (a *attempt) givePassword() (string, error) {
+	a.passwordUsed = true
+	if a.password != "" {
+		a.sent = true
+		return a.password, nil
+	}
+	answers, err := a.ask("", []promptQuestion{{Text: "Password for " + a.user + ":"}})
+	if err != nil {
+		return "", err
+	}
+	return answers[0], nil
+}
+
+// A prompt for a one-time code must reach the person even if it comes before the password's.
+var codePrompt = regexp.MustCompile(`(?i)\b(code|passcode|otp|one[- ]?time|token|pin|verification|authenticator)\b`)
+
+// answer is the keyboard-interactive challenge.
+func (a *attempt) answer(name, instruction string, questions []string, echos []bool) ([]string, error) {
+	a.rounds++
+	if a.rounds > maxPromptRounds || len(questions) > maxPrompts {
+		a.err = errRefused
+		return nil, a.err
+	}
+	if len(questions) == 0 {
+		return nil, nil
+	}
+	if len(questions) == 1 && !echos[0] && a.password != "" && !a.passwordUsed && !codePrompt.MatchString(questions[0]) {
+		a.passwordUsed, a.sent = true, true
+		return []string{a.password}, nil
+	}
+	prompts := make([]promptQuestion, len(questions))
+	for i := range questions {
+		prompts[i] = promptQuestion{Text: shorten(questions[i]), Echo: echos[i]}
+	}
+	return a.ask(shorten(strings.TrimSpace(name+"\n"+instruction)), prompts)
+}
+
+func shorten(s string) string {
+	if len(s) > maxPromptText {
+		s = s[:maxPromptText]
+	}
+	return strings.ToValidUTF8(s, "")
+}
+
+// ask lets a person answer the server's questions.
+func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, error) {
+	a.dog.pause()
+	defer a.dog.resume(handshakeTimeout)
+	f, err := a.flow.k.ask(promptFrame{Type: "prompt", Instruction: instruction, Prompts: prompts}, "answers", a.conn.gone)
+	if err == nil && len(f.Answers) != len(prompts) {
+		err = errNotUnderstood()
+	}
+	if err != nil {
+		a.err = err
+		return nil, err
+	}
+	a.prompted, a.sent = true, true
+	return f.Answers, nil
+}
+
+// failure explains why the connection didn't come about.
+func (a *attempt) failure(err error) error {
+	key, hostErr := a.hostKeyResult()
+	var negotiation *ssh.AlgorithmNegotiationError
+	var known *Error // of the stream to the device, which may learn late that the target can't be reached
+	switch {
+	case a.flow.k.ctx.Err() != nil:
+		return a.flow.k.ctx.Err()
+	case hostErr != nil:
+		return hostErr
+	case errors.Is(a.err, errDeviceGaveUp):
+		return errRefused
+	case a.err != nil:
+		return a.err
+	case !a.dog.stop():
+		return &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " did not answer in time."}
+	case errors.As(err, &known):
+		return known
+	case errors.As(err, &negotiation):
+		return &Error{CodeTargetUnreachable, "The SSH server at " + a.target +
+			" only offers outdated encryption (" + negotiation.What + "). Update it to connect."}
+	case key == nil:
+		return &Error{CodeTargetUnreachable, "Nothing at " + a.target +
+			" answered like an SSH server. Check that an SSH server is running there."}
+	case a.sent || a.refused:
+		return errRefused
+	}
+	return &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " closed the connection."}
+}

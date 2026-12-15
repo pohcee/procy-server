@@ -99,6 +99,7 @@ type fakeLocal struct {
 	upload   []byte
 	err      error
 	noResult bool
+	stream   func(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
 }
 
 func (f *fakeLocal) seen(ctx context.Context) {
@@ -186,6 +187,14 @@ func (f *fakeLocal) RefreshUpdatesStatus(ctx context.Context, _ string) error {
 func (f *fakeLocal) UpdateAttributes(ctx context.Context, _ string, _ models.Attributes) error {
 	f.seen(ctx)
 	return f.err
+}
+
+func (f *fakeLocal) OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.stream(ctx, clientID, req)
 }
 
 type staticLocator struct{ loc *Location }

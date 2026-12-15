@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/logger"
@@ -174,6 +176,68 @@ func (al *APIListener) extendedPermissionCommandRaw(ctx context.Context, cmd str
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// anyPermissionMiddleware lets users with at least one of permissions pass. Like permissionsMiddleware it lets only
+// administrators pass when the user store can't evaluate group permissions. It doesn't know the extended permissions
+// of the plus plugin, which restrict tunnel and command requests by what is in them.
+func (al *APIListener) anyPermissionMiddleware(permissions ...string) mux.MiddlewareFunc {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if al.insecureForTests {
+				next.ServeHTTP(w, r)
+				return
+			}
+			currUser, err := al.getUserModelForAuth(r.Context())
+			if err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			if err := al.checkAnyPermission(r.Context(), currUser, permissions); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (al *APIListener) checkAnyPermission(ctx context.Context, user *users.User, permissions []string) error {
+	if !al.userService.SupportsGroupPermissions() {
+		if user.IsAdmin() {
+			return nil
+		}
+		return errors2.APIError{
+			Message:    fmt.Sprintf("permission %q requires group permissions, which the configured user store does not support", strings.Join(permissions, `" or "`)),
+			HTTPStatus: http.StatusForbidden,
+		}
+	}
+	has, err := al.userService.GetEffectiveUserPermissions(ctx, user)
+	if err != nil {
+		return err
+	}
+	for _, p := range permissions {
+		if has[p] {
+			return nil
+		}
+	}
+	return errors2.APIError{
+		Message:    fmt.Sprintf("user does not have %s permission", `"`+strings.Join(permissions, `" or "`)+`"`),
+		HTTPStatus: http.StatusForbidden,
+	}
+}
+
+// checkUnrestrictedTunnels refuses users whose tunnels the plus plugin restricts (to ports, schemes, ...): it judges
+// tunnel requests only, so a terminal would get around it.
+func (al *APIListener) checkUnrestrictedTunnels(ctx context.Context, user *users.User) error {
+	if !rportplus.IsPlusEnabled(al.config.PlusConfig) {
+		return nil
+	}
+	if restrictions, _ := al.userService.GetEffectiveUserExtendedPermissions(ctx, user); restrictions != nil {
+		return &remotesession.Error{Code: remotesession.CodeTargetNotAllowed,
+			Message: "Your tunnel permission is restricted, so you can't open terminals. Open a tunnel instead."}
 	}
 	return nil
 }

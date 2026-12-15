@@ -15,11 +15,14 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgclientauth "github.com/pohcee/procy-server/server/storage/postgres/clientauth"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -161,10 +164,20 @@ func TestNodeMoveClient(t *testing.T) {
 			VALUES ('a', 'st-1', 'mv01', now(), 'ssh', 'ssh', '127.0.0.1', 22, '10.0.0.0/8')`)
 		return err
 	})
+	// credentials and a known host, which don't move
+	ctxA := tenant.WithID(ctx, "a")
+	require.NoError(t, remoteaccess.NewCredentials(d.App).Insert(ctxA, &credentials.Record{Credential: credentials.Credential{
+		ClientID: "mv01", Type: credentials.TypeSSH, Username: "deploy", SecretKind: credentials.SecretPassword}, Secret: "encrypted"}))
+	require.NoError(t, remoteaccess.NewKnownHosts(d.App).Put(ctxA, "mv01", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}}, ""))
 	tokA, tokB := h.loginTo(t, "alice", "a"), h.loginTo(t, "alice", "b")
 
 	code, out := h.do(t, http.MethodPost, "/clients/mv01/move", tokA, map[string]string{"organization": "b"})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
+	for _, table := range []string{"client_credentials", "client_known_hosts"} {
+		var n int
+		require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM "+table))
+		assert.Zero(t, n, "%s: gone from a, and not in b", table)
+	}
 	assert.Equal(t, map[string]any{"client_id": "mv01", "client_auth_id": "mv01-auth", "from": "a", "to": "b", "stored_tunnels": float64(1)}, out["data"])
 
 	// gone from a

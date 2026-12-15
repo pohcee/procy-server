@@ -48,7 +48,7 @@ func (p *PassphraseKeyProvider) Key(ctx context.Context) ([]byte, error) {
 	}
 	pass := p.passOf(tid)
 	if pass == "" {
-		return nil, errVaultLocked
+		return nil, ErrLocked
 	}
 	return passphraseKey(pass), nil
 }

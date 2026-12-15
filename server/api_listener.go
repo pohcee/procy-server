@@ -26,8 +26,10 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
+	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
@@ -39,6 +41,8 @@ import (
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/signup"
 
@@ -208,7 +212,15 @@ type APIListener struct {
 	vaultManager  *vault.Manager
 	tokenManager  *authorization.Manager
 	storedTunnels *storedtunnels.Manager
-	pairing       *pairing.Service
+	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
+	credentials *credentials.Service
+	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
+	// Repositories.Credentials and KnownHosts: no route
+	remoteSessions *remotesession.Manager
+	knownHosts     knownhosts.Store
+	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
+	preferences preferences.Store
+	pairing     *pairing.Service
 
 	notificationsStorage   notifications.Repository
 	notificationsProcessor notifications.Processor
@@ -364,7 +376,10 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		signInPolicies:         o.SignInPolicies,
 		loginRecorder:          o.LoginRecorder,
 		clientMover:            o.ClientMover,
+		preferences:            repos.Preferences,
 	}
+	a.initCredentials(repos)
+	a.initRemoteSessions(ctx, repos)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
 	}
@@ -485,6 +500,7 @@ func (al *APIListener) Wait() error {
 
 func (al *APIListener) Close() error {
 	al.Log().Debugf("closing APIListener...")
+	al.CloseRemoteSessions()
 
 	g := &errgroup.Group{}
 	if al.httpServer != nil {
@@ -573,7 +589,11 @@ func (al *APIListener) handleBasicAuth(ctx context.Context, httpverb, urlpath, u
 	if al.isUserBanned(ctx, username) {
 		return false, username, ErrTooManyRequests
 	}
+	return al.checkBasicAuth(ctx, httpverb, urlpath, username, password)
+}
 
+// checkBasicAuth is handleBasicAuth for users who may be banned for failed logins.
+func (al *APIListener) checkBasicAuth(ctx context.Context, httpverb, urlpath, username, password string) (authorized bool, name string, err error) {
 	if username == "" {
 		return false, "", nil
 	}
