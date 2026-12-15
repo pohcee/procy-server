@@ -157,7 +157,7 @@ func (f *flow) signIn() (*session, SignIn, error) {
 			form = next
 			break
 		}
-		f.canSkip = len(queue) > 0
+		f.canSkip = !f.plan.Explicit
 		s, answered, err := f.try(next)
 		if errors.Is(err, errRefused) && answered && f.attempts < maxAttempts {
 			// A mistyped one-time code doesn't mean that the saved password is wrong.

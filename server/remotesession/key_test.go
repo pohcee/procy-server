@@ -228,6 +228,24 @@ func TestSkippedPassphrase(t *testing.T) {
 	})
 }
 
+// Who has forgotten the passphrase can type a password, also where nothing else is saved.
+func TestSkippedPassphraseOfTheOnlySignIn(t *testing.T) {
+	private, public := newPrivateKey(t, "secret phrase")
+	run(t, Options{}, func(s *setup) {
+		key := s.addOwnKey(3, "laptop", "secret phrase", private, public)
+		s.device.config = s.device.accounts(map[string]ssh.PublicKey{"jason": public})
+		s.backend.plan.SignIns = []SignIn{keySignIn(key, "jason")}
+		p := s.page()
+		p.send(openFrame())
+		assert.Equal(t, true, p.expect("prompt")["can_skip"])
+		p.send(map[string]any{"type": "answers", "skip": true})
+		ask := p.expect("auth_required")
+		assert.Equal(t, "Your key was skipped.", ask["notice"])
+		assert.Equal(t, "jason", ask["username"])
+		assert.Nil(t, ask["said"])
+	})
+}
+
 func TestWrongPassphrases(t *testing.T) {
 	locked(t, func(s *setup, p *browser) {
 		for range maxPassphraseTries {
@@ -341,7 +359,9 @@ func TestKeyAndOneTimeCode(t *testing.T) {
 		p.answer("secret phrase")
 		assert.Nil(t, p.expect("prompt")["key_id"])
 		p.answer("000000")
-		assert.Nil(t, p.expect("prompt")["key_id"])
+		again := p.expect("prompt")
+		assert.Nil(t, again["key_id"])
+		assert.Equal(t, true, again["retry"])
 		p.answer("123456")
 		p.expect("ready")
 	})

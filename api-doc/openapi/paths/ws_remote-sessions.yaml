@@ -28,8 +28,8 @@ get:
         lacks a username)
       * `prompt` (`instruction`, `prompts`: list of `text` and `echo`; `retry` is true if the answers before were
         refused): questions of the SSH server, such as a one-time code. With `key_id` it is Procy that asks for the
-        passphrase of your key: `wrong` is true if the one before was, and with `can_skip` the answer can be `skip`, to go
-        on with the saved credentials.
+        passphrase of your key: `wrong` is true if the one before was, and with `can_skip` the answer can be `skip`, to sign
+        in another way.
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
         `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end`

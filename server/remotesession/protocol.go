@@ -132,7 +132,7 @@ type promptFrame struct {
 	Retry       bool             `json:"retry,omitempty"` // the answers before were refused
 	// For the passphrase of a personal key only:
 	KeyID   int64 `json:"key_id,omitempty"`
-	CanSkip bool  `json:"can_skip,omitempty"` // there are other sign-ins to try
+	CanSkip bool  `json:"can_skip,omitempty"` // the person may sign in another way
 	Wrong   bool  `json:"wrong,omitempty"`    // the last answer was
 }
 
