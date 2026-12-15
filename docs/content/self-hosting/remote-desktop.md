@@ -24,6 +24,18 @@ nowhere with that port.
 connect to nothing but the ports of `rportd`. Otherwise a malicious machine that breaks into `guacd` can
 reach your database, your internal network or your cloud's metadata server from there. The steps below do that.
 
+## One guacd, or one for each desktop
+
+The fence keeps `guacd` away from everything else, but not desktops away from each other. `guacd` has a process for each
+desktop, and each process inherits the open connections of the others and the port where new ones arrive. So with a single
+`guacd`, **a machine that breaks into its desktop's process has to be treated as having all desktops on that server**: it can see
+and control the open ones, and get the username and password of those that are opened after it.
+
+* **One `guacd`** (steps 1 to 4) is simple. Use it if all your users may use all your devices anyway, and you trust the
+  devices.
+* **One for each desktop** ([below](#one-guacd-for-each-desktop)) keeps them apart. Use it if people who don't trust each
+  other, or machines that you don't control, share the server. Hosted Procy does this.
+
 ## 1. Set up the fence
 
 This works with `nftables` (`apt install nftables` or `dnf install nftables`) for a `guacd` that runs as the user ID 4822.
@@ -71,25 +83,16 @@ systemctl daemon-reload
 systemctl enable --now guacd-fence
 ```
 
-`nftables.service` removes all rules when it starts or reloads. Let it load the fence again, with
-`systemctl edit nftables`:
+`nftables.service` removes all rules when it starts or reloads. Let it load the fence again, or stop `guacd` if that fails, with
+`systemctl edit nftables` (for the package, write `systemctl stop guacd` in place of `docker stop guacd`):
 
 ```ini
 [Service]
-ExecStartPost=-/usr/sbin/nft -f /etc/guacd.nft
-ExecReload=-/usr/sbin/nft -f /etc/guacd.nft
+ExecStartPost=-/bin/sh -c '/usr/sbin/nft -f /etc/guacd.nft || docker stop guacd'
+ExecReload=-/bin/sh -c '/usr/sbin/nft -f /etc/guacd.nft || docker stop guacd'
 ```
 
 If another tool on your server replaces all rules, such as your own `nft flush ruleset`, include the file there too.
-
-`guacd` runs a process for each desktop, all as the same user. Keep them out of each other's memory, where the passwords are:
-
-```shell
-echo 'kernel.yama.ptrace_scope = 1' > /etc/sysctl.d/60-guacd.conf
-sysctl -p /etc/sysctl.d/60-guacd.conf
-```
-
-Many distributions have this value already, but Debian doesn't. Leave a higher one as it is (`sysctl kernel.yama.ptrace_scope`).
 
 ## 2. Install guacd
 
@@ -179,11 +182,44 @@ setpriv --reuid 4822 --regid 4822 --clear-groups curl -m 3 http://127.0.0.1:3000
 
 Try it again after `systemctl reload nftables`.
 
+## One guacd for each desktop
+
+Each `guacd` then has a user and a port of its own, can connect to only one port of `rportd`, and serves one desktop at a
+time. Before it serves another one, `systemd` ends all its processes and starts it anew. `rportd` waits for that, and never
+gives a password to a `guacd` that had a desktop before. It asks for the restart through a Unix socket that only `rportd`
+can use, and that can do nothing else.
+
+You need `systemd`, `nftables`, and Docker or the package of `guacd` 1.6. `rportd` must run as the user `rport`. The files are in
+[opt/guacd/each](https://github.com/pohcee/procy-server/tree/main/opt/guacd/each): do this in place of steps 1 to 3.
+
+```shell
+git clone --depth 1 https://github.com/pohcee/procy-server
+cd procy-server/opt/guacd/each
+./install.sh docker    # or: ./install.sh package
+```
+
+It sets up three: `guacd@4831`, `guacd@4832` and `guacd@4833`, which run as the users with these IDs. For more, add ports to
+the lists in `guacd-each.nft`, `guacd-restart` and `install.sh` first. Then add this to `rportd.conf`, and restart `rportd`:
+
+```toml
+[remote_desktop]
+  ## one guacd at each of these ports
+  guacd_address = "127.0.0.1:4831-4833"
+  guacd_restart_socket = "/run/guacd-restart.sock"
+  ## one port for each guacd, in the same order
+  bridge_ports = "31001-31003"
+```
+
+As many desktops can be open at once as there are `guacd`. To check the fence, use the user `4831` in step 4. Only one `rportd`
+may use a set of `guacd`.
+
 ## Memory
 
-A desktop of 1920 × 1080 needs about 80 MB: 75 MB in `guacd` and 5 MB in `rportd`, measured with `xrdp`. Windows may use
+A desktop of 1920 × 1080 needs about 80 MB: 75 MB in `guacd` and 5 MB in `rportd`, measured with `xrdp`. A `guacd` without a
+desktop needs 10 MB. Windows may use
 up to 100 MB more, because it keeps pictures at the other end to send them only once. So plan 200 MB for each. The largest
-desktop, 3840 × 2160, needs about 260 MB with `xrdp`; plan 400 MB if your users have such screens. `max_sessions` times that is what `guacd` needs; its memory limit above should match.
+desktop, 3840 × 2160, needs about 260 MB with `xrdp`; plan 400 MB if your users have such screens.
+`max_sessions` times that is what `guacd` needs; its memory limit above should match.
 
 A desktop where little moves needs hardly any CPU. One that shows a full-screen video uses a whole CPU core or more. Give
 `guacd` a limit (`--cpus 1.5`, or `CPUQuota=150%` for the package) on a small server that also serves your devices.

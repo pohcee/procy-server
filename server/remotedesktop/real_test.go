@@ -20,6 +20,8 @@ import (
 //
 //	PROCY_TEST_GUACD         127.0.0.1:4822
 //	PROCY_TEST_BRIDGE_PORTS  optional: 31000-31099
+//	PROCY_TEST_GUACD_RESTART optional: /run/guacd-restart.sock, for a guacd that serves one desktop at a time, at the
+//	                         first port of PROCY_TEST_BRIDGE_PORTS
 //	PROCY_TEST_DESKTOPS      tls://user:password@host:port nla://DOMAIN%5Cuser:password@host:port
 func TestRealDesktops(t *testing.T) {
 	address := os.Getenv("PROCY_TEST_GUACD")
@@ -31,7 +33,12 @@ func TestRealDesktops(t *testing.T) {
 		ports.First, _ = strconv.Atoi(first)
 		ports.Last, _ = strconv.Atoi(last)
 	}
-	g := New(Config{Address: address, BridgeHost: "127.0.0.1", BridgePorts: ports})
+	c := Config{Address: address, BridgeHost: "127.0.0.1", BridgePorts: ports}
+	if c.RestartSocket = os.Getenv("PROCY_TEST_GUACD_RESTART"); c.RestartSocket != "" {
+		c.Instances = []Instance{{Address: address, BridgePort: ports.First}}
+	}
+	g := New(c)
+	defer g.Close()
 	require.True(t, g.Available(context.Background()))
 
 	desktops := strings.Fields(os.Getenv("PROCY_TEST_DESKTOPS"))

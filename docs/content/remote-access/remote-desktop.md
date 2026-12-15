@@ -68,7 +68,8 @@ The settings button changes the open window. **Save as my default** keeps it for
 ## When the connection drops
 
 The tab reconnects by itself, and so does reloading it. Procy signs in again for that, for up to 5 minutes, with the
-password you used. It is kept in the server's memory only.
+password you used. It is kept in the server's memory only. If that was a saved credential that has been changed or deleted
+meanwhile, or that you can't use any more, the session ends instead.
 
 Programs on the desktop usually go on running after a session ends, because the machine keeps the desktop. To close them,
 sign out on the desktop itself.
@@ -131,13 +132,13 @@ your IP address.
 
 ## If it doesn't work
 
-| You see | Check |
-| --- | --- |
-| No remote desktop answered | Remote Desktop is on, the port is right (3389), and the device's firewall and the client's `tunnel_allowed` let it through. |
-| Sign-in not accepted | Username, domain and password. The account must be in the group "Remote Desktop Users" or an administrator, and not have an empty or expired password. `xrdp` shows its own sign-in window instead of this message. |
-| No network level authentication | Turn on NLA on the machine, or see above. |
-| The wrong characters | The keyboard in the settings must be the layout of the remote desktop. |
-| The server is busy | The server's limit of remote desktops is reached. Try again later, or ask who runs it. |
+* **No remote desktop answered:** Remote Desktop is on, the port is right (3389), and the device's firewall and the client's
+  `tunnel_allowed` let it through.
+* **Sign-in not accepted:** check the username, domain and password. The account must be in the group "Remote Desktop Users"
+  or an administrator, and not have an empty or expired password. `xrdp` shows its own sign-in window instead of this message.
+* **No network level authentication:** turn on NLA on the machine, or see above.
+* **The wrong characters:** the keyboard in the settings must be the layout of the remote desktop.
+* **The server is busy:** the server's limit of remote desktops is reached. Try again later, or ask who runs it.
 
 ### What isn't supported
 

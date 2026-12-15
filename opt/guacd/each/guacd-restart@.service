@@ -1,0 +1,17 @@
+[Unit]
+Description=Restart a guacd
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/guacd-restart
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=60
+CapabilityBoundingSet=CAP_KILL
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

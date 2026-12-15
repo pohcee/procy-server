@@ -1,0 +1,19 @@
+#!/bin/bash
+# One connection of /run/guacd-restart.sock: a port comes in, "ok" goes out when its guacd was started anew. The old
+# one may have been broken into, so this doesn't rely on it: no process of its user may be left.
+ports="4831 4832 4833"
+
+read -r -t 5 -n 6 asked || exit 0
+port=
+for known in $ports; do [ "$asked" != "$known" ] || port=$known; done
+[ -n "$port" ] || { echo no; exit 0; }
+unit=guacd@$port.service
+group=$(systemctl show -P ControlGroup "$unit")
+systemctl stop "$unit" >&2
+# systemd may miss processes that are started while it kills; the kernel doesn't
+[ -z "$group" ] || echo 1 2>/dev/null > "/sys/fs/cgroup$group/cgroup.kill"
+for _ in {1..100}; do
+  pkill -KILL -u "$port" || break
+  sleep 0.05
+done
+if ! pgrep -u "$port" >/dev/null && systemctl start "$unit" >&2; then echo ok; else echo no; fi

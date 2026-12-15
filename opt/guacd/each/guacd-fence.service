@@ -1,0 +1,12 @@
+[Unit]
+Description=What guacd may connect to
+After=nftables.service
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/guacd.nft
+
+[Install]
+WantedBy=multi-user.target

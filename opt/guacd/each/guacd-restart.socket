@@ -1,0 +1,12 @@
+[Unit]
+Description=Where rportd has a guacd restarted
+
+[Socket]
+ListenStream=/run/guacd-restart.sock
+# the user that rportd runs as, and nobody else
+SocketUser=rport
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
