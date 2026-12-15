@@ -71,6 +71,8 @@ type SignIn struct {
 	Keyboard   string // wins over the person's; may be empty
 	Console    bool
 	RequireNLA bool // never send the password to a server without network level authentication
+	// Typed means that the person typed the password, also if the username is that of a saved credential.
+	Typed bool
 	// Unverified is set for Save when the machine doesn't say whether the password was right.
 	Unverified bool
 }
@@ -131,6 +133,10 @@ type Backend interface {
 	TrustHost(ctx context.Context, clientID string, t Target, key HostKey, old string) error
 	// Save stores a sign-in that has just worked.
 	Save(ctx context.Context, clientID, kind string, t Target, used SignIn) error
+	// CheckCredential is asked before a desktop is resumed with a saved credential, whose password this side still
+	// remembers. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
+	// session. After any other error the session stays, but isn't resumed this time.
+	CheckCredential(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
@@ -310,6 +316,10 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 		return
 	}
 	if s.desktop != nil {
+		if err := s.checkCredential(k.ctx, b); err != nil {
+			k.fail(m.explain(s.info.ClientID, err))
+			return
+		}
 		if err := s.reconnect(k, b, f); err != nil && k.ctx.Err() == nil {
 			k.fail(m.explain(s.info.ClientID, err))
 		}

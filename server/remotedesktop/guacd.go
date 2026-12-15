@@ -3,8 +3,8 @@
 //
 // guacd parses what remote machines send, in C, so it is treated as something that may be taken over: it runs apart,
 // with access to nothing but the bridges of this package, and gets a password only for a machine whose certificate has
-// been checked. It has a process for each desktop, all of one user: the system has to keep those apart (see the docs on
-// setting it up).
+// been checked. Its desktops aren't apart from each other, though: whoever breaks into the process of one has all that
+// this guacd serves, also those that come later. Only a guacd for each desktop helps against that (instances.go).
 package remotedesktop
 
 import (
@@ -72,15 +72,23 @@ const (
 
 // Config says where guacd is, and where it can reach this process.
 type Config struct {
-	Address     string // host:port
-	BridgeHost  string // an IP address of this machine
+	// Address (host:port) and BridgePorts are for one guacd that serves all desktops.
+	Address     string
 	BridgePorts PortRange
-	Log         *logger.Logger
+	// Instances, if any, are used in place of Address: one for each desktop, restarted in between through the Unix
+	// socket RestartSocket.
+	Instances     []Instance
+	RestartSocket string
+
+	BridgeHost string // an IP address of this machine
+	Log        *logger.Logger
 }
 
 // Guacd opens desktops.
 type Guacd struct {
-	c Config
+	c    Config
+	pool *pool // nil with one guacd for all
+	stop context.CancelFunc
 
 	mu        sync.Mutex
 	asking    chan struct{} // closed when the question under way is answered, nil if there is none
@@ -89,17 +97,48 @@ type Guacd struct {
 	now       func() time.Time
 }
 
-// New returns a Guacd. It connects to nothing yet.
+// New returns a Guacd. Its instances, if any, are restarted right away: a server before this one may have used them.
 func New(c Config) *Guacd {
 	if c.Log == nil {
 		c.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError) // writes nowhere
 	}
-	return &Guacd{c: c, now: time.Now}
+	ctx, stop := context.WithCancel(context.Background())
+	g := &Guacd{c: c, now: time.Now, stop: stop}
+	if len(c.Instances) > 0 {
+		g.pool = &pool{ctx: ctx, renewed: g.restart, log: c.Log.Errorf, changed: make(chan struct{})}
+		for _, i := range c.Instances {
+			g.pool.slots = append(g.pool.slots, &slot{Instance: i})
+		}
+		for _, s := range g.pool.slots {
+			go g.pool.renew(s)
+		}
+	}
+	return g
+}
+
+// Close stops taking care of the instances. No desktop can be opened with them then.
+func (g *Guacd) Close() { g.stop() }
+
+// lease returns the guacd for one desktop.
+func (g *Guacd) lease(ctx context.Context) (*lease, error) {
+	if g.pool != nil {
+		return g.pool.lease(ctx)
+	}
+	return &lease{address: g.c.Address, ports: g.c.BridgePorts, release: func() {}}, nil
 }
 
 // Available says whether desktops can be opened, without waiting: the answer is at most a few minutes old, and asking
 // for it makes a new one if needed. Only the first calls wait, for at most a few seconds.
 func (g *Guacd) Available(ctx context.Context) bool {
+	if g.pool != nil {
+		return g.pool.available(ctx, g.now(), func(i Instance) error {
+			conn, err := g.dial(g.pool.ctx, i.Address)
+			if err == nil {
+				_ = conn.Close()
+			}
+			return err
+		})
+	}
 	g.mu.Lock()
 	age, known := g.now().Sub(g.askedAt), !g.askedAt.IsZero()
 	fresh := known && (age < unavailableFor || g.available && age < availableFor)
@@ -125,7 +164,7 @@ func (g *Guacd) Available(ctx context.Context) bool {
 func (g *Guacd) ask() {
 	ctx, cancel := context.WithTimeout(context.Background(), guacdDialTimeout)
 	defer cancel()
-	conn, err := g.dial(ctx)
+	conn, err := g.dial(ctx, g.c.Address)
 	if err == nil {
 		_ = conn.Close()
 	}
@@ -161,9 +200,9 @@ func (c *guacConn) send(elements ...string) error {
 }
 
 // dial connects and asks for RDP.
-func (g *Guacd) dial(ctx context.Context) (*guacConn, error) {
+func (g *Guacd) dial(ctx context.Context, address string) (*guacConn, error) {
 	d := net.Dialer{Timeout: guacdDialTimeout}
-	tcp, err := d.DialContext(ctx, "tcp", g.c.Address)
+	tcp, err := d.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

@@ -258,12 +258,20 @@ var Args = []string{"VERSION_1_5_0", "hostname", "port", "domain", "username", "
 // NewGuacd starts a fake guacd.
 func NewGuacd(t testing.TB) *Guacd {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	g, err := listenGuacd("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &Guacd{ln: ln, args: Args}
 	t.Cleanup(g.Stop)
+	return g
+}
+
+func listenGuacd(address string) (*Guacd, error) {
+	ln, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	g := &Guacd{ln: ln, args: Args}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -277,7 +285,7 @@ func NewGuacd(t testing.TB) *Guacd {
 			go g.serve(u)
 		}
 	}()
-	return g
+	return g, nil
 }
 
 // Address is where it listens.

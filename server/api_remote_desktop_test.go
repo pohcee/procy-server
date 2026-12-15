@@ -66,6 +66,7 @@ func TestDesktopPlan(t *testing.T) {
 	assert.Empty(t, open(remotesession.Open{}).SignIns, "SSH credentials aren't for desktops")
 	a.legacy("c2", "ssh-user", "olduser", "")
 	assert.Empty(t, open(remotesession.Open{ClientID: "c2"}).SignIns)
+	assert.Empty(t, open(remotesession.Open{ClientID: "c2", Port: 22}).SignIns, "also at the port of SSH")
 
 	in := desktopCredential()
 	in.Settings = credentials.Settings{Keyboard: "fr-fr-azerty", Console: true}
@@ -198,6 +199,56 @@ func TestDesktopSaveAndChangedCertificate(t *testing.T) {
 	f = p.next("", "host_key_changed")
 	p.send(map[string]any{"type": "accept_host_key", "fingerprint": f["new_fingerprint"]})
 	p.next("", "ready")
+}
+
+func TestDesktopCheckCredential(t *testing.T) {
+	a := newDesktopAPI(t)
+	at := remotesession.Target{Host: "127.0.0.1", Port: 3389}
+	check := func(user string, used remotesession.SignIn) error {
+		return a.backend(user).CheckCredential(storageTestCtx(), "c1", remotesession.KindRDP, at, used)
+	}
+	in := desktopCredential()
+	c := a.create("vault", "c1", in)
+	used := a.plan("tunnels", remotesession.Open{Kind: remotesession.KindRDP}).SignIns[0]
+	require.NoError(t, check("tunnels", used))
+
+	change := func(f func(*credentials.Input)) {
+		t.Helper()
+		changed := in
+		f(&changed)
+		a.ok(http.StatusOK, "root", http.MethodPut, fmt.Sprintf("/clients/c1/credentials/%d", c.ID), changed)
+	}
+	typed := used
+	typed.Password, typed.Typed = "typed", true
+	for name, f := range map[string]func(*credentials.Input){
+		"username": func(i *credentials.Input) { i.Username = "joe" },
+		"domain":   func(i *credentials.Input) { i.Domain = "OTHER" },
+		"address":  func(i *credentials.Input) { i.Settings.Port = 3390 },
+	} {
+		change(f)
+		requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", used))
+		requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", typed))
+		change(func(*credentials.Input) {})
+		require.NoError(t, check("tunnels", used), name)
+	}
+	change(func(i *credentials.Input) { i.Password = "Desk-Pass-2" })
+	requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", used))
+	require.NoError(t, check("tunnels", typed), "its password was never the saved one")
+	change(func(i *credentials.Input) { i.Label = "renamed" })
+	require.NoError(t, check("tunnels", used))
+	weaker := used
+	weaker.RequireNLA = false
+	requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", weaker))
+
+	change(func(i *credentials.Input) { i.RequiredGroup = "not-mine" })
+	requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", used))
+	requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", typed))
+
+	c = a.create("vault", "c1", in)
+	used.CredentialID = c.ID
+	require.NoError(t, check("tunnels", used))
+	a.ok(http.StatusNoContent, "vault", http.MethodDelete, fmt.Sprintf("/clients/c1/credentials/%d", c.ID), nil)
+	requireCode(t, remotesession.CodeCredentialNotFound, check("tunnels", used))
 }
 
 func TestDesktopCapability(t *testing.T) {

@@ -66,17 +66,19 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 	}
 	o.Width, o.Height = FitSize(o.Width, o.Height)
 
-	b, err := newBridge(g.c.BridgeHost, g.c.BridgePorts)
+	lease, err := g.lease(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			b.close()
-		}
-	}()
-	conn, err := g.dial(ctx)
+	b, err := newBridge(g.c.BridgeHost, lease.ports)
 	if err != nil {
+		lease.release()
+		return nil, err
+	}
+	conn, err := g.dial(ctx, lease.address)
+	if err != nil {
+		b.close()
+		lease.release()
 		if ctx.Err() == nil {
 			g.failed()
 		}
@@ -90,6 +92,8 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 		d.sayGoodbye()
 		cut()
 		_ = conn.Close()
+		<-d.bridgeOver // also frees the bridge's port
+		lease.release()
 	})
 	defer func() {
 		if err != nil {

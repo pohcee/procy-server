@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,7 +46,9 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 	desktops := al.config.RemoteDesktop
 	if desktops.GuacdAddress != "" {
 		al.guacd = remotedesktop.New(remotedesktop.Config{
-			Address: desktops.GuacdAddress, BridgeHost: desktops.BridgeAddress, BridgePorts: desktops.ParsedBridgePorts, Log: al.Logger,
+			Address: desktops.GuacdAddress, BridgePorts: desktops.ParsedBridgePorts,
+			Instances: desktops.ParsedInstances, RestartSocket: desktops.GuacdRestartSocket,
+			BridgeHost: desktops.BridgeAddress, Log: al.Logger,
 		})
 	}
 	al.remoteSessions = remotesession.New(remotesession.Options{
@@ -57,7 +60,12 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 
 		MaxDesktopsPerTenant: desktops.MaxSessionsPerOrganization,
 	})
-	context.AfterFunc(ctx, al.remoteSessions.Close)
+	context.AfterFunc(ctx, func() {
+		al.remoteSessions.Close()
+		if al.guacd != nil {
+			al.guacd.Close()
+		}
+	})
 }
 
 // CloseRemoteSessions ends the browser terminals. It must run while the audit log, the storage and the connections to
@@ -380,7 +388,8 @@ func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.P
 			return err
 		}
 	}
-	if len(p.SignIns) > 0 || p.Target != targetOf(remotesession.KindSSH, "", 0) { // the old entries are for SSH
+	// The old entries are for the SSH server of the device.
+	if len(p.SignIns) > 0 || o.Kind != remotesession.KindSSH || p.Target != targetOf(remotesession.KindSSH, "", 0) {
 		return nil
 	}
 	username, password, found, err := b.al.credentials.Legacy(ctx, o.ClientID, u, mayVault)
@@ -485,6 +494,45 @@ func streamError(err error, kind string, t remotesession.Target) error {
 		return &remotesession.Error{Code: remotesession.CodeBadRequest, Message: refused.Error()}
 	}
 	return err
+}
+
+// CheckCredential compares a credential with what a session signed in with.
+func (b *remoteSessionBackend) CheckCredential(ctx context.Context, clientID, kind string, t remotesession.Target, used remotesession.SignIn) error {
+	changed := &remotesession.Error{Code: remotesession.CodeCredentialNotFound,
+		Message: "The saved credential was changed or deleted, or you can't use it anymore. Connect again."}
+	ctx, u, err := b.user(ctx)
+	if err != nil {
+		return checkFailed(err)
+	}
+	client, err := b.al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		return checkFailed(err)
+	}
+	list, err := b.al.credentials.List(ctx, clientID, u)
+	if err != nil {
+		return checkFailed(err)
+	}
+	i := slices.IndexFunc(list, func(c credentials.Credential) bool { return c.ID == used.CredentialID })
+	if i < 0 || client == nil {
+		return changed
+	}
+	now := signInOf(list[i], client)
+	if list[i].Type != credentialType(kind) || addressOf(list[i]) != t || now.Username != used.Username || now.RequireNLA && !used.RequireNLA {
+		return changed
+	}
+	if used.Typed {
+		return nil
+	}
+	_, secret, err := b.al.credentials.Use(ctx, clientID, used.CredentialID, u)
+	switch {
+	case errors.Is(err, credentials.ErrNotFound):
+		return changed
+	case err != nil:
+		return checkFailed(err)
+	case secret.Password != used.Password:
+		return changed
+	}
+	return nil
 }
 
 func (b *remoteSessionBackend) KnownHost(ctx context.Context, clientID string, t remotesession.Target) (fingerprint, algorithm string, err error) {

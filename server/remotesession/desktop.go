@@ -223,6 +223,21 @@ func (s *session) connectDesktop(ctx context.Context, b Backend, o DesktopOption
 	return &link{d: opened, cancel: cancel, over: make(chan struct{})}, nil
 }
 
+// checkCredential makes sure that the remembered sign-in may still be used, and ends the session if not.
+func (s *session) checkCredential(ctx context.Context, b Backend) error {
+	if s.desktop.signIn.CredentialID == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	err := b.CheckCredential(ctx, s.info.ClientID, KindRDP, s.desktop.target, s.desktop.signIn)
+	var known *Error
+	if errors.As(err, &known) {
+		s.end(ReasonAccessLost, nil)
+	}
+	return err
+}
+
 // reconnect signs in again for a browser that comes back, in place of the websocket before, if any. The token has been
 // checked. The session stays, for as long as it would have without this, if the machine can't be reached now.
 func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {

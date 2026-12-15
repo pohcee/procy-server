@@ -42,7 +42,9 @@ func newDesktops(t *testing.T, o Options) *desktopSetup {
 	t.Cleanup(output.Shutdown)
 	o.Log = logger.NewLogger("test", output, logger.LogLevelDebug)
 	s := &desktopSetup{t: t, guacd: rdtest.NewGuacd(t), machine: rdtest.NewMachine(t, "Right-1"), log: logPath}
-	o.Guacd = remotedesktop.New(remotedesktop.Config{Address: s.guacd.Address(), BridgeHost: "127.0.0.1", Log: o.Log})
+	if o.Guacd == nil {
+		o.Guacd = remotedesktop.New(remotedesktop.Config{Address: s.guacd.Address(), BridgeHost: "127.0.0.1", Log: o.Log})
+	}
 	s.m = New(o)
 	t.Cleanup(func() {
 		s.m.Close()
@@ -517,6 +519,66 @@ func TestDesktopResumedWhileTheOldOneEnds(t *testing.T) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	assert.NotContains(t, string(p.output), "stale")
+}
+
+// The remembered password isn't used for somebody who may not use the credential any more, or after it was changed.
+func TestDesktopResumeChecksTheCredential(t *testing.T) {
+	s := newDesktops(t, Options{})
+	p, ready := s.open()
+	p.drop()
+	set := func(err error) {
+		s.backend.emu.Lock()
+		defer s.backend.emu.Unlock()
+		s.backend.credErr = err
+	}
+	set(ErrCheckFailed)
+	s.resume(ready, nil).expectError(CodeInternal)
+	set(nil)
+	p = s.resume(ready, nil)
+	ready = p.expect("ready")
+	s.backend.emu.Lock()
+	assert.Equal(t, []SignIn{s.saved(), s.saved()}, s.backend.checked)
+	s.backend.emu.Unlock()
+
+	p.drop()
+	before := len(s.machine.Received())
+	set(&Error{CodeCredentialNotFound, "gone"})
+	s.resume(ready, nil).expectError(CodeCredentialNotFound)
+	require.Eventually(t, func() bool { return len(s.backend.endings()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, ReasonAccessLost, s.backend.endings()[0].reason)
+	set(nil)
+	s.resume(ready, nil).expectError(CodeResumeFailed)
+	assert.Len(t, s.machine.Received(), before)
+
+	// A sign-in that was typed has no credential to check.
+	s.backend.emu.Lock()
+	s.backend.checked = nil
+	s.backend.emu.Unlock()
+	p = s.page(s.backend)
+	f := desktopFrame()
+	f["username"], f["password"] = "ann", "Right-1"
+	p.send(f)
+	ready = p.expect("ready")
+	p.drop()
+	s.resume(ready, nil).expect("ready")
+	s.backend.emu.Lock()
+	defer s.backend.emu.Unlock()
+	assert.Empty(t, s.backend.checked)
+}
+
+// With a guacd for each desktop, a resumed one gets a fresh one too, also when there is no other.
+func TestDesktopResumedWithOneInstance(t *testing.T) {
+	manager, addresses := rdtest.NewInstances(t, 1)
+	g := remotedesktop.New(remotedesktop.Config{Instances: []remotedesktop.Instance{{Address: addresses[0]}},
+		RestartSocket: manager.Socket, BridgeHost: "127.0.0.1"})
+	t.Cleanup(g.Close)
+	s := newDesktops(t, Options{Guacd: g, MaxDesktops: 1})
+	p, ready := s.open()
+	p.drop()
+	p = s.resume(ready, nil)
+	p.expect("ready")
+	p.expectOutput("4.size,1.0,")
+	assert.Len(t, manager.Restarts(), 2)
 }
 
 func TestSavedWithoutNLA(t *testing.T) {

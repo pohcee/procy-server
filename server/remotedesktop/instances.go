@@ -1,0 +1,257 @@
+package remotedesktop
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"time"
+)
+
+// guacd has one process that accepts connections, and starts another one for each desktop. Those inherit everything
+// that is open: the listening socket, and the connections of the desktops before them. So a machine that breaks into
+// its process can take over the next connection, with the sign-in, or the other desktops, and no firewall or file
+// permission is in the way.
+//
+// Where that matters, each desktop gets a guacd of its own (Config.Instances): a service with its own user and port.
+// It serves one session at a time, and is restarted before it serves another one. What says that the restart has
+// happened must not be under the control of the broken process, so it isn't guacd: it is whoever listens at
+// Config.RestartSocket, the service manager in practice.
+//
+// The protocol there: this side connects, sends the port of the instance and a line feed, and gets "ok" and a line feed
+// once no process of the old instance is left and a new one was started.
+
+const (
+	restartTimeout = 30 * time.Second
+	restartAnswer  = "ok"
+	// readyTimeout is how long a guacd that was just started may take to answer, asked every readyEvery.
+	readyTimeout = 10 * time.Second
+	readyEvery   = 20 * time.Millisecond
+	// leaseTimeout is how long a desktop waits for an instance: all may be restarting.
+	leaseTimeout = 15 * time.Second
+)
+
+// Instance is a guacd for one desktop at a time.
+type Instance struct {
+	Address    string // host:port
+	BridgePort int    // where only this one can connect to; 0: any
+}
+
+type slotState int
+
+const (
+	slotRenewing slotState = iota // being restarted, or it couldn't be so far
+	slotFresh
+	slotLeased
+)
+
+type slot struct {
+	Instance
+	state slotState
+	known bool // renewed or failed once
+	works bool
+}
+
+// lease is the right to open one desktop.
+type lease struct {
+	address string
+	ports   PortRange
+	release func() // once, when nothing of the desktop is left on this side
+}
+
+// pool holds the instances.
+type pool struct {
+	ctx     context.Context
+	renewed func(ctx context.Context, i Instance) error
+	log     func(format string, args ...any)
+
+	mu      sync.Mutex
+	slots   []*slot
+	changed chan struct{} // closed at each change, and replaced
+	asking  bool
+	askedAt time.Time
+}
+
+func (p *pool) signal() {
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+// renew makes an instance usable again. It goes on trying.
+func (p *pool) renew(s *slot) {
+	for {
+		err := p.renewed(p.ctx, s.Instance)
+		if p.ctx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		if err != nil && (!s.known || s.works) {
+			p.log("remote desktops: guacd at %s can't be used: %v", s.Address, err)
+		}
+		s.known, s.works = true, err == nil
+		if err == nil {
+			s.state = slotFresh
+		}
+		p.signal()
+		p.mu.Unlock()
+		if err == nil {
+			return
+		}
+		select {
+		case <-time.After(unavailableFor):
+		case <-p.ctx.Done():
+			return
+		}
+	}
+}
+
+// lease waits for a fresh instance.
+func (p *pool) lease(ctx context.Context) (*lease, error) {
+	timeout := time.NewTimer(leaseTimeout)
+	defer timeout.Stop()
+	for {
+		p.mu.Lock()
+		hope := false
+		for _, s := range p.slots {
+			if s.state == slotFresh {
+				s.state = slotLeased
+				p.mu.Unlock()
+				return &lease{address: s.Address, ports: PortRange{s.BridgePort, s.BridgePort}, release: sync.OnceFunc(func() {
+					p.mu.Lock()
+					s.state = slotRenewing
+					p.mu.Unlock()
+					go p.renew(s)
+				})}, nil
+			}
+			hope = hope || s.works || !s.known
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		if !hope {
+			return nil, ErrUnavailable
+		}
+		select {
+		case <-changed:
+		case <-timeout.C:
+			return nil, ErrBusy
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-p.ctx.Done():
+			return nil, ErrUnavailable
+		}
+	}
+}
+
+// available says whether any instance works. It waits only as long as none is known to, at the start.
+func (p *pool) available(ctx context.Context, now time.Time, ask func(Instance) error) bool {
+	timeout := time.NewTimer(guacdDialTimeout)
+	defer timeout.Stop()
+	for {
+		p.mu.Lock()
+		works, known := false, true
+		for _, s := range p.slots {
+			works, known = works || s.works, known && s.known
+		}
+		if p.askedAt.IsZero() {
+			p.askedAt = now
+		} else if !p.asking && now.Sub(p.askedAt) >= availableFor {
+			p.asking, p.askedAt = true, now
+			go p.askFresh(ask)
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		if works || known {
+			return works
+		}
+		select {
+		case <-changed:
+		case <-timeout.C:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-p.ctx.Done():
+			return false
+		}
+	}
+}
+
+// askFresh finds the instances that have died while they waited.
+func (p *pool) askFresh(ask func(Instance) error) {
+	p.mu.Lock()
+	slots := append([]*slot(nil), p.slots...)
+	p.mu.Unlock()
+	for _, s := range slots {
+		p.mu.Lock()
+		waits := s.state == slotFresh
+		p.mu.Unlock()
+		if !waits || ask(s.Instance) == nil {
+			continue
+		}
+		p.mu.Lock()
+		waits = s.state == slotFresh // not leased meanwhile
+		if waits {
+			s.state = slotRenewing
+		}
+		p.mu.Unlock()
+		if waits {
+			go p.renew(s)
+		}
+	}
+	p.mu.Lock()
+	p.asking = false
+	p.mu.Unlock()
+}
+
+// restart asks for a new guacd in place of the one at i, and waits until it answers.
+func (g *Guacd) restart(ctx context.Context, i Instance) error {
+	asking, cancel := context.WithTimeout(ctx, restartTimeout)
+	defer cancel()
+	if err := askRestart(asking, g.c.RestartSocket, i.Address); err != nil {
+		return fmt.Errorf("restarting it: %w", err)
+	}
+	ready, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	for {
+		conn, err := g.dial(ready, i.Address)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		select {
+		case <-time.After(readyEvery):
+		case <-ready.Done():
+			return err
+		}
+	}
+}
+
+func askRestart(ctx context.Context, socket, address string) error {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if _, err = io.WriteString(conn, port+"\n"); err != nil {
+		return err
+	}
+	answer, err := bufio.NewReader(io.LimitReader(conn, 200)).ReadString('\n')
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case strings.TrimSpace(answer) == restartAnswer:
+		return nil
+	case err != nil && !errors.Is(err, io.EOF):
+		return err
+	}
+	return fmt.Errorf("the service manager refused (answer %q)", strings.TrimSpace(answer))
+}

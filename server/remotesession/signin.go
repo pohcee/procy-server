@@ -175,7 +175,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 		if err != nil {
 			return nil, SignIn{}, err
 		}
-		typed := SignIn{Username: reply.Username, Password: reply.Password, RequireNLA: f.plan.RequireNLA}
+		typed := SignIn{Username: reply.Username, Password: reply.Password, Typed: true, RequireNLA: f.plan.RequireNLA}
 		if typed.Username == "" {
 			typed.Username = form.Username
 		}
@@ -185,7 +185,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 		if typed.Username == form.Username {
 			password := typed.Password
 			typed = form
-			typed.Password = password
+			typed.Password, typed.Typed = password, true
 		}
 		if typed.Username == wrong.Username && typed.Password == wrong.Password {
 			// It is still wrong. This may be the second half of a double click, too.

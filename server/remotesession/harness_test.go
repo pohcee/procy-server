@@ -517,6 +517,8 @@ type fakeBackend struct {
 	authorize error
 	trust     error
 	saveErr   error
+	credErr   error // of CheckCredential
+	checked   []SignIn
 }
 
 func (b *fakeBackend) Owner() Owner { return b.owner }
@@ -585,6 +587,13 @@ func (b *fakeBackend) Save(_ context.Context, _, _ string, _ Target, used SignIn
 	defer b.mu.Unlock()
 	b.saved = append(b.saved, saved{used.Username, used.Password})
 	return nil
+}
+
+func (b *fakeBackend) CheckCredential(_ context.Context, _, _ string, _ Target, used SignIn) error {
+	b.emu.Lock()
+	defer b.emu.Unlock()
+	b.checked = append(b.checked, used)
+	return b.credErr
 }
 
 func (b *fakeBackend) setAuthorize(err error) {

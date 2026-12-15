@@ -22,9 +22,24 @@ func TestRemoteDesktop(t *testing.T) {
 	require.NoError(t, validate(c))
 	assert.Equal(t, remotedesktop.PortRange{First: 47000, Last: 47099}, c.RemoteDesktop.ParsedBridgePorts)
 
-	const guacd = "127.0.0.1:4822"
+	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4831-4833", GuacdRestartSocket: "/run/restart.sock", BridgePorts: "31001-31003"}
+	require.NoError(t, validate(c))
+	assert.Equal(t, 3, c.RemoteDesktop.MaxSessions)
+	assert.Equal(t, []remotedesktop.Instance{{Address: "127.0.0.1:4831", BridgePort: 31001},
+		{Address: "127.0.0.1:4832", BridgePort: 31002}, {Address: "127.0.0.1:4833", BridgePort: 31003}}, c.RemoteDesktop.ParsedInstances)
+	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4831", GuacdRestartSocket: "/run/restart.sock"}
+	require.NoError(t, validate(c))
+	assert.Equal(t, []remotedesktop.Instance{{Address: "127.0.0.1:4831"}}, c.RemoteDesktop.ParsedInstances)
+
+	const guacd, several, socket = "127.0.0.1:4822", "127.0.0.1:4831-4833", "/run/restart.sock"
 	for name, r := range map[string]RemoteDesktopConfig{
 		"no guacd":       {MaxSessions: 3},
+		"no guacd, too":  {GuacdRestartSocket: socket},
+		"no restart":     {GuacdAddress: several},
+		"relative":       {GuacdAddress: several, GuacdRestartSocket: "restart.sock"},
+		"more bridges":   {GuacdAddress: several, GuacdRestartSocket: socket, BridgePorts: "31000-31099"},
+		"few guacd":      {GuacdAddress: several, GuacdRestartSocket: socket, MaxSessions: 4},
+		"bad range":      {GuacdAddress: "127.0.0.1:4833-4831", GuacdRestartSocket: socket},
 		"no port":        {GuacdAddress: "127.0.0.1"},
 		"port name":      {GuacdAddress: "127.0.0.1:guacd"},
 		"no host":        {GuacdAddress: ":4822"},
