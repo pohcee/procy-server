@@ -69,6 +69,9 @@ func NewOperator(db *sqlx.DB, cfg *chconfig.Config) *Operator {
 	}
 }
 
+// SetUserGuard tells g of the accounts that are created.
+func (o *Operator) SetUserGuard(g users.Guard) { o.memberships.SetUserGuard(g) }
+
 func (o *Operator) inSystem(ctx context.Context, fn func(tx *sqlx.Tx) error) error {
 	err := postgres.InTenantID(ctx, o.db, operator.SystemTenant, fn)
 	if isCode(err, "42501") {

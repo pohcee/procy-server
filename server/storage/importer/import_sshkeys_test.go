@@ -40,7 +40,7 @@ func addSSHKey(t *testing.T, db *sqlx.DB, u *users.User, name, passphrase string
 	require.NoError(t, err)
 	store := sshkeys.NewSQLiteStore(db, testLog)
 	require.NoError(t, store.SetForeignPassword(ctxDefault, u.Username, sshkeys.OwnPasswordMark(u.Password))) // they chose it
-	k, err := sshkeys.NewService(store, fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{}).Add(ctxDefault, u, p, true)
+	k, err := sshkeys.NewService(store, fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{}).Add(ctxDefault, u, p, 0)
 	require.NoError(t, err)
 	return k
 }
@@ -110,7 +110,7 @@ func TestImportSSHKeys(t *testing.T) {
 
 			later, err := sshkeys.Prepare("alice", sshkeys.Input{Name: "later", Generate: true})
 			require.NoError(t, err)
-			k, err := s.Add(ctxDefault, u, later, true)
+			k, err := s.Add(ctxDefault, u, later, 0)
 			require.NoError(t, err)
 			assert.Greater(t, k.ID, locked.ID)
 			rep = run(t, pg, o)

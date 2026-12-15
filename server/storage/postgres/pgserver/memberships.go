@@ -46,6 +46,9 @@ func NewMemberships(db *sqlx.DB, cfg *chconfig.Config) *Memberships {
 	return m
 }
 
+// SetUserGuard tells g of the accounts that are created.
+func (m *Memberships) SetUserGuard(g users.Guard) { m.users.Guard = g }
+
 // ErrUnverified: an existing account that didn't prove its email can't be invited into more organizations.
 var ErrUnverified = fmt.Errorf("%w: the account has not confirmed its email address yet (POST /me/email-confirmation)", membership.ErrInvalid)
 

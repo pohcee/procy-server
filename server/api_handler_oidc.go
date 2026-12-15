@@ -565,10 +565,6 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 		al.jsonErrorResponse(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := o.store.UseTicket(ctx, codeHash, o.now()); err != nil {
-		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "the sign-in code expired or was used already: sign in again")
-		return
-	}
 	tctx := bearer.WithAuthMethod(tenant.WithID(ctx, tid), bearer.AuthMethodOIDC)
 	user, err := al.userService.GetByUsername(tctx, t.Username)
 	if err != nil {
@@ -583,6 +579,16 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Using the code comes last: one session only is given out, and none after endSessions, which either finds the
+	// session or ends the code.
+	if err := o.store.UseTicket(ctx, codeHash, o.now()); err != nil {
+		if err := al.dropSession(tctx, tokenStr); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "the sign-in code expired or was used already: sign in again")
 		return
 	}
 	al.auditOIDC(req.WithContext(api.WithUser(tctx, t.Username)), "success", t.Username)

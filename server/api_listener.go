@@ -383,7 +383,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	}
 	a.initCredentials(repos)
 	a.initRemoteSessions(ctx, repos)
-	a.initSSHKeys(repos, userService)
+	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
 	}

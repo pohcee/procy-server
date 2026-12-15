@@ -59,3 +59,48 @@ BEGIN
 END
 $$;
 REVOKE EXECUTE ON FUNCTION rport_set_foreign_password(text, text) FROM PUBLIC;
+
+-- rport_account_take_over (migration 1550) ends approved CLI sign-ins and sign-in codes too.
+CREATE OR REPLACE FUNCTION rport_account_take_over(p_username text, p_password text, p_org text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    t text;
+BEGIN
+    PERFORM rport_signup_check();
+    PERFORM rport_operator_check(p_org);
+    PERFORM 1 FROM accounts WHERE username = p_username AND email_verified_at IS NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+    -- sign-ins that whoever used the account approved or started, for any organization: first, so that one that becomes
+    -- a session meanwhile either fails or is deleted with the others
+    UPDATE cli_logins SET used = true WHERE approved_by = p_username AND NOT used;
+    UPDATE oidc_tickets SET used_at = now() WHERE username = p_username AND used_at IS NULL;
+    -- the other memberships become invitations
+    FOR t IN SELECT tenant_id FROM user_logins WHERE username = p_username AND tenant_id <> p_org LOOP
+        PERFORM set_config('rport.tenant_id', t, true);
+        INSERT INTO membership_invitations (tenant_id, username, groups, invited_by)
+            SELECT t, p_username, coalesce((SELECT json_agg(group_name ORDER BY group_name)::text FROM user_groups
+                                            WHERE tenant_id = t AND username = p_username), '[]'), 'signup:take-over'
+            ON CONFLICT (tenant_id, username) DO NOTHING;
+        DELETE FROM api_sessions WHERE tenant_id = t AND username = p_username;
+        DELETE FROM api_tokens WHERE tenant_id = t AND username = p_username;
+    END LOOP;
+    -- join the new organization first, so removing the other memberships doesn't remove the account
+    PERFORM set_config('rport.tenant_id', p_org, true);
+    PERFORM set_config('rport.join_account', p_username, true);
+    INSERT INTO users (tenant_id, username) VALUES (p_org, p_username);
+    INSERT INTO user_groups (tenant_id, username, group_name) VALUES (p_org, p_username, 'Administrators');
+    DELETE FROM membership_invitations WHERE tenant_id = p_org AND username = p_username;
+    PERFORM set_config('rport.join_account', '', true);
+    FOR t IN SELECT tenant_id FROM user_logins WHERE username = p_username AND tenant_id <> p_org LOOP
+        PERFORM set_config('rport.tenant_id', t, true);
+        DELETE FROM users WHERE tenant_id = t AND username = p_username;
+    END LOOP;
+    UPDATE accounts SET password = p_password, password_expired = false, totp_secret = '', two_fa_send_to = p_username,
+        email_verified_at = now()
+        WHERE username = p_username;
+    PERFORM set_config('rport.tenant_id', '_system', true);
+    RETURN true;
+END
+$$;

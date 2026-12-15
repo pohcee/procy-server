@@ -51,6 +51,9 @@ type Owner struct {
 	WithPassword bool
 	// SessionID is the API session of the change, 0 for none.
 	SessionID int64
+	// Password is the stored hash that the password was checked against, if the change depends on that: it fails if
+	// the account has another one by now.
+	Password string
 }
 
 type ownerKey struct{}

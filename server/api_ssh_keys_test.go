@@ -335,9 +335,9 @@ func TestSSHKeysWithAPasswordOfSomebodyElse(t *testing.T) {
 	// and at the next login
 	a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/vault", map[string]any{"password": "reset-password"})
 	theirs = a.as("vault")
-	a.ok(http.StatusOK, "", http.MethodPost, "/login", map[string]any{"username": "vault", "password": "reset-password", "new_password": "my-new-password"})
+	mine = a.signIn("vault", "reset-password", "my-new-password")
 	a.ok(http.StatusUnauthorized, theirs, http.MethodGet, "/me", nil)
-	a.addKey("vault", "open", "")
+	a.ok(http.StatusCreated, mine, http.MethodPost, "/me/ssh-keys", add)
 }
 
 // approveCLI starts a CLI sign-in, approves it as user, and returns how to fetch its session.
@@ -477,14 +477,36 @@ func (u *changingUsers) GetByUsername(ctx context.Context, name string) (*users.
 }
 
 func TestLoginWithAPasswordThatIsChangedMeanwhile(t *testing.T) {
+	for name, factor := range map[string]func(a *sshKeysAPI){
+		"password only": func(*sshKeysAPI) {},
+		"code":          func(a *sshKeysAPI) { a.twoFA() },
+		"TOTP": func(a *sshKeysAPI) {
+			a.twoFA()
+			a.al.config.API.TwoFATokenDelivery = ""
+			a.al.config.API.TotPEnabled = true
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newSSHKeysAPI(t)
+			factor(a)
+			a.al.userService.(*users.APIService).Provider = &changingUsers{groupUsers: a.users}
+			code, body := a.do("", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": userPassword})
+			assert.Equal(t, http.StatusUnauthorized, code, body)
+			assert.Zero(t, a.sessionsOf("tunnels"))
+			a.ok(http.StatusOK, "", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": "my-new-password"})
+		})
+	}
+}
+
+// A login that waits for its second factor ends with the others.
+func TestSecondFactorAfterTheSessionsEnded(t *testing.T) {
 	a := newSSHKeysAPI(t)
-	a.al.userService.(*users.APIService).Provider = &changingUsers{groupUsers: a.users}
-	code, body := a.do("", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": userPassword})
-	assert.Equal(t, http.StatusUnauthorized, code, body)
-	left, err := a.al.apiSessions.GetAllByUser(storageTestCtx(), "tunnels")
-	require.NoError(t, err)
-	assert.Empty(t, left)
-	a.ok(http.StatusOK, "", http.MethodPost, "/login", map[string]any{"username": "tunnels", "password": "my-new-password"})
+	msg := a.twoFA()
+	a.reset("tunnels", "reset-password")
+	half := a.signIn("tunnels", "reset-password", "")
+	a.ok(http.StatusNoContent, a.as("tunnels"), http.MethodPut, "/me", map[string]any{"password": "my-new-password", "old_password": "reset-password"})
+	a.ok(http.StatusUnauthorized, half, http.MethodPost, "/verify-2fa", map[string]any{"username": "tunnels", "token": msg.lastToken})
+	assert.Equal(t, 1, a.sessionsOf("tunnels"))
 }
 
 // TestSSHKeyInOtherOrganizations: each organization gets its own copy, if the session may be used there.

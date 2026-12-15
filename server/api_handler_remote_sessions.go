@@ -80,6 +80,7 @@ type remoteSessionBackend struct {
 	remotePort int // 0 behind a proxy
 	// signedIn: the request has the token of a login session, and not that of a script.
 	signedIn bool
+	session  int64 // that login session
 	// recheck authenticates the request's login again.
 	recheck func(ctx context.Context) error
 }
@@ -97,8 +98,14 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 		al:       al,
 		owner:    remotesession.Owner{Tenant: tid, Username: user.Username},
 		remoteIP: chshare.RemoteIP(req),
-		signedIn: req.URL.Query().Get(WebSocketAccessTokenQueryParam) != "", // goes first (wsAuth)
 		recheck:  al.loginRecheck(req),
+	}
+	if token := req.URL.Query().Get(WebSocketAccessTokenQueryParam); token != "" { // goes first (wsAuth)
+		parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
+		// not with a session of an older server that isn't found by the user's name (errOtherName)
+		if err == nil && parsed.AppClaims.Username == user.Username {
+			b.signedIn, b.session = true, parsed.AppClaims.SessionID
+		}
 	}
 	if host, port, err := net.SplitHostPort(req.RemoteAddr); err == nil && host == b.remoteIP {
 		b.remotePort, _ = strconv.Atoi(port)

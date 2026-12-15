@@ -90,6 +90,7 @@ func (b *remoteSessionBackend) UseKey(ctx context.Context, clientID string, t re
 	if !b.MayUseKeys() {
 		return errNoSSHKey()
 	}
+	b.al.apiSessions.Forget(b.owner.Tenant, b.session) // another node may have ended it
 	if err := b.Authorize(ctx, clientID); err != nil {
 		if errors.Is(err, remotesession.ErrCheckFailed) {
 			return err

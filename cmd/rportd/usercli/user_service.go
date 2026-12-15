@@ -105,6 +105,17 @@ func newPostgresUserService(cfg *chconfig.Config, tid tenant.ID) (UserService, e
 
 // endAccess is sshkeys.Events.EndAccess. The nodes learn of it from the database.
 func endAccess(ctx context.Context, db *sqlx.DB, tid tenant.ID, username string, gone bool) error {
+	here := string(tid)
+	if gone {
+		here = "" // sign-ins for other organizations too
+	}
+	// A session can approve a sign-in, and a sign-in becomes a session: the sessions end before and after.
+	if err := sessions.New(db).DeleteAllByUser(ctx, username); err != nil {
+		return err
+	}
+	if err := pgoidc.New(db).EndSignIns(ctx, username, here); err != nil {
+		return err
+	}
 	if err := sessions.New(db).DeleteAllByUser(ctx, username); err != nil {
 		return err
 	}
@@ -118,10 +129,7 @@ func endAccess(ctx context.Context, db *sqlx.DB, tid tenant.ID, username string,
 			return err
 		}
 	}
-	if gone {
-		tid = "" // sign-ins for other organizations too
-	}
-	return pgoidc.New(db).EndSignIns(ctx, username, string(tid))
+	return nil
 }
 
 type userServiceImpl struct {

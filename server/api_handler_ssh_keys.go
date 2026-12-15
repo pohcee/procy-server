@@ -22,8 +22,8 @@ import (
 )
 
 // initSSHKeys sets al.sshKeys if repos stores the personal SSH keys of users, which the browser terminals use. Every
-// change of a user through userService then protects them.
-func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APIService) {
+// change of a user through userService and others then protects them.
+func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APIService, others ...any) {
 	if repos.SSHKeys == nil || al.remoteSessions == nil {
 		return
 	}
@@ -37,10 +37,16 @@ func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APISe
 				e.WithID(k.ID).WithRequest(sshKeyAudit{User: username, Name: k.Name, Fingerprint: k.Fingerprint, Reason: reason}).Save()
 			}
 		},
-		EndSessions: al.endSessions,
-		EndAccess:   al.endAccess,
+		EndSessions:  al.endSessions,
+		SessionEnded: al.sessionIDEnded,
+		EndAccess:    al.endAccess,
 	})
 	userService.Guard = al.sshKeys
+	for _, s := range others { // they add users too
+		if s, ok := s.(interface{ SetUserGuard(g users.Guard) }); ok {
+			s.SetUserGuard(al.sshKeys)
+		}
+	}
 }
 
 // addSSHKeyRoutes adds the routes of the personal SSH keys. No answer has a private key.
@@ -93,13 +99,7 @@ func (al *APIListener) protectSSHKeys(ctx context.Context, username string) erro
 
 // endAccess is sshkeys.Events.EndAccess.
 func (al *APIListener) endAccess(ctx context.Context, username string, gone bool) error {
-	if err := al.revokeUserAccess(ctx, username); err != nil {
-		return err
-	}
 	al.unlinkStandalone(ctx, username)
-	if al.cliLogin == nil {
-		return nil
-	}
 	here := ""
 	if al.memberships != nil && !gone {
 		id, err := tenant.FromContext(ctx)
@@ -108,7 +108,20 @@ func (al *APIListener) endAccess(ctx context.Context, username string, gone bool
 		}
 		here = string(id)
 	}
-	return al.cliLogin.store.EndSignIns(ctx, username, here)
+	return al.endSignIns(ctx, username, here, func() error { return al.revokeUserAccess(ctx, username) })
+}
+
+// endSignIns ends the sign-ins of username (oidc.Store.EndSignIns) and, with endSessions, the sessions. A session can
+// approve a sign-in, and a sign-in becomes a session: so the sessions go first, for that nothing is approved, and last,
+// for those that were made of an approved sign-in meanwhile.
+func (al *APIListener) endSignIns(ctx context.Context, username, tenantID string, endSessions func() error) error {
+	if err := endSessions(); err != nil || al.cliLogin == nil {
+		return err
+	}
+	if err := al.cliLogin.store.EndSignIns(ctx, username, tenantID); err != nil {
+		return err
+	}
+	return endSessions()
 }
 
 // sessionEnded reports whether the login session of req was ended while req is being served. A request that makes
@@ -118,13 +131,33 @@ func (al *APIListener) sessionEnded(req *http.Request) (bool, error) {
 	if s == nil {
 		return false, nil
 	}
-	id, err := tenant.FromContext(req.Context())
+	return al.sessionIDEnded(req.Context(), s.SessionID)
+}
+
+// sessionIDEnded is sshkeys.Events.SessionEnded.
+func (al *APIListener) sessionIDEnded(ctx context.Context, id int64) (bool, error) {
+	tid, err := tenant.FromContext(ctx)
 	if err != nil {
 		return false, err
 	}
-	al.apiSessions.Forget(id, s.SessionID) // another node may have ended it
-	found, _, err := al.apiSessions.Get(req.Context(), s.SessionID)
+	al.apiSessions.Forget(tid, id) // another node may have ended it
+	found, _, err := al.apiSessions.Get(ctx, id)
 	return !found, err
+}
+
+// continueSession tells the SSH keys that the session of token, in the organization of ctx, belongs to whoever the
+// session from belonged to (sshkeys.Service.Continue). Without that they need a passphrase more often.
+func (al *APIListener) continueSession(ctx context.Context, u *users.User, from int64, token string) {
+	if al.sshKeys == nil {
+		return
+	}
+	parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
+	if err == nil {
+		err = al.sshKeys.Continue(ctx, u, from, parsed.AppClaims.SessionID)
+	}
+	if err != nil {
+		al.Errorf("remember the session that chose the password of %q: %v", u.Username, err)
+	}
 }
 
 // dropSession deletes the session of a token that is not given out.
@@ -155,6 +188,11 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 			}
 		}
 	}
+	return al.endSignIns(ctx, username, "", func() error { return al.endSessionsIn(ctx, tenants, username, here, but) })
+}
+
+// endSessionsIn ends the sessions of a user in tenants, but one in the tenant here.
+func (al *APIListener) endSessionsIn(ctx context.Context, tenants []tenant.ID, username string, here tenant.ID, but int64) error {
 	for _, id := range tenants {
 		there := tenant.WithID(ctx, id)
 		sessions, err := al.apiSessions.GetAllByUser(there, username)
@@ -170,10 +208,7 @@ func (al *APIListener) endSessions(ctx context.Context, username string, but int
 			}
 		}
 	}
-	if al.cliLogin == nil {
-		return nil
-	}
-	return al.cliLogin.store.EndSignIns(ctx, username, "")
+	return nil
 }
 
 // sshKeyAudit is what the audit log keeps of a key.
@@ -213,8 +248,15 @@ func (al *APIListener) sshKeyOwner(req *http.Request) (u *users.User, s *bearer.
 		return nil, nil, 0, err
 	}
 	u, err = al.getUserModelForAuth(req.Context())
+	if err == nil && u.Username != s.Username {
+		return nil, nil, 0, errOtherName
+	}
 	return u, s, id, err
 }
+
+// errOtherName refuses a session of an older server that has the username as it was typed, where the user database
+// ignores the case: it isn't found when the sessions of the user are ended.
+var errOtherName = errors2.APIError{HTTPStatus: http.StatusForbidden, Message: "sign out and in again to use SSH keys"}
 
 func sshKeyID(req *http.Request) (int64, error) {
 	s, ok := mux.Vars(req)[routes.ParamSSHKeyID]
@@ -279,7 +321,11 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	added, err := al.sshKeys.Add(ctx, u, key, !session.IsOIDC())
+	if err := al.beforeFirstUnlockedKey(ctx, u, session, key); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	added, err := al.sshKeys.Add(ctx, u, key, session.SessionID)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -290,6 +336,25 @@ func (al *APIListener) handlePostMySSHKey(w http.ResponseWriter, req *http.Reque
 		res.Organizations = al.addSSHKeyElsewhere(req, u.Username, session, key)
 	}
 	al.writeJSONResponse(w, http.StatusCreated, api.NewSuccessPayload(res))
+}
+
+// beforeFirstUnlockedKey ends the other sessions of a user who signs in without a password before their first key
+// without a passphrase is stored: one may be left of somebody who could sign in as them once. With a password, its
+// change does that.
+func (al *APIListener) beforeFirstUnlockedKey(ctx context.Context, u *users.User, session *bearer.AppTokenClaims, key *sshkeys.Prepared) error {
+	if u.Password != "" || key.HasPassphrase() {
+		return nil
+	}
+	keys, err := al.sshKeys.List(ctx, u.Username)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if !k.HasPassphrase {
+			return nil
+		}
+	}
+	return al.endSessions(ctx, u.Username, session.SessionID)
 }
 
 // addSSHKeyElsewhere adds key to the other organizations of the user, each with its own encrypted copy. The key exists
@@ -347,7 +412,7 @@ func (al *APIListener) addSSHKeyIn(ctx context.Context, username string, session
 	if u == nil {
 		return nil, sshkeys.ErrUserNotFound
 	}
-	return al.sshKeys.Add(ctx, u, key, !session.IsOIDC())
+	return al.sshKeys.Add(ctx, u, key, session.SessionID)
 }
 
 func (al *APIListener) handlePutMySSHKey(w http.ResponseWriter, req *http.Request) {

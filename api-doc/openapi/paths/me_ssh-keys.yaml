@@ -41,6 +41,9 @@ post:
     encrypted with the vault's key, and is also locked with the passphrase if you give one. The passphrase isn't stored:
     the terminal asks for it. The first key is the default; one added with `default` takes that over. You can have 20.
 
+    If somebody else set your password, a key without a passphrase is accepted only in the session that you changed the
+    password in, or if you changed it at the sign-in, in the one that started there.
+
     Needs a login session, and an unlocked vault. Written to the audit log with the fingerprint.
   operationId: MeSSHKeysPost
   requestBody:

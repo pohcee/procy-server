@@ -66,7 +66,7 @@ func TestNodeSSHKeys(t *testing.T) {
 	code, _ = h.do(t, http.MethodDelete, "/users/alice/ssh-keys/"+strconv.Itoa(int(key["id"].(float64))), bob, nil)
 	assert.Equal(t, http.StatusNotFound, code)
 
-	// with a password of her own she needs no passphrase
+	// with a password that she chooses she needs no passphrase until she signs out
 	own := "a password of her own"
 	code, out = h.do(t, http.MethodPut, "/me", alice, map[string]any{"password": own, "old_password": testPassword})
 	require.Equal(t, http.StatusNoContent, code, out["_raw"])
@@ -74,8 +74,15 @@ func TestNodeSSHKeys(t *testing.T) {
 	require.NotNil(t, data["organizations"], data)
 	code, out = h.do(t, http.MethodPost, "/login?organization=a", "", map[string]string{"username": "alice", "password": own})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	alice = out["data"].(map[string]any)["token"].(string)
 	plain["all_organizations"] = true
+	code, out = h.do(t, http.MethodPost, "/me/ssh-keys", out["data"].(map[string]any)["token"].(string), plain)
+	require.Equal(t, http.StatusConflict, code, "somebody may have passed the password on")
+	// also in another organization and back
+	for _, org := range []string{"b", "a"} {
+		code, out = h.do(t, http.MethodPost, "/me/organization", alice, map[string]string{"organization": org})
+		require.Equal(t, http.StatusOK, code, out["_raw"])
+		alice = out["data"].(map[string]any)["token"].(string)
+	}
 	code, out = h.do(t, http.MethodPost, "/me/ssh-keys", alice, plain)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	plainFP := out["data"].(map[string]any)["fingerprint"].(string)
@@ -127,4 +134,25 @@ func TestNodeSessionsOfAnEarlierUser(t *testing.T) {
 	add("former")
 	code, out = h.do(t, http.MethodGet, "/me/ssh-keys", old, nil)
 	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+}
+
+// An account that an administrator adds to the organization gets nothing of an earlier one of that name.
+func TestNodeMembersWithTheNameOfAnEarlierUser(t *testing.T) {
+	d, h := moveFixture(t)
+	bob := h.login(t, "bob")
+	code, out := h.do(t, http.MethodPost, "/users", bob, map[string]any{"username": "former", "password": testPassword, "groups": []string{"Administrators"}})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	old := h.login(t, "former")
+	// behind the server's back, with an approved CLI sign-in left
+	d.Owner.MustExec("DELETE FROM users WHERE username = 'former'")
+	d.Owner.MustExec("INSERT INTO cli_logins (device_code_hash, user_code_hash, created_at, expires_at, poll_interval, approved_by, tenant_id) " +
+		"VALUES ('d', 'u', now(), now() + interval '10 minutes', 5, 'former', 'b')")
+
+	code, out = h.do(t, http.MethodPost, "/organization/members", bob, map[string]any{"username": "former"})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	code, out = h.do(t, http.MethodGet, "/me", old, nil)
+	assert.Equal(t, http.StatusUnauthorized, code, out["_raw"])
+	var used bool
+	require.NoError(t, d.Owner.Get(&used, "SELECT used FROM cli_logins WHERE device_code_hash = 'd'"))
+	assert.True(t, used)
 }

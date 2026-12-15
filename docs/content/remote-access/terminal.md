@@ -105,9 +105,12 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
 * **Administrators** can see the name, the fingerprint and when a key was last used, and can remove it (**Settings →
   Users → SSH keys**). They can't use it.
 * **If somebody else could sign in as you, your keys go.** When an administrator resets your password, changes your
-  two-factor settings or login name, or unlinks your Google account, your keys without a passphrase are deleted. For the
-  same reason you need a passphrase as long as your password is one that somebody else gave you, or that you chose before
-  your server had this feature: change your password once, and your other sessions end.
+  two-factor settings or login name, or unlinks your Google account, your keys without a passphrase are deleted.
+* **You may need a passphrase.** Somebody else may know your password if an administrator gave it to you, or if you
+  chose it before your server had this feature. To add a key without a passphrase, change the password first, and add the
+  key before you sign out. Your other sessions end. When you sign in again and want to add another one, change the
+  password again: Procy can't tell whether you chose it yourself or got it from somebody. If you can't change your
+  password, for example because you only sign in with Google and never got one, give the key a passphrase.
 * **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
   terminal asks for it, and can remember it until you close or reload the tab. It can't be recovered or changed. If you
   forget it, delete the key and add a new one.

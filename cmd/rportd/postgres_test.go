@@ -170,6 +170,31 @@ func TestUserAddPostgres(t *testing.T) {
 	assert.ErrorContains(t, err, `tenant "nope"`)
 }
 
+// A CLI that fetches its session while the command ends the sign-ins of a user doesn't keep it.
+func TestUserDeletePostgresEndsSignIns(t *testing.T) {
+	d := pgtest.New(t)
+	writePostgresConfig(t, d.AppURL)
+	require.NoError(t, loadCommandConfig(memLog()))
+	svc, err := usercli.NewUserService(cfg, "")
+	require.NoError(t, err)
+	require.NoError(t, usercli.CreateUser(svc, fixedPassword("correct horse battery staple"), "dave", nil, ""))
+	d.Owner.MustExec("INSERT INTO cli_logins (device_code_hash, user_code_hash, created_at, expires_at, poll_interval, approved_by, tenant_id) " +
+		"VALUES ('d', 'u', now(), now() + interval '10 minutes', 5, 'dave', 'default')")
+	// the CLI comes just before
+	d.Owner.MustExec(`CREATE FUNCTION fetch_session() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+		INSERT INTO api_sessions (tenant_id, session_id, username, expires_at, last_access_at) VALUES ('default', 281474976710657, 'dave', now() + interval '1 hour', now());
+		RETURN NEW; END $$`)
+	d.Owner.MustExec("CREATE TRIGGER fetch_session BEFORE UPDATE ON cli_logins FOR EACH ROW EXECUTE FUNCTION fetch_session()")
+
+	require.NoError(t, usercli.DeleteUser(svc, "dave"))
+	var used bool
+	require.NoError(t, d.Owner.Get(&used, "SELECT used FROM cli_logins"))
+	assert.True(t, used)
+	var left int
+	require.NoError(t, d.Owner.Get(&left, "SELECT count(*) FROM api_sessions WHERE username = 'dave'"))
+	assert.Zero(t, left)
+}
+
 func TestUserTenantNeedsPostgres(t *testing.T) {
 	writeConfig(t, "[server]\n  auth = \"client:secret\"\n  data_dir = \""+t.TempDir()+"\"\n[api]\n  auth_file = \""+
 		strings.ReplaceAll(filepath.Join(t.TempDir(), "users.json"), `\`, `\\`)+"\"\n")
