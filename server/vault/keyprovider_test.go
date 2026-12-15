@@ -40,14 +40,14 @@ func TestPassphraseKeyLocked(t *testing.T) {
 	p := NewPassphraseKeyProvider()
 
 	_, err := p.Key(a)
-	assert.Equal(t, errVaultLocked, err)
+	assert.Equal(t, ErrLocked, err)
 	assert.False(t, p.Unlocked(a))
 
 	p.setPass("a", "pass-a")
 	assert.True(t, p.Unlocked(a))
 	assert.False(t, p.Unlocked(b))
 	_, err = p.Key(b)
-	assert.Equal(t, errVaultLocked, err)
+	assert.Equal(t, ErrLocked, err)
 
 	p.setPass("a", "")
 	assert.False(t, p.Unlocked(a))
