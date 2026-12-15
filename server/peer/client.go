@@ -16,9 +16,12 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 )
 
-// Client makes peer calls to device processes. It keeps one HTTP/2 connection pool per node.
+// Client makes peer calls to device processes. It keeps one HTTP/2 connection pool per node; each device stream has a
+// connection of its own.
 type Client struct {
 	auth *Auth
+	// limits of device streams; tests shorten them
+	streamAnswer, streamPingAfter, streamPingTimeout time.Duration
 
 	mu      sync.Mutex
 	clients map[string]*http.Client // by node id + address
@@ -26,7 +29,10 @@ type Client struct {
 
 // NewClient returns a peer client authenticating with auth.
 func NewClient(auth *Auth) *Client {
-	return &Client{auth: auth, clients: map[string]*http.Client{}}
+	return &Client{
+		auth: auth, clients: map[string]*http.Client{},
+		streamAnswer: streamAnswerTimeout, streamPingAfter: streamPingAfter, streamPingTimeout: streamPingTimeout,
+	}
 }
 
 // callTimeout bounds a unary peer call (the client's own answer is bounded by the local dispatcher's timeouts).
@@ -50,7 +56,21 @@ func (c *Client) httpClient(loc *Location) *http.Client {
 	return hc
 }
 
+// statusError is an answer other than 200: the call wasn't handled.
+type statusError struct {
+	node, status, body string
+	code               int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("peer call to node %s: %s: %s", e.node, e.status, e.body)
+}
+
 func (c *Client) post(ctx context.Context, loc *Location, path string, body io.Reader, header http.Header) (*http.Response, error) {
+	return c.do(ctx, c.httpClient(loc), loc, path, body, header)
+}
+
+func (c *Client) do(ctx context.Context, hc *http.Client, loc *Location, path string, body io.Reader, header http.Header) (*http.Response, error) {
 	if loc.PeerAddress == "" {
 		return nil, fmt.Errorf("node %q holds the client but takes no peer calls (no [cluster] peer_address)", loc.NodeID)
 	}
@@ -65,7 +85,7 @@ func (c *Client) post(ctx context.Context, loc *Location, path string, body io.R
 		req.Header.Set("Content-Type", "application/json")
 	}
 	c.auth.addSecret(req)
-	resp, err := c.httpClient(loc).Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("peer call to node %s: %w", loc.NodeID, err)
@@ -76,7 +96,7 @@ func (c *Client) post(ctx context.Context, loc *Location, path string, body io.R
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		resp.Body.Close()
-		return nil, fmt.Errorf("peer call to node %s: %s: %s", loc.NodeID, resp.Status, bytes.TrimSpace(b))
+		return nil, &statusError{node: loc.NodeID, status: resp.Status, code: resp.StatusCode, body: string(bytes.TrimSpace(b))}
 	}
 	return resp, nil
 }

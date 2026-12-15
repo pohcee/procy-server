@@ -10,6 +10,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/share/comm"
@@ -46,6 +47,12 @@ type Dispatcher interface {
 	SetTunnelACL(ctx context.Context, clientID, tunnelID string, acl *string) error
 	// RefreshUpdatesStatus asks the client to report its updates status again.
 	RefreshUpdatesStatus(ctx context.Context, clientID string) error
+	// OpenStream connects to req's target through the client, without a listening port. The stream ends when it is
+	// closed, ctx ends or the device's end is over; the caller must close it. It is metered, limited and recorded as
+	// a tunnel's connection. Errors: ErrTargetNotAllowed, ErrTargetUnreachable, ErrStreamUnsupported,
+	// ErrClientNotConnected. When the target takes more than a second to connect, ErrTargetUnreachable may come from
+	// the stream's Read instead.
+	OpenStream(ctx context.Context, clientID string, req StreamRequest) (io.ReadWriteCloser, error)
 	// UpdateAttributes sends new tags and labels to the client.
 	UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error
 }

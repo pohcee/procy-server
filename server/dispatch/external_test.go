@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"io"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
@@ -33,6 +34,9 @@ func (externalDispatcher) SetTunnelACL(context.Context, string, string, *string)
 func (externalDispatcher) RefreshUpdatesStatus(context.Context, string) error          { return nil }
 func (externalDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return nil
+}
+func (externalDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
+	return nil, nil
 }
 
 var (
