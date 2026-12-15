@@ -40,6 +40,11 @@ type flow struct {
 	notice   string
 	said     string // by the server that refused the last attempt
 	retry    bool   // the next attempt repeats one with refused answers
+
+	automatic  bool                 // signed in with a sign-in that nobody chose
+	unlocked   map[int64]ssh.Signer // personal keys that were used, until the person is signed in
+	canSkip    bool                 // the person may go on without the key that is tried now
+	keyTrouble []string             // sentences about keys that didn't work
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -48,6 +53,8 @@ func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t
 func (f *flow) run() (*session, error) {
 	ctx, cancel := context.WithTimeout(f.k.ctx, prepareTimeout)
 	defer cancel()
+	f.unlocked = map[int64]ssh.Signer{}
+	defer clear(f.unlocked)
 	typed := SignIn{Username: f.open.Username, Password: f.open.Password}
 	plan, err := f.b.Prepare(ctx, f.open)
 	f.open.Password = ""
@@ -77,11 +84,36 @@ func (f *flow) run() (*session, error) {
 		used.Username == typed.Username && used.Password == typed.Password {
 		f.save(used)
 	}
-	if len(f.refused) > 0 && f.notice == "" && used.CredentialID != 0 {
-		f.notice = "The saved sign-in for " + strings.Join(f.refused, " and ") + " was not accepted. " +
-			"Signed in as " + used.Username + "."
+	if used.Key != nil || used.CredentialID == 0 && !f.automatic {
+		f.remember(used.Username, true)
+	}
+	if f.notice == "" && f.automatic {
+		f.notice = f.troubleNotice(used)
 	}
 	return s, nil
+}
+
+func (f *flow) savedRefused() string {
+	return "The saved sign-in for " + strings.Join(f.refused, " and ") + " was not accepted."
+}
+
+// troubleNotice says which saved sign-ins didn't work before the one that did.
+func (f *flow) troubleNotice(used SignIn) string {
+	told := slices.Clone(f.keyTrouble)
+	if len(f.refused) > 0 {
+		told = append(told, f.savedRefused())
+	}
+	if len(told) == 0 {
+		return ""
+	}
+	with := ""
+	switch {
+	case used.Key != nil:
+		with = " with your key “" + used.Key.Name + "”"
+	case len(f.keyTrouble) > 0:
+		with = " with the device credential"
+	}
+	return strings.Join(told, " ") + " Signed in as " + used.Username + with + "."
 }
 
 func (f *flow) save(used SignIn) {
@@ -120,32 +152,57 @@ func (f *flow) signIn() (*session, SignIn, error) {
 		next := queue[0]
 		queue[0] = SignIn{}
 		queue = queue[1:]
-		if next.Password == "" && len(next.PrivateKey) == 0 {
+		if next.Password == "" && len(next.PrivateKey) == 0 && (next.Key == nil || next.Username == "") {
 			// Only a username is saved. It isn't skipped for another account.
 			form = next
 			break
 		}
+		f.canSkip = len(queue) > 0
 		s, answered, err := f.try(next)
 		if errors.Is(err, errRefused) && answered && f.attempts < maxAttempts {
 			// A mistyped one-time code doesn't mean that the saved password is wrong.
 			f.retry = true
 			s, _, err = f.try(next)
 		}
+		var skip *keySkipped
+		if errors.As(err, &skip) {
+			f.tell(skip.why)
+			if skip.byPerson { // who wants none of the other keys either
+				queue = slices.DeleteFunc(queue, func(si SignIn) bool { return si.Key != nil })
+			}
+			if form.Username == "" {
+				form.Username = next.Username
+			}
+			continue
+		}
 		if !errors.Is(err, errRefused) {
+			f.automatic = err == nil && !f.plan.Explicit
 			return s, next, err
 		}
 		reason = AskRefused
+		if next.Key != nil {
+			f.keyRefused(next)
+		}
 		if form.Username == "" {
 			form.Username = next.Username
 		}
-		if !slices.Contains(f.refused, next.Username) {
+		if next.Key == nil && !slices.Contains(f.refused, next.Username) {
 			f.refused = append(f.refused, next.Username)
 		}
 		if f.attempts >= maxAttempts {
 			return nil, SignIn{}, f.signInFailed(next.Username)
 		}
 	}
+	f.canSkip = false
+	if len(f.keyTrouble) > 0 && len(f.refused) > 0 {
+		f.tell(f.savedRefused())
+	}
 	return f.askForSignIn(form, reason)
+}
+
+func (f *flow) keyRefused(si SignIn) {
+	f.tell("Your key wasn't accepted for " + si.Username + ".")
+	f.remember(si.Username, false)
 }
 
 // askForSignIn shows the sign-in form until a sign-in works or there were too many attempts. form
@@ -153,13 +210,28 @@ func (f *flow) signIn() (*session, SignIn, error) {
 func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error) {
 	var wrong SignIn // the last one that was refused
 	for {
-		reply, err := f.k.ask(authRequiredFrame{
+		question := authRequiredFrame{
 			Type: "auth_required", Username: form.Username, CanSave: f.plan.CanSave, Reason: reason, Said: f.said,
-		}, "auth", nil)
+			Notice: strings.Join(f.keyTrouble, " "),
+		}
+		if form.Key != nil {
+			question.KeyID = form.Key.ID
+		}
+		reply, err := f.k.ask(question, "auth", nil)
 		if err != nil {
 			return nil, SignIn{}, err
 		}
+		f.keyTrouble = nil
 		typed := SignIn{Username: reply.Username, Password: reply.Password}
+		if reply.KeyID != 0 {
+			typed.Password = ""
+			if typed.Key, err = f.key(reply.KeyID); err != nil {
+				return nil, SignIn{}, err
+			}
+			if typed.Username == "" {
+				typed.Username = typed.Key.Login
+			}
+		}
 		if typed.Username == "" {
 			typed.Username = form.Username
 		}
@@ -167,22 +239,38 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 			return nil, SignIn{}, &Error{CodeBadRequest, "The username is missing."}
 		}
 		if typed.Username == form.Username {
-			typed.CredentialID, typed.Label, typed.FirstCommand = form.CredentialID, form.Label, form.FirstCommand
+			typed.FirstCommand = form.FirstCommand
+			if typed.Key == nil {
+				typed.CredentialID, typed.Label = form.CredentialID, form.Label
+			}
 		}
-		if typed.Username == wrong.Username && typed.Password == wrong.Password {
+		if typed.Key == nil && typed.Username == wrong.Username && typed.Password == wrong.Password {
 			// It is still wrong. This may be the second half of a double click, too.
 			reason = AskRefused
 			continue
 		}
 		s, answered, err := f.try(typed)
-		if !errors.Is(err, errRefused) {
+		var skip *keySkipped
+		if errors.As(err, &skip) {
+			f.tell(skip.why)
+		} else if !errors.Is(err, errRefused) {
 			if err == nil && reply.Save {
 				f.save(typed)
 			}
 			return s, typed, err
 		}
-		if f.attempts >= maxAttempts {
+		switch {
+		case f.attempts >= maxAttempts && skip != nil:
+			return nil, SignIn{}, &Error{CodeSignInFailed, skip.why}
+		case f.attempts >= maxAttempts:
 			return nil, SignIn{}, f.signInFailed(typed.Username)
+		case typed.Key != nil:
+			if skip == nil {
+				reason = AskRefused
+				f.keyRefused(typed)
+			}
+			form.Key = nil
+			continue
 		}
 		reason = AskRefused
 		wrong = typed
@@ -200,12 +288,19 @@ func (f *flow) signInFailed(username string) *Error {
 		username+".", f.said)}
 }
 
+// key returns a personal key that the person has chosen.
+func (f *flow) key(id int64) (*Key, error) {
+	ctx, cancel := context.WithTimeout(f.k.ctx, storeTimeout)
+	defer cancel()
+	return f.b.Key(ctx, id)
+}
+
 // try makes one attempt. If the host key has changed and a person accepts the new one, it connects
 // once more; nothing secret was sent before that, so it is still the same attempt. answered is true
 // if a person answered questions of the server.
 func (f *flow) try(si SignIn) (s *session, answered bool, err error) {
 	f.attempts++
-	s, answered, err = f.connect(si)
+	s, answered, err = f.connectOnce(si)
 	var changed *hostKeyChanged
 	if !errors.As(err, &changed) {
 		return s, answered, err
@@ -228,7 +323,7 @@ func (f *flow) try(si SignIn) (s *session, answered bool, err error) {
 		return nil, false, &Error{CodeHostKeyRejected, "The accepted fingerprint is not that of the server's new host key."}
 	}
 	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
-	s, answered, err = f.connect(si)
+	s, answered, err = f.connectOnce(si)
 	if errors.As(err, &changed) {
 		err = &Error{CodeHostKeyRejected, "Somebody else accepted another host key in the meantime. Connect again to compare them."}
 	}
@@ -266,6 +361,14 @@ func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
 	return ErrOtherHostKey
 }
 
+// connectOnce is connect, again if the server hung up while the person typed the passphrase of their key.
+func (f *flow) connectOnce(si SignIn) (s *session, answered bool, err error) {
+	if s, answered, err = f.connect(si); errors.Is(err, errReconnect) {
+		s, answered, err = f.connect(si)
+	}
+	return s, answered, err
+}
+
 // connect signs in once and opens a shell.
 func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 	var signer ssh.Signer
@@ -290,6 +393,9 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 		user: si.Username, password: si.Password, signer: signer, retry: f.retry,
 	}
 	f.retry = false
+	if si.Key != nil {
+		a.signer = &keySigner{a: a, key: si.Key}
+	}
 	defer a.dog.stop()
 	defer a.forgetSecrets()
 
@@ -357,10 +463,14 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := newSession(f.m, f.b, Info{
+	info := Info{
 		SessionID: randomText(sessionIDBytes), ClientID: f.open.ClientID, Kind: KindSSH, Target: f.target,
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
-	}, at)
+	}
+	if si.Key != nil {
+		info.KeyID, info.KeyName, info.KeyFingerprint = si.Key.ID, si.Key.Name, ssh.FingerprintSHA256(si.Key.Public)
+	}
+	s := newSession(f.m, f.b, info, at)
 	s.client, s.shell = client, shell
 	shell.Stdout, shell.Stderr = s, s
 	if s.stdin, err = shell.StdinPipe(); err != nil {

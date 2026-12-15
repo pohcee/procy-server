@@ -1,0 +1,302 @@
+package remotesession
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	maxPassphraseTries = 3
+	addKeyTimeout      = 15 * time.Second
+	maxAddKeyOutput    = 4 << 10
+)
+
+// Key is a personal SSH key of a session's owner, without its private half. That is asked of the Backend only after
+// the server has accepted the public half.
+type Key struct {
+	ID            int64
+	Name          string
+	Login         string // the username that the key signs in with everywhere, if any
+	Public        ssh.PublicKey
+	HasPassphrase bool
+}
+
+// KeyError is returned by a Backend for a personal key that can't be used, while other sign-ins may work. Message
+// completes "Your key wasn't used: " and is shown to the person.
+type KeyError struct{ Message string }
+
+func (e *KeyError) Error() string { return "the SSH key can't be used: " + e.Message }
+
+// keySkipped means that a key wasn't tried to the end. Nothing was refused by the server.
+type keySkipped struct {
+	why      string // a sentence for the person
+	byPerson bool
+}
+
+func (e *keySkipped) Error() string { return e.why }
+
+// errReconnect means that the server hung up while the person typed a passphrase, which is known now.
+var errReconnect = errors.New("the device closed the connection while a passphrase was asked for")
+
+// keySigner signs with a personal key. The ssh package shows the public half to the server first, so a key that the
+// server doesn't know is never decrypted, and its passphrase not asked for.
+type keySigner struct {
+	a   *attempt
+	key *Key
+}
+
+func (s *keySigner) PublicKey() ssh.PublicKey { return s.key.Public }
+
+func (s *keySigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.SignWithAlgorithm(rand, data, "")
+}
+
+func (s *keySigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	signer, err := s.a.unlock(s.key)
+	if err != nil {
+		s.a.err = err
+		return nil, err
+	}
+	if with, ok := signer.(ssh.AlgorithmSigner); ok && algorithm != "" {
+		return with.SignWithAlgorithm(rand, data, algorithm)
+	}
+	return signer.Sign(rand, data)
+}
+
+// unlock returns the private half of key, for one signature.
+func (a *attempt) unlock(key *Key) (ssh.Signer, error) {
+	f := a.flow
+	signer := f.unlocked[key.ID]
+	if signer == nil {
+		ctx, cancel := context.WithTimeout(a.ctx, storeTimeout)
+		private, err := f.b.LoadKey(ctx, key.ID)
+		cancel()
+		if err != nil {
+			return nil, skipped(err)
+		}
+		if signer, err = a.askPassphrase(key, private); err != nil {
+			return nil, err
+		}
+		f.unlocked[key.ID] = signer
+		if a.conn.isClosed() {
+			return nil, errReconnect
+		}
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, storeTimeout)
+	defer cancel()
+	// A person may have taken minutes: the key and the login can be gone.
+	if err := f.b.UseKey(ctx, f.open.ClientID, f.target, a.user, *key); err != nil {
+		return nil, skipped(err)
+	}
+	return signer, nil
+}
+
+func skipped(err error) error {
+	var known *KeyError
+	if errors.As(err, &known) {
+		return &keySkipped{why: "Your key wasn't used: " + known.Message}
+	}
+	return err
+}
+
+// askPassphrase opens a private key, with the help of the person if it is locked.
+func (a *attempt) askPassphrase(key *Key, private []byte) (ssh.Signer, error) {
+	unusable := &keySkipped{why: "Your key wasn't used: it can't be read. Delete it and add it again."}
+	if !key.HasPassphrase {
+		signer, err := ssh.ParsePrivateKey(private)
+		if err != nil || !bytes.Equal(signer.PublicKey().Marshal(), key.Public.Marshal()) {
+			a.flow.m.log.Errorf("SSH key %d can't be read", key.ID)
+			return nil, unusable
+		}
+		return signer, nil
+	}
+	a.dog.pause()
+	defer a.dog.resume(handshakeTimeout)
+	for try := range maxPassphraseTries {
+		// The server may hang up meanwhile. That isn't a reason to take the question away.
+		reply, err := a.flow.k.ask(promptFrame{
+			Type: "prompt", Prompts: []promptQuestion{{Text: "Passphrase for your key “" + key.Name + "”:"}},
+			KeyID: key.ID, CanSkip: a.flow.canSkip, Wrong: try > 0,
+		}, "answers", nil)
+		switch {
+		case err != nil:
+			return nil, err
+		case reply.Skip:
+			return nil, &keySkipped{why: "Your key was skipped.", byPerson: true}
+		case len(reply.Answers) != 1:
+			return nil, errNotUnderstood()
+		}
+		signer, err := ssh.ParsePrivateKeyWithPassphrase(private, []byte(reply.Answers[0]))
+		switch {
+		case err == nil && bytes.Equal(signer.PublicKey().Marshal(), key.Public.Marshal()):
+			return signer, nil
+		case err == nil:
+			return nil, unusable
+		}
+	}
+	return nil, &keySkipped{why: "Your key wasn't used: the passphrase was wrong."}
+}
+
+// tell adds a sentence to what the person is told of keys that didn't work.
+func (f *flow) tell(sentence string) {
+	if !slices.Contains(f.keyTrouble, sentence) {
+		f.keyTrouble = append(f.keyTrouble, sentence)
+	}
+}
+
+// remember tells the Backend whether a username works for the person at the target.
+func (f *flow) remember(username string, works bool) {
+	ctx, cancel := context.WithTimeout(f.k.ctx, storeTimeout)
+	defer cancel()
+	f.b.Remember(ctx, f.open.ClientID, f.target, username, works)
+}
+
+// addKeyScript appends a public key to authorized_keys. It is in braces so that a shell runs it as a whole or not at
+// all. %[1]s is the key's base64 text, %[2]s the quoted line.
+const addKeyScript = `{
+say() { printf 'procy-key:%%s\n' "$1"; exit 0; }
+umask 077
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) say windows ;; esac
+[ -n "$HOME" ] && [ -d "$HOME" ] || say home
+dir=$HOME/.ssh file=$HOME/.ssh/authorized_keys line=%[2]s
+[ -d "$dir" ] || mkdir "$dir" 2>/dev/null || say failed
+[ -e "$file" ] || (: >>"$file") 2>/dev/null || say failed
+[ -r "$file" ] || say failed
+result=added
+if grep -v '^[[:space:]]*#' "$file" | grep -F -e '%[1]s' >/dev/null; then
+	result=exists
+else
+	end=
+	if [ -s "$file" ]; then
+		last=$(tail -c 1 "$file" 2>/dev/null) || last=unknown
+		[ -z "$last" ] || end='
+'
+	fi
+	[ -w "$file" ] || say failed
+	printf '%%s%%s\n' "$end" "$line" 2>/dev/null >>"$file" || say failed
+	grep -x -F -e "$line" "$file" >/dev/null || say failed
+fi
+chmod go-w "$dir" "$file" 2>/dev/null
+if command -v restorecon >/dev/null 2>&1; then restorecon "$dir" "$file" >/dev/null 2>&1; fi
+say $result
+}
+`
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func (k *Key) addScript() string {
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
+	kind, blob, _ := strings.Cut(line, " ")
+	return fmt.Sprintf(addKeyScript, blob, shellQuote(kind+" "+blob+" Procy"))
+}
+
+// firstBytes keeps the start of what is written to it.
+type firstBytes struct{ bytes.Buffer }
+
+func (w *firstBytes) Write(p []byte) (int, error) {
+	if room := maxAddKeyOutput - w.Len(); room > 0 {
+		w.Buffer.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+// addKey puts the public half of a personal key into authorized_keys of the account that the session is signed in to.
+// It doesn't block; the answer is a key_added frame.
+func (s *session) addKey(k *socket, id int64) {
+	s.mu.Lock()
+	b := s.backend
+	ok := s.att == k && !s.ended
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	if !s.addingKey.CompareAndSwap(false, true) {
+		k.send(keyAddedFrame{Type: "key_added", KeyID: id, Message: "Procy is still adding a key. Try again in a moment."})
+		return
+	}
+	s.m.work.Go(func() {
+		defer s.addingKey.Store(false)
+		result, message := s.putKey(b, id)
+		k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists",
+			Result: result, Message: message})
+	})
+}
+
+func (s *session) putKey(b Backend, id int64) (result, message string) {
+	ctx, cancel := context.WithTimeout(s.ctx, addKeyTimeout)
+	defer cancel()
+	key, err := b.Key(ctx, id)
+	if err != nil {
+		return "failed", s.m.explain(s.info.ClientID, err).Message
+	}
+	as := s.info.Username
+	byHand := " Copy the public key from your profile and add it by hand."
+	out, err := s.runScript(ctx, key.addScript())
+	if err != nil {
+		return "failed", "Your key was not added: the SSH server doesn't allow a second connection next to this terminal." + byHand
+	}
+	_, rest, found := strings.Cut(out, "procy-key:")
+	result, _, _ = strings.Cut(rest, "\n")
+	switch result {
+	case "added":
+		message = "Your key was added for " + as + "."
+	case "exists":
+		message = "Your key is already on this device, for " + as + "."
+	case "failed":
+		return result, "Your key was not added: ~/.ssh/authorized_keys of " + as + " can't be changed." + byHand
+	case "home":
+		return "failed", "Your key was not added: " + as + " has no home folder on this device."
+	default:
+		if ctx.Err() != nil {
+			return "failed", "Your key was not added: the device did not answer in time."
+		}
+		if found && result != "windows" {
+			s.m.log.Errorf("session %s: adding a key: unexpected answer", s.info.SessionID)
+		}
+		return "no_shell", "Your key was not added: that needs a POSIX shell, which " + as + " doesn't have on this device." + byHand
+	}
+	if key.Login != "" && key.Login != as {
+		message += " It always signs in as " + key.Login + ": to use it as " + as + ", clear its username in your profile."
+	}
+	b.KeyAdded(s.info, *key, result == "added")
+	b.Remember(ctx, s.info.ClientID, s.info.Target, as, true)
+	return result, message
+}
+
+// runScript runs a script of sh next to the terminal and returns what it printed, nothing if it can't run. An error
+// means that there can be no second channel.
+func (s *session) runScript(ctx context.Context, script string) (string, error) {
+	type outcome struct {
+		printed string
+		err     error
+	}
+	over := make(chan outcome, 1)
+	go func() {
+		ch, err := s.client.NewSession()
+		if err != nil {
+			over <- outcome{err: err}
+			return
+		}
+		defer context.AfterFunc(ctx, func() { _ = ch.Close() })()
+		defer ch.Close()
+		var out firstBytes
+		ch.Stdout = &out
+		ch.Stdin = strings.NewReader(script)
+		_ = ch.Run("sh -s") // what it printed tells more
+		over <- outcome{printed: out.String()}
+	}()
+	select {
+	case o := <-over:
+		return o.printed, o.err
+	case <-ctx.Done():
+		return "", nil
+	}
+}
