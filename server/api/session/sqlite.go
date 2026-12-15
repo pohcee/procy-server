@@ -94,18 +94,18 @@ func (p *SqliteProvider) Save(ctx context.Context, session APISession) (sessionI
 	return sessionID, nil
 }
 
-// maxSessionID leaves room below 2^53, up to which JavaScript reads integers exactly: after an import into Postgres the
-// ids go on from the largest one.
-const maxSessionID = 1 << 48
+// Session ids are random numbers from FirstRandomID to twice that: more than a sequence ever reaches, so an import into
+// Postgres needs no care for them, and less than 2^53, up to which JavaScript reads integers exactly.
+const FirstRandomID = 1 << 48
 
 func (p *SqliteProvider) add(ctx context.Context, session APISession) (sessionID int64, err error) {
 	// SQLite would give the id of the newest session again once that is deleted, and with it make the token of the
 	// deleted one valid for the same user
-	id, err := rand.Int(rand.Reader, big.NewInt(maxSessionID))
+	id, err := rand.Int(rand.Reader, big.NewInt(FirstRandomID))
 	if err != nil {
 		return 0, err
 	}
-	session.SessionID = id.Int64() + 1
+	session.SessionID = FirstRandomID + id.Int64()
 	result, err := p.db.NamedExecContext(
 		ctx,
 		"INSERT INTO"+

@@ -33,6 +33,16 @@ func (k fixedKey) Decrypt(_ context.Context, enc string) ([]byte, error) {
 }
 func (k fixedKey) IsLocked(context.Context) bool { return false }
 
+// addSSHKey stores a new key of a user in clients.db, encrypted with the vault's passphrase.
+func addSSHKey(t *testing.T, db *sqlx.DB, u *users.User, name, passphrase string) *sshkeys.Key {
+	t.Helper()
+	p, err := sshkeys.Prepare(u.Username, sshkeys.Input{Name: name, Login: "root", Generate: true, Passphrase: passphrase})
+	require.NoError(t, err)
+	k, err := sshkeys.NewService(sshkeys.NewSQLiteStore(db, testLog), fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{}).Add(ctxDefault, u, p, true)
+	require.NoError(t, err)
+	return k
+}
+
 // Keys stay their owner's: they are usable after the import, but never by a user of the target who only has the same
 // name.
 func TestImportSSHKeys(t *testing.T) {
@@ -50,26 +60,20 @@ func TestImportSSHKeys(t *testing.T) {
 			writeVault(t, d)
 			alice := &users.User{Username: "alice", Password: hash(t, "a")}
 			bob := &users.User{Username: "bob", Password: hash(t, "b")}
-			d.write("api-auth.json", fmt.Sprintf(`[{"username": "alice", "password": %q, "groups": []}, {"username": "bob", "password": %q, "groups": []}]`,
-				alice.Password, bob.Password))
 			conf := filepath.Join(t.TempDir(), "rportd.conf")
-			writeFile(t, conf, "[api]\nauth_file = \"api-auth.json\"\n")
+			writeFile(t, filepath.Join(filepath.Dir(conf), "api-auth.json"), fmt.Sprintf(`[{"username": "alice", "password": %q, "groups": []}, {"username": "bob", "password": %q, "groups": []}]`,
+				alice.Password, bob.Password))
+			writeFile(t, conf, fmt.Sprintf("[server]\ndata_dir = %q\n[api]\nauth_file = \"api-auth.json\"\n", d.dir))
 			// another person
 			require.NoError(t, pgserver.AddUser(ctxDefault, pg.App, "default", "bob", "pass-pass-pass", nil))
 
-			var plain, locked, ofBob *sshkeys.Key
+			var plain, locked *sshkeys.Key
 			var private []byte
 			d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
 				require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c1", nil)))
 				s := sshkeys.NewService(sshkeys.NewSQLiteStore(db, testLog), fixedKey(vault.PassphraseKey(vaultPass)), sshkeys.Events{})
-				add := func(u *users.User, name, passphrase string) *sshkeys.Key {
-					p, err := sshkeys.Prepare(u.Username, sshkeys.Input{Name: name, Login: "root", Generate: true, Passphrase: passphrase})
-					require.NoError(t, err)
-					k, err := s.Add(ctxDefault, u, p, true)
-					require.NoError(t, err)
-					return k
-				}
-				plain, locked, ofBob = add(alice, "plain", ""), add(alice, "locked", "long enough"), add(bob, "bob's", "")
+				plain, locked = addSSHKey(t, db, alice, "plain", ""), addSSHKey(t, db, alice, "locked", "long enough")
+				addSSHKey(t, db, bob, "bob's", "")
 				var err error
 				private, err = s.PrivateKey(ctxDefault, "alice", plain.ID)
 				require.NoError(t, err)
@@ -100,13 +104,13 @@ func TestImportSSHKeys(t *testing.T) {
 			assert.Equal(t, "deploy", login)
 			theirs, err := s.List(ctxDefault, "bob")
 			require.NoError(t, err)
-			assert.Empty(t, theirs, "%v", ofBob)
+			assert.Empty(t, theirs)
 
 			later, err := sshkeys.Prepare("alice", sshkeys.Input{Name: "later", Generate: true})
 			require.NoError(t, err)
 			k, err := s.Add(ctxDefault, u, later, true)
 			require.NoError(t, err)
-			assert.Greater(t, k.ID, ofBob.ID)
+			assert.Greater(t, k.ID, locked.ID)
 			rep = run(t, pg, o)
 			want(t, rep, entSSHKeys, 3, 0, 2, 1)
 		})

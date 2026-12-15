@@ -32,7 +32,7 @@ func (im *importer) readSSHKeys() error {
 func (im *importer) sameUser(w *writer, username any) (bool, error) {
 	for _, u := range im.users {
 		if u.Username == username && u.Password != "" {
-			return w.exists("SELECT 1 FROM user_logins WHERE tenant_id = $1 AND username = $2 AND password = $3", u.Username, u.Password)
+			return w.exists("SELECT 1 FROM users JOIN accounts USING (username) WHERE tenant_id = $1 AND username = $2 AND accounts.password = $3", u.Username, u.Password)
 		}
 	}
 	return false, nil
