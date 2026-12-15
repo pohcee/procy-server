@@ -264,7 +264,7 @@ func (s *KnownHosts) Get(ctx context.Context, clientID, host string, port int) (
 	return k, nil
 }
 
-func (s *KnownHosts) Put(ctx context.Context, clientID, host string, port int, k knownhosts.Key) error {
+func (s *KnownHosts) Put(ctx context.Context, clientID, host string, port int, k knownhosts.Key, old string) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return err
@@ -277,14 +277,31 @@ func (s *KnownHosts) Put(ctx context.Context, clientID, host string, port int, k
 		if !ok {
 			return knownhosts.ErrClientNotFound
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO client_known_hosts
+		// the lock on the client is shared by all who change its keys
+		var known string
+		err = tx.GetContext(ctx, &known, `SELECT fingerprint FROM client_known_hosts
+			WHERE tenant_id = $1 AND client_id = $2 AND host = $3 AND port = $4 FOR UPDATE`, string(tid), clientID, host, port)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if known != old {
+			return knownhosts.ErrChanged
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO client_known_hosts
 				(tenant_id, client_id, host, port, algorithm, fingerprint, public_key, added_by, added_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (tenant_id, client_id, host, port) DO UPDATE SET algorithm = excluded.algorithm,
 				fingerprint = excluded.fingerprint, public_key = excluded.public_key, added_by = excluded.added_by,
-				added_at = excluded.added_at`,
-			string(tid), clientID, host, port, k.Algorithm, k.Fingerprint, k.PublicKey, k.AddedBy, k.AddedAt)
-		return err
+				added_at = excluded.added_at WHERE client_known_hosts.fingerprint = $10`,
+			string(tid), clientID, host, port, k.Algorithm, k.Fingerprint, k.PublicKey, k.AddedBy, k.AddedAt, old)
+		if err != nil {
+			return err
+		}
+		// 0 when another node was faster
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, knownhosts.ErrChanged)
+		}
+		return nil
 	})
 }
 
@@ -350,4 +367,15 @@ func (s *Preferences) Merge(ctx context.Context, username string, patch json.Raw
 		return nil, err
 	}
 	return merged, nil
+}
+
+func (s *Preferences) Delete(ctx context.Context, username string) error {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM user_preferences WHERE tenant_id = $1 AND username = $2", string(tid), username)
+		return err
+	})
 }

@@ -43,6 +43,8 @@ type Store interface {
 	// Merge puts the top-level members of patch into the user's document, removing those that are null, and returns
 	// the result. Concurrent merges of different members are both kept.
 	Merge(ctx context.Context, username string, patch json.RawMessage) (json.RawMessage, error)
+	// Delete removes the user's document, if there is one.
+	Delete(ctx context.Context, username string) error
 }
 
 // Apply returns doc with the top-level members of patch: for Store implementations.

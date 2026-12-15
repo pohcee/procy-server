@@ -260,7 +260,7 @@ func (b *browser) until(what string, ok func() bool) {
 
 var waitLimit = time.Hour
 
-// expect returns the next frame, which must be of that type. Status frames are skipped.
+// expect returns the next frame, which must be of that type. Status frames and pongs are skipped.
 func (b *browser) expect(kind string) map[string]any {
 	b.t.Helper()
 	var f map[string]any
@@ -268,7 +268,7 @@ func (b *browser) expect(kind string) map[string]any {
 		for len(b.frames) > 0 {
 			f = b.frames[0]
 			b.frames = b.frames[1:]
-			if f["type"] != "status" || kind == "status" {
+			if f["type"] == kind || f["type"] != "status" && f["type"] != "pong" {
 				return true
 			}
 		}
@@ -565,6 +565,9 @@ func (b *fakeBackend) TrustHost(_ context.Context, _ string, _ Target, key ssh.P
 	n := len(b.device.seen())
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if old != b.fingerprint {
+		return ErrOtherHostKey
+	}
 	b.passwordsAt = n
 	b.replaced = append(b.replaced, old)
 	b.fingerprint, b.algorithm = ssh.FingerprintSHA256(key), key.Type()

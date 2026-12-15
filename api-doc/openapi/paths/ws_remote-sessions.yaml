@@ -26,13 +26,14 @@ get:
         one-time code
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
-        `offset`, `truncated`). Answer it with `token_received`.
+        `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end` was printed before.
+        Answer it with `token_received`.
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`; `code`)
       * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,
         `target_not_allowed`, `target_unreachable`, `server_updating`, `sign_in_failed`, `credential_not_found`,
         `credential_wrong_address`, `too_many_sessions`, `resume_failed`, `host_key_rejected`, `internal`.
-      * `pong`
+      * `pong`, also without a `ping` while the server waits for the client to take input
 
     When the web socket drops, the session is kept for 5 minutes, and `resume` continues it.
 

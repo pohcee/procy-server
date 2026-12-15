@@ -215,11 +215,13 @@ func (s *session) input(k *socket, p []byte) {
 		s.inBlocked = true
 		s.mu.Unlock()
 		k.stalled.Store(true)
-		signal(k.wake)
+		// The page's pings can't be read either.
+		k.sendPong()
 		select {
 		case <-s.inSpace:
 		case <-s.done:
 		case <-k.over:
+		case <-time.After(stalledPongEvery):
 		}
 		k.lastPong.Store(time.Now().UnixNano())
 		k.stalled.Store(false)
@@ -308,7 +310,7 @@ func (s *session) resume(k *socket, b Backend, token string, received int64) boo
 	s.mu.Lock()
 	before := s.att
 	off, truncated := s.ring.resumeAt(received)
-	ok := !s.ended && s.opens(hash) && s.attach(k, readyFrame{Resumed: true, Offset: off, Truncated: truncated})
+	ok := !s.ended && s.opens(hash) && s.attach(k, readyFrame{Resumed: true, Offset: off, End: s.ring.end, Truncated: truncated})
 	if ok {
 		s.backend = b
 		s.previous = &hash

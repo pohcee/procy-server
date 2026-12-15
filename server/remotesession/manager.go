@@ -105,7 +105,8 @@ type Backend interface {
 	// ssh.FingerprintSHA256, the algorithm that of ssh.PublicKey.Type.
 	KnownHost(ctx context.Context, clientID string, t Target) (fingerprint, algorithm string, err error)
 	// TrustHost remembers a host key in place of the one with the fingerprint old ("" for the first one).
-	// It is called before anything secret is sent, and an error stops the connection.
+	// It is called before anything secret is sent, and an error stops the connection. If another key than
+	// old is remembered by now, it changes nothing and returns ErrOtherHostKey.
 	TrustHost(ctx context.Context, clientID string, t Target, key ssh.PublicKey, old string) error
 	// Save stores a sign-in that has just worked.
 	Save(ctx context.Context, clientID string, t Target, username, password string) error

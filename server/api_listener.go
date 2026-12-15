@@ -589,7 +589,11 @@ func (al *APIListener) handleBasicAuth(ctx context.Context, httpverb, urlpath, u
 	if al.isUserBanned(ctx, username) {
 		return false, username, ErrTooManyRequests
 	}
+	return al.checkBasicAuth(ctx, httpverb, urlpath, username, password)
+}
 
+// checkBasicAuth is handleBasicAuth for users who may be banned for failed logins.
+func (al *APIListener) checkBasicAuth(ctx context.Context, httpverb, urlpath, username, password string) (authorized bool, name string, err error) {
 	if username == "" {
 		return false, "", nil
 	}

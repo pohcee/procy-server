@@ -31,9 +31,9 @@ type flow struct {
 	plan   *Plan
 	target Target
 
-	known     string // fingerprint of the remembered host key
-	algorithm string
-	accepted  string // a changed key that the person has accepted, but that isn't remembered yet
+	algorithm string // of the remembered host key
+	accepted  string // fingerprint of a changed key that the person has accepted
+	replaces  string // fingerprint of the key that it was compared with
 
 	attempts int
 	refused  []string // usernames of saved sign-ins that weren't accepted
@@ -63,7 +63,7 @@ func (f *flow) run() (*session, error) {
 	if f.target.Port == 0 {
 		f.target.Port = 22
 	}
-	if f.known, f.algorithm, err = f.b.KnownHost(ctx, f.open.ClientID, f.target); err != nil {
+	if _, f.algorithm, err = f.b.KnownHost(ctx, f.open.ClientID, f.target); err != nil {
 		return nil, err
 	}
 
@@ -224,24 +224,43 @@ func (f *flow) try(si SignIn) (s *session, answered bool, err error) {
 	case reply.Fingerprint != changed.new:
 		return nil, false, &Error{CodeHostKeyRejected, "The accepted fingerprint is not that of the server's new host key."}
 	}
-	f.accepted, f.algorithm = changed.new, changed.algorithm
-	return f.connect(si)
+	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
+	s, answered, err = f.connect(si)
+	if errors.As(err, &changed) {
+		err = &Error{CodeHostKeyRejected, "Somebody else accepted another host key in the meantime. Connect again to compare them."}
+	}
+	return s, answered, err
 }
 
-// checkHostKey decides whether to go on with a server. It runs before anything secret is sent.
+// ErrOtherHostKey is returned by Backend.TrustHost.
+var ErrOtherHostKey = errors.New("another host key is remembered by now")
+
+// checkHostKey decides whether to go on with a server. It runs before anything secret is sent. What is
+// remembered is read again each time: a person may have taken minutes to answer, and somebody else may
+// have connected meanwhile.
 func (f *flow) checkHostKey(ctx context.Context, key ssh.PublicKey) error {
 	fingerprint := ssh.FingerprintSHA256(key)
-	switch {
-	case f.accepted != "" && fingerprint != f.accepted:
+	if f.accepted != "" && fingerprint != f.accepted {
 		return &Error{CodeHostKeyRejected, "The server's host key changed again: it is not the one you accepted."}
-	case f.accepted == "" && fingerprint == f.known:
-		return nil
-	case f.accepted == "" && f.known != "":
-		return &hostKeyChanged{algorithm: key.Type(), old: f.known, new: fingerprint}
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	return f.b.TrustHost(ctx, f.open.ClientID, f.target, key, f.known)
+	for range 3 {
+		known, _, err := f.b.KnownHost(ctx, f.open.ClientID, f.target)
+		switch {
+		case err != nil:
+			return err
+		case fingerprint == known:
+			return nil
+		case known != "" && (f.accepted == "" || known != f.replaces):
+			// Also if a key was accepted: it was to replace another one than this.
+			return &hostKeyChanged{algorithm: key.Type(), old: known, new: fingerprint}
+		}
+		if err = f.b.TrustHost(ctx, f.open.ClientID, f.target, key, known); !errors.Is(err, ErrOtherHostKey) {
+			return err
+		}
+	}
+	return ErrOtherHostKey
 }
 
 // connect signs in once and opens a shell.
@@ -299,7 +318,7 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 		return nil, a.prompted, a.failure(err)
 	}
 	key, _ := a.hostKeyResult()
-	f.known, f.algorithm, f.accepted = ssh.FingerprintSHA256(key), key.Type(), ""
+	f.algorithm, f.accepted = key.Type(), ""
 
 	s, err = f.shell(ssh.NewClient(conn, channels, requests), si)
 	inTime := a.dog.stop()

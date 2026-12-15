@@ -168,7 +168,7 @@ func TestNodeMoveClient(t *testing.T) {
 	ctxA := tenant.WithID(ctx, "a")
 	require.NoError(t, remoteaccess.NewCredentials(d.App).Insert(ctxA, &credentials.Record{Credential: credentials.Credential{
 		ClientID: "mv01", Type: credentials.TypeSSH, Username: "deploy", SecretKind: credentials.SecretPassword}, Secret: "encrypted"}))
-	require.NoError(t, remoteaccess.NewKnownHosts(d.App).Put(ctxA, "mv01", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}}))
+	require.NoError(t, remoteaccess.NewKnownHosts(d.App).Put(ctxA, "mv01", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}}, ""))
 	tokA, tokB := h.loginTo(t, "alice", "a"), h.loginTo(t, "alice", "b")
 
 	code, out := h.do(t, http.MethodPost, "/clients/mv01/move", tokA, map[string]string{"organization": "b"})

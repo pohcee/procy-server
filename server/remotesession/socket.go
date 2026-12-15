@@ -18,6 +18,7 @@ const (
 	writeTimeout      = 30 * time.Second // for one frame of at most chunkSize
 	pingEvery         = 20 * time.Second
 	pongTimeout       = 45 * time.Second // checked at every ping, so noticed within a minute
+	stalledPongEvery  = 3 * time.Second  // pages give up after 4 s without an answer at the earliest
 	linger            = 2 * time.Second  // for the browser to read the last frame
 	chunkSize         = 16 << 10
 )
@@ -93,6 +94,14 @@ func (k *socket) send(frame any) {
 	if !k.closed {
 		k.texts = append(k.texts, data)
 	}
+	k.mu.Unlock()
+	signal(k.wake)
+}
+
+// sendPong answers the page's ping. A pong that is still to be sent does for this one too.
+func (k *socket) sendPong() {
+	k.mu.Lock()
+	k.pong = true
 	k.mu.Unlock()
 	signal(k.wake)
 }
@@ -383,10 +392,7 @@ func (k *socket) handle(data []byte) {
 	s := k.attached()
 	switch f.Type {
 	case "ping":
-		k.mu.Lock()
-		k.pong = true
-		k.mu.Unlock()
-		signal(k.wake)
+		k.sendPong()
 	case "resize":
 		to := size{f.Cols, f.Rows}
 		if !to.valid() {

@@ -80,3 +80,12 @@ func (s *SQLiteStore) Merge(ctx context.Context, username string, patch json.Raw
 	}
 	return merged, nil
 }
+
+func (s *SQLiteStore) Delete(ctx context.Context, username string) error {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM user_preferences WHERE tenant_id = ? AND username = ?", tid, username)
+	return err
+}

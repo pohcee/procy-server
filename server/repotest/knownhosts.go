@@ -59,14 +59,14 @@ func KnownHosts(t *testing.T, newRepos KnownHostsFactory) {
 		s := setup(t, nil).KnownHosts
 		_, err := s.Get(context.Background(), "c1", "127.0.0.1", 22)
 		assert.ErrorIs(t, err, tenant.ErrMissing)
-		assert.ErrorIs(t, s.Put(context.Background(), "c1", "127.0.0.1", 22, key("x")), tenant.ErrMissing)
+		assert.ErrorIs(t, s.Put(context.Background(), "c1", "127.0.0.1", 22, key("x"), ""), tenant.ErrMissing)
 	})
 
 	t.Run("put and get", func(t *testing.T) {
 		s := setup(t, nil).KnownHosts
 		one, two := key("one"), key("two")
 		want(a, t, s, "c1", "127.0.0.1", 22, nil)
-		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 22, one))
+		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 22, one, ""))
 		want(a, t, s, "c1", "127.0.0.1", 22, &one)
 		for _, other := range []struct {
 			ctx          context.Context
@@ -75,13 +75,19 @@ func KnownHosts(t *testing.T, newRepos KnownHostsFactory) {
 		}{{a, "c2", "127.0.0.1", 22}, {a, "c1", "10.0.0.1", 22}, {a, "c1", "127.0.0.1", 23}, {b, "c1", "127.0.0.1", 22}} {
 			want(other.ctx, t, s, other.client, other.host, other.port, nil)
 		}
-		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 23, two))
-		require.NoError(t, s.Put(b, "c1", "127.0.0.1", 22, two))
+		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 23, two, ""))
+		require.NoError(t, s.Put(b, "c1", "127.0.0.1", 22, two, ""))
 
 		// replaced
 		changed := key("changed")
 		changed.Algorithm, changed.AddedBy, changed.AddedAt = "ssh-rsa", "bob", one.AddedAt.Add(time.Hour)
-		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 22, changed))
+		for _, old := range []string{"", two.Fingerprint} {
+			assert.ErrorIs(t, s.Put(a, "c1", "127.0.0.1", 22, changed, old), knownhosts.ErrChanged)
+			want(a, t, s, "c1", "127.0.0.1", 22, &one)
+		}
+		assert.ErrorIs(t, s.Put(a, "c1", "10.0.0.1", 22, changed, one.Fingerprint), knownhosts.ErrChanged)
+		want(a, t, s, "c1", "10.0.0.1", 22, nil)
+		require.NoError(t, s.Put(a, "c1", "127.0.0.1", 22, changed, one.Fingerprint))
 		want(a, t, s, "c1", "127.0.0.1", 22, &changed)
 		want(a, t, s, "c1", "127.0.0.1", 23, &two)
 		want(b, t, s, "c1", "127.0.0.1", 22, &two)
@@ -89,7 +95,7 @@ func KnownHosts(t *testing.T, newRepos KnownHostsFactory) {
 
 	t.Run("unknown device", func(t *testing.T) {
 		s := setup(t, nil).KnownHosts
-		assert.ErrorIs(t, s.Put(a, "gone", "127.0.0.1", 22, key("x")), knownhosts.ErrClientNotFound)
+		assert.ErrorIs(t, s.Put(a, "gone", "127.0.0.1", 22, key("x"), ""), knownhosts.ErrClientNotFound)
 		want(a, t, s, "gone", "127.0.0.1", 22, nil)
 	})
 
@@ -99,8 +105,8 @@ func KnownHosts(t *testing.T, newRepos KnownHostsFactory) {
 		s := r.KnownHosts
 		k := key("x")
 		for _, ctx := range []context.Context{a, b} {
-			require.NoError(t, s.Put(ctx, "c1", "127.0.0.1", 22, k))
-			require.NoError(t, s.Put(ctx, "c2", "127.0.0.1", 22, k))
+			require.NoError(t, s.Put(ctx, "c1", "127.0.0.1", 22, k, ""))
+			require.NoError(t, s.Put(ctx, "c2", "127.0.0.1", 22, k, ""))
 		}
 		require.NoError(t, r.Clients.Save(a, StoreClient("c1", nil)))
 		want(a, t, s, "c1", "127.0.0.1", 22, &k)

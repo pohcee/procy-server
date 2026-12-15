@@ -72,7 +72,7 @@ func seed(t *testing.T, d *pgtest.DB) {
 	for _, ctx := range []context.Context{repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)} {
 		require.NoError(t, pgclients.New(d.App, nil).Save(ctx, repotest.StoreClient("c1", nil)))
 		require.NoError(t, NewCredentials(d.App).Insert(ctx, record("c1")))
-		require.NoError(t, NewKnownHosts(d.App).Put(ctx, "c1", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}, AddedAt: t0}))
+		require.NoError(t, NewKnownHosts(d.App).Put(ctx, "c1", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}, AddedAt: t0}, ""))
 		_, err := NewPreferences(d.App).Merge(ctx, "alice", json.RawMessage(`{"theme":"dark"}`))
 		require.NoError(t, err)
 	}
@@ -144,7 +144,7 @@ func TestDeviceKnownFromItsReportOnly(t *testing.T) {
 
 	creds, hosts := NewCredentials(d.App), NewKnownHosts(d.App)
 	require.NoError(t, creds.Insert(ctx, record("c1")))
-	require.NoError(t, hosts.Put(ctx, "c2", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}, AddedAt: t0}))
+	require.NoError(t, hosts.Put(ctx, "c2", "127.0.0.1", 22, knownhosts.Key{PublicKey: []byte{1}, AddedAt: t0}, ""))
 
 	after, err := cl.Get(ctx, "c1", nil)
 	require.NoError(t, err)

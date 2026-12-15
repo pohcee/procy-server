@@ -58,6 +58,22 @@ func Preferences(t *testing.T, newRepo Factory[preferences.Store]) {
 		assert.NotContains(t, get(a, t, s, "alice"), "light")
 	})
 
+	t.Run("delete", func(t *testing.T) {
+		s := newRepo(t)
+		assert.ErrorIs(t, s.Delete(context.Background(), "alice"), tenant.ErrMissing)
+		require.NoError(t, s.Delete(a, "alice")) // nothing there
+		for _, ctx := range []context.Context{a, b} {
+			for _, user := range []string{"alice", "bob"} {
+				_, err := s.Merge(ctx, user, json.RawMessage(`{"x":1}`))
+				require.NoError(t, err)
+			}
+		}
+		require.NoError(t, s.Delete(a, "alice"))
+		assert.Equal(t, "{}", get(a, t, s, "alice"))
+		assert.Equal(t, `{"x":1}`, get(a, t, s, "bob"))
+		assert.Equal(t, `{"x":1}`, get(b, t, s, "alice"))
+	})
+
 	t.Run("refuses what is not an object", func(t *testing.T) {
 		s := newRepo(t)
 		for _, patch := range []string{``, `null`, `[]`, `"x"`, `{"a":`, `{"a":1} x`, "{\"a\":\"\xff\"}"} {

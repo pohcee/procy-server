@@ -103,18 +103,41 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 	return b, nil
 }
 
-// loginRecheck returns a function that tells whether the login of a request wsAuth let pass is still valid, and
-// extends its session. A user banned for failed logins meanwhile stays: others can cause that.
+// loginRecheck returns a function that tells whether a request that wsAuth let pass would still pass: its organization
+// is active, and its login valid, whose session is extended then.
 func (al *APIListener) loginRecheck(req *http.Request) func(ctx context.Context) error {
+	login := al.credentialRecheck(req)
+	if al.tenantResolver == nil {
+		return login
+	}
+	was, err := tenant.FromContext(req.Context())
+	if err != nil {
+		return func(context.Context) error { return errUnauthorized }
+	}
+	again := req.Clone(context.WithoutCancel(req.Context()))
+	again.Body = nil
+	return func(ctx context.Context) error {
+		switch id, err := al.tenantResolver.Resolve(again.WithContext(ctx)); {
+		case err != nil:
+			return checkFailed(err)
+		case id != was:
+			return errUnauthorized
+		}
+		return login(ctx)
+	}
+}
+
+func (al *APIListener) credentialRecheck(req *http.Request) func(ctx context.Context) error {
 	uri, method := req.URL.Path, req.Method
 	access := bearer.Access{UserAgent: req.UserAgent(), RemoteAddr: req.RemoteAddr}
 	token := req.URL.Query().Get(WebSocketAccessTokenQueryParam)
 	if token == "" {
 		username, password, _ := req.BasicAuth()
 		return func(ctx context.Context) error {
-			ok, _, err := al.handleBasicAuth(ctx, method, uri, username, password)
+			// without the ban for failed logins: others can cause one, and it must not hide a revoked token
+			ok, _, err := al.checkBasicAuth(ctx, method, uri, username, password)
 			switch {
-			case ok || errors.Is(err, ErrTooManyRequests):
+			case ok:
 				return nil
 			case err == nil, bearer.IsStale(err), errors.Is(err, ErrThatPasswordHasExpired), errors.Is(err, ErrInvalidScopeOfThatToken):
 				return errUnauthorized
@@ -221,6 +244,10 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	}
 	if client == nil {
 		return nil, errDeviceOffline()
+	}
+	if client.IsPaused() {
+		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest,
+			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
 	}
 	mayVault, err := b.may(ctx, u, users.PermissionVault)
 	if err != nil {
@@ -417,7 +444,10 @@ func (b *remoteSessionBackend) TrustHost(ctx context.Context, clientID string, t
 	err := b.al.knownHosts.Put(ctx, clientID, t.Host, t.Port, knownhosts.Key{
 		Algorithm: key.Type(), Fingerprint: fingerprint, PublicKey: key.Marshal(),
 		AddedBy: b.owner.Username, AddedAt: time.Now().UTC().Truncate(time.Second),
-	})
+	}, old)
+	if errors.Is(err, knownhosts.ErrChanged) {
+		return remotesession.ErrOtherHostKey
+	}
 	if err != nil {
 		return err
 	}

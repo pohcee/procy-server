@@ -34,6 +34,7 @@ import (
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/query"
+	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/test"
 )
 
@@ -638,9 +639,63 @@ func TestTerminalAuthorize(t *testing.T) {
 	a.users.groups["tunnels"] = []string{"tunnels"}
 	require.NoError(t, b.Authorize(ctx, "c1"))
 
-	// a password and an API token
+	// a password and an API token: a ban for failed logins ends nothing, and hides nothing
 	require.NoError(t, a.backend("tunnels").Authorize(ctx, "c1"))
+	var created struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "tunnels", http.MethodPost, "/me/tokens",
+		map[string]any{"scope": authorization.APITokenReadWrite, "name": "t"}), &created))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/ws/remote-sessions", nil)
+	req.SetBasicAuth("tunnels", created.Token)
+	b = a.backend("tunnels")
+	b.recheck = a.al.loginRecheck(req)
+	a.al.bannedUsers.Add("tunnels")
+	require.NoError(t, b.Authorize(ctx, "c1"))
+	prefix, _, err := authorization.Extract(created.Token)
+	require.NoError(t, err)
+	require.NoError(t, a.al.tokenManager.Delete(ctx, "tunnels", prefix))
+	lost(t, b.Authorize(ctx, "c1"))
 	assert.ErrorIs(t, refusal(errors.New("database is gone")), remotesession.ErrCheckFailed)
+}
+
+type fakeResolver struct {
+	id  tenant.ID
+	err error
+}
+
+func (r *fakeResolver) Resolve(*http.Request) (tenant.ID, error) { return r.id, r.err }
+
+// A suspended or deleted organization resolves to none.
+func TestTerminalEndsWithTheOrganization(t *testing.T) {
+	a := newTerminalAPI(t)
+	ctx := storageTestCtx()
+	r := &fakeResolver{id: tenant.Default}
+	a.al.tenantResolver = r
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/ws/remote-sessions", nil).WithContext(ctx)
+	req.SetBasicAuth("tunnels", userPassword)
+	b := a.backend("tunnels")
+	b.recheck = a.al.loginRecheck(req)
+	require.NoError(t, b.Authorize(ctx, "c1"))
+	r.err = errors.New("database is gone")
+	assert.ErrorIs(t, b.Authorize(ctx, "c1"), remotesession.ErrCheckFailed)
+	for _, id := range []tenant.ID{"", "other"} {
+		r.id, r.err = id, nil
+		err := b.Authorize(ctx, "c1")
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, remotesession.ErrCheckFailed)
+	}
+}
+
+func TestTerminalOnAPausedDevice(t *testing.T) {
+	a := newTerminalAPI(t)
+	c, err := a.al.clientService.GetActiveByID(storageTestCtx(), "c1")
+	require.NoError(t, err)
+	c.Logger = testLog
+	c.SetPaused(true, "too many")
+	_, err = a.prepare("tunnels", remotesession.Open{})
+	requireCode(t, remotesession.CodeBadRequest, err)
+	assert.Contains(t, err.Error(), "too many")
 }
 
 func TestTerminalWithAPIToken(t *testing.T) {

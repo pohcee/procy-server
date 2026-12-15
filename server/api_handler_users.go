@@ -233,6 +233,13 @@ func (al *APIListener) handleDeleteUser(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	// A new user with the same name must not get them. Postgres deletes them with the user.
+	if al.preferences != nil {
+		if err := al.preferences.Delete(req.Context(), userID); err != nil {
+			al.Errorf("Failed to delete the preferences of user %q: %v", userID, err)
+		}
+	}
+
 	al.auditLog.Entry("user", auditlog.ActionDelete).
 		WithHTTPRequest(req).
 		WithID(userID).

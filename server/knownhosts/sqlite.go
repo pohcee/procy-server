@@ -51,20 +51,29 @@ func (s *SQLiteStore) Get(ctx context.Context, clientID, host string, port int) 
 	return k, nil
 }
 
-func (s *SQLiteStore) Put(ctx context.Context, clientID, host string, port int, k Key) error {
+func (s *SQLiteStore) Put(ctx context.Context, clientID, host string, port int, k Key, old string) error {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return err
 	}
 	return sqlite.InTx(ctx, s.db, "save known host", s.log, func(tx *sqlx.Tx) error {
+		var found bool
+		if err := tx.GetContext(ctx, &found, "SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = ? AND id = ?)", tid, clientID); err != nil {
+			return err
+		}
+		if !found {
+			return ErrClientNotFound
+		}
 		// selecting from clients stores nothing for a device that doesn't exist
 		res, err := tx.ExecContext(ctx, `INSERT INTO client_known_hosts
 				(tenant_id, client_id, host, port, algorithm, fingerprint, public_key, added_by, added_at)
-			SELECT tenant_id, id, ?, ?, ?, ?, ?, ?, ? FROM clients WHERE tenant_id = ? AND id = ?
+			SELECT tenant_id, id, ?, ?, ?, ?, ?, ?, ? FROM clients WHERE tenant_id = ? AND id = ? AND (? = '' OR EXISTS
+				(SELECT 1 FROM client_known_hosts WHERE tenant_id = ? AND client_id = ? AND host = ? AND port = ?))
 			ON CONFLICT (tenant_id, client_id, host, port) DO UPDATE SET algorithm = excluded.algorithm,
 				fingerprint = excluded.fingerprint, public_key = excluded.public_key, added_by = excluded.added_by,
-				added_at = excluded.added_at`,
-			host, port, k.Algorithm, k.Fingerprint, k.PublicKey, k.AddedBy, k.AddedAt, tid, clientID)
+				added_at = excluded.added_at WHERE client_known_hosts.fingerprint = ?`,
+			host, port, k.Algorithm, k.Fingerprint, k.PublicKey, k.AddedBy, k.AddedAt, tid, clientID,
+			old, tid, clientID, host, port, old)
 		if err != nil {
 			return err
 		}
@@ -73,7 +82,7 @@ func (s *SQLiteStore) Put(ctx context.Context, clientID, host string, port int, 
 			return err
 		}
 		if n == 0 {
-			return ErrClientNotFound
+			return ErrChanged
 		}
 		return nil
 	})

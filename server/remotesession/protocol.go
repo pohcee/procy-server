@@ -143,6 +143,7 @@ type readyFrame struct {
 	Notice          string `json:"notice,omitempty"`
 	Resumed         bool   `json:"resumed"`
 	Offset          int64  `json:"offset"`
+	End             int64  `json:"end"` // the output up to here was printed before
 	Truncated       bool   `json:"truncated"`
 }
 

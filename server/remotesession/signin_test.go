@@ -445,6 +445,52 @@ func TestChangedHostKeyStopsBeforeThePassword(t *testing.T) {
 	})
 }
 
+// Somebody else's terminal remembers a key while this one waits for a person.
+func TestHostKeyRememberedMeanwhile(t *testing.T) {
+	other, third := newHostKey(t), newHostKey(t)
+	remember := func(s *setup, k ssh.Signer) {
+		s.backend.mu.Lock()
+		defer s.backend.mu.Unlock()
+		s.backend.fingerprint, s.backend.algorithm = ssh.FingerprintSHA256(k.PublicKey()), k.PublicKey().Type()
+	}
+	run(t, Options{}, func(s *setup) { // while the form is open
+		s.backend.plan.SignIns = nil
+		p := s.page()
+		p.send(openFrame())
+		p.expect("auth_required")
+		remember(s, other)
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
+		changed := p.expect("host_key_changed")
+		assert.Equal(t, ssh.FingerprintSHA256(other.PublicKey()), changed["old_fingerprint"])
+		p.expectError(CodeHostKeyRejected)
+		assert.Empty(t, s.device.seen())
+		assert.Empty(t, s.backend.replaced)
+	})
+	run(t, Options{}, func(s *setup) { // while a changed key is shown
+		s.backend.plan.CanAcceptHostKey = true
+		remember(s, other)
+		p := s.page()
+		p.send(openFrame())
+		changed := p.expect("host_key_changed")
+		remember(s, third)
+		p.send(map[string]any{"type": "accept_host_key", "fingerprint": changed["new_fingerprint"]})
+		p.expectError(CodeHostKeyRejected)
+		assert.Empty(t, s.device.seen())
+		assert.Empty(t, s.backend.replaced)
+	})
+	run(t, Options{}, func(s *setup) { // somebody else accepted the same one
+		s.backend.plan.CanAcceptHostKey = true
+		remember(s, other)
+		p := s.page()
+		p.send(openFrame())
+		changed := p.expect("host_key_changed")
+		remember(s, s.device.keys[0])
+		p.send(map[string]any{"type": "accept_host_key", "fingerprint": changed["new_fingerprint"]})
+		p.expect("ready")
+		assert.Empty(t, s.backend.replaced)
+	})
+}
+
 func TestHostKeyThatCantBeRememberedStops(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.backend.trust = errors.New("database down")

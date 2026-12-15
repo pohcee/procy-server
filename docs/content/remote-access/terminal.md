@@ -67,6 +67,11 @@ Moving a password lets more people use it: from those with the `vault` permissio
 the device. Set a user group on the credential to limit that.
 {{< /hint >}}
 
+## Settings
+
+Font size, colors, cursor, scrollback, copying on selection and screen reader support are in the terminal's own settings
+and, as the default for every terminal, under **Settings → Profile → Preferences**.
+
 ## When the connection drops
 
 A session goes on for 5 minutes without your browser, for example when a phone locks or changes networks. The tab
@@ -75,7 +80,7 @@ reconnects by itself and continues where it was, and so does reloading it.
 A session ends when:
 
 * you click **Disconnect** or leave the shell;
-* you sign out, or lose the permission or the access to the device (within a minute);
+* you sign out, lose the permission or the access to the device, or your organization is suspended (within a minute);
 * nothing was sent either way for 30 minutes, or you typed nothing for 12 hours;
 * the server restarts, or the device goes offline.
 
@@ -108,6 +113,9 @@ The terminal needs no setup. To change how long sessions may stay unused, set in
 
 Behind a reverse proxy, let websockets under `/api/v1/ws/` stay open for long, for example `proxy_read_timeout 24h;` in
 nginx. A proxy that cuts them earlier only causes a short reconnect.
+
+Before upgrading a server that keeps its data in SQLite, copy `clients.db` from its data directory: an older version
+doesn't start with the upgraded file.
 
 On a standalone server the [vault](/docs/automation/vault/#self-hosted-initialize-unlock-and-lock) must be unlocked to
 use or save passwords and keys. While it's locked, Procy asks for the password.

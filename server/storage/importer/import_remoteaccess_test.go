@@ -44,7 +44,7 @@ func writeRemoteAccess(t *testing.T, d *dataDir, users ...string) (withPassword,
 		creds := credentials.NewSQLiteStore(db, testLog)
 		require.NoError(t, creds.Insert(ctxDefault, withPassword))
 		require.NoError(t, creds.Insert(ctxDefault, usernameOnly))
-		require.NoError(t, knownhosts.NewSQLiteStore(db, testLog).Put(ctxDefault, "c1", "127.0.0.1", 22, *host))
+		require.NoError(t, knownhosts.NewSQLiteStore(db, testLog).Put(ctxDefault, "c1", "127.0.0.1", 22, *host, ""))
 		prefs := preferences.NewSQLiteStore(db, testLog)
 		for _, user := range users {
 			_, err := prefs.Merge(ctxDefault, user, json.RawMessage(`{"theme":"dark"}`))

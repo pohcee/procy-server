@@ -265,11 +265,14 @@ type extKnownHosts struct{}
 func (extKnownHosts) Get(context.Context, string, string, int) (*knownhosts.Key, error) {
 	return nil, nil
 }
-func (extKnownHosts) Put(context.Context, string, string, int, knownhosts.Key) error { return nil }
+func (extKnownHosts) Put(context.Context, string, string, int, knownhosts.Key, string) error {
+	return nil
+}
 
 type extPreferences struct{}
 
 func (extPreferences) Get(context.Context, string) (json.RawMessage, error) { return nil, nil }
+func (extPreferences) Delete(context.Context, string) error                 { return nil }
 func (extPreferences) Merge(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 	return nil, nil
 }

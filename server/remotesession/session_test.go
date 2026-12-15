@@ -46,6 +46,7 @@ func TestResumeContinuesWhereTheBrowserWas(t *testing.T) {
 		p.drop() // a reload starts with nothing
 		p, again = s.resume(again, 0)
 		assert.EqualValues(t, 0, again["offset"])
+		assert.EqualValues(t, len("$ <one>\r\n$ <two>\r\n$ <three>\r\n$ "), again["end"]) // up to there it is a replay
 		assert.Equal(t, false, again["truncated"])
 		p.expectOutput("$ <one>\r\n$ <two>\r\n$ <three>\r\n$ ")
 		assert.Len(t, s.backend.started, 1)
@@ -380,6 +381,33 @@ func TestLargePasteIsDeliveredIntact(t *testing.T) {
 		}()
 		p.expectExit(ReasonExited)
 		assert.True(t, bytes.Equal(paste, p.allOutput()))
+	})
+}
+
+// While the device takes no input, the server can't read the page's pings. The page must not take that for a dead
+// connection: what it has sent would be lost.
+func TestWaitingForTheDeviceIsNotSilence(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		s.device.shell = func(c *terminal) {
+			_, _ = io.WriteString(c, "$ ")
+			time.Sleep(time.Minute)
+			_, _ = io.Copy(io.Discard, c.in)
+		}
+		p, _ := s.open()
+		go func() {
+			for range 200 {
+				if p.conn.WriteMessage(websocket.BinaryMessage, make([]byte, 32<<10)) != nil {
+					return
+				}
+			}
+		}()
+		time.Sleep(10 * time.Second)
+		for range 6 {
+			p.expect("pong")
+			asked := time.Now()
+			p.expect("pong")
+			assert.LessOrEqual(t, time.Since(asked), 3*time.Second)
+		}
 	})
 }
 
