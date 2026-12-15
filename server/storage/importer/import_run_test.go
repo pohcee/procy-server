@@ -68,6 +68,7 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	})
 	writeHistory(t, d)
 	writeVault(t, d)
+	writeRemoteAccess(t, d, "admin")
 	d.write("api-auth.json", fmt.Sprintf(`[{"username": "admin", "password": %q, "groups": ["Administrators"]}]`, hash(t, "pass")))
 	d.write("client-auth.json", `{"dev-1": "plain-1"}`)
 	conf := filepath.Join(t.TempDir(), "rportd.conf")

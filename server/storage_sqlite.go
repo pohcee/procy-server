@@ -42,10 +42,13 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/logger"
@@ -282,6 +285,7 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 		if r.Clients == nil {
 			r.Clients = clients.NewSQLiteStore(db, keepDisconnectedClients(config))
+			openClientData(db, &r, l)
 		}
 		if r.StoredTunnels == nil {
 			r.StoredTunnels = storedtunnels.NewSQLiteProvider(db)
@@ -405,6 +409,20 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
 	err = st.openTunnelActivity(config, set.tunnelActivity, &r, open)
 	return &r, st, err
+}
+
+// openClientData gives r what is stored next to the clients in clients.db (db). Only with the clients themselves
+// stored there: a trigger deletes what belongs to a client with its row.
+func openClientData(db *sqlx.DB, r *Repositories, l *logger.Logger) {
+	if r.Credentials == nil {
+		r.Credentials = credentials.NewSQLiteStore(db, l)
+	}
+	if r.KnownHosts == nil {
+		r.KnownHosts = knownhosts.NewSQLiteStore(db, l)
+	}
+	if r.Preferences == nil {
+		r.Preferences = preferences.NewSQLiteStore(db, l)
+	}
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off

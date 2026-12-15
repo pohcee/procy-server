@@ -95,6 +95,11 @@ type importer struct {
 	groups []srcGroup
 
 	vault *vaultSource
+	// clientCreds are the credentials of clients, per row the columns of credentialCols, the secret encrypted as it
+	// will be written
+	clientCreds [][]any
+	// hasSecrets: the source has something encrypted with its vault
+	hasSecrets bool
 }
 
 // Run imports the standalone data described by o into the tenant o.Tenant of db. db must be able to write the
@@ -379,6 +384,9 @@ func (im *importer) write(w *writer) error {
 		im.writeLibrary,
 		im.writeSchedules,
 		im.writeVault,
+		im.writeCredentials,
+		im.writeKnownHosts,
+		im.writePreferences,
 		im.writeHistory,
 	}
 	for _, step := range steps {
@@ -392,6 +400,7 @@ func (im *importer) write(w *writer) error {
 // sequences whose values the import may preserve: after it, each must hand out ids above the imported ones.
 var sequences = []struct{ table, column string }{
 	{"api_sessions", "session_id"},
+	{"client_credentials", "id"},
 	{"notifications_log", "id"},
 	{"vault_values", "id"},
 	{"vault_status", "id"},
