@@ -20,10 +20,13 @@ import (
 // Where that matters, each desktop gets a guacd of its own (Config.Instances): a service with its own user and port.
 // It serves one session at a time, and is restarted before it serves another one. What says that the restart has
 // happened must not be under the control of the broken process, so it isn't guacd: it is whoever listens at
-// Config.RestartSocket, the service manager in practice.
+// Config.RestartSocket, the service manager in practice. It also has to keep the instances from handing each other open
+// sockets, because the listening one would outlive the restart in another instance: each needs a network namespace of
+// its own (opt/guacd/each).
 //
 // The protocol there: this side connects, sends the port of the instance and a line feed, and gets "ok" and a line feed
-// once no process of the old instance is left and a new one was started.
+// once no process of the old instance is left and a new one listens at the port. With any other answer the instance
+// isn't used, and asked for again later.
 
 const (
 	restartTimeout = 30 * time.Second
@@ -69,6 +72,8 @@ type pool struct {
 	renewed func(ctx context.Context, i Instance) error
 	log     func(format string, args ...any)
 
+	retryEvery time.Duration
+
 	mu      sync.Mutex
 	slots   []*slot
 	changed chan struct{} // closed at each change, and replaced
@@ -102,7 +107,7 @@ func (p *pool) renew(s *slot) {
 			return
 		}
 		select {
-		case <-time.After(unavailableFor):
+		case <-time.After(p.retryEvery):
 		case <-p.ctx.Done():
 			return
 		}

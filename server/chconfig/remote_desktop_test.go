@@ -22,11 +22,11 @@ func TestRemoteDesktop(t *testing.T) {
 	require.NoError(t, validate(c))
 	assert.Equal(t, remotedesktop.PortRange{First: 47000, Last: 47099}, c.RemoteDesktop.ParsedBridgePorts)
 
-	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4831-4833", GuacdRestartSocket: "/run/restart.sock", BridgePorts: "31001-31003"}
+	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4831-4833", GuacdRestartSocket: "/run/restart.sock", BridgePorts: "24831-24833"}
 	require.NoError(t, validate(c))
 	assert.Equal(t, 3, c.RemoteDesktop.MaxSessions)
-	assert.Equal(t, []remotedesktop.Instance{{Address: "127.0.0.1:4831", BridgePort: 31001},
-		{Address: "127.0.0.1:4832", BridgePort: 31002}, {Address: "127.0.0.1:4833", BridgePort: 31003}}, c.RemoteDesktop.ParsedInstances)
+	assert.Equal(t, []remotedesktop.Instance{{Address: "127.0.0.1:4831", BridgePort: 24831},
+		{Address: "127.0.0.1:4832", BridgePort: 24832}, {Address: "127.0.0.1:4833", BridgePort: 24833}}, c.RemoteDesktop.ParsedInstances)
 	c.RemoteDesktop = RemoteDesktopConfig{GuacdAddress: "127.0.0.1:4831", GuacdRestartSocket: "/run/restart.sock"}
 	require.NoError(t, validate(c))
 	assert.Equal(t, []remotedesktop.Instance{{Address: "127.0.0.1:4831"}}, c.RemoteDesktop.ParsedInstances)

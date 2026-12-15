@@ -8,6 +8,7 @@
 package remotedesktop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +81,8 @@ type Config struct {
 	Instances     []Instance
 	RestartSocket string
 
+	retryEvery time.Duration // for an instance that can't be restarted; 0: unavailableFor
+
 	BridgeHost string // an IP address of this machine
 	Log        *logger.Logger
 }
@@ -105,7 +108,7 @@ func New(c Config) *Guacd {
 	ctx, stop := context.WithCancel(context.Background())
 	g := &Guacd{c: c, now: time.Now, stop: stop}
 	if len(c.Instances) > 0 {
-		g.pool = &pool{ctx: ctx, renewed: g.restart, log: c.Log.Errorf, changed: make(chan struct{})}
+		g.pool = &pool{ctx: ctx, renewed: g.restart, log: c.Log.Errorf, retryEvery: cmp.Or(c.retryEvery, unavailableFor), changed: make(chan struct{})}
 		for _, i := range c.Instances {
 			g.pool.slots = append(g.pool.slots, &slot{Instance: i})
 		}

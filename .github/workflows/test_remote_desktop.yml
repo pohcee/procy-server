@@ -45,23 +45,20 @@ jobs:
         env:
           PROCY_TEST_GUACD: 127.0.0.1:4832
           PROCY_TEST_GUACD_RESTART: /run/guacd-restart.sock
-          PROCY_TEST_BRIDGE_PORTS: 31002-31002
+          PROCY_TEST_BRIDGE_PORTS: 24832-24832
+          PROCY_TEST_HOLD: 100s # longer than systemd waits for a service to start
           PROCY_TEST_DESKTOPS: tls://desk:Desk-Pass-1@127.0.0.1:3389 nla://CORP%5Cadmin:Nla-Pass-1@127.0.0.1:3390
         run: |
           go test -c -o /tmp/desktop.test ./server/remotedesktop
           docker rm -f guacd
           sudo nft delete table inet guacd_fence
           sudo useradd --system rport
-          sudo ./opt/guacd/each/install.sh docker
-          sudo --preserve-env=PROCY_TEST_GUACD,PROCY_TEST_GUACD_RESTART,PROCY_TEST_BRIDGE_PORTS,PROCY_TEST_DESKTOPS \
+          sudo ./opt/guacd/each/install.sh docker 3
+          sudo --preserve-env=PROCY_TEST_GUACD,PROCY_TEST_GUACD_RESTART,PROCY_TEST_BRIDGE_PORTS,PROCY_TEST_DESKTOPS,PROCY_TEST_HOLD \
             -u rport /tmp/desktop.test -test.run TestRealDesktops -test.v
-          python3 -m http.server --bind 127.0.0.1 31001 >/dev/null 2>&1 &
-          python3 -m http.server --bind 127.0.0.1 31002 >/dev/null 2>&1 &
-          sleep 1
-          docker exec guacd-4831 nc -z -w 2 127.0.0.1 31001
-          for target in "127.0.0.1 31002" "127.0.0.1 4832" "127.0.0.1 5432" "1.1.1.1 443"; do
-            if docker exec guacd-4831 nc -z -w 2 $target; then echo "guacd-4831 reaches $target"; exit 1; fi
-          done
+
+      - name: Attack them
+        run: sudo ./opt/guacd/each/test.sh
 
       - name: Logs
         if: failure()

@@ -38,7 +38,7 @@ func newInstances(t *testing.T, n int) *instancesSetup {
 	manager, addresses := rdtest.NewInstances(t, n)
 	s := &instancesSetup{manager: manager}
 	m := rdtest.NewMachine(t, "pw")
-	c := Config{BridgeHost: "127.0.0.1", RestartSocket: manager.Socket}
+	c := Config{BridgeHost: "127.0.0.1", RestartSocket: manager.Socket, retryEvery: 20 * time.Millisecond}
 	for _, a := range addresses {
 		bridge := freePort(t)
 		c.Instances = append(c.Instances, Instance{Address: a, BridgePort: bridge})
@@ -135,6 +135,14 @@ func TestInstancesThatCantBeRestarted(t *testing.T) {
 	assert.Eventually(t, func() bool { return !s.g.Available(ctx) }, 5*time.Second, 5*time.Millisecond)
 	_, err = s.connect(ctx)
 	require.ErrorIs(t, err, ErrUnavailable)
+	assert.Len(t, s.manager.Restarts(), 1)
+
+	// It is asked for again, and used once the service manager agrees.
+	s.manager.Refuse(false)
+	assert.Eventually(t, func() bool { return s.g.Available(ctx) }, 5*time.Second, 5*time.Millisecond)
+	d, err = s.connect(ctx)
+	require.NoError(t, err)
+	d.Close()
 
 	g := New(Config{Instances: []Instance{{Address: "127.0.0.1:1"}}, RestartSocket: t.TempDir() + "/none"})
 	defer g.Close()

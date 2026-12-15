@@ -1,0 +1,13 @@
+[Unit]
+Description=Connections to rportd from the guacd at port %i
+BindsTo=guacd-net@%i.service
+After=guacd-net@%i.service
+StartLimitIntervalSec=0
+# By default, all sockets come before all services at boot: that and After= would be a cycle.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=127.0.0.1:2%i
+NetworkNamespacePath=/run/netns/guacd-%i

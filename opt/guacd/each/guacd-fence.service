@@ -1,7 +1,8 @@
 [Unit]
-Description=What guacd may connect to
+Description=Who may connect to guacd (nftables)
 After=nftables.service
 PartOf=nftables.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

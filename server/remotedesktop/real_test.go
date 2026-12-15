@@ -23,6 +23,7 @@ import (
 //	PROCY_TEST_GUACD_RESTART optional: /run/guacd-restart.sock, for a guacd that serves one desktop at a time, at the
 //	                         first port of PROCY_TEST_BRIDGE_PORTS
 //	PROCY_TEST_DESKTOPS      tls://user:password@host:port nla://DOMAIN%5Cuser:password@host:port
+//	PROCY_TEST_HOLD          optional: 2m, how long each desktop stays open
 func TestRealDesktops(t *testing.T) {
 	address := os.Getenv("PROCY_TEST_GUACD")
 	if address == "" {
@@ -51,7 +52,8 @@ func TestRealDesktops(t *testing.T) {
 }
 
 func testRealDesktop(t *testing.T, g *Guacd, u *url.URL) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	hold, _ := time.ParseDuration(os.Getenv("PROCY_TEST_HOLD"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute+hold)
 	defer cancel()
 	dial := func(ctx context.Context) (io.ReadWriteCloser, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", u.Host)
@@ -84,6 +86,20 @@ func testRealDesktop(t *testing.T, g *Guacd, u *url.URL) {
 	assert.True(t, human)
 	_, err = d.Write(in)
 	require.NoError(t, err)
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			if _, _, err := d.Next(); err != nil {
+				ended <- err
+				return
+			}
+		}
+	}()
+	select {
+	case err = <-ended:
+		t.Errorf("the desktop ended: %v", err)
+	case <-time.After(hold):
+	}
 	d.Close()
 
 	login.Fingerprint = "sha256:" + strings.Repeat("00:", 31) + "00"

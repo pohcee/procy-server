@@ -34,7 +34,7 @@ and control the open ones, and get the username and password of those that are o
 * **One `guacd`** (steps 1 to 4) is simple. Use it if all your users may use all your devices anyway, and you trust the
   devices.
 * **One for each desktop** ([below](#one-guacd-for-each-desktop)) keeps them apart. Use it if people who don't trust each
-  other, or machines that you don't control, share the server. Hosted Procy does this.
+  other, or machines that you don't control, share the server.
 
 ## 1. Set up the fence
 
@@ -184,39 +184,49 @@ Try it again after `systemctl reload nftables`.
 
 ## One guacd for each desktop
 
-Each `guacd` then has a user and a port of its own, can connect to only one port of `rportd`, and serves one desktop at a
-time. Before it serves another one, `systemd` ends all its processes and starts it anew. `rportd` waits for that, and never
-gives a password to a `guacd` that had a desktop before. It asks for the restart through a Unix socket that only `rportd`
-can use, and that can do nothing else.
+Each `guacd` then serves one desktop at a time, with its own user and its own network, in which there is nothing but `rportd`.
+Before it serves another desktop, `systemd` ends all its processes and its network and starts it anew. `rportd` waits for that,
+and never gives a password to a `guacd` that had a desktop before. It asks for the restart through a Unix socket that only
+`rportd` can use, and that can do nothing else.
 
-You need `systemd`, `nftables`, and Docker or the package of `guacd` 1.6. `rportd` must run as the user `rport`. The files are in
-[opt/guacd/each](https://github.com/pohcee/procy-server/tree/main/opt/guacd/each): do this in place of steps 1 to 3.
+You need Linux with `systemd` 252 or later, `nftables` and `iproute2`, and Docker or the package of `guacd` 1.6. `rportd` must
+run as the user `rport`. The files are in
+[opt/guacd/each](https://github.com/pohcee/procy-server/tree/main/opt/guacd/each). Do this in place of steps 1 to 4:
 
 ```shell
 git clone --depth 1 https://github.com/pohcee/procy-server
 cd procy-server/opt/guacd/each
-./install.sh docker    # or: ./install.sh package
+./install.sh docker 3    # or: ./install.sh package 3
 ```
 
-It sets up three: `guacd@4831`, `guacd@4832` and `guacd@4833`, which run as the users with these IDs. For more, add ports to
-the lists in `guacd-each.nft`, `guacd-restart` and `install.sh` first. Then add this to `rportd.conf`, and restart `rportd`:
+The number is how many desktops can be open at once. With `docker`, the image is only downloaded and unpacked to `/opt/guacd`:
+no container runs, because containers with `--network host` could hand each other open connections. `guacd` runs as the
+services `guacd@4831`, `guacd@4832` and so on. Run the script again for another number, or with a newer image in `GUACD_IMAGE`.
+
+Then add this to `rportd.conf`, and restart `rportd`:
 
 ```toml
 [remote_desktop]
   ## one guacd at each of these ports
   guacd_address = "127.0.0.1:4831-4833"
   guacd_restart_socket = "/run/guacd-restart.sock"
-  ## one port for each guacd, in the same order
-  bridge_ports = "31001-31003"
+  ## one port for each guacd: the same numbers with a 2 in front
+  bridge_ports = "24831-24833"
 ```
 
-As many desktops can be open at once as there are `guacd`. To check the fence, use the user `4831` in step 4. Only one `rportd`
-may use a set of `guacd`.
+Only one `rportd` may use a set of `guacd`.
+
+To check it, run `./test.sh` as root while nobody has a desktop open. It tries what a `guacd` that was broken into could do, such
+as reaching your database or handing its port to another one, and it ends all desktops. Each line says `ok`, `WRONG`, or `SKIP`
+for what your machine can't check. It needs `python3` and at least three `guacd`.
+
+If `rportd` logs that the service manager refused, `journalctl -u 'guacd-restart@*'` says why. `rportd` doesn't use that `guacd`,
+and tries again every 15 seconds.
 
 ## Memory
 
 A desktop of 1920 × 1080 needs about 80 MB: 75 MB in `guacd` and 5 MB in `rportd`, measured with `xrdp`. A `guacd` without a
-desktop needs 10 MB. Windows may use
+desktop needs 10 MB. With one `guacd` for each desktop, add 3 MB for its connections. Windows may use
 up to 100 MB more, because it keeps pictures at the other end to send them only once. So plan 200 MB for each. The largest
 desktop, 3840 × 2160, needs about 260 MB with `xrdp`; plan 400 MB if your users have such screens.
 `max_sessions` times that is what `guacd` needs; its memory limit above should match.

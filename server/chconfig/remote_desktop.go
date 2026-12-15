@@ -77,8 +77,8 @@ func (c *Config) parseAndValidateRemoteDesktop() error {
 			return fmt.Errorf("[remote_desktop] bridge_ports must be a range of at least %d ports such as 31000-31099, it is %q",
 				minBridgePorts, r.BridgePorts)
 		case r.GuacdRestartSocket != "" && (!ok || n != count):
-			return fmt.Errorf("[remote_desktop] bridge_ports must have one port for each guacd, such as 31001-%d, it is %q",
-				31000+count, r.BridgePorts)
+			return fmt.Errorf("[remote_desktop] bridge_ports must have one port for each guacd, such as %d-%d, it is %q",
+				20000+guacd.First, 20000+guacd.Last, r.BridgePorts)
 		}
 	}
 	r.ParsedInstances = nil

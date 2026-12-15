@@ -1,0 +1,14 @@
+[Unit]
+Description=Network namespace of the guacd at port %i
+# No fence, no guacd. The fence goes and comes with the firewall service, and takes guacd with it.
+Requires=guacd-fence.service
+PartOf=guacd-fence.service
+After=guacd-fence.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'
+ExecStart=/bin/sh -c 'ip netns add guacd-%i && nsenter --net=/run/netns/guacd-%i ip link set lo up'
+ExecStopPost=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'
