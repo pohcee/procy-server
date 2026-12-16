@@ -421,19 +421,12 @@ func (s *session) runScript(ctx context.Context, script string) (string, error) 
 	}
 	over := make(chan outcome, 1)
 	go s.contained(func() { // a panic ends ctx with the session
-		defer s.runningScript.Store(false)
-		ch, err := s.client.NewSession()
-		if err != nil {
-			over <- outcome{err: err}
-			return
-		}
-		defer context.AfterFunc(ctx, func() { s.contained(func() { _ = ch.Close() }) })()
-		defer ch.Close()
-		var out lastBytes
-		ch.Stdout = guardedWriter{s, &out}
-		ch.Stdin = strings.NewReader(script)
-		_ = ch.Run("sh -s") // what it printed tells more
-		over <- outcome{printed: string(out.kept)}
+		var o outcome
+		defer func() {
+			s.runningScript.Store(false) // first: the answer may bring the next request
+			over <- o
+		}()
+		o.printed, o.err = s.execScript(ctx, script)
 	})
 	select {
 	case o := <-over:
@@ -441,4 +434,19 @@ func (s *session) runScript(ctx context.Context, script string) (string, error) 
 	case <-ctx.Done():
 		return "", nil
 	}
+}
+
+// execScript doesn't return before the device has answered, or the connection or ctx has ended.
+func (s *session) execScript(ctx context.Context, script string) (string, error) {
+	ch, err := s.client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer context.AfterFunc(ctx, func() { s.contained(func() { _ = ch.Close() }) })()
+	defer ch.Close()
+	var out lastBytes
+	ch.Stdout = guardedWriter{s, &out}
+	ch.Stdin = strings.NewReader(script)
+	_ = ch.Run("sh -s") // what it printed tells more
+	return string(out.kept), nil
 }
