@@ -20,4 +20,13 @@ jobs:
       - name: Test
         run: go test -race -v ./...
 
+      - name: Test our copy of go-smb2
+        working-directory: third_party/go-smb2
+        run: go test -race ./...
+
+      - name: Test against Samba
+        run: go test -race -v -run Samba ./server/drives/smb
+        env:
+          SMB_TEST: docker
+
 # trigger workflow registration
