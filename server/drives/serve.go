@@ -367,13 +367,20 @@ func (s *server) small(a *active, r *request, res *answer) error {
 		res.Entry = &e
 		return err
 	}
-	asExpected := func() error {
+	asExpected := func(path string) error {
 		if r.Expect == nil {
 			return nil
 		}
-		now, err := s.st.Stat(a.ctx, r.Path)
-		if err == nil && !r.Expect.Met(&now) {
-			err = errChanged
+		now, err := s.st.Stat(a.ctx, path)
+		var known *Error
+		switch {
+		case r.Op == "rename" && errors.As(err, &known) && known.Code == CodeNotFound: // a target needn't be there
+			if !r.Expect.Met(nil) {
+				return errChanged
+			}
+			return nil
+		case err == nil && !r.Expect.Met(&now):
+			return errChanged
 		}
 		return err
 	}
@@ -393,7 +400,7 @@ func (s *server) small(a *active, r *request, res *answer) error {
 		res.Total, res.Free = &total, &free
 		return err
 	case "set_time":
-		if err := asExpected(); err != nil {
+		if err := asExpected(r.Path); err != nil {
 			return err
 		}
 		if err := s.st.SetTime(a.ctx, r.Path, r.MTime); err != nil {
@@ -405,11 +412,13 @@ func (s *server) small(a *active, r *request, res *answer) error {
 	case "rmdir":
 		err = s.st.Remove(a.ctx, r.Path, true)
 	case "remove":
-		if err = asExpected(); err == nil {
+		if err = asExpected(r.Path); err == nil {
 			err = s.st.Remove(a.ctx, r.Path, false)
 		}
 	case "rename":
-		err = s.st.Rename(a.ctx, r.Path, r.To, r.Replace)
+		if err = asExpected(r.To); err == nil {
+			err = s.st.Rename(a.ctx, r.Path, r.To, r.Replace)
+		}
 	}
 	if err != nil {
 		return err

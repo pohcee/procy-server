@@ -573,6 +573,22 @@ func TestRemoveOnlyTheExpectedFile(t *testing.T) {
 	assert.Equal(t, "not_found", code(c.wait(3)))
 }
 
+func TestRenameOnlyOverTheExpectedFile(t *testing.T) {
+	c := start(t, false)
+	c.store.Put("new", []byte("new"), 7)
+	c.store.Put("f", []byte("abc"), 5)
+	c.ask(1, `{"op":"rename","path":"new","to":"f","replace":true,"expect":{"size":3,"mtime":4}}`)
+	assert.Equal(t, "changed", code(c.wait(1)))
+	c.ask(2, `{"op":"rename","path":"new","to":"f","replace":true,"expect":{"absent":true}}`)
+	assert.Equal(t, "changed", code(c.wait(2)))
+	c.ask(3, `{"op":"rename","path":"new","to":"f","replace":true,"expect":{"size":3,"mtime":5}}`)
+	assert.EqualValues(t, 7, c.wait(3).Entry.MTime)
+	c.ask(4, `{"op":"rename","path":"f","to":"g","replace":true,"expect":{"size":3,"mtime":7}}`)
+	assert.Equal(t, "changed", code(c.wait(4)))
+	c.ask(5, `{"op":"rename","path":"f","to":"g","expect":{"absent":true}}`)
+	assert.Equal(t, "g", c.wait(5).Entry.Name)
+}
+
 // line is as fast as all that uses it together may be.
 type line struct {
 	mu   sync.Mutex
