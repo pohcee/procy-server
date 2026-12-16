@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pohcee/procy-server/server/api"
@@ -60,7 +61,12 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 		MaxDesktops:  desktops.MaxSessions,
 
 		MaxDesktopsPerTenant: desktops.MaxSessionsPerOrganization,
+
+		DriveOpeners:     al.driveOpeners(),
+		MaxDrives:        al.config.Drives.MaxDrives,
+		MaxDrivesPerUser: al.config.Drives.MaxPerUser,
 	})
+	al.shareDrives(ctx, repos.Drives)
 	context.AfterFunc(ctx, al.remoteSessions.Close)
 }
 
@@ -98,6 +104,8 @@ type remoteSessionBackend struct {
 	session  sshkeys.Session // that login session
 	// recheck authenticates the request's login again.
 	recheck func(ctx context.Context) error
+	// drive: the websocket opened a drive, through which more than through a terminal may pass.
+	drive atomic.Bool
 }
 
 func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessionBackend, error) {
@@ -115,7 +123,7 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 		remoteIP: chshare.RemoteIP(req),
 		recheck:  al.loginRecheck(req),
 	}
-	if token := req.URL.Query().Get(WebSocketAccessTokenQueryParam); token != "" { // goes first (wsAuth)
+	if token := webSocketToken(req); token != "" { // goes first (wsAuth)
 		parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
 		// not with a session of an older server that isn't found by the user's name (errOtherName)
 		if err == nil && parsed.AppClaims.Username == user.Username {
@@ -155,7 +163,7 @@ func (al *APIListener) loginRecheck(req *http.Request) func(ctx context.Context)
 func (al *APIListener) credentialRecheck(req *http.Request) func(ctx context.Context) error {
 	uri, method := req.URL.Path, req.Method
 	access := bearer.Access{UserAgent: req.UserAgent(), RemoteAddr: req.RemoteAddr}
-	token := req.URL.Query().Get(WebSocketAccessTokenQueryParam)
+	token := webSocketToken(req)
 	if token == "" {
 		username, password, _ := req.BasicAuth()
 		return func(ctx context.Context) error {
@@ -248,11 +256,17 @@ func (b *remoteSessionBackend) Authorize(ctx context.Context, clientID string) e
 	if err := b.recheck(ctx); err != nil {
 		return err
 	}
-	_, _, err := b.access(ctx, clientID)
-	return err
+	if _, _, err := b.access(ctx, clientID); err != nil {
+		return err
+	}
+	if b.drive.Load() && b.al.billing != nil && b.al.billing.Enforcer != nil {
+		return b.al.billing.Enforcer.Allow(b.owner.Tenant) // as transferGuard
+	}
+	return nil
 }
 
 func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open) (*remotesession.Plan, error) {
+	b.drive.Store(isDrive(o.Kind))
 	ctx, u, err := b.access(ctx, o.ClientID)
 	if err != nil {
 		if errors.Is(err, remotesession.ErrCheckFailed) {
@@ -282,8 +296,8 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}
-	case o.KeyID != 0 && o.Kind == remotesession.KindRDP:
-		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "SSH keys can't sign in to a remote desktop."}
+	case o.KeyID != 0 && credentialType(o.Kind) != credentials.TypeSSH:
+		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "SSH keys can only sign in to an SSH server."}
 	case o.KeyID != 0:
 		err = b.planKey(ctx, p, o, u)
 	case o.CredentialID != 0:
@@ -312,10 +326,31 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 
 // credentialType returns the type of the credentials for a kind of session.
 func credentialType(kind string) credentials.Type {
-	if kind == remotesession.KindRDP {
+	switch kind {
+	case remotesession.KindRDP:
 		return credentials.TypeRDP
+	case remotesession.KindSMB:
+		return credentials.TypeSMB
 	}
 	return credentials.TypeSSH
+}
+
+// asUsed returns a credential as a kind of session uses it, and false if it can't. The password for the desktop of a
+// Windows device is that of its own shares too, so nobody has to save it twice; on other machines it isn't tried.
+func asUsed(c credentials.Credential, kind string) (credentials.Credential, bool) {
+	if host, _ := c.Address(); kind == remotesession.KindSMB && c.Type == credentials.TypeRDP && host == credentials.DeviceHost {
+		c.Type, c.Settings = credentials.TypeSMB, credentials.Settings{}
+	}
+	return c, c.Type == credentialType(kind)
+}
+
+// isForShare is false for a credential that is saved for another share.
+func isForShare(c credentials.Credential, o remotesession.Open) bool {
+	return c.Settings.Share == "" || o.Drive != nil && strings.EqualFold(c.Settings.Share, o.Drive.Share)
+}
+
+func isDrive(kind string) bool {
+	return kind == remotesession.KindSFTP || kind == remotesession.KindSMB
 }
 
 // targetOf returns the address a session connects to, written as credentials.Credential.Address writes it.
@@ -356,9 +391,14 @@ func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesess
 	if err != nil {
 		return err
 	}
-	for _, c := range list {
-		if c.ID != o.CredentialID || c.Type != credentialType(o.Kind) {
+	for _, stored := range list {
+		c, ok := asUsed(stored, o.Kind)
+		if c.ID != o.CredentialID || !ok {
 			continue
+		}
+		if !isForShare(c, o) {
+			return &remotesession.Error{Code: remotesession.CodeCredentialWrongAddress,
+				Message: "This credential is saved for the share " + c.Settings.Share + ", and is never used for another one."}
 		}
 		p.Target = addressOf(c)
 		wanted := p.Target
@@ -373,18 +413,19 @@ func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesess
 				Message: "This credential is saved for " + p.Target.String() + ", and is never sent to another address."}
 		}
 		p.Explicit = true
-		return b.addCredential(ctx, p, c, u, client)
+		return b.addCredential(ctx, p, o, c, u, client)
 	}
 	return errCredentialNotFound()
 }
 
 // savedFor returns the address that o connects to, that of the first credential in list if it names none, and the
-// credentials saved for it. Only those for the kind of session count.
+// credentials saved for it. Only those for the kind of session count. A drive that names no address is of the device.
 func savedFor(list []credentials.Credential, o remotesession.Open) (target remotesession.Target, saved []credentials.Credential) {
 	target = targetOf(o.Kind, o.Host, o.Port)
-	chosen := o.Host != "" || o.Port != 0
-	for _, c := range list {
-		if c.Type != credentialType(o.Kind) {
+	chosen := o.Host != "" || o.Port != 0 || isDrive(o.Kind)
+	for _, stored := range list {
+		c, ok := asUsed(stored, o.Kind)
+		if !ok || !isForShare(c, o) {
 			continue
 		}
 		if !chosen {
@@ -408,7 +449,7 @@ func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.P
 	if err := b.planDevice(ctx, p, o, saved, u, client, mayVault); err != nil {
 		return err
 	}
-	if o.Kind == remotesession.KindRDP {
+	if credentialType(o.Kind) != credentials.TypeSSH {
 		return nil
 	}
 	return b.addOwnKeys(ctx, p, o.ClientID, saved, u)
@@ -417,12 +458,12 @@ func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.P
 // planDevice adds the sign-ins saved for the device.
 func (b *remoteSessionBackend) planDevice(ctx context.Context, p *remotesession.Plan, o remotesession.Open, saved []credentials.Credential, u *users.User, client *clientdata.Client, mayVault bool) error {
 	for _, c := range saved[:min(len(saved), maxSavedSignIns)] {
-		if err := b.addCredential(ctx, p, c, u, client); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+		if err := b.addCredential(ctx, p, o, c, u, client); err != nil && !errors.Is(err, credentials.ErrNotFound) {
 			return err
 		}
 	}
 	// The old entries are for the SSH server of the device.
-	if len(p.SignIns) > 0 || o.Kind == remotesession.KindRDP || p.Target != targetOf(remotesession.KindSSH, "", 0) {
+	if len(p.SignIns) > 0 || credentialType(o.Kind) != credentials.TypeSSH || p.Target != targetOf(remotesession.KindSSH, "", 0) {
 		return nil
 	}
 	username, password, found, err := b.al.credentials.Legacy(ctx, o.ClientID, u, mayVault)
@@ -438,14 +479,15 @@ func (b *remoteSessionBackend) planDevice(ctx context.Context, p *remotesession.
 }
 
 // addCredential adds a saved credential to p. If its secret can't be read, the person is asked for the password.
-func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesession.Plan, c credentials.Credential, u *users.User, client *clientdata.Client) error {
+func (b *remoteSessionBackend) addCredential(ctx context.Context, p *remotesession.Plan, o remotesession.Open, c credentials.Credential, u *users.User, client *clientdata.Client) error {
 	used, secret, err := b.al.credentials.Use(ctx, c.ClientID, c.ID, u)
 	switch {
 	case err == nil:
-		if addressOf(*used) != p.Target { // changed since it was listed
+		now, ok := asUsed(*used, o.Kind)
+		if !ok || addressOf(now) != p.Target || !isForShare(now, o) { // changed since it was listed
 			return errCredentialNotFound()
 		}
-		si := signInOf(*used, client)
+		si := signInOf(now, client)
 		si.CredentialID, si.Label = used.ID, used.Label
 		si.Password, si.PrivateKey, si.Passphrase = secret.Password, secret.PrivateKey, secret.Passphrase
 		p.SignIns = append(p.SignIns, si)
@@ -470,6 +512,7 @@ func signInOf(c credentials.Credential, client *clientdata.Client) remotesession
 		si.Keyboard, si.Console = c.Settings.Keyboard, c.Settings.Console
 		si.RequireNLA = requireNLA(c.Settings.Security, client, addressOf(c))
 	}
+	si.ReadOnly = c.Settings.ReadOnly
 	return si
 }
 
@@ -517,8 +560,11 @@ func streamError(err error, kind string, t remotesession.Target) error {
 			Message: "The device doesn't allow connections to " + t.String() + " (tunnel_allowed in its configuration)."}
 	case errors.Is(err, dispatch.ErrTargetUnreachable):
 		hint := "Check that an SSH server is running there."
-		if kind == remotesession.KindRDP {
+		switch kind {
+		case remotesession.KindRDP:
 			hint = "Check that Remote Desktop is turned on there (Windows Home doesn't have it), or that xrdp is running."
+		case remotesession.KindSMB:
+			hint = "Check that file sharing is turned on there, and that its firewall allows it."
 		}
 		return &remotesession.Error{Code: remotesession.CodeTargetUnreachable, Message: "The device can't reach " + t.String() + ". " + hint}
 	case errors.Is(err, dispatch.ErrStreamUnsupported):
@@ -635,10 +681,13 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, 
 		return errDeviceOffline()
 	}
 	in := credentials.Input{Type: credentialType(kind), Username: used.Username}
-	if in.Type == credentials.TypeRDP {
+	if in.Type != credentials.TypeSSH {
 		if domain, username, ok := strings.Cut(used.Username, `\`); ok {
 			in.Domain, in.Username = domain, username
 		}
+	}
+	in.Settings.Share = used.Share
+	if in.Type == credentials.TypeRDP {
 		if !used.RequireNLA && requireNLA("", client, t) {
 			in.Settings.Security = credentials.SecurityTLS
 		}
@@ -652,6 +701,7 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, 
 	var id int64
 	for _, c := range list {
 		if c.Type == in.Type && c.Username == in.Username && strings.EqualFold(c.Domain, in.Domain) && addressOf(c) == t &&
+			(c.Settings.Share == "" || strings.EqualFold(c.Settings.Share, in.Settings.Share)) &&
 			c.SecretKind != credentials.SecretPrivateKey && signInOf(c, client).RequireNLA == used.RequireNLA {
 			if used.Unverified && c.SecretKind == credentials.SecretPassword {
 				return &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "This machine doesn't tell Procy whether the " +
@@ -702,22 +752,44 @@ type remoteSessionAudit struct {
 	KeyID           int64  `json:"key_id,omitempty"` // a personal key
 	KeyName         string `json:"key_name,omitempty"`
 	KeyFingerprint  string `json:"key_fingerprint,omitempty"`
+
+	// of a drive
+	Share     string `json:"share,omitempty"`
+	Path      string `json:"path,omitempty"`
+	ReadOnly  bool   `json:"read_only,omitempty"`
+	Encrypted bool   `json:"encrypted,omitempty"`
+	Computer  string `json:"computer,omitempty"`
+	MountedAs string `json:"mounted_as,omitempty"`
+	App       string `json:"app,omitempty"`
 }
 
 func (b *remoteSessionBackend) auditSession(action string, s remotesession.Info) *auditlog.Entry {
-	return b.audit(auditlog.ApplicationClientRemoteSession, action, s.ClientID).WithID(s.SessionID).WithRequest(remoteSessionAudit{
+	application := auditlog.ApplicationClientRemoteSession
+	what := remoteSessionAudit{
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Username: s.Username,
 		CredentialID: s.CredentialID, CredentialLabel: s.CredentialLabel,
 		KeyID: s.KeyID, KeyName: s.KeyName, KeyFingerprint: s.KeyFingerprint,
-	})
+	}
+	if d := s.Drive; d != nil {
+		application = auditlog.ApplicationClientDrive
+		what.Share, what.Path, what.ReadOnly, what.Encrypted = d.Share, d.Path, d.ReadOnly, d.Encrypted
+		what.Computer, what.MountedAs, what.App = d.Computer, d.MountedAs, d.App
+	}
+	return b.audit(application, action, s.ClientID).WithID(s.SessionID).WithRequest(what)
 }
 
 func (b *remoteSessionBackend) Started(s remotesession.Info) {
 	b.auditSession(auditlog.ActionStart, s).Save()
+	if s.Drive != nil {
+		b.al.driveStarted(s, b.owner)
+	}
 }
 
 func (b *remoteSessionBackend) Ended(s remotesession.Info, reason string) {
-	b.auditSession(auditlog.ActionEnd, s).WithResponse(map[string]any{
-		"reason": reason, "duration_sec": int(time.Since(s.StartedAt).Seconds()),
-	}).Save()
+	result := map[string]any{"reason": reason, "duration_sec": int(time.Since(s.StartedAt).Seconds())}
+	if s.Drive != nil {
+		b.al.driveEnded(s.SessionID, b.owner)
+		result["bytes_read"], result["bytes_written"] = s.Drive.BytesRead, s.Drive.BytesWritten
+	}
+	b.auditSession(auditlog.ActionEnd, s).WithResponse(result).Save()
 }

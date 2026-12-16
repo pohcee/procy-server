@@ -1,0 +1,45 @@
+delete:
+  tags:
+    - Clients and Tunnels
+  summary: Disconnect a drive
+  description: |-
+    The computer doesn't open the drive again by itself, and keeps what it has not saved yet. On a cluster it can take a few
+    seconds.
+
+    Needs the `tunnels` permission and access to the client. Only administrators can disconnect the drives of others.
+    Written to the audit log.
+  operationId: ClientDriveDelete
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: drive_id
+      in: path
+      description: id of the drive
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Successful Operation
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission, no access to the client, or somebody else's drive
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or drive
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

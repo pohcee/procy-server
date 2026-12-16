@@ -1,0 +1,56 @@
+type: object
+description: A folder that is open as a drive on somebody's computer
+properties:
+  id:
+    type: string
+  client_id:
+    type: string
+  kind:
+    type: string
+    description: '`sftp` for a folder behind an SSH server, `smb` for a shared drive'
+    enum:
+      - sftp
+      - smb
+  host:
+    type: string
+    description: The machine as the client sees it, `127.0.0.1` for the client itself
+  port:
+    type: integer
+  share:
+    type: string
+    description: smb only
+  path:
+    type: string
+    description: The folder. Empty is the home folder, or the top of the share.
+  account:
+    type: string
+    description: Who it is signed in as, on that machine
+  user:
+    type: string
+    description: The Procy user
+  computer:
+    type: string
+    description: The computer that it is on, as its program says
+  mounted_as:
+    type: string
+    description: The drive letter or folder there, as its program says
+  read_only:
+    type: boolean
+  encrypted:
+    type: boolean
+    description: False if the client, and the network between it and the other machine, could read what passes
+  started_at:
+    type: string
+    format: date-time
+  bytes_read:
+    type: integer
+    format: int64
+  bytes_written:
+    type: integer
+    format: int64
+  unsaved_files:
+    type: integer
+    description: Files that the computer has not saved yet, as its program says
+  unsaved_bytes:
+    type: integer
+    format: int64

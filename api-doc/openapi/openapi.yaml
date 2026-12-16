@@ -388,6 +388,12 @@ paths:
     $ref: paths/clients_{client_id}_credentials_{credential_id}.yaml
   /clients/{client_id}/credentials/{credential_id}/reveal:
     $ref: paths/clients_{client_id}_credentials_{credential_id}_reveal.yaml
+  /clients/{client_id}/drives:
+    $ref: paths/clients_{client_id}_drives.yaml
+  /clients/{client_id}/drives/{drive_id}:
+    $ref: paths/clients_{client_id}_drives_{drive_id}.yaml
+  /drives:
+    $ref: paths/drives.yaml
   /clients/{client_id}/ssh-username:
     $ref: paths/clients_{client_id}_ssh-username.yaml
   /credentials/convert-legacy:

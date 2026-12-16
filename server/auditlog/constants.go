@@ -28,6 +28,8 @@ const (
 	ActionUpload   = "upload"
 	ActionDownload = "download"
 	ActionRename   = "rename"
+	// ActionChange: files on a drive were changed, some at a time
+	ActionChange = "change"
 )
 
 const (
@@ -47,6 +49,8 @@ const (
 	ApplicationClientGroup      = "client.group"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
 	ApplicationClientRemoteSession = "client.remote_session"
+	// ApplicationClientDrive: a folder of a client, opened as a drive on the computer of a user
+	ApplicationClientDrive = "client.drive"
 	// ApplicationClientFile: a file or folder of a client, in the files panel of a browser terminal
 	ApplicationClientFile     = "client.file"
 	ApplicationClientTunnel   = "client.tunnel"

@@ -1,0 +1,47 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: List the open drives of a client
+  description: |-
+    The folders of a client, and the shared drives that it reaches, that are open as drives on somebody's computer, the
+    oldest first.
+
+    Needs the `tunnels` permission, and access to the client.
+  operationId: ClientDrivesGet
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/Drive.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

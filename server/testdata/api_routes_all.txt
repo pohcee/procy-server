@@ -49,6 +49,8 @@ GET /api/v1/clients/{client_id}/graph-metrics
 GET /api/v1/clients/{client_id}/graph-metrics/{graph_name}
 GET /api/v1/clients/{client_id}/metrics
 GET /api/v1/clients/{client_id}/mountpoints
+GET /api/v1/clients/{client_id}/drives
+DELETE /api/v1/clients/{client_id}/drives/{drive_id}
 POST /api/v1/credentials/convert-legacy
 GET /api/v1/client-tags
 GET /api/v1/tunnels
@@ -143,6 +145,7 @@ POST /api/v1/remote-sessions/{session_id}/files/uploads [session-files]
 PUT /api/v1/remote-sessions/{session_id}/files/uploads/{transfer_id} [session-file-upload]
 GET /api/v1/remote-sessions/{session_id}/files/uploads/{transfer_id} [session-files]
 POST /api/v1/remote-sessions/{session_id}/files/downloads [session-files]
+GET /api/v1/drives
 - /api/v1/monitoring
 GET /api/v1/monitoring/rules
 DELETE /api/v1/monitoring/rules

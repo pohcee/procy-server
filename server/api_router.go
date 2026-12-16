@@ -334,6 +334,7 @@ func (al *APIListener) initRouter() {
 
 	if al.remoteSessions != nil {
 		al.addSessionFilesRoutes(api, secureAPI, systemGuard)
+		al.addDriveRoutes(secureAPI, clientDetails)
 	}
 
 	if al.config.API.EnableWsTestEndpoints {

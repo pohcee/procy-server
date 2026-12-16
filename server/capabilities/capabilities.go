@@ -69,6 +69,9 @@ type Capabilities struct {
 	// SessionFiles: the files of a client in a browser terminal (/api/v1/remote-sessions/{session_id}/files). Reported
 	// only when true.
 	SessionFiles bool `json:"session_files,omitempty"`
+	// Drives: folders of clients as drives on the computers of users (kinds sftp and smb of the same websocket, and
+	// /api/v1/drives). Reported only when true.
+	Drives bool `json:"drives,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.
