@@ -134,6 +134,17 @@ restart() { as "$api" ask "$asking" "$1"; } # <port>; the answer
 # guacd, something else, or nothing; rportd may be restarting it just now
 guacd() { local got; for _ in 1 2 3 4 5; do got=$(as "$api" guacd "$1"); [ "$got" = nothing ] || break; sleep 1; done; echo "$got"; }
 pid() { systemctl show -P MainPID "$name@$1.service"; }
+began() { systemctl show -P InvocationID "$name@$1.service"; }
+# rportd restarts the instances when it starts, and after each desktop. One that does so in the middle of a test ends it.
+quiet() {
+  local left
+  for _ in {1..90}; do
+    left=$(python3 - $(systemctl show -P ActiveEnterTimestampMonotonic $name@{4831,4832,4833}.service) <<<'import sys, time; print(int(max(0, 20 - time.monotonic() + max(map(int, sys.argv[1:])) / 1e6)))')
+    [ "$left" != 0 ] || return 0
+    sleep 2
+  done
+  echo "note   the instances are still being restarted after 3 minutes: what is WRONG next may come from that"
+}
 stop() { systemctl stop "$name@$1.service"; systemctl stop "$name-net@$1.service" 2>/dev/null; }
 
 # Runs this script in place of guacd, in the same sandbox: inside <port> <settings of the unit, lines> <what> ...
@@ -166,6 +177,7 @@ done
 python3 "$work/t.py" serve ::1 24831 hello 2>/dev/null & pids+=($!)
 systemctl start nftables.service $name@{4831,4832,4833}.service
 sleep 1
+quiet
 own=$(hostname -I | awk '{print $1}')
 
 echo "--- at boot"
@@ -221,12 +233,14 @@ inside 4831 "" queue; is "message queues" "$(result 4831 10)" refused
 inside 4831 "" uring; is "io_uring: ended when it tries" "$(result 4831 10)" tries
 
 echo "--- an instance hands its port to another one, and is restarted"
+drop; for p in 4831 4832; do restart $p >/dev/null; done; quiet
 mkdir "$work/shared"; chmod 1777 "$work/shared"
 inside 4832 "BindPaths=$work/shared:/media" take; said 4832 waits
 inside 4831 "BindPaths=$work/shared:/media" give 4831; said 4831 gave; said 4832 took
 is "it could with a directory that both can write to" "$(sed -n 's/^T: took //p' "$work/out.4832")" /media
-inside 4832 "" take; said 4832 waits
-inside 4831 "" give 4831; said 4831 gave
+inside 4832 "" take; said 4832 waits; taker=$(began 4832)
+inside 4831 "" give 4831; giver=$(began 4831); said 4831 gave
+[ "$(began 4831) $(began 4832)" = "$giver $taker" ] || echo "note   something else (rportd?) restarted an instance meanwhile: run this again if anything is WRONG next"
 for way in abstract /tmp /dev/shm; do
   yes "both try it with $way" [ "$(grep -hE '^T: (waits|tries) ' "$work"/out.483[12] | grep -cE " $way( |$)")" = 2 ]
 done
