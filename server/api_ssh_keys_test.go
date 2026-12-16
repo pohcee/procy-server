@@ -209,6 +209,22 @@ func TestSSHKeysGoWhenOthersChangeTheSignIn(t *testing.T) {
 	}
 }
 
+// Clients send back what they have read.
+func TestSSHKeysStayWhenNothingChanges(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	a.al.userService.(*users.APIService).TwoFAOn = true
+	a.addKey("tunnels", "old", "")
+	same := map[string]any{"username": "tunnels", "two_fa_send_to": "x@example.com", "groups": []string{"tunnels"}}
+	a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/tunnels", same)
+	assert.Empty(t, a.keyNames("tunnels"))
+	a.addKey("tunnels", "open", "")
+	a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/tunnels", same)
+	assert.Equal(t, []string{"open"}, a.keyNames("tunnels"))
+	same["two_fa_send_to"] = "y@example.com"
+	a.ok(http.StatusNoContent, a.as("root"), http.MethodPut, "/users/tunnels", same)
+	assert.Empty(t, a.keyNames("tunnels"))
+}
+
 func TestSSHKeysGoWithTheOIDCIdentityAndForServiceAccounts(t *testing.T) {
 	a := newSSHKeysAPI(t)
 	a.addKey("tunnels", "open", "")

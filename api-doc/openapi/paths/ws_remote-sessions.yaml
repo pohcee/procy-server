@@ -35,6 +35,7 @@ get:
         `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`). After a resume, the output from
         `offset` to `end` was printed before. Answer it with `token_received`. `files_token` is for
         `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it.
+        With `key_id`, API tokens and basic authentication can't use the files.
       * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`; `code`)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,4 +340,29 @@ func TestSSHKeysAfterAPasswordChangeElsewhere(t *testing.T) {
 	_, err = b.Prepare(storageTestCtx(), remotesession.Open{ClientID: "c1", KeyID: key.ID})
 	requireCode(t, remotesession.CodeCredentialNotFound, err)
 	assert.Equal(t, []string{"locked as u", "u:pw"}, a.keyPlan(b, remotesession.Open{}))
+}
+
+// Somebody who can write to the user database signs in with a password of theirs, and puts the hash of the old one back.
+func TestSSHKeysAfterAPasswordThatWasThereForAMoment(t *testing.T) {
+	a := newSSHKeysAPI(t)
+	key := a.addKey("tunnels", "plain", "")
+	a.addKey("tunnels", "locked", "long enough")
+	set := func(hash string) (before string) {
+		u, err := a.users.GetByUsername(storageTestCtx(), "tunnels")
+		require.NoError(t, err)
+		before, u.Password = u.Password, hash
+		a.users.store("tunnels", u)
+		return before
+	}
+	before := set("their-password") // the database may hold it as it is
+	session := a.signIn("tunnels", "their-password", "")
+	set(before)
+
+	p, _ := a.dial("", strings.TrimPrefix(session, "session "))
+	p.send(map[string]any{"type": "open", "client_id": "c1", "kind": "ssh", "cols": 80, "rows": 24, "key_id": key.ID, "username": "jane"})
+	assert.Equal(t, remotesession.CodeCredentialNotFound, p.next("", "error", "ready", "auth_required")["code"])
+	a.ok(http.StatusOK, session, http.MethodGet, "/me/ssh-keys", nil)
+	assert.Equal(t, []string{"locked"}, a.keyNames("tunnels"))
+	a.ok(http.StatusConflict, session, http.MethodPost, "/me/ssh-keys", plainKey)
+	a.ok(http.StatusConflict, a.signIn("tunnels", userPassword, ""), http.MethodPost, "/me/ssh-keys", plainKey)
 }

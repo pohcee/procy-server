@@ -19,7 +19,7 @@ const (
 	// One more failure than that does no harm if the last one was this long ago: the address has got over it. Who is
 	// asked to wait for that waits no longer than paceTimeout.
 	failurePace = 5 * time.Second
-	paceTimeout = 10 * time.Second
+	paceTimeout = 15 * time.Second // for five at once: two, then one every failurePace
 	paceCheck   = 200 * time.Millisecond
 )
 

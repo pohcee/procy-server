@@ -107,7 +107,7 @@ post:
     '409':
       description: >-
         You have this key already or too many, the vault is locked or not set up, or somebody else may know your password, so
-        that the key needs a passphrase
+        that the key needs a passphrase. Changing the password first also works, but deletes your keys without a passphrase
       content:
         application/json:
           schema:

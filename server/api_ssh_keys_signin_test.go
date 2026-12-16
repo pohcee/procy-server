@@ -86,6 +86,49 @@ func TestSSHKeysWithAPasswordThatSomebodyPassedOn(t *testing.T) {
 	}
 }
 
+// Who is told to change the password is also told which keys that deletes, and it does delete those.
+func TestSSHKeysThatAPasswordChangeDeletes(t *testing.T) {
+	ends := func(a *sshKeysAPI, session string) map[string]bool {
+		var keys []struct {
+			Name string `json:"name"`
+			Ends bool   `json:"ends_with_password_change"`
+		}
+		require.NoError(a.t, json.Unmarshal(a.ok(http.StatusOK, session, http.MethodGet, "/me/ssh-keys", nil), &keys))
+		res := map[string]bool{}
+		for _, k := range keys {
+			res[k.Name] = k.Ends
+		}
+		return res
+	}
+	change := func(a *sshKeysAPI, session, old, password string) {
+		a.ok(http.StatusNoContent, session, http.MethodPut, "/me", map[string]any{"password": password, "old_password": old})
+	}
+	a := newSSHKeysAPI(t)
+	a.reset("tunnels", "reset-password")
+	first := a.signIn("tunnels", "reset-password", "")
+	change(a, first, "reset-password", "my-new-password")
+	a.ok(http.StatusCreated, first, http.MethodPost, "/me/ssh-keys", plainKey)
+	a.ok(http.StatusCreated, first, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "locked", "generate": true, "passphrase": "long enough"})
+	assert.Equal(t, map[string]bool{"open": false, "locked": false}, ends(a, first))
+	change(a, first, "my-new-password", "my-second-password")
+	assert.Equal(t, []string{"open", "locked"}, a.keyNames("tunnels"))
+
+	again := a.signIn("tunnels", "my-second-password", "")
+	assert.Equal(t, map[string]bool{"open": true, "locked": false}, ends(a, again))
+	_, body := a.do(again, http.MethodPost, "/me/ssh-keys", map[string]any{"name": "more", "generate": true})
+	assert.Contains(t, body, "deletes the keys without a passphrase that you have")
+	change(a, again, "my-second-password", "my-third-password")
+	assert.Equal(t, []string{"locked"}, a.keyNames("tunnels"))
+
+	// a password of one's own
+	b := newSSHKeysAPI(t)
+	b.addKey("tunnels", "open", "")
+	mine := b.as("tunnels")
+	assert.Equal(t, map[string]bool{"open": false}, ends(b, mine))
+	change(b, mine, userPassword, "my-new-password")
+	assert.Equal(t, []string{"open"}, b.keyNames("tunnels"))
+}
+
 // With a second factor, the session that changed the password is replaced by another one.
 func TestSSHKeysAfterAChangeWithTwoFactors(t *testing.T) {
 	a := newSSHKeysAPI(t)

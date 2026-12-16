@@ -18,6 +18,11 @@ properties:
   has_passphrase:
     type: boolean
     description: The stored key is locked with a passphrase that is asked for when the key is used
+  ends_with_password_change:
+    type: boolean
+    description: >-
+      Only in your list, and only when true: the key is deleted if you change your password in this session, because
+      somebody else may know the one that you have. Keys with a passphrase stay.
   default:
     type: boolean
     description: Tried first. Someone with keys has exactly one default.

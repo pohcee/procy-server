@@ -54,9 +54,8 @@ private key, or only a username.
   and don't count as attempts.
   If you pick a credential or a key yourself, only that one is tried.
 * **A first command** that is saved with a credential (with the API: `first_command`) is typed into the shell only if
-  the device accepted the credential's own password or private key. It never runs when you sign in with your own key, not
-  even if the device wants the saved password too, or when you type the password. It also doesn't run if the device asks
-  for a one-time code in the same step as the password, or wants you to approve the sign-in somewhere else.
+  the credential's own password or private key was all it took to sign in. It never runs when you had a part in that:
+  with your own key, a password or a one-time code that you typed, or an approval somewhere else.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
 {{< hint type=tip >}}
@@ -126,7 +125,7 @@ Your default key is tried first, then another one of yours, then the device's cr
 the terminal says so and which sign-in worked. For the next five minutes Procy may skip that key with that username on
 this device: a device may lock out who is refused too often. For the same reason it skips your keys for a few seconds
 when several sign-ins to a device have just failed. Pick the key in the sign-in form to try it anyway. That, like a
-password that you type, may then wait up to ten seconds before it is sent.
+password that you type, may then wait up to 15 seconds before it is sent.
 
 ### Who can use a key
 
@@ -140,14 +139,15 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
   * an administrator lets you keep a password that you had to change;
   * your login name changes, also if you change it yourself;
   * you change your password or two-factor settings with an API token or basic authentication, not signed in;
-  * you change a password that somebody else gave you, in another session than the one that added the keys.
+  * you change a password that somebody else gave you, or that you chose before your server had this feature, in another
+    session than the one that added the keys. The password form in your profile names the keys that this deletes.
 * **Look at the keys that are left** after you changed a password that somebody gave you. Whoever signed in with it may
   have added a key with a passphrase of theirs. Delete what you don't know, and never add it to a device.
 * **You may need a passphrase.** Somebody else may know your password if an administrator gave it to you, or if you
-  chose it before your server had this feature. To add a key without a passphrase, change the password first, and add the
-  key before you sign out. When you sign in again and want to add another one, change the
-  password again: Procy can't tell whether you chose it yourself or got it from somebody. If you can't change your
-  password, give the key a passphrase.
+  chose it before your server had this feature: Procy then refuses a key without a passphrase. Give the key one, which
+  also keeps the keys that you have. Or change the password first and add the key before you sign out; that deletes
+  your earlier keys without a passphrase, in all your organizations. After you sign in again, the same applies to the
+  next key: Procy can't tell whether you chose the password yourself or got it from somebody.
 * **Your first key without a passphrase ends your other sessions.** If Procy says that you signed in before your way to
   sign in was changed, sign out and in again.
 * **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
@@ -156,11 +156,11 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
 * **Each organization has its own copy.** With **Also add to my other organizations** you add it to all of them at once.
   Your keys in an organization are deleted when you leave it.
 
-Delete users in the web UI or with the API. On a standalone server, `rportd user delete` doesn't reach their sessions and
-keys, which somebody who gets the same username later would find.
+Delete users in the web UI or with the API. On a standalone server, `rportd user delete`, or deleting a user directly in
+the user database, doesn't reach their sessions and keys, which somebody who gets the same username later would find.
 
-Deleting a key doesn't end terminals that are open, and devices keep the public key until you remove it from
-`authorized_keys` there.
+Deleting a key doesn't end terminals that are open, nor their file panels, and devices keep the public key until you
+remove it from `authorized_keys` there.
 
 ## Settings
 
@@ -230,7 +230,8 @@ use or save passwords and keys, also your own SSH keys. While it's locked, Procy
 
 If you change a user's password or two-factor address with the `rportd user` command or in the user database, the user's
 SSH keys without a passphrase are useless from then on, in every organization, and are deleted when they are next looked
-at.
+at. Switching two-factor sign-in on or off in the configuration does the same to users who have an address or an
+authenticator saved.
 
 In a [cluster](/docs/self-hosting/postgres/), upgrade the device processes before the API processes. Until then the
 terminal says that the server is being updated. Upgrade all API processes before people add SSH keys: an older one

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -301,7 +302,24 @@ func (al *APIListener) handleGetMySSHKeys(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(keys))
+	ends := false
+	if owner, _ := users.OwnerOf(al.asOwner(req, u.Username)); slices.ContainsFunc(keys, func(k sshkeys.Key) bool { return !k.HasPassphrase }) {
+		if ends, err = al.sshKeys.EndWithPassword(req.Context(), u, owner); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+	}
+	res := make([]mySSHKey, len(keys))
+	for i, k := range keys {
+		res[i] = mySSHKey{Key: k, EndsWithPasswordChange: ends && !k.HasPassphrase}
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))
+}
+
+type mySSHKey struct {
+	sshkeys.Key
+	// EndsWithPasswordChange: if the user changes the password in this session, the key is deleted.
+	EndsWithPasswordChange bool `json:"ends_with_password_change,omitempty"`
 }
 
 // currentSSHKeys returns the keys that u can still use.

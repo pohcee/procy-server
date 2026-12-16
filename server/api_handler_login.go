@@ -188,6 +188,11 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 
 	// createToken creates the session of this login.
 	createToken := func(scopes []bearer.Scope) (string, error) {
+		if al.sshKeys != nil && !skipPasswordValidation && changed == nil {
+			if err := al.sshKeys.SignsIn(req.Context(), user); err != nil {
+				return "", err
+			}
+		}
 		token, err := bearer.CreateAuthToken(req.Context(), al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
 			req.UserAgent(), chshare.RemoteIP(req))
 		if err != nil {

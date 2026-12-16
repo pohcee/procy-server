@@ -247,7 +247,7 @@ type attempt struct {
 	refused      bool       // the server accepts nothing that we have
 	prompted     bool       // a person answered a question
 	saved        bool       // the secret of the saved sign-in is the last thing that was given for this step
-	byItself     bool       // that was accepted, for one step at least
+	helped       bool       // something else was accepted for a step
 	retry        bool       // their answers in the attempt before were refused
 	rounds       int
 	passed       int    // methods that the server accepted, wanting another one
@@ -381,12 +381,12 @@ func (a *attempt) use(si SignIn) {
 
 // stepPassed notes whose secret the server has just accepted.
 func (a *attempt) stepPassed() {
-	a.byItself, a.saved = a.byItself || a.saved, false
+	a.helped, a.saved = a.helped || !a.saved, false
 }
 
-// mayRunCommand reports whether the saved sign-in signed in by its own secret, and no key of the person. Nobody who can
-// save one may have a command typed into what the person signed in to.
-func (a *attempt) mayRunCommand() bool { return a.byItself && a.offer.used.Key == nil }
+// mayRunCommand reports whether the saved sign-in signed in by its own secret alone, with no key or answer of the person.
+// Nobody who can save one may have a command typed into what the person signed in to.
+func (a *attempt) mayRunCommand() bool { return !a.helped && !a.prompted && a.offer.used.Key == nil }
 
 // closeOffer notes how the last method ended.
 func (a *attempt) closeOffer(err error) {

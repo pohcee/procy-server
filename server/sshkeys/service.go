@@ -97,8 +97,8 @@ func badRequest(format string, args ...any) error {
 // ErrPassphraseNeeded is returned for a key without a passphrase of a user as whom somebody else may be able to sign in.
 var ErrPassphraseNeeded = errors2.APIError{
 	Message: "somebody else may know the password of your account and could sign in as you, so an SSH key without " +
-		"a passphrase would not be yours alone: give the key a passphrase. If you can change your password, you can also " +
-		"do that first and add the key before you sign out",
+		"a passphrase would not be yours alone: give the key a passphrase. You can also change your password first and " +
+		"add the key before you sign out, but that deletes the keys without a passphrase that you have",
 	HTTPStatus: http.StatusConflict,
 }
 
@@ -211,6 +211,23 @@ func (s *Service) choiceOf(ctx context.Context, u *users.User) (choice, error) {
 	}
 	c = newChoice(passwordForeign)
 	return c, s.mark(ctx, u.Username, c, u)
+}
+
+// SignsIn must be called before u gets a session for a password. One that was set behind the server's back is known from
+// then on, also if the one before is put back: the session stays.
+func (s *Service) SignsIn(ctx context.Context, u *users.User) error {
+	_, err := s.choiceOf(ctx, u)
+	return err
+}
+
+// EndWithPassword reports whether the keys of u without a passphrase end if owner changes the password.
+func (s *Service) EndWithPassword(ctx context.Context, u *users.User, owner users.Owner) (bool, error) {
+	now, err := s.choiceOf(ctx, u)
+	if err != nil {
+		return false, err
+	}
+	change := &users.User{Password: "another"}
+	return nextChoice(now, afterChange(u, change), change, owner, true, false).id != now.id, nil
 }
 
 // Continue tells that the session to belongs to whoever the session from belonged to. from is 0 for the login that just
@@ -798,8 +815,9 @@ func (s *Service) checkSession(ctx context.Context, owner users.Owner) error {
 // decidesSignIn reports whether a change decides who can sign in as the user. OIDC finds a login by its name, so a new
 // name does too.
 func decidesSignIn(current, change *users.User) bool {
-	return change.Password != "" || change.TotP != "" || change.TwoFASendTo != "" ||
-		change.Username != "" && change.Username != current.Username
+	after := afterChange(current, change) // clients send back what they have read
+	return change.Password != "" || change.TotP != "" || after.TwoFASendTo != current.TwoFASendTo ||
+		after.Username != current.Username
 }
 
 // AfterUpdate implements users.Guard.
