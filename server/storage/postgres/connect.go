@@ -14,12 +14,12 @@ import (
 )
 
 // How long a new connection is tried for when Postgres has no room for it or is restarting (or a proxy in front of it
-// is), and the pauses in between: they double from connectPauseMin to connectPauseMax, and each is cut by a random part of up to a half, so
+// is), and the pauses in between: they double from connectPauseFirst to connectPauseLongest, and each is cut by a random part of up to a half, so
 // processes refused at the same moment don't come back at the same moment.
 const (
-	connectRetryFor = 10 * time.Second
-	connectPauseMin = 50 * time.Millisecond
-	connectPauseMax = time.Second
+	connectRetryFor     = 10 * time.Second
+	connectPauseFirst   = 50 * time.Millisecond
+	connectPauseLongest = time.Second
 )
 
 // SQLSTATEs of a server that can't take a connection now, or ends one, but soon takes new ones.
@@ -60,7 +60,7 @@ func Repeat(ctx context.Context, fn func() error) error { return again(ctx, repe
 // again runs fn until it succeeds or fails for good, with growing pauses, for as long as limit.
 func again(ctx context.Context, limit time.Duration, fn func() error) error {
 	deadline := time.Now().Add(limit)
-	for pause := connectPauseMin; ; pause = min(2*pause, connectPauseMax) {
+	for pause := connectPauseFirst; ; pause = min(2*pause, connectPauseLongest) {
 		err := fn()
 		if err == nil || !isBrief(err) {
 			return err
