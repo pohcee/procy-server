@@ -65,6 +65,9 @@ Then configure the server:
   dsn = "postgres://rport_app:…@db.example.com:5432/rport?sslmode=require"
   ## "all" (default): API and client listener; "api": API only; "device": client listener only.
   role = "all"
+  ## Connections this process opens at most (default 20). The sum over all processes has to stay below the
+  ## database's max_connections, with a few to spare for migrations.
+  max_open_conns = 20
 
 [server]
   key_seed = "…"

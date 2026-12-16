@@ -113,6 +113,26 @@ func TestStorageRoles(t *testing.T) {
 	assert.Equal(t, StorageRoleAPI, c.Storage.Role)
 }
 
+func TestStorageMaxOpenConns(t *testing.T) {
+	c := postgresConfig()
+	require.NoError(t, validate(c))
+	assert.Equal(t, DefaultStorageMaxOpenConns, c.Storage.MaxOpenConns)
+
+	c = postgresConfig()
+	c.Storage.MaxOpenConns = 6
+	require.NoError(t, validate(c))
+	assert.Equal(t, 6, c.Storage.MaxOpenConns)
+
+	for _, n := range []int{-1, 1, 2} {
+		c = postgresConfig()
+		c.Storage.MaxOpenConns = n
+		assert.ErrorContains(t, validate(c), "[storage] max_open_conns")
+	}
+
+	err := validate(&Config{Server: defaultValidMinServerConfig, Storage: StorageConfig{MaxOpenConns: 6}})
+	assert.ErrorContains(t, err, `[storage] max_open_conns is set but [storage] backend is not "postgres"`)
+}
+
 func TestStorageRoleDeviceRefusesAPIAddress(t *testing.T) {
 	c := postgresConfig()
 	c.Storage.Role = "device"
