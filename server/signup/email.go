@@ -2,6 +2,7 @@ package signup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/pohcee/procy-server/server/operator"
@@ -57,6 +58,9 @@ func (s *Service) RequestEmailConfirmation(ctx context.Context, login, remoteIP 
 		return nil, err
 	}
 	if err := s.send(ctx, login, confirmEmailMail(s.o.Config.PublicURL, token, s.o.Config.TokenTTL)); err != nil {
+		if errors.Is(err, errMailNotSent) {
+			s.dontCount(ctx, id, StatusVerifyEmail)
+		}
 		return nil, err
 	}
 	return &EmailStatus{Login: login, Sent: true}, nil
