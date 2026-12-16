@@ -435,7 +435,7 @@ func (f *Files) List(ctx context.Context, p Path) (*Folder, error) {
 		if len(full) > maxPath {
 			return nil, errBadAnswer
 		}
-		infos, err := c.readDir(full)
+		infos, err := c.readDir(full, maxListBytes)
 		if err != nil {
 			if isStatus(err) {
 				if fi, statErr := c.Stat(full); statErr == nil && !fi.IsDir() {
@@ -464,8 +464,8 @@ func (f *Files) List(ctx context.Context, p Path) (*Folder, error) {
 }
 
 // readDir is ReadDir for a device that may have or invent any number of entries.
-func (c *channel) readDir(p string) ([]os.FileInfo, error) {
-	c.budget.set(maxListBytes)
+func (c *channel) readDir(p string, limit int64) ([]os.FileInfo, error) {
+	c.budget.set(limit)
 	defer func() {
 		if !c.budget.spent() {
 			c.budget.on.Store(false)
@@ -545,7 +545,7 @@ func (c *channel) isSame(from, to Path) (bool, error) {
 	if from == to || !strings.EqualFold(string(from), string(to)) || path.Dir(string(to)) != dir {
 		return false, nil
 	}
-	infos, err := c.readDir(dir)
+	infos, err := c.readDir(dir, maxListBytes)
 	for _, fi := range infos {
 		if fi.Name() == to.base() {
 			return false, nil
