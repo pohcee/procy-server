@@ -54,8 +54,9 @@ private key, or only a username.
   and don't count as attempts.
   If you pick a credential or a key yourself, only that one is tried.
 * **A first command** that is saved with a credential (with the API: `first_command`) is typed into the shell only if
-  the credential's own password or private key was all it took to sign in. It never runs when you had a part in that:
-  with your own key, a password or a one-time code that you typed, or an approval somewhere else.
+  the device asked for nothing but the credential's own password or private key. It doesn't run when you signed in with
+  your own key, typed a password or a one-time code, or were asked anything else. Procy can't tell if the device checked
+  the password and also waited for your approval on a phone without saying so: then the command does run.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
 {{< hint type=tip >}}
@@ -140,7 +141,8 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
   * your login name changes, also if you change it yourself;
   * you change your password or two-factor settings with an API token or basic authentication, not signed in;
   * you change a password that somebody else gave you, or that you chose before your server had this feature, in another
-    session than the one that added the keys. The password form in your profile names the keys that this deletes.
+    session than the one that added the keys. The password form in your profile names the keys that this deletes, and
+    says how many it deletes in your other organizations.
 * **Look at the keys that are left** after you changed a password that somebody gave you. Whoever signed in with it may
   have added a key with a passphrase of theirs. Delete what you don't know, and never add it to a device.
 * **You may need a passphrase.** Somebody else may know your password if an administrator gave it to you, or if you
@@ -149,7 +151,8 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
   your earlier keys without a passphrase, in all your organizations. After you sign in again, the same applies to the
   next key: Procy can't tell whether you chose the password yourself or got it from somebody.
 * **Your first key without a passphrase ends your other sessions.** If Procy says that you signed in before your way to
-  sign in was changed, sign out and in again.
+  sign in was changed, sign out and in again. That is also the message if the server couldn't record how you signed in,
+  which its log tells.
 * **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
   terminal asks for it, and can remember it until you close or reload the tab. It can't be recovered or changed. If you
   forget it, delete the key and add a new one.

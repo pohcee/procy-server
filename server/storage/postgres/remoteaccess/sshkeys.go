@@ -302,17 +302,39 @@ func (s *SSHKeys) ForeignPassword(ctx context.Context, username string) (string,
 }
 
 func (s *SSHKeys) SetForeignPassword(ctx context.Context, username, mark string) error {
+	_, err := s.markPassword(ctx, username, mark, func(string) bool { return true })
+	return err
+}
+
+func (s *SSHKeys) SwapForeignPassword(ctx context.Context, username, was, mark string) (bool, error) {
+	return s.markPassword(ctx, username, mark, func(now string) bool { return now == was })
+}
+
+// markPassword stores mark if may allows it for what is stored now, and reports whether it did. A login that isn't a
+// member keeps what it has.
+func (s *SSHKeys) markPassword(ctx context.Context, username, mark string, may func(now string) bool) (done bool, err error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		// One at a time: the application may not lock the row of accounts. What is read after that stays until the commit.
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('foreign_password ' || $1::text, 0))", username); err != nil {
+			return err
+		}
+		var now string
+		if err := tx.GetContext(ctx, &now, "SELECT foreign_password FROM accounts WHERE username = $1", username); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if done = may(now); !done {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, "SELECT rport_set_foreign_password($1, $2)", username, mark)
 		return err
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42501" { // insufficient_privilege: granted before migration 1980
-		return fmt.Errorf("%w (give the application role the new privileges: run \"rportd migrate --grant-to ROLE\" as the schema owner)", err)
+		err = fmt.Errorf("%w (give the application role the new privileges: run \"rportd migrate --grant-to ROLE\" as the schema owner)", err)
 	}
-	return err
+	return done && err == nil, err
 }

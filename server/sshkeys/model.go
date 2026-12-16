@@ -154,4 +154,6 @@ type Store interface {
 	ForeignPassword(ctx context.Context, username string) (string, error)
 	// SetForeignPassword stores that.
 	SetForeignPassword(ctx context.Context, username, mark string) error
+	// SwapForeignPassword stores mark if was is still what ForeignPassword returns, and reports whether it is.
+	SwapForeignPassword(ctx context.Context, username, was, mark string) (bool, error)
 }

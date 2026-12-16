@@ -291,6 +291,9 @@ func (extSSHKeys) LastLogin(context.Context, string, sshkeys.Target) (string, er
 func (extSSHKeys) SetLastLogin(context.Context, string, sshkeys.Target, string) error { return nil }
 func (extSSHKeys) ForeignPassword(context.Context, string) (string, error)            { return "", nil }
 func (extSSHKeys) SetForeignPassword(context.Context, string, string) error           { return nil }
+func (extSSHKeys) SwapForeignPassword(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
 
 type extPreferences struct{}
 
