@@ -38,7 +38,12 @@ On Windows, in PowerShell as Administrator:
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url="https://procy.sh/pairing/<code>"
-try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "rport-installer.ps1" } catch { Write-Warning "Download failed: $_"; Remove-Item rport-installer.ps1 -ErrorAction SilentlyContinue }
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "rport-installer.ps1"
+} catch {
+  Write-Warning "Download failed: $_"
+  Remove-Item rport-installer.ps1 -ErrorAction SilentlyContinue
+}
 powershell -ExecutionPolicy Bypass -File .\rport-installer.ps1 -x -r
 ```
 

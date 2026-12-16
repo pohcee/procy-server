@@ -62,7 +62,7 @@ exit $errors.Count`, "FILE="+file)
 func TestPowerShellDownloadTriesAgain(t *testing.T) {
 	functions := string(mustRead("templates/windows/functions.ps1"))
 	want := strings.Repeat("the whole file\n", 1000)
-	for _, fault := range []string{"drop", "short", "408", "503"} {
+	for _, fault := range []string{"drop", "short", "cut", "408", "503"} {
 		t.Run(fault, func(t *testing.T) {
 			srv := newFlakyServer(t, map[string]string{"/f": want}, map[string][]string{"/f": {fault}})
 			file := filepath.Join(t.TempDir(), "f")
@@ -70,7 +70,7 @@ func TestPowerShellDownloadTriesAgain(t *testing.T) {
 			require.Equal(t, 0, exit, out)
 			got, err := os.ReadFile(file)
 			require.NoError(t, err)
-			assert.Equal(t, want, string(got))
+			assert.True(t, want == string(got), "%d of %d bytes: %s", len(got), len(want), out)
 		})
 	}
 	for _, code := range []string{"401", "404", "423", "429"} {
@@ -82,7 +82,7 @@ func TestPowerShellDownloadTriesAgain(t *testing.T) {
 		})
 	}
 	t.Run("text", func(t *testing.T) {
-		srv := newFlakyServer(t, map[string]string{"/v": "1.2.3\n"}, map[string][]string{"/v": {"503"}})
+		srv := newFlakyServer(t, map[string]string{"/v": "1.2.3\n"}, map[string][]string{"/v": {"503", "short", "cut"}})
 		out, exit := runPowerShell(t, functions+"\n$v = Get-UrlText $env:URL\nWrite-Output \"version=[$( $v.Trim() )] $( @($v).Count )\"\n", "URL="+srv.URL+"/v")
 		require.Equal(t, 0, exit, out)
 		assert.Contains(t, out, "version=[1.2.3] 1", "only the text is returned, not the messages")
@@ -103,7 +103,7 @@ func TestPowerShellBuiltinsFetchTheUpdateScriptAgain(t *testing.T) {
 			ran    bool
 		}{
 			"good":         {files: map[string]string{"/pairing/update": script}, ran: true},
-			"after faults": {files: map[string]string{"/pairing/update": script}, faults: []string{"503", "short"}, ran: true},
+			"after faults": {files: map[string]string{"/pairing/update": script}, faults: []string{"503", "short", "cut"}, ran: true},
 			"missing":      {},
 			"limited":      {faults: []string{"429"}},
 		} {

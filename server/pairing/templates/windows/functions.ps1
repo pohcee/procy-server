@@ -658,13 +658,26 @@ function Invoke-WithRetry
     }
 }
 
+# Fails when less than the announced length was received: Windows PowerShell takes a transfer that broke off for a
+# complete one.
+function Confirm-Length
+{
+    Param($Response, [long]$Received)
+    $length = [string]$Response.Headers['Content-Length']
+    if ($length -and $Received -ne [long]$length)
+    {
+        throw [System.IO.IOException]"the connection broke off after $Received of $length bytes"
+    }
+}
+
 # Download a URL to a file.
 function Save-Url
 {
     Param([string]$Url, [string]$Path, [hashtable]$Headers = @{ })
     $ProgressPreference = 'SilentlyContinue'
     $null = Invoke-WithRetry -What "Download of $Url" -Action {
-        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path -Headers $Headers -TimeoutSec 30
+        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path -Headers $Headers -TimeoutSec 30 -PassThru
+        Confirm-Length -Response $response -Received (Get-Item $Path).Length
     }
 }
 
@@ -674,7 +687,9 @@ function Get-UrlText
     Param([string]$Url)
     Enable-ModernTls
     return Invoke-WithRetry -What "Download of $Url" -Action {
-        $content = (Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 30).Content
+        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 30
+        Confirm-Length -Response $response -Received $response.RawContentLength
+        $content = $response.Content
         if ($content -is [byte[]])
         {
             $content = [System.Text.Encoding]::UTF8.GetString($content)

@@ -20,7 +20,8 @@ import (
 )
 
 // flakyServer answers each path with its planned faults first and properly after that. Faults: "drop" closes
-// the connection without an answer, "short" closes it in the middle of the body, a number is an HTTP status.
+// the connection without an answer, "short" closes it in the middle of the body, "cut" too, without having announced
+// the length (chunked), a number is an HTTP status.
 type flakyServer struct {
 	*httptest.Server
 	mu     sync.Mutex
@@ -51,6 +52,10 @@ func newFlakyServer(t *testing.T, files map[string]string, faults map[string][]s
 			http.NotFound(w, r)
 		case fault == "short":
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			_, _ = w.Write([]byte(body[:len(body)/2]))
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		case fault == "cut":
 			_, _ = w.Write([]byte(body[:len(body)/2]))
 			_ = http.NewResponseController(w).Flush()
 			panic(http.ErrAbortHandler)
@@ -95,7 +100,7 @@ func runFunctions(t *testing.T, code string, env ...string) (string, []string, e
 
 func TestDownloadTriesAgain(t *testing.T) {
 	want := strings.Repeat("the whole file\n", 1000)
-	for _, fault := range []string{"drop", "short", "408", "500", "502", "503", "504"} {
+	for _, fault := range []string{"drop", "short", "cut", "408", "500", "502", "503", "504"} {
 		t.Run(fault, func(t *testing.T) {
 			srv := newFlakyServer(t, map[string]string{"/f": want}, map[string][]string{"/f": {fault, fault}})
 			file := filepath.Join(t.TempDir(), "f")

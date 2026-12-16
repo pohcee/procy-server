@@ -40,7 +40,12 @@ $pause = 2
 for ($try = 1; $true; $try++) {
   try {
     $left = [int][Math]::Max(5, [Math]::Min(30, 75 - $watch.Elapsed.TotalSeconds))
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $script -TimeoutSec $left
+    $response = Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $script -TimeoutSec $left -PassThru
+    # Windows PowerShell takes a transfer that broke off for a complete one
+    $length = [string]$response.Headers['Content-Length']
+    if ($length -and (Get-Item $script).Length -ne [long]$length) {
+      throw [IO.IOException]"the connection broke off after $( (Get-Item $script).Length ) of $length bytes"
+    }
     break
   } catch {
     if ($watch.Elapsed.TotalSeconds + $pause -ge 70 -or -not (Test-TransientError $_.Exception)) {
