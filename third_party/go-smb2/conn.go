@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha512"
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"sync"
@@ -838,16 +839,28 @@ func (conn *conn) maxAnswer() int {
 func (conn *conn) runReceiver() {
 	var err error
 
-	// A panic should shutdown the connection
 	defer func() {
+		// A panic should shutdown the connection
 		if r := recover(); r != nil {
 			err = &InvalidResponseError{fmt.Sprintf("receiver panic: %v", r)}
-			conn.m.Lock()
-			defer conn.m.Unlock()
-			conn.outstandingRequests.shutdown(err)
-			conn.err = err
-			close(conn.wdone)
 		}
+		select {
+		case <-conn.rdone:
+			err = &TransportError{net.ErrClosed} // an error all the same for whoever is waiting, or comes later
+		default:
+			logger.Println("error:", err)
+			// Whoever is sending holds conn.m, and waits for the server.
+			_ = conn.t.Close()
+		}
+
+		conn.m.Lock()
+		defer conn.m.Unlock()
+
+		conn.outstandingRequests.shutdown(err)
+
+		conn.err = err
+
+		close(conn.wdone)
 	}()
 
 	for {
@@ -855,12 +868,12 @@ func (conn *conn) runReceiver() {
 		if e != nil {
 			err = &TransportError{e}
 
-			goto exit
+			return
 		}
 		if n > conn.maxAnswer() {
 			err = &InvalidResponseError{"an answer is too long"}
 
-			goto exit
+			return
 		}
 
 		rb, ok := conn.recvPool.Get().(*recvBuf)
@@ -875,7 +888,7 @@ func (conn *conn) runReceiver() {
 
 			err = &TransportError{e}
 
-			goto exit
+			return
 		}
 
 		hasSession := conn.useSession.Load()
@@ -949,7 +962,7 @@ func (conn *conn) runReceiver() {
 					// Check for a valid offset - greater than the header size and less than the buffer size
 					if off < 64 || off > uint32(len(pkt)) {
 						err = &InvalidResponseError{"NextCommand offset out of bounds"}
-						goto exit
+						return
 					}
 					pkt, next = pkt[:off], pkt[off:]
 				} else {
@@ -973,22 +986,6 @@ func (conn *conn) runReceiver() {
 		}
 	}
 
-exit:
-	select {
-	case <-conn.rdone:
-		err = nil
-	default:
-		logger.Println("error:", err)
-	}
-
-	conn.m.Lock()
-	defer conn.m.Unlock()
-
-	conn.outstandingRequests.shutdown(err)
-
-	conn.err = err
-
-	close(conn.wdone)
 }
 
 func accept(cmd uint16, pkt []byte) (res []byte, err error) {

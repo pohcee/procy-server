@@ -19,3 +19,9 @@ harm the server that this runs in.
 | Links that the server leaves to the client: an answer whose last part isn't padded was taken for broken, `..` was sent to the server, which doesn't take it, and a target above the share is now "not found". | `links_test.go` |
 | Before and during the sign-in, nothing that a server says makes the client panic, go round forever or take much memory: the dialect must be one that was offered, sizes no smaller than servers must support, and an answer no longer than one can be (64 KiB before the sign-in, 1 MiB and a bit after it; 16 MiB were reserved at once before). | `hostile_test.go`, `internal/ntlm` |
 | The same for files and folders: a write that says that 0 bytes were written (it was tried again forever) or more than were sent, entries of a list that overlap (gigabytes from 1 MiB), lists that never have anything in them, short resume keys. | `answers_test.go`, `internal/smb2` |
+| When a connection ends, whoever waits for an answer or asks later gets an error, also after `Logoff` (that panicked, or waited forever), and also while a server takes nothing more (everybody waited forever). `Session.Done` tells. | `end_test.go` |
+| A `File` that was forgotten isn't closed by its finalizer: that one waited for the server, and held up every other finalizer of the process. So close files. | `end_test.go` |
+
+Not changed, but to know: give the library no context that can end while a request is being sent (`WithContext`). What was
+to be sent is then used for the next request while it is still being sent, and the count of credits is wrong afterwards.
+`server/drives/smb` lets its callers leave without waiting, and the request run on by itself.

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -248,11 +247,7 @@ func (fs *Share) newFile(r smb2.CreateResponseDecoder, name string) *File {
 		FileName:       base(name),
 	}
 
-	f := &File{fs: fs, fd: fd, name: name, fileStat: fileStat, mapping: fs.mapping}
-
-	runtime.SetFinalizer(f, (*File).close)
-
-	return f
+	return &File{fs: fs, fd: fd, name: name, fileStat: fileStat, mapping: fs.mapping}
 }
 
 func (fs *Share) Open(name string) (*File, error) {
@@ -1214,8 +1209,6 @@ func (f *File) close() error {
 	}
 
 	f.fd = nil
-
-	runtime.SetFinalizer(f, nil)
 
 	return nil
 }
@@ -2531,6 +2524,9 @@ var _ fs.DirEntry = &DirEntryPlus{}
 func (d *DirEntryPlus) Type() os.FileMode          { return d.FileInfo.Mode().Type() }
 func (d *DirEntryPlus) Info() (os.FileInfo, error) { return d.FileInfo, nil }
 func (d *DirEntryPlus) Name() string               { return d.FileInfo.Name() }
+
+// Done is closed when the connection has ended, for whatever reason.
+func (c *Session) Done() <-chan struct{} { return c.s.wdone }
 
 // Encrypted reports whether everything that is sent and received in the session is encrypted.
 func (c *Session) Encrypted() bool {
