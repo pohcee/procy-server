@@ -150,8 +150,10 @@ procy unmount ~/www
 | `--read-only` | changes nothing on the device |
 | `--at-login` | maps the drive again each time you sign in to this computer |
 | `procy unmount --now` | doesn't wait for files that aren't saved yet; they are sent when you map the drive again |
-| `procy unmount --forget` | also ends `--at-login`, and deletes what is kept for the drive on this computer: with `--now`, or for a drive that isn't mapped, also files that aren't saved yet |
+| `procy unmount --forget` | also ends `--at-login`, and deletes what is kept for the drive on this computer |
 | `procy unmount --all` | unmaps all your drives |
+
+`--forget` also deletes files that aren't saved yet, if you add `--now` or the drive isn't mapped.
 
 **On Linux** you need FUSE 3 (the package `fuse3`), on amd64 or arm64. The first time, the command downloads the program
 `procy-drive` from the [release](https://github.com/pohcee/procy-cli/releases) of its version and checks it.
