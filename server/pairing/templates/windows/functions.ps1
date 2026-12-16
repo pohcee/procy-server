@@ -231,11 +231,11 @@ function Install-Tacoscript
     Enable-ModernTls
     try
     {
-        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+        Save-Url -Url $url -Path $file
     }
     catch
     {
-        Write-Output "* Tacoscript is not available from $( $url ). Skipping."
+        Write-Output "* Tacoscript is not available from $( $url ) ($( $_.Exception.Message )). Skipping."
         return
     }
     $isUpdate = Test-Path -Path $tacoBin
@@ -579,7 +579,7 @@ function Invoke-Download
     Write-Information "* Downloading  $( $url )."
     $ProgressPreference = 'SilentlyContinue'
     Enable-ModernTls
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $downloadFile -Headers $Headers
+    Save-Url -Url $url -Path $downloadFile -Headers $Headers
     if ($verify)
     {
         Confirm-Checksum -Path $downloadFile -Name 'rport_windows_x86_64.zip' -SumsUrl "$( $base )/SHA256SUMS"
@@ -587,17 +587,115 @@ function Invoke-Download
     return $downloadFile
 }
 
+# True if trying again may help: after network errors and temporary server errors, but not after 404, 429
+# (asking again makes that worse) or certificate errors.
+function Test-TransientError
+{
+    Param([Exception]$Exception)
+    $transient = $false
+    for ($e = $Exception; $e; $e = $e.InnerException)
+    {
+        if ($e.Response -and $e.Response.StatusCode)
+        {
+            return @(408, 500, 502, 503, 504) -contains [int]$e.Response.StatusCode
+        }
+        if ($e -is [System.Security.Authentication.AuthenticationException])
+        {
+            return $false
+        }
+        if ($e -is [System.Net.WebException])
+        {
+            if ($e.Status -eq [System.Net.WebExceptionStatus]::TrustFailure)
+            {
+                return $false
+            }
+            $transient = $transient -or @('NameResolutionFailure', 'ProxyNameResolutionFailure', 'ConnectFailure',
+                'ConnectionClosed', 'KeepAliveFailure', 'PipelineFailure', 'ReceiveFailure', 'SendFailure',
+                'SecureChannelFailure', 'Timeout') -contains $e.Status.ToString()
+        }
+        # PowerShell 7 has its own exceptions for connection errors and timeouts.
+        $transient = $transient -or $e -is [System.Net.Sockets.SocketException] -or
+                @('System.Net.Http.HttpRequestException', 'System.Net.Http.HttpIOException',
+                'System.Threading.Tasks.TaskCanceledException') -contains $e.GetType().FullName
+        # The connection broke during the transfer (other I/O errors, such as a full disk, have their own code).
+        $transient = $transient -or ($e -is [System.IO.IOException] -and ('{0:X8}' -f $e.HResult) -eq '80131620')
+    }
+    return $transient
+}
+
+# Runs $Action (a download) and tries again after network errors and temporary server errors, with growing
+# random pauses, because many devices may run this in the same second. Failed tries and pauses may take
+# $RetrySeconds in one run of the script, all downloads together; after that, the next failure is final.
+# Returns what $Action returns and nothing else: messages go to the information stream.
+$RetrySeconds = 100
+$script:retryLostSeconds = 0
+function Invoke-WithRetry
+{
+    Param([scriptblock]$Action, [string]$What)
+    $pause = 2
+    for ($try = 1; $true; $try++)
+    {
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        try
+        {
+            return (& $Action)
+        }
+        catch
+        {
+            $script:retryLostSeconds += $watch.Elapsed.TotalSeconds
+            if ($try -ge 8 -or ($script:retryLostSeconds + $pause) -ge $RetrySeconds -or -not (Test-TransientError $_.Exception))
+            {
+                throw
+            }
+            # Half to all of $pause. The random part comes from a new GUID, not from the clock.
+            $random = [BitConverter]::ToUInt16([Guid]::NewGuid().ToByteArray(), 0) / 65535
+            $wait = $pause * (0.5 + $random / 2)
+            Write-Information ": $What failed ($( $_.Exception.Message )); trying again in $( $wait.ToString('0.0') )s."
+            Start-Sleep -Milliseconds ([int]($wait * 1000))
+            $script:retryLostSeconds += $wait
+            $pause = [Math]::Min($pause * 2, 16)
+        }
+    }
+}
+
+# Fails when less than the announced length was received: Windows PowerShell takes a transfer that broke off for a
+# complete one.
+function Confirm-Length
+{
+    Param($Response, [long]$Received)
+    $length = [string]$Response.Headers['Content-Length']
+    if ($length -and $Received -ne [long]$length)
+    {
+        throw [System.IO.IOException]"the connection broke off after $Received of $length bytes"
+    }
+}
+
+# Download a URL to a file.
+function Save-Url
+{
+    Param([string]$Url, [string]$Path, [hashtable]$Headers = @{ })
+    $ProgressPreference = 'SilentlyContinue'
+    $null = Invoke-WithRetry -What "Download of $Url" -Action {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path -Headers $Headers -TimeoutSec 30 -PassThru
+        Confirm-Length -Response $response -Received (Get-Item $Path).Length
+    }
+}
+
 # Text content of a URL (Windows PowerShell may return bytes for text responses).
 function Get-UrlText
 {
     Param([string]$Url)
     Enable-ModernTls
-    $content = (Invoke-WebRequest -UseBasicParsing -Uri $Url).Content
-    if ($content -is [byte[]])
-    {
-        return [System.Text.Encoding]::UTF8.GetString($content)
+    return Invoke-WithRetry -What "Download of $Url" -Action {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 30
+        Confirm-Length -Response $response -Received $response.RawContentLength
+        $content = $response.Content
+        if ($content -is [byte[]])
+        {
+            $content = [System.Text.Encoding]::UTF8.GetString($content)
+        }
+        [string]$content
     }
-    return [string]$content
 }
 
 # True if version $Latest is newer than $Current.
@@ -619,7 +717,20 @@ function Confirm-Checksum
 {
     Param([string]$Path, [string]$Name, [string]$SumsUrl)
     $expected = $null
-    foreach ($line in ((Get-UrlText $SumsUrl) -split "`n"))
+    try
+    {
+        $sums = Get-UrlText $SumsUrl
+    }
+    catch
+    {
+        Remove-Item $Path -Force
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404)
+        {
+            throw "No checksum published for $Name`: there is no $SumsUrl."
+        }
+        throw "Could not fetch $SumsUrl to check $Name`: $( $_.Exception.Message )"
+    }
+    foreach ($line in ($sums -split "`n"))
     {
         $parts = $line.Trim() -split '\s+'
         if ($parts.Count -ge 2 -and ($parts[1] -eq $Name -or $parts[1] -eq "*$Name"))

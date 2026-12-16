@@ -178,10 +178,12 @@ func (r entryRow) entry() (library.Entry, error) {
 // Get returns the entry with its active version's implementations, or nil if absent.
 func (s *Store) Get(ctx context.Context, id string) (*library.Entry, error) {
 	var out *library.Entry
-	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		e, err := getEntry(ctx, tx, tid, "id", id)
-		out = e
-		return err
+	err := postgres.Repeat(ctx, func() error {
+		return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+			e, err := getEntry(ctx, tx, tid, "id", id)
+			out = e
+			return err
+		})
 	})
 	return out, err
 }

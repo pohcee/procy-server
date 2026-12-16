@@ -30,8 +30,7 @@ self-hosted server, [enable pairing](/docs/devices/client-pairing/#enable-pairin
 On Linux, as root or with `sudo`:
 
 ```shell
-curl https://procy.sh/pairing/<code> > rport-installer.sh
-sudo sh rport-installer.sh -x -r
+curl -fsSL https://procy.sh/pairing/<code> -o rport-installer.sh && sudo sh rport-installer.sh -x -r
 ```
 
 On Windows, in PowerShell as Administrator:
@@ -39,14 +38,22 @@ On Windows, in PowerShell as Administrator:
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url="https://procy.sh/pairing/<code>"
-Invoke-WebRequest -Uri $url -OutFile "rport-installer.ps1"
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "rport-installer.ps1"
+} catch {
+  Write-Warning "Download failed: $_"
+  Remove-Item rport-installer.ps1 -ErrorAction SilentlyContinue
+}
 powershell -ExecutionPolicy Bypass -File .\rport-installer.ps1 -x -r
 ```
 
-The installer downloads and checks the client, writes its configuration, installs it as a service and starts it. A
+The installer checks that the device can reach the server, downloads and checks the client, writes its configuration,
+installs it as a service and starts it. Connection problems and temporary server errors are tried again for a short
+while; if the server stays out of reach, the installer stops and says so. A
 few seconds later the device shows up on the **Devices** page.
 
-The command contains a code that works once and expires after an hour. For a new code, open **Settings → Client
+The command contains a code that works once and expires after an hour. If the download of the installer fails (for
+example with "error: 404" for a used or expired code), nothing is run. For a new code, open **Settings → Client
 access**, find the device's ID and choose **Install client** in its actions menu.
 
 On hosted Procy, and any server on Postgres, the password is stored only as a hash, so it can't be shown again once

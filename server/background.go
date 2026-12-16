@@ -60,20 +60,47 @@ func runPeriodic(ctx context.Context, c cluster.Coordinator, log *logger.Logger,
 	}
 }
 
+// maxTenantTries is how often followNewTenants runs fn for a tenant it fails for.
+const maxTenantTries = 5
+
 // followNewTenants runs fn, every tenantRefreshInterval until ctx is done, for the active tenants that are not in seen
-// (the tenants an earlier runForTenants listed) and whose lease (name, tenant) this node gets for ttl.
+// (the tenants an earlier runForTenants listed) and whose lease (name, tenant) this node gets for ttl. A tenant fn
+// fails for is tried again at the next refreshes, maxTenantTries times in all.
 func followNewTenants(ctx context.Context, c cluster.Coordinator, log *logger.Logger, name string, ttl time.Duration, fn func(ctx context.Context) error, seen map[tenant.ID]bool) {
 	refresh := time.NewTicker(tenantRefreshInterval)
 	defer refresh.Stop()
+	tries := map[tenant.ID]int{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-refresh.C:
-			if listed := runForTenants(ctx, c, log, name, ttl, fn, seen); listed != nil {
-				seen = listed
+			failed := map[tenant.ID]bool{}
+			listed := runForTenants(ctx, c, log, name, ttl, noteFailed(fn, failed), seen)
+			if listed == nil {
+				continue
 			}
+			for tid := range failed {
+				if tries[tid]++; tries[tid] < maxTenantTries {
+					delete(listed, tid)
+				} else {
+					log.Errorf("%s: tenant %s: giving up after %d tries", name, tid, maxTenantTries)
+					delete(tries, tid)
+				}
+			}
+			seen = listed
 		}
+	}
+}
+
+// noteFailed is fn, which also adds the tenants it fails for to failed.
+func noteFailed(fn func(ctx context.Context) error, failed map[tenant.ID]bool) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		err := fn(ctx)
+		if tid, terr := tenant.FromContext(ctx); err != nil && terr == nil {
+			failed[tid] = true
+		}
+		return err
 	}
 }
 

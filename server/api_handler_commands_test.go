@@ -233,14 +233,13 @@ func TestHandlePostCommand(t *testing.T) {
 			wantErrTitle:   fmt.Sprintf("Active client with id=%q not found.", c2.GetID()),
 		},
 		{
-			name:            "error on save job",
+			name:            "error on save job: the command runs all the same",
 			requestBody:     validReqBody,
 			jpReturnSaveErr: errors.New("save fake error"),
 			cid:             c1.GetID(),
 			clients:         []*clientdata.Client{c1},
-			wantStatusCode:  http.StatusInternalServerError,
-			wantErrTitle:    "Failed to persist a new job.",
-			wantErrDetail:   "save fake error",
+			wantStatusCode:  http.StatusOK,
+			wantTimeout:     gotCmdTimeoutSec,
 		},
 		{
 			name:           "error on send request",
@@ -1506,7 +1505,7 @@ func TestHandlePostMultiClientWSCommandWithTags(t *testing.T) {
 			assert.NoError(t, err)
 
 			// setup a web socket server running the handler under test
-			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{})(al.wsAuth(http.HandlerFunc(al.handleCommandsWS))))
+			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{}, nil)(al.wsAuth(http.HandlerFunc(al.handleCommandsWS))))
 			defer s.Close()
 
 			// prep the test user auth
@@ -1980,7 +1979,7 @@ func TestHandlePostMultiClientWSScriptWithTags(t *testing.T) {
 			assert.NoError(t, err)
 
 			// setup a web socket server running the handler under test
-			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{})(al.wsAuth(http.HandlerFunc(al.handleScriptsWS))))
+			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{}, nil)(al.wsAuth(http.HandlerFunc(al.handleScriptsWS))))
 			defer s.Close()
 
 			// prep the test user auth

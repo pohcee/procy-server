@@ -107,9 +107,10 @@ func TestDepositReturnsInstallersOnPublicURL(t *testing.T) {
 	assert.Len(t, resp.PairingCode, CodeLength)
 	assert.Equal(t, c.now().Add(time.Hour), resp.Expires, "default TTL is 1 hour")
 	installer := publicURL + "/pairing/" + resp.PairingCode
-	assert.Equal(t, "curl "+installer+" > rport-installer.sh\nsudo sh rport-installer.sh", resp.Installers.Linux)
+	assert.Equal(t, "curl -fsSL "+installer+" -o rport-installer.sh && sudo sh rport-installer.sh", resp.Installers.Linux)
 	assert.Contains(t, resp.Installers.Windows, `$url="`+installer+`"`)
-	assert.Contains(t, resp.Installers.Windows, `Invoke-WebRequest -Uri $url -OutFile "rport-installer.ps1"`)
+	assert.Contains(t, resp.Installers.Windows, `Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "rport-installer.ps1"`)
+	assert.True(t, strings.HasSuffix(resp.Installers.Windows, `-File .\rport-installer.ps1`), "the UI appends options")
 }
 
 func TestDepositMultipartForm(t *testing.T) {

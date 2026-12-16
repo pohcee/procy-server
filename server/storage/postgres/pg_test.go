@@ -40,6 +40,54 @@ func TestInTenantSetsSetting(t *testing.T) {
 	}
 }
 
+// The connections in the pool die when the database or its proxy restarts: the next transactions get new ones.
+func TestInTenantOutlivesDeadConnections(t *testing.T) {
+	d := pgtest.New(t, "a")
+	for i := 0; i < 3; i++ {
+		// within a second of their last use, database/sql and pgx don't check whether pooled connections still live
+		var conns []*sqlx.Conn
+		for j := 0; j < 2; j++ {
+			c, err := d.App.Connx(context.Background())
+			require.NoError(t, err)
+			require.NoError(t, c.PingContext(context.Background()))
+			conns = append(conns, c)
+		}
+		for _, c := range conns {
+			require.NoError(t, c.Close())
+		}
+		_, err := d.Owner.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = $1", pgtest.AppRole)
+		require.NoError(t, err)
+		runs := 0
+		require.NoError(t, postgres.InTenant(ctxFor("a"), d.App, func(tx *sqlx.Tx) error {
+			runs++
+			var n int
+			return tx.Get(&n, "SELECT count(*) FROM tenants")
+		}))
+		assert.Equal(t, 1, runs)
+	}
+}
+
+func TestRepeatAfterALostAnswer(t *testing.T) {
+	d := pgtest.New(t, "a")
+	scratch(t, d)
+	l := pgtest.NewLosing(t, d)
+	put := func() error {
+		return postgres.InTenant(ctxFor("a"), l.DB, func(tx *sqlx.Tx) error {
+			_, err := tx.Exec("INSERT INTO scratch VALUES ('a', 'x') ON CONFLICT DO NOTHING")
+			return err
+		})
+	}
+	l.LoseCommits(1)
+	require.Error(t, put(), "a transaction isn't repeated unasked: it may have been committed")
+
+	l.LoseCommits(2)
+	require.NoError(t, postgres.Repeat(context.Background(), put))
+	assert.Zero(t, l.Left())
+	var n int
+	require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM scratch"))
+	assert.Equal(t, 1, n)
+}
+
 // scratch creates a tenant-scoped table with row-level security, as domain migrations do.
 func scratch(t *testing.T, d *pgtest.DB) {
 	t.Helper()

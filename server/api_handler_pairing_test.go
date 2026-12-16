@@ -88,7 +88,7 @@ func TestPairingDepositRequiresAuthenticatedAdmin(t *testing.T) {
 	var resp pairing.Response
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Len(t, resp.PairingCode, pairing.CodeLength)
-	assert.Contains(t, resp.Installers.Linux, "curl https://rport.example.com/pairing/"+resp.PairingCode+" ")
+	assert.Contains(t, resp.Installers.Linux, "curl -fsSL https://rport.example.com/pairing/"+resp.PairingCode+" ")
 
 	// the installer itself is fetched without credentials
 	req := httptest.NewRequest(http.MethodGet, "/pairing/"+resp.PairingCode, nil)

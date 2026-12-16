@@ -21,7 +21,7 @@ func (al *APIListener) handleRefreshUpdatesStatus(w http.ResponseWriter, req *ht
 		return
 	}
 
-	client, err := al.clientService.GetActiveByID(req.Context(), clientID)
+	client, err := al.activeClient(req.Context(), clientID)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return

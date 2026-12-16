@@ -349,6 +349,8 @@ func (s *Service) DunningTick(ctx context.Context) error {
 			continue
 		}
 		if a.Tick(now, s.o.Dunning).State == a.State {
+			// once: only a notice that could not be sent before
+			s.notifyOverdue(ctx, a.Organization, a.Dunning)
 			continue
 		}
 		resolved := false
@@ -390,19 +392,13 @@ func (s *Service) DunningTick(ctx context.Context) error {
 			map[string]string{"from": string(from), "to": string(to)}); err != nil {
 			s.log.Errorf("billing: %v", err)
 		}
-		switch to {
-		case DunningReadOnly:
-			s.notifyOnce(ctx, a.Organization, "read_only", episode(&a), "Organization is read-only",
-				fmt.Sprintf("The payment for organization %s is still overdue, so it is read-only: you can log in and see everything, "+
-					"but no new jobs, tunnels, uploads or changes are possible. Devices stay connected. Pay the open invoice "+
-					"on the Billing page%s to restore everything at once.", a.Organization, s.billingLink()))
-		case DunningSuspensionProposed:
+		if to == DunningSuspensionProposed {
 			s.log.Errorf("billing: organization %s has been read-only for %d days; suspension proposed (an operator must confirm)",
 				a.Organization, int(s.o.Dunning.ReadOnly.Hours()/24))
-			s.notifyOnce(ctx, a.Organization, "suspension_proposed", episode(&a), "Organization may be suspended",
-				fmt.Sprintf("The payment for organization %s is still overdue. The organization may be suspended: users won't be able to "+
-					"log in and devices won't be able to connect. Pay the open invoice on the Billing page%s.", a.Organization, s.billingLink()))
 		}
+		d := a.Dunning
+		d.State = to
+		s.notifyOverdue(ctx, a.Organization, d)
 	}
 	return errors.Join(errs...)
 }

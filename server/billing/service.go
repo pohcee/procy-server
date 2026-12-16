@@ -450,11 +450,9 @@ func (s *Service) afterEvent(ctx context.Context, e *Event, before, after *Provi
 	}
 	switch {
 	case before.State != DunningPastDue && after.State == DunningPastDue:
-		s.notifyOnce(ctx, org, "payment_failed", episode(after), "Payment failed",
-			fmt.Sprintf("A payment for organization %s failed. Service continues in full for %d days while the payment is retried. "+
-				"Update the payment method on the Billing page%s.", org, int(s.o.Dunning.Grace.Hours()/24), s.billingLink()))
+		s.notifyOverdue(ctx, org, after.Dunning)
 	case before.State != DunningNone && before.State != "" && after.State == DunningNone && e.Type == EventInvoicePaid:
-		s.notifyOnce(ctx, org, "payment_succeeded", episode(before), "Payment received",
+		s.notifyOnce(ctx, org, "payment_succeeded", episode(before.Dunning), "Payment received",
 			fmt.Sprintf("The overdue payment for organization %s was received. Everything is restored.", org))
 	}
 	if e.Type == EventTrialWillEnd {
@@ -463,12 +461,32 @@ func (s *Service) afterEvent(ctx context.Context, e *Event, before, after *Provi
 	}
 }
 
+// notifyOverdue notifies org's administrators, once per episode, of the state d of their overdue payment. Every dunning
+// tick calls it again, so a notice that could not be sent when the state began is sent then.
+func (s *Service) notifyOverdue(ctx context.Context, org string, d Dunning) {
+	switch d.State {
+	case DunningPastDue:
+		s.notifyOnce(ctx, org, "payment_failed", episode(d), "Payment failed",
+			fmt.Sprintf("A payment for organization %s failed. Service continues in full for %d days while the payment is retried. "+
+				"Update the payment method on the Billing page%s.", org, int(s.o.Dunning.Grace.Hours()/24), s.billingLink()))
+	case DunningReadOnly:
+		s.notifyOnce(ctx, org, "read_only", episode(d), "Organization is read-only",
+			fmt.Sprintf("The payment for organization %s is still overdue, so it is read-only: you can log in and see everything, "+
+				"but no new jobs, tunnels, uploads or changes are possible. Devices stay connected. Pay the open invoice "+
+				"on the Billing page%s to restore everything at once.", org, s.billingLink()))
+	case DunningSuspensionProposed:
+		s.notifyOnce(ctx, org, "suspension_proposed", episode(d), "Organization may be suspended",
+			fmt.Sprintf("The payment for organization %s is still overdue. The organization may be suspended: users won't be able to "+
+				"log in and devices won't be able to connect. Pay the open invoice on the Billing page%s.", org, s.billingLink()))
+	}
+}
+
 // episode names a dunning episode by its first failure.
-func episode(a *ProviderAccount) string {
-	if a.FailedAt == nil {
+func episode(d Dunning) string {
+	if d.FailedAt == nil {
 		return "none"
 	}
-	return a.FailedAt.UTC().Format(time.RFC3339)
+	return d.FailedAt.UTC().Format(time.RFC3339)
 }
 
 func (s *Service) billingLink() string {
@@ -478,10 +496,16 @@ func (s *Service) billingLink() string {
 	return " (" + s.o.ReturnURL + ")"
 }
 
-// notifyOnce notifies org's administrators once per kind and episode.
+// notifyOnce notifies org's administrators once per kind and episode. The recipients are read before the notice is
+// claimed: when that fails, the notice stays unclaimed and may still be sent by a later call.
 func (s *Service) notifyOnce(ctx context.Context, org, kind, ep, subject, body string) {
 	n := s.currentNotifier()
 	if n == nil {
+		return
+	}
+	to, err := s.recipients(ctx, org)
+	if err != nil {
+		s.log.Errorf("billing: %v", err)
 		return
 	}
 	ok, err := s.o.Store.ClaimNotice(ctx, org, kind, ep)
@@ -492,14 +516,6 @@ func (s *Service) notifyOnce(ctx context.Context, org, kind, ep, subject, body s
 	if !ok {
 		return
 	}
-	to, err := s.o.Store.AdminEmails(ctx, org)
-	if err != nil {
-		s.log.Errorf("billing: %v", err)
-		return
-	}
-	if a, err := s.o.Store.Account(ctx, org); err == nil && a != nil && a.BillingEmail != "" && !contains(to, a.BillingEmail) {
-		to = append(to, a.BillingEmail)
-	}
 	if len(to) == 0 {
 		s.log.Errorf("billing: no administrator email address to notify %s of %s", org, kind)
 		return
@@ -507,6 +523,22 @@ func (s *Service) notifyOnce(ctx context.Context, org, kind, ep, subject, body s
 	if err := n.Notify(ctx, tenant.ID(org), to, "Procy billing: "+subject, body); err != nil {
 		s.log.Errorf("billing: notify %s of %s: %v", org, kind, err)
 	}
+}
+
+// recipients returns the email addresses of org's administrators and its billing address.
+func (s *Service) recipients(ctx context.Context, org string) ([]string, error) {
+	to, err := s.o.Store.AdminEmails(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.o.Store.Account(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	if a != nil && a.BillingEmail != "" && !contains(to, a.BillingEmail) {
+		to = append(to, a.BillingEmail)
+	}
+	return to, nil
 }
 
 func contains(list []string, v string) bool {

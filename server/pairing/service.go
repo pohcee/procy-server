@@ -147,11 +147,12 @@ func (s *Service) HandleDeposit(w http.ResponseWriter, r *http.Request, username
 
 	installerURL := s.URL(r) + "/" + code
 	resp := &Response{PairingCode: code, Expires: expires.UTC()}
-	resp.Installers.Linux = fmt.Sprintf(`curl %s > rport-installer.sh
-sudo sh rport-installer.sh`, installerURL)
+	// The last command runs only if the download worked, so an error page is never run. No retry: the first
+	// successful fetch uses the code up. The UI appends the installer's options, so they must fit at the end.
+	resp.Installers.Linux = fmt.Sprintf(`curl -fsSL %s -o rport-installer.sh && sudo sh rport-installer.sh`, installerURL)
 	resp.Installers.Windows = fmt.Sprintf(`[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url="%s"
-Invoke-WebRequest -Uri $url -OutFile "rport-installer.ps1"
+try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "rport-installer.ps1" } catch { Write-Warning "Download failed: $_"; Remove-Item rport-installer.ps1 -ErrorAction SilentlyContinue }
 powershell -ExecutionPolicy Bypass -File .\rport-installer.ps1`, installerURL)
 
 	w.Header().Set("Content-Type", "application/json")

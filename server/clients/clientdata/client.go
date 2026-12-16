@@ -88,8 +88,16 @@ type Client struct {
 
 	Logger *logger.Logger `json:"-"`
 
+	// connecting is set from the client's connection request until the server has answered it, at answeredAt
+	connecting bool
+	answeredAt time.Time
+
 	flock sync.RWMutex
 }
+
+// settleTime is how long after the answer to its connection request a client isn't sent commands yet. Clients before
+// 0.29.0 crash on a command that comes while they are still taking the connection into use.
+const settleTime = time.Second
 
 // CalculatedClient contains additional fields and is calculated on each request
 type CalculatedClient struct {
@@ -494,6 +502,38 @@ func (c *Client) SetConnected() {
 	c.SetDisconnectedAt(nil)
 }
 
+// SetAnswered records that the server has answered the client's connection request.
+func (c *Client) SetAnswered() {
+	c.flock.Lock()
+	defer c.flock.Unlock()
+	c.connecting = false
+	c.answeredAt = time.Now()
+}
+
+// WaitSettled waits until the client, when it has just connected, is ready for commands. It returns ctx's error when
+// ctx ends first.
+func (c *Client) WaitSettled(ctx context.Context) error {
+	for {
+		c.flock.RLock()
+		// disconnected meanwhile: nothing to wait for
+		connecting, wait := c.connecting && c.DisconnectedAt == nil, settleTime-time.Since(c.answeredAt)
+		c.flock.RUnlock()
+		if connecting {
+			wait = settleTime / 20
+		}
+		if wait <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (c *Client) SetDisconnectedNow() {
 	now := time.Now()
 	c.SetDisconnectedAt(&now)
@@ -524,6 +564,13 @@ func (c *Client) Obsolete(duration *time.Duration) bool {
 		return false
 	}
 	return duration != nil && !c.IsConnected() && disconnectedAt.Add(*duration).Before(Now())
+}
+
+// DisconnectedWithin returns true if a given client is disconnected, and has been for less than a given duration. The
+// time may have been taken by another server with a slightly different clock: it can be in the future.
+func (c *Client) DisconnectedWithin(d time.Duration) bool {
+	at := c.GetDisconnectedAt()
+	return at != nil && Now().Sub(*at).Abs() < d
 }
 
 func (c *Client) NewTunnelID() (tunnelID string) {
@@ -743,6 +790,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.DisconnectedAt = nil
 	client.ClientAuthID = clientAuthID
 	client.Connection = sshConn
+	client.connecting = true
 	client.Context = ctx
 	client.Logger = clog
 	client.flock.Unlock()

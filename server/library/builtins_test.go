@@ -54,7 +54,7 @@ func TestBuiltinsLoad(t *testing.T) {
 	assert.Contains(t, rs[OSWindows].Code, "Get-Service rportd")
 	assert.Contains(t, rs[OSWindows].Code, "shutdown.exe /r /t 60")
 	sw := bs[3].Content.Implementations
-	assert.Contains(t, sw[OSLinux].Code, "rport-update.sh -S\n")
+	assert.Contains(t, sw[OSLinux].Code, "sh \"$script\" -S\n")
 	assert.Contains(t, sw[OSWindows].Code, "& $script -s\n")
 }
 

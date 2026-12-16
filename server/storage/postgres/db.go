@@ -10,10 +10,12 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib" // also registers the "pgx" database/sql driver
 	"github.com/jmoiron/sqlx"
 )
 
@@ -23,19 +25,20 @@ const DriverName = "pgx"
 // Idle connections kept per pool. database/sql's default of 2 made every burst (a page load's parallel API calls,
 // each a few transactions) open new connections and close them right after; through the Cloud SQL Auth Proxy with
 // IAM login a new connection costs far more than a query. maxIdleConns covers a page load; maxIdleTime closes them
-// again once it's quiet, so four processes (two nodes, api and device each) stay well within a small instance's
-// connection limit (25 on db-f1-micro, 3 of them reserved).
+// again once it's quiet. How many may be open in all is up to the caller (Limit).
 const (
 	maxIdleConns = 5
 	maxIdleTime  = 2 * time.Minute
 )
 
-// Open connects to the database at dsn (a postgres:// URL or key=value string) and checks the connection.
+// Open connects to the database at dsn (a postgres:// URL or key=value string) and checks the connection. While the
+// server has no room for another connection, a new one is tried for up to connectRetryFor.
 func Open(ctx context.Context, dsn string) (*sqlx.DB, error) {
-	db, err := sqlx.Open(DriverName, dsn)
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("pg: open: %w", err)
 	}
+	db := sqlx.NewDb(sql.OpenDB(patientConnector{Connector: stdlib.GetConnector(*cfg), retryFor: connectRetryFor}), DriverName)
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetConnMaxIdleTime(maxIdleTime)
 	if err := db.PingContext(ctx); err != nil {
@@ -43,4 +46,11 @@ func Open(ctx context.Context, dsn string) (*sqlx.DB, error) {
 		return nil, fmt.Errorf("pg: connect: %w", err)
 	}
 	return db, nil
+}
+
+// Limit has db open at most n connections: work that needs another one waits until one is free. So nothing may ask
+// for a connection while it holds one (a query on the DB inside a transaction, or while reading rows): with all
+// connections held that way, everybody would wait for everybody. The change feed holds one all the time.
+func Limit(db *sqlx.DB, n int) {
+	db.SetMaxOpenConns(n)
 }

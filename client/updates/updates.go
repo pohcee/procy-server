@@ -126,7 +126,7 @@ func (u *Updates) sendUpdates() {
 	defer u.mtx.RUnlock()
 
 	if u.conn != nil && u.status != nil {
-		data, err := json.Marshal(u.status)
+		data, err := encodeStatus(*u.status, comm.MaxRequestSize)
 		if err != nil {
 			u.logger.Errorf("Could not marshal json for updates status: %v", err)
 			return
@@ -155,4 +155,16 @@ func (u *Updates) SetConn(c ssh.Conn) {
 
 func (u *Updates) Stop() {
 	u.conn = nil
+}
+
+// encodeStatus encodes status. When that is larger than limit, which no connection carries, the list of updates is
+// shortened; their number stays.
+func encodeStatus(status models.UpdatesStatus, limit int) ([]byte, error) {
+	for {
+		data, err := json.Marshal(status)
+		if err != nil || len(data) <= limit || len(status.UpdateSummaries) == 0 {
+			return data, err
+		}
+		status.UpdateSummaries = status.UpdateSummaries[:len(status.UpdateSummaries)*3/4]
+	}
 }

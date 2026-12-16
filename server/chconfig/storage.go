@@ -51,7 +51,16 @@ type StorageConfig struct {
 	DSNFile string `mapstructure:"dsn_file"`
 	// Role is what a Postgres node serves: "all" (default), "api" or "device".
 	Role string `mapstructure:"role"`
+	// MaxOpenConns is how many connections to Postgres this process opens at most, one of them for the change feed.
+	MaxOpenConns int `mapstructure:"max_open_conns"`
 }
+
+// Limits of [storage] max_open_conns.
+const (
+	DefaultStorageMaxOpenConns = 20
+	// minStorageMaxOpenConns leaves two for the work beside the one that listens for changes.
+	minStorageMaxOpenConns = 3
+)
 
 // IsPostgres reports whether the server keeps its data in Postgres.
 func (s StorageConfig) IsPostgres() bool {
@@ -116,6 +125,9 @@ func (c *Config) parseAndValidateStorage() error {
 				return fmt.Errorf(`[storage] %s is set but [storage] backend is not "postgres"`, kv[0])
 			}
 		}
+		if s.MaxOpenConns != 0 {
+			return errors.New(`[storage] max_open_conns is set but [storage] backend is not "postgres"`)
+		}
 		if c.Cluster.NodeID != "" {
 			return errors.New(`[cluster] node_id is set but [storage] backend is not "postgres"`)
 		}
@@ -166,6 +178,13 @@ func (s *StorageConfig) parseAndValidatePostgres() error {
 	case StorageRoleAll, StorageRoleAPI, StorageRoleDevice:
 	default:
 		return fmt.Errorf(`invalid [storage] role %q: expected "all", "api" or "device"`, s.Role)
+	}
+
+	if s.MaxOpenConns == 0 {
+		s.MaxOpenConns = DefaultStorageMaxOpenConns
+	}
+	if s.MaxOpenConns < minStorageMaxOpenConns {
+		return fmt.Errorf("invalid [storage] max_open_conns %d: expected at least %d", s.MaxOpenConns, minStorageMaxOpenConns)
 	}
 	return nil
 }

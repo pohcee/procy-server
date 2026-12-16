@@ -27,13 +27,25 @@ import (
 type mailSink struct {
 	mu   sync.Mutex
 	sent []sentMail
+	// unsent is how many of the next emails the mail server doesn't accept for now
+	unsent int
 }
+
+// notNow is the failure of an email that certainly wasn't accepted.
+type notNow struct{}
+
+func (notNow) Error() string                     { return "try later" }
+func (notNow) NextTry(int) (time.Duration, bool) { return time.Millisecond, true }
 
 type sentMail struct{ to, subject, body string }
 
 func (m *mailSink) Send(_ context.Context, to, subject, body string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.unsent > 0 {
+		m.unsent--
+		return notNow{}
+	}
 	m.sent = append(m.sent, sentMail{to, subject, body})
 	return nil
 }
@@ -46,13 +58,22 @@ func (m *mailSink) all() []sentMail {
 
 func (m *mailSink) last(t *testing.T, to string) sentMail {
 	t.Helper()
-	all := m.all()
-	for i := len(all) - 1; i >= 0; i-- {
-		if all[i].to == to {
-			return all[i]
+	return m.lastAbout(t, to, "")
+}
+
+// lastAbout returns the newest email to to whose subject or body has about, waiting for it: some are sent in the background.
+func (m *mailSink) lastAbout(t *testing.T, to, about string) sentMail {
+	t.Helper()
+	var all []sentMail
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		all = m.all()
+		for i := len(all) - 1; i >= 0; i-- {
+			if all[i].to == to && strings.Contains(all[i].subject+"\n"+all[i].body, about) {
+				return all[i]
+			}
 		}
 	}
-	t.Fatalf("no email to %s in %v", to, all)
+	t.Fatalf("no email to %s about %q in %v", to, about, all)
 	return sentMail{}
 }
 
@@ -279,6 +300,27 @@ func TestSignupRateLimitPerDomainAndEmail(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, code)
 }
 
+// A link that certainly wasn't mailed leaves the daily limit of the address alone, but not the one of the IP.
+func TestSignupUnsentEmailDoesNotCount(t *testing.T) {
+	h, sink := startSignupNode(t, "max_per_ip_per_day = 4\n  max_per_email_per_day = 1\n")
+	sink.mu.Lock()
+	sink.unsent = 4 // two requests of two tries
+	sink.mu.Unlock()
+	for range 2 {
+		code, out := h.do(t, http.MethodPost, "/signup", "", signupBody("ida@example.com", "Ida"))
+		require.Equal(t, http.StatusServiceUnavailable, code, out["_raw"])
+	}
+	code, out := h.do(t, http.MethodPost, "/signup", "", signupBody("ida@example.com", "Ida"))
+	require.Equal(t, http.StatusAccepted, code, out["_raw"])
+	assert.Len(t, sink.all(), 1)
+	code, _ = h.do(t, http.MethodPost, "/signup", "", signupBody("ida@example.com", "Ida"))
+	assert.Equal(t, http.StatusTooManyRequests, code, "one email a day")
+	code, _ = h.do(t, http.MethodPost, "/signup", "", signupBody("jon@example.com", "Jon"))
+	require.Equal(t, http.StatusAccepted, code)
+	code, _ = h.do(t, http.MethodPost, "/signup", "", signupBody("kay@example.com", "Kay"))
+	assert.Equal(t, http.StatusTooManyRequests, code, "the unsent ones count for the IP")
+}
+
 func TestSignupBlockedDomains(t *testing.T) {
 	list := filepath.Join(t.TempDir(), "blocked.txt")
 	require.NoError(t, os.WriteFile(list, []byte("# disposable\nmailinator.com\n"), 0600))
@@ -312,7 +354,7 @@ func TestSignupRequireApproval(t *testing.T) {
 	for _, e := range []string{"fay@example.com", "gus@example.com"} {
 		code, out := h.do(t, http.MethodPost, "/signup", "", signupBody(e, "Org of "+e))
 		require.Equal(t, http.StatusAccepted, code, out["_raw"])
-		code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.last(t, e).token(t), "password": signupPassword})
+		code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.lastAbout(t, e, "Confirm").token(t), "password": signupPassword})
 		require.Equal(t, http.StatusAccepted, code, out["_raw"])
 		assert.Equal(t, "awaiting_approval", data(t, out)["status"])
 	}
@@ -330,7 +372,7 @@ func TestSignupRequireApproval(t *testing.T) {
 
 	code, out = h.do(t, http.MethodPost, "/operator/signups/"+ids["fay@example.com"]+"/approve", op, nil)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	assert.Contains(t, sink.last(t, "fay@example.com").subject, "is ready")
+	sink.lastAbout(t, "fay@example.com", "is ready")
 	code, _ = h.loginPw(t, "fay@example.com", signupPassword)
 	assert.Equal(t, http.StatusOK, code)
 	code, _ = h.do(t, http.MethodPost, "/operator/signups/"+ids["fay@example.com"]+"/approve", op, nil)
@@ -349,7 +391,7 @@ func signUp(t *testing.T, h *nodeFixture, sink *mailSink, email string) (string,
 	t.Helper()
 	code, out := h.do(t, http.MethodPost, "/signup", "", signupBody(email, "Org"))
 	require.Equal(t, http.StatusAccepted, code, out["_raw"])
-	code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.last(t, email).token(t), "password": signupPassword})
+	code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.lastAbout(t, email, "Confirm").token(t), "password": signupPassword})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	org := data(t, out)["organization"].(string)
 	code, tok := h.loginPw(t, email, signupPassword)

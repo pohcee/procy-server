@@ -157,7 +157,9 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: Active client not found
+      description: >-
+        Active client not found. A client that lost its connection less than about 30 seconds ago is waited for first,
+        for up to about 20 seconds
       content:
         application/json:
           schema:
@@ -171,7 +173,9 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '500':
-      description: Invalid Operation
+      description: >-
+        Invalid Operation. On a cluster the error can say that it is unknown whether the command was carried out: the
+        connection to the node holding the client broke before the answer, and the command is not sent again
       content:
         application/json:
           schema:

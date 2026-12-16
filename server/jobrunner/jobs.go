@@ -74,7 +74,7 @@ func (r *Runner) RunJob(
 		return err
 	}
 
-	if dbErr := r.jobs.CreateJob(ctx, &curJob); dbErr != nil {
+	if dbErr := r.jobs.CreateJob(context.WithoutCancel(ctx), &curJob); dbErr != nil {
 		// just log it, cmd is running, when it's finished it can be saved on result return
 		r.log.Errorf("%s, Failed to persist job: %v", logPrefix, dbErr)
 	}
@@ -378,7 +378,7 @@ func (r *Runner) RunMultiClientJob(
 
 		err = r.RunJob(ctx, uiConn, &job.JID, curJID, job.CreatedBy, spec, client)
 		if err != nil {
-			if job.AbortOnErr && !errors.Is(err, ErrClientNotConnected) {
+			if job.AbortOnErr && !notStarted(err) {
 				if uiConn != nil {
 					// the failed job was written; end the stream with the closing handshake
 					_ = uiConn.Close()

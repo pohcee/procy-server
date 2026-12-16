@@ -58,8 +58,14 @@ prepare_stage() {
 stage_download() {
     TEMP=$(mktemp -d)
     DL_FILE="rport_linux_${ARCH}.tar.gz"
-    curl -fLSs "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/${DL_FILE}" -o "${TEMP}/rport.tar.gz"
-    verify_rport_download "${TEMP}/rport.tar.gz" "${DL_FILE}"
+    if ! download "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/${DL_FILE}" "${TEMP}/rport.tar.gz"; then
+        rm -rf "$TEMP"
+        throw_fatal "Download of ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/${DL_FILE} failed: ${DOWNLOAD_ERROR}"
+    fi
+    if ! verify_rport_download "${TEMP}/rport.tar.gz" "${DL_FILE}"; then
+        rm -rf "$TEMP"
+        return 1
+    fi
     tar xzf "$TEMP/rport.tar.gz" -C "${UPDATE_STAGE}/new" rport
     rm -rf "$TEMP"
     PKG_KIND=tarball
@@ -83,11 +89,12 @@ stage_custom_package() {
     else
         DL_AUTH=""
         if [ -n "${RPORT_INSTALLER_DL_USERNAME:-}" ] && [ -n "${RPORT_INSTALLER_DL_PASSWORD:-}" ]; then
-            DL_AUTH="-u ${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
+            DL_AUTH="${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
         fi
         throw_info "Downloading ${PKG_URL} ..."
-        # shellcheck disable=SC2086
-        curl -fLSs ${DL_AUTH} "$PKG_URL" -o "$PKG_DOWNLOAD"
+        if ! download "$PKG_URL" "$PKG_DOWNLOAD" "$DL_AUTH"; then
+            throw_fatal "Download of ${PKG_URL} failed: ${DOWNLOAD_ERROR}"
+        fi
     fi
     if [ -n "${PKG_SHA256:-}" ]; then
         [ "$(sha256sum "$PKG_DOWNLOAD" | awk '{print $1}')" = "$PKG_SHA256" ] || throw_fatal "Checksum mismatch for $PKG_URL"
@@ -171,9 +178,8 @@ update() {
   TARGET_VERSION=""
   if [ -z "$PKG_URL" ]; then
       require_download_base
-      LATEST_VERSION=$(latest_rport_version || true)
-      if [ -z "$LATEST_VERSION" ]; then
-          throw_fatal "Could not read the latest version from ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/VERSION"
+      if ! latest_rport_version; then
+          throw_fatal "Could not read the latest version from ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/VERSION: ${DOWNLOAD_ERROR}"
       fi
       if ! version_newer "$LATEST_VERSION" "$CURRENT_VERSION"; then
           throw_info "Nothing to do. RPort is on the latest version ${CURRENT_VERSION}."

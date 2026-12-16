@@ -83,6 +83,40 @@ func TestCoordinatorClaimRunOnce(t *testing.T) {
 	assert.True(t, ok, "schedule ids are per tenant")
 }
 
+// The node that claimed a run starts it also when it didn't get the answer, and no other node does.
+func TestCoordinatorClaimRunSurvivesALostAnswer(t *testing.T) {
+	d := pgtest.New(t, "a")
+	l := pgtest.NewLosing(t, d)
+	a, err := NewCoordinator(context.Background(), l.DB, "node-a", testLog())
+	require.NoError(t, err)
+	b := newCoordinator(t, d, "node-b")
+	ctx := tenant.WithID(context.Background(), "a")
+	fire := time.Date(2026, 11, 24, 10, 5, 0, 0, time.UTC)
+
+	l.LoseCommits(1)
+	ok, err := a.ClaimRun(ctx, "s1", fire)
+	require.NoError(t, err)
+	assert.Zero(t, l.Left(), "the answer was lost")
+	assert.True(t, ok)
+	ok, err = b.ClaimRun(ctx, "s1", fire)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// claimed by another node: an answer lost on the way doesn't make it ours
+	ok, err = b.ClaimRun(ctx, "s2", fire)
+	require.NoError(t, err)
+	require.True(t, ok)
+	l.LoseCommits(1)
+	ok, err = a.ClaimRun(ctx, "s2", fire)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// without a failure, the same node claims a run once
+	ok, err = b.ClaimRun(ctx, "s2", fire)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 func TestCoordinatorTenantsActiveOnly(t *testing.T) {
 	d := pgtest.New(t, "a", "b")
 	_, err := d.Owner.Exec("UPDATE tenants SET status = 'suspended' WHERE id = 'b'")

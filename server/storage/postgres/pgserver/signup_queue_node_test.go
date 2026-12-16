@@ -34,7 +34,7 @@ func requestAndVerify(t *testing.T, h *nodeFixture, sink *mailSink, op, email, o
 	t.Helper()
 	code, out := h.do(t, http.MethodPost, "/signup", "", signupBody(email, org))
 	require.Equal(t, http.StatusAccepted, code, out["_raw"])
-	code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.last(t, email).token(t), "password": signupPassword})
+	code, out = h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.lastAbout(t, email, "Confirm").token(t), "password": signupPassword})
 	require.Equal(t, http.StatusAccepted, code, out["_raw"])
 	return queueRows(t, h, op, "awaiting_approval")[email]["id"].(string)
 }
@@ -68,8 +68,7 @@ func TestSignupQueueNotifyAndNotice(t *testing.T) {
 	// approve: the organization exists, the email says how to sign in
 	code, out := h.do(t, http.MethodPost, "/operator/signups/"+id+"/approve", op, nil)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	ready := sink.last(t, "fay@acme.example")
-	assert.Contains(t, ready.subject, "is ready")
+	ready := sink.lastAbout(t, "fay@acme.example", "is ready")
 	assert.Contains(t, ready.body, "https://ui.example/auth")
 	assert.Contains(t, ready.body, "the password you chose")
 	assert.Contains(t, ready.body, signupNotice)
@@ -80,7 +79,7 @@ func TestSignupQueueNotifyAndNotice(t *testing.T) {
 	assert.EqualValues(t, 1, row["domain_customers"])
 	code, out = h.do(t, http.MethodPost, "/operator/signups/"+id2+"/deny", op, map[string]string{"reason": "one organization per company for now"})
 	require.Equal(t, http.StatusNoContent, code, out["_raw"])
-	denied := sink.last(t, "gil@acme.example")
+	denied := sink.lastAbout(t, "gil@acme.example", "not approved")
 	assert.Contains(t, denied.body, "not approved")
 	assert.Contains(t, denied.body, "one organization per company for now")
 
@@ -95,7 +94,7 @@ func TestSignupQueueNotifyAndNotice(t *testing.T) {
 	row = queueRows(t, h, op, "awaiting_approval")["hal@gmail.com"]
 	assert.Equal(t, true, row["free_mail"])
 	assert.EqualValues(t, 0, row["domain_customers"])
-	assert.Contains(t, sink.last(t, "ops@example.com").body, "gmail.com (free mail)")
+	assert.Contains(t, sink.lastAbout(t, "ops@example.com", `"Hal's"`).body, "gmail.com (free mail)")
 }
 
 // The domain without a mail server is shown as such (check_mx off: not refused).
@@ -166,7 +165,7 @@ func TestSignupWithGoogle(t *testing.T) {
 	require.Equal(t, "awaiting_approval", frag.Get("status"), frag)
 	assert.Equal(t, "Kim's Lab", frag.Get("organization_name"))
 	assert.Equal(t, "kim@gmail.com", frag.Get("email"))
-	assert.Contains(t, sink.last(t, "kim@gmail.com").subject, "waiting for approval")
+	sink.lastAbout(t, "kim@gmail.com", "waiting for approval")
 	assert.Contains(t, sink.last(t, "ops@example.com").body, "Google sign-in")
 
 	// nothing exists yet: Google sign-in finds no account
@@ -180,7 +179,7 @@ func TestSignupWithGoogle(t *testing.T) {
 	code, out = h.do(t, http.MethodPost, "/operator/signups/"+row["id"].(string)+"/approve", op, nil)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	org := data(t, out)["organization"].(string)
-	assert.Contains(t, sink.last(t, "kim@gmail.com").body, "Sign in with Google")
+	assert.Contains(t, sink.lastAbout(t, "kim@gmail.com", "is ready").body, "Sign in with Google")
 
 	kim := h.oidcLogin(t, fake, "google-kim", "kim@gmail.com")
 	code, out = h.do(t, http.MethodGet, "/me", kim, nil)

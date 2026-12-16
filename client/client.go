@@ -38,7 +38,11 @@ import (
 	"github.com/pohcee/procy-server/share/models"
 )
 
-const DialTimeout = 5 * 60 * time.Second
+// DialTimeout is for the connection to the server up to the websocket. An update of the client is undone when the new
+// one isn't connected after two minutes, so one dial that gets no answer must leave time for another.
+const DialTimeout = time.Minute
+
+// AuthTimeout is for the SSH handshake after that, with the login.
 const AuthTimeout = 30 * time.Second
 const MinConnectionBackoffWaitTime = 5 * time.Second
 const MaxConnectionBackoffWaitTime = 10 * 60 * time.Second
@@ -474,12 +478,20 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 
 	// perform SSH handshake on net.Conn
 	c.Debugf("Handshaking...")
+	// NewClientConn waits for as long as it takes, whatever sshConfig.Timeout says: without a deadline, a server that
+	// stops answering here keeps this client offline until it is restarted
+	_ = conn.SetDeadline(time.Now().Add(c.sshConfig.Timeout))
 	sshClientConn, chans, reqs, err := ssh.NewClientConn(conn, "", c.sshConfig)
 	if err != nil {
+		_ = conn.Close()
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			c.Errorf("Authentication failed")
 			return nil, err
 		}
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		_ = sshClientConn.Close()
 		return nil, err
 	}
 
@@ -673,7 +685,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			resp, err = checkPort(r.Payload)
 			// fall through for err and resp handling
 		case comm.RequestTypeRunCmd:
-			resp, err = c.HandleRunCmdRequest(ctx, r.Payload)
+			resp, err = c.HandleRunCmdRequest(ctx, sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
 		case comm.RequestTypeRefreshUpdatesStatus:
 			c.updates.Refresh()

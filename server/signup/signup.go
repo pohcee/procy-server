@@ -187,7 +187,8 @@ type AuditEntry struct {
 
 // Store keeps signups and deletions (in the system tenant) and does what needs direct database access.
 type Store interface {
-	// CountSince counts the signups created at or after since from ip, in domain and for email.
+	// CountSince counts the signups created at or after since from ip, in domain and for email. The ones for email
+	// leave out those whose link certainly wasn't mailed (StatusExpired with ReasonNotMailed).
 	CountSince(ctx context.Context, since time.Time, ip, domain, email string) (Counts, error)
 	Insert(ctx context.Context, s Signup) error
 	Get(ctx context.Context, id string) (*Signup, error)
@@ -292,7 +293,8 @@ type Shredder interface {
 	Shred(ctx context.Context, tid tenant.ID) error
 }
 
-// Mailer sends a plain text email.
+// Mailer sends a plain text email, once. A failure that has the method NextTry(tried int) (time.Duration, bool) of
+// rmailer.NotSentError means that the email certainly wasn't accepted and may be sent again.
 type Mailer interface {
 	Send(ctx context.Context, to, subject, body string) error
 }

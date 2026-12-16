@@ -226,3 +226,22 @@ func TestCmdResultOutputWaitIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, conn.all()[0], "final:")
 }
+
+// A client that didn't learn that its result arrived sends it again: the second one is neither saved nor announced.
+func TestCmdResultReceivedAgain(t *testing.T) {
+	jp := makeJobsProvider(t, DataSourceOptions, testLog)
+	t.Cleanup(func() { jp.Close() })
+	cl := &ClientListener{logger: testLog, server: &listenerServices{jobProvider: jp, uiJobWebSockets: newUIStreams()}}
+	ctx := tenant.WithID(context.Background(), tenant.Default)
+	result := func(second string) []byte {
+		return []byte(`{"jid":"j1","client_id":"c1","status":"successful","started_at":"2026-01-01T00:00:00Z",` +
+			`"finished_at":"2026-01-01T00:00:` + second + `Z","result":{"stdout":"out"}}`)
+	}
+
+	_, err := cl.saveCmdResult(ctx, result("01.123456789"))
+	require.NoError(t, err)
+	_, err = cl.saveCmdResult(ctx, result("01.123456789"))
+	require.ErrorIs(t, err, errResultKnown)
+	_, err = cl.saveCmdResult(ctx, result("02"))
+	require.NoError(t, err, "another result of the job is saved")
+}

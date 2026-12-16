@@ -103,12 +103,20 @@ func (ts *MailTestSuite) mailerFromPort(port int) rmailer.Mailer {
 }
 
 func (ts *MailTestSuite) neverRespondingSMTPServer(port int) {
-	logError := ts.NoError
+	listener, err := net.Listen("tcp", fmt.Sprintf("localhost:%v", port))
+	ts.Require().NoError(err)
+	ts.T().Cleanup(func() { _ = listener.Close() })
 	go func() {
-		listener, err := net.Listen("tcp", fmt.Sprintf("localhost:%v", port))
-		logError(err)
+		var conns []net.Conn // kept: the garbage collector closes a connection that nothing refers to
 		for {
-			_, _ = listener.Accept()
+			conn, err := listener.Accept()
+			if err != nil {
+				break
+			}
+			conns = append(conns, conn)
+		}
+		for _, conn := range conns {
+			_ = conn.Close()
 		}
 	}()
 }

@@ -65,6 +65,9 @@ Then configure the server:
   dsn = "postgres://rport_app:…@db.example.com:5432/rport?sslmode=require"
   ## "all" (default): API and client listener; "api": API only; "device": client listener only.
   role = "all"
+  ## Connections this process opens at most (default 20). The sum over all processes has to stay below the
+  ## database's max_connections, with a few to spare for migrations.
+  max_open_conns = 20
 
 [server]
   key_seed = "…"
@@ -335,7 +338,8 @@ send a user's requests to the same one (session affinity) for:
 
 * **Caches.** Each node caches clients and API sessions. A change on one node reaches the others within about a second
   through a change feed in the database (`NOTIFY` plus polling). A session revoked on one node (logout, password
-  change, deleted user) is refused by the others.
+  change, deleted user) is refused by the others. A node that can't read a changed client or schedule tries again every
+  few seconds until it can.
 * **Background work.** Clean-ups, library pruning, metering roll-ups and billing jobs run on one node at a time: a node
   takes a lease in the database and renews it; when it stops, another takes over within about one and a half
   intervals.
@@ -344,6 +348,11 @@ send a user's requests to the same one (session affinity) for:
 * **Connected devices.** Device processes record each connection in the database and renew it every 20 seconds. A
   device connecting to a second node replaces its older session. When a node dies without saying so, its devices are
   shown disconnected within about a minute.
+* **Restarting a node.** Its devices connect again after about 5 to 16 seconds, perhaps to another node. Work for a
+  device that lost its connection less than about 30 seconds ago (commands, scripts, tunnels, uploads, terminals) waits
+  up to about 20 seconds for it, and fails as "client is not connected" if the device takes longer. A command that may
+  have reached the device is never sent twice: if the connection between the nodes breaks before the answer, the error
+  says that it is unknown whether the command was carried out.
 
 ### Operating a cluster
 

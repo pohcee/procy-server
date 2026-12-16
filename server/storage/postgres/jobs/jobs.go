@@ -51,6 +51,11 @@ func in(ctx context.Context, db *sqlx.DB, fn func(tx *sqlx.Tx, tid tenant.ID) er
 	return postgres.InTenantID(ctx, db, tid, func(tx *sqlx.Tx) error { return fn(tx, tid) })
 }
 
+// inAgain is in for an fn that may run twice (postgres.Repeat).
+func inAgain(ctx context.Context, db *sqlx.DB, fn func(tx *sqlx.Tx, tid tenant.ID) error) error {
+	return postgres.Repeat(ctx, func() error { return in(ctx, db, fn) })
+}
+
 // jobsQuery selects jobs with the schedule of their multi-job; its two parameters are the tenant. The join is in a
 // subquery so that filters and sorts on columns both tables have (jid, started_at, created_by) name the job's.
 const jobsQuery = `SELECT j.* FROM (
@@ -151,7 +156,7 @@ const insertJob = `INSERT INTO jobs (tenant_id, jid, status, started_at, finishe
 
 // SaveJob creates a new or replaces an existing job.
 func (s *Store) SaveJob(ctx context.Context, job *models.Job) error {
-	return in(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
+	return inAgain(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
 		_, err := tx.NamedExecContext(ctx, insertJob+` ON CONFLICT (tenant_id, jid) DO UPDATE SET
 			status = EXCLUDED.status, started_at = EXCLUDED.started_at, finished_at = EXCLUDED.finished_at,
 			created_by = EXCLUDED.created_by, client_id = EXCLUDED.client_id, multi_job_id = EXCLUDED.multi_job_id,
@@ -163,7 +168,7 @@ func (s *Store) SaveJob(ctx context.Context, job *models.Job) error {
 // CreateJob creates a new job. If one with the same JID exists it is kept, except that the library fields of job
 // (when set) are written into it: a fast result can be saved before the job is created, without them.
 func (s *Store) CreateJob(ctx context.Context, job *models.Job) error {
-	return in(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
+	return inAgain(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
 		res, err := tx.NamedExecContext(ctx, insertJob+" ON CONFLICT (tenant_id, jid) DO NOTHING", toJobRow(tid, job))
 		if err != nil {
 			return err
@@ -293,7 +298,7 @@ func (s *Store) CountMultiJobs(ctx context.Context, options *query.ListOptions) 
 
 // SaveMultiJob creates a new or updates an existing multi-client job (without its jobs).
 func (s *Store) SaveMultiJob(ctx context.Context, job *models.MultiJob) error {
-	return in(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
+	return inAgain(ctx, s.db, func(tx *sqlx.Tx, tid tenant.ID) error {
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO multi_jobs (tenant_id, jid, started_at, created_by, schedule_id, details, run_error)
 			VALUES (:tenant_id, :jid, :started_at, :created_by, :schedule_id, :details, :run_error)
 			ON CONFLICT (tenant_id, jid) DO UPDATE SET started_at = EXCLUDED.started_at, created_by = EXCLUDED.created_by,

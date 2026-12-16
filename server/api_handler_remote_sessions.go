@@ -263,7 +263,7 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	if err := b.al.checkUnrestrictedTunnels(ctx, u); err != nil {
 		return nil, err
 	}
-	client, err := b.al.clientService.GetActiveByID(ctx, o.ClientID)
+	client, err := b.al.activeClient(ctx, o.ClientID)
 	if err != nil {
 		return nil, err
 	}

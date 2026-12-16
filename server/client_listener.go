@@ -423,8 +423,14 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 	conn := chshare.NewWebSocketConn(wsConn)
 	// perform SSH handshake on net.Conn
 	clog.Debugf("SSH Handshaking...")
+	// a client that stops answering here would keep one of the few places for handshakes
+	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	sshConn, chans, reqs, err = ssh.NewServerConn(conn, cl.sshConfig)
+	if err == nil {
+		err = conn.SetDeadline(time.Time{})
+	}
 	if err != nil {
+		_ = conn.Close()
 		if strings.Contains(err.Error(), "unexpected EOF") {
 			clog.Debugf("Failed to handshake (client closed connection? - %s) from %s", err, conn.RemoteAddr().String())
 		} else {
@@ -436,6 +442,9 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 
 	return sshConn, chans, reqs, clog, err
 }
+
+// handshakeTimeout is for the SSH handshake with a client that connects, with the check of its login.
+const handshakeTimeout = 30 * time.Second
 
 // errNoConnectionRequest: the client sent no connection request (it closed the connection first, or took too long).
 var errNoConnectionRequest = errors.New("no connection request")
@@ -542,6 +551,7 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	ts2 := time.Now()
 
 	cl.replyConnectionSuccess(r, connRequest.Remotes)
+	client.SetAnswered()
 	cl.sendCapabilities(sshConn)
 	// Now the client is fully connected and ready to create tunnels and execute command and scripts
 
@@ -721,6 +731,10 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 			}
 
 			job, err := cl.saveCmdResult(clientCtx, r.Payload)
+			if errors.Is(err, errResultKnown) {
+				clientLog.Debugf("%s, %v", job.LogPrefix(), err)
+				continue
+			}
 			if err != nil {
 				clientLog.Errorf("Failed to save cmd result: %s", err)
 				continue
@@ -850,6 +864,16 @@ func (cl *ClientListener) sendMeasurementToAlertingService(
 	}
 }
 
+// errResultKnown is returned for a result that is already saved: a client whose connection broke before it learned that
+// its result arrived sends the result again.
+var errResultKnown = errors.New("command result received again")
+
+// sameResult returns whether stored already holds the result got. Times are compared as the database keeps them.
+func sameResult(stored, got *models.Job) bool {
+	return stored.Status != models.JobStatusRunning && stored.Result != nil &&
+		stored.FinishedAt != nil && got.FinishedAt != nil && stored.FinishedAt.Sub(*got.FinishedAt).Abs() < time.Millisecond
+}
+
 // saveCmdResult saves a job result sent by a client; ctx is the client's context, which carries
 // its tenant.
 func (cl *ClientListener) saveCmdResult(ctx context.Context, respBytes []byte) (*models.Job, error) {
@@ -865,8 +889,11 @@ func (cl *ClientListener) saveCmdResult(ctx context.Context, respBytes []byte) (
 	// older clients don't echo the library fields back; keep the stored ones,
 	// both in the saved job and in the message forwarded to the UI
 	fwdBytes := respBytes
-	if resp.LibraryEntryID == "" || resp.LibraryVersion == 0 || resp.OS == "" {
-		if stored, getErr := cl.server.jobProvider.GetByJID(ctx, resp.ClientID, resp.JID); getErr == nil && stored != nil {
+	if stored, getErr := cl.server.jobProvider.GetByJID(ctx, resp.ClientID, resp.JID); getErr == nil && stored != nil {
+		if sameResult(stored, &resp) {
+			return &resp, errResultKnown
+		}
+		if resp.LibraryEntryID == "" || resp.LibraryVersion == 0 || resp.OS == "" {
 			if resp.LibraryEntryID == "" {
 				resp.LibraryEntryID = stored.LibraryEntryID
 			}

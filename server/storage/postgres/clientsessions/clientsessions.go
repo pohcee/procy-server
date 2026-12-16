@@ -123,3 +123,21 @@ func (s *Store) Locate(ctx context.Context, clientID string) (*peer.Location, er
 	}
 	return &loc, nil
 }
+
+// SinceRenewal returns how long ago (by the database's clock) the node holding clientID, in the tenant of ctx, last
+// recorded its session, which has the given lease; found is false when the registry has no session, as it ended. A
+// session whose lease ran out is found for a while.
+func (s *Store) SinceRenewal(ctx context.Context, clientID string, lease time.Duration) (ago time.Duration, found bool, err error) {
+	var left float64
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &left, `SELECT extract(epoch FROM lease_until - now())::float8 FROM client_sessions
+			WHERE tenant_id = current_setting('rport.tenant_id', true) AND client_id = $1`, clientID)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("registry: session of client %q: %w", clientID, err)
+	}
+	return lease - time.Duration(left*float64(time.Second)), true, nil
+}

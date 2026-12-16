@@ -12,7 +12,9 @@ import (
 
 	chserver "github.com/pohcee/procy-server/server"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/cluster"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/peer"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	"github.com/pohcee/procy-server/server/storage/postgres/clientsessions"
@@ -36,6 +38,7 @@ type clusterProcess struct {
 	log        *logger.Logger
 	coord      cluster.Coordinator
 	clients    *pgclients.Store
+	registry   *clientsessions.Store
 	tracker    *peer.Tracker
 	dispatcher *peer.Dispatcher
 	auth       *peer.Auth
@@ -89,7 +92,7 @@ func newClusterProcess(cfg *chconfig.Config, db *sqlx.DB, coord cluster.Coordina
 		cfg:     cfg,
 		log:     logger.NewLogger("cluster-peer", cfg.Logging.LogOutput, cfg.Logging.LogLevel),
 		coord:   coord,
-		clients: pgclients.New(db, nil),
+		clients: pgclients.New(db, nil), registry: registry,
 	}
 	hasListener := cfg.Storage.Role != chconfig.StorageRoleAPI
 	if hasListener {
@@ -126,6 +129,10 @@ func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
 			Jobs:              b.Jobs,
 			// the change feed brings the tunnels too; refreshing at once answers the next request right
 			Refresh: repo.Refresh,
+			JustConnected: func(ctx context.Context, clientID string) bool {
+				c, err := repo.GetByID(ctx, clientID)
+				return err == nil && c != nil && justConnected(ctx, c, p.registry)
+			},
 		})
 	}
 	if p.auth != nil && b.HasClientListener {
@@ -144,6 +151,24 @@ func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
 		p.server = s
 	}
 	return nil
+}
+
+// renewals is the part of the session registry justConnected uses.
+type renewals interface {
+	SinceRenewal(ctx context.Context, clientID string, lease time.Duration) (ago time.Duration, found bool, err error)
+}
+
+// justConnected reports whether c, which can't be reached now, was connected until a moment ago. The
+// registry isn't asked about clients that are long offline, so a run on many of them stays fast.
+func justConnected(ctx context.Context, c *clientdata.Client, r renewals) bool {
+	if !c.IsConnected() && !c.DisconnectedWithin(dispatch.RecentlyConnected) {
+		return false
+	}
+	// No session: it ended just now; if c is still shown connected, the news is on its way. A session: its node
+	// stopped without ending it, some time after it last renewed it. That may be longer ago than c shows: the sweep
+	// marks such a client disconnected as of the time of the sweep.
+	ago, found, err := r.SinceRenewal(ctx, c.GetID(), peer.DefaultSessionLease)
+	return err != nil || !found || ago < dispatch.RecentlyConnected+peer.DefaultRenewInterval
 }
 
 func (p *clusterProcess) Start(ctx context.Context) error {

@@ -227,26 +227,14 @@ func (s *Service) Request(ctx context.Context, in Request, remoteIP string) erro
 	if err := s.audit(ctx, signupActor(addr, remoteIP), AuditApplicationSignup, AuditActionRequest, id, map[string]string{"organization": org}); err != nil {
 		return err
 	}
-	return s.send(ctx, addr, m)
+	err = s.send(ctx, addr, m)
+	if errors.Is(err, errMailNotSent) {
+		s.dontCount(ctx, row.ID, row.Status)
+	}
+	return err
 }
 
 func over(n, limit int) bool { return limit > 0 && n >= limit }
-
-// send mails m to a person who signs up (or an organization's administrators), with [signup] email_notice.
-func (s *Service) send(ctx context.Context, to string, m mail) error {
-	if n := s.o.Config.EmailNotice; n != "" {
-		m.body = strings.TrimRight(m.body, "\n") + "\n\n-- \n" + n + "\n"
-	}
-	return s.sendRaw(ctx, to, m)
-}
-
-func (s *Service) sendRaw(ctx context.Context, to string, m mail) error {
-	if err := s.o.Mailer.Send(ctx, to, m.subject, m.body); err != nil {
-		s.o.Log.Errorf("signup: send %q to %s: %v", m.subject, to, err)
-		return ErrMail
-	}
-	return nil
-}
 
 func (s *Service) audit(ctx context.Context, by operator.Actor, application, action, id string, request any) error {
 	return s.o.Store.Audit(ctx, AuditEntry{Time: s.now(), Actor: by, Application: application, Action: action, ID: id, Request: request})
@@ -300,7 +288,7 @@ func (s *Service) Verify(ctx context.Context, token, password, remoteIP string) 
 		if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionVerify, row.ID, nil); err != nil {
 			return nil, err
 		}
-		_ = s.send(ctx, row.Email, awaitingMail(row.OrgName))
+		s.sendInBackground(ctx, row.Email, s.withNotice(awaitingMail(row.OrgName)))
 		s.notifyOperators(ctx, row)
 		return &Result{Status: StatusAwaitingApproval, OrganizationName: row.OrgName, Username: row.Email}, nil
 	}
@@ -452,13 +440,13 @@ func (s *Service) List(ctx context.Context, status string, limit int) ([]Signup,
 	return out, nil
 }
 
-// notifyOperators mails [signup] notify_email that row waits for approval; a failure is only logged.
+// notifyOperators mails [signup] notify_email that row waits for approval, in the background; a failure is only logged.
 func (s *Service) notifyOperators(ctx context.Context, row *Signup) {
 	to := s.o.Config.NotifyEmail
 	if to == "" {
 		return
 	}
-	_ = s.sendRaw(ctx, to, notifyMail(s.o.Config.PublicURL, row, IsFreeMail(row.Domain)))
+	s.sendInBackground(ctx, to, notifyMail(s.o.Config.PublicURL, row, IsFreeMail(row.Domain)))
 }
 
 // RequestVerified is a signup whose email the caller proved (a Google sign-in, MethodGoogle): the checks of
@@ -501,7 +489,7 @@ func (s *Service) RequestVerified(ctx context.Context, email, organization, meth
 		return nil, err
 	}
 	if s.o.Config.RequireApproval {
-		_ = s.send(ctx, addr, awaitingMail(org))
+		s.sendInBackground(ctx, addr, s.withNotice(awaitingMail(org)))
 		s.notifyOperators(ctx, row)
 		return &Result{Status: StatusAwaitingApproval, OrganizationName: org, Username: addr}, nil
 	}
@@ -543,7 +531,7 @@ func (s *Service) Approve(ctx context.Context, by operator.Actor, id string) (*R
 	if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionApprove, id, map[string]string{"organization": res.Organization}); err != nil {
 		s.o.Log.Errorf("signup %s: audit: %v", id, err)
 	}
-	_ = s.send(ctx, row.Email, readyMail(s.o.Config.PublicURL, row.OrgName, res.Organization, row.Method))
+	s.sendInBackground(ctx, row.Email, s.withNotice(readyMail(s.o.Config.PublicURL, row.OrgName, res.Organization, row.Method)))
 	return res, nil
 }
 
@@ -564,7 +552,7 @@ func (s *Service) Deny(ctx context.Context, by operator.Actor, id, reason string
 		return err
 	}
 	if row.Status == StatusAwaitingApproval {
-		_ = s.send(ctx, row.Email, deniedMail(row.OrgName, reason))
+		s.sendInBackground(ctx, row.Email, s.withNotice(deniedMail(row.OrgName, reason)))
 	}
 	return nil
 }

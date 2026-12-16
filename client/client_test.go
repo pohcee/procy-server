@@ -526,3 +526,61 @@ func TestConnectionLoop(t *testing.T) {
 	assert.NoError(t, mainServer.WaitForStatus(true))
 	assert.NoError(t, fallbackServer.WaitForStatus(false))
 }
+
+// A server that takes the connection and then says nothing must not keep the client offline.
+func TestConnectGivesUpOnASilentServer(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := upgrader.Upgrade(w, r, nil); err == nil {
+			_, _, _ = c.ReadMessage() // the client's version; no answer
+			_, _, _ = c.ReadMessage() // until the client hangs up
+			c.Close()
+		}
+	}))
+	defer ts.Close()
+	c := connectingClient(t, ts.URL)
+	c.sshConfig.Timeout = 300 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.connect(c.configHolder.Client.Server)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("still waiting for the server")
+	}
+}
+
+// The time limit is for the handshake only: the connection lives on after it.
+func TestConnectionOutlivesTheHandshakeLimit(t *testing.T) {
+	server, err := newMockServer()
+	require.NoError(t, err)
+	ts := httptest.NewServer(server)
+	defer ts.Close()
+	c := connectingClient(t, ts.URL)
+	c.sshConfig.Timeout = 2 * time.Second
+
+	conn, err := c.connect(c.configHolder.Client.Server)
+	require.NoError(t, err)
+	defer conn.Connection.Close()
+	time.Sleep(2500 * time.Millisecond)
+	ok, _, err := conn.Connection.SendRequest("new_connection", true, nil)
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
+func connectingClient(t *testing.T, server string) *Client {
+	t.Helper()
+	config := ClientConfigHolder{Config: &clientconfig.Config{
+		Client:         clientconfig.ClientConfig{Server: server, DataDir: t.TempDir()},
+		Connection:     clientconfig.ConnectionConfig{KeepAlive: time.Second, MaxRetryInterval: time.Second},
+		RemoteCommands: clientconfig.CommandsConfig{Order: allowDenyOrder},
+	}}
+	require.NoError(t, config.ParseAndValidate(true))
+	c, err := NewClient(&config, test.NewFileAPIMock())
+	require.NoError(t, err)
+	return c
+}

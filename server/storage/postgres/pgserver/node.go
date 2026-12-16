@@ -34,7 +34,12 @@ func Open(ctx context.Context, cfg *chconfig.Config) (*sqlx.DB, error) {
 	if !cfg.Storage.IsPostgres() {
 		return nil, errors.New(`pgserver: [storage] backend is not "postgres"`)
 	}
-	return postgres.Open(ctx, cfg.Storage.DSN)
+	db, err := postgres.Open(ctx, cfg.Storage.DSN)
+	if err != nil {
+		return nil, err
+	}
+	postgres.Limit(db, cfg.Storage.MaxOpenConns)
+	return db, nil
 }
 
 // OpenOwner connects to the Postgres database of a node as the schema owner, for migrating it and adding tenants:

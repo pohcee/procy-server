@@ -2,6 +2,7 @@ package rmailer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 )
 
+// Mailer sends a mail, once. A failure that is a *NotSentError may be repeated.
 type Mailer interface {
 	Send(ctx context.Context, to []string, subject string, contentType ContentType, body string) error
 }
@@ -50,6 +52,9 @@ const (
 	AuthTypeUserPass AuthType = "user-pass"
 )
 
+// errNonResponsive: too many sends are hanging already, so this one isn't started.
+var errNonResponsive = &NotSentError{err: errors.New("smtp server non-responsive")}
+
 type rMailer struct {
 	config    Config
 	doomQueue chan struct{}
@@ -63,16 +68,18 @@ func (rm rMailer) Send(ctx context.Context, to []string, subject string, content
 		return fmt.Errorf("invalid content type: %v", err)
 	}
 
-	mailerOut := rm.enqueueSend(ctx, to, subject, contentType, body)
-
-	if len(rm.doomQueue) >= MaxHangingMailSends {
-		return fmt.Errorf("smtp server non-responsive")
+	select {
+	case rm.doomQueue <- struct{}{}:
+	default:
+		return errNonResponsive
 	}
+	mailerOut := rm.startSend(ctx, to, subject, contentType, body)
 
 	select {
 	case <-ctx.Done():
 		select {
 		case <-time.After(time.Millisecond):
+			// it goes on, and may still succeed
 			return fmt.Errorf("timeout sending mail")
 		case err := <-mailerOut:
 			return err
@@ -97,24 +104,37 @@ func (rm rMailer) send(ctx context.Context, to []string, subject string, content
 	m.Subject(subject)
 	m.SetBodyString(mail.ContentType(contentType), body)
 
-	client, err := rm.buildClient()
+	client, err := rm.buildClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create mail client: %s", err)
 	}
 
 	rm.l.Debugf("dialing and sending mail message")
-	if err := client.DialAndSendWithContext(ctx, m); err != nil {
-		return fmt.Errorf("failed to send mail: %s", err)
+	err = client.DialAndSendWithContext(ctx, m)
+	if err != nil && m.IsDelivered() {
+		// the server accepted the mail; only the goodbye failed
+		rm.l.Debugf("mail sent, but closing the connection failed: %v", err)
+		err = nil
+	}
+	if err != nil {
+		return failed(ctx, fmt.Errorf("failed to send mail: %w", err))
 	}
 
 	rm.l.Debugf("sent smtp message: %v", m)
 	return nil
 }
 
-func (rm rMailer) buildClient() (*mail.Client, error) {
+func (rm rMailer) buildClient(ctx context.Context) (*mail.Client, error) {
 
 	options := []mail.Option{
 		mail.WithHELO(rm.config.Domain),
+	}
+
+	// a server that doesn't answer is given up a little before ctx ends, so it is known how far the mail got
+	if deadline, ok := ctx.Deadline(); ok {
+		if wait := time.Until(deadline) * 9 / 10; wait > 0 && wait < mail.DefaultTimeout {
+			options = append(options, mail.WithTimeout(wait))
+		}
 	}
 
 	// as [smtp] documents it and its startup check (chconfig.SMTPConfig.Validate) connects: secure = true is implicit
@@ -123,6 +143,11 @@ func (rm rMailer) buildClient() (*mail.Client, error) {
 		options = append(options, mail.WithSSL(), mail.WithTLSPolicy(mail.TLSMandatory))
 	} else {
 		options = append(options, mail.WithTLSPolicy(mail.TLSOpportunistic))
+	}
+
+	// PLAIN, as the startup check; it is refused without TLS, except to this computer
+	if u := rm.config.AuthUserPass; rm.config.AuthType == AuthTypeUserPass && (u.User != "" || u.Pass != "") {
+		options = append(options, mail.WithSMTPAuth(mail.SMTPAuthPlain), mail.WithUsername(u.User), mail.WithPassword(u.Pass))
 	}
 
 	if rm.config.NoNoop {
@@ -141,13 +166,13 @@ func (rm rMailer) buildClient() (*mail.Client, error) {
 	return client, err
 }
 
-func (rm rMailer) enqueueSend(ctx context.Context, to []string, subject string, contentType ContentType, body string) chan error {
+// startSend sends the mail on another goroutine, which holds a slot of doomQueue (taken by the caller) until it is done.
+func (rm rMailer) startSend(ctx context.Context, to []string, subject string, contentType ContentType, body string) chan error {
 	done := make(chan error, 1)
 	go func() {
-		rm.doomQueue <- struct{}{}
+		defer func() { <-rm.doomQueue }()
 		done <- rm.send(ctx, to, subject, contentType, body)
 		close(done)
-		<-rm.doomQueue
 	}()
 
 	return done

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/pohcee/procy-server/server/cluster"
+	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -152,4 +153,49 @@ func TestRunPeriodicRetriesTenantWhoseLeaseFailed(t *testing.T) {
 	c.setTenants("a", "b")
 	assert.Eventually(t, func() bool { return len(r.got()) == 2 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, []tenant.ID{"a", "b"}, r.got())
+}
+
+// A tenant whose built-ins could not be synced is tried again at the next refreshes, but not forever.
+func TestFollowNewTenantsTriesFailedTenantsAgain(t *testing.T) {
+	defer func(d time.Duration) { tenantRefreshInterval = d }(tenantRefreshInterval)
+	tenantRefreshInterval = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	runs := map[tenant.ID]int{}
+	fn := func(ctx context.Context) error {
+		tid, _ := tenant.FromContext(ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		runs[tid]++
+		if tid == "broken" || tid == "flaky" && runs[tid] < 3 {
+			return errors.New("database down")
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		followNewTenants(ctx, &fakeCluster{tenants: []tenant.ID{"ok", "flaky", "broken"}}, logger.NewLogger("t", logger.LogOutput{}, logger.LogLevelError), "library-builtins/1", time.Minute, fn, nil)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	<-done
+	assert.Equal(t, map[tenant.ID]int{"ok": 1, "flaky": 3, "broken": maxTenantTries}, runs)
+}
+
+// openLibrary doesn't report a tenant as synced whose built-ins could not be stored.
+func TestOpenLibraryReportsOnlySyncedTenants(t *testing.T) {
+	c := &fakeCluster{tenants: []tenant.ID{"a"}}
+	log := logger.NewLogger("t", logger.LogOutput{}, logger.LogLevelError)
+	_, synced, err := openLibrary(context.Background(), brokenLibrary{}, log, c, true)
+	assert.NoError(t, err)
+	assert.NotNil(t, synced)
+	assert.Empty(t, synced)
+}
+
+// brokenLibrary is a library whose database is down.
+type brokenLibrary struct{ library.Repository }
+
+func (brokenLibrary) ByBuiltinKey(context.Context, string) (*library.Entry, error) {
+	return nil, errors.New("database down")
 }

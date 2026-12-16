@@ -121,7 +121,7 @@ on the device or as a remote command. The easiest way is the built-in library en
 By hand on Linux:
 
 ```shell
-curl -fsS https://procy.sh/pairing/update -o rport-update.sh && sudo sh rport-update.sh -n -m
+curl -fsSL https://procy.sh/pairing/update -o rport-update.sh && sudo sh rport-update.sh -n -m
 ```
 
 On Windows:
@@ -140,7 +140,8 @@ the update script installs), whichever is newer. The server reads that file ever
 The update is supervised, so a failed update doesn't leave a device unreachable:
 
 1. The script downloads the latest client, checks it against `SHA256SUMS`, and backs up the current program and
-   `rport.conf`.
+   `rport.conf`. Downloads that fail because of the connection or a temporary server error are tried again, for up to
+   100 seconds in all. A missing file or a wrong checksum ends the update at once; the client keeps running unchanged.
 2. A supervisor, started separately from the client (a `systemd-run` unit on Linux, a task running as SYSTEM on
    Windows), stops the client, installs the new version and starts it again.
 3. The new client must connect to the server within 120 seconds and keep running for 20 more. If it doesn't, the
