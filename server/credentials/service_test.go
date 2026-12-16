@@ -525,11 +525,22 @@ func TestSSHUsername(t *testing.T) {
 	f.legacy("c2", "ssh-user", "secret-account", "ops")
 	want("c2", "", "")
 
+	// a Windows device needs no SSH credential: its RDP account is an account of the machine
+	elsewhere := credentials.Input{Type: credentials.TypeRDP, Username: "other"}
+	elsewhere.Settings.Host = "10.0.0.5"
+	f.create("c3", elsewhere)
+	want("c3", "", "")
+	f.create("c3", credentials.Input{Type: credentials.TypeRDP, Username: "jane", Domain: "CORP"})
+	want("c3", "", "")
+	f.create("c3", rdp)
+	want("c3", "Administrator", "credential")
+
 	// a locked vault says so instead of "none"; a credential needs no vault
 	require.NoError(t, f.vault.Lock(ctxA))
 	_, _, err := f.SSHUsername(ctxA, "c2", bob)
 	assert.Equal(t, vault.ErrLocked, err)
 	want("c1", "ubuntu", "credential")
+	want("c3", "Administrator", "credential")
 }
 
 func TestLegacy(t *testing.T) {

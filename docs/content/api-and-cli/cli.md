@@ -46,8 +46,9 @@ reuses) an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/) to the dev
 current public IP address and closed after 5 idle minutes. Your SSH client then connects through it.
 
 The SSH username comes from the device's default SSH [credential](/docs/remote-access/terminal/#credentials); add one on
-the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used. Only the username is read:
-authenticate to SSH as usual, for example with your SSH key.
+the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used, then the username of its RDP
+credential: a Windows device needs no SSH credential. Only the username is read: authenticate to SSH as usual, for
+example with your SSH key.
 
 ## Commands
 
@@ -139,11 +140,12 @@ port (default `22`):
 $ procy-tunnel client-01
 admin|usc1-1.connect.procy.sh|20417
 $ procy-tunnel client-01 3389
-admin|usc1-1.connect.procy.sh|20533
+|usc1-1.connect.procy.sh|20533
 ```
 
-The output is `<ssh-user>|<host>|<port>`. Give a third argument to forward through the device to another host on its
-network instead; the output is then `<host>|<port>` and the tunnel closes after 60 idle minutes:
+The output is `<ssh-user>|<host>|<port>`; for a remote desktop (port 3389) no SSH username is needed and it is empty.
+Give a third argument to forward through the device to another host on its network instead; the output is then
+`<host>|<port>` and the tunnel closes after 60 idle minutes:
 
 ```text
 $ procy-tunnel client-01 80 192.168.1.50
@@ -176,4 +178,4 @@ procy credentials client-01
 * **Rate limited (HTTP 429):** too many failed attempts; wait before trying again.
 * **Unable to find exact match for client:** the name matches no device, or several. Check with `procy-clients`.
 * **Client is not connected:** the device is offline.
-* **No SSH username for the device:** add an SSH credential on the device's Meta-data tab.
+* **No SSH username for the device:** add an SSH credential, or on Windows an RDP one, on the device's Meta-data tab.

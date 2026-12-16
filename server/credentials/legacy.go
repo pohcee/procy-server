@@ -42,8 +42,9 @@ func (s *Service) Legacy(ctx context.Context, clientID string, u User, withPassw
 }
 
 // SSHUsername returns who to sign in as on the device itself with ssh, and where that comes from: the first SSH
-// credential for the device itself that u may use (SourceCredential), the ssh-user entry (SourceLegacy), or "" for
-// both when neither exists.
+// credential for the device itself that u may use (SourceCredential), the ssh-user entry (SourceLegacy), the first RDP
+// credential (SourceCredential), or "" for both when there is none. An RDP account is an account of the machine, so a
+// Windows device needs no SSH credential beside it. One of a domain is left out: ssh would need the domain in the name.
 func (s *Service) SSHUsername(ctx context.Context, clientID string, u User) (username, source string, err error) {
 	creds, err := s.List(ctx, clientID, u)
 	if err != nil {
@@ -55,10 +56,15 @@ func (s *Service) SSHUsername(ctx context.Context, clientID string, u User) (use
 		}
 	}
 	username, _, found, err := s.Legacy(ctx, clientID, u, false)
-	if err != nil || !found {
-		return "", "", err
+	if found && err == nil {
+		return username, SourceLegacy, nil
 	}
-	return username, SourceLegacy, nil
+	for _, c := range creds {
+		if host, _ := c.Address(); c.Type == TypeRDP && host == DeviceHost && c.Username != "" && c.Domain == "" {
+			return c.Username, SourceCredential, nil
+		}
+	}
+	return "", "", err
 }
 
 // SkipReason is why ConvertLegacy left a device alone.
