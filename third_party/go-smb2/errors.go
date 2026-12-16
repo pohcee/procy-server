@@ -60,3 +60,6 @@ func isFileDeleted(err error) bool {
 	return errors.Is(err, os.ErrNotExist) ||
 		(errors.As(err, &re) && re.Code == uint32(erref.STATUS_DELETE_PENDING))
 }
+
+// ErrInsecure happens when signing is required and the server doesn't do it.
+var ErrInsecure = errors.New("the server doesn't sign its answers")

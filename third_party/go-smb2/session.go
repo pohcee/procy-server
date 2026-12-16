@@ -18,6 +18,15 @@ import (
 	"github.com/cloudsoda/go-smb2/internal/smb2"
 )
 
+// checkFlags refuses an answer to a sign-in that takes us for a guest or for nobody: such a session has no key, so nothing
+// in it can be signed or verified.
+func (conn *conn) checkFlags(sessionFlags uint16) error {
+	if conn.requireSigning && sessionFlags&(smb2.SMB2_SESSION_FLAG_IS_GUEST|smb2.SMB2_SESSION_FLAG_IS_NULL) != 0 {
+		return fmt.Errorf("%w: it has signed us in as a guest", ErrInsecure)
+	}
+	return nil
+}
+
 func sessionSetup(ctx context.Context, conn *conn, i Initiator) (*session, error) {
 	spnego := newSpnegoClient([]Initiator{i})
 
@@ -71,13 +80,8 @@ func sessionSetup(ctx context.Context, conn *conn, i Initiator) (*session, error
 	}
 
 	sessionFlags := r.SessionFlags()
-	if conn.requireSigning {
-		if sessionFlags&smb2.SMB2_SESSION_FLAG_IS_GUEST != 0 {
-			return nil, &InvalidResponseError{"guest account doesn't support signing"}
-		}
-		if sessionFlags&smb2.SMB2_SESSION_FLAG_IS_NULL != 0 {
-			return nil, &InvalidResponseError{"anonymous account doesn't support signing"}
-		}
+	if err := conn.checkFlags(sessionFlags); err != nil {
+		return nil, err
 	}
 
 	s := &session{
@@ -251,6 +255,10 @@ func sessionSetup(ctx context.Context, conn *conn, i Initiator) (*session, error
 		}
 	}
 
+	// Anybody in the middle can write this answer, as it comes before the keys are used.
+	if err := conn.checkFlags(r.SessionFlags()); err != nil {
+		return nil, err
+	}
 	s.sessionFlags = r.SessionFlags()
 
 	// now, allow access from receiver

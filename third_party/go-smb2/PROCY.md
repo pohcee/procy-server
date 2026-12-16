@@ -1,0 +1,13 @@
+# Changes to go-smb2 for Procy
+
+A copy of [cloudsoda/go-smb2](https://github.com/cloudsoda/go-smb2) at `95be04a983b8` (BSD license, see `LICENSE`). The
+first commit of this directory is the unmodified copy; each change below is a commit of its own, with a test that fails
+without it. `git log -- third_party/go-smb2` shows them.
+
+Procy speaks SMB through a device that could be hijacked. So that device must not be able to read or change files, or to
+harm the server that this runs in.
+
+| Change | Test |
+|---|---|
+| `smbtest`: a server for tests, which signs and encrypts, and can be made to lie | |
+| A guest or anonymous session is refused in the last answer to a sign-in too, if signing is required (`ErrInsecure`). Before, whoever wrote that answer turned signing off. | `guest_test.go` |
