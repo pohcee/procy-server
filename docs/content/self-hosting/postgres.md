@@ -338,7 +338,8 @@ send a user's requests to the same one (session affinity) for:
 
 * **Caches.** Each node caches clients and API sessions. A change on one node reaches the others within about a second
   through a change feed in the database (`NOTIFY` plus polling). A session revoked on one node (logout, password
-  change, deleted user) is refused by the others.
+  change, deleted user) is refused by the others. A node that can't read a changed client or schedule tries again every
+  few seconds until it can.
 * **Background work.** Clean-ups, library pruning, metering roll-ups and billing jobs run on one node at a time: a node
   takes a lease in the database and renews it; when it stops, another takes over within about one and a half
   intervals.

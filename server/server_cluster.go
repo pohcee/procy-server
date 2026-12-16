@@ -3,11 +3,11 @@ package chserver
 import (
 	"context"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/session"
-	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/cluster"
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/vault"
@@ -55,14 +55,30 @@ func (s *Server) runClusterNotificationsCleanup(ctx context.Context) {
 	go runPeriodic(ctx, s.cluster, s.Logger.Fork("notifications cleaner"), "notifications-cleanup", task, s.config.Notifications.CleanupInterval)
 }
 
-// cacheWatcher keeps what this node caches in step with the changes every node makes (the change feed).
+// cacheWatcher keeps what this node caches in step with the changes every node makes (the change feed). A refresh
+// that fails is tried again (refreshFailedAgain): the feed doesn't report the change a second time.
 type cacheWatcher struct {
 	log       *logger.Logger
 	cluster   cluster.Coordinator
-	clients   *clients.ClientRepository
+	clients   clientRefresher
 	sessions  *session.Cache
-	schedules *schedule.Manager
+	schedules scheduleReloader
 	vaultKeys vault.KeyProvider
+
+	failed     failedRefreshes
+	startAgain sync.Once
+}
+
+// clientRefresher is the cache of clients (clients.ClientRepository).
+type clientRefresher interface {
+	Refresh(ctx context.Context, id string) error
+	Reload(ctx context.Context) error
+}
+
+// scheduleReloader holds the running schedules (schedule.Manager).
+type scheduleReloader interface {
+	Reload(ctx context.Context, id string) error
+	Load(ctx context.Context) error
 }
 
 // keyForgetter is a vault key provider that caches keys (vaultkms.Provider).
@@ -79,9 +95,13 @@ func (s *Server) watchCluster() {
 	w := &cacheWatcher{
 		log:       s.Logger.Fork("cluster"),
 		cluster:   s.cluster,
-		clients:   s.clientService.GetRepo(),
-		schedules: s.scheduleManager,
 		vaultKeys: s.vaultKeys,
+	}
+	if repo := s.clientService.GetRepo(); repo != nil {
+		w.clients = repo
+	}
+	if s.scheduleManager != nil {
+		w.schedules = s.scheduleManager
 	}
 	if s.apiListener != nil {
 		w.sessions = s.apiListener.apiSessions
@@ -121,63 +141,70 @@ func reverse(cs []cluster.Change) {
 }
 
 func (w *cacheWatcher) OnChanges(ctx context.Context, changes []cluster.Change) {
+	failing := false
 	for _, c := range ordered(changes) {
-		tctx := tenant.WithID(ctx, c.Tenant)
-		var err error
 		switch c.Entity {
-		case cluster.EntityClients:
-			if w.clients != nil {
-				err = w.clients.Refresh(tctx, c.Key)
+		case cluster.EntityClients, cluster.EntitySchedules:
+			k := refreshKey{entity: c.Entity, tenant: c.Tenant, key: c.Key}
+			w.failed.changed(k)
+			if failing {
+				// the database may be away: don't make the feed (session revocations) wait for every one
+				w.again(ctx, k, 0)
+				continue
+			}
+			if err := w.refresh(ctx, k); err != nil {
+				failing = true
+				w.log.Errorf("change of %s %q in tenant %s: %v; trying again", c.Entity, c.Key, c.Tenant, err)
+				w.again(ctx, k, 1)
 			}
 		case cluster.EntityAPISessions:
 			if c.Op != cluster.OpDelete || w.sessions == nil {
 				continue
 			}
-			id, perr := strconv.ParseInt(c.Key, 10, 64)
-			if perr != nil {
-				err = perr
-				break
+			id, err := strconv.ParseInt(c.Key, 10, 64)
+			if err != nil {
+				w.log.Errorf("change of %s %q in tenant %s: %v", c.Entity, c.Key, c.Tenant, err)
+				continue
 			}
 			w.sessions.Forget(c.Tenant, id)
-		case cluster.EntitySchedules:
-			if w.schedules != nil {
-				err = w.schedules.Reload(tctx, c.Key)
-			}
 		case cluster.EntityVaultWrappedKeys:
 			if f, ok := w.vaultKeys.(keyForgetter); ok {
 				f.Forget(c.Tenant)
 			}
 		}
-		if err != nil {
-			w.log.Errorf("change of %s %q in tenant %s: %v", c.Entity, c.Key, c.Tenant, err)
-		}
 	}
 }
 
 func (w *cacheWatcher) OnReset(ctx context.Context) {
-	if w.clients != nil {
-		if err := w.clients.Reload(ctx); err != nil {
-			w.log.Errorf("reload clients: %v", err)
-		}
-	}
 	if w.sessions != nil {
 		w.sessions.ForgetAll()
 	}
 	if f, ok := w.vaultKeys.(keyForgetter); ok {
 		f.ForgetAll()
 	}
-	if w.schedules == nil {
-		return
-	}
-	tenants, err := w.cluster.Tenants(ctx)
-	if err != nil {
-		w.log.Errorf("reload schedules: %v", err)
-		return
-	}
-	for _, tid := range tenants {
-		// schedules deleted meanwhile stay in the cron, but their runs find nothing and do nothing
-		if err := w.schedules.Load(tenant.WithID(ctx, tid)); err != nil {
-			w.log.Errorf("reload schedules of tenant %s: %v", tid, err)
+	for _, entity := range []string{cluster.EntityClients, cluster.EntitySchedules} {
+		all := refreshKey{entity: entity}
+		w.failed.changed(all)
+		if err := w.refresh(ctx, all); err != nil {
+			w.log.Errorf("reload %s: %v; trying again", entity, err)
+			w.again(ctx, all, 1)
 		}
 	}
+}
+
+// reloadSchedules loads the schedules of every active tenant; a tenant whose schedules can't be loaded is tried again
+// on its own.
+func (w *cacheWatcher) reloadSchedules(ctx context.Context) error {
+	tenants, err := w.cluster.Tenants(ctx)
+	if err != nil {
+		return err
+	}
+	for _, tid := range tenants {
+		k := refreshKey{entity: cluster.EntitySchedules, tenant: tid}
+		if err := w.refresh(ctx, k); err != nil {
+			w.log.Errorf("reload schedules of tenant %s: %v; trying again", tid, err)
+			w.again(ctx, k, 1)
+		}
+	}
+	return nil
 }
