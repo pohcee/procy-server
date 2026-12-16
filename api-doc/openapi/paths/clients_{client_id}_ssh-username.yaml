@@ -4,7 +4,8 @@ get:
   summary: Who to sign in to a client as with SSH
   description: |-
     The username of the first SSH credential for the client itself that you may use, the default first. Without one, the value
-    of the vault entry `ssh-user` of the client, if you are in its group.
+    of the vault entry `ssh-user` of the client, if you are in its group. Without that one too, the username of the first RDP
+    credential for the client itself (not one of a domain), so a Windows client needs no SSH credential.
 
     Needs the `tunnels` or the `vault` permission, and access to the client.
   operationId: ClientSSHUsernameGet
@@ -55,7 +56,7 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: The client has no SSH credential and the vault with its `ssh-user` entry is locked
+      description: The client has no SSH or RDP credential and the vault with its `ssh-user` entry is locked
       content:
         application/json:
           schema:
