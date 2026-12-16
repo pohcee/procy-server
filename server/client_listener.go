@@ -423,8 +423,14 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 	conn := chshare.NewWebSocketConn(wsConn)
 	// perform SSH handshake on net.Conn
 	clog.Debugf("SSH Handshaking...")
+	// a client that stops answering here would keep one of the few places for handshakes
+	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	sshConn, chans, reqs, err = ssh.NewServerConn(conn, cl.sshConfig)
+	if err == nil {
+		err = conn.SetDeadline(time.Time{})
+	}
 	if err != nil {
+		_ = conn.Close()
 		if strings.Contains(err.Error(), "unexpected EOF") {
 			clog.Debugf("Failed to handshake (client closed connection? - %s) from %s", err, conn.RemoteAddr().String())
 		} else {
@@ -436,6 +442,9 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 
 	return sshConn, chans, reqs, clog, err
 }
+
+// handshakeTimeout is for the SSH handshake with a client that connects, with the check of its login.
+const handshakeTimeout = 30 * time.Second
 
 // errNoConnectionRequest: the client sent no connection request (it closed the connection first, or took too long).
 var errNoConnectionRequest = errors.New("no connection request")
