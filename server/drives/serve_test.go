@@ -40,6 +40,7 @@ type computer struct {
 	leave func()
 	done  chan error
 	stats drives.Stats
+	moved atomic.Int64 // over the connection to the device
 	store *drivestest.Memory
 
 	mu      sync.Mutex
@@ -72,7 +73,7 @@ func start(t *testing.T, readOnly bool) *computer {
 	t.Cleanup(c.leave)
 	go func() {
 		c.done <- drives.Serve(context.Background(), c, c.store, drives.Options{
-			ReadOnly: readOnly, Stats: &c.stats,
+			ReadOnly: readOnly, Stats: &c.stats, Moved: c.moved.Load,
 			Changed: func(ch drives.Change) { c.mu.Lock(); c.changes = append(c.changes, ch); c.mu.Unlock() },
 			Failed:  func(op string, _ error) { c.mu.Lock(); c.failed = append(c.failed, op); c.mu.Unlock() },
 		})
@@ -613,7 +614,7 @@ func TestSlowLine(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			c := start(t, false)
 			var l line
-			c.store.OnRead = func(_ string, _ int64, n int) error { l.pass(n, speed); return nil }
+			c.store.OnRead = func(_ string, _ int64, n int) error { l.pass(n, speed); c.moved.Add(int64(n)); return nil }
 			c.store.Put("f", make([]byte, size), 1)
 			for id := range uint32(files) {
 				c.ask(id, `{"op":"read","path":"f"}`)
