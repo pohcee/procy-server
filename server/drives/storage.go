@@ -43,10 +43,13 @@ type Storage interface {
 	Stat(ctx context.Context, path string) (Entry, error)
 	// Open opens a file for reading. The Entry is that of the opened file.
 	Open(ctx context.Context, path string) (File, Entry, error)
-	// Create begins to replace or add a file of size bytes. Nothing is visible under path before Commit, unless the old
-	// file would lose its owner or permissions that way: then it is rewritten in place, with other writers kept out. It
-	// fails with CodeChanged if expect isn't met.
-	Create(ctx context.Context, path string, size int64, expect *Expect) (Writer, error)
+	// Create begins to replace or add a file of size bytes, which gets the modification time mtime (0: the time of
+	// Commit). Nothing is visible under path before Commit, unless the old file would lose its owner or permissions that
+	// way: then it is rewritten in place, with other writers kept out. It fails with CodeChanged if expect isn't met.
+	//
+	// A file that is rewritten in place has the time mtime from the start where the protocol allows it, and at least
+	// after Abort. That is how the computer tells a file that it damaged itself from one that somebody else changed.
+	Create(ctx context.Context, path string, size, mtime int64, expect *Expect) (Writer, error)
 	Mkdir(ctx context.Context, path string) error
 	// Remove deletes a file or link, or with dir an empty folder.
 	Remove(ctx context.Context, path string, dir bool) error
@@ -73,9 +76,9 @@ type File interface {
 // once. One of Commit and Abort ends it.
 type Writer interface {
 	io.WriterAt
-	// Commit completes the file, gives it the modification time mtime unless that is 0, and returns what it is like then.
-	// It checks once more that the file there is as expected. After an error the Writer is over, as after Abort.
-	Commit(ctx context.Context, mtime int64) (Entry, error)
+	// Commit completes the file and returns what it is like then. It checks once more that the file there is as
+	// expected. After an error the Writer is over, as after Abort.
+	Commit(ctx context.Context) (Entry, error)
 	// Abort leaves the old file as it was. Where that isn't possible, the error is an *Error with CodeIncomplete.
 	Abort() error
 }
