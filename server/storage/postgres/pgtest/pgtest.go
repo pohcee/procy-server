@@ -148,7 +148,9 @@ func ensureAppRoleAt(adminURL string) error {
 		return err
 	}
 	defer db.Close()
+	// The tests of several packages may share the server and get here at the same moment: one after the other.
 	_, err = db.ExecContext(ctx, `DO $$ BEGIN
+		PERFORM pg_advisory_xact_lock(hashtext('rport/pgtest-roles'));
 		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '`+AppRole+`') THEN
 			CREATE ROLE `+AppRole+` LOGIN PASSWORD '`+appPassword+`' NOSUPERUSER NOBYPASSRLS;
 		END IF;
