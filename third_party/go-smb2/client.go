@@ -1591,7 +1591,7 @@ func (f *File) stat() (os.FileInfo, error) {
 		FileInfoClass:         smb2.FileAllInformation,
 		AdditionalInformation: 0,
 		Flags:                 0,
-		OutputBufferLength:    uint32(f.maxTransactSize()),
+		OutputBufferLength:    uint32(min(f.maxTransactSize(), singleCreditMaxPayloadSize)), // a name is shorter
 	}
 
 	infoBytes, err := f.queryInfo(req)
@@ -2154,10 +2154,11 @@ func (f *File) ioctl(req *smb2.IoctlRequest) (output []byte, err error) {
 		return nil, &InternalError{fmt.Sprintf("payload size %d exceeds max transact size %d", payloadSize, f.maxTransactSize())}
 	}
 
-	req.CreditCharge, _, err = f.fs.borrowCredits(payloadSize)
+	req.CreditCharge, payloadSize, err = f.borrowFor(payloadSize, f.encodeSize(req.Input)+int(req.OutputCount))
 	if err != nil {
 		return nil, err
 	}
+	req.MaxOutputResponse = min(req.MaxOutputResponse, uint32(payloadSize))
 
 	req.FileId = f.fd
 
@@ -2194,10 +2195,11 @@ func (f *File) readdir(pattern string) (fi []os.FileInfo, err error) {
 		return nil, &InternalError{fmt.Sprintf("payload size %d exceeds max transact size %d", payloadSize, f.maxTransactSize())}
 	}
 
-	req.CreditCharge, _, err = f.fs.borrowCredits(payloadSize)
+	req.CreditCharge, payloadSize, err = f.borrowFor(payloadSize, 0)
 	if err != nil {
 		return nil, err
 	}
+	req.OutputBufferLength = min(req.OutputBufferLength, uint32(payloadSize))
 
 	req.FileId = f.fd
 
@@ -2248,6 +2250,18 @@ func (f *File) readdir(pattern string) (fi []os.FileInfo, err error) {
 	}
 }
 
+// borrowFor borrows credits for an answer of want bytes, or for a smaller one if there aren't enough just now, as many
+// requests are under way. The request must then ask for no more than granted: a server refuses one that wasn't paid for
+// with "invalid parameter" (MS-SMB2 3.3.5.2.5). It is an error if there isn't enough for the need bytes that are sent.
+func (f *File) borrowFor(want, need int) (creditCharge uint16, granted int, err error) {
+	creditCharge, granted, err = f.fs.borrowCredits(want)
+	if err == nil && granted < need {
+		f.fs.refundCredits(creditCharge)
+		err = &InternalError{"insufficient credits"}
+	}
+	return creditCharge, granted, err
+}
+
 func (f *File) queryInfo(req *smb2.QueryInfoRequest) (infoBytes []byte, err error) {
 	payloadSize := max(f.encodeSize(req.Input), int(req.OutputBufferLength))
 
@@ -2255,10 +2269,11 @@ func (f *File) queryInfo(req *smb2.QueryInfoRequest) (infoBytes []byte, err erro
 		return nil, &InternalError{fmt.Sprintf("payload size %d exceeds max transact size %d", payloadSize, f.maxTransactSize())}
 	}
 
-	req.CreditCharge, _, err = f.fs.borrowCredits(payloadSize)
+	req.CreditCharge, payloadSize, err = f.borrowFor(payloadSize, f.encodeSize(req.Input))
 	if err != nil {
 		return nil, err
 	}
+	req.OutputBufferLength = min(req.OutputBufferLength, uint32(payloadSize))
 
 	req.FileId = f.fd
 
@@ -2345,7 +2360,7 @@ func (f *File) setInfo(req *smb2.SetInfoRequest) (err error) {
 		return &InternalError{fmt.Sprintf("payload size %d exceeds max transact size %d", payloadSize, f.maxTransactSize())}
 	}
 
-	req.CreditCharge, _, err = f.fs.borrowCredits(payloadSize)
+	req.CreditCharge, _, err = f.borrowFor(payloadSize, payloadSize)
 	if err != nil {
 		return err
 	}
