@@ -14,6 +14,10 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 )
 
+// MaxRequestSize is the largest request sent between the server and a client. The SSH library carries at most 256 KiB
+// in one message, its names and lengths included, and a larger one ends the connection.
+const MaxRequestSize = 240 * 1024
+
 type TimeoutError struct {
 	error
 }
@@ -52,6 +56,10 @@ func SendRequestAndGetResponse(conn ssh.Conn, reqType string, req, successRespDe
 	reqBytes, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("failed to encode request %T: %v", req, err)
+	}
+
+	if len(reqBytes) > MaxRequestSize {
+		return NewClientError(fmt.Errorf("the request is too large for the client: %d bytes, at most %d", len(reqBytes), MaxRequestSize))
 	}
 
 	ok, respBytes, err := conn.SendRequest(reqType, true, reqBytes)

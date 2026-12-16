@@ -176,9 +176,12 @@ The `[remote-commands]` section:
   ## Which list is applied first.
   order = ['allow', 'deny']
 
-  ## The most output sent back, for stdout and stderr each, in bytes (default 4 MB).
+  ## The most output read, for stdout and stderr each, in bytes (default 4 MB).
   send_back_limit = 4194304
 ```
+
+The stored result of a command is at most about 240 KB, whatever `send_back_limit` is: longer output is cut, and the
+result says so. To get more, write the output to a file and download the file.
 
 `order` works like this:
 

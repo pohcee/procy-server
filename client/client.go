@@ -685,7 +685,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			resp, err = checkPort(r.Payload)
 			// fall through for err and resp handling
 		case comm.RequestTypeRunCmd:
-			resp, err = c.HandleRunCmdRequest(ctx, r.Payload)
+			resp, err = c.HandleRunCmdRequest(ctx, sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
 		case comm.RequestTypeRefreshUpdatesStatus:
 			c.updates.Refresh()

@@ -117,8 +117,11 @@ func (d *Local) tunnel(ctx context.Context, clientID, tunnelID string) (*clientd
 }
 
 func (d *Local) RunJob(ctx context.Context, clientID string, job *models.Job) (*comm.RunCmdResponse, error) {
-	_, conn, err := d.client(ctx, clientID)
+	client, conn, err := d.client(ctx, clientID)
 	if err != nil {
+		return nil, err
+	}
+	if err := client.WaitSettled(ctx); err != nil {
 		return nil, err
 	}
 	resp := &comm.RunCmdResponse{}

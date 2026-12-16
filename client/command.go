@@ -30,7 +30,8 @@ var (
 // now is used to stub time.Now in tests
 var now = time.Now
 
-func (c *Client) HandleRunCmdRequest(ctx context.Context, reqPayload []byte) (*comm.RunCmdResponse, error) {
+// HandleRunCmdRequest starts the command of a request that came on conn. Its result is sent when it finishes.
+func (c *Client) HandleRunCmdRequest(ctx context.Context, conn ssh.Conn, reqPayload []byte) (*comm.RunCmdResponse, error) {
 	if !c.configHolder.RemoteCommands.Enabled {
 		return nil, errors.New("remote commands execution is disabled")
 	}
@@ -80,24 +81,24 @@ func (c *Client) HandleRunCmdRequest(ctx context.Context, reqPayload []byte) (*c
 	limitedStdErrCh := io.Discard
 	closeStreamChannels := func() {}
 	if job.StreamResult {
-		stdOutCh, reqs, err := c.getConn().OpenChannel(models.ChannelStdout, reqPayload)
+		stdOutCh, reqs, err := conn.OpenChannel(models.ChannelStdout, reqPayload)
 		go ssh.DiscardRequests(reqs)
 		if err != nil {
 			return nil, err
 		}
 		limitedStdOutCh = &LimitedWriter{
-			Writer:  stdOutCh,
+			Writer:  &outputStream{to: stdOutCh},
 			Decoder: decoder,
 			Limit:   c.configHolder.RemoteCommands.SendBackLimit,
 		}
 
-		stdErrCh, reqs, err := c.getConn().OpenChannel(models.ChannelStderr, reqPayload)
+		stdErrCh, reqs, err := conn.OpenChannel(models.ChannelStderr, reqPayload)
 		go ssh.DiscardRequests(reqs)
 		if err != nil {
 			return nil, err
 		}
 		limitedStdErrCh = &LimitedWriter{
-			Writer:  stdErrCh,
+			Writer:  &outputStream{to: stdErrCh},
 			Decoder: decoder,
 			Limit:   c.configHolder.RemoteCommands.SendBackLimit,
 		}
@@ -183,13 +184,13 @@ func (c *Client) HandleRunCmdRequest(ctx context.Context, reqPayload []byte) (*c
 		}
 
 		// send the filled job to the server
-		jobBytes, err := json.Marshal(job)
+		jobBytes, err := encodeResult(job, maxResultSize)
 		if err != nil {
 			c.Errorf("failed to send command result for [jid=%q,pid=%d]: failed to encode job result: %s", job.JID, cmd.Process.Pid, err)
 			return
 		}
 		c.Debugf("sending job to server: %v", job)
-		_, _, err = c.getConn().SendRequest(comm.RequestTypeCmdResult, false, jobBytes)
+		err = c.deliverResult(ctx, conn, jobBytes)
 		if err != nil {
 			c.Errorf("failed to send command result to server[jid=%q,pid=%d]: %s", job.JID, cmd.Process.Pid, err)
 		}

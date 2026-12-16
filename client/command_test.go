@@ -275,7 +275,7 @@ func TestHandleRunCmdRequestPositiveCase(t *testing.T) {
 			}
 
 			// when
-			res, err := c.HandleRunCmdRequest(context.Background(), []byte(jobToRunJSON))
+			res, err := c.HandleRunCmdRequest(context.Background(), connMock, []byte(jobToRunJSON))
 
 			// then
 			if tc.wantErrContains != "" {
@@ -369,7 +369,7 @@ func TestNoStreamResult(t *testing.T) {
 	c.configHolder.RemoteCommands.SendBackLimit = 1024
 
 	// when
-	res, err := c.HandleRunCmdRequest(context.Background(), []byte(jobToRunJSON))
+	res, err := c.HandleRunCmdRequest(context.Background(), connMock, []byte(jobToRunJSON))
 
 	// then
 	require.NoError(t, err)
@@ -403,7 +403,7 @@ func TestRemoteCommandsDisabled(t *testing.T) {
 	}
 
 	// when
-	gotRes, gotErr := c.HandleRunCmdRequest(context.Background(), []byte(jobToRunJSON))
+	gotRes, gotErr := c.HandleRunCmdRequest(context.Background(), nil, []byte(jobToRunJSON))
 
 	// then
 	require.Error(t, gotErr)
@@ -426,7 +426,7 @@ func TestRemoteScriptsDisabled(t *testing.T) {
 		},
 	}
 
-	_, gotErr := c.HandleRunCmdRequest(context.Background(), []byte(scriptToRunJSON))
+	_, gotErr := c.HandleRunCmdRequest(context.Background(), nil, []byte(scriptToRunJSON))
 
 	require.EqualError(t, gotErr, "remote scripts are disabled")
 }

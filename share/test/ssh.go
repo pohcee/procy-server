@@ -30,9 +30,13 @@ func NewConnMock() *ConnMock {
 	return &ConnMock{}
 }
 
+// SendRequest records the request, unless it is a ping, which only asks whether the other side is there.
 func (c *ConnMock) SendRequest(name string, wantReply bool, payload []byte) (bool, []byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if name == "ping" {
+		return c.ReturnOk, nil, c.ReturnErr
+	}
 	c.inputRequestName = name
 	c.inputWantReply = wantReply
 	c.inputPayload = payload
