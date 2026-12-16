@@ -1,0 +1,172 @@
+put:
+  tags:
+    - Clients and Tunnels
+  summary: Send the content of a prepared upload
+  operationId: SessionFilesUploadPut
+  description: |-
+    The body is the file, as large as prepared. Possible once per id.
+
+    The content goes to a hidden file next to the target (`.name.XXXXXXXX.part`) that gets the name at the end, so a file
+    isn't replaced by half of another one. Where that isn't possible (no permission for the folder, for example) the
+    target is written directly. The upload is written to the audit log with path and size, also a failed one.
+
+    A server that refuses a running upload answers at once, which not every client notices before it has sent
+    all. `GET` tells the result too.
+  parameters:
+    - name: session_id
+      in: path
+      description: The `session_id` of the terminal's `ready` frame
+      required: true
+      schema:
+        type: string
+    - name: transfer_id
+      in: path
+      description: The `id` that the transfer was prepared with
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/octet-stream:
+        schema:
+          type: string
+          format: binary
+  responses:
+    '204':
+      description: Successful Operation
+    '400':
+      description: >-
+        The body is not as large as prepared, or the transfer was stopped
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: >-
+        Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        No permission, no access to the client, or the account has no permission on the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: >-
+        No such file or folder, or `ERR_CODE_SESSION_GONE`: the terminal has ended, isn't on this server process, or
+        the token is not its current one
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        The terminal ended, or the device refused
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: >-
+        Too many transfers at once; the id stays valid
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '501':
+      description: >-
+        `ERR_CODE_NO_SFTP`: the SSH server of the device has no SFTP
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '502':
+      description: >-
+        The file connection to the device broke, or its answer can't be understood
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '504':
+      description: >-
+        The device did not answer in time
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '507':
+      description: >-
+        Not enough space on the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Get the result of an upload
+  operationId: SessionFilesUploadGet
+  description: |-
+    Known for 5 minutes after the end of the upload.
+  parameters:
+    - name: session_id
+      in: path
+      description: The `session_id` of the terminal's `ready` frame
+      required: true
+      schema:
+        type: string
+    - name: transfer_id
+      in: path
+      description: The `id` that the transfer was prepared with
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  state:
+                    type: string
+                    enum: [waiting, running, done, failed]
+                  error:
+                    type: string
+                    description: Why it failed
+                  code:
+                    type: string
+                    description: >-
+                      `ERR_CODE_FILE_INCOMPLETE` if the file was written directly, and is incomplete now
+    '401':
+      description: >-
+        Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        No permission, no access to the client, or the account has no permission on the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: >-
+        No such file or folder, or `ERR_CODE_SESSION_GONE`: the terminal has ended, isn't on this server process, or
+        the token is not its current one
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

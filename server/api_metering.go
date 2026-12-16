@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/felixge/httpsnoop"
+	"github.com/gorilla/mux"
 
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -20,7 +22,10 @@ func meterResponses(m *metering.Meter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tid, err := tenant.FromContext(r.Context())
-			if err != nil || strings.HasPrefix(string(tid), "_") {
+			route := mux.CurrentRoute(r)
+			// A download of a session file has no sign-in: its handler counts it for the session's organization.
+			ownCount := route != nil && route.GetName() == routes.SessionFileDownloadRouteName
+			if err != nil || ownCount || strings.HasPrefix(string(tid), "_") {
 				next.ServeHTTP(w, r)
 				return
 			}

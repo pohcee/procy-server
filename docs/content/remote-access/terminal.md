@@ -81,6 +81,29 @@ Moving a password lets more people use it: from those with the `vault` permissio
 the device. Set a user group on the credential to limit that.
 {{< /hint >}}
 
+## Files
+
+In an open terminal, click **Files** to see the files of the device next to it. You can open folders, upload and
+download files, create folders, and rename and delete. To upload, choose files or drop them on the panel. A path can
+also be typed, such as `/var/log` or `~/backup`.
+
+It uses the terminal's own SSH connection (SFTP), so you are the same user as in the terminal, with the same rights:
+`sudo` in the terminal doesn't change what the file panel may do. The SSH server of the device must offer SFTP, as
+OpenSSH usually does.
+
+* **Files can be of any size.** Up to 4 transfers run at once, and the terminal stays usable meanwhile.
+* **Keep the terminal open.** A transfer stops when its terminal ends, also for a download that your browser shows in
+  its own list. A stopped transfer can't be continued, only started again.
+* **An upload is complete or not there.** Until it is done, it's a hidden file that ends in `.part`, next to its final
+  place. If the terminal ends or the device goes offline in the middle, that file stays; delete it yourself. The
+  exception: where you may write a file but not its folder, the file itself is written to, and is incomplete if the
+  upload stops.
+* **Replacing a file is asked for first.** The new file keeps the old one's permissions. Renaming never replaces
+  anything.
+* **Only empty folders can be deleted.** For a whole folder, use `rm -r` in the terminal.
+
+Transfers count toward the transfer limit of your plan, as the terminal's own data does.
+
 ## Settings
 
 Font size, colors, cursor, scrollback, copying on selection and screen reader support are in the terminal's own settings
@@ -108,8 +131,9 @@ wasn't, find out why first. Accepting the new key needs the `vault` permission.
 
 ## Audit log
 
-The audit log records the start and end of each session, with the user, the device and the
-credential. What was typed or shown is not recorded. The connection is also listed in the
+The audit log records the start and end of each session, with the user, the device and the credential. What was typed
+or shown is not recorded. Each file that was uploaded, downloaded, renamed or deleted in the file panel is listed with
+its path and size, also if the transfer failed; its content is not recorded. The connection is also listed in the
 [tunnel activity](/docs/remote-access/tunnel-activity/) with your IP address.
 
 ## Self-hosted settings
@@ -128,6 +152,17 @@ The terminal needs no setup. To change how long sessions may stay unused, set in
 Behind a reverse proxy, let websockets under `/api/v1/ws/` stay open for long, for example `proxy_read_timeout 24h;` in
 nginx. A proxy that cuts them earlier only causes a short reconnect.
 
+For the file panel, the proxy must pass files on as they come, without a size limit or its own copy. In nginx:
+
+```nginx
+location /api/v1/remote-sessions/ {
+  proxy_pass http://127.0.0.1:3000;
+  client_max_body_size 0;
+  proxy_request_buffering off;
+  proxy_buffering off;
+}
+```
+
 Before upgrading a server that keeps its data in SQLite, copy `clients.db` from its data directory: an older version
 doesn't start with the upgraded file.
 
@@ -135,5 +170,6 @@ On a standalone server the [vault](/docs/automation/vault/#self-hosted-initializ
 use or save passwords and keys. While it's locked, Procy asks for the password.
 
 In a [cluster](/docs/self-hosting/postgres/), upgrade the device processes before the API processes. Until then the
-terminal says that the server is being updated. With several API processes, the load balancer must send a browser to the
-same one each time (cookie affinity), or a dropped session can't be continued.
+terminal says that the server is being updated. With several API processes, the load balancer must send a browser to
+the same one each time (cookie affinity), or a dropped session can't be continued and the file panel doesn't find its
+terminal.

@@ -128,6 +128,15 @@ DELETE /api/v1/schedules/{schedule_id}
 GET /api/v1/me/totp-secret
 POST /api/v1/me/totp-secret
 DELETE /api/v1/me/totp-secret
+- /api/v1/remote-sessions/{session_id}/files
+POST /api/v1/remote-sessions/{session_id}/files/list [session-files]
+POST /api/v1/remote-sessions/{session_id}/files/folders [session-files]
+POST /api/v1/remote-sessions/{session_id}/files/rename [session-files]
+POST /api/v1/remote-sessions/{session_id}/files/delete [session-files]
+POST /api/v1/remote-sessions/{session_id}/files/uploads [session-files]
+PUT /api/v1/remote-sessions/{session_id}/files/uploads/{transfer_id} [session-file-upload]
+GET /api/v1/remote-sessions/{session_id}/files/uploads/{transfer_id} [session-files]
+POST /api/v1/remote-sessions/{session_id}/files/downloads [session-files]
 - /api/v1/monitoring
 GET /api/v1/monitoring/rules
 DELETE /api/v1/monitoring/rules
@@ -151,6 +160,7 @@ GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
 GET /api/v1/ws/remote-sessions
+GET /api/v1/remote-sessions/{session_id}/files/downloads/{transfer_id} [session-file-download]
 - /api/v1/test/commands/ui
 - /api/v1/test/scripts/ui
 - /api/v1/test/uploads/ui

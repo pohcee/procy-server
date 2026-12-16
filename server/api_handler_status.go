@@ -79,6 +79,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	// credentials of clients, wherever the storage keeps them
 	c.Credentials = al.credentials != nil
 	c.BrowserTerminal = al.remoteSessions != nil
+	c.SessionFiles = al.remoteSessions != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}
