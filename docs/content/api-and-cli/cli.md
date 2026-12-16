@@ -156,11 +156,17 @@ procy unmount ~/www
 **On Linux** you need FUSE 3 (the package `fuse3`), on amd64 or arm64. The first time, the command downloads the program
 `procy-drive` from the [release](https://github.com/pohcee/procy-cli/releases) of its version and checks it.
 
-**On Windows** you don't need Bash or the other commands. `install.ps1` from the release installs `procy.exe` and the
-drive driver [WinFsp](https://winfsp.dev). Then sign in and map a drive to a letter:
+**On Windows** you don't need Bash or the other commands. Run this in PowerShell. It installs `procy.exe` and the drive
+driver [WinFsp](https://winfsp.dev), for which Windows asks for an administrator:
+
+```powershell
+irm https://github.com/pohcee/procy-cli/releases/latest/download/install.ps1 | iex
+```
+
+Then sign in to your server, and map a drive to a letter:
 
 ```shell
-procy login
+procy login --host procy.sh
 procy mount office-pc:C:/ P:
 ```
 
