@@ -123,11 +123,12 @@ keys**, and it works in the terminal on every device that knows its public half.
    in its menu: that adds the key to `~/.ssh/authorized_keys` of the account you are signed in to. Or copy the public
    key and add it yourself, for example on Windows, or where `sshd_config` names another file.
 
-Your default key is tried first, then another one of yours, then the device's credential. If your key wasn't accepted,
-the terminal says so and which sign-in worked. For the next five minutes Procy may skip that key with that username on
-this device: a device may lock out who is refused too often. For the same reason it skips your keys for a few seconds
-when several sign-ins to a device have just failed. Pick the key in the sign-in form to try it anyway. That, like a
-password that you type, may then wait up to 15 seconds before it is sent.
+A key of yours that has worked on the device lately is tried first, else your default key, then another one of yours,
+then the device's credential. If your key wasn't accepted, the terminal says so and which sign-in worked. For the next
+five minutes Procy may skip that key with that username on this device: a device may lock out who is refused too often.
+For the same reason it skips your keys for a few seconds when several sign-ins to a device have just failed. Pick the
+key in the sign-in form to try it anyway. That, like a password that you type, may then wait up to 15 seconds before it
+is sent.
 
 ### Who can use a key
 
