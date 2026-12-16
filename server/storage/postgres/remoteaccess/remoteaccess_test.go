@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/repotest"
@@ -23,7 +24,7 @@ import (
 
 func TestMain(m *testing.M) { pgtest.Main(m) }
 
-var tables = []string{"client_credentials", "client_known_hosts", "user_preferences", "user_ssh_keys", "user_ssh_logins"}
+var tables = []string{"client_credentials", "client_known_hosts", "user_preferences", "user_ssh_keys", "user_ssh_logins", "client_drives"}
 
 // newDB returns a database with the users alice and bob in both tenants.
 func newDB(t *testing.T) *pgtest.DB {
@@ -85,6 +86,8 @@ func seed(t *testing.T, d *pgtest.DB) {
 		require.NoError(t, err)
 		require.NoError(t, NewSSHKeys(d.App).Insert(ctx, "alice", repotest.SSHKeyRecord("k", false)))
 		require.NoError(t, NewSSHKeys(d.App).SetLastLogin(ctx, "alice", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22}, "jane"))
+		_, err = NewDrives(d.App).Report(ctx, []drivelist.Drive{{ID: "d1", ClientID: "c1"}})
+		require.NoError(t, err)
 	}
 }
 

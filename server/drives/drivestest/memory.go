@@ -36,6 +36,14 @@ var _ drives.Storage = (*Memory)(nil)
 // New returns a storage with nothing in it.
 func New() *Memory { return &Memory{files: map[string]*node{"": {dir: true}}} }
 
+// Again opens m once more after it was closed.
+func (m *Memory) Again() *Memory {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = false
+	return m
+}
+
 // Put adds a file.
 func (m *Memory) Put(name string, data []byte, mtime int64) {
 	m.mu.Lock()
