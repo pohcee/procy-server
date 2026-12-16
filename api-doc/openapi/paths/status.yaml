@@ -142,6 +142,11 @@ get:
                         description: >-
                           Personal SSH keys (`/me/ssh-keys`) that the terminal signs in with. Reported only when true, so
                           here a missing field means not available.
+                      session_files:
+                        type: boolean
+                        description: >-
+                          Files of a client in a browser terminal (`/remote-sessions/{session_id}/files`). Present only
+                          when true.
                       library:
                         type: boolean
                         description: The script and command library

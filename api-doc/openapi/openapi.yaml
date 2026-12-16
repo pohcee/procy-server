@@ -286,6 +286,22 @@ paths:
     $ref: paths/ws_commands.yaml
   /ws/remote-sessions:
     $ref: paths/ws_remote-sessions.yaml
+  /remote-sessions/{session_id}/files/list:
+    $ref: paths/remote-sessions_{session_id}_files_list.yaml
+  /remote-sessions/{session_id}/files/folders:
+    $ref: paths/remote-sessions_{session_id}_files_folders.yaml
+  /remote-sessions/{session_id}/files/rename:
+    $ref: paths/remote-sessions_{session_id}_files_rename.yaml
+  /remote-sessions/{session_id}/files/delete:
+    $ref: paths/remote-sessions_{session_id}_files_delete.yaml
+  /remote-sessions/{session_id}/files/uploads:
+    $ref: paths/remote-sessions_{session_id}_files_uploads.yaml
+  /remote-sessions/{session_id}/files/uploads/{transfer_id}:
+    $ref: paths/remote-sessions_{session_id}_files_uploads_{transfer_id}.yaml
+  /remote-sessions/{session_id}/files/downloads:
+    $ref: paths/remote-sessions_{session_id}_files_downloads.yaml
+  /remote-sessions/{session_id}/files/downloads/{transfer_id}:
+    $ref: paths/remote-sessions_{session_id}_files_downloads_{transfer_id}.yaml
   /ws/scripts:
     $ref: paths/ws_scripts.yaml
   /ws/uploads:

@@ -35,7 +35,7 @@ type Updates struct {
 func New(logger *logger.Logger, interval time.Duration) *Updates {
 	return &Updates{
 		interval:    interval,
-		refreshChan: make(chan struct{}),
+		refreshChan: make(chan struct{}, 1),
 		logger:      logger,
 	}
 }
@@ -61,6 +61,7 @@ func (u *Updates) getPackageManager(ctx context.Context) PackageManager {
 	return nil
 }
 
+// Refresh asks for a check now. If one is running, another follows it; further requests until then are merged.
 func (u *Updates) Refresh() {
 	select {
 	case u.refreshChan <- struct{}{}:

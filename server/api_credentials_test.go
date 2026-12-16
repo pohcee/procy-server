@@ -40,10 +40,10 @@ const (
 // groupUsers is a user store with group permissions. Every user has userPassword.
 type groupUsers struct {
 	users.Provider
-	groups      map[string][]string // of each user
-	permissions map[string][]string // of each group
-	noGroups    bool                // it can't evaluate group permissions
-	mu          sync.Mutex
+	groups      map[string][]string    // of each user
+	permissions map[string][]string    // of each group
+	noGroups    bool                   // it can't evaluate group permissions
+	mu          sync.Mutex             // guards stored, and permissions where they change during requests
 	stored      map[string]*users.User // those that were added or changed; nil when deleted
 }
 
@@ -118,6 +118,8 @@ func (g *groupUsers) GetByUsername(_ context.Context, name string) (*users.User,
 }
 
 func (g *groupUsers) GetGroup(_ context.Context, name string) (users.Group, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	return users.NewGroup(name, nil, nil, g.permissions[name]...), nil
 }
 

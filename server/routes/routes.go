@@ -18,6 +18,7 @@ const (
 	ParamProblemID        = "problem_id"
 	ParamNotificationID   = "notification_id"
 	ParamSampleDataChoice = "sample_data_choice"
+	ParamTransferID       = "transfer_id"
 	ParamCredentialID     = "credential_id" //nolint:gosec // G101: a parameter name
 	ParamSSHKeyID         = "ssh_key_id"
 
@@ -39,4 +40,8 @@ const (
 	CredentialWriteRouteName    = "client-credential-write"
 	PreferencesWriteRouteName   = "me-preferences-write"
 	SSHKeyWriteRouteName        = "me-ssh-key-write"
+	// Routes of session files: small requests with paths, and those whose body is a file
+	SessionFilesRouteName        = "session-files"
+	SessionFileUploadRouteName   = "session-file-upload"
+	SessionFileDownloadRouteName = "session-file-download"
 )

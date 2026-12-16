@@ -24,6 +24,10 @@ const (
 	ActionUse = "use"
 	// ActionAuthorize: an SSH key of a user was added to the authorized keys of a client
 	ActionAuthorize = "authorize"
+	// ActionUpload, ActionDownload and ActionRename: files of a client, in a browser terminal
+	ActionUpload   = "upload"
+	ActionDownload = "download"
+	ActionRename   = "rename"
 )
 
 const (
@@ -43,15 +47,17 @@ const (
 	ApplicationClientGroup      = "client.group"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
 	ApplicationClientRemoteSession = "client.remote_session"
-	ApplicationClientTunnel        = "client.tunnel"
-	ApplicationClientCommand       = "client.command"
-	ApplicationClientScript        = "client.script"
-	ApplicationLibraryCommand      = "library.command"
-	ApplicationLibraryScript       = "library.script"
-	ApplicationLibraryEntry        = "library.entry"
-	ApplicationVault               = "vault"
-	ApplicationSchedule            = "schedule"
-	ApplicationUploads             = "uploads"
+	// ApplicationClientFile: a file or folder of a client, in the files panel of a browser terminal
+	ApplicationClientFile     = "client.file"
+	ApplicationClientTunnel   = "client.tunnel"
+	ApplicationClientCommand  = "client.command"
+	ApplicationClientScript   = "client.script"
+	ApplicationLibraryCommand = "library.command"
+	ApplicationLibraryScript  = "library.script"
+	ApplicationLibraryEntry   = "library.entry"
+	ApplicationVault          = "vault"
+	ApplicationSchedule       = "schedule"
+	ApplicationUploads        = "uploads"
 	// ApplicationUserSSHKey: a personal SSH key of a user
 	ApplicationUserSSHKey = "user.ssh_key"
 )

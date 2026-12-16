@@ -32,8 +32,9 @@ get:
         in another way.
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
-        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end`
-        was printed before. Answer it with `token_received`.
+        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`). After a resume, the output from
+        `offset` to `end` was printed before. Answer it with `token_received`. `files_token` is for
+        `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it.
       * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`; `code`)

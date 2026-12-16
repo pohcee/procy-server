@@ -347,6 +347,7 @@ type device struct {
 	exec   func(ch ssh.Channel, command string) // nil: the server refuses commands
 	mute   bool                                 // it never answers when a second channel is opened
 	single bool                                 // one channel per connection only
+	sftp   func(ssh.Channel)                    // nil: refused
 
 	mu        sync.Mutex
 	passwords []string // all it was ever sent
@@ -444,6 +445,11 @@ func (d *device) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			_ = r.Reply(d.exec != nil, nil)
 			if d.exec != nil {
 				go d.exec(ch, string(r.Payload[4:]))
+			}
+		case "subsystem":
+			_ = r.Reply(d.sftp != nil, nil)
+			if d.sftp != nil {
+				go d.sftp(ch)
 			}
 		default:
 			_ = r.Reply(false, nil)
