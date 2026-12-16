@@ -26,7 +26,7 @@ A user who isn't an administrator can do nothing until one of their user groups 
 | Permission | Lets the user |
 | --- | --- |
 | `commands` | run commands and scripts on devices, and use the script library |
-| `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), signing in with your own SSH keys or the device's saved credentials without seeing them, its [file panel](/docs/remote-access/terminal/#files) included, or a [remote desktop](/docs/remote-access/remote-desktop/), with the saved credentials |
+| `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), signing in with your own SSH keys or the device's saved credentials without seeing them, its [file panel](/docs/remote-access/terminal/#files) included, or a [remote desktop](/docs/remote-access/remote-desktop/), or [map a drive](/docs/remote-access/drives/), with the saved credentials |
 | `scheduler` | create and change schedules |
 | `uploads` | send files to devices |
 | `vault` | read and use the vault, and see and manage the devices' saved credentials |
