@@ -74,6 +74,10 @@ type Server struct {
 	TreeStatus     uint32
 	NoSession      bool // doesn't sign its answers, like somebody in the middle who doesn't know the password
 
+	// RealDialect is what the server says that it has chosen when the client asks again, in a signed question. It differs
+	// from Dialect if somebody in the middle has changed the first answer. 0: the server doesn't know that question.
+	RealDialect uint16
+
 	// Handle answers everything after the share was opened. The result is an answer with its header, whose command,
 	// message id and so on are filled in; nil: StatusNotSupported.
 	Handle func(r Request) []byte
@@ -243,6 +247,12 @@ func (c *connection) encrypt(pkt []byte) []byte {
 	return append(out, sealed[:len(pkt)]...)
 }
 
+// Bytes are the contents of an answer.
+type Bytes []byte
+
+func (b Bytes) Size() int       { return len(b) }
+func (b Bytes) Encode(p []byte) { copy(p, b) }
+
 // Encode returns an answer as Handle wants it.
 func Encode(p smb2.Packet) []byte {
 	b := make([]byte, p.Size())
@@ -290,6 +300,18 @@ func (c *connection) answer(r Request) []byte {
 			return Refuse(c.TreeStatus)
 		}
 		return Encode(&smb2.TreeConnectResponse{ShareType: max(c.ShareType, smb2.SMB2_SHARE_TYPE_DISK)})
+	case Ioctl:
+		if binary.LittleEndian.Uint32(data[4:]) == 0x00140204 && c.RealDialect != 0 { // FSCTL_VALIDATE_NEGOTIATE_INFO
+			info := make([]byte, 24)
+			caps := uint32(smb2.SMB2_GLOBAL_CAP_LARGE_MTU)
+			if c.Cipher != 0 {
+				caps |= smb2.SMB2_GLOBAL_CAP_ENCRYPTION
+			}
+			binary.LittleEndian.PutUint32(info, caps)
+			binary.LittleEndian.PutUint16(info[20:], smb2.SMB2_NEGOTIATE_SIGNING_ENABLED)
+			binary.LittleEndian.PutUint16(info[22:], c.RealDialect)
+			return Encode(&smb2.IoctlResponse{FileId: &smb2.FileId{}, Input: Bytes(nil), Output: Bytes(info)})
+		}
 	case smb2.SMB2_LOGOFF:
 		return Encode(&smb2.LogoffResponse{})
 	}

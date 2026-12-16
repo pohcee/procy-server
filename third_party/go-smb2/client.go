@@ -200,6 +200,10 @@ func (c *Session) Mount(sharename string, opts ...MountOption) (*Share, error) {
 		return nil, err
 	}
 
+	if err := tc.validateNegotiate(c.ctx); err != nil {
+		return nil, err
+	}
+
 	return &Share{treeConn: tc, ctx: context.Background(), mapping: options.mapping}, nil
 }
 

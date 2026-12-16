@@ -148,6 +148,7 @@ retry:
 	conn.maxReadSize = r.MaxReadSize()
 	conn.maxWriteSize = r.MaxWriteSize()
 	conn.sequenceWindow = 1
+	conn.negotiated = newNegotiated(req, r)
 
 	// conn.gssNegotiateToken = r.SecurityBuffer()
 	// conn.clientGuid = n.ClientGuid
@@ -324,6 +325,7 @@ type conn struct {
 	preauthIntegrityHashId    uint16
 	preauthIntegrityHashValue [64]byte
 	cipherId                  uint16
+	negotiated                negotiated
 
 	account *account
 
