@@ -12,6 +12,9 @@ jobs:
           go-version-file: go.mod
       - name: Test
         run: go test -race -v ./client/...
+      # The scripts that devices run, in the Windows PowerShell 5.1 they have
+      - name: Scripts in Windows PowerShell
+        run: go test -v -run "PowerShell" ./server/pairing/
       # The BDD suites "go build" rportd and rport (sqlite via cgo) concurrently inside a 5 minute setup timeout.
       # With a cold build cache (the first run after go.sum or the setup-go cache key changes) that compile alone
       # can take longer, so build them once here; the suites then find them in the build cache.
