@@ -45,8 +45,9 @@ Use the menu next to an entry to view, edit or delete it.
 
 {{< hint type=tip >}}
 For SSH and remote desktop sign-ins, use the device's [credentials](/docs/remote-access/terminal/#credentials) instead
-of vault entries: people can then use a password without seeing it. An `ssh-user` entry still works on devices without
-an SSH credential. `procy-metadata` prints all of a device's vault entries.
+of vault entries: people can then use a password without seeing it. For a key that only you use, see [your own SSH
+keys](/docs/remote-access/terminal/#your-own-ssh-keys), which are encrypted with the vault's key too. An `ssh-user`
+entry still works on devices without an SSH credential. `procy-metadata` prints all of a device's vault entries.
 {{< /hint >}}
 
 ## Use the vault through the API

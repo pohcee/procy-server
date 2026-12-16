@@ -1,0 +1,43 @@
+get:
+  tags:
+    - Users
+  summary: List the SSH keys of a user (administrators)
+  description: Administrators can see which keys somebody has in the organization, and delete them, but not use them.
+  operationId: UserSSHKeysGet
+  parameters:
+    - name: user_id
+      in: path
+      description: the username
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/SSHKeySummary.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such user
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

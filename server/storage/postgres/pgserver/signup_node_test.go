@@ -198,6 +198,9 @@ func TestSignupFullFlow(t *testing.T) {
 	// the new administrator logs in with the password they chose, in the new organization
 	code, dana := h.loginPw(t, "dana@example.com", signupPassword)
 	require.Equal(t, http.StatusOK, code)
+	var keyCode int // they chose their password
+	keyCode, out = h.do(t, http.MethodPost, "/me/ssh-keys", dana, map[string]any{"name": "plain", "generate": true})
+	require.Equal(t, http.StatusCreated, keyCode, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/me", dana, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, []any{"Administrators"}, data(t, out)["groups"])
@@ -636,6 +639,12 @@ func TestSignupTakesOverUnprovenAccount(t *testing.T) {
 	code, out = h.do(t, http.MethodPost, "/login", "", map[string]string{"username": "ceo@corp.example", "password": generated, "new_password": "the admin's choice 1234"})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	adminsSession := data(t, out)["token"].(string)
+	// and approves a CLI sign-in, to fetch its session later
+	code, out = h.do(t, http.MethodPost, "/cli-login", "", nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	cli := data(t, out)
+	code, out = h.do(t, http.MethodPost, "/cli-login/"+cli["user_code"].(string)+"/approve", adminsSession, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
 
 	code, out = h.do(t, http.MethodPost, "/signup", "", signupBody("ceo@corp.example", "Corp"))
 	require.Equal(t, http.StatusAccepted, code, out["_raw"])
@@ -649,6 +658,9 @@ func TestSignupTakesOverUnprovenAccount(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code, "and so is the session")
 	code, ceo := h.loginPw(t, "ceo@corp.example", signupPassword)
 	require.Equal(t, http.StatusOK, code)
+	var keyCode int // they chose their password
+	keyCode, out = h.do(t, http.MethodPost, "/me/ssh-keys", ceo, map[string]any{"name": "plain", "generate": true})
+	require.Equal(t, http.StatusCreated, keyCode, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/me", ceo, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, []any{"Administrators"}, data(t, out)["groups"])
@@ -658,6 +670,12 @@ func TestSignupTakesOverUnprovenAccount(t *testing.T) {
 	code, out = h.do(t, http.MethodGet, "/me/invitations", ceo, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Contains(t, out["_raw"], `"a"`, "a's membership is an invitation now")
+	// which the owner may accept, without the administrator being signed in as them
+	code, out = h.do(t, http.MethodPost, "/me/invitations/a", ceo, nil)
+	require.Less(t, code, 300, out["_raw"])
+	code, out = h.do(t, http.MethodPost, "/cli-login/token", "", map[string]string{"device_code": cli["device_code"].(string)})
+	assert.Equal(t, http.StatusBadRequest, code, out["_raw"])
+	assert.Contains(t, out["_raw"], "expired_token")
 	// a's administrator can't touch it any more
 	code, _ = h.do(t, http.MethodPut, "/users/ceo@corp.example", alice, map[string]any{"password": "another long password 99"})
 	assert.NotEqual(t, http.StatusOK, code)

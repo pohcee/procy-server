@@ -1,0 +1,16 @@
+[Unit]
+Description=Network namespace of the guacd at port %i
+# No fence, no guacd. The fence goes and comes with the firewall service, and takes guacd with it.
+Requires=guacd-fence.service
+PartOf=guacd-fence.service
+After=guacd-fence.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'
+ExecStart=/bin/sh -c 'ip netns add guacd-%i && nsenter --net=/run/netns/guacd-%i ip link set lo up'
+# The relay waits with a small message until the one before it is acknowledged, which takes up to 40 ms without quickack.
+ExecStart=-nsenter --net=/run/netns/guacd-%i ip route replace table local local 127.0.0.1 dev lo src 127.0.0.1 quickack 1
+ExecStopPost=-/bin/sh -c '[ ! -e /run/netns/guacd-%i ] || ip netns delete guacd-%i'

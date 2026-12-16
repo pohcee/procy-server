@@ -58,6 +58,8 @@ func (al *APIListener) handleGetStatus(w http.ResponseWriter, req *http.Request)
 // requestCapabilities returns statusCapabilities with those that depend on the requesting user.
 func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capabilities {
 	c := al.statusCapabilities()
+	c.RemoteDesktop = al.guacd != nil && al.guacd.Available(req.Context())
+	c.SSHKeys = c.SSHKeys && !al.inSystemTenant(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
 	return c
 }
@@ -79,6 +81,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	// credentials of clients, wherever the storage keeps them
 	c.Credentials = al.credentials != nil
 	c.BrowserTerminal = al.remoteSessions != nil
+	c.SSHKeys = al.sshKeys != nil
 	c.SessionFiles = al.remoteSessions != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)

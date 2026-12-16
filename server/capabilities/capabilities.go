@@ -60,6 +60,12 @@ type Capabilities struct {
 	Credentials bool `json:"credentials,omitempty"`
 	// BrowserTerminal: terminals on clients over the websocket /api/v1/ws/remote-sessions. Reported only when true.
 	BrowserTerminal bool `json:"browser_terminal,omitempty"`
+	// RemoteDesktop: remote desktops over the same websocket (kind rdp). Reported only when true, which takes a guacd
+	// that answers ([remote_desktop] guacd_address).
+	RemoteDesktop bool `json:"remote_desktop,omitempty"`
+	// SSHKeys: personal SSH keys of users (/api/v1/me/ssh-keys, and /api/v1/users/{user_id}/ssh-keys for
+	// administrators), which browser terminals sign in with. Reported only when true.
+	SSHKeys bool `json:"ssh_keys,omitempty"`
 	// SessionFiles: the files of a client in a browser terminal (/api/v1/remote-sessions/{session_id}/files). Reported
 	// only when true.
 	SessionFiles bool `json:"session_files,omitempty"`

@@ -11,16 +11,17 @@ port: the connection uses the one the Procy client already holds open.
 ## Open a terminal
 
 Open the device and click **Terminal**. The session opens in a new browser tab, or full screen in the same tab on a
-phone. If the device has a saved credential you are signed in right away. Otherwise Procy asks for a username and
-password, and offers **Save to this device** if you have the `vault` permission.
+phone. If one of [your SSH keys](#your-own-ssh-keys) or a saved credential works, you are signed in right away.
+Otherwise Procy asks for a username and password, and offers **Save to this device** if you have the `vault` permission.
 
 If the SSH server asks for more, such as a one-time code or a new password in place of an expired one, Procy shows its
 question. A saved password is only given as the answer to a question for the password.
 
-The menu next to the button has **Other connection…** for another port, another username, or another machine on the
-device's network.
+The menu next to the button has **Other connection…** for another port, another username, one of your SSH keys, or
+another machine on the device's network.
 
-Windows devices have **Remote desktop** as their main button. Their terminal is in the menu next to it.
+Windows devices have [**Remote desktop**](/docs/remote-access/remote-desktop/) as their main button. Most of them have no
+SSH server, so **Terminal** is in the menu next to it only when an SSH credential is saved for the device.
 
 **You need:** the `tunnels` permission and access to the device (see
 [permissions](/docs/hosted/permissions-model/)). **The device needs** a running SSH server. On Windows that is the
@@ -50,8 +51,13 @@ private key, or only a username.
 * **Each time a password is shown**, it is written to the audit log. Private keys can be replaced but never shown.
 * **A saved password is only ever sent to its own address:** the device itself, or the host and port saved with the
   credential. The password for another address is always asked for.
-* **The default credential is tried first**, then the others, three attempts at most. If you pick one yourself, only
-  that one is tried.
+* **The default credential is tried first**, then the others, three attempts at most. Your own SSH keys go before them
+  and don't count as attempts.
+  If you pick a credential or a key yourself, only that one is tried.
+* **A first command** that is saved with a credential (with the API: `first_command`) is typed into the shell only if
+  the device asked for nothing but the credential's own password or private key. It doesn't run when you signed in with
+  your own key, typed a password or a one-time code, or were asked anything else. Procy can't tell if the device checked
+  the password and also waited for your approval on a phone without saying so: then the command does run.
 * Credentials are deleted with the device, and when the device moves to another organization.
 
 {{< hint type=tip >}}
@@ -104,6 +110,63 @@ OpenSSH usually does.
 
 Transfers count toward the transfer limit of your plan, as the terminal's own data does.
 
+## Your own SSH keys
+
+With a key of your own you sign in as yourself, and no password is shared. You keep it under **Settings → Profile → SSH
+keys**, and it works in the terminal on every device that knows its public half.
+
+1. Choose **Generate a key**, or **Import a key** that you have, in OpenSSH or PEM format. A PuTTY key (`.ppk`) has to
+   be converted first: in PuTTYgen, choose **Conversions → Export OpenSSH key**. An RSA key needs at least 2048 bits.
+2. Give it a name. A **username** is only needed if you sign in with the same one everywhere. Without it, Procy takes
+   the one you last used on the device, then that of the device's default credential.
+3. Put the public key on your devices. Open a terminal with a saved credential and choose **Add my key to this device**
+   in its menu: that adds the key to `~/.ssh/authorized_keys` of the account you are signed in to. Or copy the public
+   key and add it yourself, for example on Windows, or where `sshd_config` names another file.
+
+A key of yours that has worked on the device lately is tried first, else your default key, then another one of yours,
+then the device's credential. If your key wasn't accepted, the terminal says so and which sign-in worked. For the next
+five minutes Procy may skip that key with that username on this device: a device may lock out who is refused too often.
+For the same reason it skips your keys for a few seconds when several sign-ins to a device have just failed. Pick the
+key in the sign-in form to try it anyway. That, like a password that you type, may then wait up to 15 seconds before it
+is sent.
+
+### Who can use a key
+
+Only you, when you are signed in to Procy. The private key is kept encrypted on the server and is never shown or sent to
+anyone, not to you and not to devices either. API tokens can't use your keys.
+
+* **Administrators** can see the name, the fingerprint and when a key was last used, and can remove it (**Settings →
+  Users → SSH keys**). They can't use it.
+* **If somebody else could sign in as you, your keys without a passphrase go.** Procy deletes them when:
+  * an administrator resets your password, changes your two-factor settings, or unlinks your Google account;
+  * an administrator lets you keep a password that you had to change;
+  * your login name changes, also if you change it yourself;
+  * you change your password or two-factor settings with an API token or basic authentication, not signed in;
+  * you change a password that somebody else gave you, or that you chose before your server had this feature, in another
+    session than the one that added the keys. The password form in your profile names the keys that this deletes, and
+    says how many it deletes in your other organizations.
+* **Look at the keys that are left** after you changed a password that somebody gave you. Whoever signed in with it may
+  have added a key with a passphrase of theirs. Delete what you don't know, and never add it to a device.
+* **You may need a passphrase.** Somebody else may know your password if an administrator gave it to you, or if you
+  chose it before your server had this feature: Procy then refuses a key without a passphrase. Give the key one, which
+  also keeps the keys that you have. Or change the password first and add the key before you sign out; that deletes
+  your earlier keys without a passphrase, in all your organizations. After you sign in again, the same applies to the
+  next key: Procy can't tell whether you chose the password yourself or got it from somebody.
+* **Your first key without a passphrase ends your other sessions.** If Procy says that you signed in before your way to
+  sign in was changed, sign out and in again. That is also the message if the server couldn't record how you signed in,
+  which its log tells.
+* **A passphrase** protects the key even then, and in a stolen copy of the server's data. Procy doesn't store it: the
+  terminal asks for it, and can remember it until you close or reload the tab. It can't be recovered or changed. If you
+  forget it, delete the key and add a new one.
+* **Each organization has its own copy.** With **Also add to my other organizations** you add it to all of them at once.
+  Your keys in an organization are deleted when you leave it.
+
+Delete users in the web UI or with the API. On a standalone server, `rportd user delete`, or deleting a user directly in
+the user database, doesn't reach their sessions and keys, which somebody who gets the same username later would find.
+
+Deleting a key doesn't end terminals that are open, nor their file panels, and devices keep the public key until you
+remove it from `authorized_keys` there.
+
 ## Settings
 
 Font size, colors, cursor, scrollback, copying on selection and screen reader support are in the terminal's own settings
@@ -121,7 +184,7 @@ A session ends when:
 * nothing was sent either way for 30 minutes, or you typed nothing for 12 hours;
 * the server restarts, or the device goes offline.
 
-Each user can have 10 sessions open. Use `screen` or `tmux` on the device for work that has to outlive a session.
+Each user can have 10 sessions open, terminals and remote desktops together. Use `screen` or `tmux` on the device for work that has to outlive a session.
 
 ## When the device's identity changed
 
@@ -131,9 +194,10 @@ wasn't, find out why first. Accepting the new key needs the `vault` permission.
 
 ## Audit log
 
-The audit log records the start and end of each session, with the user, the device and the credential. What was typed
-or shown is not recorded. Each file that was uploaded, downloaded, renamed or deleted in the file panel is listed with
-its path and size, also if the transfer failed; its content is not recorded. The connection is also listed in the
+The audit log records the start and end of each session, with the user, the device and the credential or the fingerprint
+of the SSH key. Adding, using and deleting an SSH key is recorded too. What was typed or shown is not recorded. Each
+file that was uploaded, downloaded, renamed or deleted in the file panel is listed with its path and size, also if the
+transfer failed; its content is not recorded. The connection is also listed in the
 [tunnel activity](/docs/remote-access/tunnel-activity/) with your IP address.
 
 ## Self-hosted settings
@@ -163,13 +227,19 @@ location /api/v1/remote-sessions/ {
 }
 ```
 
-Before upgrading a server that keeps its data in SQLite, copy `clients.db` from its data directory: an older version
-doesn't start with the upgraded file.
+Before upgrading a server that keeps its data in SQLite, copy `clients.db` and `api_sessions.db` from its data
+directory: an older version doesn't start with the upgraded files.
 
 On a standalone server the [vault](/docs/automation/vault/#self-hosted-initialize-unlock-and-lock) must be unlocked to
-use or save passwords and keys. While it's locked, Procy asks for the password.
+use or save passwords and keys, also your own SSH keys. While it's locked, Procy asks for the password.
+
+If you change a user's password or two-factor address with the `rportd user` command or in the user database, the user's
+SSH keys without a passphrase are useless from then on, in every organization, and are deleted when they are next looked
+at. Switching two-factor sign-in on or off in the configuration does the same to users who have an address or an
+authenticator saved.
 
 In a [cluster](/docs/self-hosting/postgres/), upgrade the device processes before the API processes. Until then the
-terminal says that the server is being updated. With several API processes, the load balancer must send a browser to
-the same one each time (cookie affinity), or a dropped session can't be continued and the file panel doesn't find its
+terminal says that the server is being updated. Upgrade all API processes before people add SSH keys: an older one
+doesn't delete them when it resets a password. With several API processes, the load balancer must send a browser to the
+same one each time (cookie affinity), or a dropped session can't be continued and the file panel doesn't find its
 terminal.

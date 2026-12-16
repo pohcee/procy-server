@@ -10,7 +10,9 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/library"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	pglibrary "github.com/pohcee/procy-server/server/storage/postgres/library"
+	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -58,6 +60,7 @@ func AddUser(ctx context.Context, db *sqlx.DB, id tenant.ID, username, password 
 		return fmt.Errorf("tenant %q is %s; users can be added only to active tenants", id, status)
 	}
 	svc := users.NewAPIService(pgusers.New(db), false, 14, 0)
+	svc.Guard = sshkeys.NewService(remoteaccess.NewSSHKeys(db), nil, sshkeys.Events{}) // who gives the password knows it
 	err := svc.Change(tenant.WithID(ctx, id), &users.User{Username: username, Password: password, Groups: groups}, "")
 	if err != nil {
 		return fmt.Errorf("add user %q: %w", username, err)

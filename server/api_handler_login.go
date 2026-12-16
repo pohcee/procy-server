@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -150,6 +151,9 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 		return
 	}
 
+	// As it is stored: a user database may ignore the case, and the sessions are found by it.
+	username = user.Username
+
 	lifetime, err := parseTokenLifetime(req)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusBadRequest, err)
@@ -171,17 +175,49 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 	}
 
 	// Only set the new password after the old password has been verified.
+	var changed *users.User
 	if newpwd != "" {
+		changed = &users.User{Password: newpwd, PasswordExpired: users.PasswordExpired(false)}
 		if err := al.userService.Change(
-			req.Context(),
-			&users.User{
-				Password:        newpwd,
-				PasswordExpired: users.PasswordExpired(false)},
-			username); err != nil {
+			users.AsOwner(req.Context(), users.Owner{WithPassword: true, Password: user.Password}), changed, username); err != nil {
 			al.jsonError(w, err)
 			return
 		}
+		pwd = newpwd
 		user.PasswordExpired = users.PasswordExpired(false) // from here on
+	}
+
+	// createToken creates the session of this login.
+	createToken := func(scopes []bearer.Scope) (string, error) {
+		ctx := req.Context()
+		if al.sshKeys != nil && !skipPasswordValidation && changed == nil {
+			if err := al.sshKeys.SignsIn(ctx, user); err != nil {
+				// no reason to lock anybody out, but the session can't use SSH keys without a passphrase
+				ctx = bearer.WithSignedInAt(ctx, 0)
+				if !errors.Is(err, sshkeys.ErrChanged) { // checked below
+					al.passwordUnrecorded(ctx, username, err)
+				}
+			}
+		}
+		token, err := bearer.CreateAuthToken(ctx, al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
+			req.UserAgent(), chshare.RemoteIP(req))
+		if err != nil {
+			return "", err
+		}
+		if !skipPasswordValidation {
+			if err := al.checkPasswordAgain(req.Context(), user, pwd); err != nil {
+				if err := al.dropSession(req.Context(), token); err != nil {
+					al.Errorf("end the session of %q: %v", username, err)
+				}
+				return "", err
+			}
+		}
+		if changed != nil {
+			if u, err := al.userService.GetByUsername(req.Context(), username); err == nil && u != nil {
+				al.continueSession(req.Context(), u, 0, token)
+			}
+		}
+		return token, nil
 	}
 
 	if user.PasswordExpired != nil && *user.PasswordExpired {
@@ -197,18 +233,9 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 		}
 
 		// 2fa token
-		tokenStr, err := bearer.CreateAuthToken(
-			req.Context(),
-			al.apiSessions,
-			al.config.API.JWTSecret,
-			lifetime,
-			username,
-			bearer.Scopes2FaCheckOnly,
-			req.UserAgent(),
-			chshare.RemoteIP(req),
-		)
+		tokenStr, err := createToken(bearer.Scopes2FaCheckOnly)
 		if err != nil {
-			al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+			al.jsonError(w, err)
 			return
 		}
 
@@ -251,18 +278,9 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 		}
 
 		// TotP token
-		tokenStr, err := bearer.CreateAuthToken(
-			req.Context(),
-			al.apiSessions,
-			al.config.API.JWTSecret,
-			lifetime,
-			username,
-			scopes,
-			req.UserAgent(),
-			chshare.RemoteIP(req),
-		)
+		tokenStr, err := createToken(scopes)
 		if err != nil {
-			al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+			al.jsonError(w, err)
 			return
 		}
 
@@ -272,23 +290,27 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 	}
 
 	// login token, normal
-	tokenStr, err := bearer.CreateAuthToken(
-		req.Context(),
-		al.apiSessions,
-		al.config.API.JWTSecret,
-		lifetime,
-		username,
-		bearer.ScopesAllExcluding2FaCheck,
-		req.UserAgent(),
-		chshare.RemoteIP(req),
-	)
+	tokenStr, err := createToken(bearer.ScopesAllExcluding2FaCheck)
 	if err != nil {
-		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+		al.jsonError(w, err)
 		return
 	}
 	al.passwordLoginSucceeded(req, username)
 
 	al.writeLoginResponse(w, req, username, loginResponse{Token: &tokenStr})
+}
+
+// checkPasswordAgain fails if the password of user was changed since it was checked: the sessions of who knew it were
+// ended then. It must run after the session of a login is created.
+func (al *APIListener) checkPasswordAgain(ctx context.Context, user *users.User, password string) error {
+	now, err := al.userService.GetByUsername(ctx, user.Username)
+	if err != nil {
+		return err
+	}
+	if now == nil || now.Password != user.Password && !verifyPassword(now.Password, password) {
+		return errors2.APIError{HTTPStatus: http.StatusUnauthorized, Message: "unauthorized"}
+	}
+	return nil
 }
 
 func (al *APIListener) sendJWTToken(username string, w http.ResponseWriter, req *http.Request) {
@@ -300,7 +322,7 @@ func (al *APIListener) sendJWTToken(username string, w http.ResponseWriter, req 
 
 	// login token, after 2fa
 	tokenStr, err := bearer.CreateAuthToken(
-		req.Context(),
+		al.fromSession(req.Context(), req),
 		al.apiSessions,
 		al.config.API.JWTSecret,
 		lifetime,
@@ -312,6 +334,20 @@ func (al *APIListener) sendJWTToken(username string, w http.ResponseWriter, req 
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
+	}
+	if ended, err := al.sessionEnded(req); err != nil || ended {
+		if err := errors.Join(err, al.dropSession(req.Context(), tokenStr)); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
+		return
+	}
+	if s := al.loginSession(req); s != nil {
+		u, err := al.userService.GetByUsername(req.Context(), username)
+		if err == nil && u != nil {
+			al.continueSession(req.Context(), u, s.SessionID, tokenStr)
+		}
 	}
 	al.passwordLoginSucceeded(req, username)
 

@@ -40,16 +40,76 @@ const (
 // groupUsers is a user store with group permissions. Every user has userPassword.
 type groupUsers struct {
 	users.Provider
-	groups      map[string][]string // of each user
-	permissions map[string][]string // of each group
-	noGroups    bool                // it can't evaluate group permissions
-	mu          sync.Mutex          // guards permissions where they change during requests
+	groups      map[string][]string    // of each user
+	permissions map[string][]string    // of each group
+	noGroups    bool                   // it can't evaluate group permissions
+	mu          sync.Mutex             // guards stored, and permissions where they change during requests
+	stored      map[string]*users.User // those that were added or changed; nil when deleted
 }
+
+func (g *groupUsers) store(name string, u *users.User) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stored == nil {
+		g.stored = map[string]*users.User{}
+	}
+	g.stored[name] = u
+}
+
+func (g *groupUsers) Add(_ context.Context, u *users.User) error {
+	added := *u
+	g.store(u.Username, &added)
+	return nil
+}
+
+func (g *groupUsers) Update(ctx context.Context, c *users.User, name string) error {
+	u, _ := g.GetByUsername(ctx, name)
+	if u == nil {
+		return fmt.Errorf("no user %q", name)
+	}
+	if c.Password != "" {
+		u.Password = c.Password
+	}
+	if c.PasswordExpired != nil {
+		u.PasswordExpired = c.PasswordExpired
+	}
+	if c.TotP != "" {
+		u.TotP = c.TotP
+	}
+	if c.TwoFASendTo != "" {
+		u.TwoFASendTo = c.TwoFASendTo
+	}
+	if c.Groups != nil {
+		u.Groups = c.Groups
+	}
+	if c.Username != "" {
+		g.store(name, nil)
+		u.Username = c.Username
+	}
+	g.store(u.Username, u)
+	return nil
+}
+
+func (g *groupUsers) Delete(_ context.Context, name string) error {
+	g.store(name, nil)
+	return nil
+}
+
+func (g *groupUsers) ListGroups(context.Context) ([]users.Group, error) { return nil, nil }
 
 func (g *groupUsers) Type() enums.ProviderSource     { return enums.ProviderSourceDB }
 func (g *groupUsers) SupportsGroupPermissions() bool { return !g.noGroups }
 
 func (g *groupUsers) GetByUsername(_ context.Context, name string) (*users.User, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if u, ok := g.stored[name]; ok {
+		if u == nil {
+			return nil, nil
+		}
+		c := *u
+		return &c, nil
+	}
 	groups, ok := g.groups[name]
 	if !ok {
 		return nil, nil
@@ -75,7 +135,7 @@ type credentialsAPI struct {
 	seen strings.Builder
 }
 
-func newCredentialsAPI(t *testing.T) *credentialsAPI {
+func newCredentialsAPI(t *testing.T, change ...func(*chconfig.Config)) *credentialsAPI {
 	t.Helper()
 	ctx := storageTestCtx()
 	logFile := filepath.Join(t.TempDir(), "server.log")
@@ -88,6 +148,9 @@ func newCredentialsAPI(t *testing.T) *credentialsAPI {
 	config.API.AuditLog.Enable = true
 	config.API.MaxRequestBytes = 10 * 1024 // the default
 	config.Logging = chconfig.LogConfig{LogOutput: out, LogLevel: logger.LogLevelDebug}
+	for _, f := range change {
+		f(config)
+	}
 	u := &groupUsers{
 		groups: map[string][]string{
 			"root": {users.Administrators}, "tunnels": {"tunnels"}, "vault": {"vault"}, "commands": {"commands"},
@@ -114,7 +177,8 @@ func newCredentialsAPI(t *testing.T) *credentialsAPI {
 	return a
 }
 
-// do sends a request as user (with userPassword, or with the API token given after a colon).
+// do sends a request as user (with userPassword, with the API token given after a colon, or with the login session
+// given after "session ").
 func (a *credentialsAPI) do(user, method, path string, body any) (int, string) {
 	a.t.Helper()
 	var b string
@@ -128,7 +192,10 @@ func (a *credentialsAPI) do(user, method, path string, body any) (int, string) {
 		b = string(j)
 	}
 	req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(b))
-	if user != "" {
+	req.Header.Set("Content-Type", "application/json")
+	if session, ok := strings.CutPrefix(user, "session "); ok {
+		req.Header.Set("Authorization", "Bearer "+session)
+	} else if user != "" {
 		name, password, token := strings.Cut(user, ":")
 		if !token {
 			password = userPassword

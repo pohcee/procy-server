@@ -1,0 +1,104 @@
+put:
+  tags:
+    - Profile & Info
+  summary: Change an SSH key
+  description: |-
+    Changes its name and username, and makes it the default if `default` is true. To change the key or its passphrase,
+    delete it and add it again.
+
+    Needs a login session.
+  operationId: MeSSHKeyPut
+  parameters:
+    - name: ssh_key_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - name
+          properties:
+            name:
+              type: string
+            username:
+              type: string
+              description: Empty removes it
+            default:
+              type: boolean
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SSHKey.yaml
+    '400':
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not with your own login session, or in the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: You have no such key
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Profile & Info
+  summary: Delete an SSH key
+  description: |-
+    Deletes it in this organization only. Devices that know the public key keep it, and open terminals go on.
+
+    Needs a login session.
+  operationId: MeSSHKeyDelete
+  parameters:
+    - name: ssh_key_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  responses:
+    '204':
+      description: Deleted
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not with your own login session, or in the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: You have no such key
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

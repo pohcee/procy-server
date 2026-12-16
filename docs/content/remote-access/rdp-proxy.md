@@ -1,5 +1,5 @@
 ---
-title: "RDP in the browser"
+title: "RDP tunnels in the browser"
 weight: 30
 slug: rdp-proxy
 aliases:
@@ -11,6 +11,12 @@ aliases:
 **Self-hosted only.** A self-hosted Procy server can show a Windows remote desktop in your browser, so you don't need
 an RDP client. On hosted Procy, and on servers without this set up, open an RDP tunnel and connect with any RDP
 client instead (see [managing tunnels](/docs/remote-access/managing-tunnels/#connect)).
+
+{{< hint type=tip >}}
+The newer [remote desktop in the browser](/docs/remote-access/remote-desktop/) needs no tunnel and no login page, signs in
+with saved credentials and checks the machine's certificate. Use it unless you need the tunnel. Both can be set up on
+one server.
+{{< /hint >}}
 
 ## How it works
 

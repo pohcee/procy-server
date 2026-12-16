@@ -1,0 +1,20 @@
+[Unit]
+Description=Restart a guacd
+# at a shutdown, rportd stops first
+Before=rportd.service
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/guacd-restart
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=60
+# to end processes, and to see whose a listening socket is
+CapabilityBoundingSet=CAP_KILL CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

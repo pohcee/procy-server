@@ -1,0 +1,123 @@
+get:
+  tags:
+    - Profile & Info
+  summary: List your SSH keys
+  description: |-
+    The keys that you sign in to devices with in the browser terminal, the default first. No
+    request returns a private key.
+
+    Needs a login session: API tokens and basic authentication are refused.
+  operationId: MeSSHKeysGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/SSHKey.yaml
+              meta:
+                type: object
+                properties:
+                  ends_with_password_change_elsewhere:
+                    type: integer
+                    description: >-
+                      How many keys in your other organizations are deleted if you change your password in this session
+                      (see `ends_with_password_change` of a key). A key that was added to several counts in each.
+                      Missing if there are none.
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not with your own login session, or in the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Profile & Info
+  summary: Add an SSH key
+  description: |-
+    Generates an Ed25519 key or keeps one of yours, in this organization. Only you can use it. The private key is
+    encrypted with the vault's key, and is also locked with the passphrase if you give one. The passphrase isn't stored:
+    the terminal asks for it. The first key is the default; one added with `default` takes that over. You can have 20.
+
+    If somebody else set your password, a key without a passphrase is accepted only in the session that you changed the
+    password in, or if you changed it at the sign-in, in the one that started there. The first key without a passphrase
+    ends your other sessions. Such keys are deleted when somebody else changes how you sign in, or your login name
+    changes.
+
+    Needs a login session, and an unlocked vault. Written to the audit log with the fingerprint.
+  operationId: MeSSHKeysPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/SSHKeyInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                allOf:
+                  - $ref: ../components/schemas/SSHKey.yaml
+                  - type: object
+                    properties:
+                      organizations:
+                        type: array
+                        description: What became of it in your other organizations, with `all_organizations`
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            added:
+                              type: boolean
+                            reason:
+                              type: string
+                              description: Why it wasn't added
+    '400':
+      description: >-
+        The key can't be read, its passphrase is wrong or missing, it is an RSA key with fewer than 2048 bits, or it is a
+        PuTTY (.ppk) key
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        Not with your own login session, or in the system organization, or the key has no passphrase and you signed in
+        before the way you sign in was changed
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        You have this key already or too many, the vault is locked or not set up, or somebody else may know your password, so
+        that the key needs a passphrase. Changing the password first also works, but deletes your keys without a passphrase
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

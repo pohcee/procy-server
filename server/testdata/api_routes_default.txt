@@ -64,6 +64,8 @@ GET /api/v1/users
 POST /api/v1/users
 PUT /api/v1/users/{user_id}
 DELETE /api/v1/users/{user_id}
+GET /api/v1/users/{user_id}/ssh-keys
+DELETE /api/v1/users/{user_id}/ssh-keys/{ssh_key_id}
 DELETE /api/v1/users/{user_id}/totp-secret
 GET /api/v1/users/{user_id}/sessions
 DELETE /api/v1/users/{user_id}/sessions
@@ -79,6 +81,10 @@ DELETE /api/v1/clients-auth/{client_auth_id}
 POST /api/v1/clients-auth/{client_auth_id}/password
 GET /api/v1/notification-logs
 GET /api/v1/notification-logs/{notification_id}
+GET /api/v1/me/ssh-keys
+POST /api/v1/me/ssh-keys [me-ssh-key-write]
+PUT /api/v1/me/ssh-keys/{ssh_key_id}
+DELETE /api/v1/me/ssh-keys/{ssh_key_id}
 - /api/v1
 POST /api/v1/commands
 GET /api/v1/commands

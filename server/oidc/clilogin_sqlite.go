@@ -10,7 +10,7 @@ import (
 )
 
 const sqliteCLIColumns = `device_code_hash, user_code_hash, client_name, ip, user_agent, created_at, expires_at, poll_interval,
-	last_poll_at, approved_by, tenant_id, auth_method, denied, used`
+	last_poll_at, approved_by, tenant_id, auth_method, denied, used, approved_session, approver_signed_in_at`
 
 // SaveCLILogin implements Store.
 func (s *SQLiteStore) SaveCLILogin(ctx context.Context, l CLILogin) error {
@@ -52,9 +52,10 @@ func (s *SQLiteStore) CLILoginByUserCode(ctx context.Context, userCodeHash strin
 func (s *SQLiteStore) DecideCLILogin(ctx context.Context, userCodeHash string, d CLIDecision, now time.Time) error {
 	s.cliMu.Lock()
 	defer s.cliMu.Unlock()
-	res, err := s.db.ExecContext(ctx, `UPDATE cli_logins SET approved_by = ?, tenant_id = ?, auth_method = ?, denied = ?
+	res, err := s.db.ExecContext(ctx, `UPDATE cli_logins SET approved_by = ?, tenant_id = ?, auth_method = ?, denied = ?, approved_session = ?,
+			approver_signed_in_at = ?
 		WHERE user_code_hash = ? AND approved_by = '' AND NOT denied AND expires_at > ?`,
-		d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, userCodeHash, now.UTC())
+		d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, d.SessionID, d.SignedInAt, userCodeHash, now.UTC())
 	if err != nil {
 		return fmt.Errorf("oidc: decide CLI sign-in: %w", err)
 	}
@@ -108,6 +109,23 @@ func (s *SQLiteStore) UseCLILogin(ctx context.Context, deviceCodeHash string, no
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return ErrExpired
+	}
+	return nil
+}
+
+// EndSignIns implements Store.
+func (s *SQLiteStore) EndSignIns(ctx context.Context, username, tenantID string) error {
+	s.cliMu.Lock()
+	defer s.cliMu.Unlock()
+	if _, err := s.db.ExecContext(ctx, "UPDATE cli_logins SET used = true WHERE approved_by = ? AND (? = '' OR tenant_id = ?) AND NOT used",
+		username, tenantID, tenantID); err != nil {
+		return fmt.Errorf("oidc: end CLI sign-ins: %w", err)
+	}
+	if tenantID != "" {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE oidc_tickets SET used_at = ? WHERE username = ? AND used_at IS NULL", time.Now().UTC(), username); err != nil {
+		return fmt.Errorf("oidc: end sign-in codes: %w", err)
 	}
 	return nil
 }

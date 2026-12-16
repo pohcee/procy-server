@@ -1,0 +1,67 @@
+name: Test remote desktops
+on: [push]
+jobs:
+  test:
+    name: Test remote desktops
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # xrdp, a desktop with NLA (FreeRDP), and guacd fenced as the docs say (docs/content/self-hosting/remote-desktop.md)
+      - name: Start desktops and guacd
+        run: |
+          docker build -q -t desktop-xrdp server/remotedesktop/testdata/xrdp
+          docker build -q -t desktop-nla server/remotedesktop/testdata/nla
+          docker run -d --name xrdp -p 127.0.0.1:3389:3389 desktop-xrdp
+          docker run -d --name nla -p 127.0.0.1:3390:3389 desktop-nla
+          sudo nft -f opt/guacd/guacd.nft
+          docker run -d --name guacd --network host --user 4822:4822 --read-only --tmpfs /tmp -e HOME=/tmp \
+            --cap-drop ALL --security-opt no-new-privileges --memory 1g --pids-limit 1024 \
+            guacamole/guacd:1.6.0 -b 127.0.0.1 -l 4822 -L info
+          sleep 10
+
+      - name: Test
+        env:
+          PROCY_TEST_GUACD: 127.0.0.1:4822
+          PROCY_TEST_BRIDGE_PORTS: 31000-31099
+          PROCY_TEST_DESKTOPS: tls://desk:Desk-Pass-1@127.0.0.1:3389 nla://CORP%5Cadmin:Nla-Pass-1@127.0.0.1:3390
+        run: go test -race -count=1 -v -run TestRealDesktops ./server/remotedesktop
+
+      - name: guacd reaches nothing else
+        run: |
+          python3 -m http.server --bind 127.0.0.1 5432 >/dev/null 2>&1 &
+          sleep 1
+          nc -z -w 2 127.0.0.1 5432
+          for target in "127.0.0.1 5432" "127.0.0.1 3389" "169.254.169.254 80" "1.1.1.1 443"; do
+            if docker exec guacd nc -z -w 2 $target; then echo "guacd reaches $target"; exit 1; fi
+          done
+
+      # A guacd for each desktop, as the docs say. They restart between the desktops of the test.
+      - name: One guacd for each desktop
+        env:
+          PROCY_TEST_GUACD: 127.0.0.1:4832
+          PROCY_TEST_GUACD_RESTART: /run/guacd-restart.sock
+          PROCY_TEST_BRIDGE_PORTS: 24832-24832
+          PROCY_TEST_HOLD: 100s # longer than systemd waits for a service to start
+          PROCY_TEST_DESKTOPS: tls://desk:Desk-Pass-1@127.0.0.1:3389 nla://CORP%5Cadmin:Nla-Pass-1@127.0.0.1:3390
+        run: |
+          go test -c -o /tmp/desktop.test ./server/remotedesktop
+          docker rm -f guacd
+          sudo nft delete table inet guacd_fence
+          sudo useradd --system rport
+          sudo ./opt/guacd/each/install.sh docker 3
+          sudo --preserve-env=PROCY_TEST_GUACD,PROCY_TEST_GUACD_RESTART,PROCY_TEST_BRIDGE_PORTS,PROCY_TEST_DESKTOPS,PROCY_TEST_HOLD \
+            -u rport /tmp/desktop.test -test.run TestRealDesktops -test.v
+
+      - name: Attack them
+        run: sudo ./opt/guacd/each/test.sh
+
+      - name: Logs
+        if: failure()
+        run: |
+          for c in guacd xrdp nla; do echo "== $c"; docker logs $c || true; done
+          sudo journalctl --no-pager -u 'guacd*' | tail -n 100

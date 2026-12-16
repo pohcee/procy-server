@@ -30,6 +30,7 @@ import (
 	librarymigration "github.com/pohcee/procy-server/db/migration/library"
 	monitoringmigration "github.com/pohcee/procy-server/db/migration/monitoring"
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
+	"github.com/pohcee/procy-server/server/api/session"
 	notificationsmigration "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/server/vault"
@@ -98,6 +99,8 @@ type importer struct {
 	// clientCreds are the credentials of clients, per row the columns of credentialCols, the secret encrypted as it
 	// will be written
 	clientCreds [][]any
+	// sshKeys are the personal SSH keys of users, per row the columns of sshKeyCols, the secret as in clientCreds
+	sshKeys [][]any
 	// hasSecrets: the source has something encrypted with its vault
 	hasSecrets bool
 }
@@ -387,6 +390,8 @@ func (im *importer) write(w *writer) error {
 		im.writeCredentials,
 		im.writeKnownHosts,
 		im.writePreferences,
+		im.writeSSHKeys,
+		im.writeSSHLogins,
 		im.writeHistory,
 	}
 	for _, step := range steps {
@@ -397,13 +402,18 @@ func (im *importer) write(w *writer) error {
 	return nil
 }
 
-// sequences whose values the import may preserve: after it, each must hand out ids above the imported ones.
-var sequences = []struct{ table, column string }{
-	{"api_sessions", "session_id"},
-	{"client_credentials", "id"},
-	{"notifications_log", "id"},
-	{"vault_values", "id"},
-	{"vault_status", "id"},
+// sequences whose values the import may preserve: after it, each must hand out ids above the imported ones, up to an
+// optional limit that no sequence reaches.
+var sequences = []struct {
+	table, column string
+	limit         int64
+}{
+	{"api_sessions", "session_id", session.FirstRandomID},
+	{"client_credentials", "id", 0},
+	{"notifications_log", "id", 0},
+	{"user_ssh_keys", "id", 0},
+	{"vault_values", "id", 0},
+	{"vault_status", "id", 0},
 }
 
 // advanceSequences moves each sequence past the largest id of its table. It never moves one back: the sequences
@@ -419,7 +429,7 @@ func (im *importer) advanceSequences(w *writer) error {
 			return fmt.Errorf("%s.%s has no sequence", s.table, s.column)
 		}
 		var maxID sql.NullInt64
-		if err := w.tx.GetContext(w.ctx, &maxID, fmt.Sprintf("SELECT max(%s) FROM %s WHERE tenant_id = $1", s.column, s.table), string(w.tid)); err != nil {
+		if err := w.tx.GetContext(w.ctx, &maxID, fmt.Sprintf("SELECT max(%[1]s) FROM %[2]s WHERE tenant_id = $1 AND ($2::bigint = 0 OR %[1]s < $2)", s.column, s.table), string(w.tid), s.limit); err != nil {
 			return err
 		}
 		if !maxID.Valid {

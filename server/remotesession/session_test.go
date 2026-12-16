@@ -509,7 +509,7 @@ func TestLostAccessEndsTheSession(t *testing.T) {
 	})
 	run(t, Options{}, func(s *setup) { // also if the old one is being asked just then
 		asked, answer := make(chan struct{}), make(chan struct{})
-		slow := &slowBackend{fakeBackend: s.backend, asked: asked, answer: answer}
+		slow := &slowBackend{fakeBackend: s.backend, asked: asked, answer: answer, authorizeErr: errors.New("signed out")}
 		p := s.connect(slow)
 		go p.readLoop()
 		p.send(openFrame())
@@ -529,12 +529,13 @@ func TestLostAccessEndsTheSession(t *testing.T) {
 type slowBackend struct {
 	*fakeBackend
 	asked, answer chan struct{}
+	authorizeErr  error
 }
 
 func (b *slowBackend) Authorize(context.Context, string) error {
 	close(b.asked)
 	<-b.answer
-	return errors.New("signed out")
+	return b.authorizeErr
 }
 
 func TestSessionsPerUser(t *testing.T) {
@@ -560,6 +561,46 @@ func TestSessionsPerUser(t *testing.T) {
 	})
 }
 
+// The terminals of closed tabs don't keep their user from opening others until nobody can come back to them.
+func TestAbandonedSessionMakesRoom(t *testing.T) {
+	run(t, Options{MaxPerUser: 2}, func(s *setup) {
+		stays, _ := s.open()
+		p, ready := s.open()
+		p.drop()
+		time.Sleep(sessionWaits - 5*time.Second)
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions) // a program may be running in it
+
+		time.Sleep(5 * time.Second)
+		s.open()
+		p = s.page()
+		p.send(resumeFrame(ready, 0))
+		p.expectError(CodeResumeFailed)
+		stays.typed("\r")
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions) // nobody else's is ended, and none that is in use
+	})
+}
+
+// The browser goes on saving a file after the tab of its terminal is closed.
+func TestAbandonedSessionWithATransferStays(t *testing.T) {
+	run(t, Options{MaxPerUser: 1}, func(s *setup) {
+		p, ready := s.open()
+		p.drop()
+		for range 6 {
+			time.Sleep(10 * time.Second)
+			s.m.sessions[ready["session_id"].(string)].movedFiles()
+		}
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions)
+		time.Sleep(sessionWaits)
+		s.open()
+	})
+}
+
 func TestDeviceGoesAway(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		p, _ := s.open()
@@ -570,7 +611,7 @@ func TestDeviceGoesAway(t *testing.T) {
 		silent := make(chan struct{})
 		s.backend.dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
 			s.backend.dial = nil
-			c, err := s.backend.Dial(ctx, "", Target{})
+			c, err := s.backend.Dial(ctx, "", KindSSH, Target{})
 			return &mutedConn{c, silent}, err
 		}
 		p, _ := s.open()
@@ -625,7 +666,7 @@ func TestGarbage(t *testing.T) {
 		"wrong type":   []byte(`{"type":"open","client_id":5}`),
 		"unknown":      []byte(`{"type":"dance"}`),
 		"no client":    []byte(`{"type":"open","kind":"ssh"}`),
-		"unknown kind": []byte(`{"type":"open","kind":"rdp","client_id":"c"}`),
+		"unknown kind": []byte(`{"type":"open","kind":"vnc","client_id":"c"}`),
 		"long client":  []byte(`{"type":"open","kind":"ssh","client_id":"` + strings.Repeat("c", 300) + `"}`),
 		"wrong port":   []byte(`{"type":"open","kind":"ssh","client_id":"c","port":70000}`),
 		"negative":     []byte(`{"type":"resume","session_id":"a","token":"b","received":-1}`),
@@ -736,12 +777,11 @@ func TestSocketLostJustAsTheSessionEnds(t *testing.T) {
 		defer client.Close()
 		k := newSocket(context.Background(), server)
 		sess := newSession(s.m, s.backend, Info{}, size{80, 24})
-		sess.cancel = func() {}
 		require.True(t, sess.start(k, ""))
 		_, _, _, _ = k.take() // the ready frame is out
 		k.kill()
 		sess.end(ReasonExited, nil)
-		go k.writeLoop()
+		go func() { k.writeLoop(); k.written() }()
 		select {
 		case <-k.over:
 		case <-time.After(time.Minute):

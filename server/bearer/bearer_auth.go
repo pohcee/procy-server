@@ -32,6 +32,9 @@ type AppTokenClaims struct {
 	// AMR is how the session signed in (RFC 8176 style): ["oidc"] for an OpenID Connect sign-in. Password
 	// sessions (and tokens issued before it was added) have none.
 	AMR []string `json:"amr,omitempty"`
+	// SignedInAt is when the user signed in, in Unix milliseconds: a session that is made of another one has that of
+	// it. Tokens issued before it was added have none.
+	SignedInAt int64 `json:"sia,omitempty"`
 	jwt.StandardClaims
 }
 
@@ -44,6 +47,13 @@ type authMethodKey struct{}
 // created without it is a password session.
 func WithAuthMethod(ctx context.Context, method string) context.Context {
 	return context.WithValue(ctx, authMethodKey{}, method)
+}
+
+type signedInAtKey struct{}
+
+// WithSignedInAt returns ctx for a session about to be created out of one whose user signed in at that time (AppTokenClaims).
+func WithSignedInAt(ctx context.Context, at int64) context.Context {
+	return context.WithValue(ctx, signedInAtKey{}, at)
 }
 
 // IsOIDC reports whether the token's session signed in through OpenID Connect.
@@ -123,6 +133,7 @@ func CreateAuthToken(
 		return "", err
 	}
 
+	started := time.Now().UnixMilli()
 	expiresAt := time.Now().Add(lifetime)
 
 	newSession := session.APISession{
@@ -145,6 +156,11 @@ func CreateAuthToken(
 		},
 		Scopes:   scopes,
 		TenantID: tid,
+	}
+	if at, ok := ctx.Value(signedInAtKey{}).(int64); ok {
+		claims.SignedInAt = at
+	} else {
+		claims.SignedInAt = started
 	}
 	if m, _ := ctx.Value(authMethodKey{}).(string); m != "" {
 		claims.AMR = []string{m}

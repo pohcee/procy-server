@@ -25,15 +25,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 // device is an SSH server whose sftp subsystem is served by a function.
 type device struct {
-	t      *testing.T
-	files  *Files
-	active atomic.Int64
-	end    context.CancelFunc
-	opened atomic.Int32 // channels
+	t       *testing.T
+	files   *Files
+	active  atomic.Int64
+	end     context.CancelFunc
+	opened  atomic.Int32 // channels
+	crashes atomic.Int32
 }
 
 func connect(t *testing.T, serve func(ssh.Channel)) *device {
@@ -90,7 +93,7 @@ func connectOver(t *testing.T, serve func(ssh.Channel), link func(net.Conn) net.
 	ctx, cancel := context.WithCancel(t.Context())
 	d.end = func() { cancel(); _ = client.Close() }
 	t.Cleanup(d.end)
-	d.files = New(ctx, client, func() { d.active.Add(1) })
+	d.files = New(ctx, client, func() { d.active.Add(1) }, func(*contain.Panic) { d.crashes.Add(1) })
 	return d
 }
 
@@ -816,6 +819,7 @@ func TestHostileDevice(t *testing.T) {
 			assert.Error(t, err)
 			_, err = d.files.PrepareUpload(t.Context(), "/a", 1, true)
 			assert.Error(t, err)
+			assert.Zero(t, d.crashes.Load())
 		}
 	})
 	t.Run("countless attributes", func(t *testing.T) {
@@ -1032,5 +1036,59 @@ func TestOthersStayQuick(t *testing.T) {
 		}
 		measure("download", func() error { _, _, err := d.download(name, io.Discard); return err })
 		measure("upload", func() error { _, err := d.upload(name, make([]byte, 2<<20), true); return err })
+	})
+}
+
+// brokenConn panics when a channel is opened, or used.
+type brokenConn struct{ open bool }
+
+type brokenChannel struct{ ssh.Channel }
+
+func (brokenConn) reqs() <-chan *ssh.Request { c := make(chan *ssh.Request); close(c); return c }
+
+func (c brokenConn) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	if c.open {
+		panic("hunter2")
+	}
+	return brokenChannel{}, c.reqs(), nil
+}
+
+// A panic of ours ends the connection, which is told of it. One for a bad answer, in the sftp package, doesn't.
+func TestPanicEndsTheConnection(t *testing.T) {
+	for name, conn := range map[string]Conn{"open": brokenConn{true}, "use": brokenConn{}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
+			crashed := make(chan *contain.Panic, 10)
+			f := New(ctx, conn, func() {}, func(p *contain.Panic) { crashed <- p; end() })
+			_, err := f.List(t.Context(), "/")
+			requireIs(t, errEnded, err)
+			assert.NotContains(t, (<-crashed).String(), "hunter2")
+			assert.Eventually(t, func() bool { return len(f.channels) == 0 && len(f.control) == 0 }, time.Second, time.Millisecond)
+		})
+	}
+
+	servers(t, func(t *testing.T, serve func(ssh.Channel)) {
+		d := connect(t, serve)
+		target := t.TempDir() + "/file"
+		ctx, cancel := context.WithCancel(t.Context())
+		id, err := d.files.PrepareUpload(ctx, Path(target), 1<<20, false)
+		require.NoError(t, err)
+		body, in := io.Pipe()
+		go func() { _, _ = in.Write([]byte("x")); cancel() }()
+		_, err = d.files.Upload(ctx, id, body, func() { _ = body.Close(); panic("hunter2") })
+		require.Error(t, err)
+		assert.EqualValues(t, 1, d.crashes.Load())
+		assert.Eventually(t, func() bool { return len(d.files.channels) <= 1 }, time.Second, time.Millisecond, "one for requests")
+
+		// This one is in the goroutine of the request, where net/http recovers.
+		id, err = d.files.PrepareUpload(t.Context(), Path(target), 1, false)
+		require.NoError(t, err)
+		require.Panics(t, func() { _, _ = d.files.Upload(t.Context(), id, nil, func() {}) })
+		d.files.mu.Lock()
+		defer d.files.mu.Unlock()
+		for _, u := range d.files.uploads {
+			assert.Equal(t, StateFailed, u.state)
+		}
 	})
 }

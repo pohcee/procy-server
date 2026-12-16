@@ -34,7 +34,7 @@ const (
 	streamOpenTimeout = 20 * time.Second
 	// streamFirstAnswer is how long OpenStream waits to learn whether the target could be reached. A client accepts
 	// the channel before it connects to the target, and closes it again when it can't. A target that speaks first
-	// (SSH) ends the wait with its first bytes; one that waits for the user's (RDP) costs the whole wait.
+	// (SSH) ends the wait with its first bytes; for one that waits for the user's (RDP) there is nothing to wait for.
 	streamFirstAnswer = time.Second
 	// streamChunk is the most bytes moved at once.
 	streamChunk = 32 << 10
@@ -44,7 +44,7 @@ const (
 type StreamRequest struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
-	// Scheme is what is spoken over the stream ("ssh"), for the activity log.
+	// Scheme is what is spoken over the stream ("ssh" or "rdp"), for the activity log.
 	Scheme string `json:"scheme"`
 	// SourceIP and SourcePort are the user's address, for the activity log.
 	SourceIP   string `json:"source_ip"`
@@ -117,7 +117,7 @@ type writeResult struct {
 // over; then its counting and its activity record end too. What the target sent before it closed can still be read.
 // The caller must close the stream, or end ctx.
 //
-// When the device's connection to the target takes longer than streamFirstAnswer, the stream is returned before the
+// When the device's connection to the target takes longer than streamFirstAnswer, and for RDP, the stream is returned before the
 // outcome is known; its Read then returns ErrTargetUnreachable.
 func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions) (io.ReadWriteCloser, error) {
 	if o.openTimeout == 0 {
@@ -155,6 +155,9 @@ func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 	go s.pumpReads()
 	go s.pumpWrites()
 
+	if req.Scheme == "rdp" {
+		return s, nil
+	}
 	wait := time.NewTimer(o.firstAnswer)
 	defer wait.Stop()
 	select {

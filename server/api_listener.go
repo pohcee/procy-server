@@ -42,9 +42,11 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/signup"
+	"github.com/pohcee/procy-server/server/sshkeys"
 
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -217,10 +219,14 @@ type APIListener struct {
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
-	knownHosts     knownhosts.Store
+	// guacd opens remote desktops; nil if it isn't configured.
+	guacd      *remotedesktop.Guacd
+	knownHosts knownhosts.Store
 	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
 	preferences preferences.Store
-	pairing     *pairing.Service
+	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
+	sshKeys *sshkeys.Service
+	pairing *pairing.Service
 
 	notificationsStorage   notifications.Repository
 	notificationsProcessor notifications.Processor
@@ -380,6 +386,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	}
 	a.initCredentials(repos)
 	a.initRemoteSessions(ctx, repos)
+	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
 	}
@@ -750,7 +757,8 @@ func (al *APIListener) validateCredentials(ctx context.Context, username, passwo
 		if al.config.API.DefaultUserGroup != "" {
 			user.Groups = []string{al.config.API.DefaultUserGroup}
 		}
-		err = al.userService.Change(ctx, user, "")
+		// nobody knows the password
+		err = al.userService.Change(users.AsOwner(ctx, users.Owner{}), user, "")
 		if err != nil {
 			return false, user, fmt.Errorf("failed to create missing user: %v", err)
 		}

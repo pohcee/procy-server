@@ -1,3 +1,7 @@
+// Windows makes itself certificates for Remote Desktop with negative serial numbers. Go refuses to read them by default,
+// and the server compares those certificates with the ones it remembers (server/remotedesktop).
+//go:debug x509negativeserial=1
+
 package main
 
 import (

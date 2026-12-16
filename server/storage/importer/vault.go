@@ -36,15 +36,18 @@ func secretCount(values, creds int) string {
 	if creds == 0 {
 		return fmt.Sprintf("%d values", values)
 	}
-	return fmt.Sprintf("%d values and credentials of clients", values+creds)
+	return fmt.Sprintf("%d values, credentials of clients and SSH keys of users", values+creds)
 }
 
-// prepareVault reads the source vault and the credentials of clients (clients.db), whose secrets are encrypted with
-// it. For a managed target it checks the passphrase against the vault's check value (as the server's unlock does)
-// and re-encrypts every value and secret with the target key, so a wrong or missing passphrase fails before anything
-// is written.
+// prepareVault reads the source vault, and the credentials of clients and SSH keys of users (clients.db), whose secrets
+// are encrypted with it. For a managed target it checks the passphrase against the vault's check value (as the
+// server's unlock does) and re-encrypts every value and secret with the target key, so a wrong or missing passphrase
+// fails before anything is written.
 func (im *importer) prepareVault(ctx context.Context) error {
 	if err := im.readCredentials(); err != nil {
+		return err
+	}
+	if err := im.readSSHKeys(); err != nil {
 		return err
 	}
 	if err := im.readVault(); err != nil {
@@ -62,16 +65,20 @@ func (im *importer) prepareVault(ctx context.Context) error {
 		status, values = im.vault.status, im.vault.values
 	}
 	setUp := status != nil && status.DBStatus == vault.DbStatusInit && status.EncCheck.String != ""
+	if len(im.sshKeys) > 0 && !setUp {
+		return fmt.Errorf("the source has %d SSH keys of users, but its vault is not set up with a passphrase: they can't be decrypted", len(im.sshKeys))
+	}
 	if len(secrets) > 0 && !setUp {
 		return fmt.Errorf("the source has %d credentials of clients with a secret, but its vault is not set up with a passphrase: the secrets can't be decrypted", len(secrets))
 	}
-	im.hasSecrets = len(values)+len(secrets) > 0
+	encrypted := len(secrets) + len(im.sshKeys)
+	im.hasSecrets = len(values)+encrypted > 0
 	if im.o.VaultKeys == nil || !im.hasSecrets {
 		return nil
 	}
 
 	// managed target: decrypt with the source passphrase, encrypt with the target key
-	what := secretCount(len(values), len(secrets))
+	what := secretCount(len(values), encrypted)
 	if !setUp {
 		return fmt.Errorf("the source vault has %s but is not set up with a passphrase: its values can't be decrypted", what)
 	}
@@ -87,6 +94,9 @@ func (im *importer) prepareVault(ctx context.Context) error {
 		return err
 	}
 	if err := reencrypt("vault value", values, vaultValueIndex, pass, key); err != nil {
+		return err
+	}
+	if err := reencrypt("SSH key", im.sshKeys, sshKeySecretIndex, pass, key); err != nil {
 		return err
 	}
 	return reencrypt("client credential", secrets, credentialSecretIndex, pass, key)

@@ -1,7 +1,7 @@
 get:
   tags:
     - Clients and Tunnels
-  summary: Web Socket Connection of a terminal on a client
+  summary: Web Socket Connection of a terminal or remote desktop on a client
   operationId: WsRemoteSessionsGet
   description: |2
     NOTE: swagger is not designed to document WebSocket API. This is a temporary solution.
@@ -9,38 +9,65 @@ get:
     The server signs in to an SSH server through the client, and connects its shell to the web socket.
     Binary frames are the input and output of the terminal. Text frames are JSON objects with a `type`.
 
+    With `kind` `rdp` it signs in to a remote desktop instead, if the server reports the capability `remote_desktop`.
+    See "Remote desktops" below.
+
     The first frame is one of:
-      * `open`: `client_id`, `kind` (`ssh`), `cols`, `rows`, and optionally `credential_id` (a saved credential, used
+      * `open`: `client_id`, `kind` (`ssh` or `rdp`), `cols`, `rows`, and optionally `credential_id` (a saved credential, used
         at its own address only), or `username` and `password`; `host` and `port` as the client sees them (default
-        `127.0.0.1` and `22`); `save` to keep a typed password as a credential.
+        `127.0.0.1`, and `22` or `3389`); `save` to keep a typed password as a credential. `key_id` signs in to a terminal
+        with only that key of yours. Without a credential, key or username, your own keys are tried first for a terminal,
+        then the saved credentials.
       * `resume`: `session_id`, `token` and `received` (the bytes of output seen so far, 0 to get all that is kept),
         `cols`, `rows`.
 
-    Later frames to the server: `auth` (`username`, `password`, `save`), `answers` (`answers`), `accept_host_key`
-    (`fingerprint`), `token_received`, `resize` (`cols`, `rows`), `disconnect`, `ping`.
+    Later frames to the server: `auth` (`username`, and `password` and `save`, or `key_id`), `answers` (`answers`, or
+    `skip`), `accept_host_key` (`fingerprint`), `token_received`, `resize` (`cols`, `rows`), `add_key` (`key_id`: adds the public
+    half of your key to `~/.ssh/authorized_keys` of the account that the terminal is signed in to), `disconnect`, `ping`.
 
     Frames from the server:
       * `status` (`stage`: `connecting`, `signing_in`)
       * `auth_required` (`username`, `can_save`, `reason`: `none_saved`, `refused`, `vault_locked`; `said`: what the
-        SSH server gave as a notice when it refused)
+        SSH server gave as a notice when it refused; `notice`: why your keys didn't work; `key_id`: your key that only
+        lacks a username)
       * `prompt` (`instruction`, `prompts`: list of `text` and `echo`; `retry` is true if the answers before were
-        refused): questions of the SSH server, such as a one-time code
+        refused): questions of the SSH server, such as a one-time code. With `key_id` it is Procy that asks for the
+        passphrase of your key: `wrong` is true if the one before was, and with `can_skip` the answer can be `skip`, to sign
+        in another way.
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
-      * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
-        `offset`, `end`, `truncated`, `files_token`). After a resume, the output from `offset` to `end` was printed
-        before. Answer it with `token_received`. `files_token` is for `/remote-sessions/{session_id}/files`, and the
-        one of an earlier `ready` ends with it.
+      * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
+        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`). After a resume, the output from
+        `offset` to `end` was printed before. Answer it with `token_received`. `files_token` is for
+        `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it. A desktop has none.
+        With `key_id`, API tokens and basic authentication can't use the files.
+      * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
-        `taken_over`; `code`)
+        `taken_over`, for desktops also `desktop_taken`, `connection_lost`; `code`)
       * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,
         `target_not_allowed`, `target_unreachable`, `server_updating`, `sign_in_failed`, `credential_not_found`,
-        `credential_wrong_address`, `too_many_sessions`, `resume_failed`, `host_key_rejected`, `internal`.
+        `credential_wrong_address`, `too_many_sessions`, `resume_failed`, `host_key_rejected`, `internal`,
+        for desktops also `server_busy`, `desktop_unavailable`, `nla_required`.
       * `pong`, also without a `ping` while the server waits for the client to take input
 
     When the web socket drops, the session is kept for 5 minutes, and `resume` continues it.
 
+    Remote desktops:
+      * `open` and `resume` also take `desktop`: an object with `width` and `height` in pixels, `keyboard` (a layout such
+        as `en-us-qwerty`), `timezone` (such as `Europe/Berlin`), `quality` (`low`, `balanced`, `best`) and `sound`.
+        `open` also takes `security`: `tls` allows a typed password to be sent to a desktop without network level
+        authentication, `nla` forbids it. A username may have a domain: `DOMAIN\user`.
+      * The output is the [Guacamole protocol](https://guacamole.apache.org/doc/gug/guacamole-protocol.html), from the
+        first drawing instruction on. The input is whole instructions of that protocol, one or more in each binary frame:
+        `mouse`, `key`, `size`, `clipboard` with `blob` and `end` (text only), `ack` and `sync`. Others are ignored.
+      * `host_key_changed` shows the fingerprints of the machine's certificate.
+      * `resume` signs in again with the same user, and starts with an empty screen: `offset` is the number of the next
+        byte, and `received` is ignored. If the machine can't be reached then, the `error` is that of `open`, and the
+        token can be used again within the 5 minutes. If the saved credential was changed or deleted, or can't be used
+        by the user any more, the `error` is `credential_not_found`, and the session ends.
+
     Needs the `tunnels` permission and access to the client. Saving a credential and accepting a changed host key need
-    the `vault` permission. The start and end of a session are written to the audit log.
+    the `vault` permission. Your SSH keys need a login session (`access_token`): they are never used with an API token or
+    basic authentication. The start and end of a session are written to the audit log.
   parameters:
     - name: access_token
       in: query

@@ -1,0 +1,57 @@
+#!/bin/bash
+# One connection of /run/guacd-restart.sock: a port comes in, "ok" goes out when its guacd was started anew.
+name=guacd known=" $(cat /etc/guacd.ports) "
+no() { echo "$name@$port: $1" >&2; echo no; exit 0; }
+read -r -t 5 -n 6 port || exit 0
+[[ $port =~ ^[0-9]{4}$ && $known == *" $port "* ]] || { port=; no "asked for an unknown port"; }
+user=$name-$port guacd=$name@$port.service net=$name-net@$port.service
+
+# listeners <pid> <port>: the sockets that listen at the port in the network of that process
+listeners() {
+  local file at state inode hex
+  printf -v hex ':%04X' "$2"
+  [ -r "/proc/$1/net/tcp" ] || return 1
+  for file in "/proc/$1/net/tcp" "/proc/$1/net/tcp6"; do
+    [ ! -e "$file" ] || while read -r _ at _ state _ _ _ _ _ inode _; do
+      [[ $state != 0A || $at != *$hex ]] || echo "socket:[$inode]"
+    done < "$file" || return 1
+  done
+}
+# holds <pid> <port>: the one listener at the port belongs to that process
+holds() {
+  local socket fd
+  socket=$(listeners "$1" "$2") && [[ $socket =~ ^socket:\[[0-9]+\]$ ]] || return 1
+  for fd in "/proc/$1/fd/"*; do [ "$(readlink "$fd")" != "$socket" ] || return 0; done
+  return 1
+}
+
+group=$(systemctl show -P ControlGroup "$guacd") || no "systemd doesn't answer"
+systemctl stop "$net" "$guacd" "$name-in@$port.socket" "$name-out@$port.socket" >&2 || no "it can't be stopped"
+# systemd may miss processes that are started while it kills; the kernel doesn't
+group=/sys/fs/cgroup$group
+[ "$group" != /sys/fs/cgroup ] || group=/none # it didn't run
+empty() { [ ! -e "$group" ] || [[ $(< "$group/cgroup.events") == *"populated 0"* ]]; }
+for _ in {1..100}; do
+  empty || echo 1 > "$group/cgroup.kill"
+  pgrep -u "$user" >/dev/null; left=$?
+  ! empty || [ $left = 0 ] || break
+  pkill -KILL -u "$user"
+  sleep 0.05
+done 2>/dev/null
+# the control group can't be left, and one that changes its process ID all the time may hide from pgrep
+empty || no "processes are left in the control group"
+[ $left = 1 ] || no "processes of $user are left, or can't be listed ($left)" # 1: none; more: pgrep failed
+[ ! -e "/run/netns/$user" ] || no "the old network namespace is left"
+socket=$(listeners 1 "$port") && [ -z "$socket" ] || no "something else listens at the port"
+
+systemctl start "$guacd" >&2 || no "it can't be started"
+main=$(systemctl show -P MainPID "$guacd") && [[ $main =~ ^[1-9][0-9]*$ ]] || no "it doesn't run"
+for _ in {1..100}; do
+  ! holds "$main" "$port" || break
+  sleep 0.05
+done
+holds "$main" "$port" || no "the new one doesn't listen at its port"
+holds 1 "$port" || no "the port on this machine isn't systemd's"
+there=$(readlink "/proc/$main/ns/net") && here=$(readlink /proc/1/ns/net) && [ "$there" != "$here" ] || no "it has no network namespace of its own"
+[ "$(systemctl show -P MainPID "$guacd")" = "$main" ] || no "the new one has ended"
+echo ok

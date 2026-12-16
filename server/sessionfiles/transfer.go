@@ -217,14 +217,17 @@ func (f *Files) Upload(ctx context.Context, id string, body io.Reader, unblock f
 	defer f.finish()
 
 	done := &Upload{Path: u.path, Size: u.size, Replaced: u.old != nil}
-	written, err := f.receive(ctx, u, body, unblock)
-	done.Written, err = written, f.explain(err)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	u.state, u.err, u.expiresAt = StateDone, err, time.Now().Add(resultFor)
-	if err != nil {
-		u.state = StateFailed
-	}
+	err := error(errEnded) // if this panics, which the server's handler recovers from
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		u.state, u.err, u.expiresAt = StateDone, err, time.Now().Add(resultFor)
+		if err != nil {
+			u.state = StateFailed
+		}
+	}()
+	written, failed := f.receive(ctx, u, body, unblock)
+	done.Written, err = written, f.explain(failed)
 	return done, err
 }
 
@@ -239,7 +242,7 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 	unblocked := make(chan struct{})
 	watch := context.AfterFunc(ctx, func() {
 		defer close(unblocked)
-		unblock()
+		f.contained(unblock)
 	})
 	defer func() { // before ctx is canceled above
 		if !watch() {
@@ -254,7 +257,7 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 	defer c.kill()
 
 	part := partName(u.target)
-	file, err := call(ctx, func() (*sftp.File, error) {
+	file, err := call(ctx, f, func() (*sftp.File, error) {
 		if u.link {
 			return nil, os.ErrPermission
 		}
@@ -262,7 +265,7 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 	})
 	inPlace := u.old != nil && errors.Is(err, os.ErrPermission)
 	if inPlace {
-		file, err = call(ctx, func() (*sftp.File, error) { return c.OpenFile(u.target, os.O_WRONLY|os.O_TRUNC) })
+		file, err = call(ctx, f, func() (*sftp.File, error) { return c.OpenFile(u.target, os.O_WRONLY|os.O_TRUNC) })
 	}
 	opened := err == nil
 	if err == nil {
@@ -270,7 +273,7 @@ func (f *Files) receive(ctx context.Context, u *upload, body io.Reader, unblock 
 	}
 	if err == nil {
 		end, stop := f.within(ctx, finishTimeout)
-		err = run(end, file.Close) // some file systems only notice now that they are full
+		err = run(end, f, file.Close) // some file systems only notice now that they are full
 		stop()
 	}
 	keep := false
@@ -343,10 +346,10 @@ func createPart(c *channel, part string, old *sftp.FileStat) (*sftp.File, error)
 // finish gives part the name target. keep is true if part must stay, as it may be the only good file.
 func finish(ctx context.Context, c *channel, part, target string, replace bool) (keep bool, err error) {
 	if _, ok := c.HasExtension("posix-rename@openssh.com"); ok && replace {
-		return false, run(ctx, func() error { return c.PosixRename(part, target) })
+		return false, run(ctx, c.f, func() error { return c.PosixRename(part, target) })
 	}
 	if !replace {
-		return false, run(ctx, func() error {
+		return false, run(ctx, c.f, func() error {
 			// Most servers refuse to rename over something. The others only notice what was there before.
 			taken := func() bool { _, err := c.Lstat(target); return err == nil }
 			if taken() {
@@ -360,16 +363,16 @@ func finish(ctx context.Context, c *channel, part, target string, replace bool) 
 		})
 	}
 	old := strings.TrimSuffix(part, ".part") + ".old"
-	if err := run(ctx, func() error { return c.Rename(target, old) }); err != nil {
+	if err := run(ctx, c.f, func() error { return c.Rename(target, old) }); err != nil {
 		return !isStatus(err), err
 	}
-	if err := run(ctx, func() error { return c.Rename(part, target) }); err != nil {
-		if isStatus(err) && run(ctx, func() error { return c.Rename(old, target) }) == nil {
+	if err := run(ctx, c.f, func() error { return c.Rename(part, target) }); err != nil {
+		if isStatus(err) && run(ctx, c.f, func() error { return c.Rename(old, target) }) == nil {
 			return false, err
 		}
 		return true, errNotRestored
 	}
-	_ = run(ctx, func() error { return c.Remove(old) })
+	_ = run(ctx, c.f, func() error { return c.Remove(old) })
 	return false, nil
 }
 
@@ -463,7 +466,7 @@ func (f *Files) write(ctx context.Context, fail context.CancelCauseFunc, file *s
 		off += int64(n)
 		underWay++
 		go func() {
-			c.err = guard(func() error {
+			c.err = f.guard(func() error {
 				_, err := file.WriteAt(c.buf[:c.n], at)
 				return err
 			})
@@ -475,16 +478,6 @@ func (f *Files) write(ctx context.Context, fail context.CancelCauseFunc, file *s
 		}()
 	}
 	return written, nil
-}
-
-// guard turns the panic of the sftp package for a bad answer into an error.
-func guard(do func() error) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = errBadAnswer
-		}
-	}()
-	return do()
 }
 
 // PrepareDownload checks whether a file can be read, and returns a ticket to read it with, once and soon. The ticket is
@@ -555,7 +548,7 @@ func (d *Download) open(ctx context.Context) (err error) {
 		file *sftp.File
 		size int64
 	}
-	o, err := call(ctx, func() (opened, error) {
+	o, err := call(ctx, d.f, func() (opened, error) {
 		fi, err := d.c.Stat(string(d.Path))
 		if err != nil {
 			return opened{}, err
@@ -601,7 +594,7 @@ func (d *Download) Copy(ctx context.Context, w io.Writer, unblock func()) (int64
 	unblocked := make(chan struct{})
 	watch := context.AfterFunc(ctx, func() {
 		defer close(unblocked)
-		unblock()
+		d.f.contained(unblock)
 	})
 	defer func() {
 		if !watch() {
@@ -640,7 +633,7 @@ func (d *Download) copy(ctx context.Context, to io.Writer) (written int64, err e
 			queue = append(queue, c)
 			go func() {
 				defer close(c.done)
-				c.err = guard(func() (err error) {
+				c.err = d.f.guard(func() (err error) {
 					c.n, err = d.file.ReadAt(c.buf, at)
 					return err
 				})

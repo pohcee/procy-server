@@ -113,7 +113,7 @@ lacks them refuses to start (or a feature fails) with a message naming the fix. 
 
 In a cluster, upgrade the device processes before the API processes: an API process may need something of a device
 process that older ones don't offer, such as the connections of the
-[browser terminal](/docs/remote-access/terminal/).
+[browser terminal](/docs/remote-access/terminal/) and the [remote desktop](/docs/remote-access/remote-desktop/).
 
 ## The vault
 
@@ -160,7 +160,8 @@ rportd import -c /etc/rport/rportd.conf \
 
 The import runs in one transaction and prints, for each kind of data, how many rows it read, added, found present and
 skipped, with reasons. Running it again adds nothing new. Client ids, credentials, passwords, API tokens and job ids
-are kept, so clients and users carry on without changes.
+are kept, so clients and users carry on without changes. Users keep their own SSH keys too, unless the tenant already has
+another user of that name.
 
 Built-in library entries (such as `client-update` and `os-updates`) exist once per tenant. The import doesn't copy a
 built-in the tenant already has; it points the schedules and jobs that use it at the tenant's entry and lists the ids

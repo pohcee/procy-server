@@ -20,6 +20,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 const (
@@ -59,7 +61,8 @@ type Conn interface {
 type Files struct {
 	ctx     context.Context // ends with the connection
 	conn    Conn
-	active  func()        // called whenever bytes are moved
+	active  func() // called whenever bytes are moved
+	crashed func(*contain.Panic)
 	silence time.Duration // silenceTimeout
 
 	channels chan struct{} // one for each open channel, also those that the device hasn't closed yet
@@ -73,10 +76,11 @@ type Files struct {
 }
 
 // New returns the files behind conn. ctx must end when conn does, or when access to it does. active is called whenever
-// a transfer moves bytes.
-func New(ctx context.Context, conn Conn, active func()) *Files {
+// a transfer moves bytes, and crashed when something here has panicked, outside of the goroutine of a caller. It must end
+// the connection.
+func New(ctx context.Context, conn Conn, active func(), crashed func(*contain.Panic)) *Files {
 	return &Files{
-		ctx: ctx, conn: conn, active: active, silence: silenceTimeout,
+		ctx: ctx, conn: conn, active: active, crashed: crashed, silence: silenceTimeout,
 		channels:  make(chan struct{}, maxChannels),
 		control:   make(chan struct{}, 1),
 		uploads:   map[string]*upload{},
@@ -87,6 +91,7 @@ func New(ctx context.Context, conn Conn, active func()) *Files {
 // channel is an SFTP connection in an SSH channel.
 type channel struct {
 	*sftp.Client
+	f      *Files
 	budget *budget
 	kill   func() // ends it without waiting for the device
 	gone   chan struct{}
@@ -163,6 +168,19 @@ func (b *budget) entries(p []byte) (count int64) {
 	return count
 }
 
+// guardedReader is what the sftp package reads from, in a goroutine of its own.
+type guardedReader struct {
+	f *Files
+	io.Reader
+}
+
+func (r guardedReader) Read(p []byte) (n int, err error) {
+	if broken := r.f.guard(func() error { n, err = r.Reader.Read(p); return nil }); broken != nil {
+		return 0, broken
+	}
+	return n, err
+}
+
 // pipe is what the sftp package writes to and closes.
 type pipe struct {
 	io.Writer
@@ -183,9 +201,27 @@ func (f *Files) within(ctx context.Context, d time.Duration) (context.Context, c
 	return ctx, func() { cancel(); stop() }
 }
 
-// call runs do without waiting for it longer than ctx. The sftp package doesn't check the length of what it reads in
-// an answer, so a bad one makes it panic.
-func call[T any](ctx context.Context, do func() (T, error)) (T, error) {
+// guard runs do, and returns an error in place of a panic. The sftp package doesn't check the length of what it reads in
+// an answer, so a bad one makes it panic. That ends the channel at most. Any other panic ends the connection.
+func (f *Files) guard(do func() error) (err error) {
+	p := contain.Do(func() { err = do() })
+	switch {
+	case p == nil:
+		return err
+	case p.In("github.com/pkg/sftp"):
+		return errBadAnswer
+	}
+	f.crashed(p)
+	return errEnded
+}
+
+// contained is guard for what returns nothing.
+func (f *Files) contained(do func()) {
+	_ = f.guard(func() error { do(); return nil })
+}
+
+// call runs do, guarded, without waiting for it longer than ctx.
+func call[T any](ctx context.Context, f *Files, do func() (T, error)) (T, error) {
 	type result struct {
 		v   T
 		err error
@@ -193,13 +229,8 @@ func call[T any](ctx context.Context, do func() (T, error)) (T, error) {
 	done := make(chan result, 1)
 	go func() {
 		var r result
-		defer func() {
-			if recover() != nil {
-				r.err = errBadAnswer
-			}
-			done <- r
-		}()
-		r.v, r.err = do()
+		r.err = f.guard(func() (err error) { r.v, err = do(); return err })
+		done <- r
 	}()
 	select {
 	case r := <-done:
@@ -210,8 +241,8 @@ func call[T any](ctx context.Context, do func() (T, error)) (T, error) {
 	}
 }
 
-func run(ctx context.Context, do func() error) error {
-	_, err := call(ctx, func() (struct{}, error) { return struct{}{}, do() })
+func run(ctx context.Context, f *Files, do func() error) error {
+	_, err := call(ctx, f, func() (struct{}, error) { return struct{}{}, do() })
 	return err
 }
 
@@ -234,15 +265,16 @@ func (f *Files) open(ctx context.Context) (*channel, error) {
 	done := make(chan result, 1)
 	abandoned := make(chan struct{})
 	go func() {
-		c, err := f.start()
+		var c *channel
+		err := f.guard(func() (err error) { c, err = f.start(); return err })
 		if c == nil {
 			<-f.channels
 		} else {
 			go func() {
-				_ = c.Wait() // until the device closes it too, or the connection ends
-				close(c.gone)
-				c.kill()
-				<-f.channels
+				defer func() { <-f.channels }()
+				defer c.kill()
+				defer close(c.gone)
+				f.contained(func() { _ = c.Wait() }) // until the device closes it too, or the connection ends
 			}()
 		}
 		select {
@@ -272,19 +304,24 @@ func (f *Files) start() (*channel, error) {
 		}
 		return nil, errBroken
 	}
-	go ssh.DiscardRequests(reqs)
-	go func() { _, _ = io.Copy(io.Discard, ch.Stderr()) }() // or it fills the channel
+	go f.contained(func() { ssh.DiscardRequests(reqs) })
+	go f.contained(func() { _, _ = io.Copy(io.Discard, ch.Stderr()) }) // or it fills the channel
 	var once sync.Once
 	// Closing waits for the connection, which may be stuck.
-	kill := func() { once.Do(func() { go func() { _ = ch.Close() }() }) }
+	kill := func() { once.Do(func() { go f.contained(func() { _ = ch.Close() }) }) }
+	works := false
+	defer func() {
+		if !works { // also after a panic
+			kill()
+		}
+	}()
 
 	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Name string }{"sftp"}))
 	if err != nil || !ok {
-		kill()
 		return nil, errNoSFTP
 	}
 	b := &budget{Reader: ch}
-	client, err := sftp.NewClientPipe(b, pipe{ch, kill}, sftp.MaxPacketUnchecked(chunkBytes))
+	client, err := sftp.NewClientPipe(guardedReader{f, b}, pipe{ch, kill}, sftp.MaxPacketUnchecked(chunkBytes))
 	if err != nil {
 		// The server accepts the request also if it can't run the SFTP program. It then closes the channel, or a login
 		// script has printed something.
@@ -292,7 +329,8 @@ func (f *Files) start() (*channel, error) {
 		_, _ = io.Copy(io.Discard, ch)
 		return nil, errNoSFTP
 	}
-	return &channel{Client: client, budget: b, kill: kill, gone: make(chan struct{})}, nil
+	works = true
+	return &channel{Client: client, f: f, budget: b, kill: kill, gone: make(chan struct{})}, nil
 }
 
 // request runs one small request at a time, on a channel that is kept for the next one.
@@ -318,7 +356,7 @@ func request[T any](ctx context.Context, f *Files, d time.Duration, do func(*cha
 		f.ctl = c
 	}
 	c := f.ctl
-	v, err := call(ctx, func() (T, error) { return do(c) })
+	v, err := call(ctx, f, func() (T, error) { return do(c) })
 	var known *Error
 	if c.budget.spent() {
 		err = errTooMany
@@ -443,14 +481,14 @@ func follow(c *channel, folder *Folder, links []int) {
 	for range min(linksAtOnce, len(links)) {
 		wg.Go(func() {
 			for i := range next {
-				func() {
-					defer func() { _ = recover() }() // a bad answer: see call
+				_ = c.f.guard(func() error {
 					e := &folder.Entries[i]
 					if fi, err := c.Stat(join(string(folder.Path), string(e.Name))); err == nil {
 						*e = entryOf(string(e.Name), fi)
 						e.Link = true
 					}
-				}()
+					return nil
+				})
 			}
 		})
 	}

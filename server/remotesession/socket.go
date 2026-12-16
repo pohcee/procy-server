@@ -227,19 +227,20 @@ func (k *socket) take() (texts [][]byte, pong bool, last []byte, s *session) {
 	return texts, pong, last, s
 }
 
-func (k *socket) writeLoop() {
-	defer func() {
-		// closed is set by now, so a session that isn't attached yet can't be any more.
-		k.mu.Lock()
-		k.closed = true
-		s := k.session
-		k.mu.Unlock()
-		close(k.over)
-		if s != nil {
-			s.detach(k)
-		}
-	}()
+// written is called after writeLoop.
+func (k *socket) written() {
+	// closed is set by now, so a session that isn't attached yet can't be any more.
+	k.mu.Lock()
+	k.closed = true
+	s := k.session
+	k.mu.Unlock()
+	close(k.over)
+	if s != nil {
+		s.detach(k)
+	}
+}
 
+func (k *socket) writeLoop() {
 	ticker := time.NewTicker(pingEvery)
 	defer ticker.Stop()
 	buf := make([]byte, chunkSize)
@@ -378,6 +379,15 @@ func (k *socket) readLoop(first func(clientFrame)) {
 	}
 }
 
+// waitUntilClosed drops what the browser sends, so that it is told why the socket ends.
+func (k *socket) waitUntilClosed() {
+	for {
+		if _, _, err := k.conn.NextReader(); err != nil {
+			return
+		}
+	}
+}
+
 func errNotUnderstood() *Error {
 	return &Error{CodeBadRequest, "The server did not understand the message."}
 }
@@ -411,6 +421,10 @@ func (k *socket) handle(data []byte) {
 	case "token_received":
 		if s != nil {
 			s.confirmToken(k)
+		}
+	case "add_key":
+		if s != nil {
+			s.addKey(k, f.KeyID)
 		}
 	case "auth", "answers", "accept_host_key":
 		k.deliver(f)

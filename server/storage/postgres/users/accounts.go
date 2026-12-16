@@ -54,6 +54,15 @@ func (s *Store) Organizations(ctx context.Context, username string) ([]Organizat
 	return orgs, nil
 }
 
+// TenantIDs returns the tenants (of any status) the login username is a member of.
+func (s *Store) TenantIDs(ctx context.Context, username string) ([]string, error) {
+	ids := []string{}
+	if err := s.db.SelectContext(ctx, &ids, "SELECT tenant_id FROM user_logins WHERE username = $1 ORDER BY tenant_id", username); err != nil {
+		return nil, fmt.Errorf("users: memberships of %q: %w", username, err)
+	}
+	return ids, nil
+}
+
 // MembershipCount returns how many tenants (of any status) the login username is a member of.
 func (s *Store) MembershipCount(ctx context.Context, username string) (int, error) {
 	var n int

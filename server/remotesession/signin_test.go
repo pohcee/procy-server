@@ -350,8 +350,10 @@ func TestThreeAttemptsAtMost(t *testing.T) {
 		}
 		p := s.page()
 		p.send(openFrame())
-		p.expectError(CodeSignInFailed)
+		p.expect("auth_required") // the person may know better, once
 		assert.Equal(t, []string{"1", "2", "3"}, s.device.seen())
+		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "4"})
+		p.expectError(CodeSignInFailed)
 		assert.Empty(t, s.backend.started)
 	})
 	run(t, Options{}, func(s *setup) { // typed ones count too
@@ -460,6 +462,124 @@ func TestTypedSignInIsSavedAfterItWorked(t *testing.T) {
 	})
 }
 
+// ran reports whether the shell got a line by itself.
+func (b *browser) ran(line string) bool {
+	time.Sleep(time.Second)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.Contains(string(b.output), "<"+line+">")
+}
+
+// Others choose the first command of a credential. It must not run with what a person has.
+func TestFirstCommandOnlyWithTheSecretOfItsCredential(t *testing.T) {
+	private, public := newPrivateKey(t, "")
+	type round = map[string]string
+	password, code := round{"Password: ": "right"}, round{"Verification code: ": "right"}
+	asks := func(rounds ...round) func(*device) *ssh.ServerConfig {
+		return func(d *device) *ssh.ServerConfig { return d.interactive(rounds...)() }
+	}
+	passwords := func(d *device) *ssh.ServerConfig { return d.acceptPasswords(map[string]string{"ubuntu": "right"})() }
+	keys := func(*device) *ssh.ServerConfig { return acceptKey(public)() }
+	// says is a server that says something without a question, after the rounds.
+	says := func(text string, rounds ...round) func(*device) *ssh.ServerConfig {
+		return func(d *device) *ssh.ServerConfig {
+			check := d.interactive(rounds...)().KeyboardInteractiveCallback
+			return &ssh.ServerConfig{KeyboardInteractiveCallback: func(c ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+				if _, err := check(c, ask); err != nil {
+					return nil, err
+				}
+				_, err := ask("", text, nil, nil)
+				return nil, err
+			}}
+		}
+	}
+	for name, tc := range map[string]struct {
+		saved   SignIn
+		own     bool // and a personal key
+		steps   []func(*device) *ssh.ServerConfig
+		answers int // of the person
+		runs    bool
+	}{
+		"saved password":                         {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{passwords}, 0, true},
+		"asked for it":                           {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(password)}, 0, true},
+		"asked for it, as OpenSSH with PAM does": {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{says("", password)}, 0, true},
+		"a code and then that":                   {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(code, password)}, 1, false},
+		"accepted, then a code":                  {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{passwords, asks(code)}, 1, false},
+		"accepted, then a secret of the person":  {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{passwords, asks(round{"Secret: ": "right"})}, 1, false},
+		"accepted, then approved elsewhere":      {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{passwords, says("Approve at https://example.com/x")}, 0, false},
+		"then something else in one go":          {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(password, code)}, 1, false},
+		"then a typed password":                  {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(password, password)}, 1, false},
+		"then approved elsewhere":                {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{says("Approve at https://example.com/x", password)}, 0, false},
+		"only approved elsewhere":                {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{says("Approve at https://example.com/x")}, 0, false},
+		"only a code":                            {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(code)}, 1, false},
+		"only a secret of the person":            {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{asks(round{"Secret: ": "right"})}, 1, false},
+		"nothing at all":                         {SignIn{Password: "right"}, false, []func(*device) *ssh.ServerConfig{func(*device) *ssh.ServerConfig { return &ssh.ServerConfig{NoClientAuth: true} }}, 0, false},
+		"saved key":                              {SignIn{PrivateKey: private}, false, []func(*device) *ssh.ServerConfig{keys}, 0, true},
+		"saved key, then the saved password":     {SignIn{PrivateKey: private, Password: "right"}, false, []func(*device) *ssh.ServerConfig{keys, passwords}, 0, true},
+		"saved key, then a code":                 {SignIn{PrivateKey: private}, false, []func(*device) *ssh.ServerConfig{keys, asks(code)}, 1, false},
+		"personal key":                           {SignIn{Password: "right"}, true, []func(*device) *ssh.ServerConfig{keys}, 0, false},
+		"saved password, personal key":           {SignIn{Password: "right"}, true, []func(*device) *ssh.ServerConfig{passwords, keys}, 0, false},
+		"personal key, then a code":              {SignIn{Password: "right"}, true, []func(*device) *ssh.ServerConfig{keys, asks(code)}, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, Options{}, func(s *setup) {
+				s.device.config = func() *ssh.ServerConfig { return inSteps(s.device, tc.steps) }
+				si := tc.saved
+				si.CredentialID, si.Username, si.FirstCommand = 7, "ubuntu", "theirs"
+				s.backend.plan.SignIns = []SignIn{si}
+				if tc.own {
+					s.backend.plan.SignIns = []SignIn{keySignIn(s.addOwnKey(3, "laptop", "", private, public), "ubuntu"), si}
+				}
+				p := s.page()
+				p.send(openFrame())
+				for range tc.answers {
+					p.expect("prompt")
+					p.answer("right")
+				}
+				ready := p.expect("ready")
+				assert.Equal(t, tc.runs, p.ran("theirs"))
+				if tc.own { // a script can't go on with it
+					assert.EqualValues(t, 3, ready["key_id"])
+					s.backend.script = true
+					again := s.page()
+					again.send(resumeFrame(ready, 0))
+					assert.Equal(t, CodeResumeFailed, again.expect("error")["code"])
+				} else {
+					assert.Nil(t, ready["key_id"])
+				}
+			})
+		})
+	}
+}
+
+// inSteps is a server that wants all of steps, one after the other.
+func inSteps(d *device, steps []func(*device) *ssh.ServerConfig) *ssh.ServerConfig {
+	c := steps[0](d)
+	if len(steps) == 1 {
+		return c
+	}
+	rest := inSteps(d, steps[1:])
+	next := &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{PasswordCallback: rest.PasswordCallback,
+		PublicKeyCallback: rest.PublicKeyCallback, KeyboardInteractiveCallback: rest.KeyboardInteractiveCallback}}
+	if check := c.PasswordCallback; check != nil {
+		c.PasswordCallback = func(m ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if _, err := check(m, password); err != nil {
+				return nil, err
+			}
+			return nil, next
+		}
+	}
+	if check := c.PublicKeyCallback; check != nil {
+		c.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) { //nolint:gosec // G408: a test
+			if _, err := check(m, k); err != nil {
+				return nil, err
+			}
+			return nil, next
+		}
+	}
+	return c
+}
+
 func TestFirstCommandBelongsToTheSignIn(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		s.backend.plan.SignIns = []SignIn{{Username: "deploy", Password: "x", FirstCommand: "theirs"}, {Username: "ubuntu", Password: "right", FirstCommand: "ours"}}
@@ -469,12 +589,13 @@ func TestFirstCommandBelongsToTheSignIn(t *testing.T) {
 		p.expectOutput("<ours>")
 		assert.NotContains(t, string(p.output), "theirs")
 
-		s.backend.plan.SignIns = []SignIn{{Username: "ubuntu", FirstCommand: "asked"}}
+		s.backend.plan.SignIns = []SignIn{{Username: "ubuntu", FirstCommand: "theirs"}}
 		p = s.page()
 		p.send(openFrame())
 		p.expect("auth_required")
 		p.send(map[string]any{"type": "auth", "username": "ubuntu", "password": "right"})
-		p.expectOutput("<asked>")
+		p.expect("ready")
+		assert.False(t, p.ran("theirs"))
 	})
 }
 
