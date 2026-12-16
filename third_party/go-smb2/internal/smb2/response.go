@@ -188,15 +188,15 @@ func (c *SymbolicLinkErrorResponse) Size() int {
 }
 
 func (c *SymbolicLinkErrorResponse) Encode(p []byte) {
-	slen := utf16le.EncodeSlice(p[24:], c.SubstituteName, c.Mapping)
-	plen := utf16le.EncodeSlice(p[24+slen:], c.PrintName, c.Mapping)
+	slen := utf16le.EncodeSlice(p[28:], c.SubstituteName, c.Mapping)
+	plen := utf16le.EncodeSlice(p[28+slen:], c.PrintName, c.Mapping)
 
 	le.PutUint32(p[:4], uint32(len(p)-4)) // SymLinkLength
 	le.PutUint32(p[4:8], 0x4c4d5953)      // in ASCII: LMYS (SYML)
 	le.PutUint32(p[8:12], IO_REPARSE_TAG_SYMLINK)
 	le.PutUint16(p[14:16], c.UnparsedPathLength)
 	le.PutUint32(p[24:28], c.Flags)
-	le.PutUint16(p[12:14], uint16(len(p)-12)) // ReparseDataLength
+	le.PutUint16(p[12:14], uint16(len(p)-16)) // ReparseDataLength
 	le.PutUint16(p[16:18], 0)                 // SubstituteNameOffset
 	le.PutUint16(p[18:20], uint16(slen))      // SubstituteNameLength
 	le.PutUint16(p[20:22], uint16(slen))      // PrintNameOffset

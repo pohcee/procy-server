@@ -1038,6 +1038,9 @@ func acceptError(status uint32, res []byte) error {
 
 			data[i] = ctx.ErrorContextData()
 
+			if i == len(data)-1 {
+				break // nothing follows, and it needn't be padded
+			}
 			next := ctx.Next()
 
 			if len(eData) < next {

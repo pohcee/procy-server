@@ -1136,7 +1136,20 @@ func evalSymlinkError(name string, errData []byte, mc utf16le.MapChars) (string,
 	// split keeps that directory's trailing separator, which dir drops.
 	linkDir, _ := split(ud)
 
-	return linkDir + target + u, nil
+	// Servers don't take "..".
+	var parts []string
+	for part := range strings.SplitSeq(linkDir+target+u, `\`) {
+		switch {
+		case part == "" || part == ".":
+		case part != "..":
+			parts = append(parts, part)
+		case len(parts) == 0:
+			return "", os.ErrNotExist // outside of the share
+		default:
+			parts = parts[:len(parts)-1]
+		}
+	}
+	return strings.Join(parts, `\`), nil
 }
 
 func (fs *Share) sendRecv(cmd uint16, req smb2.Packet) (res []byte, err error) {

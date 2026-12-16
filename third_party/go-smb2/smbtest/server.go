@@ -265,6 +265,17 @@ func Refuse(status uint32) []byte {
 	return Encode(&smb2.ErrorResponse{PacketHeader: smb2.PacketHeader{Status: status}})
 }
 
+// RefuseWith returns Refuse with data, which is in a context of its own from SMB 3.1.1 on.
+func RefuseWith(status uint32, data []byte, dialect uint16) []byte {
+	b := Refuse(status)[:64+8]
+	if dialect == smb2.SMB311 {
+		b[64+2] = 1
+		data = append(binary.LittleEndian.AppendUint64(nil, uint64(len(data))), data...)
+	}
+	binary.LittleEndian.PutUint32(b[64+4:], uint32(len(data)))
+	return append(b, data...)
+}
+
 func (c *connection) hash(pkt []byte) {
 	h := sha512.New()
 	h.Write(c.preauth[:])
