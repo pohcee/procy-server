@@ -27,10 +27,10 @@ type Grace struct {
 	For, Every time.Duration
 }
 
-// DefaultGrace is for work a person may be waiting for. It doesn't cover every client: after its connection broke, a
-// client pauses for 5 to 6 seconds and then for up to 10 more before its connection request (see connectionLoop in
-// client/client.go), so that the clients of a restarted server don't all come at once.
-var DefaultGrace = Grace{For: 10 * time.Second, Every: 500 * time.Millisecond}
+// DefaultGrace is for work a person may be waiting for. It covers nearly every client that comes back: after its
+// connection broke, a client pauses for 5 to 6 seconds and then for up to 10 more before its connection request (see
+// connectionLoop in client/client.go), so that the clients of a restarted server don't all come at once.
+var DefaultGrace = Grace{For: 20 * time.Second, Every: 500 * time.Millisecond}
 
 // Retry calls try, and again after a pause while it returns true, until the time is over or ctx ends.
 func (g Grace) Retry(ctx context.Context, try func() (again bool)) {

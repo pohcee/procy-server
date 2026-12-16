@@ -159,7 +159,7 @@ post:
     '404':
       description: >-
         Active client not found. A client that lost its connection less than about 30 seconds ago is waited for first,
-        for up to about 10 seconds
+        for up to about 20 seconds
       content:
         application/json:
           schema:

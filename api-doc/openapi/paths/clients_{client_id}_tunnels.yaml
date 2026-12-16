@@ -136,7 +136,7 @@ put:
     '404':
       description: >-
         specified client does not exist, already terminated or disconnected. A client that lost its connection less than
-        about 30 seconds ago is waited for first, for up to about 10 seconds
+        about 30 seconds ago is waited for first, for up to about 20 seconds
       content:
         application/json:
           schema:

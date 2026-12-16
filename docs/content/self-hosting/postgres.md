@@ -350,7 +350,7 @@ send a user's requests to the same one (session affinity) for:
   shown disconnected within about a minute.
 * **Restarting a node.** Its devices connect again after about 5 to 16 seconds, perhaps to another node. Work for a
   device that lost its connection less than about 30 seconds ago (commands, scripts, tunnels, uploads, terminals) waits
-  up to about 10 seconds for it, and fails as "client is not connected" if the device takes longer. A command that may
+  up to about 20 seconds for it, and fails as "client is not connected" if the device takes longer. A command that may
   have reached the device is never sent twice: if the connection between the nodes breaks before the answer, the error
   says that it is unknown whether the command was carried out.
 
