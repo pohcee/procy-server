@@ -1,0 +1,54 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Download a prepared file
+  operationId: SessionFilesDownloadGet
+  description: |-
+    Sends the file as an attachment, so that a browser can save it without any sign-in in the address: the id is the only
+    one, works once, and expires after a minute. Parts of a file (`Range`) can't be asked for. If the transfer fails, the
+    connection is cut before the announced size is reached. It is written to the audit log with path and size, also a
+    failed one.
+  security: []
+  parameters:
+    - name: session_id
+      in: path
+      description: The `session_id` of the terminal's `ready` frame
+      required: true
+      schema:
+        type: string
+    - name: transfer_id
+      in: path
+      description: The `id` that the transfer was prepared with
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: The content of the file
+      content:
+        application/octet-stream:
+          schema:
+            type: string
+            format: binary
+    '403':
+      description: >-
+        The user of the terminal lost the access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: >-
+        The id was used or has expired, or `ERR_CODE_SESSION_GONE`: the terminal has ended or isn't on this server
+        process
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: >-
+        Too many transfers at once
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

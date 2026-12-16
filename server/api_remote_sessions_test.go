@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pkg/sftp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
@@ -97,6 +98,14 @@ func serveShells(conn net.Conn, config *ssh.ServerConfig) {
 		go func() {
 			for r := range reqs {
 				_ = r.Reply(true, nil)
+				if r.Type == "subsystem" {
+					go func() {
+						defer ch.Close()
+						if files, err := sftp.NewServer(ch); err == nil {
+							_ = files.Serve()
+						}
+					}()
+				}
 				if r.Type != "shell" {
 					continue
 				}

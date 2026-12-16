@@ -186,3 +186,50 @@ func TestUpdatesSendsKnownStatusOnSetConn(t *testing.T) {
 		t.Fatal("the known status wasn't sent on SetConn")
 	}
 }
+
+type blockingPackageManager struct {
+	checks chan struct{}
+	resume chan struct{}
+}
+
+func (pm *blockingPackageManager) IsAvailable(context.Context) bool {
+	return true
+}
+
+func (pm *blockingPackageManager) GetUpdatesStatus(ctx context.Context, _ *logger.Logger) (*models.UpdatesStatus, error) {
+	pm.checks <- struct{}{}
+	select {
+	case <-pm.resume:
+	case <-ctx.Done():
+	}
+	return &models.UpdatesStatus{}, nil
+}
+
+// A refresh asked for while a check is running leads to one more check, not to a wait for the next interval.
+func TestRefreshDuringACheck(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pm := &blockingPackageManager{checks: make(chan struct{}, 3), resume: make(chan struct{})}
+	packageManagers = []PackageManager{pm}
+	updates := New(chshare.NewLogger("test", chshare.NewLogOutput(""), chshare.LogLevelDebug), time.Hour)
+	updates.Start(ctx)
+
+	<-pm.checks
+	updates.Refresh()
+	updates.Refresh()
+	pm.resume <- struct{}{}
+
+	select {
+	case <-pm.checks:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh was lost")
+	}
+	pm.resume <- struct{}{}
+
+	select {
+	case <-pm.checks:
+		t.Fatal("two refreshes during one check led to two more checks")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

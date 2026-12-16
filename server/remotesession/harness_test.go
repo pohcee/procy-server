@@ -344,6 +344,7 @@ type device struct {
 	config func() *ssh.ServerConfig
 	keys   []ssh.Signer
 	shell  func(*terminal)
+	sftp   func(ssh.Channel) // nil: refused
 
 	mu        sync.Mutex
 	passwords []string // all it was ever sent
@@ -415,6 +416,11 @@ func (d *device) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		case "shell":
 			_ = r.Reply(true, nil)
 			go d.shell(tty)
+		case "subsystem":
+			_ = r.Reply(d.sftp != nil, nil)
+			if d.sftp != nil {
+				go d.sftp(ch)
+			}
 		default:
 			_ = r.Reply(false, nil)
 		}

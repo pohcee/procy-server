@@ -758,3 +758,16 @@ func TestSlowBrowserOfDesktop(t *testing.T) {
 	s.guacd.Stop()
 	<-sent
 }
+
+func TestDesktopHasNoFiles(t *testing.T) {
+	s := newDesktops(t, Options{})
+	p, ready := s.open()
+	assert.NotContains(t, ready, "files_token")
+	id := ready["session_id"].(string)
+	_, err := s.m.FilesOfOwner(t.Context(), testOwner, id)
+	requireNoSession(t, err)
+	_, err = s.m.FilesForTicket(t.Context(), id)
+	requireNoSession(t, err)
+	p.typed("3.key,2.97,1.1;")
+	s.typed("key", "97", "1")
+}

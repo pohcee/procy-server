@@ -160,6 +160,7 @@ type readyFrame struct {
 	Type            string `json:"type"`
 	SessionID       string `json:"session_id"`
 	ResumeToken     string `json:"resume_token"`
+	FilesToken      string `json:"files_token,omitempty"` // for the files routes of the API; a desktop has none
 	Username        string `json:"username"`
 	CredentialID    int64  `json:"credential_id,omitempty"`
 	CredentialLabel string `json:"credential_label,omitempty"`

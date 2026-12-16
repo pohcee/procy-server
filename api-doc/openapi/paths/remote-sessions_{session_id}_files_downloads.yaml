@@ -1,0 +1,113 @@
+post:
+  tags:
+    - Clients and Tunnels
+  summary: Prepare a download in a terminal session
+  operationId: SessionFilesDownloadsPost
+  description: |-
+    Checks that a file can be read, and returns the id to get it with (`GET`), once and within a minute.
+
+    Only regular files can be downloaded. At most 4 transfers per session are possible at once. An organization whose
+    transfer limit is reached can't start one.
+  parameters:
+    - name: session_id
+      in: path
+      description: The `session_id` of the terminal's `ready` frame
+      required: true
+      schema:
+        type: string
+    - name: X-Files-Token
+      in: header
+      description: The `files_token` of the terminal's last `ready` frame
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            path:
+              type: string
+              description: >-
+                The file. The path on the device, at most 4096 bytes, with `/` between its parts. It starts with `/`,
+                also on Windows (`/C:/Users`). Bytes that are not UTF-8 are escaped as lone surrogates `\udc80` to
+                `\udcff`.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
+                    description: The name that the file is saved with
+                  size:
+                    type: integer
+                    format: int64
+                    description: In bytes. 0 also if the device doesn't know it, as for files in `/proc`.
+    '400':
+      description: >-
+        Invalid path, or not a regular file
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: >-
+        Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        No permission, no access to the client, or the account has no permission on the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: >-
+        No such file or folder, or `ERR_CODE_SESSION_GONE`: the terminal has ended, isn't on this server process, or
+        the token is not its current one
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: >-
+        Too many transfers at once
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '501':
+      description: >-
+        `ERR_CODE_NO_SFTP`: the SSH server of the device has no SFTP
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '502':
+      description: >-
+        The file connection to the device broke, or its answer can't be understood
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '504':
+      description: >-
+        The device did not answer in time
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

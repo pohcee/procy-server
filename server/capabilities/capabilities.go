@@ -63,6 +63,9 @@ type Capabilities struct {
 	// RemoteDesktop: remote desktops over the same websocket (kind rdp). Reported only when true, which takes a guacd
 	// that answers ([remote_desktop] guacd_address).
 	RemoteDesktop bool `json:"remote_desktop,omitempty"`
+	// SessionFiles: the files of a client in a browser terminal (/api/v1/remote-sessions/{session_id}/files). Reported
+	// only when true.
+	SessionFiles bool `json:"session_files,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

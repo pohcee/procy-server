@@ -72,7 +72,7 @@ require (
 	github.com/mocktools/go-smtp-mock/v2 v2.1.0
 	github.com/oklog/ulid/v2 v2.1.0
 	github.com/oleiade/reflections v1.0.1
-	github.com/pkg/sftp v1.13.6
+	github.com/pkg/sftp v1.13.13
 	github.com/shirou/gopsutil/v3 v3.22.12
 	github.com/trustelem/zxcvbn v1.0.1
 	github.com/wneessen/go-mail v0.8.2

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/pohcee/procy-server/server/remotedesktop"
+	"github.com/pohcee/procy-server/server/sessionfiles"
 )
 
 const (
@@ -382,6 +383,7 @@ func (f *flow) connect(si SignIn) (s *session, answered bool, err error) {
 		s, err = nil, context.Canceled
 	default:
 		s.conn, s.ctx, s.cancel = a.conn, ctx, cancel
+		s.files = sessionfiles.New(ctx, s.client, s.movedFiles)
 	}
 	return s, a.prompted, err
 }

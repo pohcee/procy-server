@@ -584,6 +584,23 @@ func TestAbandonedSessionMakesRoom(t *testing.T) {
 	})
 }
 
+// The browser goes on saving a file after the tab of its terminal is closed.
+func TestAbandonedSessionWithATransferStays(t *testing.T) {
+	run(t, Options{MaxPerUser: 1}, func(s *setup) {
+		p, ready := s.open()
+		p.drop()
+		for range 6 {
+			time.Sleep(10 * time.Second)
+			s.m.sessions[ready["session_id"].(string)].movedFiles()
+		}
+		p = s.page()
+		p.send(openFrame())
+		p.expectError(CodeTooManySessions)
+		time.Sleep(sessionWaits)
+		s.open()
+	})
+}
+
 func TestDeviceGoesAway(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		p, _ := s.open()

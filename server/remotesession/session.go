@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/sessionfiles"
 )
 
 const (
@@ -46,9 +48,10 @@ type session struct {
 	stdin  io.Writer
 	conn   *streamConn
 	ctx    context.Context // ends the connection to the device
+	cancel context.CancelFunc
+	files  *sessionfiles.Files
 
-	desktop *desktop // instead of client, shell and conn
-	cancel  context.CancelFunc
+	desktop *desktop // instead of client, shell, conn and files
 
 	window int // how much may be under way to the browser, and how much may wait to be sent
 
@@ -76,6 +79,8 @@ type session struct {
 	size        size
 	token       tokenHash
 	previous    *tokenHash // works until the browser confirms token
+	filesToken  tokenHash  // of the attached socket, or the last one
+	movedAt     time.Time  // when a transfer of a file last went on
 	detachedAt  time.Time
 	lastTraffic time.Time
 	lastInput   time.Time
@@ -338,14 +343,21 @@ func (s *session) abandoned(owner Owner) (time.Time, bool) {
 	switch {
 	case s.ended || s.att != nil || s.returning > 0:
 		return time.Time{}, false
-	case s.desktop == nil:
-		return s.detachedAt.Add(sessionWaits), true
+	case s.desktop == nil: // the browser may still be saving a file
+		return later(s.detachedAt, s.movedAt).Add(sessionWaits), true
 	case s.owner != owner:
 		return s.detachedAt.Add(desktopWaits), true
 	case s.triedAt.After(s.detachedAt): // the tab is there, and is going to try again
 		return s.triedAt.Add(desktopWaits), true
 	}
 	return s.detachedAt.Add(ownDesktopWaits), true
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // start attaches the first socket.
@@ -379,6 +391,9 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 	ready.Type = "ready"
 	ready.SessionID = s.info.SessionID
 	ready.ResumeToken = token
+	if s.files != nil {
+		ready.FilesToken = randomText(tokenBytes)
+	}
 	ready.Username = s.info.Username
 	ready.CredentialID = s.info.CredentialID
 	ready.CredentialLabel = s.info.CredentialLabel
@@ -386,6 +401,7 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 		return false
 	}
 	s.token = sha256.Sum256([]byte(token))
+	s.filesToken = sha256.Sum256([]byte(ready.FilesToken))
 	s.att = k
 	s.generation++
 	s.pos, s.acked, s.pinged = ready.Offset, ready.Offset, ready.Offset

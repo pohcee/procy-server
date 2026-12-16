@@ -18,6 +18,7 @@ const (
 	ParamProblemID        = "problem_id"
 	ParamNotificationID   = "notification_id"
 	ParamSampleDataChoice = "sample_data_choice"
+	ParamTransferID       = "transfer_id"
 	ParamCredentialID     = "credential_id" //nolint:gosec // G101: a parameter name
 
 	AllRoutesPrefix             = "/api/v1"
@@ -37,4 +38,8 @@ const (
 	LibraryEntryWriteRouteName  = "library-entry-write"
 	CredentialWriteRouteName    = "client-credential-write"
 	PreferencesWriteRouteName   = "me-preferences-write"
+	// Routes of session files: small requests with paths, and those whose body is a file
+	SessionFilesRouteName        = "session-files"
+	SessionFileUploadRouteName   = "session-file-upload"
+	SessionFileDownloadRouteName = "session-file-download"
 )

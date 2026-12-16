@@ -30,8 +30,9 @@ get:
         refused): questions of the SSH server, such as a one-time code
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
-        `offset`, `end`, `truncated`). After a resume, the output from `offset` to `end` was printed before.
-        Answer it with `token_received`.
+        `offset`, `end`, `truncated`, `files_token`). After a resume, the output from `offset` to `end` was printed
+        before. Answer it with `token_received`. `files_token` is for `/remote-sessions/{session_id}/files`, and the
+        one of an earlier `ready` ends with it. A desktop has none.
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`, for desktops also `desktop_taken`, `connection_lost`; `code`)
       * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,

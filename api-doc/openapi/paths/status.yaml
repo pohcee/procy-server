@@ -145,6 +145,11 @@ get:
                         description: >-
                           Remote desktops over the web socket `/ws/remote-sessions` (`kind` `rdp`). Reported only when
                           true: the server is set up for them and its guacd answers.
+                      session_files:
+                        type: boolean
+                        description: >-
+                          Files of a client in a browser terminal (`/remote-sessions/{session_id}/files`). Present only
+                          when true.
                       library:
                         type: boolean
                         description: The script and command library
