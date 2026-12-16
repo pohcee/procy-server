@@ -37,8 +37,9 @@ func (s Store) CountSince(ctx context.Context, since time.Time, ip, domain, emai
 		return tx.QueryRowxContext(ctx, `SELECT
 			(SELECT count(*) FROM signups WHERE tenant_id = '_system' AND remote_ip = $2 AND created_at >= $1),
 			(SELECT count(*) FROM signups WHERE tenant_id = '_system' AND domain = $3 AND created_at >= $1),
-			(SELECT count(*) FROM signups WHERE tenant_id = '_system' AND email = $4 AND status <> 'existing' AND created_at >= $1)`,
-			since, ip, domain, email).Scan(&c.IP, &c.Domain, &c.Email)
+			(SELECT count(*) FROM signups WHERE tenant_id = '_system' AND email = $4 AND status <> 'existing' AND created_at >= $1
+				AND NOT (status = 'expired' AND reason = $5))`,
+			since, ip, domain, email, signup.ReasonNotMailed).Scan(&c.IP, &c.Domain, &c.Email)
 	})
 	return c, err
 }

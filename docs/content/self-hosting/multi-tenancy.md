@@ -172,7 +172,8 @@ How a signup works:
 
 1. The visitor enters an email address and an organization name. The captcha, the domain lists and the daily limits
    (counted in the database, so they hold across nodes) are checked, then a single-use link is emailed. The answer is
-   the same whatever the address, so the form doesn't reveal who has an account.
+   the same whatever the address, so the form doesn't reveal who has an account. A link that the mail server didn't
+   accept for now doesn't count for the limit per email address, only for those per IP address and domain.
 2. The visitor opens the link and chooses a password. The organization is created with an id made from its name and a
    random suffix (`acme-corp-x7k2m9`), and the visitor becomes its administrator. With
    [billing](/docs/self-hosting/payment-provider/) on, it starts on the trial of the plans file, or the free plan.

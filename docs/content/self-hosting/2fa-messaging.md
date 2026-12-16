@@ -46,6 +46,12 @@ The server sends messages for:
 
 `rportd` connects to the SMTP server at start-up to check the settings, so it must be reachable then.
 
+An email that the SMTP server certainly didn't accept (it can't be reached, or it answers with a temporary 4xx error) is
+sent again after about 10 and 30 seconds, and after a 4xx answer once more about 5 minutes later. Until then it isn't in
+the notification log. An email someone waits for, such as a signup link, gets one quick second try instead. 2FA codes are
+sent once. If the connection breaks while a message is being handed over, it isn't sent again, because it could arrive
+twice.
+
 To send 2FA codes by email, set `two_fa_token_delivery = 'smtp'` in `[api]`.
 
 ## Pushover
