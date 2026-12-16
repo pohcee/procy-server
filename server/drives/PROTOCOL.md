@@ -12,7 +12,7 @@ The access token goes in `Authorization: Bearer …` (or Basic, for API tokens);
  "credential_id":0,"key_id":0,"username":"","password":"","save":false,
  "drive":{"share":"projects",             // smb only, required: one name, such as "C$"
           "path":"sub/dir",               // sftp: absolute, "" = the home folder; smb: inside the share
-          "read_only":false,"computer":"jason-laptop","mounted_as":"P:","app":"procy-drive/1.4.0"}}
+          "read_only":false,"computer":"office-laptop","mounted_as":"P:","app":"procy-drive/1.4.0"}}
 ```
 
 The sign-in then uses the frames of terminals (`status`, `auth_required`/`auth`, `prompt`/`answers`, `host_key_changed`/`accept_host_key`, `error`), and ends with:
