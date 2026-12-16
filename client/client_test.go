@@ -436,7 +436,8 @@ func (m *mockServer) IsConnected() bool {
 }
 
 func (m *mockServer) WaitForStatus(isConnected bool) error {
-	for i := 0; i < 60; i++ {
+	// A busy Windows runner has taken 20 s to tell the client about its CPU before it connects.
+	for i := 0; i < 300; i++ {
 		if m.IsConnected() == isConnected {
 			return nil
 		}
