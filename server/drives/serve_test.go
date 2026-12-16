@@ -292,9 +292,15 @@ func TestReadMemory(t *testing.T) {
 		for id := range uint32(20) {
 			c.ask(id, `{"op":"read","path":"big"}`)
 		}
-		for range 20 {
-			c.next()
-		}
+		go func() { // some wait for memory before their first part
+			for {
+				select {
+				case <-c.out:
+				case <-c.gone:
+					return
+				}
+			}
+		}()
 		synctest.Wait()
 		mu.Lock()
 		assert.LessOrEqual(t, now, 12<<20)
