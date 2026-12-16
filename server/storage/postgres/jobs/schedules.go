@@ -105,7 +105,7 @@ func (p *ScheduleStore) List(ctx context.Context, options *query.ListOptions) ([
 
 func (p *ScheduleStore) Get(ctx context.Context, id string) (*schedule.Schedule, error) {
 	var res *schedule.Schedule
-	err := in(ctx, p.db, func(tx *sqlx.Tx, tid tenant.ID) error {
+	err := inAgain(ctx, p.db, func(tx *sqlx.Tx, tid tenant.ID) error {
 		row := &schedule.DBSchedule{}
 		err := tx.GetContext(ctx, row, tx.Rebind(schedulesQuery+" AND s.id = ? LIMIT 1"), tid, tid, id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -146,7 +146,7 @@ func (p *ScheduleStore) Delete(ctx context.Context, id string) error {
 // timeoutSec seconds ago (in whole seconds, as SQLite's strftime('%s') compares).
 func (p *ScheduleStore) CountJobsInProgress(ctx context.Context, scheduleID string, timeoutSec int) (int, error) {
 	var n int
-	err := in(ctx, p.db, func(tx *sqlx.Tx, tid tenant.ID) error {
+	err := inAgain(ctx, p.db, func(tx *sqlx.Tx, tid tenant.ID) error {
 		return tx.GetContext(ctx, &n, `
 SELECT count(*)
 FROM jobs

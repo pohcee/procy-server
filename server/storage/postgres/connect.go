@@ -38,21 +38,42 @@ type patientConnector struct {
 }
 
 func (c patientConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	deadline := time.Now().Add(c.retryFor)
+	var conn driver.Conn
+	err := again(ctx, c.retryFor, func() (err error) {
+		conn, err = c.Connector.Connect(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// repeatFor is how long Repeat tries.
+const repeatFor = 15 * time.Second
+
+// Repeat runs fn (a transaction, with InTenant) until it succeeds, for a while, when the database or the connection to
+// it goes away in the middle. Only for an fn that may run twice: the first time may have been committed although its
+// answer was lost. So for reads, and for writes that leave the same rows when they are done again.
+func Repeat(ctx context.Context, fn func() error) error { return again(ctx, repeatFor, fn) }
+
+// again runs fn until it succeeds or fails for good, with growing pauses, for as long as limit.
+func again(ctx context.Context, limit time.Duration, fn func() error) error {
+	deadline := time.Now().Add(limit)
 	for pause := connectPauseMin; ; pause = min(2*pause, connectPauseMax) {
-		conn, err := c.Connector.Connect(ctx)
+		err := fn()
 		if err == nil || !isBrief(err) {
-			return conn, err
+			return err
 		}
 		wait := pause - time.Duration(rand.Int63n(int64(pause/2)+1)) //nolint:gosec // G404: only spreads the retries
 		if time.Now().Add(wait).After(deadline) {
-			return nil, err
+			return err
 		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, errors.Join(ctx.Err(), err)
+			return errors.Join(ctx.Err(), err)
 		case <-timer.C:
 		}
 	}
@@ -61,6 +82,9 @@ func (c patientConnector) Connect(ctx context.Context) (driver.Conn, error) {
 // isBrief reports whether err, of a connection or of opening one, is that of a server that is full, restarting or gone
 // for a moment. It doesn't say whether a statement on that connection was run.
 func isBrief(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
@@ -71,10 +95,11 @@ func isBrief(err error) bool {
 	}
 	for _, e := range []error{
 		syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EPIPE, io.EOF, io.ErrUnexpectedEOF, net.ErrClosed, driver.ErrBadConn,
+		pgconn.ErrConnClosed, // what a connection lost at a commit says
 	} {
 		if errors.Is(err, e) {
 			return true
 		}
 	}
-	return false
+	return pgconn.SafeToRetry(err)
 }

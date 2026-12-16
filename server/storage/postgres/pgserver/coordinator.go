@@ -160,21 +160,31 @@ func (c *Coordinator) ClaimRun(ctx context.Context, scheduleID string, fire time
 	if c.noRuns {
 		return false, nil
 	}
-	var n int64
-	err := postgres.InTenant(ctx, c.db, func(tx *sqlx.Tx) error {
-		tid, _ := tenant.FromContext(ctx)
-		res, err := tx.ExecContext(ctx, `INSERT INTO schedule_runs (tenant_id, schedule_id, fire_time, holder)
-			VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, string(tid), scheduleID, fire.UTC(), c.holder)
-		if err != nil {
-			return err
-		}
-		n, err = res.RowsAffected()
-		return err
+	var claimed bool
+	tries := 0
+	err := postgres.Repeat(ctx, func() error {
+		tries++
+		return postgres.InTenant(ctx, c.db, func(tx *sqlx.Tx) error {
+			tid, _ := tenant.FromContext(ctx)
+			res, err := tx.ExecContext(ctx, `INSERT INTO schedule_runs (tenant_id, schedule_id, fire_time, holder)
+				VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, string(tid), scheduleID, fire.UTC(), c.holder)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			claimed = n == 1
+			if err != nil || claimed || tries == 1 {
+				return err
+			}
+			// the try before may have recorded it, and only its answer was lost
+			return tx.GetContext(ctx, &claimed, `SELECT EXISTS (SELECT 1 FROM schedule_runs
+				WHERE tenant_id = $1 AND schedule_id = $2 AND fire_time = $3 AND holder = $4)`, string(tid), scheduleID, fire.UTC(), c.holder)
+		})
 	})
 	if err != nil {
 		return false, fmt.Errorf("cluster: claim run of schedule %s: %w", scheduleID, err)
 	}
-	return n == 1, nil
+	return claimed, nil
 }
 
 // KeepUsage sets how the cluster upkeep keeps the usage tables (retention, monitoring gauge); without it the

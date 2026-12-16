@@ -74,7 +74,7 @@ func (r *Runner) RunJob(
 		return err
 	}
 
-	if dbErr := r.jobs.CreateJob(ctx, &curJob); dbErr != nil {
+	if dbErr := r.jobs.CreateJob(context.WithoutCancel(ctx), &curJob); dbErr != nil {
 		// just log it, cmd is running, when it's finished it can be saved on result return
 		r.log.Errorf("%s, Failed to persist job: %v", logPrefix, dbErr)
 	}

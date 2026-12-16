@@ -233,14 +233,13 @@ func TestHandlePostCommand(t *testing.T) {
 			wantErrTitle:   fmt.Sprintf("Active client with id=%q not found.", c2.GetID()),
 		},
 		{
-			name:            "error on save job",
+			name:            "error on save job: the command runs all the same",
 			requestBody:     validReqBody,
 			jpReturnSaveErr: errors.New("save fake error"),
 			cid:             c1.GetID(),
 			clients:         []*clientdata.Client{c1},
-			wantStatusCode:  http.StatusInternalServerError,
-			wantErrTitle:    "Failed to persist a new job.",
-			wantErrDetail:   "save fake error",
+			wantStatusCode:  http.StatusOK,
+			wantTimeout:     gotCmdTimeoutSec,
 		},
 		{
 			name:           "error on send request",

@@ -447,9 +447,10 @@ func (al *APIListener) handleExecuteCommand(ctx context.Context, w http.Response
 	curJob.StartedAt = sshResp.StartedAt
 	curJob.Status = models.JobStatusRunning
 
-	if err := al.jobProvider.CreateJob(ctx, &curJob); err != nil {
-		al.jsonErrorResponseWithError(w, http.StatusInternalServerError, "Failed to persist a new job.", err)
-		return nil
+	// The command is running, so this is no failure: who reads one starts the command again. The job is saved with its
+	// result at the latest. It is saved also when the caller has gone.
+	if err := al.jobProvider.CreateJob(context.WithoutCancel(ctx), &curJob); err != nil {
+		al.Errorf("%s, Failed to persist job: %v", curJob.LogPrefix(), err)
 	}
 
 	resp := &newJobResponse{

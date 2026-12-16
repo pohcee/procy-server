@@ -67,6 +67,27 @@ func TestInTenantOutlivesDeadConnections(t *testing.T) {
 	}
 }
 
+func TestRepeatAfterALostAnswer(t *testing.T) {
+	d := pgtest.New(t, "a")
+	scratch(t, d)
+	l := pgtest.NewLosing(t, d)
+	put := func() error {
+		return postgres.InTenant(ctxFor("a"), l.DB, func(tx *sqlx.Tx) error {
+			_, err := tx.Exec("INSERT INTO scratch VALUES ('a', 'x') ON CONFLICT DO NOTHING")
+			return err
+		})
+	}
+	l.LoseCommits(1)
+	require.Error(t, put(), "a transaction isn't repeated unasked: it may have been committed")
+
+	l.LoseCommits(2)
+	require.NoError(t, postgres.Repeat(context.Background(), put))
+	assert.Zero(t, l.Left())
+	var n int
+	require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM scratch"))
+	assert.Equal(t, 1, n)
+}
+
 // scratch creates a tenant-scoped table with row-level security, as domain migrations do.
 func scratch(t *testing.T, d *pgtest.DB) {
 	t.Helper()
