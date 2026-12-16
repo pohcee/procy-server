@@ -526,6 +526,13 @@ func (c *Client) Obsolete(duration *time.Duration) bool {
 	return duration != nil && !c.IsConnected() && disconnectedAt.Add(*duration).Before(Now())
 }
 
+// DisconnectedWithin returns true if a given client is disconnected, and has been for less than a given duration. The
+// time may have been taken by another server with a slightly different clock: it can be in the future.
+func (c *Client) DisconnectedWithin(d time.Duration) bool {
+	at := c.GetDisconnectedAt()
+	return at != nil && Now().Sub(*at).Abs() < d
+}
+
 func (c *Client) NewTunnelID() (tunnelID string) {
 	tunnelID = strconv.FormatInt(c.generateNewTunnelID(), 10)
 	return tunnelID

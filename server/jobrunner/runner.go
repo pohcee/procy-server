@@ -20,6 +20,12 @@ import (
 // ErrClientNotConnected is dispatch.ErrClientNotConnected: a sequential run never aborts on it.
 var ErrClientNotConnected = dispatch.ErrClientNotConnected
 
+// notStarted reports whether a job that failed to start with err says nothing about the job itself, so that a
+// sequential run goes on with the next client: the client isn't connected, or it couldn't be looked up where.
+func notStarted(err error) bool {
+	return errors.Is(err, ErrClientNotConnected) || errors.Is(err, dispatch.ErrLookupFailed)
+}
+
 // Targets resolves the clients of a run whose request has none resolved yet (a schedule).
 // targeting.Resolver satisfies it.
 type Targets interface {

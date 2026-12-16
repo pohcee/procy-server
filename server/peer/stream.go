@@ -107,14 +107,12 @@ func (c *Client) streamClient(loc *Location) (*http.Client, func()) {
 		conn   net.Conn
 		closed bool
 	)
-	dial := func(ctx context.Context, cfg *tls.Config, network, addr string) (net.Conn, error) {
-		return (&tls.Dialer{Config: cfg}).DialContext(ctx, network, addr)
-	}
+	dial := dialPeerTLS
 	t := &http2.Transport{
 		ReadIdleTimeout: c.streamPingAfter,
 		PingTimeout:     c.streamPingTimeout,
 		DialTLSContext: func(ctx context.Context, network, addr string, cfg *tls.Config) (net.Conn, error) {
-			nc, err := dial(ctx, cfg, network, addr)
+			nc, err := dial(ctx, network, addr, cfg)
 			if err != nil {
 				return nil, err
 			}
@@ -130,8 +128,8 @@ func (c *Client) streamClient(loc *Location) (*http.Client, func()) {
 	}
 	if c.auth.certs == nil {
 		t.AllowHTTP = true
-		dial = func(ctx context.Context, _ *tls.Config, network, addr string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		dial = func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+			return dialPeer(ctx, network, addr)
 		}
 	} else {
 		t.TLSClientConfig = c.auth.clientTLS(loc.NodeID)
@@ -298,12 +296,17 @@ func (s *clientStream) Close() error {
 
 // OpenStream opens the stream on the node holding the client, over a call that stays open as long as the stream.
 func (d *Dispatcher) OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error) {
-	loc, local, err := d.route(ctx, clientID)
+	var stream io.ReadWriteCloser
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			stream, err = local.OpenStream(ctx, clientID, req)
+			return err
+		}
+		stream, err = d.client.openStream(ctx, loc, streamRequest{target: targetOf(ctx, clientID), Stream: req})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if local != nil {
-		return local.OpenStream(ctx, clientID, req)
-	}
-	return d.client.openStream(ctx, loc, streamRequest{target: targetOf(ctx, clientID), Stream: req})
+	return stream, nil
 }

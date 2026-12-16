@@ -84,6 +84,40 @@ func TestNewestSessionWins(t *testing.T) {
 	assert.Nil(t, loc)
 }
 
+func TestSinceRenewal(t *testing.T) {
+	s, d := newStore(t)
+	ctx := context.Background()
+	since := func(tid tenant.ID) (time.Duration, bool) {
+		ago, found, err := s.SinceRenewal(ctxFor(tid), "c1", time.Minute)
+		require.NoError(t, err)
+		return ago, found
+	}
+	_, found := since("a")
+	assert.False(t, found, "never connected")
+
+	held := sess("a", "c1", "session-0001")
+	require.NoError(t, s.Register(ctx, "n1", held, time.Minute))
+	ago, found := since("a")
+	assert.True(t, found)
+	assert.InDelta(t, 0, ago.Seconds(), 5)
+	_, found = since("b")
+	assert.False(t, found, "another tenant's client")
+
+	// its node died
+	_, err := d.Owner.Exec("UPDATE client_sessions SET lease_until = now() - interval '1 minute'")
+	require.NoError(t, err)
+	ago, found = since("a")
+	assert.True(t, found, "also after its lease")
+	assert.InDelta(t, 120, ago.Seconds(), 5)
+
+	require.NoError(t, s.End(ctx, "session-0001"))
+	_, found = since("a")
+	assert.False(t, found, "the session ended")
+
+	_, _, err = s.SinceRenewal(ctx, "c1", time.Minute)
+	assert.ErrorIs(t, err, tenant.ErrMissing)
+}
+
 func TestLeaseExpiry(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := context.Background()

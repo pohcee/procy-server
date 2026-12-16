@@ -212,7 +212,7 @@ func (al *APIListener) handlePutClientTunnel(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	client, err := al.clientService.GetActiveByID(req.Context(), clientID)
+	client, err := al.activeClient(req.Context(), clientID)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
@@ -516,7 +516,8 @@ func (al *APIListener) handleDeleteClientTunnel(w http.ResponseWriter, req *http
 		}
 	}
 
-	client, err := al.clientService.GetActiveByID(req.Context(), clientID)
+	tunnelID := vars["tunnel_id"]
+	client, tunnel, err := al.activeClientTunnel(req.Context(), clientID, tunnelID)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
@@ -526,13 +527,11 @@ func (al *APIListener) handleDeleteClientTunnel(w http.ResponseWriter, req *http
 		return
 	}
 
-	tunnelID := vars["tunnel_id"]
 	if tunnelID == "" {
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, "tunnel id is missing")
 		return
 	}
 
-	tunnel := al.clientService.FindTunnel(client, tunnelID)
 	if tunnel == nil {
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "tunnel not found")
 		return
@@ -576,7 +575,8 @@ func (al *APIListener) handlePutClientTunnelACL(w http.ResponseWriter, req *http
 		return
 	}
 
-	client, err := al.clientService.GetActiveByID(req.Context(), clientID)
+	tunnelID := vars["tunnel_id"]
+	client, tunnel, err := al.activeClientTunnel(req.Context(), clientID, tunnelID)
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
@@ -586,13 +586,11 @@ func (al *APIListener) handlePutClientTunnelACL(w http.ResponseWriter, req *http
 		return
 	}
 
-	tunnelID := vars["tunnel_id"]
 	if tunnelID == "" {
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, "tunnel id is missing")
 		return
 	}
 
-	tunnel := al.clientService.FindTunnel(client, tunnelID)
 	if tunnel == nil {
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "tunnel not found")
 		return

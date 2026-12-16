@@ -147,6 +147,7 @@ type apiServices struct {
 	clientGroupProvider  cgroups.ClientGroupProvider
 	monitoringService    monitoring.Service
 	dispatcher           dispatch.Dispatcher
+	grace                dispatch.Grace // see activeClient
 	jobRunner            *jobrunner.Runner
 	libraryManager       *library.Manager
 	scheduleManager      *schedule.Manager
@@ -352,6 +353,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			clientGroupProvider:  repos.ClientGroups,
 			monitoringService:    o.Monitoring,
 			dispatcher:           o.Dispatcher,
+			grace:                dispatch.DefaultGrace,
 			jobRunner:            o.JobRunner,
 			libraryManager:       o.Library,
 			scheduleManager:      o.Schedules,
