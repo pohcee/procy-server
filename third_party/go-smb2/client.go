@@ -1417,10 +1417,13 @@ func (f *File) Readdir(n int) (fi []os.FileInfo, err error) {
 		if f.dirents == nil {
 			f.dirents = []os.FileInfo{}
 		}
+		empty := 0
 		for n <= 0 || n > len(f.dirents) {
 			dirents, err := f.readdir("*")
 			if len(dirents) > 0 {
 				f.dirents = append(f.dirents, dirents...)
+			} else if empty++; err == nil && empty > 2 { // "." and ".." may come alone
+				err = &InvalidResponseError{"a list without entries"}
 			}
 			if err != nil {
 				if err, ok := err.(*ResponseError); ok && erref.NtStatus(err.Code) == erref.STATUS_NO_MORE_FILES {
@@ -1959,6 +1962,11 @@ func (f *File) writeAtChunk(b []byte, off int64) (n int, err error) {
 		return 0, &InvalidResponseError{"broken write response format"}
 	}
 
+	// With 0, writeAt would try forever.
+	if r.Count() == 0 || uint64(r.Count()) > uint64(len(req.Data)) {
+		return 0, &InvalidResponseError{"a wrong number of written bytes"}
+	}
+
 	return int(r.Count()), nil
 }
 
@@ -2255,7 +2263,8 @@ func (f *File) readdir(pattern string) (fi []os.FileInfo, err error) {
 		if next == 0 {
 			return fi, nil
 		}
-		if uint64(next) >= uint64(len(output)) {
+		// Entries that overlap could become much more than was sent.
+		if uint64(next) >= uint64(len(output)) || uint64(next) < 104+uint64(info.FileNameLength()) {
 			return nil, &InvalidResponseError{"bad directory entry offset"}
 		}
 

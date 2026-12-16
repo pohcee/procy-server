@@ -100,3 +100,11 @@ func TestFileAttributeTagInformationDecoder(t *testing.T) {
 			"truncation to %d bytes not reported invalid", n)
 	}
 }
+
+func TestShortResumeKey(t *testing.T) {
+	for n := range 29 {
+		if SrvRequestResumeKeyResponseDecoder(make([]byte, n)).IsInvalid() != (n < 28) {
+			t.Error(n)
+		}
+	}
+}
