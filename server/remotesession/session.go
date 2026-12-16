@@ -51,6 +51,7 @@ type session struct {
 	files  *sessionfiles.Files
 
 	desktop *desktop // instead of client, shell, conn and files
+	drive   *drive   // instead of shell and files; without client for smb
 
 	window int // how much may be under way to the browser, and how much may wait to be sent
 
@@ -334,7 +335,7 @@ func (s *session) opens(token tokenHash) bool {
 func (s *session) returns(owner Owner, token string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended || s.owner != owner || !s.opens(sha256.Sum256([]byte(token))) {
+	if s.ended || s.drive != nil || s.owner != owner || !s.opens(sha256.Sum256([]byte(token))) {
 		return false
 	}
 	s.returning++
@@ -426,6 +427,9 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 	ready.CredentialID = s.info.CredentialID
 	ready.CredentialLabel = s.info.CredentialLabel
 	ready.KeyID, ready.KeyName = s.info.KeyID, s.info.KeyName
+	if ready.Drive = s.driveFrame(); ready.Drive != nil {
+		ready.ResumeToken = ""
+	}
 	if !k.begin(s, ready) {
 		return false
 	}
@@ -456,6 +460,8 @@ func (s *session) confirmToken(k *socket) {
 func (s *session) detach(k *socket) {
 	was, lost := s.leave(k)
 	switch {
+	case was && s.drive != nil:
+		s.end(ReasonConnectionLost, nil)
 	case lost: // the browser has no token to come back with
 		s.end(ReasonDisconnected, nil)
 	case was:
@@ -540,23 +546,31 @@ func (s *session) run(current size, finished func()) {
 	work := func(do func()) {
 		wg.Go(func() { s.contained(do) })
 	}
-	work(s.sendInput)
-	work(s.keepTime)
 	work(s.keepAuthorized)
-	if s.desktop != nil {
+	switch {
+	case s.drive != nil:
+		s.workOnDrive(work)
+	case s.desktop != nil:
+		work(s.sendInput)
+		work(s.keepTime)
 		work(s.runDesktop)
-	} else {
+	default:
+		work(s.sendInput)
+		work(s.keepTime)
 		work(s.waitForShell)
 		work(func() { s.sendSize(current) })
 		work(s.keepAlive)
 	}
 	go func() {
 		<-s.done
+		if s.drive != nil {
+			wg.Wait() // files may still be saved
+		}
 		s.contained(func() {
 			s.mu.Lock()
 			b, reason := s.backend, s.reason
 			s.mu.Unlock()
-			b.Ended(s.info, reason)
+			b.Ended(s.snapshot(), reason)
 		})
 		wg.Wait()
 		s.contained(finished)

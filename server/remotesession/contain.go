@@ -29,7 +29,7 @@ func (s *session) crash(p *contain.Panic) {
 		s.m.log.Errorf("session %s: %s", s.info.SessionID, p)
 	}
 	reason := ReasonDisconnected
-	if s.info.Kind == KindRDP {
+	if s.info.Kind != KindSSH {
 		reason = ReasonConnectionLost
 	}
 	if again := contain.Do(func() { s.end(reason, nil) }); again != nil {

@@ -7,8 +7,10 @@ import (
 
 // Kinds of sessions.
 const (
-	KindSSH = "ssh" // a terminal
-	KindRDP = "rdp" // a remote desktop
+	KindSSH  = "ssh"  // a terminal
+	KindRDP  = "rdp"  // a remote desktop
+	KindSFTP = "sftp" // a drive: files of an SSH server
+	KindSMB  = "smb"  // a drive: a Windows share
 )
 
 // Error codes of the websocket contract.
@@ -27,6 +29,10 @@ const (
 	CodeServerBusy             = "server_busy"         // all desktops of this server are in use
 	CodeDesktopUnavailable     = "desktop_unavailable" // guacd doesn't answer, or isn't set up
 	CodeNLARequired            = "nla_required"
+	CodeDrivesUnavailable      = "drives_unavailable"
+	CodeShareNotFound          = "share_not_found"
+	CodePathNotFound           = "path_not_found"
+	CodeInsecureServer         = "insecure_server" // a file server without signing, or that lets anybody in
 	CodeInternal               = "internal"
 )
 
@@ -91,6 +97,7 @@ type Open struct {
 	// Security "tls" allows a desktop without NLA for a sign-in that the person types.
 	Security string         `json:"security"`
 	Desktop  DesktopOptions `json:"desktop"`
+	Drive    *DriveOptions  `json:"drive"`
 }
 
 // DesktopOptions are the person's choices for a remote desktop. They may change with each resume.
@@ -113,6 +120,9 @@ type clientFrame struct {
 	Answers     []string `json:"answers"`
 	Skip        bool     `json:"skip"` // instead of answers: go on without the key
 	Fingerprint string   `json:"fingerprint"`
+	// What a computer hasn't saved yet.
+	UnsavedFiles int   `json:"unsaved_files"`
+	UnsavedBytes int64 `json:"unsaved_bytes"`
 }
 
 var errBadFrame = errors.New("not a JSON object of the expected form")
@@ -179,6 +189,8 @@ type readyFrame struct {
 	Offset          int64  `json:"offset"`
 	End             int64  `json:"end"` // the output up to here was printed before
 	Truncated       bool   `json:"truncated"`
+
+	Drive *driveFrame `json:"drive,omitempty"`
 }
 
 // keyAddedFrame answers add_key.

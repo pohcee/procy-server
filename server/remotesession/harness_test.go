@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/drives"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -544,6 +545,7 @@ type records struct {
 	started     []Info
 	ended       []ending
 	opens       []Open
+	changes     [][]drives.Change
 }
 
 type fakeBackend struct {
@@ -729,6 +731,18 @@ func (b *fakeBackend) endings() []ending {
 	return append([]ending{}, b.ended...)
 }
 
+func (b *fakeBackend) Changed(_ Info, changes []drives.Change) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.changes = append(b.changes, changes)
+}
+
+func (b *fakeBackend) reported() [][]drives.Change {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([][]drives.Change{}, b.changes...)
+}
+
 // setup is a manager, a device and a user.
 type setup struct {
 	t       *testing.T
@@ -758,6 +772,8 @@ func run(t *testing.T, o Options, test func(*setup)) {
 		defer func() {
 			s.m.Close()
 			require.Empty(t, s.m.perUser)
+			require.Empty(t, s.m.drives)
+			require.Zero(t, s.m.openDrives)
 			require.Empty(t, s.m.sessions)
 			require.Empty(t, s.m.sockets)
 			// Time stands still when the test returns. Let the device's side end too.

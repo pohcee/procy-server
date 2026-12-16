@@ -783,7 +783,7 @@ func TestDesktopTakesNoSSHKeys(t *testing.T) {
 	added := p.expect("key_added")
 	assert.Equal(t, false, added["ok"])
 	assert.Equal(t, "failed", added["result"])
-	assert.Equal(t, "SSH keys can't sign in to a remote desktop.", added["message"])
+	assert.Equal(t, "SSH keys can only sign in to an SSH server.", added["message"])
 	p.typed("3.key,2.97,1.1;")
 	s.typed("key", "97", "1") // it goes on
 
