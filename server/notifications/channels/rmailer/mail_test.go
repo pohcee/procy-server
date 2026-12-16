@@ -107,10 +107,16 @@ func (ts *MailTestSuite) neverRespondingSMTPServer(port int) {
 	ts.Require().NoError(err)
 	ts.T().Cleanup(func() { _ = listener.Close() })
 	go func() {
+		var conns []net.Conn // kept: the garbage collector closes a connection that nothing refers to
 		for {
-			if _, err := listener.Accept(); err != nil {
-				return
+			conn, err := listener.Accept()
+			if err != nil {
+				break
 			}
+			conns = append(conns, conn)
+		}
+		for _, conn := range conns {
+			_ = conn.Close()
 		}
 	}()
 }
