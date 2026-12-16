@@ -30,6 +30,7 @@ var errNobodyAnswered = &Error{CodeSignInFailed, "Nobody answered for five minut
 type flow struct {
 	m      *Manager
 	k      *socket
+	made   *session // once the person is signed in
 	b      Backend
 	open   Open
 	plan   *Plan
@@ -722,8 +723,9 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	// The connection outlives the websocket, but not while signing in.
 	ctx, cancel := context.WithCancel(f.m.ctxFor(f.b))
 	unlink := context.AfterFunc(f.k.ctx, cancel)
+	opened := false
 	defer func() {
-		if s == nil {
+		if !opened {
 			unlink()
 			cancel()
 		}
@@ -747,7 +749,7 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		f.m.log.Errorf("client %q: connecting to %s: %v", f.open.ClientID, a.target, err)
 		return nil, false, &Error{CodeTargetUnreachable, "The device could not connect to " + a.target + "."}
 	}
-	a.conn = newStreamConn(stream)
+	a.conn = newStreamConn(guardedStream{stream, a.crash})
 	context.AfterFunc(ctx, func() { _ = a.conn.Close() })
 
 	conn, channels, requests, err := ssh.NewClientConn(a.conn, a.target, &ssh.ClientConfig{
@@ -775,8 +777,11 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	f.algorithm, f.accepted = key.Type(), ""
 
 	s, err = f.shell(ssh.NewClient(conn, channels, requests), si)
+	a.hand(s)
 	inTime := a.dog.stop()
 	switch {
+	case a.hasCrashed() != nil:
+		s, err = nil, a.hasCrashed()
 	case !inTime:
 		s, err = nil, &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " did not answer in time."}
 	case err != nil:
@@ -786,8 +791,12 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	case !unlink():
 		s, err = nil, context.Canceled
 	default:
-		s.conn, s.ctx, s.cancel = a.conn, ctx, cancel
-		s.files = sessionfiles.New(ctx, s.client, s.movedFiles)
+		s.conn, s.ctx = a.conn, ctx
+		s.files = sessionfiles.New(ctx, s.client, s.movedFiles, s.crash)
+		if !s.whenEnded(cancel) { // something has panicked
+			return nil, a.prompted, errInternal()
+		}
+		f.made, opened = s, true
 	}
 	return s, a.prompted, err
 }
@@ -814,7 +823,7 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 	}
 	s := newSession(f.m, f.b, info, at)
 	s.client, s.shell = client, shell
-	shell.Stdout, shell.Stderr = s, s
+	shell.Stdout, shell.Stderr = guardedWriter{s, s}, guardedWriter{s, s}
 	if s.stdin, err = shell.StdinPipe(); err != nil {
 		return nil, err
 	}

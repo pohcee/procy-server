@@ -273,8 +273,13 @@ func TestBridgeEndsWithItsContext(t *testing.T) {
 	time.AfterFunc(20*time.Millisecond, cancel)
 	_, _, err = b.accept(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = net.Dial("tcp", b.ln.Addr().String())
-	assert.Error(t, err)
+	assert.Eventually(t, func() bool { // closed, at the latest when Accept has returned
+		c, err := net.Dial("tcp", b.ln.Addr().String())
+		if err == nil {
+			_ = c.Close()
+		}
+		return err != nil
+	}, 5*time.Second, time.Millisecond)
 }
 
 func TestBridgePorts(t *testing.T) {

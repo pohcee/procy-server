@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/share/logger"
 )
 
@@ -65,6 +66,7 @@ type slot struct {
 	works bool
 
 	waiting, reported bool // what the log says about it
+	crashed           bool // the same, about a panic
 }
 
 // lease is the right to open one desktop.
@@ -95,21 +97,21 @@ func (p *pool) signal() {
 	p.changed = make(chan struct{})
 }
 
-// renew makes an instance usable again. It goes on trying.
+// renew makes an instance usable again. It goes on trying, also after a panic.
 func (p *pool) renew(s *slot) {
 	for {
-		err := p.renewed(p.ctx, s.Instance)
+		err := errCrashed
+		broken := contain.Do(func() { err = p.renewed(p.ctx, s.Instance) })
 		if p.ctx.Err() != nil {
 			return
 		}
-		p.mu.Lock()
-		p.report(s, err)
-		s.known, s.works = true, err == nil
-		if err == nil {
-			s.state = slotFresh
+		if again := contain.Do(func() { p.settle(s, err) }); again != nil {
+			broken, err = again, errCrashed
 		}
-		p.signal()
-		p.mu.Unlock()
+		if broken != nil && !s.crashed {
+			s.crashed = true
+			p.log.Errorf("remote desktops: restarting guacd at %s: %s", s.Address, broken)
+		}
 		if err == nil {
 			return
 		}
@@ -118,6 +120,19 @@ func (p *pool) renew(s *slot) {
 		case <-p.ctx.Done():
 			return
 		}
+	}
+}
+
+// settle notes the result of a restart.
+func (p *pool) settle(s *slot, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.report(s, err)
+	s.known, s.works = true, err == nil
+	p.signal()
+	if err == nil {
+		s.crashed = false
+		s.state = slotFresh // last: from now on it is used
 	}
 }
 
@@ -220,7 +235,14 @@ func (p *pool) askFresh(ask func(Instance) error) {
 		p.mu.Lock()
 		waits := s.state == slotFresh
 		p.mu.Unlock()
-		if !waits || ask(s.Instance) == nil {
+		err := errCrashed
+		if !waits {
+			continue
+		}
+		if broken := contain.Do(func() { err = ask(s.Instance) }); broken != nil {
+			p.log.Errorf("remote desktops: asking guacd at %s: %s", s.Address, broken)
+		}
+		if err == nil {
 			continue
 		}
 		p.mu.Lock()

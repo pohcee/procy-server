@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 // How long guacd may take from the start to the bridge, and the desktop from there to the first picture.
@@ -42,9 +44,10 @@ var (
 
 // Desktop is an open desktop. It ends when it is closed, when the context of Connect ends, or at the other end.
 type Desktop struct {
-	conn   *guacConn
-	cancel context.CancelFunc
-	early  [][]byte // output that came before the desktop was known to work
+	conn    *guacConn
+	cancel  context.CancelFunc
+	crashed func(*contain.Panic)
+	early   [][]byte // output that came before the desktop was known to work
 
 	bridged    atomic.Bool   // guacd is connected to the machine
 	leaving    atomic.Bool   // nothing but the goodbye is written any more
@@ -70,15 +73,24 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 	if err != nil {
 		return nil, err
 	}
+	started, works := false, false // for the end, also after a panic
+	defer func() {
+		if !started {
+			lease.release()
+		}
+	}()
 	b, err := newBridge(g.c.BridgeHost, lease.ports)
 	if err != nil {
-		lease.release()
 		return nil, err
 	}
+	b.crashed = func(p *contain.Panic) { g.c.Log.Errorf("a connection to the bridge of a remote desktop: %s", p) }
+	defer func() {
+		if !started {
+			b.close()
+		}
+	}()
 	conn, err := g.dial(ctx, lease.address)
 	if err != nil {
-		b.close()
-		lease.release()
 		if ctx.Err() == nil {
 			g.failed()
 		}
@@ -87,32 +99,47 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 
 	life, cancel := context.WithCancel(ctx)
 	line, cut := context.WithCancel(context.WithoutCancel(ctx)) // lives as long as life and the goodbye
-	d := &Desktop{conn: conn, cancel: cancel, bridgeOver: make(chan struct{})}
+	d := &Desktop{conn: conn, cancel: cancel, bridgeOver: make(chan struct{}), crashed: o.Crashed}
+	if d.crashed == nil {
+		d.crashed = func(p *contain.Panic) { g.c.Log.Errorf("a remote desktop: %s", p) }
+	}
 	context.AfterFunc(life, func() {
-		d.sayGoodbye()
+		d.contained(d.sayGoodbye)
 		cut()
 		_ = conn.Close()
 		<-d.bridgeOver // also frees the bridge's port
 		lease.release()
 	})
 	defer func() {
-		if err != nil {
+		if !works {
 			cancel()
 		}
 	}()
 	go func() {
-		d.bridge(line, b, dial)
+		d.contained(func() { d.bridge(line, b, dial) })
 		close(d.bridgeOver)
-		d.bridgeEnded(life)
+		d.contained(func() { d.bridgeEnded(life) })
 	}()
+	started = true
 	if err = conn.start(l, o, g.c.BridgeHost, b.port(), b.secret); err != nil {
 		return nil, d.explain(ctx, err)
 	}
-	go d.keepAwake(life)
+	go d.contained(func() { d.keepAwake(life) })
 	if err = d.waitForPicture(); err != nil {
 		return nil, d.explain(ctx, err)
 	}
+	works = true
 	return d, nil
+}
+
+// contained runs a part of the work. If that panics, the desktop ends, and it returns false.
+func (d *Desktop) contained(do func()) bool {
+	p := contain.Do(do)
+	if p != nil {
+		defer d.cancel()
+		d.crashed(p)
+	}
+	return p == nil
 }
 
 // bridge connects guacd to the machine.
@@ -127,30 +154,40 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 		return
 	}
 	defer guacd.Close()
-	device, err := dial(ctx)
+	// What calls the device is contained by itself: the panic must be known before its consequences are.
+	var device io.ReadWriteCloser
+	if !d.contained(func() { device, err = dial(ctx) }) {
+		return
+	}
 	if err != nil {
 		d.deviceEnded(err)
 		return
 	}
-	defer device.Close()
+	hangUp := func() { d.contained(func() { _ = device.Close() }) }
+	defer hangUp()
 	unlink := context.AfterFunc(ctx, func() {
 		_ = guacd.Close()
-		_ = device.Close()
+		hangUp()
 	})
 	defer unlink()
 	d.bridged.Store(true)
 
-	if _, err = device.Write(request); err != nil {
+	if !d.contained(func() { _, err = device.Write(request) }) {
+		return
+	}
+	if err != nil {
 		d.deviceEnded(err)
 		return
 	}
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
-		_, _ = io.Copy(device, promptReader{guacd})
-		_ = device.Close() // a closed RDP client reads nothing more
+		d.contained(func() { _, _ = io.Copy(device, promptReader{guacd}) })
+		hangUp() // a closed RDP client reads nothing more
 	}()
-	_, err = io.Copy(guacd, device)
+	if !d.contained(func() { _, err = io.Copy(guacd, device) }) {
+		hangUp() // or the other direction may never end
+	}
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		select {
 		case <-over: // closed here
@@ -169,17 +206,21 @@ func (d *Desktop) sayGoodbye() {
 	}
 	d.leaving.Store(true)
 	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye)) // for a write that is stuck
-	d.writeMu.Lock()
-	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye))
-	_, err := d.conn.Write(appendInstruction(nil, "disconnect"))
-	d.writeMu.Unlock()
-	if err != nil {
+	if d.writeGoodbye() != nil {
 		return
 	}
 	select {
 	case <-d.bridgeOver:
 	case <-time.After(goodbye):
 	}
+}
+
+func (d *Desktop) writeGoodbye() error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	_ = d.conn.SetWriteDeadline(time.Now().Add(goodbye))
+	_, err := d.conn.Write(appendInstruction(nil, "disconnect"))
+	return err
 }
 
 // bridgeEnded ends the desktop if guacd doesn't.

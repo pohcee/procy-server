@@ -41,14 +41,13 @@ type session struct {
 	m       *Manager
 	info    Info
 	owner   Owner
-	release func() // gives back the place in the per-user limit
+	release func() // ends the connection to the device, and gives back the places in the limits
 
 	client *ssh.Client
 	shell  *ssh.Session
 	stdin  io.Writer
 	conn   *streamConn
 	ctx    context.Context // ends the connection to the device
-	cancel context.CancelFunc
 	files  *sessionfiles.Files
 
 	desktop *desktop // instead of client, shell, conn and files
@@ -57,6 +56,7 @@ type session struct {
 
 	addingKey     atomic.Bool
 	runningScript atomic.Bool
+	crashed       atomic.Bool // something has panicked
 
 	outMu   sync.Mutex    // stdout and stderr, one after the other
 	space   chan struct{} // there may be room for output
@@ -129,25 +129,12 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 	defer s.outMu.Unlock()
 	total := len(p)
 	for len(p) > 0 {
-		s.mu.Lock()
-		if s.ended || from != nil && s.desktop.link != from {
-			s.mu.Unlock()
-			return 0, errEnded
+		n, k, err := s.keep(p, traffic, from)
+		if err != nil {
+			return 0, err
 		}
-		k, room := s.att, len(p)
-		if k != nil {
-			// With next's limit on what is under way, this also keeps unacknowledged bytes in the ring.
-			room = min(room, s.window-int(s.ring.end-s.pos))
-		}
-		if room > 0 {
-			s.ring.write(p[:room])
-			if traffic {
-				s.lastTraffic = time.Now()
-			}
-			p = p[room:]
-		}
-		s.mu.Unlock()
-		if room > 0 {
+		if n > 0 {
+			p = p[n:]
 			if k != nil {
 				signal(k.wake)
 			}
@@ -159,6 +146,28 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 		}
 	}
 	return total, nil
+}
+
+// keep puts as much of p into the ring as there is room for, and returns the socket to wake for it.
+func (s *session) keep(p []byte, traffic bool, from *link) (n int, k *socket, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended || from != nil && s.desktop.link != from {
+		return 0, nil, errEnded
+	}
+	room := len(p)
+	if s.att != nil {
+		// With next's limit on what is under way, this also keeps unacknowledged bytes in the ring.
+		room = min(room, s.window-int(s.ring.end-s.pos))
+	}
+	if room <= 0 {
+		return 0, s.att, nil
+	}
+	s.ring.write(p[:room])
+	if traffic {
+		s.lastTraffic = time.Now()
+	}
+	return room, s.att, nil
 }
 
 // next copies the next output for k to buf. ping is a position to send a ping with, or -1. exit is
@@ -356,6 +365,14 @@ func (s *session) abandoned(owner Owner) (time.Time, bool) {
 	return s.detachedAt.Add(ownDesktopWaits), true
 }
 
+// canMakeRoom is abandoned, with the time since when there is no browser.
+func (s *session) canMakeRoom(owner Owner) (at, gone time.Time, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok = s.abandoned(owner)
+	return at, s.detachedAt, ok
+}
+
 func later(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b
@@ -372,20 +389,28 @@ func (s *session) start(k *socket, notice string) bool {
 
 // resume attaches another socket in place of the one before, if any.
 func (s *session) resume(k *socket, b Backend, token string, received int64) bool {
-	hash := tokenHash(sha256.Sum256([]byte(token)))
-	s.mu.Lock()
-	before := s.att
-	off, truncated := s.ring.resumeAt(received)
-	ok := !s.ended && s.opens(hash) && s.attach(k, readyFrame{Resumed: true, Offset: off, End: s.ring.end, Truncated: truncated})
-	if ok {
-		s.backend = b
-		s.previous = &hash
-	}
-	s.mu.Unlock()
+	before, ok := s.replace(k, b, sha256.Sum256([]byte(token)), received)
 	if ok && before != nil {
 		before.finish(newExit(ReasonTakenOver, nil))
 	}
 	return ok
+}
+
+// replace attaches k if it has the right token, and returns the socket before it, if any.
+func (s *session) replace(k *socket, b Backend, hash tokenHash, received int64) (before *socket, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended || !s.opens(hash) {
+		return nil, false
+	}
+	before = s.att
+	off, truncated := s.ring.resumeAt(received)
+	if !s.attach(k, readyFrame{Resumed: true, Offset: off, End: s.ring.end, Truncated: truncated}) {
+		return nil, false
+	}
+	s.backend = b
+	s.previous = &hash
+	return before, true
 }
 
 // attach makes k the socket of the session, with a new token. s.mu is held.
@@ -429,23 +454,28 @@ func (s *session) confirmToken(k *socket) {
 }
 
 func (s *session) detach(k *socket) {
+	was, lost := s.leave(k)
+	switch {
+	case lost: // the browser has no token to come back with
+		s.end(ReasonDisconnected, nil)
+	case was:
+		signal(s.space)
+		signal(s.changed)
+	}
+}
+
+// leave is true if k was attached, and lost if nobody can come back.
+func (s *session) leave(k *socket) (was, lost bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.att != k {
-		s.mu.Unlock()
-		return
+		return false, false
 	}
 	s.att = nil
 	s.inBlocked = false
 	s.detachedAt = time.Now()
 	s.dropDesktop()
-	lost := s.generation == 1 && !k.gotReady()
-	s.mu.Unlock()
-	if lost { // the browser has no token to come back with
-		s.end(ReasonDisconnected, nil)
-		return
-	}
-	signal(s.space)
-	signal(s.changed)
+	return true, s.generation == 1 && !k.gotReady()
 }
 
 func (s *session) disconnect(k *socket) {
@@ -464,47 +494,72 @@ func (s *session) end(reason string, code *int) {
 
 // endIf is end if ok, which is asked while s.mu is held.
 func (s *session) endIf(ok func() bool, reason string, code *int) {
-	s.mu.Lock()
-	if s.ended || !ok() {
-		s.mu.Unlock()
+	k, release, ended := s.markEnded(ok, reason, code)
+	if !ended {
 		return
+	}
+	// All of this must happen, also if a part panics.
+	if k != nil {
+		defer signal(k.wake)
+	}
+	defer close(s.done) // after release: whoever waits for the end counts on it
+	defer release()
+	s.m.forget(s)
+}
+
+func (s *session) markEnded(ok func() bool, reason string, code *int) (k *socket, release func(), done bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended || !ok() {
+		return nil, nil, false
 	}
 	s.ended, s.reason, s.code = true, reason, code
 	s.in, s.previous = nil, nil
-	k := s.att
-	s.mu.Unlock()
+	return s.att, s.release, true
+}
 
-	s.m.forget(s)
-	s.release()
-	close(s.done)
-	s.cancel()
-	if k != nil {
-		signal(k.wake)
+// whenEnded adds to what is called at the end. It returns false, and does nothing, if the session has already ended.
+func (s *session) whenEnded(release func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return false
 	}
+	before := s.release
+	s.release = func() {
+		defer release()
+		before()
+	}
+	return true
 }
 
 // run starts the session's work. It must be called once, also if the session has already ended.
 // finished is called after everything is over.
 func (s *session) run(current size, finished func()) {
 	var wg sync.WaitGroup
-	wg.Go(s.sendInput)
-	wg.Go(s.keepTime)
-	wg.Go(s.keepAuthorized)
+	work := func(do func()) {
+		wg.Go(func() { s.contained(do) })
+	}
+	work(s.sendInput)
+	work(s.keepTime)
+	work(s.keepAuthorized)
 	if s.desktop != nil {
-		wg.Go(s.runDesktop)
+		work(s.runDesktop)
 	} else {
-		wg.Go(s.waitForShell)
-		wg.Go(func() { s.sendSize(current) })
-		wg.Go(s.keepAlive)
+		work(s.waitForShell)
+		work(func() { s.sendSize(current) })
+		work(s.keepAlive)
 	}
 	go func() {
-		defer finished()
 		<-s.done
-		s.mu.Lock()
-		b, reason := s.backend, s.reason
-		s.mu.Unlock()
-		b.Ended(s.info, reason)
+		s.contained(func() {
+			s.mu.Lock()
+			b, reason := s.backend, s.reason
+			s.mu.Unlock()
+			b.Ended(s.info, reason)
+		})
 		wg.Wait()
+		s.contained(finished)
 	}()
 }
 
@@ -611,10 +666,10 @@ func (s *session) keepAlive() {
 			return
 		}
 		if waiting.CompareAndSwap(false, true) {
-			go func() {
+			go s.contained(func() {
 				defer waiting.Store(false)
 				_, _, _ = s.client.SendRequest("keepalive@openssh.com", true, nil)
-			}()
+			})
 		}
 	}
 }

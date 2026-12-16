@@ -7,12 +7,14 @@ package remotesession
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 
+	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -261,8 +263,15 @@ func (m *Manager) Serve(conn *websocket.Conn, b Backend) {
 		m.mu.Unlock()
 	}()
 
-	go k.writeLoop()
-	k.readLoop(func(f clientFrame) { m.first(k, b, f) })
+	go func() {
+		if !m.contained(k, k.writeLoop) {
+			k.kill() // there is nobody left to say why
+		}
+		m.contained(k, k.written)
+	}()
+	if !m.contained(k, func() { k.readLoop(func(f clientFrame) { m.first(k, b, f) }) }) {
+		m.contained(k, k.waitUntilClosed)
+	}
 	k.kill()
 	<-k.over
 }
@@ -284,6 +293,14 @@ func (m *Manager) first(k *socket, b Backend, f clientFrame) {
 
 // open signs in and starts a session.
 func (m *Manager) open(k *socket, b Backend, o Open) {
+	f := &flow{m: m, k: k, b: b, open: o}
+	if p := contain.Do(f.start); p != nil {
+		m.crash(k, f.made, fmt.Sprintf("client %q: opening a session", o.ClientID), p)
+	}
+}
+
+func (f *flow) start() {
+	m, k, b, o := f.m, f.k, f.b, f.open
 	owner := b.Owner()
 	if o.Kind == KindRDP && m.o.Guacd == nil {
 		k.fail(errDesktopUnavailable())
@@ -293,35 +310,37 @@ func (m *Manager) open(k *socket, b Backend, o Open) {
 		k.fail(err)
 		return
 	}
-	f := &flow{m: m, k: k, b: b, open: o}
+	placed := false
+	defer func() {
+		if !placed {
+			m.giveBack(owner)
+		}
+	}()
 	s, err := f.run()
 	if err != nil {
-		m.giveBack(owner)
 		if k.ctx.Err() == nil {
 			k.fail(m.explain(o.ClientID, err))
 		}
 		return
 	}
-
-	release := s.release
-	s.release = func() {
-		release()
-		m.giveBack(owner)
+	if placed = s.whenEnded(func() { m.giveBack(owner) }); !placed { // something has panicked meanwhile
+		k.fail(errInternal())
+		return
 	}
+
+	m.work.Add(1)
+	defer s.run(s.size, func() {
+		defer m.work.Done()
+		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
+	})
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,
 		s.info.Target, s.info.ClientID, s.info.Username)
 	b.Started(s.info)
-	m.work.Add(1)
-	current := s.size
 	if !m.add(s) {
 		s.end(ReasonServerStopping, nil)
 	} else if !s.start(k, f.notice) {
 		s.end(ReasonDisconnected, nil)
 	}
-	s.run(current, func() {
-		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
-		m.work.Done()
-	})
 }
 
 // resume continues a session. All failures look the same, so that nothing can be learned from them.
@@ -334,7 +353,15 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 		k.fail(failed)
 		return
 	}
+	if p := contain.Do(func() { m.resumeSession(k, b, f, s) }); p != nil {
+		m.crash(k, s, "", p)
+	}
+}
+
+// resumeSession continues s, which is kept for that, and whose token and owner are right.
+func (m *Manager) resumeSession(k *socket, b Backend, f clientFrame, s *session) {
 	defer s.returned()
+	failed := errResumeFailed()
 	if err := authorize(k.ctx, b, s.info.ClientID); err != nil && !isCheckFailure(err) {
 		k.fail(failed)
 		return
@@ -365,7 +392,7 @@ func (m *Manager) explain(clientID string, err error) *Error {
 		return known
 	}
 	m.log.Errorf("client %q: opening a session: %v", clientID, err)
-	return &Error{CodeInternal, "Something went wrong on the server. Try again."}
+	return errInternal()
 }
 
 // reserve takes a place in the limit for one user, also while that user is being asked for a password. A remote
@@ -459,22 +486,12 @@ func (m *Manager) leaveDesktop(owner Owner) {
 // makeRoom ends the session among those that would help whose browser has been gone for longest, if it may be ended for
 // the sake of owner. It waits for that for a moment, if needed. It returns false if there is none.
 func (m *Manager) makeRoom(ctx context.Context, owner Owner, helps func(*session) bool) bool {
-	m.mu.Lock()
-	var sessions []*session
-	for _, s := range m.sessions {
-		if helps(s) {
-			sessions = append(sessions, s)
-		}
-	}
-	m.mu.Unlock()
+	sessions := m.those(helps)
 	now := time.Now()
 	var first *session
 	var since, next time.Time
 	for _, s := range sessions {
-		s.mu.Lock()
-		at, ok := s.abandoned(owner)
-		gone := s.detachedAt
-		s.mu.Unlock()
+		at, gone, ok := s.canMakeRoom(owner)
 		switch {
 		case !ok:
 		case at.After(now):
@@ -502,6 +519,18 @@ func (m *Manager) makeRoom(ctx context.Context, owner Owner, helps func(*session
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// those returns the sessions that fit.
+func (m *Manager) those(fit func(*session) bool) (sessions []*session) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if fit(s) {
+			sessions = append(sessions, s)
+		}
+	}
+	return sessions
 }
 
 func (m *Manager) add(s *session) bool {

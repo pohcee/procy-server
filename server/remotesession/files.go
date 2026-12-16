@@ -52,32 +52,37 @@ func (m *Manager) FilesForTicket(ctx context.Context, sessionID string) (*FilesA
 func (m *Manager) files(ctx context.Context, sessionID string, may func(*session) bool) (*FilesAccess, error) {
 	m.mu.Lock()
 	s := m.sessions[sessionID]
-	if s == nil || m.closed {
-		m.mu.Unlock()
-		return nil, ErrNoSession
-	}
-	if s.files == nil { // a desktop
+	if s == nil || m.closed || s.files == nil { // the last one is a desktop
 		m.mu.Unlock()
 		return nil, ErrNoSession
 	}
 	m.work.Add(1) // Close waits for the end of the request
 	m.mu.Unlock()
+	given := false
+	defer func() {
+		if !given {
+			m.work.Done()
+		}
+	}()
 
-	s.mu.Lock()
-	ok := !s.ended && may(s)
-	b := s.backend
-	s.mu.Unlock()
+	b, ok := s.backendIf(may)
 	if !ok {
-		m.work.Done()
 		return nil, ErrNoSession
 	}
 	// As when a session is resumed. While the request runs, the session's own checks end it.
 	if err := authorize(tenant.WithID(ctx, s.owner.Tenant), b, s.info.ClientID); err != nil && !isCheckFailure(err) {
-		m.work.Done()
 		return nil, errAccessLost
 	}
 	s.usedFiles()
+	given = true
 	return &FilesAccess{Files: s.files, Info: s.info, Owner: s.owner, Done: m.work.Done}, nil
+}
+
+// backendIf returns the backend of the attached socket, or the last one, if the session goes on and may allows it.
+func (s *session) backendIf(may func(*session) bool) (Backend, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.backend, !s.ended && may(s)
 }
 
 // usedFiles notes that a person did something with files, which is as good as typing.

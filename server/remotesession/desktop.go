@@ -7,8 +7,10 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 )
 
@@ -90,7 +92,9 @@ func (f *flow) readIdentity() (*remotedesktop.Identity, error) {
 	stream, err := f.b.Dial(ctx, f.open.ClientID, KindRDP, f.target)
 	var id *remotedesktop.Identity
 	if err == nil {
-		id, err = remotedesktop.ReadIdentity(ctx, stream)
+		id, err = remotedesktop.ReadIdentity(ctx, guardedStream{stream, func(p *contain.Panic) {
+			f.m.log.Errorf("client %q: opening a session: %s", f.open.ClientID, p)
+		}})
 	}
 	if err == nil {
 		return id, nil
@@ -152,16 +156,18 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 	if busy := f.m.takeDesktop(f.k.ctx, owner); busy != nil {
 		return nil, busy
 	}
+	leave := sync.OnceFunc(func() { f.m.leaveDesktop(owner) })
+	opened := false
 	defer func() {
-		if s == nil {
-			f.m.leaveDesktop(owner)
+		if !opened {
+			leave()
 		}
 	}()
 	f.k.send(statusFrame{Type: "status", Stage: stageSigningIn})
 	ctx, cancel := context.WithCancel(f.m.ctxFor(f.b))
 	unlink := context.AfterFunc(f.k.ctx, cancel)
 	defer func() {
-		if s == nil {
+		if !opened {
 			unlink()
 			cancel()
 		}
@@ -171,12 +177,14 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		SessionID: randomText(sessionIDBytes), ClientID: f.open.ClientID, Kind: KindRDP, Target: f.target,
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
 	}, f.k.getSize())
-	s.ctx, s.cancel = ctx, cancel
-	s.release = func() { f.m.leaveDesktop(owner) }
+	s.ctx = ctx
+	s.release = func() { defer cancel(); leave() }
 	s.desktop = &desktop{target: f.target, signIn: si, nla: f.identity.NLA, trusted: f.identity.Fingerprint, turn: make(chan struct{}, 1)}
 	s.stdin = desktopInput{s}
 	l, err := s.connectDesktop(ctx, f.b, f.open.Desktop)
 	switch {
+	case s.crashed.Load():
+		return nil, errInternal()
 	case f.k.ctx.Err() != nil:
 		return nil, f.k.ctx.Err()
 	case err != nil:
@@ -185,6 +193,7 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		return nil, context.Canceled
 	}
 	s.desktop.first, s.desktop.link = l, l
+	f.made, opened = s, true
 	return s, nil
 }
 
@@ -205,6 +214,7 @@ func (s *session) connectDesktop(ctx context.Context, b Backend, o DesktopOption
 	}
 	options := remotedesktop.Options{
 		Width: o.Width, Height: o.Height, Keyboard: o.Keyboard, Quality: o.Quality, Sound: o.Sound,
+		Crashed: s.crash,
 	}
 	if d.signIn.Keyboard != "" {
 		options.Keyboard = d.signIn.Keyboard
@@ -245,14 +255,7 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 	unlink := context.AfterFunc(k.ctx, cancel)
 	defer unlink()
 
-	s.mu.Lock()
-	before, old := s.att, s.desktop.link
-	if before != nil {
-		s.att = nil
-		s.detachedAt = time.Now()
-	}
-	s.dropDesktop()
-	s.mu.Unlock()
+	before, old := s.interrupt()
 	signal(s.space)
 	signal(s.changed)
 	if before != nil {
@@ -276,22 +279,39 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 		return s.reconnectFailed(err)
 	}
 
-	hash := tokenHash(sha256.Sum256([]byte(f.Token)))
-	s.mu.Lock()
-	// The session may have ended meanwhile, or another websocket of the same person was faster.
-	ok := !s.ended && s.att == nil && s.opens(hash) && unlink() &&
-		s.attach(k, readyFrame{Resumed: true, Offset: s.ring.end, End: s.ring.end})
-	if ok {
-		s.backend, s.previous, s.desktop.link = b, &hash, l
-	}
-	s.mu.Unlock()
-	if !ok {
+	if !s.show(l, k, b, sha256.Sum256([]byte(f.Token)), unlink) {
 		cancel()
 		l.cancel()
 		return errResumeFailed()
 	}
-	go s.showDesktop(l)
+	go s.contained(func() { s.showDesktop(l) })
 	return nil
+}
+
+// interrupt disconnects the desktop from its browser and machine, and returns both.
+func (s *session) interrupt() (before *socket, old *link) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, old = s.att, s.desktop.link
+	if before != nil {
+		s.att = nil
+		s.detachedAt = time.Now()
+	}
+	s.dropDesktop()
+	return before, old
+}
+
+// show attaches k with a new link. unlink ends the tie between the link and k; it is false if k is gone.
+func (s *session) show(l *link, k *socket, b Backend, hash tokenHash, unlink func() bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The session may have ended meanwhile, or another websocket of the same person was faster.
+	if s.ended || s.att != nil || !s.opens(hash) || !unlink() ||
+		!s.attach(k, readyFrame{Resumed: true, Offset: s.ring.end, End: s.ring.end}) {
+		return false
+	}
+	s.backend, s.previous, s.desktop.link = b, &hash, l
+	return true
 }
 
 // reconnectFailed ends the session if trying again can't help.

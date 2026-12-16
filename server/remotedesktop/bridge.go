@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 // How the RDP client inside guacd gets to the device: guacd can only dial an address, so each desktop has a listener
@@ -42,13 +44,15 @@ type PortRange struct{ First, Last int }
 type bridge struct {
 	ln     net.Listener
 	secret string
+	// crashed is told of a panic before the right connection was found. One because of another connection ends only that.
+	crashed func(*contain.Panic)
 }
 
 // newBridge opens a listener at host. It is for one connection.
 func newBridge(host string, ports PortRange) (*bridge, error) {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret) // never fails
-	b := &bridge{secret: base64.RawURLEncoding.EncodeToString(secret)}
+	b := &bridge{secret: base64.RawURLEncoding.EncodeToString(secret), crashed: func(*contain.Panic) {}}
 	count := ports.Last - ports.First + 1
 	start := mathrand.IntN(count)
 	var err error
@@ -80,6 +84,17 @@ func (b *bridge) accept(ctx context.Context) (conn net.Conn, request []byte, err
 	done := make(chan struct{})
 	var mu sync.Mutex
 	var waiting []net.Conn
+	wait := func(c net.Conn) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(waiting) == maxUnproven {
+			n := mathrand.IntN(maxUnproven)
+			_ = waiting[n].Close()
+			waiting[n] = waiting[maxUnproven-1]
+			waiting = waiting[:maxUnproven-1]
+		}
+		waiting = append(waiting, c)
+	}
 	defer func() {
 		close(done)
 		mu.Lock()
@@ -92,24 +107,20 @@ func (b *bridge) accept(ctx context.Context) (conn net.Conn, request []byte, err
 	}()
 
 	failed := make(chan error, 1)
-	go func() {
+	listen := func() error {
 		for {
 			c, err := b.ln.Accept()
 			if err != nil {
-				failed <- err
-				return
+				return err
 			}
-			mu.Lock()
-			if len(waiting) == maxUnproven {
-				n := mathrand.IntN(maxUnproven)
-				_ = waiting[n].Close()
-				waiting[n] = waiting[maxUnproven-1]
-				waiting = waiting[:maxUnproven-1]
-			}
-			waiting = append(waiting, c)
-			mu.Unlock()
+			wait(c)
 			go func() {
-				request, err := b.firstMessage(c)
+				var request []byte
+				var err error
+				if p := contain.Do(func() { request, err = b.firstMessage(c) }); p != nil {
+					b.crashed(p)
+					err = errCrashed
+				}
 				if err == nil {
 					select {
 					case found <- proven{c, request}:
@@ -128,6 +139,13 @@ func (b *bridge) accept(ctx context.Context) (conn net.Conn, request []byte, err
 				}
 			}()
 		}
+	}
+	go func() {
+		err := errCrashed
+		if p := contain.Do(func() { err = listen() }); p != nil {
+			b.crashed(p)
+		}
+		failed <- err
 	}()
 
 	select {

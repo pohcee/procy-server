@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 const (
@@ -118,30 +120,37 @@ const (
 func (a *attempt) hangUpLater() (keep func()) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	over := make(chan struct{})
-	opened := time.Now()
 	go func() {
 		defer close(over)
-		for wait := hangUpAfter; ; wait = time.Second {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-			if a.conn.isClosed() {
-				return
-			}
-			when := few
-			if time.Since(opened) >= hangUpAtLatest {
-				when = anytime
-			}
-			if a.flow.m.turns.reserve(a.flow.place(), when) != nil {
-				a.counted = true
-				_ = a.conn.Close()
-				return
-			}
+		if p := contain.Do(func() { a.hangUp(ctx) }); p != nil {
+			a.crash(p)
+			_ = a.conn.Close()
 		}
 	}()
 	return func() { cancel(); <-over }
+}
+
+func (a *attempt) hangUp(ctx context.Context) {
+	opened := time.Now()
+	for wait := hangUpAfter; ; wait = time.Second {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if a.conn.isClosed() {
+			return
+		}
+		when := few
+		if time.Since(opened) >= hangUpAtLatest {
+			when = anytime
+		}
+		if a.flow.m.turns.reserve(a.flow.place(), when) != nil {
+			a.counted = true
+			_ = a.conn.Close()
+			return
+		}
+	}
 }
 
 // unlock opens the private half of key, with the help of the person if it is locked, until they are signed in.
@@ -339,10 +348,13 @@ func (s *session) addKey(k *socket, id int64) {
 		return
 	}
 	s.m.work.Go(func() {
-		result, message := s.putKey(b, id)
+		var result, message string
+		ok := s.contained(func() { result, message = s.putKey(b, id) })
 		s.addingKey.Store(false) // first: the answer may bring the next request
-		k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists" || result == "restricted",
-			Result: result, Message: message})
+		if ok && !s.crashed.Load() {
+			k.send(keyAddedFrame{Type: "key_added", KeyID: id, OK: result == "added" || result == "exists" || result == "restricted",
+				Result: result, Message: message})
+		}
 	})
 }
 
@@ -408,21 +420,21 @@ func (s *session) runScript(ctx context.Context, script string) (string, error) 
 		return "", errStillRunning
 	}
 	over := make(chan outcome, 1)
-	go func() {
+	go s.contained(func() { // a panic ends ctx with the session
 		defer s.runningScript.Store(false)
 		ch, err := s.client.NewSession()
 		if err != nil {
 			over <- outcome{err: err}
 			return
 		}
-		defer context.AfterFunc(ctx, func() { _ = ch.Close() })()
+		defer context.AfterFunc(ctx, func() { s.contained(func() { _ = ch.Close() }) })()
 		defer ch.Close()
 		var out lastBytes
-		ch.Stdout = &out
+		ch.Stdout = guardedWriter{s, &out}
 		ch.Stdin = strings.NewReader(script)
 		_ = ch.Run("sh -s") // what it printed tells more
 		over <- outcome{printed: string(out.kept)}
-	}()
+	})
 	select {
 	case o := <-over:
 		return o.printed, o.err

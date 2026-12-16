@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/share/logger"
 )
 
@@ -46,6 +47,9 @@ var neededParameters = []string{"cert-fingerprints", "load-balance-info", "secur
 
 // ErrUnavailable: guacd doesn't answer, or is too old.
 var ErrUnavailable = errors.New("guacd is not available")
+
+// errCrashed stands for a panic, which is logged where it happens.
+var errCrashed = errors.New("the server has failed")
 
 // ErrBusy: all ports for bridges are in use.
 var ErrBusy = errNoFreePort
@@ -167,9 +171,14 @@ func (g *Guacd) Available(ctx context.Context) bool {
 func (g *Guacd) ask() {
 	ctx, cancel := context.WithTimeout(context.Background(), guacdDialTimeout)
 	defer cancel()
-	conn, err := g.dial(ctx, g.c.Address)
-	if err == nil {
-		_ = conn.Close()
+	err := errCrashed
+	if p := contain.Do(func() {
+		var conn *guacConn
+		if conn, err = g.dial(ctx, g.c.Address); err == nil {
+			_ = conn.Close()
+		}
+	}); p != nil {
+		g.c.Log.Errorf("asking guacd: %s", p)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -261,6 +270,10 @@ type Options struct {
 	Timezone      string // such as Europe/Berlin
 	Quality       string // "" is QualityBalanced
 	Sound         bool
+
+	// Crashed is called, possibly more than once, if something for the desktop has panicked. It ends then. nil: that is
+	// only logged.
+	Crashed func(*contain.Panic)
 }
 
 // Login is how to sign in.

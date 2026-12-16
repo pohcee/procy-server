@@ -14,6 +14,8 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/server/contain"
 )
 
 const (
@@ -256,8 +258,10 @@ type attempt struct {
 
 	// The host key is checked by a goroutine of the ssh package, also later, when keys are renewed.
 	mu      sync.Mutex
+	made    *session      // once there is one
 	key     ssh.PublicKey // accepted for this connection
 	hostErr error
+	broken  error  // something has panicked
 	said    string // the server's banners and notices
 }
 
@@ -311,6 +315,36 @@ func (a *attempt) forgetSecrets() {
 	a.trying = nil
 }
 
+// crash ends the connection because of a panic in a goroutine of the ssh package, or next to the one that signs in.
+func (a *attempt) crash(p *contain.Panic) {
+	a.mu.Lock()
+	s, first := a.made, a.broken == nil
+	if first {
+		a.broken = errInternal()
+	}
+	a.mu.Unlock()
+	switch {
+	case s != nil:
+		s.crash(p)
+	case first:
+		a.flow.m.log.Errorf("client %q: opening a session: %s", a.flow.open.ClientID, p)
+	}
+}
+
+// hand makes s the one that a panic ends from now on.
+func (a *attempt) hand(s *session) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.made = s
+}
+
+// hasCrashed returns the error for a panic before that.
+func (a *attempt) hasCrashed() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.broken
+}
+
 func (a *attempt) hostKeyResult() (ssh.PublicKey, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -318,7 +352,15 @@ func (a *attempt) hostKeyResult() (ssh.PublicKey, error) {
 }
 
 // checkHostKey runs before any sign-in is sent, and after the server has proven to own the key.
-func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
+func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) (err error) {
+	if p := contain.Do(func() { err = a.checkKey(key) }); p != nil {
+		a.crash(p)
+		return errInternal()
+	}
+	return err
+}
+
+func (a *attempt) checkKey(key ssh.PublicKey) error {
 	a.mu.Lock()
 	accepted := a.key
 	a.mu.Unlock()
@@ -567,6 +609,8 @@ func (a *attempt) failure(err error) error {
 	switch {
 	case a.flow.k.ctx.Err() != nil:
 		return a.flow.k.ctx.Err()
+	case a.hasCrashed() != nil:
+		return a.hasCrashed()
 	case hostErr != nil:
 		return hostErr
 	case errors.Is(a.err, errDeviceGaveUp):

@@ -777,12 +777,11 @@ func TestSocketLostJustAsTheSessionEnds(t *testing.T) {
 		defer client.Close()
 		k := newSocket(context.Background(), server)
 		sess := newSession(s.m, s.backend, Info{}, size{80, 24})
-		sess.cancel = func() {}
 		require.True(t, sess.start(k, ""))
 		_, _, _, _ = k.take() // the ready frame is out
 		k.kill()
 		sess.end(ReasonExited, nil)
-		go k.writeLoop()
+		go func() { k.writeLoop(); k.written() }()
 		select {
 		case <-k.over:
 		case <-time.After(time.Minute):

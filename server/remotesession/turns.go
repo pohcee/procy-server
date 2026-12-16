@@ -66,12 +66,17 @@ func (t *turns) get(p place) *queue {
 	return q
 }
 
-// wait waits for the turn at p until ctx ends. done gives it back, and may be called again.
-func (t *turns) wait(ctx context.Context, p place) (done func(), err error) {
+func (t *turns) enter(p place) *queue {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	q := t.get(p)
 	q.users++
-	t.mu.Unlock()
+	return q
+}
+
+// wait waits for the turn at p until ctx ends. done gives it back, and may be called again.
+func (t *turns) wait(ctx context.Context, p place) (done func(), err error) {
+	q := t.enter(p)
 	leave := func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
