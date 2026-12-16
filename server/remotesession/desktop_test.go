@@ -771,3 +771,58 @@ func TestDesktopHasNoFiles(t *testing.T) {
 	p.typed("3.key,2.97,1.1;")
 	s.typed("key", "97", "1")
 }
+
+// Personal SSH keys are for terminals: nothing that a browser sends brings one to a desktop.
+func TestDesktopTakesNoSSHKeys(t *testing.T) {
+	s := newDesktops(t, Options{})
+	private, public := newPrivateKey(t, "")
+	s.backend.ownKeys = map[int64]*ownKey{3: {Key: Key{ID: 3, Name: "laptop", Login: "ann", Public: public}, private: private}}
+
+	p, _ := s.open()
+	p.send(map[string]any{"type": "add_key", "key_id": 3})
+	added := p.expect("key_added")
+	assert.Equal(t, false, added["ok"])
+	assert.Equal(t, "failed", added["result"])
+	assert.Equal(t, "SSH keys can't sign in to a remote desktop.", added["message"])
+	p.typed("3.key,2.97,1.1;")
+	s.typed("key", "97", "1") // it goes on
+
+	s.backend.plan.SignIns = nil
+	p = s.page(s.backend)
+	p.send(desktopFrame())
+	p.expect("auth_required")
+	p.send(map[string]any{"type": "auth", "username": "ann", "key_id": 3})
+	p.expectError(CodeBadRequest)
+	assert.Len(t, s.machine.Received(), 1)
+	assert.Empty(t, s.backend.loads)
+	assert.Empty(t, s.backend.uses)
+}
+
+// What terminals learn for personal keys isn't about the desktop of the same machine: neither who signs in, nor how
+// many sign-ins its SSH server has refused.
+func TestDesktopSignInIsNotOneOfSSH(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.SignIns = nil
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	for _, password := range []string{"a", "b", "Right-1"} {
+		p.expect("auth_required")
+		p.send(map[string]any{"type": "auth", "username": "bob", "password": password})
+	}
+	p.expect("ready")
+	assert.Empty(t, s.backend.logins)
+	s.m.turns.mu.Lock()
+	defer s.m.turns.mu.Unlock()
+	assert.Empty(t, s.m.turns.at)
+}
+
+// The saved passwords may all be wrong, but the person is still asked, as for a terminal.
+func TestDesktopAsksAfterThreeSavedRefusals(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.SignIns = []SignIn{{Username: "a", Password: "1"}, {Username: "b", Password: "2"}, {Username: "c", Password: "3"}}
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	assert.Equal(t, AskRefused, p.expect("auth_required")["reason"])
+	p.send(map[string]any{"type": "auth", "username": "bob", "password": "Right-1"})
+	p.expect("ready")
+}

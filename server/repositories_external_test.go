@@ -33,6 +33,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/files"
@@ -269,6 +270,28 @@ func (extKnownHosts) Put(context.Context, string, string, int, knownhosts.Key, s
 	return nil
 }
 
+type extSSHKeys struct{}
+
+func (extSSHKeys) List(context.Context, string) ([]sshkeys.Key, error) { return nil, nil }
+func (extSSHKeys) Get(context.Context, string, int64) (*sshkeys.Record, error) {
+	return nil, nil
+}
+func (extSSHKeys) Insert(context.Context, string, *sshkeys.Record) error      { return nil }
+func (extSSHKeys) Update(context.Context, string, *sshkeys.Key) (bool, error) { return false, nil }
+func (extSSHKeys) Delete(context.Context, string, int64) (bool, error)        { return false, nil }
+func (extSSHKeys) DeleteAll(context.Context, string) ([]sshkeys.Key, error)   { return nil, nil }
+func (extSSHKeys) DeleteUnlocked(context.Context, string, string) ([]sshkeys.Key, error) {
+	return nil, nil
+}
+func (extSSHKeys) Touch(context.Context, string, int64, time.Time) (bool, error) { return false, nil }
+func (extSSHKeys) Rename(context.Context, string, string) error                  { return nil }
+func (extSSHKeys) LastLogin(context.Context, string, sshkeys.Target) (string, error) {
+	return "", nil
+}
+func (extSSHKeys) SetLastLogin(context.Context, string, sshkeys.Target, string) error { return nil }
+func (extSSHKeys) ForeignPassword(context.Context, string) (string, error)            { return "", nil }
+func (extSSHKeys) SetForeignPassword(context.Context, string, string) error           { return nil }
+
 type extPreferences struct{}
 
 func (extPreferences) Get(context.Context, string) (json.RawMessage, error) { return nil, nil }
@@ -297,6 +320,7 @@ var (
 	_ credentials.Store           = extCredentials{}
 	_ knownhosts.Store            = extKnownHosts{}
 	_ preferences.Store           = extPreferences{}
+	_ sshkeys.Store               = extSSHKeys{}
 )
 
 func TestRepositoriesImplementableOutsideThePackage(t *testing.T) {
@@ -318,6 +342,7 @@ func TestRepositoriesImplementableOutsideThePackage(t *testing.T) {
 		Credentials:   extCredentials{},
 		KnownHosts:    extKnownHosts{},
 		Preferences:   extPreferences{},
+		SSHKeys:       extSSHKeys{},
 	}
 	opts := chserver.ServerOpts{Repositories: &r, SkipMigrations: true}
 	if opts.Repositories.Clients == nil || !opts.SkipMigrations {

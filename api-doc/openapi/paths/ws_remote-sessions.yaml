@@ -15,24 +15,32 @@ get:
     The first frame is one of:
       * `open`: `client_id`, `kind` (`ssh` or `rdp`), `cols`, `rows`, and optionally `credential_id` (a saved credential, used
         at its own address only), or `username` and `password`; `host` and `port` as the client sees them (default
-        `127.0.0.1`, and `22` or `3389`); `save` to keep a typed password as a credential.
+        `127.0.0.1`, and `22` or `3389`); `save` to keep a typed password as a credential. `key_id` signs in to a terminal
+        with only that key of yours. Without a credential, key or username, your own keys are tried first for a terminal,
+        then the saved credentials.
       * `resume`: `session_id`, `token` and `received` (the bytes of output seen so far, 0 to get all that is kept),
         `cols`, `rows`.
 
-    Later frames to the server: `auth` (`username`, `password`, `save`), `answers` (`answers`), `accept_host_key`
-    (`fingerprint`), `token_received`, `resize` (`cols`, `rows`), `disconnect`, `ping`.
+    Later frames to the server: `auth` (`username`, and `password` and `save`, or `key_id`), `answers` (`answers`, or
+    `skip`), `accept_host_key` (`fingerprint`), `token_received`, `resize` (`cols`, `rows`), `add_key` (`key_id`: adds the public
+    half of your key to `~/.ssh/authorized_keys` of the account that the terminal is signed in to), `disconnect`, `ping`.
 
     Frames from the server:
       * `status` (`stage`: `connecting`, `signing_in`)
       * `auth_required` (`username`, `can_save`, `reason`: `none_saved`, `refused`, `vault_locked`; `said`: what the
-        SSH server gave as a notice when it refused)
+        SSH server gave as a notice when it refused; `notice`: why your keys didn't work; `key_id`: your key that only
+        lacks a username)
       * `prompt` (`instruction`, `prompts`: list of `text` and `echo`; `retry` is true if the answers before were
-        refused): questions of the SSH server, such as a one-time code
+        refused): questions of the SSH server, such as a one-time code. With `key_id` it is Procy that asks for the
+        passphrase of your key: `wrong` is true if the one before was, and with `can_skip` the answer can be `skip`, to sign
+        in another way.
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
-      * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `notice`, `resumed`,
-        `offset`, `end`, `truncated`, `files_token`). After a resume, the output from `offset` to `end` was printed
-        before. Answer it with `token_received`. `files_token` is for `/remote-sessions/{session_id}/files`, and the
-        one of an earlier `ready` ends with it. A desktop has none.
+      * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
+        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`). After a resume, the output from
+        `offset` to `end` was printed before. Answer it with `token_received`. `files_token` is for
+        `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it. A desktop has none.
+        With `key_id`, API tokens and basic authentication can't use the files.
+      * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`, for desktops also `desktop_taken`, `connection_lost`; `code`)
       * `error` (`code`, `message`), then the web socket closes. Codes: `bad_request`, `device_offline`,
@@ -58,7 +66,8 @@ get:
         by the user any more, the `error` is `credential_not_found`, and the session ends.
 
     Needs the `tunnels` permission and access to the client. Saving a credential and accepting a changed host key need
-    the `vault` permission. The start and end of a session are written to the audit log.
+    the `vault` permission. Your SSH keys need a login session (`access_token`): they are never used with an API token or
+    basic authentication. The start and end of a session are written to the audit log.
   parameters:
     - name: access_token
       in: query

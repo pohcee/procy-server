@@ -412,6 +412,10 @@ func (k *socket) handle(data []byte) {
 		if s != nil {
 			s.confirmToken(k)
 		}
+	case "add_key":
+		if s != nil {
+			s.addKey(k, f.KeyID)
+		}
 	case "auth", "answers", "accept_host_key":
 		k.deliver(f)
 	default:

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,7 +49,19 @@ type sshTarget struct {
 	key  ssh.PublicKey
 
 	mu    sync.Mutex
-	tried []string // "user:password"
+	tried []string          // "user:password"
+	keys  map[string]string // fingerprint by user
+	home  string            // "sh -s" runs there
+}
+
+// accept lets a key sign in as user.
+func (s *sshTarget) accept(user, fingerprint string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys == nil {
+		s.keys = map[string]string{}
+	}
+	s.keys[user] = fingerprint
 }
 
 func newSSHTarget(t *testing.T, accepted map[string]string) *sshTarget {
@@ -69,6 +82,13 @@ func newSSHTarget(t *testing.T, accepted map[string]string) *sshTarget {
 			return nil, nil
 		}
 		return nil, errors.New("no")
+	}, PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.keys[c.User()] == ssh.FingerprintSHA256(key) {
+			return nil, nil
+		}
+		return nil, errors.New("no")
 	}}
 	config.AddHostKey(signer)
 	go func() {
@@ -77,13 +97,13 @@ func newSSHTarget(t *testing.T, accepted map[string]string) *sshTarget {
 			if err != nil {
 				return
 			}
-			go serveShells(conn, config)
+			go serveShells(conn, config, s.folder)
 		}
 	}()
 	return s
 }
 
-func serveShells(conn net.Conn, config *ssh.ServerConfig) {
+func serveShells(conn net.Conn, config *ssh.ServerConfig, home func() string) {
 	defer conn.Close()
 	_, channels, reqs, err := ssh.NewServerConn(conn, config)
 	if err != nil {
@@ -98,6 +118,13 @@ func serveShells(conn net.Conn, config *ssh.ServerConfig) {
 		go func() {
 			for r := range reqs {
 				_ = r.Reply(true, nil)
+				if r.Type == "exec" {
+					cmd := exec.CommandContext(context.Background(), "sh", "-s")
+					cmd.Env, cmd.Stdin = []string{"HOME=" + home(), "PATH=" + os.Getenv("PATH")}, ch
+					out, _ := cmd.Output()
+					_, _ = ch.Write(out)
+					_ = ch.Close()
+				}
 				if r.Type == "subsystem" {
 					go func() {
 						defer ch.Close()
@@ -126,6 +153,12 @@ func serveShells(conn net.Conn, config *ssh.ServerConfig) {
 			}
 		}()
 	}
+}
+
+func (s *sshTarget) folder() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.home
 }
 
 func (s *sshTarget) attempts() []string {

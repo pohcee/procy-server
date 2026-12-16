@@ -49,6 +49,7 @@ import (
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/logger"
@@ -422,6 +423,9 @@ func openClientData(db *sqlx.DB, r *Repositories, l *logger.Logger) {
 	}
 	if r.Preferences == nil {
 		r.Preferences = preferences.NewSQLiteStore(db, l)
+	}
+	if r.SSHKeys == nil {
+		r.SSHKeys = sshkeys.NewSQLiteStore(db, l)
 	}
 }
 

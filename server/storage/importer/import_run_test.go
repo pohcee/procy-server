@@ -24,11 +24,13 @@ import (
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/session"
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/repotest"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -69,6 +71,10 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	writeHistory(t, d)
 	writeVault(t, d)
 	writeRemoteAccess(t, d, "admin")
+	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
+		addSSHKey(t, db, &users.User{Username: "admin"}, "laptop", "")
+		require.NoError(t, sshkeys.NewSQLiteStore(db, testLog).SetLastLogin(ctxDefault, "admin", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22}, "root"))
+	})
 	d.write("api-auth.json", fmt.Sprintf(`[{"username": "admin", "password": %q, "groups": ["Administrators"]}]`, hash(t, "pass")))
 	d.write("client-auth.json", `{"dev-1": "plain-1"}`)
 	conf := filepath.Join(t.TempDir(), "rportd.conf")

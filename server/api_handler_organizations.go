@@ -148,11 +148,22 @@ func (al *APIListener) handleSwitchOrganization(w http.ResponseWriter, req *http
 		al.respondSignInError(w, al.errOIDCRequired())
 		return
 	}
-	tokenStr, err := bearer.CreateAuthToken(target, al.apiSessions, al.config.API.JWTSecret, lifetime, user.Username,
+	tokenStr, err := bearer.CreateAuthToken(al.fromSession(target, req), al.apiSessions, al.config.API.JWTSecret, lifetime, user.Username,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 		return
+	}
+	if ended, err := al.sessionEnded(req); err != nil || ended {
+		if err := errors.Join(err, al.dropSession(target, tokenStr)); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
+		return
+	}
+	if s := al.loginSession(req); s != nil {
+		al.continueSession(target, user, s.SessionID, tokenStr)
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(switchOrganizationResponse{Token: tokenStr, Organization: in.Organization}))
 }

@@ -48,15 +48,18 @@ func TestImportAPITokensAndSessions(t *testing.T) {
 		require.NoError(t, s.Save(ctxDefault, &authorization.APIToken{Username: "ghost", Prefix: "ghost123", Name: "ci", Scope: authorization.APITokenRead, Token: "$2y$hash3", CreatedAt: &created}))
 	})
 	var wantSessions []session.APISession
+	var random int64
 	d.with("api_sessions.db", apisessionsmigration.FS, func(db *sqlx.DB) {
 		s := session.NewSqliteProvider(db)
-		for i := 0; i < 3; i++ {
-			_, err := s.Save(ctxDefault, session.APISession{Username: "admin", ExpiresAt: expires, LastAccessAt: created, UserAgent: "ua", IPAddress: "192.0.2.1"})
+		var err error
+		for _, old := range []int64{1, 2, 40, 0} {
+			random, err = s.Save(ctxDefault, session.APISession{Username: "admin", ExpiresAt: expires, LastAccessAt: created, UserAgent: "ua", IPAddress: "192.0.2.1"})
 			require.NoError(t, err)
+			if old != 0 { // of the time when they were counted
+				_, err = db.Exec("UPDATE api_sessions SET session_id = ? WHERE session_id = ?", old, random)
+				require.NoError(t, err)
+			}
 		}
-		// a higher id, as left after sessions were deleted
-		_, err := db.Exec("UPDATE api_sessions SET session_id = 40 WHERE session_id = 3")
-		require.NoError(t, err)
 		wantSessions, err = s.GetAll(ctxDefault)
 		require.NoError(t, err)
 		_, err = s.Save(ctxDefault, session.APISession{Username: "ghost", ExpiresAt: expires, LastAccessAt: created})
@@ -67,7 +70,7 @@ func TestImportAPITokensAndSessions(t *testing.T) {
 
 	rep := run(t, pg, Options{From: d.dir})
 	want(t, rep, entAPITokens, 3, 2, 0, 1)
-	want(t, rep, entAPISessions, 4, 3, 0, 1)
+	want(t, rep, entAPISessions, 5, 4, 0, 1)
 
 	gotTokens, err := pgapitokens.New(pg.App).GetAll(ctxDefault, "admin")
 	require.NoError(t, err)
@@ -76,12 +79,12 @@ func TestImportAPITokensAndSessions(t *testing.T) {
 	gotSessions, err := sessions.GetAll(ctxDefault)
 	require.NoError(t, err)
 	sameJSON(t, wantSessions, gotSessions)
-	assert.Equal(t, []int64{1, 2, 40}, []int64{gotSessions[0].SessionID, gotSessions[1].SessionID, gotSessions[2].SessionID})
+	assert.Equal(t, []int64{1, 2, 40, random}, []int64{gotSessions[0].SessionID, gotSessions[1].SessionID, gotSessions[2].SessionID, gotSessions[3].SessionID})
 
-	// a new session gets an id above the imported ones
+	// a new session gets an id above the imported ones that were counted, not above the random ones
 	id, err := sessions.Save(ctxDefault, session.APISession{Username: "admin", ExpiresAt: expires, LastAccessAt: created})
 	require.NoError(t, err)
-	assert.Greater(t, id, int64(40))
+	assert.Equal(t, int64(41), id)
 }
 
 func TestImportLibrary(t *testing.T) {

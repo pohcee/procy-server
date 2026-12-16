@@ -206,6 +206,9 @@ func (al *APIListener) initRouter() {
 	adminOnly.HandleFunc("/users", al.wrapStaticPassModeMiddleware(al.handleChangeUser)).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.handleChangeUser)).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.handleDeleteUser)).Methods(http.MethodDelete)
+	if al.sshKeys != nil {
+		al.addSSHKeyRoutes(secureAPI, adminOnly)
+	}
 	if al.memberships != nil {
 		adminOnly.HandleFunc("/organization/members", al.handleInviteMember).Methods(http.MethodPost)
 		adminOnly.HandleFunc("/organization/invitations", al.handleGetPendingInvitations).Methods(http.MethodGet)
@@ -430,7 +433,7 @@ func (al *APIListener) initRouter() {
 }
 
 // applyMaxBytes limits the request body of every route of r. File uploads,
-// session files, library entry writes, credentials and preferences have their own limits, all other routes use
+// session files, library entry writes, credentials, SSH keys and preferences have their own limits, all other routes use
 // api.max_request_bytes.
 func (al *APIListener) applyMaxBytes(r *mux.Router) {
 	_ = r.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
@@ -453,6 +456,8 @@ func (al *APIListener) applyMaxBytes(r *mux.Router) {
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), limit))
 		case strings.HasPrefix(name, routes.CredentialWriteRouteName):
 			// a private key is larger than other requests
+			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, credentials.MaxInputBytes)))
+		case name == routes.SSHKeyWriteRouteName:
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, credentials.MaxInputBytes)))
 		case name == routes.PreferencesWriteRouteName:
 			route.HandlerFunc(middleware.MaxBytes(route.GetHandler(), max(al.config.API.MaxRequestBytes, maxPreferencesRequest)))

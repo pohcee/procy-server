@@ -326,25 +326,43 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 		al.cliTokenError(w, cliErrAccessDenied, "the organization's sign-in policy no longer allows this sign-in")
 		return
 	}
-	if l.AuthMethod == bearer.AuthMethodOIDC {
-		tctx = bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC)
-	}
-	if err := c.store.UseCLILogin(ctx, deviceCodeHash, now); err != nil {
-		if errors.Is(err, oidc.ErrExpired) {
-			al.cliTokenError(w, cliErrExpired, "the sign-in expired or was used already: start again")
+	if l.SessionID != 0 {
+		ended, err := al.sessionIDEnded(tctx, l.SessionID)
+		if err != nil {
+			al.jsonError(w, err)
 			return
 		}
-		al.jsonError(w, err)
-		return
+		if ended {
+			al.auditCLILogin(tctx, req, l.ApprovedBy, "token_refused", l, "the session that approved it ended")
+			al.cliTokenError(w, cliErrAccessDenied, "you signed out where you approved the sign-in: start again")
+			return
+		}
+	}
+	tctx = bearer.WithSignedInAt(tctx, l.SignedInAt)
+	if l.AuthMethod == bearer.AuthMethodOIDC {
+		tctx = bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC)
 	}
 	lifetime := cliTokenLifetime(in.TokenLifetime)
 	expiresAt := time.Now().Add(lifetime)
 	tokenStr, err := bearer.CreateAuthToken(tctx, al.apiSessions, al.config.API.JWTSecret, lifetime, l.ApprovedBy,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
-		// the sign-in is consumed already (consuming it first is what issues one session only): the CLI starts again
 		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_failed", l, err.Error())
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Using the sign-in comes last: one session only is given out, and none after endSessions, which either finds the
+	// session or ends the sign-in.
+	if err := c.store.UseCLILogin(ctx, deviceCodeHash, now); err != nil {
+		if err := al.dropSession(tctx, tokenStr); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if errors.Is(err, oidc.ErrExpired) {
+			al.cliTokenError(w, cliErrExpired, "the sign-in expired or was used already: start again")
+			return
+		}
+		al.jsonError(w, err)
 		return
 	}
 	al.auditCLILogin(tctx, req, l.ApprovedBy, "token", l, "")
@@ -477,6 +495,9 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 			return
 		}
 		d = oidc.CLIDecision{ApprovedBy: user.Username, TenantID: string(tid), AuthMethod: method}
+		if s := al.loginSession(req); s != nil {
+			d.SessionID, d.SignedInAt = s.SessionID, s.SignedInAt
+		}
 		action = "approve"
 	}
 	err = al.cliLogin.store.DecideCLILogin(ctx, oidc.Hash(code), d, al.cliLogin.now())
@@ -495,6 +516,18 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 	case err != nil:
 		al.jsonError(w, err)
 		return
+	}
+	if !deny {
+		if ended, err := al.sessionEnded(req); err != nil || ended {
+			after, cancel := afterRequest(ctx)
+			defer cancel()
+			if err := al.cliLogin.store.EndSignIns(after, user.Username, string(tid)); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+			al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "you were signed out")
+			return
+		}
 	}
 	al.auditCLILogin(ctx, req, user.Username, action, l, "")
 	l.ApprovedBy, l.TenantID, l.AuthMethod, l.Denied = d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied

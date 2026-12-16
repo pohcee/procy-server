@@ -44,8 +44,6 @@ func TestAPISessionSqlite(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, gotAll1)
 
-	assert.Equal(t, s1, gotAll1[0])
-
 	assert.ElementsMatch(t, []APISession{s1, s2, s3}, gotAll1)
 
 	// check expired are in DB

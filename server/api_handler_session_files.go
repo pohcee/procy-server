@@ -97,6 +97,16 @@ func (al *APIListener) sessionOwner(req *http.Request) (remotesession.Owner, err
 	return remotesession.Owner{Tenant: id, Username: user.Username}, nil
 }
 
+// ofPerson returns a, or ErrNoSession if req comes from an API token or a script and somebody signed in to the session
+// with an SSH key of theirs: the files are its terminal's, which those can't continue either.
+func (al *APIListener) ofPerson(req *http.Request, a *remotesession.FilesAccess, err error) (*remotesession.FilesAccess, error) {
+	if err != nil || a.Info.KeyID == 0 || al.loginSession(req) != nil {
+		return a, err
+	}
+	a.Done()
+	return nil, remotesession.ErrNoSession
+}
+
 // sessionFiles reads the request into in and returns the files of its session. On false, the answer is written.
 func (al *APIListener) sessionFiles(w http.ResponseWriter, req *http.Request, in any) (*remotesession.FilesAccess, bool) {
 	if err := json.NewDecoder(req.Body).Decode(in); err != nil {
@@ -109,7 +119,7 @@ func (al *APIListener) sessionFiles(w http.ResponseWriter, req *http.Request, in
 		return nil, false
 	}
 	a, err := al.remoteSessions.Files(req.Context(), owner, mux.Vars(req)[routes.ParamSessionID], req.Header.Get(filesTokenHeader))
-	if err != nil {
+	if a, err = al.ofPerson(req, a, err); err != nil {
 		al.filesError(w, err)
 		return nil, false
 	}
@@ -247,7 +257,7 @@ func (al *APIListener) uploadFiles(w http.ResponseWriter, req *http.Request) (*r
 		return nil, false
 	}
 	a, err := al.remoteSessions.FilesOfOwner(req.Context(), owner, mux.Vars(req)[routes.ParamSessionID])
-	if err != nil {
+	if a, err = al.ofPerson(req, a, err); err != nil {
 		al.filesError(w, err)
 		return nil, false
 	}

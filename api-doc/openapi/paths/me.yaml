@@ -39,7 +39,7 @@ put:
           properties:
             username:
               type: string
-              description: new username, empty if keep the same
+              description: new username, empty if keep the same. Your sessions and API tokens end, so sign in again
             password:
               type: string
               description: new password, empty if keep the same

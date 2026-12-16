@@ -83,7 +83,8 @@ Each member chooses how they sign in under **Settings → Profile → How you si
 also set a member's sign-in method when they edit the member.
 
 If someone links the wrong Google account, choose **Unlink Google account** in the member's actions menu. Their next
-Google sign-in links one again.
+Google sign-in links one again. That also deletes the member's
+[SSH keys](/docs/remote-access/terminal/#who-can-use-a-key) without a passphrase, as resetting the password does.
 
 Procy doesn't ask for its own two-factor code after a Google sign-in. Google's own 2-Step Verification protects
 those sign-ins. Google Workspace administrators can enforce it for their domain.
@@ -151,7 +152,8 @@ session: API tokens belong to one organization and can't move devices.
 Under **Settings → Organization**, **Download export** gives you the organization's configuration as JSON: users and
 their groups, user groups, devices, device groups, stored tunnels, schedules and the script library.
 
-The export contains no secrets: no passwords, two-factor secrets, API tokens, device credentials or vault values.
+The export contains no secrets: no passwords, two-factor secrets, API tokens, device credentials, SSH keys or vault
+values.
 Each export is recorded in the platform's audit log.
 
 ## Delete your organization

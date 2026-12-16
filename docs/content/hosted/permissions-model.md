@@ -26,12 +26,15 @@ A user who isn't an administrator can do nothing until one of their user groups 
 | Permission | Lets the user |
 | --- | --- |
 | `commands` | run commands and scripts on devices, and use the script library |
-| `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), its [file panel](/docs/remote-access/terminal/#files) included, or a [remote desktop](/docs/remote-access/remote-desktop/), signing in with the device's saved credentials without seeing them |
+| `tunnels` | open and close tunnels, and open a [terminal](/docs/remote-access/terminal/), signing in with your own SSH keys or the device's saved credentials without seeing them, its [file panel](/docs/remote-access/terminal/#files) included, or a [remote desktop](/docs/remote-access/remote-desktop/), with the saved credentials |
 | `scheduler` | create and change schedules |
 | `uploads` | send files to devices |
 | `vault` | read and use the vault, and see and manage the devices' saved credentials |
 | `monitoring` | see monitoring data |
 | `auditlog` | read the audit log |
+
+[Your own SSH keys](/docs/remote-access/terminal/#your-own-ssh-keys) need no permission and no permission gives access
+to somebody else's, not even to administrators.
 
 A user gets every permission of every group they're in. Permissions only add up: a second group can't take away
 what a first one grants.

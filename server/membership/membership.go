@@ -74,6 +74,8 @@ type PendingInvitation struct {
 type Service interface {
 	// Organizations returns the active organizations the login is a member of, by name.
 	Organizations(ctx context.Context, username string) ([]Organization, error)
+	// AllOrganizationIDs returns the ids of every organization the login is a member of, suspended ones too.
+	AllOrganizationIDs(ctx context.Context, username string) ([]string, error)
 	// MemberElsewhere reports whether the login is a member of an organization other than the one of ctx (of any
 	// status): its password, 2FA address, TOTP secret and name are then its own, not one organization's.
 	MemberElsewhere(ctx context.Context, username string) (bool, error)

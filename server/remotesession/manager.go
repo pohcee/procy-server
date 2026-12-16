@@ -56,7 +56,7 @@ type Owner struct {
 	Username string
 }
 
-// SignIn is one way to sign in. One without a password and a key is a known username whose password
+// SignIn is one way to sign in. One without a password, a private key and a personal key is a known username whose password
 // the person is asked for.
 type SignIn struct {
 	CredentialID int64 // 0 if it isn't a saved credential
@@ -65,7 +65,8 @@ type SignIn struct {
 	Password     string
 	PrivateKey   []byte
 	Passphrase   string
-	FirstCommand string // typed into the new shell
+	Key          *Key   // the person's own; without a username, they are asked for it
+	FirstCommand string // of a saved credential: typed into the new shell if that signs in without a person
 
 	// For desktops. The domain, if any, is in Username: DOMAIN\user.
 	Keyboard   string // wins over the person's; may be empty
@@ -110,6 +111,9 @@ type Info struct {
 	Username        string
 	CredentialID    int64
 	CredentialLabel string
+	KeyID           int64 // of a personal key
+	KeyName         string
+	KeyFingerprint  string
 	StartedAt       time.Time
 }
 
@@ -137,6 +141,21 @@ type Backend interface {
 	// remembers. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
 	// session. After any other error the session stays, but isn't resumed this time.
 	CheckCredential(ctx context.Context, clientID, kind string, t Target, used SignIn) error
+	// MayUseKeys is true for a person who is signed in, and false for API tokens and scripts, which can't use
+	// personal keys, also not by resuming a session.
+	MayUseKeys() bool
+	// Key returns a personal key of the owner. It fails if MayUseKeys is false.
+	Key(ctx context.Context, id int64) (*Key, error)
+	// LoadKey returns the private half of a key, whose public half the server has accepted: PEM, still locked if
+	// the key has a passphrase. It may return a *KeyError.
+	LoadKey(ctx context.Context, id int64) ([]byte, error)
+	// UseKey is called just before each signature. It checks again that the key and the person's access still
+	// exist, and records the use. It may return a *KeyError.
+	UseKey(ctx context.Context, clientID string, t Target, username string, key Key) error
+	// KeyAdded is called after a key was added to the account of a session, or found there (added is false).
+	KeyAdded(s Info, key Key, added bool)
+	// Remember is told of usernames that the person chose or a personal key signed in with, and whether they worked.
+	Remember(ctx context.Context, clientID string, t Target, username string, works bool)
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
@@ -170,6 +189,10 @@ type Manager struct {
 	ctx    context.Context // ends all connections to devices
 	cancel context.CancelFunc
 	work   sync.WaitGroup // websockets and sessions
+
+	refusals keyMemory // personal keys that were refused
+	known    keyMemory // personal keys that were accepted, so that their passphrase can be asked for without a connection
+	turns    turns
 
 	mu       sync.Mutex
 	closed   bool
@@ -307,7 +330,7 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 	m.mu.Lock()
 	s := m.sessions[f.SessionID]
 	m.mu.Unlock()
-	if s == nil || !s.returns(b.Owner(), f.Token) {
+	if s == nil || s.info.KeyID != 0 && !b.MayUseKeys() || !s.returns(b.Owner(), f.Token) {
 		k.fail(failed)
 		return
 	}

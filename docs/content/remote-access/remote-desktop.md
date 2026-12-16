@@ -13,12 +13,16 @@ Hosted Procy shows this where it is available. A self-hosted server needs `guacd
 
 ## Open a remote desktop
 
-Open the device and click **Remote desktop**. On Linux and macOS the button opens a terminal. There the menu next to it
-has **Remote desktop** if the device has an RDP credential, and **Other connection…** always has it as a type.
+Open the device and click **Remote desktop**. **Other connection…** in the menu next to it is for another port, another
+username, or another machine on the device's network.
+
+On Linux and macOS the button opens a terminal. There the menu has **Remote desktop** if the device has an RDP credential,
+and **Other connection…** always has it as a type.
 
 If the device has a saved [credential](/docs/remote-access/terminal/#credentials) of the type RDP you are signed in
 right away. Otherwise Procy asks for a username and password, and offers **Save to this device** if you have the
-`vault` permission. Write a domain account as `DOMAIN\name` or `name@domain`.
+`vault` permission. Write a domain account as `DOMAIN\name` or `name@domain`. [SSH keys](/docs/remote-access/terminal/#your-own-ssh-keys)
+are for terminals only: they can't sign in to a remote desktop.
 
 **You need:** the `tunnels` permission and access to the device (see
 [permissions](/docs/hosted/permissions-model/)).

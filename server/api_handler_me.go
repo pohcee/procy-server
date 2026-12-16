@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -115,10 +116,11 @@ func (al *APIListener) handleManageCurUserTotP(w http.ResponseWriter, req *http.
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
 		return
 	}
-	al.handleManageTotP(w, req, user, action)
+	al.handleManageTotP(al.asOwner(req, user.Username), w, req, user, action)
 }
 
-func (al *APIListener) handleManageTotP(w http.ResponseWriter, req *http.Request, user *users.User, action string) {
+// handleManageTotP makes the change with ctx, which tells whose change it is.
+func (al *APIListener) handleManageTotP(ctx context.Context, w http.ResponseWriter, req *http.Request, user *users.User, action string) {
 	totP := &TotP{}
 	if action == "create" {
 		existingTotP, err := GetUsersTotPCode(user)
@@ -154,7 +156,7 @@ func (al *APIListener) handleManageTotP(w http.ResponseWriter, req *http.Request
 		userDataToChange.TotP = " "
 	}
 
-	if err := al.userService.Change(req.Context(), userDataToChange, user.Username); err != nil {
+	if err := al.userService.Change(ctx, userDataToChange, user.Username); err != nil {
 		al.jsonError(w, err)
 		return
 	}
@@ -215,7 +217,7 @@ func (al *APIListener) handleChangeMe(w http.ResponseWriter, req *http.Request) 
 		}
 	}
 
-	if err := al.userService.Change(req.Context(), &users.User{
+	if err := al.userService.Change(al.asOwner(req, curUser.Username), &users.User{
 		Username:    r.Username,
 		Password:    r.Password,
 		TwoFASendTo: r.TwoFASendTo,

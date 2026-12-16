@@ -145,6 +145,11 @@ get:
                         description: >-
                           Remote desktops over the web socket `/ws/remote-sessions` (`kind` `rdp`). Reported only when
                           true: the server is set up for them and its guacd answers.
+                      ssh_keys:
+                        type: boolean
+                        description: >-
+                          Personal SSH keys (`/me/ssh-keys`) that the terminal signs in with. Reported only when true, so
+                          here a missing field means not available.
                       session_files:
                         type: boolean
                         description: >-

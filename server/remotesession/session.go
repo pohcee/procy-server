@@ -55,6 +55,9 @@ type session struct {
 
 	window int // how much may be under way to the browser, and how much may wait to be sent
 
+	addingKey     atomic.Bool
+	runningScript atomic.Bool
+
 	outMu   sync.Mutex    // stdout and stderr, one after the other
 	space   chan struct{} // there may be room for output
 	inReady chan struct{} // there is input for the device
@@ -397,6 +400,7 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 	ready.Username = s.info.Username
 	ready.CredentialID = s.info.CredentialID
 	ready.CredentialLabel = s.info.CredentialLabel
+	ready.KeyID, ready.KeyName = s.info.KeyID, s.info.KeyName
 	if !k.begin(s, ready) {
 		return false
 	}

@@ -20,6 +20,10 @@ const (
 	// ActionStart and ActionEnd: a browser terminal was opened, and ended
 	ActionStart = "start"
 	ActionEnd   = "end"
+	// ActionUse: an SSH key of a user signed in to a client
+	ActionUse = "use"
+	// ActionAuthorize: an SSH key of a user was added to the authorized keys of a client
+	ActionAuthorize = "authorize"
 	// ActionUpload, ActionDownload and ActionRename: files of a client, in a browser terminal
 	ActionUpload   = "upload"
 	ActionDownload = "download"
@@ -54,4 +58,6 @@ const (
 	ApplicationVault          = "vault"
 	ApplicationSchedule       = "schedule"
 	ApplicationUploads        = "uploads"
+	// ApplicationUserSSHKey: a personal SSH key of a user
+	ApplicationUserSSHKey = "user.ssh_key"
 )

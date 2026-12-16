@@ -84,6 +84,7 @@ type Open struct {
 	CredentialID int64  `json:"credential_id"`
 	Username     string `json:"username"`
 	Password     string `json:"password"`
+	KeyID        int64  `json:"key_id"` // a personal key to sign in with
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
 	Save         bool   `json:"save"`
@@ -110,6 +111,7 @@ type clientFrame struct {
 	Token       string   `json:"token"`
 	Received    int64    `json:"received"`
 	Answers     []string `json:"answers"`
+	Skip        bool     `json:"skip"` // instead of answers: go on without the key
 	Fingerprint string   `json:"fingerprint"`
 }
 
@@ -134,7 +136,9 @@ type authRequiredFrame struct {
 	Username string `json:"username"`
 	CanSave  bool   `json:"can_save"`
 	Reason   string `json:"reason"`
-	Said     string `json:"said,omitempty"` // by the SSH server, when it refused
+	Said     string `json:"said,omitempty"`   // by the SSH server, when it refused
+	KeyID    int64  `json:"key_id,omitempty"` // a personal key that only lacks a username
+	Notice   string `json:"notice,omitempty"` // why personal keys didn't work
 }
 
 type promptQuestion struct {
@@ -147,6 +151,10 @@ type promptFrame struct {
 	Instruction string           `json:"instruction"`
 	Prompts     []promptQuestion `json:"prompts"`
 	Retry       bool             `json:"retry,omitempty"` // the answers before were refused
+	// For the passphrase of a personal key only:
+	KeyID   int64 `json:"key_id,omitempty"`
+	CanSkip bool  `json:"can_skip,omitempty"` // the person may sign in another way
+	Wrong   bool  `json:"wrong,omitempty"`    // the last answer was
 }
 
 type hostKeyChangedFrame struct {
@@ -164,11 +172,22 @@ type readyFrame struct {
 	Username        string `json:"username"`
 	CredentialID    int64  `json:"credential_id,omitempty"`
 	CredentialLabel string `json:"credential_label,omitempty"`
+	KeyID           int64  `json:"key_id,omitempty"`
+	KeyName         string `json:"key_name,omitempty"`
 	Notice          string `json:"notice,omitempty"`
 	Resumed         bool   `json:"resumed"`
 	Offset          int64  `json:"offset"`
 	End             int64  `json:"end"` // the output up to here was printed before
 	Truncated       bool   `json:"truncated"`
+}
+
+// keyAddedFrame answers add_key.
+type keyAddedFrame struct {
+	Type    string `json:"type"`
+	KeyID   int64  `json:"key_id"`
+	OK      bool   `json:"ok"`
+	Result  string `json:"result"` // added, exists, no_shell or failed
+	Message string `json:"message"`
 }
 
 type exitFrame struct {

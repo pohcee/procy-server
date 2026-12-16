@@ -344,13 +344,17 @@ type device struct {
 	config func() *ssh.ServerConfig
 	keys   []ssh.Signer
 	shell  func(*terminal)
-	sftp   func(ssh.Channel) // nil: refused
+	exec   func(ch ssh.Channel, command string) // nil: the server refuses commands
+	mute   bool                                 // it never answers when a second channel is opened
+	single bool                                 // one channel per connection only
+	sftp   func(ssh.Channel)                    // nil: refused
 
 	mu        sync.Mutex
 	passwords []string // all it was ever sent
 	users     []string
 	conns     []io.Closer
 	dials     int
+	failed    int // connections that ended without a sign-in
 }
 
 func (d *device) note(user, password string) {
@@ -372,6 +376,13 @@ func (d *device) dialed() int {
 	return d.dials
 }
 
+// closed is how many connections ended without a sign-in.
+func (d *device) closed() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.failed
+}
+
 // cut breaks all connections.
 func (d *device) cut() {
 	d.mu.Lock()
@@ -389,10 +400,24 @@ func (d *device) serve(conn net.Conn) {
 	}
 	c, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
+		d.mu.Lock()
+		d.failed++
+		d.mu.Unlock()
 		return
 	}
 	go ssh.DiscardRequests(requests)
-	for open := range channels {
+	for n := 0; ; n++ {
+		open, ok := <-channels
+		if !ok {
+			break
+		}
+		if d.mute && n > 0 {
+			continue
+		}
+		if d.single && n > 0 {
+			_ = open.Reject(ssh.ResourceShortage, "no more")
+			continue
+		}
 		ch, reqs, err := open.Accept()
 		if err != nil {
 			return
@@ -416,6 +441,11 @@ func (d *device) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		case "shell":
 			_ = r.Reply(true, nil)
 			go d.shell(tty)
+		case "exec":
+			_ = r.Reply(d.exec != nil, nil)
+			if d.exec != nil {
+				go d.exec(ch, string(r.Payload[4:]))
+			}
 		case "subsystem":
 			_ = r.Reply(d.sftp != nil, nil)
 			if d.sftp != nil {
@@ -501,6 +531,11 @@ type ending struct {
 // records is what all backends of a test share.
 type records struct {
 	mu          sync.Mutex
+	ownKeys     map[int64]*ownKey
+	loads       []int64
+	uses        []string // "key as username"
+	logins      []string // "+username" for one that worked, "-username" for one that didn't
+	keysAdded   []string
 	fingerprint string
 	algorithm   string
 	replaced    []string // old fingerprints given to TrustHost
@@ -518,6 +553,7 @@ type fakeBackend struct {
 	plan   Plan
 	dial   func(context.Context) (io.ReadWriteCloser, error)
 	err    error // of Prepare
+	script bool  // not signed in, so without personal keys
 
 	emu       sync.Mutex
 	authorize error
@@ -600,6 +636,67 @@ func (b *fakeBackend) CheckCredential(_ context.Context, _, _ string, _ Target, 
 	defer b.emu.Unlock()
 	b.checked = append(b.checked, used)
 	return b.credErr
+}
+
+// ownKey is a personal key as the server stores it.
+type ownKey struct {
+	Key
+	private       []byte
+	loadErr, gone error
+}
+
+// addOwnKey stores a personal key of the user.
+func (s *setup) addOwnKey(id int64, name, passphrase string, private []byte, public ssh.PublicKey) *Key {
+	b := s.backend
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ownKeys == nil {
+		b.ownKeys = map[int64]*ownKey{}
+	}
+	b.ownKeys[id] = &ownKey{Key: Key{ID: id, Name: name, Public: public, HasPassphrase: passphrase != ""}, private: private}
+	k := b.ownKeys[id].Key
+	return &k
+}
+
+func (b *fakeBackend) MayUseKeys() bool { return !b.script }
+
+func (b *fakeBackend) Key(_ context.Context, id int64) (*Key, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if k := b.ownKeys[id]; k != nil && !b.script {
+		found := k.Key
+		return &found, nil
+	}
+	return nil, &Error{CodeCredentialNotFound, "There is no such key."}
+}
+
+func (b *fakeBackend) LoadKey(_ context.Context, id int64) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loads = append(b.loads, id)
+	return b.ownKeys[id].private, b.ownKeys[id].loadErr
+}
+
+func (b *fakeBackend) UseKey(_ context.Context, _ string, _ Target, username string, key Key) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.ownKeys[key.ID].gone; err != nil {
+		return err
+	}
+	b.uses = append(b.uses, key.Name+" as "+username)
+	return nil
+}
+
+func (b *fakeBackend) KeyAdded(i Info, key Key, added bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.keysAdded = append(b.keysAdded, fmt.Sprintf("%s for %s: %v", key.Name, i.Username, added))
+}
+
+func (b *fakeBackend) Remember(_ context.Context, _ string, _ Target, username string, works bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.logins = append(b.logins, map[bool]string{true: "+", false: "-"}[works]+username)
 }
 
 func (b *fakeBackend) setAuthorize(err error) {

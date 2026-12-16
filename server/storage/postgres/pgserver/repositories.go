@@ -49,6 +49,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		Credentials:    remoteaccess.NewCredentials(db),
 		KnownHosts:     remoteaccess.NewKnownHosts(db),
 		Preferences:    remoteaccess.NewPreferences(db),
+		SSHKeys:        remoteaccess.NewSSHKeys(db),
 	}
 }
 

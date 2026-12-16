@@ -23,6 +23,7 @@ import (
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -92,6 +93,9 @@ type remoteSessionBackend struct {
 	owner      remotesession.Owner
 	remoteIP   string
 	remotePort int // 0 behind a proxy
+	// signedIn: the request has the token of a login session, and not that of a script.
+	signedIn bool
+	session  sshkeys.Session // that login session
 	// recheck authenticates the request's login again.
 	recheck func(ctx context.Context) error
 }
@@ -110,6 +114,13 @@ func (al *APIListener) newRemoteSessionBackend(req *http.Request) (*remoteSessio
 		owner:    remotesession.Owner{Tenant: tid, Username: user.Username},
 		remoteIP: chshare.RemoteIP(req),
 		recheck:  al.loginRecheck(req),
+	}
+	if token := req.URL.Query().Get(WebSocketAccessTokenQueryParam); token != "" { // goes first (wsAuth)
+		parsed, err := bearer.ParseToken(token, al.config.API.JWTSecret)
+		// not with a session of an older server that isn't found by the user's name (errOtherName)
+		if err == nil && parsed.AppClaims.Username == user.Username {
+			b.signedIn, b.session = true, keySession(parsed.AppClaims)
+		}
 	}
 	if host, port, err := net.SplitHostPort(req.RemoteAddr); err == nil && host == b.remoteIP {
 		b.remotePort, _ = strconv.Atoi(port)
@@ -269,6 +280,12 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	}
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
 	switch {
+	case o.CredentialID != 0 && o.KeyID != 0:
+		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}
+	case o.KeyID != 0 && o.Kind == remotesession.KindRDP:
+		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "SSH keys can't sign in to a remote desktop."}
+	case o.KeyID != 0:
+		err = b.planKey(ctx, p, o, u)
 	case o.CredentialID != 0:
 		err = b.planCredential(ctx, p, o, u, client)
 	case o.Username != "" || o.Password != "":
@@ -361,30 +378,51 @@ func (b *remoteSessionBackend) planCredential(ctx context.Context, p *remotesess
 	return errCredentialNotFound()
 }
 
-// planSaved chooses the target, and the sign-ins saved for it.
-func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, client *clientdata.Client, mayVault bool) error {
-	list, err := b.al.credentials.List(ctx, o.ClientID, u) // the default first
-	if err != nil {
-		return err
-	}
-	p.Target = targetOf(o.Kind, o.Host, o.Port)
+// savedFor returns the address that o connects to, that of the first credential in list if it names none, and the
+// credentials saved for it. Only those for the kind of session count.
+func savedFor(list []credentials.Credential, o remotesession.Open) (target remotesession.Target, saved []credentials.Credential) {
+	target = targetOf(o.Kind, o.Host, o.Port)
 	chosen := o.Host != "" || o.Port != 0
 	for _, c := range list {
 		if c.Type != credentialType(o.Kind) {
 			continue
 		}
 		if !chosen {
-			p.Target, chosen = addressOf(c), true
+			target, chosen = addressOf(c), true
 		}
-		if addressOf(c) != p.Target || len(p.SignIns) == maxSavedSignIns {
-			continue
+		if addressOf(c) == target {
+			saved = append(saved, c)
 		}
+	}
+	return target, saved
+}
+
+// planSaved chooses the target, and the sign-ins for it: the user's own keys, then what is saved for the device.
+func (b *remoteSessionBackend) planSaved(ctx context.Context, p *remotesession.Plan, o remotesession.Open, u *users.User, client *clientdata.Client, mayVault bool) error {
+	list, err := b.al.credentials.List(ctx, o.ClientID, u) // the default first
+	if err != nil {
+		return err
+	}
+	var saved []credentials.Credential
+	p.Target, saved = savedFor(list, o)
+	if err := b.planDevice(ctx, p, o, saved, u, client, mayVault); err != nil {
+		return err
+	}
+	if o.Kind == remotesession.KindRDP {
+		return nil
+	}
+	return b.addOwnKeys(ctx, p, o.ClientID, saved, u)
+}
+
+// planDevice adds the sign-ins saved for the device.
+func (b *remoteSessionBackend) planDevice(ctx context.Context, p *remotesession.Plan, o remotesession.Open, saved []credentials.Credential, u *users.User, client *clientdata.Client, mayVault bool) error {
+	for _, c := range saved[:min(len(saved), maxSavedSignIns)] {
 		if err := b.addCredential(ctx, p, c, u, client); err != nil && !errors.Is(err, credentials.ErrNotFound) {
 			return err
 		}
 	}
 	// The old entries are for the SSH server of the device.
-	if len(p.SignIns) > 0 || o.Kind != remotesession.KindSSH || p.Target != targetOf(remotesession.KindSSH, "", 0) {
+	if len(p.SignIns) > 0 || o.Kind == remotesession.KindRDP || p.Target != targetOf(remotesession.KindSSH, "", 0) {
 		return nil
 	}
 	username, password, found, err := b.al.credentials.Legacy(ctx, o.ClientID, u, mayVault)
@@ -661,12 +699,16 @@ type remoteSessionAudit struct {
 	Username        string `json:"username"`
 	CredentialID    int64  `json:"credential_id,omitempty"`
 	CredentialLabel string `json:"credential_label,omitempty"`
+	KeyID           int64  `json:"key_id,omitempty"` // a personal key
+	KeyName         string `json:"key_name,omitempty"`
+	KeyFingerprint  string `json:"key_fingerprint,omitempty"`
 }
 
 func (b *remoteSessionBackend) auditSession(action string, s remotesession.Info) *auditlog.Entry {
 	return b.audit(auditlog.ApplicationClientRemoteSession, action, s.ClientID).WithID(s.SessionID).WithRequest(remoteSessionAudit{
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Username: s.Username,
 		CredentialID: s.CredentialID, CredentialLabel: s.CredentialLabel,
+		KeyID: s.KeyID, KeyName: s.KeyName, KeyFingerprint: s.KeyFingerprint,
 	})
 }
 

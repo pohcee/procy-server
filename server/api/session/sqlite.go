@@ -2,8 +2,10 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -92,12 +94,23 @@ func (p *SqliteProvider) Save(ctx context.Context, session APISession) (sessionI
 	return sessionID, nil
 }
 
+// Session ids are random numbers from FirstRandomID to twice that: more than a sequence ever reaches, so an import into
+// Postgres needs no care for them, and less than 2^53, up to which JavaScript reads integers exactly.
+const FirstRandomID = 1 << 48
+
 func (p *SqliteProvider) add(ctx context.Context, session APISession) (sessionID int64, err error) {
+	// SQLite would give the id of the newest session again once that is deleted, and with it make the token of the
+	// deleted one valid for the same user
+	id, err := rand.Int(rand.Reader, big.NewInt(FirstRandomID))
+	if err != nil {
+		return 0, err
+	}
+	session.SessionID = FirstRandomID + id.Int64()
 	result, err := p.db.NamedExecContext(
 		ctx,
 		"INSERT INTO"+
-			" api_sessions (tenant_id, expires_at, username, last_access_at, user_agent, ip_address)"+
-			" VALUES (:tenant_id, :expires_at, :username, :last_access_at, :user_agent, :ip_address)",
+			" api_sessions (session_id, tenant_id, expires_at, username, last_access_at, user_agent, ip_address)"+
+			" VALUES (:session_id, :tenant_id, :expires_at, :username, :last_access_at, :user_agent, :ip_address)",
 		session,
 	)
 	if err != nil {

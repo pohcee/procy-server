@@ -64,7 +64,10 @@ type CLILogin struct {
 	// TenantID is the organization of the approving session; AuthMethod how that session signed in.
 	TenantID   string `db:"tenant_id"`
 	AuthMethod string `db:"auth_method"`
-	Denied     bool   `db:"denied"`
+	// SessionID is the approving session, 0 for one approved by an older server; SignedInAt when its user signed in.
+	SessionID  int64 `db:"approved_session"`
+	SignedInAt int64 `db:"approver_signed_in_at"`
+	Denied     bool  `db:"denied"`
 	// Used: the session was issued (the sign-in is consumed).
 	Used bool `db:"used"`
 }
@@ -84,10 +87,12 @@ func (l *CLILogin) State(now time.Time) string {
 
 // CLIDecision is the approval (or denial) of a CLI sign-in.
 type CLIDecision struct {
-	// ApprovedBy, TenantID and AuthMethod bind an approval to the approving session; empty for a denial.
+	// All but Denied bind an approval to the approving session; empty for a denial.
 	ApprovedBy string
 	TenantID   string
 	AuthMethod string
+	SessionID  int64
+	SignedInAt int64
 	Denied     bool
 }
 

@@ -30,6 +30,10 @@ const (
 var (
 	// errRefused means that the server didn't accept a sign-in.
 	errRefused = errors.New("sign-in refused")
+	// errSkipped means that nothing was refused: the person's keys couldn't be used, or they didn't want to.
+	errSkipped = errors.New("the keys were skipped")
+	// errHungUp means that the server closed the connection before it had seen all that was to be offered.
+	errHungUp = errors.New("the server hung up")
 	// errDeviceGaveUp means that the server closed the connection while a person was asked.
 	errDeviceGaveUp = errors.New("the device closed the connection")
 )
@@ -232,14 +236,21 @@ type attempt struct {
 
 	// Used by the goroutine that signs in only.
 	user         string
+	offer        *offer
+	trying       *keySigner // the personal key that was offered last
+	skipped      bool       // a personal key was left out
+	counted      bool       // its end was counted as a failure already
 	password     string
-	signer       ssh.Signer
-	passwordUsed bool // given to the server, or asked for
-	sent         bool // something secret went to the server
-	refused      bool // the server accepts nothing that we have
-	prompted     bool // a person answered a question
-	retry        bool // their answers in the attempt before were refused
+	signer       ssh.Signer // of the saved private key
+	passwordUsed bool       // given to the server, or asked for
+	sent         bool       // something secret went to the server
+	refused      bool       // the server accepts nothing that we have
+	prompted     bool       // a person answered a question
+	saved        bool       // the secret of the saved sign-in is the last thing that was given for this step
+	helped       bool       // something else was accepted for a step
+	retry        bool       // their answers in the attempt before were refused
 	rounds       int
+	passed       int    // methods that the server accepted, wanting another one
 	info         string // what the server said without a question, for the next one
 	err          error  // ends the attempt
 
@@ -297,6 +308,7 @@ func saying(message, words string) string {
 func (a *attempt) forgetSecrets() {
 	a.password = ""
 	a.signer = nil
+	a.trying = nil
 }
 
 func (a *attempt) hostKeyResult() (ssh.PublicKey, error) {
@@ -328,26 +340,142 @@ func (a *attempt) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 	return nil
 }
 
-// nextMethod chooses how to sign in next. Every method gets one try.
+// keyTried notes what became of the personal key that was offered last. answered is false if the server said nothing.
+func (a *attempt) keyTried(accepted, answered bool) {
+	s, o := a.trying, a.offer
+	if s == nil {
+		return
+	}
+	a.trying = nil
+	if a.err != nil {
+		return // it wasn't refused; with errReconnect, it is offered again
+	}
+	si := o.keys[0]
+	o.keys = o.keys[1:]
+	switch {
+	case accepted:
+		a.use(si)
+		o.used.Key = si.Key // whatever was accepted before it
+	case s.skip != nil:
+		a.skipped = true
+		a.flow.tell(s.skip.why)
+		if s.skip.byPerson {
+			o.keys, a.flow.noKeys = nil, true
+		}
+	case !answered:
+		a.flow.tell("Your key wasn't used: the device closed the connection.")
+	default:
+		o.refused = append(o.refused, si)
+	}
+}
+
+// disconnectRefusal is the text of the ssh package for a server that ends the connection because there were too many tries, or
+// nothing is left to try: the reasons SSH_DISCONNECT_PROTOCOL_ERROR, which OpenSSH gives, and
+// SSH_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE. Its type isn't exported.
+var disconnectRefusal = regexp.MustCompile(`ssh: disconnect, reason (2|14):`)
+
+// use notes what the server accepted first.
+func (a *attempt) use(si SignIn) {
+	if !a.offer.accepted {
+		a.offer.accepted, a.offer.used = true, si
+	}
+}
+
+// stepPassed notes whose secret the server has just accepted.
+func (a *attempt) stepPassed() {
+	a.helped, a.saved = a.helped || !a.saved, false
+}
+
+// mayRunCommand reports whether the saved sign-in signed in by its own secret alone, with no key or answer of the person.
+// Nobody who can save one may have a command typed into what the person signed in to.
+func (a *attempt) mayRunCommand() bool { return !a.helped && !a.prompted && a.offer.used.Key == nil }
+
+// closeOffer notes how the last method ended.
+func (a *attempt) closeOffer(err error) {
+	signedIn := err == nil
+	a.keyTried(signedIn, !signedIn && disconnectRefusal.MatchString(err.Error()))
+	if signedIn {
+		a.stepPassed()
+	}
+	switch {
+	case !signedIn:
+	case a.offer.then != nil:
+		a.use(*a.offer.then)
+	default:
+		a.use(SignIn{Username: a.user}) // the server wanted nothing
+	}
+}
+
+// nextMethod chooses how to sign in next. Every method gets one try, but publickey one for each key.
 func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+	passed := len(c.PartialSuccessMethods)
+	// A server that ends the connection says so, and that doesn't come here. Who can't be sure whether its answer arrived
+	// doesn't call it a refusal.
+	silent := a.trying != nil && a.trying.skip == nil && a.conn.isClosed()
+	a.keyTried(passed > a.passed, !silent)
+	if passed > a.passed {
+		if a.offer.then != nil {
+			a.use(*a.offer.then)
+		}
+		a.stepPassed()
+	}
+	a.passed, a.saved = passed, false
 	if a.err != nil {
 		return nil, a.err
 	}
+	o := a.offer
 	done := func(method string) bool { return slices.Contains(c.PartialSuccessMethods, method) }
 	can := func(method string) bool {
 		return slices.Contains(c.AllowedMethods, method) && !slices.Contains(c.TriedMethods, method)
 	}
-	halfway := len(c.PartialSuccessMethods) > 0
+	halfway := passed > 0
+	if o.used.Key != nil {
+		a.password = "" // a saved one is for a sign-in of its own, and not a second factor
+	}
+	keys := slices.Contains(c.AllowedMethods, "publickey") && !done("publickey")
+	if !halfway && a.conn.isClosed() && (len(o.keys) > 0 || o.then != nil && !o.tried) {
+		a.err = errHungUp
+		if a.skipped && !silent {
+			a.err = errReconnect // the person took too long
+		}
+		return nil, a.err
+	}
+	if silent {
+		a.err = errHungUp
+		return nil, a.err
+	}
+	// Without a saved sign-in, the others first learn what becomes of the key.
+	if o.then != nil && (!keys || len(o.keys) == 0) {
+		a.flow.giveTurn()
+	}
 	switch {
-	case a.signer != nil && can("publickey") && !done("publickey"):
+	case keys && len(o.keys) > 0:
 		a.sent = true
-		return ssh.PublicKeys(a.signer), nil
+		a.trying = &keySigner{a: a, key: o.keys[0].Key}
+		return ssh.PublicKeys(a.trying), nil
+	case keys && a.signer != nil:
+		a.sent, a.saved, o.tried = true, true, true
+		signer := a.signer
+		a.signer = nil
+		return ssh.PublicKeys(signer), nil
 	// Before "password", since it can ask for a one-time code too. A refused key isn't followed by
 	// questions: the next sign-in is more useful.
-	case can("keyboard-interactive") && (a.signer == nil || halfway):
+	case can("keyboard-interactive") && (halfway || o.then != nil && len(o.then.PrivateKey) == 0):
+		o.tried = o.tried || !halfway
 		return ssh.KeyboardInteractive(a.answer), nil
 	case can("password") && !a.passwordUsed && (a.password != "" || halfway):
+		o.tried = o.tried || !halfway
 		return ssh.PasswordCallback(a.givePassword), nil
+	}
+	switch {
+	case o.then != nil:
+		// The server doesn't want it. After a key, it wasn't for it.
+		o.tried = o.tried || o.used.Key == nil
+	case a.skipped && len(o.refused) == 0 && !halfway:
+		a.err = errSkipped
+		return nil, a.err
+	case !halfway:
+		o.refused, o.keys = append(o.refused, o.keys...), nil // the server takes no keys
 	}
 	a.refused = true
 	return nil, errRefused
@@ -356,7 +484,7 @@ func (a *attempt) nextMethod(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 func (a *attempt) givePassword() (string, error) {
 	a.passwordUsed = true
 	if a.password != "" {
-		a.sent = true
+		a.sent, a.saved = true, true
 		return a.password, nil
 	}
 	answers, err := a.ask("", []promptQuestion{{Text: "Password for " + a.user + ":"}})
@@ -389,11 +517,13 @@ func (a *attempt) answer(name, instruction string, questions []string, echos []b
 	}
 	text := plainText(name + "\n" + instruction)
 	if len(questions) == 0 {
+		// Text without a question may be about something that the person does elsewhere, such as following a link.
+		a.saved = a.saved && text == ""
 		a.info = strings.TrimSpace(a.info + "\n" + text)
 		return nil, a.note(text)
 	}
 	if len(questions) == 1 && !echos[0] && a.password != "" && !a.passwordUsed && asksForPassword(questions[0]) {
-		a.passwordUsed, a.sent = true, true
+		a.passwordUsed, a.sent, a.saved = true, true, true
 		return []string{a.password}, nil
 	}
 	prompts := make([]promptQuestion, len(questions))
@@ -424,7 +554,7 @@ func (a *attempt) ask(instruction string, prompts []promptQuestion) ([]string, e
 		a.err = err
 		return nil, err
 	}
-	a.prompted, a.sent = true, true
+	a.prompted, a.sent, a.saved = true, true, false
 	return f.Answers, nil
 }
 

@@ -1,0 +1,28 @@
+type: object
+required:
+  - name
+properties:
+  name:
+    type: string
+  username:
+    type: string
+    description: >-
+      The username to sign in with on every device. Without it, the one you last used on the device is taken, then that
+      of the device's default SSH credential, then the `ssh-user` vault entry.
+  default:
+    type: boolean
+  generate:
+    type: boolean
+    description: Make a new Ed25519 key
+  private_key:
+    type: string
+    description: >-
+      The private key to keep, in OpenSSH or PEM format (RSA with at least 2048 bits, ECDSA or Ed25519), instead of
+      `generate`
+  passphrase:
+    type: string
+    description: >-
+      Locks the stored key, at least 8 characters. For an encrypted `private_key` it must be the passphrase of that.
+  all_organizations:
+    type: boolean
+    description: Add it to your other organizations too, each with a copy of its own

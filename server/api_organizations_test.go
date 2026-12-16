@@ -58,6 +58,14 @@ func (f *fakeMemberships) Organizations(context.Context, string) ([]membership.O
 	return f.orgs, nil
 }
 
+func (f *fakeMemberships) AllOrganizationIDs(context.Context, string) ([]string, error) {
+	ids := []string{}
+	for _, o := range f.orgs {
+		ids = append(ids, o.ID)
+	}
+	return ids, nil
+}
+
 func (f *fakeMemberships) MemberElsewhere(context.Context, string) (bool, error) {
 	return f.elsewhere, nil
 }

@@ -131,7 +131,7 @@ func (al *APIListener) handleChangeUser(w http.ResponseWriter, req *http.Request
 	case userIDExists && method != "" && user.IsEmptyChange():
 		// only the sign-in method changes
 	default:
-		err = al.userService.Change(req.Context(), &user, userID)
+		err = al.userService.Change(al.asOwner(req, userID), &user, userID)
 	}
 	if err != nil {
 		al.jsonError(w, err)
@@ -144,6 +144,13 @@ func (al *APIListener) handleChangeUser(w http.ResponseWriter, req *http.Request
 		name := userID
 		if user.Username != "" {
 			name = user.Username
+		}
+		if method == oidc.MethodService && userIDExists {
+			// administrators act as a service account with the API tokens they make for it
+			if err := al.protectSSHKeys(req.Context(), name); err != nil {
+				al.jsonError(w, err)
+				return
+			}
 		}
 		if err := al.signInPolicies.SetMethod(req.Context(), name, method); err != nil {
 			al.jsonError(w, err)
@@ -275,7 +282,7 @@ func (al *APIListener) handleDeleteUsersTotP(w http.ResponseWriter, req *http.Re
 		WithID(userID).
 		Save()
 
-	al.handleManageTotP(w, req, user, "delete")
+	al.handleManageTotP(al.asOwner(req, user.Username), w, req, user, "delete")
 }
 
 func (al *APIListener) handleGetUserAPISessions(w http.ResponseWriter, req *http.Request) {
