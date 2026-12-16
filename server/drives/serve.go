@@ -30,6 +30,8 @@ type Change struct {
 	Path string
 	To   string // of "rename"
 	Size int64  // of "put"
+	// Damaged: the put broke off, or nobody knows how it ended. The old contents are gone, or may be.
+	Damaged bool
 }
 
 // Stats count the contents of files that passed.
@@ -40,12 +42,13 @@ type Options struct {
 	ReadOnly bool
 	Stats    *Stats                   // may be nil
 	Changed  func(Change)             // may be nil; called after each change that was made
+	Moved    func() int64             // may be nil; counts all bytes to and from the storage
 	Failed   func(op string, e error) // may be nil; an error that the person is only told little about
 }
 
 // Errors of Serve.
 var (
-	// ErrStalled: the storage didn't answer.
+	// ErrStalled: the storage didn't answer, and nothing came from it or went there either.
 	ErrStalled = errors.New("the storage doesn't answer")
 	// ErrProtocol: the computer sent something that isn't allowed.
 	ErrProtocol = errProtocol
@@ -59,8 +62,12 @@ type CrashError struct{ Panic *contain.Panic }
 func (e *CrashError) Error() string { return e.Panic.String() }
 
 const (
-	blockTimeout  = time.Minute     // for one part of a file
-	answerTimeout = 3 * time.Minute // for anything else; some storages write everything only at the end
+	// For one part of a file, and for anything else, as some storages write everything only at the end. Each starts again
+	// while bytes move: on a slow line, a request waits for all that was sent before it.
+	blockTimeout  = time.Minute
+	answerTimeout = 3 * time.Minute
+	// movesEnough is how many bytes must move in that time. Asking whether the storage is alive takes fewer.
+	movesEnough = 16 << 10
 	// finishGrace is how long a file that has arrived completely may take to get its name when the computer is gone.
 	finishGrace = 30 * time.Second
 	firstBlock  = maxData
@@ -78,7 +85,8 @@ type server struct {
 	readMem  *semaphore.Weighted
 	writeMem *semaphore.Weighted
 
-	writing sync.Mutex // of frames
+	writing sync.Mutex   // of frames
+	sent    atomic.Int64 // bytes
 
 	mu       sync.Mutex
 	requests map[uint32]*active
@@ -172,7 +180,16 @@ func (s *server) send(b []byte) error {
 		s.fail(errGone)
 		return err
 	}
+	s.sent.Add(int64(len(b)))
 	return nil
+}
+
+func (s *server) moved() int64 {
+	n := s.sent.Load() + s.o.Stats.Written.Load()
+	if s.o.Moved != nil {
+		n += s.o.Moved()
+	}
+	return n
 }
 
 // read handles the frames of the computer. It never waits for a request.
@@ -238,8 +255,12 @@ func (a *active) take(kind byte, payload []byte) error {
 	return nil
 }
 
-// maxPieces is how many frames a put may have waiting. A computer that sends them full needs far fewer.
-const maxPieces = 1024
+const (
+	// maxPieces is how many frames a put may have waiting. A computer that sends them full needs far fewer.
+	maxPieces = 256
+	// maxWriting is how many of a put are written at once.
+	maxWriting = 32
+)
 
 func (s *server) start(id uint32, payload []byte) error {
 	var r request
@@ -303,13 +324,30 @@ func (s *server) explain(a *active, op string, err error) *Error {
 	return &Error{CodeFailed, "The device couldn't do this."}
 }
 
-// within runs do, and ends the drive if it takes too long: what waits in a storage can't be interrupted otherwise.
+// within runs do, and ends the drive if that takes longer than d while nothing moves: what waits in a storage can't be
+// interrupted otherwise.
 func (s *server) within(d time.Duration, do func() error) error {
-	t := time.AfterFunc(d, func() {
+	over := make(chan struct{})
+	defer close(over)
+	before := s.moved()
+	go func() {
+		ticker := time.NewTicker(d)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-over:
+				return
+			case <-ticker.C:
+			}
+			now := s.moved()
+			if now-before < movesEnough {
+				break
+			}
+			before = now
+		}
 		s.fail(ErrStalled)
 		_ = s.close()
-	})
-	defer t.Stop()
+	}()
 	return do()
 }
 
@@ -345,6 +383,15 @@ func (s *server) small(a *active, r *request, res *answer) error {
 		res.Total, res.Free = &total, &free
 		return err
 	case "set_time":
+		if r.Expect != nil {
+			now, err := s.st.Stat(a.ctx, r.Path)
+			if err != nil {
+				return err
+			}
+			if !r.Expect.Met(&now) {
+				return errChanged
+			}
+		}
 		if err := s.st.SetTime(a.ctx, r.Path, r.MTime); err != nil {
 			return err
 		}
@@ -525,6 +572,7 @@ func (s *server) put(a *active, r *request, res *answer) error {
 		abort := s.within(answerTimeout, w.Abort)
 		var damaged *Error
 		if errors.As(abort, &damaged) && damaged.Code == CodeIncomplete {
+			s.o.Changed(Change{Op: r.Op, Path: r.Path, Size: r.Size, Damaged: true})
 			return abort
 		}
 		return err
@@ -537,6 +585,10 @@ func (s *server) put(a *active, r *request, res *answer) error {
 		return err
 	})
 	if err != nil {
+		var known *Error
+		if !errors.As(err, &known) || known.Code == CodeIncomplete || known.Code == CodeFailed {
+			s.o.Changed(Change{Op: r.Op, Path: r.Path, Size: r.Size, Damaged: true})
+		}
 		return err
 	}
 	s.o.Changed(Change{Op: r.Op, Path: r.Path, Size: r.Size})
@@ -548,6 +600,7 @@ func (s *server) receive(a *active, r *request, w Writer) error {
 	defer fail(nil)
 	var writing sync.WaitGroup
 	var failed atomic.Bool // a piece is missing, whatever else happened
+	free := make(chan struct{}, maxWriting)
 
 	var extra atomic.Int64 // credit beyond the first, which counts for writeMem
 	defer func() {
@@ -588,7 +641,13 @@ func (s *server) receive(a *active, r *request, w Writer) error {
 		if off > r.Size {
 			return &Error{CodeBadRequest, "More data came than was announced."}
 		}
+		select {
+		case free <- struct{}{}:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
 		writing.Go(func() {
+			defer func() { <-free }()
 			if p := contain.Do(func() {
 				err := s.within(blockTimeout, func() error { _, err := w.WriteAt(piece, at); return err })
 				if err != nil {

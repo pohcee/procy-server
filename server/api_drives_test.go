@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,6 +86,33 @@ func TestDriveTargetAndSignIn(t *testing.T) {
 	assert.Equal(t, []string{"ssh-user:pw1"}, names(p))
 	// terminals don't see shares
 	assert.Equal(t, []string{"ssh-user:pw1"}, names(a.plan("tunnels", remotesession.Open{})))
+}
+
+func TestDriveChecksItsCredential(t *testing.T) {
+	a := newTerminalAPI(t)
+	in := smbInput("projects", "jane", "pw")
+	in.Settings.Host = "nas"
+	nas := a.create("vault", "c1", in)
+	desktop := a.create("vault", "c1", credentials.Input{Type: credentials.TypeRDP, Username: "jane", SecretKind: credentials.SecretPassword, Password: "pw"})
+	b := a.backend("tunnels")
+	check := func(id int64, host, share string) error {
+		return b.CheckCredential(storageTestCtx(), "c1", remotesession.KindSMB, remotesession.Target{Host: host, Port: 445},
+			remotesession.SignIn{CredentialID: id, Username: "jane", Share: share, Typed: true})
+	}
+	require.NoError(t, check(nas.ID, "nas", "Projects"))
+	require.NoError(t, check(desktop.ID, "127.0.0.1", "any"))
+	requireCode(t, remotesession.CodeCredentialNotFound, check(nas.ID, "nas", "other"))
+
+	path := fmt.Sprintf("/clients/c1/credentials/%d", nas.ID)
+	in.SecretKind, in.Password, in.Settings.ReadOnly = "", "", true
+	a.ok(http.StatusOK, "vault", http.MethodPut, path, in)
+	requireCode(t, remotesession.CodeCredentialNotFound, check(nas.ID, "nas", "projects"))
+	in.Settings.ReadOnly = false
+	a.ok(http.StatusOK, "vault", http.MethodPut, path, in)
+	require.NoError(t, check(nas.ID, "nas", "projects"))
+	code, _ := a.do("vault", http.MethodDelete, path, nil)
+	require.Less(t, code, 300)
+	requireCode(t, remotesession.CodeCredentialNotFound, check(nas.ID, "nas", "projects"))
 }
 
 func TestDriveSavesItsSignIn(t *testing.T) {
@@ -304,5 +332,13 @@ func TestDrivesOfAnotherProcess(t *testing.T) {
 	require.NoError(t, store.RequestEnd(context.Background(), mine))
 	a.al.reportDrives(storageTestCtx())
 	assert.Equal(t, "disconnected", p.next("", "exit")["reason"])
-	require.Eventually(t, func() bool { l, _ := store.List(context.Background()); return len(l) == 1 }, 10*time.Second, 20*time.Millisecond)
+	listed := func() int { l, _ := store.List(context.Background()); return len(l) }
+	require.Eventually(t, func() bool { return listed() == 1 }, 10*time.Second, 20*time.Millisecond)
+
+	// a report that comes after the end
+	delete(store.end, mine)
+	late := []drivelist.Drive{{ID: mine, ClientID: "c1"}}
+	_, _ = store.Report(context.Background(), late)
+	a.al.forgetEndedDrives(storageTestCtx(), "default", late)
+	assert.Equal(t, 1, listed())
 }

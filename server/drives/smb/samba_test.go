@@ -285,7 +285,7 @@ func TestSambaEnds(t *testing.T) {
 	defer cancel()
 	_, err = st.Stat(ctx, "f")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	st.ping(100 * time.Millisecond) // nobody answers, so it ends
+	require.NoError(t, st.Close())
 	docker(t, "unpause", s.name)
 	for range 3 {
 		select {

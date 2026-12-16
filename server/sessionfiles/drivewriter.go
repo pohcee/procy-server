@@ -17,7 +17,7 @@ import (
 // the owner and permissions of the old one, that one is rewritten in place.
 //
 // Until everything is there, such a file has one byte too many. So whoever wrote it can tell by its size that it is
-// incomplete, and by its time, which it gets when the writer is aborted, that this is their own.
+// incomplete, and by that byte, which is zero, that it is their own. Its time is only theirs if the writer could be aborted.
 type driveWriter struct {
 	*driveFile
 	target string
@@ -196,6 +196,10 @@ func (w *driveWriter) finishOld(context.Context) error {
 	if err := w.file.Truncate(w.size); err != nil {
 		return err
 	}
+	if err := w.sync(); err != nil {
+		_ = w.file.Truncate(w.size + 1) // it isn't complete after all
+		return err
+	}
 	if err := w.file.Close(); err != nil { // some file systems only notice now that they are full
 		return err
 	}
@@ -208,7 +212,18 @@ func (w *driveWriter) finishOld(context.Context) error {
 	return nil
 }
 
+// sync waits until the file is on the device's disk, if its server can: the computer forgets its own copy after this.
+func (w *driveWriter) sync() error {
+	if _, ok := w.c.HasExtension("fsync@openssh.com"); !ok {
+		return nil
+	}
+	return w.file.Sync()
+}
+
 func (w *driveWriter) finishNew(ctx context.Context) error {
+	if err := w.sync(); err != nil {
+		return err
+	}
 	if err := w.file.Close(); err != nil {
 		return err
 	}

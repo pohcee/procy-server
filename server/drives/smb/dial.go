@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"time"
 
 	smb2 "github.com/cloudsoda/go-smb2"
 
@@ -42,11 +41,7 @@ func (e *Error) Unwrap() error { return e.Kind }
 // Login is an account. Its Username may have a domain: DOMAIN\user or user@domain.
 type Login struct{ Username, Password string }
 
-const (
-	maxRequests  = 64
-	aliveEvery   = 2 * time.Minute
-	aliveTimeout = time.Minute
-)
+const maxRequests = 64
 
 // Dial signs in to the SMB server at the other end of conn and opens its share. host is the name or address of the
 // server, as the server itself knows it at best. root is a folder in the share, or "" for all of it. The Storage owns
@@ -68,7 +63,6 @@ func Dial(ctx context.Context, conn net.Conn, host, share, root string, login Lo
 		}
 		return nil, err
 	}
-	go s.keepAlive()
 	return s, nil
 }
 
@@ -86,7 +80,8 @@ func dial(ctx context.Context, conn net.Conn, host, share, root string, login Lo
 	user, domain := splitUser(login.Username)
 	dialer := &smb2.Dialer{
 		Negotiator: smb2.Negotiator{RequireMessageSigning: true},
-		Initiator:  &smb2.NTLMInitiator{User: user, Domain: domain, Password: login.Password},
+		// The name is signed with the password, so servers that check it can't be shown a sign-in meant for another one.
+		Initiator: &smb2.NTLMInitiator{User: user, Domain: domain, Password: login.Password, TargetSPN: "cifs/" + serverName(host)},
 	}
 	// Not with ctx, see PROCY.md of the library. When ctx ends, the connection is closed.
 	session, err := dialer.DialConn(context.WithoutCancel(ctx), conn, serverName(host))
@@ -212,27 +207,4 @@ func explainSignIn(err error) error {
 		message = fmt.Sprintf("The server refuses the sign-in (0x%08X).", status.Code)
 	}
 	return &Error{ErrSignIn, message}
-}
-
-// keepAlive asks the server something now and then. Windows ends sessions that do nothing for 15 minutes, and a
-// connection that has died otherwise wouldn't be noticed until somebody needs it.
-func (s *Storage) keepAlive() {
-	every := time.NewTicker(aliveEvery)
-	defer every.Stop()
-	for {
-		select {
-		case <-s.Done():
-			return
-		case <-every.C:
-			s.ping(aliveTimeout)
-		}
-	}
-}
-
-func (s *Storage) ping(timeout time.Duration) {
-	end := time.AfterFunc(timeout, func() { _ = s.Close() })
-	defer end.Stop()
-	if p := contain.Do(func() { _, _ = s.share.Stat(s.root) }); p != nil {
-		_ = s.Close()
-	}
 }

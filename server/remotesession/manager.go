@@ -147,7 +147,7 @@ type Backend interface {
 	// Save stores a sign-in that has just worked.
 	Save(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// CheckCredential is asked before a desktop is resumed with a saved credential, whose password this side still
-	// remembers. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
+	// remembers, and now and then while a drive is open with one. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
 	// session. After any other error the session stays, but isn't resumed this time.
 	CheckCredential(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// MayUseKeys is true for a person who is signed in, and false for API tokens and scripts, which can't use
@@ -195,6 +195,8 @@ type Options struct {
 	DriveOpeners     // a nil one means that there are no drives of that kind
 	MaxDrives        int
 	MaxDrivesPerUser int
+	// MaxDrivesPerTenant is how many one organization may have; 0: all.
+	MaxDrivesPerTenant int
 }
 
 // Manager holds all sessions of this process.
@@ -349,7 +351,12 @@ func (f *flow) start() {
 		}
 		return
 	}
-	if placed = s.whenEnded(func() { m.giveBack(owner, o.Kind) }); !placed { // something has panicked meanwhile
+	leave := sync.OnceFunc(func() { m.giveBack(owner, o.Kind) })
+	ended := leave
+	if s.drive != nil {
+		ended = func() {} // it keeps its place until its memory is free, see below
+	}
+	if placed = s.whenEnded(ended); !placed { // something has panicked meanwhile
 		if s.drive != nil {
 			s.drive.discard()
 		}
@@ -360,6 +367,7 @@ func (f *flow) start() {
 	m.work.Add(1)
 	defer s.run(s.size, func() {
 		defer m.work.Done()
+		defer leave()
 		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
 	})
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,

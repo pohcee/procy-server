@@ -27,7 +27,6 @@ import (
 
 const (
 	// A drive has nobody who looks at it, so a device that is gone is noticed by asking it.
-	storageCheckEvery = time.Minute
 	// changesEvery and changesAtOnce say when changes go to the audit log: one entry for a folder of small files.
 	changesEvery  = 10 * time.Second
 	changesAtOnce = 100
@@ -329,6 +328,7 @@ func (s *session) runDrive(k *socket) {
 		ReadOnly: d.options.ReadOnly,
 		Stats:    &d.stats,
 		Changed:  d.changed,
+		Moved:    s.conn.moved.Load,
 		Failed: func(op string, err error) {
 			s.m.log.Infof("session %s: %s: %v", s.info.SessionID, op, err)
 		},
@@ -358,9 +358,7 @@ func (s *session) workOnDrive(work func(func())) {
 	})
 	work(func() { s.report(over) })
 	work(s.watchDevice)
-	if s.client != nil {
-		work(s.keepAlive)
-	}
+	work(s.keepAlive)
 }
 
 func (d *drive) changed(c drives.Change) {
@@ -402,31 +400,10 @@ func (s *session) report(over <-chan struct{}) {
 
 // watchDevice ends a drive whose device or file server is gone.
 func (s *session) watchDevice() {
-	ticker := time.NewTicker(storageCheckEvery)
-	defer ticker.Stop()
-	var waiting atomic.Bool
-	for {
-		select {
-		case <-s.conn.gone:
-			s.end(ReasonDeviceOffline, nil)
-			return
-		case <-ticker.C:
-		case <-s.done:
-			return
-		}
-		if s.info.Kind != KindSMB { // keepAlive does it
-			continue
-		}
-		if waiting.Load() {
-			s.end(ReasonDeviceOffline, nil)
-			return
-		}
-		// This also keeps servers from closing a connection that isn't used.
-		waiting.Store(true)
-		go s.contained(func() {
-			defer waiting.Store(false)
-			_, _ = s.drive.storage.Stat(s.ctx, "")
-		})
+	select {
+	case <-s.conn.gone:
+		s.end(ReasonDeviceOffline, nil)
+	case <-s.done:
 	}
 }
 
@@ -483,7 +460,15 @@ func (m *Manager) EndDrive(id tenant.ID, sessionID string) bool {
 func (m *Manager) takeDrive(owner Owner) *Error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	tenants := 0
+	for o, n := range m.drives {
+		if o.Tenant == owner.Tenant {
+			tenants += n
+		}
+	}
 	switch {
+	case m.o.MaxDrivesPerTenant > 0 && tenants >= m.o.MaxDrivesPerTenant:
+		return &Error{CodeServerBusy, "Your organization has as many drives open as it can have at once. Try again later."}
 	case m.drives[owner] >= m.o.MaxDrivesPerUser:
 		return &Error{CodeTooManySessions, "You have too many open drives. Disconnect one, and try again."}
 	case m.openDrives >= m.o.MaxDrives:

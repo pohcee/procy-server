@@ -16,7 +16,7 @@ func TestDrives(t *testing.T) {
 	require.NoError(t, validate(c))
 	assert.Equal(t, DrivesConfig{Disabled: true, MaxDrives: 3, MaxPerUser: 2}, c.Drives)
 
-	for _, d := range []DrivesConfig{{MaxDrives: -1}, {MaxPerUser: -1}} {
+	for _, d := range []DrivesConfig{{MaxDrives: -1}, {MaxPerUser: -1}, {MaxPerOrganization: -1}} {
 		c.Drives = d
 		assert.ErrorContains(t, validate(c), "[drives]")
 	}

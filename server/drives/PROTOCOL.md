@@ -48,7 +48,7 @@ The computer picks the ids, and counts them up: a late frame for an answered req
 | `put` | `path`, `size`, `mtime`, `expect` | after the data: `entry`, once the file is complete and in place |
 | `mkdir`, `rmdir`, `remove` | `path` | `rmdir` only empty folders, `remove` only files and links |
 | `rename` | `path`, `to`, `replace` | `entry` |
-| `set_time` | `path`, `mtime` | `entry` |
+| `set_time` | `path`, `mtime`, `expect` | `entry` |
 | `space` | | `total`, `free` (bytes) |
 
 - `path` is relative to the drive, with `/`, without `.`, `..`, empty parts or NUL; `""` is the drive itself.
@@ -56,5 +56,13 @@ The computer picks the ids, and counts them up: a late frame for an answered req
 - `expect`: absent (anything), `{"absent":true}`, or `{"size":1,"mtime":…}` from an earlier entry.
 - Answer: `{"entry":{…}}`, `{"total":1,"free":1}`, `{}` or `{"error":{"code":"…","message":"…"}}`. Codes: `not_found`, `exists`, `changed` (the file isn't what `expect` says), `denied`, `read_only`, `not_empty`, `is_dir`, `not_dir`, `in_use`, `no_space`, `bad_name`, `bad_request`, `canceled`, `unsupported`, `failed`. `incomplete`: a `put` broke off and the file on the device is now damaged; send it again.
 
-**A file that the computer damaged itself.** A file that is rewritten in place carries the requested `mtime` from the start, or at least after the server broke off. So after a `put` that got no answer, or `changed` on the next try, the computer asks for `stat`: same `mtime` and size as it sent: saved. Same `mtime`, other size: damaged by this computer, send again and expect that entry. Anything else: somebody else changed it, so keep both (conflict copy).
+**A file that the computer damaged itself.** Some files can only be rewritten in place. Until everything is there, such a file has one byte more than was announced, and that last byte is zero. So after a `put` that got no answer, the computer asks for `stat`:
+
+- The size and `mtime` that it sent: saved. The `mtime` may be rounded, to seconds over SFTP and to 100 ns over SMB.
+- One byte more than it sent, and a `read` of that byte gives zero: damaged by this computer. Send it again, and expect that entry. Its `mtime` can be any, as the connection may have ended before the server could set it.
+- Anything else: somebody else changed it, so keep both (conflict copy).
+
+**Frames.** Data frames should be as large as `max_data` and the credit allow. At most 256 of one `put` may wait, so a computer that sends tiny ones is disconnected.
+
+**Audit log.** The server records `put`, `mkdir`, `rmdir`, `remove` and `rename`, with `damaged` for a `put` that broke off after the old contents were gone. It doesn't record `set_time` or what was read.
 

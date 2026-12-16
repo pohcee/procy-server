@@ -65,6 +65,8 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 		DriveOpeners:     al.driveOpeners(),
 		MaxDrives:        al.config.Drives.MaxDrives,
 		MaxDrivesPerUser: al.config.Drives.MaxPerUser,
+
+		MaxDrivesPerTenant: al.config.Drives.MaxPerOrganization,
 	})
 	al.shareDrives(ctx, repos.Drives)
 	context.AfterFunc(ctx, al.remoteSessions.Close)
@@ -595,8 +597,10 @@ func (b *remoteSessionBackend) CheckCredential(ctx context.Context, clientID, ki
 	if i < 0 || client == nil {
 		return changed
 	}
-	now := signInOf(list[i], client)
-	if list[i].Type != credentialType(kind) || addressOf(list[i]) != t || now.Username != used.Username || now.RequireNLA && !used.RequireNLA {
+	c, ok := asUsed(list[i], kind)
+	now := signInOf(c, client)
+	if !ok || addressOf(c) != t || now.Username != used.Username || now.RequireNLA && !used.RequireNLA ||
+		now.ReadOnly && !used.ReadOnly || c.Settings.Share != "" && !strings.EqualFold(c.Settings.Share, used.Share) {
 		return changed
 	}
 	if used.Typed {

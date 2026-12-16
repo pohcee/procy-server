@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -548,6 +549,155 @@ func TestStalledStorageEndsTheDrive(t *testing.T) {
 		require.ErrorIs(t, <-c.done, drives.ErrStalled)
 		assert.Less(t, time.Since(begin), 70*time.Second)
 	})
+}
+
+func TestSetTimeOnlyOfTheExpectedFile(t *testing.T) {
+	c := start(t, false)
+	c.store.Put("f", []byte("abc"), 5)
+	c.ask(1, `{"op":"set_time","path":"f","mtime":9,"expect":{"size":3,"mtime":4}}`)
+	assert.Equal(t, "changed", code(c.wait(1)))
+	c.ask(2, `{"op":"set_time","path":"f","mtime":9,"expect":{"size":3,"mtime":5}}`)
+	assert.Equal(t, drives.Entry{Name: "f", Size: 3, MTime: 9}, *c.wait(2).Entry)
+	c.ask(3, `{"op":"set_time","path":"f","mtime":10}`)
+	assert.EqualValues(t, 10, c.wait(3).Entry.MTime)
+}
+
+// line is as fast as all that uses it together may be.
+type line struct {
+	mu   sync.Mutex
+	free time.Time
+}
+
+func (l *line) pass(n, perSecond int) {
+	l.mu.Lock()
+	if now := time.Now(); l.free.Before(now) {
+		l.free = now
+	}
+	l.free = l.free.Add(time.Duration(n) * time.Second / time.Duration(perSecond))
+	at := l.free
+	l.mu.Unlock()
+	time.Sleep(time.Until(at))
+}
+
+// On a slow line, a part of a file waits for minutes behind all others. That isn't a storage that has stalled.
+func TestSlowLine(t *testing.T) {
+	const size, files, speed = 16 << 20, 3, 50_000
+	t.Run("read", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := start(t, false)
+			var l line
+			c.store.OnRead = func(_ string, _ int64, n int) error { l.pass(n, speed); return nil }
+			c.store.Put("f", make([]byte, size), 1)
+			for id := range uint32(files) {
+				c.ask(id, `{"op":"read","path":"f"}`)
+			}
+			for answers := 0; answers < files; {
+				select {
+				case f := <-c.out:
+					if f[0] == message {
+						assert.NotContains(t, string(f), "error")
+						answers++
+						continue
+					}
+					go c.send(credit, binary.BigEndian.Uint32(f[1:]), binary.BigEndian.AppendUint32(nil, uint32(len(f)-5))) //nolint:gosec // G115: small
+				case err := <-c.done:
+					require.Fail(t, "ended", "%v", err)
+				}
+			}
+			c.leave()
+			require.NoError(t, <-c.done)
+		})
+	})
+	t.Run("put", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := start(t, false)
+			var l line
+			c.store.OnWrite = func(_ string, _ int64, n int) error { l.pass(n, speed); return nil }
+			c.out = make(chan []byte, 1000)
+			credits := make([]chan int, files)
+			for id := range uint32(files) {
+				credits[id] = make(chan int, 1000)
+				c.ask(id, `{"op":"put","path":"f%d","size":%d,"mtime":1}`, id, size)
+				go func() {
+					have := 256 << 10
+					for left := size; left > 0; {
+						for have == 0 {
+							select {
+							case n := <-credits[id]:
+								have += n
+							case <-c.gone:
+								return
+							}
+						}
+						n := min(have, left, 256<<10)
+						c.send(data, id, make([]byte, n))
+						have, left = have-n, left-n
+					}
+					c.send(end, id, nil)
+				}()
+			}
+			for answers := 0; answers < files; {
+				select {
+				case f := <-c.out:
+					if f[0] == message {
+						assert.NotContains(t, string(f), "error")
+						answers++
+						continue
+					}
+					credits[binary.BigEndian.Uint32(f[1:])] <- int(binary.BigEndian.Uint32(f[5:]))
+				case err := <-c.done:
+					require.Fail(t, "ended", "%v", err)
+				}
+			}
+			c.leave()
+			require.NoError(t, <-c.done)
+		})
+	})
+}
+
+// Tiny frames cost more than the credit says, so few of them are taken while the storage is slow.
+func TestTinyFrames(t *testing.T) {
+	c := start(t, false)
+	hold := make(chan struct{})
+	var writing atomic.Int64
+	c.store.OnWrite = func(string, int64, int) error { writing.Add(1); <-hold; return nil }
+	c.ask(1, `{"op":"put","path":"f","size":1000000}`)
+	sent := 0
+	for ended := false; !ended; {
+		select {
+		case c.in <- []byte{data, 0, 0, 0, 1, 'x'}:
+			sent++
+			if sent%16 == 0 {
+				time.Sleep(time.Millisecond) // so that this isn't about who is faster
+			}
+			require.Less(t, sent, 1000)
+		case <-time.After(100 * time.Millisecond): // the server has stopped reading
+			ended = true
+		}
+	}
+	close(hold)
+	require.ErrorIs(t, <-c.done, drives.ErrProtocol)
+	assert.LessOrEqual(t, writing.Load(), int64(64))
+}
+
+func TestDamagedFilesAreReported(t *testing.T) {
+	c := start(t, false)
+	c.store.OnAbort = func(string) error { return &drives.Error{Code: drives.CodeIncomplete} }
+	c.ask(1, `{"op":"put","path":"a","size":3}`)
+	c.send(data, 1, []byte("ab"))
+	c.send(cancel, 1, nil)
+	assert.Equal(t, "incomplete", code(c.wait(1)))
+	c.store.OnCommit = func(string) error { return errors.New("who knows") }
+	c.ask(2, `{"op":"put","path":"b","size":0}`)
+	c.send(end, 2, nil)
+	assert.Equal(t, "failed", code(c.wait(2)))
+	c.store.OnCommit = func(string) error { return &drives.Error{Code: drives.CodeChanged} }
+	c.ask(3, `{"op":"put","path":"c","size":0}`)
+	c.send(end, 3, nil)
+	assert.Equal(t, "changed", code(c.wait(3)))
+	c.leave()
+	require.NoError(t, <-c.done)
+	assert.Equal(t, []drives.Change{{Op: "put", Path: "a", Size: 3, Damaged: true}, {Op: "put", Path: "b", Damaged: true}}, c.changes)
 }
 
 func TestManyAtOnce(t *testing.T) {

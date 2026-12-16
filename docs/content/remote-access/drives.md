@@ -40,7 +40,8 @@ and password. The commands are described under [procy mount](/docs/api-and-cli/c
 
 Click **Add shared drive** on the Drives tab, and enter its address, such as `\\nas\projects`, and an account. Others then
 map it with one click and never see the password. This needs the `vault` permission. You can limit a shared drive to a user
-group, and make it **read only** for everyone who maps it.
+group, and make it **read only** for everyone who maps it with this account. Drives that are open end within a minute when
+you do, or when you delete it.
 
 ## Windows devices
 
@@ -71,7 +72,7 @@ yet. You can disconnect your own drives there, and administrators everybody's. T
 them as well.
 
 The audit log has who opened and closed a drive, and the name and size of each file that was changed
-through it. It never has what is in a file, nor which files were read.
+through it. It also says when a file was damaged because saving it broke off. It never has what is in a file, nor which files were read.
 
 ## Security
 
@@ -92,7 +93,10 @@ Drives need no setup. To change the limits, or turn drives off:
   ## at once, in this process, and of one user
   #max_drives = 50
   #max_per_user = 10
+  ## of one organization; without it, there is no limit of its own
+  #max_per_organization = 10
 ```
 
-A busy drive can take up to 30 MB of memory in `rportd`, an idle one hardly any. Behind a reverse proxy, let websockets
+Copying files takes up to 30 MB of memory in `rportd` for each drive, and 60 MB at worst, with very large folders. An idle
+drive takes hardly any. Behind a reverse proxy, let websockets
 under `/api/v1/ws/` stay open for long, as for the [terminal](/docs/remote-access/terminal/#self-hosted-settings).

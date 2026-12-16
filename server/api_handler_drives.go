@@ -68,6 +68,28 @@ func (al *APIListener) reportDrives(ctx context.Context) {
 		for _, d := range end {
 			al.remoteSessions.EndDrive(id, d)
 		}
+		al.forgetEndedDrives(ctx, id, list)
+	}
+}
+
+// forgetEndedDrives removes those that have ended while they were reported, and so were added again.
+func (al *APIListener) forgetEndedDrives(ctx context.Context, id tenant.ID, reported []drivelist.Drive) {
+	open := map[string]bool{}
+	for _, d := range al.remoteSessions.Drives(id) {
+		open[d.SessionID] = true
+	}
+	for _, d := range reported {
+		if !open[d.ID] {
+			al.removeDrive(ctx, d.ID, id)
+		}
+	}
+}
+
+func (al *APIListener) removeDrive(ctx context.Context, driveID string, id tenant.ID) {
+	ctx, cancel := context.WithTimeout(tenant.WithID(ctx, id), driveStoreTimeout)
+	defer cancel()
+	if err := al.driveStore.Remove(ctx, driveID); err != nil {
+		al.Errorf("Failed to remove a drive from the list: %v", err) // it isn't listed for long
 	}
 }
 
@@ -100,11 +122,7 @@ func (al *APIListener) driveEnded(id string, owner remotesession.Owner) {
 	if al.driveStore == nil {
 		return
 	}
-	ctx, cancel := al.driveStoreContext(owner)
-	defer cancel()
-	if err := al.driveStore.Remove(ctx, id); err != nil {
-		al.Errorf("Failed to remove a drive from the list: %v", err) // it isn't listed for long
-	}
+	al.removeDrive(context.Background(), id, owner.Tenant)
 }
 
 // openDrives returns the drives of the organization, those of this process as they are now.
@@ -228,10 +246,12 @@ func (b *remoteSessionBackend) Changed(s remotesession.Info, changes []drives.Ch
 		Path string `json:"path"`
 		To   string `json:"to,omitempty"`
 		Size *int64 `json:"size,omitempty"`
+		// Damaged: it broke off, and the old contents are gone or may be.
+		Damaged bool `json:"damaged,omitempty"`
 	}
 	list := make([]change, len(changes))
 	for i, c := range changes {
-		list[i] = change{Op: c.Op, Path: c.Path, To: c.To}
+		list[i] = change{Op: c.Op, Path: c.Path, To: c.To, Damaged: c.Damaged}
 		if c.Op == "put" {
 			list[i].Size = &c.Size
 		}

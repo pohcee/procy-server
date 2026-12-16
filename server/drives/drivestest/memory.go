@@ -18,6 +18,7 @@ type Memory struct {
 	// OnRead and OnWrite are called for each part of a file, OnCommit before a file gets its name.
 	OnRead, OnWrite func(path string, off int64, n int) error
 	OnCommit        func(path string) error
+	OnAbort         func(path string) error // its error is that of Abort
 
 	mu     sync.Mutex
 	files  map[string]*node
@@ -249,8 +250,11 @@ func (w *writer) Commit(ctx context.Context) (drives.Entry, error) {
 
 func (w *writer) Abort() error {
 	w.m.mu.Lock()
-	defer w.m.mu.Unlock()
 	w.m.open--
+	w.m.mu.Unlock()
+	if w.m.OnAbort != nil {
+		return w.m.OnAbort(w.name)
+	}
 	return nil
 }
 

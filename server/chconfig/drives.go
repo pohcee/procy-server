@@ -13,11 +13,13 @@ type DrivesConfig struct {
 	// MaxDrives is how many drives this process has open at once (default 50), and MaxPerUser how many one user.
 	MaxDrives  int `mapstructure:"max_drives"`
 	MaxPerUser int `mapstructure:"max_per_user"`
+	// MaxPerOrganization is how many of them one organization may have (default: all).
+	MaxPerOrganization int `mapstructure:"max_per_organization"`
 }
 
 func (d *DrivesConfig) validate() error {
-	if d.MaxDrives < 0 || d.MaxPerUser < 0 {
-		return errors.New("[drives] max_drives and max_per_user must not be negative")
+	if d.MaxDrives < 0 || d.MaxPerUser < 0 || d.MaxPerOrganization < 0 {
+		return errors.New("[drives] max_drives, max_per_user and max_per_organization must not be negative")
 	}
 	if d.MaxDrives == 0 {
 		d.MaxDrives = remotesession.DefaultMaxDrives

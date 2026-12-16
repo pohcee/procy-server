@@ -19,6 +19,9 @@ const (
 	statusQuotaExceeded      = 0xC0000044
 	statusDeletePending      = 0xC0000056
 	statusDiskFull           = 0xC000007F
+	statusNotSupported       = 0xC00000BB
+	statusNotImplemented     = 0xC0000002
+	statusInvalidRequest     = 0xC0000010
 	statusMediaWriteProtect  = 0xC00000A2
 	statusFileIsADirectory   = 0xC00000BA
 	statusNetworkNameDeleted = 0xC00000C9

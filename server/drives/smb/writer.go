@@ -225,7 +225,23 @@ func (w *writer) finishOld() error {
 		}
 	}
 	// Last, as it makes the file a complete one.
-	return w.f.Truncate(w.size)
+	if err := w.f.Truncate(w.size); err != nil {
+		return err
+	}
+	if err := w.sync(); err != nil {
+		_ = w.f.Truncate(w.size + 1) // it isn't complete after all
+		return err
+	}
+	return nil
+}
+
+// sync waits until the file is on the server's disk: the computer forgets its own copy after this.
+func (w *writer) sync() error {
+	err := w.f.Sync()
+	if hasStatus(err, statusNotSupported, statusNotImplemented, statusInvalidRequest) {
+		return nil
+	}
+	return err
 }
 
 func (w *writer) finishNew() error {
@@ -236,6 +252,9 @@ func (w *writer) finishNew() error {
 		w.removed = false
 	}
 	if err := w.f.SetTime(clock(w.mtime), smb2.AttributeArchive); err != nil { // no longer hidden
+		return err
+	}
+	if err := w.sync(); err != nil {
 		return err
 	}
 	err := w.f.Rename(w.at, w.expect == nil)

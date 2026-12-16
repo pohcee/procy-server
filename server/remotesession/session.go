@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -635,7 +636,7 @@ func (s *session) keepAuthorized() {
 		s.mu.Lock()
 		b, generation := s.backend, s.generation
 		s.mu.Unlock()
-		err := authorize(s.ctx, b, s.info.ClientID)
+		err := s.authorize(b)
 		s.mu.Lock()
 		same := s.generation == generation
 		s.mu.Unlock()
@@ -651,6 +652,26 @@ func (s *session) keepAuthorized() {
 			return
 		}
 	}
+}
+
+// authorize also asks about the saved credential of a drive, which may stay open for weeks. A terminal or desktop is
+// rather something that its user sits at.
+func (s *session) authorize(b Backend) error {
+	err := authorize(s.ctx, b, s.info.ClientID)
+	if err != nil || s.drive == nil || s.info.CredentialID == 0 {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, authorizeTimeout)
+	defer cancel()
+	var changed *Error
+	err = b.CheckCredential(ctx, s.info.ClientID, s.info.Kind, s.info.Target, SignIn{
+		CredentialID: s.info.CredentialID, Username: s.info.Username, Share: s.drive.options.Share, ReadOnly: s.drive.options.ReadOnly,
+		Typed: true, // a new password doesn't matter to a connection that is there
+	})
+	if err != nil && !errors.As(err, &changed) {
+		return fmt.Errorf("%w: %w", ErrCheckFailed, err)
+	}
+	return err
 }
 
 func authorize(ctx context.Context, b Backend, clientID string) error {
@@ -682,6 +703,10 @@ func (s *session) keepAlive() {
 		if waiting.CompareAndSwap(false, true) {
 			go s.contained(func() {
 				defer waiting.Store(false)
+				if s.client == nil { // a file server; this also keeps it from closing a connection that isn't used
+					_, _ = s.drive.storage.Stat(s.ctx, "")
+					return
+				}
 				_, _, _ = s.client.SendRequest("keepalive@openssh.com", true, nil)
 			})
 		}

@@ -196,6 +196,7 @@ func TestLimitsOfDrives(t *testing.T) {
 		p.send(driveFrameOf("sftp", nil))
 		p.expectError(CodeTooManySessions)
 		first.drop()
+		time.Sleep(time.Second)
 		_, _ = s.openDrive()
 
 		other := s.with(Owner{Tenant: "acme", Username: "joe"})
@@ -299,5 +300,70 @@ func TestLargeFramesOnlyForDrives(t *testing.T) {
 		p.frame(2, 1, make([]byte, 256<<10))
 		p.frame(3, 1, nil)
 		p.expectOutput(`"size":262144`)
+	})
+}
+
+// A drive whose device has stalled has ended, but still holds memory.
+func TestDriveKeepsItsPlaceUntilItIsOver(t *testing.T) {
+	runDrives(t, func(s *setup, st *drivestest.Memory) {
+		reading, hold := make(chan struct{}, 2), make(chan struct{})
+		st.OnRead = func(string, int64, int) error { reading <- struct{}{}; <-hold; return nil }
+		for range 2 {
+			p, _ := s.openDrive()
+			p.ask(1, `{"op":"read","path":"a.txt"}`)
+			<-reading
+			p.drop()
+		}
+		time.Sleep(time.Second)
+		assert.Empty(t, s.m.Drives(""))
+		p := s.page()
+		p.send(driveFrameOf("sftp", nil))
+		p.expectError(CodeTooManySessions)
+		close(hold)
+		time.Sleep(time.Second)
+		_, _ = s.openDrive()
+	})
+}
+
+func TestLimitOfDrivesOfAnOrganization(t *testing.T) {
+	run(t, Options{DriveOpeners: openers(drivestest.New()), MaxDrivesPerTenant: 1}, func(s *setup) {
+		_, _ = s.openDrive()
+		for want, owner := range map[string]Owner{"error": {Tenant: testOwner.Tenant, Username: "joe"}, "ready": {Tenant: "other", Username: "joe"}} {
+			q := s.connect(s.with(owner))
+			go q.readLoop()
+			q.send(driveFrameOf("sftp", nil))
+			q.expect(want)
+		}
+	})
+}
+
+// A drive may be open for weeks, so it ends when its saved credential is changed or taken away.
+func TestDriveEndsWithItsCredential(t *testing.T) {
+	runDrives(t, func(s *setup, _ *drivestest.Memory) {
+		p, _ := s.openDrive()
+		set := func(err error) {
+			s.backend.emu.Lock()
+			defer s.backend.emu.Unlock()
+			s.backend.credErr = err
+		}
+		set(errors.New("the database doesn't answer for a moment"))
+		time.Sleep(s.m.o.AuthorizeEvery + time.Second)
+		set(nil)
+		time.Sleep(time.Hour)
+		assert.Len(t, s.m.Drives(""), 1)
+		set(&Error{CodeCredentialNotFound, "It was changed."})
+		p.expectExit(ReasonAccessLost)
+		s.backend.emu.Lock()
+		defer s.backend.emu.Unlock()
+		used := s.backend.checked[0]
+		assert.Equal(t, []any{int64(7), "ubuntu", true}, []any{used.CredentialID, used.Username, used.Typed})
+	})
+}
+
+func TestNoKeysAreAddedThroughADrive(t *testing.T) {
+	runDrives(t, func(s *setup, _ *drivestest.Memory) {
+		p, _ := s.openDrive()
+		p.send(map[string]any{"type": "add_key", "key_id": 3})
+		assert.Equal(t, "failed", p.expect("key_added")["result"])
 	})
 }
