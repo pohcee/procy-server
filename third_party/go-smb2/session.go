@@ -65,10 +65,6 @@ func sessionSetup(ctx context.Context, conn *conn, i Initiator) (*session, error
 	p := smb2.PacketCodec(pkt)
 
 	status := erref.NtStatus(p.Status())
-	if status != erref.STATUS_MORE_PROCESSING_REQUIRED && status != erref.STATUS_SUCCESS {
-		return nil, &InvalidResponseError{fmt.Sprintf("expected status: %v or %v, got %v", erref.STATUS_MORE_PROCESSING_REQUIRED, erref.STATUS_SUCCESS, erref.NtStatus(p.Status()))}
-	}
-
 	res, err := accept(smb2.SMB2_SESSION_SETUP, pkt)
 	if err != nil {
 		return nil, err
