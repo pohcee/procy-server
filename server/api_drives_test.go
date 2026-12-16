@@ -24,7 +24,7 @@ import (
 	"github.com/pohcee/procy-server/share/query"
 )
 
-func smb(share, username, pw string) credentials.Input {
+func smbInput(share, username, pw string) credentials.Input {
 	return credentials.Input{Type: credentials.TypeSMB, Username: username, SecretKind: credentials.SecretPassword, Password: pw,
 		Settings: credentials.Settings{Share: share}}
 }
@@ -58,10 +58,10 @@ func TestDriveTargetAndSignIn(t *testing.T) {
 	o.Host = "other-pc"
 	assert.Empty(t, a.plan("tunnels", o).SignIns, "never to another machine")
 
-	in := smb("projects", "reader", "pw3")
+	in := smbInput("projects", "reader", "pw3")
 	in.Settings.Host, in.Settings.ReadOnly, in.Domain = "nas", true, "OFFICE"
 	projects := a.create("vault", "c1", in)
-	in = smb("", "any", "pw4")
+	in = smbInput("", "any", "pw4")
 	in.Settings.Host = "nas"
 	a.create("vault", "c1", in)
 
