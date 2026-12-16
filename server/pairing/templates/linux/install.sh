@@ -23,18 +23,30 @@ clean_up() {
 #   DESCRIPTION:  Check if the RPort server is reachable or abort.
 #----------------------------------------------------------------------------------------------------------------------
 test_connection() {
-  CONN_TEST=$(curl -vIs -m5 "${CONNECT_URL}" 2>&1 || true)
-  if echo "${CONN_TEST}" | grep -q "Connected to"; then
-    confirm "${CONNECT_URL} is reachable. All good."
-  else
-    echo "$CONN_TEST"
-    echo ""
-    echo "Testing the connection to the RPort server on ${CONNECT_URL} failed."
-    echo "* Check your internet connection and firewall rules."
-    echo "* Check if a transparent HTTP proxy is sniffing and blocking connections."
-    echo "* Check if a virus scanner is inspecting HTTP connections."
-    abort "FATAL: No connection to the RPort server."
+  if ! is_available curl; then
+    echo "No curl found; skipping the connection test."
+    return 0
   fi
+  conn_try=1
+  while :; do
+    # "Connected to" became "Established connection to" in recent versions of curl
+    if CONN_TEST=$(curl -vIs -m5 "${CONNECT_URL}" 2>&1) ||
+      echo "${CONN_TEST}" | grep -qE "Connected to|Established connection to"; then
+      confirm "${CONNECT_URL} is reachable. All good."
+      return 0
+    fi
+    [ "$conn_try" -ge 4 ] && break
+    echo "No connection to ${CONNECT_URL} yet; trying again." >&2
+    sleep $((conn_try + $(random_number) % 2))
+    conn_try=$((conn_try + 1))
+  done
+  echo "$CONN_TEST"
+  echo ""
+  echo "Testing the connection to the RPort server on ${CONNECT_URL} failed."
+  echo "* Check your internet connection and firewall rules."
+  echo "* Check if a transparent HTTP proxy is sniffing and blocking connections."
+  echo "* Check if a virus scanner is inspecting HTTP connections."
+  abort "FATAL: No connection to the RPort server."
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -48,13 +60,7 @@ download_and_extract() {
   DL_FILE="rport_linux_${ARCH}.tar.gz"
   DL_URL="${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/${DL_FILE}"
   # Download the tar.gz package
-  if is_available curl; then
-    curl -fLSs "${DL_URL}" -o rport.tar.gz || abort "Download of ${DL_URL} failed."
-  elif is_available wget; then
-    wget -q "${DL_URL}" -O rport.tar.gz || abort "Download of ${DL_URL} failed."
-  else
-    abort "No download tool found. Install curl or wget."
-  fi
+  download "${DL_URL}" rport.tar.gz || abort "Download of ${DL_URL} failed: ${DOWNLOAD_ERROR}."
   verify_rport_download rport.tar.gz "${DL_FILE}"
   # Unpack
   tar xzf rport.tar.gz
@@ -77,13 +83,12 @@ download_and_extract_from_url() {
         abort "Invalid download URL."
     fi
     if [ -n "$RPORT_INSTALLER_DL_USERNAME" ] && [ -n "$RPORT_INSTALLER_DL_PASSWORD" ]; then
-        DL_AUTH="-u ${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
+        DL_AUTH="${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
         confirm "Download will use HTTP basic authentication"
     fi
     echo "Downloading from ${DOWNLOAD_URL}"
     [ -e "${DL}" ] && rm -f "${DL}"
-    # shellcheck disable=SC2086
-    curl -LSs "${DOWNLOAD_URL}" -o "${DL}" ${DL_AUTH}
+    download "${DOWNLOAD_URL}" "${DL}" "${DL_AUTH}" || abort "Download of ${DOWNLOAD_URL} failed: ${DOWNLOAD_ERROR}."
     echo "Verifying download"
     FILES_IN_TAR=$(tar tzf "${DL}")
     confirm "Package contains $(echo "$FILES_IN_TAR" | wc -w) files"
