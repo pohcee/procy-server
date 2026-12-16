@@ -131,6 +131,39 @@ Mount a folder of a device locally with SSHFS:
 procy-sshfs client-01:/home/admin /mnt/client-01
 ```
 
+### procy mount
+
+[Map a folder of a device](/docs/remote-access/drives/), or a share on its network, as a drive of this computer. This
+doesn't use SSH on your computer, and a Windows device needs none either.
+
+```bash
+procy mount web-01:/var/www ~/www               # a folder of a device
+procy mount web-01://nas/projects ~/projects    # a share that the device can reach
+procy mount 'office-pc:C:\Data' ~/data          # a folder of a Windows device
+procy mounts                                    # your drives, and what isn't saved yet
+procy unmount ~/www
+```
+
+| Option | What it does |
+| --- | --- |
+| `--as 'DOMAIN\user'` | signs in with this account: with its password saved in Procy, or you are asked |
+| `--read-only` | changes nothing on the device |
+| `--at-login` | maps the drive again each time you sign in to this computer |
+| `procy unmount --now` | doesn't wait for files that aren't saved yet; they are sent when you map the drive again |
+| `procy unmount --forget` | also ends `--at-login`, and deletes what is kept for the drive on this computer: with `--now`, or for a drive that isn't mapped, also files that aren't saved yet |
+| `procy unmount --all` | unmaps all your drives |
+
+**On Linux** you need FUSE 3 (the package `fuse3`), on amd64 or arm64. The first time, the command downloads the program
+`procy-drive` from the [release](https://github.com/pohcee/procy-cli/releases) of its version and checks it.
+
+**On Windows** you don't need Bash or the other commands. `install.ps1` from the release installs `procy.exe` and the
+drive driver [WinFsp](https://winfsp.dev). Then sign in and map a drive to a letter:
+
+```shell
+procy login
+procy mount office-pc:C:/ P:
+```
+
 ### procy-tunnel
 
 Open (or reuse) a tunnel and print how to reach it, for use in your own scripts. The second argument is the device

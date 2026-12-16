@@ -27,11 +27,12 @@ procy mount office-pc://nas/projects P:
 procy mount web-01:/var/www ~/www
 ```
 
-The first time, install the `procy` program from [its releases](https://github.com/pohcee/procy-cli/releases). On Windows
-the installer brings the drive driver (WinFsp) with it and needs an administrator, once. Mapping a drive doesn't.
+Your computer needs `procy` once, see [procy mount](/docs/api-and-cli/cli/#procy-mount). On Windows, its installer also
+installs the drive driver (WinFsp), for which Windows asks for an administrator. Mapping a drive needs none: do it from a
+normal prompt, because Explorer doesn't show the drives of one that was opened with "Run as administrator".
 
 You are signed in with the device's saved [credential](/docs/remote-access/terminal/#credentials), or asked for a username
-and password. The commands are described under [procy mount](/docs/api-and-cli/cli/#procy-mount).
+and password.
 
 **You need:** the `tunnels` permission and access to the device (see
 [permissions](/docs/hosted/permissions-model/)).
@@ -58,9 +59,15 @@ A file that you save is first kept on your computer, and sent a few seconds late
 **not saved yet**, and so does `procy mounts`.
 
 * **When the connection drops**, the program connects again by itself. What you saved in the meantime is sent then.
-* **When you unmap a drive**, the program waits until everything is sent.
-* **When your computer is switched off too early**, the rest is sent when you map the drive again.
-* **When somebody else has changed the file**, nothing is overwritten: your version is saved next to it as a copy.
+* **When you unmap a drive**, `procy unmount` waits until everything is sent. With `--now` it doesn't, and the rest is sent
+  when you map the drive again.
+* **When your computer is switched off too early**, the rest is sent when you map the drive again, too.
+* **When somebody else has changed the file** after your program read it, nothing is overwritten: your version is saved next
+  to it as a copy with "conflict" in its name, and so are your next saves until you rename or delete the copy.
+* **When a file can't be saved for some minutes**, or the drive needs your password, a message on your screen says so.
+
+A program that has read the newest version replaces it as usual. Deleting a file deletes it, even if somebody has changed
+it since you saw it.
 
 Opening a file that another program has locked may fail, and locks that you set aren't seen by others. Don't keep databases
 or Outlook data files on a mapped drive.
