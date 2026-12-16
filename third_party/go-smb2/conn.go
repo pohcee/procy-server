@@ -1147,7 +1147,7 @@ func (conn *conn) tryVerify(pkt []byte, isEncrypted bool) error {
 	// verify if 1) the connection requires signing or 2) if the message itself is signed
 	if conn.requireSigning || p.Flags()&smb2.SMB2_FLAGS_SIGNED != 0 {
 		if !s.verify(pkt) {
-			return &InvalidResponseError{"packet failed signature verification"}
+			return fmt.Errorf("%w: an answer isn't signed, or not by the server", ErrInsecure)
 		}
 		return nil
 	}

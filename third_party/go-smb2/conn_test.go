@@ -107,15 +107,14 @@ func TestTryVerify(t *testing.T) {
 	t.Run("regular message, signed flag, bad signature - should fail", func(t *testing.T) {
 		pkt := makeHdr(0, smb2.SMB2_FLAGS_SERVER_TO_REDIR|smb2.SMB2_FLAGS_SIGNED, sessionID, 21)
 		pkt.SetSignature(zero[:])
-		require.IsType(&InvalidResponseError{}, c.tryVerify(pkt, false))
+		require.ErrorIs(c.tryVerify(pkt, false), ErrInsecure)
 	})
 
 	t.Run("regular message, unset signed flag, bad signature - should fail", func(t *testing.T) {
 		pkt := makeHdr(0, smb2.SMB2_FLAGS_SERVER_TO_REDIR, sessionID, smb2.SMB2_CREATE)
 		pkt.SetSignature(zero[:])
 		err := c.tryVerify(pkt, false)
-		require.IsType(&InvalidResponseError{}, err)
-		require.ErrorContains(err, "packet failed signature verification")
+		require.ErrorIs(err, ErrInsecure)
 	})
 
 	t.Run("OPLOCK_BREAK should skip verification", func(t *testing.T) {

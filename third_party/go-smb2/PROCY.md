@@ -11,6 +11,7 @@ harm the server that this runs in.
 |---|---|
 | `smbtest`: a server for tests, which signs and encrypts, and can be made to lie | |
 | A guest or anonymous session is refused in the last answer to a sign-in too, if signing is required (`ErrInsecure`). Before, whoever wrote that answer turned signing off. | `guest_test.go` |
+| An answer without the right signature gives `ErrInsecure`, to tell it from one that is only broken. | `guest_test.go` |
 | Everything is encrypted whenever the server can do it (SMB 3), and not only when it insists. `Session.Encrypted` and `Share.Encrypted` tell. A server that insists without having agreed to a cipher gets an error; before, that was a panic. | `encrypt_test.go` |
 | Before SMB 3.1.1, the server is asked again, now signed, what was negotiated (`FSCTL_VALIDATE_NEGOTIATE_INFO`). Otherwise whoever is in the middle could make both sides speak a version that can't encrypt. | `downgrade_test.go` |
 | `File.Stat`, lists, and other questions ask for an answer no larger than the credits that were there pay for. With many requests at once there weren't always enough, and servers refused with "invalid parameter": 11% of `File.Stat` with 16 at once. `Share.Stat` never asks that question, so it never failed. | `credits_test.go` |

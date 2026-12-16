@@ -40,3 +40,11 @@ func TestGuestIsRefusedWhenSigningIsRequired(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+// Nor can anybody go on without the password.
+func TestMissingSignature(t *testing.T) {
+	session, err := signIn(t, &smbtest.Server{NoSession: true}, true)
+	require.NoError(t, err)
+	_, err = session.Mount("data")
+	require.ErrorIs(t, err, ErrInsecure)
+}
