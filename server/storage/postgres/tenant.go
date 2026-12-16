@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/share/tenant"
@@ -38,9 +40,9 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 	if id == "" {
 		return fmt.Errorf("pg: %w", tenant.ErrMissing)
 	}
-	tx, err := db.BeginTxx(ctx, nil)
+	tx, err := beginTenant(ctx, db, id)
 	if err != nil {
-		return fmt.Errorf("pg: begin: %w", err)
+		return err
 	}
 	defer func() {
 		if p := recover(); p != nil {
@@ -51,9 +53,6 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id)); err != nil {
-		return fmt.Errorf("pg: set tenant: %w", err)
-	}
 	if err = fn(tx); err != nil {
 		return err
 	}
@@ -61,4 +60,28 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 		return fmt.Errorf("pg: commit: %w", err)
 	}
 	return nil
+}
+
+// beginTries is how often a transaction is begun when the connections it gets turn out to be dead.
+const beginTries = 3
+
+// beginTenant begins a transaction scoped to the tenant id. A connection from the pool may have died since it was last
+// used (the database or its proxy restarted): nothing of the caller's has run yet, so it is tried on another one.
+func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, error) {
+	for try := 1; ; try++ {
+		tx, err := db.BeginTxx(ctx, nil)
+		if err != nil {
+			err = fmt.Errorf("pg: begin: %w", err)
+		} else if _, err = tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id)); err != nil {
+			_ = tx.Rollback()
+			err = fmt.Errorf("pg: set tenant: %w", err)
+		} else {
+			return tx, nil
+		}
+		// a connection that couldn't be opened was tried for long enough (patientConnector)
+		var opening *pgconn.ConnectError
+		if try == beginTries || !isBrief(err) || errors.As(err, &opening) {
+			return nil, err
+		}
+	}
 }

@@ -3,8 +3,11 @@ package postgres
 import (
 	"context"
 	"database/sql/driver"
-	"errors"
 	"fmt"
+	"io"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -34,11 +37,15 @@ func (r *refusing) Connect(context.Context) (driver.Conn, error) {
 func busy(code string) error { return fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: code}) }
 
 func TestConnectWaitsForAFreeSlot(t *testing.T) {
-	for _, code := range []string{"53300", "57P03"} {
-		r := &refusing{err: busy(code), n: 3}
+	for _, answer := range []error{
+		busy("53300"), busy("57P03"), busy("57P01"),
+		&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		fmt.Errorf("failed to receive message: %w", io.ErrUnexpectedEOF),
+	} {
+		r := &refusing{err: answer, n: 3}
 		start := time.Now()
 		conn, err := patientConnector{Connector: r, retryFor: 5 * time.Second}.Connect(context.Background())
-		require.NoError(t, err, code)
+		require.NoError(t, err, "%v", answer)
 		assert.Equal(t, noConn{}, conn)
 		assert.Equal(t, 4, r.calls)
 		assert.GreaterOrEqual(t, time.Since(start), 175*time.Millisecond, "at least half of 50 + 100 + 200 ms")
@@ -55,7 +62,7 @@ func TestConnectGivesUp(t *testing.T) {
 }
 
 func TestConnectFailsAtOnceOtherwise(t *testing.T) {
-	for _, err := range []error{busy("28P01"), errors.New("connection refused")} {
+	for _, err := range []error{busy("28P01"), busy("3D000"), &net.DNSError{Err: "no such host", IsNotFound: true}, context.Canceled} {
 		r := &refusing{err: err, n: -1}
 		_, got := patientConnector{Connector: r, retryFor: time.Minute}.Connect(context.Background())
 		assert.Equal(t, err, got)
