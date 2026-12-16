@@ -686,3 +686,47 @@ func TestUnreadableWebhooksAreNotCountedAsForged(t *testing.T) {
 	assert.Equal(t, billing.WebhookUnreadable, res)
 	assert.Zero(t, e.svc.Stats().WebhooksUnverified)
 }
+
+// flakyStore fails the next reads of the recipients.
+type flakyStore struct {
+	*billingtest.MemStore
+	fails int
+}
+
+func (s *flakyStore) AdminEmails(ctx context.Context, org string) ([]string, error) {
+	if s.fails > 0 {
+		s.fails--
+		return nil, errors.New("database away")
+	}
+	return s.MemStore.AdminEmails(ctx, org)
+}
+
+// A notice whose recipients could not be read isn't lost for the episode: the next dunning tick sends it, once.
+func TestOverdueNoticeSurvivesABriefFailure(t *testing.T) {
+	e := newEnv(t)
+	store := &flakyStore{MemStore: e.store}
+	p, err := stripe.New(stripe.Options{SecretKey: stripetest.SecretKey, WebhookSecret: stripetest.WebhookSecret,
+		BackendURL: e.fake.Server.URL, Now: func() time.Time { return *e.now }})
+	require.NoError(t, err)
+	e.svc, err = billing.NewService(billing.Options{Provider: p, Store: store, Plans: plans{"free": free}, PlanIDs: []string{"free"}, FreePlan: "free",
+		Records: e.records, Periods: periodsRef{e.periods}, Sync: e.sync, Notifier: e.notes, Now: func() time.Time { return *e.now }})
+	require.NoError(t, err)
+	e.link("acme", "cus_1")
+
+	store.fails = 1
+	e.webhook(t, "evt_f1", "invoice.payment_failed", invoice("in_1", "cus_1"))
+	assert.Empty(t, e.notes.subjects())
+	assert.Empty(t, e.store.Notices, "not claimed")
+	a, _ := e.store.Account(ctx, "acme")
+	*e.now = a.FailedAt.Add(time.Hour)
+	require.NoError(t, e.svc.DunningTick(ctx))
+	require.NoError(t, e.svc.DunningTick(ctx))
+	assert.Equal(t, []string{"Procy billing: Payment failed"}, e.notes.subjects())
+
+	store.fails = 2
+	*e.now = a.FailedAt.Add(14 * 24 * time.Hour)
+	for range 4 {
+		require.NoError(t, e.svc.DunningTick(ctx))
+	}
+	assert.Equal(t, []string{"Procy billing: Payment failed", "Procy billing: Organization is read-only"}, e.notes.subjects())
+}
