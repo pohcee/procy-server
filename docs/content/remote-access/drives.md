@@ -70,6 +70,8 @@ A file that you save is first kept on your computer, and sent a few seconds late
 A program that has read the newest version replaces it as usual. Deleting a file deletes it, even if somebody has changed
 it since you saw it.
 
+What others change shows within half a minute, in huge folders within a few minutes.
+
 Opening a file that another program has locked may fail, and locks that you set aren't seen by others. Don't keep databases
 or Outlook data files on a mapped drive.
 

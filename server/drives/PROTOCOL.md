@@ -46,7 +46,8 @@ The computer picks the ids, and counts them up: a late frame for an answered req
 | `stat` | `path` | `entry` |
 | `read` | `path`, `offset`, `length` (0 = to the end), `expect` | data, then `entry` (the file as it was read) |
 | `put` | `path`, `size`, `mtime`, `expect` | after the data: `entry`, once the file is complete and in place |
-| `mkdir`, `rmdir`, `remove` | `path` | `rmdir` only empty folders, `remove` only files and links |
+| `mkdir`, `rmdir` | `path` | `rmdir` only empty folders |
+| `remove` | `path`, `expect` | only files and links |
 | `rename` | `path`, `to`, `replace` | `entry` |
 | `set_time` | `path`, `mtime`, `expect` | `entry` |
 | `space` | | `total`, `free` (bytes) |

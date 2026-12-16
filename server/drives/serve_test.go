@@ -562,6 +562,17 @@ func TestSetTimeOnlyOfTheExpectedFile(t *testing.T) {
 	assert.EqualValues(t, 10, c.wait(3).Entry.MTime)
 }
 
+func TestRemoveOnlyTheExpectedFile(t *testing.T) {
+	c := start(t, false)
+	c.store.Put("f", []byte("abc"), 5)
+	c.ask(1, `{"op":"remove","path":"f","expect":{"size":3,"mtime":4}}`)
+	assert.Equal(t, "changed", code(c.wait(1)))
+	c.ask(2, `{"op":"remove","path":"f","expect":{"size":3,"mtime":5}}`)
+	assert.Empty(t, code(c.wait(2)))
+	c.ask(3, `{"op":"stat","path":"f"}`)
+	assert.Equal(t, "not_found", code(c.wait(3)))
+}
+
 // line is as fast as all that uses it together may be.
 type line struct {
 	mu   sync.Mutex
