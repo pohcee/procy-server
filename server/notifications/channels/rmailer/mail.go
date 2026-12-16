@@ -145,6 +145,11 @@ func (rm rMailer) buildClient(ctx context.Context) (*mail.Client, error) {
 		options = append(options, mail.WithTLSPolicy(mail.TLSOpportunistic))
 	}
 
+	// PLAIN, as the startup check; it is refused without TLS, except to this computer
+	if u := rm.config.AuthUserPass; rm.config.AuthType == AuthTypeUserPass && (u.User != "" || u.Pass != "") {
+		options = append(options, mail.WithSMTPAuth(mail.SMTPAuthPlain), mail.WithUsername(u.User), mail.WithPassword(u.Pass))
+	}
+
 	if rm.config.NoNoop {
 		options = append(options, mail.WithoutNoop())
 	}

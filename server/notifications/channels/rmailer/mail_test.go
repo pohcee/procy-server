@@ -103,12 +103,14 @@ func (ts *MailTestSuite) mailerFromPort(port int) rmailer.Mailer {
 }
 
 func (ts *MailTestSuite) neverRespondingSMTPServer(port int) {
-	logError := ts.NoError
+	listener, err := net.Listen("tcp", fmt.Sprintf("localhost:%v", port))
+	ts.Require().NoError(err)
+	ts.T().Cleanup(func() { _ = listener.Close() })
 	go func() {
-		listener, err := net.Listen("tcp", fmt.Sprintf("localhost:%v", port))
-		logError(err)
 		for {
-			_, _ = listener.Accept()
+			if _, err := listener.Accept(); err != nil {
+				return
+			}
 		}
 	}()
 }
