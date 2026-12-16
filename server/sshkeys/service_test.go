@@ -715,6 +715,18 @@ func TestKeysEndWithTheChoiceOfTheSignIn(t *testing.T) {
 		locked := f.add(t, "jane", "locked", "long enough")
 		assert.NoError(t, f.Use(f.ctx, user("jane", "old"), locked.ID, old))
 	})
+	t.Run("a session of which nobody knows when it began", func(t *testing.T) {
+		f := newFixture(t)
+		change(t, f, f.ctx, user("jane", ""), reset)
+		chooser, other := sshkeys.Session{ID: 7}, sshkeys.Session{ID: 8}
+		change(t, f, users.AsOwner(f.ctx, users.Owner{SessionID: chooser.ID}), user("jane", "reset"), &users.User{Password: "mine"})
+		k := add(t, f, user("jane", "mine"), "open", chooser)
+		assert.NoError(t, f.Use(f.ctx, user("jane", "mine"), k.ID, chooser), "it chose the password itself")
+		assert.ErrorIs(t, f.Use(f.ctx, user("jane", "mine"), k.ID, other), sshkeys.ErrOldSession)
+		assert.ErrorIs(t, f.unlocked(t, user("jane", "mine"), other), sshkeys.ErrOldSession)
+		assert.NoError(t, f.Use(f.ctx, user("jane", "mine"), k.ID, as(9)))
+		assert.Equal(t, []string{"open"}, f.names(t, "jane"))
+	})
 	t.Run("the sessions of one sign-in in several organizations", func(t *testing.T) {
 		f := newFixture(t)
 		f.chose(t, "jane", "h")

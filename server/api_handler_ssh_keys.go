@@ -39,6 +39,8 @@ func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APISe
 				e.WithID(k.ID).WithRequest(sshKeyAudit{User: username, Name: k.Name, Fingerprint: k.Fingerprint, Reason: reason}).Save()
 			}
 		},
+		User:         userService.GetByUsername,
+		Unrecorded:   al.passwordUnrecorded,
 		EndSessions:  al.endSessions,
 		SessionEnded: al.sessionIDEnded,
 		EndAccess:    al.endAccess,
@@ -49,6 +51,12 @@ func (al *APIListener) initSSHKeys(repos *Repositories, userService *users.APISe
 			s.SetUserGuard(al.sshKeys)
 		}
 	}
+}
+
+// passwordUnrecorded is sshkeys.Events.Unrecorded.
+func (al *APIListener) passwordUnrecorded(_ context.Context, username string, err error) {
+	al.Errorf("can't record who knows the password of %q, who can't use SSH keys without a passphrase until that works and they signed in again: %v",
+		username, err)
 }
 
 // addSSHKeyRoutes adds the routes of the personal SSH keys. No answer has a private key.
@@ -193,23 +201,33 @@ func (al *APIListener) dropSession(ctx context.Context, token string) error {
 // endSessions ends the login sessions of a user but one, in all their organizations, and what would become another
 // one.
 func (al *APIListener) endSessions(ctx context.Context, username string, but int64) error {
-	here, err := tenant.FromContext(ctx)
+	tenants, err := al.organizationsOf(ctx, username)
 	if err != nil {
 		return err
 	}
+	return al.endSignIns(ctx, username, "", func() error { return al.endSessionsIn(ctx, tenants, username, but) })
+}
+
+// organizationsOf returns the organization of ctx and then the others of a user, suspended ones too.
+func (al *APIListener) organizationsOf(ctx context.Context, username string) ([]tenant.ID, error) {
+	here, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tenants := []tenant.ID{here}
-	if al.memberships != nil {
-		ids, err := al.memberships.AllOrganizationIDs(ctx, username)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if id := tenant.ID(id); id != here {
-				tenants = append(tenants, id)
-			}
+	if al.memberships == nil {
+		return tenants, nil
+	}
+	ids, err := al.memberships.AllOrganizationIDs(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if id := tenant.ID(id); id != here {
+			tenants = append(tenants, id)
 		}
 	}
-	return al.endSignIns(ctx, username, "", func() error { return al.endSessionsIn(ctx, tenants, username, but) })
+	return tenants, nil
 }
 
 // endSessionsIn ends the sessions of a user in tenants, but one.
@@ -302,18 +320,55 @@ func (al *APIListener) handleGetMySSHKeys(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
-	ends := false
-	if owner, _ := users.OwnerOf(al.asOwner(req, u.Username)); slices.ContainsFunc(keys, func(k sshkeys.Key) bool { return !k.HasPassphrase }) {
+	elsewhere, err := al.sshKeysElsewhere(req.Context(), u.Username)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	ends := func(sshkeys.Key) bool { return false }
+	if slices.ContainsFunc(slices.Concat(keys, elsewhere), func(k sshkeys.Key) bool { return !k.HasPassphrase }) {
+		owner, _ := users.OwnerOf(al.asOwner(req, u.Username))
 		if ends, err = al.sshKeys.EndWithPassword(req.Context(), u, owner); err != nil {
 			al.jsonError(w, err)
 			return
 		}
 	}
-	res := make([]mySSHKey, len(keys))
+	res := mySSHKeys{Data: make([]mySSHKey, len(keys))}
 	for i, k := range keys {
-		res[i] = mySSHKey{Key: k, EndsWithPasswordChange: ends && !k.HasPassphrase}
+		res.Data[i] = mySSHKey{Key: k, EndsWithPasswordChange: ends(k)}
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))
+	for _, k := range elsewhere {
+		if ends(k) {
+			res.Meta.EndElsewhere++
+		}
+	}
+	al.writeJSONResponse(w, http.StatusOK, res)
+}
+
+// sshKeysElsewhere returns the keys of a user in their other organizations, suspended ones too.
+func (al *APIListener) sshKeysElsewhere(ctx context.Context, username string) ([]sshkeys.Key, error) {
+	tenants, err := al.organizationsOf(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	var res []sshkeys.Key
+	for _, id := range tenants[1:] {
+		keys, err := al.sshKeys.List(tenant.WithID(ctx, id), username)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, keys...)
+	}
+	return res, nil
+}
+
+type mySSHKeys struct {
+	Data []mySSHKey `json:"data"`
+	Meta struct {
+		// EndElsewhere is how many keys in the user's other organizations are deleted if they change the password in this
+		// session. It doesn't say which: not every session may see those.
+		EndElsewhere int `json:"ends_with_password_change_elsewhere,omitempty"`
+	} `json:"meta"`
 }
 
 type mySSHKey struct {

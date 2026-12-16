@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -188,12 +189,17 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 
 	// createToken creates the session of this login.
 	createToken := func(scopes []bearer.Scope) (string, error) {
+		ctx := req.Context()
 		if al.sshKeys != nil && !skipPasswordValidation && changed == nil {
-			if err := al.sshKeys.SignsIn(req.Context(), user); err != nil {
-				return "", err
+			if err := al.sshKeys.SignsIn(ctx, user); err != nil {
+				// no reason to lock anybody out, but the session can't use SSH keys without a passphrase
+				ctx = bearer.WithSignedInAt(ctx, 0)
+				if !errors.Is(err, sshkeys.ErrChanged) { // checked below
+					al.passwordUnrecorded(ctx, username, err)
+				}
 			}
 		}
-		token, err := bearer.CreateAuthToken(req.Context(), al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
+		token, err := bearer.CreateAuthToken(ctx, al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
 			req.UserAgent(), chshare.RemoteIP(req))
 		if err != nil {
 			return "", err

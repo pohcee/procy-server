@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,6 +79,7 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 			"last":      func() error { _, err := s.LastLogin(ctx, "alice", target); return err },
 			"setlast":   func() error { return s.SetLastLogin(ctx, "alice", target, "x") },
 			"mark":      func() error { _, err := s.ForeignPassword(ctx, "alice"); return err },
+			"swapmark":  func() error { _, err := s.SwapForeignPassword(ctx, "alice", "", "x"); return err },
 			"setmark":   func() error { return s.SetForeignPassword(ctx, "alice", "x") },
 		} {
 			assert.ErrorIs(t, call(), tenant.ErrMissing, name)
@@ -292,6 +294,37 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 		got, err = s.ForeignPassword(a, "bob")
 		require.NoError(t, err)
 		assert.Empty(t, got)
+		for _, tc := range []struct {
+			user, was, mark string
+			done            bool
+		}{{"alice", "one", "x", false}, {"alice", "", "x", false}, {"alice", "two", "three", true}, {"bob", "x", "y", false},
+			{"bob", "", "one", true}, {"bob", "", "two", false}, {"bob", "one", "two", true}} {
+			before, err := s.ForeignPassword(a, tc.user)
+			require.NoError(t, err)
+			done, err := s.SwapForeignPassword(a, tc.user, tc.was, tc.mark)
+			require.NoError(t, err)
+			assert.Equal(t, tc.done, done, tc)
+			if tc.done {
+				before = tc.mark
+			}
+			got, err = s.ForeignPassword(a, tc.user)
+			require.NoError(t, err)
+			assert.Equal(t, before, got, tc)
+		}
+		// of many at a time, one
+		var won atomic.Int32
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				done, err := s.SwapForeignPassword(a, "alice", "three", fmt.Sprint("by ", i))
+				assert.NoError(t, err)
+				if done {
+					won.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		assert.Equal(t, int32(1), won.Load())
 		got, err = s.ForeignPassword(a, "nobody")
 		require.NoError(t, err)
 		assert.Empty(t, got)

@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/cmd/rportd/usercli"
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 )
 
@@ -221,4 +223,77 @@ func TestNodeSSHKeysInEveryOrganizationOfALogin(t *testing.T) {
 			assert.Empty(t, keysIn(t, d, "a", "alice"))
 		})
 	}
+}
+
+// After a migration that was run without --grant-to, everybody can still sign in, administrators too.
+func TestNodeLoginWithoutTheGrantOfThePasswordMarks(t *testing.T) {
+	d, h := moveFixture(t)
+	function := "EXECUTE ON FUNCTION rport_set_foreign_password(text, text)"
+	d.Owner.MustExec("REVOKE " + function + " FROM PUBLIC, " + pgtest.AppRole)
+	d.Owner.MustExec("UPDATE accounts SET foreign_password = ''") // as from before the migration
+	hers := ownMark(t, d, "alice")
+	alice, earlier := h.loginTo(t, "alice", "a"), h.loginTo(t, "alice", "a")
+	h.login(t, "bob")
+	code, out := h.do(t, http.MethodPost, "/me/organization", alice, map[string]string{"organization": "b"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	there := out["data"].(map[string]any)["token"].(string)
+	code, out = h.do(t, http.MethodPut, "/users/alice", h.login(t, "bob"), map[string]any{"groups": []string{"Viewers"}})
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+
+	d.Owner.MustExec("GRANT " + function + " TO " + pgtest.AppRole)
+	d.Owner.MustExec("UPDATE accounts SET foreign_password = $1 WHERE username = 'alice'", hers) // from before those logins
+	plain := map[string]any{"name": "plain", "generate": true}
+	for _, s := range []string{alice, there, earlier} {
+		code, out = h.do(t, http.MethodPost, "/me/ssh-keys", s, plain)
+		assert.Equal(t, http.StatusForbidden, code, out["_raw"])
+	}
+	code, out = h.do(t, http.MethodPost, "/me/ssh-keys", h.loginTo(t, "alice", "a"), plain)
+	assert.Equal(t, http.StatusCreated, code, out["_raw"])
+}
+
+func ownMark(t *testing.T, d *pgtest.DB, user string) string {
+	t.Helper()
+	u := &users.User{Username: user}
+	require.NoError(t, d.Owner.QueryRow("SELECT password, two_fa_send_to, totp_secret FROM accounts WHERE username = $1", user).Scan(&u.Password, &u.TwoFASendTo, &u.TotP))
+	return sshkeys.OwnPasswordMark(u)
+}
+
+// The person is told how many keys a password change deletes in the other organizations.
+func TestNodeSSHKeysThatAPasswordChangeDeletesElsewhere(t *testing.T) {
+	d, h := moveFixture(t)
+	first := h.ownPassword(t, "alice", "b", "a password of her own")
+	add := func(s, name, passphrase string, all bool) {
+		t.Helper()
+		code, out := h.do(t, http.MethodPost, "/me/ssh-keys", s, map[string]any{"name": name, "generate": true, "passphrase": passphrase, "all_organizations": all})
+		require.Equal(t, http.StatusCreated, code, out["_raw"])
+	}
+	elsewhere := func(s string) any {
+		t.Helper()
+		code, out := h.do(t, http.MethodGet, "/me/ssh-keys", s, nil)
+		require.Equal(t, http.StatusOK, code, out["_raw"])
+		meta, _ := out["meta"].(map[string]any)
+		assert.NotContains(t, out["_raw"], "only there")
+		return meta["ends_with_password_change_elsewhere"]
+	}
+	signIn := func(password string) string {
+		t.Helper()
+		code, out := h.do(t, http.MethodPost, "/login?organization=a", "", map[string]string{"username": "alice", "password": password})
+		require.Equal(t, http.StatusOK, code, out["_raw"])
+		return out["data"].(map[string]any)["token"].(string)
+	}
+	add(first, "only there", "", false)
+	add(first, "only there, locked", "long enough", false)
+	d.Owner.MustExec("UPDATE tenants SET status = 'suspended' WHERE id = 'b'")
+
+	s := signIn("a password of her own")
+	assert.EqualValues(t, 1, elsewhere(s))
+	require.Len(t, keysIn(t, d, "b", "alice"), 2, "nothing is deleted by asking")
+	code, out := h.do(t, http.MethodPut, "/me", s, map[string]any{"password": "another password of hers", "old_password": "a password of her own"})
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	assert.Nil(t, elsewhere(s), "they are useless already")
+
+	add(s, "plain", "", true)
+	require.Len(t, keysIn(t, d, "c", "alice"), 1)
+	assert.Nil(t, elsewhere(s), "it chose the password")
+	assert.EqualValues(t, 1, elsewhere(signIn("another password of hers")), "the one in c")
 }

@@ -309,3 +309,19 @@ func (s *SQLiteStore) SetForeignPassword(ctx context.Context, username, mark str
 	return s.exec(ctx, "save password mark", `INSERT INTO user_foreign_passwords (tenant_id, username, mark) VALUES (?, ?, ?)
 		ON CONFLICT (tenant_id, username) DO UPDATE SET mark = excluded.mark`, tid, username, mark)
 }
+
+func (s *SQLiteStore) SwapForeignPassword(ctx context.Context, username, was, mark string) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := sqlite.WithRetryWhenBusy(func() (int64, error) {
+		if was == "" {
+			return affected(s.db.ExecContext(ctx, `INSERT INTO user_foreign_passwords (tenant_id, username, mark) VALUES (?, ?, ?)
+				ON CONFLICT (tenant_id, username) DO UPDATE SET mark = excluded.mark WHERE mark = ''`, tid, username, mark))
+		}
+		return affected(s.db.ExecContext(ctx, "UPDATE user_foreign_passwords SET mark = ? WHERE tenant_id = ? AND username = ? AND mark = ?",
+			mark, tid, username, was))
+	}, "swap password mark", s.log)
+	return n > 0, err
+}
