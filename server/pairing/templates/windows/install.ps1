@@ -27,31 +27,77 @@ rm .\rport-update.ps1 -Force
     exit
 }
 
+# One test of the connection to the server: '' if it is reachable, otherwise the reason. Any HTTP answer below
+# 500 will do. Without one, a TCP connection will: the client may get through where Windows can't (for example
+# TLS 1.3 on an older Windows, or a certificate Windows doesn't know).
+function Test-ServerConnection
+{
+    Param([string]$Url)
+    try
+    {
+        $null = Invoke-WebRequest -UseBasicParsing -Uri $Url -Method Head -TimeoutSec 5
+        return ''
+    }
+    catch
+    {
+        $reason = $_.Exception.Message
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode)
+        {
+            if ([int]$_.Exception.Response.StatusCode -lt 500)
+            {
+                return ''
+            }
+            return $reason
+        }
+    }
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try
+    {
+        $uri = [Uri]$Url
+        $connecting = $tcp.BeginConnect($uri.DnsSafeHost, $uri.Port, $null, $null)
+        if ($connecting.AsyncWaitHandle.WaitOne(5000) -and $tcp.Connected)
+        {
+            return ''
+        }
+    }
+    catch
+    {
+        $reason = $_.Exception.Message
+    }
+    finally
+    {
+        $tcp.Close()
+    }
+    return $reason
+}
+
 # Test the connection to the RPort server first
-$test_response = $null
-try
+Enable-ModernTls
+for ($try = 1; $try -le 4; $try++)
 {
-    $test_response = (Invoke-WebRequest -Uri $connect_url -Method Head -TimeoutSec 2).BaseResponse
-}
-catch
-{
-    $status = [int]$_.Exception.Response.StatusCode
-    if ($status -lt 500)
+    $connectionError = Test-ServerConnection -Url $connect_url
+    if (-not $connectionError)
     {
-        Write-Output "* Testing connection to $( $connect_url ) has succeeded."
+        break
     }
-    else
+    if ($try -lt 4)
     {
-        $fc = $host.UI.RawUI.ForegroundColor
-        $host.UI.RawUI.ForegroundColor = "red"
-        $test_response
-        Write-Output "# Testing connection to $( $connect_url ) has failed."
-        $_.Exception.Message
-        $host.UI.RawUI.ForegroundColor = $fc
-        exit 1
+        Write-Output ": No connection to $( $connect_url ) yet ($connectionError); trying again."
+        Start-Sleep -Seconds (2 * $try)
     }
 }
-# Download the package from GitHub
+if ($connectionError)
+{
+    $host.UI.WriteErrorLine("# Testing connection to $( $connect_url ) has failed.")
+    $host.UI.WriteErrorLine($connectionError)
+    $host.UI.WriteErrorLine("# Check the internet connection, firewall rules and proxies, then run this installer again.")
+    exit 1
+}
+Write-Output "* Testing connection to $( $connect_url ) has succeeded."
+
+# Somebody waits for the installer: spend less time on failed downloads than an update does.
+$RetrySeconds = 45
+# Download the package from the downloads site
 $downloadFile = Invoke-Download -pkgUrl $pkgUrl
 Write-Information "* Download finished and stored to $( $downloadFile )."
 # Install

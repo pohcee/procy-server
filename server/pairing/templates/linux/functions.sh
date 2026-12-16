@@ -39,23 +39,130 @@ require_download_base() {
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  latest_rport_version
-#   DESCRIPTION:  Print the version published in ${RPORT_DOWNLOAD_BASE}/rport/<release>/VERSION
+#   DESCRIPTION:  Set LATEST_VERSION to the version published in ${RPORT_DOWNLOAD_BASE}/rport/<release>/VERSION.
+#                 Not for use in $(...): download counts the time lost to failed tries in a variable.
 #----------------------------------------------------------------------------------------------------------------------
 latest_rport_version() {
-    require_download_base
-    fetch_url "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/VERSION" | tr -d '[:space:]'
+    LATEST_VERSION=""
+    VERSION_FILE=$(mktemp)
+    if download "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/VERSION" "$VERSION_FILE"; then
+        LATEST_VERSION=$(tr -d '[:space:]' <"$VERSION_FILE")
+        [ -n "$LATEST_VERSION" ] || DOWNLOAD_ERROR="the file is empty"
+    fi
+    rm -f "$VERSION_FILE"
+    [ -n "$LATEST_VERSION" ]
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
-#          NAME:  fetch_url
-#   DESCRIPTION:  Print a URL's content to stdout with curl or wget; fails on HTTP errors
+#          NAME:  download
+#   DESCRIPTION:  Download a URL to a file with curl or wget. Network errors and temporary server errors are tried
+#                 again, with growing random pauses, because many devices may run this in the same second.
+#                 Failed tries and pauses may take DOWNLOAD_RETRY_SECS seconds in one run of the script, all
+#                 downloads together; after that, the next failure is final. Always to a file, never to a pipe:
+#                 the start of a broken transfer would stay in front of the next try.
+#    PARAMETERS:  1) URL  2) file  3) optional user:password for HTTP basic authentication
+#       RETURNS:  0 if the file is complete, 1 otherwise: then the file is gone, DOWNLOAD_ERROR says why and
+#                 DOWNLOAD_HTTP_CODE is the HTTP status (000 if there was no answer)
 #----------------------------------------------------------------------------------------------------------------------
-fetch_url() {
+DOWNLOAD_RETRY_SECS=${DOWNLOAD_RETRY_SECS:-100}
+DOWNLOAD_LOST_SECS=0
+download() {
+    dl_try=1
+    dl_pause=2
+    while :; do
+        dl_start=$(date +%s)
+        if download_once "$@"; then
+            return 0
+        fi
+        dl_lost=$(($(date +%s) - dl_start))
+        # the clock may have been set back
+        [ "$dl_lost" -ge 0 ] || dl_lost=0
+        DOWNLOAD_LOST_SECS=$((DOWNLOAD_LOST_SECS + dl_lost))
+        if [ "$DOWNLOAD_TRANSIENT" -eq 0 ] || [ "$dl_try" -ge 8 ] ||
+            [ $((DOWNLOAD_LOST_SECS + dl_pause)) -ge "$DOWNLOAD_RETRY_SECS" ]; then
+            rm -f "$2"
+            return 1
+        fi
+        # Emptied, not removed: in /tmp, somebody else could take the name during the pause.
+        : >"$2"
+        # half to all of dl_pause, in hundredths of a second
+        dl_wait=$((dl_pause * 50 + $(random_number) % (dl_pause * 50 + 1)))
+        dl_wait=$(printf '%d.%02d' $((dl_wait / 100)) $((dl_wait % 100)))
+        throw_warning "Download of $1 failed (${DOWNLOAD_ERROR}); trying again in ${dl_wait}s." >&2
+        # not every sleep takes fractions
+        sleep "$dl_wait" 2>/dev/null || sleep "$dl_pause"
+        DOWNLOAD_LOST_SECS=$((DOWNLOAD_LOST_SECS + dl_pause))
+        dl_try=$((dl_try + 1))
+        [ "$dl_pause" -ge 16 ] || dl_pause=$((dl_pause * 2))
+    done
+}
+
+# One try of download. Sets DOWNLOAD_ERROR, DOWNLOAD_HTTP_CODE and DOWNLOAD_TRANSIENT (1 = trying again may help).
+download_once() {
+    DOWNLOAD_ERROR=""
+    DOWNLOAD_HTTP_CODE=000
+    DOWNLOAD_TRANSIENT=0
+    dl_rc=0
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$1"
+        # A slow transfer may take its time, but not one that stands still for 30 seconds.
+        dl_out=$(curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 ${3:+-u "$3"} \
+            -w '\nhttp_code=%{http_code}\n' -o "$2" "$1" 2>&1) || dl_rc=$?
+        [ "$dl_rc" -eq 0 ] && return 0
+        DOWNLOAD_HTTP_CODE=$(printf '%s\n' "$dl_out" | sed -n 's/^http_code=//p' | tail -n 1)
+        # only this line: after a certificate error, curl explains a lot more
+        DOWNLOAD_ERROR=$(printf '%s\n' "$dl_out" | grep '^curl: (' | tail -n 1)
+        case "$dl_rc" in
+        5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) DOWNLOAD_TRANSIENT=1 ;;
+        22) is_transient_http_code "$DOWNLOAD_HTTP_CODE" && DOWNLOAD_TRANSIENT=1 ;;
+        esac
+    elif command -v wget >/dev/null 2>&1; then
+        if [ -n "${3:-}" ]; then
+            DOWNLOAD_ERROR="a download with a user name and password needs curl"
+            return 1
+        fi
+        # -t 1: no retries of its own (busybox wget has none and ignores it). Messages go to a file: busybox's TLS
+        # helper can outlive wget and would keep a pipe open.
+        dl_log=$(mktemp)
+        wget -nv -S -t 1 -T 30 -O "$2" "$1" >"$dl_log" 2>&1 || dl_rc=$?
+        dl_out=$(cat "$dl_log")
+        rm -f "$dl_log"
+        [ "$dl_rc" -eq 0 ] && return 0
+        dl_code=$(printf '%s\n' "$dl_out" | sed -n 's/.*HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' | tail -n 1)
+        DOWNLOAD_HTTP_CODE=${dl_code:-000}
+        DOWNLOAD_ERROR=$(printf '%s\n' "$dl_out" | grep . | grep -v '^  ' | tail -n 1)
+        # wget has few exit codes (busybox: only 1), so look at the answer and the message.
+        case "$DOWNLOAD_HTTP_CODE" in
+        000 | 2??)
+            if [ "$dl_rc" -ne 3 ] && [ "$dl_rc" -ne 5 ] &&
+                ! printf '%s\n' "$dl_out" | grep -qi -e certificate -e 'no space left'; then
+                DOWNLOAD_TRANSIENT=1
+            fi
+            ;;
+        *) is_transient_http_code "$DOWNLOAD_HTTP_CODE" && DOWNLOAD_TRANSIENT=1 ;;
+        esac
     else
-        wget -qO- "$1"
+        DOWNLOAD_ERROR="no download tool found, install curl or wget"
+        return 1
     fi
+    [ -n "$DOWNLOAD_ERROR" ] || DOWNLOAD_ERROR="exit code $dl_rc"
+    return 1
+}
+
+# HTTP answers that may be different a moment later. Not 429: asking again makes that worse.
+is_transient_http_code() {
+    case "$1" in
+    408 | 500 | 502 | 503 | 504) return 0 ;;
+    esac
+    return 1
+}
+
+# A random number from 0 to 65535. Not seeded by the clock: many devices run this in the same second.
+random_number() {
+    rnd=$(od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ')
+    case "$rnd" in
+    '' | *[!0-9]*) rnd=$(echo "$$ $(hostname 2>/dev/null) $(cat /proc/sys/kernel/random/uuid 2>/dev/null)" | cksum | cut -d ' ' -f 1) ;;
+    esac
+    echo $((rnd % 65536))
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -76,13 +183,25 @@ verify_rport_download() {
         throw_warning "sha256sum not found; skipping the checksum check of $2."
         return 0
     fi
-    EXPECTED=$(fetch_url "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/SHA256SUMS" | awk -v f="$2" '$2 == f || $2 == "*" f {print $1}')
+    SUMS_FILE=$(mktemp)
+    if ! download "${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/SHA256SUMS" "$SUMS_FILE"; then
+        if [ "$DOWNLOAD_HTTP_CODE" = 404 ]; then
+            throw_fatal "No checksum published for $2: there is no ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/SHA256SUMS."
+        else
+            throw_fatal "Could not fetch ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/SHA256SUMS to check $2: $DOWNLOAD_ERROR"
+        fi
+        return 1
+    fi
+    EXPECTED=$(awk -v f="$2" '$2 == f || $2 == "*" f {print $1}' "$SUMS_FILE")
+    rm -f "$SUMS_FILE"
     if [ -z "$EXPECTED" ]; then
         throw_fatal "No checksum published for $2."
+        return 1
     fi
     ACTUAL=$(sha256sum "$1" | awk '{print $1}')
     if [ "$EXPECTED" != "$ACTUAL" ]; then
         throw_fatal "Checksum mismatch for $2 (expected $EXPECTED, got $ACTUAL)."
+        return 1
     fi
     throw_info "Checksum of $2 verified."
 }
@@ -325,8 +444,8 @@ install_tacoscript() {
   require_download_base
   TACO_URL="${RPORT_DOWNLOAD_BASE}/tacoscript/${RELEASE}/tacoscript_linux_${ARCH}.tar.gz"
   TACO_TMP=$(mktemp -d)
-  if ! curl -fLSs "${TACO_URL}" -o "${TACO_TMP}/tacoscript.tar.gz"; then
-    throw_warning "Tacoscript is not available from ${TACO_URL}. Skipping."
+  if ! download "${TACO_URL}" "${TACO_TMP}/tacoscript.tar.gz"; then
+    throw_warning "Tacoscript is not available from ${TACO_URL} (${DOWNLOAD_ERROR}). Skipping."
     rm -rf "${TACO_TMP}"
     return 0
   fi
@@ -612,16 +731,19 @@ validate_pkg_url() {
 download_pkg_url() {
     DL_AUTH=""
     if [ -n "$RPORT_INSTALLER_DL_USERNAME" ] && [ -n "$RPORT_INSTALLER_DL_PASSWORD" ]; then
-        DL_AUTH="-u ${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
+        DL_AUTH="${RPORT_INSTALLER_DL_USERNAME}:${RPORT_INSTALLER_DL_PASSWORD}"
         throw_info "Download will use HTTP basic authentication"
     fi
     throw_info "Downloading from ${PKG_URL} ..."
     PKG_DOWNLOAD=$(mktemp)
-    # shellcheck disable=SC2086
-    curl -LSs "${PKG_URL}" ${DL_AUTH} >${PKG_DOWNLOAD}
+    if ! download "${PKG_URL}" "${PKG_DOWNLOAD}" "${DL_AUTH}"; then
+        throw_fatal "Download of ${PKG_URL} failed: ${DOWNLOAD_ERROR}"
+        return 1
+    fi
     if [ -n "$(find "${PKG_DOWNLOAD}" -empty)" ]; then
         rm -f "${PKG_DOWNLOAD}"
-        throw_fatal "Download to ${PKG_DOWNLOAD} failed"
+        throw_fatal "Download of ${PKG_URL} failed: the file is empty"
+        return 1
     fi
     throw_info "Download to ${PKG_DOWNLOAD} completed"
 }
@@ -660,7 +782,7 @@ install_from_rpm_download() {
 abort_on_rport_subprocess() {
     if is_rport_subprocess; then
         throw_hint "Execute the rport update in a process decoupled from its parent, e.g."
-        throw_hint "  nohup sh -c \"curl -s ${RPORT_PAIRING_URL}/update|sh\" >/tmp/rport-update.log 2>&1 &"
+        throw_hint "  nohup sh -c \"curl -fsSL ${RPORT_PAIRING_URL}/update -o rport-update.sh && sh rport-update.sh\" >/tmp/rport-update.log 2>&1 &"
         throw_fatal "You cannot update rport from an rport subprocess."
     fi
 }

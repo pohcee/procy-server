@@ -81,11 +81,21 @@ shows "Updated with Procy _version_"). Click **Duplicate** to make your own edit
 waits up to 10 minutes for automatic updates that are already running, respects package holds and keeps local
 configuration files. An `apt-get update` that has held the package lists lock for over an hour is taken as hung and
 stopped. When the mirror no longer has some packages (404, common once an OS release is out of support), the run
-refreshes the package lists, tries once more and then fails with that reason: upgrade the OS. A
+refreshes the package lists, tries once more and then fails with that reason: upgrade the OS. When the package
+lists can't be refreshed because of a network or server problem, the run waits 30 to 90 seconds and tries again, up to 3
+times in all. Then it fails, or, if apt could refresh at least some of the lists, installs what those offer and says
+so in the result. A
 host that runs the Procy server is never restarted automatically. The result is written to
 `/var/lib/procy-os-updates/last.json` on the device.
+On Windows, searching for updates and downloading them are also tried up to 3 times after a network or server error.
+Installing is never repeated after such an error, on any system.
 When the run ends, the server asks the device to report its OS update status again, so the device list
 shows the result without waiting for the client's next check.
+
+**Client update** and **Switch server** first download the client update script. If the connection fails or the server
+answers with a temporary error, they try again for up to 75 seconds, with growing random pauses; the output says so.
+The update script does the same for the client package (see
+[Updating clients](/docs/devices/client-pairing/#updating-clients)).
 
 **Restart** schedules the restart 1 minute out, so the run reports back first. Run it on the devices that show
 **Reboot pending**: on the Devices page, filter by **Reboot pending**, select them and click **Restart**. A host that

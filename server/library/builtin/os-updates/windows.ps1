@@ -3,6 +3,7 @@
 # automatic updates and WSUS: it waits while another update install is running. Skipped: driver updates,
 # optional (preview) updates, feature upgrades to a new Windows version and updates that need someone at the screen.
 # Large cumulative updates that need a second download (0x8024200D) are downloaded and installed once more.
+# Searching and downloading are tried up to 3 times after a network or server error. Installing is not.
 # Restart: when an update needs one, the machine restarts 2 minutes after this script reports. Set
 # $Reboot = 'never' below to skip restarts.
 # Result: C:\ProgramData\Procy\os-updates\last.json
@@ -43,6 +44,90 @@ function Test-RebootPending {
   return $false
 }
 
+# Errors that may be gone a moment later, see "Windows Update error codes by component" and "Error Messages
+# (Winhttp.h)" in the Microsoft documentation. Not in the list: refusals (401, 403, 404, 407) and certificates.
+$networkErrors = @(
+  '80072EE2', # ERROR_WINHTTP_TIMEOUT (12002)
+  '80072EE7', # ERROR_WINHTTP_NAME_NOT_RESOLVED (12007)
+  '80072EFD', # ERROR_WINHTTP_CANNOT_CONNECT (12029)
+  '80072EFE', # ERROR_WINHTTP_CONNECTION_ERROR (12030)
+  '8024001F', # WU_E_NO_CONNECTION
+  '80240021', # WU_E_TIME_OUT
+  '80244004', # WU_E_PT_SOAPCLIENT_CONNECT
+  '80244005', # WU_E_PT_SOAPCLIENT_SEND
+  '80244009', # WU_E_PT_SOAPCLIENT_READ
+  '8024401C', # WU_E_PT_HTTP_STATUS_REQUEST_TIMEOUT (408)
+  '8024401F', # WU_E_PT_HTTP_STATUS_SERVER_ERROR (500)
+  '80244021', # WU_E_PT_HTTP_STATUS_BAD_GATEWAY (502)
+  '80244022', # WU_E_PT_HTTP_STATUS_SERVICE_UNAVAIL (503)
+  '80244023', # WU_E_PT_HTTP_STATUS_GATEWAY_TIMEOUT
+  '8024402C', # WU_E_PT_WINHTTP_NAME_NOT_RESOLVED
+  '80246005'  # WU_E_DM_NONETWORK
+)
+
+# The code of the first of these errors in an exception, '' if there is none.
+function Get-NetworkError($Exception) {
+  for ($e = $Exception; $e; $e = $e.InnerException) {
+    $code = '{0:X8}' -f $e.HResult
+    if ($networkErrors -contains $code) {
+      return $code
+    }
+  }
+  return ''
+}
+
+# Waits before try number $Try + 1: 4 to 8, then 8 to 16 seconds. Random (from a new GUID, not from the
+# clock), because many devices may run this in the same second.
+function Wait-BeforeRetry([string]$What, [string]$Code, [int]$Try) {
+  $seconds = 4 * $Try * (1 + [BitConverter]::ToUInt16([Guid]::NewGuid().ToByteArray(), 0) / 65535)
+  Write-Log "$What failed (0x$Code), trying again in $( [int]$seconds )s"
+  Start-Sleep -Milliseconds ([int]($seconds * 1000))
+}
+
+# No new try of a search or download after it has taken this long (a try can take minutes to fail).
+$retryLimitSec = 600
+
+# Downloads $Updates; those that fail with a network or server error are tried again. Leaves the last result
+# in $script:dl.
+function Invoke-UpdateDownload($Downloader, $Updates) {
+  $script:dl = $null
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  for ($try = 1; $true; $try++) {
+    $Downloader.Updates = $Updates
+    $code = ''
+    $failed = New-Object -ComObject Microsoft.Update.UpdateColl
+    $last = $try -ge 3 -or $watch.Elapsed.TotalSeconds -ge $retryLimitSec
+    try {
+      $script:dl = $Downloader.Download()
+      for ($i = 0; $i -lt $Updates.Count; $i++) {
+        $r = $script:dl.GetUpdateResult($i)
+        $c = '{0:X8}' -f $r.HResult
+        if ($r.ResultCode -ne 2 -and $r.ResultCode -ne 3 -and $networkErrors -contains $c) {
+          $code = $c
+          $null = $failed.Add($Updates.Item($i))
+        }
+      }
+    } catch {
+      $code = Get-NetworkError $_.Exception
+      $failed = $Updates
+      if (-not $code -or $last) {
+        if ($script:dl) {
+          # an earlier try downloaded the others: install those
+          Write-Log "downloading again failed: $( $_.Exception.Message )"
+          break
+        }
+        throw
+      }
+    }
+    if (-not $code -or $last) {
+      break
+    }
+    Wait-BeforeRetry "downloading $( $failed.Count ) update(s)" $code $try
+    $Updates = $failed
+  }
+  Write-Log "download $( $hr[[int]$script:dl.ResultCode] )"
+}
+
 $hr = @{ 0 = 'not started'; 1 = 'in progress'; 2 = 'succeeded'; 3 = 'succeeded with errors'; 4 = 'failed'; 5 = 'aborted' }
 
 try {
@@ -71,7 +156,19 @@ try {
 
   Write-Log 'searching for updates'
   $searcher = $session.CreateUpdateSearcher()
-  $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  for ($try = 1; $true; $try++) {
+    try {
+      $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+      break
+    } catch {
+      $code = Get-NetworkError $_.Exception
+      if (-not $code -or $try -ge 3 -or $watch.Elapsed.TotalSeconds -ge $retryLimitSec) {
+        throw
+      }
+      Wait-BeforeRetry 'searching' $code $try
+    }
+  }
   $todo = New-Object -ComObject Microsoft.Update.UpdateColl
   foreach ($u in $found.Updates) {
     $cats = @($u.Categories | ForEach-Object { $_.Name })
@@ -97,9 +194,7 @@ try {
   if ($count -gt 0) {
     Write-Log 'downloading'
     $downloader = $session.CreateUpdateDownloader()
-    $downloader.Updates = $todo
-    $dl = $downloader.Download()
-    Write-Log "download $( $hr[[int]$dl.ResultCode] )"
+    Invoke-UpdateDownload $downloader $todo
 
     $ready = New-Object -ComObject Microsoft.Update.UpdateColl
     foreach ($u in $todo) {
@@ -135,10 +230,8 @@ try {
       $needReboot = $needReboot -or [bool]$res.RebootRequired
       $ready = $retry
       if ($ready.Count -gt 0) {
-        $downloader.Updates = $ready
         $downloader.IsForced = $true
-        $dl = $downloader.Download()
-        Write-Log "download $( $hr[[int]$dl.ResultCode] )"
+        Invoke-UpdateDownload $downloader $ready
       }
     }
     if ($updated -eq 0) {
