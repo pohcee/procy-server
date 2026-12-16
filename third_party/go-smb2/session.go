@@ -261,6 +261,13 @@ func sessionSetup(ctx context.Context, conn *conn, i Initiator) (*session, error
 	}
 	s.sessionFlags = r.SessionFlags()
 
+	// The server's own wish says nothing: whoever is in the middle can remove it.
+	if s.canEncrypt() {
+		s.sessionFlags |= smb2.SMB2_SESSION_FLAG_ENCRYPT_DATA
+	} else if s.sessionFlags&smb2.SMB2_SESSION_FLAG_ENCRYPT_DATA != 0 {
+		return nil, &InvalidResponseError{"the server wants encryption without having agreed to a cipher"}
+	}
+
 	// now, allow access from receiver
 	s.useSession.Store(true)
 
@@ -281,6 +288,14 @@ type session struct {
 	encryptBuf []byte // reusable ciphertext buffer; safe because conn.m serializes access
 
 	// applicationKey []byte
+}
+
+// canEncrypt reports whether the server has agreed to encryption, and there are keys for it.
+func (s *session) canEncrypt() bool {
+	if s.encrypter == nil || s.decrypter == nil {
+		return false
+	}
+	return s.dialect == smb2.SMB311 || s.capabilities&smb2.SMB2_GLOBAL_CAP_ENCRYPTION != 0
 }
 
 func (s *session) logoff(ctx context.Context) error {

@@ -2490,3 +2490,13 @@ var _ fs.DirEntry = &DirEntryPlus{}
 func (d *DirEntryPlus) Type() os.FileMode          { return d.FileInfo.Mode().Type() }
 func (d *DirEntryPlus) Info() (os.FileInfo, error) { return d.FileInfo, nil }
 func (d *DirEntryPlus) Name() string               { return d.FileInfo.Name() }
+
+// Encrypted reports whether everything that is sent and received in the session is encrypted.
+func (c *Session) Encrypted() bool {
+	return c.s.sessionFlags&smb2.SMB2_SESSION_FLAG_ENCRYPT_DATA != 0
+}
+
+// Encrypted reports whether everything that is sent and received for the share is encrypted.
+func (fs *Share) Encrypted() bool {
+	return fs.sessionFlags&smb2.SMB2_SESSION_FLAG_ENCRYPT_DATA != 0 || fs.shareFlags&smb2.SMB2_SHAREFLAG_ENCRYPT_DATA != 0
+}

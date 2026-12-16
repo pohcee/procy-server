@@ -231,16 +231,16 @@ func (c *connection) send(pkt []byte) error {
 }
 
 func (c *connection) encrypt(pkt []byte) []byte {
-	out := make([]byte, 52, 52+len(pkt)+16)
+	out := make([]byte, 52)
 	t := smb2.TransformCodec(out)
 	t.SetProtocolId()
 	_, _ = rand.Read(t.Nonce(c.encrypter.NonceSize()))
 	t.SetOriginalMessageSize(uint32(len(pkt)))
 	t.SetFlags(smb2.Encrypted)
 	t.SetSessionId(sessionID)
-	out = c.encrypter.Seal(out, t.Nonce(c.encrypter.NonceSize()), pkt, t.AssociatedData())
-	t.SetSignature(out[len(out)-16:])
-	return out[:len(out)-16]
+	sealed := c.encrypter.Seal(nil, t.Nonce(c.encrypter.NonceSize()), pkt, t.AssociatedData())
+	t.SetSignature(sealed[len(pkt):])
+	return append(out, sealed[:len(pkt)]...)
 }
 
 // Encode returns an answer as Handle wants it.
