@@ -169,7 +169,7 @@ type targetInfoEncoder struct {
 
 func newTargetInfoEncoder(info, spn []byte) *targetInfoEncoder {
 	infoMap, ok := parseAvPairs(info)
-	if !ok {
+	if flags, has := infoMap[MsvAvFlags]; !ok || has && len(flags) != 4 {
 		return nil
 	}
 	return &targetInfoEncoder{

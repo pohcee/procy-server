@@ -259,3 +259,14 @@ func TestClientServer(t *testing.T) {
 		})
 	}
 }
+
+// A server can send flags that are too short.
+func TestShortFlags(t *testing.T) {
+	for _, n := range []byte{0, 1, 3} {
+		info := append([]byte{MsvAvFlags, 0, n, 0}, make([]byte, n)...)
+		if e := newTargetInfoEncoder(append(info, 0, 0, 0, 0), nil); e != nil {
+			e.encode(make([]byte, e.size()))
+			t.Errorf("flags of %d bytes", n)
+		}
+	}
+}

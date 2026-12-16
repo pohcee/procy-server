@@ -24,6 +24,10 @@ const (
 	clientMaxSymlinkDepth = 8
 )
 
+const (
+	minPayloadSize = 4096 // MS-SMB2 3.2.5.2
+)
+
 // Mapping strategies that can be used when a reserved character is encountered
 // in a file name.
 type MapChars int

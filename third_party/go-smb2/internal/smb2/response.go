@@ -478,9 +478,8 @@ func (r NegotiateResponseDecoder) SecurityBuffer() []byte {
 	if off < 64+64 {
 		return nil
 	}
-	off -= 64
-	len := r.SecurityBufferLength()
-	return r[off : off+len]
+	b := r[off-64:] // not off+length, which can be too large for their type
+	return b[:r.SecurityBufferLength()]
 }
 
 // From SMB311
@@ -584,9 +583,8 @@ func (r SessionSetupResponseDecoder) SecurityBuffer() []byte {
 	if off < 8+64 {
 		return nil
 	}
-	off -= 64
-	len := r.SecurityBufferLength()
-	return r[off : off+len]
+	b := r[off-64:] // not off+length, which can be too large for their type
+	return b[:r.SecurityBufferLength()]
 }
 
 // ----------------------------------------------------------------------------

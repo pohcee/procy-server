@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -131,14 +132,17 @@ retry:
 		return nil, &InvalidResponseError{"broken negotiate response format"}
 	}
 
-	if r.DialectRevision() == smb2.SMB2 {
+	if r.DialectRevision() == smb2.SMB2 && n.SpecifiedDialect == smb2.UnknownSMB {
 		n.SpecifiedDialect = smb2.SMB210
 
 		goto retry
 	}
 
-	if n.SpecifiedDialect != smb2.UnknownSMB && n.SpecifiedDialect != r.DialectRevision() {
+	if !slices.Contains(req.Dialects, r.DialectRevision()) {
 		return nil, &InvalidResponseError{"unexpected dialect returned"}
+	}
+	if min(r.MaxTransactSize(), r.MaxReadSize(), r.MaxWriteSize()) < minPayloadSize {
+		return nil, &InvalidResponseError{"the server takes less at a time than any server must"}
 	}
 
 	conn.requireSigning = n.RequireMessageSigning || r.SecurityMode()&smb2.SMB2_NEGOTIATE_SIGNING_REQUIRED != 0
@@ -346,6 +350,7 @@ type conn struct {
 	// clientGuid        [16]byte
 
 	useSession atomic.Bool
+	compounds  atomic.Bool // several requests were sent as one, and so will be their answers
 }
 
 func (conn *conn) borrowCredits(ctx context.Context, payloadSize int) (creditCharge uint16, grantedPayloadSize int, err error) {
@@ -515,6 +520,7 @@ func (conn *conn) sendCompound(ctx context.Context, entries []compoundEntry) ([]
 	}
 
 	n := len(entries)
+	conn.compounds.Store(true)
 
 	// Reuse retained sizes buffer.
 	if cap(conn.compoundSizes) < n {
@@ -818,6 +824,17 @@ func (conn *conn) runSender() {
 	}
 }
 
+// maxAnswer is how long an answer may be. Memory is made for it before it has come, and before anybody has signed in.
+func (conn *conn) maxAnswer() int {
+	switch {
+	case !conn.useSession.Load():
+		return 64 << 10
+	case conn.compounds.Load():
+		return maxDirectTCPSize
+	}
+	return winMaxPayloadSize + 64<<10
+}
+
 func (conn *conn) runReceiver() {
 	var err error
 
@@ -837,6 +854,11 @@ func (conn *conn) runReceiver() {
 		n, e := conn.t.ReadSize()
 		if e != nil {
 			err = &TransportError{e}
+
+			goto exit
+		}
+		if n > conn.maxAnswer() {
+			err = &InvalidResponseError{"an answer is too long"}
 
 			goto exit
 		}

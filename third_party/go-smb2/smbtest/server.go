@@ -86,7 +86,11 @@ type Server struct {
 
 	mu       sync.Mutex
 	requests []Request
+	conn     net.Conn
 }
+
+// Conn returns the server's end of the connection, for Handle and Change.
+func (s *Server) Conn() net.Conn { return s.conn }
 
 // Request is what the client has sent.
 type Request struct {
@@ -164,6 +168,7 @@ func (s *Server) Serve(conn net.Conn) {
 	}
 	c := &connection{Server: s, Conn: conn, ntlm: ntlm.NewServer("NAS")}
 	c.ntlm.AddAccount(s.User, s.Password)
+	s.conn = conn
 	for c.one() == nil {
 	}
 }
