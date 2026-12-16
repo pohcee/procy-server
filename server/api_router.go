@@ -47,7 +47,7 @@ func (al *APIListener) initRouter() {
 	if resolver == nil {
 		resolver = tenant.DefaultResolver{}
 	}
-	r.Use(tenant.Middleware(resolver))
+	r.Use(tenant.Middleware(resolver, func(err error) { al.Errorf("a request got no answer: %v", err) }))
 	r.Use(fileStreams)
 	if al.meter != nil {
 		r.Use(meterResponses(al.meter))

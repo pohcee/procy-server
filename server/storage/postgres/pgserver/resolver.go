@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -59,7 +60,7 @@ func NewResolver(db *sqlx.DB, jwtSecret string) *Resolver {
 	return &Resolver{db: db, jwtSecret: jwtSecret}
 }
 
-// Resolve implements tenant.Resolver. It returns an error only when the database can't be read.
+// Resolve implements tenant.Resolver. It returns an error only when the database can't be read, also not a little later.
 func (r *Resolver) Resolve(req *http.Request) (tenant.ID, error) {
 	if tok := req.URL.Query().Get(webSocketAccessTokenParam); tok != "" {
 		return r.fromToken(req, tok)
@@ -101,7 +102,7 @@ func (r *Resolver) fromToken(req *http.Request, tok string) (tenant.ID, error) {
 // fromAPIToken finds the active tenant of the API token prefix of username; found is false when there is none.
 func (r *Resolver) fromAPIToken(req *http.Request, username, prefix string) (_ tenant.ID, found bool, _ error) {
 	var id string
-	err := r.db.GetContext(req.Context(), &id,
+	err := r.get(req, &id,
 		`SELECT k.tenant_id FROM api_token_logins k JOIN tenants t ON t.id = k.tenant_id
 		 WHERE k.username = $1 AND k.prefix = $2 AND t.status = 'active' ORDER BY k.tenant_id LIMIT 1`, username, prefix)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -119,7 +120,7 @@ func (r *Resolver) fromSoleMembership(req *http.Request, username string) (tenan
 		return Unresolved, nil
 	}
 	var ids []string
-	err := r.db.SelectContext(req.Context(), &ids,
+	err := r.sel(req, &ids,
 		`SELECT l.tenant_id FROM user_logins l JOIN tenants t ON t.id = l.tenant_id
 		 WHERE l.username = $1 AND t.status = 'active' ORDER BY l.tenant_id LIMIT 2`, username)
 	if err != nil {
@@ -138,7 +139,7 @@ func (r *Resolver) fromUsername(req *http.Request, username, org string) (tenant
 		return Unresolved, nil
 	}
 	var id string
-	err := r.db.GetContext(req.Context(), &id,
+	err := r.get(req, &id,
 		`SELECT l.tenant_id FROM user_logins l JOIN tenants t ON t.id = l.tenant_id
 		 WHERE l.username = $1 AND t.status = 'active' AND ($2 = '' OR l.tenant_id = $2)
 		 ORDER BY l.tenant_id LIMIT 1`, username, org)
@@ -153,7 +154,7 @@ func (r *Resolver) fromUsername(req *http.Request, username, org string) (tenant
 
 func (r *Resolver) active(req *http.Request, id tenant.ID) (tenant.ID, error) {
 	var status string
-	err := r.db.GetContext(req.Context(), &status, "SELECT status FROM tenants WHERE id = $1", string(id))
+	err := r.get(req, &status, "SELECT status FROM tenants WHERE id = $1", string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Unresolved, nil
 	}
@@ -164,6 +165,15 @@ func (r *Resolver) active(req *http.Request, id tenant.ID) (tenant.ID, error) {
 		return Unresolved, nil
 	}
 	return id, nil
+}
+
+func (r *Resolver) get(req *http.Request, dest any, query string, args ...any) error {
+	return postgres.Repeat(req.Context(), func() error { return r.db.GetContext(req.Context(), dest, query, args...) })
+}
+
+// sel is get for a slice.
+func (r *Resolver) sel(req *http.Request, dest any, query string, args ...any) error {
+	return postgres.Repeat(req.Context(), func() error { return r.db.SelectContext(req.Context(), dest, query, args...) })
 }
 
 func isLogin(req *http.Request) bool { return strings.TrimSuffix(req.URL.Path, "/") == loginPath }

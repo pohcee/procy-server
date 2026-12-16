@@ -1505,7 +1505,7 @@ func TestHandlePostMultiClientWSCommandWithTags(t *testing.T) {
 			assert.NoError(t, err)
 
 			// setup a web socket server running the handler under test
-			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{})(al.wsAuth(http.HandlerFunc(al.handleCommandsWS))))
+			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{}, nil)(al.wsAuth(http.HandlerFunc(al.handleCommandsWS))))
 			defer s.Close()
 
 			// prep the test user auth
@@ -1979,7 +1979,7 @@ func TestHandlePostMultiClientWSScriptWithTags(t *testing.T) {
 			assert.NoError(t, err)
 
 			// setup a web socket server running the handler under test
-			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{})(al.wsAuth(http.HandlerFunc(al.handleScriptsWS))))
+			s := httptest.NewServer(tenant.Middleware(tenant.DefaultResolver{}, nil)(al.wsAuth(http.HandlerFunc(al.handleScriptsWS))))
 			defer s.Close()
 
 			// prep the test user auth
