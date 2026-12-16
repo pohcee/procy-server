@@ -134,7 +134,9 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: specified client does not exist, already terminated ot disconnected
+      description: >-
+        specified client does not exist, already terminated or disconnected. A client that lost its connection less than
+        about 30 seconds ago is waited for first, for up to about 10 seconds
       content:
         application/json:
           schema:
@@ -146,7 +148,9 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '500':
-      description: invalid operation
+      description: >-
+        invalid operation. On a cluster the error can say that it is unknown whether the tunnel was started: the
+        connection to the node holding the client broke before the answer, and the request is not sent again
       content:
         application/json:
           schema:

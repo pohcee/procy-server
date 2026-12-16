@@ -93,6 +93,12 @@ func (d *Local) client(ctx context.Context, clientID string) (*clientdata.Client
 	return client, conn, nil
 }
 
+// Connected returns ErrClientNotConnected when this process doesn't hold the client's connection.
+func (d *Local) Connected(ctx context.Context, clientID string) error {
+	_, _, err := d.client(ctx, clientID)
+	return err
+}
+
 // tunnel returns the client and its tunnel. Closing a tunnel and setting its ACL act on the
 // server's end of the tunnel, so the client needs no connection for them.
 func (d *Local) tunnel(ctx context.Context, clientID, tunnelID string) (*clientdata.Client, *clienttunnel.Tunnel, error) {

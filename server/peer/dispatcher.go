@@ -30,6 +30,8 @@ type Dispatcher struct {
 	client  *Client
 	nodeID  string
 	log     *logger.Logger
+	// grace is how long work waits for a client that was connected a moment ago; tests shorten it
+	grace dispatch.Grace
 
 	mu sync.RWMutex
 	// set by Bind once the server is built
@@ -40,6 +42,8 @@ type Dispatcher struct {
 	// refresh, when set, re-reads a client's record after its tunnels changed on another node
 	refresh func(ctx context.Context, clientID string) error
 	jobs    JobReader
+	// justConnected tells whether it is worth waiting for a client; nil: never
+	justConnected func(ctx context.Context, clientID string) bool
 }
 
 // JobReader reads a stored job (tenant from ctx).
@@ -54,7 +58,7 @@ func NewDispatcher(locator Locator, client *Client, nodeID string, log *logger.L
 	if log == nil {
 		log = logger.NewLogger("peer", logger.LogOutput{}, logger.LogLevelError)
 	}
-	return &Dispatcher{locator: locator, client: client, nodeID: nodeID, log: log}
+	return &Dispatcher{locator: locator, client: client, nodeID: nodeID, log: log, grace: dispatch.DefaultGrace}
 }
 
 // Binding is what the dispatcher needs from the server it works for.
@@ -69,6 +73,9 @@ type Binding struct {
 	Refresh func(ctx context.Context, clientID string) error
 	// Jobs reads the results the device processes save, for a run whose result didn't come over the stream.
 	Jobs JobReader
+	// JustConnected reports whether a client (tenant in ctx) that can't be reached was connected until a moment ago,
+	// so that it is probably connecting again: work waits for it a little. nil: work never waits.
+	JustConnected func(ctx context.Context, clientID string) bool
 }
 
 // Bind connects the dispatcher to the server. Call it before the server runs.
@@ -77,6 +84,7 @@ func (d *Dispatcher) Bind(b Binding) {
 	defer d.mu.Unlock()
 	d.local, d.hasLocal = b.Local, b.HasClientListener && b.Local != nil
 	d.streams, d.done, d.refresh, d.jobs = b.UIJobStreams, b.JobsDone, b.Refresh, b.Jobs
+	d.justConnected = b.JustConnected
 }
 
 // route returns the node holding the client, or the local dispatcher when it is this process.
@@ -86,7 +94,7 @@ func (d *Dispatcher) route(ctx context.Context, clientID string) (*Location, dis
 	}
 	loc, err := d.locator.Locate(ctx, clientID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%w: %w", dispatch.ErrLookupFailed, err)
 	}
 	if loc == nil {
 		return nil, nil, dispatch.ErrClientNotConnected
@@ -98,6 +106,64 @@ func (d *Dispatcher) route(ctx context.Context, clientID string) (*Location, dis
 		return nil, local, nil
 	}
 	return loc, nil, nil
+}
+
+// repeat says when work on a client may be done again while the client is expected back.
+type repeat int
+
+const (
+	// never: not even if nothing was done. For work on a tunnel: its id may be another tunnel's on the next connection.
+	never repeat = iota
+	// careful: only if certainly nothing was done, for work that must not be done twice.
+	careful
+	// harmless: also if it is unknown whether it was done. For questions and refreshes.
+	harmless
+)
+
+// again reports whether work that failed with err may be done again.
+func (r repeat) again(err error) bool {
+	var notSent *notSentError
+	switch {
+	case r == never:
+		return false
+	case errors.As(err, &notSent), errors.Is(err, dispatch.ErrLookupFailed):
+		return true
+	// Exactly this error is the answer of the process that should hold the client: it doesn't, and did nothing. Errors
+	// that only wrap it may say something else (unknownError).
+	case err == dispatch.ErrClientNotConnected: //nolint:errorlint // see above
+		return true
+	}
+	return r == harmless && errors.Is(err, dispatch.ErrOutcomeUnknown)
+}
+
+// onClient finds the process holding the client and does work there: on the node loc, or with local when it is this
+// process. A client that was connected a moment ago is probably connecting again, perhaps to another node (the one it
+// was connected to restarts): then it is looked for and the work is done again for a while, as far as r allows.
+func (d *Dispatcher) onClient(ctx context.Context, clientID string, r repeat, work func(loc *Location, local dispatch.Dispatcher) error) error {
+	var err error
+	waiting := false
+	d.grace.Retry(ctx, func() bool {
+		loc, local, routeErr := d.route(ctx, clientID)
+		if err = routeErr; err == nil {
+			err = work(loc, local)
+		}
+		if err == nil || !r.again(err) {
+			return false
+		}
+		if !waiting && d.wasJustConnected(ctx, clientID) {
+			waiting = true
+			d.log.Infof("client %s: %v; trying again for up to %s", clientID, err, d.grace.For)
+		}
+		return waiting
+	})
+	return err
+}
+
+func (d *Dispatcher) wasJustConnected(ctx context.Context, clientID string) bool {
+	d.mu.RLock()
+	f := d.justConnected
+	d.mu.RUnlock()
+	return f != nil && f(ctx, clientID)
 }
 
 func targetOf(ctx context.Context, clientID string) target {
@@ -121,14 +187,19 @@ func (d *Dispatcher) afterTunnelChange(ctx context.Context, clientID string) {
 // arrives: output and the result are written to this process's UI job stream, and the result signals a sequential
 // multi-client run waiting here. The result is also saved by the device process, so a broken stream loses only
 // the live view.
-func (d *Dispatcher) RunJob(ctx context.Context, clientID string, job *models.Job) (*comm.RunCmdResponse, error) {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
-		return nil, err
-	}
-	if local != nil {
-		return local.RunJob(ctx, clientID, job)
-	}
+func (d *Dispatcher) RunJob(ctx context.Context, clientID string, job *models.Job) (resp *comm.RunCmdResponse, err error) {
+	err = d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			resp, err = local.RunJob(ctx, clientID, job)
+		} else {
+			resp, err = d.runJobOn(ctx, loc, clientID, job)
+		}
+		return err
+	})
+	return resp, err
+}
+
+func (d *Dispatcher) runJobOn(ctx context.Context, loc *Location, clientID string, job *models.Job) (*comm.RunCmdResponse, error) {
 	b, err := json.Marshal(job)
 	if err != nil {
 		return nil, err
@@ -148,7 +219,7 @@ func (d *Dispatcher) RunJob(ctx context.Context, clientID string, job *models.Jo
 	if err != nil {
 		stream.close()
 		cancel()
-		return nil, fmt.Errorf("peer call to node %s: %w", loc.NodeID, err)
+		return nil, &unknownError{node: loc.NodeID, err: err}
 	}
 	switch first.Type {
 	case frameStarted:
@@ -281,14 +352,20 @@ func (d *Dispatcher) forward(key string, stream *jobStream) bool {
 }
 
 // Upload streams the file to the node holding the client, which keeps it while the client fetches it.
-func (d *Dispatcher) Upload(ctx context.Context, clientID string, file *models.UploadedFile) (*models.UploadResponse, error) {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
-		return nil, err
-	}
-	if local != nil {
-		return local.Upload(ctx, clientID, file)
-	}
+func (d *Dispatcher) Upload(ctx context.Context, clientID string, file *models.UploadedFile) (resp *models.UploadResponse, err error) {
+	err = d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			resp, err = local.Upload(ctx, clientID, file)
+		} else {
+			resp, err = d.uploadTo(ctx, loc, clientID, file)
+		}
+		return err
+	})
+	return resp, err
+}
+
+// uploadTo opens the file for this try only, so each one sends it from the start.
+func (d *Dispatcher) uploadTo(ctx context.Context, loc *Location, clientID string, file *models.UploadedFile) (*models.UploadResponse, error) {
 	f, err := os.Open(file.SourceFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
@@ -317,98 +394,92 @@ func (d *Dispatcher) Upload(ctx context.Context, clientID string, file *models.U
 	return resp, nil
 }
 
-func (d *Dispatcher) IsTunnelAllowed(ctx context.Context, clientID, remote string) (bool, error) {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
-		return false, err
-	}
-	if local != nil {
-		return local.IsTunnelAllowed(ctx, clientID, remote)
-	}
-	var ok bool
-	err = d.client.call(ctx, loc, targetOf(ctx, clientID), opIsTunnelAllowed, remoteArgs{Remote: remote}, &ok)
+func (d *Dispatcher) IsTunnelAllowed(ctx context.Context, clientID, remote string) (ok bool, err error) {
+	err = d.onClient(ctx, clientID, harmless, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			ok, err = local.IsTunnelAllowed(ctx, clientID, remote)
+			return err
+		}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opIsTunnelAllowed, remoteArgs{Remote: remote}, &ok)
+	})
 	return ok, err
 }
 
 func (d *Dispatcher) CheckPort(ctx context.Context, clientID string, req *comm.CheckPortRequest) (*comm.CheckPortResponse, error) {
-	loc, local, err := d.route(ctx, clientID)
+	var resp *comm.CheckPortResponse
+	err := d.onClient(ctx, clientID, harmless, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			resp, err = local.CheckPort(ctx, clientID, req)
+			return err
+		}
+		resp = &comm.CheckPortResponse{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opCheckPort, req, resp)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if local != nil {
-		return local.CheckPort(ctx, clientID, req)
-	}
-	resp := &comm.CheckPortResponse{}
-	if err := d.client.call(ctx, loc, targetOf(ctx, clientID), opCheckPort, req, resp); err != nil {
 		return nil, err
 	}
 	return resp, nil
 }
 
 func (d *Dispatcher) StartTunnels(ctx context.Context, clientID string, remotes []*models.Remote) ([]*clienttunnel.Tunnel, error) {
-	loc, local, err := d.route(ctx, clientID)
+	var tunnels []*clienttunnel.Tunnel
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			tunnels, err = local.StartTunnels(ctx, clientID, remotes)
+			return err
+		}
+		if err := d.client.call(ctx, loc, targetOf(ctx, clientID), opStartTunnels, remotes, &tunnels); err != nil {
+			return err
+		}
+		d.afterTunnelChange(ctx, clientID)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if local != nil {
-		return local.StartTunnels(ctx, clientID, remotes)
-	}
-	var tunnels []*clienttunnel.Tunnel
-	if err := d.client.call(ctx, loc, targetOf(ctx, clientID), opStartTunnels, remotes, &tunnels); err != nil {
-		return nil, err
-	}
-	d.afterTunnelChange(ctx, clientID)
 	return tunnels, nil
 }
 
 func (d *Dispatcher) CloseTunnel(ctx context.Context, clientID, tunnelID string, force bool) error {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
+	return d.onClient(ctx, clientID, never, func(loc *Location, local dispatch.Dispatcher) error {
+		if local != nil {
+			return local.CloseTunnel(ctx, clientID, tunnelID, force)
+		}
+		err := d.client.call(ctx, loc, targetOf(ctx, clientID), opCloseTunnel, tunnelArgs{TunnelID: tunnelID, Force: force}, nil)
+		if err == nil {
+			d.afterTunnelChange(ctx, clientID)
+		}
 		return err
-	}
-	if local != nil {
-		return local.CloseTunnel(ctx, clientID, tunnelID, force)
-	}
-	err = d.client.call(ctx, loc, targetOf(ctx, clientID), opCloseTunnel, tunnelArgs{TunnelID: tunnelID, Force: force}, nil)
-	if err == nil {
-		d.afterTunnelChange(ctx, clientID)
-	}
-	return err
+	})
 }
 
 func (d *Dispatcher) SetTunnelACL(ctx context.Context, clientID, tunnelID string, acl *string) error {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
+	return d.onClient(ctx, clientID, never, func(loc *Location, local dispatch.Dispatcher) error {
+		if local != nil {
+			return local.SetTunnelACL(ctx, clientID, tunnelID, acl)
+		}
+		err := d.client.call(ctx, loc, targetOf(ctx, clientID), opSetTunnelACL, tunnelArgs{TunnelID: tunnelID, ACL: acl}, nil)
+		if err == nil {
+			d.afterTunnelChange(ctx, clientID)
+		}
 		return err
-	}
-	if local != nil {
-		return local.SetTunnelACL(ctx, clientID, tunnelID, acl)
-	}
-	err = d.client.call(ctx, loc, targetOf(ctx, clientID), opSetTunnelACL, tunnelArgs{TunnelID: tunnelID, ACL: acl}, nil)
-	if err == nil {
-		d.afterTunnelChange(ctx, clientID)
-	}
-	return err
+	})
 }
 
 func (d *Dispatcher) RefreshUpdatesStatus(ctx context.Context, clientID string) error {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
-		return err
-	}
-	if local != nil {
-		return local.RefreshUpdatesStatus(ctx, clientID)
-	}
-	return d.client.call(ctx, loc, targetOf(ctx, clientID), opRefreshUpdatesStatus, nil, nil)
+	return d.onClient(ctx, clientID, harmless, func(loc *Location, local dispatch.Dispatcher) error {
+		if local != nil {
+			return local.RefreshUpdatesStatus(ctx, clientID)
+		}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opRefreshUpdatesStatus, nil, nil)
+	})
 }
 
 func (d *Dispatcher) UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error {
-	loc, local, err := d.route(ctx, clientID)
-	if err != nil {
-		return err
-	}
-	if local != nil {
-		return local.UpdateAttributes(ctx, clientID, attributes)
-	}
-	return d.client.call(ctx, loc, targetOf(ctx, clientID), opUpdateAttributes, attributes, nil)
+	return d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) error {
+		if local != nil {
+			return local.UpdateAttributes(ctx, clientID, attributes)
+		}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opUpdateAttributes, attributes, nil)
+	})
 }

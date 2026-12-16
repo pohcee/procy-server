@@ -349,6 +349,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad upload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// before the file is taken: the caller sends it again, perhaps to another node, when the client isn't here
+	if l, ok := s.o.Local.(interface {
+		Connected(ctx context.Context, clientID string) error
+	}); ok {
+		if err := l.Connected(ctx, req.ClientID); err != nil {
+			writeJSON(w, uploadResponse{Error: toWire(err)})
+			return
+		}
+	}
 	body := io.Reader(r.Body)
 	if s.o.MaxUploadBytes > 0 {
 		body = http.MaxBytesReader(w, r.Body, s.o.MaxUploadBytes)
