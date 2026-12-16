@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,6 +140,7 @@ func TestPanicEndsOneSession(t *testing.T) {
 	for name, c := range map[string]struct {
 		do     func(s *setup, b *brokenBackend, sess *session, p *browser)
 		noExit bool // the websocket is what broke
+		failed bool // the request may still be answered, depending on who is first
 	}{
 		"checking access": {do: func(_ *setup, b *brokenBackend, _ *session, _ *browser) { b.breakIn("Authorize") }},
 		"input": {do: func(_ *setup, _ *brokenBackend, sess *session, p *browser) {
@@ -177,7 +179,7 @@ func TestPanicEndsOneSession(t *testing.T) {
 			b.breakIn("Key")
 			p.send(map[string]any{"type": "add_key", "key_id": 3})
 		}},
-		"running a script": {do: func(s *setup, _ *brokenBackend, sess *session, p *browser) {
+		"running a script": {failed: true, do: func(s *setup, _ *brokenBackend, sess *session, p *browser) {
 			_, public := newPrivateKey(s.t, "")
 			s.addOwnKey(3, "laptop", "", nil, public)
 			sess.client = &ssh.Client{}
@@ -211,6 +213,12 @@ func TestPanicEndsOneSession(t *testing.T) {
 				sess := s.m.sessions[ready["session_id"].(string)]
 				s.m.mu.Unlock()
 				c.do(s, b, sess, p)
+				if c.failed {
+					p.until("exit", func() bool {
+						p.frames = slices.DeleteFunc(p.frames, func(f map[string]any) bool { return f["type"] == "key_added" && f["ok"] == false })
+						return len(p.frames) > 0
+					})
+				}
 				if c.noExit {
 					<-p.over
 				} else {
