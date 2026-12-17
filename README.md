@@ -83,6 +83,21 @@ Pairing (the "Install client" one-liners in the web UI) is built into `rportd`. 
 and restart the server: `sudo systemctl restart rportd.service`. See
 [pairing clients](https://procy.sh/docs/devices/client-pairing/) for how to serve the client packages and all options.
 
+### Command line
+
+[procy-cli](https://github.com/pohcee/procy-cli) brings Procy to your terminal: SSH, file copies, tunnels and drives. It
+works with your own server and with procy.sh. Run the same line again to update it.
+
+```bash
+# Linux
+curl -fsSL https://procy.sh/install-cli | bash
+```
+
+```powershell
+# Windows, in PowerShell
+irm https://procy.sh/install-cli.ps1 | iex
+```
+
 ## 📖 Documentation
 
 The [documentation](https://procy.sh/docs/) covers installation, configuration, secure operation and the concepts behind

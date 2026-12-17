@@ -32,8 +32,14 @@ procy mount office-pc://nas/projects P:
 procy mount web-01:/var/www ~/www
 ```
 
-The first time on a computer, install `procy` and sign in with `procy login`. **First time on this computer?** below the
-command shows how, and so does [procy mount](/docs/api-and-cli/cli/#procy-mount). On Windows, its installer also
+The first time on a computer, install `procy` and sign in with `procy login`:
+
+```text
+curl -fsSL https://procy.sh/install-cli | bash      on Linux
+irm https://procy.sh/install-cli.ps1 | iex          on Windows, in PowerShell
+```
+
+**First time on this computer?** below the command shows this too. On Windows, the installer also
 installs the drive driver (WinFsp), for which Windows asks for an administrator. Mapping a drive needs none: do it from a
 normal prompt, because Explorer doesn't show the drives of one that was opened with "Run as administrator".
 
