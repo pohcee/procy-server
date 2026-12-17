@@ -1,10 +1,6 @@
 <!-- markdownlint-disable -->
 ![Procy: the clever raccoon sneaking a secure tunnel under a firewall to a server](https://raw.githubusercontent.com/pohcee/procy-server/main/docs/static/images/procy-hero.svg)
 
-> Procy continues the open-source rport project, originally built by CloudRadar and carried on by the community as
-> [OpenRPort](https://github.com/openrport/openrport) after rport moved to a commercial licence. The programs, packages and config files still
-> use the `rport` names (`rportd`, `rport`, `/etc/rport/rportd.conf`); they will be renamed in a later release.
-
 ## At a glance
 
 <!-- markdownlint-restore -->
@@ -17,6 +13,17 @@ devices inside protected intranets behind a firewall.
 
 All operating systems provide secure and well-established mechanisms for remote management, SSH and Remote Desktop
 being the most widely used. Procy makes them accessible easily and securely.
+
+## Hosted or self-hosted
+
+* **Hosted (preview):** we run the server for you at [procy.sh](https://procy.sh). Sign up with Google, start with a free trial
+  (no payment method needed), then add your devices and invite your team. See
+  [getting started on procy.sh](https://procy.sh/docs/hosted/getting-started/).
+* **Self-hosted:** run the server on your own machine, with SQLite or Postgres. See [Install](#install) below.
+
+Both run the same open source software.
+
+## What Procy is for
 
 **Is Procy a replacement for TeamViewer?**
 Yes and no. It depends on your needs.
@@ -35,7 +42,7 @@ products. Procy differs from them in many aspects.
 * Procy is 100% open source. Client and Server. Remote management is a matter of trust and security. Procy is fully transparent.
 * Procy comes with a [web UI](https://github.com/pohcee/procy-ui) that makes managing remote systems easy.
 * Procy is made for all operating systems with native and small binaries. No need for Python or similar heavyweights.
-* Procy lets you self-host the server.
+* Procy lets you self-host the server, or use the one we run at [procy.sh](https://procy.sh).
 * Procy lets clients wait in standby mode without an active tunnel. Tunnels can be requested on demand by the user remotely.
 
 **Supported operating systems**
@@ -63,11 +70,13 @@ tunnel and remote access tool we decided is a feature, not a bug.
 
 ## Install
 
-Download the server and client packages from the [latest release](https://github.com/pohcee/procy-server/releases/latest),
-then follow the [quick start](https://procy.sh/docs/self-hosting/quick-start/).
+To use Procy without running a server, [sign up on procy.sh](https://procy.sh/docs/hosted/getting-started/).
 
-Coming from OpenRPort? Clients keep working and the server upgrades in place; see
-[upgrading from OpenRPort](https://procy.sh/docs/self-hosting/upgrading-from-openrport/).
+To host it yourself, download the server and client packages from the
+[latest release](https://github.com/pohcee/procy-server/releases/latest), then follow the [quick start](https://procy.sh/docs/self-hosting/quick-start/).
+
+The programs, packages and config files use the `rport` names (`rportd`, `rport`, `/etc/rport/rportd.conf`); they will
+be renamed in a later release.
 
 ### Client pairing
 
@@ -133,6 +142,9 @@ This way you won't miss any updates and the upcoming features.
 ## Credits
 
 * Thanks to [jpillora/chisel](https://github.com/jpillora/chisel) for the great groundwork of tunnels
+* Thanks to CloudRadar, who built the original rport, and to the [OpenRPort](https://github.com/openrport/openrport)
+  community, who carried it on. Procy continues their work. If you run an OpenRPort server, you can
+  [upgrade it in place](https://procy.sh/docs/self-hosting/upgrading-from-openrport/).
 
 ## Versioning model
 

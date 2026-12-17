@@ -9,8 +9,8 @@ aliases:
 {{< toc >}}
 
 Install the Procy server (`rportd`) on your own machine and connect a first client (`rport`) by hand. This page is
-for self-hosting; on [procy.sh](https://procy.sh) the server runs for you and you start at
-[installing a client](/docs/devices/install-and-run-a-client/).
+for self-hosting. If you'd rather not run a server, use hosted Procy: we run it for you at [procy.sh](https://procy.sh),
+and you begin with [signing up](/docs/hosted/getting-started/).
 
 Doing it once by hand shows what happens behind the scenes. Later you'll usually add clients with
 [pairing](/docs/devices/client-pairing/) from the web UI.
