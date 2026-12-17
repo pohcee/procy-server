@@ -133,6 +133,10 @@ procy-sshfs client-01:/home/admin /mnt/client-01
 
 ### procy mount
 
+{{< hint type=note >}}
+Coming soon, with the next release of procy-cli.
+{{< /hint >}}
+
 [Map a folder of a device](/docs/remote-access/drives/), or a share on its network, as a drive of this computer. This
 doesn't use SSH on your computer, and a Windows device needs none either.
 

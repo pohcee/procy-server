@@ -5,6 +5,10 @@ slug: drives
 ---
 {{< toc >}}
 
+{{< hint type=note >}}
+**Coming soon.** The server is ready for drives. The `procy mount` program and the Drives tab follow in their next releases.
+{{< /hint >}}
+
 Use a folder of a device, or a shared drive on its network, as a drive on your Windows or Linux computer. Programs open
 and save files there as on any other drive. The device needs no open port and no new software, and neither does the file
 server.
