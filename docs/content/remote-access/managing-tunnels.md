@@ -130,7 +130,9 @@ the Procy client. Pick **Forwarding** as the service, choose the **Forwarded ser
 
 The device must be allowed to reach that target. By default it may reach any address; its administrator can restrict
 this with `tunnel_allowed` in `rport.conf`, for example `tunnel_allowed = ['127.0.0.0/8']` to allow tunnels to the
-device itself only. See `rport.example.conf` for more examples.
+device itself only. An entry with only a port, such as `':22'`, allows that port on the device itself; to allow it on
+every host the device can reach, write `'0.0.0.0/0:22'`. Clients up to version 0.30.1 took `':22'` as port 22 on every
+host. See `rport.example.conf` for more examples.
 
 ## Manage tunnels through the API
 
