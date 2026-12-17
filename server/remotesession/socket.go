@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/pohcee/procy-server/server/drives"
 )
 
 const (
@@ -23,8 +25,8 @@ const (
 	chunkSize         = 16 << 10
 )
 
-// socket is one websocket. Its write loop is the only writer, and it never holds a lock while it
-// writes, so nothing else ever waits for a slow browser.
+// socket is one websocket. Its write loop is the only writer, and it never holds another lock than frames while it
+// writes, so nothing else ever waits for a slow browser. Only drives write their answers themselves, beside it.
 //
 // Pings carry the output position reached when they were sent. Browsers answer pings themselves, in
 // order with the data before them, so a pong says what has arrived without help from the page.
@@ -32,6 +34,7 @@ type socket struct {
 	conn   *websocket.Conn
 	ctx    context.Context // ends with the socket; a sign-in runs on it
 	cancel context.CancelFunc
+	frames sync.Mutex    // held while a frame is written
 	over   chan struct{} // closed when the write loop is over
 	wake   chan struct{}
 
@@ -314,6 +317,8 @@ func (k *socket) dead() bool {
 }
 
 func (k *socket) write(kind int, data []byte) bool {
+	k.frames.Lock()
+	defer k.frames.Unlock()
 	_ = k.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if k.conn.WriteMessage(kind, data) != nil {
 		k.kill()
@@ -351,6 +356,9 @@ func (k *socket) readLoop(first func(clientFrame)) {
 	_ = k.conn.SetReadDeadline(time.Now().Add(firstFrameTimeout))
 	limit, opened := maxFirstFrame, false
 	for {
+		if s := k.attached(); s != nil && s.drive != nil {
+			limit = drives.MaxFrame
+		}
 		kind, data, err := k.read(limit)
 		tooLarge := errors.Is(err, errFrameTooLarge)
 		if err != nil && !tooLarge {
@@ -370,7 +378,10 @@ func (k *socket) readLoop(first func(clientFrame)) {
 			}
 			first(f)
 		case kind == websocket.BinaryMessage:
-			if s := k.attached(); s != nil {
+			if s := k.attached(); s != nil && s.drive != nil {
+				k.lastPong.Store(time.Now().UnixNano()) // the pong may be behind much of this
+				s.driveInput(data)
+			} else if s != nil {
 				s.input(k, data)
 			}
 		default:
@@ -425,6 +436,10 @@ func (k *socket) handle(data []byte) {
 	case "add_key":
 		if s != nil {
 			s.addKey(k, f.KeyID)
+		}
+	case "state":
+		if s != nil {
+			s.setUnsaved(f.UnsavedFiles, f.UnsavedBytes)
 		}
 	case "auth", "answers", "accept_host_key":
 		k.deliver(f)

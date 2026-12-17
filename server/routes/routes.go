@@ -5,6 +5,7 @@ const (
 	ParamClientAuthID     = "client_auth_id"
 	ParamUserID           = "user_id"
 	ParamSessionID        = "session_id"
+	ParamDriveID          = "drive_id"
 	ParamJobID            = "job_id"
 	ParamGroupID          = "group_id"
 	ParamTokenPrefix      = "prefix"

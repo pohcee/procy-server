@@ -28,6 +28,7 @@ import (
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
@@ -220,6 +221,8 @@ type APIListener struct {
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
+	// driveStore is the list of drives that the processes of a cluster share; nil with a single one
+	driveStore drivelist.Store
 	// guacd opens remote desktops; nil if it isn't configured.
 	guacd      *remotedesktop.Guacd
 	knownHosts knownhosts.Store
@@ -805,6 +808,16 @@ func verifyPassword(saved, provided string) bool {
 
 const WebSocketAccessTokenQueryParam = "access_token"
 
+// webSocketToken returns the login token of a websocket's request, or "". Browsers can only give it in the address, where
+// logs may keep it; programs send the header.
+func webSocketToken(r *http.Request) string {
+	if token := r.URL.Query().Get(WebSocketAccessTokenQueryParam); token != "" {
+		return token
+	}
+	token, _ := bearer.GetBearerToken(r)
+	return token
+}
+
 var (
 	errUnauthorized        = errors.New("unauthorized")
 	errAccessTokenRequired = errors.New("token required")
@@ -816,7 +829,7 @@ func (al *APIListener) wsAuth(f http.Handler) http.HandlerFunc {
 		var username string
 		var err error
 
-		tokenStr := r.URL.Query().Get(WebSocketAccessTokenQueryParam)
+		tokenStr := webSocketToken(r)
 		if tokenStr == "" {
 			basicUser, basicPwd, basicAuthProvided := r.BasicAuth()
 

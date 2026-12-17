@@ -82,13 +82,12 @@ func (f *flow) run() (*session, error) {
 		f.target.Host = "127.0.0.1"
 	}
 	if f.target.Port == 0 {
-		f.target.Port = 22
-		if f.open.Kind == KindRDP {
-			f.target.Port = 3389
-		}
+		f.target.Port = defaultPort(f.open.Kind)
 	}
-	if _, f.algorithm, err = f.b.KnownHost(ctx, f.open.ClientID, f.target); err != nil {
-		return nil, err
+	if f.open.Kind != KindSMB {
+		if _, f.algorithm, err = f.b.KnownHost(ctx, f.open.ClientID, f.target); err != nil {
+			return nil, err
+		}
 	}
 	if f.open.Kind == KindRDP {
 		if err := f.identify(); err != nil {
@@ -104,7 +103,7 @@ func (f *flow) run() (*session, error) {
 		used.Username == typed.Username && used.Password == typed.Password {
 		f.save(used)
 	}
-	if f.open.Kind == KindSSH && (used.Key != nil || used.CredentialID == 0 && !f.automatic) {
+	if usesSSH(f.open.Kind) && (used.Key != nil || used.CredentialID == 0 && !f.automatic) {
 		f.remember(used.Username, true)
 	}
 	if f.notice == "" && f.automatic {
@@ -143,6 +142,9 @@ func (f *flow) save(used SignIn) {
 	ctx, cancel := context.WithTimeout(f.k.ctx, storeTimeout)
 	defer cancel()
 	used.Unverified = f.identity != nil && !f.identity.NLA
+	if f.open.Drive != nil {
+		used.Share = f.open.Drive.Share
+	}
 	err := f.b.Save(ctx, f.open.ClientID, f.open.Kind, f.target, used)
 	if err == nil {
 		if used.Unverified {
@@ -388,9 +390,9 @@ func (f *flow) prepareKeys(o *offer) error {
 }
 
 // prepare is called before each connection that offers personal keys, or what the person has just typed or chosen. A
-// desktop needs none of it: it is about the refusals of SSH servers.
+// desktop or share needs none of it: it is about the refusals of SSH servers.
 func (f *flow) prepare(o *offer) error {
-	if f.open.Kind == KindRDP {
+	if !usesSSH(f.open.Kind) {
 		return nil
 	}
 	if err := f.prepareKeys(o); err != nil {
@@ -490,7 +492,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 		f.keyTrouble = nil
 		typed := SignIn{Username: reply.Username, Password: reply.Password, Typed: true, RequireNLA: f.plan.RequireNLA}
 		if reply.KeyID != 0 {
-			if f.open.Kind != KindSSH {
+			if !usesSSH(f.open.Kind) {
 				return nil, SignIn{}, errKeysAreForSSH()
 			}
 			typed.Password = ""
@@ -552,11 +554,7 @@ func (f *flow) askForSignIn(form SignIn, reason string) (*session, SignIn, error
 }
 
 func (f *flow) signInFailed(username string) *Error {
-	server := "The SSH server at "
-	if f.open.Kind == KindRDP {
-		server = "The remote desktop at "
-	}
-	return &Error{CodeSignInFailed, saying(server+f.target.String()+" did not accept the sign-in for "+username+".",
+	return &Error{CodeSignInFailed, saying(serverName(f.open.Kind)+f.target.String()+" did not accept the sign-in for "+username+".",
 		f.said)}
 }
 
@@ -602,7 +600,7 @@ func (f *flow) try(o *offer) (s *session, answered bool, err error) {
 }
 
 func errKeysAreForSSH() *Error {
-	return &Error{CodeBadRequest, "SSH keys can't sign in to a remote desktop."}
+	return &Error{CodeBadRequest, "SSH keys can only sign in to an SSH server."}
 }
 
 func errKeyChangedAgain() *Error {
@@ -670,10 +668,14 @@ func (f *flow) checkHostKey(ctx context.Context, key HostKey) error {
 // connectOnce is connect, again if the server hung up before everything of o was offered: while the person typed the
 // passphrase of their key, or because it doesn't let anybody try that often.
 func (f *flow) connectOnce(o *offer) (s *session, answered bool, err error) {
-	if f.open.Kind == KindRDP {
+	if !usesSSH(f.open.Kind) {
 		// Only a saved or typed password: personal keys never get here.
 		o.tried = true
-		if s, err = f.openDesktop(*o.then); err == nil {
+		open := f.openDesktop
+		if f.open.Kind == KindSMB {
+			open = f.openSMB
+		}
+		if s, err = open(*o.then); err == nil {
 			o.accepted, o.used = true, *o.then
 		}
 		return s, false, err
@@ -735,7 +737,7 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	defer a.forgetSecrets()
 
 	f.k.send(statusFrame{Type: "status", Stage: stageConnecting})
-	stream, err := f.b.Dial(ctx, f.open.ClientID, KindSSH, f.target)
+	stream, err := f.b.Dial(ctx, f.open.ClientID, f.open.Kind, f.target)
 	if err != nil {
 		var known *Error
 		switch {
@@ -776,7 +778,12 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 	key, _ := a.hostKeyResult()
 	f.algorithm, f.accepted = key.Type(), ""
 
-	s, err = f.shell(ssh.NewClient(conn, channels, requests), si)
+	client := ssh.NewClient(conn, channels, requests)
+	if f.open.Kind == KindSFTP {
+		s, err = f.openSFTP(ctx, a, client, si)
+	} else {
+		s, err = f.shell(client, si)
+	}
 	a.hand(s)
 	inTime := a.dog.stop()
 	switch {
@@ -784,6 +791,15 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		s, err = nil, a.hasCrashed()
 	case !inTime:
 		s, err = nil, &Error{CodeTargetUnreachable, "The SSH server at " + a.target + " did not answer in time."}
+	case err != nil && f.open.Kind == KindSFTP:
+		f.m.log.Infof("client %q: opening a drive at %s: %v", f.open.ClientID, a.target, err)
+		s = nil
+		if known := driveError(err); known != nil {
+			err = known
+		} else {
+			err = &Error{CodeSignInFailed, "Signed in as " + si.Username + ", but the SSH server at " + a.target +
+				" doesn't offer its files (SFTP)."}
+		}
 	case err != nil:
 		f.m.log.Infof("client %q: opening a shell at %s: %v", f.open.ClientID, a.target, err)
 		s, err = nil, &Error{CodeSignInFailed, "Signed in as " + si.Username + ", but the SSH server at " + a.target +
@@ -792,6 +808,11 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		s, err = nil, context.Canceled
 	default:
 		s.conn, s.ctx = a.conn, ctx
+		if s.drive != nil {
+			s.client, s.drive.hangUp = client, cancel
+			f.made, opened = s, true
+			break
+		}
 		s.files = sessionfiles.New(ctx, s.client, s.movedFiles, s.crash)
 		if !s.whenEnded(cancel) { // something has panicked
 			return nil, a.prompted, errInternal()

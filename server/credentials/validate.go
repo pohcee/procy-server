@@ -21,6 +21,7 @@ const (
 	maxHost         = 253
 	maxFirstCommand = 4096
 	maxPassword     = 4096
+	maxShare        = 80
 	maxPrivateKey   = 32 << 10
 )
 
@@ -55,8 +56,8 @@ func checkUsername(v string) error {
 // clean returns in with its text fields trimmed and its host in a uniform notation, or a 400 that names the field
 // that is wrong. The secret is checked by newSecret.
 func (in Input) clean() (Input, error) {
-	if in.Type != TypeSSH && in.Type != TypeRDP {
-		return in, badRequest(`type must be "ssh" or "rdp"`)
+	if in.Type != TypeSSH && in.Type != TypeRDP && in.Type != TypeSMB {
+		return in, badRequest(`type must be "ssh", "rdp" or "smb"`)
 	}
 	in.Username = strings.TrimSpace(in.Username)
 	if err := checkUsername(in.Username); err != nil {
@@ -74,8 +75,8 @@ func (in Input) clean() (Input, error) {
 			return in, err
 		}
 	}
-	if in.Domain != "" && in.Type != TypeRDP {
-		return in, badRequest("a domain is only for type rdp")
+	if in.Domain != "" && in.Type == TypeSSH {
+		return in, badRequest("a domain is only for types rdp and smb")
 	}
 	var err error
 	in.Settings, err = in.Settings.clean(in.Type)
@@ -93,6 +94,10 @@ func (s Settings) clean(t Type) (Settings, error) {
 		return s, badRequest("settings.port must be between 1 and 65535, or 0 for the default")
 	}
 	if err := s.checkRDP(t); err != nil {
+		return s, err
+	}
+	s.Share = strings.TrimSpace(s.Share)
+	if err := s.checkSMB(t); err != nil {
 		return s, err
 	}
 	s.FirstCommand = strings.TrimSpace(strings.ReplaceAll(s.FirstCommand, "\r\n", "\n"))
@@ -122,4 +127,15 @@ func (s Settings) checkRDP(t Type) error {
 		return badRequest("settings.keyboard must be one of %s, or empty", strings.Join(remotedesktop.Keyboards, ", "))
 	}
 	return nil
+}
+
+// checkSMB checks the settings that only shares have.
+func (s Settings) checkSMB(t Type) error {
+	switch {
+	case t != TypeSMB && (s.Share != "" || s.ReadOnly):
+		return badRequest("settings.share and settings.read_only are only for type smb")
+	case strings.ContainsAny(s.Share, `\/:*?"<>|`):
+		return badRequest("settings.share must be the name of a share, without slashes")
+	}
+	return checkLine("settings.share", s.Share, maxShare)
 }

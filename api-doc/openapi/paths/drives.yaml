@@ -1,0 +1,33 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: List the open drives of all clients
+  description: |-
+    As `/clients/{client_id}/drives`, for all clients that you have access to.
+
+    Needs the `tunnels` permission.
+  operationId: DrivesGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/Drive.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

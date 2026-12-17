@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/pohcee/procy-server/server/contain"
+	"github.com/pohcee/procy-server/server/drives"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -29,6 +30,9 @@ const (
 	DefaultMaxPerUser     = 10
 	DefaultBufferBytes    = 1 << 20
 	DefaultMaxDesktops    = 10
+	// Each drive may take some 30 MB at the worst.
+	DefaultMaxDrives        = 50
+	DefaultMaxDrivesPerUser = 10
 
 	minBufferBytes = 4 << 10
 	// A desktop is redrawn after a drop, so this isn't history: a quarter of it may be under way to the browser.
@@ -73,7 +77,9 @@ type SignIn struct {
 	// For desktops. The domain, if any, is in Username: DOMAIN\user.
 	Keyboard   string // wins over the person's; may be empty
 	Console    bool
-	RequireNLA bool // never send the password to a server without network level authentication
+	RequireNLA bool   // never send the password to a server without network level authentication
+	ReadOnly   bool   // a drive with this sign-in is read only, whatever the person wants
+	Share      string // for Save: the one that the drive shows
 	// Typed means that the person typed the password, also if the username is that of a saved credential.
 	Typed bool
 	// Unverified is set for Save when the machine doesn't say whether the password was right.
@@ -82,7 +88,7 @@ type SignIn struct {
 
 // Plan is what to connect to and how.
 type Plan struct {
-	Target      Target // 127.0.0.1, and 22 or 3389, where empty
+	Target      Target // 127.0.0.1, and the port of the kind, where empty
 	SignIns     []SignIn
 	AskUsername string // suggested if the person is asked
 	AskReason   string // why, if no sign-in was refused: AskNoneSaved (default) or AskVaultLocked
@@ -117,6 +123,7 @@ type Info struct {
 	KeyName         string
 	KeyFingerprint  string
 	StartedAt       time.Time
+	Drive           *DriveInfo // nil for other kinds
 }
 
 // Backend is one websocket's view of the server: its user, with the permissions of the sign-in that
@@ -140,7 +147,7 @@ type Backend interface {
 	// Save stores a sign-in that has just worked.
 	Save(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// CheckCredential is asked before a desktop is resumed with a saved credential, whose password this side still
-	// remembers. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
+	// remembers, and now and then while a drive is open with one. An *Error means that it was changed or deleted, or that the user may not use it any more, and ends the
 	// session. After any other error the session stays, but isn't resumed this time.
 	CheckCredential(ctx context.Context, clientID, kind string, t Target, used SignIn) error
 	// MayUseKeys is true for a person who is signed in, and false for API tokens and scripts, which can't use
@@ -166,6 +173,8 @@ type Backend interface {
 	// ReasonDisconnected.
 	Started(s Info)
 	Ended(s Info, reason string)
+	// Changed is told of everything that was changed on a drive, some at a time, before Ended.
+	Changed(s Info, changes []drives.Change)
 }
 
 // Options of a Manager. A value that is zero or less means the default.
@@ -182,6 +191,12 @@ type Options struct {
 	MaxDesktops int                  // of all users
 	// MaxDesktopsPerTenant is how many of them one organization may have; 0: all.
 	MaxDesktopsPerTenant int
+
+	DriveOpeners     // a nil one means that there are no drives of that kind
+	MaxDrives        int
+	MaxDrivesPerUser int
+	// MaxDrivesPerTenant is how many one organization may have; 0: all.
+	MaxDrivesPerTenant int
 }
 
 // Manager holds all sessions of this process.
@@ -204,6 +219,10 @@ type Manager struct {
 
 	openDesktops int // of all users, with those being opened and those waiting to be resumed
 	desktops     map[Owner]int
+
+	openDrives  int // of all users, with those being opened
+	drives      map[Owner]int
+	savingFiles sync.WaitGroup // drives that still answer requests
 }
 
 // New returns a Manager without sessions.
@@ -215,6 +234,8 @@ func New(o Options) *Manager {
 	orDefault(&o.MaxPerUser, DefaultMaxPerUser)
 	orDefault(&o.BufferBytes, DefaultBufferBytes)
 	orDefault(&o.MaxDesktops, DefaultMaxDesktops)
+	orDefault(&o.MaxDrives, DefaultMaxDrives)
+	orDefault(&o.MaxDrivesPerUser, DefaultMaxDrivesPerUser)
 	o.BufferBytes = max(o.BufferBytes, minBufferBytes)
 	if o.Log == nil {
 		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError) // writes nowhere
@@ -226,6 +247,7 @@ func New(o Options) *Manager {
 		sessions: map[string]*session{},
 		perUser:  map[Owner]int{},
 		desktops: map[Owner]int{},
+		drives:   map[Owner]int{},
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	return m
@@ -282,7 +304,7 @@ func (m *Manager) first(k *socket, b Backend, f clientFrame) {
 		k.setSize(to)
 	}
 	switch {
-	case f.Type == "open" && f.ClientID != "" && len(f.ClientID) <= maxClientID && (f.Kind == KindSSH || f.Kind == KindRDP) && f.Port >= 0 && f.Port <= 65535:
+	case f.Type == "open" && f.ClientID != "" && len(f.ClientID) <= maxClientID && isKind(f.Kind) && f.Port >= 0 && f.Port <= 65535:
 		m.work.Go(func() { m.open(k, b, f.Open) })
 	case f.Type == "resume" && f.Received >= 0:
 		m.work.Go(func() { m.resume(k, b, f) })
@@ -306,6 +328,12 @@ func (f *flow) start() {
 		k.fail(errDesktopUnavailable())
 		return
 	}
+	if isDrive(o.Kind) {
+		if err := f.checkDrive(); err != nil {
+			k.fail(m.explain(o.ClientID, err))
+			return
+		}
+	}
 	if err := m.reserve(k.ctx, owner, o.Kind); err != nil {
 		k.fail(err)
 		return
@@ -313,7 +341,7 @@ func (f *flow) start() {
 	placed := false
 	defer func() {
 		if !placed {
-			m.giveBack(owner)
+			m.giveBack(owner, o.Kind)
 		}
 	}()
 	s, err := f.run()
@@ -323,7 +351,15 @@ func (f *flow) start() {
 		}
 		return
 	}
-	if placed = s.whenEnded(func() { m.giveBack(owner) }); !placed { // something has panicked meanwhile
+	leave := sync.OnceFunc(func() { m.giveBack(owner, o.Kind) })
+	ended := leave
+	if s.drive != nil {
+		ended = func() {} // it keeps its place until its memory is free, see below
+	}
+	if placed = s.whenEnded(ended); !placed { // something has panicked meanwhile
+		if s.drive != nil {
+			s.drive.discard()
+		}
 		k.fail(errInternal())
 		return
 	}
@@ -331,6 +367,7 @@ func (f *flow) start() {
 	m.work.Add(1)
 	defer s.run(s.size, func() {
 		defer m.work.Done()
+		defer leave()
 		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
 	})
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,
@@ -399,6 +436,9 @@ func (m *Manager) explain(clientID string, err error) *Error {
 // desktop takes its place in the server's limit only when it is opened (takeDesktop), but it is no use to ask for a
 // password before that if there is none.
 func (m *Manager) reserve(ctx context.Context, owner Owner, kind string) *Error {
+	if isDrive(kind) {
+		return m.takeDrive(owner)
+	}
 	if kind == KindRDP {
 		if err := m.takeDesktop(ctx, owner); err != nil {
 			return err
@@ -421,7 +461,11 @@ func (m *Manager) reserve(ctx context.Context, owner Owner, kind string) *Error 
 	}
 }
 
-func (m *Manager) giveBack(owner Owner) {
+func (m *Manager) giveBack(owner Owner, kind string) {
+	if isDrive(kind) {
+		m.leaveDrive(owner)
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.perUser[owner]--; m.perUser[owner] <= 0 {
@@ -540,6 +584,10 @@ func (m *Manager) add(s *session) bool {
 		return false
 	}
 	m.sessions[s.info.SessionID] = s
+	if s.drive != nil {
+		s.drive.counted = true
+		m.savingFiles.Add(1)
+	}
 	return true
 }
 
@@ -572,6 +620,15 @@ func (m *Manager) Close() {
 	}
 	for _, k := range sockets {
 		k.finish(newExit(ReasonServerStopping, nil))
+	}
+	saved := make(chan struct{})
+	go func() {
+		m.savingFiles.Wait()
+		close(saved)
+	}()
+	select {
+	case <-saved:
+	case <-time.After(driveGrace):
 	}
 	m.cancel()
 

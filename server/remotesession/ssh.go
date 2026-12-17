@@ -53,6 +53,7 @@ func (h *hostKeyChanged) Error() string { return "the host key has changed" }
 type streamConn struct {
 	io.ReadWriteCloser
 	lastRead atomic.Int64
+	moved    atomic.Int64 // bytes in both directions
 	once     sync.Once
 	gone     chan struct{}
 
@@ -69,6 +70,7 @@ func newStreamConn(rwc io.ReadWriteCloser) *streamConn {
 func (c *streamConn) Read(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(p)
 	if n > 0 {
+		c.moved.Add(int64(n))
 		c.lastRead.Store(time.Now().UnixNano())
 		c.mu.Lock()
 		c.greeting = append(c.greeting, p[:min(n, maxGreeting-len(c.greeting))]...)
@@ -84,6 +86,7 @@ func (c *streamConn) Read(p []byte) (int, error) {
 // said why, and the ssh package doesn't look at it any more.
 func (c *streamConn) Write(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Write(p)
+	c.moved.Add(int64(max(n, 0)))
 	if line, _ := c.greeted(); err != nil && line == "" {
 		_, _ = c.Read(make([]byte, maxGreeting))
 	}

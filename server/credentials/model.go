@@ -16,6 +16,7 @@ type Type string
 const (
 	TypeSSH Type = "ssh"
 	TypeRDP Type = "rdp"
+	TypeSMB Type = "smb" // Windows shares, for drives
 )
 
 // SecretKind is what a credential signs in with.
@@ -37,7 +38,7 @@ const (
 type Settings struct {
 	// Host is the machine to sign in to, reached through the device; "" is the device itself.
 	Host string `json:"host,omitempty"`
-	// Port is the port to connect to; 0 is the default of the type (22 or 3389).
+	// Port is the port to connect to; 0 is the default of the type (22, 3389 or 445).
 	Port int `json:"port,omitempty"`
 	// FirstCommand is typed into the shell after signing in (SSH).
 	FirstCommand string `json:"first_command,omitempty"`
@@ -48,6 +49,10 @@ type Settings struct {
 	Keyboard string `json:"keyboard,omitempty"`
 	// Console connects to the machine's own screen instead of a new session, on Windows Server (RDP).
 	Console bool `json:"console,omitempty"`
+	// Share is the only share that the credential may be used for (SMB); "" is any.
+	Share string `json:"share,omitempty"`
+	// ReadOnly makes every drive that uses the credential read only (SMB).
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // Value stores the settings as a JSON document.
@@ -102,9 +107,13 @@ func (c Credential) Address() (host string, port int) {
 	}
 	port = c.Settings.Port
 	if port == 0 {
-		port = 22
-		if c.Type == TypeRDP {
+		switch c.Type {
+		case TypeRDP:
 			port = 3389
+		case TypeSMB:
+			port = 445
+		default:
+			port = 22
 		}
 	}
 	return host, port

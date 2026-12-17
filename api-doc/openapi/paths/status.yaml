@@ -155,6 +155,12 @@ get:
                         description: >-
                           Files of a client in a browser terminal (`/remote-sessions/{session_id}/files`). Present only
                           when true.
+                      drives:
+                        type: boolean
+                        description: >-
+                          Folders of a client, and shared drives that it reaches, as drives on a computer
+                          (`/ws/remote-sessions` with `kind` `sftp` or `smb`, and `/clients/{client_id}/drives`). Present
+                          only when true.
                       library:
                         type: boolean
                         description: The script and command library

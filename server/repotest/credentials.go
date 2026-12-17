@@ -112,14 +112,19 @@ func Credentials(t *testing.T, newRepos CredentialsFactory) {
 		insert(a, t, s, bare)
 		assert.NotEqual(t, full.ID, bare.ID)
 
-		for _, want := range []*credentials.Record{full, bare} {
+		share := credentialRecord("c1", credentials.TypeSMB, "jane")
+		share.Settings = credentials.Settings{Host: "nas", Share: "projects", ReadOnly: true}
+		insert(a, t, s, share)
+		assert.True(t, share.Default)
+
+		for _, want := range []*credentials.Record{full, bare, share} {
 			got, err := s.Get(a, "c1", want.ID)
 			require.NoError(t, err)
 			assertSameCredential(t, want, got)
 		}
 		all, err := s.List(a, "c1")
 		require.NoError(t, err)
-		require.Len(t, all, 2)
+		require.Len(t, all, 3)
 		assertSameCredential(t, full, &all[0])
 
 		// found by device and id

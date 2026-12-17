@@ -339,7 +339,7 @@ func (s *session) addKey(k *socket, id int64) {
 	if !ok {
 		return
 	}
-	if s.client == nil { // a desktop
+	if s.client == nil || s.drive != nil { // only terminals change the account
 		k.send(keyAddedFrame{Type: "key_added", KeyID: id, Result: "failed", Message: errKeysAreForSSH().Message})
 		return
 	}
