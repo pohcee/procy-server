@@ -1,12 +1,12 @@
 ---
 title: "Upgrading from OpenRPort"
-weight: 15
+weight: 120
 slug: upgrading-from-openrport
 ---
 
 {{< toc >}}
 
-Procy continues [OpenRPort](https://github.com/openrport/openrport), and an OpenRPort server can be upgraded in place.
+An [OpenRPort](https://github.com/openrport/openrport) server can be upgraded to Procy in place.
 The binaries, config file and data directory keep their names (`rportd`, `rport`, `/etc/rport/rportd.conf`), and
 Procy migrates the SQLite databases on its first start.
 
