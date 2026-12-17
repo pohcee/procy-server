@@ -119,7 +119,6 @@ type ClientListener struct {
 	ctx     context.Context
 	stopped atomic.Bool
 
-	connStats         chshare.ConnStats
 	httpServer        *chshare.HTTPServer
 	reverseProxy      *httputil.ReverseProxy
 	sshConfig         *ssh.ServerConfig
@@ -951,11 +950,18 @@ func (cl *ClientListener) uploadCounter(ctx context.Context, clientID string) fu
 func (cl *ClientListener) handleSSHChannels(sshConn ssh.Conn, clientLog *logger.Logger, chans <-chan ssh.NewChannel, uploaded func(n int64)) {
 	for ch := range chans {
 		ch := ch
-		extraData := string(ch.ExtraData())
 		outputEnded := func() {}
-		if typ := ch.ChannelType(); typ == models.ChannelStdout || typ == models.ChannelStderr {
+		switch typ := ch.ChannelType(); typ {
+		case "session":
+		case models.ChannelStdout, models.ChannelStderr:
 			// before the accept: the client runs the command (and later sends its result) only after it
 			outputEnded = cl.outputOpened(ch.ExtraData())
+		default:
+			clientLog.Errorf("Refused a channel of unknown type %q", typ)
+			if err := ch.Reject(ssh.UnknownChannelType, "unknown channel type"); err != nil {
+				clientLog.Debugf("Failed to refuse a channel: %s", err)
+			}
+			continue
 		}
 		stream, reqs, err := ch.Accept()
 		if err != nil {
@@ -981,10 +987,6 @@ func (cl *ClientListener) handleSSHChannels(sshConn ssh.Conn, clientLog *logger.
 					clientLog.Errorf("Error handling output channel %s: %v", ch.ChannelType(), err)
 				}
 			}()
-		default:
-			// handle stream type
-			connID := cl.connStats.New()
-			go chshare.HandleTCPStream(clientLog.Fork("conn#%d", connID), &cl.connStats, stream, extraData)
 		}
 	}
 }
