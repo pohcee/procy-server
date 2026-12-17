@@ -135,7 +135,8 @@ func (c *Client) HandleRunCmdRequest(ctx context.Context, conn ssh.Conn, reqPayl
 	// observe the cmd execution in background
 	go func() {
 		defer c.rmScript(scriptPath)
-		defer closeStreamChannels()
+		endOutput := sync.OnceFunc(closeStreamChannels)
+		defer endOutput()
 
 		c.Debugf("started to observe cmd [jid=%q,pid=%d]", job.JID, cmd.Process.Pid)
 
@@ -189,6 +190,8 @@ func (c *Client) HandleRunCmdRequest(ctx context.Context, conn ssh.Conn, reqPayl
 			c.Errorf("failed to send command result for [jid=%q,pid=%d]: failed to encode job result: %s", job.JID, cmd.Process.Pid, err)
 			return
 		}
+		// the server handles the result once the output has ended, and deliverResult waits until it has
+		endOutput()
 		c.Debugf("sending job to server: %v", job)
 		err = c.deliverResult(ctx, conn, jobBytes)
 		if err != nil {
