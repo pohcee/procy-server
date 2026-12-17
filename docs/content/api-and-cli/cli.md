@@ -134,7 +134,7 @@ procy-sshfs client-01:/home/admin /mnt/client-01
 ### procy mount
 
 {{< hint type=note >}}
-Coming soon, with the next release of procy-cli.
+This is a beta, since procy-cli 1.4.0. Keep a backup of important files.
 {{< /hint >}}
 
 [Map a folder of a device](/docs/remote-access/drives/), or a share on its network, as a drive of this computer. This
