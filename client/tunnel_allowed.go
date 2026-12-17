@@ -37,6 +37,9 @@ iploop:
 				if !ipnet.Contains(ip) {
 					continue
 				}
+			} else if !ip.IsLoopback() {
+				// a port alone is that port on this device
+				continue
 			}
 
 			if port != "" {
@@ -52,6 +55,8 @@ iploop:
 	return true, nil
 }
 
+// ParseTunnelAllowed parses an entry of tunnel_allowed: an IP address or range, a port, or both. Without an address,
+// the returned network is nil: the entry is for this device only (its loopback addresses).
 func ParseTunnelAllowed(input string) (*net.IPNet, string, error) {
 	var err error
 
