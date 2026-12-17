@@ -11,20 +11,34 @@ with hosted Procy and with self-hosted servers. The source is at [github.com/poh
 
 ## Install
 
-You need `bash`, `curl`, `jq`, `ssh`, `scp`, `rsync`, `sshfs` and `column` (on Debian and Ubuntu, `column` is in
-`bsdmainutils`). Then:
+On Linux (run it again to update):
 
 ```bash
-git clone https://github.com/pohcee/procy-cli.git
-cd procy-cli
-./install.sh
+curl -fsSL https://procy.sh/install-cli | bash
 ```
 
-The installer checks the prerequisites, links the `procy-*` commands into `~/.local/bin` and adds shell completion.
-`./uninstall.sh` removes them again.
+On Windows, in PowerShell (run it again to update):
 
-Create an [API token](/docs/api-and-cli/api-authentication/) (scope **Read + write**, since the commands create
-tunnels) and set these in your shell profile:
+```powershell
+irm https://procy.sh/install-cli.ps1 | iex
+```
+
+Then sign in, with the name of your own server if you host it yourself:
+
+```shell
+procy login --host procy.sh
+```
+
+On Linux, the installer puts the commands into `~/.local/bin` and adds shell completion. It installs missing packages
+(`jq`, the SSH client, `rsync`, `sshfs`, `fuse3`) with your system's package manager, for which `sudo` may ask for your
+password. On Windows, `procy.exe` signs in and [maps drives](#procy-mount); it doesn't have the other commands.
+
+To remove the commands from Linux, run `~/.local/share/procy/cli/uninstall.sh`.
+
+### With an API token
+
+For automation, or instead of signing in, create an [API token](/docs/api-and-cli/api-authentication/) (scope
+**Read + write**, since the commands create tunnels) and set these in your shell profile:
 
 ```bash
 export PROCY_HOST=procy.sh                          # the server; the API is https://$PROCY_HOST/api/v1
@@ -166,7 +180,7 @@ procy unmount ~/www
 driver [WinFsp](https://winfsp.dev), for which Windows asks for an administrator:
 
 ```powershell
-irm https://github.com/pohcee/procy-cli/releases/latest/download/install.ps1 | iex
+irm https://procy.sh/install-cli.ps1 | iex
 ```
 
 Then sign in to your server, and map a drive to a letter:
