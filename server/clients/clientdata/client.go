@@ -474,8 +474,9 @@ func (c *Client) SetDisconnectedAt(at *time.Time) {
 	c.flock.Unlock()
 }
 
+// SetLastHeartbeatAt records when the client was last heard of. It doesn't make a disconnected client connected: only a
+// new connection does. A ping can be handled after its connection ended.
 func (c *Client) SetLastHeartbeatAt(at *time.Time) {
-	c.SetDisconnectedAt(nil)
 	c.flock.Lock()
 	c.LastHeartbeatAt = at
 	c.flock.Unlock()
@@ -542,7 +543,6 @@ func (c *Client) SetDisconnectedNow() {
 func (c *Client) SetHeartbeatNow() {
 	now := time.Now()
 	c.SetLastHeartbeatAt(&now)
-	c.SetDisconnectedAt(nil)
 }
 
 func (c *Client) ToCalculated(allGroups []*cgroups.ClientGroup) *CalculatedClient {
