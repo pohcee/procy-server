@@ -6,7 +6,8 @@ slug: drives
 {{< toc >}}
 
 {{< hint type=note >}}
-**Coming soon.** The server is ready for drives. The `procy mount` program and the Drives tab follow in their next releases.
+**Beta.** Drives are new. Keep a backup of important files, and
+[tell us](https://github.com/pohcee/procy-cli/issues) if something goes wrong.
 {{< /hint >}}
 
 Use a folder of a device, or a shared drive on its network, as a drive on your Windows or Linux computer. Programs open
