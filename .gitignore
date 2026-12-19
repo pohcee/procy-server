@@ -59,3 +59,4 @@ docroot/
 
 # local dev data dir (sqlite dbs, etc.)
 .data/
+dist-procy
