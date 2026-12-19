@@ -19,7 +19,7 @@ func encodeMessage(v any) ([]byte, error) {
 	if len(j) > MaxMessage {
 		return nil, fmt.Errorf("message of %d bytes, more than %d", len(j), MaxMessage)
 	}
-	return append(binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(j)), uint16(len(j))), j...), nil // len(j) <= MaxMessage
+	return append(binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(j)), uint16(len(j))), j...), nil // #nosec G115 -- len(j) <= MaxMessage
 }
 
 func writeMessage(w io.Writer, v any) error {

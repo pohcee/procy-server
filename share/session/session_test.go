@@ -260,7 +260,7 @@ func TestDoorALPNRefused(t *testing.T) {
 			pRaw, dRaw := rawPair(t)
 			d := &device{key: testKey(t)}
 			acc := startAccept(t.Context(), dRaw, d.options())
-			tc := tls.Client(netConn(pRaw), &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
+			tc := tls.Client(netConn(pRaw), &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // #nosec G402 -- the test
 				NextProtos: protos, Certificates: []tls.Certificate{testKey(t).Certificate()}})
 			err := tc.HandshakeContext(t.Context())
 			if err == nil {
@@ -316,9 +316,9 @@ func TestOtherTarget(t *testing.T) {
 }
 
 // personClient is the person's side by hand, for tests that misbehave.
-func personClient(t *testing.T, raw io.ReadWriteCloser, devKey Key, cfg func(*tls.Config)) *tls.Conn {
+func personClient(t *testing.T, raw io.ReadWriteCloser, cfg func(*tls.Config)) *tls.Conn {
 	t.Helper()
-	c := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, NextProtos: []string{ALPNPerson},
+	c := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, NextProtos: []string{ALPNPerson}, // #nosec G402 -- the test
 		Certificates: []tls.Certificate{testKey(t).Certificate()}}
 	if cfg != nil {
 		cfg(c)
@@ -339,7 +339,7 @@ func TestNoDataBeforeAnswer(t *testing.T) {
 		inner, up, err := Accept(t.Context(), dRaw, d.options())
 		accCh <- accepted{inner, up, err}
 	}()
-	tc := personClient(t, pRaw, d.key, nil)
+	tc := personClient(t, pRaw, nil)
 	if err := tc.HandshakeContext(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestTLS13Only(t *testing.T) {
 		pRaw, dRaw := rawPair(t)
 		d := &device{key: testKey(t)}
 		acc := startAccept(t.Context(), dRaw, d.options())
-		tc := personClient(t, pRaw, d.key, func(c *tls.Config) {
+		tc := personClient(t, pRaw, func(c *tls.Config) {
 			c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 		})
 		if err := tc.HandshakeContext(t.Context()); err == nil {
@@ -455,7 +455,7 @@ func TestTLS13Only(t *testing.T) {
 		d := &device{key: testKey(t)}
 		acc := startAccept(t.Context(), dRaw, d.options())
 		cache := &recordingCache{}
-		tc := personClient(t, pRaw, d.key, func(c *tls.Config) { c.ClientSessionCache = cache })
+		tc := personClient(t, pRaw, func(c *tls.Config) { c.ClientSessionCache = cache })
 		if err := tc.HandshakeContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -489,7 +489,7 @@ func TestOversizedMessage(t *testing.T) {
 		pRaw, dRaw := rawPair(t)
 		d := &device{key: testKey(t)}
 		acc := startAccept(t.Context(), dRaw, d.options())
-		tc := personClient(t, pRaw, d.key, nil)
+		tc := personClient(t, pRaw, nil)
 		if err := tc.HandshakeContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}

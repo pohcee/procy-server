@@ -28,9 +28,9 @@ func TestDeviceKeyFlag(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "rport.conf")
 	require.NoError(t, os.WriteFile(conf, fmt.Appendf(nil, "[client]\n  server = \"https://example.com\"\n  data_dir = %q\n", dataDir), 0o600))
 	pFlags := deviceKeyFlags(t, "--print-device-key", "-c", conf)
-	print, err := pFlags.GetBool("print-device-key")
+	printKey, err := pFlags.GetBool("print-device-key")
 	require.NoError(t, err)
-	require.True(t, print)
+	require.True(t, printKey)
 
 	var out bytes.Buffer
 	require.NoError(t, PrintDeviceKey(conf, pFlags, &out))
