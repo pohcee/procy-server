@@ -56,8 +56,8 @@ var (
 )
 
 var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
+	ReadBufferSize:  64 << 10,
+	WriteBufferSize: 64 << 10,
 	CheckOrigin:     func(_ *http.Request) bool { return true },
 }
 
