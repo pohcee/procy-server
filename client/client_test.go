@@ -481,7 +481,7 @@ func TestConnectionLoop(t *testing.T) {
 				Server:                   tsMain.URL,
 				FallbackServers:          []string{tsFallback.URL},
 				ServerSwitchbackInterval: 100 * time.Millisecond,
-				DataDir:                  "./",
+				DataDir:                  t.TempDir(),
 			},
 			RemoteCommands: clientconfig.CommandsConfig{
 				Order: allowDenyOrder,
