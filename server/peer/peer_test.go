@@ -197,6 +197,11 @@ func (f *fakeLocal) OpenStream(ctx context.Context, clientID string, req dispatc
 	return f.stream(ctx, clientID, req)
 }
 
+func (f *fakeLocal) OpenSession(ctx context.Context, _ string, _ dispatch.SessionRequest) (*dispatch.Session, error) {
+	f.seen(ctx)
+	return nil, dispatch.ErrStreamUnsupported
+}
+
 type staticLocator struct{ loc *Location }
 
 func (s staticLocator) Locate(context.Context, string) (*Location, error) { return s.loc, nil }

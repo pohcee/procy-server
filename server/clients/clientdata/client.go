@@ -80,6 +80,11 @@ type Client struct {
 	UpdatesStatus       *models.UpdatesStatus `json:"updates_status"`
 	IPAddresses         *models.IPAddresses   `json:"ext_ip_addresses"`
 	ClientConfiguration *clientconfig.Config  `json:"client_configuration"`
+	// ConnectVersion and DeviceKey are what the client said at connect (chshare.ConnectionRequest): it can take
+	// procy-connect channels when ConnectVersion >= 1 (session.Version) and it has a DeviceKey. Both are zero for
+	// clients before that, and in details stored before.
+	ConnectVersion int    `json:"connect_version"`
+	DeviceKey      string `json:"device_key"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -784,6 +789,8 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Labels = req.Labels
 	client.Version = req.Version
 	client.ClientConfiguration = req.ClientConfiguration
+	client.ConnectVersion = req.ConnectVersion
+	client.DeviceKey = req.DeviceKey
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost
 	client.Tunnels = make([]*clienttunnel.Tunnel, 0)

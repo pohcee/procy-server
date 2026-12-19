@@ -30,6 +30,18 @@ const (
 	ProtocolUDP Protocol = "udp" // a flow: datagrams from one source address, ended after FlowIdle without any
 	// ProtocolProxy is a TCP connection to the tunnel's HTTPS proxy (RDP, VNC, HTTP through the browser).
 	ProtocolProxy Protocol = "proxy"
+	// ProtocolConnect is a person's connection through a sign-in (procy forward, procy connect): no public port
+	// (LocalPort 0, TunnelID ""), Scheme from the request, Remote host:port.
+	ProtocolConnect Protocol = "connect"
+)
+
+// Values of Connection.Encryption.
+const (
+	// EncryptionDevice: encrypted from the person's computer to the device; the server relays it unread.
+	EncryptionDevice = "device"
+	// EncryptionServer: readable on the server (a browser terminal, a drive, a device before procy-connect).
+	EncryptionServer = "server"
+	// "": a public port.
 )
 
 // FlowIdle ends a UDP flow.
@@ -62,6 +74,8 @@ type Connection struct {
 	EndedAt       *time.Time `json:"ended_at"`
 	BytesToDevice int64      `json:"bytes_to_device"`
 	BytesToUser   int64      `json:"bytes_to_user"`
+	Username      string     `json:"username"`   // who opened it through a sign-in; "" for a public port
+	Encryption    string     `json:"encryption"` // EncryptionDevice, EncryptionServer, or "" for a public port
 }
 
 // Writer stores connections (an upsert by tenant and key: a write that has EndedAt is never undone by one that

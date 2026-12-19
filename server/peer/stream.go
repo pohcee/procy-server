@@ -310,3 +310,9 @@ func (d *Dispatcher) OpenStream(ctx context.Context, clientID string, req dispat
 	}
 	return stream, nil
 }
+
+// OpenSession isn't built yet between nodes (connections step 1, task B4): it answers as an old node, so that a
+// caller uses OpenStream, or refuses with EndToEnd.
+func (d *Dispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
+	return nil, dispatch.ErrStreamUnsupported
+}

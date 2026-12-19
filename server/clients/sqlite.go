@@ -197,6 +197,8 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			UpdatesStatus:          c.UpdatesStatus,
 			IPAddresses:            c.IPAddresses,
 			ClientConfig:           c.ClientConfiguration,
+			ConnectVersion:         c.ConnectVersion,
+			DeviceKey:              c.DeviceKey,
 		},
 	}
 	c.GetLock().RUnlock()
@@ -245,6 +247,9 @@ type clientDetails struct {
 	UpdatesStatus          *models.UpdatesStatus  `json:"updates_status"`
 	IPAddresses            *models.IPAddresses    `json:"ext_ip_addresses"`
 	ClientConfig           *chshare.Config        `json:"client_configuration"`
+	// omitted when zero: a client that can't take procy-connect channels is stored as before
+	ConnectVersion int    `json:"connect_version,omitempty"`
+	DeviceKey      string `json:"device_key,omitempty"`
 }
 
 func (d *clientDetails) Scan(value interface{}) error {
@@ -307,6 +312,8 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		UpdatesStatus:          d.UpdatesStatus,
 		IPAddresses:            d.IPAddresses,
 		ClientConfiguration:    d.ClientConfig,
+		ConnectVersion:         d.ConnectVersion,
+		DeviceKey:              d.DeviceKey,
 		Logger:                 l,
 	}
 	if s.DisconnectedAt.Valid {

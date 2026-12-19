@@ -16,6 +16,12 @@ import (
 // StreamRequest asks for a connection to Host:Port as the device sees it.
 type StreamRequest = clienttunnel.StreamRequest
 
+// SessionRequest asks for a person's connection through the device, encrypted to the device when it can be.
+type SessionRequest = clienttunnel.SessionRequest
+
+// Session is a person's connection through the device, and whether it is encrypted to the device.
+type Session = clienttunnel.Session
+
 // Errors of OpenStream, and of reading the stream when the outcome comes late.
 var (
 	// ErrStreamUnsupported: the node holding the client runs a version without device streams.
@@ -25,6 +31,8 @@ var (
 	// ErrTargetUnreachable: the device couldn't connect to the target, or the target closed the connection without
 	// sending anything.
 	ErrTargetUnreachable = clienttunnel.ErrTargetUnreachable
+	// ErrDeviceOld: a session with EndToEnd, and the device can't be reached encrypted to itself.
+	ErrDeviceOld = clienttunnel.ErrDeviceOld
 )
 
 func badStream(msg string) error {
@@ -64,4 +72,10 @@ func (d *Local) OpenStream(ctx context.Context, clientID string, req StreamReque
 		return nil, fmt.Errorf("%w: %w", ErrClientNotConnected, err)
 	}
 	return s, err
+}
+
+// OpenSession isn't built yet (connections step 1, task B3): it answers as a node without sessions, so that a caller
+// uses OpenStream, or refuses with EndToEnd.
+func (d *Local) OpenSession(context.Context, string, SessionRequest) (*Session, error) {
+	return nil, ErrStreamUnsupported
 }
