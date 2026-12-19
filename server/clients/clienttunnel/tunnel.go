@@ -38,6 +38,23 @@ func (t *Tunnel) Start(ctx context.Context) error {
 	return nil
 }
 
+// SetPortUse counts the connections (TCP) and flows (UDP) the tunnel's ACL lets in with used(protocol), protocol
+// "tcp" or "udp" (public-port use). Set before Start; used must never block.
+func (t *Tunnel) SetPortUse(used func(protocol string)) {
+	if used == nil {
+		return
+	}
+	protocols := []TunnelProtocol{t.TunnelProtocol}
+	if mt, ok := t.TunnelProtocol.(*MultiProtocolTunnel); ok {
+		protocols = mt.Protocols
+	}
+	for _, p := range protocols {
+		if u, ok := p.(interface{ setPortUse(func(string)) }); ok {
+			u.setPortUse(used)
+		}
+	}
+}
+
 func (mt *MultiProtocolTunnel) Start(ctx context.Context) error {
 	for _, tp := range mt.Protocols {
 		err := tp.Start(ctx)

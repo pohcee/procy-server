@@ -189,7 +189,10 @@ func TestTunnelActivityGrantIsOptional(t *testing.T) {
 	assert.False(t, ok)
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "not required")
 
-	// not executable by PUBLIC: a device role of an earlier release, which doesn't know it, still passes its check
+	// not executable by PUBLIC: a device role of an earlier release, which doesn't know it (nor ingest_port_use, which
+	// GrantDevice gives too), still passes its check
+	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
+	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "port use isn't required either")
 	var known []string
 	known = append(append(append(known, postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...), postgres.BillingDeviceFunctions...)
 	var extra []string

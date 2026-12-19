@@ -35,15 +35,17 @@ const (
 	KindUsage Kind = "usage"
 	// KindTunnelConnection is a write of a tunnel connection (tunnel activity): its open or its end.
 	KindTunnelConnection Kind = "tunnel_connection"
+	// KindPortUse is what a node counted of the use of public ports between two writes (portuse.Item).
+	KindPortUse Kind = "port_use"
 )
 
 // Kinds are all kinds in shipping order.
-var Kinds = []Kind{KindJobResult, KindUsage, KindClientState, KindConnectionEvent, KindTunnelConnection, KindAudit, KindMeasurement}
+var Kinds = []Kind{KindJobResult, KindUsage, KindClientState, KindConnectionEvent, KindTunnelConnection, KindPortUse, KindAudit, KindMeasurement}
 
 // dropOrder is the order in which a full tenant's oldest items are dropped. Job results and usage are never dropped.
-// Tunnel connections go first: they pile up while a device role lacks the grant of ingest_tunnel_connections, and
-// must not push out what is still shipped.
-var dropOrder = []Kind{KindTunnelConnection, KindMeasurement, KindConnectionEvent, KindAudit, KindClientState}
+// Tunnel connections and port use go first: they pile up while a device role lacks the grant of their ingest
+// function (ingest_tunnel_connections, ingest_port_use), and must not push out what is still shipped.
+var dropOrder = []Kind{KindTunnelConnection, KindPortUse, KindMeasurement, KindConnectionEvent, KindAudit, KindClientState}
 
 // DefaultMaxPerTenant is the cap of a tenant's items when Options.MaxPerTenant is 0.
 const DefaultMaxPerTenant = 100_000

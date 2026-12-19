@@ -408,7 +408,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
 		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
-			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup)})
+			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse})
 	}
 
 	logGroupPermissionsNotice(userService, a.Logger)

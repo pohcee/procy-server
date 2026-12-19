@@ -172,6 +172,8 @@ paths:
     $ref: paths/operator_nodes_{node_id}.yaml
   /operator/nodes/{node_id}/devices:
     $ref: paths/operator_nodes_{node_id}_devices.yaml
+  /operator/port-use:
+    $ref: paths/operator_port-use.yaml
   /operator/billing:
     $ref: paths/operator_billing.yaml
   /operator/billing/plans:
