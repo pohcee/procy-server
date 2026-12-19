@@ -36,6 +36,7 @@ import (
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // DialTimeout is for the connection to the server up to the websocket. An update of the client is undone when the new
@@ -72,6 +73,7 @@ type Client struct {
 	serverCapabilities *models.Capabilities
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
+	deviceKey          session.Key // zero when it can't be used: then ConnectVersion is 0
 
 	mu sync.RWMutex
 }
@@ -124,6 +126,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	}
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
+	client.loadDeviceKey()
 	return client, nil
 }
 
@@ -910,6 +913,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		CPUVendor:              system.UnknownValue,
 		ClientConfiguration:    c.configHolder.Config,
 	}
+	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

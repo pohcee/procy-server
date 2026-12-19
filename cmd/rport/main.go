@@ -60,6 +60,16 @@ func main() {
 
 func runMain(*cobra.Command, []string) {
 	pFlags := RootCmd.PersistentFlags()
+	if printKey, _ := pFlags.GetBool("print-device-key"); printKey {
+		cfgPath, err := pFlags.GetString("config")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := cli.PrintDeviceKey(cfgPath, pFlags, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	serviceManager, err := isServiceManager(pFlags)
 	if err != nil {
 		log.Fatal(err)
