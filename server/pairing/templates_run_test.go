@@ -10,7 +10,6 @@ package pairing
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -183,4 +182,103 @@ func compareInstallerFixture(t *testing.T, conf, server string) {
 	assert.Equal(t, norm(string(fixture)), norm(conf), "the installer's rport.conf matches share/switches/testdata/installer-linux.conf")
 }
 
-var _ = fmt.Sprintf
+
+const procyDest = "/usr/local/bin/procy"
+
+// newDevice installs a device with this commit's installer and a release that carries procy 1.8.0.
+func (e *env) newDevice(flags string) string {
+	e.t.Helper()
+	e.release("0.31.0", "good", "1.8.0")
+	out := e.mustRunScript(e.installer(), flags)
+	require.Contains(e.t, out, "Installation of rport finished", out)
+	return out
+}
+
+func TestInstallPlacesProcy(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	assert.True(t, e.running())
+	assert.Equal(t, "/usr/local/bin/procy root:root 755 "+testbox.SHA256(testbox.FakeProcy("1.8.0")), strings.TrimSpace(e.box.Snapshot(procyDest)))
+	p, ok := e.procyJSON()
+	require.True(t, ok, "procy.json written")
+	assert.Equal(t, procyJSONFile{V: 1, PairingURL: e.pubURL, ProcyBin: procyDest, ProcySHA256: testbox.SHA256(testbox.FakeProcy("1.8.0")), WrittenBy: "install"}, p)
+	assert.Contains(t, e.box.Snapshot("/etc/rport/procy.json"), "root:root 644")
+	raw, _ := e.box.Read("/etc/rport/procy.json")
+	assert.NotRegexp(t, secretRe, raw, "procy.json holds no credential")
+}
+
+func TestInstallWithoutProcyInArchive(t *testing.T) {
+	e := newEnv(t)
+	e.release("0.31.0", "good", "")
+	out := e.mustRunScript(e.installer(), "-x -s -r")
+	assert.Contains(t, out, "Installation of rport finished")
+	assert.True(t, e.running())
+	assert.False(t, e.box.Exists(procyDest))
+	p, ok := e.procyJSON()
+	require.True(t, ok)
+	assert.Equal(t, "", p.ProcyBin)
+	assert.Equal(t, "", p.ProcySHA256)
+	assert.Equal(t, e.pubURL, p.PairingURL)
+}
+
+func TestInstallLeavesForeignProcy(t *testing.T) {
+	for name, setup := range map[string]string{
+		"link":  "mkdir -p /opt/cli && printf '#!/bin/bash\\necho bash procy\\n' >/opt/cli/procy.sh && chmod 755 /opt/cli/procy.sh && ln -s /opt/cli/procy.sh " + procyDest,
+		"other": "printf '#!/bin/sh\\necho another program\\n' >" + procyDest + " && chmod 755 " + procyDest,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.box.MustRun(setup)
+			before := e.box.Snapshot(procyDest)
+			out := e.newDevice("-x -s -r")
+			assert.Contains(t, out, procyDest+" is another program; not replaced. The Procy client is installed.")
+			assert.Equal(t, before, e.box.Snapshot(procyDest))
+			assert.True(t, e.running())
+			p, ok := e.procyJSON()
+			require.True(t, ok)
+			assert.Equal(t, "", p.ProcyBin)
+		})
+	}
+}
+
+func TestInstallOutputHasNoPersonSession(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	assert.Equal(t, "", strings.TrimSpace(e.box.Exec("find / -xdev -path '*/.config/procy*' 2>/dev/null")))
+}
+
+// The new installer changes nothing but the two new files, compared with today's on the same input.
+func TestInstallUnchangedOtherwise(t *testing.T) {
+	old := newEnv(t)
+	old.release("0.31.0", "good", "1.8.0")
+	old.mustRunScript(old.baselineScript("rport-installer.sh"), "-x -s -r")
+	cur := newEnv(t)
+	cur.release("0.31.0", "good", "1.8.0")
+	cur.mustRunScript(cur.installer(), "-x -s -r")
+
+	norm := func(e *env, s string) string { return strings.ReplaceAll(s, e.dl.URL(), "URL") }
+	// rport.conf holds the address of the test's server: compared below without it
+	files := append([]string{"/usr/local/bin/rport", "/etc/init.d/rport"}, deviceFiles[1:]...)
+	assert.Equal(t, norm(old, old.box.Snapshot(files...)), norm(cur, cur.box.Snapshot(files...)))
+	confOld, _ := old.box.Read("/etc/rport/rport.conf")
+	confCur, _ := cur.box.Read("/etc/rport/rport.conf")
+	assert.Equal(t, norm(old, confOld), norm(cur, confCur))
+	for _, cmd := range []string{"stat -c '%U:%G %a' /etc/rport/rport.conf", "grep '^rport:' /etc/passwd", "grep '^rport:' /etc/group", "ls -la /var/lib/rport /var/log/rport | sed 1d | awk '{print $1, $3, $4, $NF}'"} {
+		assert.Equal(t, old.box.Exec(cmd), cur.box.Exec(cmd), cmd)
+	}
+	assert.False(t, old.box.Exists(procyDest))
+	assert.True(t, cur.box.Exists(procyDest))
+}
+
+func TestUninstallRemovesOurProcyOnly(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.mustRunScript(e.installer(), "-u")
+	assert.False(t, e.box.Exists(procyDest))
+	assert.False(t, e.box.Exists("/etc/rport"))
+
+	e.box.MustRun("printf '#!/bin/sh\\n' >" + procyDest)
+	e.newDevice("-x -s -r")
+	e.mustRunScript(e.installer(), "-u")
+	assert.True(t, e.box.Exists(procyDest), "someone else's procy stays")
+}

@@ -259,6 +259,10 @@ uninstall() {
   rc-service rport stop >/dev/null 2>&1 || true
   pkill -9 rport >/dev/null 2>&1 || true
   rport --service uninstall >/dev/null 2>&1 || true
+  # procy only if it is ours (procy.json is removed with /etc/rport below)
+  if [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+    rm -f "$PROCY_DEST" && echo " [ DELETED ] File $PROCY_DEST"
+  fi
   FILES="/usr/local/bin/rport
     /usr/local/bin/rport
     /etc/systemd/system/rport.service
@@ -845,4 +849,81 @@ set_client_servers() {
     # cat keeps the owner and mode of the config
     cat "${scs_conf}.switch" >"$scs_conf"
     rm -f "${scs_conf}.switch"
+}
+
+#----------------------------------------------------------------------------------------------------------------------
+#   procy, the Procy command, beside the client. /etc/rport/procy.json records where it was put and its checksum,
+#   and the pairing URL for "procy service update". It never holds a credential. A procy that isn't ours (a link, or
+#   a file with another checksum) is never replaced; the client is installed or updated anyway.
+#----------------------------------------------------------------------------------------------------------------------
+PROCY_DEST=${PROCY_DEST:-/usr/local/bin/procy}
+PROCY_JSON=${PROCY_JSON:-/etc/rport/procy.json}
+
+file_sha256() {
+    sha256sum "$1" 2>/dev/null | awk '{print $1}'
+}
+
+# The procy_sha256 recorded in procy.json, "" without one.
+recorded_procy_sha() {
+    [ -f "$PROCY_JSON" ] || return 0
+    sed -n 's/.*"procy_sha256"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p' "$PROCY_JSON" | head -n 1
+}
+
+# ours_procy <path>: true if procy may be written there: nothing there, or a regular file (not a link) with the
+# checksum procy.json recorded.
+ours_procy() {
+    [ -L "$1" ] && return 1
+    [ -e "$1" ] || return 0
+    [ -f "$1" ] || return 1
+    op_sha=$(recorded_procy_sha)
+    [ -n "$op_sha" ] && [ "$(file_sha256 "$1")" = "$op_sha" ]
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  install_procy
+#   DESCRIPTION:  Put procy from the unpacked package ($1) at PROCY_DEST, unless another program is there. Sets
+#                 PROCY_RECORD_BIN and PROCY_RECORD_SHA for procy.json. Never fails: procy is optional.
+#----------------------------------------------------------------------------------------------------------------------
+install_procy() {
+    PROCY_RECORD_BIN=""
+    PROCY_RECORD_SHA=""
+    if ! ours_procy "$PROCY_DEST"; then
+        throw_warning "${PROCY_DEST} is another program; not replaced. The Procy client is installed."
+        return 0
+    fi
+    if [ ! -f "$1" ]; then
+        # This package has no procy: keep one placed before.
+        if [ -f "$PROCY_DEST" ]; then
+            PROCY_RECORD_BIN=$PROCY_DEST
+            PROCY_RECORD_SHA=$(file_sha256 "$PROCY_DEST")
+        fi
+        return 0
+    fi
+    if { mkdir -p "$(dirname "$PROCY_DEST")" && cp "$1" "${PROCY_DEST}.new" && chown root:root "${PROCY_DEST}.new" &&
+        chmod 0755 "${PROCY_DEST}.new" && mv -f "${PROCY_DEST}.new" "$PROCY_DEST"; } 2>/dev/null; then
+        PROCY_RECORD_BIN=$PROCY_DEST
+        PROCY_RECORD_SHA=$(file_sha256 "$PROCY_DEST")
+        confirm "procy installed to ${PROCY_DEST}"
+    else
+        rm -f "${PROCY_DEST}.new" 2>/dev/null || true
+        throw_warning "${PROCY_DEST} can't be written; procy not installed. The Procy client is installed."
+    fi
+    return 0
+}
+
+json_string() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  write_procy_json
+#   DESCRIPTION:  Write PROCY_JSON (root, 0644, atomic): write_procy_json <written_by> <procy_bin> <procy_sha256>
+#----------------------------------------------------------------------------------------------------------------------
+write_procy_json() {
+    pj_dir=$(dirname "$PROCY_JSON")
+    [ -d "$pj_dir" ] || return 0
+    pj_tmp="${PROCY_JSON}.tmp"
+    printf '{"v":1,"pairing_url":"%s","procy_bin":"%s","procy_sha256":"%s","written_by":"%s"}\n' \
+        "$(json_string "${RPORT_PAIRING_URL:-}")" "$(json_string "$2")" "$3" "$1" >"$pj_tmp" &&
+        chown root:root "$pj_tmp" && chmod 0644 "$pj_tmp" && mv -f "$pj_tmp" "$PROCY_JSON"
 }
