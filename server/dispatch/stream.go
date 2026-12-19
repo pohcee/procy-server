@@ -74,8 +74,23 @@ func (d *Local) OpenStream(ctx context.Context, clientID string, req StreamReque
 	return s, err
 }
 
-// OpenSession isn't built yet (connections step 1, task B3): it answers as a node without sessions, so that a caller
-// uses OpenStream, or refuses with EndToEnd.
-func (d *Local) OpenSession(context.Context, string, SessionRequest) (*Session, error) {
-	return nil, ErrStreamUnsupported
+func (d *Local) OpenSession(ctx context.Context, clientID string, req SessionRequest) (*Session, error) {
+	client, _, err := d.client(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStreamRequest(req.StreamRequest); err != nil {
+		return nil, err
+	}
+	if err := d.allowTransfer(ctx); err != nil {
+		return nil, err
+	}
+	s, err := d.clients.OpenSession(ctx, client, req)
+	switch {
+	case errors.Is(err, clienttunnel.ErrDeviceGone):
+		return nil, fmt.Errorf("%w: %w", ErrClientNotConnected, err)
+	case errors.Is(err, clienttunnel.ErrBadPersonKey):
+		return nil, badStream(err.Error())
+	}
+	return s, err
 }

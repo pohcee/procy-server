@@ -72,16 +72,23 @@ type StreamOptions struct {
 
 	// tests; 0: the constants above
 	openTimeout, firstAnswer time.Duration
+
+	// sessions (OpenSession)
+	activityKey   string                // the activity record's key; "": made by the recorder
+	noFirstAnswer bool                  // return at once, without waiting to learn whether the target was reached
+	outcome       func() (string, bool) // the device's result: a failure's code, and whether it failed
 }
 
 // stream is a connection to a target through a device. Reads and writes of the SSH channel run in two goroutines,
 // so that closing the stream frees its users at once, also when the device doesn't answer anymore.
 type stream struct {
-	ch     io.ReadWriter // limited and counted
-	raw    io.Closer
-	rec    *tunnelactivity.Conn
-	bytes  *metering.TunnelBytes
-	cancel context.CancelFunc // of the limits' waits
+	ch        io.ReadWriter // limited and counted
+	raw       ssh.Channel
+	halfClose bool                  // see streamChannel
+	outcome   func() (string, bool) // nil: none
+	rec       *tunnelactivity.Conn
+	bytes     *metering.TunnelBytes
+	cancel    context.CancelFunc // of the limits' waits
 
 	stopWatch func() bool // releases the hook on the caller's context
 
@@ -120,42 +127,11 @@ type writeResult struct {
 // When the device's connection to the target takes longer than streamFirstAnswer, and for RDP, the stream is returned before the
 // outcome is known; its Read then returns ErrTargetUnreachable.
 func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions) (io.ReadWriteCloser, error) {
-	if o.openTimeout == 0 {
-		o.openTimeout = streamOpenTimeout
-	}
-	if o.firstAnswer == 0 {
-		o.firstAnswer = streamFirstAnswer
-	}
-	if o.Bytes == nil {
-		o.Bytes = &metering.TunnelBytes{} // belongs to no Meter: only the totals for the activity record
-	}
-	rec := o.Activity.Open(req.source())
-
-	ch, err := openStreamChannel(ctx, conn, net.JoinHostPort(req.Host, strconv.Itoa(req.Port)), o.openTimeout)
+	s, err := openStream(ctx, conn, req, o, streamChannel{kind: "rport", data: []byte(net.JoinHostPort(req.Host, strconv.Itoa(req.Port)))})
 	if err != nil {
-		rec.Fail("could not reach the target: " + err.Error())
-		o.Bytes.Close()
 		return nil, err
 	}
-
-	limitCtx, cancel := context.WithCancel(ctx)
-	s := &stream{
-		ch:      newThrottledChannel(limitCtx, &countingChannel{ReadWriteCloser: ch, bytes: o.Bytes}, o.Rate),
-		raw:     ch,
-		rec:     rec,
-		bytes:   o.Bytes,
-		cancel:  cancel,
-		reads:   make(chan chunk),
-		writes:  make(chan []byte),
-		written: make(chan writeResult, 1),
-		closed:  make(chan struct{}),
-		ended:   make(chan struct{}),
-	}
-	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
-	go s.pumpReads()
-	go s.pumpWrites()
-
-	if req.Scheme == "rdp" {
+	if req.Scheme == "rdp" || o.noFirstAnswer {
 		return s, nil
 	}
 	wait := time.NewTimer(o.firstAnswer)
@@ -174,18 +150,75 @@ func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 	return s, nil
 }
 
+// streamChannel is the channel a stream is opened on.
+type streamChannel struct {
+	kind string // "rport", or session.ChannelType
+	data []byte
+	// halfClose: the device passes on the end of one direction (a procy-connect channel). Then the device's end of its
+	// direction doesn't end the stream, and the stream can be half-closed. A client before procy-connect closes both
+	// directions at the end of either, so an rport channel never gets a half-close.
+	halfClose bool
+	// requests gets the channel's requests (the device's result); nil: discarded
+	requests func(<-chan *ssh.Request)
+}
+
+func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions, sc streamChannel) (*stream, error) {
+	if o.openTimeout == 0 {
+		o.openTimeout = streamOpenTimeout
+	}
+	if o.firstAnswer == 0 {
+		o.firstAnswer = streamFirstAnswer
+	}
+	if o.Bytes == nil {
+		o.Bytes = &metering.TunnelBytes{} // belongs to no Meter: only the totals for the activity record
+	}
+	ip, port := req.source()
+	rec := o.Activity.OpenKey(ip, port, o.activityKey)
+
+	ch, err := openStreamChannel(ctx, conn, sc, o.openTimeout)
+	if err != nil {
+		rec.Fail("could not reach the target: " + err.Error())
+		o.Bytes.Close()
+		return nil, err
+	}
+
+	limitCtx, cancel := context.WithCancel(ctx)
+	s := &stream{
+		ch:        newThrottledChannel(limitCtx, &countingChannel{ReadWriteCloser: ch, bytes: o.Bytes}, o.Rate),
+		raw:       ch,
+		halfClose: sc.halfClose,
+		rec:       rec,
+		bytes:     o.Bytes,
+		cancel:    cancel,
+		outcome:   o.outcome,
+		reads:     make(chan chunk),
+		writes:    make(chan []byte),
+		written:   make(chan writeResult, 1),
+		closed:    make(chan struct{}),
+		ended:     make(chan struct{}),
+	}
+	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
+	go s.pumpReads()
+	go s.pumpWrites()
+	return s, nil
+}
+
 // openStreamChannel opens a channel to remote; the caller gets an answer when ctx ends or after timeout, also from a
 // device that gives none.
-func openStreamChannel(ctx context.Context, conn ssh.Conn, remote string, timeout time.Duration) (ssh.Channel, error) {
+func openStreamChannel(ctx context.Context, conn ssh.Conn, sc streamChannel, timeout time.Duration) (ssh.Channel, error) {
 	type opened struct {
 		ch  ssh.Channel
 		err error
 	}
 	res := make(chan opened, 1)
 	go func() {
-		ch, reqs, err := conn.OpenChannel("rport", []byte(remote))
+		ch, reqs, err := conn.OpenChannel(sc.kind, sc.data)
 		if err == nil {
-			go ssh.DiscardRequests(reqs)
+			if sc.requests != nil {
+				go sc.requests(reqs)
+			} else {
+				go ssh.DiscardRequests(reqs)
+			}
 		}
 		res <- opened{ch, err}
 	}()
@@ -228,10 +261,12 @@ func (s *stream) pumpReads() {
 		n, err := s.ch.Read(buf)
 		answered = answered || n > 0
 		if err != nil {
-			if errors.Is(err, io.EOF) && !answered {
+			if errors.Is(err, io.EOF) && !answered && !s.halfClose {
 				err = ErrTargetUnreachable
 			}
-			s.end(err)
+			if !s.halfClose || !errors.Is(err, io.EOF) {
+				s.end(err)
+			}
 		}
 		select {
 		case s.reads <- chunk{buf[:n], err}:
@@ -317,6 +352,19 @@ func (s *stream) Write(p []byte) (int, error) {
 	return done, nil
 }
 
+// CloseWrite ends the direction to the device; what was written before is still sent. Only a stream with halfClose
+// (see streamChannel) has it, through halfCloser.
+func (s *stream) closeWrite() error {
+	s.writeMu.Lock() // writes are handed over one by one: none is pending while this is held
+	defer s.writeMu.Unlock()
+	select {
+	case <-s.ended:
+		return s.writeErr()
+	default:
+	}
+	return s.raw.CloseWrite()
+}
+
 // writeErr is the error of writes after the stream ended.
 func (s *stream) writeErr() error {
 	select {
@@ -347,14 +395,36 @@ func (s *stream) end(err error) {
 	s.endOnce.Do(func() {
 		close(s.ended)
 		s.cancel()
-		if errors.Is(err, ErrTargetUnreachable) {
-			s.rec.Fail("the target could not be reached, or closed the connection without answering")
-		} else {
-			toUser, toDevice := s.bytes.Totals()
-			s.rec.Close(toDevice, toUser)
-		}
+		toUser, toDevice := s.bytes.Totals()
 		s.bytes.Close()
+		record := func() {
+			switch code, failed := s.deviceOutcome(); {
+			case errors.Is(err, ErrTargetUnreachable):
+				s.rec.Fail("the target could not be reached, or closed the connection without answering")
+			case failed:
+				s.rec.Fail(code)
+			default:
+				s.rec.Close(toDevice, toUser)
+			}
+		}
+		if s.outcome == nil {
+			record()
+		}
 		// it waits for the device's connection, which may be stuck
-		go func() { _ = s.raw.Close() }()
+		go func() {
+			_ = s.raw.Close()
+			if s.outcome != nil { // the device's result may come just before the channel's end
+				record()
+			}
+		}()
 	})
+}
+
+// deviceOutcome is the device's own result of a session: a failure's code, and whether it failed. It may wait a
+// little for the device's result after the channel was closed.
+func (s *stream) deviceOutcome() (string, bool) {
+	if s.outcome == nil {
+		return "", false
+	}
+	return s.outcome()
 }

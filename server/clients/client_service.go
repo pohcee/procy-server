@@ -81,6 +81,7 @@ type ClientService interface {
 	TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error
 	SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error
 	OpenStream(ctx context.Context, c *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error)
+	OpenSession(ctx context.Context, c *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error)
 }
 
 type ClientServiceProvider struct {
@@ -882,6 +883,23 @@ func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientda
 		Bytes:    s.tunnelBytes(client),
 		Rate:     s.tunnelRate(client),
 		Activity: s.tunnelActivity(client, "", remote, "").WithProtocol(tunnelactivity.ProtocolProxy),
+	})
+}
+
+// OpenSession connects a person to req's target through client (clienttunnel.OpenSession): encrypted to the device
+// when the client said at connect that it can take procy-connect channels. Counted, limited and recorded as
+// OpenStream, as a person's connection.
+func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error) {
+	conn := client.GetConnection()
+	if conn == nil {
+		return nil, clienttunnel.ErrDeviceGone
+	}
+	version, key := client.GetConnectCapability()
+	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
+	return clienttunnel.OpenSession(ctx, conn, clienttunnel.DeviceConnect{Version: version, DeviceKey: key}, req, clienttunnel.StreamOptions{
+		Bytes:    s.tunnelBytes(client),
+		Rate:     s.tunnelRate(client),
+		Activity: s.tunnelActivity(client, "", remote, ""),
 	})
 }
 

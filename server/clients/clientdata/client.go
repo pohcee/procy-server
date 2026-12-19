@@ -328,6 +328,13 @@ func (c *Client) GetLastHeartbeatAtValue() (at time.Time) {
 	return at
 }
 
+// GetConnectCapability is what the client said at connect about procy-connect channels (ConnectVersion, DeviceKey).
+func (c *Client) GetConnectCapability() (version int, deviceKey string) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.ConnectVersion, c.DeviceKey
+}
+
 func (c *Client) GetConnection() (conn ssh.Conn) {
 	c.flock.RLock()
 	defer c.flock.RUnlock()
