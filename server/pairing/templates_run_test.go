@@ -452,3 +452,65 @@ func TestOldScriptNewArchive(t *testing.T) {
 	assert.Contains(t, out, "Installation of rport finished")
 	assert.True(t, e2.running())
 }
+
+// I5: a device installed before this step learns its pairing URL from its first update.
+func TestNothingToDoWritesProcyJSONForOldDevice(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	files := append([]string{procyDest, "/usr/local/bin/rport"}, deviceFiles...)
+	before := e.box.Snapshot(files...)
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Contains(t, out, "Nothing to do.")
+	p, ok := e.procyJSON()
+	require.True(t, ok, out)
+	assert.Equal(t, procyJSONFile{V: 1, PairingURL: e.pubURL, WrittenBy: "update"}, p)
+	assert.Equal(t, before, e.box.Snapshot(files...), "nothing else changes")
+}
+
+func TestNothingToDoKeepsACurrentProcyJSON(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	before := e.box.Snapshot("/etc/rport/procy.json")
+	e.mustRunScript(e.update(), "-n -m")
+	assert.Equal(t, before, e.box.Snapshot("/etc/rport/procy.json"))
+}
+
+func TestProcyJSONReplacedOnlyAfterSuccess(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.box.MustRun(`sed -i 's|"pairing_url":"[^"]*"|"pairing_url":"https://other.example.com/pairing"|' /etc/rport/procy.json`)
+	e.release("0.32.0", "noconnect", "1.9.0")
+	_, code := e.runScript(e.update(), "-n -m")
+	assert.Equal(t, 1, code)
+	p, _ := e.procyJSON()
+	assert.Equal(t, "https://other.example.com/pairing", p.PairingURL, "unchanged after a rollback")
+
+	e.release("0.32.0", "good", "1.9.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Equal(t, "success", e.status()["status"], out)
+	p, _ = e.procyJSON()
+	assert.Equal(t, e.pubURL, p.PairingURL)
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.9.0")), p.ProcySHA256)
+}
+
+func TestSwitchServerWritesURLOnlyAfterSuccess(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.box.MustRun(`sed -i 's|"pairing_url":"[^"]*"|"pairing_url":"https://other.example.com/pairing"|' /etc/rport/procy.json`)
+	// a client that doesn't reconnect: the switch fails
+	e.box.MustRun("service rport stop")
+	e.box.Put(testbox.FakeClient(t, "0.31.0", "noconnect"), "/usr/local/bin/rport", 0o755)
+	e.box.MustRun("service rport start")
+	_, code := e.runScript(e.update(), "-S")
+	assert.NotEqual(t, 0, code)
+	p, _ := e.procyJSON()
+	assert.Equal(t, "https://other.example.com/pairing", p.PairingURL)
+
+	e.box.MustRun("service rport stop")
+	e.box.Put(testbox.FakeClient(t, "0.31.0", "good"), "/usr/local/bin/rport", 0o755)
+	e.box.MustRun("service rport start")
+	out := e.mustRunScript(e.update(), "-S")
+	assert.Equal(t, "success", e.status()["status"], out)
+	p, _ = e.procyJSON()
+	assert.Equal(t, e.pubURL, p.PairingURL)
+}

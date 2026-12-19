@@ -64,6 +64,27 @@ prepare_stage() {
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  refresh_procy_json
+#   DESCRIPTION:  When nothing is updated: write procy.json if it doesn't name this server's pairing URL yet, so a
+#                 device installed before procy learns where its update comes from. Nothing else changes.
+#----------------------------------------------------------------------------------------------------------------------
+refresh_procy_json() {
+    [ -n "${RPORT_PAIRING_URL:-}" ] && [ -d "$(dirname "$PROCY_JSON")" ] || return 0
+    if [ -f "$PROCY_JSON" ] && grep -qF "\"pairing_url\":\"$(json_string "$RPORT_PAIRING_URL")\"" "$PROCY_JSON"; then
+        return 0
+    fi
+    rp_bin=""
+    if [ "$RPORT_BIN" = /usr/bin/rport ] && [ -f /usr/bin/procy ]; then
+        rp_bin=/usr/bin/procy
+    elif [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+        rp_bin=$PROCY_DEST
+    fi
+    rp_sha=""
+    [ -n "$rp_bin" ] && rp_sha=$(file_sha256 "$rp_bin")
+    write_procy_json update "$rp_bin" "$rp_sha" || throw_warning "Writing ${PROCY_JSON} failed."
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  extract_client
 #   DESCRIPTION:  Unpack rport, and procy if the archive has it, into the stage
 #----------------------------------------------------------------------------------------------------------------------
@@ -246,6 +267,7 @@ update() {
       fi
       if ! version_newer "$LATEST_VERSION" "$CURRENT_VERSION"; then
           throw_info "Nothing to do. RPort is on the latest version ${CURRENT_VERSION}."
+          refresh_procy_json
           [ "$ENABLE_TACOSCRIPT" -eq 1 ] && install_tacoscript
           exit 0
       fi
