@@ -137,7 +137,7 @@ On a device that has [`procy`](/docs/devices/procy-on-a-device/), `procy service
 the update script from the server the device was installed from and runs it as the **Client update** entry does.
 
 ```shell
-sudo procy service update
+procy service update
 procy service update --status
 ```
 

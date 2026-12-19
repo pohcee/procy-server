@@ -52,7 +52,7 @@ Every computer with `procy` has three switches:
   `rport.conf` limits which services Procy can reach.
 - **Be managed** is on when the device is paired and at least one of remote commands (`[remote-commands]`), remote
   scripts (`[remote-scripts]`) or file reception (`[file-reception]`) is enabled in `rport.conf`. To change them, edit
-  `rport.conf` and run `sudo procy service restart`.
+  `rport.conf` and run `procy service restart`.
 
 Accept connections can be on while be managed is off.
 
@@ -115,8 +115,8 @@ from a script, run it in a terminal opened as administrator.
 saved in `procy.json`. A device installed before `procy` came along has no `procy.json` until its first update; until
 then, add `--server https://procy.sh` (or your own server's address).
 
-On RHEL, Rocky and other systems whose `sudo` doesn't search `/usr/local/bin`, `sudo procy` says "command not found".
-Run `procy service …` without `sudo`, or `sudo /usr/local/bin/procy service …`.
+If you type `sudo procy` yourself: on RHEL, Rocky and other systems whose `sudo` doesn't search `/usr/local/bin`, it
+says "command not found". Use `sudo /usr/local/bin/procy` there.
 
 macOS and FreeBSD have no installer and no update script yet: there, `install --pairing-code` and `update` say so and
 exit with 1. `install --config` and the other commands work.

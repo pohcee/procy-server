@@ -198,7 +198,7 @@ EOF
 Install and start the service with `procy`, which checks that `rport.conf` has a server and credentials first:
 
 ```shell
-sudo procy service install --config /etc/rport/rport.conf
+procy service install --config /etc/rport/rport.conf
 procy service status
 ```
 
@@ -222,7 +222,7 @@ sudo launchctl load /Library/LaunchDaemons/rport.plist
 sudo launchctl start rport
 ```
 
-The service starts at boot. `sudo procy service restart` and `procy service logs` restart the client and show its
+The service starts at boot. `procy service restart` and `procy service logs` restart the client and show its
 log. macOS has no update script yet: to update the client, replace `rport` (and `procy`) with the files of a newer
 archive and restart the service.
 
@@ -232,7 +232,7 @@ On other systems, download the archive for your system and architecture from the
 [releases page](https://github.com/pohcee/procy-server/releases/latest), copy `rport` to a directory on the path, and
 start from the included `rport.example.conf`: set `server`, `auth` and `fingerprint` in the `[client]` section.
 If the archive has `procy` (on FreeBSD, for example), copy it next to `rport`, create a system user `rport`, and run
-`sudo procy service install --config <config file>`: it registers the service, running as the user `rport`, and
+`procy service install --config <config file>`: it registers the service, running as the user `rport`, and
 starts it. Without `procy`, `rport --service install -c <config file>` registers it as a service where the system
 supports that.
 
@@ -247,7 +247,7 @@ If the device doesn't show up:
 
 ## Remove a device
 
-1. On the device, uninstall the client: run `sudo procy service uninstall` (on Windows, in a terminal opened as
+1. On the device, uninstall the client: run `procy service uninstall` (on Windows, in a terminal opened as
    administrator), or on Linux the installer with `-u`; on other systems without `procy`, run
    `rport --service uninstall` and delete the files. A person's `procy` sign-in on the device stays.
 2. In the web interface, delete the device and its credentials under **Settings → Client access**. A device whose
