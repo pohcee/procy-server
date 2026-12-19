@@ -49,6 +49,58 @@ prepare_stage() {
         cp -p /etc/systemd/system/rport.service "${UPDATE_STAGE}/previous/rport.service"
     fi
     throw_info "Backed up ${RPORT_BIN} (${CURRENT_VERSION}) and ${CONFIG_FILE} to ${UPDATE_STAGE}/previous"
+    # procy goes with the client if the place is ours (or free); someone else's program stays.
+    PROCY_BIN=""
+    PROCY_WAS_THERE=0
+    if ours_procy "$PROCY_DEST"; then
+        PROCY_BIN=$PROCY_DEST
+        if [ -f "$PROCY_DEST" ]; then
+            cp -p "$PROCY_DEST" "${UPDATE_STAGE}/previous/procy"
+            PROCY_WAS_THERE=1
+        fi
+    else
+        throw_warning "${PROCY_DEST} is another program; not replaced."
+    fi
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  extract_client
+#   DESCRIPTION:  Unpack rport, and procy if the archive has it, into the stage
+#----------------------------------------------------------------------------------------------------------------------
+extract_client() {
+    tar xzf "$1" -C "${UPDATE_STAGE}/new" rport
+    if tar tzf "$1" 2>/dev/null | grep -qx procy; then
+        tar xzf "$1" -C "${UPDATE_STAGE}/new" procy
+    fi
+}
+
+# The version procy prints, "" if it doesn't.
+procy_version() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 10 "$1" version 2>/dev/null
+    else
+        "$1" version 2>/dev/null
+    fi | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+~-]*' | head -n 1
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  procy_change
+#   DESCRIPTION:  Say in CHANGE when procy changes with the client: "0.30.3 to 0.31.0 (procy 1.6.0 to 1.8.0)"
+#----------------------------------------------------------------------------------------------------------------------
+procy_change() {
+    if [ "$PKG_KIND" != tarball ] || [ -z "$PROCY_BIN" ] || [ ! -f "${UPDATE_STAGE}/new/procy" ]; then
+        return 0
+    fi
+    new_procy=$(procy_version "${UPDATE_STAGE}/new/procy")
+    [ -n "$new_procy" ] || return 0
+    if [ "$PROCY_WAS_THERE" -eq 0 ]; then
+        CHANGE="${CURRENT_VERSION} to ${TARGET_VERSION} (procy ${new_procy})"
+        return 0
+    fi
+    old_procy=$(procy_version "${UPDATE_STAGE}/previous/procy")
+    if [ "$old_procy" != "$new_procy" ]; then
+        CHANGE="${CURRENT_VERSION} to ${TARGET_VERSION} (procy ${old_procy:-unknown} to ${new_procy})"
+    fi
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -66,7 +118,7 @@ stage_download() {
         rm -rf "$TEMP"
         return 1
     fi
-    tar xzf "$TEMP/rport.tar.gz" -C "${UPDATE_STAGE}/new" rport
+    extract_client "$TEMP/rport.tar.gz"
     rm -rf "$TEMP"
     PKG_KIND=tarball
 }
@@ -104,7 +156,7 @@ stage_custom_package() {
     fi
     case "$PKG_KIND" in
     tarball)
-        tar xzf "$PKG_DOWNLOAD" -C "${UPDATE_STAGE}/new" rport
+        extract_client "$PKG_DOWNLOAD"
         rm -f "$PKG_DOWNLOAD"
         ;;
     deb)
@@ -125,6 +177,13 @@ stage_custom_package() {
 #                 everything it started, including this script when it runs as an rport command.
 #----------------------------------------------------------------------------------------------------------------------
 start_supervisor() {
+    # A deb or rpm brings procy itself; the supervisor places it only with a tar.gz.
+    SV_PROCY_BIN=""
+    [ "$PKG_KIND" = tarball ] && SV_PROCY_BIN=${PROCY_BIN:-}
+    SV_PAIRING_URL=${RPORT_PAIRING_URL:-}
+    case "$SV_PAIRING_URL$SV_PROCY_BIN$PROCY_JSON" in
+    *"'"*) SV_PAIRING_URL="" SV_PROCY_BIN="" ;;
+    esac
     cat >"${UPDATE_STAGE}/env" <<EOF
 STAGE='${UPDATE_STAGE}'
 RPORT_BIN='${RPORT_BIN}'
@@ -136,6 +195,10 @@ CHANGE='${CHANGE:-}'
 PKG_KIND='${PKG_KIND}'
 HEALTH_TIMEOUT='${HEALTH_TIMEOUT}'
 STABLE_SECS='${STABLE_SECS}'
+PROCY_BIN='${SV_PROCY_BIN}'
+PROCY_WAS_THERE='${PROCY_WAS_THERE:-0}'
+PROCY_JSON='${PROCY_JSON}'
+PAIRING_URL='${SV_PAIRING_URL}'
 EOF
     write_update_supervisor "${UPDATE_STAGE}/supervise.sh"
     chmod 0600 "${UPDATE_STAGE}/env"
@@ -203,6 +266,8 @@ update() {
       TARGET_VERSION=$("${UPDATE_STAGE}/new/rport" --version | awk '{print $2}')
   fi
   throw_info "Updating from ${CURRENT_VERSION} to ${TARGET_VERSION}"
+  procy_change
+  [ -n "${CHANGE:-}" ] && throw_info "Updating ${CHANGE}"
   if command -v dpkg >/dev/null 2>&1 && dpkg -s rport >/dev/null 2>&1 && command -v apt-mark >/dev/null 2>&1 && [ "$PKG_KIND" = tarball ]; then
       apt-mark hold rport >/dev/null && throw_info "Package 'rport' put on hold so apt keeps this version."
   fi

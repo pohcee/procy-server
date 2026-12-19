@@ -282,3 +282,173 @@ func TestUninstallRemovesOurProcyOnly(t *testing.T) {
 	e.mustRunScript(e.installer(), "-u")
 	assert.True(t, e.box.Exists(procyDest), "someone else's procy stays")
 }
+
+func (e *env) procyBytes() string {
+	s, _ := e.box.Read(procyDest)
+	return s
+}
+
+func (e *env) sudoersAndUser() string {
+	return e.box.Snapshot("/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status", "/var/lib/rport/client_attributes.json") +
+		e.box.Exec("grep '^rport:' /etc/passwd /etc/group; stat -c '%U:%G %a' /etc/rport/rport.conf")
+}
+
+func TestUpdateOldDeviceGetsProcy(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	before := e.sudoersAndUser()
+	e.release("0.31.0", "good", "1.8.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	st := e.status()
+	assert.Equal(t, "success", st["status"], out)
+	assert.Equal(t, "updated 0.30.3 to 0.31.0 (procy 1.8.0); the client is connected", st["message"])
+	assert.Equal(t, "version 0.31.0", e.version("/usr/local/bin/rport"))
+	assert.Equal(t, string(testbox.FakeProcy("1.8.0")), e.procyBytes())
+	assert.Contains(t, e.box.Snapshot(procyDest), "root:root 755")
+	p, ok := e.procyJSON()
+	require.True(t, ok)
+	assert.Equal(t, procyJSONFile{V: 1, PairingURL: e.pubURL, ProcyBin: procyDest, ProcySHA256: testbox.SHA256(testbox.FakeProcy("1.8.0")), WrittenBy: "update"}, p)
+	assert.Equal(t, before, e.sudoersAndUser(), "sudoers, user and the config's owner unchanged")
+	assert.True(t, e.running())
+}
+
+// What the new update script changes in rport.conf is what today's changes.
+func TestUpdateConfigAsToday(t *testing.T) {
+	old := newEnv(t)
+	old.oldDevice()
+	old.release("0.31.0", "good", "1.8.0")
+	old.mustRunScript(old.baselineScript("rport-update.sh"), "-n -m")
+	cur := newEnv(t)
+	cur.oldDevice()
+	cur.release("0.31.0", "good", "1.8.0")
+	cur.mustRunScript(cur.update(), "-n -m")
+	confOld, _ := old.box.Read("/etc/rport/rport.conf")
+	confCur, _ := cur.box.Read("/etc/rport/rport.conf")
+	assert.Equal(t, strings.ReplaceAll(confOld, old.dl.URL(), "URL"), strings.ReplaceAll(confCur, cur.dl.URL(), "URL"))
+}
+
+func TestUpdateRollbackRemovesNewProcy(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	e.release("0.31.0", "noconnect", "1.8.0")
+	out, code := e.runScript(e.update(), "-n -m")
+	assert.Equal(t, 1, code, out)
+	assert.Equal(t, "rolled_back", e.status()["status"], out)
+	assert.Equal(t, "version 0.30.3", e.version("/usr/local/bin/rport"))
+	assert.False(t, e.box.Exists(procyDest), "procy wasn't there before")
+	_, ok := e.procyJSON()
+	assert.False(t, ok, "no procy.json after a rollback")
+	assert.True(t, e.running())
+}
+
+func TestUpdateRollbackRestoresProcy(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	pjBefore, _ := e.box.Read("/etc/rport/procy.json")
+	e.release("0.32.0", "nostart", "1.9.0")
+	out, code := e.runScript(e.update(), "-n -m")
+	assert.Equal(t, 1, code, out)
+	st := e.status()
+	assert.Equal(t, "rolled_back", st["status"], out)
+	assert.Contains(t, st["message"], "0.32.0")
+	assert.Equal(t, string(testbox.FakeProcy("1.8.0")), e.procyBytes())
+	pjAfter, _ := e.box.Read("/etc/rport/procy.json")
+	assert.Equal(t, pjBefore, pjAfter)
+	upd, _ := e.box.Read("/var/lib/rport-update/update.log")
+	assert.Contains(t, upd, "0.31.0 to 0.32.0 (procy 1.8.0 to 1.9.0)")
+}
+
+func TestUpdateArchiveWithoutProcy(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.box.Put(testbox.ClientArchive(t, "0.32.0", "good", ""), "/root/rport_0.32.0_linux_"+testbox.Arch()+".tar.gz", 0o644)
+	out := e.mustRunScript(e.update(), "-n -m -z /root/rport_0.32.0_linux_"+testbox.Arch()+".tar.gz")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, "version 0.32.0", e.version("/usr/local/bin/rport"))
+	assert.Equal(t, string(testbox.FakeProcy("1.8.0")), e.procyBytes(), "procy untouched")
+	p, _ := e.procyJSON()
+	assert.Equal(t, procyDest, p.ProcyBin)
+}
+
+func TestUpdateForeignProcy(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	e.box.MustRun("ln -s /bin/true " + procyDest)
+	before := e.box.Snapshot(procyDest)
+	e.release("0.31.0", "good", "1.8.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Contains(t, out, procyDest+" is another program; not replaced.")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, before, e.box.Snapshot(procyDest))
+	p, _ := e.procyJSON()
+	assert.Equal(t, "", p.ProcyBin)
+}
+
+func TestUpdateReadOnlyProcyPlace(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	e.box.MustRun("touch /blocked")
+	e.release("0.31.0", "good", "1.8.0")
+	e.box.Put(e.update(), "/root/update.sh", 0o700)
+	out, code := e.box.Run(runEnv + "cd /root && PROCY_DEST=/blocked/procy sh /root/update.sh -n -m")
+	require.Equal(t, 0, code, out)
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, "version 0.31.0", e.version("/usr/local/bin/rport"))
+	upd, _ := e.box.Read("/var/lib/rport-update/update.log")
+	assert.Contains(t, upd, "procy could not be written")
+}
+
+// A deb update: the package brings /usr/bin/procy; the supervisor doesn't copy procy itself.
+func TestUpdateDebKind(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	e.box.Put(testbox.FakeClient(t, "0.31.0", "good"), "/root/pkg/usr/bin/rport", 0o755)
+	e.box.Put(testbox.FakeProcy("1.8.0"), "/root/pkg/usr/bin/procy", 0o755)
+	e.box.Put([]byte("Package: rport\nVersion: 0.31.0\nArchitecture: all\nMaintainer: test <test@example.com>\nDescription: test\n"), "/root/pkg/DEBIAN/control", 0o644)
+	e.box.MustRun("dpkg-deb --build /root/pkg /root/rport_0.31.0_linux_" + testbox.Arch() + ".deb")
+	out := e.mustRunScript(e.update(), "-n -m -z /root/rport_0.31.0_linux_"+testbox.Arch()+".deb")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.False(t, e.box.Exists(procyDest), "the supervisor doesn't place procy for a package")
+	p, _ := e.procyJSON()
+	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.8.0")), p.ProcySHA256)
+}
+
+func TestSwitchServerUnchanged(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	before := e.box.Snapshot(procyDest)
+	out := e.mustRunScript(e.update(), "-S")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Contains(t, e.status()["message"], "server to "+e.dl.URL())
+	assert.Equal(t, before, e.box.Snapshot(procyDest))
+	assert.Equal(t, "version 0.31.0", e.version("/usr/local/bin/rport"))
+}
+
+func TestNothingToDo(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	files := append([]string{procyDest, "/usr/local/bin/rport"}, deviceFiles...)
+	before := e.box.Snapshot(files...)
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Contains(t, out, "Nothing to do. RPort is on the latest version 0.31.0.")
+	assert.Equal(t, before, e.box.Snapshot(files...))
+	assert.False(t, e.box.Exists("/var/lib/rport-update/status.json"))
+}
+
+// An old self-hosted server serving new archives: today's update script ignores procy.
+func TestOldScriptNewArchive(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	e.release("0.31.0", "good", "1.8.0")
+	out := e.mustRunScript(e.baselineScript("rport-update.sh"), "-n -m")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, "version 0.31.0", e.version("/usr/local/bin/rport"))
+	assert.False(t, e.box.Exists(procyDest))
+	// and today's installer with a new archive
+	e2 := newEnv(t)
+	e2.release("0.31.0", "good", "1.8.0")
+	out = e2.mustRunScript(e2.baselineScript("rport-installer.sh"), "-x -s -r")
+	assert.Contains(t, out, "Installation of rport finished")
+	assert.True(t, e2.running())
+}

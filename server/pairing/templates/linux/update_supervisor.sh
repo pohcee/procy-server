@@ -20,6 +20,11 @@
 #   SERVICE_CMD    optional command taking start|stop|status instead of the service manager
 #   HANDOVER_DELAY seconds to wait before stopping the client, so it can report the result of the
 #                  command that started the update (default 5)
+#   PROCY_BIN      where procy goes with a tarball update ("" = leave procy alone: someone else's
+#                  program is there). $STAGE/new/procy is installed there with the client and rolled
+#                  back with it: $STAGE/previous/procy is restored, or the new one removed.
+#   PROCY_WAS_THERE 1 if $STAGE/previous/procy holds the procy found at PROCY_BIN
+#   PROCY_JSON, PAIRING_URL  procy.json and the pairing URL written to it after a success
 #
 # Result: $STAGE/status.json ({"status": running|success|rolled_back|rollback_failed, ...}) and
 # $STAGE/update.log.
@@ -33,6 +38,11 @@ PKG_KIND=${PKG_KIND:-tarball}
 SERVICE_CMD=${SERVICE_CMD:-}
 LOG_FILE=${LOG_FILE:-}
 HANDOVER_DELAY=${HANDOVER_DELAY:-5}
+PROCY_BIN=${PROCY_BIN:-}
+PROCY_WAS_THERE=${PROCY_WAS_THERE:-0}
+PROCY_JSON=${PROCY_JSON:-}
+PAIRING_URL=${PAIRING_URL:-}
+PROCY_INSTALLED=0
 CHANGE=${CHANGE:-"$FROM_VERSION to $TO_VERSION"}
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ULOG="$STAGE/update.log"
@@ -122,17 +132,67 @@ wait_healthy() {
     return 1
 }
 
+# procy goes with the client; a failure to write it is logged and doesn't fail the update.
+install_procy() {
+    [ -n "$PROCY_BIN" ] && [ -f "$STAGE/new/procy" ] || return 0
+    if { cp "$STAGE/new/procy" "$PROCY_BIN.new" && chown 0:0 "$PROCY_BIN.new" 2>/dev/null; chmod 0755 "$PROCY_BIN.new" &&
+        mv -f "$PROCY_BIN.new" "$PROCY_BIN"; } >>"$ULOG" 2>&1; then
+        PROCY_INSTALLED=1
+        log "procy installed to $PROCY_BIN"
+    else
+        rm -f "$PROCY_BIN.new" 2>/dev/null
+        log "procy could not be written to $PROCY_BIN; the client is updated without it"
+    fi
+    return 0
+}
+
+# Put back the procy that was there, or remove the one installed if there was none.
+restore_procy() {
+    [ "$PROCY_INSTALLED" = 1 ] || return 0
+    if [ "$PROCY_WAS_THERE" = 1 ] && [ -f "$STAGE/previous/procy" ]; then
+        cp "$STAGE/previous/procy" "$PROCY_BIN.rollback" && chmod 0755 "$PROCY_BIN.rollback" &&
+            mv -f "$PROCY_BIN.rollback" "$PROCY_BIN" && log "procy restored"
+    elif [ "$(sha256sum <"$STAGE/new/procy")" = "$(sha256sum <"$PROCY_BIN" 2>/dev/null)" ]; then
+        rm -f "$PROCY_BIN" && log "procy removed: it wasn't there before the update"
+    fi
+    PROCY_INSTALLED=0
+}
+
+json_string() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# After a success: procy.json with this server's pairing URL and the procy in place (never a credential).
+write_procy_json() {
+    [ -n "$PROCY_JSON" ] && [ -d "$(dirname "$PROCY_JSON")" ] || return 0
+    pj_bin=""
+    case "$PKG_KIND" in
+    deb | rpm) [ -f /usr/bin/procy ] && pj_bin=/usr/bin/procy ;;
+    *) [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ] && [ ! -L "$PROCY_BIN" ] && pj_bin=$PROCY_BIN ;;
+    esac
+    pj_sha=""
+    [ -n "$pj_bin" ] && pj_sha=$(sha256sum "$pj_bin" 2>/dev/null | awk '{print $1}')
+    if ! { printf '{"v":1,"pairing_url":"%s","procy_bin":"%s","procy_sha256":"%s","written_by":"update"}\n' \
+        "$(json_string "$PAIRING_URL")" "$(json_string "$pj_bin")" "$pj_sha" >"$PROCY_JSON.tmp" &&
+        chmod 0644 "$PROCY_JSON.tmp" && mv -f "$PROCY_JSON.tmp" "$PROCY_JSON"; }; then
+        log "writing $PROCY_JSON failed"
+    fi
+    return 0
+}
+
 install_new() {
     case "$PKG_KIND" in
     deb) DEBIAN_FRONTEND=noninteractive apt-get --yes -o Dpkg::Options::="--force-confold" install "$STAGE/new/rport.deb" >>"$ULOG" 2>&1 ;;
     rpm) rpm -U --force "$STAGE/new/rport.rpm" >>"$ULOG" 2>&1 ;;
     *)
-        cp "$STAGE/new/rport" "$RPORT_BIN.new" && chmod 0755 "$RPORT_BIN.new" && mv -f "$RPORT_BIN.new" "$RPORT_BIN"
+        cp "$STAGE/new/rport" "$RPORT_BIN.new" && chmod 0755 "$RPORT_BIN.new" && mv -f "$RPORT_BIN.new" "$RPORT_BIN" &&
+            install_procy
         ;;
     esac
 }
 
 restore_previous() {
+    restore_procy
     # A package install may have moved the binary; put the previous one back where it was.
     cp "$STAGE/previous/rport" "$RPORT_BIN.rollback" && chmod 0755 "$RPORT_BIN.rollback" && mv -f "$RPORT_BIN.rollback" "$RPORT_BIN"
     cp "$STAGE/previous/rport.conf" "$CONFIG_FILE"
@@ -171,6 +231,7 @@ svc start >>"$ULOG" 2>&1 || log "starting the new client returned an error"
 HEALTH_ERROR=""
 if wait_healthy "$offset" "$t0"; then
     log "update to $TO_VERSION succeeded: the client is connected"
+    write_procy_json
     status success "updated $CHANGE; the client is connected"
     exit 0
 fi
