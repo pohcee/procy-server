@@ -1,0 +1,338 @@
+package chclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/share/clientconfig"
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/session"
+)
+
+// connectTarget is a TCP echo service that counts its connections.
+type connectTarget struct {
+	addr  string
+	conns atomic.Int32
+}
+
+func newConnectTarget(t *testing.T) *connectTarget {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { l.Close() })
+	ct := &connectTarget{addr: l.Addr().String()}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			ct.conns.Add(1)
+			go func() {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	return ct
+}
+
+// deviceSSH is a client's connectStreams on one end of an SSH connection; the test is the server on the other.
+type deviceSSH struct {
+	client *Client
+	server ssh.Conn
+}
+
+func newDeviceSSH(t *testing.T, withKey bool, tunnelAllowed ...string) *deviceSSH {
+	t.Helper()
+	c := &Client{
+		Logger: logger.NewLogger("client", logger.LogOutput{File: testLogFile(t)}, logger.LogLevelDebug),
+		configHolder: &ClientConfigHolder{Config: &clientconfig.Config{
+			Client: clientconfig.ClientConfig{TunnelAllowed: tunnelAllowed},
+		}},
+	}
+	if withKey {
+		k, err := session.LoadOrCreateKey(filepath.Join(t.TempDir(), DeviceKeyFile))
+		require.NoError(t, err)
+		c.deviceKey = k
+	}
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	signer, err := ssh.NewSignerFromKey(hostPriv)
+	require.NoError(t, err)
+	serverConf := &ssh.ServerConfig{NoClientAuth: true}
+	serverConf.AddHostKey(signer)
+
+	type srv struct {
+		conn ssh.Conn
+		err  error
+	}
+	srvCh := make(chan srv, 1)
+	go func() {
+		nc, err := l.Accept()
+		if err != nil {
+			srvCh <- srv{nil, err}
+			return
+		}
+		conn, chans, reqs, err := ssh.NewServerConn(nc, serverConf)
+		if err == nil {
+			go ssh.DiscardRequests(reqs)
+			go func() {
+				for ch := range chans {
+					_ = ch.Reject(ssh.Prohibited, "test server")
+				}
+			}()
+		}
+		srvCh <- srv{conn, err}
+	}()
+	nc, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	cconn, chans, reqs, err := ssh.NewClientConn(nc, "", &ssh.ClientConfig{User: "u",
+		HostKeyCallback: ssh.InsecureIgnoreHostKey()}) // #nosec G106 -- test
+	require.NoError(t, err)
+	go ssh.DiscardRequests(reqs)
+	go c.connectStreams(chans)
+	s := <-srvCh
+	require.NoError(t, s.err)
+	t.Cleanup(func() { s.conn.Close(); cconn.Close() })
+	return &deviceSSH{client: c, server: s.conn}
+}
+
+func testLogFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "client.log"))
+	require.NoError(t, err)
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func channelRequest(target, personKey string) session.ChannelRequest {
+	return session.ChannelRequest{V: session.Version, ALPN: session.ALPNPerson, Person: "jason",
+		PersonKey: personKey, Target: target, ConnectionID: "c1"}
+}
+
+// openConnect opens a procy-connect channel as the server would, and returns it with the device's results.
+func (d *deviceSSH) openConnect(t *testing.T, data []byte) (ssh.Channel, <-chan session.Result, error) {
+	t.Helper()
+	ch, reqs, err := d.server.OpenChannel(session.ChannelType, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	results := make(chan session.Result, 4)
+	go func() {
+		for r := range reqs {
+			if r.Type == session.ResultRequest {
+				var res session.Result
+				if json.Unmarshal(r.Payload, &res) == nil {
+					results <- res
+				}
+			}
+			if r.WantReply {
+				_ = r.Reply(false, nil)
+			}
+		}
+		close(results)
+	}()
+	return ch, results, nil
+}
+
+func rejection(t *testing.T, err error) ssh.RejectionReason {
+	t.Helper()
+	var oce *ssh.OpenChannelError
+	require.True(t, errors.As(err, &oce), "not a rejection: %v", err)
+	return oce.Reason
+}
+
+func personKey(t *testing.T) session.Key {
+	t.Helper()
+	k, err := session.LoadOrCreateKey(filepath.Join(t.TempDir(), "person.key"))
+	require.NoError(t, err)
+	return k
+}
+
+func result(t *testing.T, results <-chan session.Result) session.Result {
+	t.Helper()
+	select {
+	case r := <-results:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("no result from the device")
+		return session.Result{}
+	}
+}
+
+func TestConnectReachesTarget(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	person := personKey(t)
+	data, _ := json.Marshal(channelRequest(target.addr, person.Fingerprint()))
+	ch, results, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	conn, err := session.Dial(context.Background(), ch, session.DialOptions{Key: person,
+		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
+	require.NoError(t, err)
+	defer conn.Close()
+	assert.Equal(t, session.Result{OK: true}, result(t, results))
+	msg := bytes.Repeat([]byte("PATIENT^MARKER"), 5000)
+	go func() { _, _ = conn.Write(msg) }()
+	got := make([]byte, len(msg))
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	assert.Equal(t, msg, got)
+}
+
+func TestConnectTunnelAllowed(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true, "192.0.2.0/24:22")
+	data, _ := json.Marshal(channelRequest(target.addr, personKey(t).Fingerprint()))
+	_, _, err := d.openConnect(t, data)
+	assert.Equal(t, ssh.Prohibited, rejection(t, err))
+	assert.Zero(t, target.conns.Load())
+}
+
+func TestConnectWrongPersonKey(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	data, _ := json.Marshal(channelRequest(target.addr, personKey(t).Fingerprint()))
+	ch, results, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	_, err = session.Dial(context.Background(), ch, session.DialOptions{Key: personKey(t),
+		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
+	var refused *session.Refused
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Equal(t, session.CodeWrongKey, refused.Code)
+	assert.Equal(t, session.Result{Code: session.CodeWrongKey}, result(t, results))
+	assert.Zero(t, target.conns.Load())
+}
+
+func TestConnectServerChangesTarget(t *testing.T) {
+	target := newConnectTarget(t)
+	other := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	person := personKey(t)
+	data, _ := json.Marshal(channelRequest(other.addr, person.Fingerprint()))
+	ch, results, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	_, err = session.Dial(context.Background(), ch, session.DialOptions{Key: person,
+		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
+	var refused *session.Refused
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Equal(t, session.CodeBadHello, refused.Code)
+	assert.Equal(t, session.Result{Code: session.CodeBadHello}, result(t, results))
+	assert.Zero(t, target.conns.Load())
+	assert.Zero(t, other.conns.Load())
+}
+
+func TestConnectDoorALPN(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	req := channelRequest(target.addr, personKey(t).Fingerprint())
+	for name, change := range map[string]func(r *session.ChannelRequest){
+		"door":      func(r *session.ChannelRequest) { r.ALPN = session.ALPNDoor },
+		"version 2": func(r *session.ChannelRequest) { r.V = 2 },
+		"no key":    func(r *session.ChannelRequest) { r.PersonKey = "" },
+		"no target": func(r *session.ChannelRequest) { r.Target = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := req
+			change(&r)
+			data, _ := json.Marshal(r)
+			_, _, err := d.openConnect(t, data)
+			assert.Equal(t, ssh.ConnectionFailed, rejection(t, err))
+		})
+	}
+	assert.Zero(t, target.conns.Load())
+}
+
+func TestConnectChannelIsNeverAnAddress(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	for _, data := range []string{target.addr, target.addr + "/tcp", ""} {
+		_, _, err := d.openConnect(t, []byte(data))
+		assert.Equal(t, ssh.ConnectionFailed, rejection(t, err), data)
+	}
+	time.Sleep(50 * time.Millisecond)
+	assert.Zero(t, target.conns.Load())
+}
+
+func TestRportChannelUnchanged(t *testing.T) {
+	target := newConnectTarget(t)
+	for name, withKey := range map[string]bool{"with key": true, "without key": false} {
+		t.Run(name, func(t *testing.T) {
+			d := newDeviceSSH(t, withKey)
+			ch, reqs, err := d.server.OpenChannel("rport", []byte(target.addr))
+			require.NoError(t, err)
+			go ssh.DiscardRequests(reqs)
+			_, err = ch.Write([]byte("ping"))
+			require.NoError(t, err)
+			b := make([]byte, 4)
+			_, err = io.ReadFull(ch, b)
+			require.NoError(t, err)
+			assert.Equal(t, "ping", string(b))
+			ch.Close()
+
+			denied := newDeviceSSH(t, withKey, "192.0.2.0/24:22")
+			_, _, err = denied.server.OpenChannel("rport", []byte(target.addr))
+			assert.Equal(t, ssh.Prohibited, rejection(t, err))
+		})
+	}
+}
+
+func TestConnectNoKey(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, false)
+	data, _ := json.Marshal(channelRequest(target.addr, personKey(t).Fingerprint()))
+	_, _, err := d.openConnect(t, data)
+	assert.Equal(t, ssh.UnknownChannelType, rejection(t, err))
+	assert.Zero(t, target.conns.Load())
+}
+
+func TestUploadDoesNotBlockConnect(t *testing.T) {
+	target := newConnectTarget(t)
+	d := newDeviceSSH(t, true)
+	// A busy channel: an rport stream whose sender fills it and nobody reads the echo.
+	busy, reqs, err := d.server.OpenChannel("rport", []byte(target.addr))
+	require.NoError(t, err)
+	go ssh.DiscardRequests(reqs)
+	go func() {
+		chunk := make([]byte, 1<<16)
+		for {
+			if _, err := busy.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	person := personKey(t)
+	data, _ := json.Marshal(channelRequest(target.addr, person.Fingerprint()))
+	start := time.Now()
+	ch, _, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := session.Dial(ctx, ch, session.DialOptions{Key: person, PeerKey: d.client.deviceKey.Fingerprint(),
+		ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
+	require.NoError(t, err)
+	conn.Close()
+	assert.Less(t, time.Since(start), time.Second)
+}

@@ -810,6 +810,11 @@ func (c *Client) stopRunning() {
 func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 	c.Logger.Debugf("connectStreams started")
 	for ch := range chans {
+		if ch.ChannelType() == session.ChannelType {
+			// A person's connection: its data is never an address, and it never waits for other channels.
+			go c.handleConnectChannel(ch)
+			continue
+		}
 		remote := string(ch.ExtraData())
 		protocol := models.ProtocolTCP
 		c.Debugf("handling connect stream: remote=%s, protocol=%s", remote, protocol)
