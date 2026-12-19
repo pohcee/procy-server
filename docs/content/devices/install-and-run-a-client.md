@@ -97,6 +97,14 @@ for the full list.
 | Log | `/var/log/rport/rport.log` | `C:\Program Files\rport\rport.log` |
 | Service | `rport` (systemd or OpenRC) | `rport` |
 | Runs as | the `rport` user | Local System |
+| [`procy`](/docs/devices/procy-on-a-device/) | `/usr/local/bin/procy` | `C:\Program Files\rport\procy.exe`, in the system `PATH` |
+| Its settings | `/etc/rport/procy.json` | `C:\Program Files\rport\procy.json` |
+
+Installers of client releases that include `procy` also put it next to the client, so you can check, restart and
+update the client on the device with `procy service` (see [procy on a device](/docs/devices/procy-on-a-device/)).
+`procy.json` holds the pairing address that `procy service update` uses, and no credential. If `/usr/local/bin/procy`
+is already another program, the installer leaves it alone and says so. Installing `procy` this way doesn't sign
+anybody in.
 
 It also writes an [attributes file](/docs/devices/attributes/) with the device's city and country as labels, and on
 Debian, Ubuntu and SUSE the sudo rules the client needs to read the [update status](/docs/devices/supervising-update-status/).
@@ -126,6 +134,7 @@ curl -L -o rport-mac.tar.gz \
 test -e /usr/local/bin/ || sudo mkdir /usr/local/bin
 sudo tar xzf rport-mac.tar.gz -C /usr/local/bin/ rport
 rport --version
+tar tzf rport-mac.tar.gz | grep -qx procy && sudo tar xzf rport-mac.tar.gz -C /usr/local/bin/ procy
 sudo mkdir -p /etc/rport /private/var/log/rport /private/var/lib/rport
 sudo tar xzf rport-mac.tar.gz -C /etc/rport rport.example.conf
 sudo mv /etc/rport/rport.example.conf /etc/rport/rport.conf
@@ -186,7 +195,15 @@ chown rport /private/var/log/rport /private/var/lib/rport
 EOF
 ```
 
-Install and start the service:
+Install and start the service with `procy`, which checks that `rport.conf` has a server and credentials first:
+
+```shell
+sudo procy service install --config /etc/rport/rport.conf
+procy service status
+```
+
+Releases before `procy` came along have no `procy` in the archive. Then install and start the service with `rport`
+itself:
 
 ```shell
 sudo rport --service install --service-user rport -c /etc/rport/rport.conf
@@ -205,14 +222,19 @@ sudo launchctl load /Library/LaunchDaemons/rport.plist
 sudo launchctl start rport
 ```
 
-The service starts at boot.
+The service starts at boot. `sudo procy service restart` and `procy service logs` restart the client and show its
+log. macOS has no update script yet: to update the client, replace `rport` (and `procy`) with the files of a newer
+archive and restart the service.
 
 ### Other systems
 
 On other systems, download the archive for your system and architecture from the
 [releases page](https://github.com/pohcee/procy-server/releases/latest), copy `rport` to a directory on the path, and
 start from the included `rport.example.conf`: set `server`, `auth` and `fingerprint` in the `[client]` section.
-`rport --service install -c <config file>` registers it as a service where the system supports that.
+If the archive has `procy` (on FreeBSD, for example), copy it next to `rport`, create a system user `rport`, and run
+`sudo procy service install --config <config file>`: it registers the service, running as the user `rport`, and
+starts it. Without `procy`, `rport --service install -c <config file>` registers it as a service where the system
+supports that.
 
 ## Check the connection
 
@@ -225,7 +247,8 @@ If the device doesn't show up:
 
 ## Remove a device
 
-1. On the device, uninstall the client: on Linux run the installer with `-u`; on other systems run
-   `rport --service uninstall` and delete the files.
+1. On the device, uninstall the client: run `sudo procy service uninstall` (on Windows, in a terminal opened as
+   administrator), or on Linux the installer with `-u`; on other systems without `procy`, run
+   `rport --service uninstall` and delete the files. A person's `procy` sign-in on the device stays.
 2. In the web interface, delete the device and its credentials under **Settings → Client access**. A device whose
    credentials still exist can connect again.

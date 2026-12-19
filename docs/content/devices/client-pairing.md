@@ -133,24 +133,42 @@ powershell -ExecutionPolicy Bypass -File .\rport-update.ps1 -m
 
 On a self-hosted server, use your own server's address instead of `https://procy.sh`.
 
+On a device that has [`procy`](/docs/devices/procy-on-a-device/), `procy service update` does the same: it downloads
+the update script from the server the device was installed from and runs it as the **Client update** entry does.
+
+```shell
+sudo procy service update
+procy service update --status
+```
+
+On Windows, run `procy service update` in a terminal opened as administrator. Add `--server https://procy.sh` (or
+your own server's address) on a device installed before `procy` came along, until its first update. The library
+entry and the commands above keep working as they are.
+
 The Devices page counts a client as outdated when it is older than the newest client in your fleet or the
 version published on the stable channel of your downloads site (`<downloads_url>/rport/stable/VERSION`, the one
 the update script installs), whichever is newer. The server reads that file every 10 minutes.
 
 The update is supervised, so a failed update doesn't leave a device unreachable:
 
-1. The script downloads the latest client, checks it against `SHA256SUMS`, and backs up the current program and
-   `rport.conf`. Downloads that fail because of the connection or a temporary server error are tried again, for up to
-   100 seconds in all. A missing file or a wrong checksum ends the update at once; the client keeps running unchanged.
+1. The script downloads the latest client, checks it against `SHA256SUMS`, and backs up the current program,
+   `rport.conf` and `procy` (if an installer or an update put it there). Downloads that fail because of the
+   connection or a temporary server error are tried again, for up to 100 seconds in all. A missing file or a wrong
+   checksum ends the update at once; the client keeps running unchanged.
 2. A supervisor, started separately from the client (a `systemd-run` unit on Linux, a task running as SYSTEM on
-   Windows), stops the client, installs the new version and starts it again.
+   Windows), stops the client, installs the new version and starts it again. When the new package has `procy`, the
+   supervisor installs it in the same step, next to the client (`/usr/local/bin/procy`,
+   `C:\Program Files\rport\procy.exe`), unless another program of that name is there already.
 3. The new client must connect to the server within 120 seconds and keep running for 20 more. If it doesn't, the
-   supervisor restores the previous program and configuration and restarts the client.
+   supervisor restores the previous program and configuration and restarts the client. It also restores the
+   previous `procy`, or removes it if the device didn't have it before.
 
 Run as a remote command, the script returns as soon as the supervisor has started, and the client restarts a few
 seconds later. The outcome is in `/var/lib/rport-update/status.json` on Linux and
 `C:\Program Files\rport\update\status.json` on Windows, next to an `update.log`. Windows also logs to the
 Application event log (source `rport-update`). `status` is `success`, `rolled_back` or `rollback_failed`.
+`procy service update --status` shows the same result, and its exit code tells them apart (see
+[exit codes](/docs/devices/procy-on-a-device/#exit-codes)).
 
 Use `-t` for the unstable channel. To install a specific package, pass `-z <url or file>` on Linux (`tar.gz`, `deb`
 or `rpm`; set `PKG_SHA256` to check it) or `-pkgUrl <url or file>` on Windows. Run the script with `-h` for all
