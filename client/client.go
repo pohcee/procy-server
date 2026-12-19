@@ -505,8 +505,8 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 func (c *Client) setupDialer() (d *websocket.Dialer, netDialer *net.Dialer, err error) {
 	netDialer = &net.Dialer{}
 	d = &websocket.Dialer{
-		ReadBufferSize:   1024,
-		WriteBufferSize:  1024,
+		ReadBufferSize:   64 << 10,
+		WriteBufferSize:  64 << 10,
 		HandshakeTimeout: DialTimeout,
 		Subprotocols:     []string{chshare.ProtocolVersion},
 		NetDialContext:   netDialer.DialContext,
