@@ -35,6 +35,8 @@ const (
 	SyncEvery = 5 * time.Minute
 	// syncWait bounds the wait for an entry client's answer to put_doors.
 	syncWait = 30 * time.Second
+	// StateWait bounds the API's question to another node for a door's state (Cluster.EntryStates).
+	StateWait = 2 * time.Second
 	// resultWait bounds the wait for procy-door-result after the entry's channel was closed.
 	resultWait = time.Second
 )
@@ -71,6 +73,8 @@ type ServiceOptions struct {
 	Devices DeviceStore
 	// Clients finds the live clients; required.
 	Clients LiveClients
+	// Cluster, when set, reaches the other nodes for Changed and the status (an API process in a cluster).
+	Cluster Cluster
 	// Opener reaches the exit clients; nil: the local one, through Clients.
 	Opener   ExitOpener
 	Meter    *metering.Meter          // nil: not metered
