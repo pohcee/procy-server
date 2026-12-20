@@ -476,6 +476,14 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		s.clientService.SetCaddyAPI(s.caddyServer)
 	}
 
+	// every tunnel this process opens is checked against its organization's public ports; the watcher is made here
+	// so that it subscribes with the other caches
+	portsMax, perr := publicports.ParseMode(config.PublicPorts.Max)
+	if perr != nil {
+		portsMax = publicports.Open // config validation sets it; a Config built in code may leave it empty
+	}
+	s.setupPublicPorts(repos.PublicPorts, portsMax)
+
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
 
@@ -701,9 +709,24 @@ func (s *Server) setupPublicPorts(store publicports.Store, maxMode publicports.M
 			Save()
 	})
 	s.publicPorts = publicports.NewEnforcer(policy, p, log)
-	if s.cluster.Clustered() {
+	if s.cluster.Clustered() && !seesNoChanges(s.cluster) {
 		s.publicPortsWatcher = publicports.NewWatcher(s.publicPorts, log)
 	}
+}
+
+// PublicPortsRecheck is how often a process that sees no change feed (storage role "device") reads every
+// organization's public ports again and closes what they no longer allow.
+var PublicPortsRecheck = 30 * time.Second
+
+// changeFeedless is a cluster coordinator whose Watch delivers nothing (a device process: its database role can't
+// read the change feed).
+type changeFeedless interface {
+	SeesNoChanges() bool
+}
+
+func seesNoChanges(c any) bool {
+	f, ok := c.(changeFeedless)
+	return ok && f.SeesNoChanges()
 }
 
 // runPublicPorts runs the watcher of the setting's changes and, on a process that holds devices, enforces every
@@ -715,9 +738,28 @@ func (s *Server) runPublicPorts(ctx context.Context) {
 	if s.publicPortsWatcher != nil {
 		go s.publicPortsWatcher.Run(ctx)
 	}
-	if s.clientListener != nil {
-		go s.publicPorts.EnforceAll(ctx)
+	if s.clientListener == nil {
+		return
 	}
+	if !seesNoChanges(s.cluster) {
+		go s.publicPorts.EnforceAll(ctx)
+		return
+	}
+	// no change feed: the API closes the tunnels it lists at once (through the peer API); a setting changed on
+	// another node reaches this process at the next recheck
+	go func() {
+		t := time.NewTicker(PublicPortsRecheck)
+		defer t.Stop()
+		for {
+			s.publicPorts.Policy().Forget("")
+			s.publicPorts.EnforceAll(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 }
 
 func usageReader(o *MeteringOpts) metering.Reader {

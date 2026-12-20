@@ -12,6 +12,7 @@ import (
 	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -337,14 +338,21 @@ func (al *APIListener) closePublicPorts(req *http.Request, im *publicports.Impac
 	var closed []publicports.Closed
 	if im != nil {
 		for _, t := range im.Tunnels {
-			if err := al.dispatcher.CloseTunnel(ctx, t.ClientID, t.TunnelID, true); err != nil {
+			err := al.dispatcher.CloseTunnel(ctx, t.ClientID, t.TunnelID, true)
+			switch {
+			case err == nil:
+				// closed here: audited here (the device process audits only what its own enforcement closes)
+				al.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).WithHTTPRequest(req).
+					WithClientID(t.ClientID).WithID(t.TunnelID).WithRequest(map[string]any{"reason": "public_ports"}).Save()
+			case errors.Is(err, dispatch.ErrTunnelNotFound):
+				// already closed by the device process's own enforcement (the change feed was quicker), which
+				// audited it: listed, not audited again
+			default:
 				if !errors.Is(err, context.Canceled) {
 					al.Debugf("public ports: tunnel %s of %s: %v", t.TunnelID, t.ClientID, err)
 				}
 				continue
 			}
-			al.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).WithHTTPRequest(req).
-				WithClientID(t.ClientID).WithID(t.TunnelID).WithRequest(map[string]any{"reason": "public_ports"}).Save()
 			closed = append(closed, publicports.Closed{ClientID: t.ClientID, ClientName: t.ClientName, TunnelID: t.TunnelID,
 				Port: t.Port, Protocol: t.Protocol, ACL: t.ACL, Why: t.Why, Connections: int(t.OpenConnections)})
 		}
