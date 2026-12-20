@@ -347,3 +347,28 @@ func TestEnforceNewDeviceRace(t *testing.T) {
 		require.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond, "iteration %d", i)
 	}
 }
+
+// A lowering whose enforcement can't read the setting closes the tunnels once the setting can be read.
+func TestEnforceRetriedAfterStoreDown(t *testing.T) {
+	env := newPortsEnv(t, publicports.Open, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	env.s.PortsEnforcer().SetLifetime(ctx)
+	env.s.PortsEnforcer().SetRetryBackoff(5*time.Millisecond, 20*time.Millisecond)
+	c := connectedClient(t, "c1")
+	require.NoError(t, env.s.repo.Save(c.GetContext(), c))
+	closeAll(t, env.s, c)
+	startTunnels(t, env, c, remoteOn(t, env.pool[0], "", nil))
+	conn := echoConn(t, env.pool[0])
+
+	setMode(env, publicports.Off)
+	env.store.setErr(errors.New("database down"))
+	_, err := env.s.EnforcePorts(context.Background(), portsOrg)
+	require.Error(t, err)
+	assertEchoes(t, conn)
+
+	env.store.setErr(nil)
+	assert.Eventually(t, func() bool { return len(c.GetTunnels()) == 0 }, 2*time.Second, 5*time.Millisecond)
+	assertEnds(t, conn)
+	assert.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond)
+}

@@ -110,6 +110,8 @@ type ClientServiceProvider struct {
 	tunnelRates TunnelRates
 	// portPolicy is each organization's public ports mode, checked where a port opens; nil: every mode is open
 	portPolicy *publicports.Policy
+	// portsEnforcer enforces portPolicy (one per policy, so that its retries are too)
+	portsEnforcer *publicports.ProcessEnforcer
 	// portsClosed is told of each tunnel closed because the public ports no longer allow it (the audit log); nil:
 	// not told
 	portsClosed func(ctx context.Context, c *clientdata.Client, closed publicports.Closed)
@@ -1128,6 +1130,16 @@ func (s *ClientServiceProvider) startTunnel(
 // not checked, every mode open). Set during initialization.
 func (s *ClientServiceProvider) SetPublicPorts(p *publicports.Policy) {
 	s.portPolicy = p
+	s.portsEnforcer = nil
+	if p != nil {
+		s.portsEnforcer = publicports.NewEnforcer(p, s, s.log())
+	}
+}
+
+// PortsEnforcer is the enforcer of the public ports policy (SetPublicPorts) over this service's tunnels: the one
+// EnforcePorts uses, whose failed reads are retried (ProcessEnforcer.SetLifetime). Nil without a policy.
+func (s *ClientServiceProvider) PortsEnforcer() *publicports.ProcessEnforcer {
+	return s.portsEnforcer
 }
 
 // checkPorts is the refusal (an errors.APIError with the publicports code) when the public ports mode of client's
@@ -1196,7 +1208,7 @@ func (s *ClientServiceProvider) EnforcePorts(ctx context.Context, tid tenant.ID)
 	if s.portPolicy == nil {
 		return nil, nil
 	}
-	return publicports.NewEnforcer(s.portPolicy, s, s.log()).Enforce(ctx, tid)
+	return s.portsEnforcer.Enforce(ctx, tid)
 }
 
 // PortTenants are the tenants whose clients this process holds (publicports.Ports).

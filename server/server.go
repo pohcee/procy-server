@@ -708,7 +708,7 @@ func (s *Server) setupPublicPorts(store publicports.Store, maxMode publicports.M
 			WithRequest(map[string]string{"reason": clienttunnel.EndPublicPorts}).
 			Save()
 	})
-	s.publicPorts = publicports.NewEnforcer(policy, p, log)
+	s.publicPorts = p.PortsEnforcer() // the one the API's EnforcePorts uses: one retry per tenant
 	if s.cluster.Clustered() && !seesNoChanges(s.cluster) {
 		s.publicPortsWatcher = publicports.NewWatcher(s.publicPorts, log)
 	}
@@ -735,6 +735,8 @@ func (s *Server) runPublicPorts(ctx context.Context) {
 	if s.publicPorts == nil {
 		return
 	}
+	// an enforcement whose read of the setting fails is retried until it succeeds, while the server runs
+	s.publicPorts.SetLifetime(ctx)
 	if s.publicPortsWatcher != nil {
 		go s.publicPortsWatcher.Run(ctx)
 	}
