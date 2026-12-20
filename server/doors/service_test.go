@@ -530,3 +530,52 @@ func TestNewServiceNeeds(t *testing.T) {
 	assert.Error(t, err)
 	assert.True(t, strings.HasPrefix(DefaultSetupTimeout.String(), "30s"))
 }
+
+// Status has the entry's answer to put_doors and the open connections.
+func TestServiceStatus(t *testing.T) {
+	h := newHarness(t)
+	p := h.pair("d1")
+	p.entry.putReply = func(put sharedoors.Put) sharedoors.PutReply {
+		return sharedoors.PutReply{Doors: []sharedoors.Status{{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}}}
+	}
+	h.svc.Sync(tenantCtx(), p.entry.id)
+	c, err := p.open("192.0.2.31")
+	require.NoError(t, err)
+	defer c.conn.Close()
+	door := p.door
+	door.TenantID = ""
+	got := h.svc.Status(tenantCtx(), door)
+	assert.Equal(t, 1, got.Open)
+	want := ComputeStatus(p.door, ClientViewOf(p.entry.client), ClientViewOf(p.exit.client),
+		&sharedoors.Status{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}, 1)
+	assert.Equal(t, want, got)
+}
+
+// A door moved to another entry, or deleted: the old entry gets its list again (without the door), and its
+// connections end.
+func TestChangedMovedOrDeleted(t *testing.T) {
+	h := newHarness(t)
+	p := h.pair("d1")
+	h.svc.Sync(tenantCtx(), p.entry.id)
+	c, err := p.open("192.0.2.31")
+	require.NoError(t, err)
+	other := h.connect(testTenant, "other", takesDoors)
+
+	moved := p.door
+	moved.EntryClientID = other.id
+	h.store.put(moved)
+	h.svc.Changed(tenantCtx(), "d1")
+	assert.True(t, ended(c.conn, time.Second))
+	require.Equal(t, 2, p.entry.putCount())
+	p.entry.mu.Lock()
+	assert.Empty(t, p.entry.puts[1].Doors)
+	p.entry.mu.Unlock()
+	require.Equal(t, 1, other.putCount())
+
+	_, _ = h.store.Delete(tenantCtx(), "d1")
+	h.svc.Changed(tenantCtx(), "d1")
+	require.Equal(t, 2, other.putCount())
+	other.mu.Lock()
+	assert.Empty(t, other.puts[1].Doors)
+	other.mu.Unlock()
+}

@@ -48,6 +48,7 @@ func TestDoorValidateRefuses(t *testing.T) {
 		"sources   ":      func(d *Door) { d.Sources = []string{"host.example"} },
 		"sources    ":     func(d *Door) { d.Sources = []string{"192.0.2.1/33"} },
 		"listen":          func(d *Door) { d.Listen = ":104" },
+		"listen      ":    func(d *Door) { d.Listen = "gateway.example:104" },
 		"listen ":         func(d *Door) { d.Listen = "192.0.2.1" },
 		"listen  ":        func(d *Door) { d.Listen = "192.0.2.1:0" },
 		"listen   ":       func(d *Door) { d.Listen = "192.0.2.1:65536" },

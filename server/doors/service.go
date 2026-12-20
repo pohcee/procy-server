@@ -211,22 +211,11 @@ func tenantContext(ctx context.Context) (context.Context, tenant.ID) {
 	return ctx, tid
 }
 
-// sourceAllowed: ip is in one of sources (addresses or CIDRs, normalized by Door.Validate). An IPv4-mapped address
-// counts as its IPv4 address.
+// sourceAllowed: ip is in one of sources (addresses or CIDRs, normalized by Door.Validate); an IPv4-mapped address
+// counts as its IPv4 address. Sources that can't be read allow nothing.
 func sourceAllowed(sources []string, ip netip.Addr) bool {
-	ip = ip.Unmap()
-	for _, s := range sources {
-		if p, err := netip.ParsePrefix(s); err == nil {
-			if p.Masked().Contains(ip) {
-				return true
-			}
-			continue
-		}
-		if a, err := netip.ParseAddr(s); err == nil && a.Unmap() == ip {
-			return true
-		}
-	}
-	return false
+	p, err := sharedoors.ParseSources(sources)
+	return err == nil && sharedoors.SourceAllowed(p, ip)
 }
 
 func newConnectionID() string {
@@ -430,6 +419,23 @@ func (s *Service) release(dk doorKey, c *doorConn) {
 	if len(s.open[dk]) == 0 {
 		delete(s.open, dk)
 	}
+}
+
+// Status is d's status as the API shows it (in the tenant of ctx): from what both devices reported, the entry's
+// last answer to put_doors and the open connections.
+func (s *Service) Status(ctx context.Context, d Door) StatusView {
+	ctx, tid := tenantContext(ctx)
+	if d.TenantID == "" {
+		d.TenantID = tid
+	}
+	view := func(id string) ClientView {
+		c, err := s.opts.Clients.GetByID(ctx, id)
+		if err != nil {
+			return ClientView{}
+		}
+		return ClientViewOf(c)
+	}
+	return ComputeStatus(d, view(d.EntryClientID), view(d.ExitClientID), s.Reply(d), s.Open(d))
 }
 
 // Open is the number of open connections through d on this node.

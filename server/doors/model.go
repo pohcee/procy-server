@@ -8,12 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,6 +62,11 @@ func (d *Door) Validate() error {
 	if d.Listen, err = NormalizeAddress(d.Listen); err != nil {
 		return invalid("listen", "%v", err)
 	}
+	if a, _ := sharedoors.ParseAddress(d.Listen); a.Host != "" {
+		if _, ok := a.IP(); !ok {
+			return invalid("listen", "%q: the entry listens on one of its own IP addresses, not a name", d.Listen)
+		}
+	}
 	if d.Target, err = NormalizeAddress(d.Target); err != nil {
 		return invalid("target", "%v", err)
 	}
@@ -80,65 +81,28 @@ func invalid(field, format string, args ...any) error {
 		ErrCode: "invalid_door"}
 }
 
-// hostName is a DNS name in lower case.
-var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
-
-// NormalizeAddress returns s in the normal form of share/doors.Address: one host and one port, IPv6 in brackets,
-// IPs in netip form (::ffff:a.b.c.d is a.b.c.d), names in lower case; no port 0, no CIDR, no empty host, no zone.
-//
-// It follows share/doors.ParseAddress (task A1), which the entry and exit clients use; when that is merged, this
-// becomes ParseAddress(s).String().
+// NormalizeAddress returns s in the normal form of share/doors.Address (ParseAddress, which the entry and exit
+// clients use): one host and one port, IPv6 in brackets, IPs in netip form (::ffff:a.b.c.d is a.b.c.d), names in
+// lower case; no port 0, no CIDR, no empty host, no zone.
 func NormalizeAddress(s string) (string, error) {
-	host, portText, err := net.SplitHostPort(s)
+	a, err := sharedoors.ParseAddress(s)
 	if err != nil {
-		return "", fmt.Errorf("%q isn't host:port (IPv6 in brackets)", s)
+		return "", err
 	}
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 1 || port > 65535 || portText != strconv.Itoa(port) {
-		return "", fmt.Errorf("%q: the port must be 1 to 65535", s)
-	}
-	if host == "" {
-		return "", fmt.Errorf("%q has no host", s)
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.Zone() != "" {
-			return "", fmt.Errorf("%q: zones aren't allowed", s)
-		}
-		return netip.AddrPortFrom(ip.Unmap(), uint16(port)).String(), nil
-	}
-	name := strings.ToLower(host)
-	if len(name) > 253 || !hostName.MatchString(name) {
-		return "", fmt.Errorf("%q: the host must be an IP address or a name", s)
-	}
-	return net.JoinHostPort(name, portText), nil
+	return a.String(), nil
 }
 
-// NormalizeSources returns the allowed sources in normal form: at least one; each an address (a /32 or /128) or a
-// CIDR, masked, IPv4-mapped addresses as IPv4; duplicates dropped. 0.0.0.0/0, ::/0 (any prefix of length 0) and
-// names are refused. It follows share/doors.ParseSources (task A1).
+// NormalizeSources returns the allowed sources in the normal form of share/doors.ParseSources: at least one; each an
+// address (a /32 or /128) or a CIDR, masked, IPv4-mapped addresses as IPv4; duplicates dropped. 0.0.0.0/0, ::/0 and
+// names are refused.
 func NormalizeSources(in []string) ([]string, error) {
-	if len(in) == 0 {
-		return nil, errors.New("at least one address or CIDR")
+	p, err := sharedoors.ParseSources(in)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		var p netip.Prefix
-		if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
-			ip = ip.Unmap()
-			p = netip.PrefixFrom(ip, ip.BitLen())
-		} else if p, err = netip.ParsePrefix(s); err == nil {
-			ip := p.Addr()
-			if ip.Is4In6() && p.Bits() >= 96 {
-				p = netip.PrefixFrom(ip.Unmap(), p.Bits()-96)
-			}
-			p = p.Masked()
-		} else {
-			return nil, fmt.Errorf("%q isn't an IP address or CIDR", s)
-		}
-		if p.Bits() == 0 {
-			return nil, fmt.Errorf("%q would allow everyone; name the network", s)
-		}
-		if t := p.String(); !slices.Contains(out, t) {
+	out := make([]string, 0, len(p))
+	for _, t := range sharedoors.SourceStrings(p) {
+		if !slices.Contains(out, t) {
 			out = append(out, t)
 		}
 	}
@@ -191,11 +155,4 @@ type StatusView struct {
 	Status, Detail          string
 	EntryConfig, ExitConfig string
 	Open                    int
-}
-
-// Status is d's status as the API shows it.
-//
-// Contract stub: task B2.
-func (s *Service) Status(_ context.Context, _ Door) StatusView {
-	return StatusView{}
 }
