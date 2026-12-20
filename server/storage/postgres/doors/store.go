@@ -1,4 +1,4 @@
-// Package doors is the Postgres storage of the local doors (table doors, migration 2100): the application role's
+// Package doors is the Postgres storage of the tunnels between devices (table doors, migration 2100): the application role's
 // Store, and the read-only DeviceStore of device processes.
 package doors
 

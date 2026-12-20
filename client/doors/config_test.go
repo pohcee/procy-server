@@ -98,7 +98,7 @@ func TestDoorsConfigExample(t *testing.T) {
 	in := false
 	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
 		switch {
-		case line == "#[doors]":
+		case line == "#[[doors.entry]]":
 			in = true
 		case in && (len(line) == 0 || line[0] != '#'):
 			in = false
@@ -108,12 +108,13 @@ func TestDoorsConfigExample(t *testing.T) {
 			doorsPart = append(doorsPart, '\n')
 		}
 	}
-	require.NotEmpty(t, doorsPart, "no #[doors] section in rport.example.conf")
+	require.NotEmpty(t, doorsPart, "no #[[doors.entry]] in rport.example.conf")
 	doorsPart = []byte(strings.ReplaceAll(string(doorsPart), "SHA256:…", keyA))
 	path := filepath.Join(t.TempDir(), "rport.conf")
 	require.NoError(t, os.WriteFile(path, doorsPart, 0o600)) // #nosec G703 -- the test's own temporary file
 	conf, err := cli.DecodeConfig(path, nil, false)
 	require.NoError(t, err, string(doorsPart))
+	assert.True(t, conf.Doors.Enabled, "the lines are enough")
 	assert.Len(t, conf.Doors.Entry, 1)
 	assert.Len(t, conf.Doors.Exit, 1)
 	assert.NotEmpty(t, conf.Doors.Entry[0].Sources)

@@ -1,14 +1,14 @@
 get:
   tags:
-    - Local Doors
-  summary: List the local doors
+    - Tunnels Between Devices
+  summary: List the tunnels between devices
   description: |-
-    Administrators, and users with the `tunnels` permission who can access both devices of a door. Only with `[doors] enabled` in rportd.conf; otherwise every doors route answers 404.
+    Administrators, and users with the `tunnels` permission who can access both devices of a tunnel. With `[doors] enabled = false` in rportd.conf, every `/doors` route answers 404.
   operationId: DoorsList
   parameters:
     - name: filter[client_id]
       in: query
-      description: Only the doors of this device, as the entry or the exit
+      description: Only the tunnels of this device, as the entry or the exit
       schema:
         type: string
   responses:
@@ -36,18 +36,18 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: Doors aren't enabled on this server
+      description: Tunnels between devices are turned off on this server
       content:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
 post:
   tags:
-    - Local Doors
-  summary: Create a local door
+    - Tunnels Between Devices
+  summary: Create a tunnel between devices
   description: |-
     Stores what both devices' configs must match; add `entry_config` and `exit_config` of the answer to the devices'
-    rport.conf and restart their clients. The entry device learns of the door and listens only when its own config
+    rport.conf and restart their clients. The entry device learns of the tunnel and listens only when its own config
     has it. The answer doesn't wait for the entry device: it is told in the background. Administrators only. Written
     to the audit log (`client.door`).
   operationId: DoorCreate
@@ -68,7 +68,7 @@ post:
               data:
                 $ref: ../components/schemas/Door.yaml
     '400':
-      description: Invalid door; the message starts with the field. Also for a device that isn't in the organization
+      description: Invalid tunnel; the message starts with the field. Also for a device that isn't in the organization
       content:
         application/json:
           schema:
@@ -86,19 +86,19 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: Doors aren't enabled on this server
+      description: Tunnels between devices are turned off on this server
       content:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`listen_taken`: the entry device already has a door on this address'
+      description: '`listen_taken`: the entry device already has a tunnel on this address'
       content:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '422':
-      description: '`too_many`: the entry device has the most doors allowed (`[doors] max_per_client`)'
+      description: '`too_many`: the entry device has the most tunnels allowed (`[doors] max_per_client`)'
       content:
         application/json:
           schema:

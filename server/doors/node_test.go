@@ -231,7 +231,7 @@ func TestStatusesInACluster(t *testing.T) {
 	assert.Equal(t, StatusListening, got[0].Status, got[0].Detail)
 	assert.Equal(t, 4, got[0].Open)
 	assert.Equal(t, StatusError, got[1].Status)
-	assert.Equal(t, "the server couldn't ask the node of the entry device", got[1].Detail)
+	assert.Contains(t, got[1].Detail, "the server couldn't ask the node of the entry device")
 	assert.Equal(t, StatusDisabled, got[2].Status)
 	assert.Equal(t, StatusEntryOffline, got[3].Status)
 	assert.Equal(t, StatusError, got[4].Status)

@@ -1,12 +1,12 @@
 type: object
 description: >-
-  A local door: a machine on a LAN connects to `listen` on the entry device, and the connection reaches `target`
+  A tunnel between devices: a machine on a LAN connects to `listen` on the entry device, and the connection reaches `target`
   behind the exit device. Procy servers relay this traffic encrypted and don't see its contents. The hop from the
   LAN machine to the entry device, and the hop from the exit device to the target, are not encrypted by Procy.
 
 
-  Each door must also be in both devices' own rport.conf (`entry_config` and `exit_config`); the server can't
-  create, redirect or widen a door on its own.
+  Each tunnel must also be in both devices' own rport.conf (`entry_config` and `exit_config`); the server can't
+  create, redirect or widen a tunnel on its own.
 properties:
   id:
     type: string
@@ -43,8 +43,8 @@ properties:
   status:
     type: string
     description: >-
-      The first that applies: the door is off, a device isn't connected, runs an rport without doors, has `[doors]`
-      enabled but can't read its device.key, or its config lacks the door; the entry's address is in use; another
+      The first that applies: the tunnel is off, a device isn't connected, runs an rport that is too old, has the
+      lines but can't read its device.key, or its config lacks the tunnel; the entry's address is in use; another
       error; or the entry listens.
     enum:
       - disabled
@@ -75,18 +75,18 @@ properties:
   entry_config:
     type: string
     description: >-
-      TOML to add to the entry device's rport.conf, under `[doors]` with `enabled = true`; the exit's key filled in
-      when known, else `'SHA256:…'` with a comment to run `rport --print-device-key` on the exit device
-    example: "[[doors.entry]]\n  # door CT to PACS, to the exit device pacs-gateway\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = 'SHA256:…'\n  sources = ['192.0.2.0/28']\n"
+      TOML to add to the entry device's rport.conf (a client of 0.33.0 also needs `enabled = true` under `[doors]`);
+      the exit's key filled in when known, else `'SHA256:…'` with a comment to run `rport --print-device-key` on the exit device
+    example: "[[doors.entry]]\n  # tunnel CT to PACS, to the exit device pacs-gateway\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = 'SHA256:…'\n  sources = ['192.0.2.0/28']\n"
   exit_config:
     type: string
     description: TOML to add to the exit device's rport.conf, the entry's key filled in when known
-    example: "[[doors.exit]]\n  # door CT to PACS, from the entry device ct-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
+    example: "[[doors.exit]]\n  # tunnel CT to PACS, from the entry device ct-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
   open_connections:
     type: integer
   today:
     type: object
-    description: The door's connections since midnight UTC, from the tunnel activity
+    description: The tunnel's connections since midnight UTC, from the tunnel activity
     properties:
       connections:
         type: integer

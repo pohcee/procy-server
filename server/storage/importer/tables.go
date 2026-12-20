@@ -17,7 +17,7 @@ const (
 	entStoredTunnels    = "stored tunnels"
 	entCredentials      = "client credentials"
 	entKnownHosts       = "known hosts"
-	entDoors            = "local doors"
+	entDoors            = "tunnels between devices"
 	entPreferences      = "user preferences"
 	entSSHKeys          = "user ssh keys"
 	entSSHLogins        = "user ssh logins"

@@ -1,4 +1,4 @@
-// Package doors is what only local doors need on the wire: the channel types and their payloads, the requests
+// Package doors is what only doors (tunnels between devices) need on the wire: the channel types and their payloads, the requests
 // between server and entry client, and the version. The TLS session, the keys and ALPN procy-door/1 are
 // share/session's. PROTOCOL.md in this directory is the authority.
 package doors

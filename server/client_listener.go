@@ -97,7 +97,7 @@ type ClientListenerOptions struct {
 	Doors ClientDoors
 }
 
-// ClientDoors serves local doors on the client listener (server/doors.Service). The listener calls it only for
+// ClientDoors serves tunnels between devices on the client listener (server/doors.Service). The listener calls it only for
 // clients that said they take doors (clientdata.Client.DoorsConnection).
 type ClientDoors interface {
 	HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel)

@@ -320,7 +320,7 @@ func TestOperatorTunnelConnectionsPersonAndEncryption(t *testing.T) {
 	assert.EqualValues(t, 1, n)
 }
 
-// The sources of local doors are addresses in the organizations' own networks: no signal, and not counted as sources.
+// The sources of tunnels between devices are addresses in the organizations' own networks: no signal, and not counted as sources.
 func TestOperatorTunnelsLeaveOutDoorSources(t *testing.T) {
 	o, d := setupTunnels(t)
 	from, to := time.Now().Add(-7*24*time.Hour), time.Now().Add(time.Minute)

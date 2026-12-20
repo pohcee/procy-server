@@ -46,7 +46,7 @@ const (
 	ApplicationClientACL        = "client.acl"
 	ApplicationClientAuth       = "client.auth"
 	ApplicationClientCredential = "client.credential" //nolint:gosec
-	// ApplicationClientDoor: a local door between two clients (server/doors)
+	// ApplicationClientDoor: a tunnel between two devices (server/doors)
 	ApplicationClientDoor  = "client.door"
 	ApplicationClientGroup = "client.group"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser

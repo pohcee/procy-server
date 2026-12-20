@@ -59,7 +59,7 @@ var PortUseDeviceFunctions = []string{"ingest_port_use(jsonb)"}
 // the previous release) and its openers wait in the outbox; the API refuses to lower a mode meanwhile.
 var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_port_openers(jsonb)"}
 
-// DoorsDeviceFunctions are the functions through which a device process with [doors] on reads the local doors and finds
+// DoorsDeviceFunctions are the functions through which a device process with [doors] on reads the tunnels between devices and finds
 // the node of a door's exit client (migration 2110). Granted by migrate.GrantDevice, allowed by CheckDeviceRole, never
 // required: until they are granted, the device process starts and serves no door.
 var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_door(text, text)", "device_client_node(text, text)"}

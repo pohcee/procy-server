@@ -86,7 +86,7 @@ func TestDoorsVersionReported(t *testing.T) {
 	assert.Equal(t, 0, req.DoorsVersion)
 	var doorsLine string
 	for _, l := range strings.Split(log(), "\n") {
-		if strings.Contains(l, "doors are off") {
+		if strings.Contains(l, "Tunnels between devices are off") {
 			doorsLine = l
 		}
 	}
@@ -97,7 +97,7 @@ func TestDoorsVersionReported(t *testing.T) {
 func TestDoorsConfigInvalidAtStart(t *testing.T) {
 	c, log := doorsClient(t, t.TempDir(), clientconfig.DoorsConfig{Error: "doors.entry[0].sources: 0.0.0.0/0"})
 	assert.Nil(t, c.doors)
-	assert.Contains(t, log(), "Local doors are off: the [doors] settings can't be used: doors.entry[0].sources: 0.0.0.0/0")
+	assert.Contains(t, log(), "Tunnels between devices are off: the [doors] settings can't be used: doors.entry[0].sources: 0.0.0.0/0")
 	req, err := c.connectionRequest(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 0, req.DoorsVersion)

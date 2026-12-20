@@ -24,7 +24,7 @@ type Conn interface {
 
 // ErrNotReady is the answer to a put_doors on a connection whose server didn't say DoorsVersion >= 1, or that isn't
 // the current one.
-var ErrNotReady = errors.New("local doors aren't ready on this connection")
+var ErrNotReady = errors.New("tunnels between devices aren't ready on this connection")
 
 // setupTimeout is from accept to connected, on the entry and on the exit.
 const setupTimeout = 30 * time.Second
@@ -135,7 +135,7 @@ func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
 	m.ready = serverDoorsVersion >= doors.Version
 	if !m.ready {
 		if !m.oldLogged {
-			m.log.Infof("Local doors: the server doesn't support them, so this client doesn't listen for any. " +
+			m.log.Infof("Tunnels between devices: the server doesn't support them, so this client doesn't listen for any. " +
 				"Everything else works as before.")
 			m.oldLogged = true
 		}
@@ -206,14 +206,14 @@ func (m *Manager) PutOn(conn Conn, req doors.Put) (doors.PutReply, error) {
 		st := m.putOneLocked(conn, d, keep)
 		reply.Doors = append(reply.Doors, st)
 		if st.State != doors.StateListening {
-			m.log.Errorf("Local door %q (%s): %s: %s", d.Name, d.ID, st.State, st.Detail)
+			m.log.Errorf("Tunnel between devices %q (%s): %s: %s", d.Name, d.ID, st.State, st.Detail)
 		}
 	}
 	for k, l := range m.listeners {
 		if !keep[k] {
 			l.stop()
 			delete(m.listeners, k)
-			m.log.Infof("Local door %s: stopped listening on %s", l.def().ID, k)
+			m.log.Infof("Tunnel between devices %s: stopped listening on %s", l.def().ID, k)
 		}
 	}
 	return reply, nil
@@ -247,7 +247,7 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 		return fail(doors.StateError, "sources: %v", err)
 	}
 	if keep[listen.String()] {
-		return fail(doors.StateError, "another door of this list listens on %s", listen)
+		return fail(doors.StateError, "another tunnel listens on %s", listen)
 	}
 	def := activeDoor{Definition: d, sources: sources}
 	if l, ok := m.listeners[listen.String()]; ok && l.conn == conn {
@@ -265,7 +265,7 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 	}
 	m.listeners[listen.String()] = l
 	keep[listen.String()] = true
-	m.log.Infof("Local door %q (%s): listening on %s for %s via %s", d.Name, d.ID, listen, ec.target, d.ExitName)
+	m.log.Infof("Tunnel between devices %q (%s): listening on %s for %s via %s", d.Name, d.ID, listen, ec.target, d.ExitName)
 	st.State = doors.StateListening
 	return st
 }
@@ -320,6 +320,6 @@ func (m *Manager) sendDenials(conn Conn) {
 	m.mu.Unlock()
 	payload, _ := json.Marshal(msg)
 	if _, _, err := conn.SendRequest(doors.DenialsType, false, payload); err != nil {
-		m.log.Debugf("Local doors: could not send %d refused connections: %v", len(msg.Items), err)
+		m.log.Debugf("Tunnels between devices: could not send %d refused connections: %v", len(msg.Items), err)
 	}
 }

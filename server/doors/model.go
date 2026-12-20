@@ -1,4 +1,4 @@
-// Package doors keeps the local doors of each organization, tells their entry clients about them, and relays their
+// Package doors keeps the tunnels between devices (doors) of each organization, tells their entry clients about them, and relays their
 // connections between the entry and the exit client without reading them. The wire is share/doors; its
 // PROTOCOL.md is the authority.
 package doors
@@ -54,7 +54,7 @@ func (d *Door) Validate() error {
 		return invalid("exit_client_id", "required")
 	}
 	if d.ExitClientID == d.EntryClientID {
-		return invalid("exit_client_id", "the exit must be another device than the entry")
+		return invalid("exit_client_id", "the exit device must be another device than the entry device")
 	}
 	var err error
 	if d.Listen, err = NormalizeAddress(d.Listen); err != nil {
@@ -62,7 +62,7 @@ func (d *Door) Validate() error {
 	}
 	if a, _ := sharedoors.ParseAddress(d.Listen); a.Host != "" {
 		if _, ok := a.IP(); !ok {
-			return invalid("listen", "%q: the entry listens on one of its own IP addresses, not a name", d.Listen)
+			return invalid("listen", "%q: the entry device listens on one of its own IP addresses, not a name", d.Listen)
 		}
 	}
 	if d.Target, err = NormalizeAddress(d.Target); err != nil {
@@ -109,14 +109,14 @@ func NormalizeSources(in []string) ([]string, error) {
 
 // Errors of the stores and the openers.
 var (
-	ErrListenTaken = errors.New("the entry client already has a door on this address") // 409 listen_taken
-	ErrTooMany     = errors.New("the entry client has the most doors allowed")         // 422 too_many
+	ErrListenTaken = errors.New("the entry device already has a tunnel on this address")          // 409 listen_taken
+	ErrTooMany     = errors.New("the entry device has the most tunnels to other devices allowed") // 422 too_many
 
-	ErrExitOffline = errors.New("the exit client isn't connected")
-	ErrExitOld     = errors.New("the exit client, or its node, can't take doors yet") // a client or a node before doors
+	ErrExitOffline = errors.New("the exit device isn't connected")
+	ErrExitOld     = errors.New("the exit device's client, or its node, can't take tunnels between devices yet") // a client or a node before doors
 	// ErrExitNotReady: new enough, but it doesn't take doors now ([doors] off, or no readable device.key)
-	ErrExitNotReady = errors.New("the exit client doesn't take doors now: see [doors] in its rport.conf and its device.key")
-	ErrRefused      = errors.New("the exit client rejected the door's channel")
+	ErrExitNotReady = errors.New("the exit device takes no tunnels between devices now: see [doors] in its rport.conf and its device.key")
+	ErrRefused      = errors.New("the exit device rejected the tunnel's channel")
 )
 
 // Store keeps the doors. The tenant comes from ctx; without one, an error.

@@ -41,7 +41,7 @@ type ServerOptions struct {
 	UploadDir string
 	// MaxUploadBytes bounds an uploaded file; 0 means no bound.
 	MaxUploadBytes int64
-	// Doors, when set ([doors] enabled), answers the calls of the local doors; nil: their paths don't exist.
+	// Doors, when set ([doors] enabled), answers the calls of the tunnels between devices; nil: their paths don't exist.
 	Doors doors.Node
 	Log   *logger.Logger
 }

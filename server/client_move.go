@@ -82,6 +82,6 @@ var (
 	// ErrMoveSharedCredential: other clients of the source log in with the same credential; moving it would move
 	// their access too.
 	ErrMoveSharedCredential = errors.New("the client's credential is shared with other clients")
-	// ErrMoveHasDoors: a local door of the source names the client as its entry or its exit (MoveHasDoorsError).
-	ErrMoveHasDoors = errors.New("the client has local doors")
+	// ErrMoveHasDoors: a tunnel between devices of the source names the client as its entry or its exit (MoveHasDoorsError).
+	ErrMoveHasDoors = errors.New("the client has tunnels to or from other devices")
 )

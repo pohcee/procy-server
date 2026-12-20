@@ -181,7 +181,7 @@ func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.C
 	var doors []string
 	if err := tx.SelectContext(ctx, &doors, `SELECT name FROM doors
 		WHERE tenant_id = $1 AND (entry_client_id = $2 OR exit_client_id = $2) ORDER BY name, id`, src, id); err != nil {
-		return nil, fmt.Errorf("move client: read its doors: %w", err)
+		return nil, fmt.Errorf("move client: read its tunnels between devices: %w", err)
 	}
 	if len(doors) > 0 {
 		return nil, &chserver.MoveHasDoorsError{Doors: doors}

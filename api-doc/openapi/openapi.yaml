@@ -47,10 +47,11 @@ tags:
       `[billing] provider = "stripe"`, also the payment provider: checkout, the customer portal, invoices, webhooks and
       the overdue state; an organization read-only for an overdue payment gets 403 with ERR_CODE_BILLING_READ_ONLY on
       every change.
-  - name: Local Doors
+  - name: Tunnels Between Devices
     description: >-
-      Doors from a LAN machine through one device to a host:port behind another device (servers with `[doors]
-      enabled` only). Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
+      Tunnels from a LAN machine through one device (the entry device) to a host:port behind another device (the exit
+      device). The API, rport.conf and rportd.conf call such a tunnel a door. They are on unless rportd.conf has
+      `[doors] enabled = false`. Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
       machine to the entry device, and from the exit device to the target, are not encrypted by Procy.
   - name: Operator
     description: >-

@@ -106,6 +106,6 @@ func (s *Server) apiDoors() DoorsService {
 func (s *Server) runDoors(ctx context.Context) {
 	if s.doors != nil && s.clientListener != nil {
 		go s.doors.Run(ctx)
-		s.Infof("local doors are on")
+		s.Infof("tunnels between devices are on")
 	}
 }

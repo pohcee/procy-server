@@ -1,4 +1,4 @@
-// Package doors is the client's side of local doors (share/doors/PROTOCOL.md): the entry listens on the addresses
+// Package doors is the client's side of doors, the tunnels between devices (share/doors/PROTOCOL.md): the entry listens on the addresses
 // its config and the server agree on and sends each connection, encrypted with session.Dial, to the exit it pins;
 // the exit accepts with session.Accept and dials only the targets of its own config, for the keys of its own config.
 package doors

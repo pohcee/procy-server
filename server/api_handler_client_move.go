@@ -22,7 +22,7 @@ import (
 // old one. Well under a session renewal, so such a session never lives long.
 var moveRecheckDelay = 5 * time.Second
 
-// errCodeDeviceHasDoors is the error code of a move refused because a local door names the device.
+// errCodeDeviceHasDoors is the error code of a move refused because a tunnel between devices names the device.
 const errCodeDeviceHasDoors = "device_has_doors"
 
 type moveClientRequest struct {
@@ -194,7 +194,7 @@ func moveErrorMessage(err error, m ClientMove) string {
 	case errors.Is(err, ErrMoveSharedCredential):
 		return fmt.Sprintf("%v: other clients log in with the client's credential, which would move with it; give the client a credential of its own first", err)
 	case errors.Is(err, ErrMoveHasDoors):
-		return fmt.Sprintf("%v; delete these doors, or give them another device, first", err)
+		return fmt.Sprintf("%v; delete these tunnels, or give them another device, first", err)
 	case errors.Is(err, ErrMoveNoCredential):
 		return fmt.Sprintf("%v: the client can't log in to the other organization without it", err)
 	}

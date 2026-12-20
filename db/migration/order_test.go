@@ -13,7 +13,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 )
 
-// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004) and local doors (clients 009,
+// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004) and tunnels between devices (clients 009,
 // tunnel_activity 005) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {

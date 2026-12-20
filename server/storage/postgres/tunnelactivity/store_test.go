@@ -329,7 +329,7 @@ func TestListPersonAndEncryption(t *testing.T) {
 	assert.Equal(t, []string{"k1"}, keys(es))
 }
 
-// The source of a connection through a local door is an address in the organization's own network: it is neither familiar
+// The source of a connection through a tunnel between devices is an address in the organization's own network: it is neither familiar
 // nor unfamiliar.
 func TestDoorSourcesArentUnfamiliar(t *testing.T) {
 	d := setup(t)

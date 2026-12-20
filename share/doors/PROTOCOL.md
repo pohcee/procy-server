@@ -1,4 +1,7 @@
-# Local doors: protocol
+# Tunnels between devices: protocol
+
+The website and the docs say *tunnel between devices*. Here, in the code, the config files, the API and the database it
+is a *door*; installed software uses that name, so it stays.
 
 Connections step 3 (`docs/superpowers/plans/2026-12-20-connections-step3-local-doors.md` in the umbrella; design
 `docs/superpowers/specs/2026-12-17-local-doors-design.md`). This file is the authority for what follows, as
@@ -61,9 +64,9 @@ same rule; matching unmaps first.
 What the client does (stream A, `client/doors`):
 
 - `put_doors` is answered only on the current connection, and only after that connection's `put_capabilities` said
-  `DoorsVersion >= 1`; otherwise the reply is `false` with an error text, and nothing listens. A client without
-  `[doors] enabled` answers `put_doors` as any unknown request (`false`, "unknown request"), as before.
-- A client without `[doors] enabled` rejects a `procy-door-exit` channel with `UnknownChannelType`, as does one whose
+  `DoorsVersion >= 1`; otherwise the reply is `false` with an error text, and nothing listens. A client whose
+  doors are off (section 3) answers `put_doors` as any unknown request (`false`, "unknown request"), as before.
+- A client whose doors are off rejects a `procy-door-exit` channel with `UnknownChannelType`, as does one whose
   `device.key` can't be used; data that isn't an `ExitOpen` of version 1 (for example an address) is rejected with
   `ConnectionFailed`. The exit sends no `procy-door-result`.
 - Two definitions of one `Put` with the same listen address: the first is used, the second gets `error`. A `Put` that
@@ -79,17 +82,19 @@ What the client does (stream A, `client/doors`):
 ## 3. Client config, connection request, capabilities
 
 ```toml
-[doors]
-  enabled = false
-  [[doors.entry]]
-    listen  = '192.0.2.20:11112'
-    target  = '127.0.0.1:11112'
-    exit_key = 'SHA256:…'
-    sources = ['192.0.2.31', '192.0.2.0/28']   # optional; the lines Procy shows have the door's
-  [[doors.exit]]
-    target = '127.0.0.1:11112'
-    entry_keys = ['SHA256:…']
+[[doors.entry]]
+  listen  = '192.0.2.20:11112'
+  target  = '127.0.0.1:11112'
+  exit_key = 'SHA256:…'
+  sources = ['192.0.2.31', '192.0.2.0/28']   # optional; the lines Procy shows have the door's
+[[doors.exit]]
+  target = '127.0.0.1:11112'
+  entry_keys = ['SHA256:…']
 ```
+
+From 0.34.0, doors are on when the file has at least one such entry, unless it says otherwise with `enabled` under
+`[doors]`. 0.33.0 needs `[doors]` with `enabled = true`. The client resolves this when it loads the file, so
+`DoorsConfig.Enabled` in the connection request is what applies. Without any entry the request is the one of before.
 
 A mistake in `[doors]` never stops the client, since it may be the only way to reach the device: it runs without doors,
 logs the mistake and reports only `error` in `DoorsConfig`; the door's status is `entry_not_configured` or
@@ -98,8 +103,9 @@ generated for a device whose counterpart's key isn't known are all comments.
 
 `clientconfig.Config.Doors` (`DoorsConfig`, `DoorEntry`, `DoorExit`) is part of the configuration the client already
 reports; only fingerprints are in it. It is omitted when zero. `ConnectionRequest.DoorsVersion` is `doors.Version`
-(1) when `[doors] enabled = true`, the config is valid, `ConnectVersion >= 1` and the device key is readable; else 0,
-and omitted. `models.Capabilities.DoorsVersion` is 1 when the server's `[doors] enabled = true`, omitted otherwise.
+(1) when the client's doors are on, the config is valid, `ConnectVersion >= 1` and the device key is readable; else 0,
+and omitted. `models.Capabilities.DoorsVersion` is 1 when the server has doors on (the
+default from 0.34.0), omitted otherwise.
 The server keeps the client's value as `clientdata.Client.DoorsVersion` (`doors_version`, omitted when 0, no
 migration). `tunnel_allowed` doesn't apply to doors: an exit entry is the permission. `[connections]
 accept_from_server = false` (step 2) leaves doors working: they aren't connections the server makes. The client
@@ -116,9 +122,9 @@ on this node, or through another node, section 6; `ErrExitOffline`, `ErrExitOld`
 loads the door (enabled, the client's organization, **this** client as its entry), takes it from the door's rate (a
 source that isn't allowed too: beyond the rate it is a `limit`), checks the source and the other limits, opens the
 exit's channel **before** accepting the entry's, relays raw bytes, waits for `procy-door-result` up to the setup
-timeout, records and meters. `[doors]` in `rportd.conf`: `enabled` (off), `max_connections` 100 per door,
-`new_per_second` 20, `burst` 100, `max_per_client` 50, `setup_timeout` 30 s. API `/api/v1/doors` (only with
-`[doors] enabled`; otherwise 404); audit `client.door`. The API answers without waiting for the entry client:
+timeout, records and meters. `[doors]` in `rportd.conf`: `enabled` (on; off before 0.34.0), `max_connections` 100 per
+door, `new_per_second` 20, `burst` 100, `max_per_client` 50, `setup_timeout` 30 s. API `/api/v1/doors` (404 when
+doors are off); audit `client.door`. The API answers without waiting for the entry client:
 `Changed` runs in the background (one at a time per door, the later changes once after the running one). The
 generated `[[doors.entry]]` lines carry the door's `sources`, so the entry's own config caps what the server can
 allow. `ClientGone` (at a client's disconnect) forgets the client's synced doors and last reply; a client's sync lock
@@ -133,8 +139,8 @@ Bytes are metered once, for the entry client, as tunnel bytes. The exit's node r
 
 When the exit can't be opened, the reason is `exit_offline`, `exit_refused`, `exit_needs_update` or `exit_not_ready`.
 `exit_needs_update`: the exit client is older than the first release with doors, or its node is. `exit_not_ready`: the
-client is new enough but didn't say at connect that it takes doors, because `[doors]` is off in its `rport.conf` or its
-`device.key` can't be read. A build from source has no usable version: it counts as new enough when it has
+client is new enough but didn't say at connect that it takes doors, because its `rport.conf` has no doors or
+turns them off, or its `device.key` can't be read. A build from source has no usable version: it counts as new enough when it has
 `ConnectVersion >= 1` or reports `[doors] enabled = true`.
 
 ## 6. Between the nodes of a cluster (server/peer/doors.go)

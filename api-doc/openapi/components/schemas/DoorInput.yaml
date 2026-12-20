@@ -1,7 +1,7 @@
 type: object
 description: >-
-  A door as it is created or replaced. It never carries a key or an ID: each site's own rport.conf pins the other
-  device's key, and a door is used only when both configs have it.
+  A tunnel between devices as it is created or replaced. It never carries a key or an ID: each site's own rport.conf pins the other
+  device's key, and a tunnel is used only when both configs have it.
 required:
   - name
   - entry_client_id
@@ -21,7 +21,7 @@ properties:
     type: string
     description: >-
       host:port the entry device listens on, IPv6 in brackets; stored normalized (`[0:0:0:0:0:0:0:1]:104` is
-      `[::1]:104`). One door per address of an entry device.
+      `[::1]:104`). One tunnel per address of an entry device.
     example: 192.0.2.20:11112
   sources:
     type: array

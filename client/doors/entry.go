@@ -125,7 +125,7 @@ func (l *listener) acceptLoop() {
 			if stopped {
 				return
 			}
-			l.m.log.Errorf("Local doors: accept on %s: %v", l.conf.listen, err)
+			l.m.log.Errorf("Tunnels between devices: accept on %s: %v", l.conf.listen, err)
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
@@ -154,7 +154,7 @@ func (l *listener) handle(lan net.Conn) {
 		l.mu.Unlock()
 		_ = lan.Close()
 		l.m.deny(door.ID, src)
-		l.m.log.Debugf("Local door %s: refused %s, which isn't an allowed source", door.ID, src)
+		l.m.log.Debugf("Tunnel between devices %s: refused %s, which isn't an allowed source", door.ID, src)
 		return
 	}
 	l.conns[ec] = struct{}{}
@@ -169,7 +169,7 @@ func (l *listener) handle(lan net.Conn) {
 	data, _ := json.Marshal(doors.EntryOpen{V: doors.Version, DoorID: door.ID, SourceIP: src.String(), SourcePort: int(ap.Port())})
 	ch, reqs, err := l.conn.OpenChannel(doors.ChannelEntry, data)
 	if err != nil {
-		l.m.log.Errorf("Local door %s: the server refused the connection from %s: %v", door.ID, src, err)
+		l.m.log.Errorf("Tunnel between devices %s: the server refused the connection from %s: %v", door.ID, src, err)
 		return
 	}
 	go ssh.DiscardRequests(reqs)
@@ -197,12 +197,12 @@ func (l *listener) handle(lan net.Conn) {
 		} else {
 			res.Code = doors.CodeSetupFailed
 		}
-		l.m.log.Errorf("Local door %s: the connection from %s to %s failed: %v", door.ID, src, l.conf.target, err)
+		l.m.log.Errorf("Tunnel between devices %s: the connection from %s to %s failed: %v", door.ID, src, l.conf.target, err)
 	}
 	if !timedOut {
 		payload, _ := json.Marshal(res)
 		if _, err := ch.SendRequest(doors.ResultRequest, false, payload); err != nil {
-			l.m.log.Debugf("Local door %s: could not send the result: %v", door.ID, err)
+			l.m.log.Debugf("Tunnel between devices %s: could not send the result: %v", door.ID, err)
 		}
 	}
 	if !res.OK {
@@ -212,9 +212,9 @@ func (l *listener) handle(lan net.Conn) {
 	if !ok {
 		lanConn = closeWriteless{lan}
 	}
-	l.m.log.Debugf("Local door %s: %s connected to %s, encrypted to the exit", door.ID, src, l.conf.target)
+	l.m.log.Debugf("Tunnel between devices %s: %s connected to %s, encrypted to the exit", door.ID, src, l.conf.target)
 	sent, received := session.Relay(lanConn, inner)
-	l.m.log.Debugf("Local door %s: the connection from %s ended (%d bytes sent, %d received)", door.ID, src, sent, received)
+	l.m.log.Debugf("Tunnel between devices %s: the connection from %s ended (%d bytes sent, %d received)", door.ID, src, sent, received)
 }
 
 // resultFirst is the channel during the setup: a Close of the setup's own failure waits until the result has been

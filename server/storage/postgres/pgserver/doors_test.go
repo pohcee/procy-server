@@ -442,7 +442,7 @@ func TestDeviceNodeWithoutDoorsGrant(t *testing.T) {
 	id := s.create()
 	d := s.door(id)
 	assert.Equal(t, "error", d["status"], "%v", d)
-	assert.Equal(t, "the server couldn't ask the node of the entry device", d["status_detail"])
+	assert.Contains(t, d["status_detail"], "the server couldn't ask the node of the entry device")
 	assert.False(t, s.listens())
 	b, err := os.ReadFile(s.log("dev-a"))
 	require.NoError(t, err)
@@ -469,7 +469,7 @@ func TestDoorWithoutPeerCalls(t *testing.T) {
 	send(t, target, lan, []byte("ok"))
 	d := s.door(id)
 	assert.Equal(t, "error", d["status"], "%v", d)
-	assert.Equal(t, "the server couldn't ask the node of the entry device", d["status_detail"])
+	assert.Contains(t, d["status_detail"], "the server couldn't ask the node of the entry device")
 }
 
 // With [doors] off nothing changes: no API, nothing for the clients that would take doors.
