@@ -321,11 +321,14 @@ func TestFollowerResetsWhenBehindRetention(t *testing.T) {
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'missed')")
 	// Prune only removes rows older than every transaction running anywhere on the Postgres server
 	// (pg_snapshot_xmin is cluster-wide): with other test packages sharing the server (CI), one prune may remove
-	// nothing yet. Retry until the row is gone, so the follower is really behind retention.
+	// nothing yet, or only the rows of making the tenant. Retry until this row is gone, so the follower is really
+	// behind retention.
 	require.Eventually(t, func() bool {
-		n, err := changefeed.Prune(ctx, d.App, 0)
+		_, err := changefeed.Prune(ctx, d.App, 0)
 		require.NoError(t, err)
-		return n > 0
+		var left int
+		require.NoError(t, d.Owner.Get(&left, "SELECT count(*) FROM changes WHERE key = 'missed'"))
+		return left == 0
 	}, 30*time.Second, 50*time.Millisecond)
 
 	r := &recorder{}
