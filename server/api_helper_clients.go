@@ -52,11 +52,21 @@ func (al *APIListener) activeClient(ctx context.Context, id string) (client *cli
 
 // activeClientTunnel returns the client as activeClient does, and its tunnel with the id, or nil. The ids of tunnels
 // may start over when a client connects again: if it did while this waited, its tunnel is returned only if it is the
-// same as the one that had the id before.
+// same as the one that had the id before. A tunnel that another process holds and opened a moment ago may be in the
+// database before this process hears of it: the client is read again before its tunnel is said not to exist.
 func (al *APIListener) activeClientTunnel(ctx context.Context, clientID, tunnelID string) (*clientdata.Client, *clienttunnel.Tunnel, error) {
 	before, err := al.clientService.GetByID(ctx, clientID)
 	if err != nil || before == nil {
 		return nil, nil, err
+	}
+	if al.clientService.FindTunnel(before, tunnelID) == nil && before.IsConnected() && before.GetConnection() == nil {
+		if err := al.clientService.GetRepo().Refresh(ctx, clientID); err != nil {
+			return nil, nil, err
+		}
+		before, err = al.clientService.GetByID(ctx, clientID)
+		if err != nil || before == nil {
+			return nil, nil, err
+		}
 	}
 	was := ""
 	if t := al.clientService.FindTunnel(before, tunnelID); t != nil {
