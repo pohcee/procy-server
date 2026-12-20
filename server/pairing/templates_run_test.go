@@ -164,3 +164,22 @@ func TestInstallOverPairedInstallKeepsConfig(t *testing.T) {
 		})
 	}
 }
+
+// busybox cp (Alpine) gives a file it overwrites to root: the rollback restored rport.conf as root:root, the
+// rport user couldn't read it and the previous client didn't start again (rollback_failed).
+func TestRollbackKeepsConfigOwner(t *testing.T) {
+	for _, distro := range []string{"debian12", "rocky9", "alpine"} {
+		t.Run(distro, func(t *testing.T) {
+			e := newEnvOn(t, distro)
+			e.oldDevice()
+			before := e.box.Snapshot("/etc/rport/rport.conf")
+			e.release("0.31.0", "noconnect")
+			out, code := e.runScript(e.update(), "-n -m")
+			assert.Equal(t, 1, code, out)
+			assert.Equal(t, "rolled_back", e.status()["status"], out)
+			assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf"))
+			assert.Equal(t, "version 0.30.3", e.version("/usr/local/bin/rport"))
+			assert.True(t, e.running())
+		})
+	}
+}
