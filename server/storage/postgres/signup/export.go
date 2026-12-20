@@ -13,6 +13,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/signup"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -72,6 +73,9 @@ func (s Store) Export(ctx context.Context, org string) (*signup.Export, error) {
 			}
 			for i := range rows {
 				rows[i] = scrub(rows[i])
+				if q.name == "clients" {
+					rows[i] = scrubClient(rows[i])
+				}
 			}
 			*sections[q.name] = rows
 		}
@@ -92,6 +96,21 @@ func secretKey(k string) bool {
 		}
 	}
 	return false
+}
+
+// scrubClient redacts the configuration a device reported in the exported client row (details.client_configuration):
+// its credential and the other secrets it holds (clientconfig.Config.Redacted).
+func scrubClient(row any) any {
+	r, ok := row.(map[string]any)
+	if !ok {
+		return row
+	}
+	if d, ok := r["details"].(map[string]any); ok {
+		if _, has := d["client_configuration"]; has {
+			d["client_configuration"] = clientconfig.RedactDocument(d["client_configuration"])
+		}
+	}
+	return row
 }
 
 // scrub removes the members whose key names a secret from v, at every depth.

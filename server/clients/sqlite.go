@@ -196,7 +196,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			AllowedUserGroups:      c.AllowedUserGroups,
 			UpdatesStatus:          c.UpdatesStatus,
 			IPAddresses:            c.IPAddresses,
-			ClientConfig:           c.ClientConfiguration,
+			ClientConfig:           c.ClientConfiguration.Redacted(),
 			ConnectVersion:         c.ConnectVersion,
 			DeviceKey:              c.DeviceKey,
 			Refuses:                c.Refuses,
@@ -314,7 +314,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		AllowedUserGroups:      d.AllowedUserGroups,
 		UpdatesStatus:          d.UpdatesStatus,
 		IPAddresses:            d.IPAddresses,
-		ClientConfiguration:    d.ClientConfig,
+		ClientConfiguration:    d.ClientConfig.Redacted(), // a record stored before redaction may hold the credential
 		ConnectVersion:         d.ConnectVersion,
 		DeviceKey:              d.DeviceKey,
 		Refuses:                d.Refuses,
