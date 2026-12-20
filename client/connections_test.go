@@ -19,6 +19,7 @@ import (
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
@@ -231,4 +232,17 @@ func TestCommandsUnaffected(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok, string(resp))
 	assert.Contains(t, string(resp), `"Open":true`)
+}
+
+// Doors are not affected by accept_from_server: a door's exit channel isn't rejected as refused.
+func TestRefuseServerLeavesDoors(t *testing.T) {
+	d := newDeviceSSHConfig(t, true, connectionsConfig(false, true))
+	ch, reqs, err := d.server.OpenChannel(doors.ChannelExit, []byte(`{}`))
+	if err == nil {
+		go ssh.DiscardRequests(reqs)
+		_ = ch.Close()
+		return
+	}
+	_, msg := rejectionMessage(t, err)
+	assert.NotContains(t, msg, chshare.RefusedPrefix)
 }

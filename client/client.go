@@ -33,6 +33,7 @@ import (
 	"github.com/pohcee/procy-server/client/updates"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
@@ -822,8 +823,9 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			go c.handleConnectChannel(ch)
 			continue
 		}
-		if !c.acceptsServer() {
-			// an rport channel is a connection made by the server; refused before its address is read
+		if !c.acceptsServer() && ch.ChannelType() != doors.ChannelExit {
+			// an rport channel is a connection made by the server; refused before its address is read. Doors are
+			// not affected by accept_from_server (share/doors/PROTOCOL.md).
 			c.rejectRefused(ch, chshare.RefuseServer, "accept_from_server")
 			continue
 		}
