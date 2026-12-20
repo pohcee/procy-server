@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/test"
 )
@@ -125,7 +128,7 @@ func (dialingDevice) OpenChannel(_ string, payload []byte) (ssh.Channel, <-chan 
 }
 
 // proxyEnv is an HTTP-proxy tunnel to a web server with a websocket echo at /ws, its public list acl.
-func proxyEnv(t *testing.T, acl string) (*portsEnv, *clienttunnel.Tunnel, func(acl string) error) {
+func proxyEnv(t *testing.T, acl string, mods ...func(r *models.Remote)) (*portsEnv, *clienttunnel.Tunnel, func(acl string) error) {
 	t.Helper()
 	upgrader := websocket.Upgrader{}
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +164,9 @@ func proxyEnv(t *testing.T, acl string) (*portsEnv, *clienttunnel.Tunnel, func(a
 	scheme := "http"
 	r := &models.Remote{Protocol: models.ProtocolTCP, RemoteHost: "127.0.0.1", RemotePort: strconv.Itoa(webPort),
 		Scheme: &scheme, HTTPProxy: true, ACL: &acl}
+	for _, mod := range mods {
+		mod(r)
+	}
 	tunnels := startTunnels(t, env, c, r)
 	port, err := strconv.Atoi(tunnels[0].LocalPort)
 	require.NoError(t, err)
@@ -235,4 +241,23 @@ func assertTimeout(err error, ne *net.Error) bool {
 		return e.Timeout()
 	}
 	return false
+}
+
+// The password of a tunnel's web page stays out of the log, also at the debug level.
+func TestTunnelPasswordIsNotLogged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	out := logger.NewLogOutput(path)
+	require.NoError(t, out.Start())
+	old := testLog
+	testLog = logger.NewLogger("server", out, logger.LogLevelDebug)
+	t.Cleanup(func() { testLog = old; out.Shutdown() })
+
+	env, tunnel, _ := proxyEnv(t, "127.0.0.1", func(r *models.Remote) {
+		r.AuthUser, r.AuthPassword = "alice", "s3cret-page-pw"
+	})
+	require.Equal(t, "s3cret-page-pw", tunnel.Remote.AuthPassword)
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "with proxy on 0.0.0.0:"+strconv.Itoa(env.pool[0]), "the debug log was read")
+	assert.NotContains(t, string(b), "s3cret-page-pw")
 }

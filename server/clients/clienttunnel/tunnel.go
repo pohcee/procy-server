@@ -186,7 +186,7 @@ func NewLimitedTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote mod
 // activity (nil: not recorded; tunnel activity).
 func NewRecordedTunnel(logger *logger.Logger, ssh ssh.Conn, id string, remote models.Remote, acl *TunnelACL, bytes *metering.TunnelBytes, rate RateFunc, activity *tunnelactivity.Tunnel) (*Tunnel, error) {
 	logger = logger.Fork("tunnel#%s:%s", id, remote)
-	logger.Debugf("new tunnel with remote = %#v", remote)
+	logger.Debugf("new tunnel with remote = %s", remote)
 
 	var tunnelProtocol TunnelProtocol
 	switch remote.Protocol {

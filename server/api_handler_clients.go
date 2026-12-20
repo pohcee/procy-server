@@ -247,7 +247,7 @@ func (al *APIListener) handlePutClientTunnel(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	client.Log().Debugf("requested remote = %#v", remote)
+	client.Log().Debugf("requested remote = %s", remote)
 
 	name := req.URL.Query().Get("name")
 	if name != "" {

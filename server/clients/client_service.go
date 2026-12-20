@@ -1357,8 +1357,7 @@ func (s *ClientServiceProvider) startCaddyDownstreamProxy(
 	clientLogger := client.Log()
 
 	clientLogger.Infof("starting downstream caddy proxy at %s", remote.TunnelURL)
-	clientLogger.Debugf("tunnel = %#v", tunnel)
-	clientLogger.Debugf("remote = %#v", remote)
+	clientLogger.Debugf("tunnel = %s, remote = %s", tunnel.ID, remote)
 
 	subdomain, basedomain, err := remote.GetTunnelDomains()
 	if err != nil {
@@ -1472,8 +1471,8 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 	t.Remote.LocalHost = t.InternalTunnelProxy.Host
 	t.Remote.LocalPort = t.InternalTunnelProxy.Port
 
-	clientLogger.Debugf("client %s started tunnel with proxy: %#v", clientID, t)
-	clientLogger.Debugf("internal tunnel proxy: %#v", t.InternalTunnelProxy)
+	// named fields only: the proxy already runs (printing it all would race with it), and the remote holds a password
+	clientLogger.Debugf("client %s started tunnel %s with proxy on %s:%s", clientID, t.ID, tProxy.Host, tProxy.Port)
 
 	return t, nil
 }
