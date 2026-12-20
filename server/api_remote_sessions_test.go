@@ -895,3 +895,15 @@ func TestTerminalEndToEnd(t *testing.T) {
 	p4.send(openC1())
 	assert.Equal(t, "device_offline", p4.next("", "error")["code"])
 }
+
+// A browser terminal's or drive's stream names the signed-in user, for the activity record ("server" encryption).
+func TestRemoteSessionDialPassesThePerson(t *testing.T) {
+	a := newTerminalAPI(t)
+	target := newSSHTarget(t, map[string]string{"deploy": "pw"})
+	a.device.addr = target.addr
+	s, err := a.backend("tunnels").Dial(storageTestCtx(), "c1", remotesession.KindSSH, remotesession.Target{Host: "127.0.0.1", Port: 22})
+	require.NoError(t, err)
+	_ = s.Close()
+	require.Len(t, a.device.reqs, 1)
+	assert.Equal(t, "tunnels", a.device.reqs[0].Person)
+}

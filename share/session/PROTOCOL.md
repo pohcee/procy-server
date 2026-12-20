@@ -219,8 +219,12 @@ Until tasks B3 and B4 are built, `Local.OpenSession` and the peer dispatcher's `
 and `Encryption` (`encryption`: `"device"`, encrypted to the device; `"server"`, readable on the server; `""`, a
 public port; constants `EncryptionDevice`, `EncryptionServer`). A person's connection has `Protocol`
 `ProtocolConnect` (`"connect"`), `LocalPort` 0, `TunnelID` `""`, `Scheme` from the request and `Remote`
-`host:port`. Browser terminals and drives also get `Username` and `Encryption` `"server"`. Storing them (SQLite,
-Postgres, the ingest payload `Item`) is task B5; until then they are not written.
+`host:port`. Browser terminals and drives also get `Username` and `Encryption` `"server"`: their
+`clienttunnel.StreamRequest` carries `Person` (`person`, omitted when empty, so a node before it ignores it), which
+the node holding the device records with `EncryptionServer`; their `Protocol` stays `proxy`. Both are stored
+(SQLite `tunnel_activity/002_connect`, Postgres migration 2000, which also allows `protocol` `connect`), sent in the
+ingest `Item` (`username`, `encryption`, omitted when empty; an item without them is stored as `""`), listed by
+`GET /tunnel-activity` and the operator's list, and filtered by `filter[username]`.
 
 ## Notes against the plan
 

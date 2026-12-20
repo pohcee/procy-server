@@ -529,6 +529,7 @@ func errCredentialNotFound() *remotesession.Error {
 func (b *remoteSessionBackend) Dial(ctx context.Context, clientID, kind string, t remotesession.Target) (io.ReadWriteCloser, error) {
 	s, err := b.al.dispatcher.OpenStream(ctx, clientID, dispatch.StreamRequest{
 		Host: t.Host, Port: t.Port, Scheme: kind, SourceIP: b.remoteIP, SourcePort: b.remotePort,
+		Person: b.owner.Username,
 	})
 	if err != nil {
 		return nil, streamError(err, kind, t)

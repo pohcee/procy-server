@@ -99,6 +99,7 @@ type Filter struct {
 	TunnelID string
 	NodeID   string
 	SourceIP string
+	Username string // who opened it through a sign-in
 	Status   []Status
 	State    State
 	Since    time.Time

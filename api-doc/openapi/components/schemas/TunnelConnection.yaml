@@ -1,7 +1,8 @@
 type: object
 description: >-
-  A connection, UDP flow or proxied connection to a tunnel, or a group of denied attempts of one address within a
-  minute. Only addresses, ports, counts and timing.
+  A connection, UDP flow or proxied connection to a tunnel, a person's connection through a sign-in (procy forward,
+  procy connect), a browser terminal or drive, or a group of denied attempts of one address within a minute. Only
+  addresses, ports, counts, timing and who connected.
 properties:
   id:
     type: string
@@ -18,7 +19,10 @@ properties:
     description: The server that carried it
   protocol:
     type: string
-    enum: [tcp, udp, proxy]
+    enum: [tcp, udp, proxy, connect]
+    description: >-
+      proxy: through the server's HTTPS proxy, a browser terminal or a drive; connect: a person's connection through
+      a sign-in, without a public port (local_port 0, tunnel_id empty)
   scheme:
     type: string
     description: The tunnel's scheme (ssh, rdp, ...)
@@ -68,3 +72,13 @@ properties:
     description: >-
       The address had an API session with the organization in the last 30 days; null when the server can't tell
       (standalone)
+  username:
+    type: string
+    description: >-
+      Who opened it through a sign-in (a person's connection, a browser terminal, a drive); empty for a public port
+  encryption:
+    type: string
+    enum: ['', device, server]
+    description: >-
+      device: encrypted from the person's computer to the device, the server relays it unread; server: readable on
+      the server (browser terminals, drives, devices that can't take encrypted connections); empty: a public port

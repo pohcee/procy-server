@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -454,4 +455,15 @@ func TestStreamRequestSource(t *testing.T) {
 		assert.Zero(t, port)
 	}
 	assert.False(t, errors.Is(ErrTargetNotAllowed, ErrTargetUnreachable))
+}
+
+// Person is additive: a request without it (an older node's) reads as before, and one with it is ignored by an older
+// node.
+func TestStreamRequestPersonJSON(t *testing.T) {
+	b, err := json.Marshal(StreamRequest{Host: "h", Port: 22})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "person")
+	var r StreamRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"host":"h","port":22,"person":"ann"}`), &r))
+	assert.Equal(t, "ann", r.Person)
 }

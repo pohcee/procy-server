@@ -49,6 +49,9 @@ type StreamRequest struct {
 	// SourceIP and SourcePort are the user's address, for the activity log.
 	SourceIP   string `json:"source_ip"`
 	SourcePort int    `json:"source_port"`
+	// Person is the signed-in user of a browser terminal or drive, for the activity log (recorded as readable on
+	// the server). Optional in JSON: a node before it leaves it out, and ignores it.
+	Person string `json:"person,omitempty"`
 }
 
 // source is the user's address; an unknown one is recorded as 0.0.0.0, so that the stream is always recorded.

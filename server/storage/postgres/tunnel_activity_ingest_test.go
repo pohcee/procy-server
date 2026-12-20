@@ -199,3 +199,46 @@ func TestTunnelActivityGrantIsOptional(t *testing.T) {
 			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid)`, known))
 	assert.Empty(t, extra)
 }
+
+func TestIngestTunnelConnectionsPersonAndEncryption(t *testing.T) {
+	d := pgtest.New(t, "a")
+	type row struct {
+		Protocol   string `db:"protocol"`
+		Username   string `db:"username"`
+		Encryption string `db:"encryption"`
+	}
+	get := func(key string) row {
+		t.Helper()
+		var r row
+		require.NoError(t, d.Owner.Get(&r, `SELECT protocol, username, encryption FROM tunnel_connections
+			WHERE tenant_id = 'a' AND conn_key = $1`, key))
+		return r
+	}
+	person := tunnelConn("key", "p/open", "conn_key", "p", "protocol", "connect", "tunnel_id", "", "local_port", 0,
+		"username", "jason", "encryption", "device")
+	terminal := tunnelConn("key", "t/open", "conn_key", "t", "protocol", "proxy", "tunnel_id", "", "local_port", 0,
+		"username", "ann", "encryption", "server")
+	// an old node's item has neither field
+	old := tunnelConn("key", "o/open", "conn_key", "o")
+	require.Equal(t, []string{"applied", "applied", "applied"},
+		statuses(ingest(t, d.Device, "ingest_tunnel_connections", person, terminal, old)))
+	assert.Equal(t, row{"connect", "jason", "device"}, get("p"))
+	assert.Equal(t, row{"proxy", "ann", "server"}, get("t"))
+	assert.Equal(t, row{"tcp", "", ""}, get("o"))
+
+	// the end, written by a node that leaves them out, keeps them
+	end := tunnelConn("key", "p/end", "conn_key", "p", "protocol", "connect", "tunnel_id", "", "local_port", 0,
+		"ended_at", time.Now().UTC())
+	require.Equal(t, []string{"applied"}, statuses(ingest(t, d.Device, "ingest_tunnel_connections", end)))
+	assert.Equal(t, row{"connect", "jason", "device"}, get("p"))
+
+	bad := []map[string]any{
+		tunnelConn("key", "b1/open", "conn_key", "b1", "encryption", "maybe"),
+		tunnelConn("key", "b2/open", "conn_key", "b2", "encryption", 1),
+		tunnelConn("key", "b3/open", "conn_key", "b3", "username", strings.Repeat("u", 201)),
+		tunnelConn("key", "b4/open", "conn_key", "b4", "username", 5),
+	}
+	for i, r := range ingest(t, d.Device, "ingest_tunnel_connections", bad...) {
+		assert.Equal(t, "rejected", statuses([]ingestResult{r})[0], "case %d: %s", i, r.Status)
+	}
+}

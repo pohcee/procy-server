@@ -31,7 +31,8 @@ func (f *fakeTunnelActivity) List(ctx context.Context, fl tunnelactivity.Filter)
 	return []tunnelactivity.Entry{{
 		Connection: tunnelactivity.Connection{Key: "k1", TenantID: tid, NodeID: "n1", ClientID: "c1", TunnelID: "1",
 			Protocol: tunnelactivity.ProtocolTCP, Scheme: "ssh", LocalPort: 20005, Remote: "127.0.0.1:22",
-			SourceIP: "203.0.113.7", SourcePort: 51234, Status: tunnelactivity.StatusAllowed, Attempts: 1, StartedAt: started},
+			SourceIP: "203.0.113.7", SourcePort: 51234, Status: tunnelactivity.StatusAllowed, Attempts: 1, StartedAt: started,
+			Username: "jason", Encryption: tunnelactivity.EncryptionDevice},
 		State: tunnelactivity.StateActive, ClientName: "Web", SourceFamiliar: &yes,
 	}}, 123, nil
 }
@@ -56,7 +57,7 @@ func TestTunnelActivityList(t *testing.T) {
 	al.tunnelActivity = f
 	rec := tunnelActivityRequest(t, al.handleListTunnelActivity,
 		"/api/v1/tunnel-activity?filter[client_id]=c1&filter[status]=allowed,denied&filter[state]=active&filter[source_ip]=::ffff:203.0.113.7"+
-			"&filter[since]=2026-11-27T00:00:00Z&page[limit]=10&page[offset]=20&filter[tenant_id]=b")
+			"&filter[since]=2026-11-27T00:00:00Z&filter[username]=jason&page[limit]=10&page[offset]=20&filter[tenant_id]=b")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []tenant.ID{"a"}, f.tenants, "the request's tenant only")
 	assert.Equal(t, "c1", f.filter.ClientID)
@@ -66,10 +67,12 @@ func TestTunnelActivityList(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), f.filter.Since.UTC())
 	assert.Equal(t, 10, f.filter.Limit)
 	assert.Equal(t, 20, f.filter.Offset)
+	assert.Equal(t, "jason", f.filter.Username)
 	assert.JSONEq(t, `{"data": [{"id": "k1", "client_id": "c1", "client_name": "Web", "tunnel_id": "1", "node_id": "n1",
 		"protocol": "tcp", "scheme": "ssh", "local_port": 20005, "remote": "127.0.0.1:22", "source_ip": "203.0.113.7",
 		"source_port": 51234, "status": "allowed", "reason": "", "attempts": 1, "started_at": "2026-11-28T10:00:00Z",
-		"ended_at": null, "state": "active", "bytes_to_device": 0, "bytes_to_user": 0, "source_familiar": true}],
+		"ended_at": null, "state": "active", "bytes_to_device": 0, "bytes_to_user": 0, "source_familiar": true, "username": "jason",
+		"encryption": "device"}],
 		"meta": {"count": 123}}`, rec.Body.String())
 
 	rec = tunnelActivityRequest(t, al.handleListTunnelActivity, "/api/v1/tunnel-activity")

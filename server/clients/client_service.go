@@ -878,12 +878,22 @@ func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientda
 	if conn == nil {
 		return nil, clienttunnel.ErrDeviceGone
 	}
-	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
 	return clienttunnel.OpenStream(ctx, conn, req, clienttunnel.StreamOptions{
 		Bytes:    s.tunnelBytes(client),
 		Rate:     s.tunnelRate(client),
-		Activity: s.tunnelActivity(client, "", remote, "").WithProtocol(tunnelactivity.ProtocolProxy),
+		Activity: s.streamActivity(client, req),
 	})
+}
+
+// streamActivity records a stream of OpenStream as a proxied connection without a tunnel; with its person (a
+// browser terminal, a drive) when the request names one, readable on the server.
+func (s *ClientServiceProvider) streamActivity(client *clientdata.Client, req clienttunnel.StreamRequest) *tunnelactivity.Tunnel {
+	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
+	a := s.tunnelActivity(client, "", remote, "").WithProtocol(tunnelactivity.ProtocolProxy)
+	if req.Person != "" {
+		a = a.WithPerson(req.Person, tunnelactivity.EncryptionServer)
+	}
+	return a
 }
 
 // OpenSession connects a person to req's target through client (clienttunnel.OpenSession): encrypted to the device

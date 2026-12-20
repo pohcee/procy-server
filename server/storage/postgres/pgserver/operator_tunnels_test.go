@@ -297,3 +297,20 @@ func TestNodeLiveForMatchesTheConsole(t *testing.T) {
 	assert.Equal(t, operator.NodeLive, operator.NodeStatus(live))
 	assert.Equal(t, operator.NodeStale, operator.NodeStatus(live+time.Second))
 }
+
+func TestOperatorTunnelConnectionsPersonAndEncryption(t *testing.T) {
+	o, d := setupTunnels(t)
+	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'connect', tunnel_id = '', local_port = 0,
+		username = 'jason', encryption = 'device' WHERE conn_key = 'a2'`)
+	cs, _, err := o.TunnelConnections(sysCtx(), operator.TunnelQuery{Limit: 50})
+	require.NoError(t, err)
+	by := map[string]operator.TunnelConnection{}
+	for _, c := range cs {
+		by[c.ID] = c
+	}
+	assert.Equal(t, "connect", string(by["a2"].Protocol))
+	assert.Equal(t, "jason", by["a2"].Username)
+	assert.Equal(t, "device", by["a2"].Encryption)
+	assert.Equal(t, "", by["a1"].Username, "a public port's row")
+	assert.Equal(t, "", by["a1"].Encryption)
+}

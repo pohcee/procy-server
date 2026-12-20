@@ -29,6 +29,9 @@ type Item struct {
 	EndedAt       *time.Time `json:"ended_at"`
 	BytesToDevice int64      `json:"bytes_to_device"`
 	BytesToUser   int64      `json:"bytes_to_user"`
+	// Username and Encryption: left out for a public port, as an older node's items have neither.
+	Username   string `json:"username,omitempty"`
+	Encryption string `json:"encryption,omitempty"`
 }
 
 // WriteKey is the key of c's write: one for the open, one for the end.
@@ -62,6 +65,8 @@ func (c Connection) Item() Item {
 		EndedAt:       c.EndedAt,
 		BytesToDevice: max(c.BytesToDevice, 0),
 		BytesToUser:   max(c.BytesToUser, 0),
+		Username:      clean(c.Username, 200),
+		Encryption:    c.Encryption,
 	}
 }
 

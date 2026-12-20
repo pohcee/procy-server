@@ -39,6 +39,8 @@ type tunnelConnRow struct {
 	State          string     `db:"state"`
 	SourceFamiliar bool       `db:"source_familiar"`
 	Total          int64      `db:"total"`
+	Username       string     `db:"username"`
+	Encryption     string     `db:"encryption"`
 }
 
 func (r tunnelConnRow) connection() operator.TunnelConnection {
@@ -49,7 +51,7 @@ func (r tunnelConnRow) connection() operator.TunnelConnection {
 		SourceIP: r.SourceIP, SourcePort: r.SourcePort, Status: tunnelactivity.Status(r.Status), Reason: r.Reason,
 		Attempts: r.Attempts, StartedAt: r.StartedAt.UTC(), EndedAt: utc(r.EndedAt),
 		State: tunnelactivity.State(r.State), BytesToDevice: r.BytesToDevice, BytesToUser: r.BytesToUser,
-		SourceFamiliar: &familiar}}
+		SourceFamiliar: &familiar, Username: r.Username, Encryption: r.Encryption}}
 }
 
 // nullable is s as a function argument: NULL when empty (doesn't filter).
