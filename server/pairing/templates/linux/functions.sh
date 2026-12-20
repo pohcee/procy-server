@@ -335,7 +335,8 @@ create_sudoers_all() {
   SUDOERS_FILE=/etc/sudoers.d/rport-all-cmd
   if [ -e "$SUDOERS_FILE" ]; then
     throw_info "You already have a $SUDOERS_FILE. Not changing."
-    return 1
+    # not a failure: "[ -s ] && create_sudoers_all" would end the installer run over an install
+    return 0
   fi
 
   if has_sudo; then
@@ -699,7 +700,7 @@ is_debian() {
     else
         return 1
     fi
-    DIST_SUPPORTED="jammy focal bionic bullseye buster bookworm"
+    DIST_SUPPORTED="noble jammy focal bionic trixie bookworm bullseye buster"
     for DIST in $DIST_SUPPORTED; do
         if grep -qi "CODENAME.*$DIST" /etc/os-release; then
             return 0
