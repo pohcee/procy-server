@@ -7,7 +7,7 @@ import (
 )
 
 // Effective is tid's effective mode: the lower of its stored mode (Open when it has no row) and Max. The value is
-// cached per tenant until Expire or Forget. When the store can't be read and nothing is cached, it is the last mode
+// cached per tenant until Expire or Forget (never after DontCache). When the store can't be read and nothing is cached, it is the last mode
 // read for tid unless the setting changed since (Policy: known); with none, an error, which refuses new ports and
 // closes none. A nil Policy reads Open for every tenant; a Policy without a store reads Max.
 func (p *Policy) Effective(ctx context.Context, tid tenant.ID) (Mode, error) {
@@ -62,7 +62,7 @@ func (p *Policy) effective(ctx context.Context, tid tenant.ID, fallback bool) (M
 	defer p.mu.Unlock()
 	// an Expire or a Forget since the read began: the value may be older than the change, so it isn't cached; after
 	// a Forget it isn't the fallback either
-	if p.gen == gen {
+	if p.gen == gen && !p.uncached {
 		p.cache[tid] = m
 	}
 	if p.changes == changes {

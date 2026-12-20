@@ -20,12 +20,20 @@ import (
 	pgclientauth "github.com/pohcee/procy-server/server/storage/postgres/clientauth"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
+	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // portsCluster runs an api process A and a process B that holds the devices (storage role, no API, peer calls over
 // mTLS) on one database, with a real client connected to B. It returns A and the admin's token on A.
 func portsCluster(t *testing.T, d *pgtest.DB, roleB, dsnB string) (*nodeFixture, string) {
+	t.Helper()
+	a, token, _ := portsClusterAt(t, d, roleB, dsnB)
+	return a, token
+}
+
+// portsClusterAt is portsCluster that also returns the address B takes devices at.
+func portsClusterAt(t *testing.T, d *pgtest.DB, roleB, dsnB string) (*nodeFixture, string, string) {
 	t.Helper()
 	ctx := tenant.WithID(context.Background(), tenant.Default)
 	require.NoError(t, AddUser(ctx, d.App, tenant.Default, peerAdmin, testPassword, []string{"Administrators"}))
@@ -53,7 +61,7 @@ func portsCluster(t *testing.T, d *pgtest.DB, roleB, dsnB string) (*nodeFixture,
 	token := a.login(t, peerAdmin)
 	connectClient(t, listenB)
 	require.Eventually(t, func() bool { return clientState(t, a, token) == "connected" }, 20*time.Second, 100*time.Millisecond)
-	return a, token
+	return a, token, listenB
 }
 
 // startNodeOnDSN is startNodeOn with the node logging in to the database as dsn (the device role).
@@ -199,4 +207,57 @@ func TestPublicPortsDeviceProcessRechecks(t *testing.T) {
 	code, out := a.do(t, http.MethodPut, "/clients/"+peerClientID+"/tunnels?remote="+echoServer(t)+"&scheme=other", token, nil)
 	assert.Equal(t, http.StatusForbidden, code, out["_raw"])
 	assert.Equal(t, "connected", clientState(t, a, token))
+}
+
+// A change of the setting applies at once to the ports a device process opens, long before its recheck: nobody tells
+// the process, so it must not go by a mode it read earlier. After a lowering, a device that connects with its own
+// "remotes" gets no port; after a raising, it does.
+func TestPublicPortsDeviceProcessOpensByTheCurrentSetting(t *testing.T) {
+	old := chserver.PublicPortsRecheck
+	chserver.PublicPortsRecheck = time.Hour
+	t.Cleanup(func() { chserver.PublicPortsRecheck = old })
+
+	d := pgtest.New(t)
+	a, token, devices := portsClusterAt(t, d, "device", d.DeviceURL)
+	_, port, conn := openTunnel(t, a, token) // the device process has read "open"
+
+	set := func(body map[string]any) (int, map[string]any) {
+		return a.do(t, http.MethodPut, "/organization/public-ports", token, body)
+	}
+	code, out := set(map[string]any{"mode": "off"})
+	require.Equal(t, http.StatusConflict, code, out["_raw"])
+	etag := out["meta"].(map[string]any)["impact"].(map[string]any)["etag"]
+	code, out = set(map[string]any{"mode": "off", "confirm": etag})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assertClosed(t, conn, port, 5*time.Second)
+
+	// connect connects a device with a port of its own and returns its tunnels once it is connected (they are
+	// started before that)
+	connect := func(id string) []any {
+		t.Helper()
+		_, err := pgclientauth.New(d.App).Add(tenant.WithID(context.Background(), tenant.Default),
+			&clientsauth.ClientAuth{ID: id + "-auth", Password: peerAuthPass})
+		require.NoError(t, err)
+		connectClientWith(t, devices, func(c *clientconfig.ClientConfig) {
+			c.ID, c.Name, c.Auth = id, id, id+"-auth:"+peerAuthPass
+			c.Remotes = []string{echoServer(t)} // the server chooses the public port
+		})
+		var tunnels []any
+		require.Eventually(t, func() bool {
+			status, client := a.do(t, http.MethodGet, "/clients/"+id, token, nil)
+			if status != http.StatusOK {
+				return false
+			}
+			data := client["data"].(map[string]any)
+			tunnels, _ = data["tunnels"].([]any)
+			return data["connection_state"] == "connected"
+		}, 20*time.Second, 100*time.Millisecond)
+		return tunnels
+	}
+	assert.Empty(t, connect("own-off"), "public ports are off")
+
+	code, out = set(map[string]any{"mode": "open"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Len(t, connect("own-open"), 1, "public ports are open again")
+	_, _, _ = openTunnel(t, a, token)
 }
