@@ -114,7 +114,8 @@ var ClientHelp = `
     --service-user, An optional arg specifying user to run rport service under. Only on linux. Defaults to rport.
 
     --print-device-key, Prints the fingerprint of this device's key ({data_dir}/device.key) and exits. The key is made
-    if there is none. Use --config to read data_dir from the config file.
+    if there is none. Use --config to read data_dir from the config file. Local doors use this key too: the other
+    site of each door ([doors] in the config) pins this fingerprint, so print it on the device itself.
 
     --log-level, Specify log level. Values: "error", "info", "debug" (defaults to "info")
 
