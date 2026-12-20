@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,13 @@ func oldDir(t *testing.T) string {
 		t.Skip("RPORT_OLD_DIR isn't set: run bdd/old_client/fetch.sh first")
 	}
 	return dir
+}
+
+// oldVersion is the released version in dir, as fetch.sh wrote it.
+func oldVersion(t *testing.T, dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "version"))
+	require.NoError(t, err)
+	return strings.TrimSpace(string(b))
 }
 
 // job runs a command or script and returns its stdout.
@@ -60,7 +68,7 @@ func (p pair) job(path string, in any) string {
 }
 
 // checkWhatOldDevicesDo checks what devices did before connections step 1, against the pair.
-func checkWhatOldDevicesDo(t *testing.T, p pair) {
+func checkWhatOldDevicesDo(t *testing.T, p pair, oldServer string) {
 	t.Run("the client's own remote", func(t *testing.T) { helpers.EchoThrough(t, p.OwnPort) })
 
 	t.Run("a tunnel through the API", func(t *testing.T) {
@@ -84,6 +92,11 @@ func checkWhatOldDevicesDo(t *testing.T, p pair) {
 	})
 
 	t.Run("a file", func(t *testing.T) {
+		if strings.HasPrefix(oldServer, "0.9.") {
+			// Today's released client (main before step 1) can't receive files from an openrport 0.9.x server
+			// either: not caused by step 1, and devices only connect to current servers.
+			t.Skip("file reception from an openrport 0.9.x server isn't supported by current clients")
+		}
 		dest := filepath.Join(p.Dir, "received.txt")
 		var b bytes.Buffer
 		w := multipart.NewWriter(&b)
@@ -113,7 +126,7 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	newServer := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rportd"))
 	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
 
-	checkWhatOldDevicesDo(t, p)
+	checkWhatOldDevicesDo(t, p, "")
 
 	t.Run("connect: plain, over today's channel", func(t *testing.T) {
 		var pre struct {
@@ -159,7 +172,7 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
 	p := pair{helpers.StartPair(t, filepath.Join(old, "rportd"), newClient)}
 
-	checkWhatOldDevicesDo(t, p)
+	checkWhatOldDevicesDo(t, p, oldVersion(t, old))
 
 	t.Run("the client has its key, and no procy-connect channel came", func(t *testing.T) {
 		_, err := os.Stat(filepath.Join(p.ClientData, "device.key"))

@@ -20,8 +20,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # latest, and the oldest release still connected to a hosted server (raise it when those devices update)
-        version: [latest, 0.26.0]
+        # latest, 0.26.0, and openrport 0.9.14: the oldest client still installed on hosted devices (raise it when
+        # those devices update)
+        include:
+          - version: latest
+            repo: pohcee/procy-server
+          - version: 0.26.0
+            repo: pohcee/procy-server
+          - version: 0.9.14
+            repo: openrport/openrport
     steps:
       - uses: actions/checkout@v7
       - name: Set up Go
@@ -31,6 +38,7 @@ jobs:
       - name: Fetch the released rport and rportd
         env:
           GH_TOKEN: ${{ github.token }}
+          PROCY_SERVER_REPO: ${{ matrix.repo }}
         run: bdd/old_client/fetch.sh "${{ matrix.version }}" "$RUNNER_TEMP/old"
       - name: Test
         env:
