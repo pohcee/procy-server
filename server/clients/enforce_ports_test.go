@@ -18,7 +18,9 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/test"
 )
 
 // endsWriter keeps the connections the tunnel activity writes.
@@ -247,6 +249,100 @@ func TestEnforceRace(t *testing.T) {
 		case <-checked:
 		default:
 		}
+		require.Empty(t, c.GetTunnels(), "iteration %d: a tunnel was left open", i)
+		require.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond, "iteration %d", i)
+	}
+}
+
+// A device that connects for the first time is in the repository only once its tunnels listen: a lowering enforced
+// in that moment doesn't see it, so the connect itself checks again once the device is saved.
+func TestEnforceNewDeviceBeforeSave(t *testing.T) {
+	env := newPortsEnv(t, publicports.Open, 2)
+	var closedAtLowering []publicports.Closed
+	env.s.beforeConnectSave = func() {
+		setMode(env, publicports.List)
+		env.policy.Forget(portsOrg) // what the change feed does first
+		closed, err := env.s.EnforcePorts(context.Background(), portsOrg)
+		assert.NoError(t, err)
+		closedAtLowering = closed
+	}
+	type audit struct{ client, why string }
+	var audits []audit
+	env.s.SetPortsClosed(func(_ context.Context, c *clientdata.Client, cl publicports.Closed) {
+		audits = append(audits, audit{c.GetID(), cl.Why})
+	})
+	c, logs := startOwn(t, env, "c1", "0.9.14", []*models.Remote{
+		remoteOn(t, env.pool[0], "", nil),
+		remoteOn(t, env.pool[1], "127.0.0.0/24", nil),
+	})
+
+	assert.Empty(t, closedAtLowering, "the enforcement didn't see the device yet")
+	assert.True(t, c.IsConnected(), "the device still connects")
+	require.Len(t, c.GetTunnels(), 1, "only what the new mode allows is left")
+	assert.Equal(t, strconv.Itoa(env.pool[1]), c.GetTunnels()[0].LocalPort)
+	assert.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond)
+	assert.False(t, portFree(env.pool[1]))
+	assert.Equal(t, []audit{{"c1", publicports.WhyNoList}}, audits, "audited as an enforcement")
+	assert.Contains(t, logs(), "no longer allow it")
+	saved, err := env.s.repo.GetByID(ctxFor(portsOrg), "c1")
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	assert.Len(t, saved.GetTunnels(), 1, "saved without the closed tunnel")
+}
+
+// New devices connect while the setting is lowered: whichever comes first, no port is left open.
+func TestEnforceNewDeviceRace(t *testing.T) {
+	n := 300
+	if testing.Short() {
+		n = 50
+	}
+	env := newPortsEnv(t, publicports.Open, 1)
+	checked := make(chan struct{}, 1)
+	env.s.afterPortsCheck = func() {
+		select {
+		case checked <- struct{}{}:
+		default:
+		}
+	}
+	env.s.beforeConnectSave = func() {
+		time.Sleep(time.Duration(rand.IntN(1000)) * time.Microsecond)
+	}
+	for i := 0; i < n; i++ {
+		setMode(env, publicports.Open)
+		env.policy.Forget("")
+		_, _ = env.policy.Effective(context.Background(), portsOrg)
+
+		id := "race-" + strconv.Itoa(i)
+		var c *clientdata.Client
+		var connectErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			connMock := test.NewConnMock()
+			connMock.ReturnOk = true
+			connMock.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
+			c, connectErr = env.s.StartClient(ctxFor(portsOrg), id+"-auth", id, echoDevice{connMock}, "", false,
+				&chshare.ConnectionRequest{Name: id, Version: "0.9.14", Remotes: []*models.Remote{remoteOn(t, env.pool[0], "", nil)}}, testLog)
+		}()
+		go func() {
+			defer wg.Done()
+			if i%2 == 0 {
+				<-checked // the change comes once the tunnel is allowed, before or after the save
+			} else {
+				time.Sleep(time.Duration(rand.IntN(1500)) * time.Microsecond)
+			}
+			setMode(env, publicports.Off)
+			env.policy.Forget(portsOrg)
+			_, err := env.s.EnforcePorts(context.Background(), portsOrg)
+			assert.NoError(t, err)
+		}()
+		wg.Wait()
+		select {
+		case <-checked:
+		default:
+		}
+		require.NoError(t, connectErr, "iteration %d: the device connects", i)
 		require.Empty(t, c.GetTunnels(), "iteration %d: a tunnel was left open", i)
 		require.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond, "iteration %d", i)
 	}

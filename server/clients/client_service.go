@@ -118,6 +118,8 @@ type ClientServiceProvider struct {
 	tunnelLocks sync.Map
 	// afterPortsCheck, in tests, runs in startTunnel between the public ports check and the start
 	afterPortsCheck func()
+	// beforeConnectSave, in tests, runs in StartClient between the start of the client's tunnels and its save
+	beforeConnectSave func()
 
 	mu sync.RWMutex
 }
@@ -454,10 +456,15 @@ func (s *ClientServiceProvider) StartClient(
 		}
 	}
 
+	if s.beforeConnectSave != nil {
+		s.beforeConnectSave()
+	}
+
 	err = repo.Save(ctx, client)
 	if err != nil {
 		return nil, err
 	}
+	s.recheckPortsAfterSave(ctx, client, clog)
 
 	// TODO: (rs): should we keep this?
 	totalClients := repo.GetAllActiveClients(ctx)
@@ -1142,6 +1149,30 @@ func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *mo
 		return refusalError(r)
 	}
 	return nil
+}
+
+// recheckPortsAfterSave closes the tunnels of client, just saved at its connect, that its organization's public
+// ports mode refuses now. A client seen for the first time is in the repository only from its save on, after its
+// tunnels already listen: a lowering enforced in between (Enforce, CloseRefusedPorts) didn't see it. The mode read
+// here is at least as new as that enforcement's: its Forget dropped the cached mode before it looked at the clients,
+// so before this save, and a mode cached since was read after it. A mode that can't be read closes nothing, as in an
+// enforcement. Takes the client's tunnel lock (startTunnel's), which the caller doesn't hold.
+func (s *ClientServiceProvider) recheckPortsAfterSave(ctx context.Context, client *clientdata.Client, clog *logger.Logger) {
+	if s.portPolicy == nil || len(client.GetTunnels()) == 0 {
+		return
+	}
+	tid, err := clientTenant(client)
+	if err != nil {
+		return
+	}
+	mode, err := s.portPolicy.Effective(client.GetContext(), tid)
+	if err != nil {
+		clog.Errorf("client %s: public ports not checked again after the connect: %v", client.GetID(), err)
+		return
+	}
+	if _, err := s.closeRefusedPorts(tenant.WithID(ctx, tid), client, mode); err != nil {
+		clog.Errorf("client %s: public ports: %v", client.GetID(), err)
+	}
 }
 
 // lockTunnels takes client's tunnel lock and returns its release.
