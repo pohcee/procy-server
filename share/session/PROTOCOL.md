@@ -69,7 +69,10 @@ The device, in this order:
 3. accepts the channel and runs `session.Accept` inside it (section 4): the peer's certificate must have the
    fingerprint `person_key`, and the hello's target must equal `target`.
 4. sends the channel request `procy-connect-result` (`session.ResultRequest`) once, `want_reply` false, with the
-   JSON of `session.Result`: `{"ok":true}` or `{"ok":false,"code":"wrong_key"}`.
+   JSON of `session.Result`: `{"ok":true}` or `{"ok":false,"code":"wrong_key"}`. The code is the refusal's
+   (section 4); a session that couldn't be set up otherwise (TLS failed: another TLS version or ALPN, no
+   certificate, or the person went away before the hello) is `wrong_key`. It is sent before the device closes the
+   channel. If the setup takes over 30 s, the device closes the channel without a result.
 5. relays until both directions have ended.
 
 A client with `ConnectVersion` 0 rejects `procy-connect` with `UnknownChannelType` (an updated client without a
@@ -99,7 +102,10 @@ raw bytes of the channel as the server relays them.
 - Then the bytes of the connection, both ways. `Relay` copies both ways and passes the end of one direction on with
   `CloseWrite`, so `scp` and `rsync` finish with every byte.
 - `raw` has no deadlines (an SSH channel, a websocket): `Dial` and `Accept` close `raw` when `ctx` ends during the
-  setup, and not afterwards.
+  setup, and not afterwards. When they fail, `raw` is closed. `raw` must buffer writes as an SSH channel, a websocket
+  or TCP does: both TLS 1.3 ends write at once, so an unbuffered `net.Pipe` deadlocks (tests use loopback TCP).
+- The returned `Conn`'s `Close` closes `raw` first, so it never waits for a peer that doesn't read; `CloseWrite`
+  sends TLS close_notify (the peer reads EOF) and leaves `raw` open for the other direction.
 
 ## 5. The API (used by `procy`)
 
@@ -238,8 +244,11 @@ Where the plan's interfaces didn't match the code, this file follows the code:
 - Added for the streams, not in the plan: `clienttunnel.Reason*` constants for the reasons of I-3,
   `dispatch.Session`/`dispatch.SessionRequest`/`dispatch.ErrDeviceOld` aliases, and
   `tunnelactivity.EncryptionDevice`/`EncryptionServer`.
-- The not-yet-built functions of this module (`Key`, `LoadOrCreateKey`, `Fingerprint`, `Certificate`,
-  `ParseFingerprint`, `FingerprintOf`, `Dial`, `Accept`, `Relay`) are in `notbuilt.go`, apart from the wire types in
-  `wire.go`; tasks A1 and A2 move each into its own file and delete `notbuilt.go`.
+- The functions of this module are built (tasks A1, A2): keys in `key.go`, `Dial` and `Accept` in `session.go`,
+  `Relay` in `relay.go`; `notbuilt.go` is gone. The zero `Key` has no fingerprint or certificate; `Dial` and
+  `Accept` refuse it.
+- The device (task A3) keeps its key in `<data_dir>/device.key` and needs `data_dir` to exist (the client prepares
+  it at start; it is never made with other owners). `rport --print-device-key [-c conf]` prints only the
+  fingerprint, making the key if there is none.
 - The `Local.OpenSession` stub is in `server/dispatch/stream.go` and the peer one in `server/peer/stream.go`, so
   that B3's and B4's new files don't exist yet.
