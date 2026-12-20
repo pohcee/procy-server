@@ -94,7 +94,9 @@ type Service struct {
 	entries map[doorKey]string                         // the entry client each door was last synced to
 	synced  map[clientKey]struct{}                     // the entry clients the timer syncs
 
-	syncMu sync.Map // clientKey → *sync.Mutex: one sync of a client at a time
+	// one sync of a client at a time: a client's lock is kept only while it is held or waited for
+	locksMu sync.Mutex
+	locks   map[clientKey]*clientLock
 
 	// tick replaces the timer of Run (tests); nil: every SyncEvery.
 	tick <-chan time.Time
@@ -108,6 +110,32 @@ type doorKey struct {
 type clientKey struct {
 	tid tenant.ID
 	id  string
+}
+
+type clientLock struct {
+	mu   sync.Mutex
+	refs int // holders and waiters
+}
+
+// lockClient takes ck's sync lock; the func releases it.
+func (s *Service) lockClient(ck clientKey) func() {
+	s.locksMu.Lock()
+	l := s.locks[ck]
+	if l == nil {
+		l = &clientLock{}
+		s.locks[ck] = l
+	}
+	l.refs++
+	s.locksMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.locksMu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.locks, ck)
+		}
+		s.locksMu.Unlock()
+	}
 }
 
 // doorConn is an open connection through a door, as Changed needs it.
@@ -143,6 +171,7 @@ func NewService(o ServiceOptions) (*Service, error) {
 		replies: map[clientKey]map[string]sharedoors.Status{},
 		entries: map[doorKey]string{},
 		synced:  map[clientKey]struct{}{},
+		locks:   map[clientKey]*clientLock{},
 	}, nil
 }
 
@@ -281,7 +310,14 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	}
 	act := s.activity(ctx, tid, d)
 	ip := net.IP(source.AsSlice())
+	dk := doorKey{tid, d.ID}
 	if !sourceAllowed(d.Sources, source) {
+		// refused sources count against the door's rate too: beyond it, they are refused as any other
+		if code := s.allowNew(dk); code != "" {
+			act.Deny(ip, "door limit: "+code)
+			_ = ch.Reject(ssh.ResourceShortage, CodeLimit)
+			return
+		}
 		act.Deny(ip, "source not allowed")
 		_ = ch.Reject(ssh.Prohibited, CodeNotAllowed)
 		return
@@ -291,7 +327,6 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		_ = ch.Reject(ssh.Prohibited, CodeTransferLimit)
 		return
 	}
-	dk := doorKey{tid, d.ID}
 	c := &doorConn{entryID: d.EntryClientID, exitID: d.ExitClientID, listen: d.Listen, target: d.Target, source: source}
 	ended := make(chan struct{})
 	var endOnce sync.Once
@@ -397,6 +432,24 @@ func (s *Service) reserve(dk doorKey, c *doorConn) string {
 	if len(s.open[dk]) >= s.opts.Limits.MaxConnections {
 		return "max_connections"
 	}
+	if code := s.allowNewLocked(dk); code != "" {
+		return code
+	}
+	if s.open[dk] == nil {
+		s.open[dk] = map[*doorConn]struct{}{}
+	}
+	s.open[dk][c] = struct{}{}
+	return ""
+}
+
+// allowNew takes a new connection of the door from its rate: "" or what limits it.
+func (s *Service) allowNew(dk doorKey) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowNewLocked(dk)
+}
+
+func (s *Service) allowNewLocked(dk doorKey) string {
 	rl := s.limits[dk]
 	if rl == nil {
 		rl = newRateLimiter(s.opts.Limits.NewPerSecond, s.opts.Limits.Burst)
@@ -405,10 +458,6 @@ func (s *Service) reserve(dk doorKey, c *doorConn) string {
 	if !rl.allow() {
 		return "new_per_second"
 	}
-	if s.open[dk] == nil {
-		s.open[dk] = map[*doorConn]struct{}{}
-	}
-	s.open[dk][c] = struct{}{}
 	return ""
 }
 
@@ -574,9 +623,7 @@ func (s *Service) HandleDenials(entry *clientdata.Client, d sharedoors.Denials) 
 func (s *Service) Sync(ctx context.Context, clientID string) {
 	ctx, tid := tenantContext(ctx)
 	ck := clientKey{tid, clientID}
-	mu, _ := s.syncMu.LoadOrStore(ck, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	defer s.lockClient(ck)()
 
 	client, err := s.opts.Clients.GetActiveByID(ctx, clientID)
 	if err != nil || client == nil {
@@ -636,11 +683,35 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	s.mu.Unlock()
 }
 
+// ClientGone forgets what the service keeps of client, whose connection ended: the doors synced to it and its last
+// reply. It waits for a running sync of client; a client connected again since (another connection) is kept.
+func (s *Service) ClientGone(client *clientdata.Client) {
+	if client == nil {
+		return
+	}
+	ctx, tid := clientContext(client)
+	ck := clientKey{tid, client.GetID()}
+	goneConn, _ := client.DoorsConnection()
+	defer s.lockClient(ck)()
+	if c, err := s.opts.Clients.GetActiveByID(ctx, ck.id); err == nil && c != nil {
+		if conn, ok := c.DoorsConnection(); ok && conn != nil && conn != goneConn {
+			return
+		}
+	}
+	s.forget(ck)
+}
+
+// forget drops what is kept of ck, a client that isn't connected here; with ck's sync lock held.
 func (s *Service) forget(ck clientKey) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.synced, ck)
 	delete(s.replies, ck)
+	for dk, id := range s.entries {
+		if dk.tid == ck.tid && id == ck.id {
+			delete(s.entries, dk)
+		}
+	}
 }
 
 // sendWithin sends a global request that wants a reply and waits at most d for it.

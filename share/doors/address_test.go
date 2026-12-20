@@ -74,10 +74,19 @@ func TestParseSources(t *testing.T) {
 	for _, in := range [][]string{
 		nil, {}, {"0.0.0.0/0"}, {"::/0"}, {"192.0.2.1", "0.0.0.0/0"}, {"host.example"}, {"192.0.2.1/33"}, {""},
 		{"fe80::1%eth0"}, {"::ffff:0.0.0.0/96"},
+		// wider than /8 (IPv4) or /32 (IPv6), as the public ports' IP list: a server can't open a door to the world
+		// in a few wide halves
+		{"0.0.0.0/1", "128.0.0.0/1"}, {"10.0.0.0/7"}, {"::/1"}, {"2001:db8::/31"}, {"::ffff:10.0.0.0/103"},
 	} {
 		_, err := ParseSources(in)
 		assert.Error(t, err, "%q", in)
 	}
+}
+
+func TestParseSourcesWidest(t *testing.T) {
+	p, err := ParseSources([]string{"10.0.0.0/8", "2001:db8::/32", "::ffff:10.0.0.0/104"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.0.0.0/8", "2001:db8::/32", "10.0.0.0/8"}, SourceStrings(p))
 }
 
 func TestSourceAllowedMapped(t *testing.T) {

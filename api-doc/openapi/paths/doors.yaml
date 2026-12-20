@@ -48,7 +48,8 @@ post:
   description: |-
     Stores what both devices' configs must match; add `entry_config` and `exit_config` of the answer to the devices'
     rport.conf and restart their clients. The entry device learns of the door and listens only when its own config
-    has it. Administrators only. Written to the audit log (`client.door`).
+    has it. The answer doesn't wait for the entry device: it is told in the background. Administrators only. Written
+    to the audit log (`client.door`).
   operationId: DoorCreate
   requestBody:
     content:

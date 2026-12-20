@@ -358,6 +358,25 @@ func TestDoorLimits(t *testing.T) {
 		require.NoError(t, err)
 		_ = c.conn.Close()
 	})
+	t.Run("refused sources count against the rate", func(t *testing.T) {
+		h := newHarness(t, func(o *ServiceOptions) { o.Limits = Limits{NewPerSecond: 1, Burst: 2} })
+		p := h.pair("d1")
+		for i := 0; i < 2; i++ {
+			_, err := p.open("198.51.100.7")
+			requireRejected(t, err, ssh.Prohibited, CodeNotAllowed)
+		}
+		for i := 0; i < 3; i++ { // beyond the rate: refused as a limit, not checked further
+			_, err := p.open("198.51.100.7")
+			requireRejected(t, err, ssh.ResourceShortage, CodeLimit)
+		}
+		_, err := p.open("192.0.2.31")
+		requireRejected(t, err, ssh.ResourceShortage, CodeLimit)
+		var reasons []string
+		for _, r := range h.endedRows(2) {
+			reasons = append(reasons, fmt.Sprintf("%s %s %d", r.SourceIP, r.Reason, r.Attempts))
+		}
+		assert.ElementsMatch(t, []string{"198.51.100.7 source not allowed 5", "192.0.2.31 door limit: new_per_second 1"}, reasons)
+	})
 	t.Run("transfer limit", func(t *testing.T) {
 		h := newHarness(t, func(o *ServiceOptions) { o.Transfer = refuseTransfer{} })
 		p := h.pair("d1")
@@ -593,4 +612,82 @@ func TestChangedMovedOrDeleted(t *testing.T) {
 	other.mu.Lock()
 	assert.Empty(t, other.puts[1].Doors)
 	other.mu.Unlock()
+}
+
+// held is what the service keeps of clients: (sync locks, entries of doors, synced clients, replies).
+func (s *Service) held() (locks, entries, synced, replies int) {
+	s.locksMu.Lock()
+	locks = len(s.locks)
+	s.locksMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return locks, len(s.entries), len(s.synced), len(s.replies)
+}
+
+// A client that goes away leaves nothing behind: its sync lock, the doors synced to it, its last reply.
+func TestClientGoneForgets(t *testing.T) {
+	h := newHarness(t)
+	ctx := tenantCtx()
+	p := h.pair("d1")
+	h.svc.Sync(ctx, p.entry.id)
+	h.svc.Changed(ctx, "d1")
+	locks, entries, synced, replies := h.svc.held()
+	assert.Equal(t, 0, locks, "a sync lock is kept only while it is used")
+	assert.Equal(t, 1, entries)
+	assert.Equal(t, 1, synced)
+	assert.Equal(t, 1, replies)
+
+	// connected again elsewhere (or here): the old connection's end forgets nothing
+	gone := p.entry.client
+	again := h.connect(testTenant, p.entry.id, takesDoors)
+	h.svc.ClientGone(gone)
+	_, entries, synced, _ = h.svc.held()
+	assert.Equal(t, 1, entries)
+	assert.Equal(t, 1, synced)
+
+	h.clients.remove(testTenant, again.id)
+	_ = again.conn.Close()
+	h.svc.ClientGone(again.client)
+	locks, entries, synced, replies = h.svc.held()
+	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{locks, entries, synced, replies})
+
+	// a sync of a client that isn't connected keeps nothing either
+	h.svc.Sync(ctx, "never-connected")
+	h.svc.Changed(ctx, "d1")
+	locks, entries, synced, replies = h.svc.held()
+	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{locks, entries, synced, replies})
+}
+
+// A client's end waits for its running sync, so that the sync can't put back what the end forgot.
+func TestClientGoneWaitsForSync(t *testing.T) {
+	h := newHarness(t)
+	ctx := tenantCtx()
+	p := h.pair("d1")
+	answer := make(chan struct{})
+	p.entry.putReply = func(sharedoors.Put) sharedoors.PutReply {
+		<-answer
+		return sharedoors.PutReply{}
+	}
+	syncing := make(chan struct{})
+	go func() {
+		defer close(syncing)
+		h.svc.Sync(ctx, p.entry.id)
+	}()
+	require.Eventually(t, func() bool { locks, _, _, _ := h.svc.held(); return locks == 1 }, 2*time.Second, 5*time.Millisecond)
+	h.clients.remove(testTenant, p.entry.id)
+	goneDone := make(chan struct{})
+	go func() {
+		defer close(goneDone)
+		h.svc.ClientGone(p.entry.client)
+	}()
+	select {
+	case <-goneDone:
+		t.Fatal("the end didn't wait for the sync")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(answer)
+	<-syncing
+	<-goneDone
+	locks, entries, synced, replies := h.svc.held()
+	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{locks, entries, synced, replies})
 }

@@ -29,6 +29,7 @@ type fakeDoors struct {
 	channels int
 	denials  []sharedoors.Denials
 	synced   []string
+	gone     []string
 	accepted chan struct{}
 }
 
@@ -57,6 +58,12 @@ func (f *fakeDoors) Sync(_ context.Context, clientID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.synced = append(f.synced, clientID)
+}
+
+func (f *fakeDoors) ClientGone(c *clientdata.Client) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = append(f.gone, c.GetID())
 }
 
 func (f *fakeDoors) count() int {
@@ -225,4 +232,19 @@ func TestSyncDoorsOnConnect(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 
 	(&ClientListener{logger: testLog, server: &listenerServices{}}).syncDoors(doorsClient(newDoorsClient)) // off: no panic
+}
+
+// After a client that takes doors goes away, the doors service forgets it; nothing is asked for any other.
+func TestDoorsClientGone(t *testing.T) {
+	doors := newFakeDoors()
+	cl := &ClientListener{logger: testLog, server: &listenerServices{doors: doors}}
+	cl.doorsClientGone(doorsClient(oldDoorsClient))
+	cl.doorsClientGone(doorsClient(newDoorsClient))
+	require.Eventually(t, func() bool {
+		doors.mu.Lock()
+		defer doors.mu.Unlock()
+		return len(doors.gone) == 1
+	}, time.Second, 10*time.Millisecond)
+
+	(&ClientListener{logger: testLog, server: &listenerServices{}}).doorsClientGone(doorsClient(newDoorsClient)) // off: no panic
 }

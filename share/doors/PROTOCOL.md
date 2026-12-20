@@ -54,7 +54,9 @@ whose listen or target isn't in the entry's config, after normalization, isn't u
 
 Addresses (task A1): one host and one port, IPv6 in brackets; IPs in `netip` form (`::ffff:a.b.c.d` is
 `a.b.c.d`), names in lower case; no port 0, no CIDR, no empty host, no zone. Sources are addresses or CIDRs, at least
-one; `0.0.0.0/0`, `::/0` and names are refused; matching unmaps first.
+one; names, and ranges wider than `/8` (IPv4, also IPv4-mapped IPv6) or `/32` (IPv6), as the public ports' IP list,
+are refused (`0.0.0.0/1` with `128.0.0.0/1` would allow everything); the client checks the server's list with the
+same rule; matching unmaps first.
 
 What the client does (stream A, `client/doors`):
 
@@ -71,7 +73,8 @@ What the client does (stream A, `client/doors`):
   `bad_hello`, `not_configured`), or `setup_failed` (`doors.CodeSetupFailed`) when TLS or the channel failed
   otherwise. When the setup runs out of time (30 s) the entry closes the channel and sends no result.
 - `door_denials` is sent every 60 s and when the connection ends (if it still can), only to a server with doors. The
-  last item of a capped message has `door_id` and `source_ip` "" and the sum of the dropped attempts.
+  last item of a capped message has `door_id` and `source_ip` "" and the sum of the dropped attempts. Between two
+  sends at most 1024 (door, source, minute) are counted one by one; attempts beyond them go into that last item.
 
 ## 3. Client config, connection request, capabilities
 
@@ -82,7 +85,7 @@ What the client does (stream A, `client/doors`):
     listen  = '192.0.2.20:11112'
     target  = '127.0.0.1:11112'
     exit_key = 'SHA256:…'
-    #sources = ['192.0.2.31', '192.0.2.0/28']
+    sources = ['192.0.2.31', '192.0.2.0/28']   # optional; the lines Procy shows have the door's
   [[doors.exit]]
     target = '127.0.0.1:11112'
     entry_keys = ['SHA256:…']
@@ -103,12 +106,17 @@ mode doesn't apply to doors either: they use no port on the server.
 `Door` (tenant, ID, name, entry client and listen address, sources, exit client and target, enabled, who and when),
 `Store` (the API's, tenant from the context), `DeviceStore` (what a device process reads), `ExitOpener` (local in
 3a, through `/peer/v1/door` in 3b; `ErrExitOffline`, `ErrExitOld`, `ErrRefused`), `Service` (`HandleEntryChannel`,
-`HandleDenials`, `Sync`, `Changed`, `Status`). For each entry channel the server parses `EntryOpen`, loads the door
-(enabled, the client's organization, **this** client as its entry, the source allowed), checks the limits, opens the
+`HandleDenials`, `Sync`, `Changed`, `ClientGone`, `Status`). For each entry channel the server parses `EntryOpen`,
+loads the door (enabled, the client's organization, **this** client as its entry), takes it from the door's rate (a
+source that isn't allowed too: beyond the rate it is a `limit`), checks the source and the other limits, opens the
 exit's channel **before** accepting the entry's, relays raw bytes, waits for `procy-door-result` up to the setup
 timeout, records and meters. `[doors]` in `rportd.conf`: `enabled` (off), `max_connections` 100 per door,
 `new_per_second` 20, `burst` 100, `max_per_client` 50, `setup_timeout` 30 s. API `/api/v1/doors` (only with
-`[doors] enabled`; otherwise 404); audit `client.door`.
+`[doors] enabled`; otherwise 404); audit `client.door`. The API answers without waiting for the entry client:
+`Changed` runs in the background (one at a time per door, the later changes once after the running one). The
+generated `[[doors.entry]]` lines carry the door's `sources`, so the entry's own config caps what the server can
+allow. `ClientGone` (at a client's disconnect) forgets the client's synced doors and last reply; a client's sync lock
+lives only while it is held.
 
 ## 5. Activity, metering, peer
 

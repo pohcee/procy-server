@@ -71,8 +71,16 @@ func (a Address) IP() (netip.Addr, bool) {
 	return ip, err == nil
 }
 
+// The widest allowed source, as the widest entry of the public ports' IP list (server/publicports.MaxPrefixV4 and
+// MaxPrefixV6): a list of a few wide ranges (0.0.0.0/1 and 128.0.0.0/1) would allow every address.
+const (
+	MaxSourcePrefixV4 = 8
+	MaxSourcePrefixV6 = 32
+)
+
 // ParseSources reads at least one address or CIDR. Addresses become /32 or /128, CIDRs are masked, and IPv4-mapped
-// IPv6 becomes IPv4. 0.0.0.0/0, ::/0 and names are refused.
+// IPv6 becomes IPv4. Ranges wider than MaxSourcePrefixV4 (IPv4, also when mapped in IPv6) or MaxSourcePrefixV6
+// (IPv6), and names, are refused.
 func ParseSources(in []string) ([]netip.Prefix, error) {
 	if len(in) == 0 {
 		return nil, errors.New("at least one allowed source is needed")
@@ -108,6 +116,10 @@ func parseSource(s string) (netip.Prefix, error) {
 	p = p.Masked()
 	if p.Bits() == 0 {
 		return netip.Prefix{}, fmt.Errorf("the source %q allows every address: name the machines or the network", s)
+	}
+	if p.Addr().Is4() && p.Bits() < MaxSourcePrefixV4 || !p.Addr().Is4() && p.Bits() < MaxSourcePrefixV6 {
+		return netip.Prefix{}, fmt.Errorf("the source %q is too wide (at most /%d for IPv4, /%d for IPv6): name the "+
+			"machines or the network", s, MaxSourcePrefixV4, MaxSourcePrefixV6)
 	}
 	return p, nil
 }

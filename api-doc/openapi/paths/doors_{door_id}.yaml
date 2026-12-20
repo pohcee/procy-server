@@ -44,8 +44,9 @@ put:
     - Local Doors
   summary: Replace a local door
   description: |-
-    The whole door. Ends the door's connections that it no longer allows. Administrators only. Written to the audit
-    log with the old and new values.
+    The whole door. Ends the door's connections that it no longer allows, and tells the entry device, in the
+    background: the answer doesn't wait for them. Administrators only. Written to the audit log with the old and new
+    values.
   operationId: DoorPut
   parameters:
     - name: door_id
@@ -110,7 +111,8 @@ delete:
     - Local Doors
   summary: Delete a local door
   description: |-
-    Ends its connections. Administrators only. Written to the audit log.
+    Ends its connections and tells the entry device, in the background: the answer doesn't wait for them.
+    Administrators only. Written to the audit log.
   operationId: DoorDelete
   parameters:
     - name: door_id

@@ -10,7 +10,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/publicports"
+	sharedoors "github.com/pohcee/procy-server/share/doors"
 )
+
+// A door's sources are no wider than an entry of the public ports' IP list.
+func TestSourcesAsWideAsPublicPortsList(t *testing.T) {
+	assert.Equal(t, publicports.MaxPrefixV4, sharedoors.MaxSourcePrefixV4)
+	assert.Equal(t, publicports.MaxPrefixV6, sharedoors.MaxSourcePrefixV6)
+	d := validDoor()
+	d.Sources = []string{"0.0.0.0/1", "128.0.0.0/1"}
+	assert.Error(t, d.Validate())
+}
 
 func validDoor() Door {
 	return Door{Name: "CT to PACS", EntryClientID: "ct", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.31"},

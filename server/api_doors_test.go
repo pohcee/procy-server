@@ -22,10 +22,12 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// fakeDoorsService records Changed and answers Status with a fixed view.
+// fakeDoorsService records Changed and answers Status with a fixed view. With gate set, Changed waits for it to close
+// (an entry client that is slow to answer put_doors).
 type fakeDoorsService struct {
 	mu      sync.Mutex
 	changed []string
+	gate    chan struct{}
 }
 
 func (f *fakeDoorsService) Status(_ context.Context, d doors.Door) doors.StatusView {
@@ -35,6 +37,12 @@ func (f *fakeDoorsService) Status(_ context.Context, d doors.Door) doors.StatusV
 func (f *fakeDoorsService) Changed(ctx context.Context, doorID string) {
 	if _, err := tenant.FromContext(ctx); err != nil {
 		panic("Changed without a tenant")
+	}
+	f.mu.Lock()
+	gate := f.gate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -197,7 +205,13 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 	code, _ = a.do("root", http.MethodDelete, "/doors/"+d.ID, nil)
 	assert.Equal(t, http.StatusNotFound, code)
 
-	assert.Equal(t, []string{d.ID, d.ID, d.ID}, a.service.calls(), "create, change and delete sync the entry")
+	a.al.doors.changes.wait()
+	calls := a.service.calls()
+	assert.NotEmpty(t, calls, "create, change and delete sync the entry")
+	assert.LessOrEqual(t, len(calls), 3, "changes made while one is applied are applied together")
+	for _, c := range calls {
+		assert.Equal(t, d.ID, c)
+	}
 
 	audit := a.doorAudit()
 	require.Len(t, audit, 3)
@@ -275,8 +289,91 @@ func TestDoorsAPIRefuses(t *testing.T) {
 	moved := newDoorInput("first", "c1", "foreign")
 	code, body = a.do("root", http.MethodPut, "/doors/"+first.ID, moved)
 	assert.Equal(t, http.StatusBadRequest, code, body)
+	a.al.doors.changes.wait()
 	assert.Len(t, a.service.calls(), 2, "only the stored doors were synced")
 }
+
+// The API answers without waiting for the entry client: the change is applied in the background.
+func TestDoorsAPIDoesNotWaitForTheEntry(t *testing.T) {
+	a := newDoorsAPI(t)
+	gate := make(chan struct{})
+	a.service.mu.Lock()
+	a.service.gate = gate
+	a.service.mu.Unlock()
+
+	done := make(chan doorAnswer, 1)
+	go func() {
+		var res struct {
+			Data doorAnswer `json:"data"`
+		}
+		code, body := a.do("root", http.MethodPost, "/doors", newDoorInput("CT to PACS", "c1", "c2"))
+		if code == http.StatusCreated {
+			_ = json.Unmarshal([]byte(body), &res)
+		} else {
+			res.Data.Name = body
+		}
+		done <- res.Data
+	}()
+	var d doorAnswer
+	select {
+	case d = <-done:
+	case <-time.After(10 * time.Second):
+		close(gate)
+		t.Fatal("the API waited for the entry client")
+	}
+	require.NotEmpty(t, d.ID, d.Name)
+	assert.Empty(t, a.service.calls(), "not applied yet")
+	close(gate)
+	a.al.doors.changes.wait()
+	assert.Equal(t, []string{d.ID}, a.service.calls())
+}
+
+// Changes of one door are applied one at a time, in order: a change made while one is applied is applied after it
+// (once for all of them), never before.
+func TestDoorChangesInOrder(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	started := make(chan string, 10)
+	release := make(chan struct{})
+	svc := &orderService{run: func(ctx context.Context, id string) {
+		tid, err := tenant.FromContext(ctx)
+		require.NoError(t, err)
+		started <- string(tid) + "/" + id
+		<-release
+		mu.Lock()
+		order = append(order, string(tid)+"/"+id)
+		mu.Unlock()
+	}}
+	q := newDoorChanges(context.Background())
+	q.add(svc, "t1", "d1")
+	require.Equal(t, "t1/d1", <-started)
+	q.add(svc, "t1", "d1") // while the first runs
+	q.add(svc, "t1", "d1")
+	q.add(svc, "t2", "d1") // another organization's door: not behind t1's
+	require.Equal(t, "t2/d1", <-started)
+	release <- struct{}{} // t1's first or t2's
+	release <- struct{}{}
+	require.Equal(t, "t1/d1", <-started, "the later changes, once")
+	close(release)
+	q.wait()
+	assert.Len(t, order, 3)
+	assert.Empty(t, started)
+
+	// the server's end stops what is still to apply
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	q = newDoorChanges(ctx)
+	q.add(svc, "t1", "d1")
+	q.wait()
+	assert.Len(t, order, 3)
+}
+
+type orderService struct {
+	fakeDoorsService
+	run func(ctx context.Context, id string)
+}
+
+func (o *orderService) Changed(ctx context.Context, id string) { o.run(ctx, id) }
 
 func TestDoorsAPIPermissions(t *testing.T) {
 	a := newDoorsAPI(t)

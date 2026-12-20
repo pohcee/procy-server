@@ -10,7 +10,8 @@ import (
 const unknownKey = "SHA256:…"
 
 // ConfigLines returns the TOML each site adds to its device's rport.conf for d, under [doors] with enabled = true:
-// a [[doors.entry]] for the entry and a [[doors.exit]] for the exit, with the other device's key when it is known.
+// a [[doors.entry]] for the entry, with the door's sources, and a [[doors.exit]] for the exit, with the other
+// device's key when it is known.
 // The values are normalized addresses and fingerprints, quoted as TOML literal strings.
 func ConfigLines(d Door, entry, exit ClientView) (entryTOML, exitTOML string) {
 	var e strings.Builder
@@ -22,11 +23,15 @@ func ConfigLines(d Door, entry, exit ClientView) (entryTOML, exitTOML string) {
 	if exit.DeviceKey == "" {
 		fmt.Fprintf(&e, "  # the exit's key: run rport --print-device-key on %s\n", commentText(exit.Name))
 	}
+	// the door's sources in the entry's own config too: the entry then allows only those, even should the server
+	// send it wider ones
 	quoted := make([]string, 0, len(d.Sources))
 	for _, s := range d.Sources {
 		quoted = append(quoted, literal(s))
 	}
-	fmt.Fprintf(&e, "  #sources = [%s]\n", strings.Join(quoted, ", "))
+	if len(quoted) > 0 {
+		fmt.Fprintf(&e, "  sources = [%s]\n", strings.Join(quoted, ", "))
+	}
 
 	var x strings.Builder
 	x.WriteString("[[doors.exit]]\n")

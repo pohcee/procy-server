@@ -32,8 +32,9 @@ func TestConfigLinesLoadAndMatch(t *testing.T) {
 	e := load(t, entryTOML)
 	require.Len(t, e.Entry, 1)
 	assert.Empty(t, e.Exit)
-	assert.Equal(t, clientconfig.DoorEntry{Listen: d.Listen, Target: d.Target, ExitKey: exitKey}, e.Entry[0])
-	assert.Contains(t, entryTOML, "#sources = ['192.0.2.0/28', '2001:db8::/32']")
+	// the entry's own config caps the sources too, so a server can't widen them alone
+	assert.Equal(t, clientconfig.DoorEntry{Listen: d.Listen, Target: d.Target, ExitKey: exitKey, Sources: d.Sources}, e.Entry[0])
+	assert.Contains(t, entryTOML, "\n  sources = ['192.0.2.0/28', '2001:db8::/32']\n")
 	assert.True(t, strings.HasPrefix(entryTOML, "[[doors.entry]]\n"), entryTOML)
 
 	x := load(t, exitTOML)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -15,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // DoorsService is what the doors API needs of the doors service (*doors.Service).
@@ -22,14 +24,77 @@ type DoorsService interface {
 	// Status is a door's status as the API shows it.
 	Status(ctx context.Context, d doors.Door) doors.StatusView
 	// Changed syncs the door's entry client and ends the connections the door no longer allows; also for a door
-	// that was just deleted.
+	// that was just deleted. It may wait for the entry client (up to its put_doors timeout): the API calls it in
+	// the background (doorChanges).
 	Changed(ctx context.Context, doorID string)
+}
+
+// doorChanges applies the API's door changes in the background, so that a request doesn't wait for an entry client.
+// The changes of one door are applied one at a time: a change made while one is applied is applied once after it,
+// for all such changes, and never before it. Changed reads the door as stored when it runs, and the service syncs
+// a client one at a time reading its doors as stored, so the last change of a door (or of a client's doors) is
+// always what its entry client gets last.
+type doorChanges struct {
+	life    context.Context // the server's: its end stops what is still to apply
+	mu      sync.Mutex
+	pending map[doorChangeKey]*doorChange
+	wg      sync.WaitGroup
+}
+
+type doorChangeKey struct {
+	tid tenant.ID
+	id  string
+}
+
+type doorChange struct{ again bool }
+
+func newDoorChanges(life context.Context) *doorChanges {
+	return &doorChanges{life: life, pending: map[doorChangeKey]*doorChange{}}
+}
+
+// add applies a change of the door id of tid through service, in the background.
+func (q *doorChanges) add(service DoorsService, tid tenant.ID, id string) {
+	k := doorChangeKey{tid, id}
+	q.mu.Lock()
+	if c, ok := q.pending[k]; ok {
+		c.again = true
+		q.mu.Unlock()
+		return
+	}
+	c := &doorChange{}
+	q.pending[k] = c
+	q.wg.Add(1)
+	q.mu.Unlock()
+	go func() {
+		defer q.wg.Done()
+		ctx := tenant.WithID(q.life, tid)
+		for {
+			if ctx.Err() == nil {
+				service.Changed(ctx, id)
+			}
+			q.mu.Lock()
+			if c.again && ctx.Err() == nil {
+				c.again = false
+				q.mu.Unlock()
+				continue
+			}
+			delete(q.pending, k)
+			q.mu.Unlock()
+			return
+		}
+	}()
+}
+
+// wait waits until every change added so far is applied (tests).
+func (q *doorChanges) wait() {
+	q.wg.Wait()
 }
 
 // doorsAPI serves /doors: the local doors of the organization (share/doors/PROTOCOL.md). A door stores what both
 // sites' configs must match; the API never takes a key, and a door is used only when both configs have it.
 type doorsAPI struct {
-	store doors.Store
+	store   doors.Store
+	changes *doorChanges
 	// service gives the status with the entry's answer and syncs the entry; nil: the status from what the devices
 	// reported only, and nothing is synced
 	service DoorsService
@@ -38,9 +103,10 @@ type doorsAPI struct {
 const paramDoorID = "door_id"
 
 // initDoors sets al.doors with [doors] enabled and doors stored.
-func (al *APIListener) initDoors(repos *Repositories, service DoorsService) {
+// ctx is the server's.
+func (al *APIListener) initDoors(ctx context.Context, repos *Repositories, service DoorsService) {
 	if al.config.Doors.Enabled && repos.Doors != nil {
-		al.doors = &doorsAPI{store: repos.Doors, service: service}
+		al.doors = &doorsAPI{store: repos.Doors, changes: newDoorChanges(ctx), service: service}
 	}
 }
 
@@ -313,11 +379,17 @@ func (al *APIListener) auditDoor(req *http.Request, action, id, entryClientID st
 		Save()
 }
 
-// doorChanged tells the service, with the request's tenant but not its end.
+// doorChanged tells the service in the background, in the request's tenant: the request doesn't wait for the entry
+// client.
 func (al *APIListener) doorChanged(ctx context.Context, id string) {
-	if al.doors.service != nil {
-		al.doors.service.Changed(context.WithoutCancel(ctx), id)
+	if al.doors.service == nil {
+		return
 	}
+	tid, err := tenant.FromContext(ctx)
+	if err != nil || tid == "" {
+		tid = tenant.Default
+	}
+	al.doors.changes.add(al.doors.service, tid, id)
 }
 
 // doorView adds d's status, devices and today's counts.

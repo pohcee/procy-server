@@ -103,6 +103,8 @@ type ClientDoors interface {
 	HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel)
 	HandleDenials(entry *clientdata.Client, d sharedoors.Denials)
 	Sync(ctx context.Context, clientID string)
+	// ClientGone forgets what is kept of a client whose connection ended.
+	ClientGone(client *clientdata.Client)
 }
 
 // listenerServices holds the options under the names the listener code uses.
@@ -589,6 +591,7 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	if err != nil {
 		cl.log().Errorf("could not terminate client: %s", err)
 	}
+	cl.doorsClientGone(client)
 }
 
 // registerSession records the connection in the session registry (when the server has one) and returns what ends
@@ -1145,6 +1148,14 @@ func (cl *ClientListener) syncDoors(client *clientdata.Client) {
 		return
 	}
 	go cl.server.doors.Sync(client.GetContext(), client.GetID())
+}
+
+// doorsClientGone tells the doors service, in the background, that client's connection ended, when it takes doors.
+func (cl *ClientListener) doorsClientGone(client *clientdata.Client) {
+	if !cl.takesDoors(client) {
+		return
+	}
+	go cl.server.doors.ClientGone(client)
 }
 
 // doorDenials passes on a door_denials request of client, when it takes doors.

@@ -403,7 +403,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		publicPorts:            newPublicPortsAPI(repos),
 	}
 	a.initCredentials(repos)
-	a.initDoors(repos, o.Doors)
+	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {

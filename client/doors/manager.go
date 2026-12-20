@@ -33,6 +33,10 @@ var (
 	denialsEvery    = 60 * time.Second
 )
 
+// maxDenialKeys caps the refused connections counted one by one (door, source, minute) between two sends; the rest
+// are counted together in the overflow.
+const maxDenialKeys = 1024
+
 // keepAlive is the TCP keepalive on both plain ends: the LAN connection on the entry, the target's on the exit.
 const keepAlive = 60 * time.Second
 
@@ -66,7 +70,8 @@ type Manager struct {
 	ready       bool                 // the current connection's server has doors
 	oldLogged   bool                 // the "server has no doors" line was logged for the current run of such servers
 	listeners   map[string]*listener // by normalized listen address
-	denials     map[denialKey]int
+	denials     map[denialKey]int    // at most maxDenialKeys
+	overflow    int                  // the refused connections counted beyond maxDenialKeys
 	stopDenials chan struct{}
 }
 
@@ -262,7 +267,12 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 func (m *Manager) deny(doorID string, src netip.Addr) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.denials[denialKey{door: doorID, source: src.String(), minute: m.now().UTC().Truncate(time.Minute)}]++
+	k := denialKey{door: doorID, source: src.String(), minute: m.now().UTC().Truncate(time.Minute)}
+	if _, ok := m.denials[k]; ok || len(m.denials) < maxDenialKeys {
+		m.denials[k]++
+		return
+	}
+	m.overflow++
 }
 
 func (m *Manager) denialsLoop(conn Conn, stop <-chan struct{}) {
@@ -278,11 +288,11 @@ func (m *Manager) denialsLoop(conn Conn, stop <-chan struct{}) {
 	}
 }
 
-// sendDenials sends what was counted since the last time, at most doors.MaxDenials items; the rest are counted in a
-// last item with SourceIP "".
+// sendDenials sends what was counted since the last time, at most doors.MaxDenials items; the rest, and the overflow
+// of the counting, are counted in a last item with DoorID and SourceIP "".
 func (m *Manager) sendDenials(conn Conn) {
 	m.mu.Lock()
-	if len(m.denials) == 0 {
+	if len(m.denials) == 0 && m.overflow == 0 {
 		m.mu.Unlock()
 		return
 	}
@@ -290,14 +300,16 @@ func (m *Manager) sendDenials(conn Conn) {
 	for k, n := range m.denials {
 		msg.Items = append(msg.Items, doors.Denial{DoorID: k.door, SourceIP: k.source, Minute: k.minute, Attempts: n})
 	}
-	if len(msg.Items) > doors.MaxDenials {
-		rest := doors.Denial{Minute: m.now().UTC().Truncate(time.Minute)}
-		for _, d := range msg.Items[doors.MaxDenials-1:] {
+	if m.overflow > 0 || len(msg.Items) > doors.MaxDenials {
+		cut := min(len(msg.Items), doors.MaxDenials-1)
+		rest := doors.Denial{Minute: m.now().UTC().Truncate(time.Minute), Attempts: m.overflow}
+		for _, d := range msg.Items[cut:] {
 			rest.Attempts += d.Attempts
 		}
-		msg.Items = append(msg.Items[:doors.MaxDenials-1], rest)
+		msg.Items = append(msg.Items[:cut], rest)
 	}
 	m.denials = map[denialKey]int{}
+	m.overflow = 0
 	m.mu.Unlock()
 	payload, _ := json.Marshal(msg)
 	if _, _, err := conn.SendRequest(doors.DenialsType, false, payload); err != nil {

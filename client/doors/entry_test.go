@@ -236,6 +236,50 @@ func TestDenialsCapped(t *testing.T) {
 	assert.Equal(t, 11, last.Attempts)
 }
 
+// A source list wider than a server may send is refused, so a compromised server can't open a door to the world.
+func TestPutRefusesWideSources(t *testing.T) {
+	e := newEntryEnv(t)
+	e.m.Connected(e.conn, doors.Version)
+	r := e.put(t, e.def("0.0.0.0/1", "128.0.0.0/1"))
+	require.Len(t, r.Doors, 1)
+	assert.Equal(t, doors.StateError, r.Doors[0].State)
+	assert.Contains(t, r.Doors[0].Detail, "too wide")
+	_, err := net.DialTimeout("tcp", e.listen, time.Second)
+	assert.Error(t, err, "nothing listens")
+}
+
+// The refused connections counted between two sends take at most maxDenialKeys keys; the rest are still counted,
+// and sent as the last item without a source.
+func TestDenialsMapCapped(t *testing.T) {
+	e := newEntryEnv(t)
+	e.m.Connected(e.conn, doors.Version)
+	const n = 3 * maxDenialKeys
+	for i := range n {
+		e.m.deny("d1", netipAddr(t, i))
+		e.m.deny("d1", netipAddr(t, i))
+	}
+	e.m.mu.Lock()
+	keys := len(e.m.denials)
+	e.m.mu.Unlock()
+	assert.LessOrEqual(t, keys, maxDenialKeys, "the map is capped")
+
+	e.m.sendDenials(e.conn)
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	require.Len(t, e.conn.requests, 1)
+	var d doors.Denials
+	require.NoError(t, json.Unmarshal(e.conn.requests[0].payload, &d))
+	require.Len(t, d.Items, doors.MaxDenials)
+	total := 0
+	for _, it := range d.Items {
+		total += it.Attempts
+	}
+	assert.Equal(t, 2*n, total, "every refused connection is counted")
+	last := d.Items[len(d.Items)-1]
+	assert.Equal(t, "", last.SourceIP)
+	assert.Equal(t, "", last.DoorID)
+}
+
 func TestPutRemovesDoor(t *testing.T) {
 	e := newEntryEnv(t)
 	e.start(t)

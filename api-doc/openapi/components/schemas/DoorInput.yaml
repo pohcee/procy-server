@@ -27,8 +27,8 @@ properties:
     type: array
     minItems: 1
     description: >-
-      Addresses or CIDRs allowed to connect, stored normalized. `0.0.0.0/0` and `::/0` are refused; names aren't
-      allowed.
+      Addresses or CIDRs allowed to connect, stored normalized. Ranges wider than `/8` (IPv4) or `/32` (IPv6) are
+      refused, as in the public ports' IP list; names aren't allowed. The entry device's config lines carry them too.
     items:
       type: string
     example:
