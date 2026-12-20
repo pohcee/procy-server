@@ -36,24 +36,35 @@ const (
 	streamPingTimeout = 10 * time.Second
 	// streamCloseGrace is how long a closed stream waits for the node to take what was written.
 	streamCloseGrace = time.Second
+	// peerStreamBuffer is the most bytes a node moves from the device to the api process at once.
+	peerStreamBuffer = 32 << 10
 )
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+	var req streamRequest
+	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
+		func(ctx context.Context) (io.ReadWriteCloser, error) {
+			return s.o.Local.OpenStream(ctx, req.ClientID, req.Stream)
+		})
+}
+
+// serveStream serves a pathStream or pathSession call: req is read from headerStream, then open opens the stream.
+func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, req any, reqCtx func() (context.Context, error),
+	open func(ctx context.Context) (io.ReadWriteCloser, error)) {
 	if r.ProtoMajor < 2 {
 		http.Error(w, "a stream needs HTTP/2", http.StatusHTTPVersionNotSupported)
 		return
 	}
-	var req streamRequest
-	if err := json.Unmarshal([]byte(r.Header.Get(headerStream)), &req); err != nil {
+	if err := json.Unmarshal([]byte(r.Header.Get(headerStream)), req); err != nil {
 		http.Error(w, "bad stream header: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	ctx, err := req.ctx(r.Context())
+	ctx, err := reqCtx()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	stream, err := s.o.Local.OpenStream(ctx, req.ClientID, req.Stream)
+	stream, err := open(ctx)
 	if err != nil {
 		writeJSON(w, streamResponse{Error: toWire(err)})
 		return
@@ -76,7 +87,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	if err := rc.Flush(); err != nil {
 		return
 	}
-	buf := make([]byte, 32<<10)
+	buf := make([]byte, peerStreamBuffer)
 	for {
 		n, rerr := stream.Read(buf)
 		if n > 0 {
@@ -161,9 +172,16 @@ type clientStream struct {
 }
 
 func (c *Client) openStream(ctx context.Context, loc *Location, req streamRequest) (io.ReadWriteCloser, error) {
+	s, _, err := c.openStreamAt(ctx, loc, pathStream, req, false)
+	return s, err
+}
+
+// openStreamAt opens a stream with a pathStream or pathSession call; it returns the answer's headers too.
+// answered: the stream is never ErrTargetUnreachable for ending without a byte (a device session).
+func (c *Client) openStreamAt(ctx context.Context, loc *Location, path string, req any, answered bool) (*clientStream, http.Header, error) {
 	h, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	header := http.Header{}
 	header.Set(headerStream, string(h))
@@ -179,13 +197,13 @@ func (c *Client) openStream(ctx context.Context, loc *Location, req streamReques
 	})
 
 	timer := time.AfterFunc(c.streamAnswer, cancel)
-	resp, err := c.do(callCtx, hc, loc, pathStream, fromUser, header)
+	resp, err := c.do(callCtx, hc, loc, path, fromUser, header)
 	if !timer.Stop() && ctx.Err() == nil {
 		if err == nil {
 			resp.Body.Close()
 		}
 		cancel()
-		return nil, fmt.Errorf("%w: node %s holding it didn't answer within %s", dispatch.ErrClientNotConnected, loc.NodeID, c.streamAnswer)
+		return nil, nil, fmt.Errorf("%w: node %s holding it didn't answer within %s", dispatch.ErrClientNotConnected, loc.NodeID, c.streamAnswer)
 	}
 	if err != nil {
 		cancel()
@@ -194,32 +212,33 @@ func (c *Client) openStream(ctx context.Context, loc *Location, req streamReques
 			// with the development secret a node without streams doesn't speak HTTP/2 either: ask it over HTTP/1.1
 			askCtx, stop := context.WithTimeout(ctx, c.streamAnswer)
 			defer stop()
-			if old, askErr := c.post(askCtx, loc, pathStream, nil, nil); askErr == nil {
+			if old, askErr := c.post(askCtx, loc, path, nil, nil); askErr == nil {
 				old.Body.Close()
 			} else {
 				_ = errors.As(askErr, &se)
 			}
 		}
 		if se != nil && se.code == http.StatusNotFound {
-			return nil, fmt.Errorf("%w (node %s)", dispatch.ErrStreamUnsupported, loc.NodeID)
+			return nil, nil, fmt.Errorf("%w (node %s)", dispatch.ErrStreamUnsupported, loc.NodeID)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.Header.Get("Content-Type") != contentStream {
 		defer cancel()
 		defer resp.Body.Close()
 		var sr streamResponse
 		if err := json.NewDecoder(io.LimitReader(resp.Body, maxCallBody)).Decode(&sr); err != nil {
-			return nil, fmt.Errorf("peer stream to node %s: bad answer: %w", loc.NodeID, err)
+			return nil, nil, fmt.Errorf("peer stream to node %s: bad answer: %w", loc.NodeID, err)
 		}
 		if sr.Error == nil {
-			return nil, fmt.Errorf("peer stream to node %s: bad answer", loc.NodeID)
+			return nil, nil, fmt.Errorf("peer stream to node %s: bad answer", loc.NodeID)
 		}
-		return nil, sr.Error.err()
+		return nil, nil, sr.Error.err()
 	}
 	return &clientStream{
 		ctx: ctx, node: loc.NodeID, cancel: cancel, toNode: toNode, body: resp.Body, closed: make(chan struct{}),
-	}, nil
+		answered: answered,
+	}, resp.Header, nil
 }
 
 func (s *clientStream) isClosed() bool {
@@ -311,8 +330,57 @@ func (d *Dispatcher) OpenStream(ctx context.Context, clientID string, req dispat
 	return stream, nil
 }
 
-// OpenSession isn't built yet between nodes (connections step 1, task B4): it answers as an old node, so that a
-// caller uses OpenStream, or refuses with EndToEnd.
-func (d *Dispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
-	return nil, dispatch.ErrStreamUnsupported
+// OpenSession opens the session on the node holding the client, as OpenStream. A node without sessions answers
+// ErrStreamUnsupported.
+func (d *Dispatcher) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
+	var sess *dispatch.Session
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			sess, err = local.OpenSession(ctx, clientID, req)
+			return err
+		}
+		sess, err = d.client.openSession(ctx, loc, sessionRequest{target: targetOf(ctx, clientID), Session: req})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequest) (*dispatch.Session, error) {
+	// a device session says itself whether its target was reached; a plain one is a stream
+	s, h, err := c.openStreamAt(ctx, loc, pathSession, req, req.Session.PersonKey != "")
+	if err != nil {
+		return nil, err
+	}
+	var sess dispatch.Session
+	if err := json.Unmarshal([]byte(h.Get(headerSession)), &sess); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("peer session to node %s: bad %s header: %w", loc.NodeID, headerSession, err)
+	}
+	if !sess.Encrypted {
+		s.answered = false
+	}
+	sess.ReadWriteCloser = s
+	return &sess, nil
+}
+
+// handleSession serves a pathSession call as handleStream, with the session in the answer's headerSession.
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	var req sessionRequest
+	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
+		func(ctx context.Context) (io.ReadWriteCloser, error) {
+			sess, err := s.o.Local.OpenSession(ctx, req.ClientID, req.Session)
+			if err != nil {
+				return nil, err
+			}
+			h, err := json.Marshal(sess)
+			if err != nil {
+				sess.Close()
+				return nil, err
+			}
+			w.Header().Set(headerSession, string(h))
+			return sess, nil
+		})
 }

@@ -100,6 +100,7 @@ type fakeLocal struct {
 	err      error
 	noResult bool
 	stream   func(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
+	session  func(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
 }
 
 func (f *fakeLocal) seen(ctx context.Context) {
@@ -197,9 +198,15 @@ func (f *fakeLocal) OpenStream(ctx context.Context, clientID string, req dispatc
 	return f.stream(ctx, clientID, req)
 }
 
-func (f *fakeLocal) OpenSession(ctx context.Context, _ string, _ dispatch.SessionRequest) (*dispatch.Session, error) {
+func (f *fakeLocal) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
 	f.seen(ctx)
-	return nil, dispatch.ErrStreamUnsupported
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.session == nil {
+		return nil, dispatch.ErrStreamUnsupported
+	}
+	return f.session(ctx, clientID, req)
 }
 
 type staticLocator struct{ loc *Location }
