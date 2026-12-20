@@ -19,7 +19,7 @@ import (
 )
 
 // dicomSite is a modality (DCMTK's tools, AE title CT1) and a PACS (dcmqrscp, AE title PACS) with two doors between
-// them, set up as docs/content/remote-access/local-doors-dicom.md says: "ct" is the device next to the modality,
+// them, set up as docs/content/remote-access/dicom-tunnel.md says: "ct" is the device next to the modality,
 // "pacs" the one on the PACS server.
 type dicomSite struct {
 	*helpers.Pair
@@ -121,7 +121,7 @@ func scu(within time.Duration, addr, tool string, options ...string) (string, er
 func startDicomSite(t *testing.T) *dicomSite {
 	root := helpers.FindProjectRoot(t)
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
-	s := &dicomSite{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf})}
+	s := &dicomSite{Pair: helpers.StartPair(t, rportd, rport)}
 	s.toPACS = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 	s.toCT = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 	s.receivingPort = helpers.FreePort(t)
@@ -137,8 +137,6 @@ func startDicomSite(t *testing.T) *dicomSite {
 	// each device is the entry of one door and the exit of the other
 	conf := func(listen, target, exitTarget, otherKey string) string {
 		return fmt.Sprintf(`
-[doors]
-  enabled = true
 [[doors.entry]]
   listen = '%s'
   target = '%s'

@@ -450,7 +450,7 @@ func TestDoorsAPIStatusWithoutService(t *testing.T) {
 	a.al.doors.service = nil
 	d := a.create("root", newDoorInput("d", "c1", "c2"))
 	assert.Equal(t, doors.StatusEntryNotConfigured, d.Status)
-	assert.Contains(t, d.StatusDetail, "[doors] isn't enabled")
+	assert.Contains(t, d.StatusDetail, "isn't in the rport.conf")
 	assert.Contains(t, d.EntryConfig, "[[doors.entry]]")
 	assert.Contains(t, d.ExitConfig, "[[doors.exit]]")
 	assert.Equal(t, 0, d.OpenConnections)

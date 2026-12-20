@@ -22,19 +22,19 @@ import (
 // permission.
 func (m *Manager) HandleExit(ch ssh.NewChannel) {
 	if m.key.Fingerprint() == "" {
-		m.log.Errorf("Rejecting a door's connection: this device's key can't be used")
+		m.log.Errorf("Rejecting a connection of a tunnel between devices: this device's key can't be used")
 		_ = ch.Reject(ssh.UnknownChannelType, "this device has no usable key")
 		return
 	}
 	var open doors.ExitOpen
 	if err := json.Unmarshal(ch.ExtraData(), &open); err != nil || open.V != doors.Version || open.DoorID == "" {
-		m.log.Errorf("Rejecting a door's connection: its data can't be used")
-		_ = ch.Reject(ssh.ConnectionFailed, "not a door's connection of version 1")
+		m.log.Errorf("Rejecting a connection of a tunnel between devices: its data can't be used")
+		_ = ch.Reject(ssh.ConnectionFailed, "not a connection of a tunnel between devices, version 1")
 		return
 	}
 	stream, reqs, err := ch.Accept()
 	if err != nil {
-		m.log.Debugf("Local door %s: failed to accept the connection: %v", open.DoorID, err)
+		m.log.Debugf("Tunnel between devices %s: failed to accept the connection: %v", open.DoorID, err)
 		return
 	}
 	go ssh.DiscardRequests(reqs)
@@ -47,7 +47,7 @@ func (m *Manager) HandleExit(ch ssh.NewChannel) {
 		Check: func(fp string, h session.Hello) *session.Refused {
 			target, err := doors.ParseAddress(h.Target)
 			if err != nil {
-				return &session.Refused{Code: doors.CodeNotConfigured, Message: "no door of this client has this target"}
+				return &session.Refused{Code: doors.CodeNotConfigured, Message: "no [[doors.exit]] of this client has this target"}
 			}
 			xc, ok := m.exits[target.String()]
 			if !ok || !xc.keys[fp] {
@@ -63,17 +63,17 @@ func (m *Manager) HandleExit(ch ssh.NewChannel) {
 	})
 	cancel()
 	if err != nil {
-		m.log.Errorf("Local door %s from %s (connection %s) failed: %v", open.DoorID, open.EntryName, open.ConnectionID, err)
+		m.log.Errorf("Tunnel between devices %s from %s (connection %s) failed: %v", open.DoorID, open.EntryName, open.ConnectionID, err)
 		return
 	}
 	upstream, ok := up.(session.Conn)
 	if !ok {
 		upstream = closeWriteless{up}
 	}
-	m.log.Infof("Local door %s: %s connected to %s (connection %s), encrypted to this device", open.DoorID,
+	m.log.Infof("Tunnel between devices %s: %s connected to %s (connection %s), encrypted to this device", open.DoorID,
 		open.EntryName, conf.target, open.ConnectionID)
 	sent, received := session.Relay(inner, upstream)
-	m.log.Debugf("Local door %s: connection %s ended (to the target %d bytes, from it %d bytes)", open.DoorID,
+	m.log.Debugf("Tunnel between devices %s: connection %s ended (to the target %d bytes, from it %d bytes)", open.DoorID,
 		open.ConnectionID, sent, received)
 }
 

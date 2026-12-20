@@ -71,8 +71,8 @@ post:
     '409':
       description: >-
         The target is not active or has reached its device limit, has a client with the same id, or the client's
-        credential is not stored in its organization or is shared with other clients, or a door names the client as
-        its entry or exit (error code `device_has_doors`; the message names the doors to delete or change first)
+        credential is not stored in its organization or is shared with other clients, or a tunnel between devices names the client as
+        its entry or exit (error code `device_has_doors`; the message names the tunnels to delete or change first)
       content:
         application/json:
           schema:

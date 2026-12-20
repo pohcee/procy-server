@@ -1,9 +1,9 @@
 get:
   tags:
-    - Local Doors
-  summary: Get a local door
+    - Tunnels Between Devices
+  summary: Get a tunnel between devices
   description: |-
-    Administrators, and users with the `tunnels` permission who can access both devices of a door.
+    Administrators, and users with the `tunnels` permission who can access both devices of a tunnel.
   operationId: DoorGet
   parameters:
     - name: door_id
@@ -34,17 +34,17 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: No such door, or no access to one of its devices
+      description: No such tunnel, or no access to one of its devices
       content:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
 put:
   tags:
-    - Local Doors
-  summary: Replace a local door
+    - Tunnels Between Devices
+  summary: Replace a tunnel between devices
   description: |-
-    The whole door. Ends the door's connections that it no longer allows, and tells the entry device, in the
+    The whole tunnel. Ends its connections that it no longer allows, and tells the entry device, in the
     background: the answer doesn't wait for them. Administrators only. Written to the audit log with the old and new
     values.
   operationId: DoorPut
@@ -71,7 +71,7 @@ put:
               data:
                 $ref: ../components/schemas/Door.yaml
     '400':
-      description: Invalid door; the message starts with the field
+      description: Invalid tunnel; the message starts with the field
       content:
         application/json:
           schema:
@@ -89,7 +89,7 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: No such door
+      description: No such tunnel
       content:
         application/json:
           schema:
@@ -108,8 +108,8 @@ put:
             $ref: ../components/schemas/ErrorPayload.yaml
 delete:
   tags:
-    - Local Doors
-  summary: Delete a local door
+    - Tunnels Between Devices
+  summary: Delete a tunnel between devices
   description: |-
     Ends its connections and tells the entry device, in the background: the answer doesn't wait for them.
     Administrators only. Written to the audit log.
@@ -136,7 +136,7 @@ delete:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '404':
-      description: No such door
+      description: No such tunnel
       content:
         application/json:
           schema:

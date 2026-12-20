@@ -9,9 +9,17 @@ aliases:
 ---
 {{< toc >}}
 
-A tunnel makes one port on a device (SSH, remote desktop, a web admin page) reachable through the Procy server,
-without a VPN and without opening a port on the device's network. This page covers creating, using and closing
-tunnels in the web interface and through the API. It applies to hosted Procy and to self-hosted servers.
+A tunnel leads to one port behind a device, without a VPN and without opening a port on the device's network. There are
+two kinds. They differ in where they start:
+
+| Tunnel | Starts at | Leads to | Use it when |
+| --- | --- | --- | --- |
+| **To a device** | a port on the Procy server | a port on or behind a device | you need SSH, remote desktop or a web page of a device from another computer |
+| **Between devices** (beta) | an address on one device | a port on or behind a second device | a machine without Procy must reach one service elsewhere |
+
+This page covers tunnels **to a device**: creating, using and closing them in the web interface and through the API. For
+the other kind, see [tunnels between devices](/docs/remote-access/tunnels-between-devices/). Both work on hosted Procy and
+on self-hosted servers.
 
 ![On-demand tunnels: the device connects out and waits; you request a tunnel; the server opens a port and tells the device over its existing connection; you connect to that port and land on the device's port](/docs/images/procy-on-demand-tunnel.svg)
 
@@ -31,13 +39,14 @@ and you only see the devices you have access to.
 
 ## Public ports in your organization
 
-Every tunnel on this page is a public port: anyone on the internet can try to connect to it, and only its IP list
-keeps them out. Your organization's administrators choose how much of that is allowed, under
+Every tunnel to a device is a public port: anyone on the internet can try to connect to it, and only its IP list
+keeps them out. Tunnels between devices use no port on the server, so none of this applies to them.
+Your organization's administrators choose how much of that is allowed, under
 **Settings → Organization → Public ports** (see [organizations](/docs/hosted/organizations/#public-ports)):
 
 | Public ports | What you can open |
 | --- | --- |
-| **Off** | No tunnels at all. Connect with [`procy`](/docs/remote-access/connecting-with-procy/) or the website. |
+| **Off** | No tunnels to devices at all. Connect with [`procy`](/docs/remote-access/connecting-with-procy/) or the website. |
 | **With an IP list** | Tunnels with an IP list only. No entry may be wider than /8 for IPv4 or /32 for IPv6. |
 | **Open to everyone** | Tunnels with or without an IP list, as before. |
 
@@ -140,7 +149,7 @@ The server checks that the device port is listening before it opens the tunnel. 
 targets tunnels may reach with `tunnel_allowed` in its `rport.conf`; a tunnel outside that list is refused with
 "Tunnel destination is not allowed by client configuration."
 
-A device whose `rport.conf` has `accept_from_server = false` takes no tunnels at all (see
+A device whose `rport.conf` has `accept_from_server = false` takes no tunnels from the server (see
 [what a device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Use `procy forward` to
 reach it.
 {{< /hint >}}

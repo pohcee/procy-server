@@ -33,7 +33,7 @@ type PeerBinding struct {
 	JobsDone     *jobrunner.DoneChannels
 	// Jobs is the job storage.
 	Jobs JobProvider
-	// Doors answers the other nodes' calls for local doors; nil: none are served here.
+	// Doors answers the other nodes' calls for doors; nil: none are served here.
 	Doors doors.Node
 }
 

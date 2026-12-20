@@ -1,6 +1,7 @@
 package doors_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,47 @@ func TestDoorsConfigLoads(t *testing.T) {
 	assert.NoError(t, conf.Doors.Validate())
 }
 
+// Without enabled in the file, the lines turn tunnels between devices on; enabled in the file keeps its meaning.
+func TestDoorsEnabledByTheLines(t *testing.T) {
+	entry := "[[doors.entry]]\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = '" + keyA + "'\n"
+	exit := "[[doors.exit]]\n  target = '127.0.0.1:104'\n  entry_keys = ['" + keyB + "']\n"
+	for name, tc := range map[string]struct {
+		conf string
+		want bool
+	}{
+		"nothing":               {"", false},
+		"an empty section":      {"[doors]\n", false},
+		"an entry":              {entry, true},
+		"an exit":               {exit, true},
+		"both, no [doors]":      {entry + exit, true},
+		"both, under [doors]":   {"[doors]\n" + entry + exit, true},
+		"[doors] after a line":  {entry + "[doors]\n", true},
+		"true, under [doors]":   {"[doors]\n  enabled = true\n" + entry, true},
+		"true without lines":    {"[doors]\n  enabled = true\n", true},
+		"false with lines":      {"[doors]\n  enabled = false\n" + entry + exit, false},
+		"false without lines":   {"[doors]\n  enabled = false\n", false},
+		"lines that are no use": {strings.Replace(entry, keyA, "SHA256:…", 1), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rport.conf")
+			require.NoError(t, os.WriteFile(path, []byte("[client]\n  server = 'https://procy.example'\n  data_dir = '/d'\n"+tc.conf), 0o600))
+			conf, err := cli.DecodeConfig(path, nil, false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, conf.Doors.Enabled)
+			require.NoError(t, conf.ParseAndValidate(true), "never stops the client")
+			if name == "lines that are no use" {
+				assert.False(t, conf.Doors.Enabled)
+				assert.Contains(t, conf.Doors.Error, "doors.entry[0].exit_key")
+			}
+			if !strings.Contains(tc.conf, "doors.") {
+				b, err := json.Marshal(conf.Config)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, strings.Contains(string(b), `"doors"`), "without lines nothing is reported: %s", b)
+			}
+		})
+	}
+}
+
 // The commented examples of rport.example.conf are valid once uncommented.
 func TestDoorsConfigExample(t *testing.T) {
 	b, err := os.ReadFile("../../rport.example.conf")
@@ -56,7 +98,7 @@ func TestDoorsConfigExample(t *testing.T) {
 	in := false
 	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
 		switch {
-		case line == "#[doors]":
+		case line == "#[[doors.entry]]":
 			in = true
 		case in && (len(line) == 0 || line[0] != '#'):
 			in = false
@@ -66,12 +108,13 @@ func TestDoorsConfigExample(t *testing.T) {
 			doorsPart = append(doorsPart, '\n')
 		}
 	}
-	require.NotEmpty(t, doorsPart, "no #[doors] section in rport.example.conf")
+	require.NotEmpty(t, doorsPart, "no #[[doors.entry]] in rport.example.conf")
 	doorsPart = []byte(strings.ReplaceAll(string(doorsPart), "SHA256:…", keyA))
 	path := filepath.Join(t.TempDir(), "rport.conf")
 	require.NoError(t, os.WriteFile(path, doorsPart, 0o600)) // #nosec G703 -- the test's own temporary file
 	conf, err := cli.DecodeConfig(path, nil, false)
 	require.NoError(t, err, string(doorsPart))
+	assert.True(t, conf.Doors.Enabled, "the lines are enough")
 	assert.Len(t, conf.Doors.Entry, 1)
 	assert.Len(t, conf.Doors.Exit, 1)
 	assert.NotEmpty(t, conf.Doors.Entry[0].Sources)

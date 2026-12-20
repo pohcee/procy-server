@@ -5,7 +5,7 @@ slug: tunnel-activity
 ---
 {{< toc >}}
 
-A tunnel is a public port on the server, guarded only by its ACL (the addresses allowed to use it). Tunnel activity
+A tunnel to a device is a public port on the server, guarded only by its ACL (the addresses allowed to use it). Tunnel activity
 shows who used your tunnels: every connection attempt, from which address, to which device and tunnel, whether the
 ACL let it in, how long it lasted and how much it carried, and which server took it. It also shows the connections
 people make through their sign-in with [`procy`](/docs/remote-access/connecting-with-procy/): who made them, and
@@ -23,8 +23,8 @@ The server that holds a tunnel records each attempt to use it:
   proxy, with the real address of the browser.
 * **Connections through procy** (`procy forward`, `procy connect` and the commands built on them): one entry per
   connection, with protocol `connect`, the person's username, no public port and no tunnel.
-* **Connections through [local doors](/docs/remote-access/local-doors/)** (beta): one entry per connection, with protocol
-  `door`. The device is the entry device, `tunnel_id` is the door's id, `remote` names the target and
+* **Connections through [tunnels between devices](/docs/remote-access/tunnels-between-devices/)** (beta): one entry per
+  connection, with protocol `door`. The device is the entry device, `tunnel_id` is the tunnel's id, `remote` names the target and
   the exit device, and `source_ip` is the machine on the entry device's network. `encryption` `device` means encrypted
   from the entry device to the exit device.
 * **Denied attempts** are grouped: all attempts of one address on one tunnel within a minute make one entry, with
@@ -51,10 +51,10 @@ Each entry has:
 ### Outcomes
 
 * `allowed`: the ACL let the connection in. It may still be open.
-* `denied`: the tunnel's ACL turned the address away. For a door, the address isn't an allowed source, or a limit was
-  reached.
+* `denied`: the tunnel's ACL turned the address away. For a tunnel between devices, the address isn't an
+  allowed source, or a limit was reached.
 * `failed`: the connection was allowed, but the server couldn't reach the tunnel's target through the device. For a
-  door, see [when a connection fails](/docs/remote-access/local-doors/#when-a-connection-fails).
+  tunnel between devices, see [when a connection fails](/docs/remote-access/tunnels-between-devices/#when-a-connection-fails).
 
 ### States
 

@@ -21,7 +21,13 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-func TestMain(m *testing.M) { pgtest.Main(m) }
+func TestMain(m *testing.M) {
+	code := pgtest.Run(m)
+	if e2eBinDir != "" {
+		_ = os.RemoveAll(e2eBinDir)
+	}
+	os.Exit(code)
+}
 
 // writeConfig makes conf the config file of the commands for the test.
 func writeConfig(t *testing.T, conf string) {
@@ -201,6 +207,19 @@ func TestUserTenantNeedsPostgres(t *testing.T) {
 	require.NoError(t, loadCommandConfig(memLog()))
 	_, err := usercli.NewUserService(cfg, "acme")
 	assert.ErrorContains(t, err, `--tenant is used only with [storage] backend = "postgres"`)
+}
+
+// A server that started with [doors] limits it never used, because doors were off by default, still starts.
+func TestLoadConfigDoorsByDefault(t *testing.T) {
+	for conf, want := range map[string]bool{
+		"": true, "[doors]\n  max_connections = 5\n": true, "[doors]\n  max_connections = 0\n": false, "[doors]\n  enabled = false\n": false,
+	} {
+		writeConfig(t, "[server]\n  auth = \"client:secret\"\n  data_dir = \""+t.TempDir()+"\"\n"+conf)
+		require.NoError(t, loadCommandConfig(memLog()), conf)
+		assert.Equal(t, want, cfg.Doors.Enabled, conf)
+	}
+	writeConfig(t, "[server]\n  auth = \"client:secret\"\n  data_dir = \""+t.TempDir()+"\"\n[doors]\n  enabled = true\n  max_connections = 0\n")
+	assert.ErrorContains(t, loadCommandConfig(memLog()), "[doors]")
 }
 
 func memLog() *logger.MemLogger {

@@ -97,7 +97,7 @@ func TestStatusEntryNotConfigured(t *testing.T) {
 		detail []string
 	}{
 		"doors off":   {func(e *ClientView) { e.Config.Enabled = false }, []string{"[doors] isn't enabled"}},
-		"no config":   {func(e *ClientView) { e.Config = nil }, []string{"[doors] isn't enabled"}},
+		"no config":   {func(e *ClientView) { e.Config = nil }, []string{"isn't in the rport.conf", "[[doors.entry]]"}},
 		"listen":      {func(e *ClientView) { e.Config.Entry[1].Listen = "192.0.2.22:11112" }, []string{"listen 192.0.2.20:11112"}},
 		"target":      {func(e *ClientView) { e.Config.Entry[1].Target = "127.0.0.1:11113" }, []string{"target", "127.0.0.1:11113", "127.0.0.1:11112"}},
 		"exit key":    {func(e *ClientView) { e.Config.Entry[1].ExitKey = otherKey }, []string{"exit_key", otherKey, exitKey}},
@@ -197,6 +197,60 @@ func TestClientViewOf(t *testing.T) {
 	c.ClientConfiguration = nil
 	assert.Nil(t, ClientViewOf(c).Config)
 	assert.False(t, strings.Contains(FirstClientVersion, "v"))
+}
+
+// TestStatusNotEnabled: what to do in the file of a device whose client takes no doors. The website finds "isn't in" and
+// "isn't enabled" in these details.
+func TestStatusNotEnabled(t *testing.T) {
+	lines := func(c *clientconfig.DoorsConfig) { c.Enabled = false }
+	none := func(c *clientconfig.DoorsConfig) { *c = clientconfig.DoorsConfig{} }
+	const setIt, turnedOff = "add enabled = true under [doors]", "it has enabled = false"
+	for _, tc := range []struct {
+		version     string
+		change      func(c *clientconfig.DoorsConfig)
+		entry, exit string
+		not         string
+	}{
+		{"0.33.0", lines, setIt, setIt, turnedOff},
+		{"0.33.0-rc.1", lines, setIt, setIt, turnedOff},
+		{"0.34.0", lines, turnedOff, turnedOff, setIt},
+		{"0.34.0-rc.1", lines, turnedOff, turnedOff, setIt},
+		{"0.0.0-src", lines, turnedOff, turnedOff, setIt},
+		{"0.34.0", none, "isn't in the rport.conf of the entry device ct-gateway: add the [[doors.entry]] lines",
+			"isn't in the rport.conf of the exit device pacs-gateway: add the [[doors.exit]] lines", "enabled"},
+		{"0.33.0", none, "add the [[doors.entry]] lines, and enabled = true under [doors]",
+			"add the [[doors.exit]] lines, and enabled = true under [doors]", turnedOff},
+	} {
+		entry, exit := views()
+		entry.Version, entry.DoorsVersion = tc.version, 0
+		tc.change(entry.Config)
+		got := ComputeStatus(statusDoor(), entry, exit, nil, 0)
+		assert.Equal(t, StatusEntryNotConfigured, got.Status, tc.version)
+		assert.Contains(t, got.Detail, tc.entry, tc.version)
+		assert.NotContains(t, got.Detail, tc.not, tc.version)
+		assert.Regexp(t, "isn't (in|enabled)\\b", got.Detail)
+
+		entry, exit = views()
+		exit.Version, exit.DoorsVersion = tc.version, 0
+		tc.change(exit.Config)
+		got = ComputeStatus(statusDoor(), entry, exit, nil, 0)
+		assert.Equal(t, StatusExitNotConfigured, got.Status, tc.version)
+		assert.Contains(t, got.Detail, tc.exit, tc.version)
+		assert.NotContains(t, got.Detail, tc.not, tc.version)
+		assert.Regexp(t, "isn't (in|enabled)\\b", got.Detail)
+	}
+}
+
+// The released website tells a missing setting from a different one by these words.
+func TestStatusDetailWebsiteWords(t *testing.T) {
+	entry, exit := views()
+	entry.Config.Entry[1].Target = "127.0.0.1:11113"
+	got := ComputeStatus(statusDoor(), entry, exit, listening, 0)
+	assert.Equal(t, "target: the entry device's config has 127.0.0.1:11113 for listen 192.0.2.20:11112, "+
+		"which differs from the tunnel's 127.0.0.1:11112", got.Detail)
+	assert.NotRegexp(t, "isn't (in|enabled)\\b", got.Detail)
+	entry, exit = views()
+	assert.Contains(t, ComputeStatus(statusDoor(), entry, exit, nil, 0).Detail, "hasn't answered")
 }
 
 // TestStatusFirstVersions: 0.32.0 is the last release without doors; a client that takes doors never needs an

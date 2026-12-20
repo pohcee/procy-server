@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <title>{{ .Permalink }}</title>
+    <meta charset="utf-8">
+    <meta name="robots" content="noindex">
+    <link rel="canonical" href="{{ .Permalink }}">
+    {{- /* A refresh drops the link's #anchor; the script keeps it. */}}
+    <script>location.replace({{ .Permalink }} + location.search + location.hash)</script>
+    <noscript><meta http-equiv="refresh" content="0; url={{ .Permalink }}"></noscript>
+  </head>
+  <body><p><a href="{{ .Permalink }}">This page has moved.</a></p></body>
+</html>

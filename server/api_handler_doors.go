@@ -96,7 +96,7 @@ func (q *doorChanges) wait() {
 	q.wg.Wait()
 }
 
-// doorsAPI serves /doors: the local doors of the organization (share/doors/PROTOCOL.md). A door stores what both
+// doorsAPI serves /doors: the tunnels between devices of the organization, called doors here (share/doors/PROTOCOL.md). A door stores what both
 // sites' configs must match; the API never takes a key, and a door is used only when both configs have it.
 type doorsAPI struct {
 	store   doors.Store
@@ -181,7 +181,7 @@ func doorError(err error) error {
 	return err
 }
 
-var errDoorNotFound = errors2.APIError{Message: "door not found", HTTPStatus: http.StatusNotFound}
+var errDoorNotFound = errors2.APIError{Message: "tunnel not found", HTTPStatus: http.StatusNotFound}
 
 // canSee reports whether user may see d: an administrator, or a user who can access both its devices.
 func canSee(user *users.User, d doors.Door, check func(string) bool) bool {
@@ -410,7 +410,7 @@ func (al *APIListener) doorsOfClient(ctx context.Context, clientID string) ([]st
 	}
 	list, err := al.doors.store.ListByClient(ctx, clientID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the device's local doors: %w", err)
+		return nil, fmt.Errorf("reading the device's tunnels to other devices: %w", err)
 	}
 	ids := make([]string, 0, len(list))
 	for _, d := range list {
@@ -451,7 +451,7 @@ func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.S
 func (al *APIListener) doorClient(ctx context.Context, id string) *clientdata.Client {
 	c, err := al.clientService.GetByID(ctx, id)
 	if err != nil {
-		al.Errorf("door: device %s: %v", id, err)
+		al.Errorf("tunnel between devices: device %s: %v", id, err)
 		return nil
 	}
 	return c
@@ -474,7 +474,7 @@ func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 	if counter, ok := al.tunnelActivity.(tunnelCounter); ok {
 		c, err := counter.TunnelCounts(ctx, d.ID, now.Truncate(24*time.Hour))
 		if err != nil {
-			al.Errorf("door %s: today's activity: %v", d.ID, err)
+			al.Errorf("tunnel between devices %s: today's activity: %v", d.ID, err)
 			return t
 		}
 		return doorToday(c)
@@ -484,7 +484,7 @@ func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 	for range doorTodayPages {
 		page, total, err := al.tunnelActivity.List(ctx, f)
 		if err != nil {
-			al.Errorf("door %s: today's activity: %v", d.ID, err)
+			al.Errorf("tunnel between devices %s: today's activity: %v", d.ID, err)
 			return t
 		}
 		for _, c := range page {

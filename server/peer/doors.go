@@ -18,7 +18,7 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// The calls of the local doors (share/doors/PROTOCOL.md, section 6). A process without [doors] doesn't have them: it
+// The calls of the tunnels between devices (share/doors/PROTOCOL.md, section 6). A process without [doors] doesn't have them: it
 // answers as one of a release before them.
 const (
 	// pathDoor is the stream to a door's exit client, built as pathStream: its request is a doors.PeerOpen in
@@ -203,14 +203,14 @@ func NewDoorsCluster(registry DoorsRegistry, client *Client, nodeID string, log 
 func (d *DoorsCluster) Changed(ctx context.Context, doorID string) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
-		d.log.Errorf("door %s: telling the nodes of its change: %v", doorID, err)
+		d.log.Errorf("tunnel between devices %s: telling the nodes of its change: %v", doorID, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, doorsChangedWait)
 	defer cancel()
 	nodes, err := d.registry.DeviceNodes(ctx)
 	if err != nil {
-		d.log.Errorf("door %s: telling the nodes of its change: %v", doorID, err)
+		d.log.Errorf("tunnel between devices %s: telling the nodes of its change: %v", doorID, err)
 		return
 	}
 	var wg sync.WaitGroup
@@ -225,9 +225,9 @@ func (d *DoorsCluster) Changed(ctx context.Context, doorID string) {
 			switch {
 			case err == nil:
 			case lacksDoors(err):
-				d.log.Debugf("door %s: node %s has no doors yet", doorID, loc.NodeID)
+				d.log.Debugf("tunnel between devices %s: node %s doesn't serve them", doorID, loc.NodeID)
 			default:
-				d.log.Infof("door %s: node %s wasn't told of its change (it sees it within %s): %v", doorID, loc.NodeID, doors.RecheckEvery, err)
+				d.log.Infof("tunnel between devices %s: node %s wasn't told of its change (it sees it within %s): %v", doorID, loc.NodeID, doors.RecheckEvery, err)
 			}
 		}()
 	}
@@ -253,7 +253,7 @@ func (d *DoorsCluster) EntryStates(ctx context.Context, list []doors.Door) map[s
 	}
 	where, err := d.registry.LocateAll(ctx, entries)
 	if err != nil {
-		d.log.Errorf("state of doors: finding the nodes of their entry devices: %v", err)
+		d.log.Errorf("state of the tunnels between devices: finding the nodes of their entry devices: %v", err)
 		return out
 	}
 	asks := map[Location][]string{}
@@ -274,7 +274,7 @@ func (d *DoorsCluster) EntryStates(ctx context.Context, list []doors.Door) map[s
 				defer wg.Done()
 				var resp doorsStateResponse
 				if err := d.client.doorsCall(ctx, &loc, pathDoorsState, doorsStateRequest{Tenant: tid, DoorIDs: ask}, &resp); err != nil {
-					d.log.Debugf("state of doors: node %s: %v", loc.NodeID, err)
+					d.log.Debugf("state of the tunnels between devices: node %s: %v", loc.NodeID, err)
 					return
 				}
 				mu.Lock()

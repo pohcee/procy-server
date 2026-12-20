@@ -16,7 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 )
 
-// Local doors come along with both their devices; a door of a device that isn't there is left out, and a second run
+// Tunnels between devices come along with both their devices; a door of a device that isn't there is left out, and a second run
 // changes nothing.
 func TestImportDoors(t *testing.T) {
 	pg := pgtest.New(t)

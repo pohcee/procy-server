@@ -17,6 +17,11 @@ import (
 // reporting an older version (openrport 0.9.x included) need an update.
 const FirstClientVersion = "0.33.0"
 
+// FirstClientOnByLines is the first release whose client takes doors without [doors] enabled = true, as soon as its
+// file has a [[doors.entry]] or [[doors.exit]] (clientconfig.DoorsConfig.EnableByLines). In its report, enabled = false
+// with such lines is the file's own setting.
+const FirstClientOnByLines = "0.34.0"
+
 // Values of StatusView.Status, in the order in which they are checked: the first that applies is the status.
 const (
 	StatusDisabled           = "disabled"
@@ -62,13 +67,15 @@ func ClientViewOf(c *clientdata.Client) ClientView {
 
 // needsUpdate reports whether v's client is older than the first with doors; its release candidates have doors too. A
 // version that doesn't parse (a build from source) is decided by what the client reports instead.
-func needsUpdate(v ClientView) bool {
+func needsUpdate(v ClientView) bool { return olderThan(v, FirstClientVersion) }
+
+func olderThan(v ClientView, first string) bool {
 	have, err := version.NewVersion(v.Version)
 	if err != nil || have.Prerelease() == "src" {
 		// a version that doesn't parse, or a build from source (share.BuildVersion "0.0.0-src")
 		return false
 	}
-	return have.Core().LessThan(version.Must(version.NewVersion(FirstClientVersion)))
+	return have.Core().LessThan(version.Must(version.NewVersion(first)))
 }
 
 // ComputeStatus is d's status from what its devices reported, the entry's last answer to put_doors for d (nil:
@@ -83,7 +90,7 @@ func ComputeStatus(d Door, entry, exit ClientView, reply *sharedoors.Status, ope
 func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, string) {
 	switch {
 	case !d.Enabled:
-		return StatusDisabled, "the door is turned off"
+		return StatusDisabled, "the tunnel is turned off"
 	case !entry.Online:
 		return StatusEntryOffline, fmt.Sprintf("the entry device %s isn't connected", entry.Name)
 	case !exit.Online:
@@ -108,7 +115,7 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 		return StatusExitNotConfigured, detail
 	}
 	if reply == nil {
-		return StatusError, fmt.Sprintf("the entry device %s hasn't answered for this door yet", entry.Name)
+		return StatusError, fmt.Sprintf("the entry device %s hasn't answered for this tunnel yet", entry.Name)
 	}
 	switch reply.State {
 	case sharedoors.StateListening:
@@ -127,7 +134,7 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 func doorsOn(v ClientView) bool { return v.Config != nil && v.Config.Enabled }
 
 func updateDetail(role string, v ClientView) string {
-	return fmt.Sprintf("the %s device %s runs rport %s; doors need %s or later", role, v.Name, v.Version, FirstClientVersion)
+	return fmt.Sprintf("the %s device %s runs rport %s; tunnels between devices need %s or later", role, v.Name, v.Version, FirstClientVersion)
 }
 
 // nodeUpdating: the client has doors and a key, but the server process it is connected to didn't record that it takes
@@ -141,14 +148,30 @@ func nodeUpdatingDetail(role string, v ClientView) string {
 }
 
 func noKeyDetail(role string, v ClientView) string {
-	return fmt.Sprintf("the %s device %s has [doors] enabled but can't read its device.key; see its log", role, v.Name)
+	return fmt.Sprintf("the %s device %s can't read its device.key; see its log", role, v.Name)
 }
 
+// notEnabled is why v, whose client is new enough, takes no doors.
 func notEnabled(role string, v ClientView) string {
 	if v.Config != nil && v.Config.Error != "" {
 		return fmt.Sprintf("the %s device %s can't use the [doors] settings in its rport.conf: %s", role, v.Name, v.Config.Error)
 	}
-	return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s", role, v.Name)
+	// The website shows these as missing in the config by the words "isn't in" and "isn't enabled".
+	old := olderThan(v, FirstClientOnByLines)
+	switch {
+	case v.Config == nil || len(v.Config.Entry)+len(v.Config.Exit) == 0:
+		detail := fmt.Sprintf("the tunnel isn't in the rport.conf of the %s device %s: add the [[doors.%s]] lines", role, v.Name, role)
+		if old {
+			detail += ", and enabled = true under [doors]"
+		}
+		return detail
+	case old:
+		return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s: add enabled = true under [doors], "+
+			"which a client before %s needs", role, v.Name, FirstClientOnByLines)
+	default:
+		return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s: it has enabled = false, "+
+			"which turns its tunnels to other devices off", role, v.Name)
+	}
 }
 
 // sameAddress reports whether the config's address a is b, which is normal.
@@ -168,7 +191,7 @@ func entryMismatch(d Door, entry, exit ClientView) string {
 	}
 	e := entry.Config.Entry[i]
 	if !sameAddress(e.Target, d.Target) {
-		return fmt.Sprintf("target: the entry device's config has %s for listen %s, the door has %s", e.Target, d.Listen, d.Target)
+		return fmt.Sprintf("target: the entry device's config has %s for listen %s, which differs from the tunnel's %s", e.Target, d.Listen, d.Target)
 	}
 	if exit.DeviceKey != "" && e.ExitKey != exit.DeviceKey {
 		return fmt.Sprintf("exit_key: the entry device's config has %s, but the key of the exit device %s is %s",

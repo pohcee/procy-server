@@ -1,8 +1,9 @@
 name: Test old clients
 # Installed devices can't all be updated: a released rport must keep working with this tree's rportd, and this
-# tree's rport with a released rportd (connections step 1, task I1). This tree's rportd runs with [doors] enabled and
-# its rport with a door configured, so the released side is checked against doors too (step 3, task C4: no put_doors
-# and no door channel for a released client; no listener for a new one). Also runs locally:
+# tree's rport with a released rportd (connections step 1, task I1). This tree's rportd runs without a [doors]
+# section, so with tunnels between devices on, and its rport with one configured, so the released side is checked
+# against them too (step 3, task C4: no put_doors and no door channel for a released client; no listener for a new
+# one). Also runs locally:
 #   bdd/old_client/fetch.sh latest /tmp/old && RPORT_OLD_DIR=/tmp/old go test ./bdd/old_client/ -v -count=1
 on:
   pull_request:
@@ -22,10 +23,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # latest, 0.31.1 (the last whose server doesn't know what a device refuses), 0.30.4 (the last before procy-connect), 0.26.0, and openrport 0.9.14: the oldest client still installed on hosted devices (raise it when
-        # those devices update)
+        # latest, 0.33.0 (tunnels between devices need [doors] enabled = true, also in the server), 0.31.1 (the last
+        # whose server doesn't know what a device refuses), 0.30.4 (the last before procy-connect), 0.26.0, and openrport
+        # 0.9.14: the oldest client still installed on hosted devices (raise it when those devices update)
         include:
           - version: latest
+            repo: pohcee/procy-server
+          - version: 0.33.0
             repo: pohcee/procy-server
           - version: 0.31.1
             repo: pohcee/procy-server

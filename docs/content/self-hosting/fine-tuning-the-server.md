@@ -10,7 +10,7 @@ aliases:
 
 Settings of a self-hosted server: how many clients reconnect at once after a restart
 (`max_concurrent_ssh_handshakes`), how much [public ports](#public-ports) its organizations may allow, and
-[local doors](#local-doors).
+[tunnels between devices](#tunnels-between-devices).
 
 ## Reconnecting clients
 
@@ -99,31 +99,40 @@ refused with `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING` ("Try again when the update 
 If a node can't read an organization's setting, for example while Postgres is down, it opens no new public port for
 it (`ERR_CODE_PUBLIC_PORTS_UNKNOWN`) and closes none that is open. Devices still connect.
 
-## Local doors
+## Tunnels between devices
 
-[Local doors](/docs/remote-access/local-doors/) (beta, from version 0.33.0) let a machine on one network reach one
-service behind another device. They are off by default on a self-hosted server. Turn them on in `rportd.conf` and restart
-`rportd`:
+{{< anchor "local-doors" >}}
+
+[Tunnels between devices](/docs/remote-access/tunnels-between-devices/) (beta, from version 0.33.0) let a machine on one
+network reach one service behind another device. From version 0.34.0 they are on; before that, they needed
+`enabled = true`. `rportd.conf` calls them doors. To turn them off, set this and restart `rportd`:
 
 ```toml
 [doors]
-  enabled = true
-  ## How many connections one door may have open at once
+  enabled = false
+```
+
+The other settings are their limits. These are the defaults:
+
+```toml
+[doors]
+  ## How many connections one tunnel may have open at once
   #max_connections = 100
-  ## How many new connections one door takes per second, and in a burst
+  ## How many new connections one tunnel takes per second, and in a burst
   #new_per_second = 20
   #burst = 100
-  ## How many doors one entry device may have
+  ## How many tunnels one entry device may have
   #max_per_client = 50
   ## The most time to set up a connection
   #setup_timeout = '30s'
 ```
 
-* The commented values are the defaults. With doors on, all of them must be greater than 0, or `rportd` doesn't start.
-* The limits apply to each door, not to the whole server.
-* Turning doors on opens nothing by itself. Each door must also be in the `rport.conf` of both its devices.
-* Doors use no port on the server.
-* With doors off, the server refuses their connections and the `/doors` API answers `404`. The doors you created are
-  kept.
+* All of them must be greater than 0. With `enabled = true` in the file, `rportd` doesn't start otherwise. Without it,
+  tunnels between devices are then off, and the log says why.
+* The limits apply to each tunnel, not to the whole server.
+* Being on opens nothing by itself. An administrator must create each tunnel, and it must also be in the `rport.conf` of
+  both its devices.
+* Tunnels between devices use no port on the server.
+* Turned off, the server refuses their connections and the `/doors` API answers `404`. The tunnels you created are kept.
 
 In a cluster, use the same settings on every node.

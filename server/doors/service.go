@@ -181,11 +181,11 @@ func (c *doorConn) allowedBy(d *Door) bool {
 func (s *Service) stillAllowed(ctx context.Context, tid tenant.ID, doorID string, c *doorConn) bool {
 	d, err := s.opts.Devices.Door(ctx, doorID)
 	if err != nil {
-		s.log.Errorf("door %s: reading it failed: %v", doorID, err)
+		s.log.Errorf("tunnel between devices %s: reading it failed: %v", doorID, err)
 		return false
 	}
 	if d == nil || (d.TenantID != "" && d.TenantID != tid) || !c.allowedBy(d) {
-		s.log.Debugf("door %s: refused: it changed while the connection was set up", doorID)
+		s.log.Debugf("tunnel between devices %s: refused: it changed while the connection was set up", doorID)
 		return false
 	}
 	return true
@@ -370,7 +370,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	ctx, tid := clientContext(entry)
 	var req sharedoors.EntryOpen
 	if err := json.Unmarshal(ch.ExtraData(), &req); err != nil || req.V != sharedoors.Version || req.DoorID == "" {
-		s.log.Debugf("door: client %s: refused a %s channel: its data isn't a door's", entry.GetID(), sharedoors.ChannelEntry)
+		s.log.Debugf("tunnel between devices: client %s: refused a %s channel: its data can't be used", entry.GetID(), sharedoors.ChannelEntry)
 		_ = ch.Reject(ssh.ConnectionFailed, CodeBadRequest)
 		return
 	}
@@ -386,12 +386,12 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		return
 	}
 	if err != nil {
-		s.log.Errorf("door %s: reading it failed: %v", req.DoorID, err)
+		s.log.Errorf("tunnel between devices %s: reading it failed: %v", req.DoorID, err)
 		_ = ch.Reject(ssh.ConnectionFailed, CodeNotAllowed)
 		return
 	}
 	if d == nil || !d.Enabled {
-		s.log.Debugf("door %s: refused for client %s: no such door of this client, or it is off", req.DoorID, entry.GetID())
+		s.log.Debugf("tunnel between devices %s: refused for client %s: it has no such tunnel, or the tunnel is off", req.DoorID, entry.GetID())
 		_ = ch.Reject(ssh.Prohibited, CodeNotAllowed)
 		return
 	}
@@ -445,7 +445,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	})
 	if err != nil {
 		code := exitCode(err)
-		s.log.Debugf("door %s: the exit client %s: %v", d.ID, d.ExitClientID, err)
+		s.log.Debugf("tunnel between devices %s: the exit client %s: %v", d.ID, d.ExitClientID, err)
 		act.OpenKey(ip, req.SourcePort, key).Fail(code)
 		_ = ch.Reject(ssh.ConnectionFailed, code)
 		return
@@ -453,7 +453,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	stream, reqs, err := ch.Accept()
 	if err != nil {
 		_ = exit.Close()
-		s.log.Debugf("door %s: accepting the entry's channel failed: %v", d.ID, err)
+		s.log.Debugf("tunnel between devices %s: accepting the entry's channel failed: %v", d.ID, err)
 		return
 	}
 	rec := act.OpenKey(ip, req.SourcePort, key)
@@ -499,7 +499,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 }
 
 // errTooManyUnknown: a client asked for too many doors that aren't its own; this one wasn't read.
-var errTooManyUnknown = errors.New("too many unknown doors")
+var errTooManyUnknown = errors.New("too many unknown tunnels")
 
 // entryDoor reads the door id for its entry client ck; nil when there is no such door of ck. Every read of a door that
 // isn't ck's counts against its limit of those, so that a client can't keep the database busy with made-up IDs.
@@ -599,7 +599,7 @@ func (s *Service) release(dk doorKey, c *doorConn) {
 }
 
 // detailNotAsked is the detail of a door whose entry is connected to a node that gave no answer.
-const detailNotAsked = "the server couldn't ask the node of the entry device"
+const detailNotAsked = "the server couldn't ask the node of the entry device: it is being updated, or serves no tunnels between devices"
 
 // Status is d's status as the API shows it (in the tenant of ctx): from what both devices reported, the entry's
 // last answer to put_doors and the open connections.
@@ -761,7 +761,7 @@ func (s *Service) HandleDenials(entry *clientdata.Client, d sharedoors.Denials) 
 			door, err = s.entryDoor(ctx, clientKey{tid, entry.GetID()}, it.DoorID)
 			if err != nil {
 				if !errors.Is(err, errTooManyUnknown) {
-					s.log.Errorf("door %s: reading it failed: %v", it.DoorID, err)
+					s.log.Errorf("tunnel between devices %s: reading it failed: %v", it.DoorID, err)
 				}
 				door = nil
 			}
@@ -802,7 +802,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	}
 	list, err := s.opts.Devices.EntryDoors(ctx, clientID)
 	if err != nil {
-		s.log.Errorf("doors of client %s: reading them failed: %v", clientID, err)
+		s.log.Errorf("tunnels between devices of client %s: reading them failed: %v", clientID, err)
 		return
 	}
 	put := sharedoors.Put{Doors: []sharedoors.Definition{}}
@@ -831,12 +831,12 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		s.log.Infof("doors of client %s: %v", clientID, err)
+		s.log.Infof("tunnels between devices of client %s: %v", clientID, err)
 		return
 	}
 	var pr sharedoors.PutReply
 	if err := json.Unmarshal(reply, &pr); err != nil {
-		s.log.Infof("doors of client %s: its answer to %s can't be read: %v", clientID, sharedoors.PutRequestType, err)
+		s.log.Infof("tunnels between devices of client %s: its answer to %s can't be read: %v", clientID, sharedoors.PutRequestType, err)
 		return
 	}
 	states := make(map[string]sharedoors.Status, len(pr.Doors))
@@ -976,7 +976,7 @@ func (s *Service) recheckChanged(ctx context.Context, doorID string) map[string]
 			c.end()
 		}
 	}
-	s.log.Errorf("door %s: it was changed and can't be read: its connections were ended", doorID)
+	s.log.Errorf("tunnel between devices %s: it was changed and can't be read: its connections were ended", doorID)
 	return nil
 }
 
@@ -996,7 +996,7 @@ func (s *Service) recheck(ctx context.Context, doorID string) (map[string]struct
 		d, err = s.opts.Devices.Door(ctx, doorID)
 	}
 	if err != nil {
-		s.log.Errorf("door %s: reading it failed: %v", doorID, err)
+		s.log.Errorf("tunnel between devices %s: reading it failed: %v", doorID, err)
 		return nil, err
 	}
 	entries := map[string]struct{}{}

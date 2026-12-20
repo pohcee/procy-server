@@ -124,9 +124,10 @@ organization has public ports at all:
 Every member sees the setting. Only administrators can change it.
 
 **Organizations that existed before the setting came keep Open to everyone** until an administrator changes it. New
-organizations start with Open to everyone too, for now: web pages of devices still need a public port or
-`procy forward`, until they can be opened through a sign-in. While ports are on, the page suggests turning them off,
-and says so when nobody has opened a public port in the last 30 days.
+organizations start with **Off**: people connect through a sign-in. The web page of a device, such as a router's
+admin page, opens with `procy forward` on your computer, and a UDP port still needs a public port, so for those an
+administrator turns ports on. While ports are on, the page suggests turning them off, and says so when nobody has
+opened a public port in the last 30 days.
 
 The setting covers every way a port opens: the tunnel form, the API, `procy tunnel`, saved tunnels, a changed IP list,
 the tunnels a device opens itself (its `remotes`), and the tunnels it gets back when it reconnects. It is checked on

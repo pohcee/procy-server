@@ -138,32 +138,44 @@ func checkWhatOldDevicesDo(t *testing.T, p pair, oldServer string) {
 	})
 }
 
-// doorsServerConf turns local doors on in this tree's rportd: the released client must not notice.
-const doorsServerConf = `
-[doors]
-  enabled = true
-`
+// hasDoors says whether a released version has tunnels between devices ([doors], off unless the file has enabled =
+// true), which came with 0.33.0.
+func hasDoors(version string) bool { return atLeast(version, 33) }
 
-// A released client against this tree's server with [doors] enabled: everything as before, people's connections
+// doorsByDefault says whether a released server has them without a setting, and a released client with its lines alone.
+func doorsByDefault(version string) bool { return atLeast(version, 34) }
+
+// A released client against this tree's server without a [doors] section, so with doors on: everything as before, people's connections
 // reach it plain over the channel it knows (encrypted to the device when it has procy-connect already), and nothing
 // of doors is ever sent to it.
 func TestReleasedClientWithNewServer(t *testing.T) {
 	old := oldDir(t)
 	root := helpers.FindProjectRoot(t)
 	newServer := helpers.Build(t, filepath.Join(root, "cmd/rportd"))
-	p := pair{helpers.StartPairWith(t, newServer, filepath.Join(old, "rport"), helpers.PairOptions{ServerConf: doorsServerConf})}
+	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
+	needsUpdate := "needs_update"
+	if hasDoors(oldVersion(t, old)) {
+		needsUpdate = "not_configured" // new enough, but its file has no doors
+	}
 
 	t.Run("doors with the released client as entry and as exit", func(t *testing.T) {
 		newClient := p.NewClient(helpers.Build(t, filepath.Join(root, "cmd/rport")), "doors-new-client")
-		newClient.Configure("\n[doors]\n  enabled = true\n")
-		newClient.Start()
 		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 		target := "127.0.0.1:" + strconv.Itoa(p.Echo)
+		releasedKey := personKey
+		if hasDoors(oldVersion(t, old)) {
+			released := p.NewClient(filepath.Join(old, "rport"), p.ClientID)
+			released.Data = p.ClientData // only to print its key
+			released.Configure("")
+			releasedKey = released.DeviceKey()
+		}
+		newClient.Configure(doorLines(listen, target, releasedKey))
+		newClient.Start()
 		rejectedBefore := p.ClientLogged("Rejecting stream") + p.ClientLogged("Unsupported protocol")
 		streamsBefore := p.ClientLogged("handling connect stream")
 		for _, tc := range []struct{ entry, exit, want string }{
-			{p.ClientID, newClient.ID, "entry_needs_update"},
-			{newClient.ID, p.ClientID, "exit_needs_update"},
+			{p.ClientID, newClient.ID, "entry_" + needsUpdate},
+			{newClient.ID, p.ClientID, "exit_" + needsUpdate},
 		} {
 			var d struct {
 				ID     string `json:"id"`
@@ -244,17 +256,18 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	t.Run("connect: a plain connection's half-close", func(t *testing.T) { p.PlainHalfClose(t) })
 }
 
-// This tree's client with [doors] enabled against a released server: everything as before; the client has its key,
-// is never sent procy-connect by a server from before it, doesn't listen for its door, says why once, and opens
-// no door channel.
+// This tree's client with a [[doors.entry]] in its file, which turns doors on, against a released server: everything as before; the client has its key,
+// is never sent procy-connect by a server from before it, and while the server has no doors, doesn't listen for its
+// door, says why once, and opens no door channel. 0.33.0 has them only when turned on (TestDoorsWithReleased). A later
+// server has them by default: there the client waits for its door to be created, so nothing listens either.
 func TestNewClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
 	listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 	p := pair{helpers.StartPairWith(t, filepath.Join(old, "rportd"), newClient, helpers.PairOptions{
 		ClientConf: func(p *helpers.Pair) string {
-			return fmt.Sprintf("\n[doors]\n  enabled = true\n  [[doors.entry]]\n    listen = %q\n    target = '127.0.0.1:%d'\n"+
-				"    exit_key = %q\n", listen, p.Echo, personKey)
+			return fmt.Sprintf("\n[[doors.entry]]\n  listen = %q\n  target = '127.0.0.1:%d'\n"+
+				"  exit_key = %q\n", listen, p.Echo, personKey)
 		},
 	})}
 
@@ -266,7 +279,11 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 			_ = c.Close()
 		}
 		assert.Error(t, err, "nothing listens on the door's address")
-		assert.Equal(t, 1, p.ClientLogged("Local doors: the server doesn't support them"))
+		wantLogged := 1
+		if doorsByDefault(oldVersion(t, old)) {
+			wantLogged = 0
+		}
+		assert.Equal(t, wantLogged, p.ClientLogged("Tunnels between devices: the server doesn't support them"))
 		assert.Zero(t, p.ClientLogged("procy-door"))
 		b, _ := os.ReadFile(p.ServerLog())
 		assert.NotContains(t, string(b), "procy-door")
@@ -283,6 +300,66 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 		}
 		assert.Equal(t, http.StatusNotFound, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre), "the released server has no connect route")
 	})
+}
+
+// doorLines are the lines of a device that is the entry and the exit of tunnels to target; they end in a newline.
+func doorLines(listen, target, otherKey string) string {
+	return fmt.Sprintf("\n[[doors.entry]]\n  listen = %q\n  target = %q\n  exit_key = %q\n[[doors.exit]]\n  target = %q\n"+
+		"  entry_keys = [%q]\n", listen, target, otherKey, target, otherKey)
+}
+
+// doorsOn is the section that 0.33.0 needs in rportd.conf and in rport.conf.
+const doorsOn = "\n[doors]\n  enabled = true\n"
+
+// From 0.33.0 on, tunnels between devices work in both directions between a released client, with the [doors] section
+// it needs, and this tree's client, which has only the lines: through this tree's server without a [doors] section,
+// and through the released server with them turned on.
+func TestDoorsWithReleased(t *testing.T) {
+	old := oldDir(t)
+	if !hasDoors(oldVersion(t, old)) {
+		t.Skip("the released version has no tunnels between devices")
+	}
+	root := helpers.FindProjectRoot(t)
+	newClient, oldClient := helpers.Build(t, filepath.Join(root, "cmd/rport")), filepath.Join(old, "rport")
+	t.Run("this tree's server", func(t *testing.T) {
+		checkDoors(t, helpers.StartPair(t, helpers.Build(t, filepath.Join(root, "cmd/rportd")), oldClient), oldClient, newClient)
+	})
+	t.Run("the released server", func(t *testing.T) {
+		checkDoors(t, helpers.StartPairWith(t, filepath.Join(old, "rportd"), newClient, helpers.PairOptions{ServerConf: doorsOn}),
+			oldClient, newClient)
+	})
+}
+
+// checkDoors sends bytes through a tunnel from a released to a current client of p's server, and through one back.
+func checkDoors(t *testing.T, p *helpers.Pair, oldClient, newClient string) {
+	released, current := p.NewClient(oldClient, "doors-released"), p.NewClient(newClient, "doors-current")
+	released.Configure("")
+	current.Configure("")
+	releasedKey, currentKey := released.DeviceKey(), current.DeviceKey()
+	target := "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
+	toCurrent, toReleased := helpers.FreePort(t), helpers.FreePort(t)
+	listen := func(port int) string { return "127.0.0.1:" + strconv.Itoa(port) }
+	released.Configure(doorsOn + doorLines(listen(toCurrent), target, currentKey))
+	current.Configure(doorLines(listen(toReleased), target, releasedKey))
+	released.Start()
+	current.Start()
+	for _, tc := range []struct {
+		entry, exit string
+		port        int
+	}{{released.ID, current.ID, toCurrent}, {current.ID, released.ID, toReleased}} {
+		var d struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		require.Equal(t, http.StatusCreated, p.PostJSON("/doors", map[string]any{
+			"name": tc.entry, "entry_client_id": tc.entry, "listen": listen(tc.port),
+			"sources": []string{"127.0.0.0/8"}, "exit_client_id": tc.exit, "target": target,
+		}, &d))
+		p.WaitFor("the tunnel from "+tc.entry, 30*time.Second, func() bool {
+			return p.Get("/doors/"+d.ID, &d) == http.StatusOK && d.Status == "listening"
+		})
+		helpers.EchoThrough(t, tc.port)
+	}
 }
 
 // This tree's client refusing both ([connections]) against a released server; commands still work. A server from

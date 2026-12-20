@@ -125,7 +125,7 @@ type Server struct {
 	activity *tunnelactivity.Recorder
 	// activityStore is tunnel_activity.db when the server opened it (standalone)
 	activityStore *tunnelactivity.SQLiteStore
-	// doors serves local doors ([doors] enabled); nil: off
+	// doors serves tunnels between devices ([doors] enabled); nil: off
 	doors *doors.Service
 	// peerDoors is doors as other nodes of the cluster call it; nil: off, or no client listener
 	peerDoors doors.Node

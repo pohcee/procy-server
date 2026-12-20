@@ -100,8 +100,8 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	ctx = tenant.WithID(ctx, o.Tenant)
 	d, err := s.opts.Devices.Door(ctx, o.DoorID)
 	if err != nil {
-		s.log.Errorf("door %s: reading it failed: %v", o.DoorID, err)
-		return nil, fmt.Errorf("%w: the exit's node couldn't read the door", ErrRefused)
+		s.log.Errorf("tunnel between devices %s: reading it failed: %v", o.DoorID, err)
+		return nil, fmt.Errorf("%w: the exit's node couldn't read the tunnel", ErrRefused)
 	}
 	source, _ := netip.ParseAddr(o.SourceIP)
 	source = source.Unmap()
@@ -110,9 +110,9 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	}
 	c := &doorConn{entryID: o.EntryClientID, exitID: d.ExitClientID, listen: d.Listen, target: d.Target, source: source}
 	if !c.allowedBy(d) {
-		s.log.Infof("door %s: refused for another node: the door doesn't allow entry client %s with source %s",
+		s.log.Infof("tunnel between devices %s: refused for another node: it doesn't allow entry client %s with source %s",
 			o.DoorID, o.EntryClientID, source)
-		return nil, fmt.Errorf("%w: no such door, it is off, or it doesn't allow this entry and source", ErrRefused)
+		return nil, fmt.Errorf("%w: no such tunnel, it is off, or it doesn't allow this entry and source", ErrRefused)
 	}
 	d.TenantID = o.Tenant
 
@@ -124,7 +124,7 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	s.serve(dk, c)
 	if !s.stillAllowed(ctx, o.Tenant, d.ID, c) {
 		s.unserve(dk, c)
-		return nil, fmt.Errorf("%w: the door changed, or the exit's node couldn't read it", ErrRefused)
+		return nil, fmt.Errorf("%w: the tunnel changed, or the exit's node couldn't read it", ErrRefused)
 	}
 	go func() { // a change during the setup ends it
 		select {
@@ -207,7 +207,7 @@ func (s *Service) StatesHere(ctx context.Context, ids []string) map[string]Entry
 		if !ok { // not synced yet, or off
 			d, err := s.opts.Devices.Door(ctx, id)
 			if err != nil {
-				s.log.Errorf("door %s: reading it failed: %v", id, err)
+				s.log.Errorf("tunnel between devices %s: reading it failed: %v", id, err)
 				if ctx.Err() != nil {
 					return out
 				}

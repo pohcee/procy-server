@@ -1,6 +1,6 @@
 package importer
 
-// Local doors (clients.db).
+// Tunnels between devices (clients.db).
 
 var doorCols = []col{
 	c("id", kText), c("name", kText), c("entry_client_id", kText), c("listen", kText), c("sources", kText), c("exit_client_id", kText),
@@ -51,10 +51,10 @@ func (im *importer) writeDoors(w *writer) error {
 		return err
 	}
 	if orphans > 0 {
-		im.rep.warnf("local doors: %d of devices that don't exist, not imported", orphans)
+		im.rep.warnf("tunnels between devices: %d of devices that don't exist, not imported", orphans)
 	}
 	if taken > 0 {
-		im.rep.warnf("local doors: %d whose address on the entry device another door of the target has, not imported", taken)
+		im.rep.warnf("tunnels between devices: %d whose address on the entry device another one of the target has, not imported", taken)
 	}
 	return nil
 }

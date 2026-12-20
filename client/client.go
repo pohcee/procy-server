@@ -134,11 +134,11 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
 	client.loadDeviceKey()
 	if config.Doors.Error != "" {
-		client.Errorf("Local doors are off: the [doors] settings can't be used: %s. Everything else works as usual. "+
+		client.Errorf("Tunnels between devices are off: the [doors] settings can't be used: %s. Everything else works as usual. "+
 			"Correct them and restart rport.", config.Doors.Error)
 	}
 	if config.Doors.Enabled && client.deviceKey.Fingerprint() == "" {
-		client.Errorf("Local doors are off: this device's key %s can't be used. Each door's other site pins this "+
+		client.Errorf("Tunnels between devices are off: this device's key %s can't be used. The other device of each pins this "+
 			"key, so rport never makes a new one by itself.", DeviceKeyPath(config.Client.DataDir))
 	}
 	if config.Doors.Enabled {
@@ -783,7 +783,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 func (c *Client) putDoors(conn ssh.Conn, payload []byte) (*doors.PutReply, error) {
 	var req doors.Put
 	if err := json.Unmarshal(payload, &req); err != nil {
-		return nil, fmt.Errorf("can't read the doors: %w", err)
+		return nil, fmt.Errorf("can't read the tunnels between devices: %w", err)
 	}
 	reply, err := c.doors.PutOn(conn, req)
 	if err != nil {
@@ -885,7 +885,7 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			// A door's connection to this client as its exit: its data is never an address either. Doors are not
 			// affected by accept_from_server (share/doors/PROTOCOL.md), so this comes before that check.
 			if c.doors == nil {
-				_ = ch.Reject(ssh.UnknownChannelType, "local doors are off on this client")
+				_ = ch.Reject(ssh.UnknownChannelType, "tunnels between devices are off on this client")
 				continue
 			}
 			go c.doors.HandleExit(ch)
