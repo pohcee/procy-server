@@ -276,7 +276,7 @@ func (s *SSHKeys) SetLastLogin(ctx context.Context, username string, t sshkeys.T
 		return err
 	}
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		ok, err := lockClient(ctx, tx, tid, t.ClientID)
+		ok, err := postgres.LockClient(ctx, tx, tid, t.ClientID)
 		if err != nil || !ok {
 			return err
 		}

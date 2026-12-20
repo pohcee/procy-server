@@ -319,3 +319,22 @@ func TestOperatorTunnelConnectionsPersonAndEncryption(t *testing.T) {
 	assert.Equal(t, []string{"a2"}, connKeys(cs))
 	assert.EqualValues(t, 1, n)
 }
+
+// The sources of local doors are addresses in the organizations' own networks: no signal, and not counted as sources.
+func TestOperatorTunnelsLeaveOutDoorSources(t *testing.T) {
+	o, d := setupTunnels(t)
+	from, to := time.Now().Add(-7*24*time.Hour), time.Now().Add(time.Minute)
+	before, err := o.TunnelSummary(sysCtx(), from, to)
+	require.NoError(t, err)
+	mustExec(t, d.Owner, "UPDATE tunnel_connections SET protocol = 'door' WHERE conn_key = 'b1'")
+	after, err := o.TunnelSummary(sysCtx(), from, to)
+	require.NoError(t, err)
+	assert.Equal(t, before.CrossOrgSignals-1, after.CrossOrgSignals)
+	assert.Equal(t, before.Totals.DistinctSources-1, after.Totals.DistinctSources)
+	assert.Equal(t, before.Totals.Allowed, after.Totals.Allowed)
+	assert.Equal(t, before.Organizations[1].DistinctSources-1, after.Organizations[1].DistinctSources)
+	cs, err := o.TunnelCrossOrg(sysCtx(), time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, cs, 1)
+	assert.Equal(t, "acme", cs[0].Org)
+}

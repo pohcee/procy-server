@@ -1,13 +1,13 @@
 Write-Output "Installing and Uninstalling rport..."
 Write-Output "------------------------------------"
 $ErrorActionPreference = 'Stop'
+. .github/scripts/test/msi-lib.ps1
 
 Get-ChildItem *.msi
-Start-Process msiexec.exe -Wait -ArgumentList '/i rport-client.msi /qn /quiet /log msi-install.log'
+Install-Msi rport-client.msi msi-install.log
 Get-ChildItem *.log
-Get-Content msi-install.log
 
-$files = Get-ChildItem "C:\Program Files\RPort"|Select-Object -Property Name
+$files = Get-ChildItem $InstallDir|Select-Object -Property Name
 
 if (-not($files.name.Contains('rport.example.conf')))
 {
@@ -19,15 +19,47 @@ if (-not($files.name.Contains('rport.exe')))
     Write-Error "rport.exe not installed"
 }
 
-if (-not(get-service 'RPort client'))
+if (-not(Get-Service -Name rport -ErrorAction SilentlyContinue))
 {
-    Write-Output "Service not installed"
+    Write-Error "Service rport not installed"
 }
 
-Start-Process msiexec.exe -Wait -ArgumentList '/x rport-client.msi /qn /quiet /log msi-uninstall.log'
-#Get-Content msi-uninstall.log
+Write-Output "  - procy.exe is installed and in the machine PATH once"
+if (-not($files.name.Contains('procy.exe')))
+{
+    Write-Error "procy.exe not installed"
+}
+Assert-PathEntries 1
+Assert-ProcyInNewShell
 
-if (Test-Path 'C:\Program Files\RPort')
+Write-Output "  - nothing installs or mentions OpenSSH"
+Assert-NoSsh msi-install.log
+
+Uninstall-Msi rport-client.msi msi-uninstall.log
+
+if (Test-Path $InstallDir)
 {
     Write-Error "Folder was not removed after MSI uninstallation"
 }
+Assert-PathEntries 0
+
+Write-Output "  - the MSI over a zip install (pairing installer): one PATH entry, procy.exe found"
+$functions = Get-Content -Raw server/pairing/templates/windows/functions.ps1
+$begin = $functions.IndexOf('# BEGIN procy helpers')
+. ([scriptblock]::Create($functions.Substring($begin, $functions.IndexOf('# END procy helpers') - $begin)))
+$zipDir = "$env:ProgramFiles\rport"
+New-Item -ItemType Directory $zipDir | Out-Null
+Copy-Item rport.exe, procy.exe, rport.example.conf $zipDir
+$null = Add-ProcyPath -Dir $zipDir
+Assert-PathEntries 1
+Install-Msi rport-client.msi msi-install-over-zip.log
+Write-Output "  - entries after msiexec alone: $((Get-PathEntries) -join ' | ')"
+Assert-PathEntries 1
+# what the supervised update does after an MSI; nothing to repair if there is one entry
+$null = Repair-ProcyPath -Dir $zipDir
+Assert-PathEntries 1
+Assert-ProcyInNewShell
+Uninstall-Msi rport-client.msi msi-uninstall-over-zip.log
+Assert-PathEntries 0
+Remove-Item $zipDir -Recurse -Force -ErrorAction SilentlyContinue
+Write-Output "  - all good"

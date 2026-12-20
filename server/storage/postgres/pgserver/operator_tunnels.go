@@ -44,14 +44,17 @@ type tunnelConnRow struct {
 }
 
 func (r tunnelConnRow) connection() operator.TunnelConnection {
-	familiar := r.SourceFamiliar
+	familiar := &r.SourceFamiliar
+	if r.Protocol == string(tunnelactivity.ProtocolDoor) { // an address in the organization's own network
+		familiar = nil
+	}
 	return operator.TunnelConnection{Org: r.Org, OrgName: r.OrgName, Row: tunnelactivity.Row{ID: r.Key,
 		ClientID: r.ClientID, ClientName: r.ClientName, TunnelID: r.TunnelID, NodeID: r.NodeID,
 		Protocol: tunnelactivity.Protocol(r.Protocol), Scheme: r.Scheme, LocalPort: r.LocalPort, Remote: r.Remote,
 		SourceIP: r.SourceIP, SourcePort: r.SourcePort, Status: tunnelactivity.Status(r.Status), Reason: r.Reason,
 		Attempts: r.Attempts, StartedAt: r.StartedAt.UTC(), EndedAt: utc(r.EndedAt),
 		State: tunnelactivity.State(r.State), BytesToDevice: r.BytesToDevice, BytesToUser: r.BytesToUser,
-		SourceFamiliar: &familiar, Username: r.Username, Encryption: r.Encryption}}
+		SourceFamiliar: familiar, Username: r.Username, Encryption: r.Encryption}}
 }
 
 // nullable is s as a function argument: NULL when empty (doesn't filter).

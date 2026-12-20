@@ -133,6 +133,10 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
 	client.loadDeviceKey()
+	if config.Doors.Error != "" {
+		client.Errorf("Local doors are off: the [doors] settings can't be used: %s. Everything else works as usual. "+
+			"Correct them and restart rport.", config.Doors.Error)
+	}
 	if config.Doors.Enabled && client.deviceKey.Fingerprint() == "" {
 		client.Errorf("Local doors are off: this device's key %s can't be used. Each door's other site pins this "+
 			"key, so rport never makes a new one by itself.", DeviceKeyPath(config.Client.DataDir))

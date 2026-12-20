@@ -1,0 +1,2 @@
+# The released MSI the upgrade test starts from: version and SHA-256 of rport_<version>_windows_x86_64.msi
+0.30.3 3e2277be243b4d528966bf49bb44c82d07af9b4a69998e5703385a8728bb1680

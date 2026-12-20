@@ -53,10 +53,17 @@ func oldVersion(t *testing.T, dir string) string {
 }
 
 // connects says whether a released version has connections step 1 (procy-connect), which came with 0.31.0.
-func connects(version string) bool {
+func connects(version string) bool { return atLeast(version, 31) }
+
+// knowsRefusals says whether a released version knows what a device refuses (connections step 2), which came with
+// 0.32.0: its server then refuses by itself and asks the device nothing.
+func knowsRefusals(version string) bool { return atLeast(version, 32) }
+
+// atLeast says whether version is 0.MINOR or later.
+func atLeast(version string, minMinor int) bool {
 	var major, minor int
 	_, err := fmt.Sscanf(version, "%d.%d.", &major, &minor)
-	return err == nil && (major > 0 || minor >= 31)
+	return err == nil && (major > 0 || minor >= minMinor)
 }
 
 // job runs a command or script and returns its stdout.
@@ -278,8 +285,9 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 	})
 }
 
-// This tree's client refusing both ([connections]) against a released server, which knows nothing of it: the
-// device itself rejects the server's channels with the prefix, and commands still work.
+// This tree's client refusing both ([connections]) against a released server; commands still work. A server from
+// before 0.32.0 knows nothing of it: the device itself rejects the server's channels with the prefix. A newer one
+// refuses by itself, and nothing reaches the device.
 func TestNewRefusingClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
@@ -292,6 +300,22 @@ func TestNewRefusingClientWithReleasedServer(t *testing.T) {
 	t.Run("its own remote is ignored", func(t *testing.T) {
 		assert.Equal(t, 1, p.ClientLogged("remotes are ignored: [connections] accept_from_server = false"))
 	})
+	if knowsRefusals(oldVersion(t, old)) {
+		t.Run("the server refuses by itself", func(t *testing.T) {
+			tunnel := "/clients/" + p.ClientID + "/tunnels?remote=" + url.QueryEscape("127.0.0.1:"+strconv.Itoa(p.TunnelEcho))
+			assert.Equal(t, http.StatusConflict, p.Do(http.MethodPut, tunnel, nil, "", nil))
+			assert.Equal(t, http.StatusForbidden, p.Get("/connect?client_id="+p.ClientID+"&port=22", nil))
+			q := "client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward"
+			for _, query := range []string{q + "&key=" + url.QueryEscape(personKey), q} {
+				a := helpers.ReadAnswer(t, p.ConnectWS(query))
+				assert.Equal(t, false, a["ok"], a)
+				assert.Equal(t, "device_refuses", a["code"], a)
+			}
+			assert.Zero(t, p.ClientLogged("not allowed: [connections]"), "no tunnel was asked of the device")
+			assert.Zero(t, p.ClientLogged("Rejecting a "), "no channel reached the device")
+		})
+		return
+	}
 	t.Run("a tunnel through the API is not allowed by the device", func(t *testing.T) {
 		code := p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+url.QueryEscape("127.0.0.1:"+strconv.Itoa(p.TunnelEcho)), nil, "", nil)
 		assert.NotEqual(t, http.StatusOK, code)

@@ -768,13 +768,14 @@ IF %ERRORLEVEL% EQU 0 (
     EXIT /B 1
 )
 echo Removing rport now
-ping -n 5 127.0.0.1 > null
+ping -n 5 127.0.0.1 > NUL
 sc stop rport
 "%PROGRAMFILES%"\rport\rport.exe --service uninstall -c "%PROGRAMFILES%"\rport\rport.conf
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(''SYSTEM\CurrentControlSet\Control\Session Manager\Environment'', $true); $d = $env:ProgramFiles + ''\rport''; $p = [string]$k.GetValue(''Path'', '''', ''DoNotExpandEnvironmentNames''); $n = @($p -split '';'' | Where-Object { $_ -and $_.Trim().TrimEnd(''\'') -ine $d }) -join '';''; if ($n -and $n -cne $p) { $k.SetValue(''Path'', $n, ''ExpandString'') }"
 cd C:\
 rmdir /S /Q "%PROGRAMFILES%"\rport\
 echo RPort removed
-ping -n 2 127.0.0.1 > null
+ping -n 2 127.0.0.1 > NUL
 '
     Write-Output "* Uninstaller created in $( $installDir )\uninstall.bat."
 }
@@ -892,3 +893,242 @@ function Set-ClientServers
     }
     $out.ToArray()
 }
+
+# BEGIN procy helpers (the same in functions.ps1 and update_supervisor.ps1; a test keeps them equal)
+# procy.exe, the Procy command, lives beside rport.exe; the install folder is in the machine PATH once.
+# procy.json records the pairing URL and the procy.exe put there; it never holds a credential.
+
+# The Path with Entry appended unless it is in it already (case, a trailing \ and %VARIABLES% don't matter).
+function Join-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    foreach ($p in ($Path -split ';'))
+    {
+        $p = $p.Trim()
+        if ($p -and (($p.TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($p).TrimEnd('\') -ieq $want)))
+        {
+            return $Path
+        }
+    }
+    return ((@($Path.TrimEnd(';'), $Entry) | Where-Object { $_ }) -join ';')
+}
+
+# The Path without Entry.
+function Remove-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    $kept = @($Path -split ';' | Where-Object {
+        $_ -and -not (($_.Trim().TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') -ieq $want))
+    })
+    return ($kept -join ';')
+}
+
+# The Path with only the last of several entries for Entry. An MSI over a zip install adds its own spelling of the
+# folder at the end, and takes exactly that one away on uninstall.
+function Select-LastPathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    $kept = @()
+    $found = $false
+    $parts = @($Path -split ';')
+    for ($i = $parts.Count - 1; $i -ge 0; $i--)
+    {
+        $p = $parts[$i].Trim()
+        if ($p -and (($p.TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($p).TrimEnd('\') -ieq $want)))
+        {
+            if ($found)
+            {
+                continue
+            }
+            $found = $true
+        }
+        $kept = @($parts[$i]) + $kept
+    }
+    return ($kept -join ';')
+}
+
+# Change the machine Path (kept unexpanded: its %VARIABLES% stay). True if it changed.
+function Update-MachinePath
+{
+    param([scriptblock]$Change)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try
+    {
+        $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $new = & $Change $path
+        if ($new -ceq $path)
+        {
+            return $false
+        }
+        $key.SetValue('Path', $new, 'ExpandString')
+    }
+    finally
+    {
+        $key.Close()
+    }
+    # Setting a machine variable tells running programs that the environment changed.
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', '1', 'Machine')
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', $null, 'Machine')
+    return $true
+}
+
+# Spelled as the MSI spells it ("...\RPort\"), so that an MSI installed over a zip install finds its entry there.
+function Add-ProcyPath
+{
+    param([string]$Dir)
+    $entry = $Dir -replace '\\rport\\?$', '\RPort\'
+    return (Update-MachinePath { param($p) Join-PathEntry -Path $p -Entry $entry })
+}
+
+function Repair-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Select-LastPathEntry -Path $p -Entry $Dir })
+}
+
+# True if the folder is in the machine Path.
+function Test-ProcyPath
+{
+    param([string]$Dir)
+    $path = [string][Environment]::GetEnvironmentVariable('Path', 'Machine')
+    return ((Join-PathEntry -Path $path -Entry $Dir) -ceq $path)
+}
+
+function Remove-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Remove-PathEntry -Path $p -Entry $Dir })
+}
+
+# Put Source at Dest. A procy.exe in use (for example "procy service logs -f") can't be replaced but can be
+# renamed: it is moved aside and deleted next time. If anything fails, Dest is what it was.
+function Install-ProcyExe
+{
+    param([string]$Source, [string]$Dest)
+    $dir = Split-Path -Parent $Dest
+    Get-ChildItem -LiteralPath $dir -Filter 'procy-old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $new = Join-Path $dir 'procy.new'
+    $aside = Join-Path $dir ('procy-old-' + [Guid]::NewGuid() + '.exe')
+    try
+    {
+        Copy-Item -LiteralPath $Source -Destination $new -Force -ErrorAction Stop
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $new -ErrorAction Stop).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $Source -ErrorAction Stop).Hash)
+        {
+            throw "the copy of $Source is damaged"
+        }
+        if (Test-Path -LiteralPath $Dest)
+        {
+            Move-Item -LiteralPath $Dest -Destination $aside -ErrorAction Stop
+        }
+        try
+        {
+            Move-Item -LiteralPath $new -Destination $Dest -ErrorAction Stop
+        }
+        catch
+        {
+            if ((Test-Path -LiteralPath $aside) -and -not (Test-Path -LiteralPath $Dest))
+            {
+                Move-Item -LiteralPath $aside -Destination $Dest
+            }
+            throw
+        }
+    }
+    finally
+    {
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $Dest)
+        {
+            Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# Remove procy.exe, or move it aside if it is in use.
+function Remove-ProcyExe
+{
+    param([string]$Path)
+    try
+    {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch
+    {
+        Move-Item -LiteralPath $Path -Destination (Join-Path (Split-Path -Parent $Path) ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+    }
+}
+
+# procy.json: SYSTEM and Administrators write, Users read.
+function Write-ProcyJson
+{
+    param([string]$Path, [string]$PairingUrl, [string]$ProcyBin, [string]$WrittenBy)
+    $sha = ''
+    if ($ProcyBin -and (Test-Path -LiteralPath $ProcyBin))
+    {
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $ProcyBin).Hash.ToLowerInvariant()
+    }
+    else
+    {
+        $ProcyBin = ''
+    }
+    $o = [ordered]@{ v = 1; pairing_url = [string]$PairingUrl; procy_bin = $ProcyBin; procy_sha256 = $sha; written_by = $WrittenBy }
+    $tmp = "$Path.tmp"
+    [IO.File]::WriteAllText($tmp, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding $False))
+    $acl = New-Object System.Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544')
+    {
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
+    }
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'Allow')))
+    Set-Acl -LiteralPath $tmp -AclObject $acl
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+# The version procy.exe prints, '' if it doesn't.
+function Get-ProcyVersion
+{
+    param([string]$Path)
+    try
+    {
+        $out = (& $Path version 2>$null) -join ' '
+        if ($out -match '\d+\.\d+\.\d+[0-9A-Za-z.+~-]*')
+        {
+            return $Matches[0]
+        }
+    }
+    catch
+    {
+    }
+    return ''
+}
+
+# After a rollback of the client: make procy.exe at Dest what it was before. WasThere without a Backup means the
+# backup failed: leave what is there. Returns what was done, '' for nothing.
+function Restore-ProcyExe
+{
+    param([string]$Dest, [bool]$WasThere, [string]$Backup)
+    if ($WasThere)
+    {
+        if (-not (Test-Path -LiteralPath $Backup))
+        {
+            return ''
+        }
+        if ((Test-Path -LiteralPath $Dest) -and
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $Dest).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $Backup).Hash)
+        {
+            return ''
+        }
+        Install-ProcyExe -Source $Backup -Dest $Dest
+        return 'procy.exe restored'
+    }
+    if (-not (Test-Path -LiteralPath $Dest))
+    {
+        return ''
+    }
+    Remove-ProcyExe -Path $Dest
+    return "procy.exe removed: it wasn't there before the update"
+}
+# END procy helpers

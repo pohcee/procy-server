@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1565,6 +1566,9 @@ func (s *ClientServiceProvider) cleanupAfterAutoClose(c *clientdata.Client, t *c
 func (s *ClientServiceProvider) TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
 	unlock := s.lockTunnels(c)
 	defer unlock()
+	if !slices.Contains(c.GetTunnels(), t) {
+		return clienttunnel.ErrNotFound // closed by another caller since t was looked up, which audits it
+	}
 	return s.terminateTunnel(ctx, c, t, force)
 }
 

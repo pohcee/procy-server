@@ -328,3 +328,26 @@ func TestListPersonAndEncryption(t *testing.T) {
 	assert.EqualValues(t, 1, n)
 	assert.Equal(t, []string{"k1"}, keys(es))
 }
+
+// The source of a connection through a local door is an address in the organization's own network: it is neither familiar
+// nor unfamiliar.
+func TestDoorSourcesArentUnfamiliar(t *testing.T) {
+	d := setup(t)
+	store := pgta.New(d.App)
+	before, err := store.Summary(ctxA(), ago(24*time.Hour))
+	require.NoError(t, err)
+	insert(t, d, conn{tenant: "a", key: "door-1", node: "n1", client: "c1", tunnel: "d", source: "192.0.2.31", status: "allowed", started: ago(time.Minute)})
+	after, err := store.Summary(ctxA(), ago(24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, *before.UnfamiliarSources+1, *after.UnfamiliarSources, "as a tunnel's it counts")
+	mustExec(t, d.Owner, "UPDATE tunnel_connections SET protocol = 'door' WHERE conn_key = 'door-1'")
+	after, err = store.Summary(ctxA(), ago(24*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, *before.UnfamiliarSources, *after.UnfamiliarSources)
+	assert.Equal(t, before.Allowed+1, after.Allowed)
+	list, _, err := store.List(ctxA(), ta.Filter{})
+	require.NoError(t, err)
+	for _, e := range list {
+		assert.Equal(t, e.Key != "door-1", e.SourceFamiliar != nil, e.Key)
+	}
+}

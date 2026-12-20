@@ -63,7 +63,10 @@ func (c *peerCerts) files(t *testing.T, node string, roles ...peer.Role) (certFi
 	t.Helper()
 	cert, key, err := peer.IssueNodeCert(c.caCert, c.caKey, peer.NodeCertRequest{TrustDomain: peerTD, NodeID: node, Roles: roles, Validity: time.Hour})
 	require.NoError(t, err)
-	name := filepath.Join(c.dir, fmt.Sprintf("%s-%d", node, len(roles)))
+	name := filepath.Join(c.dir, node) // an api and a device process may have the same node ID
+	for _, r := range roles {
+		name += "-" + string(r)
+	}
 	require.NoError(t, os.WriteFile(name+".crt", cert, 0o600))
 	require.NoError(t, os.WriteFile(name+".key", key, 0o600))
 	return name + ".crt", name + ".key"

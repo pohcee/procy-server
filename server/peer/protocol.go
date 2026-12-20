@@ -7,6 +7,7 @@ import (
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/comm"
 	errors3 "github.com/pohcee/procy-server/share/errors"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -138,7 +139,12 @@ const (
 	// kindDeviceRefuses is dispatch.ErrDeviceRefuses; its message says what the device refuses
 	// (clienttunnel.RefusedWhat). A node before it reads it as kindOther.
 	kindDeviceRefuses = "device_refuses"
-	kindOther         = "other"
+	// of pathDoor, for doors.ErrExitOffline, ErrExitOld, ErrExitNotReady and ErrRefused
+	kindExitOffline  = "exit_offline"
+	kindExitOld      = "exit_old"
+	kindExitNotReady = "exit_not_ready"
+	kindExitRefused  = "exit_refused"
+	kindOther        = "other"
 )
 
 func toWire(err error) *wireError {
@@ -148,6 +154,14 @@ func toWire(err error) *wireError {
 	var ce *comm.ClientError
 	var ae errors2.APIError
 	switch {
+	case errors.Is(err, doors.ErrExitOffline):
+		return &wireError{Kind: kindExitOffline, Message: err.Error()}
+	case errors.Is(err, doors.ErrExitOld):
+		return &wireError{Kind: kindExitOld, Message: err.Error()}
+	case errors.Is(err, doors.ErrExitNotReady):
+		return &wireError{Kind: kindExitNotReady, Message: err.Error()}
+	case errors.Is(err, doors.ErrRefused):
+		return &wireError{Kind: kindExitRefused, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrClientNotConnected):
 		return &wireError{Kind: kindNotConnected, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTunnelNotFound):
@@ -176,6 +190,14 @@ func (w *wireError) err() error {
 		return nil
 	}
 	switch w.Kind {
+	case kindExitOffline:
+		return doors.ErrExitOffline
+	case kindExitOld:
+		return doors.ErrExitOld
+	case kindExitNotReady:
+		return doors.ErrExitNotReady
+	case kindExitRefused:
+		return doors.ErrRefused
 	case kindNotConnected:
 		return dispatch.ErrClientNotConnected
 	case kindTunnelNotFound:

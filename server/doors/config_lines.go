@@ -11,7 +11,7 @@ const unknownKey = "SHA256:…"
 
 // ConfigLines returns the TOML each site adds to its device's rport.conf for d, under [doors] with enabled = true:
 // a [[doors.entry]] for the entry, with the door's sources, and a [[doors.exit]] for the exit, with the other
-// device's key when it is known.
+// device's key. While that key isn't known, every line is a comment: a placeholder for the key isn't a valid setting.
 // The values are normalized addresses and fingerprints, quoted as TOML literal strings.
 func ConfigLines(d Door, entry, exit ClientView) (entryTOML, exitTOML string) {
 	var e strings.Builder
@@ -41,7 +41,19 @@ func ConfigLines(d Door, entry, exit ClientView) (entryTOML, exitTOML string) {
 	if entry.DeviceKey == "" {
 		fmt.Fprintf(&x, "  # the entry's key: run rport --print-device-key on %s\n", commentText(entry.Name))
 	}
-	return e.String(), x.String()
+	entryTOML, exitTOML = e.String(), x.String()
+	if exit.DeviceKey == "" {
+		entryTOML = commented(entryTOML)
+	}
+	if entry.DeviceKey == "" {
+		exitTOML = commented(exitTOML)
+	}
+	return entryTOML, exitTOML
+}
+
+// commented is lines with each one a comment.
+func commented(lines string) string {
+	return "#" + strings.ReplaceAll(strings.TrimSuffix(lines, "\n"), "\n", "\n#") + "\n"
 }
 
 func keyOr(fp string) string {

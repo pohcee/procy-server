@@ -17,6 +17,10 @@ DST_ARCH=${INPUT_ARCH//amd64_v1/amd64}
 DST_ARCH=${DST_ARCH//arm_7/armhf}
 DST_ARCH=${DST_ARCH//arm64_v8.0/arm64}
 DST_ARCH=${DST_ARCH//386_sse2/i386}
+# procy (fetch-procy.sh, run by GoReleaser) of the same target, if procy-cli has a build for it
+PROCY_TARGET=${INPUT_ARCH%%_v*}
+PROCY_TARGET=${PROCY_TARGET%%_sse2}
+PROCY_FILE=./dist-procy/linux_${PROCY_TARGET}/procy
 
 if [ -e ${BIN_FILE} ]; then
     true
@@ -57,6 +61,11 @@ find ${PKG_ROOT} -type f -exec chmod 0644 {} \;
 # Copy files
 #
 cp ${BIN_FILE} ${PKG_ROOT}/usr/bin/rport
+if [ -f "${PROCY_FILE}" ]; then
+    install -m 0755 "${PROCY_FILE}" ${PKG_ROOT}/usr/bin/procy
+else
+    echo "No procy for linux_${PROCY_TARGET}: the package has only rport"
+fi
 cp ./rport.example.conf ${PKG_ROOT}/etc/rport/rport.conf
 cp ./opt/systemd/rport.service ${PKG_ROOT}/usr/lib/systemd/system/rport.service
 

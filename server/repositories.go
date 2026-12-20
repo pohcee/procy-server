@@ -103,7 +103,7 @@ type Repositories struct {
 	Preferences preferences.Store
 	// SSHKeys stores the personal SSH keys of users (clients.db), under the same rule as Credentials.
 	SSHKeys sshkeys.Store
-	// Doors stores the local doors (clients.db, [doors] enabled only), under the same rule as Credentials: a door
+	// Doors stores the local doors (clients.db or Postgres, [doors] enabled only), under the same rule as Credentials: a door
 	// goes away with either of its devices.
 	Doors doors.Store
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.

@@ -91,6 +91,11 @@ What the client does (stream A, `client/doors`):
     entry_keys = ['SHA256:…']
 ```
 
+A mistake in `[doors]` never stops the client, since it may be the only way to reach the device: it runs without doors,
+logs the mistake and reports only `error` in `DoorsConfig`; the door's status is `entry_not_configured` or
+`exit_not_configured` with it. Two `[[doors.exit]]` entries may have one target: the keys of both may use it. The lines
+generated for a device whose counterpart's key isn't known are all comments.
+
 `clientconfig.Config.Doors` (`DoorsConfig`, `DoorEntry`, `DoorExit`) is part of the configuration the client already
 reports; only fingerprints are in it. It is omitted when zero. `ConnectionRequest.DoorsVersion` is `doors.Version`
 (1) when `[doors] enabled = true`, the config is valid, `ConnectVersion >= 1` and the device key is readable; else 0,
@@ -104,9 +109,10 @@ mode doesn't apply to doors either: they use no port on the server.
 ## 4. Server (server/doors)
 
 `Door` (tenant, ID, name, entry client and listen address, sources, exit client and target, enabled, who and when),
-`Store` (the API's, tenant from the context), `DeviceStore` (what a device process reads), `ExitOpener` (local in
-3a, through `/peer/v1/door` in 3b; `ErrExitOffline`, `ErrExitOld`, `ErrRefused`), `Service` (`HandleEntryChannel`,
-`HandleDenials`, `Sync`, `Changed`, `ClientGone`, `Status`). For each entry channel the server parses `EntryOpen`,
+`Store` (the API's, tenant from the context), `DeviceStore` (what a device process reads), `ExitOpener` (the exit
+on this node, or through another node, section 6; `ErrExitOffline`, `ErrExitOld`, `ErrExitNotReady`, `ErrRefused`), `Service`
+(`HandleEntryChannel`, `HandleDenials`, `Sync`, `Changed`, `Recheck`, `ClientGone`, `Statuses`, and for other nodes
+`OpenForPeer`, `ChangedHere`, `StatesHere`). For each entry channel the server parses `EntryOpen`,
 loads the door (enabled, the client's organization, **this** client as its entry), takes it from the door's rate (a
 source that isn't allowed too: beyond the rate it is a `limit`), checks the source and the other limits, opens the
 exit's channel **before** accepting the entry's, relays raw bytes, waits for `procy-door-result` up to the setup
@@ -118,15 +124,71 @@ generated `[[doors.entry]]` lines carry the door's `sources`, so the entry's own
 allow. `ClientGone` (at a client's disconnect) forgets the client's synced doors and last reply; a client's sync lock
 lives only while it is held.
 
-## 5. Activity, metering, peer
+## 5. Activity and metering
 
 A door connection is recorded once by the entry's node: `tunnelactivity.ProtocolDoor` (`door`), client the entry,
 tunnel ID the door ID, local port 0, remote `<target> via <exit name>`, the LAN machine as source, encryption
-`device`, username "", status allowed, failed (code in the reason) or denied (from `door_denials`, with the count).
-Bytes are metered once, for the entry client, as tunnel bytes. In a cluster (3b): `POST /peer/v1/door` (callers with
-the device or api role; the exit's node reads the door again and trusts only the door ID, tenant and source; 404
-from an old node is `ErrExitOld`, "node updating") and `POST /peer/v1/doors/changed` (api role; 404 ignored, the
-5-minute sync catches up).
+`device`, username "", status allowed, failed (code in the reason; below) or denied (from `door_denials`, with the count).
+Bytes are metered once, for the entry client, as tunnel bytes. The exit's node records and meters nothing.
+
+When the exit can't be opened, the reason is `exit_offline`, `exit_refused`, `exit_needs_update` or `exit_not_ready`.
+`exit_needs_update`: the exit client is older than the first release with doors, or its node is. `exit_not_ready`: the
+client is new enough but didn't say at connect that it takes doors, because `[doors]` is off in its `rport.conf` or its
+`device.key` can't be read. A build from source has no usable version: it counts as new enough when it has
+`ConnectVersion >= 1` or reports `[doors] enabled = true`.
+
+## 6. Between the nodes of a cluster (server/peer/doors.go)
+
+The peer listener's mutual TLS and roles (`server/peer`). A process with `[doors]` off has none of these paths and
+makes none of these calls. A node from before them answers 404 to an api process and 403 to a device process (it
+checks the role before the path); both mean the same: it can't do this yet.
+
+| Path | Callers | Request | Answer |
+|---|---|---|---|
+| `POST /peer/v1/door` | device, api | header `Procy-Door`: JSON `tenant`, `door_id`, `entry_client_id`, `connection_id`, `source_ip` | 200 and the stream, or an error with its kind |
+| `POST /peer/v1/doors/changed` | api | JSON `tenant`, `door_id` | 204 at once; the work is done after it |
+| `POST /peer/v1/doors/state` | api | JSON `tenant`, `door_ids` (1 to 500) | `states`: door ID to the entry's last state, only for doors whose entry is connected to this node |
+
+Every other path takes api processes only. A path added later does too, unless it is registered with more roles.
+
+**Opening the exit.** The entry's node opens the exit's channel itself if the exit is connected to it. Otherwise it
+looks up the exit's node and calls `/peer/v1/door` there. The exit's node trusts the names in the request and nothing
+else: it reads the door from its own store and refuses (`exit_refused`) when the door is gone or off, belongs to
+another organization, has another entry client, or doesn't allow the source. Then it opens `procy-door-exit` on the
+exit client that the stored door names, under the same condition as anywhere: only if that client said that it takes
+doors. Errors:
+
+| Kind | Meaning | The entry's node |
+|---|---|---|
+| `exit_offline` | the exit isn't connected to that node | `ErrExitOffline`; also when no live node has it or the node can't be reached |
+| `exit_old` | the exit's client is from before doors | `ErrExitOld` |
+| `exit_not_ready` | the exit's client is new enough, but takes no doors now | `ErrExitNotReady` |
+| `exit_refused` | the check above, or the exit client refused | `ErrRefused` |
+| (404 or 403 without a kind) | the node is from before these calls | `ErrExitOld`, "node updating" in the log |
+
+There is no other way to the exit: when the call fails, the connection fails.
+
+Both nodes read the door once more after they registered the connection and before anything is sent to the exit: a
+change before the registration is seen by that read, and one after it ends the registered connection.
+
+**The stream.** The request's body is entry to exit, the answer's body exit to entry; both carry the two clients' TLS
+records as they are. The end of the request's body is passed to the exit's channel as a half-close. The answer's body
+can't end alone: its end ends the stream. Applications' half-closes work in both directions anyway, because the
+clients carry them inside their TLS (`close_notify`) and end the channel only when both directions are done. When
+the caller goes away, the exit's node closes the exit's channel.
+
+**A change.** The API process tells every live node that holds devices, in parallel and for at most 3 s, not only the
+entry's: the exit's node and the node of a connection that is still open act too. Each node drops what it has cached
+of the door, sends the entry its new list if the entry is connected to it, and ends the connections that the door no
+longer allows. A node that doesn't answer, or answers 404, isn't an error: every minute each node does the same for
+its own devices and its open connections.
+
+**The status.** The API asks each node once for all doors of a request whose entries are there (one more question per
+further 500), for at most 2 s in all. Without an answer the status is `error` with "the server couldn't ask the node of
+the entry device"; nothing is guessed.
+
+**Moving a device** to another organization is refused (409, `device_has_doors`) while a door names it as entry or
+exit. Deleting a device deletes its doors.
 
 ## Claim
 
@@ -156,3 +218,4 @@ Where the plan's interfaces didn't match the code, this file follows the code:
 - SQLite migrations: step 2 (public ports) takes `clients/008_public_ports` and `tunnel_activity/004_port_openers`,
   so doors take **`clients/009_doors`** and **`tunnel_activity/005_door`** (the plan expected 008 and 004).
   Postgres: 2100–2149 as planned (step 2 has 2050–2099).
+- 3b: `ExitOpener.OpenExit` also takes the connection's source address, which the exit's node checks.

@@ -15,6 +15,9 @@ import (
 	"github.com/pohcee/procy-server/share/models"
 )
 
+// ErrNotFound is the error for a tunnel its client doesn't have, or no longer has.
+var ErrNotFound = errors.New("tunnel not found")
+
 type TunnelProtocol interface {
 	Start(ctx context.Context) error
 	Terminate(force bool) error

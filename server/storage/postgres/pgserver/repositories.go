@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/clientauth"
 	"github.com/pohcee/procy-server/server/storage/postgres/clientgroups"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
+	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
 	pglibrary "github.com/pohcee/procy-server/server/storage/postgres/library"
 	pgmonitoring "github.com/pohcee/procy-server/server/storage/postgres/monitoring"
@@ -30,7 +31,7 @@ import (
 // Repositories returns every repository of the server on the Postgres database db, so the server opens no SQLite
 // file. The vault storage serves both the passphrase vault and a managed key provider (ServerOpts.VaultKeys).
 func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
-	return &chserver.Repositories{
+	r := &chserver.Repositories{
 		Clients:       pgclients.New(db, keepDisconnectedClients(cfg)),
 		StoredTunnels: pgstoredtunnels.New(db),
 		ClientGroups:  clientgroups.New(db),
@@ -57,6 +58,10 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		SSHKeys:        remoteaccess.NewSSHKeys(db),
 		Drives:         remoteaccess.NewDrives(db),
 	}
+	if cfg.Doors.Enabled {
+		r.Doors = pgdoors.NewStore(db, cfg.Doors.MaxPerClient)
+	}
+	return r
 }
 
 // keepDisconnectedClients mirrors the server's rule: disconnected clients are kept for the configured duration when

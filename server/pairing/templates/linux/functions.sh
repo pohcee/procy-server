@@ -259,6 +259,10 @@ uninstall() {
   rc-service rport stop >/dev/null 2>&1 || true
   pkill -9 rport >/dev/null 2>&1 || true
   rport --service uninstall >/dev/null 2>&1 || true
+  # procy only if it is ours (procy.json is removed with /etc/rport below)
+  if [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+    rm -f "$PROCY_DEST" && echo " [ DELETED ] File $PROCY_DEST"
+  fi
   FILES="/usr/local/bin/rport
     /usr/local/bin/rport
     /etc/systemd/system/rport.service
@@ -487,7 +491,7 @@ enable_file_reception() {
     echo "File reception enabled."
     FILEREC_CONF="true"
   fi
-  if grep -q '\[file-reception\]' "$CONFIG_FILE"; then
+  if grep -q '^[[:space:]]*\[file-reception\]' "$CONFIG_FILE"; then
     echo "File reception already configured"
   else
     cat <<EOF >>"$CONFIG_FILE"
@@ -596,19 +600,26 @@ toml_set() {
     echo 2>&1 "$TOML_FILE does not exist or is not writable."
     return 1
   fi
-  if grep -q "\[$BLOCK\]" "$TOML_FILE"; then
-    true
-  else
+  # The line that sets the key in this block, else the first one that is a comment, else the block's header with an "h".
+  # Not past the block's end: the next block, also one that is a comment, may have the same key.
+  LINE_NO=$(awk -v key="$KEY" -v head="[$BLOCK]" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    !inside { if (index(line, head) == 1) inside = NR; next }
+    { text = line; sub(/^[# \t]+/, "", text) }
+    line ~ /^\[/ || text ~ /^\[\[?[A-Za-z0-9_.-]+\]\]?[ \t\r]*$/ { exit }
+    substr(text, 1, length(key)) == key && substr(text, length(key) + 1) ~ /^[ \t]*=/ {
+      if (line !~ /^#/) { found = NR; exit }
+      if (!comment) comment = NR
+    }
+    END { if (found) print found; else if (comment) print comment; else if (inside) print inside "h" }' "$TOML_FILE")
+  case "$LINE_NO" in
+  "")
     echo 2>&1 "$TOML_FILE has no block [$BLOCK]"
     return 1
-  fi
-  LINE=$(grep -n -A100 "\[$BLOCK\]" "$TOML_FILE" | grep "${KEY} = ")
-  if [ -z "$LINE" ]; then
-    echo 2>&1 "Key $KEY not found in block $BLOCK"
-    return 1
-  fi
-  LINE_NO=$(echo "$LINE" | cut -d'-' -f1)
-  sed -i "${LINE_NO}s/.*/  ${KEY} = ${VALUE}/" "$TOML_FILE"
+    ;;
+  *h) sed -i "${LINE_NO%h}s/\$/\n  ${KEY} = ${VALUE}/" "$TOML_FILE" ;;
+  *) sed -i "${LINE_NO}s/.*/  ${KEY} = ${VALUE}/" "$TOML_FILE" ;;
+  esac
 }
 
 gen_uuid() {
@@ -846,4 +857,110 @@ set_client_servers() {
     # cat keeps the owner and mode of the config
     cat "${scs_conf}.switch" >"$scs_conf"
     rm -f "${scs_conf}.switch"
+}
+
+#----------------------------------------------------------------------------------------------------------------------
+#   procy, the Procy command, beside the client. /etc/rport/procy.json records where it was put and its checksum,
+#   and the pairing URL for "procy service update". It never holds a credential. A procy that isn't ours (a link, or
+#   a file with another checksum) is never replaced; the client is installed or updated anyway.
+#----------------------------------------------------------------------------------------------------------------------
+PROCY_DEST=${PROCY_DEST:-/usr/local/bin/procy}
+PROCY_JSON=${PROCY_JSON:-/etc/rport/procy.json}
+# Where the rport deb or rpm puts procy
+PROCY_PKG=${PROCY_PKG:-/usr/bin/procy}
+# The checksum of the procy an interrupted update had staged (see prepare_stage in update.sh): ours, too
+PROCY_STAGED_SHA=""
+
+file_sha256() {
+    sha256sum "$1" 2>/dev/null | awk '{print $1}'
+}
+
+# The procy_sha256 recorded in procy.json, "" without one.
+recorded_procy_sha() {
+    [ -f "$PROCY_JSON" ] || return 0
+    sed -n 's/.*"procy_sha256"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p' "$PROCY_JSON" | head -n 1
+}
+
+# ours_procy <path>: true if procy may be written there: nothing there, or a regular file (not a link) with the
+# checksum procy.json recorded, or of the procy an interrupted update put there before it wrote procy.json.
+ours_procy() {
+    [ -L "$1" ] && return 1
+    [ -e "$1" ] || return 0
+    [ -f "$1" ] || return 1
+    op_sha=$(file_sha256 "$1")
+    [ -n "$op_sha" ] || return 1
+    [ "$op_sha" = "$(recorded_procy_sha)" ] || [ "$op_sha" = "$PROCY_STAGED_SHA" ]
+}
+
+# rport_owns <path>: the installed rport package (deb or rpm) brings this file.
+rport_owns() {
+    { dpkg -L rport 2>/dev/null || rpm -ql rport 2>/dev/null; } | grep -qxF "$1"
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  find_procy_place
+#   DESCRIPTION:  Set PROCY_BIN to where our procy is or may be put: the rport package's place if the package brings
+#                 procy, else PROCY_DEST. "" if someone else's program is there.
+#    PARAMETERS:  1) optional: more text for the message about it
+#----------------------------------------------------------------------------------------------------------------------
+find_procy_place() {
+    PROCY_BIN=""
+    if rport_owns "$PROCY_PKG" && [ ! -L "$PROCY_PKG" ]; then
+        PROCY_BIN=$PROCY_PKG
+    elif [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+        PROCY_BIN=$PROCY_DEST
+    elif [ -e "$PROCY_PKG" ] || [ -L "$PROCY_PKG" ]; then
+        throw_warning "${PROCY_PKG} is another program; not replaced.${1:-}"
+    elif ours_procy "$PROCY_DEST"; then
+        PROCY_BIN=$PROCY_DEST
+    else
+        throw_warning "${PROCY_DEST} is another program; not replaced.${1:-}"
+    fi
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  install_procy
+#   DESCRIPTION:  Put procy from the unpacked package ($1) at its place, unless another program is there. Sets
+#                 PROCY_RECORD_BIN and PROCY_RECORD_SHA for procy.json. Never fails: procy is optional.
+#----------------------------------------------------------------------------------------------------------------------
+install_procy() {
+    PROCY_RECORD_BIN=""
+    PROCY_RECORD_SHA=""
+    find_procy_place " The Procy client is installed."
+    if [ "$PROCY_BIN" = "$PROCY_PKG" ]; then
+        throw_info "procy is installed by the package (${PROCY_PKG}); ${PROCY_DEST} not written."
+    elif [ -n "$PROCY_BIN" ] && [ -f "$1" ]; then
+        rm -f "${PROCY_BIN}.new" 2>/dev/null || true
+        if { mkdir -p "$(dirname "$PROCY_BIN")" && cp "$1" "${PROCY_BIN}.new" && chown root:root "${PROCY_BIN}.new" &&
+            chmod 0755 "${PROCY_BIN}.new" && [ "$(file_sha256 "$1")" = "$(file_sha256 "${PROCY_BIN}.new")" ] &&
+            mv -f "${PROCY_BIN}.new" "$PROCY_BIN"; } 2>/dev/null; then
+            confirm "procy installed to ${PROCY_BIN}"
+        else
+            rm -f "${PROCY_BIN}.new" 2>/dev/null || true
+            throw_warning "${PROCY_BIN} can't be written; procy not installed. The Procy client is installed."
+        fi
+    fi
+    # also one placed before, if this package has no procy
+    if [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ]; then
+        PROCY_RECORD_BIN=$PROCY_BIN
+        PROCY_RECORD_SHA=$(file_sha256 "$PROCY_BIN")
+    fi
+    return 0
+}
+
+json_string() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  write_procy_json
+#   DESCRIPTION:  Write PROCY_JSON (root, 0644, atomic): write_procy_json <written_by> <procy_bin> <procy_sha256>
+#----------------------------------------------------------------------------------------------------------------------
+write_procy_json() {
+    pj_dir=$(dirname "$PROCY_JSON")
+    [ -d "$pj_dir" ] || return 0
+    pj_tmp="${PROCY_JSON}.tmp"
+    printf '{"v":1,"pairing_url":"%s","procy_bin":"%s","procy_sha256":"%s","written_by":"%s"}\n' \
+        "$(json_string "${RPORT_PAIRING_URL:-}")" "$(json_string "$2")" "$3" "$1" >"$pj_tmp" &&
+        chown root:root "$pj_tmp" && chmod 0644 "$pj_tmp" && mv -f "$pj_tmp" "$PROCY_JSON"
 }

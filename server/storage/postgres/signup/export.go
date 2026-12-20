@@ -33,6 +33,8 @@ var exportQueries = []struct {
 		FROM client_groups WHERE tenant_id = $1 ORDER BY id`},
 	{"stored_tunnels", `SELECT id, client_id, created_at, name, scheme, remote_ip, remote_port, public_port, acl,
 		further_options::json AS further_options FROM stored_tunnels WHERE tenant_id = $1 ORDER BY client_id, id`},
+	{"doors", `SELECT id, name, entry_client_id, listen, sources::json AS sources, exit_client_id, target, enabled, created_at, created_by,
+		updated_at, updated_by FROM doors WHERE tenant_id = $1 ORDER BY name, id`},
 	{"schedules", `SELECT id, created_at, created_by, name, schedule, type, details::json AS details FROM schedules WHERE tenant_id = $1 ORDER BY id`},
 	{"library", `SELECT e.id, e.name, e.description, e.tags::json AS tags, e.os::json AS os, e.active_version, e.builtin_key,
 		e.created_at, e.created_by, e.updated_at, e.updated_by, v.content
@@ -45,7 +47,7 @@ func (s Store) Export(ctx context.Context, org string) (*signup.Export, error) {
 	e := &signup.Export{Format: signup.ExportFormat, ExportedAt: time.Now().UTC()}
 	sections := map[string]*[]any{
 		"users": &e.Users, "user_groups": &e.UserGroups, "clients": &e.Clients, "client_groups": &e.ClientGroups,
-		"stored_tunnels": &e.Tunnels, "schedules": &e.Schedules, "library": &e.Library,
+		"stored_tunnels": &e.Tunnels, "doors": &e.Doors, "schedules": &e.Schedules, "library": &e.Library,
 	}
 	err := postgres.InTenantID(ctx, s.DB, tenant.ID(org), func(tx *sqlx.Tx) error {
 		var o struct {

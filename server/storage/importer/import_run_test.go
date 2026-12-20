@@ -28,6 +28,7 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/sshkeys"
@@ -43,6 +44,9 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	now := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
 		require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c1", &now)))
+		require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient("c2", &now)))
+		require.NoError(t, doors.NewSQLiteStore(db, 50, testLog).Insert(ctxDefault, &doors.Door{Name: "d", EntryClientID: "c1",
+			Listen: "192.0.2.20:104", Sources: []string{"192.0.2.0/28"}, ExitClientID: "c2", Target: "127.0.0.1:104", CreatedAt: now, UpdatedAt: now}))
 		require.NoError(t, storedtunnels.NewSQLiteProvider(db).Insert(ctxDefault, &storedtunnels.StoredTunnel{ID: "t1", ClientID: "c1", CreatedAt: now, Name: "web"}))
 	})
 	d.with("client_groups.db", clientgroupsmigration.FS, func(db *sqlx.DB) {

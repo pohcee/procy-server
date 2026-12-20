@@ -5,6 +5,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/share/ws"
 )
@@ -32,6 +33,8 @@ type PeerBinding struct {
 	JobsDone     *jobrunner.DoneChannels
 	// Jobs is the job storage.
 	Jobs JobProvider
+	// Doors answers the other nodes' calls for local doors; nil: none are served here.
+	Doors doors.Node
 }
 
 func (s *Server) bindPeer(p PeerNode) error {
@@ -46,5 +49,6 @@ func (s *Server) bindPeer(p PeerNode) error {
 		UIJobStreams:      &s.uiJobWebSockets,
 		JobsDone:          s.jobsDoneChannel,
 		Jobs:              s.jobProvider,
+		Doors:             s.peerDoors,
 	})
 }

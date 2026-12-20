@@ -8,5 +8,6 @@ properties:
   clients: {type: array, items: {type: object}}
   client_groups: {type: array, items: {type: object}}
   stored_tunnels: {type: array, items: {type: object}}
+  doors: {type: array, items: {type: object}}
   schedules: {type: array, items: {type: object}}
   library: {type: array, items: {type: object}}

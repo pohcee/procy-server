@@ -3,6 +3,8 @@ package chserver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -49,6 +51,15 @@ type MovedClient struct {
 	StoredTunnels int `json:"stored_tunnels"`
 }
 
+// MoveHasDoorsError is ErrMoveHasDoors with the names of the doors.
+type MoveHasDoorsError struct{ Doors []string }
+
+func (e *MoveHasDoorsError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrMoveHasDoors, strings.Join(e.Doors, ", "))
+}
+
+func (e *MoveHasDoorsError) Unwrap() error { return ErrMoveHasDoors }
+
 // Errors of ClientMover.MoveClient.
 var (
 	// ErrMoveNotFound: the source has no client with the id.
@@ -71,4 +82,6 @@ var (
 	// ErrMoveSharedCredential: other clients of the source log in with the same credential; moving it would move
 	// their access too.
 	ErrMoveSharedCredential = errors.New("the client's credential is shared with other clients")
+	// ErrMoveHasDoors: a local door of the source names the client as its entry or its exit (MoveHasDoorsError).
+	ErrMoveHasDoors = errors.New("the client has local doors")
 )

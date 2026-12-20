@@ -110,7 +110,10 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 	}
 	for _, x := range cfg.Exit {
 		target, _ := doors.ParseAddress(x.Target)
-		xc := exitConf{target: target, keys: map[string]bool{}}
+		xc, ok := m.exits[target.String()] // another entry with this target: its keys too
+		if !ok {
+			xc = exitConf{target: target, keys: map[string]bool{}}
+		}
 		for _, k := range x.EntryKeys {
 			xc.keys[k] = true
 		}

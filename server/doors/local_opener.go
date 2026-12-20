@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 
+	"github.com/hashicorp/go-version"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// LocalOpener reaches exit clients connected to this server (one server, phase 3a). It opens a channel only to a
-// live client that said on its connection that it takes doors; to any other it sends nothing.
+// LocalOpener reaches exit clients connected to this server (all of them on one server; in a cluster, see
+// NodeOpener). It opens a channel only to a live client that said on its connection that it takes doors; to any other it
+// sends nothing.
 type LocalOpener struct {
 	Clients LiveClients
 }
@@ -22,7 +26,7 @@ type LocalOpener struct {
 var _ ExitOpener = (*LocalOpener)(nil)
 
 // OpenExit opens a ChannelExit channel with req to d's exit client.
-func (o *LocalOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
 	if d.TenantID != "" {
 		ctx = tenant.WithID(ctx, d.TenantID)
 	}
@@ -39,7 +43,10 @@ func (o *LocalOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitO
 		return nil, ErrExitOffline
 	}
 	if !ok {
-		return nil, ErrExitOld
+		if tooOld(exit) {
+			return nil, ErrExitOld
+		}
+		return nil, ErrExitNotReady
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
@@ -75,4 +82,21 @@ func (o *LocalOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitO
 		}()
 		return nil, fmt.Errorf("%w: %v", ErrExitOffline, ctx.Err())
 	}
+}
+
+// tooOld reports whether c, which doesn't take doors, is a client from before them; otherwise they are off or its
+// device.key can't be read. The version decides (needsUpdate). Without a usable one (a build from source), a client that
+// takes people's connections or reports [doors] is new enough.
+func tooOld(c *clientdata.Client) bool {
+	v := ClientViewOf(c)
+	if needsUpdate(v) {
+		return true
+	}
+	if have, err := version.NewVersion(v.Version); err == nil && have.Prerelease() != "src" {
+		return false
+	}
+	lock := c.GetLock()
+	lock.RLock()
+	defer lock.RUnlock()
+	return c.ConnectVersion < 1 && !doorsOn(v)
 }

@@ -1,11 +1,14 @@
 param (
     [switch]$SignMsi = $false,
-    [string]$msiFileName = "rport-client.msi"
+    [string]$msiFileName = "rport-client.msi",
+    # x.y.z instead of RELEASE_TAG's version (the upgrade tests)
+    [string]$Version = ""
 )
 # MSI versions are numeric only: a pre-release tag (0.15.0-rc.4) builds as its base version (0.15.0).
-$versionParts = ($env:RELEASE_TAG -replace '^[^\d]+','' -replace '-.*$','') -split '\.'
+$tag = if ($Version) { $Version } else { $env:RELEASE_TAG }
+$versionParts = ($tag -replace '^[^\d]+','' -replace '-.*$','') -split '\.'
 if ($versionParts.Length -ne 3 -or -not ($versionParts[0] -as [int] -is [int]) -or -not ($versionParts[1] -as [int] -is [int]) -or -not ($versionParts[2] -as [int] -is [int])) {
-    throw "Version information could not be parsed from RELEASE_TAG: $env:RELEASE_TAG"
+    throw "Version information could not be parsed from: $tag"
 }
 [int]$major = $versionParts[0]
 [int]$minor = $versionParts[1]
@@ -49,6 +52,22 @@ Write-Output "[*] Building rport.exe for windows"
 go build -ldflags "-s -w -X github.com/pohcee/procy-server/share.BuildVersion=$major.$minor.$patch" -o rport.exe ./cmd/rport
 Get-ChildItem -File *.exe
 .\rport.exe --version
+
+# procy.exe of the pinned procy-cli release (opt/procy/VERSION), checked against the release's checksums.txt by
+# fetch-procy.sh, the same script that puts it into the client archives. Fetched once per job.
+Write-Output "[*] Fetching procy.exe for windows amd64"
+if (-not (Test-Path dist-procy/windows_amd64/procy.exe)) {
+    $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+    # The checkout may have CRLF line ends on Windows: bash gets a copy without them.
+    $fetch = Join-Path ([IO.Path]::GetTempPath()) 'fetch-procy.sh'
+    [IO.File]::WriteAllText($fetch, ((Get-Content -Raw .github/scripts/fetch-procy.sh) -replace "`r", ''))
+    $env:PROCY_TARGETS = 'windows_amd64'
+    $env:PROCY_VERSION_FILE = 'opt/procy/VERSION'
+    & $bash ($fetch -replace '\\', '/') dist-procy
+    if ($LASTEXITCODE -ne 0) { throw "fetch-procy.sh failed" }
+}
+Copy-Item dist-procy/windows_amd64/procy.exe procy.exe -Force
+.\procy.exe version
 
 Write-Output "[*] Creating wixobj's"
 & 'C:\Program Files (x86)\WiX Toolset v3.14\bin\candle.exe' -dPlatform=x64 -ext WixUtilExtension opt/resource/*.wxs
