@@ -12,6 +12,9 @@ The Procy client regularly checks which operating system updates are pending on 
 the server. You see the patch level of all your devices in one place, without signing in to each of them. This page
 applies to hosted Procy and to self-hosted servers.
 
+This page is about the operating system's updates. For the result of the last update of the Procy client itself, run
+`procy service update --status` on the device (see [Updating clients](/docs/devices/client-pairing/#updating-clients)).
+
 ## Where to see it
 
 Open a device and go to its **Inventory** tab. The **Updates status** card shows the number of pending updates and
