@@ -21,8 +21,8 @@ import (
 
 // DoorsService is what the doors API needs of the doors service (*doors.Service).
 type DoorsService interface {
-	// Status is a door's status as the API shows it.
-	Status(ctx context.Context, d doors.Door) doors.StatusView
+	// Statuses is the status of each door of list as the API shows it, in order; other nodes are asked once for all.
+	Statuses(ctx context.Context, list []doors.Door) []doors.StatusView
 	// Changed syncs the door's entry client and ends the connections the door no longer allows; also for a door
 	// that was just deleted. It may wait for the entry client (up to its put_doors timeout): the API calls it in
 	// the background (doorChanges).
@@ -41,6 +41,11 @@ type doorChanges struct {
 	wg      sync.WaitGroup
 }
 
+// doorChanger applies a change of a door (DoorsService).
+type doorChanger interface {
+	Changed(ctx context.Context, doorID string)
+}
+
 type doorChangeKey struct {
 	tid tenant.ID
 	id  string
@@ -53,7 +58,7 @@ func newDoorChanges(life context.Context) *doorChanges {
 }
 
 // add applies a change of the door id of tid through service, in the background.
-func (q *doorChanges) add(service DoorsService, tid tenant.ID, id string) {
+func (q *doorChanges) add(service doorChanger, tid tenant.ID, id string) {
 	k := doorChangeKey{tid, id}
 	q.mu.Lock()
 	if c, ok := q.pending[k]; ok {
@@ -221,11 +226,15 @@ func (al *APIListener) handleListDoors(w http.ResponseWriter, req *http.Request)
 		al.jsonError(w, err)
 		return
 	}
-	out := []doorView{}
+	visible := []doors.Door{}
 	for _, d := range list {
 		if canSee(user, d, check) {
-			out = append(out, al.doorView(ctx, d))
+			visible = append(visible, d)
 		}
+	}
+	out := make([]doorView, 0, len(visible))
+	for i, s := range al.doorStatuses(ctx, visible) {
+		out = append(out, al.doorViewWith(ctx, visible[i], s))
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
@@ -392,16 +401,27 @@ func (al *APIListener) doorChanged(ctx context.Context, id string) {
 	al.doors.changes.add(al.doors.service, tid, id)
 }
 
+// doorStatuses is the status of each door of list, in order.
+func (al *APIListener) doorStatuses(ctx context.Context, list []doors.Door) []doors.StatusView {
+	if al.doors.service != nil {
+		return al.doors.service.Statuses(ctx, list)
+	}
+	out := make([]doors.StatusView, 0, len(list))
+	for _, d := range list {
+		out = append(out, doors.ComputeStatus(d, doors.ClientViewOf(al.doorClient(ctx, d.EntryClientID)),
+			doors.ClientViewOf(al.doorClient(ctx, d.ExitClientID)), nil, 0))
+	}
+	return out
+}
+
 // doorView adds d's status, devices and today's counts.
 func (al *APIListener) doorView(ctx context.Context, d doors.Door) doorView {
+	return al.doorViewWith(ctx, d, al.doorStatuses(ctx, []doors.Door{d})[0])
+}
+
+func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.StatusView) doorView {
 	entry := al.doorClient(ctx, d.EntryClientID)
 	exit := al.doorClient(ctx, d.ExitClientID)
-	var s doors.StatusView
-	if al.doors.service != nil {
-		s = al.doors.service.Status(ctx, d)
-	} else {
-		s = doors.ComputeStatus(d, doors.ClientViewOf(entry), doors.ClientViewOf(exit), nil, 0)
-	}
 	v := doorView{Door: d, Status: s.Status, StatusDetail: s.Detail, EntryConfig: s.EntryConfig, ExitConfig: s.ExitConfig,
 		OpenConnections: s.Open, Today: al.doorToday(ctx, d)}
 	ev, xv := doors.ClientViewOf(entry), doors.ClientViewOf(exit)

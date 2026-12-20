@@ -127,6 +127,8 @@ type Server struct {
 	activityStore *tunnelactivity.SQLiteStore
 	// doors serves local doors ([doors] enabled); nil: off
 	doors *doors.Service
+	// peerDoors is doors as other nodes of the cluster call it; nil: off, or no client listener
+	peerDoors doors.Node
 	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
 	portUse *portuse.Counter
 	// publicPorts closes, on this process, what an organization's public ports no longer allow (setupPublicPorts);
@@ -190,6 +192,9 @@ type ServerOpts struct {
 	// and new tunnels and uploads refused at an organization's hard transfer cap, and the billing API is served.
 	// nil: no billing, as on standalone servers.
 	Billing *BillingOpts
+	// Doors, when set ([doors] enabled in a cluster), is how the doors service reads the doors without
+	// Repositories.Doors, and reaches the other nodes. nil: one server, or no peer calls.
+	Doors *DoorsOpts
 	// DeviceTenants, when set, lets devices of every tenant connect: the client listener finds each device's tenant
 	// from its client auth id and refuses devices of tenants that are not active or have reached their client limit
 	// (#34). nil: devices belong to the default tenant.
@@ -363,7 +368,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	s.clientAuthProvider = repos.ClientAuth
 
 	s.capabilities = capabilities.NewServerCapabilities(&config.Monitoring)
-	if err = s.setupDoors(); err != nil {
+	if err = s.setupDoors(ctx, opts.Doors); err != nil {
 		return nil, err
 	}
 

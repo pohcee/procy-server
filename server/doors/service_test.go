@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	"github.com/pohcee/procy-server/share/clientconfig"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -92,8 +94,8 @@ type recordingOpener struct {
 	seen *capture
 }
 
-func (o recordingOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
-	rwc, err := o.ExitOpener.OpenExit(ctx, d, req)
+func (o recordingOpener) OpenExit(ctx context.Context, d Door, source netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+	rwc, err := o.ExitOpener.OpenExit(ctx, d, source, req)
 	if err != nil {
 		return nil, err
 	}
@@ -208,30 +210,46 @@ func TestDoorRefused(t *testing.T) {
 	assert.Equal(t, 2, denied[0].Attempts)
 }
 
-// An exit with DoorsVersion 0: rejected exit_needs_update, and the exit client received no channel at all.
-func TestExitOld(t *testing.T) {
+// An exit that doesn't take doors gets no channel at all. The code says whether it is too old, or new enough with its
+// doors off or without a readable device.key.
+func TestExitWithoutDoors(t *testing.T) {
 	h := newHarness(t)
 	entry := h.connect(testTenant, "entry", takesDoors)
-	for _, req := range []struct {
-		name string
-		v    int
-	}{{"step 1 client", 1}, {"older client", 0}} {
-		t.Run(req.name, func(t *testing.T) {
+	on := &clientconfig.Config{Doors: clientconfig.DoorsConfig{Enabled: true}}
+	want := map[string]string{}
+	for _, tc := range []struct {
+		name    string
+		version string
+		connect int
+		config  *clientconfig.Config
+		code    string
+	}{
+		{"openrport", "0.9.14", 0, nil, CodeExitOld},
+		{"step 1 client", "0.32.0", 1, nil, CodeExitOld},
+		{"doors off", "0.33.0", 1, &clientconfig.Config{}, CodeExitNotReady},
+		{"release candidate", "0.33.0-rc.1", 1, nil, CodeExitNotReady},
+		{"unreadable key", "0.33.0", 0, on, CodeExitNotReady},
+		{"from source, doors off", "0.0.0-src", 1, nil, CodeExitNotReady},
+		{"from source, unreadable key", "0.0.0-src", 0, on, CodeExitNotReady},
+		{"unknown version", "", 0, nil, CodeExitOld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			r := noDoors
-			r.ConnectVersion = req.v
-			exit := h.connect(testTenant, "exit-"+req.name, r)
+			r.Version, r.ConnectVersion, r.ClientConfiguration = tc.version, tc.connect, tc.config
+			exit := h.connect(testTenant, "exit-"+tc.name, r)
 			echo := newEcho(t)
-			h.store.put(Door{ID: "door-" + req.name, EntryClientID: entry.id, ExitClientID: exit.id, Listen: "192.0.2.20:1",
+			id := "door-" + tc.name
+			want[id] = tc.code
+			h.store.put(Door{ID: id, EntryClientID: entry.id, ExitClientID: exit.id, Listen: "192.0.2.20:1",
 				Target: echo.addr, Sources: []string{"192.0.2.31"}, Enabled: true})
-			_, err := entry.open("door-"+req.name, "192.0.2.31", exit.key.Fingerprint(), echo.addr)
-			requireRejected(t, err, ssh.ConnectionFailed, CodeExitOld)
+			_, err := entry.open(id, "192.0.2.31", exit.key.Fingerprint(), echo.addr)
+			requireRejected(t, err, ssh.ConnectionFailed, tc.code)
 			assert.Equal(t, int32(0), exit.channels.Load())
 		})
 	}
-	rows := h.endedRows(2)
-	for _, r := range rows {
+	for _, r := range h.endedRows(len(want)) {
 		assert.Equal(t, tunnelactivity.StatusFailed, r.Status)
-		assert.Equal(t, CodeExitOld, r.Reason)
+		assert.Equal(t, want[r.TunnelID], r.Reason, r.TunnelID)
 	}
 }
 

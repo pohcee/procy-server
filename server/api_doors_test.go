@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -27,11 +28,19 @@ import (
 type fakeDoorsService struct {
 	mu      sync.Mutex
 	changed []string
+	asked   int
 	gate    chan struct{}
 }
 
-func (f *fakeDoorsService) Status(_ context.Context, d doors.Door) doors.StatusView {
-	return doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2}
+func (f *fakeDoorsService) Statuses(_ context.Context, list []doors.Door) []doors.StatusView {
+	f.mu.Lock()
+	f.asked++
+	f.mu.Unlock()
+	out := []doors.StatusView{}
+	for _, d := range list {
+		out = append(out, doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2})
+	}
+	return out
 }
 
 func (f *fakeDoorsService) Changed(ctx context.Context, doorID string) {
@@ -238,6 +247,24 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 			assert.Nil(t, values.New)
 		}
 	}
+}
+
+// The list asks the service once for all its doors: in a cluster each question goes to other nodes.
+func TestDoorsAPIListAsksOnce(t *testing.T) {
+	a := newDoorsAPI(t)
+	for i := range 3 {
+		in := newDoorInput(fmt.Sprintf("door %d", i), "c1", "c2")
+		in["listen"] = fmt.Sprintf("192.0.2.20:%d", 11112+i)
+		a.create("root", in)
+	}
+	asked := func() int {
+		a.service.mu.Lock()
+		defer a.service.mu.Unlock()
+		return a.service.asked
+	}
+	before := asked()
+	assert.Len(t, a.list("root", ""), 3)
+	assert.Equal(t, before+1, asked())
 }
 
 func TestDoorsAPIRefuses(t *testing.T) {

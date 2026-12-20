@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
@@ -40,13 +41,18 @@ type ServerOptions struct {
 	UploadDir string
 	// MaxUploadBytes bounds an uploaded file; 0 means no bound.
 	MaxUploadBytes int64
-	Log            *logger.Logger
+	// Doors, when set ([doors] enabled), answers the calls of the local doors; nil: their paths don't exist.
+	Doors doors.Node
+	Log   *logger.Logger
 }
 
-// Server is the peer listener of a device process: it accepts work on its clients from api processes.
+// Server is the peer listener of a device process: it accepts work on its clients from api processes, and
+// the streams of doors from other device processes.
 type Server struct {
-	o      ServerOptions
-	relay  *relay
+	o     ServerOptions
+	relay *relay
+	// paths are the paths served, each with the roles that may call it
+	paths  map[string][]Role
 	http   *http.Server
 	ln     net.Listener
 	served chan error
@@ -70,13 +76,22 @@ func NewServer(o ServerOptions) (*Server, error) {
 	if o.Log == nil {
 		o.Log = logger.NewLogger("peer", logger.LogOutput{}, logger.LogLevelError)
 	}
-	s := &Server{o: o, relay: newRelay(o.UIJobStreams, o.Log)}
+	s := &Server{o: o, relay: newRelay(o.UIJobStreams, o.Log), paths: map[string][]Role{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+pathCall, s.handleCall)
-	mux.HandleFunc("POST "+pathRunJob, s.handleRunJob)
-	mux.HandleFunc("POST "+pathUpload, s.handleUpload)
-	mux.HandleFunc("POST "+pathStream, s.handleStream)
-	mux.HandleFunc("POST "+pathSession, s.handleSession)
+	handle := func(path string, h http.HandlerFunc, alsoRoles ...Role) {
+		s.paths[path] = append([]Role{RoleAPI}, alsoRoles...)
+		mux.HandleFunc("POST "+path, h)
+	}
+	handle(pathCall, s.handleCall)
+	handle(pathRunJob, s.handleRunJob)
+	handle(pathUpload, s.handleUpload)
+	handle(pathStream, s.handleStream)
+	handle(pathSession, s.handleSession)
+	if o.Doors != nil {
+		handle(pathDoor, s.handleDoor, RoleDevice) // the entry's node calls the exit's
+		handle(pathDoorsChanged, s.handleDoorsChanged)
+		handle(pathDoorsState, s.handleDoorsState)
+	}
 	s.http = &http.Server{
 		Handler:           s.authorized(mux),
 		TLSConfig:         o.Auth.serverTLS(),
@@ -150,10 +165,15 @@ func (s *Server) Close() error {
 	return s.closeErr
 }
 
-// authorized lets only api processes call.
+// authorized lets only api processes call, and others only the paths registered for their role too. A path that isn't
+// registered, or is spelled another way, is for api processes only.
 func (s *Server) authorized(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := s.o.Auth.authorize(r, RoleAPI); err != nil {
+		roles := s.paths[r.URL.Path]
+		if roles == nil {
+			roles = []Role{RoleAPI}
+		}
+		if err := s.o.Auth.authorize(r, roles...); err != nil {
 			status := http.StatusUnauthorized
 			if errors.Is(err, errForbidden) {
 				status = http.StatusForbidden
