@@ -34,6 +34,13 @@ are for terminals only: they can't sign in to a remote desktop.
 * **Linux:** `xrdp`.
 * The Procy client must allow the connection: its `tunnel_allowed` setting applies as it does to tunnels.
 
+A device whose `rport.conf` has `accept_from_server = false` doesn't let the website in (see
+[what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Its page then shows
+**Remote desktop** turned off, with the command to use from your computer instead: `procy rdp NAME`. It opens your own
+remote desktop app, and needs no SSH, on your computer or on the device. A desktop refused anyway says "NAME doesn't
+accept connections made by the Procy server, so the website can't open a terminal, desktop or files there. From your
+computer: procy rdp NAME." See [connecting with procy](/docs/remote-access/connecting-with-procy/).
+
 Windows has one desktop for each user: if you sign in as somebody who is signed in elsewhere, also at the machine itself,
 you take over that desktop.
 

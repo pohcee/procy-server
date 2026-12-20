@@ -120,3 +120,19 @@ properties:
     $ref: ./ExtIPAddresses.yaml
   client_configuration:
     $ref: ./ClientConfiguration.yaml
+  connections:
+    type: object
+    description: >-
+      What the device accepts (its `[connections]` settings in rport.conf). A client that reported nothing (released
+      before these settings) accepts both, with `reported` false.
+    properties:
+      accept_from_server:
+        type: boolean
+        description: >-
+          Connections the Procy server makes itself: terminal, desktop and files on the website, drives, public ports
+      accept_people:
+        type: boolean
+        description: People's connections with procy on their own computer (encrypted to the device)
+      reported:
+        type: boolean
+        description: The client sent its settings

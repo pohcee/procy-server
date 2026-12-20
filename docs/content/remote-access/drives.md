@@ -49,6 +49,13 @@ and password.
 **You need:** the `tunnels` permission and access to the device (see
 [permissions](/docs/hosted/permissions-model/)).
 
+A device whose `rport.conf` has `accept_from_server = false` takes no drives, because the Procy server signs in to the
+files itself (see [what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Its
+**Map as drive** is turned off, and `procy mount` stops with "NAME doesn't accept connections made by the Procy server
+(its [connections] accept_from_server setting)." On Linux and macOS, `procy sshfs NAME:/path ~/mountpoint` mounts a
+folder of a device with an SSH server instead, encrypted from your computer to the device. For a Windows device, use
+`procy rdp NAME`: no SSH is needed there.
+
 ## Save a shared drive
 
 Click **Add shared drive** on the Drives tab, and enter its address, such as `\\nas\projects`, and an account. Others then

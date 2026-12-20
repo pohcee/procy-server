@@ -5,11 +5,15 @@ package connect
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/publicports"
+	chshare "github.com/pohcee/procy-server/share"
 )
 
 // Version is the "v" of the answer.
@@ -30,6 +34,8 @@ const (
 	CodeUnreachable       = "unreachable"
 	CodeLimit             = "limit"
 	CodeBadRequest        = "bad_request"
+	// CodeDeviceRefuses: the device refuses this connection by its [connections] settings (PROTOCOL.md section 9).
+	CodeDeviceRefuses = "device_refuses"
 	// CodeServerError: the server couldn't check or open the connection (not in the plan's table: added).
 	CodeServerError = "server_error"
 
@@ -94,6 +100,7 @@ var messages = map[string]string{
 	CodeUnreachable:       "The device can't reach this address, or it closed the connection.",
 	CodeLimit:             "Too many open connections. Close some and try again.",
 	CodeBadRequest:        "The request is invalid.",
+	CodeDeviceRefuses:     "The device doesn't accept this connection (its [connections] settings).",
 	CodeServerError:       "The server couldn't check or open the connection. Try again later.",
 	CodeSignedOut:         "Your sign-in ended.",
 	CodeAccessLost:        "You don't have access to this device anymore.",
@@ -108,6 +115,8 @@ func refusalOf(err error) (code, message string) {
 	switch {
 	case errors.As(err, &r):
 		code, message = r.Code, r.Message
+	case errors.Is(err, dispatch.ErrDeviceRefuses):
+		code = CodeDeviceRefuses
 	case errors.Is(err, dispatch.ErrDeviceOld):
 		code = CodeDeviceOld
 	case errors.Is(err, dispatch.ErrStreamUnsupported):
@@ -148,4 +157,16 @@ func endCode(code string) string {
 		return code
 	}
 	return CodeAccessLost
+}
+
+// DeviceRefusal is the answer to a connection to device name, which refuses what (chshare.RefuseServer or
+// RefusePeople; "": not known).
+func DeviceRefusal(name, what string) *Refusal {
+	switch what {
+	case chshare.RefusePeople:
+		return &Refusal{Code: CodeDeviceRefuses, Message: clienttunnel.PeopleRefusedMessage(name)}
+	case chshare.RefuseServer:
+		return &Refusal{Code: CodeDeviceRefuses, Message: fmt.Sprintf(publicports.MsgDeviceRefusesServer, name)}
+	}
+	return &Refusal{Code: CodeDeviceRefuses, Message: messages[CodeDeviceRefuses]}
 }

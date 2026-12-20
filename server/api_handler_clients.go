@@ -247,7 +247,7 @@ func (al *APIListener) handlePutClientTunnel(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	client.Log().Debugf("requested remote = %#v", remote)
+	client.Log().Debugf("requested remote = %s", remote)
 
 	name := req.URL.Query().Get("name")
 	if name != "" {
@@ -288,6 +288,11 @@ func (al *APIListener) handlePutClientTunnel(w http.ResponseWriter, req *http.Re
 	}
 	if aclStr != "" {
 		remote.ACL = &aclStr
+	}
+	// the organization's public ports setting, before the device is asked (it checks again)
+	if err := al.checkPublicPorts(req.Context(), *remote); err != nil {
+		al.jsonError(w, err)
+		return
 	}
 
 	allowed, err := al.dispatcher.IsTunnelAllowed(req.Context(), client.GetID(), remote.Remote())
@@ -605,8 +610,21 @@ func (al *APIListener) handlePutClientTunnelACL(w http.ResponseWriter, req *http
 		return
 	}
 
+	changed := tunnel.Remote
+	changed.ACL = reqBody.ACL
+	if err := al.checkPublicPorts(req.Context(), changed); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+
 	err = al.dispatcher.SetTunnelACL(req.Context(), client.GetID(), tunnel.ID, reqBody.ACL)
 	if err != nil {
+		// a refusal of the device (public ports) keeps its code
+		var apiErr apierrors.APIError
+		if errors.As(err, &apiErr) && apiErr.ErrCode != "" {
+			al.jsonError(w, err)
+			return
+		}
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, err.Error())
 		return
 	}

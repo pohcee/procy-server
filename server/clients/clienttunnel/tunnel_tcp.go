@@ -37,6 +37,26 @@ type tunnelTCP struct {
 	connectionIDAutoIncrement atomic.Int64 // accept runs in a goroutine per connection
 	connCount                 int32
 	wg                        sync.WaitGroup // TODO: verify whether wait group is needed here
+
+	// connsMu orders the ACL check of a new connection against SetACL; conns are the open connections
+	connsMu sync.Mutex
+	conns   map[*tcpConn]struct{}
+	// endReason is why the connections ended by Terminate end (EndPublicPorts…); nil: as before, no reason
+	endReason atomic.Pointer[string]
+	stopping  atomic.Bool
+}
+
+// tcpConn is an open connection of a TCP tunnel: its source address, and why the server cut it ("" if not).
+type tcpConn struct {
+	ip     net.IP // nil: not a TCP address
+	src    io.Closer
+	reason atomic.Pointer[string]
+}
+
+// cut closes c, recording reason as why it ended.
+func (c *tcpConn) cut(reason string) {
+	c.reason.CompareAndSwap(nil, &reason)
+	_ = c.src.Close()
 }
 
 func newTunnelTCP(logger *logger.Logger, ssh ssh.Conn, remote models.Remote, acl *TunnelACL) *tunnelTCP {
@@ -74,6 +94,7 @@ func (t *tunnelTCP) Terminate(force bool) error {
 		return nil
 	}
 
+	t.stopping.Store(true)
 	t.stopFn()
 	t.wg.Wait()
 	t.Infof("stopped")
@@ -113,20 +134,10 @@ func (t *tunnelTCP) listen(ctx context.Context, l net.Listener) {
 		}
 
 		tcpAddr, isTCP := conn.RemoteAddr().(*net.TCPAddr)
-		acl := t.acl.Load()
-		if acl != nil {
-			if !isTCP {
-				t.Errorf("Unsupported remote address type. Expected net.TCPAddr. %v", conn.RemoteAddr())
-				conn.Close()
-				continue
-			}
-
-			if !acl.CheckAccess(tcpAddr.IP) {
-				t.Debugf("Access rejected. Remote addr: %s", tcpAddr)
-				t.activity.Deny(tcpAddr.IP, "acl")
-				conn.Close()
-				continue
-			}
+		tc, ok := t.admit(conn, tcpAddr, isTCP)
+		if !ok {
+			conn.Close()
+			continue
 		}
 		if t.used != nil {
 			t.used()
@@ -138,11 +149,47 @@ func (t *tunnelTCP) listen(ctx context.Context, l net.Listener) {
 
 		t.wg.Add(1)
 		go func() {
-			t.accept(ctx, conn, rec)
+			t.accept(ctx, conn, rec, tc)
+			t.forget(tc)
 			t.wg.Done()
 			atomic.StoreInt64(&t.lastConnClose, time.Now().Unix())
 		}()
 	}
+}
+
+// admit checks conn from addr against the ACL in force and, when it is let in, adds it to the open connections,
+// both under connsMu, so that a SetACL either sees it or was in force when it was checked.
+func (t *tunnelTCP) admit(conn net.Conn, addr *net.TCPAddr, isTCP bool) (*tcpConn, bool) {
+	t.connsMu.Lock()
+	defer t.connsMu.Unlock()
+	acl := t.acl.Load()
+	if acl != nil {
+		if !isTCP {
+			t.Errorf("Unsupported remote address type. Expected net.TCPAddr. %v", conn.RemoteAddr())
+			return nil, false
+		}
+
+		if !acl.CheckAccess(addr.IP) {
+			t.Debugf("Access rejected. Remote addr: %s", addr)
+			t.activity.Deny(addr.IP, "acl")
+			return nil, false
+		}
+	}
+	tc := &tcpConn{src: conn}
+	if isTCP {
+		tc.ip = addr.IP
+	}
+	if t.conns == nil {
+		t.conns = map[*tcpConn]struct{}{}
+	}
+	t.conns[tc] = struct{}{}
+	return tc, true
+}
+
+func (t *tunnelTCP) forget(tc *tcpConn) {
+	t.connsMu.Lock()
+	defer t.connsMu.Unlock()
+	delete(t.conns, tc)
 }
 
 func (t *tunnelTCP) LastActive() time.Time {
@@ -153,7 +200,7 @@ func (t *tunnelTCP) LastActive() time.Time {
 }
 
 // accept pipes src to the tunnel's remote through the device; rec (nil: not recorded) ends with the connection.
-func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tunnelactivity.Conn) {
+func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tunnelactivity.Conn, tc *tcpConn) {
 	defer src.Close()
 	atomic.AddInt32(&t.connCount, 1)
 	defer atomic.AddInt32(&t.connCount, -1)
@@ -201,7 +248,11 @@ func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tun
 	// limited around the counting: counting and limiting share the path of every byte
 	dstRWC = newThrottledChannel(ctx, dstRWC, t.rate)
 	s, r := chshare.Pipe(src, dstRWC)
-	rec.Close(s, r)
+	if reason := t.reasonOf(tc); reason != "" {
+		rec.CloseBecause(time.Time{}, reason, s, r)
+	} else {
+		rec.Close(s, r)
+	}
 	l.Debugf("Close (sent %s received %s)", sizestr.ToString(s), sizestr.ToString(r))
 	close(done)
 }
@@ -211,8 +262,49 @@ func (t *tunnelTCP) setPortUse(used func(protocol string)) {
 	t.used = func() { used(models.ProtocolTCP) }
 }
 
+// SetACL puts acl in force and ends the open connections it doesn't allow (recorded with EndACLChanged).
 func (t *tunnelTCP) SetACL(acl *TunnelACL) {
+	t.connsMu.Lock()
 	t.acl.Store(acl)
+	var cut []*tcpConn
+	if acl != nil {
+		for tc := range t.conns {
+			if tc.ip == nil || !acl.CheckAccess(tc.ip) {
+				cut = append(cut, tc)
+			}
+		}
+	}
+	t.connsMu.Unlock()
+	for _, tc := range cut {
+		t.Infof("connection from %s ended: no longer in the tunnel's IP list", tc.ip)
+		tc.cut(EndACLChanged)
+	}
+}
+
+// reasonOf is why tc ended when the server cut it: its own reason, else the tunnel's end reason; "" for neither.
+func (t *tunnelTCP) reasonOf(tc *tcpConn) string {
+	if r := tc.reason.Load(); r != nil {
+		return *r
+	}
+	if r := t.endReason.Load(); r != nil && t.stopped() {
+		return *r
+	}
+	return ""
+}
+
+// stopped says whether Terminate has begun.
+func (t *tunnelTCP) stopped() bool {
+	return t.stopping.Load()
+}
+
+// setEndReason makes the connections Terminate ends record reason.
+func (t *tunnelTCP) setEndReason(reason string) {
+	t.endReason.Store(&reason)
+}
+
+// openConnections counts the open connections.
+func (t *tunnelTCP) openConnections() int {
+	return int(atomic.LoadInt32(&t.connCount))
 }
 
 // countingChannel counts the bytes read from the device's channel (toward the user) and written to it (toward the

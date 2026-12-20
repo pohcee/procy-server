@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,11 +61,17 @@ type deviceSSH struct {
 
 func newDeviceSSH(t *testing.T, withKey bool, tunnelAllowed ...string) *deviceSSH {
 	t.Helper()
+	return newDeviceSSHConfig(t, withKey, &clientconfig.Config{
+		Client: clientconfig.ClientConfig{TunnelAllowed: tunnelAllowed},
+	})
+}
+
+// newDeviceSSHConfig is newDeviceSSH with the client's whole configuration.
+func newDeviceSSHConfig(t *testing.T, withKey bool, cfg *clientconfig.Config) *deviceSSH {
+	t.Helper()
 	c := &Client{
-		Logger: logger.NewLogger("client", logger.LogOutput{File: testLogFile(t)}, logger.LogLevelDebug),
-		configHolder: &ClientConfigHolder{Config: &clientconfig.Config{
-			Client: clientconfig.ClientConfig{TunnelAllowed: tunnelAllowed},
-		}},
+		Logger:       logger.NewLogger("client", logger.LogOutput{File: discardLog()}, logger.LogLevelDebug),
+		configHolder: &ClientConfigHolder{Config: cfg},
 	}
 	if withKey {
 		k, err := session.LoadOrCreateKey(filepath.Join(t.TempDir(), DeviceKeyFile))
@@ -109,13 +116,24 @@ func newDeviceSSH(t *testing.T, withKey bool, tunnelAllowed ...string) *deviceSS
 	cconn, chans, reqs, err := ssh.NewClientConn(nc, "", &ssh.ClientConfig{User: "u",
 		HostKeyCallback: ssh.InsecureIgnoreHostKey()}) // #nosec G106 -- test
 	require.NoError(t, err)
-	go ssh.DiscardRequests(reqs)
+	// the device's global requests (commands, check_port, …) as the client serves them
+	go c.handleSSHRequests(context.Background(), &sshClientConnection{Connection: cconn, Requests: reqs})
 	go c.connectStreams(chans)
 	s := <-srvCh
 	require.NoError(t, s.err)
 	t.Cleanup(func() { s.conn.Close(); cconn.Close() })
 	return &deviceSSH{client: c, server: s.conn}
 }
+
+// discardLog is a log file nobody reads and that stays open: a client's streams may still log when its test is over,
+// and on Windows closing a file that is being written to can block for good (Go 1.26.11).
+var discardLog = sync.OnceValue(func() *os.File {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		panic(err)
+	}
+	return f
+})
 
 func testLogFile(t *testing.T) *os.File {
 	t.Helper()

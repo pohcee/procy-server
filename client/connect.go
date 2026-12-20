@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/session"
 )
 
@@ -23,6 +24,10 @@ const connectDialKeepAlive = 60 * time.Second
 // data is never read as an address. Nothing is dialed before the person's key is proven, the target inside TLS
 // equals the channel's, and tunnel_allowed allows it.
 func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
+	if !c.acceptsPeople() {
+		c.rejectRefused(ch, chshare.RefusePeople, "accept_people")
+		return
+	}
 	if c.deviceKey.Fingerprint() == "" {
 		// Not said at connect (ConnectVersion 0), so the server doesn't send it; refuse it if one comes anyway.
 		c.Errorf("Rejecting a person's connection: this device has no usable key")

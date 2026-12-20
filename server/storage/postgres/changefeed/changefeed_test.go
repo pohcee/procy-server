@@ -61,11 +61,25 @@ func readAll(t *testing.T, db *sqlx.DB, after changefeed.Cursor) ([]changefeed.C
 	return cs, next
 }
 
+// settledHead is the feed's end once the rows of making the test's tenants (their public ports setting) can be
+// consumed: a transaction elsewhere on a shared Postgres server holds them back for a moment, and a head read then
+// is before them.
+func settledHead(t *testing.T, d *pgtest.DB) changefeed.Cursor {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var held bool
+		require.NoError(t, d.Owner.Get(&held,
+			"SELECT EXISTS (SELECT 1 FROM changes WHERE tx_id >= pg_snapshot_xmin(pg_current_snapshot()))"))
+		return !held
+	}, 30*time.Second, 20*time.Millisecond)
+	head, err := changefeed.Head(context.Background(), d.App)
+	require.NoError(t, err)
+	return head
+}
+
 func TestFeedRecordsChangesOfTrackedTables(t *testing.T) {
 	d := pgtest.New(t, "a", "b")
-	ctx := context.Background()
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username, password) VALUES ('a', 'alice', 'x')")
 	exec(t, d.App, "b", "INSERT INTO clients_auth (tenant_id, id, password) VALUES ('b', 'c1', 'p')")
@@ -96,7 +110,7 @@ func TestFeedTracksEveryCachedTable(t *testing.T) {
 	require.NoError(t, d.Owner.Select(&tables, `SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 		WHERE t.tgname = 'record_change' ORDER BY 1`))
 	assert.Equal(t, []string{"api_sessions", "api_tokens", "client_groups", "client_state", "clients", "clients_auth", "groups",
-		"library_entries", "schedules", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
+		"library_entries", "public_ports", "schedules", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
 }
 
 func TestFeedAppRoleCannotWriteIt(t *testing.T) {
@@ -112,11 +126,9 @@ func TestFeedAppRoleCannotWriteIt(t *testing.T) {
 
 func TestFeedTenantDeletionIsRecorded(t *testing.T) {
 	d := pgtest.New(t, "a")
-	ctx := context.Background()
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username, password) VALUES ('a', 'alice', 'x')")
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
-	_, err = d.Owner.Exec("DELETE FROM tenants WHERE id = 'a'")
+	head := settledHead(t, d)
+	_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = 'a'")
 	require.NoError(t, err, "the owner's cascading delete writes feed rows")
 	cs, _ := readUntil(t, d.App, head, 1)
 	assert.Contains(t, simplify(cs), got{"a", "users", "alice", "delete"})
@@ -135,14 +147,12 @@ func begin(t *testing.T, db *sqlx.DB) *sqlx.Tx {
 
 func TestFeedLateCommitIsNotSkipped(t *testing.T) {
 	d := pgtest.New(t, "a")
-	ctx := context.Background()
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 
 	// early takes its transaction id first but writes its feed row after late wrote its own: early has the lower
 	// transaction id and the higher seq. early commits first, late last.
 	early := begin(t, d.App)
-	_, err = early.Exec("SELECT pg_current_xact_id()") // the oldest transaction id of the two
+	_, err := early.Exec("SELECT pg_current_xact_id()") // the oldest transaction id of the two
 	require.NoError(t, err)
 	late := begin(t, d.App)
 	_, err = late.Exec("INSERT INTO users (tenant_id, username) VALUES ('a', 'late')") // lower seq, higher tx id
@@ -172,12 +182,10 @@ func TestFeedLateCommitIsNotSkipped(t *testing.T) {
 
 func TestFeedRunningTransactionHoldsBackLaterCommits(t *testing.T) {
 	d := pgtest.New(t, "a")
-	ctx := context.Background()
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 
 	first := begin(t, d.App)
-	_, err = first.Exec("INSERT INTO users (tenant_id, username) VALUES ('a', 'first')")
+	_, err := first.Exec("INSERT INTO users (tenant_id, username) VALUES ('a', 'first')")
 	require.NoError(t, err)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'second')")
 
@@ -190,10 +198,9 @@ func TestFeedRunningTransactionHoldsBackLaterCommits(t *testing.T) {
 
 func TestFeedRolledBackWritesLeaveNoRows(t *testing.T) {
 	d := pgtest.New(t, "a")
-	head, err := changefeed.Head(context.Background(), d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 	tx := begin(t, d.App)
-	_, err = tx.Exec("INSERT INTO users (tenant_id, username) VALUES ('a', 'gone')")
+	_, err := tx.Exec("INSERT INTO users (tenant_id, username) VALUES ('a', 'gone')")
 	require.NoError(t, err)
 	require.NoError(t, tx.Rollback())
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'kept')")
@@ -204,8 +211,10 @@ func TestFeedRolledBackWritesLeaveNoRows(t *testing.T) {
 func TestFeedRetention(t *testing.T) {
 	d := pgtest.New(t, "a")
 	ctx := context.Background()
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	// the rows of making tenant a (its public ports setting) are pruned with the users'
+	var setup int64
+	require.NoError(t, d.Owner.Get(&setup, "SELECT count(*) FROM changes"))
+	head := settledHead(t, d)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'u1')")
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'u2')")
 
@@ -221,9 +230,9 @@ func TestFeedRetention(t *testing.T) {
 		n, err := changefeed.Prune(ctx, d.App, 0)
 		require.NoError(t, err)
 		removed += n
-		return removed >= 2
+		return removed >= 2+setup
 	}, 10*time.Second, 20*time.Millisecond)
-	assert.EqualValues(t, 2, removed)
+	assert.EqualValues(t, 2+setup, removed)
 
 	_, _, err = changefeed.Read(ctx, d.App, head, 10)
 	assert.ErrorIs(t, err, changefeed.ErrTooFarBehind, "a reader before the pruned rows missed them")
@@ -296,6 +305,7 @@ func TestFollowerWakesOnNotify(t *testing.T) {
 
 func TestFollowerPollsAndResets(t *testing.T) {
 	d := pgtest.New(t, "a")
+	settledHead(t, d)
 	r := &recorder{}
 	f := &changefeed.Follower{DB: d.App, OnChanges: r.onChanges, OnReset: r.onReset, PollInterval: 50 * time.Millisecond}
 	follow(t, f)
@@ -307,16 +317,18 @@ func TestFollowerPollsAndResets(t *testing.T) {
 func TestFollowerResetsWhenBehindRetention(t *testing.T) {
 	d := pgtest.New(t, "a")
 	ctx := context.Background()
-	from, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	from := settledHead(t, d)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'missed')")
 	// Prune only removes rows older than every transaction running anywhere on the Postgres server
 	// (pg_snapshot_xmin is cluster-wide): with other test packages sharing the server (CI), one prune may remove
-	// nothing yet. Retry until the row is gone, so the follower is really behind retention.
+	// nothing yet, or only the rows of making the tenant. Retry until this row is gone, so the follower is really
+	// behind retention.
 	require.Eventually(t, func() bool {
-		n, err := changefeed.Prune(ctx, d.App, 0)
+		_, err := changefeed.Prune(ctx, d.App, 0)
 		require.NoError(t, err)
-		return n > 0
+		var left int
+		require.NoError(t, d.Owner.Get(&left, "SELECT count(*) FROM changes WHERE key = 'missed'"))
+		return left == 0
 	}, 30*time.Second, 50*time.Millisecond)
 
 	r := &recorder{}
@@ -339,8 +351,7 @@ func TestFeedAheadOfDatabaseIsRefusedAndResetByMigrate(t *testing.T) {
 	_, err = migrate.Up(ctx, d.Owner)
 	require.NoError(t, err)
 	require.NoError(t, changefeed.CheckNotAhead(ctx, d.App), "rportd migrate resets the feed")
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'after-reset')")
 	cs, _ := readUntil(t, d.App, head, 1)
 	assert.Equal(t, []got{{"a", "users", "after-reset", "insert"}}, simplify(cs))
@@ -420,9 +431,7 @@ func (a *applier) snapshot() ([]string, changefeed.Cursor) {
 
 func TestFollowerApplierResumesFromItsPosition(t *testing.T) {
 	d := pgtest.New(t, "a")
-	ctx := context.Background()
-	start, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	start := settledHead(t, d)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'one')")
 
 	a := &applier{fail: true, pos: start}
@@ -460,8 +469,7 @@ func TestMigrateRunsDeferredDDLOnceItsTableExists(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, migrate.Check(ctx, d.App))
 
-	head, err := changefeed.Head(ctx, d.App)
-	require.NoError(t, err)
+	head := settledHead(t, d)
 	exec(t, d.App, "a", "INSERT INTO later_table (tenant_id, id) VALUES ('a', 'x')")
 	cs, _ := readUntil(t, d.App, head, 1)
 	assert.Equal(t, []got{{"a", "later", "x", "insert"}}, simplify(cs))

@@ -1,0 +1,135 @@
+{
+  "ID": "3f2b1c7d-5e4a-4b9c-8d1e-0a9b8c7d6e5f",
+  "Name": "example-old-device",
+  "SessionID": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+  "OS": "Linux 5.15.0-91-generic x86_64",
+  "OSFullName": "Ubuntu 22.04",
+  "OSVersion": "22.04",
+  "OSVirtualizationSystem": "",
+  "OSVirtualizationRole": "",
+  "OSArch": "amd64",
+  "OSFamily": "debian",
+  "OSKernel": "linux",
+  "Version": "0.9.14",
+  "Hostname": "example-old-device",
+  "CPUFamily": "",
+  "CPUModel": "",
+  "CPUModelName": "",
+  "CPUVendor": "",
+  "NumCPUs": 2,
+  "MemoryTotal": 2079838208,
+  "Timezone": "UTC (UTC+00:00)",
+  "IPv4": [
+    "192.0.2.11"
+  ],
+  "IPv6": [
+    "2001:db8::11"
+  ],
+  "Tags": [
+    "example"
+  ],
+  "Labels": {
+    "site": "example"
+  },
+  "Remotes": [
+    {
+      "name": "",
+      "protocol": "tcp",
+      "lhost": "",
+      "lport": "",
+      "lport_random": false,
+      "owner": "",
+      "rhost": "127.0.0.1",
+      "rport": "22",
+      "scheme": null,
+      "acl": "192.0.2.0/24",
+      "idle_timeout_minutes": 0,
+      "auto_close": 0,
+      "http_proxy": false,
+      "host_header": "",
+      "auth_user": "",
+      "auth_password": "",
+      "tunnel_url": ""
+    }
+  ],
+  "ClientConfiguration": {
+    "client": {
+      "server": "connect.example.com:80",
+      "fallback_servers": null,
+      "server_switchback_interval": 0,
+      "fingerprint": "",
+      "auth": "",
+      "proxy": "",
+      "id": "",
+      "use_system_id": false,
+      "name": "",
+      "use_hostname": false,
+      "tags": null,
+      "labels": null,
+      "remotes": null,
+      "tunnel_allowed": null,
+      "allow_root": false,
+      "updates_interval": 0,
+      "data_dir": "/var/lib/rport",
+      "bind_interface": "",
+      "ip_api_url": "",
+      "ip_refresh_min": 0,
+      "proxy_url": null,
+      "tunnels": null,
+      "auth_user": "",
+      "auth_pass": ""
+    },
+    "connection": {
+      "keep_alive": 0,
+      "keep_alive_timeout": 0,
+      "max_retry_count": 0,
+      "max_retry_interval": 0,
+      "headers": null,
+      "hostname": "",
+      "watchdog_integration": false,
+      "http_headers": null
+    },
+    "logging": {
+      "log_file": {
+        "File": null
+      },
+      "log_level": 0
+    },
+    "remote_commands": {
+      "enabled": true,
+      "send_back_limit": 0,
+      "allow": null,
+      "deny": null,
+      "order": [
+        "",
+        ""
+      ],
+      "allow_regexp": null,
+      "deny_regexp": null
+    },
+    "remote_scripts": {
+      "enabled": false
+    },
+    "monitoring": {
+      "enabled": false,
+      "interval": 0,
+      "fs_type_include": null,
+      "fs_path_exclude": null,
+      "fs_path_exclude_recurse": false,
+      "fs_identify_mountpoints_by_device": false,
+      "pm_enabled": false,
+      "pm_kerneltasks_enabled": false,
+      "pm_max_number_processes": 0,
+      "net_lan": null,
+      "net_wan": null,
+      "lan_card": null,
+      "wan_card": null
+    },
+    "file_reception": {
+      "protected": null,
+      "enabled": false
+    },
+    "interpreter_aliases": null,
+    "interpreter_aliases_encodings": null
+  }
+}

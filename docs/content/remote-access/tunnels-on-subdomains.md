@@ -16,6 +16,11 @@ Subdomains are made for tunnels that go through the server's HTTPS proxy: web pa
 [VNC in the browser](/docs/remote-access/novnc-proxy/) and [RDP in the browser](/docs/remote-access/rdp-proxy/).
 Plain port tunnels (such as SSH) keep their port.
 
+A tunnel on a subdomain is still a public port, reachable by anyone who finds its name. It follows the organization's
+[public ports](/docs/remote-access/managing-tunnels/#public-ports-in-your-organization) setting like any other tunnel:
+with ports off none opens, and with an IP list required the proxy needs a list, with no entry wider than /8 for IPv4
+or /32 for IPv6. Changing the list ends the open pages and websockets from addresses it no longer allows.
+
 `rportd` routes the subdomains with [Caddy](https://caddyserver.com/). It starts, configures and stops Caddy itself;
 you don't write a Caddy configuration.
 

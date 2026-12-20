@@ -306,6 +306,89 @@ often a tunnel was opened on it and how many connections it let in, kept without
 404, which hides the UI's card. Stored in SQLite `tunnel_activity/003_port_use` and Postgres migration 2010, sent
 through the outbox kind `port_use`. Recording never blocks or stops a tunnel.
 
+## 9. Public ports and refusals
+
+Connections step 2 (`docs/superpowers/plans/2026-12-20-connections-step2-public-ports.md` in the umbrella). Nothing
+in this section sends a client anything new: what a device refuses travels only from the device.
+
+### What a device says it refuses
+
+A device's `[connections]` settings (`rport.conf`, below) are reported in the connection request as
+`chshare.ConnectionRequest.Refuses`, a list of strings: `"server"` (`RefuseServer`, `accept_from_server = false`)
+and/or `"people"` (`RefusePeople`, `accept_people = false`). The field is omitted when the list is empty, so a device
+that refuses nothing sends the request of before, and every released client (0.26–0.30, openrport 0.9.x) sends
+nothing; the server treats a missing field as accepting both, as before. Unknown values are kept and ignored. The
+server keeps the list with the client (`clientdata.Client.Refuses`, stored as `refuses` in the client details,
+omitted when empty, no migration) and asks `RefusesServer()` / `RefusesPeople()`. The client API shows it as
+`"connections": {"accept_from_server": bool, "accept_people": bool, "reported": bool}`; `reported` is false, with
+both true, for a client that sent nothing.
+
+The device itself rejects a channel it refuses, with `ssh.Prohibited` and a message that starts with
+`procy-refused:` (`chshare.RefusedPrefix`): `procy-refused: server` for an `rport` channel when it refuses the
+server, `procy-refused: people` for a `procy-connect` channel (before TLS) when it refuses people. The server maps
+that prefix to `clienttunnel.ErrDeviceRefuses` (also `dispatch.ErrDeviceRefuses`); an older server shows the message
+as it is. The device's rejection is the guarantee; the server's early refusals below only give a clear answer.
+
+### What the server does with it
+
+From the live client, on the device's node (`ClientServiceProvider`): a device that refuses the server gets no
+`rport` channel from the server — no browser terminal, desktop, files, drive or public port; a person's connection
+to it only encrypted to the device (`mode device`), never `mode server`. A device that refuses people gets no
+person's connection of any kind. A client that said nothing is never refused by the server.
+
+| Path | Device refuses | Answer |
+|---|---|---|
+| Browser terminal, desktop, files (remote session protocol) | server | error `device_refuses` |
+| Drive open (`procy mount`) | server | `ERR_CODE_DEVICE_REFUSES_SERVER` (409) |
+| Port tunnel (API) | server | `ERR_CODE_DEVICE_REFUSES_SERVER` (409) |
+| `/ws/connect` | people | `device_refuses` (in the answer; HTTP 403 on the preflight) |
+| `/ws/connect` | server, and `mode device` impossible (no person key, node old, device without key) | `device_refuses` |
+| `/ws/connect` | server, `mode device` possible | unchanged: encrypted to the device |
+
+Across nodes the error travels as peer kind `device_refuses`; an older API node reads it as `other`. Messages, exact
+(WAY is `procy ssh NAME`, or `procy rdp NAME` for a Windows device; never SSH for Windows):
+
+- server: `NAME doesn't accept connections made by the Procy server, so the website can't open a terminal, desktop or files there. From your computer: WAY.`
+- people: `NAME doesn't accept connections from people's procy (its [connections] accept_people setting).`
+- port tunnel and drive: `NAME doesn't accept connections made by the Procy server (its [connections] accept_from_server setting).`
+
+### The device's settings
+
+```toml
+[connections]
+  ## Connections that the Procy server makes itself: terminal, desktop, files and web pages on the website, drives
+  ## (procy mount), public ports, and older versions of procy. These can be read on the server.
+  #accept_from_server = true
+  ## People who use procy on their own computer. Their connections are encrypted to this device.
+  #accept_people = true
+```
+
+`tunnel_allowed` applies to both, as before. Commands, scripts and file reception are not affected. With
+`accept_from_server = false` the client's own `remotes` can't work: it logs
+`remotes are ignored: [connections] accept_from_server = false`, sends none, still connects, and answers the
+server's `check_tunnel_allowed` with not allowed.
+
+### Public ports
+
+An organization chooses `off`, `list` (every tunnel has an IP list, no entry wider than /8 for IPv4 or /32 for IPv6)
+or `open` (as before; every existing organization). The effective mode is the lower of the stored one and
+`rportd.conf` `[public_ports] max`; an organization without a stored row reads as `open`. The check
+(`server/publicports`) runs in the process that holds the device, in `ClientServiceProvider.startTunnel`, before an
+existing tunnel is returned and before anything listens; refusals are API errors with the codes
+`ERR_CODE_PUBLIC_PORTS_OFF` (403), `…_LIST_REQUIRED` (400), `…_LIST_TOO_WIDE` (400) and `…_UNKNOWN` (503, the mode
+couldn't be read). A device's connect never fails because of public ports: a refused own remote or kept tunnel is
+skipped and logged. The client is sent nothing new.
+
+The setting's API (stream B): `GET /organization/public-ports` (every member) answers
+`{"data":{"mode","effective","max","choices","updated_at","updated_by"}}`; `GET /organization/public-ports/impact?mode=`
+(administrators) answers `{"data":{"mode","tunnels","stored","devices","openers","etag"}}`; `PUT
+/organization/public-ports` (administrators) takes `{"mode","confirm"}`. Lowering the effective mode with a non-empty
+impact needs `confirm` equal to the impact's `etag`; otherwise 409
+`{"errors":[{"code":"ERR_CODE_PUBLIC_PORTS_CONFIRM",…}],"meta":{"impact":{…}}}` (the impact at top-level
+`meta.impact`). Lowering while nodes are updating is 409 `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`; a mode above
+`max` is 400 `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX`. The answer adds `closed` (the tunnels closed at once). The operator
+organizations API (list and detail) has `public_ports: {"mode","effective"}`.
+
 ## Notes against the plan
 
 Where the plan's interfaces didn't match the code, this file follows the code:
@@ -329,3 +412,49 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   checks its credentials the same way (the plan's I-3 allowed read-only tokens there; refused since 0.31.0-rc.3, as
   `procy` would otherwise say it connected before the first connection is refused).
 - The client API doesn't expose `connect_version` or `device_key`; the preflight is where `procy` reads them.
+- Step 2 (section 9): `ConnectionRequest.Refuses` has the tag `json:",omitempty"` (the plan said no tag, as the other
+  fields), so that a client that refuses nothing encodes the request of before. `ClientServiceProvider.portPolicy`
+  is a `*publicports.Policy` (the plan wrote a value; the policy holds a cache and a lock), set with
+  `SetPublicPorts`. `publicports.Closed` has JSON tags (`client_id`, …, `open_connections`) for the API's `closed`
+  list. Added for the streams: the codes and messages of I-1/I-3 as `publicports.ErrCode*`/`Msg*`, the ready
+  refusals `Refused*`, the `Why*` constants, `publicports.Modes`, and the kinds `refuseStream`, `refuseTunnel`,
+  `refuseSession` of `refuseFor`. `ParseMode`, `Rank`, `Min`, `Forget` and `Max` are built; `Check`, `Why`,
+  `Effective`, `checkPorts` and `refuseFor` allow everything until tasks A1, A2 and C2.
+- Step 2, stream A (enforcement, #55):
+  - `portuse.Open` has I-6's `Username`, `ACLClass` and `Refused` (added by A, as I-6 wrote them). `ACLClass` is
+    `publicports.Why(List, acl)` — I-6 wrote `Why(Open, acl)`, which is always "". A refused remote at a client's
+    connect is recorded with `Opened` and `Refused` set (and `Port` 0 when it had no local port): the recorder (B)
+    must count it as an opener only, never as a port opened.
+  - Added to `publicports`: `Ports` (what a process holds: `CloseRefusedPorts`, `PortTenants`), `ProcessEnforcer`
+    (`NewEnforcer`, `Enforce`, `EnforceAll`, `Policy`), `Watcher` (`NewWatcher`, `Run`; entity `Entity` =
+    `public_ports`). A nil `Policy` reads `open`; a `Policy` without a store reads `max`.
+  - `ClientServiceProvider`: `EnforcePorts(ctx, tid)` (the standalone API calls it after `Set`),
+    `CloseRefusedPorts`, `PortTenants`, `SetPortsClosed`. Refusals (ports codes, `ErrDeviceRefuses`,
+    `ERR_CODE_DEVICE_REFUSES_SERVER`) and any API error with a code come out of `StartClientTunnels` unwrapped; at a
+    client's connect, refusals are skipped and logged and the client connects.
+  - The tunnels `Enforce` closes are audited by the device process (`client.tunnel` `delete`,
+    `{"reason":"public_ports"}`); the API audits only the tunnels it closes itself.
+  - Activity reasons are `clienttunnel.EndPublicPorts` / `EndACLChanged`, recorded with
+    `tunnelactivity.Conn.CloseBecause` (status `allowed`, with the reason).
+  - `Server.setupPublicPorts(store, max)` wires the policy, audit and watcher; it is called once the store and
+    `[public_ports] max` exist (stream B), after the client service is made and before `watchCluster`.
+- Step 2, stream B: there is no `rport_create_tenant`; an `AFTER INSERT` trigger on `tenants` gives every new
+  organization its `public_ports` row, `open` unless the creating transaction set `rport.public_ports_new`
+  (`pgserver.SetNewPublicPorts`, used by the operator console, signup and `rportd tenant add` with
+  `[public_ports] new_organizations`). Older nodes and the importer therefore make `open` organizations. Migration
+  2050 stores `open` for every existing organization. The Postgres store is `server/storage/postgres/publicports`
+  (sqlx is kept out of `server/publicports`); the openers reader is `server/storage/postgres/portuse`. A device
+  process reads the setting through `device_public_ports(text)` and ships openers through `ingest_port_openers(jsonb)`
+  (`postgres.PublicPortsDeviceFunctions`, granted by `rportd migrate --grant-device-to`); without the grant it reads
+  every organization as `open` and warns once. Lowering is refused while `NodesUpdating`: a live node runs a release
+  older than this node's, or a device role lacks the grant. SQLite keeps the setting in `clients.db` (008) and the
+  openers in `tunnel_activity.db` (004); a new `clients.db` gives the default organization
+  `[public_ports] new_organizations`, an existing one `open`.
+- Step 2, integration: `setupPublicPorts` is called in `NewServer` with `Repositories.PublicPorts` and
+  `[public_ports] max`. A device process with storage role `device` has no change feed (`DeviceCoordinator.Watch`
+  delivers nothing; it reports `SeesNoChanges`): it forgets its cached modes and enforces every organization it holds
+  every 30 s (`chserver.PublicPortsRecheck`), so a lowered setting reaches it within that time; the API's own
+  closing of the listed tunnels (through the peer API) is immediate. `PUT /organization/public-ports` lists in
+  `closed` the impact's tunnels it closed and those a device process's enforcement had already closed (answer
+  `tunnel not found`); it audits only those it closed itself. A refused own remote without a local port is not
+  recorded as an opener (Postgres openers need a port).

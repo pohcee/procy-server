@@ -1,0 +1,28 @@
+get:
+  tags:
+    - Users
+  summary: What a public ports mode would refuse in the organization (administrators)
+  operationId: OrganizationPublicPortsImpactGet
+  parameters:
+    - name: mode
+      in: query
+      required: true
+      schema:
+        type: string
+        enum: [off, list, open]
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/PublicPortsImpact.yaml
+    '400':
+      description: An unknown mode
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

@@ -22,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -52,6 +53,10 @@ type Operator struct {
 	oidc bool
 	// twoFAAll: the server sends a 2FA code to every login ([api] two_fa_token_delivery)
 	twoFAAll bool
+	// newPublicPorts is the public ports mode new organizations start with ([public_ports] new_organizations)
+	newPublicPorts string
+	// publicPortsMax is [public_ports] max, the most an organization's public ports may be
+	publicPortsMax string
 }
 
 var _ operator.Service = (*Operator)(nil)
@@ -66,6 +71,8 @@ func NewOperator(db *sqlx.DB, cfg *chconfig.Config) *Operator {
 		keepDisconnected: keepDisconnectedClients(cfg),
 		oidc:             cfg.OIDC.Enabled,
 		twoFAAll:         cfg.API.IsTwoFAOn(),
+		newPublicPorts:   cfg.PublicPorts.NewOrganizations,
+		publicPortsMax:   cfg.PublicPorts.Max,
 	}
 }
 
@@ -125,7 +132,28 @@ func (o *Operator) getOrganization(ctx context.Context, tx *sqlx.Tx, id string) 
 	if err := o.counts(ctx, tx, org); err != nil {
 		return nil, fmt.Errorf("get organization %q: %w", id, err)
 	}
+	// counts left the transaction in org's tenant: its own row
+	var modes []string
+	if err := tx.SelectContext(ctx, &modes, "SELECT mode FROM public_ports WHERE tenant_id = $1", id); err != nil {
+		return nil, fmt.Errorf("get organization %q: %w", id, err)
+	}
+	org.PublicPorts = o.publicPorts(modes)
 	return org, nil
+}
+
+// publicPorts is the setting of an organization whose stored mode is modes[0] (none: open).
+func (o *Operator) publicPorts(modes []string) *operator.PublicPorts {
+	m := publicports.Open
+	if len(modes) > 0 {
+		if pm, err := publicports.ParseMode(modes[0]); err == nil {
+			m = pm
+		}
+	}
+	effective := m
+	if maxMode, err := publicports.ParseMode(o.publicPortsMax); err == nil {
+		effective = publicports.Min(m, maxMode)
+	}
+	return &operator.PublicPorts{Mode: string(m), Effective: string(effective)}
 }
 
 // counts fills in the device and user counts of org. The devices are counted as the organization's client limit
@@ -174,6 +202,9 @@ func (o *Operator) Create(ctx context.Context, by operator.Actor, in operator.Ne
 		return nil, err
 	}
 	err := o.inSystem(ctx, func(tx *sqlx.Tx) error {
+		if err := SetNewPublicPorts(ctx, tx, o.newPublicPorts); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "SELECT rport_operator_add_tenant($1, $2, $3)", in.ID, in.Name, in.DeviceLimit); err != nil {
 			if isCode(err, "23505") {
 				return fmt.Errorf("organization %q %w", in.ID, operator.ErrExists)

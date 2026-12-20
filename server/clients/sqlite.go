@@ -199,6 +199,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			ClientConfig:           c.ClientConfiguration.Redacted(),
 			ConnectVersion:         c.ConnectVersion,
 			DeviceKey:              c.DeviceKey,
+			Refuses:                c.Refuses,
 		},
 	}
 	c.GetLock().RUnlock()
@@ -250,6 +251,8 @@ type clientDetails struct {
 	// omitted when zero: a client that can't take procy-connect channels is stored as before
 	ConnectVersion int    `json:"connect_version,omitempty"`
 	DeviceKey      string `json:"device_key,omitempty"`
+	// omitted when nil: a client that refuses nothing (and every client before it) is stored as before
+	Refuses []string `json:"refuses,omitempty"`
 }
 
 func (d *clientDetails) Scan(value interface{}) error {
@@ -314,6 +317,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		ClientConfiguration:    d.ClientConfig.Redacted(), // a record stored before redaction may hold the credential
 		ConnectVersion:         d.ConnectVersion,
 		DeviceKey:              d.DeviceKey,
+		Refuses:                d.Refuses,
 		Logger:                 l,
 	}
 	if s.DisconnectedAt.Valid {

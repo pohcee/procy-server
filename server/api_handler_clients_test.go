@@ -154,6 +154,7 @@ func TestHandleGetClient(t *testing.T) {
             }
         ],
         "connection_state":"connected",
+        "connections":{"accept_from_server":true,"accept_people":true,"reported":false},
         "cpu_family":"Virtual CPU",
         "cpu_model":"Virtual CPU",
         "cpu_model_name":"",

@@ -53,10 +53,13 @@ type tunnelUDP struct {
 	flowSweep time.Duration // flowSweepEvery (shorter in tests)
 	flowsMu   sync.Mutex
 	flows     map[netip.AddrPort]*udpFlow
+	// endReason is why the flows ended by Terminate end (EndPublicPorts…); nil: no reason
+	endReason atomic.Pointer[string]
 }
 
 // udpFlow is the datagrams of one source address: a recorded connection that ends after flowIdle without any.
 type udpFlow struct {
+	addr     net.IP // its source
 	rec      *tunnelactivity.Conn
 	lastSeen atomic.Int64 // unix nanoseconds
 	toDevice atomic.Int64
@@ -125,7 +128,7 @@ func (t *tunnelUDP) start(ctx context.Context, sshChan io.ReadWriter) error {
 func (t *tunnelUDP) runInbound(ctx context.Context) error {
 	defer t.conn.Close()
 	defer close(t.done)
-	defer t.endFlows(func(*udpFlow) bool { return true })
+	defer t.endFlowsBecause(t.endReasonOf(), func(*udpFlow) bool { return true })
 	lastSweep := time.Now()
 
 	const maxMTU = 9012
@@ -202,6 +205,11 @@ func (t *tunnelUDP) runOutbound(ctx context.Context) error {
 
 		t.setLastActive()
 
+		// an answer to an address the list no longer allows (it changed since the address sent)
+		if !t.allowed(addr) {
+			continue
+		}
+
 		if err := t.toUser.take(ctx, len(data)); err != nil {
 			return nil
 		}
@@ -247,8 +255,20 @@ func (t *tunnelUDP) setPortUse(used func(protocol string)) {
 	t.used = func() { used(models.ProtocolUDP) }
 }
 
+// SetACL puts acl in force and ends the flows of the addresses it doesn't allow (recorded with EndACLChanged); the
+// device's answers to those addresses are dropped from then on.
 func (t *tunnelUDP) SetACL(acl *TunnelACL) {
 	t.acl.Store(acl)
+	if acl == nil {
+		return
+	}
+	t.endFlowsBecause(func() string { return EndACLChanged }, func(f *udpFlow) bool { return !acl.CheckAccess(f.addr) })
+}
+
+// allowed says whether the list in force lets addr in (and the device's answers out to it).
+func (t *tunnelUDP) allowed(addr *net.UDPAddr) bool {
+	acl := t.acl.Load()
+	return acl == nil || (addr != nil && acl.CheckAccess(addr.IP))
 }
 
 func flowKey(a *net.UDPAddr) netip.AddrPort {
@@ -271,7 +291,7 @@ func (t *tunnelUDP) flowIn(src *net.UDPAddr, n int) {
 		if t.flows == nil {
 			t.flows = map[netip.AddrPort]*udpFlow{}
 		}
-		f = &udpFlow{rec: t.activity.Open(src.IP, src.Port)}
+		f = &udpFlow{addr: src.IP, rec: t.activity.Open(src.IP, src.Port)}
 		if t.used != nil {
 			t.used()
 		}
@@ -300,6 +320,33 @@ func (t *tunnelUDP) flowOut(dst *net.UDPAddr, n int) {
 
 // endFlows ends the flows for which end is true.
 func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
+	t.endFlowsBecause(func() string { return "" }, end)
+}
+
+// endReasonOf is the reason of the flows Terminate ends, read when they end.
+func (t *tunnelUDP) endReasonOf() func() string {
+	return func() string {
+		if r := t.endReason.Load(); r != nil {
+			return *r
+		}
+		return ""
+	}
+}
+
+// setEndReason makes the flows Terminate ends record reason.
+func (t *tunnelUDP) setEndReason(reason string) {
+	t.endReason.Store(&reason)
+}
+
+// openConnections counts the flows (when they are tracked).
+func (t *tunnelUDP) openConnections() int {
+	t.flowsMu.Lock()
+	defer t.flowsMu.Unlock()
+	return len(t.flows)
+}
+
+// endFlowsBecause ends the flows end selects, recorded with reason() as why ("" for none).
+func (t *tunnelUDP) endFlowsBecause(reason func() string, end func(*udpFlow) bool) {
 	if !t.tracksFlows() {
 		return
 	}
@@ -312,7 +359,15 @@ func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
 		}
 	}
 	t.flowsMu.Unlock()
+	why := ""
+	if len(ended) > 0 {
+		why = reason()
+	}
 	for _, f := range ended {
+		if why != "" {
+			f.rec.CloseBecause(time.Unix(0, f.lastSeen.Load()), why, f.toDevice.Load(), f.toUser.Load())
+			continue
+		}
 		f.rec.CloseAt(time.Unix(0, f.lastSeen.Load()), f.toDevice.Load(), f.toUser.Load())
 	}
 }

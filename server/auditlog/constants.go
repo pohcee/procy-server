@@ -64,4 +64,6 @@ const (
 	ApplicationUploads        = "uploads"
 	// ApplicationUserSSHKey: a personal SSH key of a user
 	ApplicationUserSSHKey = "user.ssh_key"
+	// ApplicationOrganizationPublicPorts: a change of the organization's public ports setting
+	ApplicationOrganizationPublicPorts = "organization.public_ports"
 )

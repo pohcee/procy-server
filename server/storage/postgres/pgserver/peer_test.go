@@ -83,6 +83,12 @@ func (c *peerCerts) cluster(t *testing.T, node, peerAddr string, roles ...peer.R
 // target.
 func connectClient(t *testing.T, addr string, tunnelAllowed ...string) {
 	t.Helper()
+	connectClientWith(t, addr, func(c *clientconfig.ClientConfig) { c.TunnelAllowed = tunnelAllowed })
+}
+
+// connectClientWith is connectClient with changes to the client's [client] section.
+func connectClientWith(t *testing.T, addr string, change func(*clientconfig.ClientConfig)) {
+	t.Helper()
 	dataDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "scripts"), 0o700))
 	cfg := &chclient.ClientConfigHolder{Config: &clientconfig.Config{
@@ -92,14 +98,13 @@ func connectClient(t *testing.T, addr string, tunnelAllowed ...string) {
 			ID:      peerClientID,
 			Name:    peerClientID,
 			DataDir: dataDir,
-
-			TunnelAllowed: tunnelAllowed,
 		},
 		RemoteCommands:      clientconfig.CommandsConfig{Enabled: true, SendBackLimit: 4096, Allow: []string{".*"}, Order: [2]string{"allow", "deny"}},
 		FileReceptionConfig: clientconfig.FileReceptionConfig{Enabled: true},
 		Logging:             clientconfig.LogConfig{LogLevel: logger.LogLevelError, LogOutput: logger.LogOutput{File: os.Stderr}},
 		Connection:          clientconfig.ConnectionConfig{MaxRetryCount: -1},
 	}}
+	change(&cfg.Client)
 	require.NoError(t, cfg.ParseAndValidate(true))
 	c, err := chclient.NewClient(cfg, files.NewFileSystem())
 	require.NoError(t, err)
