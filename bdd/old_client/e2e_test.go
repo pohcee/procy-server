@@ -11,6 +11,7 @@ package old_client_test
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -45,6 +46,13 @@ func oldVersion(t *testing.T, dir string) string {
 	b, err := os.ReadFile(filepath.Join(dir, "version"))
 	require.NoError(t, err)
 	return strings.TrimSpace(string(b))
+}
+
+// connects says whether a released version has connections step 1 (procy-connect), which came with 0.31.0.
+func connects(version string) bool {
+	var major, minor int
+	_, err := fmt.Sscanf(version, "%d.%d.", &major, &minor)
+	return err == nil && (major > 0 || minor >= 31)
 }
 
 // job runs a command or script and returns its stdout.
@@ -120,13 +128,31 @@ func checkWhatOldDevicesDo(t *testing.T, p pair, oldServer string) {
 }
 
 // A released client against this tree's server: everything as before, and people's connections reach it plain,
-// over the channel it knows.
+// over the channel it knows. One that has procy-connect already is reached encrypted to the device.
 func TestReleasedClientWithNewServer(t *testing.T) {
 	old := oldDir(t)
 	newServer := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rportd"))
 	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
 
 	checkWhatOldDevicesDo(t, p, "")
+
+	if connects(oldVersion(t, old)) {
+		t.Run("connect: encrypted to the device", func(t *testing.T) {
+			var pre struct {
+				Encrypted bool `json:"encrypted"`
+			}
+			require.Equal(t, http.StatusOK, p.Get("/connect?client_id="+p.ClientID+"&port="+strconv.Itoa(p.Echo), &pre))
+			assert.True(t, pre.Encrypted)
+			ws := p.ConnectWS("client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward&end_to_end=1&key=" +
+				url.QueryEscape(personKey))
+			a := helpers.ReadAnswer(t, ws)
+			assert.Equal(t, true, a["ok"], a)
+			assert.Equal(t, "device", a["mode"])
+			ws.Close()
+		})
+		t.Run("connect: a plain connection's half-close", func(t *testing.T) { p.PlainHalfClose(t) })
+		return
+	}
 
 	t.Run("connect: plain, over today's channel", func(t *testing.T) {
 		var pre struct {
@@ -167,8 +193,8 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	t.Run("connect: a plain connection's half-close", func(t *testing.T) { p.PlainHalfClose(t) })
 }
 
-// This tree's client against a released server: everything as before; the client has its key, and is never sent
-// procy-connect (the server doesn't know it).
+// This tree's client against a released server: everything as before; the client has its key, and a server from
+// before procy-connect never sends it.
 func TestNewClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
@@ -181,6 +207,10 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Zero(t, p.ClientLogged("procy-connect"))
 		var pre map[string]any
+		if connects(oldVersion(t, old)) {
+			assert.Equal(t, http.StatusOK, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre))
+			return
+		}
 		assert.Equal(t, http.StatusNotFound, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre), "the released server has no connect route")
 	})
 }
