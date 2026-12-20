@@ -1,0 +1,81 @@
+---
+title: "What's new"
+weight: 5
+slug: whats-new
+---
+{{< toc >}}
+
+The biggest changes to Procy, newest first. Each links to the page with the details. Older clients and devices keep
+working with every change listed here: where a feature needs a newer client, it says so.
+
+## December 2026
+
+### Connections through your sign-in, by default
+
+Reaching a device no longer needs a port on the internet. `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp`,
+[`procy forward`](/docs/remote-access/connecting-with-procy/#forward-a-port) and `procy connect` go through your sign-in
+to Procy, over outgoing port 443 only, also through a proxy. Procy checks who you are, your organization and your
+access to the device for every connection.
+
+- With a device that has client 0.31.0 or newer, the connection is encrypted from `procy` on your computer to the
+  device: Procy servers relay this traffic encrypted and don't see its contents. This doesn't apply to the website's
+  terminal and remote desktop, drives, or port tunnels. `--end-to-end` refuses any other kind of connection.
+- [Tunnel activity](/docs/remote-access/tunnel-activity/#person-and-encryption) shows who connected and whether the
+  connection was encrypted to the device.
+
+See [Connecting with procy](/docs/remote-access/connecting-with-procy/).
+
+### Public ports: your choice per organization
+
+A port tunnel is a public port: anyone can try to connect to it, and only its IP list keeps them out. Administrators
+now choose under **Settings → Organization → Public ports** whether their organization has them at all: **Off**,
+**With an IP list**, or **Open to everyone**.
+
+- On procy.sh, **new organizations start with Off**: people connect through their sign-in. Organizations that existed
+  before keep their setting until an administrator changes it.
+- With ports off, the website shows the `procy` command that works instead of the tunnel form.
+
+See [Public ports](/docs/hosted/organizations/#public-ports).
+
+### Devices decide what they accept
+
+A device's own config can refuse connections that the server makes for it, or connections from people. Procy respects
+that and says why, and the `procy` commands stop without trying another way in. `procy status --switches` shows what a
+computer allows: connect out, accept connections, be managed. See
+[What the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts).
+
+### Tunnels between devices
+
+The Tunnels page now has two kinds of tunnel: **To a device**, as before, and **Between devices**. A tunnel between
+devices lets programs on one site reach a service at another, for example a modality sending studies to a PACS, through
+the Procy clients on both sides. Procy servers relay this traffic encrypted and don't see its contents. Nothing opens
+on the internet, and both devices' configs must agree.
+
+Tunnels between devices are on by default with client 0.34.0 or newer, as soon as a device's config has a tunnel's
+lines. See [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) and the
+[DICOM example](/docs/remote-access/dicom-tunnel/).
+
+### One `procy` program
+
+All `procy` commands are now one program, on Linux, macOS, FreeBSD and Windows, with the same names, options and exit
+codes as before.
+
+- It no longer needs `jq` or `curl`, and the installer only installs other packages when you ask it to.
+- It works through proxies, also SOCKS5 and proxies that inspect HTTPS.
+- On Windows, `procy.exe` has every command except `rsync` and `sshfs`. Remote desktop, forwarding and drives need
+  no SSH, on your computer or on the device.
+- `procy service` manages the Procy client of the computer it runs on: status, start and stop, logs, update and
+  removal.
+
+See [procy-cli](/docs/api-and-cli/cli/) and [procy on a device](/docs/devices/procy-on-a-device/).
+
+### Drives (beta)
+
+`procy mount` maps a folder of a device, or a Windows share that a device can reach, as a drive on your own computer,
+on Linux and Windows. Nothing has to be shared to the internet. See [Drives](/docs/remote-access/drives/).
+
+### More reliable
+
+- A connected device is no longer shown offline after its connection resumed (server 0.33.1).
+- The link between the server and devices is faster (server 0.30.4).
+- Device credentials are no longer shown in the API or in logs (server 0.30.4).

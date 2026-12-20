@@ -13,6 +13,12 @@ and web tunnels from the browser, and keep shared secrets in a vault.
 ![How Procy works: admins and users reach the Procy server over HTTPS; clients on private networks dial out to it through their firewall, and tunnels ride that connection](/docs/images/procy-principle.svg)
 
 Every connection starts on the device's side. Nothing on the device's network has to accept incoming connections.
+People reach devices through their sign-in to Procy, with the website or the [`procy`](/docs/api-and-cli/cli/)
+command, without opening a port on the internet. Tunnels can also link two devices directly, for example a modality and
+a PACS at different sites.
+
+**New in December 2026:** connections through your sign-in by default, a public ports setting per organization,
+tunnels between devices and one `procy` program for every system. See [What's new](/docs/whats-new/).
 
 ## Choose your path
 
