@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Moves the procy pin (opt/procy/VERSION) to the latest procy-cli release, or to the version given.
+# Moves the procy pin (opt/procy/VERSION) to the latest procy-cli release, or to the version given, and writes that
+# release's checksums beside it (opt/procy/checksums.txt), which fetch-procy.sh checks every file against.
 # Run it before tagging each server release, and commit the change with the release:
 #   opt/procy/bump.sh            # latest procy-cli release (not pre-releases)
 #   opt/procy/bump.sh 1.7.0      # a given one
@@ -23,7 +24,8 @@ new=${new#v}
 [[ $new =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "not a version: $new"
 old=$(tr -d '[:space:]' <"$FILE")
 
-if [ "$old" = "$new" ]; then
+SUMS=$(dirname "$FILE")/checksums.txt
+if [ "$old" = "$new" ] && [ "$(head -n 1 "$SUMS" 2>/dev/null)" = "# procy-cli $new" ]; then
   echo "procy pin stays at $old"
   exit 0
 fi
@@ -31,5 +33,11 @@ fi
 if [ "$(printf '%s\n%s\n' "${old%%-*}" "${new%%-*}" | sort -V | tail -n1)" != "${new%%-*}" ]; then
   die "$new is older than the pin $old"
 fi
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+echo "# procy-cli $new" >"$tmp"
+curl -fsSL "https://github.com/$REPO/releases/download/$new/checksums.txt" >>"$tmp" || die "no checksums.txt in $REPO $new"
+grep -qE '^[0-9a-f]{64}  ?\*?procy-' "$tmp" || die "checksums.txt of $REPO $new has no procy"
+cat "$tmp" >"$SUMS"
 printf '%s\n' "$new" >"$FILE"
 echo "procy pin: $old to $new"

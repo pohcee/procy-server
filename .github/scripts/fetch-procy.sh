@@ -2,8 +2,9 @@
 # The pinned procy (procy-cli's Go program) for the client archives, the packages and the MSI.
 #
 #   fetch-procy.sh OUTDIR
-#     Reads the pin, opt/procy/VERSION, downloads checksums.txt and the procy of each target from that procy-cli
-#     release, checks every file against checksums.txt and writes
+#     Reads the pin, opt/procy/VERSION, downloads the procy of each target from that procy-cli release, checks every
+#     file against opt/procy/checksums.txt (committed with the pin by opt/procy/bump.sh, so a release whose files
+#     are changed later fails here) and writes
 #       OUTDIR/<goos>_<goarch>[_<goarm>]/procy[.exe]          (0755)
 #       OUTDIR/<target>/LICENSES/procy/THIRD-PARTY.txt
 #       OUTDIR/LICENSES/procy/THIRD-PARTY.txt
@@ -15,7 +16,8 @@
 #     runs it after each rport build, so every client archive gets a VERSIONS file.
 #
 # Environment: PROCY_FETCH_FROM, a folder with the release files instead of GitHub (tests); PROCY_TARGETS, the
-# targets to fetch (default all); PROCY_VERSION_FILE, the pin (default opt/procy/VERSION); PROCY_CLI_REPO.
+# targets to fetch (default all); PROCY_VERSION_FILE, the pin (default opt/procy/VERSION; checksums.txt is beside it);
+# PROCY_CLI_REPO.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -49,7 +51,8 @@ fi
 
 [ $# -eq 1 ] || die "usage: fetch-procy.sh OUTDIR | fetch-procy.sh versions OUTDIR TARGET RPORT_VERSION"
 OUT=$1
-VERSION=$(tr -d '[:space:]' <"${PROCY_VERSION_FILE:-$ROOT/opt/procy/VERSION}")
+VERSION_FILE=${PROCY_VERSION_FILE:-$ROOT/opt/procy/VERSION}
+VERSION=$(tr -d '[:space:]' <"$VERSION_FILE")
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "the pin isn't a version: $VERSION"
 REPO=${PROCY_CLI_REPO:-pohcee/procy-cli}
 TARGETS=${PROCY_TARGETS:-$ALL_TARGETS}
@@ -66,16 +69,19 @@ get() {
     curl -fsSL --retry 3 -o "$WORK/$1" "https://github.com/$REPO/releases/download/$VERSION/$1"
   fi
 }
-# check FILE: against checksums.txt
+# check FILE: against the committed checksums.txt
 check() {
   local want got
   want=$(awk -v f="$1" '$2 == f || $2 == "*" f {print $1}' "$WORK/checksums.txt")
-  [ -n "$want" ] || die "$1 isn't in checksums.txt of procy-cli $VERSION"
+  [ -n "$want" ] || die "$1 isn't in opt/procy/checksums.txt of procy-cli $VERSION"
   got=$(sha256sum "$WORK/$1" | awk '{print $1}')
   [ "$want" = "$got" ] || die "checksum mismatch for $1 of procy-cli $VERSION (expected $want, got $got)"
 }
 
-get checksums.txt || die "no checksums.txt in procy-cli $VERSION"
+# a checkout on Windows may have CRLF line ends
+tr -d '\r' <"$(dirname "$VERSION_FILE")/checksums.txt" >"$WORK/checksums.txt" || die "no checksums.txt beside $VERSION_FILE"
+[ "$(head -n 1 "$WORK/checksums.txt")" = "# procy-cli $VERSION" ] ||
+  die "opt/procy/checksums.txt isn't for procy-cli $VERSION: move the pin with opt/procy/bump.sh"
 # A release from P8 on names its files procy-<os>-<arch>; before, only three targets existed, under other names.
 if grep -qE '[[:space:]]\*?procy-linux-amd64$' "$WORK/checksums.txt"; then
   names=NEW_NAME

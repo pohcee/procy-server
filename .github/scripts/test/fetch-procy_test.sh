@@ -12,10 +12,15 @@ FIXTURE="$HERE/fixtures/procy-release"
 PINNED=$(tr -d '[:space:]' <"$HERE/../../../opt/procy/VERSION")
 NEW_TARGETS="linux_amd64 linux_arm64 linux_arm_6 linux_arm_7 linux_386 windows_amd64 darwin_amd64 darwin_arm64 freebsd_amd64 freebsd_arm64"
 
-# release DIR: a copy of the fixture release to change
-release() { mkdir -p "$1" && cp "$FIXTURE"/* "$1/"; }
-# resum DIR: checksums.txt for what DIR holds now
-resum() { (cd "$1" && sha256sum procy-* THIRD-PARTY.txt >checksums.txt); }
+# release DIR: a copy of the fixture release to change, and the pin with its checksums in $T/pin
+release() { mkdir -p "$1" && cp "$FIXTURE"/* "$1/" && pin "$1"; }
+# pin DIR: pins what DIR holds now, as bump.sh does
+pin() {
+  mkdir -p "$T/pin"
+  export PROCY_VERSION_FILE="$T/pin/VERSION"
+  echo "$PINNED" >"$T/pin/VERSION"
+  { echo "# procy-cli $PINNED"; (cd "$1" && sha256sum procy-* THIRD-PARTY.txt); } >"$T/pin/checksums.txt"
+}
 
 t_every_target() {
   release "$T/rel"
@@ -39,10 +44,36 @@ t_changed_byte_fails() {
   grep -qi checksum "$T/log" || fail "no word of the checksum: $(cat "$T/log")"
 }
 
+t_replaced_release_fails() {
+  # the release's files and its own checksums.txt changed after the pin was committed
+  release "$T/rel"
+  printf 'x' >>"$T/rel/procy-linux-arm64"
+  (cd "$T/rel" && sha256sum procy-* THIRD-PARTY.txt >checksums.txt)
+  if PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1; then fail "a replaced release passed"; fi
+  grep -q 'checksum mismatch for procy-linux-arm64' "$T/log" || fail "another error: $(cat "$T/log")"
+}
+
+t_checksums_of_another_version_fail() {
+  release "$T/rel"
+  echo 99.0.0 >"$T/pin/VERSION"
+  if PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1; then fail "checksums of another version passed"; fi
+  grep -q bump.sh "$T/log" || fail "doesn't say what to do: $(cat "$T/log")"
+}
+
+t_crlf() {
+  release "$T/rel"
+  sed -i 's/$/\r/' "$T/pin/checksums.txt"
+  PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1 || fail "CRLF checksums failed: $(cat "$T/log")"
+}
+
+t_committed_pin() {
+  assert_eq "# procy-cli $PINNED" "$(head -n 1 "$HERE/../../../opt/procy/checksums.txt")" "opt/procy/checksums.txt is the pin's"
+}
+
 t_missing_target_fails() {
   release "$T/rel"
   rm "$T/rel/procy-darwin-arm64"
-  resum "$T/rel"
+  pin "$T/rel"
   if PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1; then fail "a missing target passed"; fi
   grep -q darwin-arm64 "$T/log" || fail "the missing file isn't named: $(cat "$T/log")"
 }
@@ -53,7 +84,7 @@ t_old_names() {
   cp "$FIXTURE/procy-linux-amd64" "$T/rel/procy-drive-linux-amd64"
   cp "$FIXTURE/procy-linux-arm64" "$T/rel/procy-drive-linux-arm64"
   cp "$FIXTURE/procy-windows-amd64.exe" "$FIXTURE/THIRD-PARTY.txt" "$T/rel/"
-  (cd "$T/rel" && sha256sum procy-* THIRD-PARTY.txt >checksums.txt)
+  pin "$T/rel"
   PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1 || fail "old names failed: $(cat "$T/log")"
   cmp -s "$T/out/linux_amd64/procy" "$T/rel/procy-drive-linux-amd64" || fail "linux_amd64 from procy-drive-linux-amd64"
   cmp -s "$T/out/linux_arm64/procy" "$T/rel/procy-drive-linux-arm64" || fail "linux_arm64 from procy-drive-linux-arm64"
@@ -67,7 +98,7 @@ t_old_names_missing_fails() {
   mkdir -p "$T/rel"
   cp "$FIXTURE/procy-linux-amd64" "$T/rel/procy-drive-linux-amd64"
   cp "$FIXTURE/procy-windows-amd64.exe" "$FIXTURE/THIRD-PARTY.txt" "$T/rel/"
-  (cd "$T/rel" && sha256sum procy-* THIRD-PARTY.txt >checksums.txt)
+  pin "$T/rel"
   if PROCY_FETCH_FROM="$T/rel" bash "$SCRIPT" "$T/out" >"$T/log" 2>&1; then fail "a missing old-name target passed"; fi
 }
 
@@ -105,5 +136,5 @@ t_bad_pin_fails() {
   fi
 }
 
-run_tests t_every_target t_changed_byte_fails t_missing_target_fails t_old_names t_old_names_missing_fails \
+run_tests t_every_target t_changed_byte_fails t_replaced_release_fails t_checksums_of_another_version_fail t_crlf t_committed_pin t_missing_target_fails t_old_names t_old_names_missing_fails \
   t_mips_gets_nothing t_versions t_only_some_targets t_bad_pin_fails
