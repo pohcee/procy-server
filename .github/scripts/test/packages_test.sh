@@ -4,7 +4,8 @@
 #   goreleaser release --snapshot --clean && bash .github/scripts/test/packages_test.sh
 # - the amd64 packages have /usr/bin/procy (0755 root); an arch without a procy build gets a package without it
 # - upgrading from the released package (PREV_VERSION, default the latest stable tag, not one of share/'s modules) keeps a changed
-#   /etc/rport/rport.conf and adds /usr/bin/procy; removing the package removes it
+#   /etc/rport/rport.conf and brings this build's /usr/bin/procy (packages before 0.33.0 had none); removing the package
+#   removes it
 # - lintian and rpmlint run as in the release (the build scripts fail on their errors)
 # Needs docker and network (distribution packages, the released packages from GitHub).
 set -uo pipefail
@@ -47,11 +48,11 @@ fi
 
 curl -fsSL -o /tmp/old.deb "\$REL/rport_\${PREV_VERSION}_amd64.deb"
 dpkg -i /tmp/old.deb
-test ! -e /usr/bin/procy
 echo '# changed by hand' >>/etc/rport/rport.conf
 dpkg -i --force-confdef --force-confold \$DEB
 grep -q '^# changed by hand' /etc/rport/rport.conf
 test -x /usr/bin/procy && test "\$(stat -c '%a %U %G' /usr/bin/procy)" = "755 root root"
+sum=\$(sha256sum <dist-procy/linux_amd64/procy) && test "\$(sha256sum </usr/bin/procy)" = "\$sum"
 dpkg -s rport | grep -q '^Version: 99.0.0~test.1'
 id rport
 dpkg -r rport
@@ -74,11 +75,11 @@ rpm -e rport 2>/dev/null || true
 
 curl -fsSL -o /tmp/old.rpm "\$REL/rport-\${PREV_VERSION}-1.x86_64.rpm"
 rpm -i /tmp/old.rpm
-test ! -e /usr/bin/procy
 echo '# changed by hand' >>/etc/rport/rport.conf
 rpm -U \$RPM
 grep -q '^# changed by hand' /etc/rport/rport.conf
 test -x /usr/bin/procy && test "\$(stat -c '%a %U %G' /usr/bin/procy)" = "755 root root"
+sum=\$(sha256sum <dist-procy/linux_amd64/procy) && test "\$(sha256sum </usr/bin/procy)" = "\$sum"
 rpm -e rport
 test ! -e /usr/bin/procy && test ! -e /usr/bin/rport
 echo RPM-OK
