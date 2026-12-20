@@ -23,6 +23,10 @@ The server that holds a tunnel records each attempt to use it:
   proxy, with the real address of the browser.
 * **Connections through procy** (`procy forward`, `procy connect` and the commands built on them): one entry per
   connection, with protocol `connect`, the person's username, no public port and no tunnel.
+* **Connections through [local doors](/docs/remote-access/local-doors/)** (beta): one entry per connection, with protocol
+  `door`. The device is the entry device, `tunnel_id` is the door's id, `remote` names the target and
+  the exit device, and `source_ip` is the machine on the entry device's network. `encryption` `device` means encrypted
+  from the entry device to the exit device.
 * **Denied attempts** are grouped: all attempts of one address on one tunnel within a minute make one entry, with
   the number of attempts. A port scan can't flood the log.
 
@@ -32,8 +36,8 @@ Each entry has:
 | --- | --- |
 | `id` | the entry's id |
 | `client_id`, `client_name` | the device (`client_name` is empty when it isn't known) |
-| `tunnel_id`, `scheme`, `protocol` | the tunnel, its service (ssh, rdp, ...) and `tcp`, `udp`, `proxy` or `connect` |
-| `local_port`, `remote` | the tunnel's public port on the server (0 for `connect`) and its target on the device's side |
+| `tunnel_id`, `scheme`, `protocol` | the tunnel, its service (ssh, rdp, ...) and `tcp`, `udp`, `proxy`, `connect` or `door` |
+| `local_port`, `remote` | the tunnel's public port on the server (0 for `connect` and `door`) and its target on the device's side |
 | `username` | who opened it through a sign-in (`procy`, a browser terminal, a drive); empty for a public port |
 | `encryption` | `device`: encrypted to the device; `server`: readable on the server; empty for a public port |
 | `node_id` | the server that carried it (in a cluster) |
@@ -47,8 +51,10 @@ Each entry has:
 ### Outcomes
 
 * `allowed`: the ACL let the connection in. It may still be open.
-* `denied`: the tunnel's ACL turned the address away.
-* `failed`: the connection was allowed, but the server couldn't reach the tunnel's target through the device.
+* `denied`: the tunnel's ACL turned the address away. For a door, the address isn't an allowed source, or a limit was
+  reached.
+* `failed`: the connection was allowed, but the server couldn't reach the tunnel's target through the device. For a
+  door, see [when a connection fails](/docs/remote-access/local-doors/#when-a-connection-fails).
 
 ### States
 
