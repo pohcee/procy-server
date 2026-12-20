@@ -90,15 +90,16 @@ func (s *doorSite) apiNode(extra string) {
 	s.token = s.api.login(s.t, peerAdmin)
 }
 
-// deviceNode starts a process that holds devices, with peer calls, and returns it and where its clients connect.
-func (s *doorSite) deviceNode(id, role, extra string) (*nodeFixture, string) {
-	listen := freeAddr(s.t)
+// deviceNode starts a process that holds devices, with peer calls, and returns where its clients connect.
+func (s *doorSite) deviceNode(id, role, extra string) (listen string) {
+	listen = freeAddr(s.t)
 	roles := []peer.Role{peer.RoleDevice}
 	if role == "all" {
 		roles = append(roles, peer.RoleAPI)
 	}
-	return s.node(nodeSettings{nodeID: id, role: role, apiOff: true, listen: listen, extra: extra,
-		cluster: s.certs.cluster(s.t, id, freeAddr(s.t), roles...)}), listen
+	s.node(nodeSettings{nodeID: id, role: role, apiOff: true, listen: listen, extra: extra,
+		cluster: s.certs.cluster(s.t, id, freeAddr(s.t), roles...)})
+	return listen
 }
 
 // client connects the client id to addr and returns what stops it.
@@ -169,7 +170,7 @@ func (s *doorSite) door(id string) map[string]any {
 	return out["data"].(map[string]any)
 }
 
-func (s *doorSite) waitStatus(id, want string, within time.Duration) map[string]any {
+func (s *doorSite) waitStatus(id, want string, within time.Duration) {
 	s.t.Helper()
 	var d map[string]any
 	defer func() {
@@ -181,7 +182,6 @@ func (s *doorSite) waitStatus(id, want string, within time.Duration) map[string]
 		d = s.door(id)
 		return d["status"] == want
 	})
-	return d
 }
 
 // listens is whether the entry takes connections now.
@@ -287,8 +287,8 @@ func TestDoorAcrossNodes(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			s := newDoorSite(t)
 			s.apiNode(doorsOn)
-			_, listenA := s.deviceNode("dev-a", role, doorsOn)
-			_, listenB := s.deviceNode("dev-b", role, doorsOn)
+			listenA := s.deviceNode("dev-a", role, doorsOn)
+			listenB := s.deviceNode("dev-b", role, doorsOn)
 			s.client(doorEntry, listenA, s.entry)
 			stopExit := s.client(doorExit, listenB, s.exit)
 
@@ -376,8 +376,8 @@ func lanEnds(t *testing.T, addr string) {
 func TestDoorExitOnNodeWithoutDoors(t *testing.T) {
 	s := newDoorSite(t)
 	s.apiNode(doorsOn)
-	_, listenA := s.deviceNode("dev-a", "device", doorsOn)
-	_, listenB := s.deviceNode("dev-b", "device", "")
+	listenA := s.deviceNode("dev-a", "device", doorsOn)
+	listenB := s.deviceNode("dev-b", "device", "")
 	s.client(doorEntry, listenA, s.entry)
 	s.client(doorExit, listenB, s.exit)
 	id := s.create()
@@ -410,7 +410,7 @@ func TestDeviceNodeWithoutDoorsGrant(t *testing.T) {
 		require.NoError(t, err)
 	}
 	s.apiNode(doorsOn)
-	_, listen := s.deviceNode("dev-a", "device", doorsOn)
+	listen := s.deviceNode("dev-a", "device", doorsOn)
 	s.client(doorEntry, listen, s.entry)
 	s.client(doorExit, listen, s.exit)
 	id := s.create()
@@ -450,7 +450,7 @@ func TestDoorWithoutPeerCalls(t *testing.T) {
 func TestClusterWithDoorsOff(t *testing.T) {
 	s := newDoorSite(t)
 	s.apiNode("")
-	_, listen := s.deviceNode("dev-a", "device", "")
+	listen := s.deviceNode("dev-a", "device", "")
 	s.client(doorEntry, listen, s.entry)
 	code, out := s.api.do(t, http.MethodGet, "/doors", s.token, nil)
 	assert.Equal(t, http.StatusNotFound, code, out["_raw"])
