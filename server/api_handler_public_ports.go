@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/pohcee/procy-server/server/api"
 	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/auditlog"
@@ -329,15 +331,21 @@ type portsEnforcer interface {
 	EnforcePorts(ctx context.Context, tid tenant.ID) ([]publicports.Closed, error)
 }
 
-// closePublicPorts closes the tunnels of im (the impact the administrator confirmed) at once, through the
-// dispatcher (on whichever node holds each device), and on a standalone server what else this process holds that
-// the new mode refuses. In a cluster the device processes' change feed watchers close the rest. Each closed tunnel
-// is in the audit log.
-func (al *APIListener) closePublicPorts(req *http.Request, im *publicports.Impact) []publicports.Closed {
+// closeAtOnce is how many tunnels closeTunnelsOf closes at the same time.
+const closeAtOnce = 32
+
+// closeTunnelsOf closes the tunnels of im through the dispatcher and returns those that are closed, in im's order.
+// Several at a time, so that a node that doesn't answer doesn't hold up the tunnels on the others.
+func (al *APIListener) closeTunnelsOf(req *http.Request, im *publicports.Impact) []publicports.Closed {
+	if im == nil {
+		return nil
+	}
 	ctx := req.Context()
-	var closed []publicports.Closed
-	if im != nil {
-		for _, t := range im.Tunnels {
+	done := make([]bool, len(im.Tunnels))
+	var g errgroup.Group
+	g.SetLimit(closeAtOnce)
+	for i, t := range im.Tunnels {
+		g.Go(func() error {
 			err := al.dispatcher.CloseTunnel(ctx, t.ClientID, t.TunnelID, true)
 			switch {
 			case err == nil:
@@ -351,12 +359,30 @@ func (al *APIListener) closePublicPorts(req *http.Request, im *publicports.Impac
 				if !errors.Is(err, context.Canceled) {
 					al.Debugf("public ports: tunnel %s of %s: %v", t.TunnelID, t.ClientID, err)
 				}
-				continue
+				return nil
 			}
+			done[i] = true
+			return nil
+		})
+	}
+	_ = g.Wait()
+	var closed []publicports.Closed
+	for i, t := range im.Tunnels {
+		if done[i] {
 			closed = append(closed, publicports.Closed{ClientID: t.ClientID, ClientName: t.ClientName, TunnelID: t.TunnelID,
 				Port: t.Port, Protocol: t.Protocol, ACL: t.ACL, Why: t.Why, Connections: int(t.OpenConnections)})
 		}
 	}
+	return closed
+}
+
+// closePublicPorts closes the tunnels of im (the impact the administrator confirmed) at once, through the
+// dispatcher (on whichever node holds each device), and on a standalone server what else this process holds that
+// the new mode refuses. In a cluster the device processes' change feed watchers close the rest. Each closed tunnel
+// is in the audit log.
+func (al *APIListener) closePublicPorts(req *http.Request, im *publicports.Impact) []publicports.Closed {
+	ctx := req.Context()
+	closed := al.closeTunnelsOf(req, im)
 	if _, clustered := al.publicPorts.store.(publicports.NodesChecker); clustered {
 		return closed
 	}
