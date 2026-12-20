@@ -9,13 +9,7 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
-	"github.com/pohcee/procy-server/server/clients/clientdata"
-	"github.com/pohcee/procy-server/server/metering"
-	"github.com/pohcee/procy-server/server/tunnelactivity"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
-	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -88,57 +82,12 @@ type Limits struct {
 	SetupTimeout   time.Duration // from accept to connected; 30 s
 }
 
-// ServiceOptions are what a Service needs.
-type ServiceOptions struct {
-	Store    Store
-	Devices  DeviceStore
-	Opener   ExitOpener
-	Meter    *metering.Meter          // nil: not metered
-	Activity *tunnelactivity.Recorder // nil: not recorded
-	Limits   Limits
-	Log      *logger.Logger
-}
-
 // StatusView is a door's status as the API shows it (task B2 computes it).
 type StatusView struct {
 	Status, Detail          string
 	EntryConfig, ExitConfig string
 	Open                    int
 }
-
-// Service relays doors' connections and keeps entry clients in sync with their doors.
-type Service struct {
-	// task C2: the options' store, opener, meter, activity, limits and log
-}
-
-// NewService returns the service of the options.
-//
-// Contract stub: task C2.
-func NewService(_ ServiceOptions) (*Service, error) {
-	return nil, errNotBuilt
-}
-
-// HandleEntryChannel handles a ChannelEntry channel of the authenticated client entry; runs in its own goroutine.
-//
-// Contract stub: rejects every channel until task C2.
-func (s *Service) HandleEntryChannel(_ *clientdata.Client, ch ssh.NewChannel) {
-	_ = ch.Reject(ssh.UnknownChannelType, "doors are not built yet")
-}
-
-// HandleDenials records the connections that entry refused (DenialsType).
-//
-// Contract stub: task C2.
-func (s *Service) HandleDenials(_ *clientdata.Client, _ sharedoors.Denials) {}
-
-// Sync sends put_doors to the live entry client clientID and keeps its reply.
-//
-// Contract stub: task C2.
-func (s *Service) Sync(_ context.Context, _ string) {}
-
-// Changed syncs the entry client of doorID and ends the connections the door no longer allows.
-//
-// Contract stub: task C2.
-func (s *Service) Changed(_ context.Context, _ string) {}
 
 // Status is d's status as the API shows it.
 //
