@@ -28,6 +28,14 @@ works and what a self-hosted server needs for it. On hosted Procy it works out o
 Compared with tunnels the client opens at start (`remotes` in `rport.conf`), on-demand tunnels keep nothing exposed
 while nobody is working on a device, and you choose who may connect each time.
 
+Each tunnel is a public port, so it follows your organization's
+[public ports](/docs/remote-access/managing-tunnels/#public-ports-in-your-organization) setting. With ports off, the
+server opens none and answers `ERR_CODE_PUBLIC_PORTS_OFF`. With an IP list required, every tunnel needs a list, and no
+entry may be wider than /8 for IPv4 or /32 for IPv6 (`ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED`,
+`ERR_CODE_PUBLIC_PORTS_LIST_TOO_WIDE`). Changing a tunnel's list ends the open connections from addresses it no longer
+allows. [`procy forward`](/docs/remote-access/connecting-with-procy/) reaches a device's TCP ports without a public
+port; UDP needs one.
+
 ## What a self-hosted server needs
 
 **Self-hosted only.**

@@ -22,12 +22,39 @@ The device keeps one outbound connection to the server. When you ask for a tunne
 {{< hint type=note >}}
 **Without a port on the server:** [`procy forward`](/docs/remote-access/connecting-with-procy/) and the `procy ssh`,
 `scp`, `rsync`, `sshfs` and `rdp` commands reach a device's port through your sign-in, over port 443, and open no
-port on the server. Port tunnels as described on this page remain, and nothing changes for tunnels you already have.
-Use a port tunnel when a program on another computer must connect, or for UDP.
+port on the server. Use a port tunnel when a program on another computer must connect, or for UDP, and only where
+your organization allows public ports.
 {{< /hint >}}
 
 To create tunnels your user group needs the **tunnels** permission (see [permissions](/docs/hosted/permissions-model/)),
 and you only see the devices you have access to.
+
+## Public ports in your organization
+
+Every tunnel on this page is a public port: anyone on the internet can try to connect to it, and only its IP list
+keeps them out. Your organization's administrators choose how much of that is allowed, under
+**Settings → Organization → Public ports** (see [organizations](/docs/hosted/organizations/#public-ports)):
+
+| Public ports | What you can open |
+| --- | --- |
+| **Off** | No tunnels at all. Connect with [`procy`](/docs/remote-access/connecting-with-procy/) or the website. |
+| **With an IP list** | Tunnels with an IP list only. No entry may be wider than /8 for IPv4 or /32 for IPv6. |
+| **Open to everyone** | Tunnels with or without an IP list, as before. |
+
+Organizations that existed before the setting came keep **Open to everyone** until an administrator changes it. Every
+member sees the setting on the Organization page.
+
+The setting covers every way a port opens: the tunnel form, the API, `procy tunnel`, saved tunnels, a changed IP
+list, the device's [own tunnels](#tunnels-the-device-opens-itself) and the tunnels a device gets back when it
+reconnects. It is checked on the server that holds the device, right before the port opens.
+
+**With ports off**, the **Tunnels** tab of a device shows the `procy` command that works instead, with **Copy**:
+`procy ssh NAME` for a terminal on a device that isn't Windows, `procy rdp NAME` for a remote desktop and for any
+Windows device, and `procy forward NAME PORT` for anything else. Web pages of devices need `procy forward` too, for
+now. UDP isn't possible without a public port: `procy forward` carries TCP only.
+
+**With an IP list**, the list allows by address. Everyone whose connection comes from an allowed address gets in: all
+the computers behind an office's NAT address, for example, when that address is in the list.
 
 ## Open a device in your own app
 
@@ -41,7 +68,8 @@ Both are also in the **...** menu of the device's page and of the device list, o
 
 The window first shows the `procy` command for the device, such as `procy ssh web-01` or `procy rdp office-pc`, to
 copy into a terminal. It needs no port on the server; **Install procy** leads to
-[connecting with procy](/docs/remote-access/connecting-with-procy/). Under **Without procy**, Procy opens a tunnel to
+[connecting with procy](/docs/remote-access/connecting-with-procy/). With public ports off, that is all the window
+shows. Otherwise, under **Without procy**, Procy opens a tunnel to
 the device that only your current IP address can use, and hands the address and the saved username to your app: as
 an `ssh://` link, and for remote desktop as an `.rdp` file or an `rdp://` link, depending on your preference. The
 tunnel closes after 5 minutes without a connection. If you already have a suitable tunnel, it is used again; one that
@@ -87,7 +115,10 @@ You can start from the **Tunnels** page (pick the device under **New tunnel**) o
    * **Specific network range**: a comma-separated list of IP addresses or CIDR ranges, for example
      `198.51.100.0/24,203.0.113.7`. Only IPv4 is supported.
    * **No restrictions (anyone can access)**: anyone who finds the port can reach the device. You must tick
-     **I am aware of the risk**. Avoid this for anything sensitive.
+     **I am aware of the risk**. Avoid this for anything sensitive. This choice is there only when your organization's
+     public ports are **Open to everyone**.
+
+   With an IP list required, the form refuses an entry wider than /8, such as `10.0.0.0/7`.
 4. **Close automatically**:
    * **After inactivity of *N* min** (on by default, 5 minutes): the tunnel closes when no data has passed for that
      long. Untick it to keep the tunnel open while idle.
@@ -98,12 +129,20 @@ You can start from the **Tunnels** page (pick the device under **New tunnel**) o
 6. Click **Create tunnel**.
 
 If the server can't create the tunnel, the form says so. The usual causes are that nothing listens on the device
-port, or a tunnel to that port with the same access list already exists.
+port, a tunnel to that port with the same access list already exists, or your organization's public ports don't allow
+it.
+
+With public ports off, the form isn't there. The tab says "Public ports are off in this organization." and shows the
+`procy` command for the device instead.
 
 {{< hint type=note >}}
 The server checks that the device port is listening before it opens the tunnel. A device can also limit which
 targets tunnels may reach with `tunnel_allowed` in its `rport.conf`; a tunnel outside that list is refused with
 "Tunnel destination is not allowed by client configuration."
+
+A device whose `rport.conf` has `accept_from_server = false` takes no tunnels at all (see
+[what a device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Use `procy forward` to
+reach it.
 {{< /hint >}}
 
 ## Connect
@@ -131,6 +170,11 @@ The tunnel's host is the server holding the device's connection. On hosted Procy
 
 Click the close action next to the tunnel on the Tunnels page, or **Delete** in the tunnel's menu on the device's
 Tunnels tab. Open connections through the tunnel are cut.
+
+Tunnels also close when an administrator turns public ports down: from **Open to everyone** to **With an IP list**,
+every tunnel without a list or with an entry wider than allowed closes; to **Off**, every tunnel closes. Their open
+connections end with them. [Tunnel activity](/docs/remote-access/tunnel-activity/#why-a-connection-ended) shows such
+a connection as "Closed: public ports were turned down".
 
 ## Reach other hosts through a device
 
@@ -249,6 +293,21 @@ with the same access list exists), `ERR_CODE_REMOTE_PORT_NOT_OPEN` (nothing list
 [hard transfer limit](/docs/hosted/billing-and-usage/#when-you-reach-the-transfer-allowance) gets `403` with
 `ERR_CODE_TRANSFER_LIMIT` for new tunnels.
 
+When your organization's [public ports](#public-ports-in-your-organization) don't allow the tunnel, the answer comes
+before the device is asked anything:
+
+| Code | HTTP | Message |
+| --- | --- | --- |
+| `ERR_CODE_PUBLIC_PORTS_OFF` | 403 | Public ports are off in this organization. Connect with procy forward instead: procy forward DEVICE PORT. |
+| `ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED` | 400 | This organization allows public ports only with an IP list. Add the addresses that may connect. |
+| `ERR_CODE_PUBLIC_PORTS_LIST_TOO_WIDE` | 400 | *entry* is wider than this organization allows (at most /8 for IPv4, /32 for IPv6). |
+| `ERR_CODE_PUBLIC_PORTS_UNKNOWN` | 503 | The server couldn't check this organization's public ports setting. Try again in a minute. |
+
+`ERR_CODE_PUBLIC_PORTS_UNKNOWN` means the server couldn't read the setting. It opens no new port then, and closes none
+that is open. A device that refuses connections made by the server answers `409` with
+`ERR_CODE_DEVICE_REFUSES_SERVER`: "NAME doesn't accept connections made by the Procy server (its [connections]
+accept_from_server setting)."
+
 ### Change who may connect
 
 Replace the access list of a running tunnel:
@@ -258,6 +317,11 @@ curl -s -u "$CREDS" -X PUT "$PROCY/clients/$CLIENT_ID/tunnels/1/acl" \
   -H 'Content-Type: application/json' \
   --data-raw '{"acl": "203.0.113.7,198.51.100.0/24"}'
 ```
+
+Connections that are open from an address the new list doesn't allow end at once; those from allowed addresses go on.
+Tunnel activity shows each ended one as "Ended: no longer in the tunnel's IP list". Through the browser proxy, open
+pages and websockets from such an address end too. A list that isn't valid changes nothing, and neither does one that
+your organization's public ports don't allow: the answer is the code of the table above.
 
 ### Close a tunnel through the API
 
@@ -272,6 +336,10 @@ Add `?force=1` to close it even while connections are open.
 Stored tunnels are saved tunnel settings per device: `GET`, `POST`, `PUT` and `DELETE` on
 `/clients/{client_id}/stored-tunnels`. See the [API reference](/docs/api/).
 
+Saving a tunnel that your organization's public ports wouldn't start is refused with the same code as starting it.
+Saved tunnels from before a change stay; the web interface marks those that can't start, for example "Can't start
+while public ports are off".
+
 ## Tunnels the device opens itself
 
 A device can also open tunnels when it starts, listed as `remotes` in its `rport.conf`:
@@ -284,6 +352,11 @@ A device can also open tunnels when it starts, listed as `remotes` in its `rport
 `'22'` makes the device's port 22 available on a random server port; `'2222:22'` uses server port 2222. These
 tunnels stay up as long as the device is connected and keep a port open the whole time, so prefer
 [on-demand tunnels](/docs/remote-access/on-demand-tunnels/) unless you need a fixed port.
+
+The device's own tunnels follow your organization's public ports like any other. A tunnel that the setting doesn't
+allow isn't opened; the device still connects, and everything else works: commands, scripts, terminals and
+`procy forward`. This holds for older clients too. A device with `accept_from_server = false` opens no tunnels of its
+own: it logs `remotes are ignored: [connections] accept_from_server = false` and connects without them.
 
 ## Reverse proxy for web pages
 

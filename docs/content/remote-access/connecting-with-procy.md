@@ -155,9 +155,37 @@ PROCY_END_TO_END=1 procy ssh web-01
 * **An older Procy server** can't connect through your sign-in. `procy forward`, `ssh`, `scp`, `rsync`, `sshfs` and
   `rdp` then open an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/) open to your address only, as they did
   before, and say so: "This Procy server can't connect through a sign-in yet; using a tunnel." With `--end-to-end`
-  they stop instead.
+  they stop instead. If your organization has public ports off, there is no such tunnel: they stop with "This Procy
+  server can't connect through a sign-in, and public ports are off in your organization. Ask an administrator."
 * **A refused connection** (no access, the device is offline, `tunnel_allowed` on the device doesn't include the port)
   is never tried again another way.
+
+## With public ports off
+
+`procy` needs no public port. When your organization turns [public ports](/docs/hosted/organizations/#public-ports)
+off, `procy forward`, `connect`, `ssh`, `scp`, `rsync`, `sshfs` and `rdp` keep working as before, and so do
+[`procy mount`](/docs/remote-access/drives/) and the website.
+
+Only `procy tunnel` opens a public port. With ports off it stops with exit code 2 and says what to use:
+
+```text
+$ procy tunnel web-01 443
+Public ports are off in your organization. Use procy forward DEVICE PORT instead.
+```
+
+For an IP list that the organization requires, or one that is too wide, it prints the server's message. UDP needs a
+public port: `procy forward` carries TCP only.
+
+## Devices that refuse
+
+A device can refuse some connections in its `rport.conf` (see
+[what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). `procy` then stops with
+exit code 2 and the server's message, and tries no other way:
+
+* **A device that doesn't accept people's procy:** "NAME doesn't accept connections from people's procy (its
+  [connections] accept_people setting)." Nothing in `procy` reaches it. Use the website, if the device accepts it.
+* **A device that doesn't accept connections made by the server** still takes `procy forward`, `ssh` and `rdp`,
+  encrypted from your computer to the device. A connection that couldn't be encrypted to the device is refused.
 
 ## Proxies
 
@@ -181,6 +209,7 @@ With an [API token](/docs/api-and-cli/api-authentication/) instead of a sign-in,
 
 * Each connection is one HTTPS connection (a WebSocket) to the server. On hosted Procy the load balancer ends it after
   24 hours; `procy forward` keeps listening, and the next connection is a new one.
-* TCP only. For UDP, use a [port tunnel](/docs/remote-access/managing-tunnels/).
+* TCP only. For UDP, use a [port tunnel](/docs/remote-access/managing-tunnels/), where your organization allows
+  public ports.
 * Your computer needs outgoing port 443 to the Procy server, nothing else. See
   [network requirements](/docs/hosted/network-requirements/).

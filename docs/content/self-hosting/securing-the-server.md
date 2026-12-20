@@ -147,3 +147,26 @@ users [sign in with Google](/docs/self-hosting/oidc/), which applies Google's ow
 
 Every action through the API is written to the audit log (`enable_audit_log`, on by default). Set
 `use_ip_obfuscation = true` if storing full IP addresses conflicts with your privacy rules.
+
+## Tunnel ports
+
+Every [port tunnel](/docs/remote-access/managing-tunnels/) opens a public port on the server, in the range of
+`[server] used_ports`, guarded only by its IP list. People don't need them: `procy` and the website connect through a
+sign-in over the API's port.
+
+* **Let organizations turn them off.** Each organization chooses Off, With an IP list (no entry wider than /8 for IPv4,
+  /32 for IPv6) or Open to everyone on its Organization page. `[public_ports] max` in `rportd.conf` caps the choice for
+  all of them; see [public ports](/docs/self-hosting/fine-tuning-the-server/#public-ports). With `max = "off"`, close
+  the tunnel range in the firewall too.
+* **An IP list allows by address.** Everyone behind an allowed address gets in, such as all the computers behind an
+  office's NAT address.
+* **Watch them** in [tunnel activity](/docs/remote-access/tunnel-activity/): who connected, from where, and the tunnels
+  open to any address.
+
+## What a device refuses
+
+A device's own `rport.conf` can refuse connections that the server makes itself (`accept_from_server = false`: the
+website's terminal, desktop and files, drives, port tunnels) and connections from people's `procy`
+(`accept_people = false`). The device enforces it, whatever the server does. Commands, scripts and file reception are
+not affected. To keep out a server under someone else's control, a site sets both to `false`. See
+[what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts).
