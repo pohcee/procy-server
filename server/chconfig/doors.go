@@ -46,10 +46,6 @@ func (c *Config) validateDoors() error {
 	if !d.Enabled {
 		return nil
 	}
-	// phase 3a of connections step 3: doors are stored in SQLite only; 3b adds Postgres and removes this check
-	if c.Storage.IsPostgres() {
-		return errors.New(`[doors] enabled needs [storage] backend = "sqlite" in this version`)
-	}
 	if d.MaxConnections <= 0 || d.NewPerSecond <= 0 || d.Burst <= 0 || d.MaxPerClient <= 0 || d.SetupTimeout <= 0 {
 		return errors.New("[doors] max_connections, new_per_second, burst, max_per_client and setup_timeout must be positive")
 	}
