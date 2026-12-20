@@ -176,6 +176,8 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 	// tunnel activity is shipped with the rest of the outbox; without the grant (a database migrated, but the role
 	// granted, by an earlier release) it waits there until the grant is given
 	opts.Repositories.TunnelActivityWriter = device.TunnelActivity{Outbox: ob}
+	// public-port use too (ingest_port_use, granted apart in the same way)
+	opts.Repositories.PortUseWriter = device.PortUse{Outbox: ob}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {
 			log.Infof("warning: tunnel activity waits in the outbox: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> (%v)",

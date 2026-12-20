@@ -87,7 +87,7 @@ func WaitForText(ctx context.Context, ch chan string, txt string) error {
 // would put a wrapper process between us and the daemon that Kill would have
 // to take down as well.
 func Run(t *testing.T, pwd string, cmd string) (*exec.Cmd, chan string, chan string) {
-	bin := build(t, filepath.Dir(cmd))
+	bin := Build(t, filepath.Dir(cmd))
 	rd := exec.Command(bin)
 	rd.Dir = pwd
 
@@ -142,9 +142,9 @@ func Kill(cmd *exec.Cmd) error {
 	return cmd.Process.Kill()
 }
 
-// build compiles the main package in pkgDir into a temporary directory and
+// Build compiles the main package in pkgDir into a temporary directory and
 // returns the path of the binary.
-func build(t *testing.T, pkgDir string) string {
+func Build(t *testing.T, pkgDir string) string {
 	outDir, err := os.MkdirTemp("", "rport-bdd-")
 	if err != nil {
 		t.Fatalf("creating build dir: %v", err)

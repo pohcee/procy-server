@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -454,4 +455,31 @@ func TestStreamRequestSource(t *testing.T) {
 		assert.Zero(t, port)
 	}
 	assert.False(t, errors.Is(ErrTargetNotAllowed, ErrTargetUnreachable))
+}
+
+// Person is additive: a request without it (an older node's) reads as before, and one with it is ignored by an older
+// node.
+func TestStreamRequestPersonJSON(t *testing.T) {
+	b, err := json.Marshal(StreamRequest{Host: "h", Port: 22})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "person")
+	var r StreamRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"host":"h","port":22,"person":"ann"}`), &r))
+	assert.Equal(t, "ann", r.Person)
+}
+
+// Without options, a stream still waits up to streamFirstAnswer for the outcome.
+func TestStreamDefaultWaitsForTheFirstAnswer(t *testing.T) {
+	d := newDevice(t, nil)
+	slow := target(t, func(c net.Conn) {
+		time.Sleep(200 * time.Millisecond)
+		greetAndEcho(c)
+	})
+	s, err := OpenStream(context.Background(), d.conn, slow, StreamOptions{})
+	require.NoError(t, err)
+	defer s.Close()
+	st := s.(*stream)
+	st.readMu.Lock()
+	defer st.readMu.Unlock()
+	assert.Equal(t, "hello", string(st.rest), "the greeting was waited for")
 }

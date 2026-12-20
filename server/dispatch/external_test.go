@@ -38,6 +38,9 @@ func (externalDispatcher) UpdateAttributes(context.Context, string, models.Attri
 func (externalDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
 	return nil, nil
 }
+func (externalDispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
+	return nil, nil
+}
 
 var (
 	_ dispatch.Dispatcher = externalDispatcher{}

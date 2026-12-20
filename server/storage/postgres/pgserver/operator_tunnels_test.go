@@ -254,7 +254,7 @@ func TestOperatorTunnelSummary(t *testing.T) {
 func TestOperatorTunnelReadsOnlyInSystemTenant(t *testing.T) {
 	_, d := setupTunnels(t)
 	for _, q := range []string{
-		"SELECT count(*) FROM rport_operator_tunnel_connections(NULL, NULL, NULL, NULL, NULL, NULL, 50, 0)",
+		"SELECT count(*) FROM rport_operator_tunnel_connections(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50, 0)",
 		"SELECT count(*) FROM rport_operator_open_tunnels()",
 		"SELECT count(*) FROM rport_operator_tunnel_cross_org(now() - interval '30 days')",
 		"SELECT count(*) FROM rport_operator_tunnel_summary(now() - interval '7 days', now())",
@@ -296,4 +296,26 @@ func TestNodeLiveForMatchesTheConsole(t *testing.T) {
 	live := time.Duration(secs * float64(time.Second))
 	assert.Equal(t, operator.NodeLive, operator.NodeStatus(live))
 	assert.Equal(t, operator.NodeStale, operator.NodeStatus(live+time.Second))
+}
+
+func TestOperatorTunnelConnectionsPersonAndEncryption(t *testing.T) {
+	o, d := setupTunnels(t)
+	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'connect', tunnel_id = '', local_port = 0,
+		username = 'jason', encryption = 'device' WHERE conn_key = 'a2'`)
+	cs, _, err := o.TunnelConnections(sysCtx(), operator.TunnelQuery{Limit: 50})
+	require.NoError(t, err)
+	by := map[string]operator.TunnelConnection{}
+	for _, c := range cs {
+		by[c.ID] = c
+	}
+	assert.Equal(t, "connect", string(by["a2"].Protocol))
+	assert.Equal(t, "jason", by["a2"].Username)
+	assert.Equal(t, "device", by["a2"].Encryption)
+	assert.Equal(t, "", by["a1"].Username, "a public port's row")
+	assert.Equal(t, "", by["a1"].Encryption)
+
+	cs, n, err := o.TunnelConnections(sysCtx(), operator.TunnelQuery{Username: "jason", Limit: 50})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a2"}, connKeys(cs))
+	assert.EqualValues(t, 1, n)
 }

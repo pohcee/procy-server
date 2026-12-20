@@ -110,11 +110,14 @@ func TestConnectionRequest(t *testing.T) {
 	config := &ClientConfigHolder{
 		Config: &clientconfig.Config{
 			Client: clientconfig.ClientConfig{
-				ID:      "test-client-id",
-				Name:    "test-name",
-				Tags:    []string{"tag1", "tag2"},
-				Labels:  map[string]string{"lab1": "val1"},
-				Tunnels: []*models.Remote{remote1, remote2},
+				ID:       "test-client-id",
+				Name:     "test-name",
+				Tags:     []string{"tag1", "tag2"},
+				Labels:   map[string]string{"lab1": "val1"},
+				Tunnels:  []*models.Remote{remote1, remote2},
+				Auth:     "test-client-id:test-credential-password",
+				AuthUser: "test-client-id",
+				AuthPass: "test-credential-password",
 			},
 		},
 	}
@@ -197,7 +200,7 @@ func TestConnectionRequest(t *testing.T) {
 				Tags:                   []string{"tag1", "tag2"},
 				Labels:                 map[string]string{"lab1": "val1"},
 				Remotes:                []*models.Remote{remote1, remote2},
-				ClientConfiguration:    config.Config,
+				ClientConfiguration:    config.Config.Redacted(),
 			},
 		}, {
 			Name: "windows, no errors",
@@ -250,7 +253,7 @@ func TestConnectionRequest(t *testing.T) {
 				NumCPUs:                2,
 				IPv4:                   []string{"192.0.2.1", "192.0.2.2"},
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
-				ClientConfiguration:    config.Config,
+				ClientConfiguration:    config.Config.Redacted(),
 			},
 		}, {
 			Name: "all errors",
@@ -287,7 +290,7 @@ func TestConnectionRequest(t *testing.T) {
 				Timezone:               "UTC (UTC+00:00)",
 				IPv4:                   nil,
 				IPv6:                   nil,
-				ClientConfiguration:    config.Config,
+				ClientConfiguration:    config.Config.Redacted(),
 			},
 		}, {
 			Name: "uname error",
@@ -328,7 +331,7 @@ func TestConnectionRequest(t *testing.T) {
 				OSVirtualizationRole:   "guest",
 				IPv4:                   []string{"192.0.2.1", "192.0.2.2"},
 				IPv6:                   []string{"2001:db8::1", "2001:db8::2"},
-				ClientConfiguration:    config.Config,
+				ClientConfiguration:    config.Config.Redacted(),
 			},
 		},
 	}
@@ -481,7 +484,7 @@ func TestConnectionLoop(t *testing.T) {
 				Server:                   tsMain.URL,
 				FallbackServers:          []string{tsFallback.URL},
 				ServerSwitchbackInterval: 100 * time.Millisecond,
-				DataDir:                  "./",
+				DataDir:                  t.TempDir(),
 			},
 			RemoteCommands: clientconfig.CommandsConfig{
 				Order: allowDenyOrder,
@@ -583,4 +586,19 @@ func connectingClient(t *testing.T, server string) *Client {
 	c, err := NewClient(&config, test.NewFileAPIMock())
 	require.NoError(t, err)
 	return c
+}
+
+// The debug log of the connection request holds neither the device credential nor a tunnel password.
+func TestConnectionRequestLogHasNoSecrets(t *testing.T) {
+	cfg := &clientconfig.Config{}
+	cfg.Client.Auth = "dev-1:SECRETMARK"
+	cfg.Client.AuthPass = "SECRETMARK"
+	remote := &models.Remote{LocalPort: "8080", AuthUser: "web", AuthPassword: "SECRETMARK"}
+	req := &chshare.ConnectionRequest{ID: "c1", Remotes: []*models.Remote{remote}, ClientConfiguration: cfg}
+
+	s := connectionRequestLog(req)
+	assert.NotContains(t, s, "SECRETMARK")
+	assert.Contains(t, s, `"8080"`)
+	assert.Equal(t, "SECRETMARK", req.Remotes[0].AuthPassword, "the request sent is not changed")
+	assert.Equal(t, "SECRETMARK", req.ClientConfiguration.Client.AuthPass, "the request sent is not changed")
 }

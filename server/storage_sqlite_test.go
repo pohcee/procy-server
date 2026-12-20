@@ -276,6 +276,7 @@ func TestTunnelActivityDatabase(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, repos.TunnelActivity)
 	assert.Same(t, repos.TunnelActivity, repos.TunnelActivityWriter)
+	assert.NotNil(t, repos.PortUseWriter, "public-port use goes into the same file")
 
 	// injected (a Postgres node), or off: no file
 	off := storageTestConfig(t)
@@ -288,5 +289,6 @@ func TestTunnelActivityDatabase(t *testing.T) {
 	repos, err = openTestRepositories(t, off, nil, false)
 	require.NoError(t, err)
 	assert.Nil(t, repos.TunnelActivityWriter)
+	assert.Nil(t, repos.PortUseWriter)
 	assert.NoFileExists(t, filepath.Join(off.Server.DataDir, "tunnel_activity.db"))
 }

@@ -172,6 +172,8 @@ paths:
     $ref: paths/operator_nodes_{node_id}.yaml
   /operator/nodes/{node_id}/devices:
     $ref: paths/operator_nodes_{node_id}_devices.yaml
+  /operator/port-use:
+    $ref: paths/operator_port-use.yaml
   /operator/billing:
     $ref: paths/operator_billing.yaml
   /operator/billing/plans:
@@ -286,6 +288,10 @@ paths:
     $ref: paths/ws_commands.yaml
   /ws/remote-sessions:
     $ref: paths/ws_remote-sessions.yaml
+  /connect:
+    $ref: paths/connect.yaml
+  /ws/connect:
+    $ref: paths/ws_connect.yaml
   /remote-sessions/{session_id}/files/list:
     $ref: paths/remote-sessions_{session_id}_files_list.yaml
   /remote-sessions/{session_id}/files/folders:

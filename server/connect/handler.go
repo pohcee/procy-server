@@ -1,0 +1,412 @@
+package connect
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// Sizes and times of the relay. The buffers are the knobs for throughput: one copy buffer per direction.
+const (
+	// MaxFrame is the largest binary frame procy may send (PROTOCOL.md: at most 64 KiB).
+	MaxFrame = 64 << 10
+	// ToPersonChunk is the most bytes of the device sent in one binary frame.
+	ToPersonChunk = 32 << 10
+	// WSBuffer is the websocket's read and write buffer: big enough for a frame at once (the API's own upgrader has
+	// 1 KiB, which costs a write per KiB).
+	WSBuffer = 64 << 10
+
+	DefaultRecheckEvery = 30 * time.Second
+	DefaultPingEvery    = 30 * time.Second
+	DefaultSilence      = 75 * time.Second
+	// DefaultRecheckTimeout bounds one recheck: a hung store or resolver doesn't stall the relay's other duties.
+	DefaultRecheckTimeout = 10 * time.Second
+	// DefaultCloseWait bounds how long an ended connection waits for procy's close.
+	DefaultCloseWait = 5 * time.Second
+	// RecheckFailures rechecks that fail in a row (not refusals: the check itself failed) end the connection with
+	// server_error, about 90 s at the default interval.
+	RecheckFailures = 3
+	// writeTimeout bounds one frame's write: procy stopped reading, or the network is gone.
+	writeTimeout = DefaultSilence
+)
+
+// Upgrader is the websocket upgrader of /api/v1/ws/connect. Its origin check refuses browsers of other sites; procy
+// sends no Origin.
+var Upgrader = websocket.Upgrader{ReadBufferSize: WSBuffer, WriteBufferSize: WSBuffer}
+
+// copyBuffers are the person → device copy buffers.
+var copyBuffers = sync.Pool{New: func() any { b := make([]byte, ToPersonChunk); return &b }}
+
+// Backend is what a connection needs of the server: the checks of the person, and the device. The dispatcher has
+// OpenSession and OpenStream.
+type Backend interface {
+	// Recheck checks the person and their access to the device again: organization active, sign-in valid (and
+	// extended as for terminals), tunnels permission, access to the device, no Plus tunnel rules, transfer allowed.
+	// A refusal is a *Refusal; any other error is a failure to check: once the connection is open, RecheckFailures of
+	// them in a row end it with server_error.
+	Recheck(ctx context.Context) error
+	OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
+	OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
+}
+
+// Request is one connection's request, as the API handler checked it.
+type Request struct {
+	Tenant     tenant.ID
+	Username   string
+	ClientID   string
+	ClientName string
+	Session    dispatch.SessionRequest // ConnectionID is made by Serve
+}
+
+// Options of Serve; zero values are the defaults.
+type Options struct {
+	RecheckEvery, PingEvery, Silence time.Duration
+	RecheckTimeout                   time.Duration   // bounds one recheck
+	CloseWait                        time.Duration   // bounds the wait for procy's close after ours
+	Limits                           *Limits         // nil: none
+	Stopping                         <-chan struct{} // closed when the server stops: connections end with server_stopping
+	Log                              *logger.Logger
+}
+
+// Serve runs one connection on ws until it ends, and closes ws.
+func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Options) {
+	if o.RecheckEvery <= 0 {
+		o.RecheckEvery = DefaultRecheckEvery
+	}
+	if o.PingEvery <= 0 {
+		o.PingEvery = DefaultPingEvery
+	}
+	if o.Silence <= 0 {
+		o.Silence = DefaultSilence
+	}
+	if o.RecheckTimeout <= 0 {
+		o.RecheckTimeout = DefaultRecheckTimeout
+	}
+	if o.CloseWait <= 0 {
+		o.CloseWait = DefaultCloseWait
+	}
+	if o.Log == nil {
+		o.Log = logger.NewLogger("connect", logger.LogOutput{}, logger.LogLevelError)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := &conn{ws: ws, o: o, req: req, gone: make(chan error, 1)}
+	defer c.hangUp()
+
+	release, ok := o.Limits.acquire(req.Tenant, req.Username)
+	if !ok {
+		c.refuse(&Refusal{Code: CodeLimit})
+		return
+	}
+	defer release()
+
+	req.Session.ConnectionID = newConnectionID()
+	if err := b.Recheck(ctx); err != nil {
+		c.refuse(err)
+		return
+	}
+	s, err := open(ctx, b, req)
+	if err != nil {
+		c.refuse(err)
+		return
+	}
+	defer s.Close()
+	mode := ModeServer
+	if s.Encrypted {
+		mode = ModeDevice
+	}
+	_, canCloseWrite := s.ReadWriteCloser.(interface{ CloseWrite() error })
+	if err := c.writeJSON(answer{
+		Type: "answer", V: Version, OK: true, Mode: mode, ClientID: req.ClientID, ClientName: req.ClientName,
+		User: req.Username, DeviceKey: s.DeviceKey, Reason: s.Reason, ConnectionID: req.Session.ConnectionID,
+		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite,
+	}); err != nil {
+		return
+	}
+	target := net.JoinHostPort(req.Session.Host, strconv.Itoa(req.Session.Port))
+	o.Log.Infof("connection %s: %s to %s %s (%s), mode %s %s", req.Session.ConnectionID, req.Username, req.ClientID, target,
+		req.Session.Scheme, mode, s.Reason)
+	end := c.relay(ctx, b, s)
+	o.Log.Infof("connection %s ended: %s", req.Session.ConnectionID, end)
+}
+
+// open opens the session: plain on a node too old for sessions (unless end to end), never plain with end to end.
+func open(ctx context.Context, b Backend, req Request) (*dispatch.Session, error) {
+	s, err := b.OpenSession(ctx, req.ClientID, req.Session)
+	switch {
+	case errors.Is(err, dispatch.ErrStreamUnsupported) && !req.Session.EndToEnd:
+		st, err := b.OpenStream(ctx, req.ClientID, req.Session.StreamRequest)
+		if err != nil {
+			return nil, err
+		}
+		return &dispatch.Session{ReadWriteCloser: st, Reason: clienttunnel.ReasonNodeOld}, nil
+	case err != nil:
+		return nil, err
+	case req.Session.EndToEnd && !s.Encrypted: // a node that ignored end_to_end
+		_ = s.Close()
+		return nil, dispatch.ErrDeviceOld
+	}
+	return s, nil
+}
+
+func newConnectionID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// conn is the websocket's side of one connection.
+type conn struct {
+	ws      *websocket.Conn
+	o       Options
+	req     Request
+	writeMu sync.Mutex
+	gone    chan error // the websocket ended after procy's eof
+
+	closeSent bool          // by the goroutine of Serve
+	reading   chan struct{} // closed when the relay's reading of the websocket ended; nil before the relay
+}
+
+func (c *conn) write(kind int, b []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return c.ws.WriteMessage(kind, b)
+}
+
+func (c *conn) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return c.write(websocket.TextMessage, b)
+}
+
+// closeNormal ends the websocket with close 1000.
+func (c *conn) closeNormal() {
+	c.closeSent = true
+	_ = c.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+		time.Now().Add(time.Second))
+}
+
+// hangUp closes the network connection. After our close it first waits for procy's, for at most CloseWait: a load
+// balancer in between may drop the last frames that it hasn't passed on yet when the server's side goes away first
+// (Google's does, so that procy saw close 1006 instead of the end).
+func (c *conn) hangUp() {
+	defer c.ws.Close()
+	if !c.closeSent {
+		return
+	}
+	if c.reading != nil {
+		t := time.NewTimer(c.o.CloseWait)
+		defer t.Stop()
+		select {
+		case <-c.reading:
+		case <-t.C:
+		}
+		return
+	}
+	_ = c.ws.SetReadDeadline(time.Now().Add(c.o.CloseWait))
+	for {
+		if _, _, err := c.ws.NextReader(); err != nil {
+			return
+		}
+	}
+}
+
+// refuse answers a refusal and closes.
+func (c *conn) refuse(err error) {
+	code, msg := refusalOf(err)
+	if code == CodeServerError {
+		c.o.Log.Errorf("connection of %s to %s: %v", c.req.Username, c.req.ClientID, err)
+	}
+	_ = c.writeJSON(answer{Type: "answer", V: Version, Code: code, Message: msg})
+	c.closeNormal()
+}
+
+// end sends an end and closes.
+func (c *conn) end(code string) {
+	_ = c.writeJSON(control{Type: "end", Code: code, Message: messages[code]})
+	c.closeNormal()
+}
+
+// relay copies both ways until both are over, the websocket breaks, a recheck refuses, or the server stops. It
+// returns why it ended.
+func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string {
+	fromPerson := make(chan error, 1) // nil: the person sent eof
+	fromDevice := make(chan error, 1) // nil: the device's end of its direction
+	c.reading = make(chan struct{})
+	go func() {
+		err := c.toDevice(s)
+		if err != nil { // else drain reads on
+			close(c.reading)
+		}
+		fromPerson <- err
+	}()
+	go func() { fromDevice <- c.toPerson(s) }()
+
+	recheck := time.NewTicker(c.o.RecheckEvery)
+	defer recheck.Stop()
+	ping := time.NewTicker(c.o.PingEvery)
+	defer ping.Stop()
+	personDone, deviceDone := false, false
+	failed := 0 // rechecks that failed in a row
+	for {
+		select {
+		case err := <-fromPerson:
+			if err != nil { // the websocket ended or broke: nothing more can be sent to procy
+				return "websocket: " + err.Error()
+			}
+			personDone = true
+			fromPerson = nil
+		case err := <-fromDevice:
+			if err != nil {
+				code, _ := refusalOf(err)
+				switch {
+				case errors.Is(err, dispatch.ErrClientNotConnected):
+					code = CodeDeviceGone
+				case code == CodeServerError:
+					code = CodeDeviceGone // the stream through the device broke
+				}
+				c.end(code)
+				return "device: " + err.Error()
+			}
+			deviceDone = true
+			fromDevice = nil
+		case <-recheck.C:
+			rctx, cancel := context.WithTimeout(ctx, c.o.RecheckTimeout)
+			err := b.Recheck(rctx)
+			cancel()
+			var r *Refusal
+			if errors.As(err, &r) {
+				code := endCode(r.Code)
+				c.end(code)
+				return "recheck: " + code
+			}
+			if err == nil {
+				failed = 0
+				break
+			}
+			failed++
+			c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)
+			if failed >= RecheckFailures {
+				c.end(CodeServerError)
+				return "recheck: " + CodeServerError
+			}
+		case err := <-c.gone:
+			return "websocket: " + err.Error()
+		case <-ping.C:
+			_ = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout))
+		case <-c.o.Stopping:
+			c.end(CodeServerStopping)
+			return CodeServerStopping
+		case <-ctx.Done():
+			c.end(CodeServerStopping)
+			return "context: " + ctx.Err().Error()
+		}
+		if personDone && deviceDone {
+			c.closeNormal()
+			return "done"
+		}
+	}
+}
+
+// toDevice copies procy's binary frames to s until procy's eof (nil) or the websocket's end (an error). Frames
+// arrive within Silence of each other, pings and pongs included.
+func (c *conn) toDevice(s *dispatch.Session) error {
+	c.ws.SetReadLimit(MaxFrame)
+	alive := func(string) error { return c.ws.SetReadDeadline(time.Now().Add(c.o.Silence)) }
+	c.ws.SetPongHandler(alive)
+	c.ws.SetPingHandler(func(data string) error {
+		_ = alive(data)
+		err := c.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(writeTimeout))
+		if errors.Is(err, websocket.ErrCloseSent) {
+			return nil
+		}
+		return err
+	})
+	bp := copyBuffers.Get().(*[]byte)
+	defer copyBuffers.Put(bp)
+	for {
+		_ = alive("")
+		kind, r, err := c.ws.NextReader()
+		if err != nil {
+			return err
+		}
+		switch kind {
+		case websocket.BinaryMessage:
+			if _, err := io.CopyBuffer(writerOnly{s}, r, *bp); err != nil {
+				var ce *websocket.CloseError
+				if errors.As(err, &ce) || errors.Is(err, websocket.ErrReadLimit) {
+					return err
+				}
+				// the device's end is gone: what follows is dropped until the device's side ends too
+				continue
+			}
+		case websocket.TextMessage:
+			var m control
+			if json.NewDecoder(io.LimitReader(r, MaxFrame)).Decode(&m) != nil || m.Type != "eof" {
+				continue
+			}
+			// passed on where the stream can (a device session; a plain one that the answer said half_close for);
+			// elsewhere ignored, and procy closes the websocket instead
+			if hc, ok := s.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
+				_ = hc.CloseWrite()
+			}
+			c.drain() // procy sends nothing more, but its pongs and close keep coming
+			return nil
+		}
+	}
+}
+
+// drain reads the websocket after procy's eof, for its control frames, until it ends, which the relay learns from
+// c.gone.
+func (c *conn) drain() {
+	go func() {
+		defer close(c.reading)
+		for {
+			_ = c.ws.SetReadDeadline(time.Now().Add(c.o.Silence))
+			if _, _, err := c.ws.NextReader(); err != nil {
+				c.gone <- err
+				return
+			}
+		}
+	}()
+}
+
+// toPerson copies what s sends into binary frames until s's end (nil, after an eof frame) or an error.
+func (c *conn) toPerson(s *dispatch.Session) error {
+	buf := make([]byte, ToPersonChunk)
+	for {
+		n, err := s.Read(buf)
+		if n > 0 {
+			if werr := c.write(websocket.BinaryMessage, buf[:n]); werr != nil {
+				return nil // the websocket is gone: toDevice reports it
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			_ = c.writeJSON(control{Type: "eof"})
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// writerOnly hides ReadFrom, so that io.CopyBuffer uses the buffer.
+type writerOnly struct{ io.Writer }

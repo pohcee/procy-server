@@ -75,6 +75,7 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 // CloseRemoteSessions ends the browser terminals. It must run while the audit log, the storage and the connections to
 // the clients are still open.
 func (al *APIListener) CloseRemoteSessions() {
+	al.closeConnections()
 	if al.remoteSessions != nil {
 		al.remoteSessions.Close()
 	}
@@ -529,6 +530,7 @@ func errCredentialNotFound() *remotesession.Error {
 func (b *remoteSessionBackend) Dial(ctx context.Context, clientID, kind string, t remotesession.Target) (io.ReadWriteCloser, error) {
 	s, err := b.al.dispatcher.OpenStream(ctx, clientID, dispatch.StreamRequest{
 		Host: t.Host, Port: t.Port, Scheme: kind, SourceIP: b.remoteIP, SourcePort: b.remotePort,
+		Person: b.owner.Username,
 	})
 	if err != nil {
 		return nil, streamError(err, kind, t)
