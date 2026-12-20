@@ -336,3 +336,77 @@ func TestUploadDoesNotBlockConnect(t *testing.T) {
 	conn.Close()
 	assert.Less(t, time.Since(start), time.Second)
 }
+
+// fakeResolver answers lookupIP from answers, one per lookup (the last one again after that), and counts lookups.
+func fakeResolver(t *testing.T, host string, answers ...[]net.IP) *atomic.Int32 {
+	t.Helper()
+	var n atomic.Int32
+	old := lookupIP
+	lookupIP = func(h string) ([]net.IP, error) {
+		if h != host {
+			return nil, errors.New("no such host")
+		}
+		i := int(n.Add(1)) - 1
+		if i >= len(answers) {
+			i = len(answers) - 1
+		}
+		return answers[i], nil
+	}
+	t.Cleanup(func() { lookupIP = old })
+	return &n
+}
+
+// connectTo opens a person's connection to target and returns the device's result.
+func connectTo(t *testing.T, d *deviceSSH, target string) (session.Result, error) {
+	t.Helper()
+	person := personKey(t)
+	data, _ := json.Marshal(channelRequest(target, person.Fingerprint()))
+	ch, results, err := d.openConnect(t, data)
+	if err != nil {
+		return session.Result{}, err
+	}
+	conn, err := session.Dial(context.Background(), ch, session.DialOptions{Key: person,
+		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target}})
+	if err == nil {
+		defer conn.Close()
+	}
+	return result(t, results), nil
+}
+
+// The name is resolved once: the dial goes to the addresses tunnel_allowed was checked against, even when the name
+// would now resolve elsewhere (DNS rebinding).
+func TestConnectTunnelAllowedResolvesOnce(t *testing.T) {
+	target := newConnectTarget(t)
+	_, port, _ := net.SplitHostPort(target.addr)
+	lookups := fakeResolver(t, "target.test", []net.IP{net.ParseIP("127.0.0.1")}, []net.IP{net.ParseIP("192.0.2.1")})
+	d := newDeviceSSH(t, true, "127.0.0.1")
+	res, err := connectTo(t, d, net.JoinHostPort("target.test", port))
+	require.NoError(t, err)
+	assert.Equal(t, session.Result{OK: true}, res)
+	assert.EqualValues(t, 1, target.conns.Load())
+	assert.EqualValues(t, 1, lookups.Load())
+}
+
+// Every address of the name must be allowed.
+func TestConnectTunnelAllowedEveryAddress(t *testing.T) {
+	target := newConnectTarget(t)
+	_, port, _ := net.SplitHostPort(target.addr)
+	fakeResolver(t, "target.test", []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.1")})
+	d := newDeviceSSH(t, true, "127.0.0.1")
+	_, err := connectTo(t, d, net.JoinHostPort("target.test", port))
+	assert.Equal(t, ssh.Prohibited, rejection(t, err))
+	assert.Zero(t, target.conns.Load())
+}
+
+// The checked addresses are tried in order.
+func TestConnectTunnelAllowedTriesAddresses(t *testing.T) {
+	target := newConnectTarget(t)
+	_, port, _ := net.SplitHostPort(target.addr)
+	// nothing listens on 127.0.0.2 at the target's port
+	fakeResolver(t, "target.test", []net.IP{net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.1")})
+	d := newDeviceSSH(t, true, "127.0.0.0/8")
+	res, err := connectTo(t, d, net.JoinHostPort("target.test", port))
+	require.NoError(t, err)
+	assert.Equal(t, session.Result{OK: true}, res)
+	assert.EqualValues(t, 1, target.conns.Load())
+}

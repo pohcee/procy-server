@@ -44,7 +44,8 @@ Two identities, always apart: the device's key (`<data_dir>/device.key`) and the
 
 - Ed25519, PKCS#8 PEM, mode 0600 (on Windows: SYSTEM and Administrators for the device key, the user for the
   person key). `LoadOrCreateKey` creates a key only if the file doesn't exist; a damaged file is an error and is
-  never replaced.
+  never replaced. On Unix an existing key file that group or others have any access to (mode `& 077`) is refused
+  with an error naming the file and the fix (`chmod 600 <file>`); the file is never changed or replaced.
 - Fingerprint: `SHA256:` followed by the unpadded standard base64 of the SHA-256 of the public key's SPKI DER
   (43 characters). `ParseFingerprint` accepts only this form and returns it unchanged.
 - Certificate: self-signed, valid from 1970 to 9999. Dates are never checked (appliance clocks).
@@ -65,7 +66,9 @@ The device, in this order:
 
 1. parses the data; bad JSON, `v` other than 1 or `alpn` other than `procy-person/1`: reject the channel with
    `ConnectionFailed`. A `procy-connect` channel's data is never read as an address.
-2. checks `tunnel_allowed` for `target`: reject with `Prohibited`, as for `rport` channels.
+2. checks `tunnel_allowed` for `target`: reject with `Prohibited`, as for `rport` channels. With `tunnel_allowed`
+   set, the host is resolved once here and every address must be allowed; the dial (step 3) goes only to these
+   addresses, tried in order, never to the name again (no DNS rebinding past the check).
 3. accepts the channel and runs `session.Accept` inside it (section 4): the peer's certificate must have the
    fingerprint `person_key`, and the hello's target must equal `target`.
 4. sends the channel request `procy-connect-result` (`session.ResultRequest`) once, `want_reply` false, with the
@@ -156,7 +159,9 @@ which must equal the preflight's when that had one.
 The server pings every 30 s; `procy` answers, and pings every 30 s too. Either side ends after 75 s without a
 frame. There is no idle limit. Every 30 s the server checks again: organization active, sign-in valid (and
 extended as for terminals), `tunnels` permission, access to the device, no Plus tunnel rules, transfer allowed.
-Losing any ends the connection with `end` within 30 s.
+Losing any ends the connection with `end` within 30 s. Each check is given up after 10 s; a check that fails
+(the server couldn't check: a store or resolver is away, not a refusal) leaves the connection open, but 3 failed in
+a row (about 90 s) end it with `end` `server_error`.
 
 ### Codes
 
@@ -180,7 +185,8 @@ HTTP before the upgrade, `answer` or `end` after.
 | `signed_out`, `access_lost`, `device_gone`, `server_stopping` | `end` only | the connection ends |
 
 `end` codes: a recheck that finds the sign-in gone ends with `signed_out`; a device that went offline with
-`device_gone`; `transfer_limit` and `device_paused` keep their code; any other lost check is `access_lost`.
+`device_gone`; `transfer_limit` and `device_paused` keep their code; any other lost check is `access_lost`; 3 checks
+in a row that couldn't be made end with `server_error`.
 
 **No downgrade after a refusal.** `procy` makes one attempt; a refused connection is never repeated over another
 channel.

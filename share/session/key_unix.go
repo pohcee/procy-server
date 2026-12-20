@@ -11,6 +11,11 @@ import (
 	"os"
 )
 
+// keyModeOK refuses a key file that group or others can read (or write).
+func keyModeOK(mode fs.FileMode) bool {
+	return mode.Perm()&0o077 == 0
+}
+
 // writeNewKeyFile writes b to path with mode 0600, through a temporary file in the same folder, and never replaces
 // a file that exists (errKeyExists).
 func writeNewKeyFile(path string, b []byte) error {

@@ -5,10 +5,14 @@ package session
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 	"unsafe"
 )
+
+// keyModeOK: Windows file modes don't tell who can read a file (its ACL does), so any is used.
+func keyModeOK(fs.FileMode) bool { return true }
 
 var (
 	advapi32 = syscall.NewLazyDLL("advapi32.dll")

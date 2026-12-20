@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/big"
 	"os"
@@ -37,14 +38,15 @@ const fingerprintPrefix = "SHA256:"
 var errKeyExists = errors.New("key file exists")
 
 // LoadOrCreateKey reads the key at path, and creates it only if the file doesn't exist (with its folder, 0700). A
-// damaged or unreadable file is an error that names the file, and the file stays as it is.
+// damaged or unreadable file, or on Unix one that group or others can read, is an error that names the file, and the
+// file stays as it is.
 func LoadOrCreateKey(path string) (Key, error) {
-	b, err := os.ReadFile(path)
+	b, err := readKeyFile(path)
 	if err == nil {
 		return parseKey(path, b)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return Key{}, fmt.Errorf("can't read the key %s: %w", path, err)
+		return Key{}, keyReadError(path, err)
 	}
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -61,13 +63,42 @@ func LoadOrCreateKey(path string) (Key, error) {
 	switch err := writeNewKeyFile(path, b); {
 	case errors.Is(err, errKeyExists):
 		// Another program made it meanwhile: use that one.
-		if b, err = os.ReadFile(path); err != nil {
-			return Key{}, fmt.Errorf("can't read the key %s: %w", path, err)
+		if b, err = readKeyFile(path); err != nil {
+			return Key{}, keyReadError(path, err)
 		}
 	case err != nil:
 		return Key{}, fmt.Errorf("can't write the key %s: %w", path, err)
 	}
 	return parseKey(path, b)
+}
+
+// errKeyMode is what readKeyFile returns for a key file that group or others can read (or write).
+var errKeyMode = errors.New("group or others have access")
+
+// readKeyFile reads the key file at path, refusing it (errKeyMode) when keyModeOK refuses its mode, checked on the
+// open file.
+func readKeyFile(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- the key's own path
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read only
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !keyModeOK(fi.Mode()) {
+		return nil, fmt.Errorf("%w: mode %04o", errKeyMode, fi.Mode().Perm())
+	}
+	return io.ReadAll(f)
+}
+
+func keyReadError(path string, err error) error {
+	if errors.Is(err, errKeyMode) {
+		return fmt.Errorf("the key %s can be read by other users (%v): make it its owner's only "+
+			"(chmod 600 %s), then start again", path, err, path)
+	}
+	return fmt.Errorf("can't read the key %s: %w", path, err)
 }
 
 func parseKey(path string, b []byte) (Key, error) {

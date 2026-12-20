@@ -824,6 +824,9 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			protocol = parts[1]
 		}
 
+		// TODO: the check resolves the name and the dial resolves it again, so a name that resolves elsewhere by
+		// then (DNS rebinding) gets past tunnel_allowed. procy-connect channels dial the checked addresses
+		// (TunnelAllowedAddrs); this path serves old servers and is left as it is.
 		allowed, err := TunnelIsAllowed(c.configHolder.Client.TunnelAllowed, remote)
 		if err != nil {
 			c.Errorf("Could not check if remote is allowed: %v", err)

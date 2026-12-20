@@ -91,7 +91,7 @@ var messages = map[string]string{
 	CodeUnreachable:       "The device can't reach this address, or it closed the connection.",
 	CodeLimit:             "Too many open connections. Close some and try again.",
 	CodeBadRequest:        "The request is invalid.",
-	CodeServerError:       "The server couldn't open the connection. Try again later.",
+	CodeServerError:       "The server couldn't check or open the connection. Try again later.",
 	CodeSignedOut:         "Your sign-in ended.",
 	CodeAccessLost:        "You don't have access to this device anymore.",
 	CodeDeviceGone:        "The device is gone.",

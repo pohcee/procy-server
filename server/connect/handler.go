@@ -33,6 +33,11 @@ const (
 	DefaultRecheckEvery = 30 * time.Second
 	DefaultPingEvery    = 30 * time.Second
 	DefaultSilence      = 75 * time.Second
+	// DefaultRecheckTimeout bounds one recheck: a hung store or resolver doesn't stall the relay's other duties.
+	DefaultRecheckTimeout = 10 * time.Second
+	// RecheckFailures rechecks that fail in a row (not refusals: the check itself failed) end the connection with
+	// server_error, about 90 s at the default interval.
+	RecheckFailures = 3
 	// writeTimeout bounds one frame's write: procy stopped reading, or the network is gone.
 	writeTimeout = DefaultSilence
 )
@@ -49,7 +54,8 @@ var copyBuffers = sync.Pool{New: func() any { b := make([]byte, ToPersonChunk); 
 type Backend interface {
 	// Recheck checks the person and their access to the device again: organization active, sign-in valid (and
 	// extended as for terminals), tunnels permission, access to the device, no Plus tunnel rules, transfer allowed.
-	// A refusal is a *Refusal; any other error is a failure to check, which ends nothing once the connection is open.
+	// A refusal is a *Refusal; any other error is a failure to check: once the connection is open, RecheckFailures of
+	// them in a row end it with server_error.
 	Recheck(ctx context.Context) error
 	OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
 	OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
@@ -67,6 +73,7 @@ type Request struct {
 // Options of Serve; zero values are the defaults.
 type Options struct {
 	RecheckEvery, PingEvery, Silence time.Duration
+	RecheckTimeout                   time.Duration   // bounds one recheck
 	Limits                           *Limits         // nil: none
 	Stopping                         <-chan struct{} // closed when the server stops: connections end with server_stopping
 	Log                              *logger.Logger
@@ -82,6 +89,9 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	}
 	if o.Silence <= 0 {
 		o.Silence = DefaultSilence
+	}
+	if o.RecheckTimeout <= 0 {
+		o.RecheckTimeout = DefaultRecheckTimeout
 	}
 	if o.Log == nil {
 		o.Log = logger.NewLogger("connect", logger.LogOutput{}, logger.LogLevelError)
@@ -210,6 +220,7 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 	ping := time.NewTicker(c.o.PingEvery)
 	defer ping.Stop()
 	personDone, deviceDone := false, false
+	failed := 0 // rechecks that failed in a row
 	for {
 		select {
 		case err := <-fromPerson:
@@ -233,15 +244,24 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 			deviceDone = true
 			fromDevice = nil
 		case <-recheck.C:
-			err := b.Recheck(ctx)
+			rctx, cancel := context.WithTimeout(ctx, c.o.RecheckTimeout)
+			err := b.Recheck(rctx)
+			cancel()
 			var r *Refusal
 			if errors.As(err, &r) {
 				code := endCode(r.Code)
 				c.end(code)
 				return "recheck: " + code
 			}
-			if err != nil {
-				c.o.Log.Errorf("connection %s: checking again failed: %v", c.req.Session.ConnectionID, err)
+			if err == nil {
+				failed = 0
+				break
+			}
+			failed++
+			c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)
+			if failed >= RecheckFailures {
+				c.end(CodeServerError)
+				return "recheck: " + CodeServerError
 			}
 		case err := <-c.gone:
 			return "websocket: " + err.Error()

@@ -328,11 +328,21 @@ func (c *Client) GetLastHeartbeatAtValue() (at time.Time) {
 	return at
 }
 
-// GetConnectCapability is what the client said at connect about procy-connect channels (ConnectVersion, DeviceKey).
+// GetConnectCapability is what the client said at connect about procy-connect channels (ConnectVersion, DeviceKey),
+// for showing it (the preflight); opening a session uses GetConnectionWithCapability.
 func (c *Client) GetConnectCapability() (version int, deviceKey string) {
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.ConnectVersion, c.DeviceKey
+}
+
+// GetConnectionWithCapability is the client's connection and what the client said on that very connection about
+// procy-connect channels, read together: a resume (NewClientFromConnRequest) changes them together. A session
+// decision uses this, never GetConnection and GetConnectCapability apart.
+func (c *Client) GetConnectionWithCapability() (conn ssh.Conn, version int, deviceKey string) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.ConnectVersion, c.DeviceKey
 }
 
 func (c *Client) GetConnection() (conn ssh.Conn) {

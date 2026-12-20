@@ -919,11 +919,10 @@ func (s *ClientServiceProvider) streamActivity(client *clientdata.Client, req cl
 // when the client said at connect that it can take procy-connect channels. Counted, limited and recorded as
 // OpenStream, as a person's connection.
 func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error) {
-	conn := client.GetConnection()
+	conn, version, key := client.GetConnectionWithCapability() // together: what this very connection said
 	if conn == nil {
 		return nil, clienttunnel.ErrDeviceGone
 	}
-	version, key := client.GetConnectCapability()
 	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
 	return clienttunnel.OpenSession(ctx, conn, clienttunnel.DeviceConnect{Version: version, DeviceKey: key}, req, clienttunnel.StreamOptions{
 		Bytes:    s.tunnelBytes(client),

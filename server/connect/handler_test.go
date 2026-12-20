@@ -299,19 +299,74 @@ func TestRecheckEnds(t *testing.T) {
 	}
 }
 
-// A check that fails for another reason (the database is away) doesn't end the connection.
+// A check that fails for another reason (the database is away) a few times doesn't end the connection.
 func TestRecheckTransientKeeps(t *testing.T) {
 	b := &fakeBackend{}
 	b.session = deviceSession(b, true)
-	ws := serve(t, b, testRequest(false), fastOptions())
+	o := fastOptions()
+	o.RecheckEvery = 50 * time.Millisecond
+	ws := serve(t, b, testRequest(false), o)
 	require.Equal(t, true, readJSON(t, ws)["ok"])
-	b.setRecheck(errors.New("database down"))
-	time.Sleep(150 * time.Millisecond)
+	for i := 0; i < 3; i++ { // one or two failures, then a success: the count starts again
+		b.setRecheck(errors.New("database down"))
+		time.Sleep(60 * time.Millisecond)
+		b.setRecheck(nil)
+		time.Sleep(70 * time.Millisecond)
+		require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("k"))) // within Silence
+		_ = b.device.deviceEnd.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, err := io.ReadFull(b.device.deviceEnd, make([]byte, 1))
+		require.NoError(t, err)
+	}
 	require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("x")))
 	got := make([]byte, 1)
 	_ = b.device.deviceEnd.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, err := io.ReadFull(b.device.deviceEnd, got)
 	require.NoError(t, err)
+}
+
+// Checks that keep failing end the connection with server_error after RecheckFailures in a row.
+func TestRecheckFailingEnds(t *testing.T) {
+	b := &fakeBackend{}
+	b.session = deviceSession(b, true)
+	ws := serve(t, b, testRequest(false), fastOptions())
+	require.Equal(t, true, readJSON(t, ws)["ok"])
+	b.setRecheck(errors.New("database down"))
+	e := readJSON(t, ws)
+	assert.Equal(t, "end", e["type"])
+	assert.Equal(t, CodeServerError, e["code"])
+	b.mu.Lock()
+	assert.GreaterOrEqual(t, b.rechecks, 1+RecheckFailures)
+	b.mu.Unlock()
+}
+
+// hangingBackend's rechecks after the first hang until their context ends.
+type hangingBackend struct {
+	*fakeBackend
+	calls atomic.Int32
+}
+
+func (b *hangingBackend) Recheck(ctx context.Context) error {
+	if b.calls.Add(1) == 1 {
+		return nil
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		select {} // hangs: no deadline
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A recheck that hangs is given up after RecheckTimeout, and counts as a failure; pings and stopping keep working.
+func TestRecheckHangingEnds(t *testing.T) {
+	fb := &fakeBackend{}
+	fb.session = deviceSession(fb, true)
+	b := &hangingBackend{fakeBackend: fb}
+	o := fastOptions()
+	o.RecheckTimeout = 30 * time.Millisecond
+	ws := serve(t, b, testRequest(false), o)
+	require.Equal(t, true, readJSON(t, ws)["ok"])
+	e := readJSON(t, ws)
+	assert.Equal(t, CodeServerError, e["code"])
 }
 
 func TestEOF(t *testing.T) {

@@ -47,7 +47,8 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 		_ = ch.Reject(ssh.ConnectionFailed, "the target isn't host:port")
 		return
 	}
-	allowed, err := TunnelIsAllowed(c.configHolder.Client.TunnelAllowed, req.Target)
+	// resolved once: the dial goes only to the addresses checked here
+	addrs, allowed, err := TunnelAllowedAddrs(c.configHolder.Client.TunnelAllowed, req.Target)
 	if err != nil {
 		c.Errorf("Could not check if remote is allowed: %v", err)
 	}
@@ -78,9 +79,8 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 			}
 			return nil
 		},
-		Dial: func(ctx context.Context, target string) (net.Conn, error) {
-			d := net.Dialer{KeepAlive: connectDialKeepAlive}
-			return d.DialContext(ctx, "tcp", target)
+		Dial: func(ctx context.Context, _ string) (net.Conn, error) {
+			return dialFirst(ctx, addrs) // the target equals req.Target (Check)
 		},
 	})
 	raw.setupDone.Store(true)
@@ -111,6 +111,19 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 	c.Infof("%s connected to %s (connection %s), encrypted to this device", req.Person, req.Target, req.ConnectionID)
 	sent, received := session.Relay(inner, upstream)
 	c.Debugf("Connection %s ended (to the target %d bytes, from it %d bytes)", req.ConnectionID, sent, received)
+}
+
+// dialFirst dials addrs in order and returns the first connection made, or the last error.
+func dialFirst(ctx context.Context, addrs []string) (net.Conn, error) {
+	d := net.Dialer{KeepAlive: connectDialKeepAlive}
+	err := errors.New("no address to dial")
+	for _, a := range addrs {
+		var conn net.Conn
+		if conn, err = d.DialContext(ctx, "tcp", a); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, err
 }
 
 // resultFirst is the channel during the setup of a person's connection: a Close of the setup's own failure waits
