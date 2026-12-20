@@ -36,6 +36,12 @@ type ConnectionRequest struct {
 	Labels                 map[string]string
 	Remotes                []*models.Remote
 	ClientConfiguration    *clientconfig.Config
+
+	// ConnectVersion is session.Version when the client handles procy-connect channels and has a readable device
+	// key, else 0 (every client before it). The server sends a procy-connect channel only to a client with 1 or more.
+	ConnectVersion int
+	// DeviceKey is the fingerprint of the client's device key (share/session); "" with ConnectVersion 0.
+	DeviceKey string
 }
 
 func DecodeConnectionRequest(b []byte) (*ConnectionRequest, error) {

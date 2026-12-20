@@ -38,6 +38,7 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/ports"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/scheduler"
 	"github.com/pohcee/procy-server/server/signup"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -120,6 +121,8 @@ type Server struct {
 	activity *tunnelactivity.Recorder
 	// activityStore is tunnel_activity.db when the server opened it (standalone)
 	activityStore *tunnelactivity.SQLiteStore
+	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
+	portUse *portuse.Counter
 }
 
 type ServerOpts struct {
@@ -763,6 +766,7 @@ func (s *Server) Close() error {
 	// closed only after the server stopped
 	_ = s.meter.Close()
 	_ = s.activity.Close()
+	_ = s.portUse.Close()
 	if s.activityStore != nil {
 		if closeErr := s.activityStore.Close(); closeErr != nil && err == nil {
 			err = closeErr

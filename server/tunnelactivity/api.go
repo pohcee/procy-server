@@ -60,13 +60,14 @@ func ParseStatuses(s string) ([]Status, error) {
 }
 
 // ParseFilter reads the organization API's query: filter[client_id], filter[tunnel_id], filter[node_id],
-// filter[source_ip], filter[status] (a comma list), filter[state], filter[since] and filter[until] (RFC 3339),
+// filter[source_ip], filter[username], filter[status] (a comma list), filter[state], filter[since] and filter[until] (RFC 3339),
 // page[limit] (default DefaultLimit, at most MaxLimit) and page[offset]. Errors wrap ErrInvalid.
 func ParseFilter(q url.Values) (Filter, error) {
 	f := Filter{
 		ClientID: q.Get("filter[client_id]"),
 		TunnelID: q.Get("filter[tunnel_id]"),
 		NodeID:   q.Get("filter[node_id]"),
+		Username: q.Get("filter[username]"),
 		State:    State(q.Get("filter[state]")),
 		Limit:    DefaultLimit,
 	}
@@ -143,6 +144,8 @@ type Row struct {
 	BytesToDevice  int64      `json:"bytes_to_device"`
 	BytesToUser    int64      `json:"bytes_to_user"`
 	SourceFamiliar *bool      `json:"source_familiar"`
+	Username       string     `json:"username"`   // who opened it through a sign-in; "" for a public port
+	Encryption     string     `json:"encryption"` // EncryptionDevice, EncryptionServer, or "" for a public port
 }
 
 // RowOf is e as the API returns it.
@@ -151,5 +154,5 @@ func RowOf(e Entry) Row {
 		Protocol: e.Protocol, Scheme: e.Scheme, LocalPort: e.LocalPort, Remote: e.Remote, SourceIP: e.SourceIP,
 		SourcePort: e.SourcePort, Status: e.Status, Reason: e.Reason, Attempts: e.Attempts, StartedAt: e.StartedAt,
 		EndedAt: e.EndedAt, State: e.State, BytesToDevice: e.BytesToDevice, BytesToUser: e.BytesToUser,
-		SourceFamiliar: e.SourceFamiliar}
+		SourceFamiliar: e.SourceFamiliar, Username: e.Username, Encryption: e.Encryption}
 }

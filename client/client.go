@@ -37,6 +37,7 @@ import (
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // DialTimeout is for the connection to the server up to the websocket. An update of the client is undone when the new
@@ -73,6 +74,7 @@ type Client struct {
 	serverCapabilities *models.Capabilities
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
+	deviceKey          session.Key // zero when it can't be used: then ConnectVersion is 0
 
 	mu sync.RWMutex
 }
@@ -125,6 +127,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	}
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
+	client.loadDeviceKey()
 	return client, nil
 }
 
@@ -820,6 +823,11 @@ func (c *Client) stopRunning() {
 func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 	c.Logger.Debugf("connectStreams started")
 	for ch := range chans {
+		if ch.ChannelType() == session.ChannelType {
+			// A person's connection: its data is never an address, and it never waits for other channels.
+			go c.handleConnectChannel(ch)
+			continue
+		}
 		remote := string(ch.ExtraData())
 		protocol := models.ProtocolTCP
 		c.Debugf("handling connect stream: remote=%s, protocol=%s", remote, protocol)
@@ -829,6 +837,9 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			protocol = parts[1]
 		}
 
+		// TODO: the check resolves the name and the dial resolves it again, so a name that resolves elsewhere by
+		// then (DNS rebinding) gets past tunnel_allowed. procy-connect channels dial the checked addresses
+		// (TunnelAllowedAddrs); this path serves old servers and is left as it is.
 		allowed, err := TunnelIsAllowed(c.configHolder.Client.TunnelAllowed, remote)
 		if err != nil {
 			c.Errorf("Could not check if remote is allowed: %v", err)
@@ -924,6 +935,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		// the server doesn't need the credential or the other secrets of the configuration: it shows it to users
 		ClientConfiguration: c.configHolder.Config.Redacted(),
 	}
+	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

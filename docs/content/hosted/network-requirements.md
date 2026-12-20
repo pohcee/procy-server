@@ -36,18 +36,26 @@ way, so port 80 is not weaker in practice.
 and must not cut long-lived connections; the client reconnects on its own after a cut, but each cut drops running
 sessions. If your proxy inspects TLS, exclude `connect.procy.sh` from inspection, or use port 80.
 
-## People using the web interface
+## People using the web interface and procy
 
-Browsers of the people who manage devices need:
+The computers of the people who manage devices need:
 
 | Destination | Port | Why |
 | --- | --- | --- |
-| `procy.sh` | TCP 443 | The web interface, the API and these docs. |
-| `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Tunnels (SSH, remote desktop, web pages). |
+| `procy.sh` | TCP 443 | The web interface, the API, these docs, and the `procy` commands. |
 | `accounts.google.com` | TCP 443 | Only when signing in with Google. |
+| `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Only for port tunnels (see below). |
 
-A tunnel opens on the server holding the device, on a port from this range; its link shows which. When you open a
-tunnel you can restrict it to your own address (the tunnel's access list). Do so for anything sensitive.
+The web interface and the [`procy` commands](/docs/remote-access/connecting-with-procy/) (`procy forward`,
+`procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` and `rdp`) need outgoing port 443 only. They work through an
+HTTPS proxy that allows WebSockets; see [proxies](/docs/remote-access/connecting-with-procy/#proxies).
+
+Ports 20000–30000 are needed only for [port tunnels](/docs/remote-access/managing-tunnels/): a tunnel opens on the
+server holding the device, on a port from this range; its link shows which. When you open a tunnel you can restrict it
+to your own address (the tunnel's access list). Do so for anything sensitive.
+
+This is about the people's computers. The devices themselves still connect as described
+[above](#devices-the-procy-client), on port 80 or 443.
 
 ## If your firewall allows IP addresses only
 

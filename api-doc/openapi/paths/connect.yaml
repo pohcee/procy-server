@@ -1,0 +1,83 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: What a connection to a service on a client through your sign-in would be (procy forward, procy connect)
+  operationId: ConnectGet
+  description: |2
+    Touches no device. Every answer of this route, refusals of the authentication included, has the header
+    `Procy-Connect: 1`; a 404 or 405 without it means that the server can't connect through a sign-in.
+    `encrypted` is true when the client said that it takes connections encrypted to itself (`/ws/connect` then
+    answers `mode` `device` with this `device_key`). Read-only API tokens may ask. Needs the `tunnels` permission and
+    access to the client. The route is off with `[connect] disabled`, and then answers 404 without the header.
+
+    Error codes (`errors[].code`): `bad_request` (400), `unauthorized` (401), `forbidden`, `no_access` (the same for an
+    unknown client and one you can't access), `restricted_tunnels`, `device_paused`, `transfer_limit` (403).
+  parameters:
+    - name: client_id
+      in: query
+      required: true
+      schema:
+        type: string
+    - name: port
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 65535
+    - name: host
+      in: query
+      description: The target as the client sees it. Default 127.0.0.1.
+      required: false
+      schema:
+        type: string
+  responses:
+    '200':
+      description: The connection that /ws/connect would open now
+      headers:
+        Procy-Connect:
+          schema:
+            type: string
+            enum: ['1']
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                    example: 1
+                  client_id:
+                    type: string
+                  client_name:
+                    type: string
+                  user:
+                    type: string
+                  encrypted:
+                    type: boolean
+                  device_key:
+                    type: string
+                    description: SHA256 fingerprint of the device key; empty when not encrypted
+                  online:
+                    type: boolean
+    '400':
+      description: Invalid parameters
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Refused; see the codes
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

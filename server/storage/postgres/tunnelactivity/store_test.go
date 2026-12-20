@@ -301,3 +301,30 @@ func TestABadClientDocumentDoesntFailTheList(t *testing.T) {
 		assert.Equal(t, "", e.ClientName)
 	}
 }
+
+func TestListPersonAndEncryption(t *testing.T) {
+	d := setup(t)
+	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'connect', username = 'jason', encryption = 'device'
+		WHERE conn_key = 'k1'`)
+	mustExec(t, d.Owner, `UPDATE tunnel_connections SET protocol = 'proxy', username = 'ann', encryption = 'server'
+		WHERE conn_key = 'k2'`)
+	s := pgta.New(d.App)
+	es, _, err := s.List(ctxA(), ta.Filter{})
+	require.NoError(t, err)
+	by := map[string]ta.Entry{}
+	for _, e := range es {
+		by[e.Key] = e
+	}
+	assert.Equal(t, ta.ProtocolConnect, by["k1"].Protocol)
+	assert.Equal(t, "jason", by["k1"].Username)
+	assert.Equal(t, ta.EncryptionDevice, by["k1"].Encryption)
+	assert.Equal(t, "ann", by["k2"].Username)
+	assert.Equal(t, ta.EncryptionServer, by["k2"].Encryption)
+	assert.Equal(t, "", by["k4"].Username, "rows from before: empty")
+	assert.Equal(t, "", by["k4"].Encryption)
+
+	es, n, err := s.List(ctxA(), ta.Filter{Username: "jason"})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n)
+	assert.Equal(t, []string{"k1"}, keys(es))
+}

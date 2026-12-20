@@ -48,6 +48,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -441,6 +442,9 @@ func (s *sqliteStorage) openTunnelActivity(config *chconfig.Config, f sqliteFile
 	}
 	s.tunnelActivity = tunnelactivity.NewSQLiteStore(db, time.Now())
 	r.TunnelActivity, r.TunnelActivityWriter = s.tunnelActivity, s.tunnelActivity
+	if r.PortUseWriter == nil {
+		r.PortUseWriter = portuse.NewSQLiteStore(db)
+	}
 	return nil
 }
 
