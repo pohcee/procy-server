@@ -63,7 +63,7 @@ Show 'empty' (Join-PathEntry -Path '' -Entry $dir)
 Show 'trailing' (Join-PathEntry -Path 'C:\Windows;' -Entry $dir)
 Show 'remove' (Remove-PathEntry -Path 'C:\Windows;C:\Program Files\rport;%SystemRoot%\system32;c:\program files\rport\' -Entry $dir)
 Show 'removenone' (Remove-PathEntry -Path 'C:\Windows' -Entry $dir)
-Set-Content -Path /tmp/procy -Value "#!/bin/sh` + "`n" + `echo 1.8.0"
+Set-Content -Path /tmp/procy -Value "#!/bin/sh`+"`n"+`echo 1.8.0"
 chmod 755 /tmp/procy
 Show 'version' (Get-ProcyVersion -Path /tmp/procy)
 Show 'noversion' (Get-ProcyVersion -Path /nonexistent)

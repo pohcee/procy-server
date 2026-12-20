@@ -59,10 +59,9 @@ func (e *env) deposit() Deposit {
 }
 
 // release publishes a client version on the stable channel.
-func (e *env) release(version, mode, procyVersion string) []byte {
+func (e *env) release(version, mode, procyVersion string) {
 	a := testbox.ClientArchive(e.t, version, mode, procyVersion)
 	e.dl.Publish("stable", version, map[string][]byte{"rport_linux_" + testbox.Arch() + ".tar.gz": a})
-	return a
 }
 
 // installer and update return the scripts of this commit.
@@ -181,7 +180,6 @@ func compareInstallerFixture(t *testing.T, conf, server string) {
 	}
 	assert.Equal(t, norm(string(fixture)), norm(conf), "the installer's rport.conf matches share/switches/testdata/installer-linux.conf")
 }
-
 
 const procyDest = "/usr/local/bin/procy"
 

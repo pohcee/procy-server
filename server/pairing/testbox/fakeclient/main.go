@@ -1,5 +1,5 @@
 // Command fakeclient stands in for the rport client in the pairing script tests (see testbox). Its version
-// and behaviour are set when it is built:
+// and behavior are set when it is built:
 //
 //	go build -ldflags "-X main.version=0.31.0 -X main.mode=good"
 //
@@ -42,9 +42,9 @@ func main() {
 	case "good":
 		line := time.Now().UTC().Format("2006/01/02 15:04:05") + " info: client: Connected to 127.0.0.1:1 within 1ms\n"
 		out := os.Stdout
-		if b, err := os.ReadFile(conf); err == nil {
+		if b, err := os.ReadFile(conf); err == nil { //nolint:gosec // G703: a test stand-in reads the config it is given
 			if m := logFileRe.FindSubmatch(b); m != nil && len(m[1]) > 0 {
-				if f, err := os.OpenFile(string(m[1]), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640); err == nil {
+				if f, err := os.OpenFile(string(m[1]), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640); err == nil { //nolint:gosec // G703: as above
 					out = f
 				}
 			}

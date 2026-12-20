@@ -1,0 +1,151 @@
+//go:build one_program && windows
+
+package one_program
+
+import (
+	"archive/zip"
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/pairing/testbox"
+)
+
+// Rows 11 and 12 (the zip part) on a Windows runner, as administrator, with Windows PowerShell 5.1: a
+// released client installed by the installer of this commit, then Client update with procy.exe, rollbacks
+// with and without a procy.exe before, and a procy.exe in use during an update.
+
+const winDir = `C:\Program Files\rport`
+
+func zipOf(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, b := range files {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write(b)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
+}
+
+func winProcy(t *testing.T, version string) []byte {
+	return readFile(t, goBuild(t, "bdd/one_program/fakeprocy", "-X main.version="+version, "CGO_ENABLED=0"))
+}
+
+func winZip(t *testing.T, rportExe []byte, procyVersion string) []byte {
+	files := map[string][]byte{"rport.exe": rportExe, "rport.example.conf": testbox.ExampleConf(t), "LICENSE": []byte("license\n")}
+	if procyVersion != "" {
+		files["procy.exe"] = winProcy(t, procyVersion)
+		files["VERSIONS"] = []byte("rport x\nprocy " + procyVersion + "\n")
+		files["LICENSES/procy/THIRD-PARTY.txt"] = []byte("third party\n")
+	}
+	return zipOf(t, files)
+}
+
+func ps(t *testing.T, script string) (string, error) {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "step.ps1")
+	require.NoError(t, os.WriteFile(f, []byte(script), 0o600))
+	out, err := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f).CombinedOutput()
+	return string(out), err
+}
+
+func machinePathCount(t *testing.T) int {
+	out, err := ps(t, `$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+@(([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';' | Where-Object { $_.TrimEnd('\') -ieq '`+winDir+`' }).Count`)
+	require.NoError(t, err, out)
+	var n int
+	_, _ = fmt.Sscan(strings.TrimSpace(out), &n)
+	return n
+}
+
+func winStatus(t *testing.T) string {
+	b, err := os.ReadFile(filepath.Join(winDir, "update", "status.json"))
+	require.NoError(t, err)
+	return string(b)
+}
+
+func TestWindowsZipInstallAndUpdate(t *testing.T) {
+	s := startServer(t)
+	s.dl.Publish("stable", "0.30.3", map[string][]byte{"rport_windows_x86_64.zip": releasedAsset(t, "0.30.3", "rport_0.30.3_windows_x86_64.zip")})
+	installer := filepath.Join(t.TempDir(), "installer.ps1")
+	out, err := ps(t, fmt.Sprintf(`$ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest -UseBasicParsing -Uri '%s/pairing/%s' -OutFile '%s'
+& '%s' -x -r`, s.dl.URL(), s.pairingCode(), installer, installer))
+	require.NoError(t, err, out)
+	require.Contains(t, out, "Installation of rport finished", out)
+	assert.False(t, fileExists(filepath.Join(winDir, "procy.exe")), "the released zip has no procy.exe")
+
+	newRport := readFile(t, goBuild(t, "cmd/rport", "-X github.com/pohcee/procy-server/share.BuildVersion="+newVersion, "CGO_ENABLED=0"))
+	broken := readFile(t, goBuild(t, "server/pairing/testbox/fakeclient", "-X main.version=0.99.1 -X main.mode=noconnect", "CGO_ENABLED=0"))
+	entry := filepath.Join(t.TempDir(), "client-update.ps1")
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "server", "library", "builtin", "client-update", "windows.ps1"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(entry, []byte(strings.ReplaceAll(string(b), "{{server_url}}", s.dl.URL())), 0o600))
+	update := func() (string, error) { return ps(t, "& '"+entry+"'") }
+
+	// rollback of a device without procy.exe: it is gone again, the PATH as before
+	pathBefore := machinePathCount(t)
+	s.dl.Publish("stable", "0.99.1", map[string][]byte{"rport_windows_x86_64.zip": winZip(t, broken, procyNew)})
+	out, _ = update()
+	assert.Contains(t, winStatus(t), `"status":"rolled_back"`, out)
+	assert.False(t, fileExists(filepath.Join(winDir, "procy.exe")))
+	assert.Equal(t, pathBefore, machinePathCount(t))
+
+	// Client update: procy.exe beside rport.exe, the PATH once, procy.json
+	s.dl.Publish("stable", newVersion, map[string][]byte{"rport_windows_x86_64.zip": winZip(t, newRport, procyNew)})
+	out, err = update()
+	require.NoError(t, err, out)
+	assert.Contains(t, winStatus(t), `"status":"success"`, out)
+	assert.Equal(t, winProcy(t, procyNew), readFile(t, filepath.Join(winDir, "procy.exe")))
+	assert.Equal(t, 1, machinePathCount(t))
+	pj := string(readFile(t, filepath.Join(winDir, "procy.json")))
+	assert.Contains(t, pj, `"written_by":"update"`)
+	assert.Contains(t, pj, s.dl.URL()+"/pairing")
+	acl, _ := ps(t, `(Get-Acl -LiteralPath '`+winDir+`\procy.json').Access | ForEach-Object { "$($_.IdentityReference.Translate([Security.Principal.SecurityIdentifier])) $($_.FileSystemRights)" }`)
+	assert.Contains(t, acl, "S-1-5-32-545 ReadAndExecute")
+	assert.NotContains(t, acl, "S-1-5-32-545 FullControl")
+	assert.NotContains(t, acl, "S-1-5-32-545 Modify")
+
+	// a rollback restores the procy.exe that was there
+	s.dl.Publish("stable", "0.99.2", map[string][]byte{"rport_windows_x86_64.zip": winZip(t, broken, "1.9.0")})
+	out, _ = update()
+	assert.Contains(t, winStatus(t), `"status":"rolled_back"`, out)
+	assert.Equal(t, winProcy(t, procyNew), readFile(t, filepath.Join(winDir, "procy.exe")))
+	assert.Equal(t, 1, machinePathCount(t))
+
+	// a procy.exe in use doesn't block the update
+	wait := exec.Command(filepath.Join(winDir, "procy.exe"), "wait")
+	require.NoError(t, wait.Start())
+	t.Cleanup(func() { _ = wait.Process.Kill() })
+	time.Sleep(time.Second)
+	s.dl.Publish("stable", "0.99.3", map[string][]byte{"rport_windows_x86_64.zip": winZip(t, newRport, "1.9.0")})
+	out, err = update()
+	require.NoError(t, err, out)
+	assert.Contains(t, winStatus(t), `"status":"success"`, out)
+	assert.Equal(t, winProcy(t, "1.9.0"), readFile(t, filepath.Join(winDir, "procy.exe")))
+	assert.Equal(t, 1, machinePathCount(t))
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}

@@ -148,7 +148,7 @@ func NewDownloads(t testing.TB) *Downloads {
 	t.Helper()
 	d := &Downloads{t: t, dir: t.TempDir(), Mux: http.NewServeMux()}
 	d.Mux.Handle("/downloads/", http.StripPrefix("/downloads/", http.FileServer(http.Dir(d.dir))))
-	d.Mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	d.Mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	d.srv = httptest.NewServer(d.Mux)
 	t.Cleanup(d.srv.Close)
 	return d

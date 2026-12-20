@@ -124,7 +124,7 @@ func Image(t testing.TB, distro string) string {
 		}
 	}
 	dockerfile := base + `
-RUN rm -f /usr/sbin/service /sbin/rc-service /usr/sbin/rc-service /sbin/openrc /usr/sbin/openrc /bin/systemctl /usr/bin/systemctl; ln -sf /bin/true /usr/local/sbin/rc-update
+RUN rm -f /usr/sbin/service /sbin/rc-service /usr/sbin/rc-service /sbin/openrc /usr/sbin/openrc /bin/systemctl /usr/bin/systemctl; mkdir -p /usr/local/sbin; ln -sf /bin/true /usr/local/sbin/rc-update
 COPY service /usr/local/sbin/service
 COPY rc-service /usr/local/sbin/rc-service
 COPY systemctl /usr/bin/systemctl
