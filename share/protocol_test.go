@@ -72,3 +72,45 @@ func TestConnectionRequestWithoutRefuses(t *testing.T) {
 	assert.Equal(t, []string{"server", "people"}, got.Refuses)
 	assert.Equal(t, "procy-refused:", RefusedPrefix)
 }
+
+// Released clients and step 1's say nothing about doors: their requests decode with DoorsVersion 0, so the server
+// never sends them anything of doors. A new client without [doors] encodes exactly step 1's bytes: no DoorsVersion,
+// and no doors key in its configuration.
+func TestConnectionRequestNoDoors(t *testing.T) {
+	for _, f := range []string{
+		"testdata/connection_request_0.30.json",
+		"testdata/connection_request_openrport_0.9.14.json",
+		"testdata/connection_request_step1.json",
+	} {
+		t.Run(f, func(t *testing.T) {
+			b, err := os.ReadFile(f)
+			require.NoError(t, err)
+			c, err := DecodeConnectionRequest(b)
+			require.NoError(t, err)
+			assert.Equal(t, 0, c.DoorsVersion)
+			require.NotNil(t, c.ClientConfiguration)
+			assert.Empty(t, c.ClientConfiguration.Doors.Entry)
+			assert.Empty(t, c.ClientConfiguration.Doors.Exit)
+		})
+	}
+
+	step1, err := os.ReadFile("testdata/connection_request_step1.json")
+	require.NoError(t, err)
+	c, err := DecodeConnectionRequest(step1)
+	require.NoError(t, err)
+	out, err := EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	assert.Equal(t, string(step1), string(out))
+	assert.NotContains(t, string(out), "DoorsVersion")
+	assert.NotContains(t, string(out), `"doors"`)
+
+	// a client with doors says so
+	c.DoorsVersion = 1
+	c.ClientConfiguration.Doors.Enabled = true
+	out, err = EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	got, err := DecodeConnectionRequest(out)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.DoorsVersion)
+	assert.True(t, got.ClientConfiguration.Doors.Enabled)
+}

@@ -20,6 +20,9 @@ type Config struct {
 	Tunnels                  TunnelsConfig       `json:"-"`
 	InterpreterAliasesConfig map[string]any      `json:"-" mapstructure:"interpreter-aliases"`
 	FileReceptionConfig      FileReceptionConfig `json:"file_reception" mapstructure:"file-reception"`
+	// Doors is [doors] (share/doors/PROTOCOL.md). Omitted when zero, so a client without doors sends the
+	// configuration of before; only key fingerprints are in it.
+	Doors DoorsConfig `json:"doors,omitzero" mapstructure:"doors"`
 
 	InterpreterAliases          map[string]string                   `json:"interpreter_aliases"`
 	InterpreterAliasesEncodings map[string]InterpreterAliasEncoding `json:"interpreter_aliases_encodings"`
@@ -117,4 +120,26 @@ type FileReceptionConfig struct {
 type InterpreterAliasEncoding struct {
 	InputEncoding  string `json:"input_encoding"`
 	OutputEncoding string `json:"output_encoding"`
+}
+
+// DoorsConfig is [doors]: the local doors of this client, as the entry ([[doors.entry]]) or the exit
+// ([[doors.exit]]). The config is the authority: the server can't create, redirect or widen a door.
+type DoorsConfig struct {
+	Enabled bool        `json:"enabled" mapstructure:"enabled"`
+	Entry   []DoorEntry `json:"entry" mapstructure:"entry"`
+	Exit    []DoorExit  `json:"exit" mapstructure:"exit"`
+}
+
+// DoorEntry is a door on which this client listens and whose connections it sends to the exit with ExitKey.
+type DoorEntry struct {
+	Listen  string   `json:"listen" mapstructure:"listen"`             // host:port on this client
+	Target  string   `json:"target" mapstructure:"target"`             // host:port behind the exit
+	ExitKey string   `json:"exit_key" mapstructure:"exit_key"`         // SHA256:… of the exit's device key
+	Sources []string `json:"sources,omitempty" mapstructure:"sources"` // addresses or CIDRs; optional
+}
+
+// DoorExit is a target this client connects to for the entries with one of EntryKeys.
+type DoorExit struct {
+	Target    string   `json:"target" mapstructure:"target"`
+	EntryKeys []string `json:"entry_keys" mapstructure:"entry_keys"` // SHA256:… of the entries' device keys
 }

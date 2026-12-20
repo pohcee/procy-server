@@ -89,6 +89,9 @@ type Client struct {
 	// Refuses is what the client said at connect that it refuses (chshare.ConnectionRequest.Refuses); nil for clients
 	// before that, which accept everything.
 	Refuses []string `json:"refuses,omitempty"`
+	// DoorsVersion is what the client said at connect about doors (chshare.ConnectionRequest.DoorsVersion); 0 for
+	// clients before that. Copied at connect by stream C (task C1 of step 3).
+	DoorsVersion int `json:"doors_version,omitempty"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`

@@ -33,6 +33,9 @@ const (
 	// ProtocolConnect is a person's connection through a sign-in (procy forward, procy connect): no public port
 	// (LocalPort 0, TunnelID ""), Scheme from the request, Remote host:port.
 	ProtocolConnect Protocol = "connect"
+	// ProtocolDoor is a connection through a local door (share/doors): from a LAN machine to the entry client,
+	// encrypted client to client, recorded once by the entry's node with Encryption EncryptionDevice.
+	ProtocolDoor Protocol = "door"
 )
 
 // Values of Connection.Encryption.

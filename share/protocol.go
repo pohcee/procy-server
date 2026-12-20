@@ -47,6 +47,12 @@ type ConnectionRequest struct {
 	// accepts both, and for every client before it (share/session/PROTOCOL.md, section 9). Omitted when nil, so a
 	// client that refuses nothing sends the request of before. Unknown values are kept and ignored.
 	Refuses []string `json:",omitempty"`
+
+	// DoorsVersion is doors.Version (share/doors) when the client's [doors] enabled = true, its config is valid,
+	// ConnectVersion >= 1 and it has a DeviceKey; else 0 (every client before it). The server sends put_doors and
+	// procy-door-exit channels only to a client with 1 or more. Omitted when 0, so a client without doors sends the
+	// request of before (share/doors/PROTOCOL.md).
+	DoorsVersion int `json:",omitempty"`
 }
 
 // What a client can refuse (ConnectionRequest.Refuses).
