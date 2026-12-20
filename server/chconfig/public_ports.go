@@ -7,7 +7,8 @@ import "fmt"
 var publicPortsModes = []string{"off", "list", "open"}
 
 // DefaultPublicPortsMode is the default of [public_ports] max and new_organizations: as before, ports open to
-// everyone. Step 4 of the authenticated connections (private web links) makes new_organizations "off".
+// everyone, so that upgrading a self-hosted server changes nothing. procy.sh sets new_organizations = "off" in its
+// configuration.
 const DefaultPublicPortsMode = "open"
 
 // PublicPortsConfig is the [public_ports] section: the most an organization may choose for its public ports
