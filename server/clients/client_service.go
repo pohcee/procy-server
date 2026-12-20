@@ -29,6 +29,7 @@ import (
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/ports"
 	"github.com/pohcee/procy-server/server/portuse"
+	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
@@ -106,6 +107,8 @@ type ClientServiceProvider struct {
 	portUse portuse.Recorder
 	// tunnelRates gives the bandwidth of each tunnel connection per tenant (billing limits); nil: unlimited
 	tunnelRates TunnelRates
+	// portPolicy is each organization's public ports mode, checked where a port opens; nil: every mode is open
+	portPolicy *publicports.Policy
 
 	mu sync.RWMutex
 }
@@ -893,6 +896,9 @@ func (s *ClientServiceProvider) tunnelBytes(client *clientdata.Client) *metering
 // OpenStream connects to req's target through client (clienttunnel.OpenStream), counted and limited as the client's
 // tunnels, and recorded as a proxied connection without a tunnel.
 func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error) {
+	if err := refuseFor(client, refuseStream); err != nil {
+		return nil, err
+	}
 	conn := client.GetConnection()
 	if conn == nil {
 		return nil, clienttunnel.ErrDeviceGone
@@ -919,6 +925,9 @@ func (s *ClientServiceProvider) streamActivity(client *clientdata.Client, req cl
 // when the client said at connect that it can take procy-connect channels. Counted, limited and recorded as
 // OpenStream, as a person's connection.
 func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error) {
+	if err := refuseFor(client, refuseSession); err != nil {
+		return nil, err
+	}
 	conn, version, key := client.GetConnectionWithCapability() // together: what this very connection said
 	if conn == nil {
 		return nil, clienttunnel.ErrDeviceGone
@@ -955,6 +964,14 @@ func (s *ClientServiceProvider) startTunnel(
 	remote *models.Remote,
 	acl *clienttunnel.TunnelACL,
 	openedBy string) (tunnel *clienttunnel.Tunnel, err error) {
+	// both before an existing tunnel is returned and before anything listens; at connect, the caller skips these
+	// refusals instead of failing the connect (public ports, task A2)
+	if err := refuseFor(client, refuseTunnel); err != nil {
+		return nil, err
+	}
+	if err := s.checkPorts(client, remote); err != nil {
+		return nil, err
+	}
 	tunnel = s.FindTunnelByRemote(client, remote)
 	// tunnel exists
 	if tunnel != nil {
@@ -1019,6 +1036,20 @@ func (s *ClientServiceProvider) startTunnel(
 
 	s.portOpened(client, tunnel, openedBy)
 	return tunnel, nil
+}
+
+// SetPublicPorts checks the tunnels started from now on against each organization's public ports mode in p (nil:
+// not checked, every mode open). Set during initialization.
+func (s *ClientServiceProvider) SetPublicPorts(p *publicports.Policy) {
+	s.portPolicy = p
+}
+
+// checkPorts is the refusal (an errors.APIError with the publicports code) when the public ports mode of client's
+// organization doesn't allow a tunnel to remote; nil when it does.
+//
+// Contract stub: allows everything until task A2.
+func (s *ClientServiceProvider) checkPorts(_ *clientdata.Client, _ *models.Remote) error {
+	return nil
 }
 
 // SetPortUse records the public ports of the tunnels started from now on in r (public-port use; nil: not

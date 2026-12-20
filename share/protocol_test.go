@@ -41,3 +41,34 @@ func TestConnectionRequestOldJSON(t *testing.T) {
 	assert.Equal(t, c.DeviceKey, got.DeviceKey)
 	assert.Equal(t, c, got)
 }
+
+// Released clients (0.30, and openrport 0.9.14, the oldest still installed) say nothing about what they refuse: their
+// requests decode with Refuses nil, which means they accept everything, as before. A client that refuses nothing
+// encodes its request without the field, as before.
+func TestConnectionRequestWithoutRefuses(t *testing.T) {
+	for _, f := range []string{"testdata/connection_request_0.30.json", "testdata/connection_request_openrport_0.9.14.json"} {
+		t.Run(f, func(t *testing.T) {
+			b, err := os.ReadFile(f)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "Refuses")
+
+			c, err := DecodeConnectionRequest(b)
+			require.NoError(t, err)
+			assert.Nil(t, c.Refuses)
+			assert.NotEmpty(t, c.ID)
+			assert.NotNil(t, c.ClientConfiguration)
+
+			out, err := EncodeConnectionRequest(c)
+			require.NoError(t, err)
+			assert.NotContains(t, string(out), "Refuses")
+		})
+	}
+
+	c := &ConnectionRequest{ID: "c", Refuses: []string{RefuseServer, RefusePeople}}
+	b, err := EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	got, err := DecodeConnectionRequest(b)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"server", "people"}, got.Refuses)
+	assert.Equal(t, "procy-refused:", RefusedPrefix)
+}

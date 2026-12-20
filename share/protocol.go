@@ -42,7 +42,22 @@ type ConnectionRequest struct {
 	ConnectVersion int
 	// DeviceKey is the fingerprint of the client's device key (share/session); "" with ConnectVersion 0.
 	DeviceKey string
+
+	// Refuses is what the client's [connections] settings refuse: RefuseServer and/or RefusePeople; nil when it
+	// accepts both, and for every client before it (share/session/PROTOCOL.md, section 9). Omitted when nil, so a
+	// client that refuses nothing sends the request of before. Unknown values are kept and ignored.
+	Refuses []string `json:",omitempty"`
 }
+
+// What a client can refuse (ConnectionRequest.Refuses).
+const (
+	RefuseServer = "server" // [connections] accept_from_server = false
+	RefusePeople = "people" // [connections] accept_people = false
+)
+
+// RefusedPrefix starts the message with which a client rejects (ssh.Prohibited) a channel it refuses:
+// "procy-refused: server" or "procy-refused: people".
+const RefusedPrefix = "procy-refused:"
 
 func DecodeConnectionRequest(b []byte) (*ConnectionRequest, error) {
 	c := &ConnectionRequest{}
