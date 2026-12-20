@@ -1,0 +1,38 @@
+name: Test old clients
+# Installed devices can't all be updated: a released rport must keep working with this tree's rportd, and this
+# tree's rport with a released rportd (connections step 1, task I1). Also runs locally:
+#   bdd/old_client/fetch.sh latest /tmp/old && RPORT_OLD_DIR=/tmp/old go test ./bdd/old_client/ -v -count=1
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'share/**'
+      - 'client/**'
+      - 'cmd/**'
+      - 'bdd/old_client/**'
+      - 'bdd/helpers/**'
+      - '.github/workflows/test_old_client.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    name: Old client ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # latest, and the oldest release still connected to a hosted server (raise it when those devices update)
+        version: [latest, 0.26.0]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Fetch the released rport and rportd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bdd/old_client/fetch.sh "${{ matrix.version }}" "$RUNNER_TEMP/old"
+      - name: Test
+        env:
+          RPORT_OLD_DIR: ${{ runner.temp }}/old
+        run: go test ./bdd/old_client/ -v -count=1

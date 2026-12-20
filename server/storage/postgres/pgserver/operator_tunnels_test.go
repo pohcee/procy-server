@@ -254,7 +254,7 @@ func TestOperatorTunnelSummary(t *testing.T) {
 func TestOperatorTunnelReadsOnlyInSystemTenant(t *testing.T) {
 	_, d := setupTunnels(t)
 	for _, q := range []string{
-		"SELECT count(*) FROM rport_operator_tunnel_connections(NULL, NULL, NULL, NULL, NULL, NULL, 50, 0)",
+		"SELECT count(*) FROM rport_operator_tunnel_connections(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50, 0)",
 		"SELECT count(*) FROM rport_operator_open_tunnels()",
 		"SELECT count(*) FROM rport_operator_tunnel_cross_org(now() - interval '30 days')",
 		"SELECT count(*) FROM rport_operator_tunnel_summary(now() - interval '7 days', now())",
