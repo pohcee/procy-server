@@ -413,7 +413,7 @@ func (s *ClientServiceProvider) StartClient(
 			return nil, fmt.Errorf("client is already connected: %s [%s]", client.GetName(), clientID)
 		}
 
-		oldTunnels := getTunnelsToReestablish(getRemotes(client.GetTunnels()), req.Remotes)
+		oldTunnels := getTunnelsToReestablish(getRemotes(client.GetTunnels()), s.remotesPortsAllow(ctx, req.Remotes))
 
 		clientVersion, err := version.NewVersion(req.Version)
 		if err != nil {
@@ -1161,6 +1161,30 @@ func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *mo
 		return refusalError(r)
 	}
 	return nil
+}
+
+// remotesPortsAllow is remotes without those the public ports mode of ctx's organization refuses. A refused remote
+// never was a tunnel: its absence among a client's old tunnels doesn't mean that the client's configuration changed.
+// All of them when the mode can't be read.
+func (s *ClientServiceProvider) remotesPortsAllow(ctx context.Context, remotes []*models.Remote) []*models.Remote {
+	if s.portPolicy == nil {
+		return remotes
+	}
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return remotes
+	}
+	mode, err := s.portPolicy.Effective(ctx, tid)
+	if err != nil {
+		return remotes
+	}
+	var allowed []*models.Remote
+	for _, r := range remotes {
+		if publicports.Check(mode, *r) == nil {
+			allowed = append(allowed, r)
+		}
+	}
+	return allowed
 }
 
 // recheckPortsAfterSave closes the tunnels of client, just saved at its connect, that its organization's public
