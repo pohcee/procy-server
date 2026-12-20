@@ -783,7 +783,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Tags = req.Tags
 	client.Labels = req.Labels
 	client.Version = req.Version
-	client.ClientConfiguration = req.ClientConfiguration
+	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost
 	client.Tunnels = make([]*clienttunnel.Tunnel, 0)

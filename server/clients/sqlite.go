@@ -196,7 +196,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			AllowedUserGroups:      c.AllowedUserGroups,
 			UpdatesStatus:          c.UpdatesStatus,
 			IPAddresses:            c.IPAddresses,
-			ClientConfig:           c.ClientConfiguration,
+			ClientConfig:           c.ClientConfiguration.Redacted(),
 		},
 	}
 	c.GetLock().RUnlock()
@@ -306,7 +306,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		AllowedUserGroups:      d.AllowedUserGroups,
 		UpdatesStatus:          d.UpdatesStatus,
 		IPAddresses:            d.IPAddresses,
-		ClientConfiguration:    d.ClientConfig,
+		ClientConfiguration:    d.ClientConfig.Redacted(), // a record stored before redaction may hold the credential
 		Logger:                 l,
 	}
 	if s.DisconnectedAt.Valid {
