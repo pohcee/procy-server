@@ -91,6 +91,11 @@ What the client does (stream A, `client/doors`):
     entry_keys = ['SHA256:…']
 ```
 
+A mistake in `[doors]` never stops the client, since it may be the only way to reach the device: it runs without doors,
+logs the mistake and reports only `error` in `DoorsConfig`; the door's status is `entry_not_configured` or
+`exit_not_configured` with it. Two `[[doors.exit]]` entries may have one target: the keys of both may use it. The lines
+generated for a device whose counterpart's key isn't known are all comments.
+
 `clientconfig.Config.Doors` (`DoorsConfig`, `DoorEntry`, `DoorExit`) is part of the configuration the client already
 reports; only fingerprints are in it. It is omitted when zero. `ConnectionRequest.DoorsVersion` is `doors.Version`
 (1) when `[doors] enabled = true`, the config is valid, `ConnectVersion >= 1` and the device key is readable; else 0,

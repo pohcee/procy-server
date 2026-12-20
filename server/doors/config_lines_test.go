@@ -52,11 +52,15 @@ func TestConfigLinesUnknownKeys(t *testing.T) {
 	entry, exit := views()
 	entry.DeviceKey, exit.DeviceKey = "", ""
 	entryTOML, exitTOML := ConfigLines(d, entry, exit)
-	assert.Contains(t, entryTOML, "exit_key = 'SHA256:…'")
 	assert.Contains(t, entryTOML, "rport --print-device-key")
 	assert.Contains(t, entryTOML, "pacs-gateway")
-	assert.Contains(t, exitTOML, "entry_keys = ['SHA256:…']")
 	assert.Contains(t, exitTOML, "ct-gateway")
-	assert.Equal(t, "SHA256:…", load(t, entryTOML).Entry[0].ExitKey)
-	assert.Equal(t, []string{"SHA256:…"}, load(t, exitTOML).Exit[0].EntryKeys)
+	// without the key the lines are all comments: pasted as they are, they change nothing
+	for _, lines := range []string{entryTOML, exitTOML} {
+		for _, l := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {
+			assert.True(t, strings.HasPrefix(l, "#"), l)
+		}
+	}
+	assert.Empty(t, load(t, entryTOML).Entry)
+	assert.Empty(t, load(t, exitTOML).Exit)
 }

@@ -34,7 +34,9 @@ type ClientConfigHolder struct {
 
 func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) error {
 	if err := c.Doors.Validate(); err != nil {
-		return err
+		// Doors are off, and the client says why (NewClient logs it, the door's status shows it). It still starts: it
+		// may be the only way to reach this device and correct the mistake.
+		c.Doors = clientconfig.DoorsConfig{Error: err.Error()}
 	}
 	if err := c.parseHeaders(); err != nil {
 		return err

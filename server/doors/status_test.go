@@ -208,3 +208,41 @@ func TestStatusFirstVersions(t *testing.T) {
 	entry.DoorsVersion = 0 // an rc whose device.key can't be read
 	assert.Equal(t, StatusEntryNoKey, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
 }
+
+// TestStatusNarrowerSources: the door listens, but the entry's own config lets fewer machines in than the door.
+func TestStatusNarrowerSources(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config, door []string
+		narrower     bool
+	}{
+		"none in the config": {nil, []string{"192.0.2.0/28"}, false},
+		"the same":           {[]string{"192.0.2.0/28"}, []string{"192.0.2.0/28"}, false},
+		"wider":              {[]string{"192.0.2.0/24"}, []string{"192.0.2.0/28", "192.0.2.77"}, false},
+		"narrower":           {[]string{"192.0.2.0/29"}, []string{"192.0.2.0/28"}, true},
+		"one missing":        {[]string{"192.0.2.0/28"}, []string{"192.0.2.0/28", "2001:db8::/32"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			entry, exit := views()
+			entry.Config.Entry[1].Sources = tc.config
+			d := statusDoor()
+			d.Sources = tc.door
+			got := ComputeStatus(d, entry, exit, listening, 0)
+			assert.Equal(t, StatusListening, got.Status)
+			assert.Equal(t, tc.narrower, got.Detail != "", got.Detail)
+			if tc.narrower {
+				assert.Contains(t, got.Detail, "sources")
+				assert.Contains(t, got.Detail, "ct-gateway")
+			}
+		})
+	}
+}
+
+// TestStatusConfigMistake: the device said why it can't use its [doors].
+func TestStatusConfigMistake(t *testing.T) {
+	entry, exit := views()
+	entry.DoorsVersion, entry.Config = 0, &clientconfig.DoorsConfig{Error: "doors.entry[0].exit_key: no"}
+	got := ComputeStatus(statusDoor(), entry, exit, nil, 0)
+	assert.Equal(t, StatusEntryNotConfigured, got.Status)
+	assert.Contains(t, got.Detail, "doors.entry[0].exit_key: no")
+	assert.Contains(t, got.Detail, "ct-gateway")
+}
