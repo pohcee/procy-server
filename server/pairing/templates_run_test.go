@@ -183,3 +183,20 @@ func TestRollbackKeepsConfigOwner(t *testing.T) {
 		})
 	}
 }
+
+// The installer took Ubuntu 24.04 (and Debian 13) for systems without deb support and refused a .deb URL.
+func TestInstallDebOnUbuntu2404(t *testing.T) {
+	e := newEnvOn(t, "ubuntu2404")
+	e.box.Put(testbox.FakeClient(t, "0.31.0", "good"), "/root/pkg/usr/bin/rport", 0o755)
+	e.box.Put(testbox.ExampleConf(t), "/root/pkg/etc/rport/rport.conf", 0o644)
+	e.box.Put([]byte("Package: rport\nVersion: 0.31.0\nArchitecture: all\nMaintainer: test <test@example.com>\nDescription: test\n"), "/root/pkg/DEBIAN/control", 0o644)
+	e.box.MustRun("dpkg-deb --build /root/pkg /root/rport.deb >/dev/null")
+	deb, ok := e.box.Read("/root/rport.deb")
+	require.True(t, ok)
+	name := "pkg/rport_0.31.0_linux_" + testbox.Arch() + ".deb"
+	e.dl.Put(name, []byte(deb))
+	e.release("0.31.0", "good")
+	out := e.mustRunScript(e.installer(), "-x -s -r -z "+e.dl.Base()+"/"+name)
+	assert.Contains(t, out, "Installing debian package", out)
+	assert.Contains(t, e.box.Exec("dpkg -s rport"), "Version: 0.31.0")
+}
