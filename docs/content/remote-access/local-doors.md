@@ -255,7 +255,7 @@ The first one that applies is shown, with a detail that names the device or sett
 | `listening` | Nothing. The entry device listens, and both configurations match. Procy doesn't test the target. |
 | `disabled` | The door is turned off in Procy. Turn it on. |
 | `entry_offline`, `exit_offline` | The device isn't connected to Procy. See [the client doesn't start](#the-client-doesnt-start). |
-| `entry_needs_update`, `exit_needs_update` | Update the client on that device to 0.33.0 or later. |
+| `entry_needs_update`, `exit_needs_update` | Update the client on that device to 0.33.0 or later. If the detail says the server is being updated, just wait. |
 | `entry_no_key`, `exit_no_key` | The client can't use its `device.key`. Its log says why, for example that other users can read the file. |
 | `entry_not_configured`, `exit_not_configured` | That device's `rport.conf` doesn't match, or has a wrong value. Correct it, then restart the client. |
 | `address_in_use` | Another program on the entry device uses the port. Stop it or choose another port. See below. |
@@ -303,7 +303,7 @@ values in this table.
 | Connection refused | no entry | The entry device isn't connected to Procy, or the door is off or not set up. |
 | Connection closed | `source not allowed` | The address isn't an allowed source. These appear within about a minute, grouped. |
 | Connection closed | `exit_offline` | The exit device isn't connected. |
-| Connection closed | `exit_needs_update` | The exit device's client is too old. Update it to 0.33.0 or later. |
+| Connection closed | `exit_needs_update` | The exit device's client is too old, or the server was being updated. The door's status says which. |
 | Connection closed | `exit_not_ready` | The exit device has doors off, or can't use its key. The door's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
 | Connection closed | `wrong_key` | `exit_key` on the entry device isn't the key of the exit device. |
