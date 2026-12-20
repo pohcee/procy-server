@@ -20,7 +20,7 @@ func tomlSet(t *testing.T, script, conf string, args ...string) (string, error) 
 	require.True(t, ok, script)
 	fn, _, _ = strings.Cut(fn, "\n}\n")
 	file := filepath.Join(t.TempDir(), "rport.conf")
-	require.NoError(t, os.WriteFile(file, []byte(conf), 0o600)) //nolint:gosec // in the test's own folder
+	require.NoError(t, os.WriteFile(file, []byte(conf), 0o600))                                                               //nolint:gosec // in the test's own folder
 	cmd := exec.Command("sh", append([]string{"-c", "toml_set() {\n" + fn + "\n}\ntoml_set \"$@\"", "sh", file}, args...)...) //nolint:gosec // the server's own script
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {
