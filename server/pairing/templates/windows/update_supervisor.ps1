@@ -9,9 +9,12 @@
 #   Stage, InstallDir, ConfigFile, LogFile, FromVersion, ToVersion, Kind (exe|msi), Migrate (bool),
 #   HealthTimeout, StableSecs, TaskName, Change (optional: what is changed, for the messages;
 #   default "<FromVersion> to <ToVersion>"),
-#   ProcyExe (optional: where <Stage>\new\procy.exe goes with an exe update, '' = leave procy.exe alone),
-#   ProcyWasThere (<Stage>\previous\procy.exe holds the one that was there), ProcyJson, PairingUrl (procy.json
-#   is written after a success)
+#   ProcyExe (where procy.exe is), ProcyWasThere and PathWasThere (it, and the folder in the PATH, were there
+#   before), ProcyChange (what changes with procy, for the messages), ProcyJson, PairingUrl (procy.json is written
+#   after a success)
+# procy never decides over the client: <Stage>\new\procy.exe is installed only after the new client is healthy, and
+# a failure is only reported. An MSI installs procy.exe with the client; after a rollback of the client, what was
+# there before is put back.
 # Result: <Stage>\status.json and <Stage>\update.log, plus Application event log entries (source rport-update).
 param([string]$Settings)
 $ErrorActionPreference = 'Continue'
@@ -27,8 +30,8 @@ if ($s.Change)
     $change = $s.Change
 }
 $utf8 = New-Object System.Text.UTF8Encoding $False
-$script:ProcyInstalled = $false
-$script:PathAdded = $false
+$script:ProcyChange = [string]$s.ProcyChange
+$script:ProcyNote = ''
 
 # BEGIN procy helpers (the same in functions.ps1 and update_supervisor.ps1; a test keeps them equal)
 # procy.exe, the Procy command, lives beside rport.exe; the install folder is in the machine PATH once.
@@ -61,6 +64,31 @@ function Remove-PathEntry
     return ($kept -join ';')
 }
 
+# The Path with only the last of several entries for Entry. An MSI over a zip install adds its own spelling of the
+# folder at the end, and takes exactly that one away on uninstall.
+function Select-LastPathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    $kept = @()
+    $found = $false
+    $parts = @($Path -split ';')
+    for ($i = $parts.Count - 1; $i -ge 0; $i--)
+    {
+        $p = $parts[$i].Trim()
+        if ($p -and (($p.TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($p).TrimEnd('\') -ieq $want)))
+        {
+            if ($found)
+            {
+                continue
+            }
+            $found = $true
+        }
+        $kept = @($parts[$i]) + $kept
+    }
+    return ($kept -join ';')
+}
+
 # Change the machine Path (kept unexpanded: its %VARIABLES% stay). True if it changed.
 function Update-MachinePath
 {
@@ -86,10 +114,26 @@ function Update-MachinePath
     return $true
 }
 
+# Spelled as the MSI spells it ("...\RPort\"), so that an MSI installed over a zip install finds its entry there.
 function Add-ProcyPath
 {
     param([string]$Dir)
-    return (Update-MachinePath { param($p) Join-PathEntry -Path $p -Entry $Dir })
+    $entry = $Dir -replace '\\rport\\?$', '\RPort\'
+    return (Update-MachinePath { param($p) Join-PathEntry -Path $p -Entry $entry })
+}
+
+function Repair-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Select-LastPathEntry -Path $p -Entry $Dir })
+}
+
+# True if the folder is in the machine Path.
+function Test-ProcyPath
+{
+    param([string]$Dir)
+    $path = [string][Environment]::GetEnvironmentVariable('Path', 'Machine')
+    return ((Join-PathEntry -Path $path -Entry $Dir) -ceq $path)
 }
 
 function Remove-ProcyPath
@@ -99,27 +143,46 @@ function Remove-ProcyPath
 }
 
 # Put Source at Dest. A procy.exe in use (for example "procy service logs -f") can't be replaced but can be
-# renamed: it is moved aside and deleted next time.
+# renamed: it is moved aside and deleted next time. If anything fails, Dest is what it was.
 function Install-ProcyExe
 {
     param([string]$Source, [string]$Dest)
     $dir = Split-Path -Parent $Dest
     Get-ChildItem -LiteralPath $dir -Filter 'procy-old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $new = Join-Path $dir 'procy.new'
-    Copy-Item -LiteralPath $Source -Destination $new -Force -ErrorAction Stop
-    if (Test-Path -LiteralPath $Dest)
+    $aside = Join-Path $dir ('procy-old-' + [Guid]::NewGuid() + '.exe')
+    try
     {
+        Copy-Item -LiteralPath $Source -Destination $new -Force -ErrorAction Stop
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $new -ErrorAction Stop).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $Source -ErrorAction Stop).Hash)
+        {
+            throw "the copy of $Source is damaged"
+        }
+        if (Test-Path -LiteralPath $Dest)
+        {
+            Move-Item -LiteralPath $Dest -Destination $aside -ErrorAction Stop
+        }
         try
         {
-            Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
-            return
+            Move-Item -LiteralPath $new -Destination $Dest -ErrorAction Stop
         }
         catch
         {
-            Move-Item -LiteralPath $Dest -Destination (Join-Path $dir ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+            if ((Test-Path -LiteralPath $aside) -and -not (Test-Path -LiteralPath $Dest))
+            {
+                Move-Item -LiteralPath $aside -Destination $Dest
+            }
+            throw
         }
     }
-    Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
+    finally
+    {
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $Dest)
+        {
+            Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # Remove procy.exe, or move it aside if it is in use.
@@ -179,6 +242,33 @@ function Get-ProcyVersion
     {
     }
     return ''
+}
+
+# After a rollback of the client: make procy.exe at Dest what it was before. WasThere without a Backup means the
+# backup failed: leave what is there. Returns what was done, '' for nothing.
+function Restore-ProcyExe
+{
+    param([string]$Dest, [bool]$WasThere, [string]$Backup)
+    if ($WasThere)
+    {
+        if (-not (Test-Path -LiteralPath $Backup))
+        {
+            return ''
+        }
+        if ((Test-Path -LiteralPath $Dest) -and
+                (Get-FileHash -Algorithm SHA256 -LiteralPath $Dest).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $Backup).Hash)
+        {
+            return ''
+        }
+        Install-ProcyExe -Source $Backup -Dest $Dest
+        return 'procy.exe restored'
+    }
+    if (-not (Test-Path -LiteralPath $Dest))
+    {
+        return ''
+    }
+    Remove-ProcyExe -Path $Dest
+    return "procy.exe removed: it wasn't there before the update"
 }
 # END procy helpers
 
@@ -318,56 +408,57 @@ function Install-New
     }
     Copy-Item (Join-Path $stage 'new\rport.exe') (Join-Path $s.InstallDir 'rport.new') -Force
     Move-Item (Join-Path $s.InstallDir 'rport.new') $exe -Force
-    Install-Procy
     return $true
 }
 
-# procy.exe goes with rport.exe; a failure is logged and doesn't fail the update.
+# Put the staged procy.exe in place, after the client is healthy. Whatever goes wrong is reported; the update stays
+# a success and the procy.exe that was there stays.
 function Install-Procy
 {
     $newProcy = Join-Path $stage 'new\procy.exe'
-    if (-not $s.ProcyExe -or -not (Test-Path -LiteralPath $newProcy))
-    {
-        return
-    }
     try
     {
-        Install-ProcyExe -Source $newProcy -Dest $s.ProcyExe
-        $script:ProcyInstalled = $true
-        Write-UpdateLog "procy.exe installed to $( $s.ProcyExe )"
-        if (Add-ProcyPath -Dir $s.InstallDir)
+        if ($s.Kind -eq 'msi')
         {
-            $script:PathAdded = $true
-            Write-UpdateLog "$( $s.InstallDir ) added to the PATH"
+            # the MSI brought procy.exe and its PATH entry; a zip install before it had one too
+            if (Repair-ProcyPath -Dir $s.InstallDir)
+            {
+                Write-UpdateLog "$( $s.InstallDir ) was in the PATH twice; one entry kept"
+            }
+        }
+        elseif ($s.ProcyExe -and (Test-Path -LiteralPath $newProcy))
+        {
+            Install-ProcyExe -Source $newProcy -Dest $s.ProcyExe
+            Write-UpdateLog "procy.exe installed to $( $s.ProcyExe )"
+            if (Add-ProcyPath -Dir $s.InstallDir)
+            {
+                Write-UpdateLog "$( $s.InstallDir ) added to the PATH"
+            }
         }
     }
     catch
     {
-        Write-UpdateLog "procy.exe could not be installed: $( $_.Exception.Message ); the client is updated without it" 'Warning'
+        $script:ProcyChange = ''
+        $script:ProcyNote = "; procy was not updated, see $ulog"
+        Write-UpdateLog "setting up procy.exe failed: $( $_.Exception.Message ); the client is updated" 'Warning'
     }
 }
 
-# Put back the procy.exe that was there, or remove the one installed if there was none.
+# After a rollback of the client: an MSI changed procy.exe and the PATH too. A zip update hasn't touched them yet.
 function Restore-Procy
 {
-    if (-not $script:ProcyInstalled)
+    if ($s.Kind -ne 'msi' -or -not $s.ProcyExe)
     {
         return
     }
     try
     {
-        $previousProcy = Join-Path $stage 'previous\procy.exe'
-        if ($s.ProcyWasThere -and (Test-Path -LiteralPath $previousProcy))
+        $done = Restore-ProcyExe -Dest $s.ProcyExe -WasThere ([bool]$s.ProcyWasThere) -Backup (Join-Path $stage 'previous\procy.exe')
+        if ($done)
         {
-            Install-ProcyExe -Source $previousProcy -Dest $s.ProcyExe
-            Write-UpdateLog 'procy.exe restored'
+            Write-UpdateLog $done
         }
-        elseif ((Get-FileHash -LiteralPath $s.ProcyExe).Hash -eq (Get-FileHash -LiteralPath (Join-Path $stage 'new\procy.exe')).Hash)
-        {
-            Remove-ProcyExe -Path $s.ProcyExe
-            Write-UpdateLog "procy.exe removed: it wasn't there before the update"
-        }
-        if ($script:PathAdded -and (Remove-ProcyPath -Dir $s.InstallDir))
+        if (-not $s.PathWasThere -and (Remove-ProcyPath -Dir $s.InstallDir))
         {
             Write-UpdateLog "$( $s.InstallDir ) removed from the PATH again"
         }
@@ -376,7 +467,6 @@ function Restore-Procy
     {
         Write-UpdateLog "restoring procy.exe failed: $( $_.Exception.Message )" 'Warning'
     }
-    $script:ProcyInstalled = $false
 }
 
 # After a success: procy.json with this server's pairing URL and the procy.exe in place.
@@ -398,7 +488,6 @@ function Save-ProcyJson
 
 function Restore-Previous
 {
-    Restore-Procy
     Copy-Item (Join-Path $stage 'previous\rport.exe') (Join-Path $s.InstallDir 'rport.rollback') -Force
     Move-Item (Join-Path $s.InstallDir 'rport.rollback') $exe -Force
     Copy-Item (Join-Path $stage 'previous\rport.conf') $s.ConfigFile -Force
@@ -416,8 +505,8 @@ function Complete([string]$State, [string]$Message, [int]$Code)
     exit $Code
 }
 
-Write-UpdateLog "update started: $change ($( $s.Kind ))"
-Set-UpdateStatus 'running' "updating $change"
+Write-UpdateLog "update started: $change$( $script:ProcyChange ) ($( $s.Kind ))"
+Set-UpdateStatus 'running' "updating $change$( $script:ProcyChange )"
 
 # Give the client time to report the result of the command that started the update.
 Write-UpdateLog "waiting 5s so the client can report the result of the update command"
@@ -437,14 +526,16 @@ if (-not $installed)
 {
     Restore-Previous
     Start-Client
+    Restore-Procy
     Complete 'rolled_back' "installing $( $s.ToVersion ) failed; kept $( $s.FromVersion )" 1
 }
 Start-Client
 if (Wait-Healthy $offset)
 {
     Write-UpdateLog "update to $( $s.ToVersion ) succeeded: the client is connected"
+    Install-Procy
     Save-ProcyJson
-    Complete 'success' "updated $change; the client is connected" 0
+    Complete 'success' "updated $change$( $script:ProcyChange ); the client is connected$( $script:ProcyNote )" 0
 }
 
 $firstError = $script:HealthError
@@ -457,8 +548,10 @@ $offset = Get-LogSize
 Start-Client
 if (Wait-Healthy $offset)
 {
+    Restore-Procy
     Write-UpdateLog "rollback to $( $s.FromVersion ) succeeded: the client is connected" 'Warning'
     Complete 'rolled_back' "$( $s.ToVersion ) failed ($firstError); rolled back to $( $s.FromVersion ), which is connected" 1
 }
+Restore-Procy
 Write-UpdateLog "rollback to $( $s.FromVersion ) did not reconnect: $( $script:HealthError )" 'Error'
 Complete 'rollback_failed' "$( $s.ToVersion ) failed ($firstError) and $( $s.FromVersion ) did not reconnect after the rollback: $( $script:HealthError )" 2

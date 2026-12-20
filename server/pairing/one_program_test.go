@@ -75,7 +75,7 @@ func TestWindowsScriptsCarryProcy(t *testing.T) {
 	upd, _ := renderUpdate(osWindows, cfg)
 	assert.Contains(t, string(inst), "Add-ProcyPath -Dir $installDir")
 	assert.Contains(t, string(inst), "-WrittenBy 'install'")
-	assert.Contains(t, string(upd), "ProcyExe = $stagedProcy")
+	assert.Contains(t, string(upd), "ProcyExe = $procyExe")
 	assert.Contains(t, string(upd), "Update-ProcyJsonUrl")
 	assert.Contains(t, string(upd), `previous\procy.exe`)
 }

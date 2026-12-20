@@ -151,13 +151,8 @@ foreach ($stageDir in 'previous', 'new')
 Copy-Item "$installDir\rport.exe" "$stage\previous\rport.exe"
 Copy-Item $configFile "$stage\previous\rport.conf"
 Write-Output "* Backed up rport.exe ($currentVersion) and rport.conf to $stage\previous"
-# procy.exe goes with rport.exe (zip updates; the MSI brings its own).
 $procyExe = Join-Path $installDir 'procy.exe'
 $procyWasThere = Test-Path $procyExe
-if ($procyWasThere)
-{
-    Copy-Item $procyExe "$stage\previous\procy.exe"
-}
 
 $kind = 'exe'
 $migrate = $false
@@ -179,6 +174,19 @@ elseif ($downloadFile -match '\.msi$')
     # Installed from a ZIP, updated with an MSI: the supervisor removes the old service registration first.
     $migrate = -not $isMsiInstallation
     Move-Item $downloadFile "$stage\new\rport.msi"
+    if ($procyWasThere)
+    {
+        # The MSI brings its own procy.exe: keep this one for a rollback. procy is optional.
+        try
+        {
+            Copy-Item $procyExe "$stage\previous\procy.exe" -ErrorAction Stop
+        }
+        catch
+        {
+            Remove-Item "$stage\previous\procy.exe" -Force -ErrorAction SilentlyContinue
+            Write-Output ": procy.exe could not be backed up; a rollback will not restore it."
+        }
+    }
     $targetVersion = (Get-MSIVersionInfo -Path "$stage\new\rport.msi")
     if (-not $targetVersion)
     {
@@ -201,31 +209,29 @@ else
     $targetVersion = (& "$stage\new\rport.exe" --version) -replace "version ", ""
 }
 Write-Output "* New version will be $targetVersion."
-$stagedProcy = ''
+$procyChange = ''
 if ($kind -eq 'exe' -and -not $s -and (Test-Path "$stage\new\procy.exe"))
 {
-    $stagedProcy = $procyExe
     $newProcyVersion = Get-ProcyVersion -Path "$stage\new\procy.exe"
-    $oldProcyVersion = ''
-    if ($procyWasThere)
-    {
-        $oldProcyVersion = Get-ProcyVersion -Path "$stage\previous\procy.exe"
-    }
     if ($newProcyVersion -and -not $procyWasThere)
     {
-        $change = "$currentVersion to $targetVersion (procy $newProcyVersion)"
+        $procyChange = " (procy $newProcyVersion)"
     }
-    elseif ($newProcyVersion -and $oldProcyVersion -ne $newProcyVersion)
+    elseif ($newProcyVersion)
     {
+        $oldProcyVersion = Get-ProcyVersion -Path $procyExe
         if (-not $oldProcyVersion)
         {
             $oldProcyVersion = 'unknown'
         }
-        $change = "$currentVersion to $targetVersion (procy $oldProcyVersion to $newProcyVersion)"
+        if ($oldProcyVersion -ne $newProcyVersion)
+        {
+            $procyChange = " (procy $oldProcyVersion to $newProcyVersion)"
+        }
     }
-    if ($change)
+    if ($procyChange)
     {
-        Write-Output "* Updating $change"
+        Write-Output "* Updating $currentVersion to $targetVersion$procyChange"
     }
 }
 
@@ -486,7 +492,8 @@ $settings = [ordered]@{
     Stage = $stage; InstallDir = $installDir; ConfigFile = $configFile; LogFile = (Get-ClientLogFile)
     FromVersion = $currentVersion; ToVersion = $targetVersion; Kind = $kind; Migrate = $migrate
     HealthTimeout = $healthTimeout; StableSecs = $stableSecs; TaskName = $taskName; Change = $change
-    ProcyExe = $stagedProcy; ProcyWasThere = [bool]$procyWasThere; ProcyJson = (Join-Path $installDir 'procy.json')
+    ProcyExe = $procyExe; ProcyWasThere = [bool]$procyWasThere; PathWasThere = (Test-ProcyPath -Dir $installDir)
+    ProcyChange = $procyChange; ProcyJson = (Join-Path $installDir 'procy.json')
     PairingUrl = [string]$RportPairingUrl
 }
 # A zip install's uninstaller learns to take the PATH entry with it.

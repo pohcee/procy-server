@@ -68,6 +68,8 @@ Show 'remove' (Remove-PathEntry -Path 'C:\Windows;C:\Program Files\rport;%System
 Show 'removenone' (Remove-PathEntry -Path 'C:\Windows' -Entry $dir)
 Set-Content -Path /tmp/procy -Value "#!/bin/sh`+"`n"+`echo 1.8.0"
 chmod 755 /tmp/procy
+Show 'last' (Select-LastPathEntry -Path 'C:\A;C:\Program Files\rport;%B%;C:\Program Files\RPort\' -Entry $dir)
+Show 'lastone' (Select-LastPathEntry -Path 'C:\A;C:\Program Files\rport;%B%;' -Entry $dir)
 Show 'version' (Get-ProcyVersion -Path /tmp/procy)
 Show 'noversion' (Get-ProcyVersion -Path /nonexistent)
 `)
@@ -79,8 +81,71 @@ Show 'noversion' (Get-ProcyVersion -Path /nonexistent)
 		`trailing=C:\Windows;C:\Program Files\rport`,
 		`remove=C:\Windows;%SystemRoot%\system32`,
 		`removenone=C:\Windows`,
+		`last=C:\A;%B%;C:\Program Files\RPort\`,
+		`lastone=C:\A;C:\Program Files\rport;%B%;`,
 		`version=1.8.0`,
 		`noversion=`,
 	}, "\n") + "\n"
 	assert.Equal(t, want, out)
+}
+
+// uninstall.bat's PowerShell line, as New-Uninstaller writes it: it parses, and takes the folder out of a Path
+// (the registry key is replaced by an object) and nothing else.
+func TestWindowsUninstallerCleansThePath(t *testing.T) {
+	files := map[string][]byte{"functions.ps1": mustRead("templates/windows/functions.ps1")}
+	out := runPwsh(t, files, `
+. /t/functions.ps1
+$installDir = '/tmp'
+$null = New-Uninstaller
+$bat = Get-ChildItem /tmp | Where-Object { $_.Name -like '*uninstall.bat' }
+$line = @(Get-Content $bat.FullName | Where-Object { $_ -like 'powershell *' })
+Write-Output "lines=$($line.Count)"
+$command = ([regex]'-Command "(.*)"$').Match($line[0]).Groups[1].Value
+Write-Output "inner quotes=$($command.Contains('"'))"
+$errors = $null
+$null = [System.Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
+Write-Output "errors=$($errors -join '; ')"
+$env:ProgramFiles = 'C:\Program Files'
+$open = "[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', `+"`"+`$true)"
+Write-Output "key=$($command.Contains($open))"
+foreach ($path in '%SystemRoot%\system32;C:\Program Files\RPort\;C:\Program Files\rport;C:\Program Files\rport2', 'C:\Windows;', '') {
+    $global:was = $path
+    $global:key = New-Object PSObject
+    $global:key | Add-Member ScriptMethod GetValue { param($n, $d, $o) if ($n -eq 'Path' -and $o -eq 'DoNotExpandEnvironmentNames') { $global:was } }
+    $global:key | Add-Member ScriptMethod SetValue { param($n, $v, $k) $global:was = "$v ($n $k)" }
+    & ([scriptblock]::Create($command.Replace($open, '$global:key')))
+    Write-Output "path=$($global:was)"
+}
+`)
+	want := []string{"lines=1", "inner quotes=False", "errors=", "key=True",
+		`path=%SystemRoot%\system32;C:\Program Files\rport2 (Path ExpandString)`, `path=C:\Windows (Path ExpandString)`, "path="}
+	assert.Equal(t, strings.Join(want, "\n")+"\n", out)
+}
+
+// Installing and restoring procy.exe: a copy that isn't what was staged never replaces the one there.
+func TestWindowsProcyExeHelpers(t *testing.T) {
+	out := runPwsh(t, map[string][]byte{"helpers.ps1": []byte(procyHelpers(t, "templates/windows/functions.ps1"))}, `
+. /t/helpers.ps1
+$null = New-Item -ItemType Directory /tmp/a, /tmp/s
+$dest = '/tmp/a/procy.exe'
+function Show($label) { Write-Output "$label=$(if (Test-Path $dest) { Get-Content $dest } else { 'none' }) files=$(@(Get-ChildItem /tmp/a).Count)" }
+Set-Content /tmp/s/new 'new'
+Set-Content /tmp/s/old 'old'
+Install-ProcyExe -Source /tmp/s/new -Dest $dest; Show 'install'
+$null = Restore-ProcyExe -Dest $dest -WasThere $true -Backup /tmp/s/old; Show 'restored'
+$null = Restore-ProcyExe -Dest $dest -WasThere $true -Backup /tmp/s/missing; Show 'nobackup'
+$null = Restore-ProcyExe -Dest $dest -WasThere $false -Backup /tmp/s/missing; Show 'removed'
+Copy-Item /tmp/s/old $dest
+function Copy-Item { param($LiteralPath, $Destination, [switch]$Force, $ErrorAction) Set-Content $Destination 'ne' }
+try { Install-ProcyExe -Source /tmp/s/new -Dest $dest } catch { Write-Output "error=$($_.Exception.Message)" }
+Show 'damaged'
+Remove-Item function:Copy-Item
+function Move-Item { param($LiteralPath, $Destination, [switch]$Force, $ErrorAction)
+    if ($LiteralPath -like '*procy.new') { throw 'in use' }
+    Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination }
+try { Install-ProcyExe -Source /tmp/s/new -Dest $dest } catch { Write-Output "error=$($_.Exception.Message)" }
+Show 'putback'
+`)
+	assert.Equal(t, strings.Join([]string{"install=new files=1", "restored=old files=1", "nobackup=old files=1", "removed=none files=0",
+		"error=the copy of /tmp/s/new is damaged", "damaged=old files=1", "error=in use", "putback=old files=1"}, "\n")+"\n", out)
 }
