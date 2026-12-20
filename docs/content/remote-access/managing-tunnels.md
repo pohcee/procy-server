@@ -19,6 +19,13 @@ The device keeps one outbound connection to the server. When you ask for a tunne
 **server port**) and forwards everything that arrives there, over the device's connection, to a port on the device
 (the **device port**). Nothing is open until you ask, and tunnels close themselves when they are idle.
 
+{{< hint type=note >}}
+**Without a port on the server:** [`procy forward`](/docs/remote-access/connecting-with-procy/) and the `procy ssh`,
+`scp`, `rsync`, `sshfs` and `rdp` commands reach a device's port through your sign-in, over port 443, and open no
+port on the server. Port tunnels as described on this page remain, and nothing changes for tunnels you already have.
+Use a port tunnel when a program on another computer must connect, or for UDP.
+{{< /hint >}}
+
 To create tunnels your user group needs the **tunnels** permission (see [permissions](/docs/hosted/permissions-model/)),
 and you only see the devices you have access to.
 
@@ -32,10 +39,13 @@ For SSH and remote desktop you don't have to set up a tunnel yourself. The devic
 
 Both are also in the **...** menu of the device's page and of the device list, on phones too.
 
-Procy then opens a tunnel to the device that only your current IP address can use, and hands the address and the saved
-username to your app: as an `ssh://` link, and for remote desktop as an `.rdp` file or an `rdp://` link, depending on
-your preference. The tunnel closes after 5 minutes without a connection. If you already have a suitable tunnel, it is
-used again; one that is open to everyone, or only to other addresses, never is.
+The window first shows the `procy` command for the device, such as `procy ssh web-01` or `procy rdp office-pc`, to
+copy into a terminal. It needs no port on the server; **Install procy** leads to
+[connecting with procy](/docs/remote-access/connecting-with-procy/). Under **Without procy**, Procy opens a tunnel to
+the device that only your current IP address can use, and hands the address and the saved username to your app: as
+an `ssh://` link, and for remote desktop as an `.rdp` file or an `rdp://` link, depending on your preference. The
+tunnel closes after 5 minutes without a connection. If you already have a suitable tunnel, it is used again; one that
+is open to everyone, or only to other addresses, never is.
 
 * **If no app opens**, use the command or address in the window, with **Copy**. A website can't see which apps you have.
 * **Your app asks for the password**, or uses your own SSH key. Procy doesn't pass on saved passwords.

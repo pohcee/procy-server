@@ -7,7 +7,9 @@ slug: tunnel-activity
 
 A tunnel is a public port on the server, guarded only by its ACL (the addresses allowed to use it). Tunnel activity
 shows who used your tunnels: every connection attempt, from which address, to which device and tunnel, whether the
-ACL let it in, how long it lasted and how much it carried, and which server took it. It applies to hosted Procy and
+ACL let it in, how long it lasted and how much it carried, and which server took it. It also shows the connections
+people make through their sign-in with [`procy`](/docs/remote-access/connecting-with-procy/): who made them, and
+whether they were encrypted to the device. It applies to hosted Procy and
 to self-hosted servers.
 
 ## What is recorded
@@ -19,6 +21,8 @@ The server that holds a tunnel records each attempt to use it:
   datagrams.
 * **Tunnels through the browser** (RDP, VNC and HTTP through the tunnel proxy): one entry per connection to the
   proxy, with the real address of the browser.
+* **Connections through procy** (`procy forward`, `procy connect` and the commands built on them): one entry per
+  connection, with protocol `connect`, the person's username, no public port and no tunnel.
 * **Denied attempts** are grouped: all attempts of one address on one tunnel within a minute make one entry, with
   the number of attempts. A port scan can't flood the log.
 
@@ -28,8 +32,10 @@ Each entry has:
 | --- | --- |
 | `id` | the entry's id |
 | `client_id`, `client_name` | the device (`client_name` is empty when it isn't known) |
-| `tunnel_id`, `scheme`, `protocol` | the tunnel, its service (ssh, rdp, ...) and `tcp`, `udp` or `proxy` |
-| `local_port`, `remote` | the tunnel's public port on the server and its target on the device's side |
+| `tunnel_id`, `scheme`, `protocol` | the tunnel, its service (ssh, rdp, ...) and `tcp`, `udp`, `proxy` or `connect` |
+| `local_port`, `remote` | the tunnel's public port on the server (0 for `connect`) and its target on the device's side |
+| `username` | who opened it through a sign-in (`procy`, a browser terminal, a drive); empty for a public port |
+| `encryption` | `device`: encrypted to the device; `server`: readable on the server; empty for a public port |
 | `node_id` | the server that carried it (in a cluster) |
 | `source_ip`, `source_port` | where the connection came from (the port is 0 for grouped denials) |
 | `status`, `reason`, `attempts` | the outcome and, for a denial or failure, why |
@@ -58,20 +64,29 @@ An address is **familiar** when someone signed in to your organization's API or 
 for example), but it is worth a look, above all when the tunnel has no ACL. Self-hosted servers without Postgres
 can't tell, and report `null`.
 
+### Person and encryption
+
+A connection through `procy` to a device with a recent Procy client is encrypted from the person's computer to the
+device, and has `encryption` `device`. The web interface shows it as **Encrypted to the device**. A connection to a
+device with an older client, a browser terminal or a drive has `encryption` `server`, shown as
+**Readable on the server**. Connections to a public port have neither field set. Servers before this version don't
+send the two fields; their entries look as before.
+
 ## Retention
 
 Entries are kept 30 days, like the device connection events, then deleted.
 
 ## Privacy
 
-Only addresses, ports, counts and timing are recorded. Nothing that passes through a tunnel is read or kept.
+Only addresses, ports, usernames, counts and timing are recorded. Nothing that passes through a tunnel is read or kept.
 
 ## In the web interface
 
 Users with the **audit log** permission find **Tunnel activity** in the settings, next to the audit log. It shows
 the last 24 hours (connections, denied attempts, failures, connections active now and unfamiliar sources), the
-connections per server, and the list of connections with filters by device, tunnel, outcome, state, server and
-source. Unfamiliar sources and denials stand out.
+connections per server, and the list of connections with filters by device, tunnel, outcome, state, server, source
+and person. A connection through `procy` shows the person in place of the public port, and whether it was encrypted to
+the device. Unfamiliar sources and denials stand out.
 
 The **Tunnels** page and each device's tunnel list mark tunnels without an ACL as **Open to any address**. Give such
 tunnels an ACL (see [managing tunnels](/docs/remote-access/managing-tunnels/)) unless they really must be reachable
@@ -86,7 +101,7 @@ reports `"tunnel_activity": true` in its `capabilities` where the server offers 
 
 `GET /api/v1/tunnel-activity`, newest first, takes:
 
-* `filter[client_id]`, `filter[tunnel_id]`, `filter[node_id]`, `filter[source_ip]`: exact matches;
+* `filter[client_id]`, `filter[tunnel_id]`, `filter[node_id]`, `filter[source_ip]`, `filter[username]`: exact matches;
 * `filter[status]`: a comma list of `allowed`, `denied` and `failed`;
 * `filter[state]`: `active`, `closed` or `lost`;
 * `filter[since]`, `filter[until]`: RFC 3339 times (the connection's start);
@@ -104,7 +119,7 @@ curl -s -u "$CREDS" "$PROCY/tunnel-activity?filter[status]=denied&page[limit]=20
       "protocol": "tcp", "scheme": "ssh", "local_port": 20005, "remote": "127.0.0.1:22",
       "source_ip": "203.0.113.7", "source_port": 0, "status": "denied", "reason": "", "attempts": 12,
       "started_at": "2026-11-28T10:00:00Z", "ended_at": "2026-11-28T10:01:00Z", "state": "closed",
-      "bytes_to_device": 0, "bytes_to_user": 0, "source_familiar": false
+      "bytes_to_device": 0, "bytes_to_user": 0, "source_familiar": false, "username": "", "encryption": ""
     }
   ],
   "meta": {"count": 1}
@@ -144,13 +159,16 @@ organization: totals, per organization and per server, and two isolation checks.
 * **Open tunnels**: tunnels without an ACL on devices that are online. Anyone on the internet who finds the port can
   try to use them.
 
-The operator overview lists both when they aren't zero. The server detail shows a server's recent tunnel
+**Public-port use** lists, per organization, the public ports opened for tunnels: how often each was opened and
+used, and when last (`GET /api/v1/operator/port-use?org=&since=&limit=&offset=`). Organizations don't see it.
+
+The operator overview lists both isolation checks when they aren't zero. The server detail shows a server's recent tunnel
 connections, and an organization's detail its tunnel activity.
 
 The operator API serves the same:
 
 * `GET /api/v1/operator/tunnel-activity` takes `org`, `node`, `client_id`, `status` (a comma list), `state`,
-  `source_ip`, `limit` (default 50, at most 500) and `offset`. Each entry is as above, with `org` and `org_name`.
+  `source_ip`, `username`, `limit` (default 50, at most 500) and `offset`. Each entry is as above, with `org` and `org_name`.
 * `GET /api/v1/operator/tunnel-activity/summary?days=7` (1 to 30): totals, organizations (with activity or open
   tunnels), servers, `cross_org_signals` and `open_tunnels`.
 * `GET /api/v1/operator/tunnel-activity/cross-org?days=30` (1 to 30): one entry per organization and address, with
