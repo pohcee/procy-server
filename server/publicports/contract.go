@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/share/logger"
-	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -115,20 +114,6 @@ const (
 	WhyTooWide = "too_wide"
 )
 
-// Check says whether mode allows a tunnel with r's ACL; nil: allowed. Pure, no I/O.
-//
-// Contract stub: allows everything until task A1.
-func Check(_ Mode, _ models.Remote) *Refusal {
-	return nil
-}
-
-// Why classifies acl under mode: WhyAllowed, WhyOff, WhyNoList or WhyTooWide.
-//
-// Contract stub: WhyAllowed until task A1.
-func Why(_ Mode, _ *string) string {
-	return WhyAllowed
-}
-
 // Setting is an organization's stored choice.
 type Setting struct {
 	Mode      Mode      `json:"mode"`
@@ -155,6 +140,7 @@ type Policy struct {
 
 	mu    sync.Mutex
 	cache map[tenant.ID]Mode
+	gen   uint64 // counts the Forget calls, so that a read older than one isn't cached
 }
 
 // NewPolicy reads the settings from store, capped by maxMode ([public_ports] max).
@@ -162,17 +148,14 @@ func NewPolicy(store Store, maxMode Mode, log *logger.Logger) *Policy {
 	return &Policy{max: maxMode, store: store, log: log, cache: map[tenant.ID]Mode{}}
 }
 
-// Effective is tid's effective mode. An error (store down, nothing cached) refuses new ports and closes none.
-//
-// Contract stub: Open until task A1.
-func (p *Policy) Effective(_ context.Context, _ tenant.ID) (Mode, error) {
-	return Open, nil
-}
-
 // Forget drops tid's cached mode; "" forgets all.
 func (p *Policy) Forget(tid tenant.ID) {
+	if p == nil {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.gen++
 	if tid == "" {
 		p.cache = map[tenant.ID]Mode{}
 		return
@@ -182,6 +165,9 @@ func (p *Policy) Forget(tid tenant.ID) {
 
 // Max is the most an organization may choose on this server.
 func (p *Policy) Max() Mode {
+	if p == nil {
+		return Open
+	}
 	return p.max
 }
 

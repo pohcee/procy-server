@@ -120,6 +120,13 @@ type InternalTunnelProxy struct {
 	acme                 *acme.Acme
 	// activity records each TCP connection to the proxy (tunnel activity); nil: not recorded
 	activity *tunnelactivity.Tunnel
+
+	// connsMu orders SetACL against the connections it cuts; conns are the open connections to the proxy (also
+	// those a websocket hijacked)
+	connsMu sync.Mutex
+	conns   map[*proxyConn]struct{}
+	// endReason is why the connections Stop ends end (EndPublicPorts…); nil: no reason
+	endReason atomic.Pointer[string]
 }
 
 // SetActivity records each TCP connection to the proxy through a (nil: not recorded), with the client's address
@@ -174,9 +181,8 @@ func (tp *InternalTunnelProxy) Start(_ context.Context) error {
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	if tp.activity != nil {
-		tp.proxyServer.ConnContext = withProxyConn
-	}
+	// every connection is tracked with its source (a changed IP list ends those it no longer allows)
+	tp.proxyServer.ConnContext = withProxyConn
 
 	go tp.listen()
 
@@ -192,14 +198,12 @@ func (tp *InternalTunnelProxy) listen() {
 	if tp.Config.EnableAcme {
 		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
 	}
-	var err error
-	if tp.activity == nil {
-		err = tp.proxyServer.ListenAndServeTLS(tp.Config.CertFile, tp.Config.KeyFile)
-	} else {
-		var l net.Listener
-		if l, err = net.Listen("tcp", tp.proxyServer.Addr); err == nil {
-			err = tp.proxyServer.ServeTLS(proxyListener{l}, tp.Config.CertFile, tp.Config.KeyFile)
-		}
+	var l net.Listener
+	l, err := net.Listen("tcp", tp.proxyServer.Addr)
+	if err == nil {
+		err = tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
+		// ServeTLS leaves the listener open when it can't load the certificate
+		_ = l.Close()
 	}
 	if err != nil && err == http.ErrServerClosed {
 		tp.Logger.Infof("tunnel proxy closed")
@@ -217,8 +221,57 @@ func (tp *InternalTunnelProxy) Stop(ctx context.Context) error {
 	if err := tp.proxyServer.Shutdown(ctxShutDown); err != nil {
 		tp.Logger.Infof("tunnel proxy shutdown failed:%+s", err)
 	}
+	// Shutdown leaves the connections a websocket hijacked, and those still active when it gave up
+	for _, pc := range tp.openConns() {
+		pc.cut(tp.endReasonOf())
+	}
 
 	return nil
+}
+
+// openConns are the open connections to the proxy.
+func (tp *InternalTunnelProxy) openConns() []*proxyConn {
+	tp.connsMu.Lock()
+	defer tp.connsMu.Unlock()
+	out := make([]*proxyConn, 0, len(tp.conns))
+	for pc := range tp.conns {
+		out = append(out, pc)
+	}
+	return out
+}
+
+func (tp *InternalTunnelProxy) track(pc *proxyConn) {
+	tp.connsMu.Lock()
+	defer tp.connsMu.Unlock()
+	if tp.conns == nil {
+		tp.conns = map[*proxyConn]struct{}{}
+	}
+	tp.conns[pc] = struct{}{}
+}
+
+func (tp *InternalTunnelProxy) untrack(pc *proxyConn) {
+	tp.connsMu.Lock()
+	defer tp.connsMu.Unlock()
+	delete(tp.conns, pc)
+}
+
+// setEndReason makes the connections Stop ends record reason.
+func (tp *InternalTunnelProxy) setEndReason(reason string) {
+	tp.endReason.Store(&reason)
+}
+
+func (tp *InternalTunnelProxy) endReasonOf() string {
+	if r := tp.endReason.Load(); r != nil {
+		return *r
+	}
+	return ""
+}
+
+// openConnections counts the open connections to the proxy.
+func (tp *InternalTunnelProxy) openConnections() int {
+	tp.connsMu.Lock()
+	defer tp.connsMu.Unlock()
+	return len(tp.conns)
 }
 
 func (tp *InternalTunnelProxy) Addr() string {
@@ -234,9 +287,7 @@ func (tp *InternalTunnelProxy) handleACL(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		acl := tp.acl.Load()
 		if acl == nil {
-			if tp.activity != nil {
-				tp.record(r, net.ParseIP(chshare.RemoteIP(r)), true)
-			}
+			tp.record(r, net.ParseIP(chshare.RemoteIP(r)), true)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -293,8 +344,21 @@ func (tp *InternalTunnelProxy) noCache(next http.Handler) http.Handler {
 	})
 }
 
+// SetACL puts acl in force and ends the open connections to the proxy whose source it doesn't allow (websockets
+// included; recorded with EndACLChanged).
 func (tp *InternalTunnelProxy) SetACL(acl *TunnelACL) {
 	tp.acl.Store(acl)
+	if acl == nil {
+		return
+	}
+	for _, pc := range tp.openConns() {
+		if ip := pc.source(); ip == nil || !acl.CheckAccess(ip) {
+			if tp.Logger != nil {
+				tp.Logger.Infof("connection from %s ended: no longer in the tunnel's IP list", ip)
+			}
+			pc.cut(EndACLChanged)
+		}
+	}
 }
 
 // record records request r on the TCP connection it came on, from the client's address ip, as the ACL decided.
@@ -351,9 +415,10 @@ func unwrapProxyConn(c net.Conn) *proxyConn {
 	return nil
 }
 
-// proxyListener wraps each accepted connection in a *proxyConn.
+// proxyListener wraps each accepted connection in a *proxyConn, tracked by tp until it is closed.
 type proxyListener struct {
 	net.Listener
+	tp *InternalTunnelProxy
 }
 
 func (l proxyListener) Accept() (net.Conn, error) {
@@ -361,7 +426,11 @@ func (l proxyListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &proxyConn{Conn: c}, nil
+	pc := &proxyConn{Conn: c, tp: l.tp}
+	if l.tp != nil {
+		l.tp.track(pc)
+	}
+	return pc, nil
 }
 
 // proxyConn is a TCP connection to the proxy: it counts the bytes read from (toward the device) and written to
@@ -376,6 +445,33 @@ type proxyConn struct {
 	src               net.IP
 	readAt, writtenAt int64 // the byte counts when rec was opened
 	closed            bool
+	reason            string               // why the server cut it ("" if it didn't)
+	tp                *InternalTunnelProxy // tracks it; nil: not tracked
+}
+
+// source is the address the connection's requests come from (X-Forwarded-For from a trusted proxy), or its peer's
+// before its first request.
+func (c *proxyConn) source() net.IP {
+	c.mu.Lock()
+	src := c.src
+	c.mu.Unlock()
+	if src != nil {
+		return src
+	}
+	if a, ok := c.Conn.RemoteAddr().(*net.TCPAddr); ok {
+		return a.IP
+	}
+	return nil
+}
+
+// cut closes the connection, recording reason as why it ended ("" for none).
+func (c *proxyConn) cut(reason string) {
+	c.mu.Lock()
+	if c.reason == "" {
+		c.reason = reason
+	}
+	c.mu.Unlock()
+	_ = c.Close()
 }
 
 func (c *proxyConn) Read(p []byte) (int, error) {
@@ -395,7 +491,12 @@ func (c *proxyConn) endLocked() {
 	if c.rec == nil {
 		return
 	}
-	c.rec.Close(c.read.Load()-c.readAt, c.written.Load()-c.writtenAt)
+	toDevice, toUser := c.read.Load()-c.readAt, c.written.Load()-c.writtenAt
+	if c.reason != "" {
+		c.rec.CloseBecause(time.Time{}, c.reason, toDevice, toUser)
+	} else {
+		c.rec.Close(toDevice, toUser)
+	}
 	c.rec = nil
 }
 
@@ -407,5 +508,8 @@ func (c *proxyConn) Close() error {
 		c.endLocked()
 	}
 	c.mu.Unlock()
+	if c.tp != nil {
+		c.tp.untrack(c)
+	}
 	return err
 }

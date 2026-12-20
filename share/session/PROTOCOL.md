@@ -364,3 +364,21 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   refusals `Refused*`, the `Why*` constants, `publicports.Modes`, and the kinds `refuseStream`, `refuseTunnel`,
   `refuseSession` of `refuseFor`. `ParseMode`, `Rank`, `Min`, `Forget` and `Max` are built; `Check`, `Why`,
   `Effective`, `checkPorts` and `refuseFor` allow everything until tasks A1, A2 and C2.
+- Step 2, stream A (enforcement, #55):
+  - `portuse.Open` has I-6's `Username`, `ACLClass` and `Refused` (added by A, as I-6 wrote them). `ACLClass` is
+    `publicports.Why(List, acl)` — I-6 wrote `Why(Open, acl)`, which is always "". A refused remote at a client's
+    connect is recorded with `Opened` and `Refused` set (and `Port` 0 when it had no local port): the recorder (B)
+    must count it as an opener only, never as a port opened.
+  - Added to `publicports`: `Ports` (what a process holds: `CloseRefusedPorts`, `PortTenants`), `ProcessEnforcer`
+    (`NewEnforcer`, `Enforce`, `EnforceAll`, `Policy`), `Watcher` (`NewWatcher`, `Run`; entity `Entity` =
+    `public_ports`). A nil `Policy` reads `open`; a `Policy` without a store reads `max`.
+  - `ClientServiceProvider`: `EnforcePorts(ctx, tid)` (the standalone API calls it after `Set`),
+    `CloseRefusedPorts`, `PortTenants`, `SetPortsClosed`. Refusals (ports codes, `ErrDeviceRefuses`,
+    `ERR_CODE_DEVICE_REFUSES_SERVER`) and any API error with a code come out of `StartClientTunnels` unwrapped; at a
+    client's connect, refusals are skipped and logged and the client connects.
+  - The tunnels `Enforce` closes are audited by the device process (`client.tunnel` `delete`,
+    `{"reason":"public_ports"}`); the API audits only the tunnels it closes itself.
+  - Activity reasons are `clienttunnel.EndPublicPorts` / `EndACLChanged`, recorded with
+    `tunnelactivity.Conn.CloseBecause` (status `allowed`, with the reason).
+  - `Server.setupPublicPorts(store, max)` wires the policy, audit and watcher; it is called once the store and
+    `[public_ports] max` exist (stream B), after the client service is made and before `watchCluster`.

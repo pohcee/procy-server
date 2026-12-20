@@ -25,6 +25,8 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clients/targeting"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/cluster"
@@ -39,6 +41,7 @@ import (
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/ports"
 	"github.com/pohcee/procy-server/server/portuse"
+	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/scheduler"
 	"github.com/pohcee/procy-server/server/signup"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -123,6 +126,11 @@ type Server struct {
 	activityStore *tunnelactivity.SQLiteStore
 	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
 	portUse *portuse.Counter
+	// publicPorts closes, on this process, what an organization's public ports no longer allow (setupPublicPorts);
+	// nil: the setting isn't enforced (every organization open)
+	publicPorts *publicports.ProcessEnforcer
+	// publicPortsWatcher applies the setting's changes of every node (a cluster); nil standalone
+	publicPortsWatcher *publicports.Watcher
 }
 
 type ServerOpts struct {
@@ -577,6 +585,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.Infof("usage metering is on: counts are written every %s", s.config.Metering.FlushInterval)
 	}
 	s.runTunnelActivity(ctx)
+	s.runPublicPorts(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task
 	if s.clientListener != nil {
@@ -665,6 +674,50 @@ func (s *Server) Run(ctx context.Context) error {
 	time.Sleep(500 * time.Millisecond)
 
 	return err
+}
+
+// setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store
+// and capped by maxMode ([public_ports] max), and closes what a change no longer allows: through the change feed in
+// a cluster, through EnforcePorts standalone. Each tunnel it closes is in the audit log (client.tunnel delete,
+// reason public_ports). Without a store nothing is checked. Call it once the client service is made, before
+// watchCluster.
+func (s *Server) setupPublicPorts(store publicports.Store, maxMode publicports.Mode) {
+	p, ok := s.clientService.(*clients.ClientServiceProvider)
+	if store == nil || !ok {
+		return
+	}
+	log := s.Logger.Fork("public-ports")
+	policy := publicports.NewPolicy(store, maxMode, log)
+	p.SetPublicPorts(policy)
+	p.SetPortsClosed(func(ctx context.Context, c *clientdata.Client, closed publicports.Closed) {
+		if s.auditLog == nil {
+			return
+		}
+		s.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).
+			WithContext(ctx).
+			WithClient(c).
+			WithID(closed.TunnelID).
+			WithRequest(map[string]string{"reason": clienttunnel.EndPublicPorts}).
+			Save()
+	})
+	s.publicPorts = publicports.NewEnforcer(policy, p, log)
+	if s.cluster.Clustered() {
+		s.publicPortsWatcher = publicports.NewWatcher(s.publicPorts, log)
+	}
+}
+
+// runPublicPorts runs the watcher of the setting's changes and, on a process that holds devices, enforces every
+// organization once (a [public_ports] max lowered since the last start).
+func (s *Server) runPublicPorts(ctx context.Context) {
+	if s.publicPorts == nil {
+		return
+	}
+	if s.publicPortsWatcher != nil {
+		go s.publicPortsWatcher.Run(ctx)
+	}
+	if s.clientListener != nil {
+		go s.publicPorts.EnforceAll(ctx)
+	}
 }
 
 func usageReader(o *MeteringOpts) metering.Reader {

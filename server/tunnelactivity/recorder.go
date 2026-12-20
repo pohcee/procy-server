@@ -420,6 +420,12 @@ func (c *Conn) CloseAt(at time.Time, bytesToDevice, bytesToUser int64) {
 	c.end(at, StatusAllowed, "", bytesToDevice, bytesToUser)
 }
 
+// CloseBecause is Close for a connection the server ended, with why (a reason such as "public_ports" or
+// "acl_changed"); at is when it ended, zero for now.
+func (c *Conn) CloseBecause(at time.Time, reason string, bytesToDevice, bytesToUser int64) {
+	c.end(at, StatusAllowed, clip(reason), bytesToDevice, bytesToUser)
+}
+
 func (c *Conn) end(at time.Time, status Status, reason string, toDevice, toUser int64) {
 	if c == nil || !c.ended.CompareAndSwap(false, true) {
 		return

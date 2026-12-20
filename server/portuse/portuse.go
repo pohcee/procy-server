@@ -37,6 +37,9 @@ type Open struct {
 	Scheme   string
 	OpenedBy string // OpenedByAPI, OpenedByDevice, OpenedByStored or OpenedByUnknown ("" is unknown)
 	At       time.Time
+	Username string // the tunnel's Owner ("" for a device's own remotes and kept tunnels)
+	ACLClass string // publicports.Why(List, acl) at open: "" (has a list ≤ /8), "no_list", "too_wide"
+	Refused  string // "" opened; else the publicports code it was refused with (connect-time skips only)
 }
 
 // Recorder records the use of public ports.

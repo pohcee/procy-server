@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -109,6 +110,14 @@ type ClientServiceProvider struct {
 	tunnelRates TunnelRates
 	// portPolicy is each organization's public ports mode, checked where a port opens; nil: every mode is open
 	portPolicy *publicports.Policy
+	// portsClosed is told of each tunnel closed because the public ports no longer allow it (the audit log); nil:
+	// not told
+	portsClosed func(ctx context.Context, c *clientdata.Client, closed publicports.Closed)
+	// tunnelLocks hold a *sync.Mutex per client (tenant and id): starting a tunnel, changing its list and closing
+	// what the public ports refuse take it, so that a tunnel started during a change is either refused or closed
+	tunnelLocks sync.Map
+	// afterPortsCheck, in tests, runs in startTunnel between the public ports check and the start
+	afterPortsCheck func()
 
 	mu sync.RWMutex
 }
@@ -436,7 +445,8 @@ func (s *ClientServiceProvider) StartClient(
 	s.UpdateClientStatus(ctx)
 
 	if !client.IsPaused() {
-		_, err = s.startClientTunnels(client, req.Remotes, clog, connectOpenedBy(ownRemotes))
+		// a remote the organization's public ports or the device refuse is skipped: the connect never fails for it
+		_, err = s.startClientTunnels(client, req.Remotes, clog, connectOpenedBy(ownRemotes), true)
 
 		if err != nil {
 			return nil, err
@@ -523,7 +533,7 @@ loop2:
 func (s *ClientServiceProvider) StartClientTunnels(ctx context.Context, client *clientdata.Client, remotes []*models.Remote) ([]*clienttunnel.Tunnel, error) {
 	s.logger.Debugf("starting client tunnels: %s", client.GetID())
 
-	newTunnels, err := s.startClientTunnels(client, remotes, s.log(), func(int) string { return portuse.OpenedByAPI })
+	newTunnels, err := s.startClientTunnels(client, remotes, s.log(), func(int) string { return portuse.OpenedByAPI }, false)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +558,9 @@ func connectOpenedBy(own int) func(i int) string {
 }
 
 // startClientTunnels starts a tunnel to each of remotes; openedBy(i) says who opened the i-th (portuse.OpenedBy*).
-func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger, openedBy func(i int) string) ([]*clienttunnel.Tunnel, error) {
+// A remote that the organization's public ports or the device refuse (refusal) is returned as its error, or, with
+// skipRefused (a client's connect), skipped and logged, and the others are started.
+func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger, openedBy func(i int) string, skipRefused bool) ([]*clienttunnel.Tunnel, error) {
 	err := s.portDistributor.Refresh()
 	if err != nil {
 		return nil, err
@@ -556,6 +568,15 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 
 	tunnels := make([]*clienttunnel.Tunnel, 0, len(remotes))
 	for i, remote := range remotes {
+		// before a port is taken for it, so that a refused remote is answered as such; startTunnel checks again
+		if err := s.checkPorts(client, remote); err != nil {
+			if skipRefused { // a refusal by the public ports
+				s.skipRefused(client, remote, clog, openedBy(i), err)
+				continue
+			}
+			return nil, err
+		}
+
 		if !remote.IsLocalSpecified() {
 			clog.Debugf("no local specified")
 			port, err := s.portDistributor.GetRandomPort(remote.Protocol)
@@ -588,6 +609,13 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 		t, err := s.startTunnel(client, remote, acl, openedBy(i))
 		if err != nil {
 			clog.Debugf("failed starting tunnel: %s: %v", remote, err)
+			if isRefusal(err) && skipRefused {
+				s.skipRefused(client, remote, clog, openedBy(i), err)
+				continue
+			}
+			if isRefusal(err) || hasCode(err) {
+				return nil, err
+			}
 			return nil, apiErrors.APIError{
 				HTTPStatus: http.StatusConflict,
 				Err:        fmt.Errorf("unable to start tunnel: %s", err),
@@ -597,6 +625,51 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 	}
 
 	return tunnels, nil
+}
+
+// isRefusal says whether err is the refusal of a tunnel by the organization's public ports or by the device
+// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER).
+func isRefusal(err error) bool {
+	var ae apiErrors.APIError
+	return portsRefusal(err) != "" || errors.Is(err, clienttunnel.ErrDeviceRefuses) ||
+		(errors.As(err, &ae) && ae.ErrCode == publicports.ErrCodeDeviceRefusesServer)
+}
+
+// hasCode says whether err is an API error with a code (answered as it is, not as "unable to start tunnel").
+func hasCode(err error) bool {
+	var ae apiErrors.APIError
+	return errors.As(err, &ae) && ae.ErrCode != ""
+}
+
+// portsRefusal is the publicports code of err when it is a refusal by the organization's public ports; "" if not.
+func portsRefusal(err error) string {
+	var ae apiErrors.APIError
+	if !errors.As(err, &ae) {
+		return ""
+	}
+	switch ae.ErrCode {
+	case publicports.ErrCodeOff, publicports.ErrCodeListRequired, publicports.ErrCodeListTooWide, publicports.ErrCodeUnknown:
+		return ae.ErrCode
+	}
+	return ""
+}
+
+// skipRefused logs that remote of client, refused with err at the client's connect, isn't started, and records the
+// refused opener (public ports).
+func (s *ClientServiceProvider) skipRefused(client *clientdata.Client, remote *models.Remote, clog *logger.Logger, openedBy string, err error) {
+	clog.Infof("client %s: tunnel to %s not started: %s", client.GetID(), remote, err)
+	code := portsRefusal(err)
+	if code == "" || s.portUse == nil {
+		return
+	}
+	port, _ := strconv.Atoi(remote.LocalPort)
+	tid, _ := tenant.FromContext(client.GetContext())
+	now := time.Now()
+	for _, p := range portProtocols(*remote) {
+		s.portUse.Opened(client.GetContext(), portuse.Open{Tenant: tid, Port: port, Protocol: p, ClientID: client.GetID(),
+			Scheme: schemeOf(*remote), OpenedBy: openedBy, At: now, Username: openerName(*remote, openedBy),
+			ACLClass: publicports.Why(publicports.List, remote.ACL), Refused: code})
+	}
 }
 
 func (s *ClientServiceProvider) checkLocalPort(protocol, port string) error {
@@ -964,6 +1037,8 @@ func (s *ClientServiceProvider) startTunnel(
 	remote *models.Remote,
 	acl *clienttunnel.TunnelACL,
 	openedBy string) (tunnel *clienttunnel.Tunnel, err error) {
+	unlock := s.lockTunnels(client)
+	defer unlock()
 	// both before an existing tunnel is returned and before anything listens; at connect, the caller skips these
 	// refusals instead of failing the connect (public ports, task A2)
 	if err := refuseFor(client, refuseTunnel); err != nil {
@@ -971,6 +1046,9 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 	if err := s.checkPorts(client, remote); err != nil {
 		return nil, err
+	}
+	if s.afterPortsCheck != nil {
+		s.afterPortsCheck()
 	}
 	tunnel = s.FindTunnelByRemote(client, remote)
 	// tunnel exists
@@ -1045,11 +1123,133 @@ func (s *ClientServiceProvider) SetPublicPorts(p *publicports.Policy) {
 }
 
 // checkPorts is the refusal (an errors.APIError with the publicports code) when the public ports mode of client's
-// organization doesn't allow a tunnel to remote; nil when it does.
-//
-// Contract stub: allows everything until task A2.
-func (s *ClientServiceProvider) checkPorts(_ *clientdata.Client, _ *models.Remote) error {
+// organization doesn't allow a tunnel to remote; nil when it does. A mode that can't be read refuses
+// (ERR_CODE_PUBLIC_PORTS_UNKNOWN).
+func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *models.Remote) error {
+	if s.portPolicy == nil {
+		return nil
+	}
+	tid, err := clientTenant(client)
+	if err != nil {
+		return refusalError(publicports.RefusedUnknown)
+	}
+	mode, err := s.portPolicy.Effective(client.GetContext(), tid)
+	if err != nil {
+		return refusalError(publicports.RefusedUnknown)
+	}
+	if r := publicports.Check(mode, *remote); r != nil {
+		return refusalError(r)
+	}
 	return nil
+}
+
+// lockTunnels takes client's tunnel lock and returns its release.
+func (s *ClientServiceProvider) lockTunnels(client *clientdata.Client) func() {
+	tid, _ := clientTenant(client)
+	m, _ := s.tunnelLocks.LoadOrStore(string(tid)+"\x00"+client.GetID(), &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// SetPortsClosed tells f of each tunnel closed because the public ports no longer allow it (the audit log). Set
+// during initialization.
+func (s *ClientServiceProvider) SetPortsClosed(f func(ctx context.Context, c *clientdata.Client, closed publicports.Closed)) {
+	s.portsClosed = f
+}
+
+// EnforcePorts closes the tunnels of tid held by this process that its public ports mode, read afresh, refuses
+// (publicports.Enforcer). Without a policy it closes nothing.
+func (s *ClientServiceProvider) EnforcePorts(ctx context.Context, tid tenant.ID) ([]publicports.Closed, error) {
+	if s.portPolicy == nil {
+		return nil, nil
+	}
+	return publicports.NewEnforcer(s.portPolicy, s, s.log()).Enforce(ctx, tid)
+}
+
+// PortTenants are the tenants whose clients this process holds (publicports.Ports).
+func (s *ClientServiceProvider) PortTenants() []tenant.ID {
+	return s.GetRepo().Tenants()
+}
+
+// CloseRefusedPorts closes the tunnels of tid that this process holds and mode refuses, with their open
+// connections (recorded with the reason public_ports), its HTTP proxy and its route, and saves their clients
+// (publicports.Ports). Each tunnel closed is told to SetPortsClosed's function.
+func (s *ClientServiceProvider) CloseRefusedPorts(ctx context.Context, tid tenant.ID, mode publicports.Mode) ([]publicports.Closed, error) {
+	ctx = tenant.WithID(ctx, tid)
+	var closed []publicports.Closed
+	var errs []error
+	for _, c := range s.GetRepo().GetAllClients(ctx) {
+		cl, err := s.closeRefusedPorts(ctx, c, mode)
+		closed = append(closed, cl...)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return closed, errors.Join(errs...)
+}
+
+func (s *ClientServiceProvider) closeRefusedPorts(ctx context.Context, c *clientdata.Client, mode publicports.Mode) ([]publicports.Closed, error) {
+	unlock := s.lockTunnels(c)
+	defer unlock()
+	var closed []publicports.Closed
+	var errs []error
+	for _, t := range c.GetTunnels() {
+		if t.TunnelProtocol == nil {
+			continue // a record of a tunnel another process holds
+		}
+		if publicports.Check(mode, t.Remote) == nil {
+			continue
+		}
+		cl := publicports.Closed{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Protocol: t.Remote.Protocol,
+			Why: publicports.Why(mode, t.Remote.ACL), Connections: t.OpenConnections()}
+		cl.Port, _ = strconv.Atoi(t.Remote.LocalPort)
+		if t.Remote.ACL != nil {
+			cl.ACL = *t.Remote.ACL
+		}
+		t.EndBecause(clienttunnel.EndPublicPorts)
+		if err := s.terminateTunnel(ctx, c, t, true); err != nil {
+			errs = append(errs, fmt.Errorf("client %s: tunnel %s: %w", c.GetID(), t.ID, err))
+			continue
+		}
+		c.Log().Infof("tunnel %s closed: the organization's public ports no longer allow it (%s)", t.ID, cl.Why)
+		closed = append(closed, cl)
+		if s.portsClosed != nil {
+			s.portsClosed(ctx, c, cl)
+		}
+	}
+	return closed, errors.Join(errs...)
+}
+
+// clientTenant is the tenant of client's context (tenant.ErrMissing without one).
+func clientTenant(client *clientdata.Client) (tenant.ID, error) {
+	ctx := client.GetContext()
+	if ctx == nil {
+		return "", tenant.ErrMissing
+	}
+	return tenant.FromContext(ctx)
+}
+
+// refusalError is r as the API error it is answered with (on another node too: peer kind api_error).
+func refusalError(r *publicports.Refusal) error {
+	return apiErrors.APIError{HTTPStatus: r.HTTPStatus, ErrCode: r.Code, Message: r.Message}
+}
+
+// schemeOf is r's scheme, "" if none.
+func schemeOf(r models.Remote) string {
+	if r.Scheme != nil {
+		return *r.Scheme
+	}
+	return ""
+}
+
+// openerName is the person or script who opened a tunnel to r: its owner, "" for a device's own remotes and the
+// tunnels kept from a previous session.
+func openerName(r models.Remote, openedBy string) string {
+	if openedBy == portuse.OpenedByDevice || openedBy == portuse.OpenedByStored {
+		return ""
+	}
+	return r.Owner
 }
 
 // SetPortUse records the public ports of the tunnels started from now on in r (public-port use; nil: not
@@ -1081,14 +1281,11 @@ func (s *ClientServiceProvider) portOpened(client *clientdata.Client, tunnel *cl
 		return
 	}
 	tid, _ := tenant.FromContext(client.GetContext())
-	scheme := ""
-	if tunnel.Remote.Scheme != nil {
-		scheme = *tunnel.Remote.Scheme
-	}
 	now := time.Now()
 	for _, p := range portProtocols(tunnel.Remote) {
 		s.portUse.Opened(client.GetContext(), portuse.Open{Tenant: tid, Port: port, Protocol: p, ClientID: client.GetID(),
-			Scheme: scheme, OpenedBy: openedBy, At: now})
+			Scheme: schemeOf(tunnel.Remote), OpenedBy: openedBy, At: now, Username: openerName(tunnel.Remote, openedBy),
+			ACLClass: publicports.Why(publicports.List, tunnel.Remote.ACL)})
 	}
 }
 
@@ -1299,6 +1496,13 @@ func (s *ClientServiceProvider) cleanupAfterAutoClose(c *clientdata.Client, t *c
 }
 
 func (s *ClientServiceProvider) TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
+	unlock := s.lockTunnels(c)
+	defer unlock()
+	return s.terminateTunnel(ctx, c, t, force)
+}
+
+// terminateTunnel is TerminateTunnel with c's tunnel lock held.
+func (s *ClientServiceProvider) terminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
 	clientLogger := c.Log()
 
 	clientLogger.Infof("Terminating tunnel %s (force: %v) ...", t.ID, force)
@@ -1331,25 +1535,36 @@ func (s *ClientServiceProvider) TerminateTunnel(ctx context.Context, c *clientda
 	return nil
 }
 
+// SetTunnelACL changes the IP list of t, a tunnel of c, to aclStr (nil: none). The list is parsed and checked
+// against the organization's public ports first; when either fails, nothing changes. With the HTTP proxy only the
+// proxy's list changes (the inner tunnel keeps 127.0.0.1). The open connections the new list doesn't allow end
+// (#55), recorded with the reason acl_changed.
 func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error {
-	var err error
 	var acl *clienttunnel.TunnelACL
-
-	t.Remote.ACL = aclStr
-
 	if aclStr != nil {
-		acl, err = clienttunnel.ParseTunnelACL(*aclStr)
-		if err != nil {
+		var err error
+		if acl, err = clienttunnel.ParseTunnelACL(*aclStr); err != nil {
 			return err
 		}
 	}
-	t.TunnelProtocol.SetACL(acl)
-	if t.InternalTunnelProxy != nil {
-		t.InternalTunnelProxy.SetACL(acl)
+
+	unlock := s.lockTunnels(c)
+	defer unlock()
+	// the new list against the organization's public ports: in mode list a tunnel can't lose its list or widen it
+	changed := t.Remote
+	changed.ACL = aclStr
+	if err := s.checkPorts(c, &changed); err != nil {
+		return err
 	}
 
-	err = s.repo.Save(ctx, c)
-	if err != nil {
+	t.Remote.ACL = aclStr
+	if t.InternalTunnelProxy != nil {
+		t.InternalTunnelProxy.SetACL(acl)
+	} else {
+		t.TunnelProtocol.SetACL(acl)
+	}
+
+	if err := s.repo.Save(ctx, c); err != nil {
 		c.Log().Errorf("unable to save client after tunnel ACL update: %v", err)
 	}
 

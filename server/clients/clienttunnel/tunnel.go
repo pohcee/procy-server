@@ -93,6 +93,48 @@ func (mt *MultiProtocolTunnel) SetACL(acl *TunnelACL) {
 	}
 }
 
+// Why the server ended a tunnel's connections (tunnel activity's reason).
+const (
+	EndPublicPorts = "public_ports" // the organization's public ports no longer allow the tunnel
+	EndACLChanged  = "acl_changed"  // the tunnel's IP list no longer allows the connection's address
+)
+
+// protocols are the tunnel's protocols (both of a tcp+udp tunnel).
+func (t *Tunnel) protocols() []TunnelProtocol {
+	if mt, ok := t.TunnelProtocol.(*MultiProtocolTunnel); ok {
+		return mt.Protocols
+	}
+	return []TunnelProtocol{t.TunnelProtocol}
+}
+
+// OpenConnections counts the tunnel's open connections (TCP connections, UDP flows when tracked; those to its
+// HTTP proxy when it has one).
+func (t *Tunnel) OpenConnections() int {
+	if t.InternalTunnelProxy != nil {
+		return t.InternalTunnelProxy.openConnections()
+	}
+	n := 0
+	for _, p := range t.protocols() {
+		if c, ok := p.(interface{ openConnections() int }); ok {
+			n += c.openConnections()
+		}
+	}
+	return n
+}
+
+// EndBecause makes the connections that Terminate (and its proxy's Stop) end from now on record reason (one of the
+// End constants) in the tunnel activity. Set before Terminate.
+func (t *Tunnel) EndBecause(reason string) {
+	for _, p := range t.protocols() {
+		if c, ok := p.(interface{ setEndReason(string) }); ok {
+			c.setEndReason(reason)
+		}
+	}
+	if t.InternalTunnelProxy != nil {
+		t.InternalTunnelProxy.setEndReason(reason)
+	}
+}
+
 // TODO(m-terel): Refactor to use separate models for representation and business logic.
 // Tunnel represents active remote proxy connection
 type Tunnel struct {
