@@ -1,3 +1,4 @@
+//nolint:gosec // sizes of the test's own small files, always in range
 package doors_test
 
 import (
