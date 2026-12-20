@@ -176,7 +176,11 @@ HTTP before the upgrade, `answer` or `end` after.
 | `unreachable` | the device can't reach the target (mode server; in mode device the TLS answer says it) | stop |
 | `limit` | too many connections of the person or organization | stop |
 | `bad_request` | host, port, key or scheme invalid | stop |
+| `server_error` (500) | the server couldn't check or open the connection (a store or peer failed; not a refusal) | stop |
 | `signed_out`, `access_lost`, `device_gone`, `server_stopping` | `end` only | the connection ends |
+
+`end` codes: a recheck that finds the sign-in gone ends with `signed_out`; a device that went offline with
+`device_gone`; `transfer_limit` and `device_paused` keep their code; any other lost check is `access_lost`.
 
 **No downgrade after a refusal.** `procy` makes one attempt; a refused connection is never repeated over another
 channel.
@@ -184,6 +188,12 @@ channel.
 **Old server.** A 404 or 405 *without* `Procy-Connect` on the preflight means the server is too old: `procy` may
 open a port tunnel instead, never with `--end-to-end`. Anything else without the header (a proxy's 403, a 502, a
 captive portal) is a network error: `procy` says so and stops.
+
+### Server settings
+
+`[connect]` in `rportd.conf`: `disabled` (default `false`; `true` removes both routes, so the server looks old to
+`procy`: 404 without `Procy-Connect`), `max_per_user` (100) and `max_per_organization` (1000) open connections
+(`limit` beyond). Named `disabled` rather than the plan's `enabled`, as `[drives]` is.
 
 ## 6. Inside the server: sessions
 
@@ -216,8 +226,12 @@ Between nodes: a new peer path `/peer/v1/session`, built as `/peer/v1/stream`; t
 carries the `Session` JSON. An old node answers 404, which becomes `ErrStreamUnsupported`; the API process then
 uses `OpenStream` (plain, reason `node_old`) unless `EndToEnd` (code `node_updating`).
 
-Until tasks B3 and B4 are built, `Local.OpenSession` and the peer dispatcher's `OpenSession` return
-`ErrStreamUnsupported` (and the API-only `NotConnectedDispatcher` its usual `ErrNotConnected`).
+The peer's wire errors gain kind `device_old` (`ErrDeviceOld` across nodes). The API-only
+`NotConnectedDispatcher` returns its usual `ErrNotConnected`.
+
+A device that closes its `procy-connect` channel without a `procy-connect-result` (setup past 30 s, a crash) is
+recorded `failed` with code `no_result`. Only the first result counts. Plain sessions don't wait for the device's
+first answer (`OpenStream`'s wait for RDP stays for streams).
 
 ## 7. Tunnel Activity
 
@@ -230,7 +244,17 @@ public port; constants `EncryptionDevice`, `EncryptionServer`). A person's conne
 the node holding the device records with `EncryptionServer`; their `Protocol` stays `proxy`. Both are stored
 (SQLite `tunnel_activity/002_connect`, Postgres migration 2000, which also allows `protocol` `connect`), sent in the
 ingest `Item` (`username`, `encryption`, omitted when empty; an item without them is stored as `""`), listed by
-`GET /tunnel-activity` and the operator's list, and filtered by `filter[username]`.
+`GET /tunnel-activity` and the operator's list, and filtered by `filter[username]` (the operator's
+`GET /operator/tunnel-activity` by `username=`; Postgres function `rport_operator_tunnel_connections` gains
+`p_username` as its 7th argument, migration 2000).
+
+## 8. Port use
+
+Which public ports each organization still uses (task B6): one row per organization, port and protocol, with how
+often a tunnel was opened on it and how many connections it let in, kept without a time limit. Operators only:
+`GET /api/v1/operator/port-use[?org=&since=&limit=&offset=]`; a server that doesn't record it (no cluster) answers
+404, which hides the UI's card. Stored in SQLite `tunnel_activity/003_port_use` and Postgres migration 2010, sent
+through the outbox kind `port_use`. Recording never blocks or stops a tunnel.
 
 ## Notes against the plan
 
@@ -250,5 +274,6 @@ Where the plan's interfaces didn't match the code, this file follows the code:
 - The device (task A3) keeps its key in `<data_dir>/device.key` and needs `data_dir` to exist (the client prepares
   it at start; it is never made with other owners). `rport --print-device-key [-c conf]` prints only the
   fingerprint, making the key if there is none.
-- The `Local.OpenSession` stub is in `server/dispatch/stream.go` and the peer one in `server/peer/stream.go`, so
-  that B3's and B4's new files don't exist yet.
+- `Local.OpenSession` is in `server/dispatch/stream.go` and the peer one in `server/peer/stream.go`.
+- A read-only token on any websocket route (`wsAuth`) is now 403 `forbidden`; it was a 500.
+- The client API doesn't expose `connect_version` or `device_key`; the preflight is where `procy` reads them.
