@@ -62,7 +62,7 @@ func nullable(s string) any {
 	return s
 }
 
-const tunnelConnSQL = "SELECT * FROM rport_operator_tunnel_connections($1, $2, $3, $4::text[], $5, $6::inet, $7, $8)"
+const tunnelConnSQL = "SELECT * FROM rport_operator_tunnel_connections($1, $2, $3, $4::text[], $5, $6::inet, $7, $8, $9)"
 
 // TunnelConnections implements operator.Service.
 func (o *Operator) TunnelConnections(ctx context.Context, q operator.TunnelQuery) ([]operator.TunnelConnection, int64, error) {
@@ -70,7 +70,7 @@ func (o *Operator) TunnelConnections(ctx context.Context, q operator.TunnelQuery
 	if len(q.Status) > 0 {
 		status = "{" + strings.Join(q.Status, ",") + "}"
 	}
-	args := []any{nullable(q.Org), nullable(q.Node), nullable(q.ClientID), status, nullable(q.State), nullable(q.SourceIP)}
+	args := []any{nullable(q.Org), nullable(q.Node), nullable(q.ClientID), status, nullable(q.State), nullable(q.SourceIP), nullable(q.Username)}
 	if q.Limit <= 0 {
 		q.Limit = tunnelactivity.DefaultLimit
 	}

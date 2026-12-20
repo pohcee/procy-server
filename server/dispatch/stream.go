@@ -39,6 +39,9 @@ func badStream(msg string) error {
 	return errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: msg}
 }
 
+// CheckStreamRequest refuses a request no device could be asked for (a 400 APIError).
+func CheckStreamRequest(req StreamRequest) error { return checkStreamRequest(req) }
+
 func checkStreamRequest(req StreamRequest) error {
 	switch {
 	case req.Host == "":

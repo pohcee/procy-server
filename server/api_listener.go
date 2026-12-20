@@ -26,6 +26,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/drivelist"
@@ -221,6 +222,10 @@ type APIListener struct {
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
+	// people's connections (api_handler_connect.go)
+	connectOptions  connect.Options
+	connectStop     chan struct{}
+	connectStopOnce sync.Once
 	// driveStore is the list of drives that the processes of a cluster share; nil with a single one
 	driveStore drivelist.Store
 	// guacd opens remote desktops; nil if it isn't configured.
@@ -863,6 +868,11 @@ func (al *APIListener) wsAuth(f http.Handler) http.HandlerFunc {
 			if errors.Is(err, ErrThatPasswordHasExpired) {
 				// the right password, but expired: sign in and change it (not a server error)
 				al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, err.Error())
+				return
+			}
+			if errors.Is(err, ErrInvalidScopeOfThatToken) {
+				// a read-only token: refused, not a server error
+				al.jsonErrorResponseWithTitle(w, http.StatusForbidden, err.Error())
 				return
 			}
 			al.jsonErrorResponse(w, http.StatusInternalServerError, err)

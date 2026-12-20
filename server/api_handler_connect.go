@@ -1,0 +1,275 @@
+package chserver
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+
+	"github.com/gorilla/mux"
+
+	"github.com/pohcee/procy-server/server/api"
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/connect"
+	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/remotesession"
+	procysession "github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// headerProcyConnect is on every answer of the connect routes, refusals of the auth middleware included: procy tells
+// this server from an old one (404 without it) and from a proxy (anything else without it).
+const headerProcyConnect = "Procy-Connect"
+
+// addConnectRoutes adds the preflight and the websocket of people's connections (share/session/PROTOCOL.md,
+// section 5), unless [connect] disabled: then both answer 404 without Procy-Connect, as an old server.
+func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.MiddlewareFunc) {
+	if al.config.Connect.Disabled {
+		return
+	}
+	al.connectOptions = connect.Options{
+		Limits: connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
+		Log:    al.Logger,
+	}
+	al.connectStop = make(chan struct{})
+	auth := al.wrapWithAuthMiddleware(false)
+	if al.insecureForTests {
+		auth = func(next http.Handler) http.Handler { return next }
+	}
+	tunnels := al.permissionsMiddleware(users.PermissionTunnels)
+	r.Handle("/connect", connectHeader(auth(systemGuard(al.billingReadOnly(tunnels(http.HandlerFunc(al.handleConnectPreflight))))))).
+		Methods(http.MethodGet)
+	r.Handle("/ws/connect", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(http.HandlerFunc(al.handleConnectWS)))))))).
+		Methods(http.MethodGet)
+}
+
+func connectHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerProcyConnect, "1")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// closeConnections ends the open connections with server_stopping.
+func (al *APIListener) closeConnections() {
+	if al.connectStop != nil {
+		al.connectStopOnce.Do(func() { close(al.connectStop) })
+	}
+}
+
+// connectTarget is a connection's target from the query.
+type connectTarget struct {
+	clientID string
+	req      dispatch.SessionRequest
+}
+
+func connectTargetOf(r *http.Request) (connectTarget, error) {
+	q := r.URL.Query()
+	t := connectTarget{clientID: q.Get("client_id")}
+	t.req.Host = q.Get("host")
+	if t.req.Host == "" {
+		t.req.Host = "127.0.0.1"
+	}
+	t.req.Scheme = q.Get("scheme")
+	t.req.PersonKey = q.Get("key")
+	t.req.EndToEnd = q.Get("end_to_end") == "1"
+	port, err := strconv.Atoi(q.Get("port"))
+	bad := func(msg string) (connectTarget, error) {
+		return t, &connect.Refusal{Code: connect.CodeBadRequest, Message: msg}
+	}
+	switch {
+	case t.clientID == "":
+		return bad("client_id is required")
+	case err != nil || port < 1 || port > 65535:
+		return bad("port must be between 1 and 65535")
+	case t.req.PersonKey != "" && !validPersonKey(t.req.PersonKey):
+		return bad("key must be a key's fingerprint (SHA256:…)")
+	}
+	t.req.Port = port
+	if err := dispatch.CheckStreamRequest(t.req.StreamRequest); err != nil {
+		return bad(err.Error())
+	}
+	return t, nil
+}
+
+func validPersonKey(s string) bool {
+	_, err := procysession.ParseFingerprint(s)
+	return err == nil
+}
+
+// connectError answers a refusal before the upgrade, with the code of PROTOCOL.md.
+func (al *APIListener) connectError(w http.ResponseWriter, err error) {
+	var r *connect.Refusal
+	if !errors.As(err, &r) {
+		al.jsonError(w, err)
+		return
+	}
+	status := http.StatusForbidden
+	switch r.Code {
+	case connect.CodeBadRequest:
+		status = http.StatusBadRequest
+	case connect.CodeUnauthorized:
+		status = http.StatusUnauthorized
+	}
+	al.jsonErrorResponseWithErrCode(w, status, r.Code, r.Message)
+}
+
+var errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
+
+// connectChecks checks what a connection to clientID needs besides the sign-in: the tunnels permission, no Plus
+// tunnel rules, access to the device, which isn't paused, and the transfer limit. A refusal is a *connect.Refusal;
+// another error is a failure to check.
+func (al *APIListener) connectChecks(ctx context.Context, username, clientID string) (*clientdata.Client, error) {
+	ctx = api.WithUser(ctx, username)
+	u, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		if isRefusal(err) {
+			return nil, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
+		}
+		return nil, err
+	}
+	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
+		if isRefusal(err) {
+			return nil, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
+		}
+		return nil, err
+	}
+	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
+		return nil, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
+			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := al.clientService.CheckClientAccess(ctx, clientID, u, groups); err != nil {
+		if isRefusal(err) {
+			return nil, errConnectNoAccess
+		}
+		return nil, err
+	}
+	client, err := al.clientService.GetByID(ctx, clientID)
+	switch {
+	case err != nil:
+		return nil, err
+	case client == nil:
+		return nil, errConnectNoAccess
+	case client.IsPaused():
+		return nil, &connect.Refusal{Code: connect.CodeDevicePaused,
+			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
+	}
+	if al.billing != nil && al.billing.Enforcer != nil {
+		if tid, err := tenant.FromContext(ctx); err == nil {
+			if err := al.billing.Enforcer.Allow(tid); err != nil {
+				return nil, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
+			}
+		}
+	}
+	return client, nil
+}
+
+// isRefusal: err is the API's 4xx refusal, and not a failure to check.
+func isRefusal(err error) bool {
+	var ae errors2.APIError
+	return errors.As(err, &ae) && ae.HTTPStatus >= 400 && ae.HTTPStatus < 500
+}
+
+// connectPreflight is the answer of GET /connect.
+type connectPreflight struct {
+	Version    int    `json:"version"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	User       string `json:"user"`
+	Encrypted  bool   `json:"encrypted"`
+	DeviceKey  string `json:"device_key"`
+	Online     bool   `json:"online"`
+}
+
+// handleConnectPreflight says what a connection would be, without touching the device.
+func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Request) {
+	t, err := connectTargetOf(r)
+	if err != nil {
+		al.connectError(w, err)
+		return
+	}
+	user, err := al.getUserModelForAuth(r.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	client, err := al.connectChecks(r.Context(), user.Username, t.clientID)
+	if err != nil {
+		al.connectError(w, err)
+		return
+	}
+	version, key := client.GetConnectCapability()
+	p := connectPreflight{
+		Version: connect.Version, ClientID: client.GetID(), ClientName: client.GetName(), User: user.Username,
+		Online: client.IsConnected(),
+	}
+	if version >= procysession.Version && key != "" {
+		p.Encrypted, p.DeviceKey = true, key
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(p))
+}
+
+// handleConnectWS serves one connection.
+func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
+	t, err := connectTargetOf(r)
+	if err != nil {
+		al.connectError(w, err)
+		return
+	}
+	b, err := al.newRemoteSessionBackend(r)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	t.req.Username = b.owner.Username
+	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
+	cb := &connectBackend{al: al, rs: b, clientID: t.clientID}
+	name := ""
+	if c, err := al.clientService.GetByID(r.Context(), t.clientID); err == nil && c != nil {
+		name = c.GetName()
+	}
+	ws, err := connect.Upgrader.Upgrade(w, r, http.Header{headerProcyConnect: {"1"}})
+	if err != nil {
+		al.Errorf("Failed to establish WS connection: %v", err)
+		return
+	}
+	o := al.connectOptions
+	o.Stopping = al.connectStop
+	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
+		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
+	}, o)
+}
+
+// connectBackend checks a connection's person as a browser terminal's (connect.Backend).
+type connectBackend struct {
+	al       *APIListener
+	rs       *remoteSessionBackend
+	clientID string
+}
+
+func (b *connectBackend) Recheck(ctx context.Context) error {
+	if err := b.rs.recheck(ctx); err != nil {
+		if errors.Is(err, remotesession.ErrCheckFailed) {
+			return err
+		}
+		return &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
+	}
+	_, err := b.al.connectChecks(ctx, b.rs.owner.Username, b.clientID)
+	return err
+}
+
+func (b *connectBackend) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
+	return b.al.dispatcher.OpenSession(ctx, clientID, req)
+}
+
+func (b *connectBackend) OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error) {
+	req.Person = b.rs.owner.Username
+	return b.al.dispatcher.OpenStream(ctx, clientID, req)
+}

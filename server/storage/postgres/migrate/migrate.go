@@ -417,7 +417,7 @@ var OperatorFunctions = []string{
 	"rport_operator_node_events(text, integer)",
 	"rport_operator_node_devices(text, integer, integer)",
 	// tunnel activity across organizations (migration 1910)
-	"rport_operator_tunnel_connections(text, text, text, text[], text, inet, integer, integer)",
+	"rport_operator_tunnel_connections(text, text, text, text[], text, inet, text, integer, integer)", // 1910, a username since 2000
 	"rport_operator_open_tunnels()",
 	"rport_operator_tunnel_cross_org(timestamptz)",
 	"rport_operator_tunnel_summary(timestamptz, timestamptz)",

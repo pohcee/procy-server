@@ -112,7 +112,8 @@ CREATE TEMPORARY TABLE rport_tunnel_conn_grants ON COMMIT DROP AS
 DROP FUNCTION rport_operator_tunnel_connections(text, text, text, text[], text, inet, integer, integer);
 
 CREATE FUNCTION rport_operator_tunnel_connections(p_org text, p_node text, p_client text, p_status text[],
-                                                  p_state text, p_source inet, p_limit integer, p_offset integer)
+                                                  p_state text, p_source inet, p_username text, p_limit integer,
+                                                  p_offset integer)
     RETURNS TABLE (org text, org_name text, conn_key text, node_id text, client_id text, client_name text,
                    tunnel_id text, protocol text, scheme text, local_port integer, remote text, source_ip text,
                    source_port integer, status text, reason text, attempts integer, started_at timestamptz,
@@ -136,6 +137,7 @@ BEGIN
           AND (p_client IS NULL OR c.client_id = p_client)
           AND (p_status IS NULL OR c.status = ANY (p_status))
           AND (p_source IS NULL OR c.source_ip = p_source)
+          AND (p_username IS NULL OR c.username = p_username)
     ), f AS (
         SELECT m.*, count(*) OVER () AS n_total FROM m WHERE p_state IS NULL OR m.st = p_state
         ORDER BY m.started_at DESC, m.tenant_id, m.id DESC
@@ -156,14 +158,14 @@ END
 $$;
 
 REVOKE EXECUTE ON FUNCTION
-    rport_operator_tunnel_connections(text, text, text, text[], text, inet, integer, integer) FROM PUBLIC;
+    rport_operator_tunnel_connections(text, text, text, text[], text, inet, text, integer, integer) FROM PUBLIC;
 
 DO $$
 DECLARE r record;
 BEGIN
     FOR r IN SELECT role FROM rport_tunnel_conn_grants LOOP
         EXECUTE format('GRANT EXECUTE ON FUNCTION '
-                       'rport_operator_tunnel_connections(text, text, text, text[], text, inet, integer, integer) TO %s',
+                       'rport_operator_tunnel_connections(text, text, text, text[], text, inet, text, integer, integer) TO %s',
                        r.role);
     END LOOP;
 END

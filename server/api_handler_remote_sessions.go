@@ -75,6 +75,7 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 // CloseRemoteSessions ends the browser terminals. It must run while the audit log, the storage and the connections to
 // the clients are still open.
 func (al *APIListener) CloseRemoteSessions() {
+	al.closeConnections()
 	if al.remoteSessions != nil {
 		al.remoteSessions.Close()
 	}

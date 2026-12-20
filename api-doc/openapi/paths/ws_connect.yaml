@@ -1,0 +1,97 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Web Socket of one connection to a service on a client through your sign-in (procy forward, procy connect)
+  operationId: WsConnectGet
+  description: |2
+    NOTE: swagger is not designed to document WebSocket API. This is a temporary solution.
+
+    One connection to `host:port` as the client sees it, without a port on the server. The full protocol is in
+    `share/session/PROTOCOL.md` of procy-server. Every HTTP answer of this route has the header `Procy-Connect: 1`.
+    Read-only API tokens are refused (403). Needs the `tunnels` permission and access to the client.
+
+    The first text frame from the server is the `answer`: `{"type":"answer","v":1,"ok":true,"mode":"device"|"server",
+    "client_id","client_name","user","device_key","reason","connection_id"}`, or `{"type":"answer","v":1,"ok":false,
+    "code","message"}` and close 1000. With `mode` `device` the binary frames carry TLS 1.3 to the device (ALPN
+    `procy-person/1`, the device's certificate has the fingerprint `device_key`, yours the one in `key`); with
+    `mode` `server` plain bytes, and `reason` is one of `device_old`, `device_key_missing`, `no_person_key`,
+    `node_old`. With `end_to_end=1` a connection is never plain: it is refused with `device_old` or `node_updating`.
+
+    Binary frames carry at most 64 KiB. `{"type":"eof"}` either way: no more bytes from this side. The server sends
+    `{"type":"end","code","message"}` and closes 1000 when the connection ends for a reason: `signed_out`,
+    `access_lost`, `device_gone`, `transfer_limit`, `server_stopping`. The server pings every 30 s; a connection
+    without a frame for 75 s ends. There is no idle limit. Every 30 s the server checks the sign-in (which it extends,
+    as for terminals), the organization, the permission, the access to the client, Plus tunnel rules and the transfer
+    limit again.
+
+    Codes of a refused `answer`: `unauthorized`, `forbidden`, `transfer_limit`, `no_access`, `restricted_tunnels`,
+    `device_offline`, `device_paused`, `device_old`, `node_updating`, `not_allowed`, `unreachable`, `limit`,
+    `bad_request`, `server_error`.
+
+    The connection is in the tunnel activity with protocol `connect`, the user, and `encryption` `device` or
+    `server`. The route is off with `[connect] disabled`, and then answers 404 without `Procy-Connect`.
+  parameters:
+    - name: client_id
+      in: query
+      required: true
+      schema:
+        type: string
+    - name: port
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 65535
+    - name: host
+      in: query
+      description: The target as the client sees it. Default 127.0.0.1.
+      required: false
+      schema:
+        type: string
+    - name: key
+      in: query
+      description: SHA256 fingerprint of your person key; without it the connection can't be encrypted to the device.
+      required: false
+      schema:
+        type: string
+    - name: scheme
+      in: query
+      description: What is spoken (ssh, rdp, scp, rsync, sshfs, forward), for the tunnel activity only.
+      required: false
+      schema:
+        type: string
+    - name: end_to_end
+      in: query
+      description: 1 refuses a connection that wouldn't be encrypted to the device.
+      required: false
+      schema:
+        type: string
+        enum: ['1']
+  responses:
+    '101':
+      description: On success upgrades current connection to websocket
+    '400':
+      description: Invalid parameters
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No permission, a read-only token, or the transfer limit of the organization is reached
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

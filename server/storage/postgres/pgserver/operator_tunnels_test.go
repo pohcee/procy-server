@@ -313,4 +313,9 @@ func TestOperatorTunnelConnectionsPersonAndEncryption(t *testing.T) {
 	assert.Equal(t, "device", by["a2"].Encryption)
 	assert.Equal(t, "", by["a1"].Username, "a public port's row")
 	assert.Equal(t, "", by["a1"].Encryption)
+
+	cs, n, err := o.TunnelConnections(sysCtx(), operator.TunnelQuery{Username: "jason", Limit: 50})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a2"}, connKeys(cs))
+	assert.EqualValues(t, 1, n)
 }

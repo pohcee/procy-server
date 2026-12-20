@@ -1,0 +1,148 @@
+// Package connect serves a person's connection to a service on a device over the API's websocket
+// /api/v1/ws/connect (share/session/PROTOCOL.md, section 5): one connection per websocket, text frames for control
+// messages and binary frames for the bytes, encrypted to the device when the device can be.
+package connect
+
+import (
+	"errors"
+	"net/http"
+
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/dispatch"
+)
+
+// Version is the "v" of the answer.
+const Version = 1
+
+// Codes of a refused or ended connection (PROTOCOL.md, "Codes").
+const (
+	CodeUnauthorized      = "unauthorized"
+	CodeForbidden         = "forbidden"
+	CodeTransferLimit     = "transfer_limit"
+	CodeNoAccess          = "no_access"
+	CodeRestrictedTunnels = "restricted_tunnels"
+	CodeDeviceOffline     = "device_offline"
+	CodeDevicePaused      = "device_paused"
+	CodeDeviceOld         = "device_old"
+	CodeNodeUpdating      = "node_updating"
+	CodeNotAllowed        = "not_allowed"
+	CodeUnreachable       = "unreachable"
+	CodeLimit             = "limit"
+	CodeBadRequest        = "bad_request"
+	// CodeServerError: the server couldn't check or open the connection (not in the plan's table: added).
+	CodeServerError = "server_error"
+
+	// end only
+	CodeSignedOut      = "signed_out"
+	CodeAccessLost     = "access_lost"
+	CodeDeviceGone     = "device_gone"
+	CodeServerStopping = "server_stopping"
+)
+
+// Modes of an answer.
+const (
+	ModeDevice = "device" // TLS to the device in the binary frames
+	ModeServer = "server" // plain bytes
+)
+
+// Refusal is a check's refusal with its code; any other error of a check is a failure to check.
+type Refusal struct {
+	Code    string
+	Message string
+}
+
+func (r *Refusal) Error() string { return r.Code + ": " + r.Message }
+
+// answer is the first frame, server → procy.
+type answer struct {
+	Type         string `json:"type"` // "answer"
+	V            int    `json:"v"`
+	OK           bool   `json:"ok"`
+	Mode         string `json:"mode,omitempty"`
+	ClientID     string `json:"client_id,omitempty"`
+	ClientName   string `json:"client_name,omitempty"`
+	User         string `json:"user,omitempty"`
+	DeviceKey    string `json:"device_key,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Code         string `json:"code,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// control is any later text frame: {"type":"eof"} either way, {"type":"end",…} server → procy.
+type control struct {
+	Type    string `json:"type"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+var messages = map[string]string{
+	CodeUnauthorized:      "Your sign-in isn't valid anymore. Sign in again.",
+	CodeForbidden:         "You may not open connections to devices in this organization.",
+	CodeTransferLimit:     "The organization has reached its transfer limit.",
+	CodeNoAccess:          "There is no such device, or you don't have access to it.",
+	CodeRestrictedTunnels: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead.",
+	CodeDeviceOffline:     "The device is not connected.",
+	CodeDevicePaused:      "The device is paused.",
+	CodeDeviceOld:         "The device can't be reached encrypted to itself: its Procy client is too old, or has no device key.",
+	CodeNodeUpdating:      "The server is being updated. Try again in a few minutes.",
+	CodeNotAllowed:        "The device doesn't allow connections to this address (tunnel_allowed in its configuration).",
+	CodeUnreachable:       "The device can't reach this address, or it closed the connection.",
+	CodeLimit:             "Too many open connections. Close some and try again.",
+	CodeBadRequest:        "The request is invalid.",
+	CodeServerError:       "The server couldn't open the connection. Try again later.",
+	CodeSignedOut:         "Your sign-in ended.",
+	CodeAccessLost:        "You don't have access to this device anymore.",
+	CodeDeviceGone:        "The device is gone.",
+	CodeServerStopping:    "The server is stopping.",
+}
+
+// refusalOf returns the code and message of an error of a check or of opening the connection.
+func refusalOf(err error) (code, message string) {
+	var r *Refusal
+	var ae errors2.APIError
+	switch {
+	case errors.As(err, &r):
+		code, message = r.Code, r.Message
+	case errors.Is(err, dispatch.ErrDeviceOld):
+		code = CodeDeviceOld
+	case errors.Is(err, dispatch.ErrStreamUnsupported):
+		code = CodeNodeUpdating
+	case errors.Is(err, dispatch.ErrClientNotConnected):
+		code = CodeDeviceOffline
+	case errors.Is(err, dispatch.ErrTargetNotAllowed):
+		code = CodeNotAllowed
+	case errors.Is(err, dispatch.ErrTargetUnreachable):
+		code = CodeUnreachable
+	case errors.As(err, &ae) && ae.ErrCode == billing.ErrCodeTransferLimit:
+		code, message = CodeTransferLimit, ae.Message
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusBadRequest:
+		code, message = CodeBadRequest, ae.Message
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusUnauthorized:
+		code = CodeUnauthorized
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusForbidden:
+		code, message = CodeForbidden, ae.Message
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusNotFound:
+		code = CodeNoAccess
+	default:
+		code = CodeServerError
+	}
+	if message == "" {
+		message = messages[code]
+	}
+	return code, message
+}
+
+// endCode is the code of an end for a check's refusal during the connection.
+func endCode(code string) string {
+	switch code {
+	case CodeUnauthorized:
+		return CodeSignedOut
+	case CodeDeviceOffline:
+		return CodeDeviceGone
+	case CodeTransferLimit, CodeDevicePaused, CodeSignedOut, CodeAccessLost, CodeDeviceGone, CodeServerStopping:
+		return code
+	}
+	return CodeAccessLost
+}
