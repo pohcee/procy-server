@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -54,11 +55,15 @@ func connections(t *testing.T, p *helpers.Pair) map[string]any {
 
 func command(t *testing.T, p *helpers.Pair) {
 	t.Helper()
+	line := "/usr/bin/echo procy-command"
+	if runtime.GOOS == "windows" {
+		line = `C:\Windows\System32\whoami.exe`
+	}
 	var started struct {
 		JID string `json:"jid"`
 	}
 	require.Equal(t, http.StatusOK, p.PostJSON("/clients/"+p.ClientID+"/commands",
-		map[string]any{"command": "/usr/bin/echo procy-command"}, &started))
+		map[string]any{"command": line}, &started))
 	var job struct {
 		Status string `json:"status"`
 	}

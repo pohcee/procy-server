@@ -207,6 +207,8 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 			"the client rejected no channel")
 		assert.Zero(t, p.ClientLogged("procy-connect"), "the client was never sent a procy-connect channel")
 	})
+
+	t.Run("connect: a plain connection's half-close", func(t *testing.T) { p.PlainHalfClose(t) })
 }
 
 // This tree's client with [doors] enabled against a released server: everything as before; the client has its key,

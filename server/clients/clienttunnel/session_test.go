@@ -18,6 +18,8 @@ import (
 
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
+	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/session"
 )
 
@@ -225,15 +227,52 @@ func TestSessionDeviceHalfClose(t *testing.T) {
 	}
 }
 
-// A plain session can't be half-closed: a client before procy-connect would close both ways.
-func TestSessionPlainHasNoHalfClose(t *testing.T) {
-	req := target(t, greetAndEcho)
-	d := newRecordingDevice(t, nil)
-	s, err := OpenSession(context.Background(), d.conn, DeviceConnect{}, sessionRequest(req, testPersonKey, false), StreamOptions{})
-	require.NoError(t, err)
-	defer s.Close()
-	_, ok := s.ReadWriteCloser.(interface{ CloseWrite() error })
-	assert.False(t, ok)
+// clientRport serves an rport channel exactly as every client does, from 0.26.0 (and openrport) to today:
+// chshare.HandleTCPStream, which ends both directions at the end of either.
+func clientRport(ch ssh.NewChannel) {
+	s, reqs, err := ch.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	go chshare.HandleTCPStream(logger.NewLogger("client", logger.LogOutput{}, logger.LogLevelError), &chshare.ConnStats{},
+		s, string(ch.ExtraData()))
+}
+
+// A plain session's half-close reaches the device as the channel's EOF (PROTOCOL.md, "Half-close of a plain
+// stream"). A client before procy-connect then ends both ways: what it sent before still arrives, and the session
+// ends as at an end, never as a target that couldn't be reached, also when the target sent nothing.
+func TestSessionPlainHalfClose(t *testing.T) {
+	for _, size := range []int{64 << 10, 0} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			sawEnd := make(chan struct{})
+			req := target(t, func(c net.Conn) {
+				_, _ = c.Write(bytes.Repeat([]byte("y"), size))
+				_, _ = io.Copy(io.Discard, c)
+				close(sawEnd)
+			})
+			d := newDevice(t, clientRport)
+			s, err := OpenSession(context.Background(), d.conn, DeviceConnect{}, sessionRequest(req, testPersonKey, false), StreamOptions{})
+			require.NoError(t, err)
+			defer s.Close()
+			assert.True(t, s.HalfClose, "a plain session can be half-closed")
+			hc, ok := s.ReadWriteCloser.(interface{ CloseWrite() error })
+			require.True(t, ok)
+			got := make([]byte, size)
+			_, err = io.ReadFull(s, got)
+			require.NoError(t, err)
+			require.NoError(t, hc.CloseWrite())
+			select {
+			case <-sawEnd:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the target didn't see the end")
+			}
+			within(t, "the session's end", func() {
+				_, err = s.Read(make([]byte, 1))
+				assert.ErrorIs(t, err, io.EOF)
+			})
+		})
+	}
 }
 
 func TestSessionRelaySeesNoContents(t *testing.T) {

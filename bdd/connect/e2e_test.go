@@ -160,3 +160,11 @@ func TestEncryptedToAnUpdatedDevice(t *testing.T) {
 		assert.Error(t, err, "the device checks the key the server vouched for")
 	})
 }
+
+// A plain connection (here without a person key) can be half-closed: the end reaches the device, and the connection
+// ends by itself.
+func TestPlainHalfClose(t *testing.T) {
+	root := helpers.FindProjectRoot(t)
+	p := helpers.StartPair(t, helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport")))
+	p.PlainHalfClose(t)
+}

@@ -127,9 +127,11 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	if s.Encrypted {
 		mode = ModeDevice
 	}
+	_, canCloseWrite := s.ReadWriteCloser.(interface{ CloseWrite() error })
 	if err := c.writeJSON(answer{
 		Type: "answer", V: Version, OK: true, Mode: mode, ClientID: req.ClientID, ClientName: req.ClientName,
 		User: req.Username, DeviceKey: s.DeviceKey, Reason: s.Reason, ConnectionID: req.Session.ConnectionID,
+		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite,
 	}); err != nil {
 		return
 	}
@@ -340,7 +342,8 @@ func (c *conn) toDevice(s *dispatch.Session) error {
 			if json.NewDecoder(io.LimitReader(r, MaxFrame)).Decode(&m) != nil || m.Type != "eof" {
 				continue
 			}
-			// a plain stream can't be half-closed (a client before procy-connect would close both ways): ignored
+			// passed on where the stream can (a device session; a plain one that the answer said half_close for);
+			// elsewhere ignored, and procy closes the websocket instead
 			if hc, ok := s.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
 				_ = hc.CloseWrite()
 			}

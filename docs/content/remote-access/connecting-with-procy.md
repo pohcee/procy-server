@@ -116,6 +116,9 @@ through Procy. `--scheme` only names the service in [tunnel activity](/docs/remo
 | `3` | the Procy server is too old for this (see [older servers](#older-servers-and-devices)) |
 | `4` | `--end-to-end` was given, and the connection would not be encrypted to the device |
 
+`procy ssh`, `scp`, `rsync` and `sshfs` stop with the same codes `2` and `4` when they can't connect; otherwise they
+end with the code of `ssh`, `scp`, `rsync` or `sshfs`.
+
 ## What the messages mean
 
 When it connects, `procy` says which way the connection goes. It says only what is true of that connection:
@@ -151,7 +154,12 @@ PROCY_END_TO_END=1 procy ssh web-01
 ## Older servers and devices
 
 * **A device with an older Procy client** keeps working: the connection is made as for a tunnel, and `procy` says
-  "Encrypted to Procy, and from Procy to DEVICE." Update the client on the device to change that.
+  "Encrypted to Procy, and from Procy to DEVICE." Update the client on the device to change that. As through a
+  tunnel, when your side of such a connection stops sending, the device ends the connection both ways: a program
+  that stops sending and then waits for the rest of the answer may not get all of it. SSH, `scp` and `rsync` aren't
+  affected.
+* **While the Procy servers are being updated**, a connection may go "Encrypted to Procy, and from Procy to DEVICE."
+  for a few minutes, and `--end-to-end` stops with "The Procy server is being updated. Try again in a few minutes."
 * **An older Procy server** can't connect through your sign-in. `procy forward`, `ssh`, `scp`, `rsync`, `sshfs` and
   `rdp` then open an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/) open to your address only, as they did
   before, and say so: "This Procy server can't connect through a sign-in yet; using a tunnel." With `--end-to-end`
