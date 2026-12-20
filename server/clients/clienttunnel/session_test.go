@@ -404,3 +404,26 @@ func sessionActivity(req StreamRequest) (*tunnelactivity.Recorder, *activityWrit
 	return rec, w, rec.Tunnel(tunnelactivity.Target{TenantID: "org-a", ClientID: "c1", Scheme: req.Scheme,
 		Remote: net.JoinHostPort(req.Host, strconv.Itoa(req.Port))})
 }
+
+// A device whose setup took too long closes the channel without a result: the connection failed.
+func TestSessionWithoutResultFailed(t *testing.T) {
+	req := target(t, nil)
+	d := newRecordingDevice(t, func(ch ssh.NewChannel) {
+		s, reqs, err := ch.Accept()
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		_ = s.Close()
+	})
+	rec, w, act := sessionActivity(req)
+	dev := DeviceConnect{Version: session.Version, DeviceKey: testDeviceKey}
+	s, err := OpenSession(context.Background(), d.conn, dev, sessionRequest(req, testPersonKey, false), StreamOptions{Activity: act})
+	require.NoError(t, err)
+	_, _ = io.ReadAll(s)
+	require.NoError(t, s.Close())
+	var ended []tunnelactivity.Connection
+	require.Eventually(t, func() bool { ended = w.ended(rec); return len(ended) == 1 }, 3*time.Second, 10*time.Millisecond)
+	assert.Equal(t, tunnelactivity.StatusFailed, ended[0].Status)
+	assert.Equal(t, "no_result", ended[0].Reason)
+}

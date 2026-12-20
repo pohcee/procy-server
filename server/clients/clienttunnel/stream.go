@@ -137,6 +137,9 @@ func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 	if req.Scheme == "rdp" || o.noFirstAnswer {
 		return s, nil
 	}
+	if o.firstAnswer == 0 {
+		o.firstAnswer = streamFirstAnswer
+	}
 	wait := time.NewTimer(o.firstAnswer)
 	defer wait.Stop()
 	select {
@@ -168,9 +171,6 @@ type streamChannel struct {
 func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions, sc streamChannel) (*stream, error) {
 	if o.openTimeout == 0 {
 		o.openTimeout = streamOpenTimeout
-	}
-	if o.firstAnswer == 0 {
-		o.firstAnswer = streamFirstAnswer
 	}
 	if o.Bytes == nil {
 		o.Bytes = &metering.TunnelBytes{} // belongs to no Meter: only the totals for the activity record

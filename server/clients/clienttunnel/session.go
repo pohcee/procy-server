@@ -61,6 +61,9 @@ func (d DeviceConnect) takesSessions() bool {
 	return d.Version >= session.Version && d.DeviceKey != ""
 }
 
+// codeNoResult is the activity's reason of a device session that ended without the device's result.
+const codeNoResult = "no_result"
+
 // resultWait bounds how long the activity record waits for the device's result after the channel was closed.
 const resultWait = time.Second
 
@@ -172,7 +175,10 @@ func (r *deviceResult) outcome() (string, bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.result == nil || r.result.OK {
+	if r.result == nil { // the device's setup took too long, or the person left during it
+		return codeNoResult, true
+	}
+	if r.result.OK {
 		return "", false
 	}
 	code := r.result.Code

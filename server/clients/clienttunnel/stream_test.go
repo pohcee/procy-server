@@ -467,3 +467,19 @@ func TestStreamRequestPersonJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"host":"h","port":22,"person":"ann"}`), &r))
 	assert.Equal(t, "ann", r.Person)
 }
+
+// Without options, a stream still waits up to streamFirstAnswer for the outcome.
+func TestStreamDefaultWaitsForTheFirstAnswer(t *testing.T) {
+	d := newDevice(t, nil)
+	slow := target(t, func(c net.Conn) {
+		time.Sleep(200 * time.Millisecond)
+		greetAndEcho(c)
+	})
+	s, err := OpenStream(context.Background(), d.conn, slow, StreamOptions{})
+	require.NoError(t, err)
+	defer s.Close()
+	st := s.(*stream)
+	st.readMu.Lock()
+	defer st.readMu.Unlock()
+	assert.Equal(t, "hello", string(st.rest), "the greeting was waited for")
+}
