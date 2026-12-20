@@ -78,7 +78,8 @@ This computer: alex-laptop
   Be managed           off   This computer isn't a device.
 ```
 
-`procy status` without `--switches` prints what it printed before. On Linux, a normal user can't read
+`procy status` without `--switches` prints what it printed before. `procy service` and `procy status --switches` also
+work in the Bash version of `procy` on a person's computer, which runs the `procy` program for them. On Linux, a normal user can't read
 `rport.conf`: without `sudo`, `procy status --switches` shows whether the client runs and says to run it with `sudo`
 for the details. The example gives `sudo` the full path, because on some systems it doesn't search `/usr/local/bin`. `--json` prints the same as JSON. Neither ever shows the client's password.
 
@@ -86,40 +87,68 @@ for the details. The example gives `sudo` the full path, because on some systems
 
 ```shell
 procy service status [--json]
-procy service start | stop | restart
+procy service start | stop | restart [--yes]
 procy service logs [-f] [-n LINES]
 procy service install --pairing-code CODE --server URL [-- INSTALLER FLAGS]
 procy service install --config FILE
-procy service update [--unstable] [--server URL] [--wait] [-- UPDATE SCRIPT FLAGS]
+procy service update [--unstable] [--server URL] [--wait | --no-wait] [-- UPDATE SCRIPT FLAGS]
 procy service update --status [--json]
-procy service uninstall
+procy service uninstall [--server URL] [--yes]
 ```
 
 | Command | What it does |
 | --- | --- |
 | `status` | The client's version, path, service manager, whether it runs, its configuration file and the last update's result. |
-| `start`, `stop`, `restart` | Starts, stops or restarts the client's service with the system's service manager. |
+| `start`, `stop`, `restart` | Starts, stops or restarts the client's service with the system's service manager, and checks that the client then runs or is stopped. |
 | `logs` | The client's log: `log_file` of `rport.conf`, else the systemd journal. `-f` follows it, `-n` sets the number of lines. |
 | `install --pairing-code` | Downloads and runs the installer of a pairing code, as the command from **Add device** does. Its flags go after `--`. |
 | `install --config` | For a client installed by hand: registers and starts the service for a paired `rport.conf`. |
-| `update` | Runs the [update script](/docs/devices/client-pairing/#updating-clients) as **Client update** does. Its flags go after `--`; `--unstable` for the unstable channel. |
+| `update` | Runs the [update script](/docs/devices/client-pairing/#updating-clients) as **Client update** does. Its flags go after `--`; `--unstable` for the unstable channel. On a terminal it waits for the result; from a script only with `--wait`. `--no-wait` never waits. |
 | `update --status` | The last update's result: `success`, `rolled_back`, `rollback_failed` or `running`, with versions and times. |
-| `uninstall` | Removes the client, as the installer's uninstall does. A person's sign-in stays. |
+| `uninstall` | Removes the client, as the installer's uninstall does. A person's sign-in stays. It asks first; `--yes` answers the question. |
+
+`--config FILE` is for a configuration file in another place. It works with `status`, `logs` and `install`; the other
+commands always use the installed service.
 
 `status`, `logs` (where the log is readable) and `update --status` work as a normal user. The others need root or an
 administrator. On Linux, macOS and FreeBSD, run from a terminal without `sudo`, `procy` runs itself again with `sudo` and
 says so; from a script, it prints the command to run and exits with 1. On Windows, it asks for elevation in a terminal;
 from a script, run it in a terminal opened as administrator.
 
-`procy service update` needs to know your server. It uses `--server`, or the address the installer or the last update
+On a system without `sudo`, `procy` prints the command to run as root.
+
+`procy service update` and, on Linux, `procy service uninstall` need to know your server. They use `--server`, or the address the installer or the last update
 saved in `procy.json`. A device installed before `procy` came along has no `procy.json` until its first update; until
-then, add `--server https://procy.sh` (or your own server's address).
+then, add `--server https://procy.sh` (or your own server's address). Use `https`: over plain `http`, anybody on the
+way can change the script that then runs as administrator, and `procy` warns about it.
 
 If you type `sudo procy` yourself: on RHEL, Rocky and other systems whose `sudo` doesn't search `/usr/local/bin`, it
 says "command not found". Use `sudo "$(command -v procy)"` there.
 
 macOS and FreeBSD have no installer and no update script yet: there, `install --pairing-code` and `update` say so and
 exit with 1. `install --config` and the other commands work.
+
+### Over Procy itself
+
+You may be connected to the device through the same client that you stop, for example with `procy ssh` or as a remote
+command. `procy` takes care of that:
+
+- **`restart`** runs in the background. Your connection breaks off, but the client is started again. Connect again and
+  look at `procy service status`.
+- **`stop` and `uninstall`** take the device offline, and nobody can bring it back through Procy. Over the client's own
+  connection, `procy` says so and asks first; from a script, it changes nothing without `--yes`. Then it finishes in
+  the background.
+
+`procy` recognizes a remote command and an SSH session that come through this device's client. It can't recognize a
+connection that reaches the device through another device. In a remote desktop session on Windows, it can't tell, so
+it always asks.
+
+### Uninstalling on Windows
+
+`procy service uninstall` removes a client that the installer (pairing) set up. Remove one from the MSI in
+**Settings → Apps**; `procy` says so. Windows can't delete a program while it runs, so `procy` runs the uninstall from
+a copy of itself in a folder in `C:\Windows\Temp`, which only administrators can open. Windows deletes that copy at its
+next restart.
 
 ### Exit codes
 
@@ -129,9 +158,11 @@ exit with 1. `install --config` and the other commands work.
 | 1 | Error |
 | 2 | Wrong usage |
 | 10 | An update is running |
-| 11 | The last update was rolled back |
-| 12 | The rollback of the last update failed |
+| 11 | The update was rolled back: the old version runs again |
+| 12 | The update failed, and so did its rollback |
 | 13 | No update recorded |
+
+`procy service update` ends with 11 and 12 too when it waits for the result.
 
 ## Two identities
 
