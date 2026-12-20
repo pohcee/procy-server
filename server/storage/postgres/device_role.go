@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -58,6 +59,17 @@ var PortUseDeviceFunctions = []string{"ingest_port_use(jsonb)"}
 // CheckDeviceRole, never required: until they are granted, the device process treats every organization as open (as
 // the previous release) and its openers wait in the outbox; the API refuses to lower a mode meanwhile.
 var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_port_openers(jsonb)"}
+
+// DoorsDeviceFunctions are the functions through which a device process with [doors] on reads the local doors and finds
+// the node of a door's exit client (migration 2110). Granted by migrate.GrantDevice, allowed by CheckDeviceRole, never
+// required: until they are granted, the device process starts and serves no door.
+var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_door(text, text)", "device_client_node(text, text)"}
+
+// DeviceMayServeDoors reports whether the role db connects as may execute DoorsDeviceFunctions (false too when the
+// database hasn't the functions yet).
+func DeviceMayServeDoors(context.Context, *sqlx.DB) (bool, error) {
+	return false, errors.New("pg: check role: not built yet")
+}
 
 // DeviceMayStoreTunnelActivity reports whether the role db connects as may execute TunnelActivityDeviceFunctions
 // (false too when the database hasn't the functions yet).

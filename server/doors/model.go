@@ -132,6 +132,12 @@ type DeviceStore interface {
 	Door(ctx context.Context, id string) (*Door, error)
 }
 
+// Forgetter is a DeviceStore that keeps what it read for a while. Forget drops what it keeps of door doorID of tid, also
+// in the lists of entry clients: what is read afterwards comes from the database. Service.Changed calls it first.
+type Forgetter interface {
+	Forget(tid tenant.ID, doorID string)
+}
+
 // ExitOpener reaches the exit client of a door: the local one in 3a, the peer one in 3b. Errors: ErrExitOffline,
 // ErrExitOld, ErrRefused. It sends nothing to a client with DoorsVersion 0.
 type ExitOpener interface {
