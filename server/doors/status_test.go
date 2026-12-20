@@ -164,6 +164,8 @@ func TestStatusNeedsUpdateAndNoKey(t *testing.T) {
 	assert.Equal(t, StatusEntryNeedsUpdate, ComputeStatus(statusDoor(), entry, exit, nil, 0).Status)
 	entry.Version = "dev" // a version that doesn't parse: decided by what it reports
 	assert.Equal(t, StatusListening, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
+	entry.Version = "0.0.0-src" // a build from source (share.BuildVersion): decided by what it reports
+	assert.Equal(t, StatusListening, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
 
 	// new enough, doors on, but no key: device.key can't be read
 	entry, exit = views()

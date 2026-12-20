@@ -62,7 +62,8 @@ func ClientViewOf(c *clientdata.Client) ClientView {
 // from source) is decided by what the client reports instead.
 func needsUpdate(v ClientView) bool {
 	have, err := version.NewVersion(v.Version)
-	if err != nil {
+	if err != nil || have.Prerelease() == "src" {
+		// a version that doesn't parse, or a build from source (share.BuildVersion "0.0.0-src")
 		return false
 	}
 	return have.LessThan(version.Must(version.NewVersion(FirstClientVersion)))

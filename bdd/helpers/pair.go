@@ -37,14 +37,34 @@ type Pair struct {
 	Echo       int    // the echo target of the client's own remote, and of connections
 	TunnelEcho int    // the echo target of API tunnels (one tunnel per target)
 	ClientID   string
+	ServerPort int // the client listener's port
+
+	rportd, rport string
+	server        *proc
+	client        *proc
+}
+
+// PairOptions add to the configurations of a Pair.
+type PairOptions struct {
+	// ServerConf is appended to rportd.conf (whole sections, such as [doors]).
+	ServerConf string
+	// ClientConf, when set, is called after rportd started and before rport starts (the client's data_dir may be
+	// filled then, e.g. with its device.key); what it returns is appended to rport.conf.
+	ClientConf func(p *Pair) string
 }
 
 // StartPair writes configurations with free ports and starts rportd and rport; it returns once the client is
 // connected.
 func StartPair(t *testing.T, rportd, rport string) *Pair {
+	return StartPairWith(t, rportd, rport, PairOptions{})
+}
+
+// StartPairWith is StartPair with o's additions to the configurations.
+func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
 	dir := t.TempDir()
-	p := &Pair{T: t, Dir: dir, Echo: EchoServer(t), TunnelEcho: EchoServer(t)}
+	p := &Pair{T: t, Dir: dir, Echo: EchoServer(t), TunnelEcho: EchoServer(t), rportd: rportd, rport: rport}
 	srvPort, apiPort := FreePort(t), FreePort(t)
+	p.ServerPort = srvPort
 	p.OwnPort = FreePort(t)
 	p.API = fmt.Sprintf("http://127.0.0.1:%d/api/v1", apiPort)
 	p.ClientLog = filepath.Join(dir, "client.log")
@@ -64,8 +84,8 @@ func StartPair(t *testing.T, rportd, rport string) *Pair {
   auth = "admin:%s"
   jwt_secret = "bdd-test-jwt-secret-0123456789abcdef"
 `, srvPort, pairClientAuth, filepath.Join(dir, "server-data"), tunnelLow, tunnelLow+50, p.OwnPort,
-		p.ServerLog(), apiPort, AdminPassword))
-	write(t, filepath.Join(dir, "rport.conf"), fmt.Sprintf(`[client]
+		p.ServerLog(), apiPort, AdminPassword)+o.ServerConf)
+	clientConf := fmt.Sprintf(`[client]
   server = "127.0.0.1:%d"
   auth = %q
   id = "bdd-pair-client"
@@ -81,9 +101,20 @@ func StartPair(t *testing.T, rportd, rport string) *Pair {
   enabled = true
 [file-reception]
   enabled = true
-`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, p.ClientLog))
+`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, p.ClientLog)
 
-	startBinary(t, rportd, "-c", filepath.Join(dir, "rportd.conf"))
+	p.server = startProc(t, rportd, "-c", filepath.Join(dir, "rportd.conf"))
+	p.waitForAPI()
+	if o.ClientConf != nil {
+		clientConf += o.ClientConf(p)
+	}
+	write(t, filepath.Join(dir, "rport.conf"), clientConf)
+	p.client = startProc(t, rport, "-c", filepath.Join(dir, "rport.conf"))
+	p.waitForClient()
+	return p
+}
+
+func (p *Pair) waitForAPI() {
 	p.WaitFor("the API", 60*time.Second, func() bool {
 		res, err := http.Get(p.API + "/status")
 		if err == nil {
@@ -91,7 +122,10 @@ func StartPair(t *testing.T, rportd, rport string) *Pair {
 		}
 		return err == nil
 	})
-	startBinary(t, rport, "-c", filepath.Join(dir, "rport.conf"))
+}
+
+// waitForClient waits until the pair's own client is connected.
+func (p *Pair) waitForClient() {
 	p.WaitFor("the client", 60*time.Second, func() bool {
 		var clients []struct {
 			ID              string `json:"id"`
@@ -101,14 +135,96 @@ func StartPair(t *testing.T, rportd, rport string) *Pair {
 			return false
 		}
 		for _, c := range clients {
-			if c.ConnectionState == "connected" {
+			if c.ID == "bdd-pair-client" && c.ConnectionState == "connected" {
 				p.ClientID = c.ID
 				return true
 			}
 		}
 		return false
 	})
-	return p
+}
+
+// RestartServer stops rportd and starts it again with the same configuration.
+func (p *Pair) RestartServer() {
+	p.server.stop()
+	p.server = startProc(p.T, p.rportd, "-c", filepath.Join(p.Dir, "rportd.conf"))
+	p.waitForAPI()
+}
+
+// RestartClient stops the pair's own rport and starts it again; it returns once the client is connected again.
+func (p *Pair) RestartClient() {
+	p.client.stop()
+	p.client = startProc(p.T, p.rport, "-c", filepath.Join(p.Dir, "rport.conf"))
+	p.waitForClient()
+}
+
+// Client is another rport connected to a Pair's rportd.
+type Client struct {
+	ID, Dir, Data, Log, Conf, bin string
+	p                             *Pair
+	proc                          *proc
+}
+
+// NewClient prepares another rport (binary bin) as client id, with its own directory, data_dir and log; Configure
+// writes its rport.conf, and Start starts it.
+func (p *Pair) NewClient(bin, id string) *Client {
+	dir := p.T.TempDir()
+	c := &Client{ID: id, Dir: dir, Data: filepath.Join(dir, "data"), Log: filepath.Join(dir, "client.log"),
+		Conf: filepath.Join(dir, "rport.conf"), bin: bin, p: p}
+	require.NoError(p.T, os.MkdirAll(c.Data, 0o700))
+	return c
+}
+
+// Configure writes the client's rport.conf: its connection to the pair's rportd, and extra.
+func (c *Client) Configure(extra string) {
+	write(c.p.T, c.Conf, fmt.Sprintf(`[client]
+  server = "127.0.0.1:%d"
+  auth = %q
+  id = %q
+  name = %q
+  data_dir = %q
+[logging]
+  log_level = "debug"
+  log_file = %q
+`, c.p.ServerPort, pairClientAuth, c.ID, c.ID, c.Data, c.Log)+extra)
+}
+
+// DeviceKey is the fingerprint of the client's device key, as `rport --print-device-key` prints it (it makes the key
+// when there is none). Configure must have run.
+func (c *Client) DeviceKey() string {
+	out, err := exec.Command(c.bin, "--print-device-key", "-c", c.Conf).CombinedOutput()
+	require.NoError(c.p.T, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// Start starts the client (again) and waits until it is connected.
+func (c *Client) Start() { c.StartWith() }
+
+// StartWith is Start with the client run by a command (such as faketime and its arguments).
+func (c *Client) StartWith(prefix ...string) {
+	args := append(append([]string{}, prefix...), c.bin, "-c", c.Conf)
+	c.proc = startProc(c.p.T, args[0], args[1:]...)
+	c.WaitConnected()
+}
+
+// Stop stops the client.
+func (c *Client) Stop() { c.proc.stop() }
+
+// WaitConnected waits until the server lists the client as connected.
+func (c *Client) WaitConnected() {
+	c.p.WaitFor("client "+c.ID, 60*time.Second, func() bool {
+		var cl struct {
+			ConnectionState string `json:"connection_state"`
+		}
+		return c.p.Get("/clients/"+c.ID+"?fields[clients]=connection_state", &cl) == http.StatusOK &&
+			cl.ConnectionState == "connected"
+	})
+}
+
+// Logged is how often the client's log has s.
+func (c *Client) Logged(s string) int {
+	b, _ := os.ReadFile(c.Log)
+	return strings.Count(string(b), s)
 }
 
 // ServerLog is the path of rportd's log.
@@ -143,21 +259,37 @@ func write(t *testing.T, path, s string) {
 	require.NoError(t, os.WriteFile(path, []byte(s), 0o600))
 }
 
-func startBinary(t *testing.T, bin string, args ...string) {
+// proc is a running binary of a test.
+type proc struct {
+	cmd     *exec.Cmd
+	stopped bool
+}
+
+func startProc(t *testing.T, bin string, args ...string) *proc {
 	cmd := exec.Command(bin, args...)
 	out, err := os.Create(filepath.Join(t.TempDir(), filepath.Base(bin)+".out"))
 	require.NoError(t, err)
 	cmd.Stdout, cmd.Stderr = out, out
 	require.NoError(t, cmd.Start())
+	p := &proc{cmd: cmd}
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		p.stop()
 		out.Close()
 		if t.Failed() {
 			b, _ := os.ReadFile(out.Name())
 			t.Logf("%s output:\n%s", bin, b)
 		}
 	})
+	return p
+}
+
+func (p *proc) stop() {
+	if p.stopped {
+		return
+	}
+	p.stopped = true
+	_ = p.cmd.Process.Kill()
+	_ = p.cmd.Wait()
 }
 
 // WaitFor waits until ok, or fails the test with the end of both logs.

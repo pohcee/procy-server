@@ -29,6 +29,7 @@ import (
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/membership"
@@ -121,6 +122,8 @@ type Server struct {
 	activity *tunnelactivity.Recorder
 	// activityStore is tunnel_activity.db when the server opened it (standalone)
 	activityStore *tunnelactivity.SQLiteStore
+	// doors serves local doors ([doors] enabled); nil: off
+	doors *doors.Service
 	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
 	portUse *portuse.Counter
 }
@@ -352,6 +355,9 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	s.clientAuthProvider = repos.ClientAuth
 
 	s.capabilities = capabilities.NewServerCapabilities(&config.Monitoring)
+	if err = s.setupDoors(); err != nil {
+		return nil, err
+	}
 
 	if !opts.DisableClientListener {
 		s.clientListener, err = NewClientListener(ClientListenerOptions{
@@ -370,6 +376,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			Sessions:      opts.ClientSessions,
 			DeviceTenants: opts.DeviceTenants,
 			Meter:         s.meter,
+			Doors:         s.clientDoors(),
 		})
 		if err != nil {
 			return nil, err
@@ -444,6 +451,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		LoginRecorder:  opts.LoginRecorder,
 		ClientMover:    opts.ClientMover,
 		Meter:          s.meter,
+		Doors:          s.apiDoors(),
 		Billing:        s.billingAPI(opts.Billing),
 		// in a cluster old notifications are deleted per tenant by a leased task (Run)
 		NoNotificationsCleaner: s.cluster.Clustered(),
@@ -577,6 +585,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.Infof("usage metering is on: counts are written every %s", s.config.Metering.FlushInterval)
 	}
 	s.runTunnelActivity(ctx)
+	s.runDoors(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task
 	if s.clientListener != nil {
