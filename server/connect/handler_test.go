@@ -415,6 +415,32 @@ func TestEOF(t *testing.T) {
 	})
 }
 
+// A plain stream ends when procy closes the websocket, after its eof as well as without one: the device's end is
+// closed, and with it the stream's activity record.
+func TestPlainEndsWithTheWebsocket(t *testing.T) {
+	for name, eof := range map[string]bool{"after eof": true, "without eof": false} {
+		t.Run(name, func(t *testing.T) {
+			b := &fakeBackend{}
+			b.session = deviceSession(b, false)
+			ws := serve(t, b, testRequest(false), Options{})
+			require.Equal(t, "server", readJSON(t, ws)["mode"])
+			require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("last")))
+			if eof {
+				require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"eof"}`)))
+			}
+			got := make([]byte, 4)
+			_, err := io.ReadFull(b.device.deviceEnd, got)
+			require.NoError(t, err)
+			require.NoError(t, ws.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second)))
+			require.NoError(t, ws.Close())
+			_ = b.device.deviceEnd.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_, err = b.device.deviceEnd.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "the plain stream was closed")
+		})
+	}
+}
+
 func TestLimits(t *testing.T) {
 	l := NewLimits(2, 3)
 	b := &fakeBackend{}
