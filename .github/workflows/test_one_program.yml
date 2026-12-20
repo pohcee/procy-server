@@ -48,9 +48,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: The pinned procy
+        run: PROCY_TARGETS=linux_amd64 .github/scripts/fetch-procy.sh "$RUNNER_TEMP/procy"
       - name: Compatibility rows
         run: go test -tags one_program -timeout 60m -v ./bdd/one_program/
         env:
+          ONE_PROGRAM_PROCY: ${{ runner.temp }}/procy/linux_amd64/procy
           ONE_PROGRAM_DISTROS: ${{ matrix.distro }}
           GITHUB_TOKEN: ${{ github.token }}
 
