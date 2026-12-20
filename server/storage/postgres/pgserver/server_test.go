@@ -187,6 +187,9 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 		dsn, s.vault, s.apiOff = d.DeviceURL, "-", true
 	}
 	cfg := loadConfig(t, nodeConf(t, dsn, addr, s))
+	if s.logFile != "" {
+		require.NoError(t, cfg.Logging.LogOutput.Start())
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	db, err := Open(runCtx, cfg)

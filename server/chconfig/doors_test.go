@@ -48,12 +48,11 @@ func TestDoorsLimitsMustBePositive(t *testing.T) {
 	}
 }
 
-// In phase 3a doors are stored in SQLite only.
-func TestDoorsNotWithPostgresYet(t *testing.T) {
-	c := postgresConfig()
-	c.Doors = loadDoors(t, "[doors]\nenabled = true\n")
-	assert.ErrorContains(t, validate(c), "[doors] enabled needs [storage] backend = \"sqlite\"")
-	c = postgresConfig()
-	c.Doors = loadDoors(t, "")
-	assert.NoError(t, validate(c))
+// Doors are stored in Postgres too, for every role of a node.
+func TestDoorsWithPostgres(t *testing.T) {
+	for _, enabled := range []string{"true", "false"} {
+		c := postgresConfig()
+		c.Doors = loadDoors(t, "[doors]\nenabled = "+enabled+"\n")
+		assert.NoError(t, validate(c))
+	}
 }

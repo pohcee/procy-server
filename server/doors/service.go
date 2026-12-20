@@ -50,6 +50,7 @@ const (
 	CodeTransferLimit = "transfer_limit"    // the organization's transfer limit
 	CodeExitOffline   = "exit_offline"      // ErrExitOffline
 	CodeExitOld       = "exit_needs_update" // ErrExitOld
+	CodeExitNotReady  = "exit_not_ready"    // ErrExitNotReady
 	CodeExitRefused   = "exit_refused"      // ErrRefused
 	CodeNoResult      = "no_result"         // the entry sent no procy-door-result within the setup timeout
 )
@@ -459,6 +460,8 @@ func exitCode(err error) string {
 	switch {
 	case errors.Is(err, ErrExitOld):
 		return CodeExitOld
+	case errors.Is(err, ErrExitNotReady):
+		return CodeExitNotReady
 	case errors.Is(err, ErrRefused):
 		return CodeExitRefused
 	default:
@@ -844,8 +847,8 @@ func (s *Service) Reply(d Door) *sharedoors.Status {
 
 // Changed syncs the entry client of doorID (and the one it had before) and ends the connections the door no longer
 // allows: all of them when it is off or gone, or its entry, listen address, exit or target changed; those of the
-// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx. In a cluster, the other
-// nodes are told at the same time.
+// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx, never from what Devices
+// keeps of it (Forgetter). In a cluster, the other nodes are told at the same time.
 func (s *Service) Changed(ctx context.Context, doorID string) {
 	if s.opts.Cluster != nil {
 		told := make(chan struct{})
@@ -873,10 +876,10 @@ func (s *Service) Recheck(ctx context.Context, doorID string) { s.recheck(ctx, d
 // recheck is Recheck; it returns the entry clients that must get their doors again.
 func (s *Service) recheck(ctx context.Context, doorID string) map[string]struct{} {
 	ctx, tid := tenantContext(ctx)
-	dk := doorKey{tid, doorID}
 	if f, ok := s.opts.Devices.(Forgetter); ok {
 		f.Forget(tid, doorID)
 	}
+	dk := doorKey{tid, doorID}
 	var d *Door
 	var err error
 	if s.opts.Store != nil {

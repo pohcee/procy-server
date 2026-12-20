@@ -19,7 +19,7 @@ const MaxStateDoors = 500
 // tenant comes from ctx.
 type Node interface {
 	// OpenForPeer opens the stream to the exit client of o's door, which must be connected here. Errors:
-	// ErrExitOffline, ErrExitOld, ErrRefused.
+	// ErrExitOffline, ErrExitOld, ErrExitNotReady, ErrRefused.
 	OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteCloser, error)
 	// PeerChanged applies a change of the door doorID here, in the background: it returns at once.
 	PeerChanged(ctx context.Context, doorID string)

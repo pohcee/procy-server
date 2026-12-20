@@ -153,7 +153,7 @@ func (c *Client) openDoor(ctx context.Context, loc *Location, req doors.PeerOpen
 		s.closeGrace = doorCloseGrace
 		return halfCloseStream{s}, nil
 	}
-	for _, known := range []error{doors.ErrExitOffline, doors.ErrExitOld, doors.ErrRefused} {
+	for _, known := range []error{doors.ErrExitOffline, doors.ErrExitOld, doors.ErrExitNotReady, doors.ErrRefused} {
 		if errors.Is(err, known) {
 			return nil, err
 		}

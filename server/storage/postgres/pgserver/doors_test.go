@@ -193,30 +193,33 @@ func (s *doorSite) listens() bool {
 	return err == nil
 }
 
-// open connects through the door and returns both ends.
+// open connects through the door and returns both ends. The LAN side says which connection it is first: those that
+// listens made may still wait at the target.
 func (s *doorSite) open() (lan, target *net.TCPConn) {
-	s.t.Helper()
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		c, err := s.target.Accept()
-		if err != nil {
-			c = nil
-		}
-		accepted <- c
-	}()
+	t := s.t
+	t.Helper()
 	c, err := net.DialTimeout("tcp", s.listen, 5*time.Second)
-	require.NoError(s.t, err)
-	s.t.Cleanup(func() { c.Close() })
-	select {
-	case a := <-accepted:
-		require.NotNil(s.t, a)
-		s.t.Cleanup(func() { a.Close() })
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	deadline := time.Now().Add(20 * time.Second)
+	_ = c.SetDeadline(deadline)
+	name := []byte(fmt.Sprintf("%-32d", time.Now().UnixNano()))
+	_, err = c.Write(name)
+	require.NoError(t, err)
+	_ = s.target.(*net.TCPListener).SetDeadline(deadline)
+	for {
+		a, err := s.target.Accept()
+		require.NoError(t, err, "the target got no connection")
+		t.Cleanup(func() { a.Close() })
+		_ = a.SetDeadline(deadline)
+		got := make([]byte, len(name))
+		if _, err := io.ReadFull(a, got); err != nil || !bytes.Equal(got, name) {
+			a.Close()
+			continue
+		}
 		_ = c.SetDeadline(time.Now().Add(time.Minute))
 		_ = a.SetDeadline(time.Now().Add(time.Minute))
 		return c.(*net.TCPConn), a.(*net.TCPConn)
-	case <-time.After(20 * time.Second):
-		s.t.Fatal("the target got no connection")
-		return nil, nil
 	}
 }
 
@@ -369,8 +372,7 @@ func lanEnds(t *testing.T, addr string) {
 }
 
 // The exit is on a node without these calls (an earlier release, or [doors] off, answer a device process alike): the
-// connection fails as needing an update and the target is never dialed. A device process that may not read the doors
-// starts and serves none.
+// connection fails as needing an update and the target is never dialed.
 func TestDoorExitOnNodeWithoutDoors(t *testing.T) {
 	s := newDoorSite(t)
 	s.apiNode(doorsOn)
@@ -400,6 +402,7 @@ func TestDoorExitOnNodeWithoutDoors(t *testing.T) {
 	assert.NotEqual(t, "", s.door(id)["status"])
 }
 
+// A device process that may not read the doors starts, serves none and says once what to grant.
 func TestDeviceNodeWithoutDoorsGrant(t *testing.T) {
 	s := newDoorSite(t)
 	for _, f := range postgres.DoorsDeviceFunctions {

@@ -19,28 +19,6 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 )
 
-// lockClient locks the clients row of a device until tx ends, which serializes the writes of its credentials, and
-// reports whether the device exists. A device that only a device process reported (client_state) gets its clients row
-// here, as when an administrator sets its groups: credentials and known hosts belong to that row.
-func lockClient(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID string) (bool, error) {
-	const lock = "SELECT 1 FROM clients WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE"
-	var one int
-	err := tx.GetContext(ctx, &one, lock, string(tid), clientID)
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err == nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO clients (tenant_id, id, client_auth_id, disconnected_at, details)
-		SELECT tenant_id, id, client_auth_id, disconnected_at, details FROM client_records WHERE tenant_id = $1 AND id = $2
-		ON CONFLICT (tenant_id, id) DO NOTHING`, string(tid), clientID); err != nil {
-		return false, err
-	}
-	err = tx.GetContext(ctx, &one, lock, string(tid), clientID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 
 // Credentials is a credentials.Store on the client_credentials table.
@@ -109,7 +87,7 @@ func (s *Credentials) insert(ctx context.Context, r *credentials.Record, onlyFir
 	}
 	stored, out := false, *r
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		ok, err := lockClient(ctx, tx, tid, r.ClientID)
+		ok, err := postgres.LockClient(ctx, tx, tid, r.ClientID)
 		if err != nil {
 			return err
 		}
@@ -180,7 +158,7 @@ func (s *Credentials) Update(ctx context.Context, r *credentials.Record, withSec
 	q += " WHERE tenant_id = :tenant_id AND client_id = :client_id AND id = :id"
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		ok, err := lockClient(ctx, tx, tid, r.ClientID)
+		ok, err := postgres.LockClient(ctx, tx, tid, r.ClientID)
 		if err != nil || !ok {
 			return err
 		}
@@ -212,7 +190,7 @@ func (s *Credentials) Delete(ctx context.Context, clientID string, id int64) (bo
 	}
 	found := false
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		ok, err := lockClient(ctx, tx, tid, clientID)
+		ok, err := postgres.LockClient(ctx, tx, tid, clientID)
 		if err != nil || !ok {
 			return err
 		}
@@ -270,7 +248,7 @@ func (s *KnownHosts) Put(ctx context.Context, clientID, host string, port int, k
 		return err
 	}
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		ok, err := lockClient(ctx, tx, tid, clientID)
+		ok, err := postgres.LockClient(ctx, tx, tid, clientID)
 		if err != nil {
 			return err
 		}

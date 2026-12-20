@@ -113,8 +113,10 @@ var (
 	ErrTooMany     = errors.New("the entry client has the most doors allowed")         // 422 too_many
 
 	ErrExitOffline = errors.New("the exit client isn't connected")
-	ErrExitOld     = errors.New("the exit client, or its node, can't take doors yet") // DoorsVersion 0, or an old node
-	ErrRefused     = errors.New("the exit client rejected the door's channel")
+	ErrExitOld     = errors.New("the exit client, or its node, can't take doors yet") // a client or a node before doors
+	// ErrExitNotReady: new enough, but it doesn't take doors now ([doors] off, or no readable device.key)
+	ErrExitNotReady = errors.New("the exit client doesn't take doors now: see [doors] in its rport.conf and its device.key")
+	ErrRefused      = errors.New("the exit client rejected the door's channel")
 )
 
 // Store keeps the doors. The tenant comes from ctx; without one, an error.
@@ -140,7 +142,7 @@ type Forgetter interface {
 }
 
 // ExitOpener reaches the exit client of a door: the local one in 3a, the peer one in 3b. Errors: ErrExitOffline,
-// ErrExitOld, ErrRefused. It sends nothing to a client with DoorsVersion 0. ctx bounds the opening, not the stream.
+// ErrExitOld, ErrExitNotReady, ErrRefused. It sends nothing to a client with DoorsVersion 0. ctx bounds the opening, not the stream.
 // source is the LAN machine, which the exit's node checks again; the exit client isn't told.
 type ExitOpener interface {
 	OpenExit(ctx context.Context, d Door, source netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error)

@@ -105,7 +105,7 @@ mode doesn't apply to doors either: they use no port on the server.
 
 `Door` (tenant, ID, name, entry client and listen address, sources, exit client and target, enabled, who and when),
 `Store` (the API's, tenant from the context), `DeviceStore` (what a device process reads), `ExitOpener` (the exit
-on this node, or through another node, section 6; `ErrExitOffline`, `ErrExitOld`, `ErrRefused`), `Service`
+on this node, or through another node, section 6; `ErrExitOffline`, `ErrExitOld`, `ErrExitNotReady`, `ErrRefused`), `Service`
 (`HandleEntryChannel`, `HandleDenials`, `Sync`, `Changed`, `Recheck`, `ClientGone`, `Statuses`, and for other nodes
 `OpenForPeer`, `ChangedHere`, `StatesHere`). For each entry channel the server parses `EntryOpen`,
 loads the door (enabled, the client's organization, **this** client as its entry), takes it from the door's rate (a
@@ -123,8 +123,14 @@ lives only while it is held.
 
 A door connection is recorded once by the entry's node: `tunnelactivity.ProtocolDoor` (`door`), client the entry,
 tunnel ID the door ID, local port 0, remote `<target> via <exit name>`, the LAN machine as source, encryption
-`device`, username "", status allowed, failed (code in the reason) or denied (from `door_denials`, with the count).
+`device`, username "", status allowed, failed (code in the reason; below) or denied (from `door_denials`, with the count).
 Bytes are metered once, for the entry client, as tunnel bytes. The exit's node records and meters nothing.
+
+When the exit can't be opened, the reason is `exit_offline`, `exit_refused`, `exit_needs_update` or `exit_not_ready`.
+`exit_needs_update`: the exit client is older than the first release with doors, or its node is. `exit_not_ready`: the
+client is new enough but didn't say at connect that it takes doors, because `[doors]` is off in its `rport.conf` or its
+`device.key` can't be read. A build from source has no usable version: it counts as new enough when it has
+`ConnectVersion >= 1` or reports `[doors] enabled = true`.
 
 ## 6. Between the nodes of a cluster (server/peer/doors.go)
 
@@ -150,7 +156,8 @@ doors. Errors:
 | Kind | Meaning | The entry's node |
 |---|---|---|
 | `exit_offline` | the exit isn't connected to that node | `ErrExitOffline`; also when no live node has it or the node can't be reached |
-| `exit_old` | the exit's client has no doors | `ErrExitOld` |
+| `exit_old` | the exit's client is from before doors | `ErrExitOld` |
+| `exit_not_ready` | the exit's client is new enough, but takes no doors now | `ErrExitNotReady` |
 | `exit_refused` | the check above, or the exit client refused | `ErrRefused` |
 | (404 or 403 without a kind) | the node is from before these calls | `ErrExitOld`, "node updating" in the log |
 

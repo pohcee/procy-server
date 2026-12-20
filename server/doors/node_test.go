@@ -55,7 +55,9 @@ func TestOpenForPeerRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, tc.want, name)
 	}
 	// an exit client that didn't say it takes doors
-	old := h.connect(testTenant, "old", noDoors)
+	before := noDoors
+	before.Version = "0.32.0"
+	old := h.connect(testTenant, "old", before)
 	d := p.door
 	d.ExitClientID = old.id
 	h.store.put(d)

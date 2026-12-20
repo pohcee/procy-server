@@ -8,14 +8,17 @@ import (
 	"io"
 	"net/netip"
 
+	"github.com/hashicorp/go-version"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// LocalOpener reaches exit clients connected to this server (all of them on one server; in a cluster, see NodeOpener). It opens a channel only to a
-// live client that said on its connection that it takes doors; to any other it sends nothing.
+// LocalOpener reaches exit clients connected to this server (all of them on one server; in a cluster, see
+// NodeOpener). It opens a channel only to a live client that said on its connection that it takes doors; to any other it
+// sends nothing.
 type LocalOpener struct {
 	Clients LiveClients
 }
@@ -40,7 +43,10 @@ func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sh
 		return nil, ErrExitOffline
 	}
 	if !ok {
-		return nil, ErrExitOld
+		if tooOld(exit) {
+			return nil, ErrExitOld
+		}
+		return nil, ErrExitNotReady
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
@@ -76,4 +82,21 @@ func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sh
 		}()
 		return nil, fmt.Errorf("%w: %v", ErrExitOffline, ctx.Err())
 	}
+}
+
+// tooOld reports whether c, which doesn't take doors, is a client from before them; otherwise they are off or its
+// device.key can't be read. The version decides (needsUpdate). Without a usable one (a build from source), a client that
+// takes people's connections or reports [doors] is new enough.
+func tooOld(c *clientdata.Client) bool {
+	v := ClientViewOf(c)
+	if needsUpdate(v) {
+		return true
+	}
+	if have, err := version.NewVersion(v.Version); err == nil && have.Prerelease() != "src" {
+		return false
+	}
+	lock := c.GetLock()
+	lock.RLock()
+	defer lock.RUnlock()
+	return c.ConnectVersion < 1 && !doorsOn(v)
 }

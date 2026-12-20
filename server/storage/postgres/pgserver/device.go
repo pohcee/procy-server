@@ -200,13 +200,8 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 	// the organizations' public ports setting, through device_public_ports (open while it isn't granted)
 	opts.Repositories.PublicPorts = &pgpublicports.DeviceStore{DB: db, Log: log}
 	if cfg.Doors.Enabled {
-		// the doors, through device_entry_doors and device_door; without the grant this process serves none
-		if ok, err := postgres.DeviceMayServeDoors(ctx, db); err != nil || !ok {
-			log.Infof("warning: [doors] is enabled, but this process serves no doors: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> and restart (%v)",
-				strings.Join(postgres.DoorsDeviceFunctions, ", "), err)
-		} else {
-			opts.Doors = &chserver.DoorsOpts{Devices: pgdoors.NewDeviceStore(db, log), StoredName: storedClientName(clientStore, log)}
-		}
+		// the doors, through device_entry_doors and device_door; until they are granted the store finds none and says so
+		opts.Doors = &chserver.DoorsOpts{Devices: pgdoors.NewDeviceStore(db, log), StoredName: storedClientName(clientStore, log)}
 	}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {

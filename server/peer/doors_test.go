@@ -315,6 +315,7 @@ func TestDoorErrors(t *testing.T) {
 			{doors.ErrExitOffline, doors.ErrExitOffline},
 			{fmt.Errorf("%w: gone", doors.ErrExitOffline), doors.ErrExitOffline},
 			{doors.ErrExitOld, doors.ErrExitOld},
+			{doors.ErrExitNotReady, doors.ErrExitNotReady},
 			{fmt.Errorf("%w: no", doors.ErrRefused), doors.ErrRefused},
 			{errors.New("anything else"), doors.ErrExitOffline},
 		} {

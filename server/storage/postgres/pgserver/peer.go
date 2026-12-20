@@ -121,18 +121,16 @@ func newClusterProcess(cfg *chconfig.Config, db *sqlx.DB, coord cluster.Coordina
 }
 
 // addDoors lets the doors service of opts reach the other nodes, with [doors] enabled: the exit clients connected to
-// them from a process with a client listener, the nodes of the entry clients from one that serves the API. A device
-// process has opts.Doors only when its role may read the doors.
+// them from a process with a client listener, the nodes of the entry clients from one that serves the API.
 func (p *clusterProcess) addDoors(db *sqlx.DB, opts *chserver.ServerOpts, client *peer.Client) {
-	device := p.cfg.Storage.Role == chconfig.StorageRoleDevice
-	if !p.cfg.Doors.Enabled || (device && opts.Doors == nil) {
+	if !p.cfg.Doors.Enabled {
 		return
 	}
 	if opts.Doors == nil {
 		opts.Doors = &chserver.DoorsOpts{}
 	}
 	node := p.cfg.Cluster.NodeID
-	if !device {
+	if p.cfg.Storage.Role != chconfig.StorageRoleDevice {
 		opts.Doors.Cluster = peer.NewDoorsCluster(p.registry, client, node, p.log.Fork("doors"))
 	}
 	switch p.cfg.Storage.Role {

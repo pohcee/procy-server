@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -67,14 +66,19 @@ var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_do
 
 // DeviceMayServeDoors reports whether the role db connects as may execute DoorsDeviceFunctions (false too when the
 // database hasn't the functions yet).
-func DeviceMayServeDoors(context.Context, *sqlx.DB) (bool, error) {
-	return false, errors.New("pg: check role: not built yet")
+func DeviceMayServeDoors(ctx context.Context, db *sqlx.DB) (bool, error) {
+	return mayExecute(ctx, db, DoorsDeviceFunctions)
 }
 
 // DeviceMayStoreTunnelActivity reports whether the role db connects as may execute TunnelActivityDeviceFunctions
 // (false too when the database hasn't the functions yet).
 func DeviceMayStoreTunnelActivity(ctx context.Context, db *sqlx.DB) (bool, error) {
-	for _, f := range TunnelActivityDeviceFunctions {
+	return mayExecute(ctx, db, TunnelActivityDeviceFunctions)
+}
+
+// mayExecute reports whether every one of fns exists and the role db connects as may execute it.
+func mayExecute(ctx context.Context, db *sqlx.DB, fns []string) (bool, error) {
+	for _, f := range fns {
 		var ok bool
 		if err := db.GetContext(ctx, &ok, `SELECT to_regprocedure($1) IS NOT NULL
 			AND has_function_privilege(current_user, to_regprocedure($1), 'EXECUTE')`, f); err != nil {
@@ -176,6 +180,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, TunnelActivityDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, PortUseDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, PublicPortsDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

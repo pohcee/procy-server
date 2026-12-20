@@ -139,11 +139,12 @@ const (
 	// kindDeviceRefuses is dispatch.ErrDeviceRefuses; its message says what the device refuses
 	// (clienttunnel.RefusedWhat). A node before it reads it as kindOther.
 	kindDeviceRefuses = "device_refuses"
-	// of pathDoor, for doors.ErrExitOffline, ErrExitOld and ErrRefused
-	kindExitOffline = "exit_offline"
-	kindExitOld     = "exit_old"
-	kindExitRefused = "exit_refused"
-	kindOther       = "other"
+	// of pathDoor, for doors.ErrExitOffline, ErrExitOld, ErrExitNotReady and ErrRefused
+	kindExitOffline  = "exit_offline"
+	kindExitOld      = "exit_old"
+	kindExitNotReady = "exit_not_ready"
+	kindExitRefused  = "exit_refused"
+	kindOther        = "other"
 )
 
 func toWire(err error) *wireError {
@@ -157,6 +158,8 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindExitOffline, Message: err.Error()}
 	case errors.Is(err, doors.ErrExitOld):
 		return &wireError{Kind: kindExitOld, Message: err.Error()}
+	case errors.Is(err, doors.ErrExitNotReady):
+		return &wireError{Kind: kindExitNotReady, Message: err.Error()}
 	case errors.Is(err, doors.ErrRefused):
 		return &wireError{Kind: kindExitRefused, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrClientNotConnected):
@@ -191,6 +194,8 @@ func (w *wireError) err() error {
 		return doors.ErrExitOffline
 	case kindExitOld:
 		return doors.ErrExitOld
+	case kindExitNotReady:
+		return doors.ErrExitNotReady
 	case kindExitRefused:
 		return doors.ErrRefused
 	case kindNotConnected:
