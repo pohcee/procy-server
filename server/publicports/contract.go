@@ -132,24 +132,50 @@ type Store interface {
 }
 
 // Policy is a process's view of the organizations' modes: Effective = Min(stored, Max), no row reads as Open (an
-// organization made by a node before this release). Cached per tenant until Forget.
+// organization made by a node before this release). Cached per tenant until Expire or Forget.
+//
+// Each tenant's last mode read is also kept as the fallback of a read that fails (known). Expire (a recheck: nothing
+// is known to have changed) keeps it; Forget (the setting changed, or changes may have been missed) drops it, so that
+// a mode the setting was just lowered from never answers for it.
 type Policy struct {
 	max   Mode
 	store Store
 	log   *logger.Logger
 
-	mu    sync.Mutex
-	cache map[tenant.ID]Mode
-	gen   uint64 // counts the Forget calls, so that a read older than one isn't cached
+	mu      sync.Mutex
+	cache   map[tenant.ID]Mode
+	known   map[tenant.ID]Mode // the last mode read, kept over Expire, dropped by Forget
+	gen     uint64             // counts the Expire and Forget calls, so that a read older than one isn't cached
+	changes uint64             // counts the Forget calls, so that a read older than one isn't kept as known
 }
 
 // NewPolicy reads the settings from store, capped by maxMode ([public_ports] max).
 func NewPolicy(store Store, maxMode Mode, log *logger.Logger) *Policy {
-	return &Policy{max: maxMode, store: store, log: log, cache: map[tenant.ID]Mode{}}
+	return &Policy{max: maxMode, store: store, log: log, cache: map[tenant.ID]Mode{}, known: map[tenant.ID]Mode{}}
 }
 
-// Forget drops tid's cached mode; "" forgets all.
+// Forget drops tid's cached mode and its fallback: the setting changed (the change feed, a change made by this
+// process), or changes may have been missed (a reset of the change feed). "" forgets all.
 func (p *Policy) Forget(tid tenant.ID) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gen++
+	p.changes++
+	if tid == "" {
+		p.cache = map[tenant.ID]Mode{}
+		p.known = map[tenant.ID]Mode{}
+		return
+	}
+	delete(p.cache, tid)
+	delete(p.known, tid)
+}
+
+// Expire drops tid's cached mode, so that it is read again, but keeps it as the fallback of a read that fails: a
+// recheck with no change known (a device process that sees no change feed). "" expires all.
+func (p *Policy) Expire(tid tenant.ID) {
 	if p == nil {
 		return
 	}

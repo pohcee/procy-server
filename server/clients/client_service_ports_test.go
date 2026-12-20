@@ -475,3 +475,23 @@ func TestClientTenantWithoutContext(t *testing.T) {
 	_, err := clientTenant(&clientdata.Client{})
 	assert.ErrorIs(t, err, tenant.ErrMissing)
 }
+
+// A database blip at a device's connect starts its tunnels in an organization whose mode was read before and hasn't
+// changed since (the device process's recheck only expires it); after a change the mode is unknown.
+func TestPortsUnknownUsesLastKnown(t *testing.T) {
+	env := newPortsEnv(t, publicports.Open, 3)
+	c1, _ := startOwn(t, env, "c1", "0.9.14", []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
+	require.Len(t, c1.GetTunnels(), 1)
+
+	env.store.setErr(errors.New("database down"))
+	env.policy.Expire("") // the recheck of a device process
+	c2, logs := startOwn(t, env, "c2", "0.9.14", []*models.Remote{remoteOn(t, env.pool[1], "", nil)})
+	require.Len(t, c2.GetTunnels(), 1, "the last known mode: open")
+	assert.NotContains(t, logs(), "not started")
+
+	env.policy.Forget(portsOrg) // the setting changed
+	c3, logs := startOwn(t, env, "c3", "0.9.14", []*models.Remote{remoteOn(t, env.pool[2], "", nil)})
+	assert.True(t, c3.IsConnected())
+	assert.Empty(t, c3.GetTunnels())
+	assert.Contains(t, logs(), "not started: "+publicports.MsgUnknown)
+}

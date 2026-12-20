@@ -751,7 +751,8 @@ func (s *Server) runPublicPorts(ctx context.Context) {
 		t := time.NewTicker(PublicPortsRecheck)
 		defer t.Stop()
 		for {
-			s.publicPorts.Policy().Forget("")
+			// a recheck, not a known change: a mode that can't be read now falls back to the last one read
+			s.publicPorts.Policy().Expire("")
 			s.publicPorts.EnforceAll(ctx)
 			select {
 			case <-ctx.Done():

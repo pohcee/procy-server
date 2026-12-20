@@ -95,3 +95,27 @@ func sortedTenants(m map[tenant.ID][]Mode) []string {
 	sort.Strings(out)
 	return out
 }
+
+// EnforceAll (the periodic recheck) keeps the fallback, a failed read closing nothing; Enforce (a change) drops it.
+func TestEnforceKeepsOrDropsFallback(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore(map[tenant.ID]Mode{"a": Open})
+	p := NewPolicy(store, Open, nil)
+	_, _ = p.Effective(ctx, "a")
+	ports := &fakePorts{tenants: []tenant.ID{"a"}}
+	e := NewEnforcer(p, ports, nil)
+
+	store.setErr(errors.New("database down"))
+	p.Expire("")
+	e.EnforceAll(ctx)
+	assert.Empty(t, ports.calls(), "a failed read closes nothing, the fallback isn't enforced")
+	got, err := p.Effective(ctx, "a")
+	require.NoError(t, err, "the recheck keeps the fallback")
+	assert.Equal(t, Open, got)
+
+	_, err = e.Enforce(ctx, "a")
+	require.Error(t, err)
+	assert.Empty(t, ports.calls())
+	_, err = p.Effective(ctx, "a")
+	require.Error(t, err, "Enforce is a change: no fallback")
+}

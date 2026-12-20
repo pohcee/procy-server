@@ -38,13 +38,20 @@ func (e *ProcessEnforcer) Policy() *Policy {
 	return e.policy
 }
 
-// Enforce drops tid's cached mode, reads it again and closes what it refuses. A read error closes nothing.
+// Enforce drops tid's cached mode and its fallback (the setting changed: Policy.Forget), reads it again and closes
+// what it refuses. A read error closes nothing.
 func (e *ProcessEnforcer) Enforce(ctx context.Context, tid tenant.ID) ([]Closed, error) {
 	if e == nil {
 		return nil, nil
 	}
 	e.policy.Forget(tid)
-	mode, err := e.policy.Effective(ctx, tid)
+	return e.enforce(ctx, tid)
+}
+
+// enforce closes what tid's mode, cached or read now, refuses; never the fallback of a failed read (an error, which
+// closes nothing).
+func (e *ProcessEnforcer) enforce(ctx context.Context, tid tenant.ID) ([]Closed, error) {
+	mode, err := e.policy.fresh(ctx, tid)
 	if err != nil {
 		return nil, err
 	}
@@ -55,14 +62,16 @@ func (e *ProcessEnforcer) Enforce(ctx context.Context, tid tenant.ID) ([]Closed,
 	return closed, err
 }
 
-// EnforceAll enforces every tenant whose clients the process holds (at start, and when changes may have been
-// missed); errors are logged.
+// EnforceAll enforces every tenant whose clients the process holds (at start, after a reset of the change feed, and
+// at a device process's recheck): each mode is read again (Policy.Expire: the fallback of a failed read is kept;
+// the caller forgets first what may have changed); errors are logged.
 func (e *ProcessEnforcer) EnforceAll(ctx context.Context) {
 	if e == nil {
 		return
 	}
 	for _, tid := range e.ports.PortTenants() {
-		if _, err := e.Enforce(ctx, tid); err != nil && e.log != nil {
+		e.policy.Expire(tid)
+		if _, err := e.enforce(ctx, tid); err != nil && e.log != nil {
 			e.log.Errorf("public ports of %q not enforced: %v", tid, err)
 		}
 	}

@@ -177,3 +177,60 @@ func TestPolicyForgetDuringRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Off, got, "but its value wasn't cached over the Forget")
 }
+
+// A failed read answers the last mode read for the tenant when nothing changed since (Expire), so that a database
+// blip doesn't refuse every port of organizations whose setting is known; never after a change (Forget).
+func TestEffectiveFallsBackToLastKnown(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore(map[tenant.ID]Mode{"a": Open, "b": Open})
+	p := NewPolicy(store, List, nil)
+	got, err := p.Effective(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, List, got, "capped")
+
+	store.setErr(errors.New("database down"))
+	p.Expire("")
+	got, err = p.Effective(ctx, "a")
+	require.NoError(t, err, "expired, not changed: the last known mode")
+	assert.Equal(t, List, got)
+	p.Expire("a")
+	got, err = p.Effective(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, List, got)
+	assert.Equal(t, 3, store.readsOf("a"), "a fallback isn't cached: each call reads again")
+
+	_, err = p.Effective(ctx, "b")
+	require.Error(t, err, "never known: unknown")
+
+	p.Forget("a") // the setting changed: what was known may be what it was lowered from
+	_, err = p.Effective(ctx, "a")
+	require.Error(t, err, "changed and unreadable: unknown")
+
+	store.setErr(nil)
+	_, err = p.Effective(ctx, "a")
+	require.NoError(t, err)
+	store.setErr(errors.New("database down"))
+	p.Forget("") // a reset of the change feed: changes may have been missed
+	_, err = p.Effective(ctx, "a")
+	require.Error(t, err, "after a reset: unknown")
+}
+
+// A read that began before a change doesn't become the fallback either.
+func TestPolicyForgetDuringReadNoFallback(t *testing.T) {
+	ctx := context.Background()
+	store := &slowStore{fakeStore: newFakeStore(map[tenant.ID]Mode{"a": Open}), reading: make(chan struct{}, 10), release: make(chan struct{})}
+	p := NewPolicy(store, Open, nil)
+	done := make(chan Mode)
+	go func() {
+		m, _ := p.Effective(ctx, "a")
+		done <- m
+	}()
+	<-store.reading
+	_, _ = store.Set(tenant.WithID(ctx, "a"), Off, "")
+	p.Forget("a")
+	close(store.release)
+	assert.Equal(t, Open, <-done)
+	store.setErr(errors.New("database down"))
+	_, err := p.Effective(ctx, "a")
+	require.Error(t, err, "the open read before the change isn't the fallback")
+}
