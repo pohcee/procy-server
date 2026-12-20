@@ -94,12 +94,12 @@ type ClientListenerOptions struct {
 	Meter *metering.Meter
 	// Doors, when set ([doors] enabled), serves the doors of the clients that take them; nil: procy-door channels
 	// are refused as any unknown type, and capabilities don't name doors.
-	Doors DoorsService
+	Doors ClientDoors
 }
 
-// DoorsService serves local doors (server/doors.Service). The listener calls it only for clients that said they take
+// ClientDoors serves local doors on the client listener (server/doors.Service). The listener calls it only for clients that said they take
 // doors (clientdata.Client.DoorsConnection).
-type DoorsService interface {
+type ClientDoors interface {
 	HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel)
 	HandleDenials(entry *clientdata.Client, d sharedoors.Denials)
 	Sync(ctx context.Context, clientID string)
@@ -121,7 +121,7 @@ type listenerServices struct {
 	sessions           dispatch.Sessions
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
-	doors              DoorsService
+	doors              ClientDoors
 	// onJobResult, when set, runs in the background after a client's job result is saved.
 	onJobResult func(ctx context.Context, job *models.Job)
 }

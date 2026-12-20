@@ -76,6 +76,7 @@ func TestAPIRouteSnapshot(t *testing.T) {
 			al := newRouteSnapshotListener(cfg)
 			if name == "all" {
 				al.tunnelActivity = &fakeTunnelActivity{}
+				al.doors = &doorsAPI{}
 			}
 			al.initRouter()
 			got := routeTable(t, al.router)

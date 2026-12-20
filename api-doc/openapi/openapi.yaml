@@ -47,6 +47,11 @@ tags:
       `[billing] provider = "stripe"`, also the payment provider: checkout, the customer portal, invoices, webhooks and
       the overdue state; an organization read-only for an overdue payment gets 403 with ERR_CODE_BILLING_READ_ONLY on
       every change.
+  - name: Local Doors
+    description: >-
+      Doors from a LAN machine through one device to a host:port behind another device (servers with `[doors]
+      enabled` only). Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
+      machine to the entry device, and from the exit device to the target, are not encrypted by Procy.
   - name: Operator
     description: >-
       Platform operator API (Postgres servers only): manage the organizations of the server. Available to
@@ -400,6 +405,10 @@ paths:
     $ref: paths/clients_{client_id}_drives_{drive_id}.yaml
   /drives:
     $ref: paths/drives.yaml
+  /doors:
+    $ref: paths/doors.yaml
+  /doors/{door_id}:
+    $ref: paths/doors_{door_id}.yaml
   /clients/{client_id}/ssh-username:
     $ref: paths/clients_{client_id}_ssh-username.yaml
   /credentials/convert-legacy:

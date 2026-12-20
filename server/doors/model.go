@@ -6,9 +6,19 @@ package doors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -33,12 +43,106 @@ type Door struct {
 	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
 }
 
-// Validate normalizes d and checks it: an *errors.APIError (server/api/errors) with status 400 naming the field;
-// the same client as entry and exit is refused.
-//
-// Contract stub: task B1.
+// MaxNameLength is the most characters of a door's name.
+const MaxNameLength = 100
+
+// Validate normalizes d and checks it: an errors.APIError (server/api/errors) with status 400 whose message starts
+// with the field's JSON name; the same client as entry and exit is refused. The ID and the times aren't checked.
 func (d *Door) Validate() error {
-	return errNotBuilt
+	d.Name = strings.TrimSpace(d.Name)
+	if d.Name == "" || utf8.RuneCountInString(d.Name) > MaxNameLength {
+		return invalid("name", "1 to %d characters", MaxNameLength)
+	}
+	if d.EntryClientID == "" {
+		return invalid("entry_client_id", "required")
+	}
+	if d.ExitClientID == "" {
+		return invalid("exit_client_id", "required")
+	}
+	if d.ExitClientID == d.EntryClientID {
+		return invalid("exit_client_id", "the exit must be another device than the entry")
+	}
+	var err error
+	if d.Listen, err = NormalizeAddress(d.Listen); err != nil {
+		return invalid("listen", "%v", err)
+	}
+	if d.Target, err = NormalizeAddress(d.Target); err != nil {
+		return invalid("target", "%v", err)
+	}
+	if d.Sources, err = NormalizeSources(d.Sources); err != nil {
+		return invalid("sources", "%v", err)
+	}
+	return nil
+}
+
+func invalid(field, format string, args ...any) error {
+	return errors2.APIError{Message: field + ": " + fmt.Sprintf(format, args...), HTTPStatus: http.StatusBadRequest,
+		ErrCode: "invalid_door"}
+}
+
+// hostName is a DNS name in lower case.
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+// NormalizeAddress returns s in the normal form of share/doors.Address: one host and one port, IPv6 in brackets,
+// IPs in netip form (::ffff:a.b.c.d is a.b.c.d), names in lower case; no port 0, no CIDR, no empty host, no zone.
+//
+// It follows share/doors.ParseAddress (task A1), which the entry and exit clients use; when that is merged, this
+// becomes ParseAddress(s).String().
+func NormalizeAddress(s string) (string, error) {
+	host, portText, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", fmt.Errorf("%q isn't host:port (IPv6 in brackets)", s)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || portText != strconv.Itoa(port) {
+		return "", fmt.Errorf("%q: the port must be 1 to 65535", s)
+	}
+	if host == "" {
+		return "", fmt.Errorf("%q has no host", s)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" {
+			return "", fmt.Errorf("%q: zones aren't allowed", s)
+		}
+		return netip.AddrPortFrom(ip.Unmap(), uint16(port)).String(), nil
+	}
+	name := strings.ToLower(host)
+	if len(name) > 253 || !hostName.MatchString(name) {
+		return "", fmt.Errorf("%q: the host must be an IP address or a name", s)
+	}
+	return net.JoinHostPort(name, portText), nil
+}
+
+// NormalizeSources returns the allowed sources in normal form: at least one; each an address (a /32 or /128) or a
+// CIDR, masked, IPv4-mapped addresses as IPv4; duplicates dropped. 0.0.0.0/0, ::/0 (any prefix of length 0) and
+// names are refused. It follows share/doors.ParseSources (task A1).
+func NormalizeSources(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, errors.New("at least one address or CIDR")
+	}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		var p netip.Prefix
+		if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
+			ip = ip.Unmap()
+			p = netip.PrefixFrom(ip, ip.BitLen())
+		} else if p, err = netip.ParsePrefix(s); err == nil {
+			ip := p.Addr()
+			if ip.Is4In6() && p.Bits() >= 96 {
+				p = netip.PrefixFrom(ip.Unmap(), p.Bits()-96)
+			}
+			p = p.Masked()
+		} else {
+			return nil, fmt.Errorf("%q isn't an IP address or CIDR", s)
+		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("%q would allow everyone; name the network", s)
+		}
+		if t := p.String(); !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // Errors of the stores and the openers.

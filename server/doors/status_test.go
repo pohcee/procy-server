@@ -1,0 +1,193 @@
+package doors
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/clientconfig"
+	sharedoors "github.com/pohcee/procy-server/share/doors"
+)
+
+const (
+	entryKey = "SHA256:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+	exitKey  = "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+	otherKey = "SHA256:OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO"
+)
+
+func statusDoor() Door {
+	d := Door{ID: "d1", Name: "CT to PACS", EntryClientID: "ct", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28"},
+		ExitClientID: "pacs", Target: "127.0.0.1:11112", Enabled: true}
+	return d
+}
+
+// views returns an entry and an exit that both have the door in their configs, as it should be.
+func views() (entry, exit ClientView) {
+	entry = ClientView{Online: true, DoorsVersion: 1, DeviceKey: entryKey, Name: "ct-gateway", Version: FirstClientVersion,
+		Config: &clientconfig.DoorsConfig{Enabled: true, Entry: []clientconfig.DoorEntry{
+			{Listen: "192.0.2.21:104", Target: "127.0.0.1:104", ExitKey: otherKey},
+			{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: exitKey},
+		}}}
+	exit = ClientView{Online: true, DoorsVersion: 1, DeviceKey: exitKey, Name: "pacs-gateway", Version: "0.40.1",
+		Config: &clientconfig.DoorsConfig{Enabled: true, Exit: []clientconfig.DoorExit{
+			{Target: "127.0.0.1:11112", EntryKeys: []string{otherKey, entryKey}},
+		}}}
+	return entry, exit
+}
+
+var listening = &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}
+
+func TestStatusListening(t *testing.T) {
+	entry, exit := views()
+	s := ComputeStatus(statusDoor(), entry, exit, listening, 2)
+	assert.Equal(t, StatusListening, s.Status)
+	assert.Empty(t, s.Detail)
+	assert.Equal(t, 2, s.Open)
+	assert.Contains(t, s.EntryConfig, "[[doors.entry]]")
+	assert.Contains(t, s.ExitConfig, "[[doors.exit]]")
+}
+
+// Each status, with everything after it in the order also wrong: the first match wins.
+func TestStatusFirstMatchWins(t *testing.T) {
+	type change func(d *Door, entry, exit *ClientView, reply **sharedoors.Status)
+	steps := []struct {
+		status string
+		change change
+	}{
+		{StatusDisabled, func(d *Door, _, _ *ClientView, _ **sharedoors.Status) { d.Enabled = false }},
+		{StatusEntryOffline, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.Online = false }},
+		{StatusExitOffline, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Online = false }},
+		{StatusEntryNeedsUpdate, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.Version = "0.9.14" }},
+		{StatusExitNeedsUpdate, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Version = "0.30.3" }},
+		{StatusEntryNoKey, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.DoorsVersion = 0 }},
+		{StatusExitNoKey, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.DoorsVersion = 0 }},
+		{StatusEntryNotConfigured, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.Config.Entry = nil }},
+		{StatusExitNotConfigured, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Config.Exit = nil }},
+		{StatusAddressInUse, func(_ *Door, _, _ *ClientView, r **sharedoors.Status) {
+			*r = &sharedoors.Status{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "listen 192.0.2.20:11112: in use"}
+		}},
+	}
+	for i, step := range steps {
+		d := statusDoor()
+		entry, exit := views()
+		reply := &sharedoors.Status{ID: "d1", State: sharedoors.StateError, Detail: "boom"}
+		for _, later := range steps[i:] {
+			later.change(&d, &entry, &exit, &reply)
+		}
+		got := ComputeStatus(d, entry, exit, reply, 0)
+		assert.Equal(t, step.status, got.Status, "step %d", i)
+	}
+	d := statusDoor()
+	entry, exit := views()
+	got := ComputeStatus(d, entry, exit, &sharedoors.Status{ID: "d1", State: sharedoors.StateError, Detail: "boom"}, 0)
+	assert.Equal(t, StatusError, got.Status)
+	assert.Equal(t, "boom", got.Detail)
+	// no answer from the entry yet
+	got = ComputeStatus(d, entry, exit, nil, 0)
+	assert.Equal(t, StatusError, got.Status)
+	assert.NotEmpty(t, got.Detail)
+}
+
+func TestStatusEntryNotConfigured(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(e *ClientView)
+		detail []string
+	}{
+		"doors off":   {func(e *ClientView) { e.Config.Enabled = false }, []string{"[doors] isn't enabled"}},
+		"no config":   {func(e *ClientView) { e.Config = nil }, []string{"[doors] isn't enabled"}},
+		"listen":      {func(e *ClientView) { e.Config.Entry[1].Listen = "192.0.2.22:11112" }, []string{"listen 192.0.2.20:11112"}},
+		"target":      {func(e *ClientView) { e.Config.Entry[1].Target = "127.0.0.1:11113" }, []string{"target", "127.0.0.1:11113", "127.0.0.1:11112"}},
+		"exit key":    {func(e *ClientView) { e.Config.Entry[1].ExitKey = otherKey }, []string{"exit_key", otherKey, exitKey}},
+		"entry claim": {func(e *ClientView) { e.DeviceKey = entryKey }, nil},
+	} {
+		entry, exit := views()
+		tc.change(&entry)
+		got := ComputeStatus(statusDoor(), entry, exit, listening, 0)
+		if tc.detail == nil {
+			assert.Equal(t, StatusListening, got.Status, name)
+			continue
+		}
+		assert.Equal(t, StatusEntryNotConfigured, got.Status, name)
+		for _, want := range tc.detail {
+			assert.Contains(t, got.Detail, want, name)
+		}
+	}
+	// the entry's reply says not configured, with its own detail
+	entry, exit := views()
+	got := ComputeStatus(statusDoor(), entry, exit, &sharedoors.Status{ID: "d1", State: sharedoors.StateNotConfigured, Detail: "sources"}, 0)
+	assert.Equal(t, StatusEntryNotConfigured, got.Status)
+	assert.Equal(t, "sources", got.Detail)
+}
+
+func TestStatusExitNotConfigured(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(x *ClientView)
+		detail []string
+	}{
+		"doors off":   {func(x *ClientView) { x.Config.Enabled = false }, []string{"[doors] isn't enabled"}},
+		"target":      {func(x *ClientView) { x.Config.Exit[0].Target = "127.0.0.1:104" }, []string{"target 127.0.0.1:11112"}},
+		"missing key": {func(x *ClientView) { x.Config.Exit[0].EntryKeys = []string{otherKey} }, []string{"entry_keys", entryKey}},
+	} {
+		entry, exit := views()
+		tc.change(&exit)
+		got := ComputeStatus(statusDoor(), entry, exit, listening, 0)
+		assert.Equal(t, StatusExitNotConfigured, got.Status, name)
+		for _, want := range tc.detail {
+			assert.Contains(t, got.Detail, want, name)
+		}
+	}
+}
+
+// Addresses are compared in normal form only.
+func TestStatusNormalizedAddresses(t *testing.T) {
+	d := statusDoor()
+	d.Listen, d.Target = "[::1]:104", "pacs.example:104"
+	entry, exit := views()
+	entry.Config.Entry[1].Listen, entry.Config.Entry[1].Target = "[0:0:0:0:0:0:0:1]:104", "PACS.Example:104"
+	exit.Config.Exit[0].Target = "PACS.EXAMPLE:104"
+	assert.Equal(t, StatusListening, ComputeStatus(d, entry, exit, listening, 0).Status)
+	// a config entry that doesn't parse matches nothing
+	entry.Config.Entry[1].Listen = "[::1]:104:5"
+	assert.Equal(t, StatusEntryNotConfigured, ComputeStatus(d, entry, exit, listening, 0).Status)
+}
+
+func TestStatusNeedsUpdateAndNoKey(t *testing.T) {
+	entry, exit := views()
+	entry.Version = "0.9.14" // openrport
+	got := ComputeStatus(statusDoor(), entry, exit, nil, 0)
+	assert.Equal(t, StatusEntryNeedsUpdate, got.Status)
+	assert.Contains(t, got.Detail, FirstClientVersion)
+	entry.Version = "0.31.2"
+	assert.Equal(t, StatusEntryNeedsUpdate, ComputeStatus(statusDoor(), entry, exit, nil, 0).Status)
+	entry.Version = "dev" // a version that doesn't parse: decided by what it reports
+	assert.Equal(t, StatusListening, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
+
+	// new enough, doors on, but no key: device.key can't be read
+	entry, exit = views()
+	exit.DoorsVersion = 0
+	got = ComputeStatus(statusDoor(), entry, exit, listening, 0)
+	assert.Equal(t, StatusExitNoKey, got.Status)
+	assert.Contains(t, got.Detail, "device.key")
+	// new enough, doors not enabled: not configured, not no key
+	exit.Config.Enabled = false
+	got = ComputeStatus(statusDoor(), entry, exit, listening, 0)
+	assert.Equal(t, StatusExitNotConfigured, got.Status)
+	assert.Contains(t, got.Detail, "[doors] isn't enabled")
+}
+
+func TestClientViewOf(t *testing.T) {
+	c := &clientdata.Client{ID: "ct", Name: "ct-gateway", Version: "0.40.0", DeviceKey: entryKey, DoorsVersion: 1,
+		ClientConfiguration: &clientconfig.Config{Doors: clientconfig.DoorsConfig{Enabled: true}}}
+	v := ClientViewOf(c)
+	assert.True(t, v.Online)
+	assert.Equal(t, "ct-gateway", v.Name)
+	require.NotNil(t, v.Config)
+	assert.True(t, v.Config.Enabled)
+	assert.Equal(t, ClientView{}, ClientViewOf(nil))
+	c.ClientConfiguration = nil
+	assert.Nil(t, ClientViewOf(c).Config)
+	assert.False(t, strings.Contains(FirstClientVersion, "v"))
+}
