@@ -5,14 +5,13 @@ slug: cli
 ---
 {{< toc >}}
 
-procy-cli is a set of `procy-*` shell commands for working with devices from your terminal: list them, open SSH
-sessions and remote desktops, copy and sync files, mount folders, forward ports and open tunnels, all through the
-Procy API. It works
-with hosted Procy and with self-hosted servers. The source is at [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
+`procy` is one program for working with devices from your terminal: list them, open SSH sessions and remote
+desktops, copy and sync files, map drives, forward ports and open tunnels, all through your sign-in to Procy. It runs on
+Linux, macOS, FreeBSD and Windows, and works with hosted Procy and with self-hosted servers. The source is at [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
 
 ## Install
 
-On Linux and macOS (run it again to update):
+On Linux, macOS and FreeBSD (run it again to update):
 
 ```bash
 curl -fsSL https://procy.sh/install-cli | bash
@@ -30,11 +29,17 @@ Then sign in, with the name of your own server if you host it yourself:
 procy login --host procy.sh
 ```
 
-On Linux, the installer puts the commands into `~/.local/bin` and adds shell completion. It installs missing packages
-(`jq`, the SSH client, `rsync`, `sshfs`, `fuse3`) with your system's package manager, for which `sudo` may ask for your
-password; on macOS it can't, and names what is missing. On Windows, `procy.exe` signs in,
-[maps drives](#procy-mount), and has `procy clients`, `procy forward`, `procy connect`, `procy rdp`, `procy ssh` and
-`procy scp`; it doesn't have the other commands.
+The installer installs the newest release for you alone, without an administrator. On Linux, macOS and FreeBSD the
+commands in `~/.local/bin` all lead to the one program, with completion for bash and zsh. Some commands use programs of
+the system: `ssh`, `scp`, `rsync`, `sshfs` and, for [drives](#procy-mount), FUSE 3. The installer tells which are
+missing and doesn't install anything else. With `PROCY_INSTALL_PACKAGES=yes` it installs them with your package
+manager (Debian, Ubuntu, Fedora, openSUSE, Arch and their relatives), for which `sudo` may ask for your password.
+
+On Windows, `procy.exe` has the same commands except `rsync` and `sshfs`. The installer also installs the driver for
+drives, for which Windows asks for an administrator.
+
+The commands use the proxy in `HTTPS_PROXY` or `ALL_PROXY` (also SOCKS5) and respect `NO_PROXY`. Behind a proxy that
+inspects HTTPS, set `PROCY_CA_FILE` to its certificate.
 
 To remove the commands from Linux, run `~/.local/share/procy/cli/uninstall.sh`.
 
