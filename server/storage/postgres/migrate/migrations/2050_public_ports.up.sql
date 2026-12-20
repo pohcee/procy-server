@@ -13,10 +13,17 @@ SELECT rport_enable_rls('public_ports');
 SELECT rport_track_changes('public_ports', 'public_ports', 'tenant_id');
 
 -- Every organization that exists keeps today's behaviour: open. The platform operators and the reserved tenants
--- have no devices and no row.
-INSERT INTO public_ports (tenant_id, mode)
-SELECT id, 'open' FROM tenants WHERE left(id, 1) <> '_' AND status <> 'reserved'
-ON CONFLICT (tenant_id) DO NOTHING;
+-- have no devices and no row. Row-level security is forced, also for the schema owner: one tenant at a time.
+DO $$
+DECLARE r record; prev text := current_setting('rport.tenant_id', true);
+BEGIN
+    FOR r IN SELECT id FROM tenants WHERE left(id, 1) <> '_' AND status <> 'reserved' LOOP
+        PERFORM set_config('rport.tenant_id', r.id, true);
+        INSERT INTO public_ports (tenant_id, mode) VALUES (r.id, 'open') ON CONFLICT (tenant_id) DO NOTHING;
+    END LOOP;
+    PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
+END
+$$;
 
 -- A new organization gets its row in the same transaction, whatever creates it (the operator API and signup through
 -- rport_operator_add_tenant, "rportd tenant add", the importer, a node of the previous release): the mode the
