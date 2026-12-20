@@ -1,0 +1,61 @@
+package doors
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/clientconfig"
+)
+
+// load decodes a client's rport.conf with the given lines as the client does.
+func load(t *testing.T, toml string) clientconfig.DoorsConfig {
+	t.Helper()
+	var c clientconfig.Config
+	v := viper.New()
+	v.SetConfigType("toml")
+	require.NoError(t, chshare.DecodeViperConfig(v, &c, strings.NewReader("[doors]\n  enabled = true\n"+toml)), toml)
+	return c.Doors
+}
+
+func TestConfigLinesLoadAndMatch(t *testing.T) {
+	d := statusDoor()
+	d.Name = "CT to PACS\n[[doors.exit]]" // a name can't break out of its comment
+	d.Sources = []string{"192.0.2.0/28", "2001:db8::/32"}
+	entry, exit := views()
+	entryTOML, exitTOML := ConfigLines(d, entry, exit)
+
+	e := load(t, entryTOML)
+	require.Len(t, e.Entry, 1)
+	assert.Empty(t, e.Exit)
+	assert.Equal(t, clientconfig.DoorEntry{Listen: d.Listen, Target: d.Target, ExitKey: exitKey}, e.Entry[0])
+	assert.Contains(t, entryTOML, "#sources = ['192.0.2.0/28', '2001:db8::/32']")
+	assert.True(t, strings.HasPrefix(entryTOML, "[[doors.entry]]\n"), entryTOML)
+
+	x := load(t, exitTOML)
+	require.Len(t, x.Exit, 1)
+	assert.Empty(t, x.Entry)
+	assert.Equal(t, clientconfig.DoorExit{Target: d.Target, EntryKeys: []string{entryKey}}, x.Exit[0])
+
+	// what the lines give is what the status asks for
+	entry.Config, exit.Config = &e, &x
+	assert.Equal(t, StatusListening, ComputeStatus(d, entry, exit, listening, 0).Status)
+}
+
+func TestConfigLinesUnknownKeys(t *testing.T) {
+	d := statusDoor()
+	entry, exit := views()
+	entry.DeviceKey, exit.DeviceKey = "", ""
+	entryTOML, exitTOML := ConfigLines(d, entry, exit)
+	assert.Contains(t, entryTOML, "exit_key = 'SHA256:…'")
+	assert.Contains(t, entryTOML, "rport --print-device-key")
+	assert.Contains(t, entryTOML, "pacs-gateway")
+	assert.Contains(t, exitTOML, "entry_keys = ['SHA256:…']")
+	assert.Contains(t, exitTOML, "ct-gateway")
+	assert.Equal(t, "SHA256:…", load(t, entryTOML).Entry[0].ExitKey)
+	assert.Equal(t, []string{"SHA256:…"}, load(t, exitTOML).Exit[0].EntryKeys)
+}

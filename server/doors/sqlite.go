@@ -249,5 +249,3 @@ func (s *SQLiteStore) Delete(ctx context.Context, id string) (bool, error) {
 	n, err := res.RowsAffected()
 	return n > 0, err
 }
-
-
