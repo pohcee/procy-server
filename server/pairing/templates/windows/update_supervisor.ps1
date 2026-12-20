@@ -8,7 +8,10 @@
 # Settings come from the JSON file given as -Settings:
 #   Stage, InstallDir, ConfigFile, LogFile, FromVersion, ToVersion, Kind (exe|msi), Migrate (bool),
 #   HealthTimeout, StableSecs, TaskName, Change (optional: what is changed, for the messages;
-#   default "<FromVersion> to <ToVersion>")
+#   default "<FromVersion> to <ToVersion>"),
+#   ProcyExe (optional: where <Stage>\new\procy.exe goes with an exe update, '' = leave procy.exe alone),
+#   ProcyWasThere (<Stage>\previous\procy.exe holds the one that was there), ProcyJson, PairingUrl (procy.json
+#   is written after a success)
 # Result: <Stage>\status.json and <Stage>\update.log, plus Application event log entries (source rport-update).
 param([string]$Settings)
 $ErrorActionPreference = 'Continue'
@@ -24,6 +27,161 @@ if ($s.Change)
     $change = $s.Change
 }
 $utf8 = New-Object System.Text.UTF8Encoding $False
+$script:ProcyInstalled = $false
+$script:PathAdded = $false
+
+# BEGIN procy helpers (the same in functions.ps1 and update_supervisor.ps1; a test keeps them equal)
+# procy.exe, the Procy command, lives beside rport.exe; the install folder is in the machine PATH once.
+# procy.json records the pairing URL and the procy.exe put there; it never holds a credential.
+
+# The Path with Entry appended unless it is in it already (case, a trailing \ and %VARIABLES% don't matter).
+function Join-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    foreach ($p in ($Path -split ';'))
+    {
+        $p = $p.Trim()
+        if ($p -and (($p.TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($p).TrimEnd('\') -ieq $want)))
+        {
+            return $Path
+        }
+    }
+    return ((@($Path.TrimEnd(';'), $Entry) | Where-Object { $_ }) -join ';')
+}
+
+# The Path without Entry.
+function Remove-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    $kept = @($Path -split ';' | Where-Object {
+        $_ -and -not (($_.Trim().TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') -ieq $want))
+    })
+    return ($kept -join ';')
+}
+
+# Change the machine Path (kept unexpanded: its %VARIABLES% stay). True if it changed.
+function Update-MachinePath
+{
+    param([scriptblock]$Change)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try
+    {
+        $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $new = & $Change $path
+        if ($new -ceq $path)
+        {
+            return $false
+        }
+        $key.SetValue('Path', $new, 'ExpandString')
+    }
+    finally
+    {
+        $key.Close()
+    }
+    # Setting a machine variable tells running programs that the environment changed.
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', '1', 'Machine')
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', $null, 'Machine')
+    return $true
+}
+
+function Add-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Join-PathEntry -Path $p -Entry $Dir })
+}
+
+function Remove-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Remove-PathEntry -Path $p -Entry $Dir })
+}
+
+# Put Source at Dest. A procy.exe in use (for example "procy service logs -f") can't be replaced but can be
+# renamed: it is moved aside and deleted next time.
+function Install-ProcyExe
+{
+    param([string]$Source, [string]$Dest)
+    $dir = Split-Path -Parent $Dest
+    Get-ChildItem -LiteralPath $dir -Filter 'procy-old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $new = Join-Path $dir 'procy.new'
+    Copy-Item -LiteralPath $Source -Destination $new -Force -ErrorAction Stop
+    if (Test-Path -LiteralPath $Dest)
+    {
+        try
+        {
+            Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
+            return
+        }
+        catch
+        {
+            Move-Item -LiteralPath $Dest -Destination (Join-Path $dir ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+        }
+    }
+    Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
+}
+
+# Remove procy.exe, or move it aside if it is in use.
+function Remove-ProcyExe
+{
+    param([string]$Path)
+    try
+    {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch
+    {
+        Move-Item -LiteralPath $Path -Destination (Join-Path (Split-Path -Parent $Path) ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+    }
+}
+
+# procy.json: SYSTEM and Administrators write, Users read.
+function Write-ProcyJson
+{
+    param([string]$Path, [string]$PairingUrl, [string]$ProcyBin, [string]$WrittenBy)
+    $sha = ''
+    if ($ProcyBin -and (Test-Path -LiteralPath $ProcyBin))
+    {
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $ProcyBin).Hash.ToLowerInvariant()
+    }
+    else
+    {
+        $ProcyBin = ''
+    }
+    $o = [ordered]@{ v = 1; pairing_url = [string]$PairingUrl; procy_bin = $ProcyBin; procy_sha256 = $sha; written_by = $WrittenBy }
+    $tmp = "$Path.tmp"
+    [IO.File]::WriteAllText($tmp, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding $False))
+    $acl = New-Object System.Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544')
+    {
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
+    }
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'Allow')))
+    Set-Acl -LiteralPath $tmp -AclObject $acl
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+# The version procy.exe prints, '' if it doesn't.
+function Get-ProcyVersion
+{
+    param([string]$Path)
+    try
+    {
+        $out = (& $Path version 2>$null) -join ' '
+        if ($out -match '\d+\.\d+\.\d+[0-9A-Za-z.+~-]*')
+        {
+            return $Matches[0]
+        }
+    }
+    catch
+    {
+    }
+    return ''
+}
+# END procy helpers
+
 
 function Write-UpdateLog([string]$Message, [string]$Level = 'Information')
 {
@@ -160,11 +318,87 @@ function Install-New
     }
     Copy-Item (Join-Path $stage 'new\rport.exe') (Join-Path $s.InstallDir 'rport.new') -Force
     Move-Item (Join-Path $s.InstallDir 'rport.new') $exe -Force
+    Install-Procy
     return $true
+}
+
+# procy.exe goes with rport.exe; a failure is logged and doesn't fail the update.
+function Install-Procy
+{
+    $newProcy = Join-Path $stage 'new\procy.exe'
+    if (-not $s.ProcyExe -or -not (Test-Path -LiteralPath $newProcy))
+    {
+        return
+    }
+    try
+    {
+        Install-ProcyExe -Source $newProcy -Dest $s.ProcyExe
+        $script:ProcyInstalled = $true
+        Write-UpdateLog "procy.exe installed to $( $s.ProcyExe )"
+        if (Add-ProcyPath -Dir $s.InstallDir)
+        {
+            $script:PathAdded = $true
+            Write-UpdateLog "$( $s.InstallDir ) added to the PATH"
+        }
+    }
+    catch
+    {
+        Write-UpdateLog "procy.exe could not be installed: $( $_.Exception.Message ); the client is updated without it" 'Warning'
+    }
+}
+
+# Put back the procy.exe that was there, or remove the one installed if there was none.
+function Restore-Procy
+{
+    if (-not $script:ProcyInstalled)
+    {
+        return
+    }
+    try
+    {
+        $previousProcy = Join-Path $stage 'previous\procy.exe'
+        if ($s.ProcyWasThere -and (Test-Path -LiteralPath $previousProcy))
+        {
+            Install-ProcyExe -Source $previousProcy -Dest $s.ProcyExe
+            Write-UpdateLog 'procy.exe restored'
+        }
+        elseif ((Get-FileHash -LiteralPath $s.ProcyExe).Hash -eq (Get-FileHash -LiteralPath (Join-Path $stage 'new\procy.exe')).Hash)
+        {
+            Remove-ProcyExe -Path $s.ProcyExe
+            Write-UpdateLog "procy.exe removed: it wasn't there before the update"
+        }
+        if ($script:PathAdded -and (Remove-ProcyPath -Dir $s.InstallDir))
+        {
+            Write-UpdateLog "$( $s.InstallDir ) removed from the PATH again"
+        }
+    }
+    catch
+    {
+        Write-UpdateLog "restoring procy.exe failed: $( $_.Exception.Message )" 'Warning'
+    }
+    $script:ProcyInstalled = $false
+}
+
+# After a success: procy.json with this server's pairing URL and the procy.exe in place.
+function Save-ProcyJson
+{
+    if (-not $s.ProcyJson)
+    {
+        return
+    }
+    try
+    {
+        Write-ProcyJson -Path $s.ProcyJson -PairingUrl $s.PairingUrl -ProcyBin (Join-Path $s.InstallDir 'procy.exe') -WrittenBy 'update'
+    }
+    catch
+    {
+        Write-UpdateLog "writing $( $s.ProcyJson ) failed: $( $_.Exception.Message )" 'Warning'
+    }
 }
 
 function Restore-Previous
 {
+    Restore-Procy
     Copy-Item (Join-Path $stage 'previous\rport.exe') (Join-Path $s.InstallDir 'rport.rollback') -Force
     Move-Item (Join-Path $s.InstallDir 'rport.rollback') $exe -Force
     Copy-Item (Join-Path $stage 'previous\rport.conf') $s.ConfigFile -Force
@@ -209,6 +443,7 @@ Start-Client
 if (Wait-Healthy $offset)
 {
     Write-UpdateLog "update to $( $s.ToVersion ) succeeded: the client is connected"
+    Save-ProcyJson
     Complete 'success' "updated $change; the client is connected" 0
 }
 

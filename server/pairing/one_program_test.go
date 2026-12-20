@@ -3,6 +3,7 @@ package pairing
 import (
 	"net/http"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -51,4 +52,42 @@ func TestLinuxScriptsCarryProcy(t *testing.T) {
 		assert.NoError(t, err, "%s parses: %s", name, out)
 	}
 	assert.Contains(t, string(inst), "setup_procy")
+}
+
+// procyHelpers returns the shared procy block of a Windows template.
+func procyHelpers(t *testing.T, name string) string {
+	t.Helper()
+	s := string(mustRead(name))
+	begin := strings.Index(s, "# BEGIN procy helpers")
+	end := strings.Index(s, "# END procy helpers")
+	require.True(t, begin >= 0 && end > begin, "%s has the procy helpers", name)
+	return s[begin:end]
+}
+
+func TestWindowsProcyHelpersAreTheSame(t *testing.T) {
+	assert.Equal(t, procyHelpers(t, "templates/windows/functions.ps1"), procyHelpers(t, "templates/windows/update_supervisor.ps1"))
+}
+
+func TestWindowsScriptsCarryProcy(t *testing.T) {
+	cfg := scriptSettings{DownloadsURL: dlURL, PairingURL: publicURL + "/pairing"}
+	inst, _, err := renderInstaller(osWindows, testDeposit, cfg)
+	require.NoError(t, err)
+	upd, _ := renderUpdate(osWindows, cfg)
+	assert.Contains(t, string(inst), "Add-ProcyPath -Dir $installDir")
+	assert.Contains(t, string(inst), "-WrittenBy 'install'")
+	assert.Contains(t, string(upd), "ProcyExe = $stagedProcy")
+	assert.Contains(t, string(upd), "Update-ProcyJsonUrl")
+	assert.Contains(t, string(upd), `previous\procy.exe`)
+}
+
+// Nothing on Windows asks for or installs SSH.
+func TestWindowsScriptsHaveNoSSH(t *testing.T) {
+	cfg := scriptSettings{DownloadsURL: dlURL, PairingURL: publicURL + "/pairing"}
+	inst, _, err := renderInstaller(osWindows, testDeposit, cfg)
+	require.NoError(t, err)
+	upd, _ := renderUpdate(osWindows, cfg)
+	re := regexp.MustCompile(`(?i)\bssh\b|ssh\.exe|openssh|Add-WindowsCapability|sshd`)
+	for name, s := range map[string][]byte{"installer": inst, "update": upd} {
+		assert.Empty(t, re.FindAllString(string(s), -1), name)
+	}
 }
