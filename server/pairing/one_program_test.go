@@ -91,3 +91,13 @@ func TestWindowsScriptsHaveNoSSH(t *testing.T) {
 		assert.Empty(t, re.FindAllString(string(s), -1), name)
 	}
 }
+
+// An MSI upgrade leaves the rport service stopped; the supervisor starts it after installing, and again
+// after a rollback.
+func TestWindowsSupervisorStartsTheServiceAfterTheMSI(t *testing.T) {
+	s := string(mustRead("templates/windows/update_supervisor.ps1"))
+	install := strings.Index(s, "$installed = Install-New")
+	require.Positive(t, install)
+	assert.Contains(t, s[install:], "Start-Client\nif (Wait-Healthy $offset)")
+	assert.Contains(t, s[install:], "Restore-Previous\n$offset = Get-LogSize\nStart-Client")
+}

@@ -168,7 +168,14 @@ write_procy_json() {
     pj_bin=""
     case "$PKG_KIND" in
     deb | rpm) [ -f /usr/bin/procy ] && pj_bin=/usr/bin/procy ;;
-    *) [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ] && [ ! -L "$PROCY_BIN" ] && pj_bin=$PROCY_BIN ;;
+    *)
+        if [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ] && [ ! -L "$PROCY_BIN" ]; then
+            pj_bin=$PROCY_BIN
+        elif [ -z "$PROCY_BIN" ] && [ -f /usr/bin/procy ] && [ ! -L /usr/bin/procy ]; then
+            # the package's procy (the update script leaves /usr/local/bin alone then)
+            pj_bin=/usr/bin/procy
+        fi
+        ;;
     esac
     pj_sha=""
     [ -n "$pj_bin" ] && pj_sha=$(sha256sum "$pj_bin" 2>/dev/null | awk '{print $1}')

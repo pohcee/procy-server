@@ -884,9 +884,20 @@ ours_procy() {
 #   DESCRIPTION:  Put procy from the unpacked package ($1) at PROCY_DEST, unless another program is there. Sets
 #                 PROCY_RECORD_BIN and PROCY_RECORD_SHA for procy.json. Never fails: procy is optional.
 #----------------------------------------------------------------------------------------------------------------------
+# A deb or rpm puts procy at /usr/bin/procy: then procy isn't placed at PROCY_DEST as well.
+package_procy() {
+    [ "$PROCY_DEST" != /usr/bin/procy ] && [ -f /usr/bin/procy ] && [ ! -L /usr/bin/procy ]
+}
+
 install_procy() {
     PROCY_RECORD_BIN=""
     PROCY_RECORD_SHA=""
+    if package_procy; then
+        throw_info "procy is installed by the package (/usr/bin/procy); ${PROCY_DEST} not written."
+        PROCY_RECORD_BIN=/usr/bin/procy
+        PROCY_RECORD_SHA=$(file_sha256 /usr/bin/procy)
+        return 0
+    fi
     if ! ours_procy "$PROCY_DEST"; then
         throw_warning "${PROCY_DEST} is another program; not replaced. The Procy client is installed."
         return 0

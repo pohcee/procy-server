@@ -52,7 +52,9 @@ prepare_stage() {
     # procy goes with the client if the place is ours (or free); someone else's program stays.
     PROCY_BIN=""
     PROCY_WAS_THERE=0
-    if ours_procy "$PROCY_DEST"; then
+    if package_procy; then
+        throw_info "procy is updated by its package (/usr/bin/procy); ${PROCY_DEST} not written."
+    elif ours_procy "$PROCY_DEST"; then
         PROCY_BIN=$PROCY_DEST
         if [ -f "$PROCY_DEST" ]; then
             cp -p "$PROCY_DEST" "${UPDATE_STAGE}/previous/procy"
@@ -74,7 +76,7 @@ refresh_procy_json() {
         return 0
     fi
     rp_bin=""
-    if [ "$RPORT_BIN" = /usr/bin/rport ] && [ -f /usr/bin/procy ]; then
+    if package_procy; then
         rp_bin=/usr/bin/procy
     elif [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
         rp_bin=$PROCY_DEST

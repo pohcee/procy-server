@@ -128,6 +128,7 @@ func ClientArchive(t testing.TB, version, mode, procyVersion string) []byte {
 		File{Name: "LICENSE", Content: []byte("license\n")},
 	)
 	if procyVersion != "" {
+		files = append(files, File{Name: "LICENSES/procy/THIRD-PARTY.txt", Content: []byte("third party\n")})
 		files = append(files, File{Name: "VERSIONS", Content: []byte(fmt.Sprintf("rport %s\nprocy %s\n", version, procyVersion))})
 	}
 	return TarGz(files...)

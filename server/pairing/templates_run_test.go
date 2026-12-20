@@ -514,3 +514,22 @@ func TestSwitchServerWritesURLOnlyAfterSuccess(t *testing.T) {
 	p, _ = e.procyJSON()
 	assert.Equal(t, e.pubURL, p.PairingURL)
 }
+
+// A deb or rpm put /usr/bin/procy: the installer and a tar.gz update don't add /usr/local/bin/procy too.
+func TestPackageProcyIsPreferred(t *testing.T) {
+	e := newEnv(t)
+	e.box.Put(testbox.FakeProcy("1.7.0"), "/usr/bin/procy", 0o755)
+	out := e.newDevice("-x -s -r")
+	assert.Contains(t, out, "procy is installed by the package (/usr/bin/procy)")
+	assert.False(t, e.box.Exists(procyDest))
+	p, _ := e.procyJSON()
+	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.7.0")), p.ProcySHA256)
+
+	e.release("0.32.0", "good", "1.9.0")
+	out = e.mustRunScript(e.update(), "-n -m")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.False(t, e.box.Exists(procyDest))
+	p, _ = e.procyJSON()
+	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
+}
