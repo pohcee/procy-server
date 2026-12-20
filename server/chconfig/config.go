@@ -384,6 +384,7 @@ type Config struct {
 	OIDC          OIDCConfig           `mapstructure:"oidc"`
 	RemoteDesktop RemoteDesktopConfig  `mapstructure:"remote_desktop"`
 	Drives        DrivesConfig         `mapstructure:"drives"`
+	Connect       ConnectConfig        `mapstructure:"connect"`
 }
 
 var (
@@ -440,6 +441,9 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 		return err
 	}
 	if err := c.parseAndValidateSignup(); err != nil {
+		return err
+	}
+	if err := c.Connect.validate(); err != nil {
 		return err
 	}
 	if err := c.Drives.validate(); err != nil {

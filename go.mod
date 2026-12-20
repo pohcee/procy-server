@@ -153,6 +153,7 @@ require (
 	github.com/jpillora/ansi v1.0.2 // indirect
 	github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0 // indirect
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e // indirect
+	github.com/pohcee/procy-server/share/session v0.0.0-00010101000000-000000000000
 	github.com/power-devops/perfstat v0.0.0-20210106213030-5aafc221ea8c // indirect
 	github.com/rs/cors v1.11.1
 	github.com/test-go/testify v1.1.4 // indirect
@@ -161,3 +162,5 @@ require (
 )
 
 replace github.com/cloudsoda/go-smb2 => ./third_party/go-smb2
+
+replace github.com/pohcee/procy-server/share/session => ./share/session

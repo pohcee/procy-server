@@ -19,11 +19,16 @@ const (
 	pathRunJob = "/peer/v1/run-job"
 	pathUpload = "/peer/v1/upload"
 	pathStream = "/peer/v1/stream"
+	// pathSession is a person's connection (dispatch.OpenSession), built as pathStream: its request is a
+	// sessionRequest in headerStream, and the answer that opened one has the dispatch.Session in headerSession.
+	pathSession = "/peer/v1/session"
 
 	// headerUpload carries the upload request (JSON) of a pathUpload call, whose body is the file.
 	headerUpload = "X-Rport-Peer-Upload"
 	// headerStream carries the streamRequest (JSON) of a pathStream call, whose bodies are the stream.
 	headerStream = "X-Rport-Peer-Stream"
+	// headerSession carries the dispatch.Session (JSON, without the stream) of a pathSession answer.
+	headerSession = "Procy-Session"
 )
 
 // Operations of a pathCall request.
@@ -101,6 +106,11 @@ type streamRequest struct {
 	Stream dispatch.StreamRequest `json:"stream"`
 }
 
+type sessionRequest struct {
+	target
+	Session dispatch.SessionRequest `json:"session"`
+}
+
 // streamResponse answers a pathStream call that opened no stream.
 type streamResponse struct {
 	Error *wireError `json:"error"`
@@ -123,6 +133,7 @@ const (
 	kindAPIError        = "api_error"
 	kindNotAllowed      = "target_not_allowed"
 	kindUnreachable     = "target_unreachable"
+	kindDeviceOld       = "device_old"
 	kindOther           = "other"
 )
 
@@ -143,6 +154,8 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindNotAllowed, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTargetUnreachable):
 		return &wireError{Kind: kindUnreachable, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrDeviceOld):
+		return &wireError{Kind: kindDeviceOld, Message: err.Error()}
 	case errors.As(err, &ce):
 		return &wireError{Kind: kindClientError, Message: err.Error()}
 	case errors.As(err, &ae):
@@ -167,6 +180,8 @@ func (w *wireError) err() error {
 		return dispatch.ErrTargetNotAllowed
 	case kindUnreachable:
 		return dispatch.ErrTargetUnreachable
+	case kindDeviceOld:
+		return dispatch.ErrDeviceOld
 	case kindClientError:
 		return comm.NewClientError(errors.New(w.Message))
 	case kindAPIError:

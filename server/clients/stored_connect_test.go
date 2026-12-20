@@ -1,0 +1,32 @@
+package clients
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// What a client said at connect about procy-connect is kept with the client, and a client that said nothing is kept
+// exactly as before.
+func TestStoredClientConnectFields(t *testing.T) {
+	old := New(t).ID("c1").Logger(testLog).Build()
+	s, err := EncodeStoredClient(old)
+	require.NoError(t, err)
+	assert.NotContains(t, s.Details, "connect_version")
+	assert.NotContains(t, s.Details, "device_key")
+	got, err := DecodeStoredClient(s, testLog)
+	require.NoError(t, err)
+	assert.Equal(t, 0, got.ConnectVersion)
+	assert.Equal(t, "", got.DeviceKey)
+
+	updated := New(t).ID("c2").Logger(testLog).Build()
+	updated.ConnectVersion = 1
+	updated.DeviceKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+	s, err = EncodeStoredClient(updated)
+	require.NoError(t, err)
+	got, err = DecodeStoredClient(s, testLog)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.ConnectVersion)
+	assert.Equal(t, updated.DeviceKey, got.DeviceKey)
+}

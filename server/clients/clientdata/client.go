@@ -80,6 +80,11 @@ type Client struct {
 	UpdatesStatus       *models.UpdatesStatus `json:"updates_status"`
 	IPAddresses         *models.IPAddresses   `json:"ext_ip_addresses"`
 	ClientConfiguration *clientconfig.Config  `json:"client_configuration"`
+	// ConnectVersion and DeviceKey are what the client said at connect (chshare.ConnectionRequest): it can take
+	// procy-connect channels when ConnectVersion >= 1 (session.Version) and it has a DeviceKey. Both are zero for
+	// clients before that, and in details stored before.
+	ConnectVersion int    `json:"connect_version"`
+	DeviceKey      string `json:"device_key"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -321,6 +326,23 @@ func (c *Client) GetLastHeartbeatAtValue() (at time.Time) {
 	}
 	c.flock.RUnlock()
 	return at
+}
+
+// GetConnectCapability is what the client said at connect about procy-connect channels (ConnectVersion, DeviceKey),
+// for showing it (the preflight); opening a session uses GetConnectionWithCapability.
+func (c *Client) GetConnectCapability() (version int, deviceKey string) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.ConnectVersion, c.DeviceKey
+}
+
+// GetConnectionWithCapability is the client's connection and what the client said on that very connection about
+// procy-connect channels, read together: a resume (NewClientFromConnRequest) changes them together. A session
+// decision uses this, never GetConnection and GetConnectCapability apart.
+func (c *Client) GetConnectionWithCapability() (conn ssh.Conn, version int, deviceKey string) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.ConnectVersion, c.DeviceKey
 }
 
 func (c *Client) GetConnection() (conn ssh.Conn) {
@@ -783,7 +805,9 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Tags = req.Tags
 	client.Labels = req.Labels
 	client.Version = req.Version
-	client.ClientConfiguration = req.ClientConfiguration
+	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
+	client.ConnectVersion = req.ConnectVersion
+	client.DeviceKey = req.DeviceKey
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost
 	client.Tunnels = make([]*clienttunnel.Tunnel, 0)

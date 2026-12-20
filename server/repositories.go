@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
@@ -80,6 +81,11 @@ type Repositories struct {
 	// TunnelActivityWriter stores what the tunnels of this server record (tunnel_activity.db). The file is opened
 	// when both TunnelActivity and TunnelActivityWriter are nil.
 	TunnelActivityWriter tunnelactivity.Writer
+	// PortUse reads the public ports every organization uses, for the operator API (Postgres); nil: no route.
+	PortUse portuse.Reader
+	// PortUseWriter stores which public ports this server's tunnels open and use (public-port use, recorded with
+	// the tunnel activity: tunnel_activity.db standalone, ingest_port_use in a cluster); nil: not recorded.
+	PortUseWriter portuse.Writer
 	// Credentials stores the credentials saved for each client, KnownHosts the SSH host keys of the hosts reached
 	// through it and Preferences each user's preferences (all three in clients.db). The rows of a client must go
 	// away with it, so they belong to the same storage as Clients: with Clients injected, one that is nil stays nil

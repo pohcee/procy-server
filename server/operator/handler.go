@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/billing"
 	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
@@ -47,6 +48,8 @@ type Options struct {
 	Signup bool
 	// Notifier, when set, emails the logins an operator adds or invites (and re-invites).
 	Notifier membership.Notifier
+	// PortUse, when set (a cluster), serves the public ports the organizations use.
+	PortUse portuse.Reader
 }
 
 // Handler serves the operator API.
@@ -61,12 +64,14 @@ type Handler struct {
 	oidcEnabled bool
 	signup      bool
 	notifier    membership.Notifier
+	// portUseReader: nil without public-port use
+	portUseReader portuse.Reader
 }
 
 // NewHandler returns the operator API handler.
 func NewHandler(o Options) *Handler {
 	return &Handler{svc: o.Service, usage: o.Usage, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
-		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier}
+		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier, portUseReader: o.PortUse}
 }
 
 // Mount registers the operator routes on r, a router for RoutePrefix behind authentication.
@@ -90,6 +95,9 @@ func (h *Handler) Mount(r *mux.Router) {
 	}
 	if h.billing != nil {
 		h.mountBilling(r)
+	}
+	if h.portUseReader != nil {
+		h.mountPortUse(r)
 	}
 	for _, m := range h.mounts {
 		m(r)

@@ -265,7 +265,10 @@ func TestInstallUnchangedOtherwise(t *testing.T) {
 	assert.Equal(t, norm(old, old.box.Snapshot(files...)), norm(cur, cur.box.Snapshot(files...)))
 	confOld, _ := old.box.Read("/etc/rport/rport.conf")
 	confCur, _ := cur.box.Read("/etc/rport/rport.conf")
-	assert.Equal(t, norm(old, confOld), norm(cur, confCur))
+	// The containers share the host's network: another container starting between the two installs changes the id
+	// (a hash of the MAC addresses) and the monitored interfaces.
+	fromNetwork := regexp.MustCompile(`(?m)^(\s*)(id|net_wan|net_lan) = .*$`)
+	assert.Equal(t, fromNetwork.ReplaceAllString(norm(old, confOld), "$1$2 = X"), fromNetwork.ReplaceAllString(norm(cur, confCur), "$1$2 = X"))
 	for _, cmd := range []string{"stat -c '%U:%G %a' /etc/rport/rport.conf", "grep '^rport:' /etc/passwd", "grep '^rport:' /etc/group", "ls -la /var/lib/rport /var/log/rport | sed 1d | awk '{print $1, $3, $4, $NF}'"} {
 		assert.Equal(t, old.box.Exec(cmd), cur.box.Exec(cmd), cmd)
 	}
@@ -563,4 +566,40 @@ func TestRollbackKeepsConfigOwnerOnBusybox(t *testing.T) {
 	assert.Equal(t, "rolled_back", e.status()["status"], out)
 	assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf"))
 	assert.True(t, e.running())
+}
+
+// busybox cp (Alpine) gives a file it overwrites to root: the rollback restored rport.conf as root:root, the
+// rport user couldn't read it and the previous client didn't start again (rollback_failed).
+func TestRollbackKeepsConfigOwner(t *testing.T) {
+	for _, distro := range []string{"debian12", "rocky9", "alpine"} {
+		t.Run(distro, func(t *testing.T) {
+			e := newEnvOn(t, distro)
+			e.oldDevice()
+			before := e.box.Snapshot("/etc/rport/rport.conf")
+			e.release("0.31.0", "noconnect", "")
+			out, code := e.runScript(e.update(), "-n -m")
+			assert.Equal(t, 1, code, out)
+			assert.Equal(t, "rolled_back", e.status()["status"], out)
+			assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf"))
+			assert.Equal(t, "version 0.30.3", e.version("/usr/local/bin/rport"))
+			assert.True(t, e.running())
+		})
+	}
+}
+
+// The installer took Ubuntu 24.04 (and Debian 13) for systems without deb support and refused a .deb URL.
+func TestInstallDebOnUbuntu2404(t *testing.T) {
+	e := newEnvOn(t, "ubuntu2404")
+	e.box.Put(testbox.FakeClient(t, "0.31.0", "good"), "/root/pkg/usr/bin/rport", 0o755)
+	e.box.Put(testbox.ExampleConf(t), "/root/pkg/etc/rport/rport.conf", 0o644)
+	e.box.Put([]byte("Package: rport\nVersion: 0.31.0\nArchitecture: all\nMaintainer: test <test@example.com>\nDescription: test\n"), "/root/pkg/DEBIAN/control", 0o644)
+	e.box.MustRun("dpkg-deb --build /root/pkg /root/rport.deb >/dev/null")
+	deb, ok := e.box.Read("/root/rport.deb")
+	require.True(t, ok)
+	name := "pkg/rport_0.31.0_linux_" + testbox.Arch() + ".deb"
+	e.dl.Put(name, []byte(deb))
+	e.release("0.31.0", "good", "")
+	out := e.mustRunScript(e.installer(), "-x -s -r -z "+e.dl.Base()+"/"+name)
+	assert.Contains(t, out, "Installing debian package", out)
+	assert.Contains(t, e.box.Exec("dpkg -s rport"), "Version: 0.31.0")
 }
