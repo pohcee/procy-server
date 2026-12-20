@@ -7,6 +7,7 @@ package doors_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,11 +78,18 @@ func exitConf(target, entryKey string) string {
 // startSite starts rportd with [doors], an entry and an exit whose configs name each other's key, and an echo target.
 // exitExtra, when not empty, replaces the exit's [doors] section.
 func startSite(t *testing.T, exitExtra func(target, entryKey string) string) *site {
+	return startSiteTo(t, "", exitExtra)
+}
+
+// startSiteTo is startSite with the door's target (host:port); "" makes an echo target.
+func startSiteTo(t *testing.T, target string, exitExtra func(target, entryKey string) string) *site {
 	root := helpers.FindProjectRoot(t)
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
-	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf})}
+	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf}), target: target}
 	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
-	s.target = "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
+	if s.target == "" {
+		s.target = "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
+	}
 	s.entry, s.exit = s.NewClient(rport, "door-entry"), s.NewClient(rport, "door-exit")
 	s.entry.Configure("")
 	s.exit.Configure("")
@@ -250,4 +259,52 @@ func portOf(t *testing.T, addr string) int {
 	n, err := strconv.Atoi(p)
 	require.NoError(t, err)
 	return n
+}
+
+// An exit that is new but whose config lacks the door: exit_not_configured, and the target is never dialed.
+func TestExitNotConfigured(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	var dials atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = c.Close()
+		}
+	}()
+	s := startSiteTo(t, l.Addr().String(), func(_, entryKey string) string {
+		return exitConf("127.0.0.1:1", entryKey) // another target
+	})
+	d := s.createDoor()
+	got := s.waitStatus(d.ID, "exit_not_configured", 30*time.Second)
+	t.Log(got.StatusDetail)
+
+	// the entry listens (its config has the door), but the exit refuses: the LAN connection ends, nothing is dialed
+	s.WaitFor("the entry to listen", 10*time.Second, func() bool {
+		c, err := net.DialTimeout("tcp", s.listen, time.Second)
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = c.Write([]byte("hello"))
+		_, err = io.ReadAll(c) // ends (EOF or reset) once the exit refused
+		var ne net.Error
+		return !errors.As(err, &ne) || !ne.Timeout()
+	})
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, int32(0), dials.Load())
+	s.WaitFor("the failure in today's counts", 10*time.Second, func() bool {
+		var v struct {
+			Today struct {
+				Failed int64 `json:"failed"`
+			} `json:"today"`
+		}
+		return s.Get("/doors/"+d.ID, &v) == http.StatusOK && v.Today.Failed > 0
+	})
 }

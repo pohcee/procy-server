@@ -11,7 +11,9 @@ package old_client_test
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,12 +121,51 @@ func checkWhatOldDevicesDo(t *testing.T, p pair, oldServer string) {
 	})
 }
 
-// A released client against this tree's server: everything as before, and people's connections reach it plain,
-// over the channel it knows.
+// doorsServerConf turns local doors on in this tree's rportd: the released client must not notice.
+const doorsServerConf = `
+[doors]
+  enabled = true
+`
+
+// A released client against this tree's server with [doors] enabled: everything as before, people's connections
+// reach it plain over the channel it knows, and nothing of doors is ever sent to it.
 func TestReleasedClientWithNewServer(t *testing.T) {
 	old := oldDir(t)
-	newServer := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rportd"))
-	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
+	root := helpers.FindProjectRoot(t)
+	newServer := helpers.Build(t, filepath.Join(root, "cmd/rportd"))
+	p := pair{helpers.StartPairWith(t, newServer, filepath.Join(old, "rport"), helpers.PairOptions{ServerConf: doorsServerConf})}
+
+	t.Run("doors with the released client as entry and as exit", func(t *testing.T) {
+		newClient := p.NewClient(helpers.Build(t, filepath.Join(root, "cmd/rport")), "doors-new-client")
+		newClient.Configure("\n[doors]\n  enabled = true\n")
+		newClient.Start()
+		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+		target := "127.0.0.1:" + strconv.Itoa(p.Echo)
+		rejectedBefore := p.ClientLogged("Rejecting stream") + p.ClientLogged("Unsupported protocol")
+		streamsBefore := p.ClientLogged("handling connect stream")
+		for _, tc := range []struct{ entry, exit, want string }{
+			{p.ClientID, newClient.ID, "entry_needs_update"},
+			{newClient.ID, p.ClientID, "exit_needs_update"},
+		} {
+			var d struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			}
+			require.Equal(t, http.StatusCreated, p.PostJSON("/doors", map[string]any{
+				"name": "door " + tc.want, "entry_client_id": tc.entry, "listen": listen, "sources": []string{"127.0.0.0/8"},
+				"exit_client_id": tc.exit, "target": target,
+			}, &d))
+			assert.Equal(t, tc.want, d.Status)
+			require.Equal(t, http.StatusOK, p.Get("/doors/"+d.ID, &d))
+			assert.Equal(t, tc.want, d.Status)
+		}
+		time.Sleep(time.Second)
+		assert.Zero(t, p.ClientLogged("put_doors"), "the released client got no put_doors")
+		assert.Zero(t, p.ClientLogged("procy-door"), "the released client got no door channel")
+		assert.Equal(t, rejectedBefore, p.ClientLogged("Rejecting stream")+p.ClientLogged("Unsupported protocol"),
+			"the released client rejected no channel")
+		assert.Equal(t, streamsBefore, p.ClientLogged("handling connect stream"), "no channel was read as an address")
+	})
 
 	checkWhatOldDevicesDo(t, p, "")
 
@@ -165,14 +206,33 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	})
 }
 
-// This tree's client against a released server: everything as before; the client has its key, and is never sent
-// procy-connect (the server doesn't know it).
+// This tree's client with [doors] enabled against a released server: everything as before; the client has its key,
+// is never sent procy-connect (the server doesn't know it), doesn't listen for its door, says why once, and opens
+// no door channel.
 func TestNewClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
-	p := pair{helpers.StartPair(t, filepath.Join(old, "rportd"), newClient)}
+	listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+	p := pair{helpers.StartPairWith(t, filepath.Join(old, "rportd"), newClient, helpers.PairOptions{
+		ClientConf: func(p *helpers.Pair) string {
+			return fmt.Sprintf("\n[doors]\n  enabled = true\n  [[doors.entry]]\n    listen = %q\n    target = '127.0.0.1:%d'\n"+
+				"    exit_key = %q\n", listen, p.Echo, personKey)
+		},
+	})}
 
 	checkWhatOldDevicesDo(t, p, oldVersion(t, old))
+
+	t.Run("doors: no listener, one log line, no door channel", func(t *testing.T) {
+		c, err := net.DialTimeout("tcp", listen, time.Second)
+		if err == nil {
+			_ = c.Close()
+		}
+		assert.Error(t, err, "nothing listens on the door's address")
+		assert.Equal(t, 1, p.ClientLogged("Local doors: the server doesn't support them"))
+		assert.Zero(t, p.ClientLogged("procy-door"))
+		b, _ := os.ReadFile(p.ServerLog())
+		assert.NotContains(t, string(b), "procy-door")
+	})
 
 	t.Run("the client has its key, and no procy-connect channel came", func(t *testing.T) {
 		_, err := os.Stat(filepath.Join(p.ClientData, "device.key"))
