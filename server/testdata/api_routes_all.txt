@@ -52,6 +52,11 @@ GET /api/v1/clients/{client_id}/mountpoints
 GET /api/v1/clients/{client_id}/drives
 DELETE /api/v1/clients/{client_id}/drives/{drive_id}
 POST /api/v1/credentials/convert-legacy
+GET /api/v1/doors
+POST /api/v1/doors
+GET /api/v1/doors/{door_id}
+PUT /api/v1/doors/{door_id}
+DELETE /api/v1/doors/{door_id}
 GET /api/v1/client-tags
 GET /api/v1/tunnels
 GET /api/v1/auditlog

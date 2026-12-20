@@ -1,0 +1,102 @@
+type: object
+description: >-
+  A local door: a machine on a LAN connects to `listen` on the entry device, and the connection reaches `target`
+  behind the exit device. Procy servers relay this traffic encrypted and don't see its contents. The hop from the
+  LAN machine to the entry device, and the hop from the exit device to the target, are not encrypted by Procy.
+
+
+  Each door must also be in both devices' own rport.conf (`entry_config` and `exit_config`); the server can't
+  create, redirect or widen a door on its own.
+properties:
+  id:
+    type: string
+  name:
+    type: string
+  entry_client_id:
+    type: string
+  listen:
+    type: string
+    example: 192.0.2.20:11112
+  sources:
+    type: array
+    items:
+      type: string
+    example:
+      - 192.0.2.0/28
+  exit_client_id:
+    type: string
+  target:
+    type: string
+    example: 127.0.0.1:11112
+  enabled:
+    type: boolean
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  status:
+    type: string
+    description: >-
+      The first that applies: the door is off, a device isn't connected, runs an rport without doors, has `[doors]`
+      enabled but can't read its device.key, or its config lacks the door; the entry's address is in use; another
+      error; or the entry listens.
+    enum:
+      - disabled
+      - entry_offline
+      - exit_offline
+      - entry_needs_update
+      - exit_needs_update
+      - entry_no_key
+      - exit_no_key
+      - entry_not_configured
+      - exit_not_configured
+      - address_in_use
+      - error
+      - listening
+  status_detail:
+    type: string
+    description: Which setting, key or address differs, or what went wrong; "" when listening
+  entry_name:
+    type: string
+  exit_name:
+    type: string
+  entry_fingerprint:
+    type: string
+    description: The entry device's key as it reported it ("SHA256:…"); "" when unknown
+  exit_fingerprint:
+    type: string
+    description: The exit device's key as it reported it; "" when unknown
+  entry_config:
+    type: string
+    description: >-
+      TOML to add to the entry device's rport.conf, under `[doors]` with `enabled = true`; the exit's key filled in
+      when known, else `'SHA256:…'` with a comment to run `rport --print-device-key` on the exit device
+    example: "[[doors.entry]]\n  # door CT to PACS, to the exit device pacs-gateway\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = 'SHA256:…'\n  #sources = ['192.0.2.0/28']\n"
+  exit_config:
+    type: string
+    description: TOML to add to the exit device's rport.conf, the entry's key filled in when known
+    example: "[[doors.exit]]\n  # door CT to PACS, from the entry device ct-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
+  open_connections:
+    type: integer
+  today:
+    type: object
+    description: The door's connections since midnight UTC, from the tunnel activity
+    properties:
+      connections:
+        type: integer
+        description: allowed connections
+      denied:
+        type: integer
+        description: refused attempts
+      failed:
+        type: integer
+      bytes:
+        type: integer
+        format: int64
+        description: both ways

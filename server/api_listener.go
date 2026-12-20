@@ -138,6 +138,9 @@ type APIListenerOptions struct {
 	LoginRecorder LoginRecorder
 	// ClientMover, when set (Postgres), serves POST /clients/{id}/move; nil: no such route.
 	ClientMover ClientMover
+	// Doors, with [doors] enabled, gives the doors' status and syncs their entry clients; nil: the status from what
+	// the devices reported only.
+	Doors DoorsService
 }
 
 // apiServices holds the options under the names the handler code uses.
@@ -217,6 +220,8 @@ type APIListener struct {
 	vaultManager  *vault.Manager
 	tokenManager  *authorization.Manager
 	storedTunnels *storedtunnels.Manager
+	// doors serves /doors; nil without [doors] enabled or Repositories.Doors: no routes
+	doors *doorsAPI
 	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
 	credentials *credentials.Service
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
@@ -395,6 +400,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		preferences:            repos.Preferences,
 	}
 	a.initCredentials(repos)
+	a.initDoors(repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {

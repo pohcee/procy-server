@@ -46,7 +46,9 @@ const (
 	ApplicationClientACL        = "client.acl"
 	ApplicationClientAuth       = "client.auth"
 	ApplicationClientCredential = "client.credential" //nolint:gosec
-	ApplicationClientGroup      = "client.group"
+	// ApplicationClientDoor: a local door between two clients (server/doors)
+	ApplicationClientDoor  = "client.door"
+	ApplicationClientGroup = "client.group"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
 	ApplicationClientRemoteSession = "client.remote_session"
 	// ApplicationClientDrive: a folder of a client, opened as a drive on the computer of a user
