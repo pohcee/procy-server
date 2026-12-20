@@ -427,3 +427,87 @@ func TestSessionWithoutResultFailed(t *testing.T) {
 	assert.Equal(t, tunnelactivity.StatusFailed, ended[0].Status)
 	assert.Equal(t, "no_result", ended[0].Reason)
 }
+
+// teeRWC keeps every byte that passes through the server's end of a session.
+type teeRWC struct {
+	io.ReadWriteCloser
+	mu   sync.Mutex
+	seen bytes.Buffer
+}
+
+func (t *teeRWC) Read(p []byte) (int, error) {
+	n, err := t.ReadWriteCloser.Read(p)
+	t.mu.Lock()
+	t.seen.Write(p[:n])
+	t.mu.Unlock()
+	return n, err
+}
+
+func (t *teeRWC) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	t.seen.Write(p)
+	t.mu.Unlock()
+	return t.ReadWriteCloser.Write(p)
+}
+
+// With the real session (share/session) at both ends, the node relays TLS it can't read: the marker passes both ways
+// and is nowhere in what the node carried.
+func TestSessionRealTLSRelaySeesNoContents(t *testing.T) {
+	dir := t.TempDir()
+	deviceKey, err := session.LoadOrCreateKey(dir + "/device.key")
+	require.NoError(t, err)
+	personKey, err := session.LoadOrCreateKey(dir + "/person.key")
+	require.NoError(t, err)
+	req := target(t, func(c net.Conn) { _, _ = io.Copy(c, c) })
+	d := newRecordingDevice(t, func(ch ssh.NewChannel) {
+		var cr session.ChannelRequest
+		if json.Unmarshal(ch.ExtraData(), &cr) != nil {
+			_ = ch.Reject(ssh.ConnectionFailed, "bad")
+			return
+		}
+		raw, reqs, err := ch.Accept()
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		inner, up, err := session.Accept(context.Background(), raw, session.AcceptOptions{
+			Key: deviceKey, ALPN: session.ALPNPerson,
+			Check: func(fp string, h session.Hello) *session.Refused {
+				if fp != cr.PersonKey || h.Target != cr.Target {
+					return &session.Refused{Code: session.CodeWrongKey}
+				}
+				return nil
+			},
+			Dial: func(ctx context.Context, target string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", target)
+			},
+		})
+		res := session.Result{OK: err == nil}
+		b, _ := json.Marshal(res)
+		_, _ = raw.SendRequest(session.ResultRequest, false, b)
+		if err != nil {
+			return
+		}
+		session.Relay(inner, up.(*net.TCPConn))
+	})
+	dev := DeviceConnect{Version: session.Version, DeviceKey: deviceKey.Fingerprint()}
+	s, err := OpenSession(context.Background(), d.conn, dev, sessionRequest(req, personKey.Fingerprint(), true), StreamOptions{})
+	require.NoError(t, err)
+	tee := &teeRWC{ReadWriteCloser: s}
+	conn, err := session.Dial(context.Background(), tee, session.DialOptions{
+		Key: personKey, PeerKey: deviceKey.Fingerprint(), ALPN: session.ALPNPerson,
+		Hello: session.Hello{Target: net.JoinHostPort(req.Host, strconv.Itoa(req.Port))},
+	})
+	require.NoError(t, err)
+	defer conn.Close()
+	msg := bytes.Repeat([]byte(marker), 10000)
+	go func() { _, _ = conn.Write(msg) }()
+	got := make([]byte, len(msg))
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	assert.Equal(t, msg, got)
+	tee.mu.Lock()
+	defer tee.mu.Unlock()
+	assert.Greater(t, tee.seen.Len(), len(msg), "the node carried it")
+	assert.NotContains(t, tee.seen.String(), marker)
+}
