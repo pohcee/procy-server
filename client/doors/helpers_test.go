@@ -265,7 +265,7 @@ type fakeExit struct {
 	entryKeys []string
 	target    string
 	hold      chan struct{} // when set, Check waits for it
-	checked   chan struct{} // closed... signalled when Check is called
+	checked   chan struct{} // gets a value when Check is called
 	hellos    chan session.Hello
 }
 
