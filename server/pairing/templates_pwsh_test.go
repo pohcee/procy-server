@@ -30,8 +30,11 @@ func runPwsh(t *testing.T, files map[string][]byte, script string) string {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o644)) //nolint:gosec // read by the container
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.ps1"), []byte(script), 0o644)) //nolint:gosec // read by the container
-	out, err := exec.Command("docker", "run", "--rm", "-v", dir+":/t:ro", pwshImage, "pwsh", "-NoProfile", "-File", "/t/test.ps1").CombinedOutput()
-	require.NoError(t, err, string(out))
+	cmd := exec.Command("docker", "run", "--rm", "-v", dir+":/t:ro", pwshImage, "pwsh", "-NoProfile", "-File", "/t/test.ps1")
+	var stderr strings.Builder // apart: docker reports there that it downloads the image
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	require.NoError(t, err, string(out)+stderr.String())
 	return string(out)
 }
 

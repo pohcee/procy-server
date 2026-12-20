@@ -77,6 +77,9 @@ func goBuild(t testing.TB, pkg, ldflags string, env ...string) string {
 	dir, err := os.MkdirTemp("", "one-program-build")
 	require.NoError(t, err)
 	out := filepath.Join(dir, filepath.Base(pkg))
+	if runtime.GOOS == "windows" && !strings.Contains(strings.Join(env, " "), "GOOS=") {
+		out += ".exe" // Windows starts no program without it
+	}
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", out, "./"+pkg)
 	cmd.Dir = repoRoot(t)
 	cmd.Env = append(os.Environ(), env...)
