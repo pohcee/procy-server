@@ -208,9 +208,11 @@ func TestAnswerCodes(t *testing.T) {
 		dispatch.ErrClientNotConnected: "device_offline",
 		dispatch.ErrTargetNotAllowed:   "not_allowed",
 		dispatch.ErrTargetUnreachable:  "unreachable",
+
 		errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: "invalid host"}:                           "bad_request",
 		errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: "ERR_CODE_TRANSFER_LIMIT", Message: "cap"}: "transfer_limit",
 		&Refusal{Code: CodeNoAccess, Message: "no"}:                                                            "no_access",
+
 		errors.New("database down"): "server_error",
 	} {
 		b := &fakeBackend{session: func(dispatch.SessionRequest) (*dispatch.Session, error) { return nil, err }}

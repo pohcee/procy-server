@@ -155,6 +155,11 @@ func (d *deviceSSH) openConnect(t *testing.T, data []byte) (ssh.Channel, <-chan 
 	return ch, results, nil
 }
 
+// keepOpen is a channel whose Close leaves it open, as the server's end does until the device's result.
+type keepOpen struct{ ssh.Channel }
+
+func (keepOpen) Close() error { return nil }
+
 func rejection(t *testing.T, err error) ssh.RejectionReason {
 	t.Helper()
 	var oce *ssh.OpenChannelError
@@ -172,7 +177,10 @@ func personKey(t *testing.T) session.Key {
 func result(t *testing.T, results <-chan session.Result) session.Result {
 	t.Helper()
 	select {
-	case r := <-results:
+	case r, ok := <-results:
+		if !ok {
+			t.Fatal("the channel ended without a result")
+		}
 		return r
 	case <-time.After(5 * time.Second):
 		t.Fatal("no result from the device")
@@ -215,7 +223,10 @@ func TestConnectWrongPersonKey(t *testing.T) {
 	data, _ := json.Marshal(channelRequest(target.addr, personKey(t).Fingerprint()))
 	ch, results, err := d.openConnect(t, data)
 	require.NoError(t, err)
-	_, err = session.Dial(context.Background(), ch, session.DialOptions{Key: personKey(t),
+	defer ch.Close()
+	// Dial closes what it was given when it fails; the server keeps the device's channel open until the result has
+	// come, so does this test.
+	_, err = session.Dial(context.Background(), keepOpen{ch}, session.DialOptions{Key: personKey(t),
 		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
 	var refused *session.Refused
 	require.True(t, errors.As(err, &refused), "%v", err)
