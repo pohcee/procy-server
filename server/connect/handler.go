@@ -16,6 +16,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
+	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -68,6 +69,9 @@ type Request struct {
 	ClientID   string
 	ClientName string
 	Session    dispatch.SessionRequest // ConnectionID is made by Serve
+	// RefusesServer: the device said at connect that it refuses connections made by the server ([connections]
+	// accept_from_server = false), so the connection is only ever encrypted to the device.
+	RefusesServer bool
 }
 
 // Options of Serve; zero values are the defaults.
@@ -136,8 +140,26 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	o.Log.Infof("connection %s ended: %s", req.Session.ConnectionID, end)
 }
 
-// open opens the session: plain on a node too old for sessions (unless end to end), never plain with end to end.
+// open opens the session: plain on a node too old for sessions (unless end to end), never plain with end to end or
+// to a device that refuses the server. What a device refuses is a *Refusal with device_refuses.
 func open(ctx context.Context, b Backend, req Request) (*dispatch.Session, error) {
+	if req.RefusesServer {
+		if req.Session.PersonKey == "" { // it could only be plain
+			return nil, DeviceRefusal(req.ClientName, chshare.RefuseServer)
+		}
+		req.Session.EndToEnd = true // also on the device's node
+	}
+	s, err := openSession(ctx, b, req)
+	switch {
+	case errors.Is(err, dispatch.ErrDeviceRefuses):
+		return nil, DeviceRefusal(req.ClientName, clienttunnel.RefusedWhat(err))
+	case req.RefusesServer && (errors.Is(err, dispatch.ErrDeviceOld) || errors.Is(err, dispatch.ErrStreamUnsupported)):
+		return nil, DeviceRefusal(req.ClientName, chshare.RefuseServer)
+	}
+	return s, err
+}
+
+func openSession(ctx context.Context, b Backend, req Request) (*dispatch.Session, error) {
 	s, err := b.OpenSession(ctx, req.ClientID, req.Session)
 	switch {
 	case errors.Is(err, dispatch.ErrStreamUnsupported) && !req.Session.EndToEnd:

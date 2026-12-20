@@ -189,6 +189,7 @@ var OptionsSupportedFields = map[string]map[string]bool{
 		"ip_addresses":             true,
 		"client_configuration":     true,
 		"groups":                   true,
+		"connections":              true,
 	},
 }
 
@@ -925,7 +926,7 @@ func (s *ClientServiceProvider) streamActivity(client *clientdata.Client, req cl
 // when the client said at connect that it can take procy-connect channels. Counted, limited and recorded as
 // OpenStream, as a person's connection.
 func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error) {
-	if err := refuseFor(client, refuseSession); err != nil {
+	if err := refuseSessionFor(client, req); err != nil {
 		return nil, err
 	}
 	conn, version, key := client.GetConnectionWithCapability() // together: what this very connection said
