@@ -53,10 +53,17 @@ func oldVersion(t *testing.T, dir string) string {
 }
 
 // connects says whether a released version has connections step 1 (procy-connect), which came with 0.31.0.
-func connects(version string) bool {
+func connects(version string) bool { return atLeast(version, 31) }
+
+// knowsRefusals says whether a released version knows what a device refuses (connections step 2), which came with
+// 0.32.0: its server then refuses by itself and asks the device nothing.
+func knowsRefusals(version string) bool { return atLeast(version, 32) }
+
+// atLeast says whether version is 0.MINOR or later.
+func atLeast(version string, minMinor int) bool {
 	var major, minor int
 	_, err := fmt.Sscanf(version, "%d.%d.", &major, &minor)
-	return err == nil && (major > 0 || minor >= 31)
+	return err == nil && (major > 0 || minor >= minMinor)
 }
 
 // job runs a command or script and returns its stdout.
@@ -285,6 +292,7 @@ func TestNewRefusingClientWithReleasedServer(t *testing.T) {
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
 	p := pair{helpers.StartPair(t, filepath.Join(old, "rportd"), newClient,
 		"[connections]\n  accept_from_server = false\n  accept_people = false\n")}
+	serverRefuses := knowsRefusals(oldVersion(t, old))
 
 	t.Run("a command", func(t *testing.T) {
 		assert.Contains(t, p.job("/clients/"+p.ClientID+"/commands", map[string]any{"command": "/usr/bin/echo procy-command"}), "procy-command")
@@ -294,13 +302,23 @@ func TestNewRefusingClientWithReleasedServer(t *testing.T) {
 	})
 	t.Run("a tunnel through the API is not allowed by the device", func(t *testing.T) {
 		code := p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+url.QueryEscape("127.0.0.1:"+strconv.Itoa(p.TunnelEcho)), nil, "", nil)
+		if serverRefuses {
+			assert.Equal(t, http.StatusConflict, code)
+			return
+		}
 		assert.NotEqual(t, http.StatusOK, code)
 		assert.Positive(t, p.ClientLogged("not allowed: [connections] accept_from_server = false"))
 	})
-	t.Run("people's connections and plain streams are rejected by the device", func(t *testing.T) {
+	t.Run("people's connections and plain streams are rejected", func(t *testing.T) {
 		var pre map[string]any
-		if p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre) == http.StatusNotFound {
+		code := p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre)
+		if code == http.StatusNotFound {
 			t.Skip("the released server has no connect route")
+		}
+		if serverRefuses {
+			assert.Equal(t, http.StatusForbidden, code)
+			assert.Zero(t, p.ClientLogged("Rejecting a "), "the server asks the device nothing")
+			return
 		}
 		q := "client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward"
 		a := helpers.ReadAnswer(t, p.ConnectWS(q+"&key="+url.QueryEscape(personKey)))
