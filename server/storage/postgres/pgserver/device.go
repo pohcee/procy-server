@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
+	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -134,6 +135,18 @@ func (d deviceTenants) Tenants(ctx context.Context) ([]tenant.ID, error) {
 	return out, nil
 }
 
+// storedClientName reads a client's name from its stored record: a device process knows only the clients that connected
+// to it, and a door's other device may be on another node.
+func storedClientName(store *device.Clients, log *logger.Logger) func(ctx context.Context, id string) string {
+	return func(ctx context.Context, id string) string {
+		c, err := store.Get(ctx, id, log)
+		if err != nil || c == nil {
+			return ""
+		}
+		return c.GetName()
+	}
+}
+
 // deviceNodeOpts fills opts for a node with [storage] role = "device": the device path on the device role's
 // functions, what devices report through the outbox in the data directory, no API listener (the config refuses an
 // [api] address), no vault. The repositories a device process has no use for (library, schedules, notifications,
@@ -168,8 +181,9 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 		return nil, err
 	}
 	log := logger.NewLogger("outbox", cfg.Logging.LogOutput, cfg.Logging.LogLevel)
+	clientStore := &device.Clients{DB: db, Outbox: ob, NodeID: cfg.Cluster.NodeID}
 	opts.Repositories = &chserver.Repositories{
-		Clients:       &device.Clients{DB: db, Outbox: ob, NodeID: cfg.Cluster.NodeID},
+		Clients:       clientStore,
 		StoredTunnels: device.StoredTunnels{DB: db},
 		ClientGroups:  device.ClientGroups{DB: db},
 		Jobs:          device.Jobs{Outbox: ob},
@@ -185,6 +199,15 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 	opts.Repositories.PortUseWriter = device.PortUse{Outbox: ob}
 	// the organizations' public ports setting, through device_public_ports (open while it isn't granted)
 	opts.Repositories.PublicPorts = &pgpublicports.DeviceStore{DB: db, Log: log}
+	if cfg.Doors.Enabled {
+		// the doors, through device_entry_doors and device_door; without the grant this process serves none
+		if ok, err := postgres.DeviceMayServeDoors(ctx, db); err != nil || !ok {
+			log.Infof("warning: [doors] is enabled, but this process serves no doors: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> and restart (%v)",
+				strings.Join(postgres.DoorsDeviceFunctions, ", "), err)
+		} else {
+			opts.Doors = &chserver.DoorsOpts{Devices: pgdoors.NewDeviceStore(db, log), StoredName: storedClientName(clientStore, log)}
+		}
+	}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {
 			log.Infof("warning: tunnel activity waits in the outbox: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> (%v)",

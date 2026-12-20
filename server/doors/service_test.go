@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -92,8 +93,8 @@ type recordingOpener struct {
 	seen *capture
 }
 
-func (o recordingOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
-	rwc, err := o.ExitOpener.OpenExit(ctx, d, req)
+func (o recordingOpener) OpenExit(ctx context.Context, d Door, source netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+	rwc, err := o.ExitOpener.OpenExit(ctx, d, source, req)
 	if err != nil {
 		return nil, err
 	}

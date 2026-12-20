@@ -110,12 +110,38 @@ func newClusterProcess(cfg *chconfig.Config, db *sqlx.DB, coord cluster.Coordina
 		return nil, err
 	}
 	p.auth = auth
+	client := peer.NewClient(auth)
 	if cfg.Storage.Role != chconfig.StorageRoleDevice {
-		p.dispatcher = peer.NewDispatcher(registry, peer.NewClient(auth), cfg.Cluster.NodeID, p.log.Fork("dispatch"))
+		p.dispatcher = peer.NewDispatcher(registry, client, cfg.Cluster.NodeID, p.log.Fork("dispatch"))
 		opts.Dispatcher = p.dispatcher
 	}
 	opts.TunnelHostInTunnels = hasListener
+	p.addDoors(db, opts, client)
 	return p, nil
+}
+
+// addDoors lets the doors service of opts reach the other nodes, with [doors] enabled: the exit clients connected to
+// them from a process with a client listener, the nodes of the entry clients from one that serves the API. A device
+// process has opts.Doors only when its role may read the doors.
+func (p *clusterProcess) addDoors(db *sqlx.DB, opts *chserver.ServerOpts, client *peer.Client) {
+	device := p.cfg.Storage.Role == chconfig.StorageRoleDevice
+	if !p.cfg.Doors.Enabled || (device && opts.Doors == nil) {
+		return
+	}
+	if opts.Doors == nil {
+		opts.Doors = &chserver.DoorsOpts{}
+	}
+	node := p.cfg.Cluster.NodeID
+	if !device {
+		opts.Doors.Cluster = peer.NewDoorsCluster(p.registry, client, node, p.log.Fork("doors"))
+	}
+	switch p.cfg.Storage.Role {
+	case chconfig.StorageRoleDevice:
+		opts.Doors.Remote = peer.NewDoorOpener(clientsessions.NewDeviceLocator(db), client, node)
+	case chconfig.StorageRoleAPI: // no entry clients here
+	default:
+		opts.Doors.Remote = peer.NewDoorOpener(p.registry, client, node)
+	}
 }
 
 func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
@@ -143,6 +169,7 @@ func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
 			UploadDir:    filepath.Join(p.cfg.GetUploadDir(), "peer"),
 			// the api process applied [api] max_filepush_size already; the same bound here
 			MaxUploadBytes: p.cfg.API.MaxFilePushSize,
+			Doors:          b.Doors,
 			Log:            p.log.Fork("listener"),
 		})
 		if err != nil {

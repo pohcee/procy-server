@@ -134,8 +134,8 @@ func (a *Auth) verify(cs tls.ConnectionState, usage x509.ExtKeyUsage) (Identity,
 // errForbidden is returned by authorize for a caller that is authenticated but may not make the call.
 var errForbidden = errors.New("forbidden")
 
-// authorize checks that the caller of a peer call holds role.
-func (a *Auth) authorize(r *http.Request, role Role) error {
+// authorize checks that the caller of a peer call holds one of roles.
+func (a *Auth) authorize(r *http.Request, roles ...Role) error {
 	if a.certs == nil {
 		h := r.Header.Get("Authorization")
 		got, ok := strings.CutPrefix(h, "Bearer ")
@@ -151,10 +151,12 @@ func (a *Auth) authorize(r *http.Request, role Role) error {
 	if err != nil {
 		return err
 	}
-	if !id.Roles[role] {
-		return fmt.Errorf("%w: certificate of node %q has no %q role", errForbidden, id.NodeID, role)
+	for _, role := range roles {
+		if id.Roles[role] {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("%w: certificate of node %q has no %q role", errForbidden, id.NodeID, roles)
 }
 
 func (a *Auth) addSecret(req *http.Request) {

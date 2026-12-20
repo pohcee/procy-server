@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -139,9 +140,10 @@ type Forgetter interface {
 }
 
 // ExitOpener reaches the exit client of a door: the local one in 3a, the peer one in 3b. Errors: ErrExitOffline,
-// ErrExitOld, ErrRefused. It sends nothing to a client with DoorsVersion 0.
+// ErrExitOld, ErrRefused. It sends nothing to a client with DoorsVersion 0. ctx bounds the opening, not the stream.
+// source is the LAN machine, which the exit's node checks again; the exit client isn't told.
 type ExitOpener interface {
-	OpenExit(ctx context.Context, d Door, req sharedoors.ExitOpen) (io.ReadWriteCloser, error)
+	OpenExit(ctx context.Context, d Door, source netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error)
 }
 
 // Limits are [doors] of rportd.conf.

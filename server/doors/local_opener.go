@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 
 	"golang.org/x/crypto/ssh"
 
@@ -13,7 +14,7 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// LocalOpener reaches exit clients connected to this server (one server, phase 3a). It opens a channel only to a
+// LocalOpener reaches exit clients connected to this server (all of them on one server; in a cluster, see NodeOpener). It opens a channel only to a
 // live client that said on its connection that it takes doors; to any other it sends nothing.
 type LocalOpener struct {
 	Clients LiveClients
@@ -22,7 +23,7 @@ type LocalOpener struct {
 var _ ExitOpener = (*LocalOpener)(nil)
 
 // OpenExit opens a ChannelExit channel with req to d's exit client.
-func (o *LocalOpener) OpenExit(ctx context.Context, d Door, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+func (o *LocalOpener) OpenExit(ctx context.Context, d Door, _ netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
 	if d.TenantID != "" {
 		ctx = tenant.WithID(ctx, d.TenantID)
 	}

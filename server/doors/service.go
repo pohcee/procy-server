@@ -73,9 +73,12 @@ type ServiceOptions struct {
 	Devices DeviceStore
 	// Clients finds the live clients; required.
 	Clients LiveClients
+	// StoredName, when set, reads the name of a client that Clients doesn't know (a device process knows only the
+	// clients that connected to it); "": unknown.
+	StoredName func(ctx context.Context, id string) string
 	// Cluster, when set, reaches the other nodes for Changed and the status (an API process in a cluster).
 	Cluster Cluster
-	// Opener reaches the exit clients; nil: the local one, through Clients.
+	// Opener reaches the exit clients; nil: the local one, through Clients. In a cluster, a NodeOpener.
 	Opener   ExitOpener
 	Meter    *metering.Meter          // nil: not metered
 	Activity *tunnelactivity.Recorder // nil: not recorded
@@ -93,10 +96,12 @@ type Service struct {
 
 	mu      sync.Mutex
 	open    map[doorKey]map[*doorConn]struct{}
+	served  map[doorKey]map[*doorConn]struct{} // the streams to exit clients here, for entries on other nodes
 	limits  map[doorKey]*rateLimiter
 	replies map[clientKey]map[string]sharedoors.Status // the last put_doors reply of each entry client
 	entries map[doorKey]string                         // the entry client each door was last synced to
 	synced  map[clientKey]struct{}                     // the entry clients the timer syncs
+	names   map[clientKey]clientNameRead               // what ServiceOptions.StoredName answered
 
 	// one sync of a client at a time: a client's lock is kept only while it is held or waited for
 	locksMu sync.Mutex
@@ -149,6 +154,12 @@ type doorConn struct {
 	end                             func()
 }
 
+// allowedBy reports whether d, as stored now (nil: gone), still allows the connection.
+func (c *doorConn) allowedBy(d *Door) bool {
+	return d != nil && d.Enabled && c.entryID == d.EntryClientID && c.exitID == d.ExitClientID &&
+		c.listen == d.Listen && c.target == d.Target && sourceAllowed(d.Sources, c.source)
+}
+
 // NewService returns the service of the options.
 func NewService(o ServiceOptions) (*Service, error) {
 	if o.Clients == nil {
@@ -171,6 +182,8 @@ func NewService(o ServiceOptions) (*Service, error) {
 		opts:    o,
 		log:     o.Log,
 		open:    map[doorKey]map[*doorConn]struct{}{},
+		served:  map[doorKey]map[*doorConn]struct{}{},
+		names:   map[clientKey]clientNameRead{},
 		limits:  map[doorKey]*rateLimiter{},
 		replies: map[clientKey]map[string]sharedoors.Status{},
 		entries: map[doorKey]string{},
@@ -275,12 +288,44 @@ func (s *Service) activity(ctx context.Context, tid tenant.ID, d *Door) *tunnela
 func (s *Service) clientName(ctx context.Context, id string) string {
 	c, err := s.opts.Clients.GetByID(ctx, id)
 	if err != nil || c == nil {
-		return id
+		return s.storedName(ctx, id)
 	}
 	if n := c.GetName(); n != "" {
 		return n
 	}
 	return id
+}
+
+// clientNameRead is a name read with ServiceOptions.StoredName, kept for SyncEvery.
+type clientNameRead struct {
+	name string
+	at   time.Time
+}
+
+func (s *Service) storedName(ctx context.Context, id string) string {
+	if s.opts.StoredName == nil {
+		return id
+	}
+	ctx, tid := tenantContext(ctx)
+	ck := clientKey{tid, id}
+	s.mu.Lock()
+	n, ok := s.names[ck]
+	s.mu.Unlock()
+	if !ok || time.Since(n.at) > SyncEvery {
+		n = clientNameRead{s.opts.StoredName(ctx, id), time.Now()}
+		s.mu.Lock()
+		for k, old := range s.names {
+			if time.Since(old.at) > SyncEvery {
+				delete(s.names, k)
+			}
+		}
+		s.names[ck] = n
+		s.mu.Unlock()
+	}
+	if n.name == "" {
+		return id
+	}
+	return n.name
 }
 
 // HandleEntryChannel handles a ChannelEntry channel of the authenticated client entry; runs in its own goroutine.
@@ -352,7 +397,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		case <-setup.Done():
 		}
 	}()
-	exit, err := s.opts.Opener.OpenExit(setup, *d, sharedoors.ExitOpen{
+	exit, err := s.opts.Opener.OpenExit(setup, *d, source, sharedoors.ExitOpen{
 		V: sharedoors.Version, DoorID: d.ID, EntryName: entry.GetName(), ConnectionID: key,
 	})
 	if err != nil {
@@ -474,12 +519,42 @@ func (s *Service) release(dk doorKey, c *doorConn) {
 	}
 }
 
+// detailNotAsked is the detail of a door whose entry is connected to a node that gave no answer.
+const detailNotAsked = "the server couldn't ask the node of the entry device"
+
 // Status is d's status as the API shows it (in the tenant of ctx): from what both devices reported, the entry's
 // last answer to put_doors and the open connections.
 func (s *Service) Status(ctx context.Context, d Door) StatusView {
+	return s.Statuses(ctx, []Door{d})[0]
+}
+
+// Statuses is the Status of each door of list, in order. What other nodes know of the doors is asked once for all.
+func (s *Service) Statuses(ctx context.Context, list []Door) []StatusView {
 	ctx, tid := tenantContext(ctx)
-	if d.TenantID == "" {
-		d.TenantID = tid
+	states := map[string]EntryState{}
+	live := map[string]bool{}
+	doors := make([]Door, len(list))
+	var away []Door
+	for i, d := range list {
+		if d.TenantID == "" {
+			d.TenantID = tid
+		}
+		doors[i] = d
+		here, asked := live[d.EntryClientID]
+		if !asked {
+			here = liveHere(ctx, s.opts.Clients, d.EntryClientID)
+			live[d.EntryClientID] = here
+		}
+		if here {
+			states[d.ID] = EntryState{Reply: s.Reply(d), Open: s.Open(d)}
+		} else {
+			away = append(away, d)
+		}
+	}
+	if len(away) > 0 && s.opts.Cluster != nil {
+		for id, st := range s.opts.Cluster.EntryStates(ctx, away) {
+			states[id] = st
+		}
 	}
 	view := func(id string) ClientView {
 		c, err := s.opts.Clients.GetByID(ctx, id)
@@ -488,7 +563,15 @@ func (s *Service) Status(ctx context.Context, d Door) StatusView {
 		}
 		return ClientViewOf(c)
 	}
-	return ComputeStatus(d, view(d.EntryClientID), view(d.ExitClientID), s.Reply(d), s.Open(d))
+	out := make([]StatusView, len(doors))
+	for i, d := range doors {
+		st, known := states[d.ID]
+		out[i] = ComputeStatus(d, view(d.EntryClientID), view(d.ExitClientID), st.Reply, st.Open)
+		if !known && out[i].Status == StatusError { // only the entry's answer was missing
+			out[i].Detail = detailNotAsked
+		}
+	}
+	return out
 }
 
 // Open is the number of open connections through d on this node.
@@ -761,10 +844,39 @@ func (s *Service) Reply(d Door) *sharedoors.Status {
 
 // Changed syncs the entry client of doorID (and the one it had before) and ends the connections the door no longer
 // allows: all of them when it is off or gone, or its entry, listen address, exit or target changed; those of the
-// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx.
+// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx. In a cluster, the other
+// nodes are told at the same time.
 func (s *Service) Changed(ctx context.Context, doorID string) {
+	if s.opts.Cluster != nil {
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			tctx, _ := tenantContext(ctx)
+			s.opts.Cluster.Changed(tctx, doorID)
+		}()
+		defer func() { <-told }()
+	}
+	s.ChangedHere(ctx, doorID)
+}
+
+// ChangedHere is Changed on this node only.
+func (s *Service) ChangedHere(ctx context.Context, doorID string) {
+	ctx, _ = tenantContext(ctx)
+	for id := range s.recheck(ctx, doorID) {
+		s.Sync(ctx, id)
+	}
+}
+
+// Recheck reads the door again and ends the connections here that it no longer allows. It waits for no client.
+func (s *Service) Recheck(ctx context.Context, doorID string) { s.recheck(ctx, doorID) }
+
+// recheck is Recheck; it returns the entry clients that must get their doors again.
+func (s *Service) recheck(ctx context.Context, doorID string) map[string]struct{} {
 	ctx, tid := tenantContext(ctx)
 	dk := doorKey{tid, doorID}
+	if f, ok := s.opts.Devices.(Forgetter); ok {
+		f.Forget(tid, doorID)
+	}
 	var d *Door
 	var err error
 	if s.opts.Store != nil {
@@ -774,34 +886,36 @@ func (s *Service) Changed(ctx context.Context, doorID string) {
 	}
 	if err != nil {
 		s.log.Errorf("door %s: reading it failed: %v", doorID, err)
-		return
+		return nil
 	}
 	entries := map[string]struct{}{}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if prev, ok := s.entries[dk]; ok {
 		entries[prev] = struct{}{}
 	}
-	for c := range s.open[dk] {
-		entries[c.entryID] = struct{}{}
-		if d == nil || !d.Enabled || c.entryID != d.EntryClientID || c.exitID != d.ExitClientID ||
-			c.listen != d.Listen || c.target != d.Target || !sourceAllowed(d.Sources, c.source) {
-			c.end()
+	for _, conns := range []map[*doorConn]struct{}{s.open[dk], s.served[dk]} {
+		for c := range conns {
+			entries[c.entryID] = struct{}{}
+			if !c.allowedBy(d) {
+				c.end()
+			}
 		}
 	}
 	if d == nil {
 		delete(s.entries, dk)
 		delete(s.limits, dk)
+		return entries
 	}
-	s.mu.Unlock()
-	if d != nil {
-		entries[d.EntryClientID] = struct{}{}
+	if s.entries[dk] != d.EntryClientID {
+		delete(s.entries, dk) // set again by the new entry's sync, if it is here
 	}
-	for id := range entries {
-		s.Sync(ctx, id)
-	}
+	entries[d.EntryClientID] = struct{}{}
+	return entries
 }
 
-// Run syncs every entry client that takes doors every SyncEvery, until ctx is done.
+// Run syncs every entry client that takes doors every SyncEvery, until ctx is done, and ends the connections that
+// their doors no longer allow: what a change that didn't reach this node left.
 func (s *Service) Run(ctx context.Context) {
 	tick := s.tick
 	if tick == nil {
@@ -820,7 +934,17 @@ func (s *Service) Run(ctx context.Context) {
 		for ck := range s.synced {
 			clients = append(clients, ck)
 		}
+		used := map[doorKey]struct{}{}
+		for dk := range s.open {
+			used[dk] = struct{}{}
+		}
+		for dk := range s.served {
+			used[dk] = struct{}{}
+		}
 		s.mu.Unlock()
+		for dk := range used {
+			s.recheck(tenant.WithID(ctx, dk.tid), dk.id)
+		}
 		for _, ck := range clients {
 			s.Sync(tenant.WithID(ctx, ck.tid), ck.id)
 		}

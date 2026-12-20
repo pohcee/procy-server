@@ -27,11 +27,19 @@ import (
 type fakeDoorsService struct {
 	mu      sync.Mutex
 	changed []string
+	asked   int
 	gate    chan struct{}
 }
 
-func (f *fakeDoorsService) Status(_ context.Context, d doors.Door) doors.StatusView {
-	return doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2}
+func (f *fakeDoorsService) Statuses(_ context.Context, list []doors.Door) []doors.StatusView {
+	f.mu.Lock()
+	f.asked++
+	f.mu.Unlock()
+	out := []doors.StatusView{}
+	for _, d := range list {
+		out = append(out, doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2})
+	}
+	return out
 }
 
 func (f *fakeDoorsService) Changed(ctx context.Context, doorID string) {
