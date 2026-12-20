@@ -6,21 +6,18 @@ package doors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
-	"golang.org/x/crypto/ssh"
-
-	"github.com/pohcee/procy-server/server/clients/clientdata"
-	"github.com/pohcee/procy-server/server/metering"
-	"github.com/pohcee/procy-server/server/tunnelactivity"
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
-	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
-
-// errNotBuilt is what the contract's stubs return until their tasks build them.
-var errNotBuilt = errors.New("not built yet")
 
 // Door is a door of an organization: connections to Listen on the entry client reach Target behind the exit client.
 type Door struct {
@@ -39,12 +36,74 @@ type Door struct {
 	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
 }
 
-// Validate normalizes d and checks it: an *errors.APIError (server/api/errors) with status 400 naming the field;
-// the same client as entry and exit is refused.
-//
-// Contract stub: task B1.
+// MaxNameLength is the most characters of a door's name.
+const MaxNameLength = 100
+
+// Validate normalizes d and checks it: an errors.APIError (server/api/errors) with status 400 whose message starts
+// with the field's JSON name; the same client as entry and exit is refused. The ID and the times aren't checked.
 func (d *Door) Validate() error {
-	return errNotBuilt
+	d.Name = strings.TrimSpace(d.Name)
+	if d.Name == "" || utf8.RuneCountInString(d.Name) > MaxNameLength {
+		return invalid("name", "1 to %d characters", MaxNameLength)
+	}
+	if d.EntryClientID == "" {
+		return invalid("entry_client_id", "required")
+	}
+	if d.ExitClientID == "" {
+		return invalid("exit_client_id", "required")
+	}
+	if d.ExitClientID == d.EntryClientID {
+		return invalid("exit_client_id", "the exit must be another device than the entry")
+	}
+	var err error
+	if d.Listen, err = NormalizeAddress(d.Listen); err != nil {
+		return invalid("listen", "%v", err)
+	}
+	if a, _ := sharedoors.ParseAddress(d.Listen); a.Host != "" {
+		if _, ok := a.IP(); !ok {
+			return invalid("listen", "%q: the entry listens on one of its own IP addresses, not a name", d.Listen)
+		}
+	}
+	if d.Target, err = NormalizeAddress(d.Target); err != nil {
+		return invalid("target", "%v", err)
+	}
+	if d.Sources, err = NormalizeSources(d.Sources); err != nil {
+		return invalid("sources", "%v", err)
+	}
+	return nil
+}
+
+func invalid(field, format string, args ...any) error {
+	return errors2.APIError{Message: field + ": " + fmt.Sprintf(format, args...), HTTPStatus: http.StatusBadRequest,
+		ErrCode: "invalid_door"}
+}
+
+// NormalizeAddress returns s in the normal form of share/doors.Address (ParseAddress, which the entry and exit
+// clients use): one host and one port, IPv6 in brackets, IPs in netip form (::ffff:a.b.c.d is a.b.c.d), names in
+// lower case; no port 0, no CIDR, no empty host, no zone.
+func NormalizeAddress(s string) (string, error) {
+	a, err := sharedoors.ParseAddress(s)
+	if err != nil {
+		return "", err
+	}
+	return a.String(), nil
+}
+
+// NormalizeSources returns the allowed sources in the normal form of share/doors.ParseSources: at least one; each an
+// address (a /32 or /128) or a CIDR, masked, IPv4-mapped addresses as IPv4; duplicates dropped. 0.0.0.0/0, ::/0 and
+// names are refused.
+func NormalizeSources(in []string) ([]string, error) {
+	p, err := sharedoors.ParseSources(in)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(p))
+	for _, t := range sharedoors.SourceStrings(p) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // Errors of the stores and the openers.
@@ -88,61 +147,9 @@ type Limits struct {
 	SetupTimeout   time.Duration // from accept to connected; 30 s
 }
 
-// ServiceOptions are what a Service needs.
-type ServiceOptions struct {
-	Store    Store
-	Devices  DeviceStore
-	Opener   ExitOpener
-	Meter    *metering.Meter          // nil: not metered
-	Activity *tunnelactivity.Recorder // nil: not recorded
-	Limits   Limits
-	Log      *logger.Logger
-}
-
 // StatusView is a door's status as the API shows it (task B2 computes it).
 type StatusView struct {
 	Status, Detail          string
 	EntryConfig, ExitConfig string
 	Open                    int
-}
-
-// Service relays doors' connections and keeps entry clients in sync with their doors.
-type Service struct {
-	// task C2: the options' store, opener, meter, activity, limits and log
-}
-
-// NewService returns the service of the options.
-//
-// Contract stub: task C2.
-func NewService(_ ServiceOptions) (*Service, error) {
-	return nil, errNotBuilt
-}
-
-// HandleEntryChannel handles a ChannelEntry channel of the authenticated client entry; runs in its own goroutine.
-//
-// Contract stub: rejects every channel until task C2.
-func (s *Service) HandleEntryChannel(_ *clientdata.Client, ch ssh.NewChannel) {
-	_ = ch.Reject(ssh.UnknownChannelType, "doors are not built yet")
-}
-
-// HandleDenials records the connections that entry refused (DenialsType).
-//
-// Contract stub: task C2.
-func (s *Service) HandleDenials(_ *clientdata.Client, _ sharedoors.Denials) {}
-
-// Sync sends put_doors to the live entry client clientID and keeps its reply.
-//
-// Contract stub: task C2.
-func (s *Service) Sync(_ context.Context, _ string) {}
-
-// Changed syncs the entry client of doorID and ends the connections the door no longer allows.
-//
-// Contract stub: task C2.
-func (s *Service) Changed(_ context.Context, _ string) {}
-
-// Status is d's status as the API shows it.
-//
-// Contract stub: task B2.
-func (s *Service) Status(_ context.Context, _ Door) StatusView {
-	return StatusView{}
 }

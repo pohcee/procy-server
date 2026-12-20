@@ -1,0 +1,322 @@
+package doors
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/pohcee/procy-server/share/clientconfig"
+	"github.com/pohcee/procy-server/share/doors"
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/session"
+)
+
+// Conn is the client's SSH connection to the server, as the manager uses it.
+type Conn interface {
+	OpenChannel(name string, data []byte) (ssh.Channel, <-chan *ssh.Request, error)
+	SendRequest(name string, wantReply bool, payload []byte) (bool, []byte, error)
+}
+
+// ErrNotReady is the answer to a put_doors on a connection whose server didn't say DoorsVersion >= 1, or that isn't
+// the current one.
+var ErrNotReady = errors.New("local doors aren't ready on this connection")
+
+// setupTimeout is from accept to connected, on the entry and on the exit.
+const setupTimeout = 30 * time.Second
+
+// Timings; tests shorten them.
+var (
+	exitDialTimeout = 10 * time.Second // the exit's dial of its target
+	denialsEvery    = 60 * time.Second
+)
+
+// maxDenialKeys caps the refused connections counted one by one (door, source, minute) between two sends; the rest
+// are counted together in the overflow.
+const maxDenialKeys = 1024
+
+// keepAlive is the TCP keepalive on both plain ends: the LAN connection on the entry, the target's on the exit.
+const keepAlive = 60 * time.Second
+
+// entryConf is a [[doors.entry]], normalized.
+type entryConf struct {
+	listen  doors.Address
+	target  doors.Address
+	exitKey string
+	sources []netip.Prefix // nil: only the server's list applies
+}
+
+// exitConf is a [[doors.exit]], normalized.
+type exitConf struct {
+	target doors.Address
+	keys   map[string]bool
+}
+
+// Manager is a client's doors: the entry's listeners for the current connection, and the exit's channels. Put,
+// Connected and Disconnected are serialized; a Disconnected of a connection that is no longer the current one
+// changes nothing.
+type Manager struct {
+	log     *logger.Logger
+	key     session.Key
+	entries map[string]entryConf // by normalized listen address
+	exits   map[string]exitConf  // by normalized target
+	now     func() time.Time
+	setup   time.Duration // setupTimeout; tests shorten it before the first connection
+
+	mu          sync.Mutex
+	conn        Conn                 // the current connection; nil when there is none
+	gone        Conn                 // the last connection that ended: a late Connected of it is ignored
+	ready       bool                 // the current connection's server has doors
+	oldLogged   bool                 // the "server has no doors" line was logged for the current run of such servers
+	listeners   map[string]*listener // by normalized listen address
+	denials     map[denialKey]int    // at most maxDenialKeys
+	overflow    int                  // the refused connections counted beyond maxDenialKeys
+	stopDenials chan struct{}
+}
+
+type denialKey struct {
+	door, source string
+	minute       time.Time
+}
+
+// NewManager reads cfg, which ParseAndValidate already checked. key may be zero (device.key can't be used): then
+// nothing listens, every door's state is no_key and exit channels are refused.
+func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger) (*Manager, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	m := &Manager{
+		log:       l,
+		key:       key,
+		entries:   map[string]entryConf{},
+		exits:     map[string]exitConf{},
+		now:       time.Now,
+		setup:     setupTimeout,
+		listeners: map[string]*listener{},
+		denials:   map[denialKey]int{},
+	}
+	for _, e := range cfg.Entry {
+		listen, _ := doors.ParseAddress(e.Listen)
+		target, _ := doors.ParseAddress(e.Target)
+		ec := entryConf{listen: listen, target: target, exitKey: e.ExitKey}
+		if e.Sources != nil {
+			ec.sources, _ = doors.ParseSources(e.Sources)
+		}
+		m.entries[listen.String()] = ec
+	}
+	for _, x := range cfg.Exit {
+		target, _ := doors.ParseAddress(x.Target)
+		xc := exitConf{target: target, keys: map[string]bool{}}
+		for _, k := range x.EntryKeys {
+			xc.keys[k] = true
+		}
+		m.exits[target.String()] = xc
+	}
+	return m, nil
+}
+
+// Connected starts a new connection to a server. Listeners of an earlier connection stop. With serverDoorsVersion
+// 0 nothing listens, and that is logged once for a run of such servers.
+func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if conn == nil || conn == m.gone {
+		return
+	}
+	m.stopAllLocked()
+	m.conn = conn
+	m.ready = serverDoorsVersion >= doors.Version
+	if !m.ready {
+		if !m.oldLogged {
+			m.log.Infof("Local doors: the server doesn't support them, so this client doesn't listen for any. " +
+				"Everything else works as before.")
+			m.oldLogged = true
+		}
+		return
+	}
+	m.oldLogged = false
+	stop := make(chan struct{})
+	m.stopDenials = stop
+	go m.denialsLoop(conn, stop)
+}
+
+// Disconnected ends conn: nothing listens until the next Connected and Put. The denials counted so far are sent if
+// conn can still take them. A conn that isn't the current one changes nothing.
+func (m *Manager) Disconnected(conn Conn) {
+	m.mu.Lock()
+	if conn == nil || m.conn != conn {
+		m.mu.Unlock()
+		return
+	}
+	ready := m.ready
+	m.stopAllLocked()
+	m.conn = nil
+	m.gone = conn
+	m.ready = false
+	m.mu.Unlock()
+	if ready {
+		m.sendDenials(conn)
+	}
+}
+
+// stopAllLocked stops every listener and its connections, and the denials loop.
+func (m *Manager) stopAllLocked() {
+	for k, l := range m.listeners {
+		l.stop()
+		delete(m.listeners, k)
+	}
+	if m.stopDenials != nil {
+		close(m.stopDenials)
+		m.stopDenials = nil
+	}
+}
+
+// Put is PutOn for the current connection.
+func (m *Manager) Put(req doors.Put) doors.PutReply {
+	m.mu.Lock()
+	conn := m.conn
+	m.mu.Unlock()
+	reply, err := m.PutOn(conn, req)
+	if err != nil {
+		return doors.PutReply{}
+	}
+	return reply
+}
+
+// PutOn takes the full list of the entry's doors from the server of conn: it starts, changes and stops listeners,
+// and answers the state of each door. A door is used only when its listen address and target equal those of an
+// entry of this client's config, after normalization. ErrNotReady when conn isn't current or its server has no
+// doors.
+func (m *Manager) PutOn(conn Conn, req doors.Put) (doors.PutReply, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if conn == nil || conn != m.conn || !m.ready {
+		return doors.PutReply{}, ErrNotReady
+	}
+	reply := doors.PutReply{Doors: make([]doors.Status, 0, len(req.Doors))}
+	keep := map[string]bool{}
+	for _, d := range req.Doors {
+		st := m.putOneLocked(conn, d, keep)
+		reply.Doors = append(reply.Doors, st)
+		if st.State != doors.StateListening {
+			m.log.Errorf("Local door %q (%s): %s: %s", d.Name, d.ID, st.State, st.Detail)
+		}
+	}
+	for k, l := range m.listeners {
+		if !keep[k] {
+			l.stop()
+			delete(m.listeners, k)
+			m.log.Infof("Local door %s: stopped listening on %s", l.def().ID, k)
+		}
+	}
+	return reply, nil
+}
+
+// putOneLocked checks d against the config and listens for it; keep collects the addresses in use.
+func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bool) doors.Status {
+	st := doors.Status{ID: d.ID}
+	fail := func(state, format string, args ...any) doors.Status {
+		st.State, st.Detail = state, fmt.Sprintf(format, args...)
+		return st
+	}
+	if m.key.Fingerprint() == "" {
+		return fail(doors.StateNoKey, "this device's key (device.key) can't be used; see the client's log")
+	}
+	listen, err := doors.ParseAddress(d.Listen)
+	if err != nil {
+		return fail(doors.StateNotConfigured, "listen %q isn't an address: %v", d.Listen, err)
+	}
+	ec, ok := m.entries[listen.String()]
+	if !ok {
+		return fail(doors.StateNotConfigured, "listen %s isn't in this client's config", listen)
+	}
+	target, err := doors.ParseAddress(d.Target)
+	if err != nil || target != ec.target {
+		return fail(doors.StateNotConfigured, "target %s differs from this client's config for listen %s (%s)",
+			d.Target, listen, ec.target)
+	}
+	sources, err := doors.ParseSources(d.Sources)
+	if err != nil {
+		return fail(doors.StateError, "sources: %v", err)
+	}
+	if keep[listen.String()] {
+		return fail(doors.StateError, "another door of this list listens on %s", listen)
+	}
+	def := activeDoor{Definition: d, sources: sources}
+	if l, ok := m.listeners[listen.String()]; ok && l.conn == conn {
+		l.update(def)
+		keep[listen.String()] = true
+		st.State = doors.StateListening
+		return st
+	}
+	l, err := m.listen(conn, ec, def)
+	if err != nil {
+		if addrInUse(err) {
+			return fail(doors.StateAddressInUse, "%s is in use by another program", listen)
+		}
+		return fail(doors.StateError, "can't listen on %s: %v", listen, err)
+	}
+	m.listeners[listen.String()] = l
+	keep[listen.String()] = true
+	m.log.Infof("Local door %q (%s): listening on %s for %s via %s", d.Name, d.ID, listen, ec.target, d.ExitName)
+	st.State = doors.StateListening
+	return st
+}
+
+// deny counts a refused connection.
+func (m *Manager) deny(doorID string, src netip.Addr) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := denialKey{door: doorID, source: src.String(), minute: m.now().UTC().Truncate(time.Minute)}
+	if _, ok := m.denials[k]; ok || len(m.denials) < maxDenialKeys {
+		m.denials[k]++
+		return
+	}
+	m.overflow++
+}
+
+func (m *Manager) denialsLoop(conn Conn, stop <-chan struct{}) {
+	t := time.NewTicker(denialsEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			m.sendDenials(conn)
+		}
+	}
+}
+
+// sendDenials sends what was counted since the last time, at most doors.MaxDenials items; the rest, and the overflow
+// of the counting, are counted in a last item with DoorID and SourceIP "".
+func (m *Manager) sendDenials(conn Conn) {
+	m.mu.Lock()
+	if len(m.denials) == 0 && m.overflow == 0 {
+		m.mu.Unlock()
+		return
+	}
+	var msg doors.Denials
+	for k, n := range m.denials {
+		msg.Items = append(msg.Items, doors.Denial{DoorID: k.door, SourceIP: k.source, Minute: k.minute, Attempts: n})
+	}
+	if m.overflow > 0 || len(msg.Items) > doors.MaxDenials {
+		cut := min(len(msg.Items), doors.MaxDenials-1)
+		rest := doors.Denial{Minute: m.now().UTC().Truncate(time.Minute), Attempts: m.overflow}
+		for _, d := range msg.Items[cut:] {
+			rest.Attempts += d.Attempts
+		}
+		msg.Items = append(msg.Items[:cut], rest)
+	}
+	m.denials = map[denialKey]int{}
+	m.overflow = 0
+	m.mu.Unlock()
+	payload, _ := json.Marshal(msg)
+	if _, _, err := conn.SendRequest(doors.DenialsType, false, payload); err != nil {
+		m.log.Debugf("Local doors: could not send %d refused connections: %v", len(msg.Items), err)
+	}
+}

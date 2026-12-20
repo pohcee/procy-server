@@ -30,3 +30,20 @@ func TestStoredClientConnectFields(t *testing.T) {
 	assert.Equal(t, 1, got.ConnectVersion)
 	assert.Equal(t, updated.DeviceKey, got.DeviceKey)
 }
+
+// DoorsVersion is kept with the client and omitted when 0, so a client without doors is stored as before.
+func TestStoredClientDoorsVersion(t *testing.T) {
+	old := New(t).ID("c1").Logger(testLog).Build()
+	s, err := EncodeStoredClient(old)
+	require.NoError(t, err)
+	assert.NotContains(t, s.Details, "doors_version")
+
+	updated := New(t).ID("c2").Logger(testLog).Build()
+	updated.DoorsVersion = 1
+	s, err = EncodeStoredClient(updated)
+	require.NoError(t, err)
+	assert.Contains(t, s.Details, `"doors_version":1`)
+	got, err := DecodeStoredClient(s, testLog)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.DoorsVersion)
+}

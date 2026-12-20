@@ -462,3 +462,18 @@ func (t *Tunnel) Drop() {
 		t.r.dropped.Add(1)
 	}
 }
+
+// Denied records attempts from ip that a client already counted for one minute (a door's entry client sends them
+// grouped, share/doors.Denials): one row, not grouped further. Nothing is recorded without a source or attempts.
+func (t *Tunnel) Denied(ip net.IP, minute time.Time, attempts int, reason string) {
+	if t == nil || ip == nil || attempts <= 0 {
+		return
+	}
+	c := t.connection(ip, 0, StatusDenied)
+	c.StartedAt = minute.UTC()
+	end := c.StartedAt.Add(DenyWindow)
+	c.EndedAt = &end
+	c.Attempts = attempts
+	c.Reason = clip(reason)
+	t.r.put(c)
+}

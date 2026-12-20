@@ -54,7 +54,27 @@ whose listen or target isn't in the entry's config, after normalization, isn't u
 
 Addresses (task A1): one host and one port, IPv6 in brackets; IPs in `netip` form (`::ffff:a.b.c.d` is
 `a.b.c.d`), names in lower case; no port 0, no CIDR, no empty host, no zone. Sources are addresses or CIDRs, at least
-one; `0.0.0.0/0`, `::/0` and names are refused; matching unmaps first.
+one; names, and ranges wider than `/8` (IPv4, also IPv4-mapped IPv6) or `/32` (IPv6), as the public ports' IP list,
+are refused (`0.0.0.0/1` with `128.0.0.0/1` would allow everything); the client checks the server's list with the
+same rule; matching unmaps first.
+
+What the client does (stream A, `client/doors`):
+
+- `put_doors` is answered only on the current connection, and only after that connection's `put_capabilities` said
+  `DoorsVersion >= 1`; otherwise the reply is `false` with an error text, and nothing listens. A client without
+  `[doors] enabled` answers `put_doors` as any unknown request (`false`, "unknown request"), as before.
+- A client without `[doors] enabled` rejects a `procy-door-exit` channel with `UnknownChannelType`, as does one whose
+  `device.key` can't be used; data that isn't an `ExitOpen` of version 1 (for example an address) is rejected with
+  `ConnectionFailed`. The exit sends no `procy-door-result`.
+- Two definitions of one `Put` with the same listen address: the first is used, the second gets `error`. A `Put` that
+  changes only a door's sources (or name) keeps its listener and ends the connections no longer allowed; a changed
+  door ID on the same address ends all of them.
+- `procy-door-result` codes: the exit's refusal code (`wrong_key` when the exit isn't the pinned key, `unreachable`,
+  `bad_hello`, `not_configured`), or `setup_failed` (`doors.CodeSetupFailed`) when TLS or the channel failed
+  otherwise. When the setup runs out of time (30 s) the entry closes the channel and sends no result.
+- `door_denials` is sent every 60 s and when the connection ends (if it still can), only to a server with doors. The
+  last item of a capped message has `door_id` and `source_ip` "" and the sum of the dropped attempts. Between two
+  sends at most 1024 (door, source, minute) are counted one by one; attempts beyond them go into that last item.
 
 ## 3. Client config, connection request, capabilities
 
@@ -65,7 +85,7 @@ one; `0.0.0.0/0`, `::/0` and names are refused; matching unmaps first.
     listen  = '192.0.2.20:11112'
     target  = '127.0.0.1:11112'
     exit_key = 'SHA256:…'
-    #sources = ['192.0.2.31', '192.0.2.0/28']
+    sources = ['192.0.2.31', '192.0.2.0/28']   # optional; the lines Procy shows have the door's
   [[doors.exit]]
     target = '127.0.0.1:11112'
     entry_keys = ['SHA256:…']
@@ -77,19 +97,26 @@ reports; only fingerprints are in it. It is omitted when zero. `ConnectionReques
 and omitted. `models.Capabilities.DoorsVersion` is 1 when the server's `[doors] enabled = true`, omitted otherwise.
 The server keeps the client's value as `clientdata.Client.DoorsVersion` (`doors_version`, omitted when 0, no
 migration). `tunnel_allowed` doesn't apply to doors: an exit entry is the permission. `[connections]
-accept_from_server = false` (step 2) leaves doors working: they aren't connections the server makes.
+accept_from_server = false` (step 2) leaves doors working: they aren't connections the server makes. The client
+hands a `procy-door-exit` channel to its doors before it checks that setting, and an organization's public ports
+mode doesn't apply to doors either: they use no port on the server.
 
 ## 4. Server (server/doors)
 
 `Door` (tenant, ID, name, entry client and listen address, sources, exit client and target, enabled, who and when),
 `Store` (the API's, tenant from the context), `DeviceStore` (what a device process reads), `ExitOpener` (local in
 3a, through `/peer/v1/door` in 3b; `ErrExitOffline`, `ErrExitOld`, `ErrRefused`), `Service` (`HandleEntryChannel`,
-`HandleDenials`, `Sync`, `Changed`, `Status`). For each entry channel the server parses `EntryOpen`, loads the door
-(enabled, the client's organization, **this** client as its entry, the source allowed), checks the limits, opens the
+`HandleDenials`, `Sync`, `Changed`, `ClientGone`, `Status`). For each entry channel the server parses `EntryOpen`,
+loads the door (enabled, the client's organization, **this** client as its entry), takes it from the door's rate (a
+source that isn't allowed too: beyond the rate it is a `limit`), checks the source and the other limits, opens the
 exit's channel **before** accepting the entry's, relays raw bytes, waits for `procy-door-result` up to the setup
 timeout, records and meters. `[doors]` in `rportd.conf`: `enabled` (off), `max_connections` 100 per door,
 `new_per_second` 20, `burst` 100, `max_per_client` 50, `setup_timeout` 30 s. API `/api/v1/doors` (only with
-`[doors] enabled`; otherwise 404); audit `client.door`.
+`[doors] enabled`; otherwise 404); audit `client.door`. The API answers without waiting for the entry client:
+`Changed` runs in the background (one at a time per door, the later changes once after the running one). The
+generated `[[doors.entry]]` lines carry the door's `sources`, so the entry's own config caps what the server can
+allow. `ClientGone` (at a client's disconnect) forgets the client's synced doors and last reply; a client's sync lock
+lives only while it is held.
 
 ## 5. Activity, metering, peer
 
@@ -122,6 +149,10 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   `NewService` and `Door.Validate` return "not built yet"; `HandleEntryChannel` rejects the channel
   (`UnknownChannelType`) until task C2. Nothing calls them yet.
 - `share/doors.MaxDenials` (500) is added for the cap of `Denials`.
+- Stream A: a `listen` address must be an IP (a target may be a name; decision 4: the exit resolves it once and
+  dials only those addresses). Config errors name the entry with a 0-based index (`doors.entry[0].listen: …`).
+  `client/doors.Manager` has `PutOn(conn, put) (PutReply, error)` next to the plan's `Put(put)`, so that a `Put` of a
+  connection that already ended changes nothing. `doors.CodeSetupFailed` is added.
 - SQLite migrations: step 2 (public ports) takes `clients/008_public_ports` and `tunnel_activity/004_port_openers`,
   so doors take **`clients/009_doors`** and **`tunnel_activity/005_door`** (the plan expected 008 and 004).
   Postgres: 2100–2149 as planned (step 2 has 2050–2099).
