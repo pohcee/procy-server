@@ -61,8 +61,8 @@ The server does see which tunnel is used, the source address, the times and the 
 
 ### What this doesn't cover
 
-A tunnel between devices protects the traffic that goes through it. It doesn't close the other ways into the two devices. Someone who
-controls the Procy server, or an administrator's account, could use these:
+A tunnel between devices protects the traffic that goes through it. It doesn't close the other ways into the two
+devices. Someone who controls the Procy server, or an administrator's account, could use these:
 
 * **Commands, scripts and file reception**, where they are on. They run as the same user as the client, so they could
   read the device's key or change its configuration.
