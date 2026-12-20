@@ -247,8 +247,8 @@ If the device doesn't show up:
 
 ## Remove a device
 
-1. On the device, uninstall the client: run `procy service uninstall` (on Windows, in a terminal opened as
-   administrator), or on Linux the installer with `-u`; on other systems without `procy`, run
+1. On the device, uninstall the client: run `procy service uninstall` (on Windows, it asks for administrator
+   rights), or on Linux the installer with `-u`; on other systems without `procy`, run
    `rport --service uninstall` and delete the files. A person's `procy` sign-in on the device stays.
 2. In the web interface, delete the device and its credentials under **Settings → Client access**. A device whose
    credentials still exist can connect again.

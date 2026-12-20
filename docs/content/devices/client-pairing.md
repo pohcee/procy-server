@@ -141,9 +141,9 @@ procy service update
 procy service update --status
 ```
 
-On Windows, run `procy service update` in a terminal opened as administrator. Add `--server https://procy.sh` (or
-your own server's address) on a device installed before `procy` came along, until its first update. The library
-entry and the commands above keep working as they are.
+On Windows, `procy service update` asks for administrator rights when you run it in a terminal. Add
+`--server https://procy.sh` (or your own server's address) on a device installed before `procy` came along, until its
+first update. The library entry and the commands above keep working as they are.
 
 The Devices page counts a client as outdated when it is older than the newest client in your fleet or the
 version published on the stable channel of your downloads site (`<downloads_url>/rport/stable/VERSION`, the one

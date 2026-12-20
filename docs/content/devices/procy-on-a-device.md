@@ -59,7 +59,7 @@ Accept connections can be on while be managed is off.
 ### See the switches
 
 ```text
-$ sudo procy status --switches
+$ sudo "$(command -v procy)" status --switches
 This computer: pacs-gateway
   Connect out          off   Nobody is signed in to Procy here.
   Accept connections   on    Device pacs-gateway on connect.procy.sh. The client is running.
@@ -80,7 +80,7 @@ This computer: alex-laptop
 
 `procy status` without `--switches` prints what it printed before. On Linux, a normal user can't read
 `rport.conf`: without `sudo`, `procy status --switches` shows whether the client runs and says to run it with `sudo`
-for the details. `--json` prints the same as JSON. Neither ever shows the client's password.
+for the details. The example gives `sudo` the full path, because on some systems it doesn't search `/usr/local/bin`. `--json` prints the same as JSON. Neither ever shows the client's password.
 
 ## procy service
 
@@ -116,7 +116,7 @@ saved in `procy.json`. A device installed before `procy` came along has no `proc
 then, add `--server https://procy.sh` (or your own server's address).
 
 If you type `sudo procy` yourself: on RHEL, Rocky and other systems whose `sudo` doesn't search `/usr/local/bin`, it
-says "command not found". Use `sudo /usr/local/bin/procy` there.
+says "command not found". Use `sudo "$(command -v procy)"` there.
 
 macOS and FreeBSD have no installer and no update script yet: there, `install --pairing-code` and `update` say so and
 exit with 1. `install --config` and the other commands work.
