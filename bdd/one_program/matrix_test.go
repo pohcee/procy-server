@@ -78,7 +78,7 @@ func TestRow3RollbackRemovesProcy(t *testing.T) {
 		out, code := d.clientUpdate()
 		assert.Equal(t, 1, code, out)
 		st := d.status()
-		assert.Equal(t, "rolled_back", st["status"], out)
+		assert.Equal(t, "rolled_back", st["status"], out+d.diagnose())
 		assert.Contains(t, st["message"], "which is connected")
 		assert.Equal(t, "version 0.30.3", d.version())
 		assert.False(t, d.box.Exists(procyPath))

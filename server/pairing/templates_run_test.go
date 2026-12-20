@@ -41,12 +41,17 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvOn(t, "debian12")
+}
+
+func newEnvOn(t *testing.T, distro string) *env {
+	t.Helper()
 	if !testbox.Available() {
 		t.Skip("no docker")
 	}
 	e := &env{t: t, dl: testbox.NewDownloads(t)}
 	e.pubURL = e.dl.URL() + "/pairing"
-	e.box = testbox.Start(t, testbox.Image(t, "debian12"))
+	e.box = testbox.Start(t, testbox.Image(t, distro))
 	return e
 }
 
@@ -544,4 +549,18 @@ func TestInstallOverPairedInstallKeepsConfig(t *testing.T) {
 	assert.Contains(t, out, "Installation of rport finished")
 	assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf", "/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status"))
 	assert.True(t, e.box.Exists(procyDest))
+}
+
+// busybox cp (Alpine) gives a file it overwrites to root: the rollback restored rport.conf as root:root,
+// the rport user couldn't read it and the previous client didn't start again.
+func TestRollbackKeepsConfigOwnerOnBusybox(t *testing.T) {
+	e := newEnvOn(t, "alpine")
+	e.oldDevice()
+	before := e.box.Snapshot("/etc/rport/rport.conf")
+	e.release("0.31.0", "noconnect", "1.8.0")
+	out, code := e.runScript(e.update(), "-n -m")
+	assert.Equal(t, 1, code, out)
+	assert.Equal(t, "rolled_back", e.status()["status"], out)
+	assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf"))
+	assert.True(t, e.running())
 }

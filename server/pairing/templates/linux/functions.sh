@@ -704,7 +704,7 @@ is_debian() {
     else
         return 1
     fi
-    DIST_SUPPORTED="jammy focal bionic bullseye buster bookworm"
+    DIST_SUPPORTED="noble jammy focal bionic trixie bullseye buster bookworm"
     for DIST in $DIST_SUPPORTED; do
         if grep -qi "CODENAME.*$DIST" /etc/os-release; then
             return 0

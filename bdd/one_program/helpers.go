@@ -400,7 +400,7 @@ func requireDocker(t *testing.T) {
 // diagnose returns the client's logs and service files, for a failure message.
 func (d *device) diagnose() string {
 	return d.box.Exec("echo '--- rport.log'; tail -n 30 /var/log/rport/rport.log; echo '--- stdout'; tail -n 30 /run/rport.stdout; " +
-		"echo '--- init'; ls -la /etc/init.d/rport /etc/systemd/system/rport.service 2>&1; ps -eo pid,args | grep rpor[t]")
+		"echo '--- update.log'; cat /var/lib/rport-update/update.log; echo '--- init'; ls -la /etc/init.d/rport /etc/systemd/system/rport.service 2>&1; ps -eo pid,args | grep rpor[t]")
 }
 
 // assetDigest returns the sha256 GitHub records for a release asset.
