@@ -48,6 +48,11 @@ var BillingDeviceFunctions = []string{"device_transfer_policy()"}
 // DeviceFunctions so that a device process of an earlier release starts as long as they aren't granted.
 var TunnelActivityDeviceFunctions = []string{"ingest_tunnel_connections(jsonb)"}
 
+// PortUseDeviceFunctions are the functions through which a device process stores public-port use (migration
+// 2010). Like TunnelActivityDeviceFunctions: granted by migrate.GrantDevice, allowed by CheckDeviceRole, never
+// required (port use waits in the outbox until they are granted).
+var PortUseDeviceFunctions = []string{"ingest_port_use(jsonb)"}
+
 // DeviceMayStoreTunnelActivity reports whether the role db connects as may execute TunnelActivityDeviceFunctions
 // (false too when the database hasn't the functions yet).
 func DeviceMayStoreTunnelActivity(ctx context.Context, db *sqlx.DB) (bool, error) {
@@ -151,6 +156,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed := append(append([]string(nil), DeviceFunctions...), existingFunctions(ctx, db, MeteringDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, BillingDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, TunnelActivityDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, PortUseDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

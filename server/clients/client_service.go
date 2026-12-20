@@ -28,6 +28,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/ports"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
@@ -101,6 +102,8 @@ type ClientServiceProvider struct {
 	meter *metering.Meter
 	// activity records the tunnels' connections (tunnel activity); nil: off
 	activity *tunnelactivity.Recorder
+	// portUse records which public ports are opened and used; nil: off
+	portUse portuse.Recorder
 	// tunnelRates gives the bandwidth of each tunnel connection per tenant (billing limits); nil: unlimited
 	tunnelRates TunnelRates
 
@@ -375,6 +378,9 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, fmt.Errorf("failed to get client by id %q: %w", clientID, err)
 	}
 
+	// the client's own remotes; tunnels kept from its previous session are appended after them
+	ownRemotes := len(req.Remotes)
+
 	// if found existing client
 	if client != nil {
 		clog.Debugf("found existing client %s", clientID)
@@ -407,6 +413,7 @@ func (s *ClientServiceProvider) StartClient(
 		}
 
 		clog.Infof("tunnels to create %d: %v", len(req.Remotes), req.Remotes)
+		ownRemotes = len(req.Remotes)
 		if len(oldTunnels) > 0 {
 			clog.Infof("old tunnels to re-establish %d: %v", len(oldTunnels), oldTunnels)
 			req.Remotes = append(req.Remotes, oldTunnels...)
@@ -426,7 +433,7 @@ func (s *ClientServiceProvider) StartClient(
 	s.UpdateClientStatus(ctx)
 
 	if !client.IsPaused() {
-		_, err = s.startClientTunnels(client, req.Remotes, clog)
+		_, err = s.startClientTunnels(client, req.Remotes, clog, connectOpenedBy(ownRemotes))
 
 		if err != nil {
 			return nil, err
@@ -513,7 +520,7 @@ loop2:
 func (s *ClientServiceProvider) StartClientTunnels(ctx context.Context, client *clientdata.Client, remotes []*models.Remote) ([]*clienttunnel.Tunnel, error) {
 	s.logger.Debugf("starting client tunnels: %s", client.GetID())
 
-	newTunnels, err := s.startClientTunnels(client, remotes, s.log())
+	newTunnels, err := s.startClientTunnels(client, remotes, s.log(), func(int) string { return portuse.OpenedByAPI })
 	if err != nil {
 		return nil, err
 	}
@@ -526,14 +533,26 @@ func (s *ClientServiceProvider) StartClientTunnels(ctx context.Context, client *
 	return newTunnels, err
 }
 
-func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger) ([]*clienttunnel.Tunnel, error) {
+// connectOpenedBy says who opened the i-th tunnel started at a client's connect (public-port use): the first own
+// are the client's own remotes, the rest are kept from its previous session.
+func connectOpenedBy(own int) func(i int) string {
+	return func(i int) string {
+		if i < own {
+			return portuse.OpenedByDevice
+		}
+		return portuse.OpenedByStored
+	}
+}
+
+// startClientTunnels starts a tunnel to each of remotes; openedBy(i) says who opened the i-th (portuse.OpenedBy*).
+func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger, openedBy func(i int) string) ([]*clienttunnel.Tunnel, error) {
 	err := s.portDistributor.Refresh()
 	if err != nil {
 		return nil, err
 	}
 
 	tunnels := make([]*clienttunnel.Tunnel, 0, len(remotes))
-	for _, remote := range remotes {
+	for i, remote := range remotes {
 		if !remote.IsLocalSpecified() {
 			clog.Debugf("no local specified")
 			port, err := s.portDistributor.GetRandomPort(remote.Protocol)
@@ -563,7 +582,7 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 		}
 
 		clog.Debugf("starting tunnel: %s", remote)
-		t, err := s.StartTunnel(client, remote, acl)
+		t, err := s.startTunnel(client, remote, acl, openedBy(i))
 		if err != nil {
 			clog.Debugf("failed starting tunnel: %s: %v", remote, err)
 			return nil, apiErrors.APIError{
@@ -922,10 +941,21 @@ func (s *ClientServiceProvider) SetCaddyAPI(capi caddy.API) {
 	s.caddyAPI = capi
 }
 
+// StartTunnel starts a tunnel of client to remote, or returns the one that exists. Who opened it is unknown
+// (public-port use); see startTunnel.
 func (s *ClientServiceProvider) StartTunnel(
 	client *clientdata.Client,
 	remote *models.Remote,
 	acl *clienttunnel.TunnelACL) (tunnel *clienttunnel.Tunnel, err error) {
+	return s.startTunnel(client, remote, acl, portuse.OpenedByUnknown)
+}
+
+// startTunnel is StartTunnel, recording a new tunnel's public port as opened by openedBy.
+func (s *ClientServiceProvider) startTunnel(
+	client *clientdata.Client,
+	remote *models.Remote,
+	acl *clienttunnel.TunnelACL,
+	openedBy string) (tunnel *clienttunnel.Tunnel, err error) {
 	tunnel = s.FindTunnelByRemote(client, remote)
 	// tunnel exists
 	if tunnel != nil {
@@ -988,7 +1018,63 @@ func (s *ClientServiceProvider) StartTunnel(
 	existingTunnels = append(existingTunnels, tunnel)
 	client.SetTunnels(existingTunnels)
 
+	s.portOpened(client, tunnel, openedBy)
 	return tunnel, nil
+}
+
+// SetPortUse records the public ports of the tunnels started from now on in r (public-port use; nil: not
+// recorded). Set during initialization.
+func (s *ClientServiceProvider) SetPortUse(r portuse.Recorder) {
+	s.portUse = r
+}
+
+// portProtocols are the protocols of a tunnel's public port: TCP for a tunnel with the HTTPS proxy.
+func portProtocols(r models.Remote) []string {
+	switch {
+	case r.HTTPProxy:
+		return []string{portuse.ProtocolTCP}
+	case r.Protocol == models.ProtocolTCPUDP:
+		return []string{portuse.ProtocolTCP, portuse.ProtocolUDP}
+	case r.Protocol == models.ProtocolUDP:
+		return []string{portuse.ProtocolUDP}
+	}
+	return []string{portuse.ProtocolTCP}
+}
+
+// portOpened records that tunnel, just started, opened its public port (Recorder calls never block).
+func (s *ClientServiceProvider) portOpened(client *clientdata.Client, tunnel *clienttunnel.Tunnel, openedBy string) {
+	if s.portUse == nil {
+		return
+	}
+	port, err := strconv.Atoi(tunnel.Remote.LocalPort)
+	if err != nil {
+		return
+	}
+	tid, _ := tenant.FromContext(client.GetContext())
+	scheme := ""
+	if tunnel.Remote.Scheme != nil {
+		scheme = *tunnel.Remote.Scheme
+	}
+	now := time.Now()
+	for _, p := range portProtocols(tunnel.Remote) {
+		s.portUse.Opened(client.GetContext(), portuse.Open{Tenant: tid, Port: port, Protocol: p, ClientID: client.GetID(),
+			Scheme: scheme, OpenedBy: openedBy, At: now})
+	}
+}
+
+// portUsed returns the function a tunnel of client on the public port localPort counts the connections it lets in
+// with; nil when public-port use is off.
+func (s *ClientServiceProvider) portUsed(client *clientdata.Client, localPort string) func(protocol string) {
+	if s.portUse == nil {
+		return nil
+	}
+	port, err := strconv.Atoi(localPort)
+	if err != nil {
+		return nil
+	}
+	tid, _ := tenant.FromContext(client.GetContext())
+	r := s.portUse
+	return func(protocol string) { r.Used(tid, port, protocol, time.Now()) }
 }
 
 func (s *ClientServiceProvider) startCaddyDownstreamProxy(
@@ -1039,6 +1125,7 @@ func (s *ClientServiceProvider) startRegularTunnel(ctx context.Context, client *
 	if err != nil {
 		return nil, err
 	}
+	tunnel.SetPortUse(s.portUsed(client, remote.LocalPort))
 
 	err = tunnel.Start(ctx)
 	if err != nil {
@@ -1087,6 +1174,8 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 	if err != nil {
 		return nil, err
 	}
+	// each connection the proxy passes on is a use of its public port
+	t.SetPortUse(s.portUsed(client, proxyPort))
 
 	// start the original tunnel before the proxy tunnel
 	err = t.Start(ctx)

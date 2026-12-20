@@ -46,7 +46,9 @@ type tunnelUDP struct {
 	lastActive time.Time
 
 	// activity records the flows (tunnel activity); nil: not recorded
-	activity  *tunnelactivity.Tunnel
+	activity *tunnelactivity.Tunnel
+	// used counts a new flow the ACL let in (public-port use); nil: not counted. It never blocks.
+	used      func()
 	flowIdle  time.Duration // tunnelactivity.FlowIdle (shorter in tests)
 	flowSweep time.Duration // flowSweepEvery (shorter in tests)
 	flowsMu   sync.Mutex
@@ -140,7 +142,7 @@ func (t *tunnelUDP) runInbound(ctx context.Context) error {
 			return err
 		}
 
-		if t.activity != nil && time.Since(lastSweep) >= t.flowSweep {
+		if t.tracksFlows() && time.Since(lastSweep) >= t.flowSweep {
 			lastSweep = time.Now()
 			idleBefore := lastSweep.Add(-t.flowIdle).UnixNano()
 			t.endFlows(func(f *udpFlow) bool { return f.lastSeen.Load() < idleBefore })
@@ -167,7 +169,7 @@ func (t *tunnelUDP) runInbound(ctx context.Context) error {
 				continue
 			}
 		}
-		if t.activity != nil {
+		if t.tracksFlows() {
 			t.flowIn(sourceAddr, n)
 		}
 
@@ -204,7 +206,7 @@ func (t *tunnelUDP) runOutbound(ctx context.Context) error {
 			return nil
 		}
 		t.bytes.ToUser(int64(len(data)))
-		if t.activity != nil {
+		if t.tracksFlows() {
 			t.flowOut(addr, len(data))
 		}
 		_, err = t.conn.WriteToUDP(data, addr)
@@ -235,6 +237,16 @@ func (t *tunnelUDP) setLastActive() {
 	t.lastActive = time.Now()
 }
 
+// tracksFlows: flows are kept for tunnel activity or public-port use.
+func (t *tunnelUDP) tracksFlows() bool {
+	return t.activity != nil || t.used != nil
+}
+
+// setPortUse counts each new flow the ACL lets in with used("udp"); set before Start.
+func (t *tunnelUDP) setPortUse(used func(protocol string)) {
+	t.used = func() { used(models.ProtocolUDP) }
+}
+
 func (t *tunnelUDP) SetACL(acl *TunnelACL) {
 	t.acl.Store(acl)
 }
@@ -260,6 +272,9 @@ func (t *tunnelUDP) flowIn(src *net.UDPAddr, n int) {
 			t.flows = map[netip.AddrPort]*udpFlow{}
 		}
 		f = &udpFlow{rec: t.activity.Open(src.IP, src.Port)}
+		if t.used != nil {
+			t.used()
+		}
 		f.lastSeen.Store(now)
 		t.flows[k] = f
 	}
@@ -285,7 +300,7 @@ func (t *tunnelUDP) flowOut(dst *net.UDPAddr, n int) {
 
 // endFlows ends the flows for which end is true.
 func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
-	if t.activity == nil {
+	if !t.tracksFlows() {
 		return
 	}
 	var ended []*udpFlow
