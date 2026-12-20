@@ -8,8 +8,9 @@ aliases:
 ---
 {{< toc >}}
 
-Two settings of a self-hosted server: how many clients reconnect at once after a restart
-(`max_concurrent_ssh_handshakes`), and how much [public ports](#public-ports) its organizations may allow.
+Settings of a self-hosted server: how many clients reconnect at once after a restart
+(`max_concurrent_ssh_handshakes`), how much [public ports](#public-ports) its organizations may allow, and
+[local doors](#local-doors).
 
 ## Reconnecting clients
 
@@ -97,3 +98,32 @@ refused with `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING` ("Try again when the update 
 
 If a node can't read an organization's setting, for example while Postgres is down, it opens no new public port for
 it (`ERR_CODE_PUBLIC_PORTS_UNKNOWN`) and closes none that is open. Devices still connect.
+
+## Local doors
+
+[Local doors](/docs/remote-access/local-doors/) (beta, from version 0.33.0) let a machine on one network reach one
+service behind another device. They are off by default on a self-hosted server. Turn them on in `rportd.conf` and restart
+`rportd`:
+
+```toml
+[doors]
+  enabled = true
+  ## How many connections one door may have open at once
+  #max_connections = 100
+  ## How many new connections one door takes per second, and in a burst
+  #new_per_second = 20
+  #burst = 100
+  ## How many doors one entry device may have
+  #max_per_client = 50
+  ## The most time to set up a connection
+  #setup_timeout = '30s'
+```
+
+* The commented values are the defaults. With doors on, all of them must be greater than 0, or `rportd` doesn't start.
+* The limits apply to each door, not to the whole server.
+* Turning doors on opens nothing by itself. Each door must also be in the `rport.conf` of both its devices.
+* Doors use no port on the server.
+* With doors off, the server refuses their connections and the `/doors` API answers `404`. The doors you created are
+  kept.
+
+In a cluster, use the same settings on every node.

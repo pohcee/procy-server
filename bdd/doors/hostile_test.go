@@ -246,12 +246,15 @@ func TestHostileServer(t *testing.T) {
 			if err != nil {
 				return
 			}
+			reported := make(chan struct{})
 			go func() {
+				defer close(reported)
 				for req := range reqs {
 					if req.Type == sharedoors.ResultRequest {
 						var res session.Result
 						_ = json.Unmarshal(req.Payload, &res)
 						result <- res
+						return
 					}
 				}
 			}()
@@ -264,6 +267,7 @@ func TestHostileServer(t *testing.T) {
 			go ssh.DiscardRequests(xreqs)
 			go func() { _, _ = io.Copy(exit, ch); _ = exit.CloseWrite() }()
 			_, _ = io.Copy(ch, exit)
+			<-reported // as the server: the exit hangs up first, and a closed channel takes no result
 			_ = ch.Close()
 		}()
 		sendMarker(listen)
