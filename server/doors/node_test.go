@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/clientconfig"
@@ -377,3 +378,78 @@ type failingDevices struct{}
 
 func (failingDevices) EntryDoors(context.Context, string) ([]Door, error) { return nil, errNoNode }
 func (failingDevices) Door(context.Context, string) (*Door, error)        { return nil, errNoNode }
+
+// racingDevices applies a change after the first read of a door and before it answers that read with the door as it was.
+// The reads after it fail with err when that is set.
+type racingDevices struct {
+	StoreDevices
+	once   sync.Once
+	change func()
+	err    error
+}
+
+func (r *racingDevices) Door(ctx context.Context, id string) (*Door, error) {
+	d, err := r.StoreDevices.Door(ctx, id)
+	first := false
+	r.once.Do(func() {
+		first = true
+		r.change()
+	})
+	if !first && r.err != nil {
+		return nil, r.err
+	}
+	return d, err
+}
+
+// A change between the read of the door and the registration of the connection finds no connection to end: the door is
+// read again once the connection is registered, and nothing was sent to the exit by then.
+func TestChangeDuringTheSetup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*Door)
+		err    error
+	}{
+		"off":              {change: func(d *Door) { d.Enabled = false }},
+		"source removed":   {change: func(d *Door) { d.Sources = []string{"198.51.100.0/24"} }},
+		"other entry":      {change: func(d *Door) { d.EntryClientID = "someone" }},
+		"the read failing": {change: func(*Door) {}, err: errors.New("the database is gone")},
+	} {
+		start := func(t *testing.T) (*harness, *pair) {
+			race := &racingDevices{err: tc.err}
+			h := newHarness(t, func(o *ServiceOptions) {
+				race.StoreDevices = StoreDevices{Store: o.Store}
+				o.Devices = race
+			})
+			p := h.pair("d1")
+			race.change = func() {
+				d := p.door
+				tc.change(&d)
+				h.store.put(d)
+				h.svc.Recheck(tenantCtx(), "d1")
+			}
+			return h, p
+		}
+		check := func(t *testing.T, h *harness, p *pair) {
+			require.Eventually(t, func() bool {
+				h.svc.mu.Lock()
+				defer h.svc.mu.Unlock()
+				return len(h.svc.open) == 0 && len(h.svc.served) == 0
+			}, 5*time.Second, 5*time.Millisecond, "nothing stays registered")
+			assert.Equal(t, int32(0), p.exit.channels.Load(), "nothing is sent to the exit")
+		}
+		t.Run("entry, "+name, func(t *testing.T) {
+			h, p := start(t)
+			_, err := p.open("192.0.2.31")
+			requireRejected(t, err, ssh.Prohibited, CodeNotAllowed)
+			check(t, h, p)
+		})
+		t.Run("peer, "+name, func(t *testing.T) {
+			h, p := start(t)
+			s, err := h.svc.OpenForPeer(context.Background(), p.peerOpen())
+			if err == nil {
+				_ = s.Close()
+			}
+			require.ErrorIs(t, err, ErrRefused)
+			check(t, h, p)
+		})
+	}
+}

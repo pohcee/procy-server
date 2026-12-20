@@ -161,6 +161,21 @@ func (c *doorConn) allowedBy(d *Door) bool {
 		c.listen == d.Listen && c.target == d.Target && sourceAllowed(d.Sources, c.source)
 }
 
+// stillAllowed reads the door of c, which is registered (reserve, serve), again. A change between the first read and the
+// registration found no connection to end; one after the registration ends c itself.
+func (s *Service) stillAllowed(ctx context.Context, tid tenant.ID, doorID string, c *doorConn) bool {
+	d, err := s.opts.Devices.Door(ctx, doorID)
+	if err != nil {
+		s.log.Errorf("door %s: reading it failed: %v", doorID, err)
+		return false
+	}
+	if d == nil || (d.TenantID != "" && d.TenantID != tid) || !c.allowedBy(d) {
+		s.log.Debugf("door %s: refused: it changed while the connection was set up", doorID)
+		return false
+	}
+	return true
+}
+
 // NewService returns the service of the options.
 func NewService(o ServiceOptions) (*Service, error) {
 	if o.Clients == nil {
@@ -387,6 +402,11 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		return
 	}
 	defer s.release(dk, c)
+	if !s.stillAllowed(ctx, tid, d.ID, c) {
+		act.Deny(ip, "the door changed")
+		_ = ch.Reject(ssh.Prohibited, CodeNotAllowed)
+		return
+	}
 
 	key := newConnectionID()
 	setup, cancel := context.WithTimeout(ctx, s.opts.Limits.SetupTimeout)

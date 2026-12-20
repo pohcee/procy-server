@@ -163,6 +163,9 @@ doors. Errors:
 
 There is no other way to the exit: when the call fails, the connection fails.
 
+Both nodes read the door once more after they registered the connection and before anything is sent to the exit: a
+change before the registration is seen by that read, and one after it ends the registered connection.
+
 **The stream.** The request's body is entry to exit, the answer's body exit to entry; both carry the two clients' TLS
 records as they are. The end of the request's body is passed to the exit's channel as a half-close. The answer's body
 can't end alone: its end ends the stream. Applications' half-closes work in both directions anyway, because the

@@ -122,6 +122,10 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	c.end = st.end
 	dk := doorKey{o.Tenant, d.ID}
 	s.serve(dk, c)
+	if !s.stillAllowed(ctx, o.Tenant, d.ID, c) {
+		s.unserve(dk, c)
+		return nil, fmt.Errorf("%w: the door changed, or the exit's node couldn't read it", ErrRefused)
+	}
 	go func() { // a change during the setup ends it
 		select {
 		case <-st.ended:
