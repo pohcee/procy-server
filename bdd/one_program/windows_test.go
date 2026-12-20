@@ -64,8 +64,33 @@ func ps(t *testing.T, script string) (string, error) {
 	t.Helper()
 	f := filepath.Join(t.TempDir(), "step.ps1")
 	require.NoError(t, os.WriteFile(f, []byte(script), 0o600))
-	out, err := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f).CombinedOutput()
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f)
+	cmd.Env = windowsPowerShellEnv()
+	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// windowsPowerShellEnv is the environment without PSModulePath. The job's steps run in PowerShell 7, whose
+// PSModulePath Windows PowerShell 5.1 would inherit; it then finds PowerShell 7's modules, which it can't load, and
+// has no Get-FileHash. On a device, the scripts aren't started from PowerShell 7's environment.
+func windowsPowerShellEnv() []string {
+	var env []string
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(e), "PSMODULEPATH=") {
+			env = append(env, e)
+		}
+	}
+	return env
+}
+
+func TestWindowsPowerShellFindsItsModules(t *testing.T) {
+	const script = "$PSVersionTable.PSVersion.ToString(); (Get-Command Get-FileHash -ErrorAction SilentlyContinue).Name; $env:PSModulePath"
+	inherited, _ := exec.Command("powershell.exe", "-NoProfile", "-Command", script).CombinedOutput()
+	t.Logf("with the job's PSModulePath:\n%s", inherited)
+	out, err := ps(t, script)
+	t.Logf("without it:\n%s", out)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Get-FileHash")
 }
 
 func machinePathCount(t *testing.T) int {
@@ -108,6 +133,7 @@ Invoke-WebRequest -UseBasicParsing -Uri '%s/pairing/%s' -OutFile '%s'
 	out, _ = update()
 	assert.Contains(t, winStatus(t), `"status":"rolled_back"`, out)
 	assert.False(t, fileExists(filepath.Join(winDir, "procy.exe")))
+	assert.NotContains(t, string(readFile(t, filepath.Join(winDir, "update", "update.log"))), "procy.exe installed", "only after the client is healthy")
 	assert.Equal(t, pathBefore, machinePathCount(t))
 
 	// Client update: procy.exe beside rport.exe, the PATH once, procy.json
@@ -143,6 +169,22 @@ Invoke-WebRequest -UseBasicParsing -Uri '%s/pairing/%s' -OutFile '%s'
 	assert.Contains(t, winStatus(t), `"status":"success"`, out)
 	assert.Equal(t, winProcy(t, "1.9.0"), readFile(t, filepath.Join(winDir, "procy.exe")))
 	assert.Equal(t, 1, machinePathCount(t))
+
+	// uninstall.bat takes the folder and its PATH entry, and nothing else from the PATH
+	require.NoError(t, wait.Process.Kill())
+	_, _ = wait.Process.Wait()
+	other := otherPathEntries(t)
+	bat, _ := exec.Command("cmd.exe", "/c", filepath.Join(winDir, "uninstall.bat")).CombinedOutput() // deletes itself: no exit code to trust
+	assert.Equal(t, 0, machinePathCount(t), string(bat))
+	assert.Equal(t, other, otherPathEntries(t))
+	assert.False(t, fileExists(filepath.Join(winDir, "rport.exe")), string(bat))
+}
+
+func otherPathEntries(t *testing.T) string {
+	out, err := ps(t, `$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ine '`+winDir+`' }`)
+	require.NoError(t, err, out)
+	return out
 }
 
 func fileExists(p string) bool {
