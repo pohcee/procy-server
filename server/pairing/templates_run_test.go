@@ -142,3 +142,25 @@ func TestBaselineInstallAndUpdate(t *testing.T) {
 		})
 	}
 }
+
+// The installer run again over a paired install keeps rport.conf: editing it a second time added
+// [remote-scripts] and [remote-commands] "enabled" twice and the client didn't start any more. With -s and
+// an existing /etc/sudoers.d/rport-all-cmd the installer used to stop with an error.
+func TestInstallOverPairedInstallKeepsConfig(t *testing.T) {
+	for _, distro := range []string{"debian12", "rocky9", "alpine"} {
+		t.Run(distro, func(t *testing.T) {
+			e := newEnvOn(t, distro)
+			e.oldDevice()
+			files := []string{"/etc/rport/rport.conf", "/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status"}
+			before := e.box.Snapshot(files...)
+			e.release("0.31.0", "good")
+			out := e.mustRunScript(e.installer(), "-f -x -s -r")
+			assert.Contains(t, out, "/etc/rport/rport.conf exists and is kept, with its credentials.")
+			assert.Contains(t, out, "Installation of rport finished")
+			assert.Equal(t, before, e.box.Snapshot(files...))
+			e.box.MustRun("service rport restart")
+			assert.True(t, e.running(), "the client starts with the kept config")
+			assert.Equal(t, "version 0.31.0", e.version("/usr/local/bin/rport"))
+		})
+	}
+}
