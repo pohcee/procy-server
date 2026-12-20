@@ -208,6 +208,13 @@ func TestNoSecretInAnything(t *testing.T) {
 	}
 }
 
+func TestPasswordWithSlash(t *testing.T) {
+	d := mustRead(t, write(t, "[client]\n  server = \"https://u:SEC/RET@h.example.com\"\n"))
+	if d.Server != "https://h.example.com" {
+		t.Errorf("Server = %q", d.Server)
+	}
+}
+
 func TestBrokenConf(t *testing.T) {
 	p := write(t, "[client]\n  server = \"https://h\"\n\n  use_hostname = = true\n")
 	_, err := Read(p)

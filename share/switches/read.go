@@ -44,13 +44,9 @@ func withoutCredentials(s string) string {
 			u.User = nil
 			return u.String()
 		}
-		// Unparsable: drop everything up to the last @ of the authority.
+		// Unparsable, such as with a / in the password: drop everything up to the last @.
 		rest := s[i+3:]
-		end := strings.IndexAny(rest, "/?#")
-		if end < 0 {
-			end = len(rest)
-		}
-		if at := strings.LastIndex(rest[:end], "@"); at >= 0 {
+		if at := strings.LastIndex(rest, "@"); at >= 0 {
 			return s[:i+3] + rest[at+1:]
 		}
 		return s
@@ -95,6 +91,12 @@ func defaultDataDir() string {
 		return `C:\Program Files\rport`
 	}
 	return "/var/lib/rport"
+}
+
+// Paired tells whether a client with these settings is a paired device: both are set, and aren't the placeholders of
+// rport.example.conf. The client asks with the settings it runs with.
+func Paired(server, auth string) bool {
+	return server != "" && server != exampleServer && auth != "" && auth != exampleAuth
 }
 
 // Read parses rport.conf as the client does (TOML, the client's defaults for missing keys). It never returns the

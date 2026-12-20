@@ -21,7 +21,13 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-func TestMain(m *testing.M) { pgtest.Main(m) }
+func TestMain(m *testing.M) {
+	code := pgtest.Run(m)
+	if e2eBinDir != "" {
+		_ = os.RemoveAll(e2eBinDir)
+	}
+	os.Exit(code)
+}
 
 // writeConfig makes conf the config file of the commands for the test.
 func writeConfig(t *testing.T, conf string) {
