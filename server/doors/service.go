@@ -524,7 +524,22 @@ func (s *Service) HandleDenials(entry *clientdata.Client, d sharedoors.Denials) 
 	}
 	doors := map[string]*Door{}
 	now := time.Now().UTC()
+	minuteOf := func(t time.Time) time.Time {
+		m := t.UTC().Truncate(time.Minute)
+		if m.IsZero() || m.After(now) || now.Sub(m) > 24*time.Hour {
+			return now.Truncate(time.Minute)
+		}
+		return m
+	}
 	for _, it := range items {
+		if it.DoorID == "" && it.SourceIP == "" && it.Attempts > 0 && s.opts.Activity != nil {
+			// the rest of a capped message, across the entry's doors: the entry's, without a door
+			s.opts.Activity.Tunnel(tunnelactivity.Target{TenantID: tid, ClientID: entry.GetID(),
+				Protocol: tunnelactivity.ProtocolDoor, Encryption: tunnelactivity.EncryptionDevice}).
+				Denied(net.ParseIP(tunnelactivity.OverflowSource), minuteOf(it.Minute), min(it.Attempts, 1_000_000),
+					"more refused connections than sent one by one (on the entry client)")
+			continue
+		}
 		door, ok := doors[it.DoorID]
 		if !ok {
 			var err error
@@ -550,11 +565,7 @@ func (s *Service) HandleDenials(entry *clientdata.Client, d sharedoors.Denials) 
 		if err != nil {
 			continue
 		}
-		minute := it.Minute.UTC().Truncate(time.Minute)
-		if minute.IsZero() || minute.After(now) || now.Sub(minute) > 24*time.Hour {
-			minute = now.Truncate(time.Minute)
-		}
-		s.activity(ctx, tid, door).Denied(net.IP(addr.Unmap().AsSlice()), minute, min(it.Attempts, 1_000_000), reason)
+		s.activity(ctx, tid, door).Denied(net.IP(addr.Unmap().AsSlice()), minuteOf(it.Minute), min(it.Attempts, 1_000_000), reason)
 	}
 }
 

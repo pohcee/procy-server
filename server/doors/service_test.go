@@ -513,13 +513,28 @@ func TestDenials(t *testing.T) {
 	assert.Equal(t, 50, got["198.51.100.7"].Attempts)
 	assert.Equal(t, 7, got[tunnelactivity.OverflowSource].Attempts)
 
+	// the last item of a capped message, without door and source, is the entry's
+	h.svc.HandleDenials(p.entry.client, sharedoors.Denials{Items: []sharedoors.Denial{{Minute: minute, Attempts: 900}}})
+	rows = h.rowsNow()
+	require.Len(t, rows, 3)
+	var rest tunnelactivity.Connection
+	for _, r := range rows {
+		if r.TunnelID == "" {
+			rest = r
+		}
+	}
+	assert.Equal(t, 900, rest.Attempts)
+	assert.Equal(t, p.entry.id, rest.ClientID)
+	assert.Equal(t, tunnelactivity.OverflowSource, rest.SourceIP)
+	assert.Equal(t, tunnelactivity.ProtocolDoor, rest.Protocol)
+
 	many := sharedoors.Denials{}
 	for i := 0; i < 600; i++ {
 		many.Items = append(many.Items, sharedoors.Denial{DoorID: "d1", SourceIP: fmt.Sprintf("198.51.%d.%d", 100+i/250, i%250),
 			Minute: minute, Attempts: 1})
 	}
 	h.svc.HandleDenials(p.entry.client, many)
-	assert.Len(t, h.rowsNow(), 2+sharedoors.MaxDenials)
+	assert.Len(t, h.rowsNow(), 3+sharedoors.MaxDenials)
 }
 
 // The service refuses to start without what it needs.
