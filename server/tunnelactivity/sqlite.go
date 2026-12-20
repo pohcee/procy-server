@@ -229,3 +229,31 @@ func (s *SQLiteStore) Summary(ctx context.Context, since time.Time) (Summary, er
 	}
 	return sum, nil
 }
+
+// Counts are one tunnel's (a door's) connections since a time.
+type Counts struct {
+	Connections int64 `json:"connections"` // allowed
+	Denied      int64 `json:"denied"`      // denied attempts
+	Failed      int64 `json:"failed"`
+	Bytes       int64 `json:"bytes"` // both ways
+}
+
+// TunnelCounts counts the connections of the context's tenant's tunnel tunnelID (a door's ID) that started at or
+// after since.
+func (s *SQLiteStore) TunnelCounts(ctx context.Context, tunnelID string, since time.Time) (Counts, error) {
+	var c Counts
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return c, fmt.Errorf("tunnel activity: %w", err)
+	}
+	if err := s.db.GetContext(ctx, &c, `SELECT
+			coalesce(sum(status = 'allowed'), 0) AS connections,
+			coalesce(sum(CASE WHEN status = 'denied' THEN attempts ELSE 0 END), 0) AS denied,
+			coalesce(sum(status = 'failed'), 0) AS failed,
+			coalesce(sum(bytes_to_device + bytes_to_user), 0) AS bytes
+		FROM tunnel_connections WHERE tenant_id = ? AND tunnel_id = ? AND started_at >= ?`,
+		string(tid), tunnelID, nanos(since)); err != nil {
+		return c, fmt.Errorf("tunnel activity: counts: %w", err)
+	}
+	return c, nil
+}

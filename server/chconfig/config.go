@@ -386,6 +386,7 @@ type Config struct {
 	Drives        DrivesConfig         `mapstructure:"drives"`
 	Connect       ConnectConfig        `mapstructure:"connect"`
 	PublicPorts   PublicPortsConfig    `mapstructure:"public_ports"`
+	Doors         DoorsConfig          `mapstructure:"doors"`
 }
 
 var (
@@ -451,6 +452,9 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 		return err
 	}
 	if err := c.PublicPorts.validate(); err != nil {
+		return err
+	}
+	if err := c.validateDoors(); err != nil {
 		return err
 	}
 	if err := c.parseAndValidateRemoteDesktop(); err != nil {

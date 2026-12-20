@@ -56,6 +56,23 @@ Addresses (task A1): one host and one port, IPv6 in brackets; IPs in `netip` for
 `a.b.c.d`), names in lower case; no port 0, no CIDR, no empty host, no zone. Sources are addresses or CIDRs, at least
 one; `0.0.0.0/0`, `::/0` and names are refused; matching unmaps first.
 
+What the client does (stream A, `client/doors`):
+
+- `put_doors` is answered only on the current connection, and only after that connection's `put_capabilities` said
+  `DoorsVersion >= 1`; otherwise the reply is `false` with an error text, and nothing listens. A client without
+  `[doors] enabled` answers `put_doors` as any unknown request (`false`, "unknown request"), as before.
+- A client without `[doors] enabled` rejects a `procy-door-exit` channel with `UnknownChannelType`, as does one whose
+  `device.key` can't be used; data that isn't an `ExitOpen` of version 1 (for example an address) is rejected with
+  `ConnectionFailed`. The exit sends no `procy-door-result`.
+- Two definitions of one `Put` with the same listen address: the first is used, the second gets `error`. A `Put` that
+  changes only a door's sources (or name) keeps its listener and ends the connections no longer allowed; a changed
+  door ID on the same address ends all of them.
+- `procy-door-result` codes: the exit's refusal code (`wrong_key` when the exit isn't the pinned key, `unreachable`,
+  `bad_hello`, `not_configured`), or `setup_failed` (`doors.CodeSetupFailed`) when TLS or the channel failed
+  otherwise. When the setup runs out of time (30 s) the entry closes the channel and sends no result.
+- `door_denials` is sent every 60 s and when the connection ends (if it still can), only to a server with doors. The
+  last item of a capped message has `door_id` and `source_ip` "" and the sum of the dropped attempts.
+
 ## 3. Client config, connection request, capabilities
 
 ```toml
@@ -122,6 +139,10 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   `NewService` and `Door.Validate` return "not built yet"; `HandleEntryChannel` rejects the channel
   (`UnknownChannelType`) until task C2. Nothing calls them yet.
 - `share/doors.MaxDenials` (500) is added for the cap of `Denials`.
+- Stream A: a `listen` address must be an IP (a target may be a name; decision 4: the exit resolves it once and
+  dials only those addresses). Config errors name the entry with a 0-based index (`doors.entry[0].listen: …`).
+  `client/doors.Manager` has `PutOn(conn, put) (PutReply, error)` next to the plan's `Put(put)`, so that a `Put` of a
+  connection that already ended changes nothing. `doors.CodeSetupFailed` is added.
 - SQLite migrations: step 2 (public ports) takes `clients/008_public_ports` and `tunnel_activity/004_port_openers`,
   so doors take **`clients/009_doors`** and **`tunnel_activity/005_door`** (the plan expected 008 and 004).
   Postgres: 2100–2149 as planned (step 2 has 2050–2099).

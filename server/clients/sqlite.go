@@ -199,6 +199,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			ClientConfig:           c.ClientConfiguration.Redacted(),
 			ConnectVersion:         c.ConnectVersion,
 			DeviceKey:              c.DeviceKey,
+			DoorsVersion:           c.DoorsVersion,
 			Refuses:                c.Refuses,
 		},
 	}
@@ -251,6 +252,8 @@ type clientDetails struct {
 	// omitted when zero: a client that can't take procy-connect channels is stored as before
 	ConnectVersion int    `json:"connect_version,omitempty"`
 	DeviceKey      string `json:"device_key,omitempty"`
+	// omitted when zero: a client without doors is stored as before
+	DoorsVersion int `json:"doors_version,omitempty"`
 	// omitted when nil: a client that refuses nothing (and every client before it) is stored as before
 	Refuses []string `json:"refuses,omitempty"`
 }
@@ -317,6 +320,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		ClientConfiguration:    d.ClientConfig.Redacted(), // a record stored before redaction may hold the credential
 		ConnectVersion:         d.ConnectVersion,
 		DeviceKey:              d.DeviceKey,
+		DoorsVersion:           d.DoorsVersion,
 		Refuses:                d.Refuses,
 		Logger:                 l,
 	}

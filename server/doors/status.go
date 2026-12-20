@@ -1,0 +1,181 @@
+package doors
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/hashicorp/go-version"
+
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/clientconfig"
+	sharedoors "github.com/pohcee/procy-server/share/doors"
+)
+
+// FirstClientVersion is the first release of the rport client with doors; set at the release of phase 3a. Clients
+// reporting an older version (openrport 0.9.x included) need an update.
+const FirstClientVersion = "0.32.0"
+
+// Values of StatusView.Status, in the order in which they are checked: the first that applies is the status.
+const (
+	StatusDisabled           = "disabled"
+	StatusEntryOffline       = "entry_offline"
+	StatusExitOffline        = "exit_offline"
+	StatusEntryNeedsUpdate   = "entry_needs_update"
+	StatusExitNeedsUpdate    = "exit_needs_update"
+	StatusEntryNoKey         = "entry_no_key"
+	StatusExitNoKey          = "exit_no_key"
+	StatusEntryNotConfigured = "entry_not_configured"
+	StatusExitNotConfigured  = "exit_not_configured"
+	StatusAddressInUse       = "address_in_use"
+	StatusError              = "error"
+	StatusListening          = "listening"
+)
+
+// ClientView is what the status of a door needs of one of its devices: what it reported at connect.
+type ClientView struct {
+	Online       bool
+	DoorsVersion int
+	DeviceKey    string                    // its fingerprint; "" when unknown
+	Config       *clientconfig.DoorsConfig // its reported [doors]; nil when it reported no configuration
+	Name         string
+	Version      string // of its rport client
+}
+
+// ClientViewOf is the view of c; the zero view for nil (an unknown device).
+func ClientViewOf(c *clientdata.Client) ClientView {
+	if c == nil {
+		return ClientView{}
+	}
+	lock := c.GetLock()
+	lock.RLock()
+	defer lock.RUnlock()
+	v := ClientView{Online: c.DisconnectedAt == nil, DoorsVersion: c.DoorsVersion, DeviceKey: c.DeviceKey, Name: c.Name,
+		Version: c.Version}
+	if c.ClientConfiguration != nil {
+		doors := c.ClientConfiguration.Doors
+		v.Config = &doors
+	}
+	return v
+}
+
+// needsUpdate reports whether v's client is older than the first with doors. A version that doesn't parse (a build
+// from source) is decided by what the client reports instead.
+func needsUpdate(v ClientView) bool {
+	have, err := version.NewVersion(v.Version)
+	if err != nil || have.Prerelease() == "src" {
+		// a version that doesn't parse, or a build from source (share.BuildVersion "0.0.0-src")
+		return false
+	}
+	return have.LessThan(version.Must(version.NewVersion(FirstClientVersion)))
+}
+
+// ComputeStatus is d's status from what its devices reported, the entry's last answer to put_doors for d (nil:
+// none yet) and its open connections. Addresses are compared in normal form only.
+func ComputeStatus(d Door, entry, exit ClientView, reply *sharedoors.Status, open int) StatusView {
+	s := StatusView{Open: open}
+	s.EntryConfig, s.ExitConfig = ConfigLines(d, entry, exit)
+	s.Status, s.Detail = status(d, entry, exit, reply)
+	return s
+}
+
+func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, string) {
+	switch {
+	case !d.Enabled:
+		return StatusDisabled, "the door is turned off"
+	case !entry.Online:
+		return StatusEntryOffline, fmt.Sprintf("the entry device %s isn't connected", entry.Name)
+	case !exit.Online:
+		return StatusExitOffline, fmt.Sprintf("the exit device %s isn't connected", exit.Name)
+	case needsUpdate(entry):
+		return StatusEntryNeedsUpdate, updateDetail("entry", entry)
+	case needsUpdate(exit):
+		return StatusExitNeedsUpdate, updateDetail("exit", exit)
+	case doorsOn(entry) && entry.DoorsVersion < sharedoors.Version:
+		return StatusEntryNoKey, noKeyDetail("entry", entry)
+	case doorsOn(exit) && exit.DoorsVersion < sharedoors.Version:
+		return StatusExitNoKey, noKeyDetail("exit", exit)
+	}
+	if detail := entryMismatch(d, entry, exit); detail != "" {
+		return StatusEntryNotConfigured, detail
+	}
+	if detail := exitMismatch(d, entry, exit); detail != "" {
+		return StatusExitNotConfigured, detail
+	}
+	if reply == nil {
+		return StatusError, fmt.Sprintf("the entry device %s hasn't answered for this door yet", entry.Name)
+	}
+	switch reply.State {
+	case sharedoors.StateListening:
+		return StatusListening, ""
+	case sharedoors.StateNotConfigured:
+		return StatusEntryNotConfigured, reply.Detail
+	case sharedoors.StateAddressInUse:
+		return StatusAddressInUse, reply.Detail
+	case sharedoors.StateNoKey:
+		return StatusEntryNoKey, reply.Detail
+	default:
+		return StatusError, reply.Detail
+	}
+}
+
+func doorsOn(v ClientView) bool { return v.Config != nil && v.Config.Enabled }
+
+func updateDetail(role string, v ClientView) string {
+	return fmt.Sprintf("the %s device %s runs rport %s; doors need %s or later", role, v.Name, v.Version, FirstClientVersion)
+}
+
+func noKeyDetail(role string, v ClientView) string {
+	return fmt.Sprintf("the %s device %s has [doors] enabled but can't read its device.key; see its log", role, v.Name)
+}
+
+func notEnabled(role string, v ClientView) string {
+	return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s", role, v.Name)
+}
+
+// sameAddress reports whether the config's address a is b, which is normal.
+func sameAddress(a, b string) bool {
+	n, err := NormalizeAddress(a)
+	return err == nil && n == b
+}
+
+// entryMismatch says which setting of the entry's config differs from d; "" when it matches.
+func entryMismatch(d Door, entry, exit ClientView) string {
+	if !doorsOn(entry) {
+		return notEnabled("entry", entry)
+	}
+	i := slices.IndexFunc(entry.Config.Entry, func(e clientconfig.DoorEntry) bool { return sameAddress(e.Listen, d.Listen) })
+	if i < 0 {
+		return fmt.Sprintf("listen %s isn't in a [[doors.entry]] of the entry device %s", d.Listen, entry.Name)
+	}
+	e := entry.Config.Entry[i]
+	if !sameAddress(e.Target, d.Target) {
+		return fmt.Sprintf("target: the entry device's config has %s for listen %s, the door has %s", e.Target, d.Listen, d.Target)
+	}
+	if exit.DeviceKey != "" && e.ExitKey != exit.DeviceKey {
+		return fmt.Sprintf("exit_key: the entry device's config has %s, but the key of the exit device %s is %s",
+			e.ExitKey, exit.Name, exit.DeviceKey)
+	}
+	return ""
+}
+
+// exitMismatch says which setting of the exit's config differs from d; "" when it matches.
+func exitMismatch(d Door, entry, exit ClientView) string {
+	if !doorsOn(exit) {
+		return notEnabled("exit", exit)
+	}
+	found := false
+	for _, x := range exit.Config.Exit {
+		if !sameAddress(x.Target, d.Target) {
+			continue
+		}
+		found = true
+		if entry.DeviceKey == "" || slices.Contains(x.EntryKeys, entry.DeviceKey) {
+			return ""
+		}
+	}
+	if !found {
+		return fmt.Sprintf("target %s isn't in a [[doors.exit]] of the exit device %s", d.Target, exit.Name)
+	}
+	return fmt.Sprintf("entry_keys for target %s on the exit device %s lack the key of the entry device %s, %s",
+		d.Target, exit.Name, entry.Name, entry.DeviceKey)
+}

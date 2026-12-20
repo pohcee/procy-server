@@ -1,0 +1,104 @@
+get:
+  tags:
+    - Local Doors
+  summary: List the local doors
+  description: |-
+    Administrators, and users with the `tunnels` permission who can access both devices of a door. Only with `[doors] enabled` in rportd.conf; otherwise every doors route answers 404.
+  operationId: DoorsList
+  parameters:
+    - name: filter[client_id]
+      in: query
+      description: Only the doors of this device, as the entry or the exit
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/Door.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No `tunnels` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Doors aren't enabled on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Local Doors
+  summary: Create a local door
+  description: |-
+    Stores what both devices' configs must match; add `entry_config` and `exit_config` of the answer to the devices'
+    rport.conf and restart their clients. The entry device learns of the door and listens only when its own config
+    has it. Administrators only. Written to the audit log (`client.door`).
+  operationId: DoorCreate
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/DoorInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Door.yaml
+    '400':
+      description: Invalid door; the message starts with the field. Also for a device that isn't in the organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Doors aren't enabled on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`listen_taken`: the entry device already has a door on this address'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '422':
+      description: '`too_many`: the entry device has the most doors allowed (`[doors] max_per_client`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

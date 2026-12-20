@@ -33,6 +33,9 @@ type ClientConfigHolder struct {
 }
 
 func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) error {
+	if err := c.Doors.Validate(); err != nil {
+		return err
+	}
 	if err := c.parseHeaders(); err != nil {
 		return err
 	}
