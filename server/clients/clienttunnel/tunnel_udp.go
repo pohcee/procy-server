@@ -53,6 +53,8 @@ type tunnelUDP struct {
 	flowSweep time.Duration // flowSweepEvery (shorter in tests)
 	flowsMu   sync.Mutex
 	flows     map[netip.AddrPort]*udpFlow
+	// endReason is why the flows ended by Terminate end (EndPublicPorts…); nil: no reason
+	endReason atomic.Pointer[string]
 }
 
 // udpFlow is the datagrams of one source address: a recorded connection that ends after flowIdle without any.
@@ -125,7 +127,7 @@ func (t *tunnelUDP) start(ctx context.Context, sshChan io.ReadWriter) error {
 func (t *tunnelUDP) runInbound(ctx context.Context) error {
 	defer t.conn.Close()
 	defer close(t.done)
-	defer t.endFlows(func(*udpFlow) bool { return true })
+	defer t.endFlowsBecause(t.endReasonOf(), func(*udpFlow) bool { return true })
 	lastSweep := time.Now()
 
 	const maxMTU = 9012
@@ -300,6 +302,33 @@ func (t *tunnelUDP) flowOut(dst *net.UDPAddr, n int) {
 
 // endFlows ends the flows for which end is true.
 func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
+	t.endFlowsBecause(func() string { return "" }, end)
+}
+
+// endReasonOf is the reason of the flows Terminate ends, read when they end.
+func (t *tunnelUDP) endReasonOf() func() string {
+	return func() string {
+		if r := t.endReason.Load(); r != nil {
+			return *r
+		}
+		return ""
+	}
+}
+
+// setEndReason makes the flows Terminate ends record reason.
+func (t *tunnelUDP) setEndReason(reason string) {
+	t.endReason.Store(&reason)
+}
+
+// openConnections counts the flows (when they are tracked).
+func (t *tunnelUDP) openConnections() int {
+	t.flowsMu.Lock()
+	defer t.flowsMu.Unlock()
+	return len(t.flows)
+}
+
+// endFlowsBecause ends the flows end selects, recorded with reason() as why ("" for none).
+func (t *tunnelUDP) endFlowsBecause(reason func() string, end func(*udpFlow) bool) {
 	if !t.tracksFlows() {
 		return
 	}
@@ -312,7 +341,15 @@ func (t *tunnelUDP) endFlows(end func(*udpFlow) bool) {
 		}
 	}
 	t.flowsMu.Unlock()
+	why := ""
+	if len(ended) > 0 {
+		why = reason()
+	}
 	for _, f := range ended {
+		if why != "" {
+			f.rec.CloseBecause(time.Unix(0, f.lastSeen.Load()), why, f.toDevice.Load(), f.toUser.Load())
+			continue
+		}
 		f.rec.CloseAt(time.Unix(0, f.lastSeen.Load()), f.toDevice.Load(), f.toUser.Load())
 	}
 }

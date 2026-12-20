@@ -110,6 +110,14 @@ type ClientServiceProvider struct {
 	tunnelRates TunnelRates
 	// portPolicy is each organization's public ports mode, checked where a port opens; nil: every mode is open
 	portPolicy *publicports.Policy
+	// portsClosed is told of each tunnel closed because the public ports no longer allow it (the audit log); nil:
+	// not told
+	portsClosed func(ctx context.Context, c *clientdata.Client, closed publicports.Closed)
+	// tunnelLocks hold a *sync.Mutex per client (tenant and id): starting a tunnel, changing its list and closing
+	// what the public ports refuse take it, so that a tunnel started during a change is either refused or closed
+	tunnelLocks sync.Map
+	// afterPortsCheck, in tests, runs in startTunnel between the public ports check and the start
+	afterPortsCheck func()
 
 	mu sync.RWMutex
 }
@@ -1020,6 +1028,8 @@ func (s *ClientServiceProvider) startTunnel(
 	remote *models.Remote,
 	acl *clienttunnel.TunnelACL,
 	openedBy string) (tunnel *clienttunnel.Tunnel, err error) {
+	unlock := s.lockTunnels(client)
+	defer unlock()
 	// both before an existing tunnel is returned and before anything listens; at connect, the caller skips these
 	// refusals instead of failing the connect (public ports, task A2)
 	if err := refuseFor(client, refuseTunnel); err != nil {
@@ -1027,6 +1037,9 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 	if err := s.checkPorts(client, remote); err != nil {
 		return nil, err
+	}
+	if s.afterPortsCheck != nil {
+		s.afterPortsCheck()
 	}
 	tunnel = s.FindTunnelByRemote(client, remote)
 	// tunnel exists
@@ -1119,6 +1132,84 @@ func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *mo
 		return refusalError(r)
 	}
 	return nil
+}
+
+// lockTunnels takes client's tunnel lock and returns its release.
+func (s *ClientServiceProvider) lockTunnels(client *clientdata.Client) func() {
+	tid, _ := tenant.FromContext(client.GetContext())
+	m, _ := s.tunnelLocks.LoadOrStore(string(tid)+"\x00"+client.GetID(), &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// SetPortsClosed tells f of each tunnel closed because the public ports no longer allow it (the audit log). Set
+// during initialization.
+func (s *ClientServiceProvider) SetPortsClosed(f func(ctx context.Context, c *clientdata.Client, closed publicports.Closed)) {
+	s.portsClosed = f
+}
+
+// EnforcePorts closes the tunnels of tid held by this process that its public ports mode, read afresh, refuses
+// (publicports.Enforcer). Without a policy it closes nothing.
+func (s *ClientServiceProvider) EnforcePorts(ctx context.Context, tid tenant.ID) ([]publicports.Closed, error) {
+	if s.portPolicy == nil {
+		return nil, nil
+	}
+	return publicports.NewEnforcer(s.portPolicy, s, s.log()).Enforce(ctx, tid)
+}
+
+// PortTenants are the tenants whose clients this process holds (publicports.Ports).
+func (s *ClientServiceProvider) PortTenants() []tenant.ID {
+	return s.GetRepo().Tenants()
+}
+
+// CloseRefusedPorts closes the tunnels of tid that this process holds and mode refuses, with their open
+// connections (recorded with the reason public_ports), its HTTP proxy and its route, and saves their clients
+// (publicports.Ports). Each tunnel closed is told to SetPortsClosed's function.
+func (s *ClientServiceProvider) CloseRefusedPorts(ctx context.Context, tid tenant.ID, mode publicports.Mode) ([]publicports.Closed, error) {
+	ctx = tenant.WithID(ctx, tid)
+	var closed []publicports.Closed
+	var errs []error
+	for _, c := range s.GetRepo().GetAllClients(ctx) {
+		cl, err := s.closeRefusedPorts(ctx, c, mode)
+		closed = append(closed, cl...)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return closed, errors.Join(errs...)
+}
+
+func (s *ClientServiceProvider) closeRefusedPorts(ctx context.Context, c *clientdata.Client, mode publicports.Mode) ([]publicports.Closed, error) {
+	unlock := s.lockTunnels(c)
+	defer unlock()
+	var closed []publicports.Closed
+	var errs []error
+	for _, t := range c.GetTunnels() {
+		if t.TunnelProtocol == nil {
+			continue // a record of a tunnel another process holds
+		}
+		if publicports.Check(mode, t.Remote) == nil {
+			continue
+		}
+		cl := publicports.Closed{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Protocol: t.Remote.Protocol,
+			Why: publicports.Why(mode, t.Remote.ACL), Connections: t.OpenConnections()}
+		cl.Port, _ = strconv.Atoi(t.Remote.LocalPort)
+		if t.Remote.ACL != nil {
+			cl.ACL = *t.Remote.ACL
+		}
+		t.EndBecause(clienttunnel.EndPublicPorts)
+		if err := s.terminateTunnel(ctx, c, t, true); err != nil {
+			errs = append(errs, fmt.Errorf("client %s: tunnel %s: %w", c.GetID(), t.ID, err))
+			continue
+		}
+		c.Log().Infof("tunnel %s closed: the organization's public ports no longer allow it (%s)", t.ID, cl.Why)
+		closed = append(closed, cl)
+		if s.portsClosed != nil {
+			s.portsClosed(ctx, c, cl)
+		}
+	}
+	return closed, errors.Join(errs...)
 }
 
 // refusalError is r as the API error it is answered with (on another node too: peer kind api_error).
@@ -1387,6 +1478,13 @@ func (s *ClientServiceProvider) cleanupAfterAutoClose(c *clientdata.Client, t *c
 }
 
 func (s *ClientServiceProvider) TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
+	unlock := s.lockTunnels(c)
+	defer unlock()
+	return s.terminateTunnel(ctx, c, t, force)
+}
+
+// terminateTunnel is TerminateTunnel with c's tunnel lock held.
+func (s *ClientServiceProvider) terminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
 	clientLogger := c.Log()
 
 	clientLogger.Infof("Terminating tunnel %s (force: %v) ...", t.ID, force)
@@ -1423,6 +1521,8 @@ func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.
 	var err error
 	var acl *clienttunnel.TunnelACL
 
+	unlock := s.lockTunnels(c)
+	defer unlock()
 	// the new list against the organization's public ports: in mode list a tunnel can't lose its list or widen it
 	changed := t.Remote
 	changed.ACL = aclStr
