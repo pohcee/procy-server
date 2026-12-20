@@ -12,6 +12,18 @@ BIN_FILE=$(pwd)/dist/rport_linux_${INPUT_ARCH}/rport
 DST_ARCH=${INPUT_ARCH//amd64_v1/x86_64}
 DST_ARCH=${DST_ARCH//386_sse2/i686}
 DST_ARCH=${DST_ARCH//arm64_v8.0/aarch64}
+# procy (fetch-procy.sh, run by GoReleaser) of the same target, if procy-cli has a build for it
+PROCY_TARGET=${INPUT_ARCH%%_v*}
+PROCY_TARGET=${PROCY_TARGET%%_sse2}
+PROCY_FILE=$(pwd)/dist-procy/linux_${PROCY_TARGET}/procy
+PROCY_INSTALL=""
+PROCY_FILES=""
+if [ -f "${PROCY_FILE}" ]; then
+    PROCY_INSTALL="install -m 0755 ${PROCY_FILE} \$RPM_BUILD_ROOT/usr/bin/procy"
+    PROCY_FILES="%attr(755,root,root) %{_bindir}/procy"
+else
+    echo "No procy for linux_${PROCY_TARGET}: the package has only rport"
+fi
 
 if [ -e ${BIN_FILE} ]; then
     true
@@ -82,6 +94,7 @@ mkdir -p \$RPM_BUILD_ROOT/var/lib/rport
 mkdir -p \$RPM_BUILD_ROOT/var/log/rport
 mkdir -p \$RPM_BUILD_ROOT/lib/systemd/system
 cp ${BIN_FILE} \$RPM_BUILD_ROOT/usr/bin/
+${PROCY_INSTALL}
 cp $(pwd)/rport.example.conf \$RPM_BUILD_ROOT/etc/rport/rport.conf
 cp $(pwd)/opt/systemd/rport.service \$RPM_BUILD_ROOT/lib/systemd/system/rport.service
 
@@ -90,6 +103,7 @@ rm -rf \$RPM_BUILD_ROOT
 
 %files
 %{_bindir}/%{name}
+${PROCY_FILES}
 /lib/systemd/system/rport.service
 
 %dir %attr(755,rport,root) /var/log/rport

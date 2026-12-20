@@ -3,10 +3,19 @@ version: 2
 env:
   - CGO_ENABLED=0
   - PROJECT=github.com/pohcee/procy-server
+# procy (procy-cli's Go program, pinned in opt/procy/VERSION) goes into the client archives beside rport.
+before:
+  hooks:
+    - rm -rf dist-procy
+    - bash .github/scripts/fetch-procy.sh dist-procy
 builds:
   - id: rport
     main: ./cmd/rport
     binary: rport
+    hooks:
+      # dist-procy/<target>/VERSIONS: "rport <ver>", and "procy <ver>" where the target has a procy
+      post:
+        - 'bash .github/scripts/fetch-procy.sh versions dist-procy {{ .Os }}_{{ .Arch }}{{ with .Arm }}_{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }} {{ .Version }}'
     ldflags:
       - '-s -w -X {{.Env.PROJECT}}/share.BuildVersion={{.Version}}'
       - "-extldflags '-static'"
@@ -67,11 +76,35 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-    files:
+    files: &client_files
       - rport.example.conf
       - LICENSE
       - NOTICE
       - LICENSES/*
+      # Added, never replacing anything: old install and update scripts take rport and rport.example.conf by name.
+      # A target without a procy build (mips, s390x, ...) has no procy; every target has VERSIONS.
+      - src: 'dist-procy/{{ .Os }}_{{ .Arch }}{{ with .Arm }}_{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }}/procy*'
+        strip_parent: true
+      - src: 'dist-procy/{{ .Os }}_{{ .Arch }}{{ with .Arm }}_{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }}/VERSIONS'
+        strip_parent: true
+      - src: 'dist-procy/{{ .Os }}_{{ .Arch }}{{ with .Arm }}_{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }}/LICENSES/procy/*'
+        dst: LICENSES/procy
+        strip_parent: true
+  # The same archives under the name people look for: procy_<ver>_<os>_<arch>. Same files, same bytes.
+  - id: procy-bundle
+    name_template: >-
+      procy_{{ .Version }}_{{ .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+      {{- if .Mips }}_{{ .Mips }}{{ end }}
+    ids:
+      - rport
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: *client_files
   - id: rportd-only
     name_template: >-
       rportd_{{ .Version }}_{{ .Os }}_

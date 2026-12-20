@@ -16,7 +16,7 @@
    <String Id="x86VersionRequired">You need to install the 32-bit version of this product on 32-bit Windows.</String>
 
    <String Id="FeatureCompleteDescription">The complete package.</String>
-   <String Id="FeatureMainProgramDescription">The main version including all dependencies.</String>
+   <String Id="FeatureMainProgramDescription">The RPort client service, and the procy command in the PATH.</String>
    <String Id="FeatureMainProgramTitle">Main program</String>
 
    <String Id="ServiceDisplayName">RPort client</String>

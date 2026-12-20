@@ -1,43 +1,98 @@
 Write-Output "Install upgrade sequence msi test"
 Write-Output "---------------------------------"
 $ErrorActionPreference = 'Stop'
+. .github/scripts/test/msi-lib.ps1
 
-Write-Output "  - build rport msi ver. 0.1.2"
-.github/scripts/msi-build.ps1 -major 0 -minor 1 -patch 2 -SignMsi:$false  -msiFileName:rport-client-upgrade-testV0.1.2.msi
-
-Write-Output "  - install rport ver 0.1.2"
-Start-Process msiexec.exe -Wait -ArgumentList '/i rport-client-upgrade-testV0.1.2.msi /qn /quiet /log msi-install0.1.2.log'
-if (Select-String -Path "msi-install0.1.2.log" -Pattern "The same or a newer version of this product is already installed" -SimpleMatch -Quiet)
-{
-    Write-Error "install rport ver 0.1.2 failed: same or a newer version..."
-}
- 
-Write-Output "  - adding and editing rport.conf"
-Add-Content "C:\Program Files\RPort\rport.conf" "`n# Hello, I was edited by the user in version 0.1.2"
-
-Write-Output "  - build rport msi ver. 1.3.4"
-.github/scripts/msi-build.ps1 1 3 4 -SignMsi:$false -msiFileName:rport-client-upgrade-testV1.3.4.msi
-
-Write-Output "  - upgrade rport ver 1.3.4 (major upgrade)"
-Start-Process msiexec.exe -Wait -ArgumentList '/i rport-client-upgrade-testV1.3.4.msi /qn /quiet /log msi-install1.3.4.log'
-if (Select-String -Path "msi-install1.3.4.log" -Pattern "The same or a newer version of this product is already installed" -SimpleMatch -Quiet)
-{
-    Write-Error "upgrade to rport ver 1.3.4 failed: same or a newer version..."
+# The released MSI devices have today, by version, its checksum checked (.github/scripts/test/released-msi.txt)
+$released = (Get-Content .github/scripts/test/released-msi.txt | Where-Object { $_ -notmatch '^\s*(#|$)' } | Select-Object -First 1) -split '\s+'
+$oldVersion = $released[0]
+$oldMsi = "rport_$($oldVersion)_windows_x86_64.msi"
+Write-Output "  - download the released MSI $oldVersion"
+Invoke-WebRequest -UseBasicParsing -OutFile $oldMsi "https://github.com/pohcee/procy-server/releases/download/$oldVersion/$oldMsi"
+$sum = (Get-FileHash -Algorithm SHA256 $oldMsi).Hash
+if ($sum -ne $released[1]) {
+    Write-Error "$oldMsi has the checksum $sum, expected $($released[1])"
 }
 
-Write-Output "  - check rport.conf is still there "
-$files = Get-ChildItem "C:\Program Files\RPort"|Select-Object -Property Name
-if (-not($files.name.Contains('rport.conf')))
-{
-    Write-Error "rport.conf was removed from an upgrade"
+Write-Output "  - install rport $oldVersion"
+Install-Msi $oldMsi msi-install-released.log
+if (Test-Path "$InstallDir\procy.exe") {
+    Write-Error "the released MSI already has procy.exe: is released-msi.txt current?"
 }
 
-Write-Output "  - check rport.conf edited is the same "
-if (Select-String -Path "C:\Program Files\RPort\rport.conf" -Pattern "Hello, I was edited by the user in version 0.1.2" -SimpleMatch -Quiet)
-{
-    Write-Output "  - found rport.conf edited content, all good!"
+Write-Output "  - a rport.conf of the user's, and the service started"
+$conf = (Get-Content -Raw "$InstallDir\rport.example.conf") `
+    -replace '(?m)^\s*server = .*$', '  server = "127.0.0.1:9"' `
+    -replace '(?m)^\s*log_file = .*$', "  log_file = '$InstallDir\rport.log'"
+$conf += "`n# Hello, I was edited by the user in version $oldVersion`n"
+Set-Content -Path "$InstallDir\rport.conf" -Value $conf
+$confBefore = (Get-FileHash "$InstallDir\rport.conf").Hash
+Start-Service rport -ErrorAction SilentlyContinue
+Start-Sleep 5
+$before = Get-RportService
+$before | Format-List
+
+Write-Output "  - upgrade to this build (major upgrade)"
+Install-Msi rport-client.msi msi-install-upgrade.log
+Assert-NoSsh msi-install-upgrade.log
+
+Write-Output "  - rport.conf is the user's, unchanged"
+if ((Get-FileHash "$InstallDir\rport.conf").Hash -ne $confBefore) {
+    Write-Error "rport.conf changed in the upgrade"
 }
-else
-{
-    Write-Error "rport.conf does not include user modifications"
+
+Write-Output "  - the service has the same account, arguments and start mode"
+$after = Get-RportService
+$after | Format-List
+foreach ($k in 'StartName', 'PathName', 'StartMode') {
+    if ($before.$k -ne $after.$k) {
+        Write-Error "service $($k): $($before.$k) before, $($after.$k) after the upgrade"
+    }
 }
+if ($before.State -eq 'Running') {
+    # A major upgrade removes the old product and its service, then installs the new one; like every MSI so far it
+    # doesn't start the service (Start=auto starts it at boot). It must start with the user's config.
+    if ($after.State -ne 'Running') {
+        Write-Output "  - the service is $($after.State) after the upgrade, as with earlier MSIs; starting it"
+        Start-Service rport
+        Start-Sleep 5
+    }
+    if ((Get-RportService).State -ne 'Running') {
+        Write-Error "the service doesn't run after the upgrade"
+    }
+} else {
+    Write-Output "  - (the service didn't run with the test config before the upgrade: state not compared)"
+}
+
+Write-Output "  - procy.exe added, the machine PATH has the folder once"
+if (-not (Test-Path "$InstallDir\procy.exe")) {
+    Write-Error "procy.exe not installed by the upgrade"
+}
+Assert-PathEntries 1
+Assert-ProcyInNewShell
+
+Write-Output "  - the same version again keeps one PATH entry"
+.github/scripts/msi-build.ps1 -SignMsi:$false -msiFileName:rport-client-same.msi
+Install-Msi rport-client-same.msi msi-install-same.log
+Assert-PathEntries 1
+if ((Get-FileHash "$InstallDir\rport.conf").Hash -ne $confBefore) {
+    Write-Error "rport.conf changed in the reinstall"
+}
+
+Write-Output "  - uninstall removes procy.exe and the PATH entry, leaves rport.conf"
+Stop-Service rport -ErrorAction SilentlyContinue
+Uninstall-Msi rport-client-same.msi msi-uninstall-same.log
+if (Test-Path "$InstallDir\procy.exe") {
+    Write-Error "procy.exe left after uninstall"
+}
+if (Test-Path "$InstallDir\rport.exe") {
+    Write-Error "rport.exe left after uninstall"
+}
+Assert-PathEntries 0
+if (-not (Test-Path "$InstallDir\rport.conf")) {
+    Write-Error "uninstall removed the user's rport.conf"
+}
+if (Get-Service -Name rport -ErrorAction SilentlyContinue) {
+    Write-Error "the service is left after uninstall"
+}
+Write-Output "  - all good"

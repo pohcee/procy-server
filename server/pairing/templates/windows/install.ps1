@@ -136,7 +136,7 @@ $configContent = Get-Content "$( $installDir )\rport.example.conf" -Encoding utf
 Write-Output "* Creating new configuration file $( $configFile )."
 # Put variables into the config
 $logFile = "$( $installDir )\rport.log"
-$configContent = $configContent -replace 'server = .*', "server = `"$( $connect_url )`""
+$configContent = $configContent -replace '^(\s*)server = .*', "`$1server = `"$( $connect_url )`""
 $configContent = $configContent -replace '.*auth = .*', "  auth = `"$( $client_id ):$( $password )`""
 $configContent = $configContent -replace '#fingerprint = .*', "fingerprint = `"$( $fingerprint )`""
 $configContent = $configContent -replace 'log_file = .*', "log_file = '$( $logFile )'"
@@ -197,6 +197,21 @@ $configContent = Enable-InterpreterAlias -ConfigContent $configContent
 # Finally, write the config to a file
 $Utf8NoBomEncoding = New-Object System.Text.UTF8Encoding $False
 [IO.File]::WriteAllLines($configFile, $configContent, $Utf8NoBomEncoding)
+
+# procy.exe came with the client; a zip install puts the folder in the machine PATH (the MSI does that itself).
+try
+{
+    $procyExe = "$( $installDir )\procy.exe"
+    if ((Test-Path $procyExe) -and $InstallMethod -eq 'zip' -and (Add-ProcyPath -Dir $installDir))
+    {
+        Write-Output "* $( $installDir ) added to the PATH: procy is available in new terminals."
+    }
+    Write-ProcyJson -Path "$( $installDir )\procy.json" -PairingUrl $RportPairingUrl -ProcyBin $procyExe -WrittenBy 'install'
+}
+catch
+{
+    Write-Output ": Setting up procy failed: $( $_.Exception.Message ). The Procy client is installed."
+}
 
 if ($d)
 {

@@ -1,3 +1,9 @@
+# A test tag (0.31.0-test.1, release-msi.yml run by hand) builds and tests the MSI; nothing is published.
+if ($env:RELEASE_TAG -like '*-test*') {
+    Write-Output "[*] $($env:RELEASE_TAG) is a test tag: nothing published"
+    exit 0
+}
+
 Write-Output "[*] Compressing rport.exe to zip"
 $zip = "rport-$($env:RELEASE_TAG)_x86_64.zip"
 Compress-Archive rport.exe -DestinationPath $zip

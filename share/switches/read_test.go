@@ -83,6 +83,9 @@ func TestExampleConf(t *testing.T) {
 
 // The fixtures are rport.example.conf with the edits of install.sh (prepare_config, enable_file_reception) and
 // install.ps1 as of server 0.30.3, without and with -x and -r.
+// (The Linux installer itself still ignores -r and leaves file reception on; the update script applies it.)
+// When the example changes, they change with it:
+// server/pairing's TestInstallerWritesTheSwitchesFixtures compares the Linux ones with what the installer writes.
 func TestInstallerConfs(t *testing.T) {
 	for _, c := range []struct {
 		file                             string
