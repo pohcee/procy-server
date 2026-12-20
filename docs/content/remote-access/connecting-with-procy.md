@@ -47,7 +47,7 @@ Windows. See [procy-cli](/docs/api-and-cli/cli/) for all commands.
 You need the **tunnels** permission and access to the device, as for tunnels in the web interface.
 
 `procy` is for people. For a machine that can't run it or sign in, such as a scanner, use a
-[local door](/docs/remote-access/local-doors/) (beta).
+[tunnel between devices](/docs/remote-access/tunnels-between-devices/) (beta).
 
 ## Forward a port
 

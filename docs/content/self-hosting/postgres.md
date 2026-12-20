@@ -118,10 +118,22 @@ In a cluster, upgrade the device processes before the API processes: an API proc
 process that older ones don't offer, such as the connections of the
 [browser terminal](/docs/remote-access/terminal/) and the [remote desktop](/docs/remote-access/remote-desktop/).
 
-### Going back from 0.33 to 0.32
+From 0.34, [tunnels between devices](/docs/remote-access/tunnels-between-devices/) are on without a setting. The device
+role needs rights on the functions that came with them in 0.33, which the same `rportd migrate` command grants. Without
+them a device process starts, serves no tunnels between devices and says so once in its log. While some nodes still run an
+older release, or have them turned off, these tunnels don't work for the devices connected to those nodes. Everything else
+does.
 
-If you turned on local doors, set `enabled = false` in `[doors]` on every node first: on Postgres, 0.32 doesn't start with
-them. For the same reason, turn them on only after every node runs 0.33.
+### Going back from 0.34 to 0.33
+
+0.33 has tunnels between devices off unless `rportd.conf` says otherwise. If you use them, set `enabled = true` in `[doors]`
+on every node first. The same goes for `rport.conf` on a device whose client goes back to 0.33. The tunnels you created are
+kept either way.
+
+### Going back from 0.33 or later to 0.32
+
+If `rportd.conf` has `enabled = true` in `[doors]`, remove it on every node first: on Postgres, 0.32 doesn't start with it. If
+you never set it, there is nothing to change: in 0.32, tunnels between devices are off.
 
 A device process of 0.32 refuses to start while its database role may run functions it doesn't know, with a message that
 names them. Before the first node goes back, take those rights away, as the owner of the functions or a superuser. Put

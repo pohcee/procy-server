@@ -8,7 +8,8 @@ aliases:
 ---
 {{< toc >}}
 
-Procy opens tunnels only when you ask for one and closes them when they are idle. This page explains how that
+Procy opens [tunnels to a device](/docs/remote-access/managing-tunnels/) only when you ask for one and closes them when they
+are idle. This page explains how that
 works and what a self-hosted server needs for it. On hosted Procy it works out of the box: install the client and
 [create a tunnel](/docs/remote-access/managing-tunnels/).
 
@@ -28,7 +29,7 @@ works and what a self-hosted server needs for it. On hosted Procy it works out o
 Compared with tunnels the client opens at start (`remotes` in `rport.conf`), on-demand tunnels keep nothing exposed
 while nobody is working on a device, and you choose who may connect each time.
 
-Each tunnel is a public port, so it follows your organization's
+Each tunnel to a device is a public port, so it follows your organization's
 [public ports](/docs/remote-access/managing-tunnels/#public-ports-in-your-organization) setting. With ports off, the
 server opens none and answers `ERR_CODE_PUBLIC_PORTS_OFF`. With an IP list required, every tunnel needs a list, and no
 entry may be wider than /8 for IPv4 or /32 for IPv6 (`ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED`,
