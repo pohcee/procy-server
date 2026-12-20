@@ -857,6 +857,15 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			go c.handleConnectChannel(ch)
 			continue
 		}
+		if ch.ChannelType() == doors.ChannelExit {
+			// A door's connection to this client as its exit: its data is never an address either.
+			if c.doors == nil {
+				_ = ch.Reject(ssh.UnknownChannelType, "local doors are off on this client")
+				continue
+			}
+			go c.doors.HandleExit(ch)
+			continue
+		}
 		remote := string(ch.ExtraData())
 		protocol := models.ProtocolTCP
 		c.Debugf("handling connect stream: remote=%s, protocol=%s", remote, protocol)

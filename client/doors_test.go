@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/test"
 )
 
@@ -262,4 +264,124 @@ func TestPutDoorsWithoutDoors(t *testing.T) {
 	assert.Equal(t, "unknown request", string(reply))
 	_, err := net.DialTimeout("tcp", def.Listen, time.Second)
 	assert.Error(t, err)
+}
+
+// exitClient is a client with an exit entry for target that trusts entryKey, and tunnel_allowed.
+func exitClient(t *testing.T, target string, entryKey session.Key, tunnelAllowed ...string) (*Client, *doorsSSH) {
+	t.Helper()
+	cfg := clientconfig.DoorsConfig{Enabled: true, Exit: []clientconfig.DoorExit{
+		{Target: target, EntryKeys: []string{entryKey.Fingerprint()}}}}
+	c, _ := doorsClient(t, t.TempDir(), cfg)
+	c.configHolder.Client.TunnelAllowed = tunnelAllowed
+	return c, newDoorsSSH(t, c)
+}
+
+func exitOpenData(t *testing.T) []byte {
+	t.Helper()
+	b, err := json.Marshal(doors.ExitOpen{V: doors.Version, DoorID: "d1", EntryName: "ct-gateway", ConnectionID: "c1"})
+	require.NoError(t, err)
+	return b
+}
+
+func doorThrough(t *testing.T, d *doorsSSH, entryKey session.Key, target string) (session.Conn, error) {
+	t.Helper()
+	return doorThroughALPN(t, d, entryKey, target, session.ALPNDoor)
+}
+
+func TestExitIgnoresTunnelAllowed(t *testing.T) {
+	target := newConnectTarget(t)
+	entryKey := personKey(t)
+	_, d := exitClient(t, target.addr, entryKey, "192.0.2.1")
+
+	conn, err := doorThrough(t, d, entryKey, target.addr)
+	require.NoError(t, err)
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	require.NoError(t, conn.CloseWrite())
+	got, err := io.ReadAll(conn)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(got))
+	conn.Close()
+
+	_, _, err = d.server.OpenChannel("rport", []byte(target.addr))
+	assert.Equal(t, ssh.Prohibited, rejection(t, err), "tunnel_allowed no longer applies to tunnels")
+	assert.Equal(t, int32(1), target.conns.Load())
+}
+
+func TestExitDoorsOff(t *testing.T) {
+	target := newConnectTarget(t)
+	c, _ := doorsClient(t, t.TempDir(), clientconfig.DoorsConfig{})
+	d := newDoorsSSH(t, c)
+	for _, data := range [][]byte{exitOpenData(t), []byte(target.addr)} {
+		_, _, err := d.server.OpenChannel(doors.ChannelExit, data)
+		assert.Equal(t, ssh.UnknownChannelType, rejection(t, err))
+	}
+	assert.Equal(t, int32(0), target.conns.Load())
+}
+
+func TestExitChannelIsNeverAnAddressClient(t *testing.T) {
+	target := newConnectTarget(t)
+	entryKey := personKey(t)
+	_, d := exitClient(t, target.addr, entryKey)
+	_, _, err := d.server.OpenChannel(doors.ChannelExit, []byte(target.addr))
+	assert.Equal(t, ssh.ConnectionFailed, rejection(t, err))
+	assert.Equal(t, int32(0), target.conns.Load())
+}
+
+// With doors on, tunnels and people's connections are as before.
+func TestRportChannelUnchangedWithDoors(t *testing.T) {
+	target := newConnectTarget(t)
+	_, d := exitClient(t, target.addr, personKey(t))
+	ch, reqs, err := d.server.OpenChannel("rport", []byte(target.addr))
+	require.NoError(t, err)
+	go ssh.DiscardRequests(reqs)
+	_, err = ch.Write([]byte("ping"))
+	require.NoError(t, err)
+	got := make([]byte, 4)
+	_, err = io.ReadFull(ch, got)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(got))
+	ch.Close()
+}
+
+func TestConnectChannelUnchangedWithDoors(t *testing.T) {
+	target := newConnectTarget(t)
+	entryKey := personKey(t)
+	c, d := exitClient(t, target.addr, entryKey)
+	// a door's key and ALPN on a person's channel: refused before TLS as in step 1
+	data, err := json.Marshal(session.ChannelRequest{V: session.Version, ALPN: session.ALPNDoor, Person: "jason",
+		PersonKey: entryKey.Fingerprint(), Target: target.addr, ConnectionID: "c1"})
+	require.NoError(t, err)
+	_, _, err = d.server.OpenChannel(session.ChannelType, data)
+	assert.Equal(t, ssh.ConnectionFailed, rejection(t, err))
+
+	// a person's connection still works
+	data, err = json.Marshal(channelRequest(target.addr, entryKey.Fingerprint()))
+	require.NoError(t, err)
+	ch, reqs, err := d.server.OpenChannel(session.ChannelType, data)
+	require.NoError(t, err)
+	go ssh.DiscardRequests(reqs)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := session.Dial(ctx, ch, session.DialOptions{Key: entryKey, PeerKey: c.deviceKey.Fingerprint(),
+		ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
+	require.NoError(t, err)
+	conn.Close()
+	// and a person's ALPN on a door's channel fails the handshake
+	_, err = doorThroughALPN(t, d, entryKey, target.addr, session.ALPNPerson)
+	assert.Error(t, err)
+	assert.Equal(t, int32(1), target.conns.Load())
+}
+
+func doorThroughALPN(t *testing.T, d *doorsSSH, key session.Key, target, alpn string) (session.Conn, error) {
+	t.Helper()
+	ch, reqs, err := d.server.OpenChannel(doors.ChannelExit, exitOpenData(t))
+	if err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(reqs)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return session.Dial(ctx, ch, session.DialOptions{Key: key, PeerKey: d.clientUp.deviceKey.Fingerprint(),
+		ALPN: alpn, Hello: session.Hello{Target: target}})
 }
