@@ -6,7 +6,8 @@
 // downloads site and a pairing service the test serves on 127.0.0.1. ip-api.com (the installer's geodata)
 // resolves to 127.0.0.1, so a test never asks it.
 //
-// There is no service manager in the container: a stand-in "service" command (and "rc-service") starts and
+// There is no service manager in the container (a placeholder /lib/systemd/system/rport.service keeps the
+// installer from having the client register one): a stand-in "service" command (and "rc-service") starts and
 // stops the installed client, which the installer and the update supervisor use when systemd is missing.
 package testbox
 
@@ -32,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl procps sud
 	"rocky9": `FROM rockylinux:9
 RUN dnf install -y procps-ng sudo which tar gzip iproute && dnf clean all`,
 	"alpine": `FROM alpine:3.20
-RUN apk add --no-cache curl procps sudo iproute2`,
+RUN apk add --no-cache curl procps sudo iproute2 setpriv`,
 }
 
 // serviceShim stands in for the service manager: service rport start|stop|restart|status.
@@ -45,7 +46,12 @@ pidf=/run/rport.pid
 case "$2" in
 start)
     if [ -f $pidf ] && kill -0 "$(cat $pidf)" 2>/dev/null; then exit 0; fi
-    nohup "$bin" -c /etc/rport/rport.conf >>/run/rport.stdout 2>&1 </dev/null &
+    # as the rport user, like the real service (the client refuses root)
+    if id rport >/dev/null 2>&1; then
+        nohup setpriv --reuid="$(id -u rport)" --regid="$(id -g rport)" --clear-groups "$bin" -c /etc/rport/rport.conf >>/run/rport.stdout 2>&1 </dev/null &
+    else
+        nohup "$bin" -c /etc/rport/rport.conf >>/run/rport.stdout 2>&1 </dev/null &
+    fi
     echo $! >$pidf
     # as a service manager, return once the process runs
     i=0
@@ -61,6 +67,19 @@ restart) "$0" rport stop; "$0" rport start ;;
 status) [ -f $pidf ] && kill -0 "$(cat $pidf)" 2>/dev/null ;;
 *) echo "testbox service: $2?" >&2; exit 1 ;;
 esac
+`
+
+// systemctlShim lets package scripts (deb/rpm postinst) and "systemctl start rport" use the stand-in.
+// Without /run/systemd/system the update supervisor doesn't use it.
+const systemctlShim = `#!/bin/sh
+for a in "$@"; do case "$a" in -*) ;; *) set -- "$@" "$a" ;; esac; shift; done
+cmd=$1
+unit=${2%.service}
+case "$cmd" in
+start | stop | restart) [ "$unit" = rport ] && exec /usr/local/sbin/service rport "$cmd" ;;
+is-active) [ "$unit" = rport ] && exec /usr/local/sbin/service rport status ;;
+esac
+exit 0
 `
 
 // rcServiceShim maps "rc-service rport X" and "rc-update" (OpenRC) onto the stand-in.
@@ -98,16 +117,19 @@ func Image(t testing.TB, distro string) string {
 		t.Fatalf("testbox: no image %q", distro)
 	}
 	dir := t.TempDir()
-	files := map[string]string{"service": serviceShim, "rc-service": rcServiceShim}
+	files := map[string]string{"service": serviceShim, "rc-service": rcServiceShim, "systemctl": systemctlShim}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil { //nolint:gosec // executables in the image
 			t.Fatal(err)
 		}
 	}
 	dockerfile := base + `
+RUN rm -f /usr/sbin/service /sbin/rc-service /usr/sbin/rc-service /sbin/openrc /usr/sbin/openrc /bin/systemctl /usr/bin/systemctl; ln -sf /bin/true /usr/local/sbin/rc-update
 COPY service /usr/local/sbin/service
 COPY rc-service /usr/local/sbin/rc-service
-RUN rm -f /usr/sbin/service /sbin/rc-service /usr/sbin/rc-service /sbin/openrc /usr/sbin/openrc /bin/systemctl /usr/bin/systemctl; ln -sf /bin/true /usr/local/sbin/rc-update
+COPY systemctl /usr/bin/systemctl
+# the stand-in is the service: the installer then doesn't have the client register one
+RUN mkdir -p /lib/systemd/system && echo '# testbox: the service is the stand-in' >/lib/systemd/system/rport.service
 `
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
 		t.Fatal(err)

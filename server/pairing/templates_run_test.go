@@ -533,3 +533,17 @@ func TestPackageProcyIsPreferred(t *testing.T) {
 	p, _ = e.procyJSON()
 	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
 }
+
+// The installer run over a paired install keeps rport.conf as it is: editing it again added its keys twice
+// and the client didn't start any more.
+func TestInstallOverPairedInstallKeepsConfig(t *testing.T) {
+	e := newEnv(t)
+	e.oldDevice()
+	before := e.box.Snapshot("/etc/rport/rport.conf", "/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status")
+	e.release("0.31.0", "good", "1.8.0")
+	out := e.mustRunScript(e.installer(), "-f -x -s -r")
+	assert.Contains(t, out, "/etc/rport/rport.conf exists and is kept, with its credentials.")
+	assert.Contains(t, out, "Installation of rport finished")
+	assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf", "/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status"))
+	assert.True(t, e.box.Exists(procyDest))
+}
