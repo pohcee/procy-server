@@ -35,6 +35,19 @@ jobs:
           [ -z "$prev" ] || echo "GORELEASER_PREVIOUS_TAG=$prev" >> "$GITHUB_ENV"
           echo "$GITHUB_REF_NAME, changes since ${prev:-the start}"
 
+      # The client archives carry the procy of opt/procy/VERSION (GoReleaser's before hook fetches it). A newer
+      # procy-cli release doesn't stop the release: the pin moves with opt/procy/bump.sh before tagging.
+      - name: Is the procy pin the latest procy-cli release?
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pin=$(tr -d '[:space:]' < opt/procy/VERSION)
+          latest=$(gh release view -R pohcee/procy-cli --json tagName -q .tagName 2>/dev/null || true)
+          echo "procy pin $pin, latest procy-cli release ${latest:-unknown}"
+          if [ -n "$latest" ] && [ "$latest" != "$pin" ]; then
+            echo "::warning::The client archives carry procy $pin; procy-cli $latest is out. Run opt/procy/bump.sh before the next server release."
+          fi
+
       - name: Run GoReleaser for Rport Build
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -42,6 +55,11 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # What old install and update scripts rely on (rport and rport.example.conf by name, nothing removed), procy
+      # and VERSIONS added, procy_ archives the same bytes. A failure stops the packages and the downloads site.
+      - name: Check the client archives
+        run: bash .github/scripts/test/archives_test.sh dist
 
       - name: Get Rport Build Commit Info
         id: rport_commit_info

@@ -63,6 +63,11 @@ var (
 	fakeCache = map[string][]byte{}
 )
 
+// FakeProcy is a shell script standing in for the procy program.
+func FakeProcy(version string) []byte {
+	return []byte(fmt.Sprintf("#!/bin/sh\n# fake procy %s\n[ \"$1\" = version ] && echo %s\nexit 0\n", version, version))
+}
+
 // File is one member of an archive.
 type File struct {
 	Name    string
@@ -108,15 +113,25 @@ func ExampleConf(t testing.TB) []byte {
 	}
 }
 
-// ClientArchive is a client archive as the releases make it: rport (a fake in the given mode),
-// rport.example.conf and LICENSE.
-func ClientArchive(t testing.TB, version, mode string) []byte {
+// ClientArchive is a client archive as the releases make it: rport, rport.example.conf, and procy and
+// VERSIONS when procyVersion isn't "".
+func ClientArchive(t testing.TB, version, mode, procyVersion string) []byte {
 	t.Helper()
-	return TarGz(
-		File{Name: "rport", Content: FakeClient(t, version, mode), Mode: 0o755},
+	files := []File{
+		{Name: "rport", Content: FakeClient(t, version, mode), Mode: 0o755},
+	}
+	if procyVersion != "" {
+		files = append(files, File{Name: "procy", Content: FakeProcy(procyVersion), Mode: 0o755})
+	}
+	files = append(files,
 		File{Name: "rport.example.conf", Content: ExampleConf(t)},
 		File{Name: "LICENSE", Content: []byte("license\n")},
 	)
+	if procyVersion != "" {
+		files = append(files, File{Name: "LICENSES/procy/THIRD-PARTY.txt", Content: []byte("third party\n")})
+		files = append(files, File{Name: "VERSIONS", Content: []byte(fmt.Sprintf("rport %s\nprocy %s\n", version, procyVersion))})
+	}
+	return TarGz(files...)
 }
 
 // Downloads is a downloads site as the client packages are published: <base>/rport/<channel>/ with the

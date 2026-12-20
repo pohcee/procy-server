@@ -94,6 +94,9 @@ download_and_extract_from_url() {
     confirm "Package contains $(echo "$FILES_IN_TAR" | wc -w) files"
     tar xzf "${DL}" rport
     tar xzf "${DL}" rport.example.conf
+    if echo "$FILES_IN_TAR" | grep -qx procy; then
+        tar xzf "${DL}" procy
+    fi
     rm -f "${DL}"
 }
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -131,6 +134,23 @@ install_config() {
         throw_fatal "No rport.conf file found."
     fi
     confirm "${CONFIG_FILE} created."
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  setup_procy
+#   DESCRIPTION:  Put procy beside the client and write procy.json. A deb or rpm brings /usr/bin/procy itself.
+#----------------------------------------------------------------------------------------------------------------------
+setup_procy() {
+  if [ "${PROCY_KIND:-}" = package ]; then
+    if [ -f "$PROCY_PKG" ] && rport_owns "$PROCY_PKG"; then
+      write_procy_json package "$PROCY_PKG" "$(file_sha256 "$PROCY_PKG")"
+    else
+      write_procy_json package "" ""
+    fi
+    return 0
+  fi
+  install_procy "${TMP_FOLDER}/procy"
+  write_procy_json install "$PROCY_RECORD_BIN" "$PROCY_RECORD_SHA"
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -216,7 +236,7 @@ EOF
 #----------------------------------------------------------------------------------------------------------------------
 prepare_config() {
   echo "Preparing $CONFIG_FILE"
-  sed -i "s|#*server = .*|server = \"${CONNECT_URL}\"|g" "$CONFIG_FILE"
+  sed -i "s|^\( *\)#*server = .*|\1server = \"${CONNECT_URL}\"|" "$CONFIG_FILE"
   sed -i "s/#*auth = .*/auth = \"${CLIENT_ID}:${PASSWORD}\"/g" "$CONFIG_FILE"
   sed -i "s/#*fingerprint = .*/fingerprint = \"${FINGERPRINT}\"/g" "$CONFIG_FILE"
   sed -i "s/#*log_file = .*C.*Program Files.*/""/g" "$CONFIG_FILE"
@@ -337,8 +357,10 @@ install_client() {
   if [ -n "$PKG_URL" ]; then
           if is_debian; then
               install_from_deb_download
+              PROCY_KIND=package
           elif is_rhel; then
               install_from_rpm_download
+              PROCY_KIND=package
           else
               download_and_extract_from_url
               install_bin rport
@@ -366,6 +388,8 @@ install_client() {
   fi
   create_sudoers_updates
   [ "$ENABLE_SUDO" -eq 1 ] && create_sudoers_all
+  # after the client runs: procy must not get in its way (for example on a full disk)
+  setup_procy || throw_warning "Setting up procy failed. The Procy client is installed."
   [ "$INSTALL_TACO" -eq 1 ] && install_tacoscript
   verify_and_terminate
 }

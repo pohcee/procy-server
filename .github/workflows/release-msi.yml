@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to build and attach the MSI to (e.g. 0.9.31)"
+        # A test tag (0.31.0-test.1; don't push it) builds and tests the MSI of the chosen branch and publishes nothing.
+        description: "Existing release tag to build and attach the MSI to (e.g. 0.9.31), or a test tag (0.31.0-test.1)"
         required: true
 
 env:

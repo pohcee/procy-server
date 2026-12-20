@@ -58,6 +58,35 @@ else
 
 $isMsiInstallation = $False
 
+# A device installed before procy learns this server's pairing URL from its first update, also when
+# there is nothing to update. An up-to-date procy.json is left as it is.
+function Update-ProcyJsonUrl
+{
+    $procyJson = Join-Path $installDir 'procy.json'
+    if (-not $RportPairingUrl)
+    {
+        return
+    }
+    try
+    {
+        if ((Test-Path $procyJson) -and ((Get-Content -Raw $procyJson | ConvertFrom-Json).pairing_url -eq $RportPairingUrl))
+        {
+            return
+        }
+    }
+    catch
+    {
+    }
+    try
+    {
+        Write-ProcyJson -Path $procyJson -PairingUrl $RportPairingUrl -ProcyBin (Join-Path $installDir 'procy.exe') -WrittenBy 'update'
+    }
+    catch
+    {
+        Write-Output ": Writing $procyJson failed: $( $_.Exception.Message )"
+    }
+}
+
 $downloadFile = $null
 $switchServer = $null
 $switchFallback = @()
@@ -81,6 +110,7 @@ If ((Get-Item $downloadFile).length -eq 0)
 {
     Write-Output "* No RPort update needed. You are on the latest $currentVersion version."
     Remove-Item $downloadFile
+    Update-ProcyJsonUrl
     # Install or update tacoscript
     if ($m -eq $false)
     {
@@ -121,6 +151,8 @@ foreach ($stageDir in 'previous', 'new')
 Copy-Item "$installDir\rport.exe" "$stage\previous\rport.exe"
 Copy-Item $configFile "$stage\previous\rport.conf"
 Write-Output "* Backed up rport.exe ($currentVersion) and rport.conf to $stage\previous"
+$procyExe = Join-Path $installDir 'procy.exe'
+$procyWasThere = Test-Path $procyExe
 
 $kind = 'exe'
 $migrate = $false
@@ -142,6 +174,19 @@ elseif ($downloadFile -match '\.msi$')
     # Installed from a ZIP, updated with an MSI: the supervisor removes the old service registration first.
     $migrate = -not $isMsiInstallation
     Move-Item $downloadFile "$stage\new\rport.msi"
+    if ($procyWasThere)
+    {
+        # The MSI brings its own procy.exe: keep this one for a rollback. procy is optional.
+        try
+        {
+            Copy-Item $procyExe "$stage\previous\procy.exe" -ErrorAction Stop
+        }
+        catch
+        {
+            Remove-Item "$stage\previous\procy.exe" -Force -ErrorAction SilentlyContinue
+            Write-Output ": procy.exe could not be backed up; a rollback will not restore it."
+        }
+    }
     $targetVersion = (Get-MSIVersionInfo -Path "$stage\new\rport.msi")
     if (-not $targetVersion)
     {
@@ -164,6 +209,31 @@ else
     $targetVersion = (& "$stage\new\rport.exe" --version) -replace "version ", ""
 }
 Write-Output "* New version will be $targetVersion."
+$procyChange = ''
+if ($kind -eq 'exe' -and -not $s -and (Test-Path "$stage\new\procy.exe"))
+{
+    $newProcyVersion = Get-ProcyVersion -Path "$stage\new\procy.exe"
+    if ($newProcyVersion -and -not $procyWasThere)
+    {
+        $procyChange = " (procy $newProcyVersion)"
+    }
+    elseif ($newProcyVersion)
+    {
+        $oldProcyVersion = Get-ProcyVersion -Path $procyExe
+        if (-not $oldProcyVersion)
+        {
+            $oldProcyVersion = 'unknown'
+        }
+        if ($oldProcyVersion -ne $newProcyVersion)
+        {
+            $procyChange = " (procy $oldProcyVersion to $newProcyVersion)"
+        }
+    }
+    if ($procyChange)
+    {
+        Write-Output "* Updating $currentVersion to $targetVersion$procyChange"
+    }
+}
 
 # True if this script was started by the rport client (a remote command), whose restart would end it.
 function Test-RportSubprocess
@@ -422,6 +492,14 @@ $settings = [ordered]@{
     Stage = $stage; InstallDir = $installDir; ConfigFile = $configFile; LogFile = (Get-ClientLogFile)
     FromVersion = $currentVersion; ToVersion = $targetVersion; Kind = $kind; Migrate = $migrate
     HealthTimeout = $healthTimeout; StableSecs = $stableSecs; TaskName = $taskName; Change = $change
+    ProcyExe = $procyExe; ProcyWasThere = [bool]$procyWasThere; PathWasThere = (Test-ProcyPath -Dir $installDir)
+    ProcyChange = $procyChange; ProcyJson = (Join-Path $installDir 'procy.json')
+    PairingUrl = [string]$RportPairingUrl
+}
+# A zip install's uninstaller learns to take the PATH entry with it.
+if (Test-Path "$installDir\uninstall.bat")
+{
+    New-Uninstaller
 }
 $Utf8NoBomEncoding = New-Object System.Text.UTF8Encoding $False
 [IO.File]::WriteAllText($settingsFile, ($settings | ConvertTo-Json), $Utf8NoBomEncoding)
