@@ -214,6 +214,36 @@ func TestIngestIdempotent(t *testing.T) {
 
 }
 
+// A device that moved to another node stays connected when its old node reports the old connection's end late.
+func TestLateDisconnectDoesNotHideANewerConnection(t *testing.T) {
+	d := pgtest.New(t, "a")
+	exec(t, d.Owner, "INSERT INTO clients_auth (tenant_id, id, password) VALUES ('a', 'auth-a', $1)", fakeHash)
+	exec(t, d.App, "SELECT rport_node_heartbeat('n2', 'r', '192.0.2.2:8443')")
+	report := func(key string, at time.Time, disconnected any) []string {
+		return statuses(ingest(t, d.Device, "report_client_state", map[string]any{"tenant_id": "a", "key": key, "client_id": "c1",
+			"client_auth_id": "auth-a", "reported_at": at, "disconnected_at": disconnected, "details": `{"name":"dev"}`}))
+	}
+	online := func() int {
+		return count(t, d.Owner, "SELECT count(*) FROM client_records WHERE id = 'c1' AND disconnected_at IS NULL")
+	}
+	exec(t, d.App, "SELECT rport_register_session('a', 'c1', 'n2', 'session-0002', 60)")
+	assert.Equal(t, []string{"applied"}, report("new", t0, nil))
+	assert.Equal(t, []string{"duplicate"}, report("late", t0.Add(time.Second), t0.Add(time.Second)))
+	assert.Equal(t, 1, online())
+
+	// the node ends its session before it reports
+	exec(t, d.App, "SELECT rport_end_session('session-0002')")
+	assert.Equal(t, []string{"applied"}, report("gone", t0.Add(2*time.Second), t0.Add(2*time.Second)))
+	assert.Equal(t, 0, online())
+
+	// a session whose lease ran out counts no more
+	exec(t, d.App, "SELECT rport_register_session('a', 'c1', 'n2', 'session-0003', 60)")
+	assert.Equal(t, []string{"applied"}, report("back", t0.Add(3*time.Second), nil))
+	exec(t, d.Owner, "UPDATE client_sessions SET lease_until = now() - interval '1 second'")
+	assert.Equal(t, []string{"applied"}, report("gone again", t0.Add(4*time.Second), t0.Add(4*time.Second)))
+	assert.Equal(t, 0, online())
+}
+
 func TestIngestRejectsInvalidItems(t *testing.T) {
 	d := pgtest.New(t, "a", "b")
 	exec(t, d.Owner, "INSERT INTO tenants (id, status) VALUES ('s', 'suspended')")
