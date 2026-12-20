@@ -454,7 +454,7 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 	if err := c.PublicPorts.validate(); err != nil {
 		return err
 	}
-	if err := c.validateDoors(); err != nil {
+	if err := c.validateDoors(mLog); err != nil {
 		return err
 	}
 	if err := c.parseAndValidateRemoteDesktop(); err != nil {

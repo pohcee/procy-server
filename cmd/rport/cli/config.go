@@ -45,6 +45,10 @@ func DecodeConfig(cfgPath string, pFlags *pflag.FlagSet, overrideConfigWithCLIAr
 		return nil, err
 	}
 
+	if !viperCfg.InConfig("doors.enabled") {
+		config.Doors.EnableByLines()
+	}
+
 	if config.InterpreterAliases == nil {
 		config.InterpreterAliases = map[string]string{}
 	}

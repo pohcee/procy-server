@@ -129,14 +129,22 @@ type InterpreterAliasEncoding struct {
 	OutputEncoding string `json:"output_encoding"`
 }
 
-// DoorsConfig is [doors]: the local doors of this client, as the entry ([[doors.entry]]) or the exit
-// ([[doors.exit]]). The config is the authority: the server can't create, redirect or widen a door.
+// DoorsConfig is [doors]: the tunnels between this client and others ("doors" in the configuration, the API and the
+// code), as the entry ([[doors.entry]]) or the exit ([[doors.exit]]). The config is the authority: the server can't
+// create, redirect or widen a door.
 type DoorsConfig struct {
+	// Enabled, when the file doesn't set it, is whether the file has an entry or an exit (EnableByLines).
 	Enabled bool        `json:"enabled" mapstructure:"enabled"`
 	Entry   []DoorEntry `json:"entry" mapstructure:"entry"`
 	Exit    []DoorExit  `json:"exit" mapstructure:"exit"`
 	// Error is why the client can't use its [doors]: it runs without doors and reports this. Never read from a file.
 	Error string `json:"error,omitempty" mapstructure:"-"`
+}
+
+// EnableByLines turns doors on when there is an entry or an exit: for a file that doesn't set enabled itself. Without
+// such lines the config stays zero, so the client reports what one from before doors does.
+func (c *DoorsConfig) EnableByLines() {
+	c.Enabled = len(c.Entry) > 0 || len(c.Exit) > 0
 }
 
 // DoorEntry is a door on which this client listens and whose connections it sends to the exit with ExitKey.

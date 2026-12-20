@@ -62,6 +62,26 @@ func NewDeviceStore(db *sqlx.DB, log *logger.Logger) *DeviceStore {
 	return &DeviceStore{db: db, log: log, now: time.Now, doors: map[key]kept{}, entries: map[key]kept{}}
 }
 
+// CheckGrant logs what to grant when the role may not read the doors: once, at the start, instead of when the first
+// client with doors connects. A role that gets the grant later serves doors without a restart.
+func (s *DeviceStore) CheckGrant(ctx context.Context) {
+	may, err := postgres.DeviceMayServeDoors(ctx, s.db)
+	if err != nil {
+		s.log.Infof("warning: checking whether this device role may read the tunnels between devices: %v", err)
+		return
+	}
+	if !may {
+		s.warnNotGranted()
+	}
+}
+
+func (s *DeviceStore) warnNotGranted() {
+	if s.warned.CompareAndSwap(false, true) {
+		s.log.Infof("warning: this node serves no tunnels between devices: its database role may not read them yet. " +
+			"Everything else works. Run \"rportd migrate --grant-device-to ROLE\", or set [doors] enabled = false")
+	}
+}
+
 // EntryDoors returns the doors whose entry is entryClientID.
 func (s *DeviceStore) EntryDoors(ctx context.Context, entryClientID string) ([]doors.Door, error) {
 	return s.read(ctx, s.entries, entryClientID, "SELECT "+columns+" FROM device_entry_doors($1, $2)", true)
@@ -93,9 +113,7 @@ func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query str
 	}
 	list, err := selectDoors(ctx, s.db, tid, query, string(tid), id)
 	if notGranted(err) {
-		if s.warned.CompareAndSwap(false, true) {
-			s.log.Infof("warning: doors: this device role may not read the doors yet (run \"rportd migrate --grant-device-to ROLE\"); no door is served: %v", err)
-		}
+		s.warnNotGranted()
 		return nil, nil
 	}
 	if err != nil {

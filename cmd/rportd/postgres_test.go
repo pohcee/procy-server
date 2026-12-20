@@ -203,6 +203,19 @@ func TestUserTenantNeedsPostgres(t *testing.T) {
 	assert.ErrorContains(t, err, `--tenant is used only with [storage] backend = "postgres"`)
 }
 
+// A server that started with [doors] limits it never used, because doors were off by default, still starts.
+func TestLoadConfigDoorsByDefault(t *testing.T) {
+	for conf, want := range map[string]bool{
+		"": true, "[doors]\n  max_connections = 5\n": true, "[doors]\n  max_connections = 0\n": false, "[doors]\n  enabled = false\n": false,
+	} {
+		writeConfig(t, "[server]\n  auth = \"client:secret\"\n  data_dir = \""+t.TempDir()+"\"\n"+conf)
+		require.NoError(t, loadCommandConfig(memLog()), conf)
+		assert.Equal(t, want, cfg.Doors.Enabled, conf)
+	}
+	writeConfig(t, "[server]\n  auth = \"client:secret\"\n  data_dir = \""+t.TempDir()+"\"\n[doors]\n  enabled = true\n  max_connections = 0\n")
+	assert.ErrorContains(t, loadCommandConfig(memLog()), "[doors]")
+}
+
 func memLog() *logger.MemLogger {
 	l := logger.NewMemLogger()
 	return &l

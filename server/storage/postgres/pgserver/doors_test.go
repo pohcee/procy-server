@@ -30,7 +30,8 @@ import (
 
 const (
 	doorMarker = "PATIENT^MARKER"
-	doorsOn    = "\n[doors]\n  enabled = true\n"
+	doorsOn    = "" // doors are on by default
+	doorsOff   = "\n[doors]\n  enabled = false\n"
 	doorEntry  = "door-entry"
 	doorExit   = "door-exit"
 )
@@ -402,7 +403,7 @@ func TestDoorExitOnNodeWithoutDoors(t *testing.T) {
 	s := newDoorSite(t)
 	s.apiNode(doorsOn)
 	listenA := s.deviceNode("dev-a", "device", doorsOn)
-	listenB := s.deviceNode("dev-b", "device", "")
+	listenB := s.deviceNode("dev-b", "device", doorsOff)
 	s.client(doorEntry, listenA, s.entry)
 	s.client(doorExit, listenB, s.exit)
 	id := s.create()
@@ -474,8 +475,8 @@ func TestDoorWithoutPeerCalls(t *testing.T) {
 // With [doors] off nothing changes: no API, nothing for the clients that would take doors.
 func TestClusterWithDoorsOff(t *testing.T) {
 	s := newDoorSite(t)
-	s.apiNode("")
-	listen := s.deviceNode("dev-a", "device", "")
+	s.apiNode(doorsOff)
+	listen := s.deviceNode("dev-a", "device", doorsOff)
 	s.client(doorEntry, listen, s.entry)
 	code, out := s.api.do(t, http.MethodGet, "/doors", s.token, nil)
 	assert.Equal(t, http.StatusNotFound, code, out["_raw"])

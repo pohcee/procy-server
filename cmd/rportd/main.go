@@ -426,6 +426,7 @@ func decodeAndValidateConfigFrom(v *viper.Viper, mLog *logger.MemLogger) error {
 	if err := chshare.DecodeViperConfig(v, c, nil); err != nil {
 		return err
 	}
+	c.Doors.ByDefault = chconfig.DoorsByDefault(v)
 	if err := c.ParseAndValidate(mLog); err != nil {
 		return err
 	}
