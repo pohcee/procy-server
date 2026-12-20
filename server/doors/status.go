@@ -92,6 +92,10 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 		return StatusEntryNeedsUpdate, updateDetail("entry", entry)
 	case needsUpdate(exit):
 		return StatusExitNeedsUpdate, updateDetail("exit", exit)
+	case nodeUpdating(entry):
+		return StatusEntryNeedsUpdate, nodeUpdatingDetail("entry", entry)
+	case nodeUpdating(exit):
+		return StatusExitNeedsUpdate, nodeUpdatingDetail("exit", exit)
 	case doorsOn(entry) && entry.DoorsVersion < sharedoors.Version:
 		return StatusEntryNoKey, noKeyDetail("entry", entry)
 	case doorsOn(exit) && exit.DoorsVersion < sharedoors.Version:
@@ -124,6 +128,16 @@ func doorsOn(v ClientView) bool { return v.Config != nil && v.Config.Enabled }
 
 func updateDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s runs rport %s; doors need %s or later", role, v.Name, v.Version, FirstClientVersion)
+}
+
+// nodeUpdating: the client has doors and a key, but the server process it is connected to didn't record that it takes
+// doors: an earlier release, in a cluster that is being updated. A client that can't read its key reports none.
+func nodeUpdating(v ClientView) bool {
+	return doorsOn(v) && v.Config.Error == "" && v.DoorsVersion < sharedoors.Version && v.DeviceKey != ""
+}
+
+func nodeUpdatingDetail(role string, v ClientView) string {
+	return fmt.Sprintf("the server node of the %s device %s is still being updated", role, v.Name)
 }
 
 func noKeyDetail(role string, v ClientView) string {

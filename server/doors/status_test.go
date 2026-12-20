@@ -62,8 +62,8 @@ func TestStatusFirstMatchWins(t *testing.T) {
 		{StatusExitOffline, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Online = false }},
 		{StatusEntryNeedsUpdate, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.Version = "0.9.14" }},
 		{StatusExitNeedsUpdate, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Version = "0.30.3" }},
-		{StatusEntryNoKey, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.DoorsVersion = 0 }},
-		{StatusExitNoKey, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.DoorsVersion = 0 }},
+		{StatusEntryNoKey, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.DoorsVersion, e.DeviceKey = 0, "" }},
+		{StatusExitNoKey, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.DoorsVersion, x.DeviceKey = 0, "" }},
 		{StatusEntryNotConfigured, func(_ *Door, e, _ *ClientView, _ **sharedoors.Status) { e.Config.Entry = nil }},
 		{StatusExitNotConfigured, func(_ *Door, _, x *ClientView, _ **sharedoors.Status) { x.Config.Exit = nil }},
 		{StatusAddressInUse, func(_ *Door, _, _ *ClientView, r **sharedoors.Status) {
@@ -170,6 +170,11 @@ func TestStatusNeedsUpdateAndNoKey(t *testing.T) {
 	// new enough, doors on, but no key: device.key can't be read
 	entry, exit = views()
 	exit.DoorsVersion = 0
+	// it has a key: its node, of an earlier release, didn't record that it takes doors
+	got = ComputeStatus(statusDoor(), entry, exit, listening, 0)
+	assert.Equal(t, StatusExitNeedsUpdate, got.Status)
+	assert.Contains(t, got.Detail, "still being updated")
+	exit.DeviceKey = ""
 	got = ComputeStatus(statusDoor(), entry, exit, listening, 0)
 	assert.Equal(t, StatusExitNoKey, got.Status)
 	assert.Contains(t, got.Detail, "device.key")
@@ -205,7 +210,7 @@ func TestStatusFirstVersions(t *testing.T) {
 	entry, exit = views()
 	entry.Version, exit.Version = "0.33.0-rc.1", "0.33.0-rc.1"
 	assert.Equal(t, StatusListening, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
-	entry.DoorsVersion = 0 // an rc whose device.key can't be read
+	entry.DoorsVersion, entry.DeviceKey = 0, "" // an rc whose device.key can't be read
 	assert.Equal(t, StatusEntryNoKey, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
 }
 
