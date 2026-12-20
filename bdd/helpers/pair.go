@@ -76,7 +76,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
   auth = %q
   data_dir = %q
   used_ports = ['%d-%d', '%d']
-[logging]
+%s[logging]
   log_level = "debug"
   log_file = %q
 [api]
@@ -84,7 +84,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
   auth = "admin:%s"
   jwt_secret = "bdd-test-jwt-secret-0123456789abcdef"
 `, srvPort, pairClientAuth, filepath.Join(dir, "server-data"), tunnelLow, tunnelLow+50, p.OwnPort,
-		p.ServerLog(), apiPort, AdminPassword)+o.ServerConf)
+		allowRoot(), p.ServerLog(), apiPort, AdminPassword)+o.ServerConf)
 	clientConf := fmt.Sprintf(`[client]
   server = "127.0.0.1:%d"
   auth = %q
@@ -92,7 +92,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
   name = "bdd-pair-client"
   data_dir = %q
   remotes = ['%d:127.0.0.1:%d']
-[logging]
+%s[logging]
   log_level = "debug"
   log_file = %q
 [remote-commands]
@@ -101,7 +101,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
   enabled = true
 [file-reception]
   enabled = true
-`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, p.ClientLog)
+`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, allowRoot(), p.ClientLog)
 
 	p.server = startProc(t, rportd, "-c", filepath.Join(dir, "rportd.conf"))
 	p.waitForAPI()
@@ -183,10 +183,10 @@ func (c *Client) Configure(extra string) {
   id = %q
   name = %q
   data_dir = %q
-[logging]
+%s[logging]
   log_level = "debug"
   log_file = %q
-`, c.p.ServerPort, pairClientAuth, c.ID, c.ID, c.Data, c.Log)+extra)
+`, c.p.ServerPort, pairClientAuth, c.ID, c.ID, c.Data, allowRoot(), c.Log)+extra)
 }
 
 // DeviceKey is the fingerprint of the client's device key, as `rport --print-device-key` prints it (it makes the key
@@ -392,4 +392,14 @@ func EchoThrough(t *testing.T, port int) {
 	_, err = io.ReadFull(c, got)
 	require.NoError(t, err)
 	assert.Equal(t, msg, got)
+}
+
+// allowRoot is the line that lets rportd and rport run as root, which they refuse by default: only when the tests
+// run as root (e.g. in `unshare -rn` for the speed test). It's empty otherwise, so released binaries see their usual
+// configuration.
+func allowRoot() string {
+	if os.Geteuid() == 0 {
+		return "  allow_root = true\n"
+	}
+	return ""
 }
