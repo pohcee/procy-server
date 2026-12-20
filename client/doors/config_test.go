@@ -110,8 +110,8 @@ func TestDoorsConfigInvalid(t *testing.T) {
 			"doors.entry[1].sources: "},
 		"same listen": {func(c *clientconfig.DoorsConfig) { c.Entry[0].Listen = "[0:0:0:0:0:0:0:1]:104" },
 			"doors.entry[1].listen: "},
-		"no entry keys":  {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = nil }, "doors.exit[0].entry_keys: "},
-		"bad entry key":  {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = []string{keyA, "x"} }, "doors.exit[0].entry_keys: "},
+		"no entry keys":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = nil }, "doors.exit[0].entry_keys: "},
+		"bad entry key":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = []string{keyA, "x"} }, "doors.exit[0].entry_keys: "},
 		"bad exit target": {func(c *clientconfig.DoorsConfig) { c.Exit[0].Target = "127.0.0.1:0" }, "doors.exit[0].target: "},
 		"same exit target": {func(c *clientconfig.DoorsConfig) {
 			c.Exit = append(c.Exit, clientconfig.DoorExit{Target: "[::ffff:127.0.0.1]:104", EntryKeys: []string{keyA}})

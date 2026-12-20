@@ -34,6 +34,7 @@ import (
 	"github.com/pohcee/procy-server/client/updates"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/comm"
+	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
@@ -74,7 +75,8 @@ type Client struct {
 	serverCapabilities *models.Capabilities
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
-	deviceKey          session.Key // zero when it can't be used: then ConnectVersion is 0
+	deviceKey          session.Key          // zero when it can't be used: then ConnectVersion is 0
+	doors              *clientdoors.Manager // nil without [doors] enabled
 
 	mu sync.RWMutex
 }
@@ -131,6 +133,12 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	if config.Doors.Enabled && client.deviceKey.Fingerprint() == "" {
 		client.Errorf("Local doors are off: this device's key %s can't be used. Each door's other site pins this "+
 			"key, so rport never makes a new one by itself.", DeviceKeyPath(config.Client.DataDir))
+	}
+	if config.Doors.Enabled {
+		client.doors, err = clientdoors.NewManager(config.Doors, client.deviceKey, logger.Fork("doors"))
+		if err != nil {
+			return nil, err
+		}
 	}
 	return client, nil
 }
@@ -324,6 +332,10 @@ func (c *Client) connectionLoop(ctx context.Context, withInitialSendRequestDelay
 		// use of closed network connection happens when switchback closes the connection, ignore the error
 		if err != nil && err != io.EOF && !strings.HasSuffix(err.Error(), "use of closed network connection") {
 			connerr = err
+		}
+
+		if c.doors != nil {
+			c.doors.Disconnected(sshClientConn.Connection)
 		}
 
 		c.Infof("Disconnected\n")
@@ -666,7 +678,7 @@ func (c *Client) afterPutCapabilities(ctx context.Context) {
 	}
 }
 
-func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, payload []byte) {
+func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, conn ssh.Conn, payload []byte) {
 	caps := &models.Capabilities{}
 	if err := json.Unmarshal(payload, caps); err != nil {
 		c.Errorf("failed to decode %T: %v", caps, err)
@@ -675,6 +687,10 @@ func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, payload []byt
 	c.Debugf("Server has capabilities: %s", string(payload))
 	c.serverCapabilities = caps
 	c.afterPutCapabilities(ctx)
+	if c.doors != nil {
+		// a door's channel and requests go only to a server that said it has doors
+		c.doors.Connected(conn, caps.DoorsVersion)
+	}
 }
 
 func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClientConnection) {
@@ -699,7 +715,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			c.updates.Refresh()
 			// fall through to reply success with empty resp
 		case comm.RequestTypePutCapabilities:
-			c.handlePutCapabilitiesRequest(ctx, r.Payload)
+			c.handlePutCapabilitiesRequest(ctx, sshClientConn.Connection, r.Payload)
 			// fall through to reply success with empty resp
 		case comm.RequestTypeUpload:
 			uploadManager := NewSSHUploadManager(
@@ -713,6 +729,14 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			// fall through for err and resp handling
 		case comm.RequestTypeCheckTunnelAllowed:
 			resp, err = c.checkTunnelAllowed(r.Payload)
+			// fall through for err and resp handling
+		case doors.PutRequestType:
+			if c.doors == nil {
+				c.Debugf("Unknown request: %q", r.Type)
+				comm.ReplyError(c.Logger, r, errors.New("unknown request"))
+				continue
+			}
+			resp, err = c.putDoors(sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
 		case comm.RequestTypePing:
 			// use empty reply (and NOT empty resp with success reply)
@@ -734,6 +758,19 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 	}
 
 	c.Logger.Debugf("handleSSHRequests finished")
+}
+
+// putDoors is a put_doors request: the full list of this entry's doors.
+func (c *Client) putDoors(conn ssh.Conn, payload []byte) (*doors.PutReply, error) {
+	var req doors.Put
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, fmt.Errorf("can't read the doors: %w", err)
+	}
+	reply, err := c.doors.PutOn(conn, req)
+	if err != nil {
+		return nil, err
+	}
+	return &reply, nil
 }
 
 func checkPort(payload []byte) (*comm.CheckPortResponse, error) {
