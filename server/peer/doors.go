@@ -192,7 +192,8 @@ type DoorsCluster struct {
 
 var _ doors.Cluster = (*DoorsCluster)(nil)
 
-// NewDoorsCluster returns the doors.Cluster for the process of node nodeID. It never calls its own node: the process's
+// NewDoorsCluster returns the doors.Cluster for a process that holds the devices of node nodeID itself; "" for one that
+// holds none (role api), also when a device process of its node does. It never calls nodeID: the process's
 // doors service knows what it holds itself.
 func NewDoorsCluster(registry DoorsRegistry, client *Client, nodeID string, log *logger.Logger) *DoorsCluster {
 	return &DoorsCluster{registry: registry, client: client, nodeID: nodeID, log: log}

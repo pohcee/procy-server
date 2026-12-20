@@ -80,13 +80,18 @@ func (s *doorSite) log(name string) string { return filepath.Join(s.dir, name+".
 
 // node starts a node that logs everything to its own file.
 func (s *doorSite) node(n nodeSettings) *nodeFixture {
-	n.logFile = s.log(n.nodeID)
+	if n.logFile == "" {
+		n.logFile = s.log(n.nodeID)
+	}
 	return startNodeOn(s.t, s.db, n)
 }
 
 // apiNode starts the api process, with peer calls.
-func (s *doorSite) apiNode(extra string) {
-	s.api = s.node(nodeSettings{nodeID: "api-1", extra: extra, cluster: s.certs.cluster(s.t, "api-1", "", peer.RoleAPI)})
+func (s *doorSite) apiNode(extra string) { s.apiNodeNamed("api-1", extra) }
+
+// apiNodeNamed is apiNode with the node ID id; it logs as api-1.
+func (s *doorSite) apiNodeNamed(id, extra string) {
+	s.api = s.node(nodeSettings{nodeID: id, extra: extra, logFile: s.log("api-1"), cluster: s.certs.cluster(s.t, id, "", peer.RoleAPI)})
 	s.token = s.api.login(s.t, peerAdmin)
 }
 
@@ -369,6 +374,26 @@ func lanEnds(t *testing.T, addr string) {
 	b, err := io.ReadAll(c)
 	assert.Empty(t, b)
 	assert.NotErrorIs(t, err, os.ErrDeadlineExceeded)
+}
+
+// The API process and the device process of one machine have the same node ID: the status and a change reach the
+// entry's process all the same.
+func TestDoorOnTheNodeOfTheAPI(t *testing.T) {
+	s := newDoorSite(t)
+	s.apiNodeNamed("dev-a", doorsOn)
+	listen := s.deviceNode("dev-a", "device", doorsOn)
+	s.client(doorEntry, listen, s.entry)
+	s.client(doorExit, listen, s.exit)
+	id := s.create()
+	s.waitStatus(id, "listening", 5*time.Second)
+	lan, _ := s.open()
+	s.eventually("the open connection in the status", 5*time.Second, func() bool { return s.door(id)["open_connections"] == float64(1) })
+	changed := time.Now()
+	s.enable(id, false)
+	_ = lan.SetReadDeadline(changed.Add(5 * time.Second))
+	_, err := io.ReadAll(lan)
+	assert.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the LAN side ends within 5 s")
+	s.eventually("the entry stops listening", time.Until(changed.Add(5*time.Second)), func() bool { return !s.listens() })
 }
 
 // The exit is on a node without these calls (an earlier release, or [doors] off, answer a device process alike): the

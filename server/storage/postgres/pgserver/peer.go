@@ -131,7 +131,11 @@ func (p *clusterProcess) addDoors(db *sqlx.DB, opts *chserver.ServerOpts, client
 	}
 	node := p.cfg.Cluster.NodeID
 	if p.cfg.Storage.Role != chconfig.StorageRoleDevice {
-		opts.Doors.Cluster = peer.NewDoorsCluster(p.registry, client, node, p.log.Fork("doors"))
+		holds := node
+		if p.cfg.Storage.Role == chconfig.StorageRoleAPI {
+			holds = "" // the devices of its node are connected to another process, which has the same node ID
+		}
+		opts.Doors.Cluster = peer.NewDoorsCluster(p.registry, client, holds, p.log.Fork("doors"))
 	}
 	switch p.cfg.Storage.Role {
 	case chconfig.StorageRoleDevice:
