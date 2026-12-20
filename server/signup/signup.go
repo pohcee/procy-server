@@ -315,6 +315,7 @@ type Export struct {
 	Clients      []any          `json:"clients"`
 	ClientGroups []any          `json:"client_groups"`
 	Tunnels      []any          `json:"stored_tunnels"`
+	Doors        []any          `json:"doors"`
 	Schedules    []any          `json:"schedules"`
 	Library      []any          `json:"library"`
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	chclient "github.com/pohcee/procy-server/client"
 	"github.com/pohcee/procy-server/client/doors"
 	"github.com/pohcee/procy-server/cmd/rport/cli"
 	"github.com/pohcee/procy-server/share/clientconfig"
@@ -113,9 +114,6 @@ func TestDoorsConfigInvalid(t *testing.T) {
 		"no entry keys":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = nil }, "doors.exit[0].entry_keys: "},
 		"bad entry key":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = []string{keyA, "x"} }, "doors.exit[0].entry_keys: "},
 		"bad exit target": {func(c *clientconfig.DoorsConfig) { c.Exit[0].Target = "127.0.0.1:0" }, "doors.exit[0].target: "},
-		"same exit target": {func(c *clientconfig.DoorsConfig) {
-			c.Exit = append(c.Exit, clientconfig.DoorExit{Target: "[::ffff:127.0.0.1]:104", EntryKeys: []string{keyA}})
-		}, "doors.exit[1].target: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := validDoors()
@@ -133,8 +131,29 @@ func TestDoorsConfigValid(t *testing.T) {
 	c := validDoors()
 	// the same target twice, with other listen addresses and keys
 	c.Entry = append(c.Entry, clientconfig.DoorEntry{Listen: "192.0.2.21:11112", Target: "127.0.0.1:11112", ExitKey: keyC})
+	// two exit entries with one target: the keys of both may use it
+	c.Exit = append(c.Exit, clientconfig.DoorExit{Target: "[::ffff:127.0.0.1]:104", EntryKeys: []string{keyA}})
 	assert.NoError(t, c.Validate())
 	assert.NoError(t, clientconfig.DoorsConfig{}.Validate())
+}
+
+// A mistake in [doors] turns doors off and is reported; it never stops the client, which may be the only way to
+// reach the device and correct it.
+func TestDoorsConfigMistakeKeepsTheClient(t *testing.T) {
+	c := validDoors()
+	c.Entry[0].ExitKey = "SHA256:…"
+	path := filepath.Join(t.TempDir(), "rport.conf")
+	require.NoError(t, os.WriteFile(path, []byte("[client]\n  server = 'https://procy.example'\n"), 0o600))
+	loaded, err := cli.DecodeConfig(path, nil, false)
+	require.NoError(t, err)
+	loaded.Doors = c
+	conf := chclient.ClientConfigHolder{Config: loaded.Config}
+	require.NoError(t, conf.ParseAndValidate(true))
+	assert.False(t, conf.Doors.Enabled)
+	assert.Empty(t, conf.Doors.Entry)
+	assert.Empty(t, conf.Doors.Exit)
+	assert.Contains(t, conf.Doors.Error, "doors.entry[0].exit_key: ")
+	assert.Equal(t, 0, doors.Reported(conf.Doors, 1))
 }
 
 func TestReported(t *testing.T) {

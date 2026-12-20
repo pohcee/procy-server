@@ -438,5 +438,6 @@ func TestConnectTunnelAllowedTriesAddresses(t *testing.T) {
 	res, err := connectTo(t, d, net.JoinHostPort("target.test", port))
 	require.NoError(t, err)
 	assert.Equal(t, session.Result{OK: true}, res)
-	assert.EqualValues(t, 1, target.conns.Load())
+	// the target counts a connection when it accepts it, which may be after the dial succeeded
+	assert.Eventually(t, func() bool { return target.conns.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 }

@@ -74,7 +74,7 @@ func (c *Client) httpClient(loc *Location) *http.Client {
 	return hc
 }
 
-// statusError is an answer other than 200: the call wasn't handled.
+// statusError is an answer other than 200 and 204: the call wasn't handled.
 type statusError struct {
 	node, status, body string
 	code               int
@@ -172,7 +172,7 @@ func (c *Client) do(ctx context.Context, hc *http.Client, loc *Location, path st
 	default:
 		return nil, fmt.Errorf("%w: node %s holding it is unreachable: %v", dispatch.ErrClientNotConnected, loc.NodeID, err)
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		resp.Body.Close()
 		return nil, &statusError{node: loc.NodeID, status: resp.Status, code: resp.StatusCode, body: string(bytes.TrimSpace(b))}

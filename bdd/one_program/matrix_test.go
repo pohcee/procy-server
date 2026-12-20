@@ -143,6 +143,21 @@ func TestRow7OldServerScriptsNewArchives(t *testing.T) {
 	})
 }
 
+// Row 7b: an old self-hosted server installs the new archive, with its example config, and updates that device.
+func TestRow7bOldServerInstallsNewArchive(t *testing.T) {
+	forEachDistro(t, func(t *testing.T, d *device) {
+		d.s.publish(newVersion, newClientArchive(t))
+		out := d.installBaseline("-x -s -r")
+		require.True(t, d.connectedSince(0), out+d.diagnose())
+		d.s.publish("0.99.2", archiveWith(t, "0.99.2", testbox.FakeProcy(procyNew)))
+		d.box.Put([]byte(d.s.baseline("rport-update.sh")), "/root/old-update.sh", 0o700)
+		out, code := d.box.Run(fast + "cd /root && sh old-update.sh -n -m")
+		require.Equal(t, 0, code, out)
+		assert.Equal(t, "success", d.status()["status"], out)
+		assert.Contains(t, d.version(), "0.99.2")
+	})
+}
+
 // Row 8: -z with an old archive (no procy) updates rport and leaves procy alone.
 func TestRow8CustomOldArchive(t *testing.T) {
 	forEachDistro(t, func(t *testing.T, d *device) {

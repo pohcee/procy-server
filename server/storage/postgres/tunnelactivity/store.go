@@ -64,13 +64,16 @@ type row struct {
 }
 
 func (r row) entry(tid tenant.ID) ta.Entry {
-	familiar := r.Familiar
+	familiar := &r.Familiar
+	if r.Protocol == string(ta.ProtocolDoor) { // an address in the organization's own network: nobody signs in from it
+		familiar = nil
+	}
 	e := ta.Entry{Connection: ta.Connection{Key: r.Key, TenantID: tid, NodeID: r.NodeID, ClientID: r.ClientID,
 		TunnelID: r.TunnelID, Protocol: ta.Protocol(r.Protocol), Scheme: r.Scheme, LocalPort: r.LocalPort,
 		Remote: r.Remote, SourceIP: r.SourceIP, SourcePort: r.SourcePort, Status: ta.Status(r.Status),
 		Reason: r.Reason, Attempts: r.Attempts, StartedAt: r.StartedAt.UTC(), BytesToDevice: r.BytesToDevice,
 		BytesToUser: r.BytesToUser, Username: r.Username, Encryption: r.Encryption},
-		State: ta.State(r.State), ClientName: r.ClientName, SourceFamiliar: &familiar}
+		State: ta.State(r.State), ClientName: r.ClientName, SourceFamiliar: familiar}
 	if r.EndedAt != nil {
 		t := r.EndedAt.UTC()
 		e.EndedAt = &t
@@ -200,7 +203,7 @@ func (s *Store) Summary(ctx context.Context, since time.Time) (ta.Summary, error
 				coalesce(sum(c.attempts) FILTER (WHERE c.status = 'denied'), 0) AS denied_attempts,
 				count(*) FILTER (WHERE c.status = 'failed') AS failed,
 				count(DISTINCT c.source_ip) AS distinct_sources,
-				count(DISTINCT c.source_ip) FILTER (WHERE c.status = 'allowed' AND NOT `+familiarExpr+`) AS unfamiliar_sources,
+				count(DISTINCT c.source_ip) FILTER (WHERE c.status = 'allowed' AND c.protocol <> 'door' AND NOT `+familiarExpr+`) AS unfamiliar_sources,
 				(SELECT count(*) FROM tunnel_connections c JOIN nodes n ON n.node_id = c.node_id
 				 WHERE c.tenant_id = $1 AND c.ended_at IS NULL AND c.status = 'allowed' AND n.started_at <= c.started_at
 				   AND n.heartbeat_at > now() - rport_node_live_for()) AS active

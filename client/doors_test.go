@@ -93,16 +93,17 @@ func TestDoorsVersionReported(t *testing.T) {
 	assert.Contains(t, doorsLine, path, log())
 }
 
+// A mistake in [doors] doesn't stop the client: it runs without doors, logs why, and reports why to the server.
 func TestDoorsConfigInvalidAtStart(t *testing.T) {
-	d := testDoorsConfig(true)
-	d.Entry[0].Sources = []string{"0.0.0.0/0"}
-	c := &ClientConfigHolder{Config: &clientconfig.Config{
-		Client: clientconfig.ClientConfig{Server: "https://procy.example", DataDir: t.TempDir()},
-		Doors:  d,
-	}}
-	err := c.ParseAndValidate(true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "doors.entry[0].sources")
+	c, log := doorsClient(t, t.TempDir(), clientconfig.DoorsConfig{Error: "doors.entry[0].sources: 0.0.0.0/0"})
+	assert.Nil(t, c.doors)
+	assert.Contains(t, log(), "Local doors are off: the [doors] settings can't be used: doors.entry[0].sources: 0.0.0.0/0")
+	req, err := c.connectionRequest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, req.DoorsVersion)
+	b, err := chshare.EncodeConnectionRequest(req)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "doors.entry[0].sources: 0.0.0.0/0")
 }
 
 func TestDoorsConfigSentWithoutKey(t *testing.T) {

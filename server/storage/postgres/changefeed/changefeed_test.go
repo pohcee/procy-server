@@ -474,3 +474,31 @@ func TestMigrateRunsDeferredDDLOnceItsTableExists(t *testing.T) {
 	cs, _ := readUntil(t, d.App, head, 1)
 	assert.Equal(t, []got{{"a", "later", "x", "insert"}}, simplify(cs))
 }
+
+// Transaction ids are numbers, also where one has a digit more than the one before: the feed's order and its end are
+// those of the numbers, and a reader that takes one change at a time misses none.
+func TestOrderWhereTransactionIDsGrowADigit(t *testing.T) {
+	d := pgtest.New(t, "a")
+	settledHead(t, d)
+	_, err := d.Owner.Exec(`DELETE FROM changes`)
+	require.NoError(t, err)
+	_, err = d.Owner.Exec(`INSERT INTO changes (tx_id, tenant_id, entity, key, op) VALUES
+		('9'::xid8, 'a', 'users', 'nine', 'insert'), ('10'::xid8, 'a', 'users', 'ten', 'insert'), ('100'::xid8, 'a', 'users', 'hundred', 'insert')`)
+	require.NoError(t, err)
+
+	head, err := changefeed.Head(context.Background(), d.App)
+	require.NoError(t, err)
+	assert.EqualValues(t, 100, head.TxID)
+
+	var keys []string
+	after := changefeed.Cursor{TxID: 1}
+	for range 5 {
+		cs, next, err := changefeed.Read(context.Background(), d.App, after, 1)
+		require.NoError(t, err)
+		for _, c := range cs {
+			keys = append(keys, c.Key)
+		}
+		after = next
+	}
+	assert.Equal(t, []string{"nine", "ten", "hundred"}, keys)
+}

@@ -2,7 +2,7 @@
 // holding a client's connection in the session registry and calls it over the peer API (HTTP/2 over mutual TLS,
 // JSON bodies, newline-delimited JSON for streamed answers); the device process runs the work with its local
 // dispatcher. Certificates carry the role of the process (see Role), and a device process accepts work only from api
-// certificates.
+// certificates; only the stream to a door's exit client (pathDoor) is also open to device certificates.
 //
 // The pieces: Tracker (device side) records the sessions of the clients connected to the process in the registry
 // and closes those another node took over; Server (device side) answers peer calls; Dispatcher (api side) is the

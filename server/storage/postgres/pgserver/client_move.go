@@ -151,6 +151,10 @@ type movedCredential struct {
 // clients log in with it) and its stored tunnels.
 func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove) (*movedSource, error) {
 	src, id := string(mv.From), mv.ClientID
+	// a device known only from its state gets its row: a new door of it waits for the lock on that
+	if _, err := postgres.LockClient(ctx, tx, mv.From, id); err != nil {
+		return nil, fmt.Errorf("move client: lock the client: %w", err)
+	}
 	// the source: the client's rows, locked until the commit
 	var rec *movedClientRow
 	var recs []movedClientRow
@@ -172,6 +176,15 @@ func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.C
 	}
 	if rec == nil && state == nil {
 		return nil, chserver.ErrMoveNotFound
+	}
+	// its doors name a second device, which stays; a new one waits for the lock on the client's row (foreign key)
+	var doors []string
+	if err := tx.SelectContext(ctx, &doors, `SELECT name FROM doors
+		WHERE tenant_id = $1 AND (entry_client_id = $2 OR exit_client_id = $2) ORDER BY name, id`, src, id); err != nil {
+		return nil, fmt.Errorf("move client: read its doors: %w", err)
+	}
+	if len(doors) > 0 {
+		return nil, &chserver.MoveHasDoorsError{Doors: doors}
 	}
 	// the credential as client_records shows it: the reported one when there is a state row
 	authID := ""

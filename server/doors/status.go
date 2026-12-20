@@ -2,7 +2,9 @@ package doors
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/hashicorp/go-version"
 
@@ -90,6 +92,10 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 		return StatusEntryNeedsUpdate, updateDetail("entry", entry)
 	case needsUpdate(exit):
 		return StatusExitNeedsUpdate, updateDetail("exit", exit)
+	case nodeUpdating(entry):
+		return StatusEntryNeedsUpdate, nodeUpdatingDetail("entry", entry)
+	case nodeUpdating(exit):
+		return StatusExitNeedsUpdate, nodeUpdatingDetail("exit", exit)
 	case doorsOn(entry) && entry.DoorsVersion < sharedoors.Version:
 		return StatusEntryNoKey, noKeyDetail("entry", entry)
 	case doorsOn(exit) && exit.DoorsVersion < sharedoors.Version:
@@ -106,7 +112,7 @@ func status(d Door, entry, exit ClientView, reply *sharedoors.Status) (string, s
 	}
 	switch reply.State {
 	case sharedoors.StateListening:
-		return StatusListening, ""
+		return StatusListening, narrowerSources(d, entry)
 	case sharedoors.StateNotConfigured:
 		return StatusEntryNotConfigured, reply.Detail
 	case sharedoors.StateAddressInUse:
@@ -124,11 +130,24 @@ func updateDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s runs rport %s; doors need %s or later", role, v.Name, v.Version, FirstClientVersion)
 }
 
+// nodeUpdating: the client has doors and a key, but the server process it is connected to didn't record that it takes
+// doors: an earlier release, in a cluster that is being updated. A client that can't read its key reports none.
+func nodeUpdating(v ClientView) bool {
+	return doorsOn(v) && v.Config.Error == "" && v.DoorsVersion < sharedoors.Version && v.DeviceKey != ""
+}
+
+func nodeUpdatingDetail(role string, v ClientView) string {
+	return fmt.Sprintf("the server node of the %s device %s is still being updated", role, v.Name)
+}
+
 func noKeyDetail(role string, v ClientView) string {
 	return fmt.Sprintf("the %s device %s has [doors] enabled but can't read its device.key; see its log", role, v.Name)
 }
 
 func notEnabled(role string, v ClientView) string {
+	if v.Config != nil && v.Config.Error != "" {
+		return fmt.Sprintf("the %s device %s can't use the [doors] settings in its rport.conf: %s", role, v.Name, v.Config.Error)
+	}
 	return fmt.Sprintf("[doors] isn't enabled in the rport.conf of the %s device %s", role, v.Name)
 }
 
@@ -154,6 +173,30 @@ func entryMismatch(d Door, entry, exit ClientView) string {
 	if exit.DeviceKey != "" && e.ExitKey != exit.DeviceKey {
 		return fmt.Sprintf("exit_key: the entry device's config has %s, but the key of the exit device %s is %s",
 			e.ExitKey, exit.Name, exit.DeviceKey)
+	}
+	return ""
+}
+
+// narrowerSources says that the entry's own config lets fewer machines in than d does; "" when it doesn't. The entry
+// has d's listen address (entryMismatch).
+func narrowerSources(d Door, entry ClientView) string {
+	i := slices.IndexFunc(entry.Config.Entry, func(e clientconfig.DoorEntry) bool { return sameAddress(e.Listen, d.Listen) })
+	if i < 0 || len(entry.Config.Entry[i].Sources) == 0 {
+		return ""
+	}
+	own, err := sharedoors.ParseSources(entry.Config.Entry[i].Sources)
+	if err != nil {
+		return ""
+	}
+	want, err := sharedoors.ParseSources(d.Sources)
+	if err != nil {
+		return ""
+	}
+	for _, w := range want {
+		if !slices.ContainsFunc(own, func(o netip.Prefix) bool { return o.Bits() <= w.Bits() && o.Contains(w.Addr()) }) {
+			return fmt.Sprintf("sources in the rport.conf of the entry device %s don't cover all of %s: it lets only %s in",
+				entry.Name, w, strings.Join(sharedoors.SourceStrings(own), ", "))
+		}
 	}
 	return ""
 }

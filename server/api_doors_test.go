@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -27,11 +28,19 @@ import (
 type fakeDoorsService struct {
 	mu      sync.Mutex
 	changed []string
+	asked   int
 	gate    chan struct{}
 }
 
-func (f *fakeDoorsService) Status(_ context.Context, d doors.Door) doors.StatusView {
-	return doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2}
+func (f *fakeDoorsService) Statuses(_ context.Context, list []doors.Door) []doors.StatusView {
+	f.mu.Lock()
+	f.asked++
+	f.mu.Unlock()
+	out := []doors.StatusView{}
+	for _, d := range list {
+		out = append(out, doors.StatusView{Status: doors.StatusListening, EntryConfig: "entry of " + d.ID, ExitConfig: "exit of " + d.ID, Open: 2})
+	}
+	return out
 }
 
 func (f *fakeDoorsService) Changed(ctx context.Context, doorID string) {
@@ -240,6 +249,24 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 	}
 }
 
+// The list asks the service once for all its doors: in a cluster each question goes to other nodes.
+func TestDoorsAPIListAsksOnce(t *testing.T) {
+	a := newDoorsAPI(t)
+	for i := range 3 {
+		in := newDoorInput(fmt.Sprintf("door %d", i), "c1", "c2")
+		in["listen"] = fmt.Sprintf("192.0.2.20:%d", 11112+i)
+		a.create("root", in)
+	}
+	asked := func() int {
+		a.service.mu.Lock()
+		defer a.service.mu.Unlock()
+		return a.service.asked
+	}
+	before := asked()
+	assert.Len(t, a.list("root", ""), 3)
+	assert.Equal(t, before+1, asked())
+}
+
 func TestDoorsAPIRefuses(t *testing.T) {
 	a := newDoorsAPI(t, func(c *chconfig.Config) { c.Doors.MaxPerClient = 2 })
 	ctx := tenant.WithID(context.Background(), "other")
@@ -430,6 +457,24 @@ func TestDoorsAPIStatusWithoutService(t *testing.T) {
 }
 
 // The claim, exactly as decided, and with it the two hops Procy doesn't encrypt.
+// Deleting a device deletes its doors (a foreign key): the service is told of each, or their connections would go on.
+func TestDeletingADeviceTellsItsDoors(t *testing.T) {
+	a := newDoorsAPI(t)
+	asEntry := a.create("root", newDoorInput("from c1", "c1", "c2"))
+	in := newDoorInput("to c1", "c2", "c1")
+	in["listen"] = "192.0.2.21:11112"
+	asExit := a.create("root", in)
+	a.al.doors.changes.wait()
+	told := len(a.service.calls())
+
+	c1, err := a.al.clientService.GetByID(storageTestCtx(), "c1")
+	require.NoError(t, err)
+	c1.SetDisconnectedNow()
+	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/clients/c1", nil)
+	a.al.doors.changes.wait()
+	assert.ElementsMatch(t, []string{asEntry.ID, asExit.ID}, a.service.calls()[told:])
+}
+
 func TestDoorsAPIDocClaim(t *testing.T) {
 	b, err := os.ReadFile("../api-doc/openapi/components/schemas/Door.yaml")
 	require.NoError(t, err)

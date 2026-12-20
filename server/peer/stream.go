@@ -43,23 +43,23 @@ const (
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	var req streamRequest
-	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
+	s.serveStream(w, r, headerStream, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
 		func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
 			st, err := s.o.Local.OpenStream(ctx, req.ClientID, req.Stream)
 			return st, false, err
 		})
 }
 
-// serveStream serves a pathStream or pathSession call: req is read from headerStream, then open opens the stream. When
+// serveStream serves a pathStream, pathSession or pathDoor call: req is read from header, then open opens the stream. When
 // open says halfClose, the end of the request body is the stream's CloseWrite, and the answer goes on until the
 // stream's end; else it closes the stream.
-func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, req any, reqCtx func() (context.Context, error),
+func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, header string, req any, reqCtx func() (context.Context, error),
 	open func(ctx context.Context) (stream io.ReadWriteCloser, halfClose bool, err error)) {
 	if r.ProtoMajor < 2 {
 		http.Error(w, "a stream needs HTTP/2", http.StatusHTTPVersionNotSupported)
 		return
 	}
-	if err := json.Unmarshal([]byte(r.Header.Get(headerStream)), req); err != nil {
+	if err := json.Unmarshal([]byte(r.Header.Get(header)), req); err != nil {
 		http.Error(w, "bad stream header: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -173,8 +173,9 @@ type clientStream struct {
 	toNode *io.PipeWriter
 	body   io.ReadCloser
 
-	closeOnce sync.Once
-	closed    chan struct{}
+	closeGrace time.Duration // how long a closed stream waits for the node to take what was written
+	closeOnce  sync.Once
+	closed     chan struct{}
 
 	wroteEOF atomic.Bool // CloseWrite: an end without an answer is an end, not an unreachable target
 
@@ -184,19 +185,22 @@ type clientStream struct {
 }
 
 func (c *Client) openStream(ctx context.Context, loc *Location, req streamRequest) (io.ReadWriteCloser, error) {
-	s, _, err := c.openStreamAt(ctx, loc, pathStream, req, false)
+	s, _, err := c.openStreamAt(ctx, loc, pathStream, headerStream, req, false)
 	return s, err
 }
 
-// openStreamAt opens a stream with a pathStream or pathSession call; it returns the answer's headers too.
+// errStreamPathMissing is the 404 of a node that doesn't have the path.
+var errStreamPathMissing = dispatch.ErrStreamUnsupported
+
+// openStreamAt opens a stream with a pathStream, pathSession or pathDoor call, whose request goes in reqHeader; it returns the answer's headers too.
 // answered: the stream is never ErrTargetUnreachable for ending without a byte (a device session).
-func (c *Client) openStreamAt(ctx context.Context, loc *Location, path string, req any, answered bool) (*clientStream, http.Header, error) {
+func (c *Client) openStreamAt(ctx context.Context, loc *Location, path, reqHeader string, req any, answered bool) (*clientStream, http.Header, error) {
 	h, err := json.Marshal(req)
 	if err != nil {
 		return nil, nil, err
 	}
 	header := http.Header{}
-	header.Set(headerStream, string(h))
+	header.Set(reqHeader, string(h))
 	header.Set("Content-Type", contentStream)
 
 	callCtx, cancel := context.WithCancel(ctx)
@@ -231,7 +235,7 @@ func (c *Client) openStreamAt(ctx context.Context, loc *Location, path string, r
 			}
 		}
 		if se != nil && se.code == http.StatusNotFound {
-			return nil, nil, fmt.Errorf("%w (node %s)", dispatch.ErrStreamUnsupported, loc.NodeID)
+			return nil, nil, fmt.Errorf("%w (node %s)", errStreamPathMissing, loc.NodeID)
 		}
 		return nil, nil, err
 	}
@@ -249,7 +253,7 @@ func (c *Client) openStreamAt(ctx context.Context, loc *Location, path string, r
 	}
 	return &clientStream{
 		ctx: ctx, node: loc.NodeID, cancel: cancel, toNode: toNode, body: resp.Body, closed: make(chan struct{}),
-		answered: answered,
+		answered: answered, closeGrace: streamCloseGrace,
 	}, resp.Header, nil
 }
 
@@ -306,7 +310,7 @@ func (s *clientStream) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// halfCloseStream is the stream of a session whose node passes on the end of the request body (Session.HalfClose).
+// halfCloseStream is the stream of a door, or of a session, whose node passes on the end of the request body (Session.HalfClose).
 type halfCloseStream struct{ *clientStream }
 
 // CloseWrite ends the request body: the node passes the end on to the device, and the answer goes on until the
@@ -322,7 +326,7 @@ func (s *clientStream) Close() error {
 		close(s.closed)
 		_ = s.toNode.Close()
 		// the node ends the answer once it has read to the end
-		timer := time.AfterFunc(streamCloseGrace, s.cancel)
+		timer := time.AfterFunc(s.closeGrace, s.cancel)
 		go func() {
 			s.readMu.Lock() // a Read in progress ends with the answer, or the timer
 			defer s.readMu.Unlock()
@@ -405,7 +409,7 @@ func (c *Client) sessionsSupported(ctx context.Context, loc *Location) (bool, er
 
 func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequest) (*dispatch.Session, error) {
 	// a device session says itself whether its target was reached; a plain one is a stream
-	s, h, err := c.openStreamAt(ctx, loc, pathSession, req, req.Session.PersonKey != "")
+	s, h, err := c.openStreamAt(ctx, loc, pathSession, headerStream, req, req.Session.PersonKey != "")
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +431,7 @@ func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequ
 // handleSession serves a pathSession call as handleStream, with the session in the answer's headerSession.
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	var req sessionRequest
-	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
+	s.serveStream(w, r, headerStream, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
 		func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
 			sess, err := s.o.Local.OpenSession(ctx, req.ClientID, req.Session)
 			if err != nil {

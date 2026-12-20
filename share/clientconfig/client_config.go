@@ -135,6 +135,8 @@ type DoorsConfig struct {
 	Enabled bool        `json:"enabled" mapstructure:"enabled"`
 	Entry   []DoorEntry `json:"entry" mapstructure:"entry"`
 	Exit    []DoorExit  `json:"exit" mapstructure:"exit"`
+	// Error is why the client can't use its [doors]: it runs without doors and reports this. Never read from a file.
+	Error string `json:"error,omitempty" mapstructure:"-"`
 }
 
 // DoorEntry is a door on which this client listens and whose connections it sends to the exit with ExitKey.
@@ -173,8 +175,7 @@ func (c ConnectionsConfig) AcceptsPeople() bool {
 
 // Validate checks every entry, also when doors are off, and names the first wrong setting
 // (doors.entry[1].listen: …). A listen address must be an IP; a target may be a name. Two entries can't listen on
-// one address, and two exit entries can't have one target (their keys go into one entry), compared after
-// normalization.
+// one address, compared after normalization. Two exit entries may have one target: the keys of both may use it.
 func (c DoorsConfig) Validate() error {
 	listens := map[string]int{}
 	for i, e := range c.Entry {
@@ -202,18 +203,11 @@ func (c DoorsConfig) Validate() error {
 			}
 		}
 	}
-	targets := map[string]int{}
 	for i, e := range c.Exit {
 		at := func(field string, err error) error { return fmt.Errorf("doors.exit[%d].%s: %w", i, field, err) }
-		target, err := doors.ParseAddress(e.Target)
-		if err != nil {
+		if _, err := doors.ParseAddress(e.Target); err != nil {
 			return at("target", err)
 		}
-		if j, ok := targets[target.String()]; ok {
-			return at("target", fmt.Errorf("%s is already the target of doors.exit[%d]: put the keys of both into one entry",
-				target, j))
-		}
-		targets[target.String()] = i
 		if len(e.EntryKeys) == 0 {
 			return at("entry_keys", errors.New("at least one entry key is needed"))
 		}
