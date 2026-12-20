@@ -426,3 +426,37 @@ func TestReleaseMovedClientEndsARacingSession(t *testing.T) {
 	_, err = d.Device.Exec("SELECT rport_release_moved_client('a', 'mv01')")
 	assert.ErrorContains(t, err, "permission denied")
 }
+
+// A door that is being created for a device known only from what a device process reported: the move waits for it, and is
+// then refused. Without the wait, the door and a record of the device would stay behind.
+func TestMoveWaitsForANewDoor(t *testing.T) {
+	d, _ := moveFixture(t)
+	ctx := context.Background()
+	addMovableClient(t, d, "a", "mv02", nil)
+	mustExec(t, d.Owner, `INSERT INTO client_state (tenant_id, client_id, client_auth_id, disconnected_at, details, reported_at)
+		VALUES ('a', 'mv03', 'mv03-auth', now(), '{"name": "mv03"}', now())`)
+	added, err := pgclientauth.New(d.App).Add(tenant.WithID(ctx, "a"), &clientsauth.ClientAuth{ID: "mv03-auth", Password: moverPassword})
+	require.NoError(t, err)
+	require.True(t, added)
+
+	moved := make(chan error, 1)
+	inTenant(t, d, "a", func(tx *sqlx.Tx) error {
+		ok, err := postgres.LockClient(ctx, tx, "a", "mv03")
+		require.NoError(t, err)
+		require.True(t, ok)
+		go func() {
+			_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: "mv03", From: "a", To: "b", Operator: true})
+			moved <- err
+		}()
+		select {
+		case err := <-moved:
+			t.Fatalf("the move didn't wait: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		_, err = tx.Exec(`INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, exit_client_id, target,
+				created_at, created_by, updated_at, updated_by)
+			VALUES ('a', 'd1', 'to pacs', 'mv03', '192.0.2.20:11112', 'mv02', '127.0.0.1:11112', now(), 'alice', now(), 'alice')`)
+		return err
+	})
+	assert.ErrorIs(t, <-moved, chserver.ErrMoveHasDoors)
+}

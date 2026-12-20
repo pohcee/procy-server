@@ -20,7 +20,7 @@ type Cluster interface {
 	// Changed tells every live device node that door doorID was changed or deleted; each reads it again, not from its
 	// cache, syncs the entry client it holds and ends the connections the door no longer allows. It tells all nodes,
 	// not just the entry's: a door that was moved to another entry has connections on the old one's node. A node that
-	// can't be reached or is too old is logged only: the sync every SyncEvery and the cache's age catch it.
+	// can't be reached or is too old is logged only: the check every RecheckEvery and the cache's age catch it.
 	Changed(ctx context.Context, doorID string)
 	// EntryStates asks the nodes holding the entry clients of list, each node once, and returns what they answered by
 	// door ID. A door whose node didn't answer within StateWait is missing from the result.

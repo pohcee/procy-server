@@ -457,6 +457,24 @@ func TestDoorsAPIStatusWithoutService(t *testing.T) {
 }
 
 // The claim, exactly as decided, and with it the two hops Procy doesn't encrypt.
+// Deleting a device deletes its doors (a foreign key): the service is told of each, or their connections would go on.
+func TestDeletingADeviceTellsItsDoors(t *testing.T) {
+	a := newDoorsAPI(t)
+	asEntry := a.create("root", newDoorInput("from c1", "c1", "c2"))
+	in := newDoorInput("to c1", "c2", "c1")
+	in["listen"] = "192.0.2.21:11112"
+	asExit := a.create("root", in)
+	a.al.doors.changes.wait()
+	told := len(a.service.calls())
+
+	c1, err := a.al.clientService.GetByID(storageTestCtx(), "c1")
+	require.NoError(t, err)
+	c1.SetDisconnectedNow()
+	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/clients/c1", nil)
+	a.al.doors.changes.wait()
+	assert.ElementsMatch(t, []string{asEntry.ID, asExit.ID}, a.service.calls()[told:])
+}
+
 func TestDoorsAPIDocClaim(t *testing.T) {
 	b, err := os.ReadFile("../api-doc/openapi/components/schemas/Door.yaml")
 	require.NoError(t, err)

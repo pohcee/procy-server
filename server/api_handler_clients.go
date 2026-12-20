@@ -85,10 +85,16 @@ func (al *APIListener) handleGetClient(w http.ResponseWriter, req *http.Request)
 func (al *APIListener) handleDeleteClient(w http.ResponseWriter, req *http.Request) {
 	vars := mux.Vars(req)
 	clientID := vars[routes.ParamClientID]
-	err := al.clientService.DeleteOffline(req.Context(), clientID)
+	doorIDs, err := al.doorsOfClient(req.Context(), clientID)
+	if err == nil {
+		err = al.clientService.DeleteOffline(req.Context(), clientID)
+	}
 	if err != nil {
 		al.jsonError(w, err)
 		return
+	}
+	for _, id := range doorIDs {
+		al.doorChanged(req.Context(), id)
 	}
 
 	al.auditLog.Entry(auditlog.ApplicationClient, auditlog.ActionDelete).

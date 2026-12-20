@@ -156,9 +156,16 @@ func (al *APIListener) handleDeleteClientAuth(w http.ResponseWriter, req *http.R
 	}
 
 	for _, s := range allClients {
-		if err := al.clientService.ForceDelete(req.Context(), s); err != nil {
+		doorIDs, err := al.doorsOfClient(req.Context(), s.GetID())
+		if err == nil {
+			err = al.clientService.ForceDelete(req.Context(), s)
+		}
+		if err != nil {
 			al.jsonErrorResponse(w, http.StatusInternalServerError, err)
 			return
+		}
+		for _, id := range doorIDs {
+			al.doorChanged(req.Context(), id)
 		}
 	}
 

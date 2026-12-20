@@ -2,7 +2,7 @@
 -- by the entry client's node. SQLite keeps the same in tunnel_activity/005_door.
 ALTER TABLE tunnel_connections DROP CONSTRAINT tunnel_connections_protocol_check;
 ALTER TABLE tunnel_connections ADD CONSTRAINT tunnel_connections_protocol_check
-    CHECK (protocol IN ('tcp', 'udp', 'proxy', 'connect', 'door'));
+    CHECK (protocol IN ('tcp', 'udp', 'proxy', 'connect', 'door')) NOT VALID; -- validated by 2125, without the exclusive lock
 
 -- ingest_tunnel_connections as in migration 2000, and protocol may be 'door'. Replaced in place (same signature), so its
 -- grants to the device roles and the application role stay.

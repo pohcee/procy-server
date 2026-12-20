@@ -1,6 +1,8 @@
 package doors
 
 import (
+	"time"
+
 	"golang.org/x/time/rate"
 )
 
@@ -12,3 +14,6 @@ func newRateLimiter(perSecond, burst int) *rateLimiter {
 }
 
 func (r *rateLimiter) allow() bool { return r.l.Allow() }
+
+// giveBack undoes one allow.
+func (r *rateLimiter) giveBack() { r.l.AllowN(time.Now(), -1) }

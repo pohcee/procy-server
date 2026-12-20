@@ -12,13 +12,18 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// Only nodes that are up and answer peer calls are told about a change.
+// Only nodes that answer peer calls are told about a change, also one that couldn't write its heartbeat for a while.
 func TestDeviceNodes(t *testing.T) {
 	s, d := newStore(t)
 	ctx := context.Background()
 	n1, n2 := peer.Location{NodeID: "n1", PeerAddress: "10.0.0.1:7443"}, peer.Location{NodeID: "n2", PeerAddress: "10.0.0.2:7443"}
 	require.NoError(t, s.Heartbeat(ctx, peer.NodeInfo{NodeID: "n3"}), "no peer calls")
 	nodes, err := s.DeviceNodes(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []peer.Location{n1, n2}, nodes)
+	_, err = d.Owner.Exec("UPDATE nodes SET heartbeat_at = now() - interval '9 minutes' WHERE node_id = 'n1'")
+	require.NoError(t, err)
+	nodes, err = s.DeviceNodes(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []peer.Location{n1, n2}, nodes)
 	_, err = d.Owner.Exec("UPDATE nodes SET heartbeat_at = now() - interval '1 day' WHERE node_id = 'n1'")

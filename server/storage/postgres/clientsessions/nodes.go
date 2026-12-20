@@ -18,11 +18,12 @@ type locationRow struct {
 	PeerAddress string `db:"peer_address"`
 }
 
-// DeviceNodes returns the device processes that are up and answer peer calls (only device processes write nodes).
+// DeviceNodes returns the device processes that answer peer calls (only device processes write nodes): those up in the
+// last 10 minutes, longer than rport_node_live_for: one that can't write its heartbeat may still hold its clients.
 func (s *Store) DeviceNodes(ctx context.Context) ([]peer.Location, error) {
 	var rows []locationRow
 	if err := s.db.SelectContext(ctx, &rows, `SELECT node_id, peer_address FROM nodes
-		WHERE peer_address <> '' AND heartbeat_at > now() - rport_node_live_for() ORDER BY node_id`); err != nil {
+		WHERE peer_address <> '' AND heartbeat_at > now() - interval '10 minutes' ORDER BY node_id`); err != nil {
 		return nil, fmt.Errorf("registry: nodes: %w", err)
 	}
 	out := make([]peer.Location, 0, len(rows))

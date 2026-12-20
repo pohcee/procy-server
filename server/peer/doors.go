@@ -176,7 +176,7 @@ func lacksDoors(err error) bool {
 
 // DoorsRegistry is what DoorsCluster reads of the cluster registry.
 type DoorsRegistry interface {
-	// DeviceNodes are the live device processes of the cluster.
+	// DeviceNodes are the device processes of the cluster, also those that stopped writing their heartbeat lately.
 	DeviceNodes(ctx context.Context) ([]Location, error)
 	// LocateAll is Locate for several clients at once; a client without a live session is missing from the result.
 	LocateAll(ctx context.Context, clientIDs []string) (map[string]Location, error)
@@ -226,7 +226,7 @@ func (d *DoorsCluster) Changed(ctx context.Context, doorID string) {
 			case lacksDoors(err):
 				d.log.Debugf("door %s: node %s has no doors yet", doorID, loc.NodeID)
 			default:
-				d.log.Infof("door %s: node %s wasn't told of its change (it sees it within %s): %v", doorID, loc.NodeID, doors.SyncEvery, err)
+				d.log.Infof("door %s: node %s wasn't told of its change (it sees it within %s): %v", doorID, loc.NodeID, doors.RecheckEvery, err)
 			}
 		}()
 	}

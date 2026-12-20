@@ -151,6 +151,10 @@ type movedCredential struct {
 // clients log in with it) and its stored tunnels.
 func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientMove) (*movedSource, error) {
 	src, id := string(mv.From), mv.ClientID
+	// a device known only from its state gets its row: a new door of it waits for the lock on that
+	if _, err := postgres.LockClient(ctx, tx, mv.From, id); err != nil {
+		return nil, fmt.Errorf("move client: lock the client: %w", err)
+	}
 	// the source: the client's rows, locked until the commit
 	var rec *movedClientRow
 	var recs []movedClientRow

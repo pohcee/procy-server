@@ -120,6 +120,9 @@ process that older ones don't offer, such as the connections of the
 
 ### Going back from 0.33 to 0.32
 
+If you turned on local doors, set `enabled = false` in `[doors]` on every node first: on Postgres, 0.32 doesn't start with
+them. For the same reason, turn them on only after every node runs 0.33.
+
 A device process of 0.32 refuses to start while its database role may run functions it doesn't know, with a message that
 names them. Before the first node goes back, take those rights away, as the owner of the functions or a superuser. Put
 the name of your device role in place of `procy_device`:

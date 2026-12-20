@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -399,6 +400,23 @@ func (al *APIListener) doorChanged(ctx context.Context, id string) {
 		tid = tenant.Default
 	}
 	al.doors.changes.add(al.doors.service, tid, id)
+}
+
+// doorsOfClient are the IDs of the doors with a device that is about to be deleted: its doors go with it, and the nodes
+// must be told after that (doorChanged).
+func (al *APIListener) doorsOfClient(ctx context.Context, clientID string) ([]string, error) {
+	if al.doors == nil {
+		return nil, nil
+	}
+	list, err := al.doors.store.ListByClient(ctx, clientID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the device's local doors: %w", err)
+	}
+	ids := make([]string, 0, len(list))
+	for _, d := range list {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
 }
 
 // doorStatuses is the status of each door of list, in order.

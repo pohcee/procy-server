@@ -65,6 +65,13 @@ func TestTomlSetStaysInItsBlock(t *testing.T) {
 			"[file-reception]\n  # enabled = true\n  enabled = false\n"},
 		{"the second block", "[doors]\n  enabled = true\n  [[doors.entry]]\n[file-reception]\n  enabled = true\n",
 			"[doors]\n  enabled = true\n  [[doors.entry]]\n[file-reception]\n  enabled = false\n"},
+		{"only in another block", "[file-reception]\n  # protected = ['/bin']\n[doors]\n  enabled = true\n",
+			"[file-reception]\n  enabled = false\n  # protected = ['/bin']\n[doors]\n  enabled = true\n"},
+		{"the block is empty and last", "[file-reception]", "[file-reception]\n  enabled = false"},
+		{"a comment that starts with a bracket", "[file-reception]\n  ## [note] on this\n  # enabled = true\n",
+			"[file-reception]\n  ## [note] on this\n  enabled = false\n"},
+		{"a header that is a comment before it", "#[file-reception]\n#  enabled = true\n[file-reception]\n  enabled = true\n",
+			"#[file-reception]\n#  enabled = true\n[file-reception]\n  enabled = false\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := tomlSet(t, "templates/linux/functions.sh", c.conf, "file-reception", "enabled", "false")
@@ -72,8 +79,8 @@ func TestTomlSetStaysInItsBlock(t *testing.T) {
 			assert.Equal(t, c.want, got)
 		})
 	}
-	t.Run("only in another block", func(t *testing.T) {
-		conf := "[file-reception]\n  # protected = ['/bin']\n[doors]\n  enabled = true\n"
+	t.Run("the block is a comment", func(t *testing.T) {
+		conf := "#[file-reception]\n#  enabled = true\n[doors]\n  enabled = true\n"
 		got, err := tomlSet(t, "templates/linux/functions.sh", conf, "file-reception", "enabled", "false")
 		require.Error(t, err)
 		assert.Equal(t, conf, got)

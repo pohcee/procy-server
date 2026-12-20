@@ -330,7 +330,7 @@ func TestChangedInACluster(t *testing.T) {
 func TestTimerCatchesMissedChange(t *testing.T) {
 	a, b, p, _ := twoServices(t)
 	tick := make(chan time.Time)
-	a.svc.tick = tick
+	a.svc.recheckTick = tick
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.svc.Run(ctx)

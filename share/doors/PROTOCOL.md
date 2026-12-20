@@ -180,7 +180,7 @@ the caller goes away, the exit's node closes the exit's channel.
 **A change.** The API process tells every live node that holds devices, in parallel and for at most 3 s, not only the
 entry's: the exit's node and the node of a connection that is still open act too. Each node drops what it has cached
 of the door, sends the entry its new list if the entry is connected to it, and ends the connections that the door no
-longer allows. A node that doesn't answer, or answers 404, isn't an error: every 5 minutes each node does the same for
+longer allows. A node that doesn't answer, or answers 404, isn't an error: every minute each node does the same for
 its own devices and its open connections.
 
 **The status.** The API asks each node once for all doors of a request whose entries are there (one more question per
