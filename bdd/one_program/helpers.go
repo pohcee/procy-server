@@ -65,6 +65,7 @@ func repoRoot(t testing.TB) string {
 
 var (
 	buildOnce sync.Map
+	buildDirs sync.Map // the folders of goBuild, which TestMain removes
 )
 
 // goBuild builds a package of this repository once per test binary.
@@ -76,6 +77,7 @@ func goBuild(t testing.TB, pkg, ldflags string, env ...string) string {
 	}
 	dir, err := os.MkdirTemp("", "one-program-build")
 	require.NoError(t, err)
+	buildDirs.Store(dir, true)
 	out := filepath.Join(dir, filepath.Base(pkg))
 	if runtime.GOOS == "windows" && !strings.Contains(strings.Join(env, " "), "GOOS=") {
 		out += ".exe" // Windows starts no program without it

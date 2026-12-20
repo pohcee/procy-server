@@ -52,10 +52,11 @@ var adminURL string
 
 // Main runs the package's tests against Postgres; call it from TestMain: func TestMain(m *testing.M) { pgtest.Main(m) }.
 func Main(m *testing.M) {
-	os.Exit(run(m))
+	os.Exit(Run(m))
 }
 
-func run(m *testing.M) int {
+// Run is Main for a TestMain that has something to clean up: it returns the exit code.
+func Run(m *testing.M) int {
 	adminURL = os.Getenv(EnvDatabaseURL)
 	if adminURL == "" {
 		return m.Run() // New skips
