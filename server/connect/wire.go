@@ -72,8 +72,11 @@ type answer struct {
 	DeviceKey    string `json:"device_key,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 	ConnectionID string `json:"connection_id,omitempty"`
-	Code         string `json:"code,omitempty"`
-	Message      string `json:"message,omitempty"`
+	// HalfClose (mode server): procy may send eof; the server passes it on to the device and keeps relaying the
+	// device's bytes until its side ends. Without it procy closes both ways at its end (PROTOCOL.md).
+	HalfClose bool   `json:"half_close,omitempty"`
+	Code      string `json:"code,omitempty"`
+	Message   string `json:"message,omitempty"`
 }
 
 // control is any later text frame: {"type":"eof"} either way, {"type":"end",…} server → procy.

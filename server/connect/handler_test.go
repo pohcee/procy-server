@@ -415,6 +415,68 @@ func TestEOF(t *testing.T) {
 	})
 }
 
+// A plain session that can be half-closed: the answer says half_close, procy's eof becomes the device's end of
+// writing, and the device's bytes keep coming until its side ends; then eof, and close 1000. Without it (a node before
+// half-close, or a stream without CloseWrite) the answer doesn't say half_close.
+func TestPlainHalfClose(t *testing.T) {
+	b := &fakeBackend{}
+	b.session = func(dispatch.SessionRequest) (*dispatch.Session, error) {
+		d := newFakeDevice(true)
+		b.device = d
+		return &dispatch.Session{ReadWriteCloser: d.serverEnd, Reason: "device_old", HalfClose: true}, nil
+	}
+	ws := serve(t, b, testRequest(false), Options{})
+	a := readJSON(t, ws)
+	require.Equal(t, "server", a["mode"])
+	assert.Equal(t, true, a["half_close"])
+	require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("last")))
+	require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"eof"}`)))
+	got, err := io.ReadAll(b.device.deviceEnd)
+	require.NoError(t, err)
+	assert.Equal(t, "last", string(got), "the end reached the device")
+	big := bytes.Repeat([]byte("y"), 1<<20)
+	go func() { _, _ = b.device.deviceEnd.Write(big); _ = b.device.deviceEnd.Close() }()
+	var back []byte
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		kind, msg, err := ws.ReadMessage()
+		require.NoError(t, err)
+		if kind == websocket.TextMessage {
+			assert.JSONEq(t, `{"type":"eof"}`, string(msg))
+			break
+		}
+		back = append(back, msg...)
+	}
+	assert.Equal(t, big, back, "everything the device sent after procy's eof")
+	_, _, err = ws.ReadMessage()
+	var ce *websocket.CloseError
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, websocket.CloseNormalClosure, ce.Code)
+
+	for name, sess := range map[string]func(d *fakeDevice) *dispatch.Session{
+		"a node before half-close": func(d *fakeDevice) *dispatch.Session {
+			return &dispatch.Session{ReadWriteCloser: d.serverEnd, Reason: "node_old"}
+		},
+		"no CloseWrite": func(d *fakeDevice) *dispatch.Session {
+			return &dispatch.Session{ReadWriteCloser: plainEnd{d.serverEnd}, Reason: "device_old", HalfClose: true}
+		},
+	} {
+		b := &fakeBackend{}
+		b.session = func(dispatch.SessionRequest) (*dispatch.Session, error) {
+			d := newFakeDevice(true)
+			b.device = d
+			return sess(d), nil
+		}
+		a := readJSON(t, serve(t, b, testRequest(false), Options{}))
+		require.Equal(t, "server", a["mode"], name)
+		assert.NotContains(t, a, "half_close", name)
+	}
+	// a device session carries its end inside TLS
+	bd := &fakeBackend{}
+	bd.session = deviceSession(bd, true)
+	assert.NotContains(t, readJSON(t, serve(t, bd, testRequest(false), Options{})), "half_close")
+}
+
 // A plain stream ends when procy closes the websocket, after its eof as well as without one: the device's end is
 // closed, and with it the stream's activity record.
 func TestPlainEndsWithTheWebsocket(t *testing.T) {

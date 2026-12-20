@@ -35,7 +35,14 @@ type sessionDispatcher struct {
 	*dialingDispatcher
 	mu        sync.Mutex
 	encrypted map[string]bool
+	nodeOld   map[string]bool // the node holding the client can't open sessions
 	sessions  []dispatch.SessionRequest
+}
+
+func (d *sessionDispatcher) SessionsSupported(_ context.Context, clientID string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.nodeOld[clientID], nil
 }
 
 func (d *sessionDispatcher) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
@@ -145,10 +152,26 @@ func TestConnectPreflight(t *testing.T) {
 	assert.Equal(t, connectDeviceKey, data["device_key"])
 	assert.Contains(t, data, "online")
 
+	assert.NotContains(t, data, "reason", "encrypted: no reason")
+
 	_, body = a.preflight("tunnels", "client_id=c2&port=22")
 	data = body["data"].(map[string]any)
 	assert.Equal(t, false, data["encrypted"])
 	assert.Equal(t, "", data["device_key"])
+	assert.Equal(t, "device_old", data["reason"])
+
+	// why not: the device's client has no key, or the node holding the device is too old (a rolling update)
+	c2, err := a.al.clientService.GetByID(storageTestCtx(), "c2")
+	require.NoError(t, err)
+	c2.ConnectVersion = 1
+	_, body = a.preflight("tunnels", "client_id=c2&port=22")
+	assert.Equal(t, "device_key_missing", body["data"].(map[string]any)["reason"])
+	c2.ConnectVersion = 0
+	a.sessions.mu.Lock()
+	a.sessions.nodeOld = map[string]bool{"c2": true}
+	a.sessions.mu.Unlock()
+	_, body = a.preflight("tunnels", "client_id=c2&port=22")
+	assert.Equal(t, "node_old", body["data"].(map[string]any)["reason"])
 
 	// unknown and another's device answer the same
 	w1, unknown := a.preflight("tunnels", "client_id=nope&port=22")
@@ -174,12 +197,19 @@ func TestConnectPreflight(t *testing.T) {
 		assert.Equal(t, "bad_request", errorCode(body), q)
 	}
 
-	// a read-only token may ask
+	// a read-only token couldn't open the connection, so the preflight refuses it as the websocket does
 	var created struct {
 		Token string `json:"token"`
 	}
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "tunnels", http.MethodPost, "/me/tokens",
 		map[string]any{"scope": authorization.APITokenRead, "name": "read"}), &created))
+	w, body = a.preflight("tunnels:"+created.Token, "client_id=c1&port=22")
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Equal(t, "forbidden", errorCode(body))
+	assert.Equal(t, "1", w.Header().Get("Procy-Connect"))
+	// a token that may write may ask
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "tunnels", http.MethodPost, "/me/tokens",
+		map[string]any{"scope": authorization.APITokenReadWrite, "name": "write"}), &created))
 	w, _ = a.preflight("tunnels:"+created.Token, "client_id=c1&port=22")
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
@@ -277,6 +307,9 @@ func TestConnectWebsocketRefusedBeforeUpgrade(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, http.StatusForbidden, res.StatusCode, "a read-only token can't connect")
 	assert.Equal(t, "1", res.Header.Get("Procy-Connect"))
+	var refused map[string]any
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&refused))
+	assert.Equal(t, "forbidden", errorCode(refused))
 	assert.Empty(t, a.sessions.opened())
 
 	// bad parameters: before the upgrade

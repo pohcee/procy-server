@@ -114,17 +114,26 @@ raw bytes of the channel as the server relays them.
 
 ### Preflight
 
-`GET /api/v1/connect?client_id=ID&port=PORT[&host=HOST]`: normal API auth (read-only tokens allowed), permission
-`tunnels`. It touches no device. Every answer has the header `Procy-Connect: 1`.
+`GET /api/v1/connect?client_id=ID&port=PORT[&host=HOST]`: permission `tunnels`. Its credentials are checked as those
+of the websocket: what couldn't open a connection is refused here too (a read-only API token: 403 `forbidden`), so
+that `procy` never says anything about a connection that can't open. It touches no device. Every answer has the
+header `Procy-Connect: 1`.
 
 ```jsonc
 // 200
 {"data":{"version":1,"client_id":"…","client_name":"pacs-gateway","user":"jason",
          "encrypted":true,          // what the device record says now: connect_version >= 1 and a device_key
          "device_key":"SHA256:…",   // "" when not encrypted
-         "online":true}}
+         "online":true,
+         "reason":"node_old"}}      // only when not encrypted: device_old | device_key_missing | node_old
 // 4xx: the usual {"errors":[{"code":"…","title":"…"}]} with a code from the list below
 ```
+
+`reason` says why a connection wouldn't be encrypted to the device. `node_old`: the node holding the device can't
+open sessions (a rolling update): the API process asks it with a `/peer/v1/session` call without a request, which a
+node with sessions refuses before it opens anything and an old node answers 404 (section 6). Otherwise
+`device_key_missing` when the device said `ConnectVersion >= 1` without a key, else `device_old`. A server before
+`reason` leaves it out; `procy` then takes `device_old`.
 
 ### The connection
 
@@ -144,6 +153,7 @@ raw bytes of the channel as the server relays them.
  "client_id":"…","client_name":"pacs-gateway","user":"jason",
  "device_key":"SHA256:…",               // mode device only
  "reason":"",                           // mode server: device_old | device_key_missing | no_person_key | node_old
+ "half_close":true,                     // mode server only, optional: see "Half-close of a plain stream"
  "connection_id":"…"}
 {"type":"answer","v":1,"ok":false,"code":"no_access","message":"There is no such device, or you don't have access to it."}
 
@@ -153,10 +163,26 @@ raw bytes of the channel as the server relays them.
 {"type":"end","code":"signed_out","message":"…"}
 ```
 
-A plain stream (mode `server`) can't be half-closed: the server passes the device's end on as `eof`, but ignores
-procy's. So `procy` doesn't send `eof` there: when its side ends writing, it closes the websocket (close 1000),
-ending both directions as a port tunnel does. The server ends the stream and its activity record when the websocket
-closes, in every mode.
+#### Half-close of a plain stream
+
+In mode `server` the server always passes the device's end on as `eof`. Procy's `eof` is negotiated:
+
+- The answer has `"half_close":true`: the server passes procy's `eof` on to the device as the EOF of the `rport`
+  channel (SSH `CloseWrite`), keeps relaying the device's bytes until the device's side ends, then sends `eof` and
+  closes the websocket (close 1000). `procy` sends `eof` when its side ends writing, keeps reading until the
+  server's `eof` (or `end`), and closes then.
+- Without it (a server before half-close, 0.31.0-rc.2, or a stream that can't pass it on, such as a plain stream
+  through a node too old for sessions): the server ignores procy's `eof`. `procy` doesn't send one: when its side
+  ends writing, it closes the websocket, ending both directions as before.
+
+What the device does with the EOF: every client, from openrport 0.9.14 and 0.26.0 to today's, ends an `rport`
+channel in both directions at the end of either (`chshare.Pipe`), closing its connection to the target. So what the
+device had read from the target before the EOF still reaches the person, and what the target would have answered
+after it doesn't, as for a port tunnel. A protocol that half-closes and then waits for the whole answer (an echo,
+`nc -N`) gets the same as through a port tunnel, not all of it; SSH, scp and rsync end inside SSH and aren't
+affected. Mode `device` keeps the full half-close: TLS carries it, and the device passes it on to the target.
+
+The server ends the stream and its activity record when the websocket closes, in every mode.
 
 In mode `device`, `procy` runs `session.Dial` over the binary frames with `PeerKey` = the answer's `device_key`,
 which must equal the preflight's when that had one.
@@ -223,6 +249,7 @@ type Session struct {               // clienttunnel; dispatch.Session is an alia
     Encrypted bool   `json:"encrypted"`
     DeviceKey string `json:"device_key"`
     Reason    string `json:"reason"` // why not encrypted: clienttunnel.Reason*
+    HalfClose bool   `json:"half_close,omitempty"` // a plain session whose CloseWrite reaches the device
 }
 var ErrDeviceOld // clienttunnel.ErrDeviceOld, dispatch.ErrDeviceOld
 ```
@@ -236,6 +263,18 @@ limited and recorded as `OpenStream`'s streams, with `tunnelactivity.ProtocolCon
 Between nodes: a new peer path `/peer/v1/session`, built as `/peer/v1/stream`; the answer header `Procy-Session`
 carries the `Session` JSON. An old node answers 404, which becomes `ErrStreamUnsupported`; the API process then
 uses `OpenStream` (plain, reason `node_old`) unless `EndToEnd` (code `node_updating`).
+
+`HalfClose`: a plain session's stream has `CloseWrite`, which sends the `rport` channel's EOF, and it keeps reading
+until the device's side ends; its end without a byte is then an end, not `ErrTargetUnreachable`. Between nodes the
+device's node says `half_close` in `Procy-Session` only for such a session; then the end of the request body is that
+`CloseWrite` (else, as before and for `/peer/v1/stream`, it closes the stream), and the API process's stream gets a
+`CloseWrite` that ends the request body. Its `Close` still ends the call (the node is given `streamCloseGrace` to take
+what was written, then the call is cancelled). A node before it (0.31.0-rc.2) leaves `half_close` out: the API process
+then offers no half-close to `procy`. An API process before it ignores the field and only ever closes.
+
+The preflight asks the device's node whether it can open sessions (`peer.Dispatcher.SessionsSupported`): a POST to
+`/peer/v1/session` without a request, which a node with sessions refuses (400, or 505 over HTTP/1.1) before opening
+anything, and an old node answers 404.
 
 The peer's wire errors gain kind `device_old` (`ErrDeviceOld` across nodes). The API-only
 `NotConnectedDispatcher` returns its usual `ErrNotConnected`.
@@ -369,7 +408,9 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   it at start; it is never made with other owners). `rport --print-device-key [-c conf]` prints only the
   fingerprint, making the key if there is none.
 - `Local.OpenSession` is in `server/dispatch/stream.go` and the peer one in `server/peer/stream.go`.
-- A read-only token on any websocket route (`wsAuth`) is now 403 `forbidden`; it was a 500.
+- A read-only token on any websocket route (`wsAuth`) is now 403 with code `forbidden`; it was a 500. The preflight
+  checks its credentials the same way (the plan's I-3 allowed read-only tokens there; refused since 0.31.0-rc.3, as
+  `procy` would otherwise say it connected before the first connection is refused).
 - The client API doesn't expose `connect_version` or `device_key`; the preflight is where `procy` reads them.
 - Step 2 (section 9): `ConnectionRequest.Refuses` has the tag `json:",omitempty"` (the plan said no tag, as the other
   fields), so that a client that refuses nothing encodes the request of before. `ClientServiceProvider.portPolicy`

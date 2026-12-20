@@ -250,7 +250,8 @@ func TestConnectServerChangesTarget(t *testing.T) {
 	data, _ := json.Marshal(channelRequest(other.addr, person.Fingerprint()))
 	ch, results, err := d.openConnect(t, data)
 	require.NoError(t, err)
-	_, err = session.Dial(context.Background(), ch, session.DialOptions{Key: person,
+	defer ch.Close()
+	_, err = session.Dial(context.Background(), keepOpen{ch}, session.DialOptions{Key: person,
 		PeerKey: d.client.deviceKey.Fingerprint(), ALPN: session.ALPNPerson, Hello: session.Hello{Target: target.addr}})
 	var refused *session.Refused
 	require.True(t, errors.As(err, &refused), "%v", err)

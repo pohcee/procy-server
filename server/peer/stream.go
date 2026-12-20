@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/http2"
@@ -43,14 +44,17 @@ const (
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	var req streamRequest
 	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
-		func(ctx context.Context) (io.ReadWriteCloser, error) {
-			return s.o.Local.OpenStream(ctx, req.ClientID, req.Stream)
+		func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
+			st, err := s.o.Local.OpenStream(ctx, req.ClientID, req.Stream)
+			return st, false, err
 		})
 }
 
-// serveStream serves a pathStream or pathSession call: req is read from headerStream, then open opens the stream.
+// serveStream serves a pathStream or pathSession call: req is read from headerStream, then open opens the stream. When
+// open says halfClose, the end of the request body is the stream's CloseWrite, and the answer goes on until the
+// stream's end; else it closes the stream.
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, req any, reqCtx func() (context.Context, error),
-	open func(ctx context.Context) (io.ReadWriteCloser, error)) {
+	open func(ctx context.Context) (stream io.ReadWriteCloser, halfClose bool, err error)) {
 	if r.ProtoMajor < 2 {
 		http.Error(w, "a stream needs HTTP/2", http.StatusHTTPVersionNotSupported)
 		return
@@ -64,11 +68,12 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, req any, re
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	stream, err := open(ctx)
+	stream, halfClose, err := open(ctx)
 	if err != nil {
 		writeJSON(w, streamResponse{Error: toWire(err)})
 		return
 	}
+	hc, _ := stream.(interface{ CloseWrite() error })
 	rc := http.NewResponseController(w)
 	toDevice := make(chan struct{})
 	defer func() {
@@ -78,7 +83,12 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, req any, re
 	}()
 	go func() {
 		defer close(toDevice)
-		_, _ = io.Copy(stream, r.Body)
+		_, err := io.Copy(stream, r.Body)
+		if err == nil && halfClose && hc != nil {
+			// the end of the person's direction; the api process cancels the call when it closes the stream
+			_ = hc.CloseWrite()
+			return
+		}
 		_ = stream.Close() // the api process closed the stream, or is gone
 	}()
 
@@ -165,6 +175,8 @@ type clientStream struct {
 
 	closeOnce sync.Once
 	closed    chan struct{}
+
+	wroteEOF atomic.Bool // CloseWrite: an end without an answer is an end, not an unreachable target
 
 	readMu   sync.Mutex // guards the fields below and reading body
 	answered bool
@@ -274,7 +286,7 @@ func (s *clientStream) Read(p []byte) (int, error) {
 		s.readErr = io.ErrClosedPipe
 	case !errors.Is(err, io.EOF):
 		s.readErr = fmt.Errorf("%w: the stream through node %s broke: %w", dispatch.ErrClientNotConnected, s.node, err)
-	case !s.answered:
+	case !s.answered && !s.wroteEOF.Load():
 		s.readErr = dispatch.ErrTargetUnreachable
 	default:
 		s.readErr = io.EOF
@@ -292,6 +304,16 @@ func (s *clientStream) Write(p []byte) (int, error) {
 		err = s.ctx.Err()
 	}
 	return n, err
+}
+
+// halfCloseStream is the stream of a session whose node passes on the end of the request body (Session.HalfClose).
+type halfCloseStream struct{ *clientStream }
+
+// CloseWrite ends the request body: the node passes the end on to the device, and the answer goes on until the
+// device's side ends.
+func (s halfCloseStream) CloseWrite() error {
+	s.wroteEOF.Store(true)
+	return s.toNode.Close()
 }
 
 // Close ends the stream in both directions. What was written before is still sent, which Close doesn't wait for.
@@ -348,6 +370,39 @@ func (d *Dispatcher) OpenSession(ctx context.Context, clientID string, req dispa
 	return sess, nil
 }
 
+// SessionsSupported tells whether the node holding the client can open sessions, without opening anything: a node
+// before them answers 404 on pathSession, as for OpenSession. A client held here, or nowhere, says nothing (true). An
+// error is a node that couldn't be asked.
+func (d *Dispatcher) SessionsSupported(ctx context.Context, clientID string) (bool, error) {
+	loc, local, err := d.route(ctx, clientID)
+	switch {
+	case errors.Is(err, dispatch.ErrClientNotConnected):
+		return true, nil
+	case err != nil:
+		return true, err
+	case local != nil:
+		return true, nil
+	}
+	return d.client.sessionsSupported(ctx, loc)
+}
+
+// sessionsSupported asks with a pathSession call without a request, which a node with sessions refuses (400, or 505
+// over HTTP/1.1) before it opens anything.
+func (c *Client) sessionsSupported(ctx context.Context, loc *Location) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, streamAnswerTimeout)
+	defer cancel()
+	resp, err := c.post(ctx, loc, pathSession, nil, nil)
+	var se *statusError
+	switch {
+	case err == nil:
+		resp.Body.Close()
+		return true, nil
+	case errors.As(err, &se):
+		return se.code != http.StatusNotFound, nil
+	}
+	return true, err
+}
+
 func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequest) (*dispatch.Session, error) {
 	// a device session says itself whether its target was reached; a plain one is a stream
 	s, h, err := c.openStreamAt(ctx, loc, pathSession, req, req.Session.PersonKey != "")
@@ -363,6 +418,9 @@ func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequ
 		s.answered = false
 	}
 	sess.ReadWriteCloser = s
+	if sess.HalfClose {
+		sess.ReadWriteCloser = halfCloseStream{s}
+	}
 	return &sess, nil
 }
 
@@ -370,17 +428,20 @@ func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequ
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	var req sessionRequest
 	s.serveStream(w, r, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
-		func(ctx context.Context) (io.ReadWriteCloser, error) {
+		func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
 			sess, err := s.o.Local.OpenSession(ctx, req.ClientID, req.Session)
 			if err != nil {
-				return nil, err
+				return nil, false, err
+			}
+			if _, ok := sess.ReadWriteCloser.(interface{ CloseWrite() error }); !ok || sess.Encrypted {
+				sess.HalfClose = false // only a plain session's end is passed on (PROTOCOL.md, section 6)
 			}
 			h, err := json.Marshal(sess)
 			if err != nil {
 				sess.Close()
-				return nil, err
+				return nil, false, err
 			}
 			w.Header().Set(headerSession, string(h))
-			return sess, nil
+			return sess.ReadWriteCloser, sess.HalfClose, nil
 		})
 }
