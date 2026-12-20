@@ -404,3 +404,11 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   older than this node's, or a device role lacks the grant. SQLite keeps the setting in `clients.db` (008) and the
   openers in `tunnel_activity.db` (004); a new `clients.db` gives the default organization
   `[public_ports] new_organizations`, an existing one `open`.
+- Step 2, integration: `setupPublicPorts` is called in `NewServer` with `Repositories.PublicPorts` and
+  `[public_ports] max`. A device process with storage role `device` has no change feed (`DeviceCoordinator.Watch`
+  delivers nothing; it reports `SeesNoChanges`): it forgets its cached modes and enforces every organization it holds
+  every 30 s (`chserver.PublicPortsRecheck`), so a lowered setting reaches it within that time; the API's own
+  closing of the listed tunnels (through the peer API) is immediate. `PUT /organization/public-ports` lists in
+  `closed` the impact's tunnels it closed and those a device process's enforcement had already closed (answer
+  `tunnel not found`); it audits only those it closed itself. A refused own remote without a local port is not
+  recorded as an opener (Postgres openers need a port).

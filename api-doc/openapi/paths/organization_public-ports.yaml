@@ -1,7 +1,7 @@
 get:
   tags:
     - Users
-  summary: The organization's public ports setting (every member)
+  summary: The organization's public ports setting (every member, read-only tokens too)
   operationId: OrganizationPublicPortsGet
   responses:
     '200':
@@ -60,7 +60,11 @@ put:
                     properties:
                       closed:
                         type: array
-                        description: The tunnels the change closed
+                        description: >-
+                          The open tunnels of the confirmed impact list that the change closed. In a cluster, the
+                          nodes holding the devices close anything else the new mode refuses moments later (through
+                          the change feed; a device process with storage role "device" within 30 seconds); those
+                          are in the audit log, not in this list. Standalone, everything closed is listed.
                         items:
                           type: object
                           properties:
@@ -79,7 +83,7 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: Not an administrator
+      description: Not an administrator, or the system organization (platform operators have no devices)
       content:
         application/json:
           schema:

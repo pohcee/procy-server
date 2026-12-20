@@ -51,7 +51,7 @@ properties:
         client_name: {type: string}
         port: {type: integer}
         protocol: {type: string}
-        opened_by: {type: string, description: "How they opened it: api, ui, cli, stored or device"}
+        opened_by: {type: string, enum: [api, stored, device, unknown], description: "How the port was opened: through the API (also the website and procy), a saved tunnel, a device's own remotes, or not known"}
         why: {type: string, enum: [off, no_list, too_wide]}
         times: {type: integer, format: int64}
         last_opened_at: {type: string, format: date-time}
