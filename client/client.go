@@ -74,6 +74,8 @@ type Client struct {
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
 	deviceKey          session.Key // zero when it can't be used: then ConnectVersion is 0
+	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
+	remotesIgnoredOnce sync.Once
 
 	mu sync.RWMutex
 }
@@ -755,6 +757,11 @@ func (c *Client) checkTunnelAllowed(payload []byte) (*comm.CheckTunnelAllowedRes
 		return nil, err
 	}
 
+	if !c.acceptsServer() {
+		// a public port is a connection made by the server
+		c.Errorf("Tunnel to %q not allowed: [connections] accept_from_server = false", req.Remote)
+		return &comm.CheckTunnelAllowedResponse{IsAllowed: false}, nil
+	}
 	allowed, err := TunnelIsAllowed(c.configHolder.Client.TunnelAllowed, req.Remote)
 	if err != nil {
 		return nil, err
@@ -813,6 +820,11 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 		if ch.ChannelType() == session.ChannelType {
 			// A person's connection: its data is never an address, and it never waits for other channels.
 			go c.handleConnectChannel(ch)
+			continue
+		}
+		if !c.acceptsServer() {
+			// an rport channel is a connection made by the server; refused before its address is read
+			c.rejectRefused(ch, chshare.RefuseServer, "accept_from_server")
 			continue
 		}
 		remote := string(ch.ExtraData())
@@ -905,7 +917,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		SessionID:              c.SessionID,
 		Tags:                   c.configHolder.Client.Tags,
 		Labels:                 c.configHolder.Client.Labels,
-		Remotes:                c.configHolder.Client.Tunnels,
+		Remotes:                c.requestRemotes(),
 		OS:                     system.UnknownValue,
 		OSArch:                 c.systemInfo.GoArch(),
 		OSKernel:               system.UnknownValue,
@@ -922,6 +934,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		ClientConfiguration:    c.configHolder.Config,
 	}
 	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
+	connReq.Refuses = c.refuses()
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {
