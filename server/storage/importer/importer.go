@@ -389,6 +389,7 @@ func (im *importer) write(w *writer) error {
 		im.writeVault,
 		im.writeCredentials,
 		im.writeKnownHosts,
+		im.writeDoors,
 		im.writePreferences,
 		im.writeSSHKeys,
 		im.writeSSHLogins,

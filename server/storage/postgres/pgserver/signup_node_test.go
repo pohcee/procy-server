@@ -405,6 +405,13 @@ func TestOrganizationExport(t *testing.T) {
 	_, err := h.db.Owner.Exec(`INSERT INTO stored_tunnels (tenant_id, id, client_id, created_at, name, further_options)
 		VALUES ('a', 'st1', 'web01', now(), 'rdp', '{"auth_user": "u", "auth_password": "hunter2"}')`)
 	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) SELECT tenant_id, 'pacs', client_auth_id, details
+		FROM clients WHERE tenant_id = 'a' AND id = 'web01'`)
+	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, sources, exit_client_id, target, created_at,
+		created_by, updated_at, updated_by) VALUES ('a', 'd1', 'CT to PACS', 'web01', '192.0.2.20:104', '["192.0.2.0/28"]', 'pacs',
+		'127.0.0.1:104', now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
 	require.NoError(t, AddUser(context.Background(), h.db.App, "a", "carl", testPassword, []string{"Viewers"}))
 	carl := h.login(t, "carl")
 	code, _ := h.do(t, http.MethodGet, "/organization/export", carl, nil)
@@ -424,8 +431,12 @@ func TestOrganizationExport(t *testing.T) {
 	require.Len(t, users, 2)
 	assert.Equal(t, "alice", users[0].(map[string]any)["username"])
 	clients := e["clients"].([]any)
-	require.Len(t, clients, 1)
-	assert.Equal(t, "web01", clients[0].(map[string]any)["id"])
+	require.Len(t, clients, 2)
+	assert.Equal(t, "web01", clients[1].(map[string]any)["id"])
+	doors, _ := e["doors"].([]any)
+	require.Len(t, doors, 1)
+	assert.Equal(t, "CT to PACS", doors[0].(map[string]any)["name"])
+	assert.Equal(t, []any{"192.0.2.0/28"}, doors[0].(map[string]any)["sources"])
 	assert.NotEmpty(t, e["library"], "the built-in entries")
 	raw := strings.ToLower(out["_raw"].(string))
 	assert.NotContains(t, raw, "password")
