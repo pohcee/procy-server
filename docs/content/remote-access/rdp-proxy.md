@@ -18,6 +18,12 @@ with saved credentials and checks the machine's certificate. Use it unless you n
 one server.
 {{< /hint >}}
 
+{{< hint type=note >}}
+This opens a port on the server, so it follows your organization's
+[public ports](/docs/hosted/organizations/#public-ports) setting: with public ports off, it isn't available.
+[Remote desktop in the browser](/docs/remote-access/remote-desktop/) works either way.
+{{< /hint >}}
+
 ## How it works
 
 The server opens an RDP tunnel to the device and puts its HTTPS proxy in front of it. When you open the proxy's

@@ -13,6 +13,12 @@ aliases:
 unencrypted VNC protocol. On hosted Procy, and on servers without this set up, open a VNC tunnel and use a VNC viewer
 (see [managing tunnels](/docs/remote-access/managing-tunnels/#connect)).
 
+{{< hint type=note >}}
+This opens a port on the server, so it follows your organization's
+[public ports](/docs/hosted/organizations/#public-ports) setting: with public ports off, it isn't available. Use
+[remote desktop in the browser](/docs/remote-access/remote-desktop/) or a VNC viewer with `procy forward` instead.
+{{< /hint >}}
+
 ## How it works
 
 The server opens a tunnel to the device's VNC port and makes it available on localhost only. In front of it, the

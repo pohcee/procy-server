@@ -57,6 +57,16 @@ Each entry has:
 * `lost`: the connection was never reported as ended, and the server that held it restarted or went away since.
   The connection was cut then.
 
+### Why a connection ended
+
+A connection that Procy ended itself, while it was allowed and open, has a `reason`:
+
+* `public_ports`, shown as **Closed: public ports were turned down**: an administrator turned the organization's
+  [public ports](/docs/hosted/organizations/#public-ports) down, and the tunnel was no longer allowed. The tunnel closed
+  with all its connections.
+* `acl_changed`, shown as **Ended: no longer in the tunnel's IP list**: the tunnel's IP list was changed and no longer
+  allows the connection's address. Connections from addresses still in the list go on.
+
 ### Familiar sources
 
 An address is **familiar** when someone signed in to your organization's API or web interface from it in the last

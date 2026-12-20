@@ -54,6 +54,9 @@ Ports 20000–30000 are needed only for [port tunnels](/docs/remote-access/manag
 server holding the device, on a port from this range; its link shows which. When you open a tunnel you can restrict it
 to your own address (the tunnel's access list). Do so for anything sensitive.
 
+If your organization has [public ports](/docs/hosted/organizations/#public-ports) off, nobody needs this range: there
+are no port tunnels, and everything goes over port 443. UDP to a device is the one thing that needs a port tunnel.
+
 This is about the people's computers. The devices themselves still connect as described
 [above](#devices-the-procy-client), on port 80 or 443.
 

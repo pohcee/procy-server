@@ -8,10 +8,15 @@ aliases:
 ---
 {{< toc >}}
 
-Tune a self-hosted server with many clients so they all reconnect quickly after a restart. The main setting is
+Two settings of a self-hosted server: how many clients reconnect at once after a restart
+(`max_concurrent_ssh_handshakes`), and how much [public ports](#public-ports) its organizations may allow.
+
+## Reconnecting clients
+
+Tune a server with many clients so they all reconnect quickly after a restart. The setting is
 `max_concurrent_ssh_handshakes` in the `[server]` section of `rportd.conf`.
 
-## What it does
+### What it does
 
 When the server comes back after a downtime, all clients try to reconnect at once (the "thundering herd"). Each
 connection starts with an SSH handshake, which costs CPU time. If too many handshakes run at the same time, they all
@@ -26,35 +31,69 @@ is half the number of CPU cores (at least 1). `rportd` logs a warning if you set
   #max_concurrent_ssh_handshakes = 4
 ```
 
-## Questions
+### Questions
 
-### Can I remove the limit?
+#### Can I remove the limit?
 
 No. Without a cap, the server is overloaded exactly when it needs its resources most: during mass reconnections.
 
-### What happens if I raise it?
+#### What happens if I raise it?
 
 More handshakes run at once. That only helps if the server has the CPU to finish them before clients time out. On a
 machine with 2 slow cores, 100 handshakes compete for CPU time, all time out, and no client gets connected. On a machine
 with 256 cores, 100 would be a conservative value.
 
-### What happens if I set it too low?
+#### What happens if I set it too low?
 
 Clients queue up and wait longer, and long waits turn into client-side timeouts. Clients retry with an increasing
 back-off (up to their `max_retry_interval`), so every timeout delays the next attempt, and it takes longer until all
 clients are back.
 
-### How should I tune it?
+#### How should I tune it?
 
 * **Start with the default.** CPU is usually the limit, and half the number of cores has given the most stable results.
 * **Size the server** for the peak after a downtime: CPU, memory and network.
 * **Measure** CPU usage, bandwidth and how long it takes until all clients are back after a restart, then adjust in
   small steps.
 
-## Further recommendations
+### Further recommendations
 
 * **Plan downtimes.** Keep restarts short and avoid busy hours.
 * **Monitor** CPU, bandwidth and the share of successful connections, especially right after a restart.
 * **Test** reconnection storms in a test environment before changing the value in production.
 * **Spread the load.** With [several nodes on Postgres](/docs/self-hosting/postgres/#run-several-nodes) and peer calls,
   any number of nodes accept clients, and the setting applies to each one.
+
+## Public ports
+
+Each organization chooses whether it has public ports: **Off**, **With an IP list** or **Open to everyone** (see
+[organizations](/docs/hosted/organizations/#public-ports)). A server with one organization, on SQLite, has the same
+setting on its Organization page. In `rportd.conf` you set the most an organization may choose, and what a new one
+starts with:
+
+```toml
+[public_ports]
+  ## The most an organization may choose: "open" (default), "list" or "off".
+  #max = "open"
+  ## What a new organization starts with: "open" (default), "list" or "off". At most max.
+  #new_organizations = "open"
+```
+
+* **`max`** caps what an organization may choose. An organization gets the lower of its own choice and `max`. Its own
+  choice is kept, so raising `max` again gives it back; until then the Organization page says that the server allows
+  less, and the higher choices can't be picked. A choice above `max` is refused with `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX`.
+* **`new_organizations`** is what an organization starts with when it is made: by `rportd org add`, signup or the
+  operator console, and the `default` organization of a new SQLite database. It is `open` for now. `rportd` doesn't
+  start with a value it doesn't know, or with `new_organizations` above `max`.
+* **Upgrading changes nothing.** Every organization that existed before this setting came reads Open to everyone, on
+  SQLite and on Postgres, until its administrators change it.
+* **Lowering `max` closes what it no longer allows.** At start, after its devices are back, each server closes the
+  tunnels that their organization's setting and `max` no longer allow, with their open connections. A device's own
+  tunnels (`remotes`) and the tunnels it gets back at reconnect are checked as they open.
+
+In a cluster, set the same `max` on every node: each node checks the tunnels of the devices it holds. A change of an
+organization's setting reaches every node within seconds. While a node runs an older release, lowering the setting is
+refused with `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING` ("Try again when the update is finished."); raising it works.
+
+If a node can't read an organization's setting, for example while Postgres is down, it opens no new public port for
+it (`ERR_CODE_PUBLIC_PORTS_UNKNOWN`) and closes none that is open. Devices still connect.
