@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/remotesession"
+	chshare "github.com/pohcee/procy-server/share"
 	procysession "github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -160,6 +161,8 @@ func (al *APIListener) connectChecks(ctx context.Context, username, clientID str
 	case client.IsPaused():
 		return nil, &connect.Refusal{Code: connect.CodeDevicePaused,
 			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
+	case client.RefusesPeople():
+		return nil, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
 	}
 	if al.billing != nil && al.billing.Enforcer != nil {
 		if tid, err := tenant.FromContext(ctx); err == nil {
@@ -212,6 +215,10 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 	}
 	if version >= procysession.Version && key != "" {
 		p.Encrypted, p.DeviceKey = true, key
+	} else if client.RefusesServer() {
+		// only a connection that the server could read is possible, and the device refuses those
+		al.connectError(w, connect.DeviceRefusal(client.GetName(), chshare.RefuseServer))
+		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(p))
 }
@@ -231,9 +238,9 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 	t.req.Username = b.owner.Username
 	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
 	cb := &connectBackend{al: al, rs: b, clientID: t.clientID}
-	name := ""
+	name, refusesServer := "", false
 	if c, err := al.clientService.GetByID(r.Context(), t.clientID); err == nil && c != nil {
-		name = c.GetName()
+		name, refusesServer = c.GetName(), c.RefusesServer()
 	}
 	ws, err := connect.Upgrader.Upgrade(w, r, http.Header{headerProcyConnect: {"1"}})
 	if err != nil {
@@ -244,6 +251,7 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 	o.Stopping = al.connectStop
 	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
 		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
+		RefusesServer: refusesServer,
 	}, o)
 }
 

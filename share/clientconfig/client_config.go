@@ -23,6 +23,9 @@ type Config struct {
 	// Doors is [doors] (share/doors/PROTOCOL.md). Omitted when zero, so a client without doors sends the
 	// configuration of before; only key fingerprints are in it.
 	Doors DoorsConfig `json:"doors,omitzero" mapstructure:"doors"`
+	// Connections is [connections]: what this client refuses (share/session/PROTOCOL.md section 9). Never sent as
+	// configuration: the connection request carries it as Refuses, and only when something is refused.
+	Connections ConnectionsConfig `json:"-" mapstructure:"connections"`
 
 	InterpreterAliases          map[string]string                   `json:"interpreter_aliases"`
 	InterpreterAliasesEncodings map[string]InterpreterAliasEncoding `json:"interpreter_aliases_encodings"`
@@ -142,4 +145,24 @@ type DoorEntry struct {
 type DoorExit struct {
 	Target    string   `json:"target" mapstructure:"target"`
 	EntryKeys []string `json:"entry_keys" mapstructure:"entry_keys"` // SHA256:… of the entries' device keys
+}
+
+// ConnectionsConfig is [connections]. Unset means true, so a client without the section, and every Config made in
+// code, accepts both, as before.
+type ConnectionsConfig struct {
+	// AcceptFromServer is accept_from_server: connections that the Procy server makes itself (the website's
+	// terminal, desktop and files, drives, public ports, older procy).
+	AcceptFromServer *bool `mapstructure:"accept_from_server"`
+	// AcceptPeople is accept_people: people who use procy on their own computer, encrypted to this device.
+	AcceptPeople *bool `mapstructure:"accept_people"`
+}
+
+// AcceptsServer is accept_from_server, true when unset.
+func (c ConnectionsConfig) AcceptsServer() bool {
+	return c.AcceptFromServer == nil || *c.AcceptFromServer
+}
+
+// AcceptsPeople is accept_people, true when unset.
+func (c ConnectionsConfig) AcceptsPeople() bool {
+	return c.AcceptPeople == nil || *c.AcceptPeople
 }

@@ -182,3 +182,43 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre), "the released server has no connect route")
 	})
 }
+
+// This tree's client refusing both ([connections]) against a released server, which knows nothing of it: the
+// device itself rejects the server's channels with the prefix, and commands still work.
+func TestNewRefusingClientWithReleasedServer(t *testing.T) {
+	old := oldDir(t)
+	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
+	p := pair{helpers.StartPair(t, filepath.Join(old, "rportd"), newClient,
+		"[connections]\n  accept_from_server = false\n  accept_people = false\n")}
+
+	t.Run("a command", func(t *testing.T) {
+		assert.Contains(t, p.job("/clients/"+p.ClientID+"/commands", map[string]any{"command": "/usr/bin/echo procy-command"}), "procy-command")
+	})
+	t.Run("its own remote is ignored", func(t *testing.T) {
+		assert.Equal(t, 1, p.ClientLogged("remotes are ignored: [connections] accept_from_server = false"))
+	})
+	t.Run("a tunnel through the API is not allowed by the device", func(t *testing.T) {
+		code := p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+url.QueryEscape("127.0.0.1:"+strconv.Itoa(p.TunnelEcho)), nil, "", nil)
+		assert.NotEqual(t, http.StatusOK, code)
+		assert.Positive(t, p.ClientLogged("not allowed: [connections] accept_from_server = false"))
+	})
+	t.Run("people's connections and plain streams are rejected by the device", func(t *testing.T) {
+		var pre map[string]any
+		if p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre) == http.StatusNotFound {
+			t.Skip("the released server has no connect route")
+		}
+		q := "client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward"
+		a := helpers.ReadAnswer(t, p.ConnectWS(q+"&key="+url.QueryEscape(personKey)))
+		if a["ok"] == true {
+			assert.Equal(t, "device", a["mode"], "only encrypted to the device, which then rejects it")
+		}
+		p.WaitFor("the device's rejection of people", 10*time.Second, func() bool {
+			return p.ClientLogged("Rejecting a procy-connect channel: [connections] accept_people = false") > 0
+		})
+		a = helpers.ReadAnswer(t, p.ConnectWS(q))
+		assert.Equal(t, false, a["ok"], a)
+		p.WaitFor("the device's rejection of the server", 10*time.Second, func() bool {
+			return p.ClientLogged("Rejecting a rport channel: [connections] accept_from_server = false") > 0
+		})
+	})
+}

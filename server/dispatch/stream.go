@@ -10,7 +10,9 @@ import (
 	"unicode"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	"github.com/pohcee/procy-server/server/publicports"
 )
 
 // StreamRequest asks for a connection to Host:Port as the device sees it.
@@ -34,6 +36,19 @@ var (
 	// ErrDeviceOld: a session with EndToEnd, and the device can't be reached encrypted to itself.
 	ErrDeviceOld = clienttunnel.ErrDeviceOld
 )
+
+// refusesTunnel is the API's 409 ERR_CODE_DEVICE_REFUSES_SERVER for a port tunnel to a client that refuses
+// connections made by the server, answered before the device is asked anything (it would refuse); nil otherwise.
+func refusesTunnel(client *clientdata.Client) error {
+	if !client.RefusesServer() {
+		return nil
+	}
+	return errors2.APIError{
+		HTTPStatus: http.StatusConflict,
+		ErrCode:    publicports.ErrCodeDeviceRefusesServer,
+		Message:    fmt.Sprintf(publicports.MsgDeviceRefusesServer, client.GetName()),
+	}
+}
 
 func badStream(msg string) error {
 	return errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: msg}

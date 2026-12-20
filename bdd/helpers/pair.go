@@ -40,8 +40,8 @@ type Pair struct {
 }
 
 // StartPair writes configurations with free ports and starts rportd and rport; it returns once the client is
-// connected.
-func StartPair(t *testing.T, rportd, rport string) *Pair {
+// connected. clientConf is appended to rport.conf (more sections, e.g. [connections]).
+func StartPair(t *testing.T, rportd, rport string, clientConf ...string) *Pair {
 	dir := t.TempDir()
 	p := &Pair{T: t, Dir: dir, Echo: EchoServer(t), TunnelEcho: EchoServer(t)}
 	srvPort, apiPort := FreePort(t), FreePort(t)
@@ -81,7 +81,7 @@ func StartPair(t *testing.T, rportd, rport string) *Pair {
   enabled = true
 [file-reception]
   enabled = true
-`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, p.ClientLog))
+`, srvPort, pairClientAuth, p.ClientData, p.OwnPort, p.Echo, p.ClientLog)+strings.Join(clientConf, "\n"))
 
 	startBinary(t, rportd, "-c", filepath.Join(dir, "rportd.conf"))
 	p.WaitFor("the API", 60*time.Second, func() bool {

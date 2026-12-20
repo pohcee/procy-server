@@ -19,9 +19,11 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/knownhosts"
+	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/sshkeys"
@@ -291,6 +293,9 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest,
 			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
 	}
+	if client.RefusesServer() { // its device would refuse the stream
+		return nil, deviceRefusesError(client.GetName(), client.GetOSKernel(), o.Kind)
+	}
 	mayVault, err := b.may(ctx, u, users.PermissionVault)
 	if err != nil {
 		return nil, err
@@ -519,6 +524,18 @@ func signInOf(c credentials.Credential, client *clientdata.Client) remotesession
 	return si
 }
 
+// deviceRefusesError is what the browser is told when device name (of OS kernel) refuses connections made by the
+// server: for a terminal, desktop or files, device_refuses with the way in from the person's computer (procy ssh,
+// procy rdp for a Windows device: never SSH there); for a drive (procy mount), ERR_CODE_DEVICE_REFUSES_SERVER.
+func deviceRefusesError(name, kernel, kind string) *remotesession.Error {
+	if isDrive(kind) {
+		return &remotesession.Error{Code: publicports.ErrCodeDeviceRefusesServer,
+			Message: fmt.Sprintf(publicports.MsgDeviceRefusesServer, name)}
+	}
+	return &remotesession.Error{Code: remotesession.CodeDeviceRefuses,
+		Message: clienttunnel.WebsiteRefusedMessage(name, strings.EqualFold(kernel, "windows"))}
+}
+
 func errDeviceOffline() *remotesession.Error {
 	return &remotesession.Error{Code: remotesession.CodeDeviceOffline, Message: "The device is not connected."}
 }
@@ -532,6 +549,13 @@ func (b *remoteSessionBackend) Dial(ctx context.Context, clientID, kind string, 
 		Host: t.Host, Port: t.Port, Scheme: kind, SourceIP: b.remoteIP, SourcePort: b.remotePort,
 		Person: b.owner.Username,
 	})
+	if errors.Is(err, dispatch.ErrDeviceRefuses) {
+		name, kernel := clientID, ""
+		if c, cerr := b.al.clientService.GetByID(ctx, clientID); cerr == nil && c != nil {
+			name, kernel = c.GetName(), c.GetOSKernel()
+		}
+		return nil, deviceRefusesError(name, kernel, kind)
+	}
 	if err != nil {
 		return nil, streamError(err, kind, t)
 	}
