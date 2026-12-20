@@ -19,9 +19,6 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// errNotBuilt is what the contract's stubs return until their tasks build them.
-var errNotBuilt = errors.New("not built yet")
-
 // Door is a door of an organization: connections to Listen on the entry client reach Target behind the exit client.
 type Door struct {
 	TenantID      tenant.ID `json:"-" db:"tenant_id"`

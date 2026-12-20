@@ -550,7 +550,7 @@ func TestNewServiceNeeds(t *testing.T) {
 func TestServiceStatus(t *testing.T) {
 	h := newHarness(t)
 	p := h.pair("d1")
-	p.entry.putReply = func(put sharedoors.Put) sharedoors.PutReply {
+	p.entry.putReply = func(sharedoors.Put) sharedoors.PutReply {
 		return sharedoors.PutReply{Doors: []sharedoors.Status{{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}}}
 	}
 	h.svc.Sync(tenantCtx(), p.entry.id)

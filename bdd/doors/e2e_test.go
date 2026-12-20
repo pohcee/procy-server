@@ -203,17 +203,17 @@ func TestDoorEndToEnd(t *testing.T) {
 		assert.NotContains(t, string(b), marker)
 	})
 
-	t.Run("restarting the exit", func(t *testing.T) {
+	t.Run("restarting the exit", func(_ *testing.T) {
 		s.exit.Stop()
 		s.exit.Start()
 		s.waitListening(10 * time.Second)
 	})
-	t.Run("restarting the entry", func(t *testing.T) {
+	t.Run("restarting the entry", func(_ *testing.T) {
 		s.entry.Stop()
 		s.entry.Start()
 		s.waitListening(10 * time.Second)
 	})
-	t.Run("restarting rportd", func(t *testing.T) {
+	t.Run("restarting rportd", func(_ *testing.T) {
 		s.RestartServer()
 		s.entry.WaitConnected()
 		s.exit.WaitConnected()
