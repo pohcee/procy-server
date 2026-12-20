@@ -79,7 +79,8 @@ echo '# changed by hand' >>/etc/rport/rport.conf
 rpm -U \$RPM
 grep -q '^# changed by hand' /etc/rport/rport.conf
 test -x /usr/bin/procy && test "\$(stat -c '%a %U %G' /usr/bin/procy)" = "755 root root"
-sum=\$(sha256sum <dist-procy/linux_amd64/procy) && test "\$(sha256sum </usr/bin/procy)" = "\$sum"
+# rpmbuild strips programs, so procy differs from dist-procy's: the installed files are compared with the package
+test -z "\$(rpm -V rport | grep /usr/bin/)"
 rpm -e rport
 test ! -e /usr/bin/procy && test ! -e /usr/bin/rport
 echo RPM-OK
