@@ -140,7 +140,7 @@ func Head(ctx context.Context, db *sqlx.DB) (Cursor, error) {
 		var ps []position
 		err = tx.SelectContext(ctx, &ps, `SELECT tx_id::text AS tx_id, seq FROM changes
 			WHERE tx_id < pg_snapshot_xmin(pg_current_snapshot())
-			ORDER BY tx_id DESC, seq DESC LIMIT 1`)
+			ORDER BY changes.tx_id DESC, seq DESC LIMIT 1`) // tx_id alone is the text above
 		if err != nil {
 			return fmt.Errorf("changefeed: head: %w", err)
 		}
@@ -176,7 +176,7 @@ func Read(ctx context.Context, db *sqlx.DB, after Cursor, limit int) ([]Change, 
 		err = tx.SelectContext(ctx, &rows, `SELECT seq, tx_id::text AS tx_id, tenant_id, entity, key, op, at FROM changes
 			WHERE (tx_id, seq) > ($1::text::xid8, $2)
 			  AND tx_id < pg_snapshot_xmin(pg_current_snapshot())
-			ORDER BY tx_id, seq
+			ORDER BY changes.tx_id, seq
 			LIMIT $3`, strconv.FormatUint(after.TxID, 10), after.Seq, limit)
 		if err != nil {
 			return fmt.Errorf("changefeed: read: %w", err)
