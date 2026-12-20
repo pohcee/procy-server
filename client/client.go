@@ -32,10 +32,12 @@ import (
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/client/updates"
 	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // DialTimeout is for the connection to the server up to the websocket. An update of the client is undone when the new
@@ -72,6 +74,7 @@ type Client struct {
 	serverCapabilities *models.Capabilities
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
+	deviceKey          session.Key // zero when it can't be used: then ConnectVersion is 0
 
 	mu sync.RWMutex
 }
@@ -124,6 +127,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 	}
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
+	client.loadDeviceKey()
 	return client, nil
 }
 
@@ -452,7 +456,7 @@ func (c *Client) connectToMainOrFallback() (conn *sshClientConnection, isPrimary
 func (c *Client) connect(server string) (*sshClientConnection, error) {
 	via := ""
 	if c.configHolder.Client.ProxyURL != nil {
-		via = " via " + c.configHolder.Client.ProxyURL.String()
+		via = " via " + c.configHolder.Client.ProxyURL.Redacted()
 	}
 	c.Infof("Trying to connect to %s%s ...\n", server, via)
 	c.Infof("Will wait up to %0.2f seconds for the server to respond", DialTimeout.Seconds())
@@ -505,8 +509,8 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 func (c *Client) setupDialer() (d *websocket.Dialer, netDialer *net.Dialer, err error) {
 	netDialer = &net.Dialer{}
 	d = &websocket.Dialer{
-		ReadBufferSize:   1024,
-		WriteBufferSize:  1024,
+		ReadBufferSize:   64 << 10,
+		WriteBufferSize:  64 << 10,
 		HandshakeTimeout: DialTimeout,
 		Subprotocols:     []string{chshare.ProtocolVersion},
 		NetDialContext:   netDialer.DialContext,
@@ -559,6 +563,18 @@ type sendResponse struct {
 	rtt       time.Duration
 }
 
+// connectionRequestLog returns req for the log: without the secrets of its configuration and its tunnels' passwords.
+func connectionRequestLog(req *chshare.ConnectionRequest) string {
+	r := *req
+	r.Remotes = clientconfig.RedactRemotes(req.Remotes)
+	r.ClientConfiguration = req.ClientConfiguration.Redacted()
+	b, err := json.Marshal(&r)
+	if err != nil {
+		return err.Error()
+	}
+	return string(b)
+}
+
 func canRetryFn(err error) (can bool) {
 	// if a timeout err, retry on the existing connection
 	return strings.Contains(err.Error(), "timeout")
@@ -576,7 +592,7 @@ func (c *Client) sendConnectionRequest(ctx context.Context, sshConn ssh.Conn, mi
 	}
 
 	c.Infof("Sending connection request.")
-	c.Debugf("Sending connection request with client details %s", string(req))
+	c.Debugf("Sending connection request with client details %s", connectionRequestLog(connReq))
 	t0 := time.Now()
 	res, err := comm.WithRetry(func() (res *sendResponse, err error) {
 		replyOk, respBytes, err := comm.SendRequestWithTimeout(ctx, sshConn, "new_connection", true, req, SendRequestTimeout, c.Logger)
@@ -807,6 +823,11 @@ func (c *Client) stopRunning() {
 func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 	c.Logger.Debugf("connectStreams started")
 	for ch := range chans {
+		if ch.ChannelType() == session.ChannelType {
+			// A person's connection: its data is never an address, and it never waits for other channels.
+			go c.handleConnectChannel(ch)
+			continue
+		}
 		remote := string(ch.ExtraData())
 		protocol := models.ProtocolTCP
 		c.Debugf("handling connect stream: remote=%s, protocol=%s", remote, protocol)
@@ -816,6 +837,9 @@ func (c *Client) connectStreams(chans <-chan ssh.NewChannel) {
 			protocol = parts[1]
 		}
 
+		// TODO: the check resolves the name and the dial resolves it again, so a name that resolves elsewhere by
+		// then (DNS rebinding) gets past tunnel_allowed. procy-connect channels dial the checked addresses
+		// (TunnelAllowedAddrs); this path serves old servers and is left as it is.
 		allowed, err := TunnelIsAllowed(c.configHolder.Client.TunnelAllowed, remote)
 		if err != nil {
 			c.Errorf("Could not check if remote is allowed: %v", err)
@@ -908,8 +932,10 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		CPUModel:               system.UnknownValue,
 		CPUModelName:           system.UnknownValue,
 		CPUVendor:              system.UnknownValue,
-		ClientConfiguration:    c.configHolder.Config,
+		// the server doesn't need the credential or the other secrets of the configuration: it shows it to users
+		ClientConfiguration: c.configHolder.Config.Redacted(),
 	}
+	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

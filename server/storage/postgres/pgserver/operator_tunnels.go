@@ -39,6 +39,8 @@ type tunnelConnRow struct {
 	State          string     `db:"state"`
 	SourceFamiliar bool       `db:"source_familiar"`
 	Total          int64      `db:"total"`
+	Username       string     `db:"username"`
+	Encryption     string     `db:"encryption"`
 }
 
 func (r tunnelConnRow) connection() operator.TunnelConnection {
@@ -49,7 +51,7 @@ func (r tunnelConnRow) connection() operator.TunnelConnection {
 		SourceIP: r.SourceIP, SourcePort: r.SourcePort, Status: tunnelactivity.Status(r.Status), Reason: r.Reason,
 		Attempts: r.Attempts, StartedAt: r.StartedAt.UTC(), EndedAt: utc(r.EndedAt),
 		State: tunnelactivity.State(r.State), BytesToDevice: r.BytesToDevice, BytesToUser: r.BytesToUser,
-		SourceFamiliar: &familiar}}
+		SourceFamiliar: &familiar, Username: r.Username, Encryption: r.Encryption}}
 }
 
 // nullable is s as a function argument: NULL when empty (doesn't filter).
@@ -60,7 +62,7 @@ func nullable(s string) any {
 	return s
 }
 
-const tunnelConnSQL = "SELECT * FROM rport_operator_tunnel_connections($1, $2, $3, $4::text[], $5, $6::inet, $7, $8)"
+const tunnelConnSQL = "SELECT * FROM rport_operator_tunnel_connections($1, $2, $3, $4::text[], $5, $6::inet, $7, $8, $9)"
 
 // TunnelConnections implements operator.Service.
 func (o *Operator) TunnelConnections(ctx context.Context, q operator.TunnelQuery) ([]operator.TunnelConnection, int64, error) {
@@ -68,7 +70,7 @@ func (o *Operator) TunnelConnections(ctx context.Context, q operator.TunnelQuery
 	if len(q.Status) > 0 {
 		status = "{" + strings.Join(q.Status, ",") + "}"
 	}
-	args := []any{nullable(q.Org), nullable(q.Node), nullable(q.ClientID), status, nullable(q.State), nullable(q.SourceIP)}
+	args := []any{nullable(q.Org), nullable(q.Node), nullable(q.ClientID), status, nullable(q.State), nullable(q.SourceIP), nullable(q.Username)}
 	if q.Limit <= 0 {
 		q.Limit = tunnelactivity.DefaultLimit
 	}

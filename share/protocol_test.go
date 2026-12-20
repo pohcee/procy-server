@@ -1,0 +1,43 @@
+package chshare
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/share/session"
+)
+
+// A connection request of a released client (0.30) has neither ConnectVersion nor DeviceKey: it decodes as before,
+// with both zero, so that the server never sends that client a procy-connect channel.
+func TestConnectionRequestOldJSON(t *testing.T) {
+	b, err := os.ReadFile("testdata/connection_request_0.30.json")
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "ConnectVersion")
+	assert.NotContains(t, string(b), "DeviceKey")
+
+	c, err := DecodeConnectionRequest(b)
+	require.NoError(t, err)
+	assert.Equal(t, 0, c.ConnectVersion)
+	assert.Equal(t, "", c.DeviceKey)
+	// the rest of the request is read as before
+	assert.Equal(t, "6b1c0a4e-3f7d-4c55-9a1e-2f8d7c3b9e10", c.ID)
+	assert.Equal(t, "example-device", c.Name)
+	assert.Equal(t, "0.30.3", c.Version)
+	require.Len(t, c.Remotes, 1)
+	assert.Equal(t, "3389", c.Remotes[0].RemotePort)
+	assert.NotNil(t, c.ClientConfiguration)
+
+	// a new client's request keeps both fields
+	c.ConnectVersion = session.Version
+	c.DeviceKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+	b, err = EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	got, err := DecodeConnectionRequest(b)
+	require.NoError(t, err)
+	assert.Equal(t, session.Version, got.ConnectVersion)
+	assert.Equal(t, c.DeviceKey, got.DeviceKey)
+	assert.Equal(t, c, got)
+}

@@ -59,6 +59,8 @@ type row struct {
 	State         string     `db:"state"`
 	ClientName    string     `db:"client_name"`
 	Familiar      bool       `db:"source_familiar"`
+	Username      string     `db:"username"`
+	Encryption    string     `db:"encryption"`
 }
 
 func (r row) entry(tid tenant.ID) ta.Entry {
@@ -67,7 +69,7 @@ func (r row) entry(tid tenant.ID) ta.Entry {
 		TunnelID: r.TunnelID, Protocol: ta.Protocol(r.Protocol), Scheme: r.Scheme, LocalPort: r.LocalPort,
 		Remote: r.Remote, SourceIP: r.SourceIP, SourcePort: r.SourcePort, Status: ta.Status(r.Status),
 		Reason: r.Reason, Attempts: r.Attempts, StartedAt: r.StartedAt.UTC(), BytesToDevice: r.BytesToDevice,
-		BytesToUser: r.BytesToUser},
+		BytesToUser: r.BytesToUser, Username: r.Username, Encryption: r.Encryption},
 		State: ta.State(r.State), ClientName: r.ClientName, SourceFamiliar: &familiar}
 	if r.EndedAt != nil {
 		t := r.EndedAt.UTC()
@@ -92,6 +94,9 @@ func where(tid tenant.ID, f ta.Filter) (string, []any, error) {
 	}
 	if f.NodeID != "" {
 		add("c.node_id = $%d", f.NodeID)
+	}
+	if f.Username != "" {
+		add("c.username = $%d", f.Username)
 	}
 	if f.SourceIP != "" {
 		ip, err := ta.NormalizeIP(f.SourceIP)
@@ -151,7 +156,7 @@ func (s *Store) List(ctx context.Context, f ta.Filter) ([]ta.Entry, int64, error
 		var rows []row
 		q := `SELECT c.conn_key, c.node_id, c.client_id, c.tunnel_id, c.protocol, c.scheme, c.local_port, c.remote,
 			host(c.source_ip) AS source_ip, c.source_port, c.status, c.reason, c.attempts, c.started_at, c.ended_at,
-			c.bytes_to_device, c.bytes_to_user, ` + stateExpr + ` AS state,
+			c.bytes_to_device, c.bytes_to_user, c.username, c.encryption, ` + stateExpr + ` AS state,
 			coalesce((SELECT rport_doc(r.details) ->> 'name' FROM client_records r
 			          WHERE r.tenant_id = c.tenant_id AND r.id = c.client_id LIMIT 1), '') AS client_name,
 			` + familiarExpr + ` AS source_familiar` + from + w +

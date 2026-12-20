@@ -35,6 +35,8 @@ type TunnelQuery struct {
 	State string
 	// SourceIP is an address as tunnelactivity.NormalizeIP returns it.
 	SourceIP string
+	// Username: the person of connections through a sign-in.
+	Username string
 	Limit    int
 	Offset   int
 }
@@ -161,7 +163,8 @@ func intQuery(r *http.Request, key string, def, minimum, maximum int) (int, erro
 
 func parseTunnelQuery(r *http.Request) (TunnelQuery, error) {
 	v := r.URL.Query()
-	q := TunnelQuery{Org: v.Get("org"), Node: v.Get("node"), ClientID: v.Get("client_id"), State: v.Get("state")}
+	q := TunnelQuery{Org: v.Get("org"), Node: v.Get("node"), ClientID: v.Get("client_id"), State: v.Get("state"),
+		Username: v.Get("username")}
 	ss, err := tunnelactivity.ParseStatuses(v.Get("status"))
 	if err != nil {
 		return q, fmt.Errorf("%w: %v", ErrInvalid, err)

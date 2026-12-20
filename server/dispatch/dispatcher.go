@@ -53,6 +53,12 @@ type Dispatcher interface {
 	// ErrClientNotConnected. When the target takes more than a second to connect, ErrTargetUnreachable may come from
 	// the stream's Read instead.
 	OpenStream(ctx context.Context, clientID string, req StreamRequest) (io.ReadWriteCloser, error)
+	// OpenSession connects a person to req's target through the client: encrypted to the device (a procy-connect
+	// channel) when the live client has ConnectVersion >= 1 and a DeviceKey and req has a PersonKey; else, unless
+	// req.EndToEnd, a plain stream as OpenStream, with Session.Reason saying why. The caller must close the session.
+	// Errors: those of OpenStream, and ErrDeviceOld. ErrStreamUnsupported: the node holding the client can't open
+	// sessions; the caller may use OpenStream unless req.EndToEnd.
+	OpenSession(ctx context.Context, clientID string, req SessionRequest) (*Session, error)
 	// UpdateAttributes sends new tags and labels to the client.
 	UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error
 }

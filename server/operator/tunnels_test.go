@@ -87,17 +87,17 @@ func TestTunnelConnectionsRoute(t *testing.T) {
 	f := &tunnelsFake{total: 42, conns: []TunnelConnection{{Org: "a", OrgName: "A", Row: tunnelactivity.Row{
 		ID: "k1", ClientID: "c1", ClientName: "Web", TunnelID: "1", NodeID: "n1", Protocol: "tcp", Scheme: "ssh",
 		LocalPort: 20005, Remote: "127.0.0.1:22", SourceIP: "203.0.113.7", SourcePort: 51234, Status: "allowed",
-		Attempts: 1, StartedAt: t0, State: "active", SourceFamiliar: &yes}}}}
+		Attempts: 1, StartedAt: t0, State: "active", SourceFamiliar: &yes, Username: "jason", Encryption: "device"}}}}
 	r := newRouter(f, operatorUser)
-	code, out := do(t, r, http.MethodGet, "/operator/tunnel-activity?org=a&node=n1&client_id=c1&status=allowed,failed&state=lost&source_ip=2001:DB8::7&limit=10&offset=5", "")
+	code, out := do(t, r, http.MethodGet, "/operator/tunnel-activity?org=a&node=n1&client_id=c1&status=allowed,failed&state=lost&source_ip=2001:DB8::7&username=jason&limit=10&offset=5", "")
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, TunnelQuery{Org: "a", Node: "n1", ClientID: "c1", Status: []string{"allowed", "failed"}, State: "lost",
-		SourceIP: "2001:db8::7", Limit: 10, Offset: 5}, f.q)
+		SourceIP: "2001:db8::7", Username: "jason", Limit: 10, Offset: 5}, f.q)
 	assert.JSONEq(t, `{"data": [{"org": "a", "org_name": "A", "id": "k1", "client_id": "c1", "client_name": "Web",
 		"tunnel_id": "1", "node_id": "n1", "protocol": "tcp", "scheme": "ssh", "local_port": 20005, "remote": "127.0.0.1:22",
 		"source_ip": "203.0.113.7", "source_port": 51234, "status": "allowed", "reason": "", "attempts": 1,
 		"started_at": "2026-11-25T15:30:00Z", "ended_at": null, "state": "active", "bytes_to_device": 0, "bytes_to_user": 0,
-		"source_familiar": true}], "meta": {"count": 42}}`, out["_raw"].(string))
+		"source_familiar": true, "username": "jason", "encryption": "device"}], "meta": {"count": 42}}`, out["_raw"].(string))
 
 	code, _ = do(t, r, http.MethodGet, "/operator/tunnel-activity", "")
 	require.Equal(t, http.StatusOK, code)

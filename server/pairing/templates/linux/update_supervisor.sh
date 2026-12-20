@@ -135,7 +135,9 @@ install_new() {
 restore_previous() {
     # A package install may have moved the binary; put the previous one back where it was.
     cp "$STAGE/previous/rport" "$RPORT_BIN.rollback" && chmod 0755 "$RPORT_BIN.rollback" && mv -f "$RPORT_BIN.rollback" "$RPORT_BIN"
-    cp "$STAGE/previous/rport.conf" "$CONFIG_FILE"
+    # -p: the backup's owner and mode (busybox cp gives a file it overwrites to root, and the client's
+    # user could no longer read its config)
+    cp -p "$STAGE/previous/rport.conf" "$CONFIG_FILE"
     if [ -f "$STAGE/previous/rport.service" ]; then
         cp "$STAGE/previous/rport.service" /etc/systemd/system/rport.service
         systemctl daemon-reload

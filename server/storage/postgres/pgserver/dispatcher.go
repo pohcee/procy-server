@@ -60,3 +60,7 @@ func (NotConnectedDispatcher) UpdateAttributes(context.Context, string, models.A
 func (NotConnectedDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
 	return nil, ErrNotConnected
 }
+
+func (NotConnectedDispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
+	return nil, ErrNotConnected
+}

@@ -76,6 +76,7 @@ func NewServer(o ServerOptions) (*Server, error) {
 	mux.HandleFunc("POST "+pathRunJob, s.handleRunJob)
 	mux.HandleFunc("POST "+pathUpload, s.handleUpload)
 	mux.HandleFunc("POST "+pathStream, s.handleStream)
+	mux.HandleFunc("POST "+pathSession, s.handleSession)
 	s.http = &http.Server{
 		Handler:           s.authorized(mux),
 		TLSConfig:         o.Auth.serverTLS(),
