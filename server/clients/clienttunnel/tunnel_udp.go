@@ -59,6 +59,7 @@ type tunnelUDP struct {
 
 // udpFlow is the datagrams of one source address: a recorded connection that ends after flowIdle without any.
 type udpFlow struct {
+	addr     net.IP // its source
 	rec      *tunnelactivity.Conn
 	lastSeen atomic.Int64 // unix nanoseconds
 	toDevice atomic.Int64
@@ -204,6 +205,11 @@ func (t *tunnelUDP) runOutbound(ctx context.Context) error {
 
 		t.setLastActive()
 
+		// an answer to an address the list no longer allows (it changed since the address sent)
+		if !t.allowed(addr) {
+			continue
+		}
+
 		if err := t.toUser.take(ctx, len(data)); err != nil {
 			return nil
 		}
@@ -249,8 +255,20 @@ func (t *tunnelUDP) setPortUse(used func(protocol string)) {
 	t.used = func() { used(models.ProtocolUDP) }
 }
 
+// SetACL puts acl in force and ends the flows of the addresses it doesn't allow (recorded with EndACLChanged); the
+// device's answers to those addresses are dropped from then on.
 func (t *tunnelUDP) SetACL(acl *TunnelACL) {
 	t.acl.Store(acl)
+	if acl == nil {
+		return
+	}
+	t.endFlowsBecause(func() string { return EndACLChanged }, func(f *udpFlow) bool { return !acl.CheckAccess(f.addr) })
+}
+
+// allowed says whether the list in force lets addr in (and the device's answers out to it).
+func (t *tunnelUDP) allowed(addr *net.UDPAddr) bool {
+	acl := t.acl.Load()
+	return acl == nil || (addr != nil && acl.CheckAccess(addr.IP))
 }
 
 func flowKey(a *net.UDPAddr) netip.AddrPort {
@@ -273,7 +291,7 @@ func (t *tunnelUDP) flowIn(src *net.UDPAddr, n int) {
 		if t.flows == nil {
 			t.flows = map[netip.AddrPort]*udpFlow{}
 		}
-		f = &udpFlow{rec: t.activity.Open(src.IP, src.Port)}
+		f = &udpFlow{addr: src.IP, rec: t.activity.Open(src.IP, src.Port)}
 		if t.used != nil {
 			t.used()
 		}

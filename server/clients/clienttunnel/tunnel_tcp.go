@@ -262,8 +262,23 @@ func (t *tunnelTCP) setPortUse(used func(protocol string)) {
 	t.used = func() { used(models.ProtocolTCP) }
 }
 
+// SetACL puts acl in force and ends the open connections it doesn't allow (recorded with EndACLChanged).
 func (t *tunnelTCP) SetACL(acl *TunnelACL) {
+	t.connsMu.Lock()
 	t.acl.Store(acl)
+	var cut []*tcpConn
+	if acl != nil {
+		for tc := range t.conns {
+			if tc.ip == nil || !acl.CheckAccess(tc.ip) {
+				cut = append(cut, tc)
+			}
+		}
+	}
+	t.connsMu.Unlock()
+	for _, tc := range cut {
+		t.Infof("connection from %s ended: no longer in the tunnel's IP list", tc.ip)
+		tc.cut(EndACLChanged)
+	}
 }
 
 // reasonOf is why tc ended when the server cut it: its own reason, else the tunnel's end reason; "" for neither.

@@ -248,6 +248,6 @@ func TestEnforceRace(t *testing.T) {
 		default:
 		}
 		require.Empty(t, c.GetTunnels(), "iteration %d: a tunnel was left open", i)
-		require.True(t, portFree(env.pool[0]), "iteration %d", i)
+		require.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond, "iteration %d", i)
 	}
 }

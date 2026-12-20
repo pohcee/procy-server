@@ -342,8 +342,21 @@ func (tp *InternalTunnelProxy) noCache(next http.Handler) http.Handler {
 	})
 }
 
+// SetACL puts acl in force and ends the open connections to the proxy whose source it doesn't allow (websockets
+// included; recorded with EndACLChanged).
 func (tp *InternalTunnelProxy) SetACL(acl *TunnelACL) {
 	tp.acl.Store(acl)
+	if acl == nil {
+		return
+	}
+	for _, pc := range tp.openConns() {
+		if ip := pc.source(); ip == nil || !acl.CheckAccess(ip) {
+			if tp.Logger != nil {
+				tp.Logger.Infof("connection from %s ended: no longer in the tunnel's IP list", ip)
+			}
+			pc.cut(EndACLChanged)
+		}
+	}
 }
 
 // record records request r on the TCP connection it came on, from the client's address ip, as the ACL decided.

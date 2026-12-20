@@ -1517,9 +1517,18 @@ func (s *ClientServiceProvider) terminateTunnel(ctx context.Context, c *clientda
 	return nil
 }
 
+// SetTunnelACL changes the IP list of t, a tunnel of c, to aclStr (nil: none). The list is parsed and checked
+// against the organization's public ports first; when either fails, nothing changes. With the HTTP proxy only the
+// proxy's list changes (the inner tunnel keeps 127.0.0.1). The open connections the new list doesn't allow end
+// (#55), recorded with the reason acl_changed.
 func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error {
-	var err error
 	var acl *clienttunnel.TunnelACL
+	if aclStr != nil {
+		var err error
+		if acl, err = clienttunnel.ParseTunnelACL(*aclStr); err != nil {
+			return err
+		}
+	}
 
 	unlock := s.lockTunnels(c)
 	defer unlock()
@@ -1531,20 +1540,13 @@ func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.
 	}
 
 	t.Remote.ACL = aclStr
-
-	if aclStr != nil {
-		acl, err = clienttunnel.ParseTunnelACL(*aclStr)
-		if err != nil {
-			return err
-		}
-	}
-	t.TunnelProtocol.SetACL(acl)
 	if t.InternalTunnelProxy != nil {
 		t.InternalTunnelProxy.SetACL(acl)
+	} else {
+		t.TunnelProtocol.SetACL(acl)
 	}
 
-	err = s.repo.Save(ctx, c)
-	if err != nil {
+	if err := s.repo.Save(ctx, c); err != nil {
 		c.Log().Errorf("unable to save client after tunnel ACL update: %v", err)
 	}
 
