@@ -43,6 +43,7 @@ func calcMaxConcurrentSSHConnectionHandshakes() (maxHandshakes int) {
 // SetDefaults sets rportd's defaults on v for every setting its config file may leave out.
 func SetDefaults(v *viper.Viper) {
 	v.SetDefault("logging.log_level", DefaultLogLevel)
+	setDoorsDefaults(v)
 	v.SetDefault("server.address", DefaultServerAddress)
 	v.SetDefault("server.used_ports", []string{DefaultUsedPorts})
 	v.SetDefault("server.excluded_ports", []string{DefaultExcludedPorts})

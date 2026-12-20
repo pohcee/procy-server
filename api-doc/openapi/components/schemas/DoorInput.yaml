@@ -1,0 +1,47 @@
+type: object
+description: >-
+  A door as it is created or replaced. It never carries a key or an ID: each site's own rport.conf pins the other
+  device's key, and a door is used only when both configs have it.
+required:
+  - name
+  - entry_client_id
+  - listen
+  - sources
+  - exit_client_id
+  - target
+properties:
+  name:
+    type: string
+    minLength: 1
+    maxLength: 100
+  entry_client_id:
+    type: string
+    description: The device the LAN machines connect to
+  listen:
+    type: string
+    description: >-
+      host:port the entry device listens on, IPv6 in brackets; stored normalized (`[0:0:0:0:0:0:0:1]:104` is
+      `[::1]:104`). One door per address of an entry device.
+    example: 192.0.2.20:11112
+  sources:
+    type: array
+    minItems: 1
+    description: >-
+      Addresses or CIDRs allowed to connect, stored normalized. Ranges wider than `/8` (IPv4) or `/32` (IPv6) are
+      refused, as in the public ports' IP list; names aren't allowed. The entry device's config lines carry them too.
+    items:
+      type: string
+    example:
+      - 192.0.2.0/28
+  exit_client_id:
+    type: string
+    description: The device that connects to the target; not the entry device
+  target:
+    type: string
+    description: >-
+      host:port behind the exit device, normalized. The exit connects only to targets in its own config; the server
+      compares this with the configs and never dials it.
+    example: 127.0.0.1:11112
+  enabled:
+    type: boolean
+    default: true

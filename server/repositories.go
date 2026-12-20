@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
@@ -102,6 +103,9 @@ type Repositories struct {
 	Preferences preferences.Store
 	// SSHKeys stores the personal SSH keys of users (clients.db), under the same rule as Credentials.
 	SSHKeys sshkeys.Store
+	// Doors stores the local doors (clients.db, [doors] enabled only), under the same rule as Credentials: a door
+	// goes away with either of its devices.
+	Doors doors.Store
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

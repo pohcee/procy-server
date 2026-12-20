@@ -35,6 +35,7 @@ import (
 	"github.com/pohcee/procy-server/server/monitoring"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/comm"
+	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
@@ -91,6 +92,19 @@ type ClientListenerOptions struct {
 	DeviceTenants DeviceTenants
 	// Meter, when set, counts the upload bytes the devices read (usage metering).
 	Meter *metering.Meter
+	// Doors, when set ([doors] enabled), serves the doors of the clients that take them; nil: procy-door channels
+	// are refused as any unknown type, and capabilities don't name doors.
+	Doors ClientDoors
+}
+
+// ClientDoors serves local doors on the client listener (server/doors.Service). The listener calls it only for
+// clients that said they take doors (clientdata.Client.DoorsConnection).
+type ClientDoors interface {
+	HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel)
+	HandleDenials(entry *clientdata.Client, d sharedoors.Denials)
+	Sync(ctx context.Context, clientID string)
+	// ClientGone forgets what is kept of a client whose connection ended.
+	ClientGone(client *clientdata.Client)
 }
 
 // listenerServices holds the options under the names the listener code uses.
@@ -109,6 +123,7 @@ type listenerServices struct {
 	sessions           dispatch.Sessions
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
+	doors              ClientDoors
 	// onJobResult, when set, runs in the background after a client's job result is saved.
 	onJobResult func(ctx context.Context, job *models.Job)
 }
@@ -200,6 +215,7 @@ func NewClientListener(o ClientListenerOptions) (*ClientListener, error) {
 		sessions:           o.Sessions,
 		deviceTenants:      o.DeviceTenants,
 		meter:              o.Meter,
+		doors:              o.Doors,
 	}
 	privateKey := o.PrivateKey
 	config := server.config
@@ -553,6 +569,7 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	cl.replyConnectionSuccess(r, connRequest.Remotes)
 	client.SetAnswered()
 	cl.sendCapabilities(sshConn)
+	cl.syncDoors(client)
 	// Now the client is fully connected and ready to create tunnels and execute command and scripts
 
 	clientBanner := client.Banner()
@@ -560,7 +577,7 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 
 	// now run handler for other client requests and connections
 	go cl.handleSSHRequests(client.GetContext(), clientLog, clientID, reqs)
-	go cl.handleSSHChannels(sshConn, clientLog.GetLogger(), chans, cl.uploadCounter(ctx, clientID))
+	go cl.handleClientChannels(client, sshConn, clientLog.GetLogger(), chans, cl.uploadCounter(ctx, clientID))
 
 	// wait until we're disconnected from the client
 	if err = sshConn.Wait(); err != nil {
@@ -574,6 +591,7 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 	if err != nil {
 		cl.log().Errorf("could not terminate client: %s", err)
 	}
+	cl.doorsClientGone(client)
 }
 
 // registerSession records the connection in the session registry (when the server has one) and returns what ends
@@ -836,6 +854,13 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				clientLog.Errorf("Failed to save IPAddresses status: %s", err)
 				continue
 			}
+		case sharedoors.DenialsType:
+			if cl.server.doors == nil {
+				continue
+			}
+			if client, err := clientService.GetRepo().GetActiveByID(clientCtx, clientID); err == nil && client != nil {
+				cl.doorDenials(client, r.Payload)
+			}
 		default:
 			clientLog.Debugf("Unknown request: %s", r.Type)
 		}
@@ -949,10 +974,26 @@ func (cl *ClientListener) uploadCounter(ctx context.Context, clientID string) fu
 }
 
 func (cl *ClientListener) handleSSHChannels(sshConn ssh.Conn, clientLog *logger.Logger, chans <-chan ssh.NewChannel, uploaded func(n int64)) {
+	cl.handleClientChannels(nil, sshConn, clientLog, chans, uploaded)
+}
+
+// handleClientChannels serves the channels client opens; client may be nil (then no door channel is taken).
+func (cl *ClientListener) handleClientChannels(client *clientdata.Client, sshConn ssh.Conn, clientLog *logger.Logger, chans <-chan ssh.NewChannel, uploaded func(n int64)) {
 	for ch := range chans {
 		ch := ch
 		outputEnded := func() {}
 		switch typ := ch.ChannelType(); typ {
+		case sharedoors.ChannelEntry:
+			if cl.takesDoors(client) {
+				go cl.server.doors.HandleEntryChannel(client, ch)
+				continue
+			}
+			// [doors] off, or a client that didn't say it takes doors: as any unknown type (#69)
+			clientLog.Errorf("Refused a channel of unknown type %q", typ)
+			if err := ch.Reject(ssh.UnknownChannelType, "unknown channel type"); err != nil {
+				clientLog.Debugf("Failed to refuse a channel: %s", err)
+			}
+			continue
 		case "session":
 		case models.ChannelStdout, models.ChannelStderr:
 			// before the accept: the client runs the command (and later sends its result) only after it
@@ -979,7 +1020,8 @@ func (cl *ClientListener) handleSSHChannels(sshConn ssh.Conn, clientLog *logger.
 
 		switch ch.ChannelType() {
 		case "session":
-			cl.handleSessionChannel(sshConn, stream, clientLog, uploaded)
+			// in its own goroutine: a long transfer must not hold up the client's other channels (doors)
+			go cl.handleSessionChannel(sshConn, stream, clientLog, uploaded)
 		case models.ChannelStdout, models.ChannelStderr:
 			go func() {
 				defer outputEnded()
@@ -1091,8 +1133,59 @@ func (cl *ClientListener) handleSessionChannel(sshConn ssh.Conn, stream io.ReadW
 	}
 }
 
+// takesDoors is whether the listener serves doors and client said on its connection that it takes them.
+func (cl *ClientListener) takesDoors(client *clientdata.Client) bool {
+	if cl.server.doors == nil || client == nil {
+		return false
+	}
+	_, ok := client.DoorsConnection()
+	return ok
+}
+
+// syncDoors sends client its doors (put_doors) in the background, when it takes doors.
+func (cl *ClientListener) syncDoors(client *clientdata.Client) {
+	if !cl.takesDoors(client) {
+		return
+	}
+	go cl.server.doors.Sync(client.GetContext(), client.GetID())
+}
+
+// doorsClientGone tells the doors service, in the background, that client's connection ended, when it takes doors.
+func (cl *ClientListener) doorsClientGone(client *clientdata.Client) {
+	if !cl.takesDoors(client) {
+		return
+	}
+	go cl.server.doors.ClientGone(client)
+}
+
+// doorDenials passes on a door_denials request of client, when it takes doors.
+func (cl *ClientListener) doorDenials(client *clientdata.Client, payload []byte) {
+	if !cl.takesDoors(client) {
+		return
+	}
+	var d sharedoors.Denials
+	if err := json.Unmarshal(payload, &d); err != nil {
+		cl.log().Debugf("client %s: invalid %s: %v", client.GetID(), sharedoors.DenialsType, err)
+		return
+	}
+	cl.server.doors.HandleDenials(client, d)
+}
+
+// capabilitiesPayload is the put_capabilities payload: the server's capabilities, with DoorsVersion when it serves
+// doors.
+func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
+	caps := models.Capabilities{}
+	if cl.server.capabilities != nil {
+		caps = *cl.server.capabilities
+	}
+	if cl.server.doors != nil {
+		caps.DoorsVersion = sharedoors.Version
+	}
+	return json.Marshal(caps)
+}
+
 func (cl *ClientListener) sendCapabilities(conn *ssh.ServerConn) {
-	payload, err := json.Marshal(cl.server.capabilities)
+	payload, err := cl.capabilitiesPayload()
 	if err != nil {
 		cl.log().Errorf("can't encode capabilities payload")
 		return

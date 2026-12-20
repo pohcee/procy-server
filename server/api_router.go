@@ -168,6 +168,7 @@ func (al *APIListener) initRouter() {
 	if al.credentials != nil {
 		al.addCredentialRoutes(secureAPI, clientDetails)
 	}
+	al.addDoorRoutes(secureAPI)
 
 	clientMonitoring := clientDetails.NewRoute().Subrouter()
 	clientMonitoring.Use(al.permissionsMiddleware(users.PermissionMonitoring))
