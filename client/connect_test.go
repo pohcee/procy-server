@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func newDeviceSSH(t *testing.T, withKey bool, tunnelAllowed ...string) *deviceSS
 func newDeviceSSHConfig(t *testing.T, withKey bool, cfg *clientconfig.Config) *deviceSSH {
 	t.Helper()
 	c := &Client{
-		Logger:       logger.NewLogger("client", logger.LogOutput{File: testLogFile(t)}, logger.LogLevelDebug),
+		Logger:       logger.NewLogger("client", logger.LogOutput{File: discardLog()}, logger.LogLevelDebug),
 		configHolder: &ClientConfigHolder{Config: cfg},
 	}
 	if withKey {
@@ -123,6 +124,16 @@ func newDeviceSSHConfig(t *testing.T, withKey bool, cfg *clientconfig.Config) *d
 	t.Cleanup(func() { s.conn.Close(); cconn.Close() })
 	return &deviceSSH{client: c, server: s.conn}
 }
+
+// discardLog is a log file nobody reads and that stays open: a client's streams may still log when its test is over,
+// and on Windows closing a file that is being written to can block for good (Go 1.26.11).
+var discardLog = sync.OnceValue(func() *os.File {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		panic(err)
+	}
+	return f
+})
 
 func testLogFile(t *testing.T) *os.File {
 	t.Helper()

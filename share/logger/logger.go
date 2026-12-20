@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"time"
 )
 
 type LogLevel int
@@ -65,9 +66,22 @@ func (o *LogOutput) Start() error {
 	return nil
 }
 
+// shutdownWait is how long Shutdown waits for the log file to close.
+const shutdownWait = 2 * time.Second
+
 func (o *LogOutput) Shutdown() {
 	if o.File != nil && o.File != os.Stdout {
-		_ = o.File.Close()
+		// what still runs may be writing a line: on Windows, Close can then block for good (Go 1.26.11, a write that
+		// meets it between its two locks keeps the first). The lines are in the file already, and the process ends.
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			_ = o.File.Close()
+		}()
+		select {
+		case <-closed:
+		case <-time.After(shutdownWait):
+		}
 	}
 }
 
