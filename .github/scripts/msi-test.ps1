@@ -42,4 +42,24 @@ if (Test-Path $InstallDir)
     Write-Error "Folder was not removed after MSI uninstallation"
 }
 Assert-PathEntries 0
+
+Write-Output "  - the MSI over a zip install (pairing installer): one PATH entry, procy.exe found"
+$functions = Get-Content -Raw server/pairing/templates/windows/functions.ps1
+$begin = $functions.IndexOf('# BEGIN procy helpers')
+. ([scriptblock]::Create($functions.Substring($begin, $functions.IndexOf('# END procy helpers') - $begin)))
+$zipDir = "$env:ProgramFiles\rport"
+New-Item -ItemType Directory $zipDir | Out-Null
+Copy-Item rport.exe, procy.exe, rport.example.conf $zipDir
+$null = Add-ProcyPath -Dir $zipDir
+Assert-PathEntries 1
+Install-Msi rport-client.msi msi-install-over-zip.log
+Write-Output "  - entries after msiexec alone: $((Get-PathEntries) -join ' | ')"
+Assert-PathEntries 1
+# what the supervised update does after an MSI; nothing to repair if there is one entry
+$null = Repair-ProcyPath -Dir $zipDir
+Assert-PathEntries 1
+Assert-ProcyInNewShell
+Uninstall-Msi rport-client.msi msi-uninstall-over-zip.log
+Assert-PathEntries 0
+Remove-Item $zipDir -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output "  - all good"
