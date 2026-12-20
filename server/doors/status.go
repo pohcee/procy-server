@@ -11,9 +11,9 @@ import (
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 )
 
-// FirstClientVersion is the first release of the rport client with doors; set at the release of phase 3a. Clients
+// FirstClientVersion is the first release of the rport client with doors (0.32.0 came out without them). Clients
 // reporting an older version (openrport 0.9.x included) need an update.
-const FirstClientVersion = "0.32.0"
+const FirstClientVersion = "0.33.0"
 
 // Values of StatusView.Status, in the order in which they are checked: the first that applies is the status.
 const (
@@ -58,15 +58,15 @@ func ClientViewOf(c *clientdata.Client) ClientView {
 	return v
 }
 
-// needsUpdate reports whether v's client is older than the first with doors. A version that doesn't parse (a build
-// from source) is decided by what the client reports instead.
+// needsUpdate reports whether v's client is older than the first with doors; its release candidates have doors too. A
+// version that doesn't parse (a build from source) is decided by what the client reports instead.
 func needsUpdate(v ClientView) bool {
 	have, err := version.NewVersion(v.Version)
 	if err != nil || have.Prerelease() == "src" {
 		// a version that doesn't parse, or a build from source (share.BuildVersion "0.0.0-src")
 		return false
 	}
-	return have.LessThan(version.Must(version.NewVersion(FirstClientVersion)))
+	return have.Core().LessThan(version.Must(version.NewVersion(FirstClientVersion)))
 }
 
 // ComputeStatus is d's status from what its devices reported, the entry's last answer to put_doors for d (nil:

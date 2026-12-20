@@ -193,3 +193,18 @@ func TestClientViewOf(t *testing.T) {
 	assert.Nil(t, ClientViewOf(c).Config)
 	assert.False(t, strings.Contains(FirstClientVersion, "v"))
 }
+
+// TestStatusFirstVersions: 0.32.0 is the last release without doors; a client that takes doors never needs an
+// update, whatever its version says (a release candidate is older than its release).
+func TestStatusFirstVersions(t *testing.T) {
+	entry, exit := views()
+	entry.Version, entry.DoorsVersion, entry.Config = "0.32.0", 0, nil
+	assert.Equal(t, StatusEntryNeedsUpdate, ComputeStatus(statusDoor(), entry, exit, nil, 0).Status)
+	entry.Version = "0.33.0"
+	assert.Equal(t, StatusEntryNotConfigured, ComputeStatus(statusDoor(), entry, exit, nil, 0).Status)
+	entry, exit = views()
+	entry.Version, exit.Version = "0.33.0-rc.1", "0.33.0-rc.1"
+	assert.Equal(t, StatusListening, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
+	entry.DoorsVersion = 0 // an rc whose device.key can't be read
+	assert.Equal(t, StatusEntryNoKey, ComputeStatus(statusDoor(), entry, exit, listening, 0).Status)
+}
