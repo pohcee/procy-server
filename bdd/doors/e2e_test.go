@@ -83,9 +83,22 @@ func startSite(t *testing.T, exitExtra func(target, entryKey string) string) *si
 
 // startSiteTo is startSite with the door's target (host:port); "" makes an echo target.
 func startSiteTo(t *testing.T, target string, exitExtra func(target, entryKey string) string) *site {
+	return startSiteWith(t, siteOptions{target: target, exitConf: exitExtra})
+}
+
+// siteOptions change what startSiteWith starts.
+type siteOptions struct {
+	target     string                               // the door's target (host:port); "" makes an echo target
+	exitConf   func(target, entryKey string) string // replaces the exit's [doors] section
+	serverConf string                               // more rportd.conf sections
+	clientConf string                               // more rport.conf sections, for the entry and the exit
+}
+
+func startSiteWith(t *testing.T, o siteOptions) *site {
 	root := helpers.FindProjectRoot(t)
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
-	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf}), target: target}
+	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf + o.serverConf}),
+		target: o.target}
 	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 	if s.target == "" {
 		s.target = "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
@@ -95,11 +108,12 @@ func startSiteTo(t *testing.T, target string, exitExtra func(target, entryKey st
 	s.exit.Configure("")
 	entryKey, exitKey := s.entry.DeviceKey(), s.exit.DeviceKey()
 	require.Contains(t, entryKey, "SHA256:")
-	s.entry.Configure(entryConf(s.listen, s.target, exitKey))
+	s.entry.Configure(entryConf(s.listen, s.target, exitKey) + o.clientConf)
+	exitExtra := o.exitConf
 	if exitExtra == nil {
 		exitExtra = exitConf
 	}
-	s.exit.Configure(exitExtra(s.target, entryKey))
+	s.exit.Configure(exitExtra(s.target, entryKey) + o.clientConf)
 	s.exit.Start()
 	s.entry.Start()
 	return s

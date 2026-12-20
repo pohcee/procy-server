@@ -94,7 +94,9 @@ reports; only fingerprints are in it. It is omitted when zero. `ConnectionReques
 and omitted. `models.Capabilities.DoorsVersion` is 1 when the server's `[doors] enabled = true`, omitted otherwise.
 The server keeps the client's value as `clientdata.Client.DoorsVersion` (`doors_version`, omitted when 0, no
 migration). `tunnel_allowed` doesn't apply to doors: an exit entry is the permission. `[connections]
-accept_from_server = false` (step 2) leaves doors working: they aren't connections the server makes.
+accept_from_server = false` (step 2) leaves doors working: they aren't connections the server makes. The client
+hands a `procy-door-exit` channel to its doors before it checks that setting, and an organization's public ports
+mode doesn't apply to doors either: they use no port on the server.
 
 ## 4. Server (server/doors)
 
