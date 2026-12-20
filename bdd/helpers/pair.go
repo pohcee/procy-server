@@ -261,3 +261,64 @@ func EchoThrough(t *testing.T, port int) {
 	require.NoError(t, err)
 	assert.Equal(t, msg, got)
 }
+
+// PlainHalfClose checks a plain connection's half-close through p's client (PROTOCOL.md, "Half-close of a plain
+// stream"): the answer offers half_close, what the target sent arrives, procy's eof reaches the device (every client
+// then ends the rport channel both ways, so the target sees its connection end), and the connection ends with eof and
+// close 1000 instead of waiting for an end that never comes.
+func (p *Pair) PlainHalfClose(t *testing.T) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { l.Close() })
+	answer := bytes.Repeat([]byte("procy-answer "), (256<<10)/len("procy-answer "))
+	sawEnd := make(chan struct{})
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Write(answer)
+		_, _ = io.Copy(io.Discard, c)
+		close(sawEnd)
+	}()
+	// no person key: plain, also from an updated client
+	ws := p.ConnectWS("client_id=" + p.ClientID + "&port=" + strconv.Itoa(l.Addr().(*net.TCPAddr).Port) + "&scheme=forward")
+	a := ReadAnswer(t, ws)
+	require.Equal(t, true, a["ok"], a)
+	require.Equal(t, "server", a["mode"])
+	require.Equal(t, true, a["half_close"], "the server offers half-close")
+
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	var got []byte
+	for len(got) < len(answer) {
+		kind, b, err := ws.ReadMessage()
+		require.NoError(t, err)
+		require.Equal(t, websocket.BinaryMessage, kind, string(b))
+		got = append(got, b...)
+	}
+	assert.Equal(t, answer, got, "what the target sent")
+	require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, bytes.Repeat([]byte("q"), 64<<10)))
+	require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"eof"}`)))
+	select {
+	case <-sawEnd:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the end didn't reach the target")
+	}
+	sawEOF := false
+	for {
+		kind, b, err := ws.ReadMessage()
+		if err != nil {
+			var ce *websocket.CloseError
+			require.ErrorAs(t, err, &ce, "the connection ends by itself")
+			assert.Equal(t, websocket.CloseNormalClosure, ce.Code)
+			break
+		}
+		if kind == websocket.TextMessage {
+			assert.JSONEq(t, `{"type":"eof"}`, string(b))
+			sawEOF = true
+		}
+	}
+	assert.True(t, sawEOF, "the device's end came as eof")
+}

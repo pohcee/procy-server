@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -88,6 +89,7 @@ type stream struct {
 	ch        io.ReadWriter // limited and counted
 	raw       ssh.Channel
 	halfClose bool                  // see streamChannel
+	wroteEOF  atomic.Bool           // closeWrite was called: an end without an answer is an end, not an unreachable target
 	outcome   func() (string, bool) // nil: none
 	rec       *tunnelactivity.Conn
 	bytes     *metering.TunnelBytes
@@ -130,6 +132,15 @@ type writeResult struct {
 // When the device's connection to the target takes longer than streamFirstAnswer, and for RDP, the stream is returned before the
 // outcome is known; its Read then returns ErrTargetUnreachable.
 func OpenStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions) (io.ReadWriteCloser, error) {
+	s, err := openPlain(ctx, conn, req, o)
+	if err != nil {
+		return nil, err // not a nil *stream in the interface
+	}
+	return s, nil
+}
+
+// openPlain is OpenStream, returning the stream itself.
+func openPlain(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamOptions) (*stream, error) {
 	s, err := openStream(ctx, conn, req, o, streamChannel{kind: "rport", data: []byte(net.JoinHostPort(req.Host, strconv.Itoa(req.Port)))})
 	if err != nil {
 		return nil, err
@@ -264,7 +275,7 @@ func (s *stream) pumpReads() {
 		n, err := s.ch.Read(buf)
 		answered = answered || n > 0
 		if err != nil {
-			if errors.Is(err, io.EOF) && !answered && !s.halfClose {
+			if errors.Is(err, io.EOF) && !answered && !s.halfClose && !s.wroteEOF.Load() {
 				err = ErrTargetUnreachable
 			}
 			if !s.halfClose || !errors.Is(err, io.EOF) {
@@ -355,8 +366,9 @@ func (s *stream) Write(p []byte) (int, error) {
 	return done, nil
 }
 
-// CloseWrite ends the direction to the device; what was written before is still sent. Only a stream with halfClose
-// (see streamChannel) has it, through halfCloser.
+// CloseWrite ends the direction to the device with the channel's EOF; what was written before is still sent. Sessions
+// have it, through halfCloser: a procy-connect channel passes the end on; a client ends an rport channel both ways at
+// its EOF, and the stream then ends as at an end.
 func (s *stream) closeWrite() error {
 	s.writeMu.Lock() // writes are handed over one by one: none is pending while this is held
 	defer s.writeMu.Unlock()
@@ -365,6 +377,7 @@ func (s *stream) closeWrite() error {
 		return s.writeErr()
 	default:
 	}
+	s.wroteEOF.Store(true)
 	return s.raw.CloseWrite()
 }
 

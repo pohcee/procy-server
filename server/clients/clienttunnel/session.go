@@ -36,6 +36,11 @@ type Session struct {
 	Encrypted          bool   `json:"encrypted"`  // encrypted from the person's computer to the device
 	DeviceKey          string `json:"device_key"` // the device key's fingerprint, when Encrypted
 	Reason             string `json:"reason"`     // why not Encrypted: one of the Reason constants
+	// HalfClose: the stream has CloseWrite, which passes the end of the person's direction on to the device's rport
+	// channel as its EOF, and the stream keeps reading until the device's side ends (a plain session; a device
+	// session carries its end inside TLS). Optional in JSON: a node before it leaves it out, and its streams end
+	// both ways at the end of the person's direction.
+	HalfClose bool `json:"half_close,omitempty"`
 }
 
 // Reasons of a Session that isn't encrypted to the device.
@@ -94,11 +99,11 @@ func OpenSession(ctx context.Context, conn ssh.Conn, dev DeviceConnect, req Sess
 
 	if reason != "" {
 		o.Activity = o.Activity.WithPerson(req.Username, tunnelactivity.EncryptionServer)
-		s, err := OpenStream(ctx, conn, req.StreamRequest, o)
+		s, err := openPlain(ctx, conn, req.StreamRequest, o)
 		if err != nil {
 			return nil, err
 		}
-		return &Session{ReadWriteCloser: s, Reason: reason}, nil
+		return &Session{ReadWriteCloser: halfCloser{s}, Reason: reason, HalfClose: true}, nil
 	}
 	if !dev.takesSessions() { // unreachable; kept next to the open as the rule's guard
 		return nil, ErrDeviceOld
@@ -137,7 +142,10 @@ func validFingerprint(s string) bool {
 	return err == nil && len(b) == sha256.Size
 }
 
-// halfCloser is a device session's stream, which passes on the end of the person's direction.
+// halfCloser is a session's stream, which passes on the end of the person's direction: inside a procy-connect
+// channel, or as the EOF of a plain session's rport channel. Every client (0.26.0, openrport and today's) ends an rport
+// channel both ways at its EOF (chshare.Pipe): what it sent before still arrives, the target's later answer doesn't,
+// as for a port tunnel.
 type halfCloser struct{ *stream }
 
 func (h halfCloser) CloseWrite() error { return h.closeWrite() }
