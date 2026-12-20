@@ -81,7 +81,8 @@ This computer: alex-laptop
 `procy status` without `--switches` prints what it printed before. `procy service` and `procy status --switches` also
 work in the Bash version of `procy` on a person's computer, which runs the `procy` program for them. On Linux, a normal user can't read
 `rport.conf`: without `sudo`, `procy status --switches` shows whether the client runs and says to run it with `sudo`
-for the details. The example gives `sudo` the full path, because on some systems it doesn't search `/usr/local/bin`. `--json` prints the same as JSON. Neither ever shows the client's password.
+for the details. The example gives `sudo` the full path, because on some systems it doesn't search `/usr/local/bin`. `--json` prints the same as JSON.
+Neither ever shows the client's password.
 
 ## procy service
 
@@ -99,7 +100,7 @@ procy service uninstall [--server URL] [--yes]
 | Command | What it does |
 | --- | --- |
 | `status` | The client's version, path, service manager, whether it runs, its configuration file and the last update's result. |
-| `start`, `stop`, `restart` | Starts, stops or restarts the client's service with the system's service manager, and checks that the client then runs or is stopped. |
+| `start`, `stop`, `restart` | Starts, stops or restarts the client with the system's service manager, and checks that it then runs or is stopped. |
 | `logs` | The client's log: `log_file` of `rport.conf`, else the systemd journal. `-f` follows it, `-n` sets the number of lines. |
 | `install --pairing-code` | Downloads and runs the installer of a pairing code, as the command from **Add device** does. Its flags go after `--`. |
 | `install --config` | For a client installed by hand: registers and starts the service for a paired `rport.conf`. |
