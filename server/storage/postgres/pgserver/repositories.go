@@ -49,6 +49,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		// the organizations' tunnel connections, on the application role under row-level security
 		TunnelActivity: pgtunnelactivity.New(db),
 		PortUse:        pgportuse.New(db),
+		PortOpeners:    pgportuse.New(db),
 		PublicPorts:    pgpublicports.NewPostgresStore(db),
 		Credentials:    remoteaccess.NewCredentials(db),
 		KnownHosts:     remoteaccess.NewKnownHosts(db),

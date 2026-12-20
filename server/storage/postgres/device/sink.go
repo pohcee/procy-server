@@ -28,6 +28,8 @@ var ingestFunctions = map[outbox.Kind]string{
 	outbox.KindTunnelConnection: "ingest_tunnel_connections",
 	// public-port use (migration 2010); granted apart (postgres.PortUseDeviceFunctions)
 	outbox.KindPortUse: "ingest_port_use",
+	// who opened public ports (migration 2060); granted apart (postgres.PublicPortsDeviceFunctions)
+	outbox.KindPortOpener: "ingest_port_openers",
 }
 
 // Sink ships outbox items to Postgres through the ingest functions, one call per batch.

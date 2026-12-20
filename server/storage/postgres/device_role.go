@@ -57,7 +57,7 @@ var PortUseDeviceFunctions = []string{"ingest_port_use(jsonb)"}
 // setting and records who opened ports (migrations 2050, 2060). Granted by migrate.GrantDevice, allowed by
 // CheckDeviceRole, never required: until they are granted, the device process treats every organization as open (as
 // the previous release) and its openers wait in the outbox; the API refuses to lower a mode meanwhile.
-var PublicPortsDeviceFunctions = []string{"device_public_ports(text)"}
+var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_port_openers(jsonb)"}
 
 // DeviceMayStoreTunnelActivity reports whether the role db connects as may execute TunnelActivityDeviceFunctions
 // (false too when the database hasn't the functions yet).

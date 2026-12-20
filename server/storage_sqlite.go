@@ -472,7 +472,11 @@ func (s *sqliteStorage) openTunnelActivity(config *chconfig.Config, f sqliteFile
 	s.tunnelActivity = tunnelactivity.NewSQLiteStore(db, time.Now())
 	r.TunnelActivity, r.TunnelActivityWriter = s.tunnelActivity, s.tunnelActivity
 	if r.PortUseWriter == nil {
-		r.PortUseWriter = portuse.NewSQLiteStore(db)
+		pu := portuse.NewSQLiteStore(db)
+		r.PortUseWriter = pu
+		if r.PortOpeners == nil {
+			r.PortOpeners = pu
+		}
 	}
 	return nil
 }

@@ -87,6 +87,9 @@ type Repositories struct {
 	// PortUseWriter stores which public ports this server's tunnels open and use (public-port use, recorded with
 	// the tunnel activity: tunnel_activity.db standalone, ingest_port_use in a cluster); nil: not recorded.
 	PortUseWriter portuse.Writer
+	// PortOpeners reads who opened the organization's public ports (the impact list of the public ports setting;
+	// recorded with port use when PortUseWriter is also a portuse.OpenerWriter); nil: none listed.
+	PortOpeners portuse.OpenerReader
 	// PublicPorts keeps each organization's public ports setting (clients.db, or public_ports in Postgres). With
 	// Clients injected and PublicPorts nil, every organization reads as open and the setting can't be changed.
 	PublicPorts publicports.Store

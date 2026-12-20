@@ -52,11 +52,13 @@ type Counter struct {
 
 	mu      sync.Mutex
 	pending map[portKey]*Item
+	openers map[openerKey]*OpenerItem
 	dropped int64
 
-	flushMu  sync.Mutex // one flush at a time; guards retry and lastWarn
-	retry    []Item
-	lastWarn time.Time
+	flushMu     sync.Mutex // one flush at a time; guards retry, retryOpeners and lastWarn
+	retry       []Item
+	retryOpener []OpenerItem
+	lastWarn    time.Time
 }
 
 var _ Recorder = (*Counter)(nil)
@@ -75,7 +77,8 @@ func New(o Options) *Counter {
 	if len(node) > 100 {
 		node = node[:100]
 	}
-	return &Counter{opts: o, prefix: "port-use:" + node + ":" + hex.EncodeToString(b) + ":", pending: map[portKey]*Item{}}
+	return &Counter{opts: o, prefix: "port-use:" + node + ":" + hex.EncodeToString(b) + ":", pending: map[portKey]*Item{},
+		openers: map[openerKey]*OpenerItem{}}
 }
 
 // item returns the pending item of k, nil when the counter is full (the caller holds mu).
@@ -108,6 +111,10 @@ func (c *Counter) Opened(_ context.Context, o Open) {
 	at := o.At.UTC()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.opener(o, at)
+	if o.Refused != "" {
+		return // nothing opened
+	}
 	it := c.item(key(o.Tenant, o.Port, o.Protocol))
 	if it == nil {
 		return
@@ -119,6 +126,29 @@ func (c *Counter) Opened(_ context.Context, o Open) {
 	if it.LastOpenedAt == nil || !at.Before(*it.LastOpenedAt) {
 		it.LastOpenedAt = &at
 		it.ClientID, it.Scheme, it.OpenedBy = o.ClientID, o.Scheme, validOpenedBy(o.OpenedBy)
+	}
+}
+
+// opener counts o as an open of its opener (the caller holds mu); the latest open's classification wins.
+func (c *Counter) opener(o Open, at time.Time) {
+	t := o.Tenant
+	if t == "" {
+		t = tenant.Default
+	}
+	k := openerKey{tenant: t, username: o.Username, clientID: o.ClientID, port: o.Port, protocol: o.Protocol}
+	it, ok := c.openers[k]
+	if !ok {
+		if len(c.openers) >= c.opts.MaxPending {
+			c.dropped++
+			return
+		}
+		it = &OpenerItem{Tenant: t, Username: o.Username, ClientID: o.ClientID, Port: o.Port, Protocol: o.Protocol}
+		c.openers[k] = it
+	}
+	it.Times++
+	if it.LastOpenedAt.IsZero() || !at.Before(it.LastOpenedAt) {
+		it.LastOpenedAt = at
+		it.OpenedBy, it.ACLClass, it.Refused = validOpenedBy(o.OpenedBy), o.ACLClass, o.Refused
 	}
 }
 
@@ -183,24 +213,44 @@ func (c *Counter) Flush(ctx context.Context) {
 		batch = append(batch, *it)
 	}
 	c.pending = map[portKey]*Item{}
+	openers := c.retryOpener
+	for _, it := range c.openers {
+		it.Key = c.prefix + "o" + strconv.FormatUint(c.seq.Add(1), 36)
+		openers = append(openers, *it)
+	}
+	c.openers = map[openerKey]*OpenerItem{}
 	dropped := c.dropped
 	c.dropped = 0
 	c.mu.Unlock()
-	c.retry = nil
+	c.retry, c.retryOpener = nil, nil
 
-	if len(batch) == 0 || c.opts.Writer == nil {
-		c.warn(dropped, nil)
-		return
-	}
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	err := c.opts.Writer.Write(wctx, batch)
-	cancel()
-	if err != nil {
-		if over := len(batch) - c.opts.MaxPending; over > 0 {
-			dropped += int64(over)
-			batch = batch[over:]
+	var err error
+	if len(batch) > 0 && c.opts.Writer != nil {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		err = c.opts.Writer.Write(wctx, batch)
+		cancel()
+		if err != nil {
+			if over := len(batch) - c.opts.MaxPending; over > 0 {
+				dropped += int64(over)
+				batch = batch[over:]
+			}
+			c.retry = batch
 		}
-		c.retry = batch
+	}
+	if ow, ok := c.opts.Writer.(OpenerWriter); ok && len(openers) > 0 {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		oerr := ow.WriteOpeners(wctx, openers)
+		cancel()
+		if oerr != nil {
+			if over := len(openers) - c.opts.MaxPending; over > 0 {
+				dropped += int64(over)
+				openers = openers[over:]
+			}
+			c.retryOpener = openers
+			if err == nil {
+				err = oerr
+			}
+		}
 	}
 	c.warn(dropped, err)
 }
@@ -215,7 +265,7 @@ func (c *Counter) warn(dropped int64, err error) {
 	}
 	c.lastWarn = now
 	if err != nil {
-		c.opts.Log.Errorf("port use: writing %d port(s) failed, retrying: %v", len(c.retry), err)
+		c.opts.Log.Errorf("port use: writing %d port(s) and %d opener(s) failed, retrying: %v", len(c.retry), len(c.retryOpener), err)
 	}
 	if dropped > 0 {
 		c.opts.Log.Infof("warning: port use: %d record(s) dropped (too many ports between two writes)", dropped)

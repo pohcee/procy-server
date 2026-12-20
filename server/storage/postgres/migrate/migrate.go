@@ -243,6 +243,8 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	for _, fn := range postgres.PortUseDeviceFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
+	// who opened public ports (migration 2060), the same way
+	stmts = append(stmts, "GRANT EXECUTE ON FUNCTION ingest_port_openers(jsonb) TO "+q)
 	// billing (migration 1450): the billing tables are written only through its functions
 	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON org_billing, billing_periods, billing_notices FROM "+q)
 	for _, fn := range BillingFunctions {
