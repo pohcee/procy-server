@@ -22,6 +22,12 @@ const pwshImage = "mcr.microsoft.com/powershell:latest"
 // job of test_one_program.yml runs the scripts with PowerShell 5.1.
 func runPwsh(t *testing.T, files map[string][]byte, script string) string {
 	t.Helper()
+	return runPwshWith(t, nil, files, script)
+}
+
+// runPwshWith is runPwsh with more arguments for docker run.
+func runPwshWith(t *testing.T, dockerArgs []string, files map[string][]byte, script string) string {
+	t.Helper()
 	if !testbox.Available() {
 		t.Skip("no docker")
 	}
@@ -30,7 +36,8 @@ func runPwsh(t *testing.T, files map[string][]byte, script string) string {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o644)) //nolint:gosec // read by the container
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.ps1"), []byte(script), 0o644)) //nolint:gosec // read by the container
-	cmd := exec.Command("docker", "run", "--rm", "-v", dir+":/t:ro", pwshImage, "pwsh", "-NoProfile", "-File", "/t/test.ps1")
+	args := append([]string{"run", "--rm", "-v", dir + ":/t:ro"}, dockerArgs...)
+	cmd := exec.Command("docker", append(args, pwshImage, "pwsh", "-NoProfile", "-File", "/t/test.ps1")...)
 	var stderr strings.Builder // apart: docker reports there that it downloads the image
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -100,6 +107,7 @@ $null = New-Uninstaller
 $bat = Get-ChildItem /tmp | Where-Object { $_.Name -like '*uninstall.bat' }
 $line = @(Get-Content $bat.FullName | Where-Object { $_ -like 'powershell *' })
 Write-Output "lines=$($line.Count)"
+Write-Output "redirected=$((@(Get-Content $bat.FullName | Select-String '>\s*(\w+)' -AllMatches).Matches | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique -CaseSensitive) -join ' ')"
 $command = ([regex]'-Command "(.*)"$').Match($line[0]).Groups[1].Value
 Write-Output "inner quotes=$($command.Contains('"'))"
 $errors = $null
@@ -117,7 +125,7 @@ foreach ($path in '%SystemRoot%\system32;C:\Program Files\RPort\;C:\Program File
     Write-Output "path=$($global:was)"
 }
 `)
-	want := []string{"lines=1", "inner quotes=False", "errors=", "key=True",
+	want := []string{"lines=1", "redirected=NUL", "inner quotes=False", "errors=", "key=True",
 		`path=%SystemRoot%\system32;C:\Program Files\rport2 (Path ExpandString)`, `path=C:\Windows (Path ExpandString)`, "path="}
 	assert.Equal(t, strings.Join(want, "\n")+"\n", out)
 }
