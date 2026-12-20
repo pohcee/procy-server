@@ -570,7 +570,7 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 	for i, remote := range remotes {
 		// before a port is taken for it, so that a refused remote is answered as such; startTunnel checks again
 		if err := s.checkPorts(client, remote); err != nil {
-			if skipRefused {
+			if skipRefused { // a refusal by the public ports
 				s.skipRefused(client, remote, clog, openedBy(i), err)
 				continue
 			}
@@ -609,11 +609,11 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 		t, err := s.startTunnel(client, remote, acl, openedBy(i))
 		if err != nil {
 			clog.Debugf("failed starting tunnel: %s: %v", remote, err)
-			if isRefusal(err) {
-				if skipRefused {
-					s.skipRefused(client, remote, clog, openedBy(i), err)
-					continue
-				}
+			if isRefusal(err) && skipRefused {
+				s.skipRefused(client, remote, clog, openedBy(i), err)
+				continue
+			}
+			if isRefusal(err) || hasCode(err) {
 				return nil, err
 			}
 			return nil, apiErrors.APIError{
@@ -627,9 +627,18 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 	return tunnels, nil
 }
 
-// isRefusal says whether err is the refusal of a tunnel by the organization's public ports or by the device.
+// isRefusal says whether err is the refusal of a tunnel by the organization's public ports or by the device
+// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER).
 func isRefusal(err error) bool {
-	return portsRefusal(err) != "" || errors.Is(err, clienttunnel.ErrDeviceRefuses)
+	var ae apiErrors.APIError
+	return portsRefusal(err) != "" || errors.Is(err, clienttunnel.ErrDeviceRefuses) ||
+		(errors.As(err, &ae) && ae.ErrCode == publicports.ErrCodeDeviceRefusesServer)
+}
+
+// hasCode says whether err is an API error with a code (answered as it is, not as "unable to start tunnel").
+func hasCode(err error) bool {
+	var ae apiErrors.APIError
+	return errors.As(err, &ae) && ae.ErrCode != ""
 }
 
 // portsRefusal is the publicports code of err when it is a refusal by the organization's public ports; "" if not.
@@ -1120,7 +1129,7 @@ func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *mo
 	if s.portPolicy == nil {
 		return nil
 	}
-	tid, err := tenant.FromContext(client.GetContext())
+	tid, err := clientTenant(client)
 	if err != nil {
 		return refusalError(publicports.RefusedUnknown)
 	}
@@ -1136,7 +1145,7 @@ func (s *ClientServiceProvider) checkPorts(client *clientdata.Client, remote *mo
 
 // lockTunnels takes client's tunnel lock and returns its release.
 func (s *ClientServiceProvider) lockTunnels(client *clientdata.Client) func() {
-	tid, _ := tenant.FromContext(client.GetContext())
+	tid, _ := clientTenant(client)
 	m, _ := s.tunnelLocks.LoadOrStore(string(tid)+"\x00"+client.GetID(), &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	mu.Lock()
@@ -1210,6 +1219,15 @@ func (s *ClientServiceProvider) closeRefusedPorts(ctx context.Context, c *client
 		}
 	}
 	return closed, errors.Join(errs...)
+}
+
+// clientTenant is the tenant of client's context (tenant.ErrMissing without one).
+func clientTenant(client *clientdata.Client) (tenant.ID, error) {
+	ctx := client.GetContext()
+	if ctx == nil {
+		return "", tenant.ErrMissing
+	}
+	return tenant.FromContext(ctx)
 }
 
 // refusalError is r as the API error it is answered with (on another node too: peer kind api_error).

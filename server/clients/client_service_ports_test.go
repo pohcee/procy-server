@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -459,3 +460,18 @@ func (p *pipeChannel) SendRequest(string, bool, []byte) (bool, error) {
 	return false, nil
 }
 func (p *pipeChannel) Stderr() io.ReadWriter { return p.Conn }
+
+func TestRefusalsAndCodedErrors(t *testing.T) {
+	deviceCoded := apiErrors.APIError{HTTPStatus: 409, ErrCode: publicports.ErrCodeDeviceRefusesServer, Message: "x"}
+	assert.True(t, isRefusal(deviceCoded), "skipped at connect")
+	assert.True(t, isRefusal(fmt.Errorf("wrapped: %w", clienttunnel.ErrDeviceRefuses)))
+	assert.True(t, isRefusal(refusalError(publicports.RefusedOff)))
+	assert.False(t, isRefusal(errors.New("listen: address in use")))
+	assert.True(t, hasCode(apiErrors.APIError{ErrCode: "ERR_CODE_X"}), "answered as it is")
+	assert.False(t, hasCode(apiErrors.APIError{HTTPStatus: 409}))
+}
+
+func TestClientTenantWithoutContext(t *testing.T) {
+	_, err := clientTenant(&clientdata.Client{})
+	assert.ErrorIs(t, err, tenant.ErrMissing)
+}

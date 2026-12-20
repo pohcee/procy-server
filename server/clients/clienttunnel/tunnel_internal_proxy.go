@@ -202,6 +202,8 @@ func (tp *InternalTunnelProxy) listen() {
 	l, err := net.Listen("tcp", tp.proxyServer.Addr)
 	if err == nil {
 		err = tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
+		// ServeTLS leaves the listener open when it can't load the certificate
+		_ = l.Close()
 	}
 	if err != nil && err == http.ErrServerClosed {
 		tp.Logger.Infof("tunnel proxy closed")
