@@ -297,6 +297,7 @@ func GrantDevice(ctx context.Context, db *sqlx.DB, role string) error {
 	fns := append(append([]string(nil), postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...)
 	fns = append(fns, postgres.TunnelActivityDeviceFunctions...)
 	fns = append(fns, postgres.PortUseDeviceFunctions...)
+	fns = append(fns, postgres.PublicPortsDeviceFunctions...)
 	for _, f := range append(fns, postgres.BillingDeviceFunctions...) {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+f+" TO "+q)
 	}
@@ -423,6 +424,8 @@ var OperatorFunctions = []string{
 	"rport_operator_tunnel_summary(timestamptz, timestamptz)",
 	// public-port use across organizations (migration 2010)
 	"rport_operator_port_use(text, timestamptz, integer, integer)",
+	// the organizations' public ports setting (migration 2050)
+	"rport_operator_public_ports()",
 }
 
 // ClientMoveFunctions are the SECURITY DEFINER functions of moving a client to another organization (migration

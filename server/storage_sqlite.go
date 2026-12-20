@@ -50,10 +50,12 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // auditLogDBName is the audit log file the rotation provider writes to (rotated files get a date in their name).
@@ -281,6 +283,10 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 	}
 
 	if r.Clients == nil || r.StoredTunnels == nil {
+		existed, err := fileExists(set.clients.path)
+		if err != nil {
+			return nil, nil, err
+		}
 		db, err := open(set.clients)
 		if err != nil {
 			return nil, nil, err
@@ -288,6 +294,9 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		if r.Clients == nil {
 			r.Clients = clients.NewSQLiteStore(db, keepDisconnectedClients(config))
 			openClientData(db, &r, l)
+			if err := openSQLitePublicPorts(ctx, config, db, &r, existed); err != nil {
+				return nil, nil, err
+			}
 		}
 		if r.StoredTunnels == nil {
 			r.StoredTunnels = storedtunnels.NewSQLiteProvider(db)
@@ -428,6 +437,26 @@ func openClientData(db *sqlx.DB, r *Repositories, l *logger.Logger) {
 	if r.SSHKeys == nil {
 		r.SSHKeys = sshkeys.NewSQLiteStore(db, l)
 	}
+}
+
+// openSQLitePublicPorts gives r the public ports setting in clients.db (db), and the default organization its row
+// unless it has one: [public_ports] new_organizations when this start created clients.db, else open (a server that
+// existed keeps today's behaviour).
+func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sqlx.DB, r *Repositories, existed bool) error {
+	if r.PublicPorts != nil {
+		return nil
+	}
+	store := publicports.NewSQLiteStore(db)
+	r.PublicPorts = store
+	mode := publicports.Open
+	if !existed && config.PublicPorts.NewOrganizations != "" {
+		m, err := publicports.ParseMode(config.PublicPorts.NewOrganizations)
+		if err != nil {
+			return fmt.Errorf("[public_ports] new_organizations: %w", err)
+		}
+		mode = m
+	}
+	return store.Init(ctx, tenant.Default, mode)
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off
