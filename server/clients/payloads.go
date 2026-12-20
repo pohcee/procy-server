@@ -141,7 +141,7 @@ func ConvertToClientPayload(client *clientdata.CalculatedClient, fields []query.
 		case "ip_addresses":
 			p.IPAddresses = ptr(client.IPAddresses)
 		case "client_configuration":
-			p.ClientConfiguration = ptr(client.ClientConfiguration)
+			p.ClientConfiguration = ptr(client.ClientConfiguration.Redacted())
 		case "groups":
 			p.Groups = ptr(slices.Clone(client.Groups))
 		case "connection_state":

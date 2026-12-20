@@ -805,7 +805,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Tags = req.Tags
 	client.Labels = req.Labels
 	client.Version = req.Version
-	client.ClientConfiguration = req.ClientConfiguration
+	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
 	client.ConnectVersion = req.ConnectVersion
 	client.DeviceKey = req.DeviceKey
 	client.Address = clientHost
