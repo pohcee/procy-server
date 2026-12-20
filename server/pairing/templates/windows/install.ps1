@@ -136,7 +136,7 @@ $configContent = Get-Content "$( $installDir )\rport.example.conf" -Encoding utf
 Write-Output "* Creating new configuration file $( $configFile )."
 # Put variables into the config
 $logFile = "$( $installDir )\rport.log"
-$configContent = $configContent -replace 'server = .*', "server = `"$( $connect_url )`""
+$configContent = $configContent -replace '^(\s*)server = .*', "`$1server = `"$( $connect_url )`""
 $configContent = $configContent -replace '.*auth = .*', "  auth = `"$( $client_id ):$( $password )`""
 $configContent = $configContent -replace '#fingerprint = .*', "fingerprint = `"$( $fingerprint )`""
 $configContent = $configContent -replace 'log_file = .*', "log_file = '$( $logFile )'"

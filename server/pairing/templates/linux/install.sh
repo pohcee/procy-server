@@ -236,7 +236,7 @@ EOF
 #----------------------------------------------------------------------------------------------------------------------
 prepare_config() {
   echo "Preparing $CONFIG_FILE"
-  sed -i "s|#*server = .*|server = \"${CONNECT_URL}\"|g" "$CONFIG_FILE"
+  sed -i "s|^\( *\)#*server = .*|\1server = \"${CONNECT_URL}\"|" "$CONFIG_FILE"
   sed -i "s/#*auth = .*/auth = \"${CLIENT_ID}:${PASSWORD}\"/g" "$CONFIG_FILE"
   sed -i "s/#*fingerprint = .*/fingerprint = \"${FINGERPRINT}\"/g" "$CONFIG_FILE"
   sed -i "s/#*log_file = .*C.*Program Files.*/""/g" "$CONFIG_FILE"

@@ -190,6 +190,9 @@ func TestInstallerWritesTheSwitchesFixtures(t *testing.T) {
 				e.mustRunScript(script, c.flags)
 				conf, ok := e.box.Read("/etc/rport/rport.conf")
 				require.True(t, ok, "no rport.conf")
+				if installer == "released" {
+					conf = e.releasedInstallerConf(conf)
+				}
 				compareInstallerFixture(t, c.fixture, withFileReception(t, conf, c.fileReception))
 			})
 		}
@@ -202,6 +205,15 @@ var (
 	// What the installer adds for the host's network interfaces and the interpreters it finds.
 	confHostRe = regexp.MustCompile(`(?m)^  (?:net_(?:lan|wan) = \['[^']+' , '1000' \]|(?:bash|zsh|ksh|csh|python3|python2|perl|pwsh|fish) = "/[^"]*")\n`)
 )
+
+// releasedInstallerConf undoes what the released installer did wrong and this commit's doesn't: it also wrote the
+// server's URL into the comment "#accept_from_server = true".
+func (e *env) releasedInstallerConf(conf string) string {
+	e.t.Helper()
+	wrong := "  #accept_from_server = \"" + e.dl.URL() + "\"\n"
+	require.Equal(e.t, 1, strings.Count(conf, wrong))
+	return strings.Replace(conf, wrong, "  #accept_from_server = true\n", 1)
+}
 
 // withFileReception sets the one line in which the Linux installer is known to differ from the fixtures: it
 // ignores -r (docs: install-and-run-a-client), never writes [file-reception] enabled, and the client's default
@@ -303,6 +315,7 @@ func TestInstallUnchangedOtherwise(t *testing.T) {
 	files := append([]string{"/usr/local/bin/rport", "/etc/init.d/rport"}, deviceFiles[1:]...)
 	assert.Equal(t, norm(old, old.box.Snapshot(files...)), norm(cur, cur.box.Snapshot(files...)))
 	confOld, _ := old.box.Read("/etc/rport/rport.conf")
+	confOld = old.releasedInstallerConf(confOld)
 	confCur, _ := cur.box.Read("/etc/rport/rport.conf")
 	// The containers share the host's network: another container starting between the two installs changes the id
 	// (a hash of the MAC addresses) and the monitored interfaces.

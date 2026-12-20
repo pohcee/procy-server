@@ -157,3 +157,21 @@ Show 'putback'
 	assert.Equal(t, strings.Join([]string{"install=new files=1", "restored=old files=1", "nobackup=old files=1", "removed=none files=0",
 		"error=the copy of /tmp/s/new is damaged", "damaged=old files=1", "error=in use", "putback=old files=1"}, "\n")+"\n", out)
 }
+
+// The Windows installer's edits of the example config change the keys they name and no others, for example not
+// accept_from_server with server.
+func TestWindowsInstallerConfigEdits(t *testing.T) {
+	install := string(mustRead("templates/windows/install.ps1"))
+	begin, end := strings.Index(install, "# Put variables into the config"), strings.Index(install, "# Set the system UUID")
+	require.True(t, begin >= 0 && end > begin)
+	out := runPwsh(t, map[string][]byte{"example.conf": testbox.ExampleConf(t)}, `
+$installDir = 'C:\Program Files\rport'; $dataDir = "$installDir\data"
+$connect_url = 'https://connect.example.com'; $client_id = 'id'; $password = 'pw'; $fingerprint = 'aa:bb'
+$example = Get-Content /t/example.conf -Encoding utf8
+$configContent = $example
+`+install[begin:end]+`
+for ($i = 0; $i -lt $example.Count; $i++) { if ($example[$i] -cne $configContent[$i]) { Write-Output $configContent[$i] } }
+`)
+	assert.Equal(t, strings.Join([]string{`  server = "https://connect.example.com"`, `  fingerprint = "aa:bb"`, `  auth = "id:pw"`,
+		`  data_dir = 'C:\Program Files\rport\data'`, `  log_file = 'C:\Program Files\rport\rport.log'`}, "\n")+"\n", out)
+}
