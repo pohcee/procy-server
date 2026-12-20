@@ -3,6 +3,7 @@ package pairing
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -124,6 +125,47 @@ func TestSupervisorUpdatesWhenProcyCannotBeWritten(t *testing.T) {
 	assert.Equal(t, "version 0.9.31", r.installedVersion(t))
 	logData, _ := os.ReadFile(filepath.Join(r.stage, "update.log"))
 	assert.Contains(t, string(logData), "procy could not be written")
+	assert.Equal(t, "", readProcyJSON(t, pj)["procy_bin"])
+}
+
+// procy is copied only after the client is healthy, and a copy that goes wrong never replaces a procy that
+// works, is cleaned up, and is reported without failing the update.
+func TestSupervisorKeepsProcyWhenTheCopyFails(t *testing.T) {
+	realCp, err := exec.LookPath("cp")
+	if err != nil {
+		t.Skip("no cp")
+	}
+	for name, rc := range map[string]string{"cp fails": "1", "cp says nothing": "0"} {
+		t.Run(name, func(t *testing.T) {
+			var dest, pj string
+			old := testbox.FakeProcy("1.6.0")
+			r := runSupervisorWith(t, "good", func(r supervisorRun) []string {
+				shims := filepath.Join(r.dir, "shims")
+				require.NoError(t, os.Mkdir(shims, 0o700))
+				cp := "#!/bin/sh\ncase \"$2\" in */procy.new) head -c 20 \"$1\" >\"$2\"; exit " + rc + " ;; esac\nexec " + realCp + " \"$@\"\n"
+				require.NoError(t, os.WriteFile(filepath.Join(shims, "cp"), []byte(cp), 0o700)) //nolint:gosec // an executable
+				env := procyPrep(t, procySetup{newProcy: testbox.FakeProcy("1.8.0"), previousProcy: old, existing: old}, &dest, &pj)(r)
+				return append(env, "PROCY_CHANGE= (procy 1.6.0 to 1.8.0)", "PATH="+shims+":"+os.Getenv("PATH"))
+			})
+			assert.Equal(t, "success", r.status["status"], r.output)
+			assert.Contains(t, r.status["message"], "updated 0.9.14 to 0.9.31; the client is connected; procy was not updated")
+			assert.Equal(t, "version 0.9.31", r.installedVersion(t))
+			got, _ := os.ReadFile(dest)
+			assert.Equal(t, string(old), string(got))
+			assert.NoFileExists(t, dest+".new")
+			assert.Equal(t, testbox.SHA256(old), readProcyJSON(t, pj)["procy_sha256"])
+		})
+	}
+}
+
+// Someone put a program at procy's place while the update waited for the client.
+func TestSupervisorLeavesAProcyThatAppeared(t *testing.T) {
+	var dest, pj string
+	foreign := []byte("#!/bin/sh\necho another program\n")
+	r := runSupervisorWith(t, "good", procyPrep(t, procySetup{newProcy: testbox.FakeProcy("1.8.0"), existing: foreign}, &dest, &pj))
+	assert.Equal(t, "success", r.status["status"], r.output)
+	got, _ := os.ReadFile(dest)
+	assert.Equal(t, foreign, got)
 	assert.Equal(t, "", readProcyJSON(t, pj)["procy_bin"])
 }
 

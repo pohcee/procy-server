@@ -38,6 +38,7 @@ prepare_stage() {
         pgrep -f "${UPDATE_STAGE}/supervise.sh" >/dev/null 2>&1; then
         throw_fatal "Another update is running. See ${UPDATE_STAGE}/update.log"
     fi
+    remember_staged_procy
     mkdir -p "$UPDATE_STAGE"
     chown root:root "$UPDATE_STAGE"
     chmod 0755 "$UPDATE_STAGE"
@@ -49,40 +50,68 @@ prepare_stage() {
         cp -p /etc/systemd/system/rport.service "${UPDATE_STAGE}/previous/rport.service"
     fi
     throw_info "Backed up ${RPORT_BIN} (${CURRENT_VERSION}) and ${CONFIG_FILE} to ${UPDATE_STAGE}/previous"
-    # procy goes with the client if the place is ours (or free); someone else's program stays.
-    PROCY_BIN=""
-    PROCY_WAS_THERE=0
-    if package_procy; then
-        throw_info "procy is updated by its package (/usr/bin/procy); ${PROCY_DEST} not written."
-    elif ours_procy "$PROCY_DEST"; then
-        PROCY_BIN=$PROCY_DEST
-        if [ -f "$PROCY_DEST" ]; then
-            cp -p "$PROCY_DEST" "${UPDATE_STAGE}/previous/procy"
-            PROCY_WAS_THERE=1
-        fi
-    else
-        throw_warning "${PROCY_DEST} is another program; not replaced."
+}
+
+# Remember the procy a previous update staged: if that update was interrupted, it may be in place without
+# being recorded in procy.json.
+remember_staged_procy() {
+    if [ -f "${UPDATE_STAGE}/new/procy" ]; then
+        PROCY_STAGED_SHA=$(file_sha256 "${UPDATE_STAGE}/new/procy")
     fi
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  prepare_procy
+#   DESCRIPTION:  Decide what the supervisor does with procy, once PKG_KIND is known. Never fails: procy is optional.
+#----------------------------------------------------------------------------------------------------------------------
+prepare_procy() {
+    PROCY_OLD=""
+    PROCY_CHANGE=""
+    PROCY_WAS_THERE=0
+    if [ "$PKG_KIND" = tarball ]; then
+        find_procy_place
+        if [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ]; then
+            PROCY_WAS_THERE=1
+        fi
+    else
+        # The package brings procy with the client: keep what is at its place for a rollback.
+        PROCY_BIN=$PROCY_PKG
+        if [ -e "$PROCY_BIN" ] || [ -L "$PROCY_BIN" ]; then
+            PROCY_WAS_THERE=1
+            if ! cp -Pp "$PROCY_BIN" "${UPDATE_STAGE}/previous/procy"; then
+                rm -f "${UPDATE_STAGE}/previous/procy"
+                PROCY_WAS_THERE=""
+                throw_warning "${PROCY_BIN} could not be backed up; a rollback will not restore it."
+            fi
+        fi
+    fi
+    # Ours from before the package had procy: it would hide the package's in the PATH, and never be updated.
+    if [ "$PROCY_BIN" = "$PROCY_PKG" ] && [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+        PROCY_OLD=$PROCY_DEST
+    fi
+    procy_change
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  refresh_procy_json
-#   DESCRIPTION:  When nothing is updated: write procy.json if it doesn't name this server's pairing URL yet, so a
-#                 device installed before procy learns where its update comes from. Nothing else changes.
+#   DESCRIPTION:  When nothing is updated: write procy.json if it doesn't name this server's pairing URL and our procy,
+#                 so a device installed before procy learns where its update comes from. Nothing else changes.
 #----------------------------------------------------------------------------------------------------------------------
 refresh_procy_json() {
     [ -n "${RPORT_PAIRING_URL:-}" ] && [ -d "$(dirname "$PROCY_JSON")" ] || return 0
-    if [ -f "$PROCY_JSON" ] && grep -qF "\"pairing_url\":\"$(json_string "$RPORT_PAIRING_URL")\"" "$PROCY_JSON"; then
-        return 0
-    fi
+    remember_staged_procy
     rp_bin=""
-    if package_procy; then
-        rp_bin=/usr/bin/procy
+    if [ -f "$PROCY_PKG" ] && [ ! -L "$PROCY_PKG" ] && rport_owns "$PROCY_PKG"; then
+        rp_bin=$PROCY_PKG
     elif [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
         rp_bin=$PROCY_DEST
     fi
     rp_sha=""
     [ -n "$rp_bin" ] && rp_sha=$(file_sha256 "$rp_bin")
+    if [ -f "$PROCY_JSON" ] && [ "$rp_sha" = "$(recorded_procy_sha)" ] &&
+        grep -qF "\"pairing_url\":\"$(json_string "$RPORT_PAIRING_URL")\"" "$PROCY_JSON"; then
+        return 0
+    fi
     write_procy_json update "$rp_bin" "$rp_sha" || throw_warning "Writing ${PROCY_JSON} failed."
 }
 
@@ -93,7 +122,10 @@ refresh_procy_json() {
 extract_client() {
     tar xzf "$1" -C "${UPDATE_STAGE}/new" rport
     if tar tzf "$1" 2>/dev/null | grep -qx procy; then
-        tar xzf "$1" -C "${UPDATE_STAGE}/new" procy
+        if ! tar xzf "$1" -C "${UPDATE_STAGE}/new" procy; then
+            rm -f "${UPDATE_STAGE}/new/procy"
+            throw_warning "procy could not be unpacked; updating without it."
+        fi
     fi
 }
 
@@ -108,7 +140,7 @@ procy_version() {
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  procy_change
-#   DESCRIPTION:  Say in CHANGE when procy changes with the client: "0.30.3 to 0.31.0 (procy 1.6.0 to 1.8.0)"
+#   DESCRIPTION:  Set PROCY_CHANGE to what changes with procy: " (procy 1.6.0 to 1.8.0)", "" if nothing does
 #----------------------------------------------------------------------------------------------------------------------
 procy_change() {
     if [ "$PKG_KIND" != tarball ] || [ -z "$PROCY_BIN" ] || [ ! -f "${UPDATE_STAGE}/new/procy" ]; then
@@ -116,13 +148,13 @@ procy_change() {
     fi
     new_procy=$(procy_version "${UPDATE_STAGE}/new/procy")
     [ -n "$new_procy" ] || return 0
-    if [ "$PROCY_WAS_THERE" -eq 0 ]; then
-        CHANGE="${CURRENT_VERSION} to ${TARGET_VERSION} (procy ${new_procy})"
+    if [ "$PROCY_WAS_THERE" = 0 ]; then
+        PROCY_CHANGE=" (procy ${new_procy})"
         return 0
     fi
-    old_procy=$(procy_version "${UPDATE_STAGE}/previous/procy")
+    old_procy=$(procy_version "$PROCY_BIN")
     if [ "$old_procy" != "$new_procy" ]; then
-        CHANGE="${CURRENT_VERSION} to ${TARGET_VERSION} (procy ${old_procy:-unknown} to ${new_procy})"
+        PROCY_CHANGE=" (procy ${old_procy:-unknown} to ${new_procy})"
     fi
 }
 
@@ -200,12 +232,9 @@ stage_custom_package() {
 #                 everything it started, including this script when it runs as an rport command.
 #----------------------------------------------------------------------------------------------------------------------
 start_supervisor() {
-    # A deb or rpm brings procy itself; the supervisor places it only with a tar.gz.
-    SV_PROCY_BIN=""
-    [ "$PKG_KIND" = tarball ] && SV_PROCY_BIN=${PROCY_BIN:-}
     SV_PAIRING_URL=${RPORT_PAIRING_URL:-}
-    case "$SV_PAIRING_URL$SV_PROCY_BIN$PROCY_JSON" in
-    *"'"*) SV_PAIRING_URL="" SV_PROCY_BIN="" ;;
+    case "$SV_PAIRING_URL$PROCY_BIN$PROCY_OLD$PROCY_JSON" in
+    *"'"*) SV_PAIRING_URL="" PROCY_BIN="" PROCY_OLD="" ;;
     esac
     cat >"${UPDATE_STAGE}/env" <<EOF
 STAGE='${UPDATE_STAGE}'
@@ -218,8 +247,10 @@ CHANGE='${CHANGE:-}'
 PKG_KIND='${PKG_KIND}'
 HEALTH_TIMEOUT='${HEALTH_TIMEOUT}'
 STABLE_SECS='${STABLE_SECS}'
-PROCY_BIN='${SV_PROCY_BIN}'
-PROCY_WAS_THERE='${PROCY_WAS_THERE:-0}'
+PROCY_BIN='${PROCY_BIN}'
+PROCY_WAS_THERE='${PROCY_WAS_THERE}'
+PROCY_OLD='${PROCY_OLD}'
+PROCY_CHANGE='${PROCY_CHANGE}'
 PROCY_JSON='${PROCY_JSON}'
 PAIRING_URL='${SV_PAIRING_URL}'
 EOF
@@ -290,8 +321,8 @@ update() {
       TARGET_VERSION=$("${UPDATE_STAGE}/new/rport" --version | awk '{print $2}')
   fi
   throw_info "Updating from ${CURRENT_VERSION} to ${TARGET_VERSION}"
-  procy_change
-  [ -n "${CHANGE:-}" ] && throw_info "Updating ${CHANGE}"
+  prepare_procy
+  [ -z "$PROCY_CHANGE" ] || throw_info "Updating ${CURRENT_VERSION} to ${TARGET_VERSION}${PROCY_CHANGE}"
   if command -v dpkg >/dev/null 2>&1 && dpkg -s rport >/dev/null 2>&1 && command -v apt-mark >/dev/null 2>&1 && [ "$PKG_KIND" = tarball ]; then
       apt-mark hold rport >/dev/null && throw_info "Package 'rport' put on hold so apt keeps this version."
   fi
@@ -354,6 +385,7 @@ switch_server() {
   CHANGE="server to ${SWITCH_SERVER}"
   [ $# -gt 0 ] && CHANGE="${CHANGE} (fallback $*)"
   set_client_servers "$CONFIG_FILE" "$SWITCH_SERVER" "$@"
+  prepare_procy
   throw_info "Switching the ${CHANGE}"
 
   start_supervisor

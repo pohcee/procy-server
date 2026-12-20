@@ -176,6 +176,7 @@ func compareInstallerFixture(t *testing.T, conf, server string) {
 	t.Helper()
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "share", "switches", "testdata", "installer-linux.conf"))
 	if err != nil {
+		require.NoDirExists(t, filepath.Join("..", "..", "share", "switches"), "share/switches is there, its installer-linux.conf isn't")
 		t.Logf("no share/switches/testdata/installer-linux.conf yet; not compared")
 		return
 	}
@@ -362,6 +363,7 @@ func TestUpdateRollbackRestoresProcy(t *testing.T) {
 	assert.Equal(t, pjBefore, pjAfter)
 	upd, _ := e.box.Read("/var/lib/rport-update/update.log")
 	assert.Contains(t, upd, "0.31.0 to 0.32.0 (procy 1.8.0 to 1.9.0)")
+	assert.NotContains(t, upd, "procy installed", "procy is installed only after the client is healthy")
 }
 
 func TestUpdateArchiveWithoutProcy(t *testing.T) {
@@ -404,20 +406,124 @@ func TestUpdateReadOnlyProcyPlace(t *testing.T) {
 	assert.Contains(t, upd, "procy could not be written")
 }
 
-// A deb update: the package brings /usr/bin/procy; the supervisor doesn't copy procy itself.
+const packageProcy = "/usr/bin/procy"
+
+// deb builds an rport package in the box, with procy unless procyVersion is "", and returns its path.
+func (e *env) deb(version, mode, procyVersion string) string {
+	e.t.Helper()
+	dir := "/root/pkg-" + version
+	e.box.Put(testbox.FakeClient(e.t, version, mode), dir+"/usr/bin/rport", 0o755)
+	if procyVersion != "" {
+		e.box.Put(testbox.FakeProcy(procyVersion), dir+packageProcy, 0o755)
+	}
+	e.box.Put([]byte("Package: rport\nVersion: "+version+"\nArchitecture: all\nMaintainer: test <test@example.com>\nDescription: test\n"), dir+"/DEBIAN/control", 0o644)
+	file := "/root/rport_" + version + "_linux_" + testbox.Arch() + ".deb"
+	e.box.MustRun("dpkg-deb --build " + dir + " " + file)
+	return file
+}
+
+// debDevice is a device whose client, and procy unless procyVersion is "", came with a deb.
+func (e *env) debDevice(version, procyVersion string) {
+	e.t.Helper()
+	e.oldDevice()
+	out := e.mustRunScript(e.update(), "-n -m -z "+e.deb(version, "good", procyVersion))
+	require.Equal(e.t, "success", e.status()["status"], out)
+	e.box.MustRun("rm /usr/local/bin/rport") // the one from before the package
+}
+
+// A deb update: the package brings /usr/bin/procy; the supervisor doesn't copy procy itself. Ours from before,
+// at /usr/local/bin, would hide the package's in the PATH and never be updated: it goes.
 func TestUpdateDebKind(t *testing.T) {
 	e := newEnv(t)
-	e.oldDevice()
-	e.box.Put(testbox.FakeClient(t, "0.31.0", "good"), "/root/pkg/usr/bin/rport", 0o755)
-	e.box.Put(testbox.FakeProcy("1.8.0"), "/root/pkg/usr/bin/procy", 0o755)
-	e.box.Put([]byte("Package: rport\nVersion: 0.31.0\nArchitecture: all\nMaintainer: test <test@example.com>\nDescription: test\n"), "/root/pkg/DEBIAN/control", 0o644)
-	e.box.MustRun("dpkg-deb --build /root/pkg /root/rport_0.31.0_linux_" + testbox.Arch() + ".deb")
-	out := e.mustRunScript(e.update(), "-n -m -z /root/rport_0.31.0_linux_"+testbox.Arch()+".deb")
+	e.newDevice("-x -s -r")
+	out := e.mustRunScript(e.update(), "-n -m -z "+e.deb("0.32.0", "good", "1.9.0"))
 	assert.Equal(t, "success", e.status()["status"], out)
-	assert.False(t, e.box.Exists(procyDest), "the supervisor doesn't place procy for a package")
+	assert.False(t, e.box.Exists(procyDest), "one procy, the package's")
 	p, _ := e.procyJSON()
-	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
-	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.8.0")), p.ProcySHA256)
+	assert.Equal(t, packageProcy, p.ProcyBin)
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.9.0")), p.ProcySHA256)
+}
+
+// A deb without procy leaves ours at /usr/local/bin and its record, and someone else's beside it.
+func TestUpdateDebWithoutProcy(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.box.MustRun("ln -s /bin/true " + packageProcy)
+	out := e.mustRunScript(e.update(), "-n -m -z "+e.deb("0.32.0", "good", ""))
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, string(testbox.FakeProcy("1.8.0")), e.procyBytes())
+	p, _ := e.procyJSON()
+	assert.Equal(t, procyDest, p.ProcyBin)
+}
+
+// Client update on a device with the deb replaces the package's rport and holds the package, so it has to
+// update the package's procy too: nothing else would.
+func TestClientUpdateUpdatesThePackagesProcy(t *testing.T) {
+	e := newEnv(t)
+	e.debDevice("0.31.0", "1.8.0")
+	e.release("0.32.0", "good", "1.9.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Equal(t, "updated 0.31.0 to 0.32.0 (procy 1.8.0 to 1.9.0); the client is connected", e.status()["message"], out)
+	want := testbox.SHA256(testbox.FakeProcy("1.9.0"))
+	assert.Equal(t, packageProcy+" root:root 755 "+want, strings.TrimSpace(e.box.Snapshot(packageProcy)))
+	assert.False(t, e.box.Exists(procyDest))
+	p, _ := e.procyJSON()
+	assert.Equal(t, packageProcy, p.ProcyBin)
+	assert.Equal(t, want, p.ProcySHA256)
+}
+
+// The same with an rpm (a stand-in for rpm: only the question who owns the file differs).
+func TestClientUpdateUpdatesTheRPMsProcy(t *testing.T) {
+	e := newEnvOn(t, "rocky9")
+	e.oldDevice()
+	e.box.Put([]byte("#!/bin/sh\n[ \"$*\" = '-ql rport' ] && echo "+packageProcy+"\n"), "/usr/local/sbin/rpm", 0o755)
+	e.box.Put(testbox.FakeProcy("1.8.0"), packageProcy, 0o755)
+	e.release("0.31.0", "good", "1.9.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Contains(t, e.box.Snapshot(packageProcy), testbox.SHA256(testbox.FakeProcy("1.9.0")))
+	assert.False(t, e.box.Exists(procyDest))
+}
+
+// A deb whose client doesn't connect: procy is again what it was, or not there.
+func TestUpdateDebRollback(t *testing.T) {
+	for name, before := range map[string]string{"with procy before": "1.8.0", "without": ""} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.debDevice("0.31.0", before)
+			had := e.box.Snapshot(packageProcy)
+			out, code := e.runScript(e.update(), "-n -m -z "+e.deb("0.32.0", "noconnect", "1.9.0"))
+			assert.Equal(t, 1, code, out)
+			assert.Equal(t, "rolled_back", e.status()["status"], out)
+			assert.Equal(t, "version 0.31.0", e.version("/usr/bin/rport"))
+			assert.True(t, e.running())
+			assert.Equal(t, before != "", e.box.Exists(packageProcy))
+			assert.Equal(t, had, e.box.Snapshot(packageProcy))
+		})
+	}
+}
+
+// An update interrupted (a reboot) after procy was put in place and before procy.json was written: the
+// next update knows it as ours.
+func TestUpdateAfterAnInterruptedOne(t *testing.T) {
+	e := newEnv(t)
+	e.newDevice("-x -s -r")
+	e.box.Put(testbox.FakeProcy("1.9.0"), "/var/lib/rport-update/new/procy", 0o755)
+	e.box.Put(testbox.FakeProcy("1.9.0"), procyDest, 0o755)
+	e.box.Put([]byte(`{"status": "running"}`), "/var/lib/rport-update/status.json", 0o644)
+	e.mustRunScript(e.update(), "-n -m") // nothing to do: the record is put right
+	p, _ := e.procyJSON()
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.9.0")), p.ProcySHA256)
+
+	// the same without that run in between
+	e.box.Put(testbox.FakeProcy("1.9.1"), "/var/lib/rport-update/new/procy", 0o755)
+	e.box.Put(testbox.FakeProcy("1.9.1"), procyDest, 0o755)
+	e.release("0.33.0", "good", "1.10.0")
+	out := e.mustRunScript(e.update(), "-n -m")
+	assert.NotContains(t, out, "another program")
+	assert.Equal(t, string(testbox.FakeProcy("1.10.0")), e.procyBytes(), out)
+	p, _ = e.procyJSON()
+	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.10.0")), p.ProcySHA256)
 }
 
 func TestSwitchServerUnchanged(t *testing.T) {
@@ -521,23 +627,32 @@ func TestSwitchServerWritesURLOnlyAfterSuccess(t *testing.T) {
 	assert.Equal(t, e.pubURL, p.PairingURL)
 }
 
-// A deb or rpm put /usr/bin/procy: the installer and a tar.gz update don't add /usr/local/bin/procy too.
+// The rport package's /usr/bin/procy: the installer doesn't add /usr/local/bin/procy too.
 func TestPackageProcyIsPreferred(t *testing.T) {
 	e := newEnv(t)
-	e.box.Put(testbox.FakeProcy("1.7.0"), "/usr/bin/procy", 0o755)
+	e.box.MustRun("dpkg -i " + e.deb("0.30.3", "good", "1.7.0"))
 	out := e.newDevice("-x -s -r")
 	assert.Contains(t, out, "procy is installed by the package (/usr/bin/procy)")
 	assert.False(t, e.box.Exists(procyDest))
 	p, _ := e.procyJSON()
-	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
+	assert.Equal(t, packageProcy, p.ProcyBin)
 	assert.Equal(t, testbox.SHA256(testbox.FakeProcy("1.7.0")), p.ProcySHA256)
+}
 
+// A /usr/bin/procy the rport package doesn't own is someone else's: left alone, not recorded, not hidden.
+func TestForeignUsrBinProcy(t *testing.T) {
+	e := newEnv(t)
+	e.box.Put([]byte("#!/bin/sh\necho another program\n"), packageProcy, 0o755)
+	before := e.box.Snapshot(packageProcy)
+	out := e.newDevice("-x -s -r")
+	assert.Contains(t, out, packageProcy+" is another program; not replaced.")
 	e.release("0.32.0", "good", "1.9.0")
 	out = e.mustRunScript(e.update(), "-n -m")
 	assert.Equal(t, "success", e.status()["status"], out)
+	assert.Equal(t, before, e.box.Snapshot(packageProcy))
 	assert.False(t, e.box.Exists(procyDest))
-	p, _ = e.procyJSON()
-	assert.Equal(t, "/usr/bin/procy", p.ProcyBin)
+	p, _ := e.procyJSON()
+	assert.Equal(t, "", p.ProcyBin)
 }
 
 // The installer run over a paired install keeps rport.conf as it is: editing it again added its keys twice

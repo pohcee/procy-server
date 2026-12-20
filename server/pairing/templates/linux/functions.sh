@@ -859,6 +859,10 @@ set_client_servers() {
 #----------------------------------------------------------------------------------------------------------------------
 PROCY_DEST=${PROCY_DEST:-/usr/local/bin/procy}
 PROCY_JSON=${PROCY_JSON:-/etc/rport/procy.json}
+# Where the rport deb or rpm puts procy
+PROCY_PKG=${PROCY_PKG:-/usr/bin/procy}
+# The checksum of the procy an interrupted update had staged (see prepare_stage in update.sh): ours, too
+PROCY_STAGED_SHA=""
 
 file_sha256() {
     sha256sum "$1" 2>/dev/null | awk '{print $1}'
@@ -871,54 +875,68 @@ recorded_procy_sha() {
 }
 
 # ours_procy <path>: true if procy may be written there: nothing there, or a regular file (not a link) with the
-# checksum procy.json recorded.
+# checksum procy.json recorded, or of the procy an interrupted update put there before it wrote procy.json.
 ours_procy() {
     [ -L "$1" ] && return 1
     [ -e "$1" ] || return 0
     [ -f "$1" ] || return 1
-    op_sha=$(recorded_procy_sha)
-    [ -n "$op_sha" ] && [ "$(file_sha256 "$1")" = "$op_sha" ]
+    op_sha=$(file_sha256 "$1")
+    [ -n "$op_sha" ] || return 1
+    [ "$op_sha" = "$(recorded_procy_sha)" ] || [ "$op_sha" = "$PROCY_STAGED_SHA" ]
+}
+
+# rport_owns <path>: the installed rport package (deb or rpm) brings this file.
+rport_owns() {
+    { dpkg -L rport 2>/dev/null || rpm -ql rport 2>/dev/null; } | grep -qxF "$1"
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  find_procy_place
+#   DESCRIPTION:  Set PROCY_BIN to where our procy is or may be put: the rport package's place if the package brings
+#                 procy, else PROCY_DEST. "" if someone else's program is there.
+#    PARAMETERS:  1) optional: more text for the message about it
+#----------------------------------------------------------------------------------------------------------------------
+find_procy_place() {
+    PROCY_BIN=""
+    if rport_owns "$PROCY_PKG" && [ ! -L "$PROCY_PKG" ]; then
+        PROCY_BIN=$PROCY_PKG
+    elif [ -f "$PROCY_DEST" ] && ours_procy "$PROCY_DEST"; then
+        PROCY_BIN=$PROCY_DEST
+    elif [ -e "$PROCY_PKG" ] || [ -L "$PROCY_PKG" ]; then
+        throw_warning "${PROCY_PKG} is another program; not replaced.${1:-}"
+    elif ours_procy "$PROCY_DEST"; then
+        PROCY_BIN=$PROCY_DEST
+    else
+        throw_warning "${PROCY_DEST} is another program; not replaced.${1:-}"
+    fi
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  install_procy
-#   DESCRIPTION:  Put procy from the unpacked package ($1) at PROCY_DEST, unless another program is there. Sets
+#   DESCRIPTION:  Put procy from the unpacked package ($1) at its place, unless another program is there. Sets
 #                 PROCY_RECORD_BIN and PROCY_RECORD_SHA for procy.json. Never fails: procy is optional.
 #----------------------------------------------------------------------------------------------------------------------
-# A deb or rpm puts procy at /usr/bin/procy: then procy isn't placed at PROCY_DEST as well.
-package_procy() {
-    [ "$PROCY_DEST" != /usr/bin/procy ] && [ -f /usr/bin/procy ] && [ ! -L /usr/bin/procy ]
-}
-
 install_procy() {
     PROCY_RECORD_BIN=""
     PROCY_RECORD_SHA=""
-    if package_procy; then
-        throw_info "procy is installed by the package (/usr/bin/procy); ${PROCY_DEST} not written."
-        PROCY_RECORD_BIN=/usr/bin/procy
-        PROCY_RECORD_SHA=$(file_sha256 /usr/bin/procy)
-        return 0
-    fi
-    if ! ours_procy "$PROCY_DEST"; then
-        throw_warning "${PROCY_DEST} is another program; not replaced. The Procy client is installed."
-        return 0
-    fi
-    if [ ! -f "$1" ]; then
-        # This package has no procy: keep one placed before.
-        if [ -f "$PROCY_DEST" ]; then
-            PROCY_RECORD_BIN=$PROCY_DEST
-            PROCY_RECORD_SHA=$(file_sha256 "$PROCY_DEST")
+    find_procy_place " The Procy client is installed."
+    if [ "$PROCY_BIN" = "$PROCY_PKG" ]; then
+        throw_info "procy is installed by the package (${PROCY_PKG}); ${PROCY_DEST} not written."
+    elif [ -n "$PROCY_BIN" ] && [ -f "$1" ]; then
+        rm -f "${PROCY_BIN}.new" 2>/dev/null || true
+        if { mkdir -p "$(dirname "$PROCY_BIN")" && cp "$1" "${PROCY_BIN}.new" && chown root:root "${PROCY_BIN}.new" &&
+            chmod 0755 "${PROCY_BIN}.new" && [ "$(file_sha256 "$1")" = "$(file_sha256 "${PROCY_BIN}.new")" ] &&
+            mv -f "${PROCY_BIN}.new" "$PROCY_BIN"; } 2>/dev/null; then
+            confirm "procy installed to ${PROCY_BIN}"
+        else
+            rm -f "${PROCY_BIN}.new" 2>/dev/null || true
+            throw_warning "${PROCY_BIN} can't be written; procy not installed. The Procy client is installed."
         fi
-        return 0
     fi
-    if { mkdir -p "$(dirname "$PROCY_DEST")" && cp "$1" "${PROCY_DEST}.new" && chown root:root "${PROCY_DEST}.new" &&
-        chmod 0755 "${PROCY_DEST}.new" && mv -f "${PROCY_DEST}.new" "$PROCY_DEST"; } 2>/dev/null; then
-        PROCY_RECORD_BIN=$PROCY_DEST
-        PROCY_RECORD_SHA=$(file_sha256 "$PROCY_DEST")
-        confirm "procy installed to ${PROCY_DEST}"
-    else
-        rm -f "${PROCY_DEST}.new" 2>/dev/null || true
-        throw_warning "${PROCY_DEST} can't be written; procy not installed. The Procy client is installed."
+    # also one placed before, if this package has no procy
+    if [ -n "$PROCY_BIN" ] && [ -f "$PROCY_BIN" ]; then
+        PROCY_RECORD_BIN=$PROCY_BIN
+        PROCY_RECORD_SHA=$(file_sha256 "$PROCY_BIN")
     fi
     return 0
 }

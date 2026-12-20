@@ -142,8 +142,8 @@ install_config() {
 #----------------------------------------------------------------------------------------------------------------------
 setup_procy() {
   if [ "${PROCY_KIND:-}" = package ]; then
-    if [ -f /usr/bin/procy ]; then
-      write_procy_json package /usr/bin/procy "$(file_sha256 /usr/bin/procy)"
+    if [ -f "$PROCY_PKG" ] && rport_owns "$PROCY_PKG"; then
+      write_procy_json package "$PROCY_PKG" "$(file_sha256 "$PROCY_PKG")"
     else
       write_procy_json package "" ""
     fi
@@ -372,7 +372,6 @@ install_client() {
 #  install_bin rport
   create_user
   install_config rport
-  setup_procy || throw_warning "Setting up procy failed. The Procy client is installed."
   if [ "$CONFIG_EXISTED" -eq 1 ]; then
     # Editing it again would add its keys twice, and the client would no longer start.
     throw_info "${CONFIG_FILE} exists and is kept, with its credentials. To pair this device again, uninstall first (-u)."
@@ -389,6 +388,8 @@ install_client() {
   fi
   create_sudoers_updates
   [ "$ENABLE_SUDO" -eq 1 ] && create_sudoers_all
+  # after the client runs: procy must not get in its way (for example on a full disk)
+  setup_procy || throw_warning "Setting up procy failed. The Procy client is installed."
   [ "$INSTALL_TACO" -eq 1 ] && install_tacoscript
   verify_and_terminate
 }
