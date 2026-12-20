@@ -262,8 +262,29 @@ func TestDoorStreamEnds(t *testing.T) {
 			_, err = exit.Write([]byte("x"))
 		}
 		assert.Less(t, time.Since(start), time.Second)
+
+		// and neither does this one, which sends nothing either
+		silent := &silentExit{closed: make(chan struct{})}
+		node.open = func(context.Context) (io.ReadWriteCloser, error) { return silent, nil }
+		s, err = opener(srv, callerAuth).OpenExit(context.Background(), testDoor, lanIP, exitOpen)
+		require.NoError(t, err)
+		start = time.Now()
+		_ = s.Close()
+		waitClosed(t, "the exit's channel", silent.closed)
+		assert.Less(t, time.Since(start), time.Second)
 	})
 }
+
+// silentExit is an exit's channel that ignores the end of its input and sends nothing.
+type silentExit struct {
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (s *silentExit) Read([]byte) (int, error)    { <-s.closed; return 0, io.EOF }
+func (s *silentExit) Write(p []byte) (int, error) { return len(p), nil }
+func (s *silentExit) CloseWrite() error           { return nil }
+func (s *silentExit) Close() error                { s.once.Do(func() { close(s.closed) }); return nil }
 
 // A probe that leaves while the exit client hasn't answered yet ends the opening on the exit's node.
 func TestDoorOpeningAbandoned(t *testing.T) {
