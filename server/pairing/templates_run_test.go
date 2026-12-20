@@ -161,7 +161,6 @@ func TestBaselineInstallAndUpdate(t *testing.T) {
 	conf, _ := e.box.Read("/etc/rport/rport.conf")
 	assert.Contains(t, conf, `auth = "client1:s3cret-device-pw"`)
 	assert.Contains(t, conf, `server = "`+e.dl.URL()+`"`)
-	compareInstallerFixture(t, conf, e.dl.URL())
 
 	e.release("0.31.0", "good", "")
 	out := e.mustRunScript(e.baselineScript("rport-update.sh"), "-n -m")
@@ -170,21 +169,60 @@ func TestBaselineInstallAndUpdate(t *testing.T) {
 	assert.True(t, e.running())
 }
 
-// compareInstallerFixture checks the config against share/switches' fixture of what the Linux installer
-// writes, when that fixture is there (stream P adds it); the credentials and addresses are left out.
-func compareInstallerFixture(t *testing.T, conf, server string) {
+// The rport.conf that the Linux installer writes is share/switches' fixture of it, with the same flags: the
+// released installer and this commit's. procy-cli reads a device's switches as share/switches does, so a
+// difference in remote-commands, remote-scripts or file-reception must fail here.
+func TestInstallerWritesTheSwitchesFixtures(t *testing.T) {
+	for _, c := range []struct{ flags, fixture, fileReception string }{
+		{"", "installer-linux.conf", "false"},
+		{"-x -r", "installer-linux-xr.conf", "true"},
+	} {
+		for _, installer := range []string{"released", "new"} {
+			t.Run(installer+" "+c.fixture, func(t *testing.T) {
+				e := newEnv(t)
+				// With a machine-id, as on a real computer, the installer leaves the example's #id alone.
+				e.box.Put([]byte("0123456789abcdef0123456789abcdef\n"), "/etc/machine-id", 0o444)
+				e.release("0.30.3", "good", "")
+				script := e.installer()
+				if installer == "released" {
+					script = e.baselineScript("rport-installer.sh")
+				}
+				e.mustRunScript(script, c.flags)
+				conf, ok := e.box.Read("/etc/rport/rport.conf")
+				require.True(t, ok, "no rport.conf")
+				compareInstallerFixture(t, c.fixture, withFileReception(t, conf, c.fileReception))
+			})
+		}
+	}
+}
+
+var (
+	// The deposit's values and the host's name.
+	confValueRe = regexp.MustCompile(`(?m)^(  (?:server|fingerprint|auth|#name) = ).*$`)
+	// What the installer adds for the host's network interfaces and the interpreters it finds.
+	confHostRe = regexp.MustCompile(`(?m)^  (?:net_(?:lan|wan) = \['[^']+' , '1000' \]|(?:bash|zsh|ksh|csh|python3|python2|perl|pwsh|fish) = "/[^"]*")\n`)
+)
+
+// withFileReception sets the one line in which the Linux installer is known to differ from the fixtures: it
+// ignores -r (docs: install-and-run-a-client), never writes [file-reception] enabled, and the client's default
+// is on. Only the update script writes it. When the installer does too, this fails: then compare directly.
+func withFileReception(t *testing.T, conf, enabled string) string {
 	t.Helper()
-	fixture, err := os.ReadFile(filepath.Join("..", "..", "share", "switches", "testdata", "installer-linux.conf"))
-	if err != nil {
-		require.NoDirExists(t, filepath.Join("..", "..", "share", "switches"), "share/switches is there, its installer-linux.conf isn't")
-		t.Logf("no share/switches/testdata/installer-linux.conf yet; not compared")
-		return
-	}
+	const unset = "[file-reception]\n  ## Receive files pushed by the server, enabled by default\n  # enabled = true\n"
+	require.Equal(t, 1, strings.Count(conf, unset), "the installer writes file-reception now: compare it with the fixture")
+	return strings.Replace(conf, unset, strings.Replace(unset, "# enabled = true", "enabled = "+enabled, 1), 1)
+}
+
+// compareInstallerFixture checks a config against a fixture of share/switches, without what depends on the
+// deposit and the host. Everything else must be equal, line by line.
+func compareInstallerFixture(t *testing.T, name, conf string) {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "share", "switches", "testdata", name))
+	require.NoError(t, err, "share/switches' fixture is missing")
 	norm := func(s string) string {
-		s = regexp.MustCompile(`(?m)^(\s*)(auth|server|fingerprint|id|name|#name)\s*=.*$`).ReplaceAllString(s, "$1$2 = X")
-		return strings.ReplaceAll(s, server, "X")
+		return confHostRe.ReplaceAllString(confValueRe.ReplaceAllString(s, "${1}X"), "")
 	}
-	assert.Equal(t, norm(string(fixture)), norm(conf), "the installer's rport.conf matches share/switches/testdata/installer-linux.conf")
+	assert.Equal(t, norm(string(fixture)), norm(conf), "the installer's rport.conf is share/switches/testdata/"+name)
 }
 
 const procyDest = "/usr/local/bin/procy"
