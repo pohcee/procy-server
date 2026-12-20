@@ -347,6 +347,11 @@ func (al *APIListener) doorClient(ctx context.Context, id string) *clientdata.Cl
 	return c
 }
 
+// tunnelCounter is a tunnel activity store that counts one tunnel's connections itself (SQLite).
+type tunnelCounter interface {
+	TunnelCounts(ctx context.Context, tunnelID string, since time.Time) (tunnelactivity.Counts, error)
+}
+
 // doorTodayPages bounds the activity read for one door's counts.
 const doorTodayPages = 20
 
@@ -356,6 +361,15 @@ func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 		return t
 	}
 	now := time.Now().UTC()
+	if counter, ok := al.tunnelActivity.(tunnelCounter); ok {
+		c, err := counter.TunnelCounts(ctx, d.ID, now.Truncate(24*time.Hour))
+		if err != nil {
+			al.Errorf("door %s: today's activity: %v", d.ID, err)
+			return t
+		}
+		return doorToday(c)
+	}
+	// a store without counts (Postgres, phase 3b): add up the day's pages
 	f := tunnelactivity.Filter{ClientID: d.EntryClientID, TunnelID: d.ID, Since: now.Truncate(24 * time.Hour), Limit: 500}
 	for range doorTodayPages {
 		page, total, err := al.tunnelActivity.List(ctx, f)
