@@ -114,13 +114,15 @@ exit device `pacs-gateway` that runs on the target machine.
 Open **Local doors** and choose **New door**. Enter:
 
 * **Name**: 1 to 100 characters.
-* **Entry device** and the **address it listens on**: one of the device's own IP addresses and a free port, for example
-  `192.0.2.20:11112`. Names aren't accepted here.
+* **Entry device**, **address** and **port**: one of the device's own IP addresses and a free port, for example
+  `192.0.2.20` and `11112`. Names aren't accepted here.
 * **Allowed sources**: at least one address or network, for example `192.0.2.31` or `192.0.2.0/28`. For a door that
   listens on `127.0.0.1`, use `127.0.0.1`. Networks wider than `/8` (IPv4) or `/32` (IPv6) are refused.
-* **Exit device** and **target**: for example `127.0.0.1:11112`. A host name is allowed; the exit device looks it up.
+* **Exit device**, **target** and **port**: for example `127.0.0.1` and `11112`. A host name is allowed as the target;
+  the exit device looks it up.
 
-Write IPv6 addresses in brackets: `[2001:db8::20]:11112`.
+In `rport.conf` and the API, the address and the port are one value, with IPv6 addresses in brackets:
+`[2001:db8::20]:11112`.
 
 Procy then shows the lines for each device's `rport.conf`. You can also do this [through the API](#api).
 
@@ -144,8 +146,9 @@ On Windows, in PowerShell as Administrator:
 It prints one line that starts with `SHA256:`. The **exit** device's key belongs in the **entry** device's file
 (`exit_key`), and the **entry** device's key in the **exit** device's file (`entry_keys`).
 
-If the lines show `SHA256:…` instead of a key, Procy doesn't know that key yet. Put the printed one there. The client
-doesn't start with the placeholder.
+If every line starts with `#` and the key is `SHA256:…`, Procy doesn't know the other device's key yet. Put the printed
+key there and remove the first `#` of each line, or connect the other device once with a client of 0.33.0 or later and
+copy the lines again.
 
 ### 4. Add the lines on each device
 
@@ -184,12 +187,12 @@ On the **exit** device:
 Procy shows the part that starts with `[[doors.entry]]` or `[[doors.exit]]`. Add the `[doors]` part above it yourself.
 
 {{< hint type=caution >}}
-**A mistake here keeps the client from starting**, and the device then stays offline until you correct the file on the
-device. Make sure that you can reach it without Procy. Two common mistakes:
+**`[doors]` may appear only once in the file.** With a second one, the client can't read the file and doesn't start, and
+the device stays offline until you correct the file on the device. Make sure that you can reach it without Procy. Put the
+lines of further doors below the first ones.
 
-* **`[doors]` twice.** It may appear once per file. Put the lines of further doors below the first ones.
-* **Two `[[doors.exit]]` with the same target.** When several entry devices lead to one target, use one `[[doors.exit]]`
-  with all keys: `entry_keys = ['SHA256:…', 'SHA256:…']`.
+A wrong value in the `[doors]` part doesn't stop the client. It then runs without any doors, and the door's status and the
+client's log name the mistake.
 {{< /hint >}}
 
 ### 5. Let the entry device listen
@@ -254,9 +257,13 @@ The first one that applies is shown, with a detail that names the device or sett
 | `entry_offline`, `exit_offline` | The device isn't connected to Procy. See [the client doesn't start](#the-client-doesnt-start). |
 | `entry_needs_update`, `exit_needs_update` | Update the client on that device to 0.33.0 or later. |
 | `entry_no_key`, `exit_no_key` | The client can't use its `device.key`. Its log says why, for example that other users can read the file. |
-| `entry_not_configured`, `exit_not_configured` | That device's `rport.conf` doesn't match. Correct the setting in the detail, then restart the client. |
+| `entry_not_configured`, `exit_not_configured` | That device's `rport.conf` doesn't match, or has a wrong value. Correct it, then restart the client. |
 | `address_in_use` | Another program on the entry device uses the port. Stop it or choose another port. See below. |
 | `error` | The entry device can't listen. The detail says why. See below. |
+
+`listening` with a detail: `sources` on the entry device lets fewer machines in than the door does.
+
+In a detail, settings are counted from 0: `doors.exit[1]` is the second `[[doors.exit]]`.
 
 After you free a port that was in use, the client tries again within 5 minutes, or at once when you turn the door off
 and on in Procy.
@@ -269,7 +276,7 @@ Details of `error`:
 
 ### The client doesn't start
 
-The client names the wrong setting, counting from 0: `doors.exit[1]` is the second `[[doors.exit]]`.
+The client can't read its `rport.conf`, for example because `[doors]` appears twice. It names the line or the setting.
 
 On Linux with systemd:
 
@@ -288,14 +295,16 @@ If it keeps running, the file is correct: stop it with Ctrl+C and run `Start-Ser
 ## When a connection fails
 
 The LAN machine only sees that the connection is closed or refused. The reason is in
-[tunnel activity](/docs/remote-access/tunnel-activity/) and in the logs of both clients.
+[tunnel activity](/docs/remote-access/tunnel-activity/), in words, and in the logs of both clients. The API returns the
+values in this table.
 
 | What the LAN machine sees | Reason in tunnel activity | What happened |
 | --- | --- | --- |
 | Connection refused | no entry | The entry device isn't connected to Procy, or the door is off or not set up. |
 | Connection closed | `source not allowed` | The address isn't an allowed source. These appear within about a minute, grouped. |
 | Connection closed | `exit_offline` | The exit device isn't connected. |
-| Connection closed | `exit_needs_update` | The exit device's client is too old, has doors off, or can't use its key. The door's status says which. |
+| Connection closed | `exit_needs_update` | The exit device's client is too old. Update it to 0.33.0 or later. |
+| Connection closed | `exit_not_ready` | The exit device has doors off, or can't use its key. The door's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
 | Connection closed | `wrong_key` | `exit_key` on the entry device isn't the key of the exit device. |
 | Connection closed | `not_configured` | The exit device has no `[[doors.exit]]` with this target and the entry device's key. |
@@ -303,7 +312,7 @@ The LAN machine only sees that the connection is closed or refused. The reason i
 | Connection closed | `the organization's transfer limit` | The organization reached its [transfer cap](/docs/hosted/billing-and-usage/). |
 
 **The status is `listening`, but a machine is refused:** its address must be allowed in Procy **and** in `sources` on the
-entry device. The status doesn't show a difference between the two lists.
+entry device. The status names the difference when `sources` is the narrower list.
 
 ## Change, turn off or delete a door
 
@@ -312,6 +321,7 @@ entry device. The status doesn't show a difference between the two lists.
 * **Removing an allowed source** in Procy also takes effect without a restart, and ends that source's connections.
 * **Adding an allowed source:** change it in Procy, copy the new `sources` line to the entry device and restart its
   client. If the entry device has no `sources` line, Procy's list alone applies.
+* **Moving a device to another organization** isn't possible while a door uses it. Delete its doors first.
 * **Changing an address or the target:** change it in Procy and on the devices, then restart the clients.
 
 Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes its
