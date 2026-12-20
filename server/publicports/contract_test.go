@@ -1,13 +1,10 @@
 package publicports
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/pohcee/procy-server/share/models"
 )
 
 func TestParseMode(t *testing.T) {
@@ -36,14 +33,9 @@ func TestRefusalError(t *testing.T) {
 	assert.Equal(t, MsgOff, r.Error())
 }
 
-// Until task A1, nothing is refused: every path behaves as before.
-func TestContractAllowsEverything(t *testing.T) {
-	assert.Nil(t, Check(Off, models.Remote{}))
-	assert.Equal(t, "", Why(Off, nil))
-	p := NewPolicy(nil, Open, nil)
+func TestNilPolicy(t *testing.T) {
+	var p *Policy
 	assert.Equal(t, Open, p.Max())
-	m, err := p.Effective(context.Background(), "t")
-	require.NoError(t, err)
-	assert.Equal(t, Open, m)
 	p.Forget("")
+	assert.Equal(t, List, NewPolicy(nil, List, nil).Max())
 }
