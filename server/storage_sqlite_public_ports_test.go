@@ -11,7 +11,7 @@ import (
 )
 
 // A standalone server gives its organization a public ports mode: new_organizations for a clients.db it created,
-// open for one that existed (an update keeps today's behaviour); a row stays as it is.
+// open for one that existed (an update keeps today's behavior); a row stays as it is.
 func TestSQLitePublicPortsOfTheDefaultOrganization(t *testing.T) {
 	modeAfterStart := func(t *testing.T, config *chconfig.Config) publicports.Mode {
 		t.Helper()

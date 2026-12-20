@@ -283,23 +283,9 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 	}
 
 	if r.Clients == nil || r.StoredTunnels == nil {
-		existed, err := fileExists(set.clients.path)
+		db, err := openSQLiteClients(ctx, config, set.clients, open, &r, l)
 		if err != nil {
 			return nil, nil, err
-		}
-		db, err := open(set.clients)
-		if err != nil {
-			return nil, nil, err
-		}
-		if r.Clients == nil {
-			r.Clients = clients.NewSQLiteStore(db, keepDisconnectedClients(config))
-			openClientData(db, &r, l)
-			if err := openSQLitePublicPorts(ctx, config, db, &r, existed); err != nil {
-				return nil, nil, err
-			}
-		}
-		if r.StoredTunnels == nil {
-			r.StoredTunnels = storedtunnels.NewSQLiteProvider(db)
 		}
 		st.shutdown = append(st.shutdown, db.Close)
 	}
@@ -439,9 +425,34 @@ func openClientData(db *sqlx.DB, r *Repositories, l *logger.Logger) {
 	}
 }
 
+// openSQLiteClients opens clients.db for r's clients, its client data, public ports and stored tunnels, those it
+// hasn't.
+func openSQLiteClients(ctx context.Context, config *chconfig.Config, d sqliteFile, open func(sqliteFile) (*sqlx.DB, error),
+	r *Repositories, l *logger.Logger) (*sqlx.DB, error) {
+	existed, err := fileExists(d.path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := open(d)
+	if err != nil {
+		return nil, err
+	}
+	if r.Clients == nil {
+		r.Clients = clients.NewSQLiteStore(db, keepDisconnectedClients(config))
+		openClientData(db, r, l)
+		if err := openSQLitePublicPorts(ctx, config, db, r, existed); err != nil {
+			return nil, err
+		}
+	}
+	if r.StoredTunnels == nil {
+		r.StoredTunnels = storedtunnels.NewSQLiteProvider(db)
+	}
+	return db, nil
+}
+
 // openSQLitePublicPorts gives r the public ports setting in clients.db (db), and the default organization its row
 // unless it has one: [public_ports] new_organizations when this start created clients.db, else open (a server that
-// existed keeps today's behaviour).
+// existed keeps today's behavior).
 func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sqlx.DB, r *Repositories, existed bool) error {
 	if r.PublicPorts != nil {
 		return nil

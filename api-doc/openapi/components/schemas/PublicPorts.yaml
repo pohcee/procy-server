@@ -1,0 +1,29 @@
+type: object
+description: The organization's public ports setting
+properties:
+  mode:
+    type: string
+    enum: [off, list, open]
+    description: >-
+      The organization's choice. `off`: no public ports (connect with `procy forward`); `list`: public ports only with
+      an IP list (at most /8 for IPv4, /32 for IPv6); `open`: public ports as before. An organization without a stored
+      choice reads as `open`.
+  effective:
+    type: string
+    enum: [off, list, open]
+    description: The mode in force, `mode` capped by `max`
+  max:
+    type: string
+    enum: [off, list, open]
+    description: The most this server allows (`[public_ports] max`)
+  choices:
+    type: array
+    items: {type: string, enum: [off, list, open]}
+    description: The modes the organization may choose, up to `max`
+  updated_at:
+    type: string
+    format: date-time
+    nullable: true
+  updated_by:
+    type: string
+    description: The user who last changed it; empty for a migration or a new organization

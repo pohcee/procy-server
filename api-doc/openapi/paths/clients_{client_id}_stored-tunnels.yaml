@@ -109,6 +109,12 @@ post:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The organization's public ports setting refuses the tunnel (ERR_CODE_PUBLIC_PORTS_OFF; with `list`, 400 ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED or ERR_CODE_PUBLIC_PORTS_LIST_TOO_WIDE)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
     '401':
       description: Unauthorized
       content:

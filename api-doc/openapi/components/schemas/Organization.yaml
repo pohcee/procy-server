@@ -31,3 +31,11 @@ properties:
   require_oidc:
     type: boolean
     description: The organization's members sign in through OIDC ("Sign in with Google") only
+  public_ports:
+    type: object
+    description: >-
+      The organization's public ports setting; absent on a server that doesn't keep it. `effective` is `mode` capped
+      by the server's `[public_ports] max`.
+    properties:
+      mode: {type: string, enum: [off, list, open]}
+      effective: {type: string, enum: [off, list, open]}

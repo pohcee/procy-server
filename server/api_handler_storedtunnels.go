@@ -59,6 +59,11 @@ func (al *APIListener) handlePostStoredTunnels(w http.ResponseWriter, req *http.
 		return
 	}
 
+	if err := al.checkStoredTunnelPublicPorts(ctx, storedTunnel); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+
 	result, err := al.storedTunnels.Create(ctx, client.GetID(), storedTunnel)
 	if err != nil {
 		al.jsonError(w, err)
@@ -117,6 +122,11 @@ func (al *APIListener) handlePutStoredTunnel(w http.ResponseWriter, req *http.Re
 		return
 	}
 	storedTunnel.ID = tunnelID
+
+	if err := al.checkStoredTunnelPublicPorts(ctx, storedTunnel); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 
 	result, err := al.storedTunnels.Update(ctx, client.GetID(), storedTunnel)
 	if err != nil {

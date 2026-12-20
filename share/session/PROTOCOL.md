@@ -335,6 +335,16 @@ existing tunnel is returned and before anything listens; refusals are API errors
 couldn't be read). A device's connect never fails because of public ports: a refused own remote or kept tunnel is
 skipped and logged. The client is sent nothing new.
 
+The setting's API (stream B): `GET /organization/public-ports` (every member) answers
+`{"data":{"mode","effective","max","choices","updated_at","updated_by"}}`; `GET /organization/public-ports/impact?mode=`
+(administrators) answers `{"data":{"mode","tunnels","stored","devices","openers","etag"}}`; `PUT
+/organization/public-ports` (administrators) takes `{"mode","confirm"}`. Lowering the effective mode with a non-empty
+impact needs `confirm` equal to the impact's `etag`; otherwise 409
+`{"errors":[{"code":"ERR_CODE_PUBLIC_PORTS_CONFIRM",…}],"meta":{"impact":{…}}}` (the impact at top-level
+`meta.impact`). Lowering while nodes are updating is 409 `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`; a mode above
+`max` is 400 `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX`. The answer adds `closed` (the tunnels closed at once). The operator
+organizations API (list and detail) has `public_ports: {"mode","effective"}`.
+
 ## Notes against the plan
 
 Where the plan's interfaces didn't match the code, this file follows the code:
@@ -364,3 +374,15 @@ Where the plan's interfaces didn't match the code, this file follows the code:
   refusals `Refused*`, the `Why*` constants, `publicports.Modes`, and the kinds `refuseStream`, `refuseTunnel`,
   `refuseSession` of `refuseFor`. `ParseMode`, `Rank`, `Min`, `Forget` and `Max` are built; `Check`, `Why`,
   `Effective`, `checkPorts` and `refuseFor` allow everything until tasks A1, A2 and C2.
+- Step 2, stream B: there is no `rport_create_tenant`; an `AFTER INSERT` trigger on `tenants` gives every new
+  organization its `public_ports` row, `open` unless the creating transaction set `rport.public_ports_new`
+  (`pgserver.SetNewPublicPorts`, used by the operator console, signup and `rportd tenant add` with
+  `[public_ports] new_organizations`). Older nodes and the importer therefore make `open` organizations. Migration
+  2050 stores `open` for every existing organization. The Postgres store is `server/storage/postgres/publicports`
+  (sqlx is kept out of `server/publicports`); the openers reader is `server/storage/postgres/portuse`. A device
+  process reads the setting through `device_public_ports(text)` and ships openers through `ingest_port_openers(jsonb)`
+  (`postgres.PublicPortsDeviceFunctions`, granted by `rportd migrate --grant-device-to`); without the grant it reads
+  every organization as `open` and warns once. Lowering is refused while `NodesUpdating`: a live node runs a release
+  older than this node's, or a device role lacks the grant. SQLite keeps the setting in `clients.db` (008) and the
+  openers in `tunnel_activity.db` (004); a new `clients.db` gives the default organization
+  `[public_ports] new_organizations`, an existing one `open`.
