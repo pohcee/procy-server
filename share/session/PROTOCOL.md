@@ -153,6 +153,11 @@ raw bytes of the channel as the server relays them.
 {"type":"end","code":"signed_out","message":"…"}
 ```
 
+A plain stream (mode `server`) can't be half-closed: the server passes the device's end on as `eof`, but ignores
+procy's. So `procy` doesn't send `eof` there: when its side ends writing, it closes the websocket (close 1000),
+ending both directions as a port tunnel does. The server ends the stream and its activity record when the websocket
+closes, in every mode.
+
 In mode `device`, `procy` runs `session.Dial` over the binary frames with `PeerKey` = the answer's `device_key`,
 which must equal the preflight's when that had one.
 
