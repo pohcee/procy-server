@@ -28,6 +28,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 
+	clientdoors "github.com/pohcee/procy-server/client/doors"
 	"github.com/pohcee/procy-server/client/monitoring"
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/client/updates"
@@ -127,6 +128,10 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
 	client.loadDeviceKey()
+	if config.Doors.Enabled && client.deviceKey.Fingerprint() == "" {
+		client.Errorf("Local doors are off: this device's key %s can't be used. Each door's other site pins this "+
+			"key, so rport never makes a new one by itself.", DeviceKeyPath(config.Client.DataDir))
+	}
 	return client, nil
 }
 
@@ -922,6 +927,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		ClientConfiguration:    c.configHolder.Config,
 	}
 	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
+	connReq.DoorsVersion = clientdoors.Reported(c.configHolder.Doors, connReq.ConnectVersion)
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

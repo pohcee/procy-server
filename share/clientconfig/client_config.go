@@ -1,13 +1,17 @@
 package clientconfig
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"time"
 
+	"github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 type Config struct {
@@ -142,4 +146,59 @@ type DoorEntry struct {
 type DoorExit struct {
 	Target    string   `json:"target" mapstructure:"target"`
 	EntryKeys []string `json:"entry_keys" mapstructure:"entry_keys"` // SHA256:… of the entries' device keys
+}
+
+// Validate checks every entry, also when doors are off, and names the first wrong setting
+// (doors.entry[1].listen: …). A listen address must be an IP; a target may be a name. Two entries can't listen on
+// one address, and two exit entries can't have one target (their keys go into one entry), compared after
+// normalization.
+func (c DoorsConfig) Validate() error {
+	listens := map[string]int{}
+	for i, e := range c.Entry {
+		at := func(field string, err error) error { return fmt.Errorf("doors.entry[%d].%s: %w", i, field, err) }
+		listen, err := doors.ParseAddress(e.Listen)
+		if err != nil {
+			return at("listen", err)
+		}
+		if _, isIP := listen.IP(); !isIP {
+			return at("listen", fmt.Errorf("%q: the address to listen on must be an IP address", e.Listen))
+		}
+		if j, ok := listens[listen.String()]; ok {
+			return at("listen", fmt.Errorf("%s is already the address of doors.entry[%d]", listen, j))
+		}
+		listens[listen.String()] = i
+		if _, err := doors.ParseAddress(e.Target); err != nil {
+			return at("target", err)
+		}
+		if _, err := session.ParseFingerprint(e.ExitKey); err != nil {
+			return at("exit_key", fmt.Errorf("%w; print it on the exit with rport --print-device-key", err))
+		}
+		if e.Sources != nil {
+			if _, err := doors.ParseSources(e.Sources); err != nil {
+				return at("sources", err)
+			}
+		}
+	}
+	targets := map[string]int{}
+	for i, e := range c.Exit {
+		at := func(field string, err error) error { return fmt.Errorf("doors.exit[%d].%s: %w", i, field, err) }
+		target, err := doors.ParseAddress(e.Target)
+		if err != nil {
+			return at("target", err)
+		}
+		if j, ok := targets[target.String()]; ok {
+			return at("target", fmt.Errorf("%s is already the target of doors.exit[%d]: put the keys of both into one entry",
+				target, j))
+		}
+		targets[target.String()] = i
+		if len(e.EntryKeys) == 0 {
+			return at("entry_keys", errors.New("at least one entry key is needed"))
+		}
+		for _, k := range e.EntryKeys {
+			if _, err := session.ParseFingerprint(k); err != nil {
+				return at("entry_keys", err)
+			}
+		}
+	}
+	return nil
 }
