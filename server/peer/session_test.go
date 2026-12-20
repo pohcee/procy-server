@@ -133,11 +133,12 @@ func TestPeerSessionEnds(t *testing.T) {
 		require.NoError(t, err)
 		defer s.Close()
 		d = <-ends
-		d.Close()
+		_ = d.Close()
 		done := make(chan error, 1)
 		go func() { _, err := io.ReadAll(s); done <- err }()
 		select {
-		case <-done:
+		case err := <-done:
+			assert.NoError(t, err, "a clean end")
 		case <-time.After(time.Second):
 			t.Fatal("the api process's end didn't end")
 		}

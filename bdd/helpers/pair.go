@@ -22,7 +22,7 @@ import (
 )
 
 // AdminPassword is the API password of the admin user of a Pair.
-const AdminPassword = "bdd-admin-password"
+const AdminPassword = "bdd-admin-password" //nolint:gosec // a test server's password
 
 const pairClientAuth = "bddClient:bdd-client-password"
 
