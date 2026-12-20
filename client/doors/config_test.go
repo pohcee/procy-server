@@ -68,7 +68,7 @@ func TestDoorsConfigExample(t *testing.T) {
 	require.NotEmpty(t, doorsPart, "no #[doors] section in rport.example.conf")
 	doorsPart = []byte(strings.ReplaceAll(string(doorsPart), "SHA256:…", keyA))
 	path := filepath.Join(t.TempDir(), "rport.conf")
-	require.NoError(t, os.WriteFile(path, doorsPart, 0o600))
+	require.NoError(t, os.WriteFile(path, doorsPart, 0o600)) // #nosec G703 -- the test's own temporary file
 	conf, err := cli.DecodeConfig(path, nil, false)
 	require.NoError(t, err, string(doorsPart))
 	assert.Len(t, conf.Doors.Entry, 1)

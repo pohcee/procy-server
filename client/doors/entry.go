@@ -17,10 +17,6 @@ import (
 	"github.com/pohcee/procy-server/share/session"
 )
 
-// CodeSetupFailed is the entry's result when the session to the exit couldn't be set up for another reason than a
-// refusal with a code (the TLS handshake failed, or the channel ended).
-const CodeSetupFailed = "setup_failed"
-
 // activeDoor is a definition from the server that matches this client's config.
 type activeDoor struct {
 	doors.Definition
@@ -199,7 +195,7 @@ func (l *listener) handle(lan net.Conn) {
 		if errors.As(err, &refused) {
 			res.Code = refused.Code
 		} else {
-			res.Code = CodeSetupFailed
+			res.Code = doors.CodeSetupFailed
 		}
 		l.m.log.Errorf("Local door %s: the connection from %s to %s failed: %v", door.ID, src, l.conf.target, err)
 	}

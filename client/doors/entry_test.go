@@ -448,7 +448,7 @@ func TestWrongClockEntry(t *testing.T) {
 			return
 		}
 		ok := []byte(`{"ok":true}`)
-		_, _ = tc.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(ok))), ok...))
+		_, _ = tc.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(ok))), ok...)) // #nosec G115 -- a short constant
 		_, _ = io.Copy(tc, tc)
 	}
 	e.start(t)
@@ -466,5 +466,5 @@ func TestWrongClockEntry(t *testing.T) {
 
 func netipAddr(t *testing.T, i int) netip.Addr {
 	t.Helper()
-	return netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i % 256)})
+	return netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i % 256)}) // #nosec G115 -- i < 65536
 }
