@@ -90,7 +90,7 @@ type Client struct {
 	// before that, which accept everything.
 	Refuses []string `json:"refuses,omitempty"`
 	// DoorsVersion is what the client said at connect about doors (chshare.ConnectionRequest.DoorsVersion); 0 for
-	// clients before that. Copied at connect by stream C (task C1 of step 3).
+	// clients before that and after a reconnect with one. Use DoorsConnection to decide whether to send doors.
 	DoorsVersion int `json:"doors_version,omitempty"`
 
 	Connection   ssh.Conn        `json:"-"`
@@ -350,6 +350,16 @@ func (c *Client) GetConnectionWithCapability() (conn ssh.Conn, version int, devi
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.Connection, c.ConnectVersion, c.DeviceKey
+}
+
+// DoorsConnection is the client's connection and whether the client said on that very connection that it takes
+// doors: DoorsVersion >= 1, ConnectVersion >= 1 and a DeviceKey (share/doors PROTOCOL.md). Only then may anything of
+// doors (put_doors, a procy-door-exit channel) be sent on it: a client before step 1 reads any channel's data as an
+// address.
+func (c *Client) DoorsConnection() (conn ssh.Conn, ok bool) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.DoorsVersion >= 1 && c.ConnectVersion >= 1 && c.DeviceKey != ""
 }
 
 // RefusesServer is whether the client refuses connections that the server makes itself ([connections]
@@ -833,6 +843,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.ClientConfiguration = req.ClientConfiguration
 	client.ConnectVersion = req.ConnectVersion
 	client.DeviceKey = req.DeviceKey
+	client.DoorsVersion = req.DoorsVersion
 	client.Refuses = req.Refuses
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost
