@@ -25,13 +25,13 @@ import (
 	"github.com/pohcee/procy-server/share/test"
 )
 
-// memPublicPorts is a publicports.Store in memory.
-type memPublicPorts struct {
+// memTenantPublicPorts is a publicports.Store in memory, one setting per tenant.
+type memTenantPublicPorts struct {
 	mu    sync.Mutex
 	modes map[tenant.ID]publicports.Mode
 }
 
-func (m *memPublicPorts) Get(ctx context.Context) (publicports.Setting, bool, error) {
+func (m *memTenantPublicPorts) Get(ctx context.Context) (publicports.Setting, bool, error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
 		return publicports.Setting{}, false, err
@@ -42,7 +42,7 @@ func (m *memPublicPorts) Get(ctx context.Context) (publicports.Setting, bool, er
 	return publicports.Setting{Mode: mode}, ok, nil
 }
 
-func (m *memPublicPorts) Set(ctx context.Context, mode publicports.Mode, by string) (publicports.Setting, error) {
+func (m *memTenantPublicPorts) Set(ctx context.Context, mode publicports.Mode, by string) (publicports.Setting, error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
 		return publicports.Setting{}, err
@@ -53,7 +53,7 @@ func (m *memPublicPorts) Set(ctx context.Context, mode publicports.Mode, by stri
 	return publicports.Setting{Mode: mode, UpdatedBy: by}, nil
 }
 
-func (m *memPublicPorts) Init(_ context.Context, tid tenant.ID, mode publicports.Mode) error {
+func (m *memTenantPublicPorts) Init(_ context.Context, tid tenant.ID, mode publicports.Mode) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.modes[tid]; !ok {
@@ -86,7 +86,7 @@ func TestSetupPublicPortsStandalone(t *testing.T) {
 	require.NoError(t, err)
 	s := &Server{Logger: testLog, clientService: cs, cluster: cluster.Standalone{}, auditLog: al}
 
-	store := &memPublicPorts{modes: map[tenant.ID]publicports.Mode{tenant.Default: publicports.Open}}
+	store := &memTenantPublicPorts{modes: map[tenant.ID]publicports.Mode{tenant.Default: publicports.Open}}
 	s.setupPublicPorts(store, publicports.Open)
 	require.NotNil(t, s.publicPorts)
 	assert.Nil(t, s.publicPortsWatcher, "standalone: no change feed")
@@ -120,7 +120,7 @@ func TestSetupPublicPortsInACluster(t *testing.T) {
 	cs := clients.NewClientService(&clienttunnel.InternalTunnelProxyConfig{}, ports.NewPortDistributor(mapset.NewSet()),
 		clients.NewClientRepository(nil, &keep, testLog), testLog, nil)
 	s := &Server{Logger: testLog, clientService: cs, cluster: &fakeCluster{}}
-	s.setupPublicPorts(&memPublicPorts{modes: map[tenant.ID]publicports.Mode{}}, publicports.List)
+	s.setupPublicPorts(&memTenantPublicPorts{modes: map[tenant.ID]publicports.Mode{}}, publicports.List)
 	require.NotNil(t, s.publicPortsWatcher)
 	assert.Equal(t, publicports.List, s.publicPorts.Policy().Max())
 

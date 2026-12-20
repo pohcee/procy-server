@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
+	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -178,6 +179,8 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 	opts.Repositories.TunnelActivityWriter = device.TunnelActivity{Outbox: ob}
 	// public-port use too (ingest_port_use, granted apart in the same way)
 	opts.Repositories.PortUseWriter = device.PortUse{Outbox: ob}
+	// the organizations' public ports setting, through device_public_ports (open while it isn't granted)
+	opts.Repositories.PublicPorts = &pgpublicports.DeviceStore{DB: db, Log: log}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {
 			log.Infof("warning: tunnel activity waits in the outbox: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> (%v)",

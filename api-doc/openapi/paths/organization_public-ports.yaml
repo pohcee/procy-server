@@ -1,0 +1,103 @@
+get:
+  tags:
+    - Users
+  summary: The organization's public ports setting (every member)
+  operationId: OrganizationPublicPortsGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/PublicPorts.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Users
+  summary: Change the organization's public ports setting (administrators)
+  description: >-
+    Raising the setting takes effect at once. Lowering it (to a lower effective mode) closes the open tunnels the new
+    mode refuses, so it needs `confirm`: the `etag` of the impact list
+    (GET /organization/public-ports/impact). Without it, or when the list changed since, the answer is 409
+    `ERR_CODE_PUBLIC_PORTS_CONFIRM` with the current list in `meta.impact`. When nothing would be refused no
+    confirmation is needed. While the server's nodes are being updated, lowering is refused with 409
+    `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`. Each change and each tunnel it closes is in the audit log.
+  operationId: OrganizationPublicPortsPut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [mode]
+          properties:
+            mode:
+              type: string
+              enum: [off, list, open]
+            confirm:
+              type: string
+              description: The impact list's etag
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                allOf:
+                  - $ref: ../components/schemas/PublicPorts.yaml
+                  - type: object
+                    properties:
+                      closed:
+                        type: array
+                        description: The tunnels the change closed
+                        items:
+                          type: object
+                          properties:
+                            client_id: {type: string}
+                            client_name: {type: string}
+                            tunnel_id: {type: string}
+                            port: {type: integer}
+                            protocol: {type: string}
+                            acl: {type: string}
+                            why: {type: string}
+                            open_connections: {type: integer}
+    '400':
+      description: An unknown mode, or a mode above the server's maximum (`ERR_CODE_PUBLIC_PORTS_ABOVE_MAX`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `ERR_CODE_PUBLIC_PORTS_CONFIRM` (the impact list is in `meta.impact`) or `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              errors:
+                type: array
+                items:
+                  $ref: ../components/schemas/ErrorPayloadItem.yaml
+              meta:
+                type: object
+                properties:
+                  impact:
+                    $ref: ../components/schemas/PublicPortsImpact.yaml

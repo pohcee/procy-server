@@ -41,6 +41,17 @@ func (o *Operator) Organizations(ctx context.Context) ([]operator.OrganizationDe
 		if err := tx.SelectContext(ctx, &rows, "SELECT * FROM rport_operator_organization_counts($1)", o.cutoff()); err != nil {
 			return err
 		}
+		var modes []struct {
+			Org  string `db:"org"`
+			Mode string `db:"mode"`
+		}
+		if err := tx.SelectContext(ctx, &modes, "SELECT * FROM rport_operator_public_ports()"); err != nil {
+			return err
+		}
+		modeOf := make(map[string][]string, len(modes))
+		for _, m := range modes {
+			modeOf[m.Org] = []string{m.Mode}
+		}
 		byID := make(map[string]int, len(rows))
 		for i, r := range rows {
 			byID[r.Org] = i
@@ -48,6 +59,7 @@ func (o *Operator) Organizations(ctx context.Context) ([]operator.OrganizationDe
 		out = make([]operator.OrganizationDetail, 0, len(orgs))
 		for _, org := range orgs {
 			d := operator.OrganizationDetail{Organization: org}
+			d.PublicPorts = o.publicPorts(modeOf[org.ID])
 			if i, ok := byID[org.ID]; ok {
 				r := rows[i]
 				d.DeviceCount, d.UserCount = r.Devices, r.Users

@@ -96,7 +96,7 @@ func TestFeedTracksEveryCachedTable(t *testing.T) {
 	require.NoError(t, d.Owner.Select(&tables, `SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 		WHERE t.tgname = 'record_change' ORDER BY 1`))
 	assert.Equal(t, []string{"api_sessions", "api_tokens", "client_groups", "client_state", "clients", "clients_auth", "groups",
-		"library_entries", "schedules", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
+		"library_entries", "public_ports", "schedules", "stored_tunnels", "user_groups", "users", "vault_wrapped_keys"}, tables)
 }
 
 func TestFeedAppRoleCannotWriteIt(t *testing.T) {
@@ -204,6 +204,9 @@ func TestFeedRolledBackWritesLeaveNoRows(t *testing.T) {
 func TestFeedRetention(t *testing.T) {
 	d := pgtest.New(t, "a")
 	ctx := context.Background()
+	// the rows of making tenant a (its public ports setting) are pruned with the users'
+	var setup int64
+	require.NoError(t, d.Owner.Get(&setup, "SELECT count(*) FROM changes"))
 	head, err := changefeed.Head(ctx, d.App)
 	require.NoError(t, err)
 	exec(t, d.App, "a", "INSERT INTO users (tenant_id, username) VALUES ('a', 'u1')")
@@ -221,9 +224,9 @@ func TestFeedRetention(t *testing.T) {
 		n, err := changefeed.Prune(ctx, d.App, 0)
 		require.NoError(t, err)
 		removed += n
-		return removed >= 2
+		return removed >= 2+setup
 	}, 10*time.Second, 20*time.Millisecond)
-	assert.EqualValues(t, 2, removed)
+	assert.EqualValues(t, 2+setup, removed)
 
 	_, _, err = changefeed.Read(ctx, d.App, head, 10)
 	assert.ErrorIs(t, err, changefeed.ErrTooFarBehind, "a reader before the pruned rows missed them")

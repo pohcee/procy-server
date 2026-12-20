@@ -60,13 +60,18 @@ func (w *PortUseIngest) Write(ctx context.Context, items []portuse.Item) error {
 	if err != nil {
 		return err
 	}
+	return w.ship(ctx, outbox.KindPortUse, obItems)
+}
+
+// ship sends obItems of kind through its ingest function, in batches.
+func (w *PortUseIngest) ship(ctx context.Context, kind outbox.Kind, obItems []outbox.Item) error {
 	sink := Sink{DB: w.DB}
 	for len(obItems) > 0 {
 		n := min(len(obItems), tunnelIngestBatch)
-		statuses, err := sink.Ship(ctx, outbox.KindPortUse, obItems[:n])
+		statuses, err := sink.Ship(ctx, kind, obItems[:n])
 		if errors.Is(err, outbox.ErrUnavailable) {
 			if w.warned.CompareAndSwap(false, true) && w.Log != nil {
-				w.Log.Infof("warning: port use is not stored: %v", err)
+				w.Log.Infof("warning: %s is not stored: %v", kind, err)
 			}
 			return nil
 		}
@@ -76,10 +81,46 @@ func (w *PortUseIngest) Write(ctx context.Context, items []portuse.Item) error {
 		w.warned.Store(false)
 		for _, st := range statuses {
 			if strings.HasPrefix(st.Outcome, "rejected") && w.Log != nil {
-				w.Log.Errorf("port use: item %q %s", st.Key, st.Outcome)
+				w.Log.Errorf("%s: item %q %s", kind, st.Key, st.Outcome)
 			}
 		}
 		obItems = obItems[n:]
 	}
 	return nil
+}
+
+var (
+	_ portuse.OpenerWriter = PortUse{}
+	_ portuse.OpenerWriter = (*PortUseIngest)(nil)
+)
+
+func openerItems(items []portuse.OpenerItem) ([]outbox.Item, error) {
+	out := make([]outbox.Item, 0, len(items))
+	for _, it := range items {
+		p, err := it.Payload()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, outbox.Item{Kind: outbox.KindPortOpener, Tenant: it.Tenant, Key: it.Key, Payload: p})
+	}
+	return out, nil
+}
+
+// WriteOpeners adds who opened public ports to the outbox (kind "port_opener", shipped through
+// ingest_port_openers).
+func (w PortUse) WriteOpeners(ctx context.Context, items []portuse.OpenerItem) error {
+	obItems, err := openerItems(items)
+	if err != nil {
+		return err
+	}
+	return w.Outbox.AddAll(ctx, obItems)
+}
+
+// WriteOpeners ships who opened public ports through ingest_port_openers, as Write does port use.
+func (w *PortUseIngest) WriteOpeners(ctx context.Context, items []portuse.OpenerItem) error {
+	obItems, err := openerItems(items)
+	if err != nil {
+		return err
+	}
+	return w.ship(ctx, outbox.KindPortOpener, obItems)
 }

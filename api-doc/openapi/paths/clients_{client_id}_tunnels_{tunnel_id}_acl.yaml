@@ -32,7 +32,15 @@ put:
     '204':
       description: tunnel ACL updated
     '400':
-      description: invalid parameters
+      description: >-
+        invalid parameters, or an ACL the organization's public ports setting refuses
+        (ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED, ERR_CODE_PUBLIC_PORTS_LIST_TOO_WIDE)
+      content:
+        'application/json':
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: The organization's public ports setting is `off` (ERR_CODE_PUBLIC_PORTS_OFF)
       content:
         'application/json':
           schema:
