@@ -97,9 +97,14 @@ type closingDispatcher struct {
 	mu     sync.Mutex
 	closed []string
 	aclErr error
+	// wait, if set, runs before a tunnel is closed
+	wait func(tunnelID string)
 }
 
 func (d *closingDispatcher) CloseTunnel(_ context.Context, clientID, tunnelID string, _ bool) error {
+	if d.wait != nil {
+		d.wait(tunnelID)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closed = append(d.closed, clientID+"/"+tunnelID)
@@ -385,4 +390,45 @@ func TestPublicPortsStoredTunnelCodes(t *testing.T) {
 	w = f.do(t, "admin", http.MethodGet, "/organization/public-ports/impact?mode=off", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"stored":[{"client_id":"c1"`)
+}
+
+// A node that doesn't answer for its tunnel doesn't hold up the tunnels on the others.
+func TestPublicPortsClosesTheOthersWhileOneWaits(t *testing.T) {
+	f := newPublicPortsFixture(t, &memPublicPorts{}, "", openTunnel("t1", "20001", nil), openTunnel("t2", "20002", nil), openTunnel("t3", "20003", nil))
+	w := f.do(t, "admin", http.MethodGet, "/organization/public-ports/impact?mode=off", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var impact struct {
+		Data publicports.Impact `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &impact))
+	require.Len(t, impact.Data.Tunnels, 3)
+
+	var others sync.WaitGroup
+	others.Add(2)
+	stuck := impact.Data.Tunnels[0].TunnelID
+	f.disp.wait = func(id string) {
+		if id != stuck {
+			others.Done()
+			return
+		}
+		over := make(chan struct{})
+		go func() { others.Wait(); close(over) }()
+		select {
+		case <-over:
+		case <-time.After(5 * time.Second):
+			t.Error("the other tunnels wait for the one that doesn't answer")
+		}
+	}
+	w = f.do(t, "admin", http.MethodPut, "/organization/public-ports", `{"mode":"off","confirm":"`+impact.Data.ETag+`"}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out struct {
+		Data struct {
+			Closed []publicports.Closed `json:"closed"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Len(t, out.Data.Closed, 3)
+	for i, c := range out.Data.Closed {
+		assert.Equal(t, impact.Data.Tunnels[i].TunnelID, c.TunnelID, "in the order of the impact")
+	}
 }

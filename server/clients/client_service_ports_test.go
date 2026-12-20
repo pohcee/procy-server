@@ -317,6 +317,25 @@ func TestPortsListConnect(t *testing.T) {
 		env.pool[2]: publicports.ErrCodeListTooWide, env.pool[3]: ""}, refused)
 }
 
+// A device's own remote that is refused doesn't cost it the allowed tunnels of its previous session.
+func TestPortsListReconnectKeepsAllowed(t *testing.T) {
+	now := time.Now()
+	env := newPortsEnv(t, publicports.List, 2)
+	own := remoteOn(t, env.pool[0], "", nil)
+	kept := remoteOn(t, env.pool[1], "192.0.2.0/24", nil)
+	old := &clientdata.Client{ID: "c1", ClientAuthID: "c1-auth", DisconnectedAt: &now, Context: ctxFor(portsOrg),
+		Tunnels: []*clienttunnel.Tunnel{{ID: "1", Remote: *kept}}}
+	require.NoError(t, env.s.repo.Save(ctxFor(portsOrg), old))
+
+	// 0.6.0: before tunnel_allowed, so the kept tunnel isn't asked about
+	c, logs := startOwn(t, env, "c1", "0.6.0", []*models.Remote{own})
+	tunnels := c.GetTunnels()
+	require.Len(t, tunnels, 1)
+	assert.Equal(t, strconv.Itoa(env.pool[1]), tunnels[0].LocalPort)
+	assert.True(t, portFree(env.pool[0]))
+	assert.Contains(t, logs(), "not started: "+publicports.MsgListRequired)
+}
+
 func TestPortsOpenUnchanged(t *testing.T) {
 	env := newPortsEnv(t, publicports.Open, 3)
 	c, logs := startOwn(t, env, "c1", "0.9.14", []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
