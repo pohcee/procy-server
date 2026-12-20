@@ -3,7 +3,7 @@
 # GoReleaser run, and checks them:
 #   goreleaser release --snapshot --clean && bash .github/scripts/test/packages_test.sh
 # - the amd64 packages have /usr/bin/procy (0755 root); an arch without a procy build gets a package without it
-# - upgrading from the released package (PREV_VERSION, default the latest stable tag) keeps a changed
+# - upgrading from the released package (PREV_VERSION, default the latest stable tag, not one of share/'s modules) keeps a changed
 #   /etc/rport/rport.conf and adds /usr/bin/procy; removing the package removes it
 # - lintian and rpmlint run as in the release (the build scripts fail on their errors)
 # Needs docker and network (distribution packages, the released packages from GitHub).
@@ -14,7 +14,7 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
 
-PREV_VERSION=${PREV_VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 --exclude '*-*')}
+PREV_VERSION=${PREV_VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 --exclude '*-*' --exclude 'share/*')}
 REL=https://github.com/pohcee/procy-server/releases/download/$PREV_VERSION
 [ -x "$ROOT/dist/rport_linux_amd64_v1/rport" ] || { echo "no dist/: run goreleaser release --snapshot --clean first"; exit 1; }
 
