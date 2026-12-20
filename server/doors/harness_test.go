@@ -255,9 +255,17 @@ func newKey(t *testing.T) session.Key {
 
 // connect connects a device id of tid with req (DeviceKey filled in when req has ConnectVersion).
 func (h *harness) connect(tid tenant.ID, id string, req chshare.ConnectionRequest) *device {
+	h.t.Helper()
+	return h.connectKey(tid, id, req, newKey(h.t), nil)
+}
+
+// connectKey is connect with the device's key; serve, when set, serves the device's side of the connection instead
+// of the fakes.
+func (h *harness) connectKey(tid tenant.ID, id string, req chshare.ConnectionRequest, key session.Key,
+	serve func(conn ssh.Conn, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request)) *device {
 	t := h.t
 	t.Helper()
-	d := &device{t: t, id: id, key: newKey(t), exits: map[string][]string{}}
+	d := &device{t: t, id: id, key: key, exits: map[string][]string{}}
 	if req.ConnectVersion > 0 {
 		req.DeviceKey = d.key.Fingerprint()
 	}
@@ -303,9 +311,13 @@ func (h *harness) connect(tid tenant.ID, id string, req chshare.ConnectionReques
 	require.NoError(t, err)
 	d.conn = conn
 	t.Cleanup(func() { _ = conn.Close() })
+	<-ready
+	if serve != nil {
+		go serve(conn, chans, reqs)
+		return d
+	}
 	go d.serveRequests(reqs)
 	go d.serveChannels(chans)
-	<-ready
 	return d
 }
 
@@ -571,3 +583,5 @@ func (r *resultFirst) Close() error {
 	}
 	return r.Channel.Close()
 }
+
+func tenantCtx() context.Context { return tenant.WithID(context.Background(), testTenant) }
