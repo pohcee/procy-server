@@ -49,7 +49,6 @@ PROCY_CHANGE=${PROCY_CHANGE:-}
 PROCY_NOTE=""
 PROCY_JSON=${PROCY_JSON:-}
 PAIRING_URL=${PAIRING_URL:-}
-PROCY_INSTALLED=0
 CHANGE=${CHANGE:-"$FROM_VERSION to $TO_VERSION"}
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ULOG="$STAGE/update.log"
@@ -261,15 +260,32 @@ install_new() {
     esac
 }
 
+# put_back <backup> <file>: make the file what the backup is, with its owner and mode, or leave it as it is. A
+# file that is the same is left alone; otherwise a checked copy beside it is renamed over it, so that a full
+# disk never leaves a part of a file.
+put_back() {
+    same_file "$1" "$2" && return 0
+    if [ ! -s "$1" ]; then
+        log "restoring $2 failed: no backup"
+        return 1
+    fi
+    # -p: the backup's owner and mode (busybox cp gives a file it writes to root, and the client's user could
+    # no longer read its config)
+    if { cp -p "$1" "$2.rollback" && same_file "$1" "$2.rollback" && mv -f "$2.rollback" "$2"; } >>"$ULOG" 2>&1; then
+        return 0
+    fi
+    rm -f "$2.rollback"
+    log "restoring $2 failed; it was left as it is"
+    return 1
+}
+
 restore_previous() {
     # A package install may have moved the binary; put the previous one back where it was.
-    cp "$STAGE/previous/rport" "$RPORT_BIN.rollback" && chmod 0755 "$RPORT_BIN.rollback" && mv -f "$RPORT_BIN.rollback" "$RPORT_BIN" ||
-        rm -f "$RPORT_BIN.rollback"
-    # -p: the backup's owner and mode (busybox cp gives a file it overwrites to root, and the client's
-    # user could no longer read its config)
-    cp -p "$STAGE/previous/rport.conf" "$CONFIG_FILE"
+    put_back "$STAGE/previous/rport" "$RPORT_BIN" && chmod 0755 "$RPORT_BIN"
+    # a config that is a link stays one
+    put_back "$STAGE/previous/rport.conf" "$(readlink -f "$CONFIG_FILE" 2>/dev/null || echo "$CONFIG_FILE")"
     if [ -f "$STAGE/previous/rport.service" ]; then
-        cp "$STAGE/previous/rport.service" /etc/systemd/system/rport.service
+        put_back "$STAGE/previous/rport.service" /etc/systemd/system/rport.service
         systemctl daemon-reload
     fi
 }

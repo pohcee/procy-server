@@ -272,11 +272,63 @@ function Restore-ProcyExe
 }
 # END procy helpers
 
+# BEGIN file helpers
+# The checksum of a file, without Get-FileHash: the client's files must not depend on a module being found.
+function Get-Checksum([string]$Path)
+{
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $file = [IO.File]::OpenRead($Path)
+    try
+    {
+        return [BitConverter]::ToString($sha.ComputeHash($file))
+    }
+    finally
+    {
+        $file.Close()
+        $sha.Dispose()
+    }
+}
+
+# Put a checked copy of Source at Dest: copied beside it as Temp, compared, then renamed over it. Dest keeps its
+# access rights. If anything fails, this throws and Dest is what it was.
+function Install-CheckedCopy([string]$Source, [string]$Dest, [string]$Temp)
+{
+    try
+    {
+        Copy-Item -LiteralPath $Source -Destination $Temp -Force -ErrorAction Stop
+        if ((Get-Checksum $Temp) -ne (Get-Checksum $Source))
+        {
+            throw "the copy of $Source is damaged"
+        }
+        if (Test-Path -LiteralPath $Dest)
+        {
+            # not Move-Item -Force: it deletes Dest first, and the new file would have the folder's access rights
+            [IO.File]::Replace($Temp, $Dest, [NullString]::Value, $true)
+        }
+        else
+        {
+            Move-Item -LiteralPath $Temp -Destination $Dest -ErrorAction Stop
+        }
+    }
+    finally
+    {
+        Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue
+    }
+}
+# END file helpers
+
 
 function Write-UpdateLog([string]$Message, [string]$Level = 'Information')
 {
     $line = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') + " $Message"
-    [IO.File]::AppendAllText($ulog, $line + "`r`n", $utf8)
+    try
+    {
+        [IO.File]::AppendAllText($ulog, $line + "`r`n", $utf8)
+    }
+    catch
+    {
+        # a full disk: the update goes on without its log
+    }
     try
     {
         if (-not [System.Diagnostics.EventLog]::SourceExists('rport-update'))
@@ -406,8 +458,7 @@ function Install-New
         $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$( Join-Path $stage 'new\rport.msi' )`" /qn /norestart /log `"$msiLog`""
         return ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010)
     }
-    Copy-Item (Join-Path $stage 'new\rport.exe') (Join-Path $s.InstallDir 'rport.new') -Force
-    Move-Item (Join-Path $s.InstallDir 'rport.new') $exe -Force
+    Install-CheckedCopy -Source (Join-Path $stage 'new\rport.exe') -Dest $exe -Temp (Join-Path $s.InstallDir 'rport.new')
     return $true
 }
 
@@ -486,11 +537,38 @@ function Save-ProcyJson
     }
 }
 
+# Make Path what its backup is. If it is already, or if that fails, it is left as it is.
+function Restore-File([string]$Backup, [string]$Path)
+{
+    # more than once: a virus scanner may hold a file that was just written
+    for ($i = 1; $i -le 3; $i++)
+    {
+        try
+        {
+            if (-not (Test-Path -LiteralPath $Backup) -or (Get-Item -LiteralPath $Backup).Length -eq 0)
+            {
+                throw 'no backup'
+            }
+            if ((Test-Path -LiteralPath $Path) -and (Get-Checksum $Path) -eq (Get-Checksum $Backup))
+            {
+                return
+            }
+            Install-CheckedCopy -Source $Backup -Dest $Path -Temp "$Path.rollback"
+            return
+        }
+        catch
+        {
+            $failure = $_.Exception.Message
+        }
+        Start-Sleep -Seconds 1
+    }
+    Write-UpdateLog "restoring $Path failed: $failure; it was left as it is" 'Error'
+}
+
 function Restore-Previous
 {
-    Copy-Item (Join-Path $stage 'previous\rport.exe') (Join-Path $s.InstallDir 'rport.rollback') -Force
-    Move-Item (Join-Path $s.InstallDir 'rport.rollback') $exe -Force
-    Copy-Item (Join-Path $stage 'previous\rport.conf') $s.ConfigFile -Force
+    Restore-File -Backup (Join-Path $stage 'previous\rport.exe') -Path $exe
+    Restore-File -Backup (Join-Path $stage 'previous\rport.conf') -Path $s.ConfigFile
     if (-not (Get-Service rport -ErrorAction SilentlyContinue))
     {
         # An MSI migration removed the service; register the previous client again.

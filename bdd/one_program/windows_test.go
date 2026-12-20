@@ -93,6 +93,31 @@ func TestWindowsPowerShellFindsItsModules(t *testing.T) {
 	assert.Contains(t, out, "Get-FileHash")
 }
 
+// The supervisor puts rport.exe and rport.conf in place with a rename that keeps the access rights of the file there,
+// and a file it can't replace stays what it was.
+func TestWindowsCheckedCopy(t *testing.T) {
+	supervisor := string(readFile(t, filepath.Join(repoRoot(t), "server", "pairing", "templates", "windows", "update_supervisor.ps1")))
+	begin, end := strings.Index(supervisor, "# BEGIN file helpers"), strings.Index(supervisor, "# END file helpers")
+	require.True(t, begin >= 0 && end > begin)
+	dir := t.TempDir()
+	out, err := ps(t, "$ErrorActionPreference = 'Stop'\r\nSet-Location '"+dir+"'\r\n$d = '"+dir+"'\r\n"+supervisor[begin:end]+`
+Set-Content "$d\conf" 'edited'
+Set-Content "$d\backup" 'old'
+$null = icacls "$d\conf" /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F'
+$before = (Get-Acl "$d\conf").Sddl
+Write-Output "differs=$((Get-Acl "$d\backup").Sddl -ne $before)"
+Install-CheckedCopy -Source "$d\backup" -Dest "$d\conf" -Temp "$d\conf.rollback"
+Write-Output "content=$(Get-Content "$d\conf") rights=$((Get-Acl "$d\conf").Sddl -eq $before)"
+Set-Content "$d\next" 'next'
+$open = [IO.File]::Open("$d\conf", 'Open', 'Read', 'Read')
+try { Install-CheckedCopy -Source "$d\next" -Dest "$d\conf" -Temp "$d\conf.rollback"; Write-Output 'replaced' } catch { Write-Output 'in use' }
+$open.Close()
+Write-Output "content=$(Get-Content "$d\conf") files=$((Get-ChildItem $d | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ')"
+`)
+	require.NoError(t, err, out)
+	assert.Equal(t, "differs=True\ncontent=old rights=True\nin use\ncontent=old files=backup conf next\n", strings.ReplaceAll(out, "\r\n", "\n"))
+}
+
 func machinePathCount(t *testing.T) int {
 	out, err := ps(t, `$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
 @(([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';' | Where-Object { $_.TrimEnd('\') -ieq '`+winDir+`' }).Count`)
@@ -178,6 +203,7 @@ Invoke-WebRequest -UseBasicParsing -Uri '%s/pairing/%s' -OutFile '%s'
 	assert.Equal(t, 0, machinePathCount(t), string(bat))
 	assert.Equal(t, other, otherPathEntries(t))
 	assert.False(t, fileExists(filepath.Join(winDir, "rport.exe")), string(bat))
+	assert.False(t, fileExists(`C:\null`), "uninstall.bat wrote a file called null")
 }
 
 func otherPathEntries(t *testing.T) string {

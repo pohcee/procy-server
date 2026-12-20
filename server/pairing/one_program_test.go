@@ -101,3 +101,12 @@ func TestWindowsSupervisorStartsTheServiceAfterTheMSI(t *testing.T) {
 	assert.Contains(t, s[install:], "Start-Client\nif (Wait-Healthy $offset)")
 	assert.Contains(t, s[install:], "Restore-Previous\n$offset = Get-LogSize\nStart-Client")
 }
+
+// "procy service update" recognizes a running supervisor by these names in the stage folder: don't rename them.
+func TestSupervisorFileNames(t *testing.T) {
+	cfg := scriptSettings{DownloadsURL: dlURL, PairingURL: publicURL + "/pairing"}
+	linux, _ := renderUpdate(osLinux, cfg)
+	windows, _ := renderUpdate(osWindows, cfg)
+	assert.Contains(t, string(linux), `/bin/sh "${UPDATE_STAGE}/supervise.sh"`)
+	assert.Contains(t, string(windows), "-File `\"$stage\\supervise.ps1`\"")
+}
