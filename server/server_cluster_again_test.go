@@ -242,7 +242,12 @@ func TestFailedResetIsTriedAgain(t *testing.T) {
 	sch.set("b/s1", "new")
 	sch.fails["load b"] = 2
 	w.OnReset(ctx)
-	assert.Eventually(t, func() bool { return cl.get("a/c1") == "new" && sch.get("b/s1") == "new" && w.failed.len() == 0 }, 5*time.Second, time.Millisecond)
+	// The failed map is empty while a retry runs (begin takes it out), so wait for the third tries themselves.
+	assert.Eventually(t, func() bool {
+		return cl.callsOf("") >= 3 && sch.callsOf("load b") >= 3 && w.failed.len() == 0
+	}, 5*time.Second, time.Millisecond)
+	assert.Equal(t, "new", cl.get("a/c1"))
+	assert.Equal(t, "new", sch.get("b/s1"))
 	assert.Equal(t, 3, cl.callsOf(""))
 	assert.Equal(t, 1, sch.callsOf("load a"), "only the tenant that failed")
 	assert.Equal(t, 3, sch.callsOf("load b"))
