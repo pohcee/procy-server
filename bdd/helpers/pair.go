@@ -37,6 +37,9 @@ type Pair struct {
 	Echo       int    // the echo target of the client's own remote, and of connections
 	TunnelEcho int    // the echo target of API tunnels (one tunnel per target)
 	ClientID   string
+
+	rport  string    // the client's binary
+	client *exec.Cmd // the running client (RestartClient)
 }
 
 // StartPair writes configurations with free ports and starts rportd and rport; it returns once the client is
@@ -91,24 +94,42 @@ func StartPair(t *testing.T, rportd, rport string, clientConf ...string) *Pair {
 		}
 		return err == nil
 	})
-	startBinary(t, rport, "-c", filepath.Join(dir, "rport.conf"))
-	p.WaitFor("the client", 60*time.Second, func() bool {
-		var clients []struct {
-			ID              string `json:"id"`
-			ConnectionState string `json:"connection_state"`
-		}
-		if p.Get("/clients?fields[clients]=id,connection_state", &clients) != http.StatusOK {
-			return false
-		}
-		for _, c := range clients {
-			if c.ConnectionState == "connected" {
-				p.ClientID = c.ID
-				return true
-			}
-		}
-		return false
-	})
+	p.rport = rport
+	p.client = startBinary(t, rport, "-c", filepath.Join(dir, "rport.conf"))
+	p.waitConnected()
 	return p
+}
+
+// RestartClient stops the client and starts it again; it returns once the client is connected again.
+func (p *Pair) RestartClient() {
+	p.T.Helper()
+	_ = p.client.Process.Kill()
+	p.WaitFor("the client to be disconnected", 60*time.Second, func() bool { return !p.connected() })
+	p.client = startBinary(p.T, p.rport, "-c", filepath.Join(p.Dir, "rport.conf"))
+	p.waitConnected()
+}
+
+// connected says whether the server shows a client connected (and sets ClientID).
+func (p *Pair) connected() bool {
+	var clients []struct {
+		ID              string `json:"id"`
+		ConnectionState string `json:"connection_state"`
+	}
+	if p.Get("/clients?fields[clients]=id,connection_state", &clients) != http.StatusOK {
+		return false
+	}
+	for _, c := range clients {
+		if c.ConnectionState == "connected" {
+			p.ClientID = c.ID
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Pair) waitConnected() {
+	p.T.Helper()
+	p.WaitFor("the client", 60*time.Second, p.connected)
 }
 
 // ServerLog is the path of rportd's log.
@@ -143,7 +164,7 @@ func write(t *testing.T, path, s string) {
 	require.NoError(t, os.WriteFile(path, []byte(s), 0o600))
 }
 
-func startBinary(t *testing.T, bin string, args ...string) {
+func startBinary(t *testing.T, bin string, args ...string) *exec.Cmd {
 	cmd := exec.Command(bin, args...)
 	out, err := os.Create(filepath.Join(t.TempDir(), filepath.Base(bin)+".out"))
 	require.NoError(t, err)
@@ -158,6 +179,7 @@ func startBinary(t *testing.T, bin string, args ...string) {
 			t.Logf("%s output:\n%s", bin, b)
 		}
 	})
+	return cmd
 }
 
 // WaitFor waits until ok, or fails the test with the end of both logs.

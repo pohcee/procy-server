@@ -11,7 +11,11 @@ package old_client_test
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -220,5 +224,158 @@ func TestNewRefusingClientWithReleasedServer(t *testing.T) {
 		p.WaitFor("the device's rejection of the server", 10*time.Second, func() bool {
 			return p.ClientLogged("Rejecting a rport channel: [connections] accept_from_server = false") > 0
 		})
+	})
+}
+
+// putPublicPorts sends PUT /organization/public-ports as admin and returns the status and the decoded body.
+func (p pair) putPublicPorts(mode, confirm string) (int, map[string]any) {
+	b, err := json.Marshal(map[string]string{"mode": mode, "confirm": confirm})
+	require.NoError(p.T, err)
+	req, err := http.NewRequest(http.MethodPut, p.API+"/organization/public-ports", bytes.NewReader(b))
+	require.NoError(p.T, err)
+	req.SetBasicAuth("admin", helpers.AdminPassword)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(p.T, err)
+	defer res.Body.Close()
+	out := map[string]any{}
+	require.NoError(p.T, json.NewDecoder(res.Body).Decode(&out))
+	return res.StatusCode, out
+}
+
+// listening says whether something accepts connections on a port of 127.0.0.1.
+func listening(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// A released client against this tree's server in an organization that turns public ports off (connections step 2,
+// task I1): its tunnels close, it stays connected and keeps doing everything else, and when it connects again with
+// its own remote configured, the remote is skipped and the client connects.
+func TestReleasedClientWithPortsOff(t *testing.T) {
+	old := oldDir(t)
+	newServer := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rportd"))
+	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
+
+	var ports struct {
+		Mode string `json:"mode"`
+	}
+	require.Equal(t, http.StatusOK, p.Get("/organization/public-ports", &ports))
+	require.Equal(t, "open", ports.Mode, "an organization keeps today's public ports")
+	helpers.EchoThrough(t, p.OwnPort)
+
+	// an API tunnel with an open connection
+	var tun struct {
+		LocalPort string `json:"lport"`
+	}
+	require.Equal(t, http.StatusOK, p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+
+		url.QueryEscape("127.0.0.1:"+strconv.Itoa(p.TunnelEcho)), nil, "", &tun))
+	apiPort, err := strconv.Atoi(tun.LocalPort)
+	require.NoError(t, err)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", tun.LocalPort), 5*time.Second)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_, err = io.ReadFull(conn, make([]byte, 4))
+	require.NoError(t, err)
+
+	t.Run("a changed IP list ends the connection it no longer allows (#55); the client keeps running", func(t *testing.T) {
+		var acl struct {
+			ID        string `json:"id"`
+			LocalPort string `json:"lport"`
+		}
+		require.Equal(t, http.StatusOK, p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+
+			url.QueryEscape("127.0.0.1:"+strconv.Itoa(helpers.EchoServer(t)))+"&acl=127.0.0.1", nil, "", &acl))
+		c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", acl.LocalPort), 5*time.Second)
+		require.NoError(t, err)
+		defer c.Close()
+		_, err = c.Write([]byte("ping"))
+		require.NoError(t, err)
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, err = io.ReadFull(c, make([]byte, 4))
+		require.NoError(t, err)
+
+		require.Equal(t, http.StatusNoContent, p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels/"+acl.ID+"/acl",
+			strings.NewReader(`{"acl":"192.0.2.1"}`), "application/json", nil))
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, err = c.Read(make([]byte, 1))
+		var ne net.Error
+		require.Error(t, err)
+		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the connection from 127.0.0.1 ended: %v", err)
+		helpers.EchoThrough(t, p.OwnPort)
+		require.Equal(t, http.StatusNoContent, p.Do(http.MethodDelete, "/clients/"+p.ClientID+"/tunnels/"+acl.ID, nil, "", nil))
+	})
+
+	t.Run("turning ports off asks for the confirmation, then closes the tunnels", func(t *testing.T) {
+		code, out := p.putPublicPorts("off", "")
+		require.Equal(t, http.StatusConflict, code, out)
+		impact := out["meta"].(map[string]any)["impact"].(map[string]any)
+		assert.Len(t, impact["tunnels"], 2, "the client's own remote and the API tunnel: %v", impact)
+		code, out = p.putPublicPorts("off", impact["etag"].(string))
+		require.Equal(t, http.StatusOK, code, out)
+		assert.Len(t, out["data"].(map[string]any)["closed"], 2)
+
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, err := conn.Read(make([]byte, 1))
+		var ne net.Error
+		require.Error(t, err)
+		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the open connection ended: %v", err)
+		p.WaitFor("the ports to close", 10*time.Second, func() bool { return !listening(p.OwnPort) && !listening(apiPort) })
+	})
+
+	checkWithPortsOff := func(t *testing.T) {
+		t.Run("still connected", func(t *testing.T) {
+			var c struct {
+				ConnectionState string `json:"connection_state"`
+			}
+			require.Equal(t, http.StatusOK, p.Get("/clients/"+p.ClientID, &c))
+			assert.Equal(t, "connected", c.ConnectionState)
+		})
+		t.Run("a command", func(t *testing.T) {
+			assert.Contains(t, p.job("/clients/"+p.ClientID+"/commands", map[string]any{"command": "/usr/bin/echo procy-command"}), "procy-command")
+		})
+		t.Run("a script", func(t *testing.T) {
+			script := base64.StdEncoding.EncodeToString([]byte("echo procy-script\n"))
+			assert.Contains(t, p.job("/clients/"+p.ClientID+"/scripts", map[string]any{"script": script}), "procy-script")
+		})
+		t.Run("a tunnel through the API is refused", func(t *testing.T) {
+			code := p.Do(http.MethodPut, "/clients/"+p.ClientID+"/tunnels?remote="+
+				url.QueryEscape("127.0.0.1:"+strconv.Itoa(helpers.EchoServer(t))), nil, "", nil)
+			assert.Equal(t, http.StatusForbidden, code)
+		})
+		t.Run("a connection without a public port works", func(t *testing.T) {
+			q := "client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward&key=" + url.QueryEscape(personKey)
+			ws := p.ConnectWS(q)
+			a := helpers.ReadAnswer(t, ws)
+			require.Equal(t, true, a["ok"], a)
+			require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("procy-connect")))
+			_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, msg, err := ws.ReadMessage()
+			require.NoError(t, err)
+			assert.Equal(t, "procy-connect", string(msg))
+			ws.Close()
+		})
+		t.Run("no port opened, nothing rejected by the client", func(t *testing.T) {
+			assert.False(t, listening(p.OwnPort))
+			assert.False(t, listening(apiPort))
+			assert.Zero(t, p.ClientLogged("Rejecting stream"))
+			assert.Zero(t, p.ClientLogged("Unsupported protocol"))
+			assert.Zero(t, p.ClientLogged("unknown request"))
+		})
+	}
+	t.Run("after turning off", checkWithPortsOff)
+
+	p.RestartClient()
+	t.Run("connects again with its own remote configured", func(t *testing.T) {
+		b, err := os.ReadFile(p.ServerLog())
+		require.NoError(t, err)
+		assert.Contains(t, string(b), "not started: Public ports are off in this organization.")
+		checkWithPortsOff(t)
 	})
 }
