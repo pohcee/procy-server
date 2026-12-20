@@ -122,6 +122,10 @@ archives:
       - LICENSES/*
 checksum:
   name_template: 'checksums.txt'
+# The Go modules under share/ have tags of their own (share/switches/v0.1.0); they are no version of the product.
+git:
+  ignore_tags:
+    - 'share/*'
 snapshot:
   version_template: '{{ .Tag }}'
 changelog:
