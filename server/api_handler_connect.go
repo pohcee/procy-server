@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -13,9 +14,11 @@ import (
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/remotesession"
+	"github.com/pohcee/procy-server/server/routes"
 	procysession "github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -35,7 +38,9 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 		Log:    al.Logger,
 	}
 	al.connectStop = make(chan struct{})
-	auth := al.wrapWithAuthMiddleware(false)
+	// The preflight accepts only the credentials that could open the connection: it checks them as the websocket
+	// does (a read-only token is 403 forbidden), so that procy says nothing about a connection that can't open.
+	auth := al.connectPreflightAuth
 	if al.insecureForTests {
 		auth = func(next http.Handler) http.Handler { return next }
 	}
@@ -44,6 +49,23 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 		Methods(http.MethodGet)
 	r.Handle("/ws/connect", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(http.HandlerFunc(al.handleConnectWS)))))))).
 		Methods(http.MethodGet)
+}
+
+// connectWSPath is the path of the connection's websocket.
+const connectWSPath = routes.AllRoutesPrefix + "/ws/connect"
+
+// connectPreflightAuth checks the preflight's credentials as wsAuth checks those of /ws/connect: the scope of an API
+// token is checked for that route.
+func (al *APIListener) connectPreflightAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, rawPath := r.URL.Path, r.URL.RawPath
+		asWS := r.Clone(r.Context())
+		asWS.URL.Path, asWS.URL.RawPath = connectWSPath, ""
+		al.wsAuth(http.HandlerFunc(func(w http.ResponseWriter, authed *http.Request) {
+			authed.URL.Path, authed.URL.RawPath = path, rawPath
+			next.ServeHTTP(w, authed)
+		})).ServeHTTP(w, asWS)
+	})
 }
 
 func connectHeader(next http.Handler) http.Handler {
@@ -186,6 +208,34 @@ type connectPreflight struct {
 	Encrypted  bool   `json:"encrypted"`
 	DeviceKey  string `json:"device_key"`
 	Online     bool   `json:"online"`
+	// Reason says why it isn't encrypted to the device (device_old, device_key_missing, node_old); "" when it is.
+	// Optional: a server before it leaves it out.
+	Reason string `json:"reason,omitempty"`
+}
+
+// sessionsProber is a dispatcher that can tell whether the node holding a client can open sessions (peer.Dispatcher).
+type sessionsProber interface {
+	SessionsSupported(ctx context.Context, clientID string) (bool, error)
+}
+
+// preflightProbeTimeout bounds asking the node holding the device.
+const preflightProbeTimeout = 10 * time.Second
+
+// notEncryptedReason is why a connection to client wouldn't be encrypted to it: its node can't open sessions (a
+// rolling update; it opens nothing to ask), else what the device said at connect.
+func (al *APIListener) notEncryptedReason(ctx context.Context, client *clientdata.Client, version int) string {
+	if p, ok := al.dispatcher.(sessionsProber); ok && client.IsConnected() {
+		probeCtx, cancel := context.WithTimeout(ctx, preflightProbeTimeout)
+		supported, err := p.SessionsSupported(probeCtx, client.GetID())
+		cancel()
+		if err == nil && !supported {
+			return clienttunnel.ReasonNodeOld
+		}
+	}
+	if version >= procysession.Version {
+		return clienttunnel.ReasonDeviceKeyMissing
+	}
+	return clienttunnel.ReasonDeviceOld
 }
 
 // handleConnectPreflight says what a connection would be, without touching the device.
@@ -212,6 +262,8 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 	}
 	if version >= procysession.Version && key != "" {
 		p.Encrypted, p.DeviceKey = true, key
+	} else {
+		p.Reason = al.notEncryptedReason(r.Context(), client, version)
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(p))
 }

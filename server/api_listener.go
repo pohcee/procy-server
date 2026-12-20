@@ -871,8 +871,8 @@ func (al *APIListener) wsAuth(f http.Handler) http.HandlerFunc {
 				return
 			}
 			if errors.Is(err, ErrInvalidScopeOfThatToken) {
-				// a read-only token: refused, not a server error
-				al.jsonErrorResponseWithTitle(w, http.StatusForbidden, err.Error())
+				// a read-only token: refused, not a server error (code forbidden, as procy reads it)
+				al.jsonErrorResponseWithErrCode(w, http.StatusForbidden, "forbidden", err.Error())
 				return
 			}
 			al.jsonErrorResponse(w, http.StatusInternalServerError, err)
