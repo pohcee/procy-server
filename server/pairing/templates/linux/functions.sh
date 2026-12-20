@@ -606,12 +606,22 @@ toml_set() {
     echo 2>&1 "$TOML_FILE has no block [$BLOCK]"
     return 1
   fi
-  LINE=$(grep -n -A100 "\[$BLOCK\]" "$TOML_FILE" | grep "${KEY} = ")
-  if [ -z "$LINE" ]; then
+  # The line that sets the key in this block, else the first one that is a comment. Not past the block's end: the next
+  # block, also one that is a comment, may have the same key.
+  LINE_NO=$(awk -v key="$KEY" -v head="[$BLOCK]" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    !inside { if (index(line, head) == 1) inside = 1; next }
+    { text = line; sub(/^[# \t]+/, "", text) }
+    text ~ /^\[/ { exit }
+    substr(text, 1, length(key)) == key && substr(text, length(key) + 1) ~ /^[ \t]*=/ {
+      if (line !~ /^#/) { found = NR; exit }
+      if (!comment) comment = NR
+    }
+    END { if (found) print found; else if (comment) print comment }' "$TOML_FILE")
+  if [ -z "$LINE_NO" ]; then
     echo 2>&1 "Key $KEY not found in block $BLOCK"
     return 1
   fi
-  LINE_NO=$(echo "$LINE" | cut -d'-' -f1)
   sed -i "${LINE_NO}s/.*/  ${KEY} = ${VALUE}/" "$TOML_FILE"
 }
 
