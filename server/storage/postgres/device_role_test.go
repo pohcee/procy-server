@@ -36,7 +36,7 @@ func TestDeviceRoleHasNoTableAccess(t *testing.T) {
 		"vault_status", "vault_wrapped_keys", "clients_auth", "clients", "client_state", "client_records",
 		"client_groups", "stored_tunnels", "jobs", "measurements", "auditlog", "ingest_keys", "tenants", "user_logins",
 		"client_credentials", "client_known_hosts", "user_preferences",
-		"user_ssh_keys", "user_ssh_logins", "client_drives"} {
+		"user_ssh_keys", "user_ssh_logins", "client_drives", "doors"} {
 		_, err := d.Device.ExecContext(ctx, "SELECT 1 FROM "+tbl+" LIMIT 1")
 		assert.True(t, isPermissionDenied(err), "SELECT %s: %v", tbl, err)
 	}
@@ -339,6 +339,19 @@ func TestDeviceFunctionsNonSuperuserOwner(t *testing.T) {
 	var n int
 	require.NoError(t, devDB.Get(&n, "SELECT count(*) FROM device_client('a', 'c1')"))
 	assert.Equal(t, 1, n)
+	// doors, and that they go with a device (the foreign keys' cascade)
+	exec(t, d.Owner, "INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ('a', 'd1', 'auth-a', '{}'), ('a', 'd2', 'auth-a', '{}')")
+	exec(t, d.Owner, `INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, exit_client_id, target, created_at, created_by,
+		updated_at, updated_by) VALUES ('a', 'door', 'x', 'd1', '192.0.2.1:104', 'd2', '127.0.0.1:104', now(), '', now(), '')`)
+	require.NoError(t, devDB.Get(&n, "SELECT count(*) FROM device_door('a', 'door')"))
+	assert.Equal(t, 1, n)
+	require.NoError(t, devDB.Get(&n, "SELECT count(*) FROM device_entry_doors('a', 'd1')"))
+	assert.Equal(t, 1, n)
+	require.NoError(t, postgres.InTenantID(ctx, ownerDB, "a", func(tx *sqlx.Tx) error {
+		_, err := tx.Exec("DELETE FROM clients WHERE id IN ('d1', 'd2')")
+		return err
+	}))
+	assert.Zero(t, count(t, d.Owner, "SELECT count(*) FROM doors"))
 	// the admission counts the tenant's clients under row-level security
 	exec(t, d.Owner, "UPDATE tenants SET max_clients = 1 WHERE id = 'a'")
 	var decision string
@@ -406,13 +419,13 @@ func TestCheckDeviceRoleRefusesMembership(t *testing.T) {
 
 // A device process of the previous release (whose role check knows DeviceFunctions without the 6-argument
 // heartbeat of migration 1800) still starts: the device role has no SECURITY DEFINER function it doesn't know. The
-// tunnel activity, port use and public ports grants (migrations 1900, 2010, 2050, 2060) are the exception: a
-// release before them starts only while they aren't given.
+// tunnel activity, port use, public ports and doors grants (migrations 1900, 2010, 2050, 2060, 2110) are the exception:
+// a release before them starts only while they aren't given.
 func TestDeviceRoleOfPreviousReleaseStillPasses(t *testing.T) {
 	d := pgtest.New(t)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_tunnel_connections(jsonb) FROM "+pgtest.DeviceRole)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
-	for _, f := range postgres.PublicPortsDeviceFunctions {
+	for _, f := range append(append([]string(nil), postgres.PublicPortsDeviceFunctions...), postgres.DoorsDeviceFunctions...) {
 		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
 	}
 	var known []string

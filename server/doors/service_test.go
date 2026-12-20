@@ -614,6 +614,46 @@ func TestChangedMovedOrDeleted(t *testing.T) {
 	other.mu.Unlock()
 }
 
+// cachingDevices is a DeviceStore that keeps every door it read until Forget.
+type cachingDevices struct {
+	*memStore
+	kept map[doorKey]*Door
+}
+
+func (c *cachingDevices) Door(ctx context.Context, id string) (*Door, error) {
+	k := doorKey{testTenant, id}
+	if d, ok := c.kept[k]; ok {
+		return d, nil
+	}
+	d, err := c.Get(ctx, id)
+	c.kept[k] = d
+	return d, err
+}
+
+func (c *cachingDevices) EntryDoors(ctx context.Context, id string) ([]Door, error) {
+	return StoreDevices{Store: c.memStore}.EntryDoors(ctx, id)
+}
+
+func (c *cachingDevices) Forget(tid tenant.ID, doorID string) { delete(c.kept, doorKey{tid, doorID}) }
+
+// A change is never read from the cache of the DeviceStore: the connection ends, and new ones are refused at once.
+func TestChangedForgetsTheCachedDoor(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) {
+		o.Devices = &cachingDevices{memStore: o.Store.(*memStore), kept: map[doorKey]*Door{}}
+		o.Store = nil // a device process has no Store
+	})
+	p := h.pair("d1")
+	c, err := p.open("192.0.2.31")
+	require.NoError(t, err)
+	off := p.door
+	off.Enabled = false
+	h.store.put(off)
+	h.svc.Changed(tenantCtx(), "d1")
+	assert.True(t, ended(c.conn, time.Second))
+	_, err = p.open("192.0.2.31")
+	requireRejected(t, err, ssh.Prohibited, CodeNotAllowed)
+}
+
 // held is what the service keeps of clients: (sync locks, entries of doors, synced clients, replies).
 func (s *Service) held() (locks, entries, synced, replies int) {
 	s.locksMu.Lock()

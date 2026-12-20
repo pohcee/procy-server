@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -106,4 +107,10 @@ func TestServerOptsRoleDeviceBilling(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = NodeOpts(ctx, cfg, d.Device, nil, io.Discard)
 	assert.ErrorContains(t, err, "device_transfer_policy")
+}
+
+// Repositories.Doors is on Postgres only with [doors] enabled.
+func TestRepositoriesDoors(t *testing.T) {
+	assert.Nil(t, Repositories(nil, &chconfig.Config{}).Doors, "off by default")
+	assert.NotNil(t, Repositories(nil, &chconfig.Config{Doors: chconfig.DoorsConfig{Enabled: true, MaxPerClient: 50}}).Doors)
 }

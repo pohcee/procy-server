@@ -313,3 +313,36 @@ func TestHeartbeatAddsNoSecurityDefinerFunction(t *testing.T) {
 	require.NoError(t, d.Owner.Get(&may, "SELECT has_function_privilege('public', 'rport_node_heartbeat(text, text, text, text, text[], timestamptz)', 'EXECUTE')"))
 	assert.False(t, may, "not for PUBLIC")
 }
+
+// The device role locates a client as the application role does, through device_client_node.
+func TestDeviceLocator(t *testing.T) {
+	s, d := newStore(t)
+	ctx := context.Background()
+	l := NewDeviceLocator(d.Device)
+	same := func(tid tenant.ID, client string, want *peer.Location) {
+		t.Helper()
+		for _, from := range []peer.Locator{s, l} {
+			loc, err := from.Locate(ctxFor(tid), client)
+			require.NoError(t, err)
+			assert.Equal(t, want, loc, "%T", from)
+		}
+	}
+	same("a", "c1", nil)
+	require.NoError(t, s.Register(ctx, "n1", sess("a", "c1", "session-0001"), time.Minute))
+	same("a", "c1", &peer.Location{NodeID: "n1", PeerAddress: "10.0.0.1:7443"})
+	same("b", "c1", nil)
+	same("a", "c2", nil)
+	// nothing is cached: the client connected to another node
+	require.NoError(t, s.Register(ctx, "n2", sess("a", "c1", "session-0002"), time.Minute))
+	same("a", "c1", &peer.Location{NodeID: "n2", PeerAddress: "10.0.0.2:7443"})
+	_, err := d.Owner.Exec("UPDATE client_sessions SET lease_until = now() - interval '1 second'")
+	require.NoError(t, err)
+	same("a", "c1", nil)
+
+	_, err = l.Locate(ctx, "c1")
+	assert.ErrorIs(t, err, tenant.ErrMissing)
+	_, err = d.Owner.Exec("REVOKE EXECUTE ON FUNCTION device_client_node(text, text) FROM " + pgtest.DeviceRole)
+	require.NoError(t, err)
+	_, err = l.Locate(ctxFor("a"), "c1")
+	assert.ErrorContains(t, err, "permission denied")
+}

@@ -761,9 +761,13 @@ func (s *Service) Reply(d Door) *sharedoors.Status {
 
 // Changed syncs the entry client of doorID (and the one it had before) and ends the connections the door no longer
 // allows: all of them when it is off or gone, or its entry, listen address, exit or target changed; those of the
-// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx.
+// sources it no longer has otherwise. The door is read from the Store in the tenant of ctx, never from what Devices
+// keeps of it (Forgetter).
 func (s *Service) Changed(ctx context.Context, doorID string) {
 	ctx, tid := tenantContext(ctx)
+	if f, ok := s.opts.Devices.(Forgetter); ok {
+		f.Forget(tid, doorID)
+	}
 	dk := doorKey{tid, doorID}
 	var d *Door
 	var err error

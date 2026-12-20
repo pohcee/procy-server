@@ -118,6 +118,19 @@ In a cluster, upgrade the device processes before the API processes: an API proc
 process that older ones don't offer, such as the connections of the
 [browser terminal](/docs/remote-access/terminal/) and the [remote desktop](/docs/remote-access/remote-desktop/).
 
+### Going back from 0.33 to 0.32
+
+A device process of 0.32 refuses to start while its database role may run functions it doesn't know, with a message that
+names them. Before the first node goes back, take those rights away, as the owner of the functions or a superuser. Put
+the name of your device role in place of `procy_device`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_entry_doors(text, text), device_door(text, text), device_client_node(text, text)
+  FROM procy_device;
+```
+
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.33.
+
 ### Going back from 0.32 to 0.31
 
 A device process of 0.31 refuses to start while its database role may run functions it doesn't know, with a message that
