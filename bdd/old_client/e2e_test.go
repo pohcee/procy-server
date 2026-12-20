@@ -52,6 +52,13 @@ func oldVersion(t *testing.T, dir string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// connects says whether a released version has connections step 1 (procy-connect), which came with 0.31.0.
+func connects(version string) bool {
+	var major, minor int
+	_, err := fmt.Sscanf(version, "%d.%d.", &major, &minor)
+	return err == nil && (major > 0 || minor >= 31)
+}
+
 // job runs a command or script and returns its stdout.
 func (p pair) job(path string, in any) string {
 	var started struct {
@@ -131,7 +138,8 @@ const doorsServerConf = `
 `
 
 // A released client against this tree's server with [doors] enabled: everything as before, people's connections
-// reach it plain over the channel it knows, and nothing of doors is ever sent to it.
+// reach it plain over the channel it knows (encrypted to the device when it has procy-connect already), and nothing
+// of doors is ever sent to it.
 func TestReleasedClientWithNewServer(t *testing.T) {
 	old := oldDir(t)
 	root := helpers.FindProjectRoot(t)
@@ -171,6 +179,24 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 	})
 
 	checkWhatOldDevicesDo(t, p, "")
+
+	if connects(oldVersion(t, old)) {
+		t.Run("connect: encrypted to the device", func(t *testing.T) {
+			var pre struct {
+				Encrypted bool `json:"encrypted"`
+			}
+			require.Equal(t, http.StatusOK, p.Get("/connect?client_id="+p.ClientID+"&port="+strconv.Itoa(p.Echo), &pre))
+			assert.True(t, pre.Encrypted)
+			ws := p.ConnectWS("client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward&end_to_end=1&key=" +
+				url.QueryEscape(personKey))
+			a := helpers.ReadAnswer(t, ws)
+			assert.Equal(t, true, a["ok"], a)
+			assert.Equal(t, "device", a["mode"])
+			ws.Close()
+		})
+		t.Run("connect: a plain connection's half-close", func(t *testing.T) { p.PlainHalfClose(t) })
+		return
+	}
 
 	t.Run("connect: plain, over today's channel", func(t *testing.T) {
 		var pre struct {
@@ -212,7 +238,7 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 }
 
 // This tree's client with [doors] enabled against a released server: everything as before; the client has its key,
-// is never sent procy-connect (the server doesn't know it), doesn't listen for its door, says why once, and opens
+// is never sent procy-connect by a server from before it, doesn't listen for its door, says why once, and opens
 // no door channel.
 func TestNewClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
@@ -244,6 +270,10 @@ func TestNewClientWithReleasedServer(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Zero(t, p.ClientLogged("procy-connect"))
 		var pre map[string]any
+		if connects(oldVersion(t, old)) {
+			assert.Equal(t, http.StatusOK, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre))
+			return
+		}
 		assert.Equal(t, http.StatusNotFound, p.Get("/connect?client_id="+p.ClientID+"&port=22", &pre), "the released server has no connect route")
 	})
 }
@@ -411,8 +441,8 @@ func TestReleasedClientWithPortsOff(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, code)
 		})
 		t.Run("a connection without a public port works", func(t *testing.T) {
-			q := "client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward&key=" + url.QueryEscape(personKey)
-			ws := p.ConnectWS(q)
+			// without a person's key: plain, also to a released client that has procy-connect
+			ws := p.ConnectWS("client_id=" + p.ClientID + "&port=" + strconv.Itoa(p.Echo) + "&scheme=forward")
 			a := helpers.ReadAnswer(t, ws)
 			require.Equal(t, true, a["ok"], a)
 			require.NoError(t, ws.WriteMessage(websocket.BinaryMessage, []byte("procy-connect")))

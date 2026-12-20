@@ -36,6 +36,8 @@ const (
 	DefaultSilence      = 75 * time.Second
 	// DefaultRecheckTimeout bounds one recheck: a hung store or resolver doesn't stall the relay's other duties.
 	DefaultRecheckTimeout = 10 * time.Second
+	// DefaultCloseWait bounds how long an ended connection waits for procy's close.
+	DefaultCloseWait = 5 * time.Second
 	// RecheckFailures rechecks that fail in a row (not refusals: the check itself failed) end the connection with
 	// server_error, about 90 s at the default interval.
 	RecheckFailures = 3
@@ -78,6 +80,7 @@ type Request struct {
 type Options struct {
 	RecheckEvery, PingEvery, Silence time.Duration
 	RecheckTimeout                   time.Duration   // bounds one recheck
+	CloseWait                        time.Duration   // bounds the wait for procy's close after ours
 	Limits                           *Limits         // nil: none
 	Stopping                         <-chan struct{} // closed when the server stops: connections end with server_stopping
 	Log                              *logger.Logger
@@ -97,13 +100,16 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	if o.RecheckTimeout <= 0 {
 		o.RecheckTimeout = DefaultRecheckTimeout
 	}
+	if o.CloseWait <= 0 {
+		o.CloseWait = DefaultCloseWait
+	}
 	if o.Log == nil {
 		o.Log = logger.NewLogger("connect", logger.LogOutput{}, logger.LogLevelError)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := &conn{ws: ws, o: o, req: req, gone: make(chan error, 1)}
-	defer ws.Close()
+	defer c.hangUp()
 
 	release, ok := o.Limits.acquire(req.Tenant, req.Username)
 	if !ok {
@@ -192,6 +198,9 @@ type conn struct {
 	req     Request
 	writeMu sync.Mutex
 	gone    chan error // the websocket ended after procy's eof
+
+	closeSent bool          // by the goroutine of Serve
+	reading   chan struct{} // closed when the relay's reading of the websocket ended; nil before the relay
 }
 
 func (c *conn) write(kind int, b []byte) error {
@@ -211,8 +220,34 @@ func (c *conn) writeJSON(v any) error {
 
 // closeNormal ends the websocket with close 1000.
 func (c *conn) closeNormal() {
+	c.closeSent = true
 	_ = c.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
 		time.Now().Add(time.Second))
+}
+
+// hangUp closes the network connection. After our close it first waits for procy's, for at most CloseWait: a load
+// balancer in between may drop the last frames that it hasn't passed on yet when the server's side goes away first
+// (Google's does, so that procy saw close 1006 instead of the end).
+func (c *conn) hangUp() {
+	defer c.ws.Close()
+	if !c.closeSent {
+		return
+	}
+	if c.reading != nil {
+		t := time.NewTimer(c.o.CloseWait)
+		defer t.Stop()
+		select {
+		case <-c.reading:
+		case <-t.C:
+		}
+		return
+	}
+	_ = c.ws.SetReadDeadline(time.Now().Add(c.o.CloseWait))
+	for {
+		if _, _, err := c.ws.NextReader(); err != nil {
+			return
+		}
+	}
 }
 
 // refuse answers a refusal and closes.
@@ -236,7 +271,14 @@ func (c *conn) end(code string) {
 func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string {
 	fromPerson := make(chan error, 1) // nil: the person sent eof
 	fromDevice := make(chan error, 1) // nil: the device's end of its direction
-	go func() { fromPerson <- c.toDevice(s) }()
+	c.reading = make(chan struct{})
+	go func() {
+		err := c.toDevice(s)
+		if err != nil { // else drain reads on
+			close(c.reading)
+		}
+		fromPerson <- err
+	}()
 	go func() { fromDevice <- c.toPerson(s) }()
 
 	recheck := time.NewTicker(c.o.RecheckEvery)
@@ -357,6 +399,7 @@ func (c *conn) toDevice(s *dispatch.Session) error {
 // c.gone.
 func (c *conn) drain() {
 	go func() {
+		defer close(c.reading)
 		for {
 			_ = c.ws.SetReadDeadline(time.Now().Add(c.o.Silence))
 			if _, _, err := c.ws.NextReader(); err != nil {

@@ -479,6 +479,70 @@ func TestPlainHalfClose(t *testing.T) {
 
 // A plain stream ends when procy closes the websocket, after its eof as well as without one: the device's end is
 // closed, and with it the stream's activity record.
+// A load balancer may drop what it hasn't passed on yet when the server hangs up first: after its close the server
+// waits for procy's, but not forever.
+func TestHangsUpAfterProcysClose(t *testing.T) {
+	ended := func(t *testing.T, o Options) *websocket.Conn { // the device's side ended, after procy's eof
+		b := &fakeBackend{}
+		b.session = func(dispatch.SessionRequest) (*dispatch.Session, error) {
+			d := newFakeDevice(true)
+			b.device = d
+			return &dispatch.Session{ReadWriteCloser: d.serverEnd, Reason: "device_old", HalfClose: true}, nil
+		}
+		ws := serve(t, b, testRequest(false), o)
+		readJSON(t, ws)
+		require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"eof"}`)))
+		_, err := io.ReadAll(b.device.deviceEnd)
+		require.NoError(t, err)
+		require.NoError(t, b.device.deviceEnd.Close())
+		assert.Equal(t, "eof", readJSON(t, ws)["type"])
+		return ws
+	}
+	rechecked := func(t *testing.T, o Options) *websocket.Conn { // procy is still sending
+		b := &fakeBackend{session: nil}
+		b.session = deviceSession(b, false)
+		o.RecheckEvery = 20 * time.Millisecond
+		ws := serve(t, b, testRequest(false), o)
+		readJSON(t, ws)
+		b.setRecheck(&Refusal{Code: CodeForbidden})
+		assert.Equal(t, "end", readJSON(t, ws)["type"])
+		return ws
+	}
+	refused := func(t *testing.T, o Options) *websocket.Conn {
+		b := &fakeBackend{}
+		b.setRecheck(&Refusal{Code: CodeForbidden})
+		ws := serve(t, b, testRequest(false), o)
+		assert.Equal(t, false, readJSON(t, ws)["ok"])
+		return ws
+	}
+	for name, start := range map[string]func(*testing.T, Options) *websocket.Conn{
+		"done": ended, "end": rechecked, "refused": refused,
+	} {
+		t.Run(name, func(t *testing.T) {
+			closed := func(ws *websocket.Conn, within time.Duration) error { // reads the network connection after the close frame
+				ws.SetCloseHandler(func(int, string) error { return nil }) // no answer yet
+				_, _, err := ws.ReadMessage()
+				require.True(t, websocket.IsCloseError(err, websocket.CloseNormalClosure), "%v", err)
+				_ = ws.NetConn().SetReadDeadline(time.Now().Add(within))
+				_, err = ws.NetConn().Read(make([]byte, 1))
+				return err
+			}
+			ws := start(t, Options{CloseWait: 30 * time.Second})
+			var ne net.Error
+			require.ErrorAs(t, closed(ws, 200*time.Millisecond), &ne, "the server hung up before procy's close")
+			require.True(t, ne.Timeout(), "the server hung up before procy's close")
+			require.NoError(t, ws.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second)))
+			_ = ws.NetConn().SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, err := ws.NetConn().Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "the server hangs up at procy's close")
+
+			ws = start(t, Options{CloseWait: 100 * time.Millisecond})
+			assert.ErrorIs(t, closed(ws, 5*time.Second), io.EOF, "a procy that never closes isn't waited for forever")
+		})
+	}
+}
+
 func TestPlainEndsWithTheWebsocket(t *testing.T) {
 	for name, eof := range map[string]bool{"after eof": true, "without eof": false} {
 		t.Run(name, func(t *testing.T) {
