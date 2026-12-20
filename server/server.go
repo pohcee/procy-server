@@ -696,6 +696,9 @@ func (s *Server) setupPublicPorts(store publicports.Store, maxMode publicports.M
 	}
 	log := s.Logger.Fork("public-ports")
 	policy := publicports.NewPolicy(store, maxMode, log)
+	if seesNoChanges(s.cluster) {
+		policy.DontCache() // nobody tells this process of a change: each port it opens is checked against the store
+	}
 	p.SetPublicPorts(policy)
 	p.SetPortsClosed(func(ctx context.Context, c *clientdata.Client, closed publicports.Closed) {
 		if s.auditLog == nil {
@@ -747,8 +750,8 @@ func (s *Server) runPublicPorts(ctx context.Context) {
 		go s.publicPorts.EnforceAll(ctx)
 		return
 	}
-	// no change feed: the API closes the tunnels it lists at once (through the peer API); a setting changed on
-	// another node reaches this process at the next recheck
+	// no change feed: new ports are checked against the store (Policy.DontCache) and the API closes the tunnels it
+	// lists at once (through the peer API); the recheck closes what they missed
 	go func() {
 		t := time.NewTicker(PublicPortsRecheck)
 		defer t.Stop()

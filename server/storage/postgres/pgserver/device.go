@@ -71,8 +71,8 @@ func (c *DeviceCoordinator) ClaimRun(context.Context, string, time.Time) (bool, 
 // Watch does nothing: a device process caches nothing that the feed would invalidate.
 func (c *DeviceCoordinator) Watch(cluster.Watcher) {}
 
-// SeesNoChanges is true: what other nodes change is read again by the device process itself (the public ports
-// setting, every 30 s).
+// SeesNoChanges is true: what other nodes change, the device process reads itself (the public ports setting: for
+// each port it opens, and every 30 s).
 func (c *DeviceCoordinator) SeesNoChanges() bool { return true }
 
 // Run ships the outbox until ctx is done.

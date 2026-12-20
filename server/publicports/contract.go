@@ -132,7 +132,8 @@ type Store interface {
 }
 
 // Policy is a process's view of the organizations' modes: Effective = Min(stored, Max), no row reads as Open (an
-// organization made by a node before this release). Cached per tenant until Expire or Forget.
+// organization made by a node before this release). Cached per tenant until Expire or Forget, or not at all
+// (DontCache).
 //
 // Each tenant's last mode read is also kept as the fallback of a read that fails (known). Expire (a recheck: nothing
 // is known to have changed) keeps it; Forget (the setting changed, or changes may have been missed) drops it, so that
@@ -141,6 +142,8 @@ type Policy struct {
 	max   Mode
 	store Store
 	log   *logger.Logger
+
+	uncached bool // set before the first use (DontCache)
 
 	mu      sync.Mutex
 	cache   map[tenant.ID]Mode
@@ -153,6 +156,11 @@ type Policy struct {
 func NewPolicy(store Store, maxMode Mode, log *logger.Logger) *Policy {
 	return &Policy{max: maxMode, store: store, log: log, cache: map[tenant.ID]Mode{}, known: map[tenant.ID]Mode{}}
 }
+
+// DontCache makes every Effective read the store: for a process that isn't told when the setting changes (a device
+// process sees no change feed), where a cached mode would open ports after they were turned off, and refuse them
+// after they were turned on. The last mode read stays the fallback of a read that fails. Call it before the first use.
+func (p *Policy) DontCache() { p.uncached = true }
 
 // Forget drops tid's cached mode and its fallback: the setting changed (the change feed, a change made by this
 // process), or changes may have been missed (a reset of the change feed). "" forgets all.

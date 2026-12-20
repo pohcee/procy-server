@@ -234,3 +234,23 @@ func TestPolicyForgetDuringReadNoFallback(t *testing.T) {
 	_, err := p.Effective(ctx, "a")
 	require.Error(t, err, "the open read before the change isn't the fallback")
 }
+
+// A process that isn't told of changes: every read is the store's, and the last one answers when the store is down.
+func TestPolicyDontCache(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore(map[tenant.ID]Mode{"a": Open})
+	p := NewPolicy(store, Open, nil)
+	p.DontCache()
+	for _, m := range []Mode{Open, Off, Open, List} {
+		_, _ = store.Set(tenant.WithID(ctx, "a"), m, "")
+		got, err := p.Effective(ctx, "a")
+		require.NoError(t, err)
+		assert.Equal(t, m, got, "the change applies at once, without Forget")
+	}
+	store.setErr(errors.New("database down"))
+	got, err := p.Effective(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, List, got, "the last mode read")
+	_, err = p.fresh(ctx, "a")
+	require.Error(t, err, "an enforcement acts on nothing older")
+}
