@@ -229,6 +229,43 @@ func TestStartClientDisconnected(t *testing.T) {
 	assert.Equal(t, 13, client.UpdatesStatus.UpdatesAvailable)
 }
 
+// A client that resumes its session goes on with the same Client: the end of its old connection, which the server may
+// notice much later, doesn't make it disconnected.
+func TestOldConnectionEndsAfterTheClientCameBack(t *testing.T) {
+	conn := func() *test.ConnMock {
+		c := test.NewConnMock()
+		c.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
+		return c
+	}
+	cs := &ClientServiceProvider{
+		repo:            NewClientRepository(nil, nil, testLog),
+		portDistributor: ports.NewPortDistributor(mapset.NewSet()),
+		logger:          testLog,
+	}
+	start := func(c *test.ConnMock) *clientdata.Client {
+		client, err := cs.StartClient(defaultCtx, "auth", "device", c, "", false,
+			&chshare.ConnectionRequest{Name: "device", Version: "0.30.2", SessionID: "session"}, testLog)
+		require.NoError(t, err)
+		return client
+	}
+	oldConn, newConn := conn(), conn()
+	before := start(oldConn)
+	after := start(newConn)
+
+	gone, err := cs.ConnectionEnded(defaultCtx, before, oldConn)
+	require.NoError(t, err)
+	assert.False(t, gone)
+	assert.True(t, after.IsConnected())
+	stored, err := cs.repo.GetActiveByID(defaultCtx, "device")
+	require.NoError(t, err)
+	assert.NotNil(t, stored)
+
+	gone, err = cs.ConnectionEnded(defaultCtx, after, newConn)
+	require.NoError(t, err)
+	assert.True(t, gone)
+	assert.False(t, after.IsConnected())
+}
+
 func TestDeleteOfflineClient(t *testing.T) {
 	c1Active := New(t).Logger(testLog).Build()
 	c2Active := New(t).Logger(testLog).Build()

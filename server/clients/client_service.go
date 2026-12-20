@@ -64,6 +64,7 @@ type ClientService interface {
 		req *chshare.ConnectionRequest, clog *logger.Logger,
 	) (*clientdata.Client, error)
 	Terminate(ctx context.Context, client *clientdata.Client) error
+	ConnectionEnded(ctx context.Context, client *clientdata.Client, conn ssh.Conn) (disconnected bool, err error)
 	ForceDelete(ctx context.Context, client *clientdata.Client) error
 	DeleteOffline(ctx context.Context, clientID string) error
 
@@ -698,6 +699,15 @@ func (s *ClientServiceProvider) checkLocalPort(protocol, port string) error {
 	}
 
 	return nil
+}
+
+// ConnectionEnded is Terminate for the end of one connection. The client stays connected when it has a newer one.
+func (s *ClientServiceProvider) ConnectionEnded(ctx context.Context, client *clientdata.Client, conn ssh.Conn) (bool, error) {
+	if !client.ConnectionEnded(conn) {
+		s.log().Infof("an old connection of client %s ended: it has a newer one", client.GetID())
+		return false, nil
+	}
+	return true, s.Terminate(ctx, client)
 }
 
 func (s *ClientServiceProvider) Terminate(ctx context.Context, client *clientdata.Client) error {

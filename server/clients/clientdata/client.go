@@ -597,6 +597,19 @@ func (c *Client) SetDisconnectedNow() {
 	c.SetDisconnectedAt(&now)
 }
 
+// ConnectionEnded sets the client disconnected, unless conn isn't its connection any more: a client that comes back
+// before the server noticed that its old connection is dead goes on with the same Client. It tells whether it did.
+func (c *Client) ConnectionEnded(conn ssh.Conn) bool {
+	c.flock.Lock()
+	defer c.flock.Unlock()
+	if c.Connection != conn {
+		return false
+	}
+	now := time.Now()
+	c.DisconnectedAt = &now
+	return true
+}
+
 func (c *Client) SetHeartbeatNow() {
 	now := time.Now()
 	c.SetLastHeartbeatAt(&now)

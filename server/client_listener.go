@@ -587,11 +587,13 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 
 	// ended first: saving the client as disconnected must not hide a newer session on another node
 	endSession()
-	err = cl.getClientService().Terminate(ctx, client)
+	gone, err := cl.getClientService().ConnectionEnded(ctx, client, sshConn)
 	if err != nil {
 		cl.log().Errorf("could not terminate client: %s", err)
 	}
-	cl.doorsClientGone(client)
+	if gone {
+		cl.doorsClientGone(client)
+	}
 }
 
 // registerSession records the connection in the session registry (when the server has one) and returns what ends
