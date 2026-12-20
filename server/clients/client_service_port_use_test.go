@@ -130,6 +130,8 @@ func TestAFailingPortUseStoreDoesNotStopATunnel(t *testing.T) {
 	require.NoError(t, err, "a failing store never stops a tunnel from opening")
 	require.Len(t, tunnels, 1)
 	require.NoError(t, s.TerminateTunnel(defaultCtx, c1, tunnels[0], true))
+	// a second caller that found the tunnel before it was closed didn't close it
+	assert.ErrorIs(t, s.TerminateTunnel(defaultCtx, c1, tunnels[0], true), clienttunnel.ErrNotFound)
 }
 
 func TestWhoOpensATunnelAtConnect(t *testing.T) {
