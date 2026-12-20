@@ -28,6 +28,13 @@ SSH server, so **Terminal** is in the menu next to it only when an SSH credentia
 optional feature "OpenSSH Server". The Procy client must allow the connection: its `tunnel_allowed` setting applies to
 terminals as it does to tunnels.
 
+A device whose `rport.conf` has `accept_from_server = false` doesn't let the website in (see
+[what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Its page then shows
+**Terminal** and **Files** turned off, and the way in from your computer, to copy: `procy ssh NAME`, or `procy rdp NAME`
+for a Windows device. A terminal refused anyway says "NAME doesn't accept connections made by the Procy server, so the
+website can't open a terminal, desktop or files there. From your computer: …" and isn't tried again. See
+[connecting with procy](/docs/remote-access/connecting-with-procy/).
+
 Very old SSH servers, such as those that only know `diffie-hellman-group1-sha1` or CBC ciphers, are refused because
 their encryption can be broken. Update them, or reach them from another machine.
 

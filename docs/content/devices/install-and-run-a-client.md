@@ -214,6 +214,50 @@ On other systems, download the archive for your system and architecture from the
 start from the included `rport.example.conf`: set `server`, `auth` and `fingerprint` in the `[client]` section.
 `rport --service install -c <config file>` registers it as a service where the system supports that.
 
+## What the device accepts
+
+By default a device accepts every connection Procy can make to it. The `[connections]` section of its `rport.conf`
+can refuse two kinds:
+
+```toml
+[connections]
+  ## Connections that the Procy server makes itself: terminal, desktop, files and web pages on the website, drives
+  ## (procy mount), public ports, and older versions of procy. These can be read on the server.
+  #accept_from_server = true
+  ## People who use procy on their own computer. Their connections are encrypted to this device.
+  #accept_people = true
+```
+
+Restart the client after a change.
+
+**`accept_from_server = false`** refuses what the Procy server does itself: the website's terminal, remote
+desktop and files, [drives](/docs/remote-access/drives/), [port tunnels](/docs/remote-access/managing-tunnels/)
+including the device's own `remotes`, and `procy` connections that wouldn't be encrypted to the device. People still
+connect with `procy ssh`, `procy rdp` and `procy forward`, encrypted from their computer to the device.
+
+**`accept_people = false`** refuses [`procy`](/docs/remote-access/connecting-with-procy/) on people's computers:
+`forward`, `connect`, `ssh`, `scp`, `rsync`, `sshfs` and `rdp`, also in scripts with an API token. The website, drives
+and tunnels still work, unless `accept_from_server` is `false` too.
+
+- **Commands, scripts and file reception aren't affected.** They are how the device is managed, not connections to
+  it, and have their own settings.
+- **`tunnel_allowed` applies to both**, as before: what is accepted may still reach only the targets it lists.
+- **The device's own `remotes` need `accept_from_server`.** With `accept_from_server = false` the client ignores them,
+  logs `remotes are ignored: [connections] accept_from_server = false`, and connects without them.
+- **The device enforces it.** It rejects a connection it doesn't accept, whatever the server does. The server
+  also knows the settings and refuses early, with a message that says what works instead.
+
+The device's page shows what it accepts: "Accepts connections from: the Procy server" and "people with procy", each with
+yes or no. Older clients don't have these settings and accept both; their page shows nothing.
+
+When a device doesn't accept the server, the website says "NAME doesn't accept connections made by the Procy server,
+so the website can't open a terminal, desktop or files there. From your computer: …" with the way in: `procy ssh NAME`,
+or `procy rdp NAME` for a Windows device. Nothing on Windows needs SSH.
+
+**To keep out a Procy server under someone else's control**, set both to `false`. A server could otherwise vouch for a
+person's key of its own choosing. A list of people's keys that the device accepts whatever the server says
+(`people_keys`) is not yet available. With both `false`, only commands, scripts and file reception remain.
+
 ## Check the connection
 
 If the device doesn't show up:

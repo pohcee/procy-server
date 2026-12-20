@@ -8,6 +8,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/query"
@@ -49,6 +50,25 @@ type ClientPayload struct {
 	ClientConfiguration    **clientconfig.Config   `json:"client_configuration,omitempty"`
 	Groups                 *[]string               `json:"groups,omitempty"`
 	Labels                 *map[string]string      `json:"labels,omitempty"`
+	Connections            *ConnectionsPayload     `json:"connections,omitempty"`
+}
+
+// ConnectionsPayload is what a client accepts by its [connections] settings (share/session/PROTOCOL.md section 9).
+// Reported is false, with both true, for a client that said nothing: one before this release, or one that accepts
+// both.
+type ConnectionsPayload struct {
+	AcceptFromServer bool `json:"accept_from_server"`
+	AcceptPeople     bool `json:"accept_people"`
+	Reported         bool `json:"reported"`
+}
+
+// connectionsOf reads client.Refuses; the caller holds the client's lock.
+func connectionsOf(client *clientdata.Client) *ConnectionsPayload {
+	return &ConnectionsPayload{
+		AcceptFromServer: !slices.Contains(client.Refuses, chshare.RefuseServer),
+		AcceptPeople:     !slices.Contains(client.Refuses, chshare.RefusePeople),
+		Reported:         len(client.Refuses) > 0,
+	}
 }
 
 func ConvertToClientsPayload(clientsList []*clientdata.CalculatedClient, fields []query.FieldsOption) []ClientPayload {
@@ -146,6 +166,8 @@ func ConvertToClientPayload(client *clientdata.CalculatedClient, fields []query.
 			p.Groups = ptr(slices.Clone(client.Groups))
 		case "connection_state":
 			p.ConnectionState = ptr(string(client.GetConnectionState()))
+		case "connections":
+			p.Connections = connectionsOf(client.Client)
 		}
 	}
 	return p

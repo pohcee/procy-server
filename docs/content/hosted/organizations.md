@@ -6,9 +6,9 @@ slug: organizations
 {{< toc >}}
 
 On hosted Procy, everything you manage belongs to an organization: its devices, users, groups, tunnels, schedules,
-scripts and vault. This page explains members, roles, invitations and how members sign in. It's for organization
-administrators on procy.sh. A self-hosted server with [several tenants](/docs/self-hosting/multi-tenancy/) works the
-same way.
+scripts and vault. This page explains members, roles, invitations, how members sign in, and whether the
+organization has public ports. It's for organization administrators on procy.sh. A self-hosted server with
+[several tenants](/docs/self-hosting/multi-tenancy/) works the same way.
 
 ## Organizations
 
@@ -106,6 +106,67 @@ From then on:
 
 The setting belongs to the organization. If a member also belongs to another organization that allows passwords, they
 can still use their password there.
+
+## Public ports
+
+A [port tunnel](/docs/remote-access/managing-tunnels/) is a public port: anyone on the internet can try to connect to
+it, and only its IP list keeps them out. Nobody in your organization needs one to use `procy` or the website:
+[`procy forward`](/docs/remote-access/connecting-with-procy/), `procy ssh`, `procy rdp`, the browser terminal and
+remote desktop all go through a sign-in. Under **Settings → Organization → Public ports** you choose whether your
+organization has public ports at all:
+
+| Public ports | What it means |
+| --- | --- |
+| **Off** | No public ports. People connect with procy or the website. |
+| **With an IP list** | Every tunnel needs a list of addresses, none wider than /8 (for IPv6, /32). |
+| **Open to everyone** | As before: a tunnel may be open to any address. |
+
+Every member sees the setting. Only administrators can change it.
+
+**Organizations that existed before the setting came keep Open to everyone** until an administrator changes it. New
+organizations start with Open to everyone too, for now: web pages of devices still need a public port or
+`procy forward`, until they can be opened through a sign-in. While ports are on, the page suggests turning them off,
+and says so when nobody has opened a public port in the last 30 days.
+
+The setting covers every way a port opens: the tunnel form, the API, `procy tunnel`, saved tunnels, a changed IP list,
+the tunnels a device opens itself (its `remotes`), and the tunnels it gets back when it reconnects. It is checked on
+the server that holds the device, right before the port opens. A device always connects, whatever the setting:
+only its refused tunnels are left out.
+
+An IP list allows by address. Everyone whose connection comes from an allowed address gets in. When your office's
+NAT address is in a list, so is every computer behind it.
+
+**With ports off**, the website shows the `procy` command that works instead of the tunnel form: `procy ssh NAME` for a
+terminal on a device that isn't Windows, `procy rdp NAME` for a remote desktop and for any Windows device, and
+`procy forward NAME PORT` for anything else. UDP isn't possible without a public port.
+
+### Turning public ports down
+
+Going from Open to everyone to With an IP list, or to Off, first shows what changes:
+
+- **open tunnels that will close**, with the device, the port, who opened it and its open connections;
+- **saved tunnels that won't start**;
+- **devices whose own tunnels** (`remotes`) will no longer open;
+- **people and scripts who opened public ports** in the last 30 days, so you know whom to tell.
+
+Groups with nothing in them are left out. When you confirm, the tunnels that are no longer allowed close at once, with
+their open connections; [tunnel activity](/docs/remote-access/tunnel-activity/#why-a-connection-ended) shows those as
+"Closed: public ports were turned down". Saved tunnels stay, marked as unable to start. If something changed while the
+list was open, such as a new tunnel, Procy says "Something changed since you opened this." and shows the new list to
+confirm. Raising the setting needs no confirmation and opens nothing by itself.
+
+The audit log has each change: application `organization.public_ports`, action `update`, with the setting before and
+after and the number of closed tunnels. Each closed tunnel has its own entry, `client.tunnel` `delete`, with the reason
+`public_ports`.
+
+On a self-hosted server, its administrator may allow less than Open to everyone; choices above that are shown but
+can't be picked, with "Your server allows at most …". See
+[public ports on your own server](/docs/self-hosting/fine-tuning-the-server/#public-ports).
+
+Through the API, any member reads the setting with `GET /api/v1/organization/public-ports`. Administrators see what a
+change would close with `GET /api/v1/organization/public-ports/impact?mode=off`, and change it with
+`PUT /api/v1/organization/public-ports` and `{"mode": "off", "confirm": "<etag>"}`, where `etag` comes from the impact.
+Without it, a change that closes something is answered with `409` and `ERR_CODE_PUBLIC_PORTS_CONFIRM`, and the impact.
 
 ## Move a device to another organization
 

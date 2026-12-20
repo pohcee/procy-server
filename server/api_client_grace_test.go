@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -126,4 +127,43 @@ func TestActiveClientOfAnUnknownClient(t *testing.T) {
 	assert.Less(t, time.Since(start), 300*time.Millisecond)
 	_, err = al.activeClient(context.Background(), "nobody")
 	assert.ErrorIs(t, err, tenant.ErrMissing)
+}
+
+// oneClientStore is a client store that holds one client, as another process saved it.
+type oneClientStore struct {
+	clients.ClientStore
+	client *clientdata.Client
+}
+
+func (s oneClientStore) Get(context.Context, string, *logger.Logger) (*clientdata.Client, error) {
+	return s.client, nil
+}
+
+// A tunnel another process just opened is found although this process hasn't heard of it yet.
+func TestActiveClientTunnelNotHeardOfYet(t *testing.T) {
+	build := func(tunnels ...*clienttunnel.Tunnel) *clientdata.Client {
+		c := clients.New(t).ID("c1").Logger(testLog).Build()
+		c.SetTunnels(tunnels)
+		c.SetConnected()
+		return c
+	}
+	stored := build(&clienttunnel.Tunnel{ID: "9", Remote: models.Remote{RemoteHost: "0.0.0.0", RemotePort: "22"}})
+	store := clients.KeepConnectionStateOnLoad(oneClientStore{client: stored})
+	repo := clients.NewClientRepositoryWithDB([]*clientdata.Client{build()}, &hour, store, testLog)
+	al := &APIListener{Logger: testLog, apiServices: &apiServices{
+		grace:         dispatch.DefaultGrace,
+		clientService: clients.NewClientService(nil, nil, repo, testLog, nil),
+	}}
+	ctx := tenant.WithID(context.Background(), tenant.Default)
+
+	c, tunnel, err := al.activeClientTunnel(ctx, "c1", "9")
+	require.NoError(t, err)
+	require.NotNil(t, c)
+	require.NotNil(t, tunnel)
+	assert.Equal(t, "22", tunnel.RemotePort)
+
+	c, tunnel, err = al.activeClientTunnel(ctx, "c1", "10")
+	require.NoError(t, err)
+	assert.NotNil(t, c)
+	assert.Nil(t, tunnel, "one that isn't in the database either")
 }

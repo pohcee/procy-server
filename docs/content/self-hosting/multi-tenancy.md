@@ -120,6 +120,15 @@ logs `connection refused: the organization's limit of 10 clients is reached` and
 `max_retry_interval`, but not sooner than a minute. With [billing plans](/docs/self-hosting/payment-provider/) the
 limit follows the organization's plan.
 
+### Public ports
+
+Each organization's administrators choose whether it has [public ports](/docs/hosted/organizations/#public-ports):
+Off, With an IP list, or Open to everyone. Operators see each organization's choice in the console, but can't change
+it. `[public_ports] max` in `rportd.conf` caps what organizations may choose, and `new_organizations` is what an
+organization made by `rportd org add`, signup or the console starts with (`open` unless you change it). Upgrading
+changes nothing: organizations that existed before keep Open to everyone. A lowered `max` closes, at the next start,
+the tunnels it no longer allows. See [public ports](/docs/self-hosting/fine-tuning-the-server/#public-ports).
+
 ### Members of several organizations
 
 A login (normally an email address) is one **account** with one password, two-factor settings and Google link, and can

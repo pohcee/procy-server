@@ -26,7 +26,8 @@ get:
 
     Codes of a refused `answer`: `unauthorized`, `forbidden`, `transfer_limit`, `no_access`, `restricted_tunnels`,
     `device_offline`, `device_paused`, `device_old`, `node_updating`, `not_allowed`, `unreachable`, `limit`,
-    `bad_request`, `server_error`.
+    `bad_request`, `server_error`, `device_refuses` (the device's `[connections]` settings refuse people's
+    connections, or refuse the server when the connection can't be encrypted to the device).
 
     The connection is in the tunnel activity with protocol `connect`, the user, and `encryption` `device` or
     `server`. The route is off with `[connect] disabled`, and then answers 404 without `Procy-Connect`.
@@ -84,7 +85,9 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: No permission, a read-only token, or the transfer limit of the organization is reached
+      description: >-
+        No permission, a read-only token, or the transfer limit of the organization is reached; also the preflight
+        of a device that refuses the connection (code `device_refuses`)
       content:
         application/json:
           schema:

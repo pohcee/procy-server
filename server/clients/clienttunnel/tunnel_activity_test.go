@@ -377,7 +377,7 @@ func TestProxyWithoutACLRecordsToo(t *testing.T) {
 func TestProxyListenerWrapsConnections(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	pl := proxyListener{l}
+	pl := proxyListener{Listener: l}
 	defer pl.Close()
 	go func() {
 		c, err := net.Dial("tcp", l.Addr().String())

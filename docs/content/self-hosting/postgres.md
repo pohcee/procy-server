@@ -118,6 +118,23 @@ In a cluster, upgrade the device processes before the API processes: an API proc
 process that older ones don't offer, such as the connections of the
 [browser terminal](/docs/remote-access/terminal/) and the [remote desktop](/docs/remote-access/remote-desktop/).
 
+### Going back from 0.32 to 0.31
+
+A device process of 0.31 refuses to start while its database role may run functions it doesn't know, with a message that
+names them. Before the first node goes back, take those rights away, as the owner of the functions or a superuser. Put
+the name of your device role in place of `procy_device`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_public_ports(text), ingest_port_openers(jsonb) FROM procy_device;
+```
+
+0.31 doesn't know the [public ports](/docs/self-hosting/fine-tuning-the-server/#public-ports) setting: ports of an
+organization set to Off or With an IP list can open to everyone again. To go forward, run `rportd migrate` with
+`--grant-device-to` again before you start 0.32.
+
+On SQLite, 0.31 doesn't start on a database that 0.32 has changed. Restore the data directory from a backup made before
+the upgrade.
+
 ## The vault
 
 ```toml

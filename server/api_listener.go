@@ -178,6 +178,8 @@ type APIListener struct {
 	usage metering.Reader
 	// tunnelActivity reads the organization's tunnel connections (Repositories.TunnelActivity); nil: no routes
 	tunnelActivity tunnelactivity.Reader
+	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
+	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
 	signupAPI *signup.Handler
 	// signup is APIListenerOptions.Signup (Google signup through [oidc]); nil without it
@@ -393,6 +395,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		loginRecorder:          o.LoginRecorder,
 		clientMover:            o.ClientMover,
 		preferences:            repos.Preferences,
+		publicPorts:            newPublicPortsAPI(repos),
 	}
 	a.initCredentials(repos)
 	a.initRemoteSessions(ctx, repos)

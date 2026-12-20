@@ -75,3 +75,51 @@ func TestPortUseIngestDirect(t *testing.T) {
 	countPortUse(t, &PortUseIngest{DB: d.App, Log: testLog})
 	assert.Equal(t, []portUseRow{{Opened: 1, Conns: 1000, By: "device"}}, portUseRows(t, d))
 }
+
+func TestPortOpenersShipThroughTheOutbox(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA)
+	ob := openOutbox(t, filepath.Join(t.TempDir(), "outbox.db"))
+	c := portuse.New(portuse.Options{NodeID: "n1", Writer: PortUse{Outbox: ob}})
+	ctx := context.Background()
+	c.Opened(ctx, portuse.Open{Tenant: repotest.TenantA, Port: 20005, Protocol: "tcp", ClientID: "c1", OpenedBy: portuse.OpenedByAPI,
+		Username: "backup-bot", ACLClass: "no_list", At: time.Now()})
+	c.Flush(ctx)
+	pending, err := ob.Pending(ctx, outbox.KindPortOpener, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	s := &outbox.Shipper{Outbox: ob, Sink: Sink{DB: d.Device}, Log: testLog}
+	_, err = s.ShipAll(ctx)
+	require.NoError(t, err)
+	var rows []struct {
+		Username string `db:"username"`
+		Times    int64  `db:"times"`
+	}
+	require.NoError(t, d.Owner.Select(&rows, "SELECT username, times FROM public_port_openers"))
+	assert.Equal(t, []struct {
+		Username string `db:"username"`
+		Times    int64  `db:"times"`
+	}{{"backup-bot", 1}}, rows)
+
+	// direct, for nodes with storage role "all"
+	c = portuse.New(portuse.Options{Writer: &PortUseIngest{DB: d.App, Log: testLog}})
+	c.Opened(ctx, portuse.Open{Tenant: repotest.TenantA, Port: 20005, Protocol: "tcp", ClientID: "c1", Username: "backup-bot", At: time.Now()})
+	c.Flush(ctx)
+	require.NoError(t, d.Owner.Get(&rows[0].Times, "SELECT times FROM public_port_openers"))
+	assert.EqualValues(t, 2, rows[0].Times)
+}
+
+// Port use still ships while a device role lacks ingest_port_openers (granted apart): the openers wait.
+func TestPortUseShipsWithoutTheOpenersGrant(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA)
+	_, err := d.Owner.Exec("REVOKE EXECUTE ON FUNCTION ingest_port_openers(jsonb) FROM " + pgtest.DeviceRole)
+	require.NoError(t, err)
+	ob := openOutbox(t, filepath.Join(t.TempDir(), "outbox.db"))
+	countPortUse(t, PortUse{Outbox: ob})
+	s := &outbox.Shipper{Outbox: ob, Sink: Sink{DB: d.Device}, Log: testLog}
+	_, err = s.ShipAll(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []portUseRow{{Opened: 1, Conns: 1000, By: "device"}}, portUseRows(t, d))
+	left, err := ob.Pending(context.Background(), outbox.KindPortOpener, 10)
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+}

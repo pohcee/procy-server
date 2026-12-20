@@ -66,7 +66,14 @@ See [connecting with procy](/docs/remote-access/connecting-with-procy/) for what
 
 When the server can't do this yet, they open (or reuse) an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/)
 to the device's port instead, allowed only from your current public IP address and closed after 5 idle minutes, and
-say so. With `--end-to-end` or `PROCY_END_TO_END=1` they stop instead.
+say so. With `--end-to-end` or `PROCY_END_TO_END=1` they stop instead. If your organization has
+[public ports](/docs/hosted/organizations/#public-ports) off, they stop too, with exit code 2: "This Procy server can't
+connect through a sign-in, and public ports are off in your organization. Ask an administrator."
+
+A device can refuse connections (see
+[what the device accepts](/docs/devices/install-and-run-a-client/#what-the-device-accepts)). Then the commands print
+the server's message, such as "NAME doesn't accept connections from people's procy (its [connections] accept_people
+setting).", and stop with exit code 2. Nothing else is tried.
 
 The SSH username comes from the device's default SSH [credential](/docs/remote-access/terminal/#credentials); add one on
 the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used, then the username of its RDP
@@ -246,6 +253,10 @@ procy login --host procy.sh
 procy mount office-pc:C:/ P:
 ```
 
+A device with `accept_from_server = false` takes no drives. `procy mount` then prints "NAME doesn't accept connections
+made by the Procy server (its [connections] accept_from_server setting).", and on Linux and macOS
+"Use procy sshfs DEVICE instead.", and stops with exit code 2.
+
 ### procy-tunnel
 
 Open (or reuse) a tunnel and print how to reach it, for use in your own scripts. To reach a port without opening one on
@@ -267,6 +278,15 @@ Give a third argument to forward through the device to another host on its netwo
 $ procy-tunnel client-01 80 192.168.1.50
 usc1-1.connect.procy.sh|20871
 ```
+
+A tunnel is a public port, so it needs your organization's
+[public ports](/docs/hosted/organizations/#public-ports) to allow it. When they don't, `procy tunnel` prints why on
+standard error and stops with exit code 2:
+
+* **Public ports off:** "Public ports are off in your organization. Use procy forward DEVICE PORT instead." For SSH and
+  remote desktop it adds "(procy ssh DEVICE / procy rdp DEVICE connect without a port.)"
+* **An IP list required, or one that is too wide:** the server's message, such as "This organization allows public
+  ports only with an IP list. Add the addresses that may connect."
 
 ### procy-metadata
 

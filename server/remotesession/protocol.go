@@ -34,6 +34,8 @@ const (
 	CodePathNotFound           = "path_not_found"
 	CodeInsecureServer         = "insecure_server" // a file server without signing, or that lets anybody in
 	CodeInternal               = "internal"
+	// CodeDeviceRefuses: the device refuses connections made by the server ([connections] accept_from_server).
+	CodeDeviceRefuses = "device_refuses"
 )
 
 // Why a session ended, or why a websocket lost it (ReasonTakenOver, which never ends a session).

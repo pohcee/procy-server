@@ -120,7 +120,9 @@ put:
         invalid parameters. Error codes: ERR_CODE_LOCAL_PORT_IN_USE,
         ERR_CODE_REMOTE_PORT_NOT_OPEN, ERR_CODE_INVALID_ACL,
         ERR_CODE_TUNNEL_EXIST, ERR_CODE_TUNNEL_TO_PORT_EXIST,
-        ERR_CODE_URI_SCHEME_LENGTH_EXCEED, ERR_CODE_INVALID_IDLE_TIMEOUT.
+        ERR_CODE_URI_SCHEME_LENGTH_EXCEED, ERR_CODE_INVALID_IDLE_TIMEOUT. With the organization's public ports
+        setting `list`: ERR_CODE_PUBLIC_PORTS_LIST_REQUIRED (no IP list) and ERR_CODE_PUBLIC_PORTS_LIST_TOO_WIDE (an
+        entry wider than /8 for IPv4 or /32 for IPv6).
       content:
         application/json:
           schema:
@@ -128,7 +130,14 @@ put:
     '403':
       description: >-
         The organization reached its hard transfer cap (error code ERR_CODE_TRANSFER_LIMIT, servers with `[billing]
-        enabled`): new tunnels and uploads are refused until the next month
+        enabled`): new tunnels and uploads are refused until the next month. ERR_CODE_PUBLIC_PORTS_OFF: the
+        organization's public ports setting is `off` (connect with `procy forward` instead).
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '503':
+      description: The organization's public ports setting couldn't be read (ERR_CODE_PUBLIC_PORTS_UNKNOWN)
       content:
         application/json:
           schema:
@@ -142,7 +151,9 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: can't create requested tunnel. Probably port already busy
+      description: >-
+        can't create requested tunnel. Probably port already busy. ERR_CODE_DEVICE_REFUSES_SERVER: the device doesn't
+        accept connections made by the Procy server (its `[connections] accept_from_server` setting)
       content:
         application/json:
           schema:

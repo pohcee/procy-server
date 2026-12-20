@@ -107,6 +107,9 @@ func (s *Server) watchCluster() {
 		w.sessions = s.apiListener.apiSessions
 	}
 	s.cluster.Watch(w)
+	if s.publicPortsWatcher != nil {
+		s.cluster.Watch(s.publicPortsWatcher)
+	}
 }
 
 // ordered returns changes with each (tenant, entity, key) once (the watcher re-reads the database, so the last of

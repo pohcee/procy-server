@@ -192,7 +192,7 @@ func (tc *TunnelProxyConnectorRDP) connectToGuacamole(r *http.Request) (guac.Tun
 	stream := guac.NewStream(conn, guac.SocketTimeout)
 
 	tc.tunnelProxy.Logger.Debugf("Connected to guacd")
-	tc.tunnelProxy.Logger.Debugf("Starting handshake with %#v", config)
+	tc.tunnelProxy.Logger.Debugf("Starting %s handshake", config.Protocol) // not config: it holds the password
 	err = stream.Handshake(config)
 	if err != nil {
 		tc.tunnelProxy.Logger.Errorf("Handshaking with guacd failed with %#v", err)

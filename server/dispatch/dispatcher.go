@@ -23,6 +23,8 @@ var (
 	ErrClientNotConnected = errors.New("client is not connected")
 	// ErrTunnelNotFound is returned when the client has no tunnel with the given ID.
 	ErrTunnelNotFound = errors.New("tunnel not found")
+	// ErrDeviceRefuses is a connection that the device refuses by its [connections] settings.
+	ErrDeviceRefuses = clienttunnel.ErrDeviceRefuses
 )
 
 // Dispatcher does work on a client. A client is identified by the tenant in ctx and its client ID;

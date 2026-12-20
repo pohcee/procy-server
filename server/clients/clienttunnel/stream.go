@@ -250,6 +250,9 @@ func openStreamChannel(ctx context.Context, conn ssh.Conn, sc streamChannel, tim
 		case r.err == nil:
 			return r.ch, nil
 		case errors.As(r.err, &refused) && refused.Reason == ssh.Prohibited:
+			if err := deviceRejection(refused.Message); err != nil { // [connections] of the device
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: %s", ErrTargetNotAllowed, refused.Message)
 		case errors.As(r.err, &refused):
 			return nil, fmt.Errorf("%w: %w", ErrTargetUnreachable, r.err)

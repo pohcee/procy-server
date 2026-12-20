@@ -19,18 +19,46 @@ import (
 )
 
 // AddTenant creates a tenant and gives it the built-in library entries. db must be allowed to write the tenants
-// table (the schema owner or the application role). Reserved ids ("default", ids starting with "_") are refused.
+// table (the schema owner or the application role). Reserved ids ("default", ids starting with "_") are refused. Its
+// public ports are open (as for an organization that existed before them); see AddTenantWithPublicPorts.
 func AddTenant(ctx context.Context, db *sqlx.DB, id tenant.ID, name string) error {
+	return AddTenantWithPublicPorts(ctx, db, id, name, "")
+}
+
+// AddTenantWithPublicPorts is AddTenant for a new organization whose public ports start in publicPorts ("off",
+// "list" or "open"; "" is "open"): [public_ports] new_organizations.
+func AddTenantWithPublicPorts(ctx context.Context, db *sqlx.DB, id tenant.ID, name, publicPorts string) error {
 	if id == tenant.Default || strings.HasPrefix(string(id), "_") {
 		return fmt.Errorf("tenant id %q is reserved", id)
 	}
 	if name == "" {
 		name = string(id)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO tenants (id, name) VALUES ($1, $2)", string(id), name); err != nil {
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("add tenant %q: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := SetNewPublicPorts(ctx, tx, publicPorts); err != nil {
+		return fmt.Errorf("add tenant %q: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO tenants (id, name) VALUES ($1, $2)", string(id), name); err != nil {
+		return fmt.Errorf("add tenant %q: %w", id, err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("add tenant %q: %w", id, err)
 	}
 	return syncBuiltins(ctx, db, id)
+}
+
+// SetNewPublicPorts sets the public ports mode the tenants that tx creates start with (migration 2050 gives each its
+// row in the same transaction); "" leaves the default, open.
+func SetNewPublicPorts(ctx context.Context, tx *sqlx.Tx, mode string) error {
+	if mode == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SELECT set_config('rport.public_ports_new', $1, true)", mode)
+	return err
 }
 
 // syncBuiltins gives the new tenant id the built-in library entries.

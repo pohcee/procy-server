@@ -406,12 +406,15 @@ func TestCheckDeviceRoleRefusesMembership(t *testing.T) {
 
 // A device process of the previous release (whose role check knows DeviceFunctions without the 6-argument
 // heartbeat of migration 1800) still starts: the device role has no SECURITY DEFINER function it doesn't know. The
-// tunnel activity and port use grants (migrations 1900, 2010) are the exception: a release before them starts only
-// while they aren't given.
+// tunnel activity, port use and public ports grants (migrations 1900, 2010, 2050, 2060) are the exception: a
+// release before them starts only while they aren't given.
 func TestDeviceRoleOfPreviousReleaseStillPasses(t *testing.T) {
 	d := pgtest.New(t)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_tunnel_connections(jsonb) FROM "+pgtest.DeviceRole)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
+	for _, f := range postgres.PublicPortsDeviceFunctions {
+		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
+	}
 	var known []string
 	for _, f := range append(append(append([]string(nil), postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...), postgres.BillingDeviceFunctions...) {
 		if f != "rport_node_heartbeat(text, text, text, text, text[], timestamptz)" {

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/comm"
 	errors3 "github.com/pohcee/procy-server/share/errors"
@@ -134,7 +135,10 @@ const (
 	kindNotAllowed      = "target_not_allowed"
 	kindUnreachable     = "target_unreachable"
 	kindDeviceOld       = "device_old"
-	kindOther           = "other"
+	// kindDeviceRefuses is dispatch.ErrDeviceRefuses; its message says what the device refuses
+	// (clienttunnel.RefusedWhat). A node before it reads it as kindOther.
+	kindDeviceRefuses = "device_refuses"
+	kindOther         = "other"
 )
 
 func toWire(err error) *wireError {
@@ -150,6 +154,8 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindTunnelNotFound, Message: err.Error()}
 	case errors.Is(err, errors3.ErrUploadsDisabled):
 		return &wireError{Kind: kindUploadsDisabled, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrDeviceRefuses):
+		return &wireError{Kind: kindDeviceRefuses, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTargetNotAllowed):
 		return &wireError{Kind: kindNotAllowed, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTargetUnreachable):
@@ -176,7 +182,13 @@ func (w *wireError) err() error {
 		return dispatch.ErrTunnelNotFound
 	case kindUploadsDisabled:
 		return errors3.ErrUploadsDisabled
+	case kindDeviceRefuses:
+		return clienttunnel.DeviceRefuses(clienttunnel.RefusedWhat(errors.New(w.Message)))
 	case kindNotAllowed:
+		if what := clienttunnel.RefusedWhat(errors.New(w.Message)); what != "" {
+			// a device node before device_refuses: the device's own rejection, as its message says
+			return clienttunnel.DeviceRefuses(what)
+		}
 		return dispatch.ErrTargetNotAllowed
 	case kindUnreachable:
 		return dispatch.ErrTargetUnreachable

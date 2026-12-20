@@ -2,6 +2,7 @@ package clientdata
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -85,6 +86,12 @@ type Client struct {
 	// clients before that, and in details stored before.
 	ConnectVersion int    `json:"connect_version"`
 	DeviceKey      string `json:"device_key"`
+	// Refuses is what the client said at connect that it refuses (chshare.ConnectionRequest.Refuses); nil for clients
+	// before that, which accept everything.
+	Refuses []string `json:"refuses,omitempty"`
+	// DoorsVersion is what the client said at connect about doors (chshare.ConnectionRequest.DoorsVersion); 0 for
+	// clients before that. Copied at connect by stream C (task C1 of step 3).
+	DoorsVersion int `json:"doors_version,omitempty"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -343,6 +350,24 @@ func (c *Client) GetConnectionWithCapability() (conn ssh.Conn, version int, devi
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.Connection, c.ConnectVersion, c.DeviceKey
+}
+
+// RefusesServer is whether the client refuses connections that the server makes itself ([connections]
+// accept_from_server = false). False for a client that said nothing.
+func (c *Client) RefusesServer() bool {
+	return c.refuses(chshare.RefuseServer)
+}
+
+// RefusesPeople is whether the client refuses people's connections ([connections] accept_people = false). False for
+// a client that said nothing.
+func (c *Client) RefusesPeople() bool {
+	return c.refuses(chshare.RefusePeople)
+}
+
+func (c *Client) refuses(what string) bool {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return slices.Contains(c.Refuses, what)
 }
 
 func (c *Client) GetConnection() (conn ssh.Conn) {
@@ -808,6 +833,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
 	client.ConnectVersion = req.ConnectVersion
 	client.DeviceKey = req.DeviceKey
+	client.Refuses = req.Refuses
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost
 	client.Tunnels = make([]*clienttunnel.Tunnel, 0)

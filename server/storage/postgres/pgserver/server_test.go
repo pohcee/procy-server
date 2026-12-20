@@ -77,7 +77,7 @@ func parseConfig(t *testing.T, conf string) (*chconfig.Config, error) {
 
 type nodeSettings struct {
 	role   string // [storage] role; default "api"
-	vault  string // the [vault] settings; default the local key provider with a fresh key file
+	vault  string // the [vault] settings; default the local key provider with a fresh key file; "-" none
 	nodeID string // [cluster] node_id; default "node-1"
 	server string // extra [server] settings
 	// listen is the client listener address; default a free port
@@ -96,8 +96,11 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
 	if s.role == "" {
 		s.role = chconfig.StorageRoleAPI
 	}
-	if s.vault == "" {
+	switch s.vault {
+	case "":
 		s.vault = fmt.Sprintf("key_provider = \"local\"\nlocal_key_file = %q\n", localKeyFile(t))
+	case "-": // none (a device process)
+		s.vault = ""
 	}
 	if s.nodeID == "" {
 		s.nodeID = "node-1"

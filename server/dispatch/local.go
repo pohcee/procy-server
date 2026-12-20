@@ -154,8 +154,11 @@ func (d *Local) Upload(ctx context.Context, clientID string, file *models.Upload
 }
 
 func (d *Local) IsTunnelAllowed(ctx context.Context, clientID, remote string) (bool, error) {
-	_, conn, err := d.client(ctx, clientID)
+	client, conn, err := d.client(ctx, clientID)
 	if err != nil {
+		return false, err
+	}
+	if err := refusesTunnel(client); err != nil {
 		return false, err
 	}
 	return clienttunnel.IsAllowed(remote, conn, d.log)
@@ -176,6 +179,9 @@ func (d *Local) CheckPort(ctx context.Context, clientID string, req *comm.CheckP
 func (d *Local) StartTunnels(ctx context.Context, clientID string, remotes []*models.Remote) ([]*clienttunnel.Tunnel, error) {
 	client, _, err := d.client(ctx, clientID)
 	if err != nil {
+		return nil, err
+	}
+	if err := refusesTunnel(client); err != nil {
 		return nil, err
 	}
 	if err := d.allowTransfer(ctx); err != nil {

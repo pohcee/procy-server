@@ -1,0 +1,60 @@
+type: object
+description: >-
+  What a mode would refuse in the organization: the open tunnels it closes, the saved tunnels that couldn't start, the
+  devices' own remotes and the people and scripts that opened such ports in the last 30 days. Each item's `why` is
+  `off`, `no_list` or `too_wide`.
+properties:
+  mode: {type: string, enum: [off, list, open]}
+  tunnels:
+    type: array
+    items:
+      type: object
+      properties:
+        client_id: {type: string}
+        client_name: {type: string}
+        tunnel_id: {type: string}
+        port: {type: integer}
+        protocol: {type: string}
+        acl: {type: string}
+        owner: {type: string}
+        why: {type: string, enum: [off, no_list, too_wide]}
+        open_connections: {type: integer, format: int64}
+  stored:
+    type: array
+    items:
+      type: object
+      properties:
+        client_id: {type: string}
+        client_name: {type: string}
+        id: {type: string}
+        name: {type: string}
+        acl: {type: string}
+        why: {type: string, enum: [off, no_list, too_wide]}
+  devices:
+    type: array
+    items:
+      type: object
+      properties:
+        client_id: {type: string}
+        client_name: {type: string}
+        port: {type: integer}
+        protocol: {type: string}
+        why: {type: string, enum: [off, no_list, too_wide]}
+        last_opened_at: {type: string, format: date-time}
+  openers:
+    type: array
+    items:
+      type: object
+      properties:
+        username: {type: string}
+        client_id: {type: string}
+        client_name: {type: string}
+        port: {type: integer}
+        protocol: {type: string}
+        opened_by: {type: string, enum: [api, stored, device, unknown], description: "How the port was opened: through the API (also the website and procy), a saved tunnel, a device's own remotes, or not known"}
+        why: {type: string, enum: [off, no_list, too_wide]}
+        times: {type: integer, format: int64}
+        last_opened_at: {type: string, format: date-time}
+  etag:
+    type: string
+    description: Identifies the lists (without times and counts); empty when they are empty. Confirm a change with it.

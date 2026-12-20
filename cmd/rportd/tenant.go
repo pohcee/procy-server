@@ -68,7 +68,8 @@ func runTenantAdd(out *logger.Logger, args []string) error {
 		return err
 	}
 	defer db.Close()
-	if err := pgserver.AddTenant(ctx, db, id, name); err != nil {
+	// a new organization: its public ports start as [public_ports] new_organizations
+	if err := pgserver.AddTenantWithPublicPorts(ctx, db, id, name, cfg.PublicPorts.NewOrganizations); err != nil {
 		if *tenantDSN == "" {
 			return fmt.Errorf("%w (tenants are added by the schema owner: pass its connection URL with --dsn)", err)
 		}

@@ -64,6 +64,16 @@ type Organization struct {
 	UserCount   int  `json:"user_count" db:"-"`
 	// RequireOIDC: the organization's members sign in through OIDC only.
 	RequireOIDC bool `json:"require_oidc" db:"require_oidc"`
+	// PublicPorts is the organization's public ports setting; nil where it isn't known.
+	PublicPorts *PublicPorts `json:"public_ports,omitempty" db:"-"`
+}
+
+// PublicPorts is an organization's public ports setting as operators see it (read-only): Mode as the organization
+// chose it ("off", "list" or "open"; an organization without a stored choice reads as "open"), Effective the lower of
+// it and the server's [public_ports] max.
+type PublicPorts struct {
+	Mode      string `json:"mode"`
+	Effective string `json:"effective"`
 }
 
 // NewOrganization is what an operator gives to create an organization.
