@@ -53,7 +53,7 @@ func TestDoorsConfigExample(t *testing.T) {
 	require.NoError(t, err)
 	var doorsPart []byte
 	in := false
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
 		switch {
 		case line == "#[doors]":
 			in = true

@@ -178,7 +178,7 @@ func (l *listener) handle(lan net.Conn) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), l.m.setup)
 	raw := &resultFirst{Channel: ch, setup: ctx}
 	inner, err := session.Dial(ctx, raw, session.DialOptions{
 		Key:     l.m.key,

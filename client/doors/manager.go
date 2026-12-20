@@ -26,9 +26,11 @@ type Conn interface {
 // the current one.
 var ErrNotReady = errors.New("local doors aren't ready on this connection")
 
+// setupTimeout is from accept to connected, on the entry and on the exit.
+const setupTimeout = 30 * time.Second
+
 // Timings; tests shorten them.
 var (
-	setupTimeout    = 30 * time.Second // from accept to connected, on the entry and on the exit
 	exitDialTimeout = 10 * time.Second // the exit's dial of its target
 	denialsEvery    = 60 * time.Second
 )
@@ -63,6 +65,7 @@ type Manager struct {
 	entries map[string]entryConf // by normalized listen address
 	exits   map[string]exitConf  // by normalized target
 	now     func() time.Time
+	setup   time.Duration // setupTimeout; tests shorten it before the first connection
 
 	mu          sync.Mutex
 	conn        Conn                 // the current connection; nil when there is none
@@ -92,6 +95,7 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 		entries:   map[string]entryConf{},
 		exits:     map[string]exitConf{},
 		now:       time.Now,
+		setup:     setupTimeout,
 		listeners: map[string]*listener{},
 		denials:   map[denialKey]int{},
 	}

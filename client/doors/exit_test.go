@@ -251,9 +251,8 @@ func TestExitDoesNotBlock(t *testing.T) {
 
 // A channel on which nothing comes is closed within the setup timeout.
 func TestExitSetupTimeout(t *testing.T) {
-	setupTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { setupTimeout = 30 * time.Second })
 	e := newExitEnv(t, "")
+	e.m.setup = 300 * time.Millisecond
 	ch, reqs, err := e.server.OpenChannel(doors.ChannelExit, exitOpen())
 	require.NoError(t, err)
 	go ssh.DiscardRequests(reqs)

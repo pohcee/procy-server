@@ -40,7 +40,7 @@ func (m *Manager) HandleExit(ch ssh.NewChannel) {
 	go ssh.DiscardRequests(reqs)
 
 	var conf exitConf
-	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), m.setup)
 	inner, up, err := session.Accept(ctx, stream, session.AcceptOptions{
 		Key:  m.key,
 		ALPN: session.ALPNDoor,

@@ -411,9 +411,8 @@ func TestTwoDefinitionsOneAddress(t *testing.T) {
 }
 
 func TestSilentProbe(t *testing.T) {
-	setupTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { setupTimeout = 30 * time.Second })
 	e := newEntryEnv(t)
+	e.m.setup = 300 * time.Millisecond
 	// an exit that never answers
 	e.conn.exit = func(raw net.Conn) { _, _ = io.Copy(io.Discard, raw) }
 	e.start(t)
