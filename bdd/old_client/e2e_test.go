@@ -373,9 +373,12 @@ func TestReleasedClientWithPortsOff(t *testing.T) {
 
 	p.RestartClient()
 	t.Run("connects again with its own remote configured", func(t *testing.T) {
-		b, err := os.ReadFile(p.ServerLog())
-		require.NoError(t, err)
-		assert.Contains(t, string(b), "not started: Public ports are off in this organization.")
+		// the server logs it while it starts the client's tunnels, which can be after it lists the client connected
+		p.WaitFor("the remote skipped", 10*time.Second, func() bool {
+			b, err := os.ReadFile(p.ServerLog())
+			require.NoError(t, err)
+			return strings.Contains(string(b), "not started: Public ports are off in this organization.")
+		})
 		checkWithPortsOff(t)
 	})
 }
