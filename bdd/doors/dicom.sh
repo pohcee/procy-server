@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sends made-up DICOM studies through local doors (TestDicom), in a container with DCMTK and tcpdump.
+# Sends made-up DICOM studies through tunnels between devices (TestDicom), in a container with DCMTK and tcpdump.
 # Needs Docker and about 6 GB of disk. The studies are generated: never use real patient data here.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

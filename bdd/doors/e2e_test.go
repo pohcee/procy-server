@@ -1,4 +1,4 @@
-// Package doors_test runs this tree's rportd with [doors] enabled and two rport clients, the entry and the exit,
+// Package doors_test runs this tree's rportd with its default [doors] and two rport clients, the entry and the exit,
 // with their keys exchanged through `rport --print-device-key`, and checks a door end to end (plan connections step
 // 3, task C5): the bytes go through encrypted client to client, the server relays them unread, and the door comes
 // back after restarts.
@@ -29,11 +29,6 @@ import (
 
 const marker = "PATIENT^MARKER"
 
-const doorsServerConf = `
-[doors]
-  enabled = true
-`
-
 // site is a pair (rportd and a client that has no door) with an entry and an exit client of this tree.
 type site struct {
 	*helpers.Pair
@@ -56,27 +51,23 @@ type door struct {
 
 func entryConf(listen, target, exitKey string) string {
 	return fmt.Sprintf(`
-[doors]
-  enabled = true
-  [[doors.entry]]
-    listen = %q
-    target = %q
-    exit_key = %q
+[[doors.entry]]
+  listen = %q
+  target = %q
+  exit_key = %q
 `, listen, target, exitKey)
 }
 
 func exitConf(target, entryKey string) string {
 	return fmt.Sprintf(`
-[doors]
-  enabled = true
-  [[doors.exit]]
-    target = %q
-    entry_keys = [%q]
+[[doors.exit]]
+  target = %q
+  entry_keys = [%q]
 `, target, entryKey)
 }
 
-// startSite starts rportd with [doors], an entry and an exit whose configs name each other's key, and an echo target.
-// exitExtra, when not empty, replaces the exit's [doors] section.
+// startSite starts rportd without a [doors] section, an entry and an exit whose configs name each other's key, and an echo target.
+// exitExtra, when not empty, replaces the exit's door lines.
 func startSite(t *testing.T, exitExtra func(target, entryKey string) string) *site {
 	return startSiteTo(t, "", exitExtra)
 }
@@ -89,7 +80,7 @@ func startSiteTo(t *testing.T, target string, exitExtra func(target, entryKey st
 // siteOptions change what startSiteWith starts.
 type siteOptions struct {
 	target     string                               // the door's target (host:port); "" makes an echo target
-	exitConf   func(target, entryKey string) string // replaces the exit's [doors] section
+	exitConf   func(target, entryKey string) string // replaces the exit's door lines
 	serverConf string                               // more rportd.conf sections
 	clientConf string                               // more rport.conf sections, for the entry and the exit
 }
@@ -97,7 +88,7 @@ type siteOptions struct {
 func startSiteWith(t *testing.T, o siteOptions) *site {
 	root := helpers.FindProjectRoot(t)
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
-	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: doorsServerConf + o.serverConf}),
+	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: o.serverConf}),
 		target: o.target}
 	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
 	if s.target == "" {
