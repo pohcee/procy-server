@@ -32,6 +32,7 @@ import (
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/client/updates"
 	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/files"
 	"github.com/pohcee/procy-server/share/logger"
@@ -452,7 +453,7 @@ func (c *Client) connectToMainOrFallback() (conn *sshClientConnection, isPrimary
 func (c *Client) connect(server string) (*sshClientConnection, error) {
 	via := ""
 	if c.configHolder.Client.ProxyURL != nil {
-		via = " via " + c.configHolder.Client.ProxyURL.String()
+		via = " via " + c.configHolder.Client.ProxyURL.Redacted()
 	}
 	c.Infof("Trying to connect to %s%s ...\n", server, via)
 	c.Infof("Will wait up to %0.2f seconds for the server to respond", DialTimeout.Seconds())
@@ -559,6 +560,18 @@ type sendResponse struct {
 	rtt       time.Duration
 }
 
+// connectionRequestLog returns req for the log: without the secrets of its configuration and its tunnels' passwords.
+func connectionRequestLog(req *chshare.ConnectionRequest) string {
+	r := *req
+	r.Remotes = clientconfig.RedactRemotes(req.Remotes)
+	r.ClientConfiguration = req.ClientConfiguration.Redacted()
+	b, err := json.Marshal(&r)
+	if err != nil {
+		return err.Error()
+	}
+	return string(b)
+}
+
 func canRetryFn(err error) (can bool) {
 	// if a timeout err, retry on the existing connection
 	return strings.Contains(err.Error(), "timeout")
@@ -576,7 +589,7 @@ func (c *Client) sendConnectionRequest(ctx context.Context, sshConn ssh.Conn, mi
 	}
 
 	c.Infof("Sending connection request.")
-	c.Debugf("Sending connection request with client details %s", string(req))
+	c.Debugf("Sending connection request with client details %s", connectionRequestLog(connReq))
 	t0 := time.Now()
 	res, err := comm.WithRetry(func() (res *sendResponse, err error) {
 		replyOk, respBytes, err := comm.SendRequestWithTimeout(ctx, sshConn, "new_connection", true, req, SendRequestTimeout, c.Logger)
@@ -908,7 +921,8 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 		CPUModel:               system.UnknownValue,
 		CPUModelName:           system.UnknownValue,
 		CPUVendor:              system.UnknownValue,
-		ClientConfiguration:    c.configHolder.Config,
+		// the server doesn't need the credential or the other secrets of the configuration: it shows it to users
+		ClientConfiguration: c.configHolder.Config.Redacted(),
 	}
 
 	var err error
