@@ -84,6 +84,60 @@ work in the Bash version of `procy` on a person's computer, which runs the `proc
 for the details. The example gives `sudo` the full path, because on some systems it doesn't search `/usr/local/bin`. `--json` prints the same as JSON.
 Neither ever shows the client's password.
 
+### What the client says itself
+
+`rport --print-switches` prints the last two switches as JSON and exits. It only reads the configuration file: it
+doesn't connect and changes nothing.
+
+```shell
+sudo rport --print-switches -c /etc/rport/rport.conf
+```
+
+On Windows:
+
+```powershell
+& 'C:\Program Files\rport\rport.exe' --print-switches -c 'C:\Program Files\rport\rport.conf'
+```
+
+```json
+{
+  "v": 1,
+  "accept_connections": {
+    "on": true,
+    "device": {
+      "id": "",
+      "name": "pacs-gateway",
+      "server": "https://connect.procy.sh"
+    },
+    "tunnel_allowed": ["127.0.0.1:22", "127.0.0.1:11112"],
+    "accept_from_server": null,
+    "accept_people": null
+  },
+  "be_managed": {
+    "on": true,
+    "commands": true,
+    "scripts": false,
+    "file_reception": true
+  },
+  "client": {
+    "version": "0.32.0"
+  }
+}
+```
+
+- `v` is the version of the format.
+- An empty `id` or `name` means that the client uses the system's ID or hostname.
+- `tunnel_allowed` is `null` when every service is allowed.
+- `accept_from_server` and `accept_people` are `null` when `rport.conf` doesn't set them, which accepts both.
+
+The client writes the same JSON to `switches.json` in its data directory each time it starts (`/var/lib/rport` on
+Linux, `C:\Program Files\rport\data` on Windows when installed with the installer). After a change of `rport.conf`,
+restart the client.
+
+Every user of the device may read the file, if they can open the data directory. Some Linux systems create that
+directory for the client's user only; there, reading it still needs `sudo`. The file never holds a password or another
+credential. If the client can't write it, it logs that and works as usual. Older clients don't write it.
+
 ## procy service
 
 ```shell

@@ -70,6 +70,16 @@ func runMain(*cobra.Command, []string) {
 		}
 		return
 	}
+	if printSwitches, _ := pFlags.GetBool("print-switches"); printSwitches {
+		cfgPath, err := pFlags.GetString("config")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := cli.PrintSwitches(cfgPath, pFlags, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	serviceManager, err := isServiceManager(pFlags)
 	if err != nil {
 		log.Fatal(err)
@@ -137,6 +147,9 @@ func runClient(pFlags *pflag.FlagSet) error {
 		return fmt.Errorf("invalid config: %v. Check your config file", err)
 	}
 
+	// Before ParseAndValidate, which rewrites the server's address for the connection
+	switches := chclient.Switches(config.Config)
+
 	err = config.Logging.LogOutput.Start()
 	if err != nil {
 		return fmt.Errorf("failed starting log output: %v", err)
@@ -163,6 +176,8 @@ func runClient(pFlags *pflag.FlagSet) error {
 	if err != nil {
 		return fmt.Errorf("failed creating client: %v", err)
 	}
+	// The client reads its config only here, at its start. Code that reads it again must write the switches again.
+	c.WriteSwitches(switches)
 
 	if service.Interactive() { // if run from command line
 

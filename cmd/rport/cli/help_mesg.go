@@ -117,6 +117,10 @@ var ClientHelp = `
     if there is none. Use --config to read data_dir from the config file. Local doors use this key too: the other
     site of each door ([doors] in the config) pins this fingerprint, so print it on the device itself.
 
+    --print-switches, Prints what this device accepts and whether it can be managed, as JSON, and exits. Use --config to
+    read the config file. It doesn't connect, changes nothing, and never prints a password. The running client writes
+    the same to {data_dir}/switches.json when it starts.
+
     --log-level, Specify log level. Values: "error", "info", "debug" (defaults to "info")
 
     --log-file, -l, Specifies log file path. (defaults to empty string: log printed to stdout)

@@ -138,7 +138,7 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/googleapis/gax-go/v2 v2.27.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/pelletier/go-toml/v2 v2.1.0
+	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/stripe/stripe-go/v87 v87.1.0
 	go.etcd.io/bbolt v1.3.7
 	golang.org/x/oauth2 v0.37.0
@@ -154,6 +154,7 @@ require (
 	github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0 // indirect
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e // indirect
 	github.com/pohcee/procy-server/share/session v0.0.0-00010101000000-000000000000
+	github.com/pohcee/procy-server/share/switches v0.0.0-00010101000000-000000000000
 	github.com/power-devops/perfstat v0.0.0-20210106213030-5aafc221ea8c // indirect
 	github.com/rs/cors v1.11.1
 	github.com/test-go/testify v1.1.4 // indirect
@@ -164,3 +165,10 @@ require (
 replace github.com/cloudsoda/go-smb2 => ./third_party/go-smb2
 
 replace github.com/pohcee/procy-server/share/session => ./share/session
+
+replace github.com/pohcee/procy-server/share/switches => ./share/switches
+
+// The parser that the client and the server read their config files with. share/switches asks for a newer one, for
+// procy; it works with this one too. Remove this line to update the parser on purpose, not by accident: a config file
+// that is read today must still be read.
+replace github.com/pelletier/go-toml/v2 => github.com/pelletier/go-toml/v2 v2.1.0
