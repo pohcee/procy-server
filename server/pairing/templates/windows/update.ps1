@@ -58,6 +58,35 @@ else
 
 $isMsiInstallation = $False
 
+# A device installed before procy learns this server's pairing URL from its first update, also when
+# there is nothing to update. An up-to-date procy.json is left as it is.
+function Update-ProcyJsonUrl
+{
+    $procyJson = Join-Path $installDir 'procy.json'
+    if (-not $RportPairingUrl)
+    {
+        return
+    }
+    try
+    {
+        if ((Test-Path $procyJson) -and ((Get-Content -Raw $procyJson | ConvertFrom-Json).pairing_url -eq $RportPairingUrl))
+        {
+            return
+        }
+    }
+    catch
+    {
+    }
+    try
+    {
+        Write-ProcyJson -Path $procyJson -PairingUrl $RportPairingUrl -ProcyBin (Join-Path $installDir 'procy.exe') -WrittenBy 'update'
+    }
+    catch
+    {
+        Write-Output ": Writing $procyJson failed: $( $_.Exception.Message )"
+    }
+}
+
 $downloadFile = $null
 $switchServer = $null
 $switchFallback = @()
@@ -81,6 +110,7 @@ If ((Get-Item $downloadFile).length -eq 0)
 {
     Write-Output "* No RPort update needed. You are on the latest $currentVersion version."
     Remove-Item $downloadFile
+    Update-ProcyJsonUrl
     # Install or update tacoscript
     if ($m -eq $false)
     {
@@ -121,6 +151,13 @@ foreach ($stageDir in 'previous', 'new')
 Copy-Item "$installDir\rport.exe" "$stage\previous\rport.exe"
 Copy-Item $configFile "$stage\previous\rport.conf"
 Write-Output "* Backed up rport.exe ($currentVersion) and rport.conf to $stage\previous"
+# procy.exe goes with rport.exe (zip updates; the MSI brings its own).
+$procyExe = Join-Path $installDir 'procy.exe'
+$procyWasThere = Test-Path $procyExe
+if ($procyWasThere)
+{
+    Copy-Item $procyExe "$stage\previous\procy.exe"
+}
 
 $kind = 'exe'
 $migrate = $false
@@ -164,6 +201,33 @@ else
     $targetVersion = (& "$stage\new\rport.exe" --version) -replace "version ", ""
 }
 Write-Output "* New version will be $targetVersion."
+$stagedProcy = ''
+if ($kind -eq 'exe' -and -not $s -and (Test-Path "$stage\new\procy.exe"))
+{
+    $stagedProcy = $procyExe
+    $newProcyVersion = Get-ProcyVersion -Path "$stage\new\procy.exe"
+    $oldProcyVersion = ''
+    if ($procyWasThere)
+    {
+        $oldProcyVersion = Get-ProcyVersion -Path "$stage\previous\procy.exe"
+    }
+    if ($newProcyVersion -and -not $procyWasThere)
+    {
+        $change = "$currentVersion to $targetVersion (procy $newProcyVersion)"
+    }
+    elseif ($newProcyVersion -and $oldProcyVersion -ne $newProcyVersion)
+    {
+        if (-not $oldProcyVersion)
+        {
+            $oldProcyVersion = 'unknown'
+        }
+        $change = "$currentVersion to $targetVersion (procy $oldProcyVersion to $newProcyVersion)"
+    }
+    if ($change)
+    {
+        Write-Output "* Updating $change"
+    }
+}
 
 # True if this script was started by the rport client (a remote command), whose restart would end it.
 function Test-RportSubprocess
@@ -422,6 +486,13 @@ $settings = [ordered]@{
     Stage = $stage; InstallDir = $installDir; ConfigFile = $configFile; LogFile = (Get-ClientLogFile)
     FromVersion = $currentVersion; ToVersion = $targetVersion; Kind = $kind; Migrate = $migrate
     HealthTimeout = $healthTimeout; StableSecs = $stableSecs; TaskName = $taskName; Change = $change
+    ProcyExe = $stagedProcy; ProcyWasThere = [bool]$procyWasThere; ProcyJson = (Join-Path $installDir 'procy.json')
+    PairingUrl = [string]$RportPairingUrl
+}
+# A zip install's uninstaller learns to take the PATH entry with it.
+if (Test-Path "$installDir\uninstall.bat")
+{
+    New-Uninstaller
 }
 $Utf8NoBomEncoding = New-Object System.Text.UTF8Encoding $False
 [IO.File]::WriteAllText($settingsFile, ($settings | ConvertTo-Json), $Utf8NoBomEncoding)

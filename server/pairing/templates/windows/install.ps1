@@ -198,6 +198,21 @@ $configContent = Enable-InterpreterAlias -ConfigContent $configContent
 $Utf8NoBomEncoding = New-Object System.Text.UTF8Encoding $False
 [IO.File]::WriteAllLines($configFile, $configContent, $Utf8NoBomEncoding)
 
+# procy.exe came with the client; a zip install puts the folder in the machine PATH (the MSI does that itself).
+try
+{
+    $procyExe = "$( $installDir )\procy.exe"
+    if ((Test-Path $procyExe) -and $InstallMethod -eq 'zip' -and (Add-ProcyPath -Dir $installDir))
+    {
+        Write-Output "* $( $installDir ) added to the PATH: procy is available in new terminals."
+    }
+    Write-ProcyJson -Path "$( $installDir )\procy.json" -PairingUrl $RportPairingUrl -ProcyBin $procyExe -WrittenBy 'install'
+}
+catch
+{
+    Write-Output ": Setting up procy failed: $( $_.Exception.Message ). The Procy client is installed."
+}
+
 if ($d)
 {
     # in debug mode, exit here if

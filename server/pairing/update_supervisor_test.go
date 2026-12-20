@@ -37,6 +37,13 @@ type supervisorRun struct {
 // supervisor with a fake service manager that starts the binary in the background.
 func runSupervisor(t *testing.T, newMode string, extraEnv ...string) supervisorRun {
 	t.Helper()
+	return runSupervisorWith(t, newMode, nil, extraEnv...)
+}
+
+// runSupervisorWith is runSupervisor with prep, which can add files to the stage before the supervisor
+// runs and returns more settings.
+func runSupervisorWith(t *testing.T, newMode string, prep func(r supervisorRun) []string, extraEnv ...string) supervisorRun {
+	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")
@@ -76,6 +83,9 @@ esac
 	t.Cleanup(func() { _ = exec.Command(svc, "stop").Run() })
 	require.NoError(t, exec.Command(svc, "start").Run())
 
+	if prep != nil {
+		extraEnv = append(extraEnv, prep(r)...)
+	}
 	supervisor := filepath.Join(dir, "supervise.sh")
 	write(supervisor, string(mustRead("templates/linux/update_supervisor.sh")), 0700)
 	cmd := exec.Command(sh, supervisor)

@@ -771,6 +771,7 @@ echo Removing rport now
 ping -n 5 127.0.0.1 > null
 sc stop rport
 "%PROGRAMFILES%"\rport\rport.exe --service uninstall -c "%PROGRAMFILES%"\rport\rport.conf
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(''SYSTEM\CurrentControlSet\Control\Session Manager\Environment'', $true); $d = $env:ProgramFiles + ''\rport''; $p = [string]$k.GetValue(''Path'', , DoNotExpandEnvironmentNames); $k.SetValue(Path, (@($p -split ; | Where-Object { $_ -and $_.TrimEnd(\) -ine $d }) -join ;), ExpandString)"
 cd C:\
 rmdir /S /Q "%PROGRAMFILES%"\rport\
 echo RPort removed
@@ -892,3 +893,155 @@ function Set-ClientServers
     }
     $out.ToArray()
 }
+
+# BEGIN procy helpers (the same in functions.ps1 and update_supervisor.ps1; a test keeps them equal)
+# procy.exe, the Procy command, lives beside rport.exe; the install folder is in the machine PATH once.
+# procy.json records the pairing URL and the procy.exe put there; it never holds a credential.
+
+# The Path with Entry appended unless it is in it already (case, a trailing \ and %VARIABLES% don't matter).
+function Join-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    foreach ($p in ($Path -split ';'))
+    {
+        $p = $p.Trim()
+        if ($p -and (($p.TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($p).TrimEnd('\') -ieq $want)))
+        {
+            return $Path
+        }
+    }
+    return ((@($Path.TrimEnd(';'), $Entry) | Where-Object { $_ }) -join ';')
+}
+
+# The Path without Entry.
+function Remove-PathEntry
+{
+    param([string]$Path, [string]$Entry)
+    $want = $Entry.TrimEnd('\')
+    $kept = @($Path -split ';' | Where-Object {
+        $_ -and -not (($_.Trim().TrimEnd('\') -ieq $want) -or ([Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') -ieq $want))
+    })
+    return ($kept -join ';')
+}
+
+# Change the machine Path (kept unexpanded: its %VARIABLES% stay). True if it changed.
+function Update-MachinePath
+{
+    param([scriptblock]$Change)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try
+    {
+        $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $new = & $Change $path
+        if ($new -ceq $path)
+        {
+            return $false
+        }
+        $key.SetValue('Path', $new, 'ExpandString')
+    }
+    finally
+    {
+        $key.Close()
+    }
+    # Setting a machine variable tells running programs that the environment changed.
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', '1', 'Machine')
+    [Environment]::SetEnvironmentVariable('PROCY_PATH_CHANGED', $null, 'Machine')
+    return $true
+}
+
+function Add-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Join-PathEntry -Path $p -Entry $Dir })
+}
+
+function Remove-ProcyPath
+{
+    param([string]$Dir)
+    return (Update-MachinePath { param($p) Remove-PathEntry -Path $p -Entry $Dir })
+}
+
+# Put Source at Dest. A procy.exe in use (for example "procy service logs -f") can't be replaced but can be
+# renamed: it is moved aside and deleted next time.
+function Install-ProcyExe
+{
+    param([string]$Source, [string]$Dest)
+    $dir = Split-Path -Parent $Dest
+    Get-ChildItem -LiteralPath $dir -Filter 'procy-old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $new = Join-Path $dir 'procy.new'
+    Copy-Item -LiteralPath $Source -Destination $new -Force -ErrorAction Stop
+    if (Test-Path -LiteralPath $Dest)
+    {
+        try
+        {
+            Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
+            return
+        }
+        catch
+        {
+            Move-Item -LiteralPath $Dest -Destination (Join-Path $dir ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+        }
+    }
+    Move-Item -LiteralPath $new -Destination $Dest -Force -ErrorAction Stop
+}
+
+# Remove procy.exe, or move it aside if it is in use.
+function Remove-ProcyExe
+{
+    param([string]$Path)
+    try
+    {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch
+    {
+        Move-Item -LiteralPath $Path -Destination (Join-Path (Split-Path -Parent $Path) ('procy-old-' + [Guid]::NewGuid() + '.exe')) -ErrorAction Stop
+    }
+}
+
+# procy.json: SYSTEM and Administrators write, Users read.
+function Write-ProcyJson
+{
+    param([string]$Path, [string]$PairingUrl, [string]$ProcyBin, [string]$WrittenBy)
+    $sha = ''
+    if ($ProcyBin -and (Test-Path -LiteralPath $ProcyBin))
+    {
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $ProcyBin).Hash.ToLowerInvariant()
+    }
+    else
+    {
+        $ProcyBin = ''
+    }
+    $o = [ordered]@{ v = 1; pairing_url = [string]$PairingUrl; procy_bin = $ProcyBin; procy_sha256 = $sha; written_by = $WrittenBy }
+    $tmp = "$Path.tmp"
+    [IO.File]::WriteAllText($tmp, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding $False))
+    $acl = New-Object System.Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544')
+    {
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
+    }
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'Allow')))
+    Set-Acl -LiteralPath $tmp -AclObject $acl
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+# The version procy.exe prints, '' if it doesn't.
+function Get-ProcyVersion
+{
+    param([string]$Path)
+    try
+    {
+        $out = (& $Path version 2>$null) -join ' '
+        if ($out -match '\d+\.\d+\.\d+[0-9A-Za-z.+~-]*')
+        {
+            return $Matches[0]
+        }
+    }
+    catch
+    {
+    }
+    return ''
+}
+# END procy helpers

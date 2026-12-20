@@ -94,6 +94,9 @@ download_and_extract_from_url() {
     confirm "Package contains $(echo "$FILES_IN_TAR" | wc -w) files"
     tar xzf "${DL}" rport
     tar xzf "${DL}" rport.example.conf
+    if echo "$FILES_IN_TAR" | grep -qx procy; then
+        tar xzf "${DL}" procy
+    fi
     rm -f "${DL}"
 }
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -131,6 +134,23 @@ install_config() {
         throw_fatal "No rport.conf file found."
     fi
     confirm "${CONFIG_FILE} created."
+}
+
+#---  FUNCTION  -------------------------------------------------------------------------------------------------------
+#          NAME:  setup_procy
+#   DESCRIPTION:  Put procy beside the client and write procy.json. A deb or rpm brings /usr/bin/procy itself.
+#----------------------------------------------------------------------------------------------------------------------
+setup_procy() {
+  if [ "${PROCY_KIND:-}" = package ]; then
+    if [ -f /usr/bin/procy ]; then
+      write_procy_json package /usr/bin/procy "$(file_sha256 /usr/bin/procy)"
+    else
+      write_procy_json package "" ""
+    fi
+    return 0
+  fi
+  install_procy "${TMP_FOLDER}/procy"
+  write_procy_json install "$PROCY_RECORD_BIN" "$PROCY_RECORD_SHA"
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -337,8 +357,10 @@ install_client() {
   if [ -n "$PKG_URL" ]; then
           if is_debian; then
               install_from_deb_download
+              PROCY_KIND=package
           elif is_rhel; then
               install_from_rpm_download
+              PROCY_KIND=package
           else
               download_and_extract_from_url
               install_bin rport
@@ -350,6 +372,7 @@ install_client() {
 #  install_bin rport
   create_user
   install_config rport
+  setup_procy || throw_warning "Setting up procy failed. The Procy client is installed."
   if [ "$CONFIG_EXISTED" -eq 1 ]; then
     # Editing it again would add its keys twice, and the client would no longer start.
     throw_info "${CONFIG_FILE} exists and is kept, with its credentials. To pair this device again, uninstall first (-u)."
