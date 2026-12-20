@@ -28,6 +28,7 @@ type LocalClients interface {
 	TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error
 	SetTunnelACL(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, aclStr *string) error
 	OpenStream(ctx context.Context, c *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error)
+	OpenSession(ctx context.Context, c *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error)
 }
 
 // Local is the Dispatcher for clients connected to this process: it sends each request over the

@@ -30,9 +30,11 @@ type tunnelTCP struct {
 	rate    RateFunc                  // nil: not limited
 	// activity records the connections (tunnel activity); nil: not recorded
 	activity *tunnelactivity.Tunnel
+	// used counts a connection the ACL let in (public-port use); nil: not counted. It never blocks.
+	used func()
 
 	stopFn                    func()
-	connectionIDAutoIncrement int
+	connectionIDAutoIncrement atomic.Int64 // accept runs in a goroutine per connection
 	connCount                 int32
 	wg                        sync.WaitGroup // TODO: verify whether wait group is needed here
 }
@@ -126,6 +128,9 @@ func (t *tunnelTCP) listen(ctx context.Context, l net.Listener) {
 				continue
 			}
 		}
+		if t.used != nil {
+			t.used()
+		}
 		var rec *tunnelactivity.Conn
 		if isTCP {
 			rec = t.activity.Open(tcpAddr.IP, tcpAddr.Port)
@@ -150,11 +155,10 @@ func (t *tunnelTCP) LastActive() time.Time {
 // accept pipes src to the tunnel's remote through the device; rec (nil: not recorded) ends with the connection.
 func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tunnelactivity.Conn) {
 	defer src.Close()
-	t.connectionIDAutoIncrement++
 	atomic.AddInt32(&t.connCount, 1)
 	defer atomic.AddInt32(&t.connCount, -1)
 
-	cid := t.connectionIDAutoIncrement
+	cid := t.connectionIDAutoIncrement.Add(1)
 	l := t.Fork("conn#%d", cid)
 
 	l.Debugf("Accept")
@@ -200,6 +204,11 @@ func (t *tunnelTCP) accept(ctx context.Context, src io.ReadWriteCloser, rec *tun
 	rec.Close(s, r)
 	l.Debugf("Close (sent %s received %s)", sizestr.ToString(s), sizestr.ToString(r))
 	close(done)
+}
+
+// setPortUse counts each connection the ACL lets in with used("tcp"); set before Start.
+func (t *tunnelTCP) setPortUse(used func(protocol string)) {
+	t.used = func() { used(models.ProtocolTCP) }
 }
 
 func (t *tunnelTCP) SetACL(acl *TunnelACL) {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/scheduler"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
@@ -31,6 +32,17 @@ func (s *Server) setupTunnelActivity(withTunnels bool) {
 	if p, ok := s.clientService.(*clients.ClientServiceProvider); ok {
 		p.SetTunnelActivity(s.activity)
 	}
+	// which public ports are opened and used is recorded with the tunnel activity, through the same storage
+	if pw := s.repos.PortUseWriter; pw != nil {
+		s.portUse = portuse.New(portuse.Options{
+			NodeID: s.cluster.NodeID(),
+			Writer: pw,
+			Log:    logger.NewLogger("port-use", s.config.Logging.LogOutput, s.config.Logging.LogLevel),
+		})
+		if p, ok := s.clientService.(*clients.ClientServiceProvider); ok {
+			p.SetPortUse(s.portUse)
+		}
+	}
 }
 
 // runTunnelActivity writes what the tunnels record until ctx is done and, standalone, deletes it after
@@ -39,6 +51,9 @@ func (s *Server) runTunnelActivity(ctx context.Context) {
 	if s.activity != nil {
 		go s.activity.Run(ctx)
 		s.Infof("tunnel activity is on: connections to tunnels are recorded")
+	}
+	if s.portUse != nil {
+		go s.portUse.Run(ctx)
 	}
 	if s.activityStore != nil {
 		go scheduler.Run(ctx, s.Logger.Fork("tunnel-activity-retention"), tunnelActivityRetention{s.activityStore}, tunnelActivityRetentionInterval)

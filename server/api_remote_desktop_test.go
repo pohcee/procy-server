@@ -120,7 +120,7 @@ func TestDesktopSession(t *testing.T) {
 	assert.Equal(t, a.machine.Fingerprint(), k.Fingerprint)
 	assert.Equal(t, "x509", k.Algorithm)
 	assert.NotEmpty(t, k.PublicKey)
-	assert.Equal(t, dispatch.StreamRequest{Host: "127.0.0.1", Port: 3389, Scheme: "rdp", SourceIP: "127.0.0.1", SourcePort: a.device.reqs[0].SourcePort}, a.device.reqs[0])
+	assert.Equal(t, dispatch.StreamRequest{Host: "127.0.0.1", Port: 3389, Scheme: "rdp", SourceIP: "127.0.0.1", SourcePort: a.device.reqs[0].SourcePort, Person: "tunnels"}, a.device.reqs[0])
 
 	require.Eventually(t, func() bool { return len(a.terminalAudit()) == 2 }, 10*time.Second, 20*time.Millisecond)
 	for _, e := range a.terminalAudit() {

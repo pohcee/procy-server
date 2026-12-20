@@ -1,0 +1,98 @@
+get:
+  tags:
+    - Operator
+  summary: List the public ports the organizations use. Platform operators only
+  description: >-
+    One row per organization, port and protocol: how often a tunnel was opened on the port, how many connections
+    (TCP) or flows (UDP) it let in, and who opened its last tunnel. Kept without a time limit. Sorted by
+    `last_connection_at`, newest first; ports without a connection last, by `last_opened_at`. Nodes record it with
+    tunnel activity (`[server] tunnel_activity`); counts are written once a minute. `meta.count` is how many rows
+    match. Organizations can't read it.
+  operationId: OperatorPortUseGet
+  parameters:
+    - name: org
+      in: query
+      required: false
+      description: Only this organization's ports
+      schema:
+        type: string
+    - name: since
+      in: query
+      required: false
+      description: Only ports opened or connected to since then (RFC 3339)
+      schema:
+        type: string
+        format: date-time
+    - name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    - name: offset
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    org: {type: string}
+                    org_name: {type: string}
+                    port: {type: integer, example: 20123}
+                    protocol: {type: string, enum: [tcp, udp]}
+                    tunnels_opened: {type: integer}
+                    connections: {type: integer}
+                    first_opened_at: {type: string, format: date-time, nullable: true}
+                    last_opened_at: {type: string, format: date-time, nullable: true}
+                    last_connection_at: {type: string, format: date-time, nullable: true}
+                    last_client_id: {type: string}
+                    last_scheme: {type: string, example: ssh}
+                    opened_by:
+                      type: string
+                      enum: [api, device, stored, unknown]
+                      description: >-
+                        Who opened the last tunnel: the API, the device's own remotes at connect, a tunnel kept from
+                        the device's previous session, or unknown
+              meta:
+                type: object
+                properties:
+                  count: {type: integer}
+    '400':
+      description: Invalid parameters
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No operator API on this server (standalone), or the request is not from the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

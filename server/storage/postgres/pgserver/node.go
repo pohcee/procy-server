@@ -136,6 +136,9 @@ func NodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, base *chse
 		// what this node's tunnels record goes straight to ingest_tunnel_connections, as a device process's outbox
 		opts.Repositories.TunnelActivityWriter = &device.TunnelActivityIngest{DB: db,
 			Log: logger.NewLogger("tunnel-activity", cfg.Logging.LogOutput, cfg.Logging.LogLevel)}
+		// and the use of its public ports straight to ingest_port_use
+		opts.Repositories.PortUseWriter = &device.PortUseIngest{DB: db,
+			Log: logger.NewLogger("port-use", cfg.Logging.LogOutput, cfg.Logging.LogLevel)}
 	}
 	if cfg.Metering.Enabled {
 		opts.Metering = &chserver.MeteringOpts{

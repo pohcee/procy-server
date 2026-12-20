@@ -332,6 +332,8 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc("/ws/remote-sessions", al.wsAuth(systemGuard(al.billingReadOnly(al.permissionsMiddleware(users.PermissionTunnels)(al.transferGuard(http.HandlerFunc(al.handleRemoteSessionsWS))))))).Methods(http.MethodGet)
 	}
 
+	al.addConnectRoutes(api, systemGuard)
+
 	if al.remoteSessions != nil {
 		al.addSessionFilesRoutes(api, secureAPI, systemGuard)
 		al.addDriveRoutes(secureAPI, clientDetails)

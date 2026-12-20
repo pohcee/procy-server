@@ -70,6 +70,9 @@ func (d *recordingDispatcher) SetTunnelACL(context.Context, string, string, *str
 func (d *recordingDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {
 	return nil, dispatch.ErrStreamUnsupported
 }
+func (d *recordingDispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
+	return nil, dispatch.ErrStreamUnsupported
+}
 func (d *recordingDispatcher) RefreshUpdatesStatus(context.Context, string) error { return nil }
 func (d *recordingDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return nil

@@ -21,7 +21,8 @@ var updateRoutes = flag.Bool("update-routes", false, "rewrite testdata/operator_
 // TestOperatorRouteSnapshot pins the operator API's routes with every option on (the server's route snapshot runs
 // without the operator API). Run with -update-routes to accept a change.
 func TestOperatorRouteSnapshot(t *testing.T) {
-	h := NewHandler(Options{Service: &fakeService{}, Usage: &fakeUsage{}, Billing: &fakeBilling{}, Plans: &billing.Plans{}, Signup: true, OIDCEnabled: true})
+	h := NewHandler(Options{Service: &fakeService{}, Usage: &fakeUsage{}, Billing: &fakeBilling{}, Plans: &billing.Plans{}, Signup: true, OIDCEnabled: true,
+		PortUse: &fakePortUse{}})
 	r := mux.NewRouter()
 	h.Mount(r.PathPrefix(RoutePrefix).Subrouter())
 	var b strings.Builder

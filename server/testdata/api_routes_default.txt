@@ -153,6 +153,8 @@ GET /api/v1/ws/library-entries
 GET /api/v1/ws/scripts
 GET /api/v1/ws/uploads
 GET /api/v1/ws/remote-sessions
+GET /api/v1/connect
+GET /api/v1/ws/connect
 GET /api/v1/remote-sessions/{session_id}/files/downloads/{transfer_id} [session-file-download]
 - /api/v1/plus
 GET /api/v1/plus/status

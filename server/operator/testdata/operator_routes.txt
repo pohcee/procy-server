@@ -32,3 +32,4 @@ PUT /operator/organizations/{id}/billing/status
 PUT /operator/organizations/{id}/billing/override
 GET /operator/organizations/{id}/billing/periods
 POST /operator/organizations/{id}/billing/periods/{month}/approve
+GET /operator/port-use

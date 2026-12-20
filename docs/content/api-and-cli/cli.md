@@ -6,12 +6,13 @@ slug: cli
 {{< toc >}}
 
 procy-cli is a set of `procy-*` shell commands for working with devices from your terminal: list them, open SSH
-sessions and remote desktops, copy and sync files, mount folders and open tunnels, all through the Procy API. It works
+sessions and remote desktops, copy and sync files, mount folders, forward ports and open tunnels, all through the
+Procy API. It works
 with hosted Procy and with self-hosted servers. The source is at [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
 
 ## Install
 
-On Linux (run it again to update):
+On Linux and macOS (run it again to update):
 
 ```bash
 curl -fsSL https://procy.sh/install-cli | bash
@@ -31,7 +32,9 @@ procy login --host procy.sh
 
 On Linux, the installer puts the commands into `~/.local/bin` and adds shell completion. It installs missing packages
 (`jq`, the SSH client, `rsync`, `sshfs`, `fuse3`) with your system's package manager, for which `sudo` may ask for your
-password. On Windows, `procy.exe` signs in and [maps drives](#procy-mount); it doesn't have the other commands.
+password; on macOS it can't, and names what is missing. On Windows, `procy.exe` signs in,
+[maps drives](#procy-mount), and has `procy clients`, `procy forward`, `procy connect`, `procy rdp`, `procy ssh` and
+`procy scp`; it doesn't have the other commands.
 
 To remove the commands from Linux, run `~/.local/share/procy/cli/uninstall.sh`.
 
@@ -55,9 +58,15 @@ wrappers that run the matching `procy-*` command, and `RPORT_HOST` / `RPORT_CRED
 
 ## How it finds and reaches devices
 
-Commands take a device by its **name**, which must match exactly one device. To reach a device, a command opens (or
-reuses) an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/) to the device's SSH port, allowed only from your
-current public IP address and closed after 5 idle minutes. Your SSH client then connects through it.
+Commands take a device by its **name**, which must match exactly one device.
+
+To reach a device, `procy ssh`, `scp`, `rsync`, `sshfs` and `rdp` connect through your sign-in, with
+[`procy connect`](#procy-connect): no port is opened on the server, and your computer needs only outgoing port 443.
+See [connecting with procy](/docs/remote-access/connecting-with-procy/) for what the messages about encryption mean.
+
+When the server can't do this yet, they open (or reuse) an [on-demand tunnel](/docs/remote-access/on-demand-tunnels/)
+to the device's port instead, allowed only from your current public IP address and closed after 5 idle minutes, and
+say so. With `--end-to-end` or `PROCY_END_TO_END=1` they stop instead.
 
 The SSH username comes from the device's default SSH [credential](/docs/remote-access/terminal/#credentials); add one on
 the device's Meta-data tab. Without one, the device's `ssh-user` vault entry is used, then the username of its RDP
@@ -82,6 +91,48 @@ client-02     e0668077-d9b8-40aa-b5e6-420f38b05638   offline  10.2.20.11  0
 * `--status=online` or `--status=offline` (`-o` is short for online) filters by status.
 * `--json` prints the raw API response, for scripts.
 
+### procy forward
+
+Forward a port of a device, or of a host on its network, to `localhost` on your computer:
+
+```text
+$ procy forward pacs-gateway 11112
+Connected to pacs-gateway as jason. Encrypted from this computer to pacs-gateway.
+localhost:11112 → pacs-gateway 127.0.0.1:11112        Ctrl+C to stop
+$ procy forward --local 8443 web-01 192.168.1.50:443
+```
+
+* `--local PORT` listens on another local port than the device's. A port in use is an error.
+* `--end-to-end` refuses connections that wouldn't be encrypted to the device.
+
+It listens on `127.0.0.1` and `::1` only, until Ctrl+C. Details in
+[connecting with procy](/docs/remote-access/connecting-with-procy/#forward-a-port).
+
+### procy connect
+
+Connect standard input and output to a port of a device, for `ProxyCommand` in your SSH configuration and for scripts:
+
+```text
+procy connect --stdio --scheme ssh -- web-01 22
+procy connect --check -- web-01 22
+```
+
+* `--stdio` passes the bytes; the messages go to standard error. `--quiet` leaves out the first ones, but never the
+  sentence that says the connection isn't encrypted to the device.
+* `--check` only asks the server whether you may connect, and prints its answer as JSON.
+* `--scheme` names the service (`ssh`, `rdp`, `scp`, `rsync`, `sshfs`, `forward`) in tunnel activity.
+* `--end-to-end` refuses a connection that wouldn't be encrypted to the device.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | done |
+| `1` | an error: the network, a proxy, the sign-in ended |
+| `2` | refused (no access, device offline, not allowed on the device, ...); nothing else is tried |
+| `3` | the Procy server is too old for this; the caller may open a tunnel instead |
+| `4` | `--end-to-end`, and the connection would not be encrypted to the device |
+
+An `ssh_config` example is in [connecting with procy](/docs/remote-access/connecting-with-procy/#your-own-ssh-configuration).
+
 ### procy-status
 
 Print the server's status as JSON (`GET /status`).
@@ -95,8 +146,11 @@ procy-ssh client-01
 procy-ssh client-01 "ls -l /tmp"
 ```
 
-`-v` prints what it does, for troubleshooting. Host key checks are skipped, because the tunnel's host and port are
-reused for different devices.
+`-v` prints what it does, for troubleshooting, including the `ProxyCommand` it gives SSH. Host key checks are skipped,
+as before.
+
+On Windows, `procy ssh` uses the OpenSSH client of Windows (Settings → System → Optional features → OpenSSH Client).
+Nothing else in procy needs it.
 
 ### procy-rdp
 
@@ -111,8 +165,10 @@ procy rdp client-01 3389 192.168.1.50
 The device port is `3389` unless you give another one. With a third argument you connect through the device to another
 host on its network.
 
-It starts the first program it finds: Remote Desktop Connection (Windows, from Git Bash or WSL), FreeRDP, Remmina, KRDC,
-rdesktop, or the app for `.rdp` files on macOS (Windows App). If there is none, it says so and opens no tunnel.
+It forwards a free local port to the device (as [`procy forward`](#procy-forward) does), starts your remote desktop
+program on it, and stops when the program is closed. It starts the first program it finds: Remote Desktop Connection
+(Windows), FreeRDP, Remmina, KRDC, rdesktop, or the app for `.rdp` files on macOS (Windows App). If there is none, it
+says so and connects nothing.
 
 The username is the one of the device's default remote desktop [credential](/docs/remote-access/terminal/#credentials),
 or the one you give with `-u`. The program asks for the password: saved passwords are not used. `procy rdp` needs
@@ -192,7 +248,8 @@ procy mount office-pc:C:/ P:
 
 ### procy-tunnel
 
-Open (or reuse) a tunnel and print how to reach it, for use in your own scripts. The second argument is the device
+Open (or reuse) a tunnel and print how to reach it, for use in your own scripts. To reach a port without opening one on
+the server, use [`procy forward`](#procy-forward) instead. The second argument is the device
 port (default `22`):
 
 ```text
@@ -237,4 +294,6 @@ procy credentials client-01
 * **Rate limited (HTTP 429):** too many failed attempts; wait before trying again.
 * **Unable to find exact match for client:** the name matches no device, or several. Check with `procy-clients`.
 * **Client is not connected:** the device is offline.
+* **A proxy, or TLS inspection:** set `HTTPS_PROXY`, and `PROCY_CA_FILE` for a proxy with its own certificate; see
+  [proxies](/docs/remote-access/connecting-with-procy/#proxies).
 * **No SSH username for the device:** add an SSH credential, or on Windows an RDP one, on the device's Meta-data tab.

@@ -28,6 +28,7 @@ type channelConn struct {
 	*test.ConnMock
 	openErr error
 	targets []string
+	kinds   []string
 }
 
 type pipeChannel struct {
@@ -39,8 +40,9 @@ func (c pipeChannel) Read(p []byte) (int, error)  { return c.Conn.Read(p) }
 func (c pipeChannel) Write(p []byte) (int, error) { return c.Conn.Write(p) }
 func (c pipeChannel) Close() error                { return c.Conn.Close() }
 
-func (c *channelConn) OpenChannel(_ string, extra []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+func (c *channelConn) OpenChannel(kind string, extra []byte) (ssh.Channel, <-chan *ssh.Request, error) {
 	c.targets = append(c.targets, string(extra))
+	c.kinds = append(c.kinds, kind)
 	if c.openErr != nil {
 		return nil, nil, c.openErr
 	}

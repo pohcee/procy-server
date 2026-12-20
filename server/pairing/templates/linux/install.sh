@@ -331,6 +331,9 @@ install_client() {
     exit 1
   fi
   test_connection
+  # The config of an earlier install is kept as it is (not the example a package brings with it now).
+  CONFIG_EXISTED=0
+  [ -e "${CONF_DIR}/rport.conf" ] && CONFIG_EXISTED=1
   if [ -n "$PKG_URL" ]; then
           if is_debian; then
               install_from_deb_download
@@ -347,7 +350,12 @@ install_client() {
 #  install_bin rport
   create_user
   install_config rport
-  prepare_config
+  if [ "$CONFIG_EXISTED" -eq 1 ]; then
+    # Editing it again would add its keys twice, and the client would no longer start.
+    throw_info "${CONFIG_FILE} exists and is kept, with its credentials. To pair this device again, uninstall first (-u)."
+  else
+    prepare_config
+  fi
   enable_lan_monitoring
   detect_interpreters
   set_file_and_dir_owner

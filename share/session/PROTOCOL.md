@@ -1,0 +1,331 @@
+# Procy connections: protocol
+
+This file is the authority on how a person's `procy` program reaches a service on a device through the Procy
+server (connections step 1: `procy forward`, `procy connect`). It replaces interfaces I-1, I-2, I-3 and I-5 of
+the plan `docs/superpowers/plans/2026-12-19-connections-step1-forward.md` in pohcee/procy. A change to anything
+here goes through the coordinator, who tells every stream.
+
+The Go types are in this module (`github.com/pohcee/procy-server/share/session`, Apache-2.0, standard library
+only), in `share/protocol.go` (`chshare.ConnectionRequest`) and in `server/clients/clienttunnel/session.go`
+(`SessionRequest`, `Session`; aliased in `server/dispatch`).
+
+## The rule above all others: old devices keep working
+
+Some device clients can't be updated. A client before this protocol reads the data of **any** channel the server
+opens as an address to connect to (it doesn't look at the channel type). So:
+
+- The server opens a `procy-connect` channel, or sends any request of this protocol, only to a client that said at
+  connect `ConnectVersion >= 1` (`session.Version`). Every other client gets today's `rport` channel with
+  `host:port`, exactly as before.
+- Everything a client sends is additive. A client that sends nothing new is decoded and stored exactly as before;
+  an old server ignores the new fields, and a new client works with an old server (it never gets a `procy-connect`
+  channel there).
+
+## 1. What a device says at connect
+
+`chshare.ConnectionRequest` (JSON with Go field names, as its other fields) gains:
+
+| Field | Meaning |
+|---|---|
+| `ConnectVersion int` | `session.Version` (1) when the client handles `procy-connect` channels and has a readable device key; else 0. Every client before this protocol sends nothing, which is 0. |
+| `DeviceKey string` | the fingerprint of the device key; `""` with `ConnectVersion` 0. |
+
+A client whose `device.key` can't be read logs why and reports `ConnectVersion` 0. `put_capabilities` is unchanged.
+
+The server copies both into the live client (`clientdata.Client`, JSON `connect_version`, `device_key`) on every
+connect, so a device that reconnects with an older client loses them. They are stored with the client in its
+details document (`server/clients/sqlite.go` `clientDetails`, used by SQLite and Postgres alike), omitted when zero,
+so that a client that said nothing is stored byte for byte as before. No migration.
+
+## 2. Keys
+
+Two identities, always apart: the device's key (`<data_dir>/device.key`) and the person's key
+(`<procy config dir>/person.key`) are different files and are never read in place of each other.
+
+- Ed25519, PKCS#8 PEM, mode 0600 (on Windows: SYSTEM and Administrators for the device key, the user for the
+  person key). `LoadOrCreateKey` creates a key only if the file doesn't exist; a damaged file is an error and is
+  never replaced. On Unix an existing key file that group or others have any access to (mode `& 077`) is refused
+  with an error naming the file and the fix (`chmod 600 <file>`); the file is never changed or replaced.
+- Fingerprint: `SHA256:` followed by the unpadded standard base64 of the SHA-256 of the public key's SPKI DER
+  (43 characters). `ParseFingerprint` accepts only this form and returns it unchanged.
+- Certificate: self-signed, valid from 1970 to 9999. Dates are never checked (appliance clocks).
+
+## 3. The channel between server and device
+
+The server opens an SSH channel of type `procy-connect` (`session.ChannelType`) on the device's connection. Its
+extra data is the JSON of `session.ChannelRequest`:
+
+```json
+{"v":1,"alpn":"procy-person/1","person":"jason","person_key":"SHA256:…","target":"127.0.0.1:22","connection_id":"…"}
+```
+
+`person` is for the device's log only. `person_key` is vouched for by the server (the person's sign-in).
+`connection_id` is the key of the activity record.
+
+The device, in this order:
+
+1. parses the data; bad JSON, `v` other than 1 or `alpn` other than `procy-person/1`: reject the channel with
+   `ConnectionFailed`. A `procy-connect` channel's data is never read as an address.
+2. checks `tunnel_allowed` for `target`: reject with `Prohibited`, as for `rport` channels. With `tunnel_allowed`
+   set, the host is resolved once here and every address must be allowed; the dial (step 3) goes only to these
+   addresses, tried in order, never to the name again (no DNS rebinding past the check).
+3. accepts the channel and runs `session.Accept` inside it (section 4): the peer's certificate must have the
+   fingerprint `person_key`, and the hello's target must equal `target`.
+4. sends the channel request `procy-connect-result` (`session.ResultRequest`) once, `want_reply` false, with the
+   JSON of `session.Result`: `{"ok":true}` or `{"ok":false,"code":"wrong_key"}`. The code is the refusal's
+   (section 4); a session that couldn't be set up otherwise (TLS failed: another TLS version or ALPN, no
+   certificate, or the person went away before the hello) is `wrong_key`. It is sent before the device closes the
+   channel. If the setup takes over 30 s, the device closes the channel without a result.
+5. relays until both directions have ended.
+
+A client with `ConnectVersion` 0 rejects `procy-connect` with `UnknownChannelType` (an updated client without a
+key), or reads it as an address (a client before this protocol): this is why the server never sends it one.
+
+## 4. The session inside the channel
+
+TLS 1.3 between the person's program (client, `session.Dial`) and the device (server, `session.Accept`), over the
+raw bytes of the channel as the server relays them.
+
+- TLS 1.3 only; no session tickets or resumption.
+- Each side has exactly one ALPN protocol: `procy-person/1` (`session.ALPNPerson`) and checks the negotiated one.
+  `procy-door/1` (`session.ALPNDoor`, step 3) is never accepted on a `procy-connect` channel.
+- Certificates are checked by fingerprint only (`InsecureSkipVerify` with the pin checked in `VerifyConnection`):
+  the person pins the `device_key` the server named, the device pins the `person_key` of the channel. The device
+  requires a client certificate.
+- First message each way, as a big-endian uint16 length and JSON, at most 4096 bytes (`session.MaxMessage`):
+  - person → device: `session.Hello` `{"target":"host:port"}`, the target as the person gave it.
+  - device → person: `session.Answer` `{"ok":true}` or `{"ok":false,"code":"…","message":"…"}`.
+- The device dials nothing before TLS is up, the peer's fingerprint is the one named, ALPN is `procy-person/1`, the
+  hello's target equals the channel's, and `tunnel_allowed` allows it. It dials with a 10 s timeout, then answers.
+  It reads nothing after the hello before it has answered.
+- `Dial` returns once the device has connected to the target (an answer with `ok` true); a refusal is a
+  `*session.Refused` with the code.
+- Codes: `not_allowed` (tunnel_allowed), `unreachable` (the target refused or timed out), `wrong_key` (the peer
+  isn't the key that was named), `bad_hello` (the hello's target differs from the channel's, or can't be read).
+- Then the bytes of the connection, both ways. `Relay` copies both ways and passes the end of one direction on with
+  `CloseWrite`, so `scp` and `rsync` finish with every byte.
+- `raw` has no deadlines (an SSH channel, a websocket): `Dial` and `Accept` close `raw` when `ctx` ends during the
+  setup, and not afterwards. When they fail, `raw` is closed. `raw` must buffer writes as an SSH channel, a websocket
+  or TCP does: both TLS 1.3 ends write at once, so an unbuffered `net.Pipe` deadlocks (tests use loopback TCP).
+- The returned `Conn`'s `Close` closes `raw` first, so it never waits for a peer that doesn't read; `CloseWrite`
+  sends TLS close_notify (the peer reads EOF) and leaves `raw` open for the other direction.
+
+## 5. The API (used by `procy`)
+
+### Preflight
+
+`GET /api/v1/connect?client_id=ID&port=PORT[&host=HOST]`: permission `tunnels`. Its credentials are checked as those
+of the websocket: what couldn't open a connection is refused here too (a read-only API token: 403 `forbidden`), so
+that `procy` never says anything about a connection that can't open. It touches no device. Every answer has the
+header `Procy-Connect: 1`.
+
+```jsonc
+// 200
+{"data":{"version":1,"client_id":"…","client_name":"pacs-gateway","user":"jason",
+         "encrypted":true,          // what the device record says now: connect_version >= 1 and a device_key
+         "device_key":"SHA256:…",   // "" when not encrypted
+         "online":true,
+         "reason":"node_old"}}      // only when not encrypted: device_old | device_key_missing | node_old
+// 4xx: the usual {"errors":[{"code":"…","title":"…"}]} with a code from the list below
+```
+
+`reason` says why a connection wouldn't be encrypted to the device. `node_old`: the node holding the device can't
+open sessions (a rolling update): the API process asks it with a `/peer/v1/session` call without a request, which a
+node with sessions refuses before it opens anything and an old node answers 404 (section 6). Otherwise
+`device_key_missing` when the device said `ConnectVersion >= 1` without a key, else `device_old`. A server before
+`reason` leaves it out; `procy` then takes `device_old`.
+
+### The connection
+
+`GET /api/v1/ws/connect?client_id=ID&host=HOST&port=PORT&key=SHA256:…&scheme=SCHEME[&end_to_end=1]`, a websocket.
+
+- `host` defaults to `127.0.0.1`. `scheme` (`ssh`, `rdp`, `scp`, `rsync`, `sshfs`, `forward`) is for the activity
+  only. `key` is the person key's fingerprint; without it the connection can't be encrypted to the device.
+- Auth: `Authorization: Bearer …` or Basic (API tokens); read-only tokens are refused. Every HTTP answer of this
+  route, errors of the auth middleware included, has `Procy-Connect: 1`. Before the upgrade, refusals are HTTP 401,
+  403 or 429 with the usual error JSON.
+- After the upgrade, text frames carry JSON control messages and binary frames carry bytes (at most 64 KiB each).
+
+```jsonc
+// server → procy, exactly once, first
+{"type":"answer","v":1,"ok":true,
+ "mode":"device",                       // "device": TLS to the device follows inside the binary frames; "server": plain bytes
+ "client_id":"…","client_name":"pacs-gateway","user":"jason",
+ "device_key":"SHA256:…",               // mode device only
+ "reason":"",                           // mode server: device_old | device_key_missing | no_person_key | node_old
+ "half_close":true,                     // mode server only, optional: see "Half-close of a plain stream"
+ "connection_id":"…"}
+{"type":"answer","v":1,"ok":false,"code":"no_access","message":"There is no such device, or you don't have access to it."}
+
+// either way, later
+{"type":"eof"}                          // no more bytes from this side (mode server; in mode device TLS carries it)
+// server → procy, then close 1000
+{"type":"end","code":"signed_out","message":"…"}
+```
+
+#### Half-close of a plain stream
+
+In mode `server` the server always passes the device's end on as `eof`. Procy's `eof` is negotiated:
+
+- The answer has `"half_close":true`: the server passes procy's `eof` on to the device as the EOF of the `rport`
+  channel (SSH `CloseWrite`), keeps relaying the device's bytes until the device's side ends, then sends `eof` and
+  closes the websocket (close 1000). `procy` sends `eof` when its side ends writing, keeps reading until the
+  server's `eof` (or `end`), and closes then.
+- Without it (a server before half-close, 0.31.0-rc.2, or a stream that can't pass it on, such as a plain stream
+  through a node too old for sessions): the server ignores procy's `eof`. `procy` doesn't send one: when its side
+  ends writing, it closes the websocket, ending both directions as before.
+
+What the device does with the EOF: every client, from openrport 0.9.14 and 0.26.0 to today's, ends an `rport`
+channel in both directions at the end of either (`chshare.Pipe`), closing its connection to the target. So what the
+device had read from the target before the EOF still reaches the person, and what the target would have answered
+after it doesn't, as for a port tunnel. A protocol that half-closes and then waits for the whole answer (an echo,
+`nc -N`) gets the same as through a port tunnel, not all of it; SSH, scp and rsync end inside SSH and aren't
+affected. Mode `device` keeps the full half-close: TLS carries it, and the device passes it on to the target.
+
+The server ends the stream and its activity record when the websocket closes, in every mode.
+
+In mode `device`, `procy` runs `session.Dial` over the binary frames with `PeerKey` = the answer's `device_key`,
+which must equal the preflight's when that had one.
+
+The server pings every 30 s; `procy` answers, and pings every 30 s too. Either side ends after 75 s without a
+frame. There is no idle limit. Every 30 s the server checks again: organization active, sign-in valid (and
+extended as for terminals), `tunnels` permission, access to the device, no Plus tunnel rules, transfer allowed.
+Losing any ends the connection with `end` within 30 s. Each check is given up after 10 s; a check that fails
+(the server couldn't check: a store or resolver is away, not a refusal) leaves the connection open, but 3 failed in
+a row (about 90 s) end it with `end` `server_error`.
+
+### Codes
+
+HTTP before the upgrade, `answer` or `end` after.
+
+| Code | When | `procy` |
+|---|---|---|
+| `unauthorized` (401) | sign-in invalid | stop, "sign in again" |
+| `forbidden` (403) | no `tunnels` permission, read-only token, organization suspended | stop |
+| `transfer_limit` (403/429) | billing or transfer limit | stop |
+| `no_access` | unknown device, other organization, no access | stop |
+| `restricted_tunnels` | Plus tunnel rules on the person | stop, "use procy tunnel" |
+| `device_offline`, `device_paused` | | stop |
+| `device_old` | `end_to_end=1` and the device can't be encrypted to | stop |
+| `node_updating` | `end_to_end=1` and the device's node is too old | stop, "try again in a few minutes" |
+| `not_allowed` | `tunnel_allowed` refuses the target | stop |
+| `unreachable` | the device can't reach the target (mode server; in mode device the TLS answer says it) | stop |
+| `limit` | too many connections of the person or organization | stop |
+| `bad_request` | host, port, key or scheme invalid | stop |
+| `server_error` (500) | the server couldn't check or open the connection (a store or peer failed; not a refusal) | stop |
+| `signed_out`, `access_lost`, `device_gone`, `server_stopping` | `end` only | the connection ends |
+
+`end` codes: a recheck that finds the sign-in gone ends with `signed_out`; a device that went offline with
+`device_gone`; `transfer_limit` and `device_paused` keep their code; any other lost check is `access_lost`; 3 checks
+in a row that couldn't be made end with `server_error`.
+
+**No downgrade after a refusal.** `procy` makes one attempt; a refused connection is never repeated over another
+channel.
+
+**Old server.** A 404 or 405 *without* `Procy-Connect` on the preflight means the server is too old: `procy` may
+open a port tunnel instead, never with `--end-to-end`. Anything else without the header (a proxy's 403, a 502, a
+captive portal) is a network error: `procy` says so and stops.
+
+### Server settings
+
+`[connect]` in `rportd.conf`: `disabled` (default `false`; `true` removes both routes, so the server looks old to
+`procy`: 404 without `Procy-Connect`), `max_per_user` (100) and `max_per_organization` (1000) open connections
+(`limit` beyond). Named `disabled` rather than the plan's `enabled`, as `[drives]` is.
+
+## 6. Inside the server: sessions
+
+`dispatch.Dispatcher.OpenSession(ctx, clientID, req SessionRequest) (*Session, error)`.
+
+```go
+type SessionRequest struct {        // clienttunnel; dispatch.SessionRequest is an alias
+    StreamRequest                   // host, port, scheme, the person's address (JSON fields inline)
+    Username     string `json:"username"`
+    PersonKey    string `json:"person_key"`    // "" → plain only
+    EndToEnd     bool   `json:"end_to_end"`    // refuse plain: ErrDeviceOld
+    ConnectionID string `json:"connection_id"`
+}
+type Session struct {               // clienttunnel; dispatch.Session is an alias
+    io.ReadWriteCloser `json:"-"`
+    Encrypted bool   `json:"encrypted"`
+    DeviceKey string `json:"device_key"`
+    Reason    string `json:"reason"` // why not encrypted: clienttunnel.Reason*
+    HalfClose bool   `json:"half_close,omitempty"` // a plain session whose CloseWrite reaches the device
+}
+var ErrDeviceOld // clienttunnel.ErrDeviceOld, dispatch.ErrDeviceOld
+```
+
+The node holding the device decides the mode from its live client: `procy-connect` if `ConnectVersion >= 1`, a
+`DeviceKey` and a `PersonKey`; otherwise, unless `EndToEnd` (`ErrDeviceOld`, and no channel of any type is opened),
+today's `rport` channel, with `Reason` `device_old`, `device_key_missing` or `no_person_key`. The device's
+`procy-connect-result` sets the activity's status (`allowed`, or `failed` with the code). Sessions are metered,
+limited and recorded as `OpenStream`'s streams, with `tunnelactivity.ProtocolConnect`, `Username` and `Encryption`.
+
+Between nodes: a new peer path `/peer/v1/session`, built as `/peer/v1/stream`; the answer header `Procy-Session`
+carries the `Session` JSON. An old node answers 404, which becomes `ErrStreamUnsupported`; the API process then
+uses `OpenStream` (plain, reason `node_old`) unless `EndToEnd` (code `node_updating`).
+
+`HalfClose`: a plain session's stream has `CloseWrite`, which sends the `rport` channel's EOF, and it keeps reading
+until the device's side ends; its end without a byte is then an end, not `ErrTargetUnreachable`. Between nodes the
+device's node says `half_close` in `Procy-Session` only for such a session; then the end of the request body is that
+`CloseWrite` (else, as before and for `/peer/v1/stream`, it closes the stream), and the API process's stream gets a
+`CloseWrite` that ends the request body. Its `Close` still ends the call (the node is given `streamCloseGrace` to take
+what was written, then the call is cancelled). A node before it (0.31.0-rc.2) leaves `half_close` out: the API process
+then offers no half-close to `procy`. An API process before it ignores the field and only ever closes.
+
+The preflight asks the device's node whether it can open sessions (`peer.Dispatcher.SessionsSupported`): a POST to
+`/peer/v1/session` without a request, which a node with sessions refuses (400, or 505 over HTTP/1.1) before opening
+anything, and an old node answers 404.
+
+The peer's wire errors gain kind `device_old` (`ErrDeviceOld` across nodes). The API-only
+`NotConnectedDispatcher` returns its usual `ErrNotConnected`.
+
+A device that closes its `procy-connect` channel without a `procy-connect-result` (setup past 30 s, a crash) is
+recorded `failed` with code `no_result`. Only the first result counts. Plain sessions don't wait for the device's
+first answer (`OpenStream`'s wait for RDP stays for streams).
+
+## 7. Tunnel Activity
+
+`tunnelactivity.Connection` gains `Username` (`username`: who opened it through a sign-in; `""` for a public port)
+and `Encryption` (`encryption`: `"device"`, encrypted to the device; `"server"`, readable on the server; `""`, a
+public port; constants `EncryptionDevice`, `EncryptionServer`). A person's connection has `Protocol`
+`ProtocolConnect` (`"connect"`), `LocalPort` 0, `TunnelID` `""`, `Scheme` from the request and `Remote`
+`host:port`. Browser terminals and drives also get `Username` and `Encryption` `"server"`: their
+`clienttunnel.StreamRequest` carries `Person` (`person`, omitted when empty, so a node before it ignores it), which
+the node holding the device records with `EncryptionServer`; their `Protocol` stays `proxy`. Both are stored
+(SQLite `tunnel_activity/002_connect`, Postgres migration 2000, which also allows `protocol` `connect`), sent in the
+ingest `Item` (`username`, `encryption`, omitted when empty; an item without them is stored as `""`), listed by
+`GET /tunnel-activity` and the operator's list, and filtered by `filter[username]` (the operator's
+`GET /operator/tunnel-activity` by `username=`; Postgres function `rport_operator_tunnel_connections` gains
+`p_username` as its 7th argument, migration 2000).
+
+## 8. Port use
+
+Which public ports each organization still uses (task B6): one row per organization, port and protocol, with how
+often a tunnel was opened on it and how many connections it let in, kept without a time limit. Operators only:
+`GET /api/v1/operator/port-use[?org=&since=&limit=&offset=]`; a server that doesn't record it (no cluster) answers
+404, which hides the UI's card. Stored in SQLite `tunnel_activity/003_port_use` and Postgres migration 2010, sent
+through the outbox kind `port_use`. Recording never blocks or stops a tunnel.
+
+## Notes against the plan
+
+Where the plan's interfaces didn't match the code, this file follows the code:
+
+- I-2 says the client's new fields are "stored in the details JSON" of `clientdata.Client`. That struct isn't stored
+  as it is: the stores keep `clientDetails` (`server/clients/sqlite.go`), shared by SQLite and Postgres through
+  `EncodeStoredClient`. The fields are added there too, with `omitempty`.
+- I-5's `Session` embeds `io.ReadWriteCloser`; it is tagged `json:"-"` so that the `Session` JSON of the peer header
+  holds only the three fields.
+- Added for the streams, not in the plan: `clienttunnel.Reason*` constants for the reasons of I-3,
+  `dispatch.Session`/`dispatch.SessionRequest`/`dispatch.ErrDeviceOld` aliases, and
+  `tunnelactivity.EncryptionDevice`/`EncryptionServer`.
+- The functions of this module are built (tasks A1, A2): keys in `key.go`, `Dial` and `Accept` in `session.go`,
+  `Relay` in `relay.go`; `notbuilt.go` is gone. The zero `Key` has no fingerprint or certificate; `Dial` and
+  `Accept` refuse it.
+- The device (task A3) keeps its key in `<data_dir>/device.key` and needs `data_dir` to exist (the client prepares
+  it at start; it is never made with other owners). `rport --print-device-key [-c conf]` prints only the
+  fingerprint, making the key if there is none.
+- `Local.OpenSession` is in `server/dispatch/stream.go` and the peer one in `server/peer/stream.go`.
+- A read-only token on any websocket route (`wsAuth`) is now 403 with code `forbidden`; it was a 500. The preflight
+  checks its credentials the same way (the plan's I-3 allowed read-only tokens there; refused since 0.31.0-rc.3, as
+  `procy` would otherwise say it connected before the first connection is refused).
+- The client API doesn't expose `connect_version` or `device_key`; the preflight is where `procy` reads them.

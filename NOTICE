@@ -15,3 +15,8 @@ those portions is in LICENSES/MIT-rport-openrport.txt:
 Changes and additions made in Procy after the move to AGPL are licensed under
 AGPL-3.0-only. Code received under MIT remains available under MIT from its
 original sources.
+
+The module in share/session (github.com/pohcee/procy-server/share/session) is
+written new for Procy and licensed under the Apache License, version 2.0
+(SPDX: Apache-2.0), so that other programs can use it; see
+share/session/LICENSE.

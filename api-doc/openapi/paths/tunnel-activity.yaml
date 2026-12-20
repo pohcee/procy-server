@@ -24,6 +24,11 @@ get:
       in: query
       schema:
         type: string
+    - name: filter[username]
+      in: query
+      description: Connections opened by this user through a sign-in
+      schema:
+        type: string
     - name: filter[status]
       in: query
       description: A comma list of `allowed`, `denied` and `failed`

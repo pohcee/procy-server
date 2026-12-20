@@ -24,7 +24,39 @@ func TunnelIsAllowed(tunnelAllowed []string, remote string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return ipsAllowed(tunnelAllowed, ips, remotePort)
+}
 
+// TunnelAllowedAddrs resolves remote's host once and checks every address against tunnelAllowed. When all are
+// allowed it returns them as host:port, to be dialed instead of remote, so a name that resolves elsewhere by the time
+// of the dial (DNS rebinding) can't get past the check. With no tunnelAllowed, remote is returned as it is.
+func TunnelAllowedAddrs(tunnelAllowed []string, remote string) ([]string, bool, error) {
+	if len(tunnelAllowed) == 0 {
+		return []string{remote}, true, nil
+	}
+	host, remotePort, err := net.SplitHostPort(remote)
+	if err != nil {
+		return nil, false, err
+	}
+	ips, err := lookupIP(host)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(ips) == 0 {
+		return nil, false, errors.Errorf("%s has no address", host)
+	}
+	if ok, err := ipsAllowed(tunnelAllowed, ips, remotePort); !ok || err != nil {
+		return nil, false, err
+	}
+	addrs := make([]string, len(ips))
+	for i, ip := range ips {
+		addrs[i] = net.JoinHostPort(ip.String(), remotePort)
+	}
+	return addrs, true, nil
+}
+
+// ipsAllowed tells whether tunnelAllowed allows every one of ips at remotePort.
+func ipsAllowed(tunnelAllowed []string, ips []net.IP, remotePort string) (bool, error) {
 iploop:
 	for _, ip := range ips {
 		for _, ta := range tunnelAllowed {

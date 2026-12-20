@@ -43,6 +43,10 @@ func (c liveClients) OpenStream(ctx context.Context, client *clientdata.Client, 
 	return c.al.clientService.OpenStream(ctx, client, req)
 }
 
+func (c liveClients) OpenSession(ctx context.Context, client *clientdata.Client, req clienttunnel.SessionRequest) (*clienttunnel.Session, error) {
+	return c.al.clientService.OpenSession(ctx, client, req)
+}
+
 // liveJobs is al's jobs provider as it is when a job is saved.
 type liveJobs struct{ al *APIListener }
 

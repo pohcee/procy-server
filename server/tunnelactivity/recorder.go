@@ -258,6 +258,10 @@ type Target struct {
 	Scheme    string
 	LocalPort int
 	Remote    string
+	// Username and Encryption: a person's connection through a sign-in (ProtocolConnect), a browser terminal or a
+	// drive; "" for a public port.
+	Username   string
+	Encryption string
 }
 
 // Tunnel is the handle a tunnel records its connections through. A nil *Tunnel records nothing.
@@ -290,6 +294,17 @@ func (t *Tunnel) WithProtocol(p Protocol) *Tunnel {
 	return &c
 }
 
+// WithPerson returns the handle for connections a person opened through a sign-in, with their encryption
+// (EncryptionDevice or EncryptionServer).
+func (t *Tunnel) WithPerson(username, encryption string) *Tunnel {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	c.t.Username, c.t.Encryption = username, encryption
+	return &c
+}
+
 func (t *Tunnel) connection(ip net.IP, port int, status Status) Connection {
 	return Connection{
 		Key:        t.r.newKey(),
@@ -302,6 +317,8 @@ func (t *Tunnel) connection(ip net.IP, port int, status Status) Connection {
 		LocalPort:  t.t.LocalPort,
 		Remote:     t.t.Remote,
 		SourceIP:   ip.String(),
+		Username:   t.t.Username,
+		Encryption: t.t.Encryption,
 		SourcePort: port,
 		Status:     status,
 		Attempts:   1,
@@ -311,10 +328,19 @@ func (t *Tunnel) connection(ip net.IP, port int, status Status) Connection {
 
 // Open records an allowed connection from ip and port and returns its handle, which ends it.
 func (t *Tunnel) Open(ip net.IP, port int) *Conn {
+	return t.OpenKey(ip, port, "")
+}
+
+// OpenKey is Open with the connection's key given by the caller (a person's connection: the connection id the API
+// process made); "" makes one as Open does. The key must be unique in the tenant.
+func (t *Tunnel) OpenKey(ip net.IP, port int, key string) *Conn {
 	if t == nil || ip == nil {
 		return nil
 	}
 	c := &Conn{r: t.r, c: t.connection(ip, port, StatusAllowed)}
+	if key != "" {
+		c.c.Key = key
+	}
 	t.r.put(c.c)
 	return c
 }

@@ -47,15 +47,15 @@ func (s *SQLiteStore) Write(ctx context.Context, cs []Connection) error {
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tunnel_connections (tenant_id, conn_key, node_id, client_id, tunnel_id,
 				protocol, scheme, local_port, remote, source_ip, source_port, status, reason, attempts, started_at, ended_at,
-				bytes_to_device, bytes_to_user)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				bytes_to_device, bytes_to_user, username, encryption)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (tenant_id, conn_key) DO UPDATE SET status = excluded.status, reason = excluded.reason,
 				attempts = excluded.attempts, ended_at = excluded.ended_at, bytes_to_device = excluded.bytes_to_device,
 				bytes_to_user = excluded.bytes_to_user
 			WHERE tunnel_connections.ended_at IS NULL`,
 			it.TenantID, it.ConnKey, it.NodeID, it.ClientID, it.TunnelID, it.Protocol, it.Scheme, it.LocalPort, it.Remote,
 			it.SourceIP, it.SourcePort, it.Status, it.Reason, it.Attempts, nanos(it.StartedAt), ended, it.BytesToDevice,
-			it.BytesToUser); err != nil {
+			it.BytesToUser, it.Username, it.Encryption); err != nil {
 			return fmt.Errorf("tunnel activity: write: %w", err)
 		}
 	}
@@ -102,6 +102,8 @@ type sqliteRow struct {
 	EndedAt       sql.NullInt64 `db:"ended_at"`
 	BytesToDevice int64         `db:"bytes_to_device"`
 	BytesToUser   int64         `db:"bytes_to_user"`
+	Username      string        `db:"username"`
+	Encryption    string        `db:"encryption"`
 }
 
 func (s *SQLiteStore) entry(r sqliteRow) Entry {
@@ -110,6 +112,7 @@ func (s *SQLiteStore) entry(r sqliteRow) Entry {
 		Protocol: Protocol(r.Protocol), Scheme: r.Scheme, LocalPort: r.LocalPort, Remote: r.Remote, SourceIP: r.SourceIP,
 		SourcePort: r.SourcePort, Status: Status(r.Status), Reason: r.Reason, Attempts: r.Attempts,
 		StartedAt: time.Unix(0, r.StartedAt).UTC(), BytesToDevice: r.BytesToDevice, BytesToUser: r.BytesToUser,
+		Username: r.Username, Encryption: r.Encryption,
 	}}
 	switch {
 	case r.EndedAt.Valid:
@@ -142,6 +145,7 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Entry, int64, error
 	eq("tunnel_id", f.TunnelID)
 	eq("node_id", f.NodeID)
 	eq("source_ip", f.SourceIP)
+	eq("username", f.Username)
 	if len(f.Status) > 0 {
 		where = append(where, "status IN (?"+strings.Repeat(", ?", len(f.Status)-1)+")")
 		for _, st := range f.Status {
@@ -179,7 +183,7 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Entry, int64, error
 	var rows []sqliteRow
 	if err := s.db.SelectContext(ctx, &rows, `SELECT conn_key, tenant_id, node_id, client_id, tunnel_id, protocol, scheme,
 			local_port, remote, source_ip, source_port, status, reason, attempts, started_at, ended_at, bytes_to_device,
-			bytes_to_user
+			bytes_to_user, username, encryption
 		FROM tunnel_connections WHERE `+cond+` ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`,
 		append(args, limit, max(f.Offset, 0))...); err != nil {
 		return nil, 0, fmt.Errorf("tunnel activity: list: %w", err)
