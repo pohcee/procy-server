@@ -253,8 +253,12 @@ only the first against the door's rate (`new_per_second`) and records the connec
 as it goes on; a failure is written when no other attempt follows within 6 s (the entry's longest pause between
 rounds, 4 s, and a margin) when one of the connection's failures was one the entry waits out (`exit_offline`,
 `setup_failed`, `no_result`), else within 2 s (the entry tries its other exits at once, or gives up), and at most the
-setup time and 5 s after the last attempt started. At most 32 attempts
-count as one; a later one is a new connection. An exit found offline is answered as `exit_offline` for 1 s without
+setup time and 5 s after the last attempt started. An attempt is a retry only when the conn_id's last attempt
+failed and none of its attempts is under way, and only after the door's source and transfer checks; any other attempt
+with the same conn_id (in parallel, or after one that worked) counts as a connection of its own. At most 12 rounds over
+the door's exits count as one connection (the entry makes about 10 in its setup time); later attempts are new
+connections. The server keeps the retries of at most 256 LAN connections per entry device; beyond that, attempts are
+ordinary connections. An exit found offline is answered as `exit_offline` for 1 s without
 looking again (in a cluster each look is a query). The server bounds the opening of an exit's channel to 10 s
 (`doors.ExitOpenTimeout`), also through another node.
 

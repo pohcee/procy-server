@@ -13,8 +13,15 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// maxRetries is the most attempts of one LAN connection that count as one; further ones count as new connections.
-const maxRetries = 32
+const (
+	// retryRounds is the most rounds over a door's exits that count as one LAN connection: the entry's rounds within
+	// its setup time (waits of 0.5, 1, 2 and then 4 s within 30 s: 10) and a margin. Attempts beyond it count as a new
+	// connection.
+	retryRounds = 12
+	// maxRetriesPerEntry is the most LAN connections of one entry device whose attempts the server keeps as retries;
+	// beyond it, attempts are ordinary connections.
+	maxRetriesPerEntry = 256
+)
 
 // retryKey is one LAN connection of an entry client: EntryOpen.ConnID.
 type retryKey struct {
@@ -30,6 +37,9 @@ type retry struct {
 	key   string // the connection's key in the activity, the same for all its attempts
 	tries int
 	first bool // this attempt is its first: it counts against the door's rate
+	// inFlight: an attempt is under way; failed: the last attempt failed. Only an attempt after a failed one, with
+	// none under way, is a retry; any other with the same conn_id counts as a connection of its own.
+	inFlight, failed bool
 	// waited: one of its failures was one the entry waits out, so it may try again after a pause
 	waited bool
 	// the last failure, recorded when no attempt follows within retryKeep
@@ -37,24 +47,45 @@ type retry struct {
 	timer   *time.Timer
 }
 
-// attempt notes an attempt of the LAN connection k and returns its state; first when it is the first (or the attempts
-// before it were too many or too long ago).
-func (s *Service) attempt(k retryKey) *retry {
+// attempt notes an attempt of the LAN connection k of a door with exits exit devices, and returns its state, first
+// when it counts against the door's rate; nil when the attempt is a connection of its own, not kept as a retry
+// (another attempt of k is under way, or the entry device has too many kept).
+func (s *Service) attempt(k retryKey, exits int) *retry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.retries[k]
-	if r == nil || r.tries >= maxRetries {
-		if r != nil {
-			s.dropRetryLocked(k, r, true)
+	if r != nil && r.inFlight {
+		return nil
+	}
+	if r != nil && (!r.failed || r.tries >= retryRounds*max(exits, 1)) {
+		s.dropRetryLocked(k, r, true)
+		r = nil
+	}
+	if r == nil {
+		ek := clientKey{k.tid, k.entry}
+		if s.retryCount[ek] >= maxRetriesPerEntry {
+			return nil
 		}
-		r = &retry{key: newConnectionID()}
+		r = &retry{k: k, key: newConnectionID()}
 		s.retries[k] = r
+		s.retryCount[ek]++
 	}
 	r.tries++
 	r.first = r.tries == 1
-	r.k = k
+	r.inFlight, r.failed = true, false
 	s.keepRetryLocked(r, s.retryKeep)
 	return r
+}
+
+// settle ends r's attempt under way when it ended without failed or forgetRetry (refused by the server): the next
+// attempt counts.
+func (s *Service) settle(r *retry) {
+	if r == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.inFlight = false
 }
 
 // keepRetryLocked takes further attempts of r as its retries for keep from now; with s.mu held.
@@ -83,7 +114,13 @@ func waitedOut(code string) bool {
 
 // dropRetryLocked forgets r, recording its last failure when record is set; with s.mu held.
 func (s *Service) dropRetryLocked(k retryKey, r *retry, record bool) {
-	delete(s.retries, k)
+	if s.retries[k] == r {
+		delete(s.retries, k)
+		ek := clientKey{k.tid, k.entry}
+		if s.retryCount[ek]--; s.retryCount[ek] <= 0 {
+			delete(s.retryCount, ek)
+		}
+	}
 	if r.timer != nil {
 		r.timer.Stop()
 	}
@@ -104,9 +141,14 @@ func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port i
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r.inFlight, r.failed = false, true
+	if s.retries[r.k] != r { // no longer kept (its time ran out meanwhile): recorded now
+		go rec()
+		return
+	}
 	r.failure = rec
 	r.waited = r.waited || waitedOut(code)
-	if s.retries[r.k] == r {
+	{
 		keep := s.retryQuiet
 		if r.waited {
 			keep = s.retryPause
@@ -120,11 +162,9 @@ func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port i
 func (s *Service) forgetRetry(r *retry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k, v := range s.retries {
-		if v == r {
-			s.dropRetryLocked(k, r, false)
-			return
-		}
+	r.inFlight = false
+	if s.retries[r.k] == r {
+		s.dropRetryLocked(r.k, r, false)
 	}
 }
 

@@ -3,8 +3,11 @@ package doors
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,6 +325,78 @@ func TestWaitedOutFailureRecordedAfterThePause(t *testing.T) {
 	}, 3*time.Second, 50*time.Millisecond)
 }
 
+// One conn_id gives no more than the door's rate: an attempt is free only while that conn_id has no other in flight
+// and its last attempt failed (#41 M-a).
+func TestOneConnIDDoesntMultiplyTheRate(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 1 })
+	g := h.group("d1")
+	data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+		SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+	var wg sync.WaitGroup
+	var ok, limited atomic.Int32
+	var conns sync.Map
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+			var refused *ssh.OpenChannelError
+			switch {
+			case err == nil:
+				ok.Add(1)
+				conns.Store(i, c)
+			case errors.As(err, &refused) && refused.Message == CodeLimit:
+				limited.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	conns.Range(func(_, c any) bool { _ = c.(*entryConn).ch.Close(); return true })
+	assert.Equal(t, int32(1), ok.Load(), "one connection at rate 1, burst 1")
+	assert.Equal(t, int32(19), limited.Load())
+
+	// after a success, the same conn_id again is a new connection: counted
+	time.Sleep(10 * time.Millisecond)
+	_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+	var refused *ssh.OpenChannelError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, CodeLimit, refused.Message)
+}
+
+// A refused source doesn't start the retries of a conn_id: its next attempt from an allowed source counts (#41 M-a).
+func TestRefusedSourceStartsNoRetry(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 2 })
+	g := h.group("d1")
+	open := func(source string) string {
+		data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: source,
+			SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+		c, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+		if err == nil {
+			_ = c.ch.Close()
+			return "ok"
+		}
+		var refused *ssh.OpenChannelError
+		require.ErrorAs(t, err, &refused)
+		return refused.Message
+	}
+	assert.Equal(t, CodeNotAllowed, open("198.51.100.1"))
+	assert.Equal(t, "ok", open("192.0.2.31"))
+	assert.Equal(t, CodeLimit, open("192.0.2.31"), "the refused source and the success took the burst")
+}
+
+// The retries a server keeps for one entry device are capped (#41 M-a).
+func TestRetriesPerEntryCapped(t *testing.T) {
+	h := newHarness(t)
+	g := h.group("d1")
+	k := func(i int) retryKey { return retryKey{testTenant, g.door.ID, g.entries[0].id, fmt.Sprint("lan-", i)} }
+	for i := range maxRetriesPerEntry {
+		require.NotNil(t, h.svc.attempt(k(i), 1), i)
+	}
+	assert.Nil(t, h.svc.attempt(k(maxRetriesPerEntry), 1), "beyond the cap: an ordinary connection")
+	other := retryKey{testTenant, g.door.ID, "another entry", "lan-1"}
+	assert.NotNil(t, h.svc.attempt(other, 1), "another entry has its own")
+}
+
 // The attempts of one LAN connection stop being retries: after the setup time, or after too many.
 func TestRetriesAreBounded(t *testing.T) {
 	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 1 })
@@ -329,6 +404,7 @@ func TestRetriesAreBounded(t *testing.T) {
 	h.clients.remove(testTenant, g.exits[0].id)
 	h.svc.offlineFor = 0
 	codes := map[string]int{}
+	maxRetries := retryRounds * 2 // the door's two exits
 	for range maxRetries + 2 {
 		data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
 			SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})

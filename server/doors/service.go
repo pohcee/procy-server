@@ -120,7 +120,9 @@ type Service struct {
 	replies map[clientKey]map[string]sharedoors.Status // the last put_doors reply of each entry client
 	entries map[doorKey]map[string]struct{}            // the entry clients each door was last synced to
 	retries map[retryKey]*retry                        // the LAN connections whose attempts may come again
-	offline map[clientKey]time.Time                    // the exits found offline, and when
+	// retryCount is the number of retries kept per entry client
+	retryCount map[clientKey]int
+	offline    map[clientKey]time.Time // the exits found offline, and when
 	// retryKeep is how long the attempts of a LAN connection are taken as one after the last one started; after a
 	// failure, retryPause when the entry waits it out (its longest pause between rounds and a margin), else retryQuiet;
 	// offlineFor how long an exit found offline is answered as offline without looking again
@@ -223,17 +225,18 @@ func NewService(o ServiceOptions) (*Service, error) {
 		return nil, errors.New("doors: Log is required")
 	}
 	return &Service{
-		opts:    o,
-		log:     o.Log,
-		open:    map[doorKey]map[*doorConn]struct{}{},
-		served:  map[doorKey]map[*doorConn]struct{}{},
-		names:   map[clientKey]clientNameRead{},
-		unknown: map[clientKey]*rateLimiter{},
-		limits:  map[doorKey]*rateLimiter{},
-		replies: map[clientKey]map[string]sharedoors.Status{},
-		entries: map[doorKey]map[string]struct{}{},
-		retries: map[retryKey]*retry{},
-		offline: map[clientKey]time.Time{},
+		opts:       o,
+		log:        o.Log,
+		open:       map[doorKey]map[*doorConn]struct{}{},
+		served:     map[doorKey]map[*doorConn]struct{}{},
+		names:      map[clientKey]clientNameRead{},
+		unknown:    map[clientKey]*rateLimiter{},
+		limits:     map[doorKey]*rateLimiter{},
+		replies:    map[clientKey]map[string]sharedoors.Status{},
+		entries:    map[doorKey]map[string]struct{}{},
+		retries:    map[retryKey]*retry{},
+		retryCount: map[clientKey]int{},
+		offline:    map[clientKey]time.Time{},
 
 		retryKeep:  o.Limits.SetupTimeout + 5*time.Second,
 		retryPause: 6 * time.Second, // client/doors roundMax (4 s) and a margin
@@ -450,15 +453,10 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		_ = ch.Reject(ssh.Prohibited, CodeExitUnknown)
 		return
 	}
+	exits := len(d.Exits())
 	door := d.Via(entry.GetID(), exitID)
 	d = &door
 	act := s.activity(ctx, tid, d)
-	// the attempts of one LAN connection (an entry that does failover): the first counts against the rate, and the
-	// connection is recorded once, by its last attempt
-	var rt *retry
-	if req.V >= sharedoors.VersionFailover && req.ConnID != "" && len(req.ConnID) <= sharedoors.MaxConnID {
-		rt = s.attempt(retryKey{tid, d.ID, entry.GetID(), req.ConnID})
-	}
 	ip := net.IP(source.AsSlice())
 	dk := doorKey{tid, d.ID}
 	if !sourceAllowed(d.Sources, source) {
@@ -476,6 +474,13 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		act.Deny(ip, "the organization's transfer limit")
 		_ = ch.Reject(ssh.Prohibited, CodeTransferLimit)
 		return
+	}
+	// the attempts of one LAN connection (an entry that does failover): the first counts against the rate, and the
+	// connection is recorded once, by its last attempt
+	var rt *retry
+	if req.V >= sharedoors.VersionFailover && req.ConnID != "" && len(req.ConnID) <= sharedoors.MaxConnID {
+		rt = s.attempt(retryKey{tid, d.ID, entry.GetID(), req.ConnID}, exits)
+		defer s.settle(rt)
 	}
 	c := &doorConn{entryID: d.EntryClientID, exitID: d.ExitClientID, listen: d.Listen, target: d.Target, source: source}
 	ended := make(chan struct{})
