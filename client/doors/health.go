@@ -35,6 +35,14 @@ var (
 // HealthMaxAge is the oldest HealthFile that the check accepts: an older one means the client stopped or hangs.
 const HealthMaxAge = 10 * time.Second
 
+// LostGrace is how long after its connection to the server ended (closed, not gone silent) the check still passes,
+// while the client holds its addresses: when Procy restarts, every entry loses it at once, and the address shouldn't
+// move to whichever entry happens to be back first.
+const LostGrace = 10 * time.Second
+
+// maxHealthFile is the largest HealthFile the check reads.
+const maxHealthFile = 64 << 10
+
 // States of an entry in the health file besides doors.StateListening.
 const (
 	healthHeld           = "held"            // the address is kept, but the client has no connection to the server
@@ -48,9 +56,13 @@ type Health struct {
 	WrittenAt time.Time `json:"written_at"`
 	// Connected: the client has a connection to a server that has doors.
 	Connected bool `json:"connected"`
-	// ServerAnsweredAt is the last time the server answered a ping on that connection.
-	ServerAnsweredAt time.Time     `json:"server_answered_at,omitzero"`
-	Entries          []EntryHealth `json:"entries"`
+	// ServerAnsweredAt is the last time anything arrived from the server on that connection: a ping's answer or other
+	// bytes.
+	ServerAnsweredAt time.Time `json:"server_answered_at,omitzero"`
+	// LostAt, while not connected, is when the connection to the server ended, unless it went silent first (the
+	// client closed it); zero otherwise.
+	LostAt  time.Time     `json:"lost_at,omitzero"`
+	Entries []EntryHealth `json:"entries"`
 }
 
 // EntryHealth is one [[doors.entry]].
@@ -64,14 +76,18 @@ type EntryHealth struct {
 func (m *Manager) Health() Health {
 	m.mu.Lock()
 	h := Health{WrittenAt: m.now().UTC(), Connected: m.conn != nil && m.ready, Entries: []EntryHealth{}}
-	if h.Connected {
-		h.ServerAnsweredAt = m.answered.UTC()
+	conn := m.conn
+	if m.conn == nil && !m.lostAt.IsZero() && !m.lostSilent {
+		h.LostAt = m.lostAt.UTC()
 	}
 	listeners := map[string]*listener{}
 	for k, l := range m.listeners {
 		listeners[k] = l
 	}
 	m.mu.Unlock()
+	if h.Connected {
+		h.ServerAnsweredAt = m.heard(conn).UTC()
+	}
 	addrs := make([]string, 0, len(m.entries))
 	for a := range m.entries {
 		addrs = append(addrs, a)
@@ -119,11 +135,13 @@ func writeHealth(path string, h Health) error {
 }
 
 // CheckHealth reads HealthFile in dir: nil when the doors of this device can take connections now, else why not.
-// It checks that the client writes the file (it runs and doesn't hang), is connected to a server with doors that
-// answered within pingTimeout, and that its entries listen: those with shared_address, or all when none has it.
+// It checks that the client writes the file (it runs and doesn't hang), is connected to a server with doors from which
+// something arrived within pingTimeout, and that its entries listen: those with shared_address, or all when none has
+// it. For LostGrace after the connection ended (closed, not gone silent), held entries pass too. Times are compared
+// either way, so that a clock set back doesn't make an old file look new.
 func CheckHealth(dir string, now time.Time) error {
 	path := filepath.Join(dir, HealthFile)
-	b, err := os.ReadFile(path)
+	b, err := readHealthFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s doesn't exist: the client doesn't run, or has no tunnels between devices", path)
 	}
@@ -134,14 +152,20 @@ func CheckHealth(dir string, now time.Time) error {
 	if err := json.Unmarshal(b, &h); err != nil {
 		return fmt.Errorf("%s can't be read: %v", path, err)
 	}
-	if age := now.Sub(h.WrittenAt); age > HealthMaxAge {
-		return fmt.Errorf("the client last wrote %s %s ago: it stopped or hangs", HealthFile, age.Round(time.Second))
+	if age := since(now, h.WrittenAt); age > HealthMaxAge {
+		return fmt.Errorf("the client last wrote %s %s ago (or ahead): it stopped or hangs, or the clock changed",
+			HealthFile, age.Round(time.Second))
 	}
-	if !h.Connected {
+	held := false
+	switch {
+	case h.Connected:
+		if age := since(now, h.ServerAnsweredAt); age > pingTimeout {
+			return fmt.Errorf("nothing arrived from the Procy server for %s", age.Round(time.Second))
+		}
+	case !h.LostAt.IsZero() && since(now, h.LostAt) <= LostGrace:
+		held = true // it holds its addresses while it connects again
+	default:
 		return errors.New("the client isn't connected to a Procy server with tunnels between devices")
-	}
-	if age := now.Sub(h.ServerAnsweredAt); age > pingTimeout {
-		return fmt.Errorf("the Procy server last answered %s ago", age.Round(time.Second))
 	}
 	shared := slices.ContainsFunc(h.Entries, func(e EntryHealth) bool { return e.Shared })
 	var bad []string
@@ -149,7 +173,7 @@ func CheckHealth(dir string, now time.Time) error {
 		if shared && !e.Shared {
 			continue
 		}
-		if e.State != doors.StateListening && e.State != healthWaitingAddress {
+		if e.State != doors.StateListening && e.State != healthWaitingAddress && (!held || e.State != healthHeld) {
 			bad = append(bad, e.Listen+" "+e.State)
 		}
 	}
@@ -159,41 +183,141 @@ func CheckHealth(dir string, now time.Time) error {
 	return nil
 }
 
-// pingLoop pings the server of conn every pingEvery until stop is closed. A ping that has no answer within
-// pingTimeout closes conn, so that the client connects again: without it, a connection that died without closing is
-// noticed only by the client's keep_alive (by default after more than 3 minutes).
+// since is how far t is from now, either way.
+func since(now, t time.Time) time.Duration {
+	d := now.Sub(t)
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
+// readHealthFile reads path, a regular file and not a link, of at most maxHealthFile bytes.
+func readHealthFile(path string) ([]byte, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s isn't a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	after, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, after) {
+		return nil, fmt.Errorf("%s changed while it was opened", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxHealthFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxHealthFile {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxHealthFile)
+	}
+	return b, nil
+}
+
+// pingLoop pings the server of conn every pingEvery until stop is closed. When nothing at all arrived from the
+// server for pingTimeout since a ping was sent (no answer, and no other bytes: a busy, slow link delays the answer,
+// not the data) and the device has a failover tunnel, the connection is taken as dead and closed: the client connects
+// again. A device without one keeps the client's own keepalive timing.
 func (m *Manager) pingLoop(conn Conn, stop <-chan struct{}) {
 	t := time.NewTicker(m.t.ping)
 	defer t.Stop()
+	check := max(m.t.pingTimeout/10, time.Millisecond)
 	for {
 		select {
 		case <-stop:
 			return
 		case <-t.C:
 		}
+		sent := m.now()
 		done := make(chan error, 1)
 		go func() {
 			_, _, err := conn.SendRequest(comm.RequestTypePing, true, nil)
 			done <- err
 		}()
-		select {
-		case <-stop:
-			return
-		case err := <-done:
-			if err != nil {
-				continue // the connection ends; the client notices
+		waiting := time.NewTicker(check)
+	wait:
+		for {
+			select {
+			case <-stop:
+				waiting.Stop()
+				return
+			case err := <-done:
+				if err == nil {
+					m.mu.Lock()
+					if m.conn == conn {
+						m.answered = m.now()
+					}
+					m.mu.Unlock()
+				}
+				break wait // an error: the connection ends; the client notices
+			case <-waiting.C:
+				heard := m.heard(conn)
+				if heard.Before(sent) {
+					heard = sent
+				}
+				if m.now().Sub(heard) < m.t.pingTimeout || !m.hasFailoverTunnel() {
+					continue
+				}
+				waiting.Stop()
+				m.log.Errorf("Tunnels between devices: nothing arrived from the server for %s; connecting again", m.t.pingTimeout)
+				m.mu.Lock()
+				if m.conn == conn {
+					m.silent = true
+				}
+				m.mu.Unlock()
+				if c, ok := conn.(io.Closer); ok {
+					_ = c.Close()
+				}
+				return
 			}
-			m.mu.Lock()
-			if m.conn == conn {
-				m.answered = m.now()
-			}
-			m.mu.Unlock()
-		case <-time.After(m.t.pingTimeout):
-			m.log.Errorf("Tunnels between devices: the server didn't answer for %s; connecting again", m.t.pingTimeout)
-			if c, ok := conn.(io.Closer); ok {
-				_ = c.Close()
-			}
-			return
+		}
+		waiting.Stop()
+	}
+}
+
+// Watch gives the time of the last bytes that arrived on conn: a sign of life of its server besides a ping's answer.
+func (m *Manager) Watch(conn Conn, lastRead func() time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.lastRead) // one connection at a time: what an earlier one left goes
+	m.lastRead[conn] = lastRead
+}
+
+// heard is the last sign of life of conn's server: a ping's answer, or any bytes.
+func (m *Manager) heard(conn Conn) time.Time {
+	m.mu.Lock()
+	at := time.Time{}
+	if m.conn == conn {
+		at = m.answered
+	}
+	f := m.lastRead[conn]
+	m.mu.Unlock()
+	if f != nil {
+		if r := f(); r.After(at) {
+			at = r
 		}
 	}
+	return at
+}
+
+// hasFailoverTunnel reports whether this device is the entry of a door with several exits, or of one with a shared
+// address: only then does the doors' ping end a connection that went silent.
+func (m *Manager) hasFailoverTunnel() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for a, l := range m.listeners {
+		if len(l.def().exits) > 1 || m.entries[a].shared {
+			return true
+		}
+	}
+	return false
 }

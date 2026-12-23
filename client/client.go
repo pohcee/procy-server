@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ipAddresses "github.com/pohcee/procy-server/client/ip_addresses"
@@ -88,7 +89,26 @@ type sshClientConnection struct {
 	Connection ssh.Conn
 	Channels   <-chan ssh.NewChannel
 	Requests   <-chan *ssh.Request
+	// LastRead is when bytes last arrived from the server (nil: unknown).
+	LastRead func() time.Time
 }
+
+// readTimeConn is a net.Conn that notes when bytes last arrived: a sign of life of the server even when its answer to
+// a ping waits behind other data on a slow link.
+type readTimeConn struct {
+	net.Conn
+	last atomic.Int64 // unix nanoseconds
+}
+
+func (c *readTimeConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.last.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+func (c *readTimeConn) lastRead() time.Time { return time.Unix(0, c.last.Load()) }
 
 // NewClient creates a new client instance
 func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, error) {
@@ -290,6 +310,9 @@ func (c *Client) connectionLoop(ctx context.Context, withInitialSendRequestDelay
 			}
 		}
 
+		if c.doors != nil && sshClientConn.LastRead != nil {
+			c.doors.Watch(sshClientConn.Connection, sshClientConn.LastRead)
+		}
 		go c.handleSSHRequests(ctx, sshClientConn)
 		go c.connectStreams(sshClientConn.Channels)
 
@@ -506,7 +529,8 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 		return nil, ConnectionErrorHints(server, c.Logger, err)
 	}
 
-	conn := chshare.NewWebSocketConn(wsConn)
+	conn := &readTimeConn{Conn: chshare.NewWebSocketConn(wsConn)}
+	conn.last.Store(time.Now().UnixNano())
 
 	// perform SSH handshake on net.Conn
 	c.Debugf("Handshaking...")
@@ -531,6 +555,7 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 		Connection: sshClientConn,
 		Requests:   reqs,
 		Channels:   chans,
+		LastRead:   conn.lastRead,
 	}, nil
 }
 

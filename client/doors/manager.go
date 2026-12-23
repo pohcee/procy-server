@@ -73,17 +73,21 @@ type Manager struct {
 	t       timings       // the package's timings when the manager was made
 
 	mu          sync.Mutex
-	conn        Conn                 // the current connection; nil when there is none
-	gone        Conn                 // the last connection that ended: a late Connected of it is ignored
-	ready       bool                 // the current connection's server has doors
-	failover    bool                 // the current connection's server does failover (doors.VersionFailover)
-	oldLogged   bool                 // the "server has no doors" line was logged for the current run of such servers
-	listeners   map[string]*listener // by normalized listen address
-	denials     map[denialKey]int    // at most maxDenialKeys
-	overflow    int                  // the refused connections counted beyond maxDenialKeys
-	stopDenials chan struct{}        // ends the denials and the ping loop of the current connection
-	answered    time.Time            // the last time the current connection's server answered a ping
-	since       time.Time            // when the current connection's doors became ready
+	conn        Conn                      // the current connection; nil when there is none
+	gone        Conn                      // the last connection that ended: a late Connected of it is ignored
+	ready       bool                      // the current connection's server has doors
+	failover    bool                      // the current connection's server does failover (doors.VersionFailover)
+	oldLogged   bool                      // the "server has no doors" line was logged for the current run of such servers
+	listeners   map[string]*listener      // by normalized listen address
+	denials     map[denialKey]int         // at most maxDenialKeys
+	overflow    int                       // the refused connections counted beyond maxDenialKeys
+	stopDenials chan struct{}             // ends the denials and the ping loop of the current connection
+	answered    time.Time                 // the last time the current connection's server answered a ping
+	lastRead    map[Conn]func() time.Time // Watch: when bytes last arrived on a connection
+	silent      bool                      // the current connection was closed because nothing arrived (pingLoop)
+	lostAt      time.Time                 // when the last connection ended; zero while connected
+	lostSilent  bool                      // it ended because nothing arrived
+	since       time.Time                 // when the current connection's doors became ready
 }
 
 type denialKey struct {
@@ -109,6 +113,7 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 		t:         currentTimings(),
 		listeners: map[string]*listener{},
 		denials:   map[denialKey]int{},
+		lastRead:  map[Conn]func() time.Time{},
 	}
 	for _, e := range cfg.Entry {
 		listen, _ := doors.ParseAddress(e.Listen)
@@ -156,6 +161,7 @@ func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
 	}
 	m.oldLogged = false
 	m.answered, m.since = m.now(), m.now()
+	m.silent, m.lostAt, m.lostSilent = false, time.Time{}, false
 	stop := make(chan struct{})
 	m.stopDenials = stop
 	go m.denialsLoop(conn, stop)
@@ -173,6 +179,11 @@ func (m *Manager) Disconnected(conn Conn) {
 	}
 	ready := m.ready
 	m.endConnLocked(true)
+	delete(m.lastRead, conn)
+	if ready {
+		m.lostAt, m.lostSilent = m.now(), m.silent
+	}
+	m.silent = false
 	m.conn = nil
 	m.gone = conn
 	m.ready = false

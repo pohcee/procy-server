@@ -573,8 +573,58 @@ func TestPingClosesDeadConnection(t *testing.T) {
 	e.conn.pings = wait
 	e.conn.mu.Unlock()
 	require.Eventually(t, e.conn.closed.Load, 2*time.Second, 10*time.Millisecond)
-	assert.Contains(t, e.log(), "the server didn't answer")
-	assert.ErrorContains(t, healthOf(t, e), "the Procy server last answered")
+	assert.Contains(t, e.log(), "nothing arrived from the server")
+	assert.Error(t, healthOf(t, e), "closed because it went silent: no grace")
+}
+
+// A busy, slow link: the ping's answer waits behind the data, but data keeps arriving, so the connection isn't cut.
+// When nothing arrives at all, it is (#41 M3).
+func TestBusySlowLinkNotCut(t *testing.T) {
+	e := newFailoverEnv(t)
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	e.m.Watch(e.conn, func() time.Time { return time.Unix(0, last.Load()) })
+	wait := make(chan struct{})
+	defer close(wait)
+	e.start(t, e.conn, doors.VersionFailover)
+	e.conn.mu.Lock()
+	e.conn.pings = wait
+	e.conn.mu.Unlock()
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+				last.Store(time.Now().UnixNano())
+			}
+		}
+	}()
+	time.Sleep(4 * pingTimeout)
+	assert.False(t, e.conn.closed.Load(), "data arrives")
+	assert.NoError(t, healthOf(t, e))
+	close(stop)
+	require.Eventually(t, e.conn.closed.Load, 2*time.Second, 10*time.Millisecond, "nothing arrives")
+}
+
+// A device without a failover tunnel (one exit, no shared address) keeps the timing it had before failover: the
+// doors' ping doesn't end its connection to the server.
+func TestNoFailoverTunnelNotCut(t *testing.T) {
+	e := newFailoverEnv(t)
+	wait := make(chan struct{})
+	defer close(wait)
+	e.m.Connected(e.conn, doors.VersionFailover)
+	d := e.def()
+	d.Exits = d.Exits[:1]
+	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})
+	require.NoError(t, err)
+	require.Equal(t, doors.StateListening, r.Doors[0].State)
+	e.conn.mu.Lock()
+	e.conn.pings = wait
+	e.conn.mu.Unlock()
+	time.Sleep(4 * pingTimeout)
+	assert.False(t, e.conn.closed.Load())
 }
 
 func healthOf(t *testing.T, e *failoverEnv) error {
@@ -612,6 +662,55 @@ func TestHealthCheck(t *testing.T) {
 	assert.NoError(t, CheckHealth(dir, now), "a standby waits for the address")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, HealthFile), []byte("{"), 0o600))
 	assert.ErrorContains(t, CheckHealth(dir, now), "can't be read")
+
+	// the connection was closed lately (Procy restarts): held addresses pass for LostGrace (#41)
+	heldOnly := []EntryHealth{{Listen: "192.0.2.20:104", Shared: true, State: healthHeld}}
+	write(Health{WrittenAt: now, LostAt: now.Add(-LostGrace + time.Second), Entries: heldOnly})
+	assert.NoError(t, CheckHealth(dir, now))
+	write(Health{WrittenAt: now, LostAt: now.Add(-LostGrace - time.Second), Entries: heldOnly})
+	assert.ErrorContains(t, CheckHealth(dir, now), "isn't connected")
+	write(Health{WrittenAt: now, LostAt: now, Entries: []EntryHealth{{Listen: "192.0.2.20:104", Shared: true, State: healthStopped}}})
+	assert.ErrorContains(t, CheckHealth(dir, now), "not listening")
+
+	// a clock set back: a file from "the future" is as old as one from the past (#41 L1)
+	write(Health{WrittenAt: now.Add(time.Hour), Connected: true, ServerAnsweredAt: now.Add(time.Hour), Entries: listening})
+	assert.ErrorContains(t, CheckHealth(dir, now), "stopped or hangs")
+
+	// only a regular file, not a link, of at most 64 KiB (#41 L1)
+	write(Health{WrittenAt: now, Connected: true, ServerAnsweredAt: now, Entries: listening})
+	other := t.TempDir()
+	require.NoError(t, os.Symlink(filepath.Join(dir, HealthFile), filepath.Join(other, HealthFile)))
+	assert.ErrorContains(t, CheckHealth(other, now), "isn't a regular file")
+	big := append([]byte(`{"pad":"`), bytes.Repeat([]byte("x"), 70<<10)...)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, HealthFile), append(big, `"}`...), 0o600))
+	assert.ErrorContains(t, CheckHealth(dir, now), "larger than")
+	require.NoError(t, os.Remove(filepath.Join(dir, HealthFile)))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, HealthFile), 0o700))
+	assert.ErrorContains(t, CheckHealth(dir, now), "isn't a regular file")
+}
+
+// A connection that closes leaves LostAt in the health; one the client closed because it went silent doesn't.
+func TestHealthAfterTheConnectionEnds(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.start(t, e.conn, doors.VersionFailover)
+	e.m.Disconnected(e.conn)
+	h := e.m.Health()
+	assert.False(t, h.Connected)
+	assert.False(t, h.LostAt.IsZero())
+	assert.NoError(t, healthOf(t, e), "held, lately lost")
+
+	e.conn = &routeConn{t: t, exits: e.conn.exits, first: "exit-a"}
+	e.start(t, e.conn, doors.VersionFailover)
+	assert.True(t, e.m.Health().LostAt.IsZero())
+	wait := make(chan struct{})
+	defer close(wait)
+	e.conn.mu.Lock()
+	e.conn.pings = wait
+	e.conn.mu.Unlock()
+	require.Eventually(t, e.conn.closed.Load, 2*time.Second, 10*time.Millisecond)
+	e.m.Disconnected(e.conn)
+	assert.True(t, e.m.Health().LostAt.IsZero(), "it went silent")
+	assert.Error(t, healthOf(t, e))
 }
 
 func TestRunHealthWritesFile(t *testing.T) {
