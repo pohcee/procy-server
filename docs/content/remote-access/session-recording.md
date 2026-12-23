@@ -9,25 +9,35 @@ An organization can record the [terminals in the browser](/docs/remote-access/te
 replay them later: what was shown on the screen, at the speed it was shown. It is off until an administrator turns it
 on. It applies to hosted Procy and to self-hosted servers.
 
+A recording shows the screen, not the commands. It is evidence of what a terminal showed, not of everything that was
+done on a device.
+
 ## What is recorded, and what is not
 
 | Session | Recorded |
 |---|---|
 | Terminal in the browser | Yes, when the organization turns recording on |
-| [Remote desktop](/docs/remote-access/remote-desktop/) (RDP), VNC | No |
+| Commands and scripts run on devices, the library, schedules | No |
+| The terminal's file panel (uploads, downloads) | No: the audit log lists each file |
 | [Drives](/docs/remote-access/drives/) | No |
+| [Remote desktop](/docs/remote-access/remote-desktop/) (RDP), VNC | No |
 | [`procy connect`](/docs/remote-access/connecting-with-procy/), `procy ssh`, `ssh` through a tunnel, [tunnels between devices](/docs/remote-access/tunnels-between-devices/) | No, and cannot be |
+| The script that adds your SSH key to a device | No |
+
+This holds also when recording is **Required**: Required applies to terminals in the browser only. The other ways in
+above stay open to whoever has the permission for them; recording doesn't close them.
 
 The Procy server runs the SSH connection of a terminal in the browser, so it sees what the terminal shows, and records
 it there. The person in the terminal can't switch the recording off.
 
 Connections through `procy connect`, `ssh` and tunnels are encrypted end to end: Procy servers relay this traffic
-encrypted and don't see its contents, so they can't record it. If your rules say that every session must be recorded,
-allow only terminals in the browser for that work.
+encrypted and don't see its contents, so they can't record it.
 
-**Only output and terminal sizes are recorded, never keystrokes.** What you type, passwords included, is not stored.
-What the shell echoes back is part of the output, as it is on the screen. So a recording holds whatever was shown,
-secrets included: treat recordings as sensitive.
+**The recording is of the screen: output and terminal sizes.** Keystrokes aren't recorded as such, but whatever appears
+on the screen is, including what you type when the shell echoes it. A password typed at a prompt that doesn't echo isn't
+on the screen, so it isn't recorded. The other way round, a person can keep things off the screen: turn off echo, send
+output elsewhere, or run commands whose output they hide. So a recording holds whatever was shown, secrets included:
+treat recordings as sensitive. And it doesn't prove that nothing else was done.
 
 ## Turning it on
 
@@ -38,21 +48,53 @@ secrets included: treat recordings as sensitive.
   unrecorded, and the person is told.
 * **Required**: no recording, no session. A terminal that can't be recorded doesn't start, and one whose recording fails
   or fills its size limit ends, with "The session ended because it could not be recorded".
-* **Keep recordings for**: 1 day up to the server's maximum (default 90 days). Then they are deleted.
+* **Keep recordings for**: from the server's minimum (1 day unless the server sets one) up to its maximum (default 90
+  days). Recordings are deleted that long after they end.
+
+Turning recording off, or shortening how long recordings are kept, asks for a confirmation and is written to the audit
+log as such. A shortened retention deletes nothing for 7 days: until then, recordings are kept as long as before, so a
+mistake, or a change made to get rid of a recording, can be noticed and undone.
 
 People see it before and during a session: the terminal says "This session will be recorded" while it connects, and its
 bar shows **Recorded** for as long as the recording runs. Each change of the setting is in the audit log.
+
+When an organization switches to **Required**, terminals that are already open stay unrecorded. The settings show how
+many are open, and an administrator can end them. In a cluster the count covers the node that answers; ending them ends
+them on every node within about 10 seconds.
 
 ## Replaying
 
 **Recordings** in the menu lists them, newest first, with the device, who used it and as which account, when, how long
 and how large. Open one to replay it: play, pause, 1× to 8×, skip long pauses, and go to any point.
 
-* **Who may replay:** members of a group with the `recordings` permission, and administrators. It is separate from
-  every other permission: being able to open terminals doesn't let anyone watch them.
+* **Who may replay:** administrators, all recordings. Members of a group with the `recordings` permission, the
+  recordings of the devices they can access now; recordings of devices that were deleted, only administrators. It is
+  separate from every other permission: being able to open terminals doesn't let anyone watch them.
 * **Who may delete:** administrators. A recording that is still running can't be deleted.
 * **Audit log:** every replay (one entry per person and recording within 30 minutes), every deletion, the deletions by
-  retention, and the start of each recording.
+  retention, and the start of each recording. These are written only while the server's audit log is on; on a
+  self-hosted server, check `enable_audit_log` in `[api]` before relying on them.
+* **API tokens:** a token acts as its user, with the user's current permissions and devices. A read-only token can
+  replay; deleting needs a read and write token.
+
+### Seal
+
+When a recording ends, the server seals it: who, which device and account, when, how it ended, how many chunks and
+bytes, and a hash chained over its chunks, encrypted with the recording's own key. The replay shows **Sealed** when the
+recording still matches its seal, and **Incomplete or changed** when it doesn't, for example when a row or a chunk was
+changed or removed in the database. A recording whose server stopped before its end has no seal.
+
+The seal shows changes made through the database. It doesn't stop somebody who controls the server: with the vault key,
+they can change a recording and seal it again. Copy recordings that must hold as evidence to storage that the server's
+administrators can't change.
+
+### Who can read recordings on hosted Procy
+
+The organization's administrators, and its members with the `recordings` permission as above. Procy's operators have no
+way to list or replay an organization's recordings in their tools. An operator can make themselves an administrator of
+an organization: that shows in the organization's members and audit log, and each replay is in the audit log like
+anybody's. Where vault keys come from a key management service, as in a cluster set up that way, the database alone, or
+a copy of it, doesn't reveal recordings.
 
 The replay treats the recording as untrusted: links in it aren't opened, it can't write to your clipboard or change the
 window's title, and nothing you type goes anywhere.
@@ -72,13 +114,16 @@ A server that is stopped or upgraded normally closes its recordings first. Open 
 ## Storage, limits and deletion
 
 Recordings are kept in the server's own database: `recordings.db` in the data directory of a standalone server, the
-Postgres database of a cluster. Any node of a cluster can replay any recording. Output is stored in compressed chunks
-of up to 64 KiB, at least every 5 seconds. Terminal output compresses well: an hour of typical work takes 50 to 500 KB,
-and printing a 100 MB log about 15 MB.
+Postgres database of a cluster. Any node of a cluster can replay any recording. Output is compressed and stored in
+chunks of up to 64 KiB, at least every 5 seconds; a chunk holds at most 4 MiB of output, so output that compresses very
+well makes few chunks. Terminal output compresses well: an hour of typical work takes 50 to 500 KB, and printing a
+100 MB log about 15 MB; 64 MB of `yes` takes 17 chunks and about 350 KB.
 
-* **Per session:** 50 MB stored by default.
-* **Per organization:** 1 GB stored by default. When it is full, required sessions can't start and others aren't
-  recorded until recordings are deleted or the retention is shortened.
+* **Per session:** 50 MB stored by default, and 1 GB of output before compression. Past either, the recording is
+  truncated: with **Required**, the session ends.
+* **Per organization:** 1 GB stored by default. Each chunk counts half a kilobyte more than it stores, for the cost of a
+  row. When it is full, required sessions can't start and others aren't recorded until recordings are deleted or the
+  retention is shortened.
 
 Each recording is encrypted with a key of its own (AES-256-GCM), and that key with the organization's vault key. On a
 self-hosted server with a passphrase vault, recordings can't be made or replayed while the vault is locked: with
@@ -94,16 +139,23 @@ Self-hosted servers can change the limits in `rportd.conf`:
 
 ```toml
 [recordings]
-  ## Turn the feature off on this server: no recording, no settings, no replay.
+  ## This server records nothing. Organizations that require recording get no terminals here; recordings made
+  ## before can still be replayed and deleted.
   #disabled = false
   ## The most one recording stores, in MiB.
   #max_session_mb = 50
+  ## The most output of one session that is recorded, in MiB, before compression.
+  #max_session_output_mb = 1024
   ## The most all recordings of one organization store, in MiB.
   #max_organization_mb = 1024
   ## The longest an organization may keep recordings, in days.
   #max_retention_days = 3650
   ## The retention of an organization that didn't choose one, in days.
   #default_retention_days = 90
+  ## The shortest retention an organization may choose, in days: what your rules require to keep.
+  #min_retention_days = 1
 ```
 
-In a cluster, update every node before turning recording on: nodes of an older version don't record.
+In a cluster, update every node before turning recording on: nodes of an older version don't record, and don't refuse
+terminals that must be recorded. A terminal stays on the node that opened it; with the load balancer's session
+affinity, a dropped connection comes back to it (see [the terminal](/docs/remote-access/terminal/)).

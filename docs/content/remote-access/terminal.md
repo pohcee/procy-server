@@ -201,9 +201,10 @@ wasn't, find out why first. Accepting the new key needs the `vault` permission.
 
 ## Recording
 
-An organization can record its terminals in the browser: output and terminal sizes, never keystrokes. The terminal says
-so before it connects, and its bar shows **Recorded**. Remote desktops, drives and connections through `procy connect`,
-`ssh` or a tunnel are not recorded. See [recording terminal sessions](/docs/remote-access/session-recording/).
+An organization can record its terminals in the browser: what the screen shows, including typed text that the shell
+echoes, and the terminal's sizes. The terminal says so before it connects, and its bar shows **Recorded**. Commands,
+scripts, the file panel, drives, remote desktops and connections through `procy connect`, `ssh` or a tunnel are not
+recorded. See [recording terminal sessions](/docs/remote-access/session-recording/).
 
 ## Audit log
 

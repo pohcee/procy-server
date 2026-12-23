@@ -8,6 +8,17 @@ properties:
       session that can't be recorded doesn't start, and one whose recording fails ends.
   retention_days:
     type: integer
+  effective_retention_days:
+    type: integer
+    description: >-
+      How long recordings are kept now. After a shortening, recordings are kept as long as before until
+      `retention_shortened_until` (7 days).
+  retention_shortened_until:
+    type: string
+    format: date-time
+    nullable: true
+  min_retention_days:
+    type: integer
   updated_at:
     type: string
     format: date-time
@@ -17,7 +28,18 @@ properties:
     type: integer
   max_session_bytes:
     type: integer
+  max_session_output_bytes:
+    type: integer
+    description: The most output of one session that is recorded, before compression.
   max_organization_bytes:
     type: integer
   used_bytes:
     type: integer
+    description: Stored bytes of all recordings, with half a kilobyte per chunk for its row.
+  vault:
+    type: string
+    enum: [unlocked, locked, not_set_up]
+    description: Recordings are made and replayed only while the vault is unlocked.
+  server_records:
+    type: boolean
+    description: False on a server where recording is disabled; it refuses the terminals of organizations that require it.

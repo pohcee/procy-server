@@ -32,6 +32,10 @@ put:
             retention_days:
               type: integer
               minimum: 1
+              description: From the server's minimum to its maximum.
+            confirm:
+              type: boolean
+              description: Needed to turn recording off or to shorten the retention.
   responses:
     '200':
       description: Changed
@@ -46,3 +50,7 @@ put:
       description: Invalid mode or retention
     '403':
       description: Not an administrator
+    '409':
+      description: >-
+        `confirmation_required`: the change turns recording off or shortens the retention; send it again with
+        `confirm: true`. A shortened retention deletes nothing for 7 days.

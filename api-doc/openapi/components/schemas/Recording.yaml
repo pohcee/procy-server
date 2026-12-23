@@ -54,3 +54,10 @@ properties:
     type: integer
   duration_ms:
     type: integer
+  integrity:
+    type: string
+    enum: [verified, changed, unsealed]
+    description: >-
+      Only from GET /recordings/{recording_id}, and not while the vault is locked. `verified`: the recording matches
+      the seal made when it ended. `changed`: it is incomplete or was changed. `unsealed`: it has no seal (still
+      recording, or its server stopped first). The seal doesn't stop somebody who controls the server.
