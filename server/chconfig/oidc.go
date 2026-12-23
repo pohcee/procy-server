@@ -306,6 +306,40 @@ func secureURL(raw string) (*url.URL, bool) {
 	return nil, false
 }
 
+// validateOIDCType checks the provider's type and the keys that depend on it; microsoft counts the Microsoft providers.
+func validateOIDCType(p *OIDCProvider, where string, microsoft *int) error {
+	switch p.Type {
+	case OIDCTypeGoogle:
+		if p.Issuer != "" && strings.TrimRight(p.Issuer, "/") != DefaultOIDCIssuer {
+			return fmt.Errorf("%s: a google provider's issuer is %s", where, DefaultOIDCIssuer)
+		}
+	case OIDCTypeMicrosoft:
+		*microsoft++
+		if *microsoft > 1 {
+			return fmt.Errorf("%s: only one microsoft provider", where)
+		}
+		if p.Tenant != "" && (!guidRe.MatchString(p.Tenant) || strings.EqualFold(p.Tenant, MicrosoftPersonalTenant)) {
+			return fmt.Errorf("%s: tenant must be the id (a GUID) of a Microsoft Entra tenant, it is %q", where, p.Tenant)
+		}
+	case OIDCTypeGeneric:
+		if p.Issuer == "" {
+			return fmt.Errorf("%s: a generic provider needs its issuer", where)
+		}
+		if strings.TrimRight(p.Issuer, "/") == DefaultOIDCIssuer {
+			return fmt.Errorf("%s: Google's issuer needs type = %q", where, OIDCTypeGoogle)
+		}
+	}
+	if p.Tenant != "" && p.Type != OIDCTypeMicrosoft {
+		return fmt.Errorf("%s: tenant is for type = %q only", where, OIDCTypeMicrosoft)
+	}
+	switch p.Type {
+	case OIDCTypeGoogle, OIDCTypeMicrosoft, OIDCTypeGeneric:
+	default:
+		return fmt.Errorf("%s: type must be %q, %q or %q, it is %q", where, OIDCTypeGoogle, OIDCTypeMicrosoft, OIDCTypeGeneric, p.Type)
+	}
+	return nil
+}
+
 func (c *Config) parseAndValidateOIDC() error {
 	o := &c.OIDC
 	if !o.Enabled {
@@ -338,34 +372,8 @@ func (c *Config) parseAndValidateOIDC() error {
 			return fmt.Errorf("%s: the id is used twice", where)
 		}
 		ids[p.ID] = true
-		switch p.Type {
-		case OIDCTypeGoogle:
-			if p.Issuer != "" && strings.TrimRight(p.Issuer, "/") != DefaultOIDCIssuer {
-				return fmt.Errorf("%s: a google provider's issuer is %s", where, DefaultOIDCIssuer)
-			}
-		case OIDCTypeMicrosoft:
-			microsoft++
-			if microsoft > 1 {
-				return fmt.Errorf("%s: only one microsoft provider", where)
-			}
-			if p.Tenant != "" && (!guidRe.MatchString(p.Tenant) || strings.EqualFold(p.Tenant, MicrosoftPersonalTenant)) {
-				return fmt.Errorf("%s: tenant must be the id (a GUID) of a Microsoft Entra tenant, it is %q", where, p.Tenant)
-			}
-		case OIDCTypeGeneric:
-			if p.Issuer == "" {
-				return fmt.Errorf("%s: a generic provider needs its issuer", where)
-			}
-			if strings.TrimRight(p.Issuer, "/") == DefaultOIDCIssuer {
-				return fmt.Errorf("%s: Google's issuer needs type = %q", where, OIDCTypeGoogle)
-			}
-		}
-		if p.Tenant != "" && p.Type != OIDCTypeMicrosoft {
-			return fmt.Errorf("%s: tenant is for type = %q only", where, OIDCTypeMicrosoft)
-		}
-		switch p.Type {
-		case OIDCTypeGoogle, OIDCTypeMicrosoft, OIDCTypeGeneric:
-		default:
-			return fmt.Errorf("%s: type must be %q, %q or %q, it is %q", where, OIDCTypeGoogle, OIDCTypeMicrosoft, OIDCTypeGeneric, p.Type)
+		if err := validateOIDCType(p, where, &microsoft); err != nil {
+			return err
 		}
 		setProviderDefaults(p)
 		if _, ok := secureURL(p.Issuer); !ok {

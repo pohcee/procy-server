@@ -403,7 +403,7 @@ func RandomDigits(n int) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("oidc: random: %w", err)
 		}
-		b[i] = byte('0' + v.Int64())
+		b[i] = "0123456789"[v.Int64()]
 	}
 	return string(b), nil
 }
