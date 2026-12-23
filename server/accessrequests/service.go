@@ -99,6 +99,22 @@ func New(o Options) *Manager {
 	return &Manager{o: o}
 }
 
+// Policies returns the organization's client groups that need an approved request.
+func (s *Manager) Policies(ctx context.Context) ([]Policy, error) { return s.o.Store.Policies(ctx) }
+
+// SetPolicy turns the setting on for a client group, or changes it.
+func (s *Manager) SetPolicy(ctx context.Context, p Policy) (Policy, error) {
+	if err := p.Validate(); err != nil {
+		return Policy{}, badRequest(capitalize(err.Error()) + ".")
+	}
+	return s.o.Store.SetPolicy(ctx, p)
+}
+
+// DeletePolicy turns the setting off for a client group, and reports whether it was on.
+func (s *Manager) DeletePolicy(ctx context.Context, groupID string) (bool, error) {
+	return s.o.Store.DeletePolicy(ctx, groupID)
+}
+
 // Actor is the person who does something, as the API knows them.
 type Actor struct {
 	User     *users.User
@@ -552,6 +568,11 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 		if minutes < MinMinutes || minutes > limit {
 			return nil, badRequest(fmt.Sprintf("Approve for %d minutes to %s.", MinMinutes, FormatMinutes(limit)))
 		}
+		if ok, err := s.stillMember(ctx, r.RequestedBy, c, v.groups); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, conflict("The requester isn't a member any more, or has no access to the device through their groups.")
+		}
 		updated, err = s.o.Store.Approve(ctx, id, by.name(), minutes, d.Comment, PendingFor)
 	} else {
 		updated, err = s.o.Store.Deny(ctx, id, by.name(), d.Comment)
@@ -566,6 +587,24 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 	s.mailRequester(ctx, updated, v)
 	view, _, err := v.view(*updated)
 	return &view, err
+}
+
+// stillMember reports whether username is still a user of the organization with access to client through their
+// groups (true when the users can't be listed: the gate checks the groups at every use anyway).
+func (s *Manager) stillMember(ctx context.Context, username string, client *clientdata.Client, groups []*cgroups.ClientGroup) (bool, error) {
+	if s.o.Users == nil || client == nil {
+		return true, nil
+	}
+	all, err := s.o.Users.GetAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, u := range all {
+		if u.Username == username {
+			return client.HasAccessViaUserGroups(u.Groups) || client.UserGroupHasAccessViaClientGroup(u.Groups, groups), nil
+		}
+	}
+	return false, nil
 }
 
 // End ends a request early: the requester cancels it while it waits, or ends their approval; an approver denies it

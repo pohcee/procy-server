@@ -96,6 +96,9 @@ func New(o Options) *Handler {
 	}
 }
 
+// Access returns the checker of the devices' access (Options.Access), nil without one.
+func (h *Handler) Access() AccessChecker { return h.access }
+
 // Close closes the open upload websockets.
 func (h *Handler) Close() error {
 	h.websockets.Range(func(_, value interface{}) bool {

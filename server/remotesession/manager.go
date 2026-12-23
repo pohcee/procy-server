@@ -177,6 +177,13 @@ type Backend interface {
 	Changed(s Info, changes []drives.Change)
 }
 
+// TargetAuthorizer is a Backend that authorizes a session for its target (an approved access request may be for one
+// service on a device), and says when that access ends (zero: no set end). Sessions ask it instead of Authorize, and
+// are checked again at that end.
+type TargetAuthorizer interface {
+	AuthorizeTarget(ctx context.Context, clientID string, t Target) (time.Time, error)
+}
+
 // Options of a Manager. A value that is zero or less means the default.
 type Options struct {
 	ResumeFor      time.Duration // how long a session is kept without a websocket
@@ -399,7 +406,7 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 func (m *Manager) resumeSession(k *socket, b Backend, f clientFrame, s *session) {
 	defer s.returned()
 	failed := errResumeFailed()
-	if err := authorize(k.ctx, b, s.info.ClientID); err != nil && !isCheckFailure(err) {
+	if _, err := authorizeTarget(k.ctx, b, s.info); err != nil && !isCheckFailure(err) {
 		k.fail(failed)
 		return
 	}

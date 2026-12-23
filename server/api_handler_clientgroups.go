@@ -255,6 +255,12 @@ func (al *APIListener) handleDeleteClientGroup(w http.ResponseWriter, req *http.
 		WithHTTPRequest(req).
 		WithID(id).
 		Save()
+	if al.accessRequests != nil {
+		// a new group of the same name starts without the setting
+		if _, err := al.accessRequests.DeletePolicy(req.Context(), id); err != nil {
+			al.Errorf("Client group %q deleted, but not its access requests setting: %v", id, err)
+		}
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 	al.Debugf("Client Group [id=%q] deleted.", id)

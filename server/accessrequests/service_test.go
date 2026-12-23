@@ -358,6 +358,25 @@ func TestRestart(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// A requester who was removed, or lost the group that gave access, can't be approved; one who loses it while
+// approved is refused by the groups check before the gate (TestGroupsBeforeGate in the server package).
+func TestRemovedMember(t *testing.T) {
+	h := newHarness(t, true)
+	gone := &users.User{Username: "gone@example.com", Groups: []string{"vendors"}}
+	r := h.ask(t, ctxA, gone, "c1", nil, 30)
+	_, err := h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
+	assert.Equal(t, 409, status(err), "not a user of the organization")
+
+	moved := &users.User{Username: "member", Groups: []string{"others"}}
+	r = h.ask(t, ctxA, member, "c1", nil, 30)
+	h.m = ar.New(ar.Options{Store: h.store.Store, Clients: h.clients, Groups: fakeGroups{group("site", "c1", "c2")},
+		Users: fakeUsers{admin, moved}, Now: time.Now})
+	_, err = h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
+	assert.Equal(t, 409, status(err), "no access through their groups any more")
+	_, err = h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{})
+	assert.NoError(t, err, "but it can be denied")
+}
+
 func TestAnotherOrganization(t *testing.T) {
 	h := newHarness(t, true)
 	r := h.ask(t, ctxA, vendor, "c1", nil, 30)

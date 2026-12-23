@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -106,6 +107,9 @@ type Repositories struct {
 	// Doors stores the tunnels between devices (clients.db or Postgres, [doors] enabled only), under the same rule as Credentials: a door
 	// goes away with either of its devices.
 	Doors doors.Store
+	// AccessRequests keeps the client groups that need an approved access request, and the requests (clients.db,
+	// under the same rule as Credentials, or Postgres). nil: no access requests; every device is used as before.
+	AccessRequests accessrequests.Store
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

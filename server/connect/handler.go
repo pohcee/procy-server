@@ -64,6 +64,12 @@ type Backend interface {
 	OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
 }
 
+// Deadliner is a Backend whose access may end at a set time (an approved access request): AccessEnds says when, as
+// of the last Recheck (zero: no set end), and the connection is checked again then.
+type Deadliner interface {
+	AccessEnds() time.Time
+}
+
 // Request is one connection's request, as the API handler checked it.
 type Request struct {
 	Tenant     tenant.ID
@@ -283,10 +289,47 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 
 	recheck := time.NewTicker(c.o.RecheckEvery)
 	defer recheck.Stop()
+	// the end time of an approval that the access relies on (Deadliner): checked again then
+	deadline := time.NewTimer(time.Hour)
+	deadline.Stop()
+	defer deadline.Stop()
+	arm := func() {
+		if d, ok := b.(Deadliner); ok {
+			deadline.Stop()
+			if t := d.AccessEnds(); !t.IsZero() {
+				deadline.Reset(max(time.Until(t), 0))
+			}
+		}
+	}
+	arm()
+	failed := 0 // rechecks that failed in a row
+	// again checks again; it returns why the connection ended, or "" while it goes on
+	again := func() string {
+		rctx, cancel := context.WithTimeout(ctx, c.o.RecheckTimeout)
+		err := b.Recheck(rctx)
+		cancel()
+		var r *Refusal
+		if errors.As(err, &r) {
+			code := endCode(r.Code)
+			c.end(code)
+			return "recheck: " + code
+		}
+		if err == nil {
+			failed = 0
+			arm()
+			return ""
+		}
+		failed++
+		c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)
+		if failed >= RecheckFailures {
+			c.end(CodeServerError)
+			return "recheck: " + CodeServerError
+		}
+		return ""
+	}
 	ping := time.NewTicker(c.o.PingEvery)
 	defer ping.Stop()
 	personDone, deviceDone := false, false
-	failed := 0 // rechecks that failed in a row
 	for {
 		select {
 		case err := <-fromPerson:
@@ -310,24 +353,12 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 			deviceDone = true
 			fromDevice = nil
 		case <-recheck.C:
-			rctx, cancel := context.WithTimeout(ctx, c.o.RecheckTimeout)
-			err := b.Recheck(rctx)
-			cancel()
-			var r *Refusal
-			if errors.As(err, &r) {
-				code := endCode(r.Code)
-				c.end(code)
-				return "recheck: " + code
+			if reason := again(); reason != "" {
+				return reason
 			}
-			if err == nil {
-				failed = 0
-				break
-			}
-			failed++
-			c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)
-			if failed >= RecheckFailures {
-				c.end(CodeServerError)
-				return "recheck: " + CodeServerError
+		case <-deadline.C:
+			if reason := again(); reason != "" {
+				return reason
 			}
 		case err := <-c.gone:
 			return "websocket: " + err.Error()

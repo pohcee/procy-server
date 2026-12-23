@@ -662,6 +662,11 @@ func (s *Server) Run(ctx context.Context) error {
 			s.Infof("Task to prune old library versions will run with interval %v", pruneLibraryVersionsInterval)
 		}
 
+		if s.apiListener.accessRequests != nil {
+			go runPeriodic(ctx, s.cluster, s.Logger.Fork("access requests"), "access-requests-sweep",
+				taskFunc(s.apiListener.accessRequests.Sweep), accessRequestsSweepEvery)
+		}
+
 		s.runClusterNotificationsCleanup(ctx)
 		go followBuiltins(ctx, s.repos.Library, s.libraryLog, s.cluster, s.builtinsSynced)
 

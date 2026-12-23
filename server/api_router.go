@@ -39,6 +39,8 @@ var vueHistoryPaths = []string{
 	"cli-login",
 	// a terminal on a device (/connect/<client id>), opened in a tab of its own
 	"connect",
+	// access requests, and one of them (/access-requests/<id>, the link in the approvers' email)
+	"access-requests",
 }
 
 func (al *APIListener) initRouter() {
@@ -158,13 +160,13 @@ func (al *APIListener) initRouter() {
 
 	clientTunnels := clientDetails.NewRoute().Subrouter()
 	clientTunnels.Use(al.permissionsMiddleware(users.PermissionTunnels))
-	clientTunnels.Handle("/tunnels", al.transferGuard(http.HandlerFunc(al.handlePutClientTunnel))).Methods(http.MethodPut)
+	clientTunnels.Handle("/tunnels", al.guardPublicPorts(al.transferGuard(http.HandlerFunc(al.handlePutClientTunnel)))).Methods(http.MethodPut)
 	clientTunnels.HandleFunc("/tunnels/{tunnel_id}", al.handleDeleteClientTunnel).Methods(http.MethodDelete)
 	clientTunnels.HandleFunc("/tunnels/{tunnel_id}/acl", al.handlePutClientTunnelACL).Methods(http.MethodPut)
 	clientTunnels.HandleFunc("/stored-tunnels", al.handleGetStoredTunnels).Methods(http.MethodGet)
-	clientTunnels.HandleFunc("/stored-tunnels", al.handlePostStoredTunnels).Methods(http.MethodPost)
+	clientTunnels.Handle("/stored-tunnels", al.guardPublicPorts(http.HandlerFunc(al.handlePostStoredTunnels))).Methods(http.MethodPost)
 	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handleDeleteStoredTunnel).Methods(http.MethodDelete)
-	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handlePutStoredTunnel).Methods(http.MethodPut)
+	clientTunnels.Handle("/stored-tunnels/{tunnel_id}", al.guardPublicPorts(http.HandlerFunc(al.handlePutStoredTunnel))).Methods(http.MethodPut)
 
 	if al.credentials != nil {
 		al.addCredentialRoutes(secureAPI, clientDetails)
@@ -201,6 +203,7 @@ func (al *APIListener) initRouter() {
 
 	adminOnly := secureAPI.NewRoute().Subrouter()
 	adminOnly.Use(al.wrapAdminAccessMiddleware)
+	al.addAccessRequestRoutes(secureAPI, adminOnly)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)

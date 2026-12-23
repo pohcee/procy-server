@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/publicports"
 	"io"
 	"net/http"
 	"os"
@@ -181,6 +183,12 @@ type APIListener struct {
 	usage metering.Reader
 	// tunnelActivity reads the organization's tunnel connections (Repositories.TunnelActivity); nil: no routes
 	tunnelActivity tunnelactivity.Reader
+	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
+	// nil: no routes, no gate
+	accessRequests *accessrequests.Manager
+	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
+	// approvals; nil: one node
+	accessRequestsVersionCheck publicports.NodesChecker
 	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
 	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
@@ -403,6 +411,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		publicPorts:            newPublicPortsAPI(repos),
 	}
 	a.initCredentials(repos)
+	a.initAccessRequests(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)

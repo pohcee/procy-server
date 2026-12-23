@@ -1,0 +1,291 @@
+package chserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	clientsmigration "github.com/pohcee/procy-server/db/migration/clients"
+	"github.com/pohcee/procy-server/db/sqlite"
+	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/api/jobs/schedule"
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/auditlog"
+	auditconfig "github.com/pohcee/procy-server/server/auditlog/config"
+	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/storedtunnels"
+	"github.com/pohcee/procy-server/share/security"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+func (m *memAuditLog) applications() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []string{}
+	for _, e := range m.entries {
+		out = append(out, e.Application)
+	}
+	return out
+}
+
+// accessFixture serves the real API router (with authentication: password = username) over SQLite client groups
+// and access requests. c1 is in the client group "site", open to the user group vendors; c2 is open to vendors
+// through its own ACL and in no group. root is an administrator, vendor and approver are in vendors, approver also in
+// site-approvers.
+type accessFixture struct {
+	al    *APIListener
+	users *users.UserDatabase
+	udb   *sqlx.DB
+	audit *memAuditLog
+	ctx   context.Context
+}
+
+func newAccessFixture(t *testing.T) *accessFixture {
+	t.Helper()
+	ctx := tenant.WithID(context.Background(), tenant.Default)
+	db, err := sqlite.New(":memory:", clientsmigration.FS, sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	groups := makeGroupsProvider(t, sqlite.DataSourceOptions{})
+	site := cgroups.ParamValues{"c1"}
+	require.NoError(t, groups.Create(ctx, &cgroups.ClientGroup{ID: "site", Params: &cgroups.ClientParams{ClientID: &site},
+		AllowedUserGroups: []string{"vendors"}}))
+
+	keep := time.Hour
+	devices := []*clientdata.Client{
+		clients.New(t).ID("c1").Logger(testLog).Build(),
+		clients.New(t).ID("c2").AllowedUserGroups([]string{"vendors"}).Logger(testLog).Build(),
+	}
+	udb, err := sqlx.Connect("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { udb.Close() })
+	for _, q := range []string{
+		`CREATE TABLE "users" ("username" TEXT PRIMARY KEY, "password" TEXT, "password_expired" BOOLEAN NOT NULL CHECK (password_expired IN (0, 1)) DEFAULT 0)`,
+		`CREATE TABLE "groups" ("username" TEXT, "group" TEXT)`,
+		`CREATE TABLE "group_details" ("name" TEXT, "permissions" TEXT)`,
+		`INSERT INTO "users" VALUES ('root','root',false), ('vendor','vendor',false), ('approver','approver',false)`,
+		`INSERT INTO "groups" VALUES ('root','` + users.Administrators + `'), ('vendor','vendors'), ('approver','vendors'), ('approver','site-approvers')`,
+		`INSERT INTO "group_details" VALUES ('vendors','{"commands":true,"scheduler":true,"tunnels":true}'), ('site-approvers','{}'),
+			('` + users.Administrators + `','{"commands":true,"scheduler":true,"tunnels":true}')`,
+	} {
+		_, err := udb.Exec(q)
+		require.NoError(t, err, q)
+	}
+	provider, err := users.NewUserDatabase(udb, "users", "groups", "group_details", false, false, false, testLog)
+	require.NoError(t, err)
+	f := &accessFixture{users: provider, udb: udb, audit: &memAuditLog{}, ctx: ctx}
+	audit, err := auditlog.New(ctx, testLog, noClients{}, auditconfig.Config{Enable: true}, f.audit)
+	require.NoError(t, err)
+	f.al = &APIListener{
+		Logger: testLog,
+		apiServices: &apiServices{
+			config:              &chconfig.Config{API: chconfig.APIConfig{MaxRequestBytes: 1 << 20}},
+			clientService:       clients.NewClientService(nil, nil, clients.NewClientRepository(devices, &keep, testLog), testLog, nil),
+			clientGroupProvider: groups,
+			scheduleManager:     schedule.NewManager(ctx, nil, schedule.NewSQLiteProvider(jobsDBOf(t, makeJobsProvider(t, sqlite.DataSourceOptions{}, testLog))), testLog, 30),
+			auditLog:            audit,
+		},
+		bannedUsers:   security.NewBanList(0),
+		userService:   &MockUsersService{UserService: users.NewAPIService(provider, false, 0, -1)},
+		storedTunnels: storedtunnels.New(&memStoredTunnels{}),
+	}
+	useLocalDispatcher(f.al)
+	f.al.initAccessRequests(&Repositories{AccessRequests: accessrequests.NewSQLiteStore(db)})
+	f.al.initRouter()
+	return f
+}
+
+func (f *accessFixture) do(t *testing.T, user, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+	req.SetBasicAuth(user, user)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	f.al.router.ServeHTTP(w, req)
+	return w
+}
+
+func accessErrCode(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var out struct {
+		Errors []struct {
+			Code string `json:"code"`
+		} `json:"errors"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Errors) == 0 {
+		return ""
+	}
+	return out.Errors[0].Code
+}
+
+func (f *accessFixture) turnOn(t *testing.T) {
+	t.Helper()
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"site-approvers","max_minutes":120}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+// ask files a request of vendor for c1 and returns its id.
+func (f *accessFixture) ask(t *testing.T, body string) string {
+	t.Helper()
+	w := f.do(t, "vendor", http.MethodPost, "/access-requests", body)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var out struct {
+		Data accessrequests.View `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	return out.Data.ID
+}
+
+func (f *accessFixture) approve(t *testing.T, id string) {
+	t.Helper()
+	root, err := f.users.GetByUsername(f.ctx, "root")
+	require.NoError(t, err)
+	_, err = f.al.accessRequests.Decide(f.ctx, accessrequests.Actor{User: root, SignedIn: true}, id, accessrequests.Decision{Approve: true})
+	require.NoError(t, err)
+}
+
+func TestAccessRequestsOffChangesNothing(t *testing.T) {
+	f := newAccessFixture(t)
+	for _, path := range []string{"/clients/c1", "/clients/c1/stored-tunnels", "/clients/c2/stored-tunnels"} {
+		w := f.do(t, "vendor", http.MethodGet, path, "")
+		assert.Equal(t, http.StatusOK, w.Code, path)
+	}
+	w := f.do(t, "vendor", http.MethodGet, "/access-requests/devices", "")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+}
+
+func TestAccessRequestsPolicyIsForAdministrators(t *testing.T) {
+	f := newAccessFixture(t)
+	w := f.do(t, "vendor", http.MethodPut, "/access-requests/policies/site", `{}`)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/missing", `{}`)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	f.turnOn(t)
+	w = f.do(t, "vendor", http.MethodGet, "/access-requests/policies", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"group_id":"site"`)
+	assert.Contains(t, f.audit.applications(), ApplicationClientAccessRequest)
+
+	// deleting the group deletes its setting
+	w = f.do(t, "root", http.MethodDelete, "/client-groups/site", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	list, err := f.al.accessRequests.Policies(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+}
+
+func TestAccessRequestsGateTheDeviceRoutes(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+
+	w := f.do(t, "vendor", http.MethodGet, "/clients/c1", "")
+	assert.Equal(t, http.StatusOK, w.Code, "the details stay readable, to ask for access")
+	w = f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, accessrequests.ErrCodeRequired, accessErrCode(t, w))
+	w = f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "")
+	assert.Equal(t, http.StatusOK, w.Code, "a device in no group with the setting")
+	w = f.do(t, "root", http.MethodGet, "/clients/c1/stored-tunnels", "")
+	assert.Equal(t, http.StatusOK, w.Code, "administrators keep their access")
+
+	id := f.ask(t, `{"client_id":"c1","reason":"update the firmware","minutes":60}`)
+	w = f.do(t, "root", http.MethodPost, "/access-requests/"+id+"/approve", `{}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "not with a password sent with the request: %s", w.Body.String())
+	w = f.do(t, "vendor", http.MethodPost, "/access-requests/"+id+"/approve", `{}`)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	f.approve(t, id)
+	w = f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "")
+	assert.Equal(t, http.StatusOK, w.Code, "approved")
+	w = f.do(t, "vendor", http.MethodPut, "/clients/c1/tunnels?local=8080&remote=22", "")
+	assert.Equal(t, http.StatusForbidden, w.Code, "never a public port")
+	assert.Equal(t, accessrequests.ErrCodeRequired, accessErrCode(t, w))
+	w = f.do(t, "vendor", http.MethodPost, "/clients/c1/stored-tunnels", `{"name":"x","local":"0.0.0.0:8080","remote":"127.0.0.1:22"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	w = f.do(t, "vendor", http.MethodPost, "/schedules", `{"name":"n","schedule":"0 1 * * *","type":"command","client_ids":["c1"],"command":"ls"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "never a schedule: %s", w.Body.String())
+
+	w = f.do(t, "vendor", http.MethodGet, "/access-requests/devices", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"scope":"device"`)
+
+	w = f.do(t, "vendor", http.MethodPost, "/access-requests/"+id+"/end", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "")
+	assert.Equal(t, http.StatusForbidden, w.Code, "ended")
+}
+
+// The groups are checked before the gate: someone who lost the group that gave access has none, approved or not.
+func TestGroupsBeforeGate(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`))
+	require.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "").Code)
+
+	_, err := f.udb.Exec(`UPDATE "groups" SET "group" = 'others' WHERE username = 'vendor'`)
+	require.NoError(t, err)
+	w := f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Empty(t, accessErrCode(t, w), "the plain refusal: no access")
+}
+
+func TestAccessRequestsAskOnlyWithAccess(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	w := f.do(t, "root", http.MethodPost, "/access-requests", `{"client_id":"c1","reason":"x","minutes":30}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "administrators don't ask")
+	w = f.do(t, "vendor", http.MethodPost, "/access-requests", `{"client_id":"c3","reason":"x","minutes":30}`)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	w = f.do(t, "vendor", http.MethodPost, "/access-requests", `{"client_id":"c2","reason":"x","minutes":30}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "c2 doesn't need a request")
+}
+
+func TestScheduleRunGuard(t *testing.T) {
+	f := newAccessFixture(t)
+	run := func(by string, ids ...string) error {
+		return f.al.scheduleRunGuard(f.ctx, &schedule.Schedule{Base: schedule.Base{CreatedBy: by},
+			Details: schedule.Details{ClientIDs: ids}})
+	}
+	assert.NoError(t, run("vendor", "c1"), "off: as before")
+	f.turnOn(t)
+	err := run("vendor", "c1")
+	require.Error(t, err)
+	assert.True(t, accessrequests.IsRefusal(err))
+	assert.NoError(t, run("vendor", "c2"))
+	assert.NoError(t, run("root", "c1"), "administrators' schedules")
+	assert.Error(t, run("gone", "c1"), "a user who is gone")
+
+	// approved or not
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`))
+	assert.Error(t, run("vendor", "c1"))
+}
+
+// The uploads handler checks through the client service, with its gate (it used a bare one before).
+func TestUploadsUseTheGate(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	vendor, err := f.users.GetByUsername(f.ctx, "vendor")
+	require.NoError(t, err)
+	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+	require.NoError(t, err)
+	groups, err := f.al.clientGroupProvider.GetAll(f.ctx)
+	require.NoError(t, err)
+	err = f.al.uploads.Access().CheckClientsAccess(f.ctx, []*clientdata.Client{c1}, vendor, groups)
+	assert.True(t, accessrequests.IsRefusal(err), "%v", err)
+}

@@ -1,0 +1,450 @@
+package chserver
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/api/jobs/schedule"
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/notifications"
+	"github.com/pohcee/procy-server/server/publicports"
+	"github.com/pohcee/procy-server/server/routes"
+	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/refs"
+)
+
+// Access requests (pohcee/procy#46): time-limited access that an organization's approvers grant, for the devices of
+// client groups that need it. The decisions are in accessrequests.Manager; it is also the gate of every access check
+// of the client service (clients.AccessGate). Here: the routes, the audit log, the emails and the schedules' guard.
+
+// ApplicationClientAccessRequest is the audit log application of access requests.
+const ApplicationClientAccessRequest = "client.access_request"
+
+// accessRequestsSweepEvery is how often the ends of approvals are recorded, and old pending requests expired.
+const accessRequestsSweepEvery = time.Minute
+
+const paramAccessRequestID = "access_request_id"
+
+// initAccessRequests makes the access requests manager on repos and makes it the client service's gate; without a
+// store there are no access requests.
+func (al *APIListener) initAccessRequests(repos *Repositories) {
+	if repos == nil || repos.AccessRequests == nil {
+		return
+	}
+	al.accessRequestsVersionCheck, _ = repos.PublicPorts.(publicports.NodesChecker)
+	var mailer accessrequests.Notifier
+	if al.notificationsStorage != nil {
+		mailer = accessRequestMailer{d: notifications.NewDispatcher(al.notificationsStorage)}
+	}
+	al.accessRequests = accessrequests.New(accessrequests.Options{
+		Store:    repos.AccessRequests,
+		Clients:  al.clientService,
+		Groups:   al.clientGroupProvider,
+		Users:    al.userService,
+		Notify:   mailer,
+		Audit:    accessRequestAudit{al: al},
+		LinkBase: al.webUIBase,
+		Log:      al.Fork("access-requests"),
+	})
+	if g, ok := al.clientService.(interface{ SetAccessGate(clients.AccessGate) }); ok {
+		g.SetAccessGate(al.accessRequests)
+	}
+	if al.scheduleManager != nil {
+		al.scheduleManager.SetRunGuard(al.scheduleRunGuard)
+	}
+}
+
+// webUIBase is the address of the web UI for links in emails: [signup] public_url, else [api] base_url.
+func (al *APIListener) webUIBase(context.Context) string {
+	if u := al.config.Signup.PublicURL; u != "" {
+		return u
+	}
+	return al.config.API.BaseURL
+}
+
+// accessRequestMailer sends the emails of access requests through the server's notifications ([smtp]).
+type accessRequestMailer struct {
+	d notifications.Dispatcher
+}
+
+func (m accessRequestMailer) Mail(ctx context.Context, to, subject, body string) error {
+	_, err := m.d.Dispatch(ctx, refs.GenerateIdentifiable("access_request"), notifications.NotificationData{
+		Target:      string(notifications.TargetMail),
+		Recipients:  []string{to},
+		Subject:     subject,
+		Content:     body,
+		ContentType: notifications.ContentTypeTextPlain,
+	})
+	return err
+}
+
+// accessRequestAudit records the events of access requests in the audit log.
+type accessRequestAudit struct{ al *APIListener }
+
+// accessRequestEntry is what the audit log keeps of a request.
+type accessRequestEntry struct {
+	RequestedBy string                  `json:"requested_by"`
+	Service     *accessrequests.Service `json:"service"`
+	Reason      string                  `json:"reason"`
+	Minutes     int                     `json:"minutes"`
+	State       string                  `json:"state"`
+	DecidedBy   string                  `json:"decided_by,omitempty"`
+	Comment     string                  `json:"comment,omitempty"`
+	EndsAt      *time.Time              `json:"ends_at,omitempty"`
+	EndedAt     *time.Time              `json:"ended_at,omitempty"`
+	EndReason   string                  `json:"end_reason,omitempty"`
+}
+
+func (a accessRequestAudit) Record(ctx context.Context, e accessrequests.Event) {
+	r := e.Request
+	entry := a.al.auditLog.Entry(ApplicationClientAccessRequest, e.Action).WithContext(ctx).WithID(r.ID).WithClientID(r.ClientID).
+		WithRequest(accessRequestEntry{RequestedBy: r.RequestedBy, Service: r.Service, Reason: r.Reason, Minutes: r.Minutes,
+			State: r.State, DecidedBy: r.DecidedBy, Comment: r.Comment, EndsAt: r.EndsAt, EndedAt: r.EndedAt, EndReason: r.EndReason})
+	if entry == nil {
+		return
+	}
+	entry.Username, entry.RemoteIP = e.Username, e.RemoteIP
+	if entry.Username == "" { // the server: an approval that ran out, a request nobody decided
+		entry.Username = r.RequestedBy
+	}
+	entry.Save()
+}
+
+// scheduleRunGuard refuses a scheduled run of a user who isn't an administrator on a device that needs an approved
+// access request: a schedule outlives every approval. A device may have joined such a group after the schedule was
+// made, so this is checked at each run.
+func (al *APIListener) scheduleRunGuard(ctx context.Context, s *schedule.Schedule) error {
+	policies, err := al.accessRequests.Policies(ctx)
+	if err != nil || len(policies) == 0 {
+		return err
+	}
+	var creator *users.User
+	if u, err := al.userService.GetByUsername(ctx, s.CreatedBy); err == nil && u != nil {
+		creator = u
+	}
+	if creator != nil && creator.IsAdmin() {
+		return nil
+	}
+	targets, err := al.scheduleTargets(ctx, s)
+	if err != nil {
+		return err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return err
+	}
+	if creator == nil { // a user who is gone: none of their schedules may use such devices
+		creator = &users.User{Username: s.CreatedBy}
+	}
+	for _, c := range targets {
+		if _, err := al.accessRequests.Allow(ctx, creator, c, groups, clients.Use{Kind: clients.UseSchedule}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (al *APIListener) scheduleTargets(ctx context.Context, s *schedule.Schedule) ([]*clientdata.Client, error) {
+	if s.Details.ClientTags != nil && len(s.Details.ClientTags.Tags) > 0 {
+		return al.targets().ByTag(ctx, s.Details.ClientTags)
+	}
+	list, _, err := al.targets().Ordered(ctx, s.Details.ClientIDs, s.Details.GroupIDs)
+	return list, err
+}
+
+// guardPublicPorts refuses a public port tunnel to a device that needs an approved access request, for users who
+// aren't administrators, approved or not: approvals are for signed-in connections only.
+func (al *APIListener) guardPublicPorts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if al.accessRequests == nil || al.insecureForTests {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx := r.Context()
+		user, err := al.getUserModelForAuth(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		groups, err := al.clientGroupProvider.GetAll(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if _, err := al.clientService.CheckClientAccessFor(ctx, mux.Vars(r)[routes.ParamClientID], user, groups,
+			clients.Use{Kind: clients.UsePublicPort}); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (al *APIListener) addAccessRequestRoutes(secureAPI, adminOnly *mux.Router) {
+	if al.accessRequests == nil {
+		return
+	}
+	const one = "/access-requests/{" + paramAccessRequestID + "}"
+	secureAPI.HandleFunc("/access-requests/policies", al.handleGetAccessPolicies).Methods(http.MethodGet)
+	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handlePutAccessPolicy).Methods(http.MethodPut)
+	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handleDeleteAccessPolicy).Methods(http.MethodDelete)
+	secureAPI.HandleFunc("/access-requests/devices", al.handleGetAccessDevices).Methods(http.MethodGet)
+	secureAPI.HandleFunc("/access-requests", al.handleListAccessRequests).Methods(http.MethodGet)
+	secureAPI.HandleFunc("/access-requests", al.handlePostAccessRequest).Methods(http.MethodPost)
+	secureAPI.HandleFunc(one, al.handleGetAccessRequest).Methods(http.MethodGet)
+	secureAPI.HandleFunc(one+"/approve", al.handleDecideAccessRequest(true)).Methods(http.MethodPost)
+	secureAPI.HandleFunc(one+"/deny", al.handleDecideAccessRequest(false)).Methods(http.MethodPost)
+	secureAPI.HandleFunc(one+"/end", al.handleEndAccessRequest).Methods(http.MethodPost)
+}
+
+// actor is the person of req: signed in only with the token of a sign-in session (not an API token, not a password
+// sent with the request).
+func (al *APIListener) actor(req *http.Request) (accessrequests.Actor, error) {
+	u, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		return accessrequests.Actor{}, err
+	}
+	a := accessrequests.Actor{User: u, RemoteIP: chshare.RemoteIP(req)}
+	if _, _, basic := req.BasicAuth(); !basic {
+		if tok, ok := bearer.GetBearerToken(req); ok {
+			parsed, err := bearer.ParseToken(tok, al.config.API.JWTSecret)
+			a.SignedIn = err == nil && parsed.AppClaims.Username == u.Username
+		}
+	}
+	return a, nil
+}
+
+func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.Request) {
+	list, err := al.accessRequests.Policies(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+}
+
+// openPublicTunnel is a public port that stays open to a device of a group whose setting was turned on.
+type openPublicTunnel struct {
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	TunnelID   string `json:"tunnel_id"`
+	Port       string `json:"port"`
+}
+
+type accessPolicyInput struct {
+	ApproverGroup string `json:"approver_group"`
+	MaxMinutes    int    `json:"max_minutes"`
+}
+
+func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	groupID := mux.Vars(req)[routes.ParamGroupID]
+	var in accessPolicyInput
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	var group *cgroups.ClientGroup
+	for _, g := range groups {
+		if g.ID == groupID {
+			group = g
+		}
+	}
+	if group == nil {
+		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "There is no such client group.")
+		return
+	}
+	if nc := al.accessRequestsVersionCheck; nc != nil {
+		// a node of an earlier release wouldn't check approvals
+		updating, err := nc.NodesUpdating(ctx, chshare.BuildVersion)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if updating {
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+				"Some servers of this installation still run an earlier release, which doesn't check access requests. Try again when all are updated.")
+			return
+		}
+	}
+	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
+		MaxMinutes: in.MaxMinutes, UpdatedBy: user.Username})
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditLog.Entry(ApplicationClientAccessRequest, auditlog.ActionUpdate).WithHTTPRequest(req).WithID("policy:" + groupID).
+		WithRequest(p).Save()
+
+	open := []openPublicTunnel{}
+	for _, c := range al.clientService.GetUserClients(ctx, groups, user) {
+		if !c.BelongsTo(group) || !c.IsConnected() {
+			continue
+		}
+		for _, t := range c.GetTunnels() {
+			open = append(open, openPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: t.Remote.LocalPort})
+		}
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "open_public_tunnels": open}))
+}
+
+func (al *APIListener) handleDeleteAccessPolicy(w http.ResponseWriter, req *http.Request) {
+	groupID := mux.Vars(req)[routes.ParamGroupID]
+	found, err := al.accessRequests.DeletePolicy(req.Context(), groupID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !found {
+		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "The client group doesn't need access requests.")
+		return
+	}
+	al.auditLog.Entry(ApplicationClientAccessRequest, auditlog.ActionDelete).WithHTTPRequest(req).WithID("policy:" + groupID).Save()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (al *APIListener) handleGetAccessDevices(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	list, err := al.accessRequests.Devices(ctx, user, al.clientService.GetUserClients(ctx, groups, user))
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+}
+
+func (al *APIListener) handleListAccessRequests(w http.ResponseWriter, req *http.Request) {
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	list, err := al.accessRequests.List(req.Context(), user, req.URL.Query().Get("state"))
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+}
+
+func (al *APIListener) handleGetAccessRequest(w http.ResponseWriter, req *http.Request) {
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.accessRequests.Get(req.Context(), user, mux.Vars(req)[paramAccessRequestID])
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+func (al *APIListener) handlePostAccessRequest(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	var in accessrequests.Ask
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	a, err := al.actor(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	// only a person with access through their groups may ask
+	if err := al.clientService.CheckClientVisible(ctx, in.ClientID, a.User, groups); err != nil {
+		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "There is no such device, or you don't have access to it.")
+		return
+	}
+	r, err := al.accessRequests.Ask(ctx, a, in)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.accessRequests.Get(ctx, a.User, r.ID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusCreated, api.NewSuccessPayload(v))
+}
+
+type accessDecisionInput struct {
+	Minutes int    `json:"minutes"`
+	Comment string `json:"comment"`
+}
+
+func (al *APIListener) handleDecideAccessRequest(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		var in accessDecisionInput
+		if req.ContentLength != 0 {
+			if err := parseRequestBody(req.Body, &in); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+		}
+		a, err := al.actor(req)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		v, err := al.accessRequests.Decide(req.Context(), a, mux.Vars(req)[paramAccessRequestID],
+			accessrequests.Decision{Approve: approve, Minutes: in.Minutes, Comment: in.Comment})
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+	}
+}
+
+func (al *APIListener) handleEndAccessRequest(w http.ResponseWriter, req *http.Request) {
+	a, err := al.actor(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.accessRequests.End(req.Context(), a, mux.Vars(req)[paramAccessRequestID])
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}

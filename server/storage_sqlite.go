@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"io"
 	"io/fs"
 	"os"
@@ -426,6 +427,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.Doors == nil && config.Doors.Enabled {
 		r.Doors = doors.NewSQLiteStore(db, config.Doors.MaxPerClient, l)
+	}
+	if r.AccessRequests == nil {
+		r.AccessRequests = accessrequests.NewSQLiteStore(db)
 	}
 }
 

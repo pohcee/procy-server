@@ -70,7 +70,7 @@ func (m *Manager) files(ctx context.Context, sessionID string, may func(*session
 		return nil, ErrNoSession
 	}
 	// As when a session is resumed. While the request runs, the session's own checks end it.
-	if err := authorize(tenant.WithID(ctx, s.owner.Tenant), b, s.info.ClientID); err != nil && !isCheckFailure(err) {
+	if _, err := authorizeTarget(tenant.WithID(ctx, s.owner.Tenant), b, s.info); err != nil && !isCheckFailure(err) {
 		return nil, errAccessLost
 	}
 	s.usedFiles()
