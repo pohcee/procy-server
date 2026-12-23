@@ -438,7 +438,7 @@ root and nobody else can change it, as the installer leaves it.
 How this behaves, as measured in a test with this configuration:
 
 * The device that holds the address and stops working loses its priority, and the other one takes the address: new
-  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device stops, and about
+  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off, and about
   15 seconds when its connection to Procy stops answering without closing.
 * When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
   the device that has it fails. Open connections aren't cut a second time.
