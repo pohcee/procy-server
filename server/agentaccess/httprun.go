@@ -110,7 +110,8 @@ func doHTTP(ctx context.Context, dial Dialer, spec *HTTPSpec, req HTTPRequest, h
 	if len(req.Body) > 0 {
 		body = bytes.NewReader(req.Body)
 	}
-	hr, err := http.NewRequestWithContext(ctx, req.Method, scheme+"://"+hostPort+req.URI, body)
+	// the tool's own host and a checked path, dialed through the device (Transport.DialContext), never resolved here
+	hr, err := http.NewRequestWithContext(ctx, req.Method, scheme+"://"+hostPort+req.URI, body) //nolint:gosec // G704: see above
 	if err != nil {
 		return nil, fmt.Errorf("the request isn't valid: %w", err)
 	}
@@ -133,7 +134,7 @@ func doHTTP(ctx context.Context, dial Dialer, spec *HTTPSpec, req HTTPRequest, h
 			hr.Header.Add(k, v)
 		}
 	}
-	resp, err := client.Do(hr)
+	resp, err := client.Do(hr) //nolint:gosec // G704: the tool's service, through the device
 	if err != nil {
 		return nil, describeHTTPError(ctx, err)
 	}

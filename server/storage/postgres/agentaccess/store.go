@@ -166,6 +166,7 @@ func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	})
 }
 
+//nolint:gosec // G101: column names
 const tokenColumns = `id, agent_id, name, hash, created_at, created_by, expires_at, last_used_at`
 
 func utcToken(t *aa.Token) {

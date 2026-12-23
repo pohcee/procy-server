@@ -8,7 +8,7 @@ import (
 // CallStatusTool is the built-in tool that tells an agent how one of its calls stands.
 const CallStatusTool = ReservedToolPrefix + "call_status"
 
-// Definition is the MCP Tool object of t, published on the devices labelled devices (sorted).
+// Definition is the MCP Tool object of t, published on the devices labeled devices (sorted).
 func Definition(t *Tool, devices []string) map[string]any {
 	props := map[string]any{}
 	var required []string

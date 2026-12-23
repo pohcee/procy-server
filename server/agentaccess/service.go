@@ -264,7 +264,7 @@ func Label(name string) string {
 	return name
 }
 
-// devicesOf returns the existing devices of t, labelled uniquely within the tool, sorted.
+// devicesOf returns the existing devices of t, labeled uniquely within the tool, sorted.
 func (s *Service) devicesOf(ctx context.Context, t *Tool) ([]device, error) {
 	var out []device
 	count := map[string]int{}
@@ -839,7 +839,7 @@ func (s *Service) run(ctx context.Context, p *Principal, pc *prepared, c *Call, 
 	<-watched
 	if cause := context.Cause(runCtx); ctx.Err() == nil && cause != nil && !errors.Is(cause, context.Canceled) {
 		state, o.Error = CallCancelled, stopReason(cause)
-		res = toolError("cancelled", "Stopped: "+o.Error+".")
+		res = toolError(CallCancelled, "Stopped: "+o.Error+".")
 		if pc.tool.Kind == KindScript {
 			res.Text += " A script that started keeps running on the device until it ends or reaches its time limit."
 		}
@@ -935,7 +935,7 @@ func (s *Service) runScript(ctx context.Context, pc *prepared) (*Result, Outcome
 	for {
 		select {
 		case <-ctx.Done():
-			return toolError("cancelled", "Stopped waiting for the script. It keeps running on the device until it ends or reaches its time limit."),
+			return toolError(CallCancelled, "Stopped waiting for the script. It keeps running on the device until it ends or reaches its time limit."),
 				Outcome{Error: "stopped waiting"}, CallCancelled
 		case <-tick.C:
 		}

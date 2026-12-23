@@ -29,34 +29,34 @@ func TestCheckPathRefusesTricks(t *testing.T) {
 	prefixes := []string{"/api/v1/", "/status"}
 	for _, raw := range []string{
 		"",
-		"api/v1/x",                     // relative
-		"//evil.example/api/v1/",       // scheme-relative: another host
-		"http://evil.example/api/v1/",  // absolute URL
-		"/api/v1/../admin",             // dot segments
-		"/api/v1/./x",                  //
-		"/api/v1/%2e%2e/admin",         // encoded dots
-		"/api/v1/%2E%2E/admin",         //
-		"/api/v1/.%2e/admin",           //
-		"/api/v1/x%2f..%2fadmin",       // encoded slash
-		"/api/v1/x%5c..%5cadmin",       // encoded backslash
-		"/api/v1/x\\..\\admin",         // backslash
-		"/api/v1/%252e%252e/admin",     // double encoding
-		"/api/v1//admin",               // empty segment
-		"/api/v1/x;/../admin",          // matrix parameters
-		"/api/v1/x#frag",               // fragment
-		"/api/v1/x\r\nHost: evil",      // header injection
-		"/api/v1/x\x00",                // NUL
-		"/api/v1/x%00",                 // encoded NUL
-		"/api/v1/x%0d%0aHost:%20evil",  // encoded CRLF
-		"/api/v1/é",                    // non-ASCII
-		"/api/v1/x y",                  // space
-		"/statusx",                     // prefix without boundary
-		"/status-admin",                //
-		"/admin",                       // elsewhere
-		"/api",                         // above the prefix
-		"/api/v1/x?%zz",                // invalid query
-		"/@evil.example/api/v1/",       // userinfo-like
-		"/api/v1/x%",                   // broken escape
+		"api/v1/x",                    // relative
+		"//evil.example/api/v1/",      // scheme-relative: another host
+		"http://evil.example/api/v1/", // absolute URL
+		"/api/v1/../admin",            // dot segments
+		"/api/v1/./x",                 //
+		"/api/v1/%2e%2e/admin",        // encoded dots
+		"/api/v1/%2E%2E/admin",        //
+		"/api/v1/.%2e/admin",          //
+		"/api/v1/x%2f..%2fadmin",      // encoded slash
+		"/api/v1/x%5c..%5cadmin",      // encoded backslash
+		"/api/v1/x\\..\\admin",        // backslash
+		"/api/v1/%252e%252e/admin",    // double encoding
+		"/api/v1//admin",              // empty segment
+		"/api/v1/x;/../admin",         // matrix parameters
+		"/api/v1/x#frag",              // fragment
+		"/api/v1/x\r\nHost: evil",     // header injection
+		"/api/v1/x\x00",               // NUL
+		"/api/v1/x%00",                // encoded NUL
+		"/api/v1/x%0d%0aHost:%20evil", // encoded CRLF
+		"/api/v1/é",                   // non-ASCII
+		"/api/v1/x y",                 // space
+		"/statusx",                    // prefix without boundary
+		"/status-admin",               //
+		"/admin",                      // elsewhere
+		"/api",                        // above the prefix
+		"/api/v1/x?%zz",               // invalid query
+		"/@evil.example/api/v1/",      // userinfo-like
+		"/api/v1/x%",                  // broken escape
 		"/api/v1/" + string(make([]byte, 3000)),
 	} {
 		_, err := CheckPath(raw, prefixes)

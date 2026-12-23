@@ -20,8 +20,8 @@ import (
 	"github.com/jpillora/requestlog"
 
 	"github.com/pohcee/procy-server/server/accessrequests"
-	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/acme"
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
 	"github.com/pohcee/procy-server/server/cgroups"

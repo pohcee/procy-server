@@ -33,7 +33,7 @@ func id(prefix string) string {
 	return fmt.Sprintf("%s%d-%d", prefix, time.Now().UnixNano(), seq)
 }
 
-func agent(t *testing.T, s aa.Store, ctx context.Context, name string) *aa.Agent {
+func agent(ctx context.Context, t *testing.T, s aa.Store, name string) *aa.Agent {
 	t.Helper()
 	a := &aa.Agent{ID: id("a"), Name: name, Enabled: true, CreatedBy: "admin"}
 	require.NoError(t, a.Validate())
@@ -41,7 +41,7 @@ func agent(t *testing.T, s aa.Store, ctx context.Context, name string) *aa.Agent
 	return a
 }
 
-func tool(t *testing.T, s aa.Store, ctx context.Context, name string, agents ...string) *aa.Tool {
+func tool(ctx context.Context, t *testing.T, s aa.Store, name string, agents ...string) *aa.Tool {
 	t.Helper()
 	tl := &aa.Tool{ID: id("t"), Name: name, Kind: aa.KindHTTP, Enabled: true, ClientIDs: []string{"c1"}, AgentIDs: agents,
 		HTTP: &aa.HTTPSpec{Port: 8080, PathPrefixes: []string{"/api/"}}, CreatedBy: "admin"}
@@ -51,7 +51,7 @@ func tool(t *testing.T, s aa.Store, ctx context.Context, name string, agents ...
 }
 
 // sameID creates in ctx's organization an agent with x's id.
-func sameID(t *testing.T, s aa.Store, ctx context.Context, x *aa.Agent) {
+func sameID(ctx context.Context, t *testing.T, s aa.Store, x *aa.Agent) {
 	t.Helper()
 	y := *x
 	require.NoError(t, s.CreateAgent(ctx, &y))
@@ -98,10 +98,10 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("Agents", func(t *testing.T) {
 		s := newRepos(t).Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		dup := &aa.Agent{ID: id("a"), Name: "ops", RatePerMinute: 1, MaxConcurrent: 1, CreatedBy: "admin"}
 		assert.ErrorIs(t, s.CreateAgent(a, dup), aa.ErrExists)
-		agent(t, s, b, "ops") // the same name in another organization
+		agent(b, t, s, "ops") // the same name in another organization
 		got, err := s.Agent(a, x.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "ops", got.Name)
@@ -141,7 +141,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("TokenNeedsItsAgent", func(t *testing.T) {
 		s := newRepos(t).Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		assert.ErrorIs(t, s.CreateToken(b, &aa.Token{ID: "tok000000001", AgentID: x.ID, Hash: "h", CreatedBy: "admin"}), aa.ErrNotFound)
 		_, err := s.Token(b, "tok000000001")
 		assert.ErrorIs(t, err, aa.ErrNotFound, "no token for another organization's agent")
@@ -152,8 +152,8 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("Tools", func(t *testing.T) {
 		s := newRepos(t).Store
-		x := agent(t, s, a, "ops")
-		tl := tool(t, s, a, "status", x.ID)
+		x := agent(a, t, s, "ops")
+		tl := tool(a, t, s, "status", x.ID)
 		assert.Equal(t, 1, tl.Version)
 		dup := *tl
 		dup.ID = id("t")
@@ -182,7 +182,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("ConcurrencyLimit", func(t *testing.T) {
 		r := newRepos(t)
 		s := r.Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		x.MaxConcurrent = 2
 		c1, c2 := call(x, "t", aa.CallRunning), call(x, "t", aa.CallRunning)
 		require.NoError(t, s.BeginCall(a, c1, *x))
@@ -194,7 +194,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		// a call needs its agent in the organization
 		assert.ErrorIs(t, s.BeginCall(b, call(x, "t", aa.CallRunning), *x), aa.ErrNotFound)
 		// another organization's agent of the same id has its own count
-		sameID(t, s, b, x)
+		sameID(b, t, s, x)
 		require.NoError(t, s.BeginCall(b, call(x, "t", aa.CallRunning), *x))
 		// calls whose node stopped saying it's alive stop counting
 		r.Advance(aa.RunningStale + time.Second)
@@ -209,7 +209,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("RateLimit", func(t *testing.T) {
 		r := newRepos(t)
 		s := r.Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		x.RatePerMinute, x.MaxConcurrent = 3, 20
 		for range 3 {
 			c := call(x, "t", aa.CallRunning)
@@ -225,7 +225,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("ApprovalRunsOnce", func(t *testing.T) {
 		r := newRepos(t)
 		s := r.Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		w := call(x, "t", aa.CallWaiting)
 		w.Fingerprint = "fp-1"
 		require.NoError(t, s.BeginCall(a, w, *x))
@@ -253,7 +253,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("StartWaitingKeepsTheLimit", func(t *testing.T) {
 		s := newRepos(t).Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		x.MaxConcurrent = 1
 		w := call(x, "t", aa.CallWaiting)
 		require.NoError(t, s.BeginCall(a, w, *x))
@@ -265,7 +265,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("Sweep", func(t *testing.T) {
 		r := newRepos(t)
 		s := r.Store
-		x := agent(t, s, a, "ops")
+		x := agent(a, t, s, "ops")
 		x.MaxConcurrent = 5
 		w := call(x, "t", aa.CallWaiting)
 		require.NoError(t, s.BeginCall(a, w, *x))
@@ -300,13 +300,13 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("ListCalls", func(t *testing.T) {
 		s := newRepos(t).Store
-		x := agent(t, s, a, "ops")
-		y := agent(t, s, a, "other")
+		x := agent(a, t, s, "ops")
+		y := agent(a, t, s, "other")
 		x.MaxConcurrent, y.MaxConcurrent = 10, 10
 		require.NoError(t, s.BeginCall(a, call(x, "t1", aa.CallRunning), *x))
 		require.NoError(t, s.BeginCall(a, call(x, "t2", aa.CallWaiting), *x))
 		require.NoError(t, s.BeginCall(a, call(y, "t1", aa.CallRunning), *y))
-		sameID(t, s, b, x)
+		sameID(b, t, s, x)
 		require.NoError(t, s.BeginCall(b, call(x, "t1", aa.CallRunning), *x))
 		all, err := s.ListCalls(a, aa.CallFilter{})
 		require.NoError(t, err)

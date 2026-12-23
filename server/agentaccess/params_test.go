@@ -158,18 +158,18 @@ func TestCheckArgs(t *testing.T) {
 	}
 	assert.Equal(t, Args{"s": "abc", "n": int64(3), "b": true, "e": "stop"}, ok(map[string]any{"s": "abc", "n": 3, "b": true, "e": "stop"}))
 	assert.Equal(t, Args{"s": "abc", "n": int64(4)}, ok(map[string]any{"s": "abc", "n": 4.0}))
-	bad(map[string]any{})                                 // required
-	bad(map[string]any{"s": "abcdef"})                    // too long
-	bad(map[string]any{"s": "ab1"})                       // pattern (anchored)
-	bad(map[string]any{"s": "abc\nrm"})                   // line break
-	bad(map[string]any{"s": "abc", "n": 11})              // range
-	bad(map[string]any{"s": "abc", "n": 1.5})             // not an integer
-	bad(map[string]any{"s": "abc", "n": "1"})             // a string
-	bad(map[string]any{"s": "abc", "b": "true"})          // a string
-	bad(map[string]any{"s": "abc", "e": "restart"})       // not in the list
-	bad(map[string]any{"s": "abc", "other": "x"})         // unknown
-	bad(map[string]any{"s": 5})                           // not a string
-	bad(map[string]any{"s": "abc", "n": 1e300})           // huge
+	bad(map[string]any{})                                  // required
+	bad(map[string]any{"s": "abcdef"})                     // too long
+	bad(map[string]any{"s": "ab1"})                        // pattern (anchored)
+	bad(map[string]any{"s": "abc\nrm"})                    // line break
+	bad(map[string]any{"s": "abc", "n": 11})               // range
+	bad(map[string]any{"s": "abc", "n": 1.5})              // not an integer
+	bad(map[string]any{"s": "abc", "n": "1"})              // a string
+	bad(map[string]any{"s": "abc", "b": "true"})           // a string
+	bad(map[string]any{"s": "abc", "e": "restart"})        // not in the list
+	bad(map[string]any{"s": "abc", "other": "x"})          // unknown
+	bad(map[string]any{"s": 5})                            // not a string
+	bad(map[string]any{"s": "abc", "n": 1e300})            // huge
 	bad(map[string]any{"s": "abc", "e": map[string]any{}}) // object
 }
 

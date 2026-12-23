@@ -63,7 +63,7 @@ func TestDoHTTPGet(t *testing.T) {
 }
 
 func TestDoHTTPFollowsNoRedirect(t *testing.T) {
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("the redirect was followed")
 	}))
 	defer other.Close()
@@ -109,7 +109,7 @@ func TestDoHTTPCutsLargeAndEndlessBodies(t *testing.T) {
 
 func TestDoHTTPTimesOut(t *testing.T) {
 	block := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-block:
 		case <-r.Context().Done():
@@ -149,7 +149,8 @@ func TestDoHTTPKeepsVaultSecretsOut(t *testing.T) {
 		auth := r.Header.Get("Authorization")
 		w.Header().Set("Location", "/api/x?token="+url.QueryEscape(auth))
 		w.Header().Set("Content-Type", "text/plain; echo="+auth)
-		fmt.Fprintf(w, "you sent: %s\nraw: %s\nb64: %s\nurl: %s\njson: %q\n", auth, strings.TrimPrefix(auth, "Bearer "),
+		fmt.Fprintf(w, //nolint:gosec // G705: a test service that echoes on purpose
+			"you sent: %s\nraw: %s\nb64: %s\nurl: %s\njson: %q\n", auth, strings.TrimPrefix(auth, "Bearer "),
 			base64.StdEncoding.EncodeToString([]byte(strings.TrimPrefix(auth, "Bearer "))), url.QueryEscape(auth), auth)
 	}))
 	defer srv.Close()
@@ -172,7 +173,7 @@ func TestDoHTTPKeepsVaultSecretsOut(t *testing.T) {
 }
 
 func TestDoHTTPSecretAtTheLimitIsNotHalfShown(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, strings.Repeat("a", 95)+secret+strings.Repeat("b", 100))
 	}))
 	defer srv.Close()
@@ -186,7 +187,7 @@ func TestDoHTTPSecretAtTheLimitIsNotHalfShown(t *testing.T) {
 }
 
 func TestDoHTTPBinaryIsNotShown(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write([]byte{0x89, 'P', 'N', 'G', 0, 0xff, 0xfe})
 	}))

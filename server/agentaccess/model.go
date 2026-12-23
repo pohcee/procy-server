@@ -509,15 +509,15 @@ const (
 	CallRunning   = "running"   // on the device
 	CallDone      = "done"      // ran; outcome says how
 	CallFailed    = "failed"    // couldn't run, or the device failed it
-	CallDenied    = "denied"    // the approval was denied, cancelled or ended before the call ran
-	CallCancelled = "cancelled" // stopped: the agent left, was stopped, or agent access was turned off
+	CallDenied    = "denied"    // the approval was denied, canceled or ended before the call ran
+	CallCancelled = "cancelled" //nolint:misspell // the stored and API value. Stopped: the agent left, was stopped, or agent access was turned off
 	CallRefused   = "refused"   // not allowed (limits, approval required by a device's group, invalid parameters)
 	CallExpired   = "expired"   // nobody decided in time
 )
 
 // Outcome is what came of a call, without its output.
 type Outcome struct {
-	ExitCode   *int   `json:"exit_code,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
 	// Status is a script job's status (successful, failed, unknown).
 	Status     string `json:"status,omitempty"`
 	HTTPStatus int    `json:"http_status,omitempty"`
