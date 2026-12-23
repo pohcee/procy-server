@@ -60,9 +60,14 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 		LinkBase: al.webUIBase,
 		Log:      al.Fork("access-requests"),
 	})
-	if g, ok := al.clientService.(interface{ SetAccessGate(clients.AccessGate) }); ok {
-		g.SetAccessGate(al.accessRequests)
+	g, ok := al.clientService.(interface{ SetAccessGate(clients.AccessGate) })
+	if !ok {
+		// never silently unchecked: without the gate, no access requests at all
+		al.Errorf("access requests: off: the client service %T takes no access gate", al.clientService)
+		al.accessRequests = nil
+		return
 	}
+	g.SetAccessGate(al.accessRequests)
 	if al.scheduleManager != nil {
 		al.scheduleManager.SetRunGuard(al.scheduleRunGuard)
 	}
