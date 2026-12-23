@@ -263,7 +263,8 @@ ordinary connections.
 **An exit's first or new key** (a device that connects for the first time, or was reinstalled) reaches the entries
 within seconds: a node keeps a key it read from the database for 5 min (`SyncEvery`), so four things read it again.
 The node the exit connects to, when it can list the doors (not a device process), tells every node about each door of
-the exit when the key isn't the one it saw there last; each reads the door's exits again and syncs its entries. A node
+the exit when the key isn't the one it saw there last (one door at a time, as after a restart every key is new to it);
+each reads the door's exits again and syncs its entries. A node
 that sends an entry a door without any exit's key reads the keys again after 10 s, doubling up to 5 min, while that
 lasts. An attempt that fails with `wrong_key` makes the entry's node read that exit's key again and sync the entry, at
 most every 10 s. An entry that answers a door with exits `not_configured` (its config may name only the exit's new key,

@@ -2,6 +2,7 @@ package doors
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/session"
 )
@@ -206,4 +208,44 @@ func TestNotConfiguredReadsTheKeysAgain(t *testing.T) {
 	time.Sleep(1600 * time.Millisecond)
 	// 50 ms doubling: about 5 reads in 1.6 s (100, 200, 400, 800 ms), not the 30 of a read every 50 ms
 	assert.LessOrEqual(t, reads.Load(), int32(8), "backed off")
+}
+
+// A node with every role that restarts sees each exit's key for the first time: it tells the nodes about the exits'
+// doors one door at a time, each door once however many of its exits connect while it waits, not with a goroutine
+// per door (#41 L-2).
+func TestExitKeysToldOneAtATime(t *testing.T) {
+	cluster := &fakeCluster{block: make(chan struct{})}
+	h := newHarness(t, func(o *ServiceOptions) { o.Cluster = cluster })
+	h.svc.opts.Store = h.store
+	const n = 20
+	for i := range n {
+		h.store.put(Door{TenantID: testTenant, ID: fmt.Sprintf("d%d", i), Name: "d", EntryClientID: "entry",
+			Listen: fmt.Sprintf("192.0.2.20:%d", 5000+i), Sources: []string{"192.0.2.0/24"}, ExitClientID: fmt.Sprintf("x%d", i),
+			ExitClientIDs: []string{fmt.Sprintf("x%d", i), "shared"}, Target: "127.0.0.1:5432", Enabled: true})
+	}
+	ctx := tenantCtx()
+	for i := range n {
+		h.svc.exitConnected(ctx, &clientdata.Client{ID: fmt.Sprintf("x%d", i), DeviceKey: fmt.Sprintf("SHA256:k%d", i)})
+	}
+	h.svc.exitConnected(ctx, &clientdata.Client{ID: "shared", DeviceKey: "SHA256:shared"})
+	time.Sleep(200 * time.Millisecond)
+	cluster.mu.Lock()
+	assert.Len(t, cluster.changed, 1, "one at a time")
+	cluster.mu.Unlock()
+	close(cluster.block)
+	require.Eventually(t, func() bool {
+		cluster.mu.Lock()
+		defer cluster.mu.Unlock()
+		return len(cluster.changed) >= n
+	}, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	cluster.mu.Lock()
+	defer cluster.mu.Unlock()
+	seen := map[string]int{}
+	for _, c := range cluster.changed {
+		seen[c]++
+	}
+	assert.Len(t, seen, n, "every door")
+	// once each, the one being told when the shared exit connected aside: its news came after
+	assert.LessOrEqual(t, len(cluster.changed), n+1)
 }

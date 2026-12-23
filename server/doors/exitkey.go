@@ -39,17 +39,23 @@ type exitKeys struct {
 	later map[clientKey]bool
 	wait  map[clientKey]time.Duration
 	last  map[clientKey]time.Time
+	// tell: the doors whose nodes are still to be told, in order, each once (told: while one goroutine tells them)
+	tell    []doorKey
+	telling map[doorKey]bool
+	told    bool
 }
 
 func (k *exitKeys) init() {
 	if k.seen == nil {
 		k.seen, k.later, k.wait, k.last = map[clientKey]string{}, map[clientKey]bool{}, map[clientKey]time.Duration{},
 			map[clientKey]time.Time{}
+		k.telling = map[doorKey]bool{}
 	}
 }
 
 // exitConnected is called by the sync of client, connected here: when its key isn't the one this node saw last, the
-// nodes are told about each door that has it as an exit. Without a Store (a device process) it does nothing.
+// nodes are told about each door that has it as an exit (tellExitDoors: one door at a time, each once while it waits).
+// Without a Store (a device process) it does nothing.
 func (s *Service) exitConnected(ctx context.Context, client *clientdata.Client) {
 	if s.opts.Store == nil || client.DeviceKey == "" {
 		return
@@ -72,10 +78,35 @@ func (s *Service) exitConnected(ctx context.Context, client *clientdata.Client) 
 		s.log.Errorf("tunnels between devices of client %s: reading them failed: %v", ck.id, err)
 		return
 	}
+	s.keys.mu.Lock()
+	defer s.keys.mu.Unlock()
 	for _, d := range list {
-		if d.IsExit(ck.id) {
-			go s.Changed(tenant.WithID(context.WithoutCancel(ctx), tid), d.ID)
+		if dk := (doorKey{tid, d.ID}); d.IsExit(ck.id) && !s.keys.telling[dk] {
+			s.keys.telling[dk] = true
+			s.keys.tell = append(s.keys.tell, dk)
 		}
+	}
+	if !s.keys.told && len(s.keys.tell) > 0 {
+		s.keys.told = true
+		go s.tellExitDoors()
+	}
+}
+
+// tellExitDoors tells the nodes about the doors of exitConnected, one at a time: after a restart every exit's key is
+// new to this node, and its doors would otherwise each start a goroutine and a round of peer calls at once.
+func (s *Service) tellExitDoors() {
+	for {
+		s.keys.mu.Lock()
+		if len(s.keys.tell) == 0 {
+			s.keys.told = false
+			s.keys.mu.Unlock()
+			return
+		}
+		dk := s.keys.tell[0]
+		s.keys.tell = s.keys.tell[1:]
+		delete(s.keys.telling, dk)
+		s.keys.mu.Unlock()
+		s.Changed(tenant.WithID(context.Background(), dk.tid), dk.id)
 	}
 }
 
