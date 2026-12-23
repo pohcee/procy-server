@@ -861,6 +861,39 @@ func (s *Manager) EndFor(ctx context.Context, f Filter) (int, error) {
 	return n, nil
 }
 
+// EndGone ends the running approvals and cancels the pending requests of devices of the organization of ctx that no
+// longer exist (EndFor, by device), for those a deletion didn't end: deleted while the process couldn't. It returns
+// how many.
+func (s *Manager) EndGone(ctx context.Context) (int, error) {
+	seen := map[string]bool{}
+	n := 0
+	for _, state := range []string{StatePending, StateApproved} {
+		list, err := s.o.Store.List(ctx, Filter{States: []string{state}, Running: state == StateApproved, Limit: DefaultListLimit})
+		if err != nil {
+			return n, err
+		}
+		for _, r := range list {
+			if seen[r.ClientID] {
+				continue
+			}
+			seen[r.ClientID] = true
+			c, err := s.o.Clients.GetByID(ctx, r.ClientID)
+			if err != nil {
+				return n, err
+			}
+			if c != nil {
+				continue
+			}
+			ended, err := s.EndFor(ctx, Filter{ClientID: r.ClientID})
+			n += ended
+			if err != nil {
+				return n, err
+			}
+		}
+	}
+	return n, nil
+}
+
 // Sweep records in the audit log the approvals that ran out, and expires the requests that waited too long, for
 // the organization of ctx. Approvals ended early were recorded when they were ended, so only the end by time is.
 func (s *Manager) Sweep(ctx context.Context) error {

@@ -599,3 +599,98 @@ func TestServiceApprovalSavesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok, "the whole device")
 }
+
+// A device that stops matching a group that needs approval by what it reports stays held: the sweep records it in
+// the audit log, administrators see it and release it. Their own change of the group's rules releases at once.
+func TestHeldDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	tag := json.RawMessage(`{"or":["plant"]}`)
+	require.NoError(t, f.al.clientGroupProvider.Create(f.ctx, &cgroups.ClientGroup{ID: "tagged",
+		Params: &cgroups.ClientParams{Tag: &tag}, AllowedUserGroups: []string{"vendors"}}))
+	c2, err := f.al.clientService.GetByID(f.ctx, "c2")
+	require.NoError(t, err)
+	c2.SetAttributes(models.Attributes{Tags: []string{"plant"}})
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/tagged", `{"max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	c2.SetAttributes(models.Attributes{Tags: []string{"office"}}) // what the device reports at its next connect
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code, "held")
+	held := func() string {
+		w := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	assert.JSONEq(t, `{"data":[]}`, held(), "not marked before the sweep")
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	assert.Contains(t, held(), `"group_id":"tagged","client_id":"c2","client_name":"`+c2.GetName()+`"`)
+	holds := 0
+	for _, e := range f.audit.entries {
+		if e.Application == ApplicationClientAccessRequest && e.Action == ActionAccessHeld {
+			holds++
+			assert.Equal(t, "member:tagged/c2", e.ID)
+			assert.Equal(t, accessrequests.SystemName, e.Username)
+		}
+	}
+	assert.Equal(t, 1, holds, "recorded once")
+
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/held", "").Code)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodPost, "/access-requests/held/tagged/c2/release", "").Code)
+	w = f.do(t, "root", http.MethodPost, "/access-requests/held/tagged/c2/release", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.Equal(t, http.StatusNotFound, f.do(t, "root", http.MethodPost, "/access-requests/held/tagged/c2/release", "").Code)
+	assert.Contains(t, f.audit.applications(), ApplicationClientAccessRequest)
+	last := f.audit.entries[len(f.audit.entries)-1]
+	assert.Equal(t, ActionAccessRelease, last.Action)
+	assert.Equal(t, "root", last.Username)
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code, "released")
+
+	// a device that matches can't be released
+	c2.SetAttributes(models.Attributes{Tags: []string{"plant"}})
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	assert.Equal(t, http.StatusConflict, f.do(t, "root", http.MethodPost, "/access-requests/held/tagged/c2/release", "").Code)
+
+	// an administrator's change of the rules takes it out at once
+	other := json.RawMessage(`{"or":["line-1"]}`)
+	body, err := json.Marshal(cgroups.ClientGroup{ID: "tagged", Params: &cgroups.ClientParams{Tag: &other}, AllowedUserGroups: []string{"vendors"}})
+	require.NoError(t, err)
+	w = f.do(t, "root", http.MethodPut, "/client-groups/tagged", string(body))
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code)
+}
+
+// The sweep ends the requests of devices that no longer exist; their vault values are for administrators while the
+// organization has the setting on.
+func TestGoneDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	factory := vault.NewStatefulDbProviderFactory(func() (vault.DbProvider, error) {
+		vdb, err := sqlite.New(filepath.Join(t.TempDir(), "vault.db"), vaultsmigration.FS, sqlite.DataSourceOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return vault.NewSqliteProvider(vdb, testLog), nil
+	}, &vault.NotInitDbProvider{})
+	f.al.vaultManager = vault.NewManagerWithKeyProvider(factory, &vault.Aes256PassManager{}, staticVaultKeys{}, testLog)
+	t.Cleanup(func() { _ = f.al.vaultManager.Close() })
+	root := mustUser(t, f, "root")
+	id, err := f.al.vaultManager.Store(f.ctx, 0, &vault.InputValue{ClientID: "gone", Key: "k", Value: "v", Type: vault.SecretType}, root)
+	require.NoError(t, err)
+	value := "/vault/" + strconv.FormatInt(id.ID, 10)
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, value, "").Code, "off: as before")
+
+	f.turnOn(t)
+	req := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, value, "").Code)
+	w := f.do(t, "vendor", http.MethodGet, "/vault", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), `"client_id":"gone"`)
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, value, "").Code)
+
+	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+	require.NoError(t, err)
+	require.NoError(t, f.al.clientService.GetRepo().Delete(f.ctx, c1)) // not through the API, which would end it
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	r, err := f.al.accessRequests.Get(f.ctx, root, req)
+	require.NoError(t, err)
+	assert.Equal(t, accessrequests.StateCancelled, r.State)
+}

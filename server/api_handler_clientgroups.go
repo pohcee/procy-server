@@ -79,12 +79,12 @@ func (al *APIListener) handlePutClientGroup(w http.ResponseWriter, req *http.Req
 	// Params is a pointer, so it is nil exactly when the body has no "params" key or sends null; an explicit {} is
 	// non-nil and clears the rules. Without params the stored ones are kept, so a client that edits only the
 	// description or the allowed user groups does not wipe the group's rules.
+	existing, err := al.clientGroupProvider.Get(req.Context(), id)
+	if err != nil {
+		al.jsonErrorResponseWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to find client group[id=%q].", id), err)
+		return
+	}
 	if group.Params == nil {
-		existing, err := al.clientGroupProvider.Get(req.Context(), id)
-		if err != nil {
-			al.jsonErrorResponseWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to find client group[id=%q].", id), err)
-			return
-		}
 		if existing != nil && existing.Params != nil {
 			group.Params = existing.Params
 		} else {
@@ -102,6 +102,12 @@ func (al *APIListener) handlePutClientGroup(w http.ResponseWriter, req *http.Req
 		WithRequest(group).
 		WithID(id).
 		Save()
+	if al.accessRequests != nil {
+		// an administrator's change of the rules takes the devices it no longer matches out (accessrequests/members.go)
+		if err := al.accessRequests.GroupChanged(req.Context(), existing, &group, al.clientService.GetAll(req.Context())); err != nil {
+			al.Errorf("access requests: recording the devices of client group %q: %v", id, err)
+		}
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 	al.Debugf("Client Group [id=%q] updated.", group.ID)

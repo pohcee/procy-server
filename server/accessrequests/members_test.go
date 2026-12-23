@@ -117,3 +117,44 @@ func TestAdministratorsChanges(t *testing.T) {
 	_, err = h.m.Allow(ctxA, vendor, h.clients["c3"], fakeGroups{changed}, device)
 	requireRefused(t, err, "c3 had left by itself before: still held")
 }
+
+// The sweep ends the approvals and requests of devices that no longer exist (deleted while a node was down, or by a
+// process that couldn't end them).
+func TestEndGone(t *testing.T) {
+	h := newHarness(t, true)
+	running := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, admin, running.ID, 0)
+	waiting := h.ask(ctxA, t, member, "c1", nil, 30)
+	kept := h.ask(ctxA, t, vendor, "c2", nil, 30)
+	delete(h.clients, "c1")
+
+	n, err := h.m.EndGone(ctxA)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	for id, want := range map[string]string{running.ID: ar.StateApproved, waiting.ID: ar.StateCancelled, kept.ID: ar.StatePending} {
+		v, err := h.m.Get(ctxA, admin, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, v.State, id)
+		if id == running.ID {
+			assert.False(t, v.Running)
+			assert.Equal(t, ar.EndRemoved, v.EndReason)
+		}
+	}
+	n, err = h.m.EndGone(ctxA)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
+
+// The administrators are emailed once of the devices the sweep found no longer matching.
+func TestMailHeld(t *testing.T) {
+	h := newHarness(t, true)
+	h.m.MailHeld(ctxA, nil, nil)
+	assert.Empty(t, h.mail.to(), "nothing to tell")
+	h.m.MailHeld(ctxA, []ar.Member{{GroupID: "site", ClientID: "c1"}, {GroupID: "site", ClientID: "gone"}},
+		map[string]string{"c1": "Printer"})
+	assert.Equal(t, []string{admin.Username}, h.mail.to(), "administrators only")
+	body := h.mail.sent[0].body
+	assert.Contains(t, body, "- Printer, client group site")
+	assert.Contains(t, body, "- gone, client group site", "a device without a name by its ID")
+	assert.NotContains(t, h.mail.sent[0].subject, "\n")
+}

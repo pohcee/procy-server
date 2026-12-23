@@ -87,14 +87,63 @@ type devicesUngranted interface {
 // sweepAccessRequests ends requests by time (accessrequests.Manager.Sweep) and closes the public port tunnels of
 // devices that need approved access requests: those open when the setting was turned on or the device joined the
 // group, and any a device process started before it could read the setting.
+//
+// It also records which groups that need approval each device matches, and which no longer match by what they report
+// (accessrequests.Manager.Reconcile: in the audit log and emailed to the administrators, once), and ends the
+// approvals and requests of devices that no longer exist.
 func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	err := al.accessRequests.Sweep(ctx)
+	merr := al.reconcileAccessMembers(ctx)
+	_, gerr := al.accessRequests.EndGone(ctx)
 	_, cerr := al.closeRefusedPublicTunnels(ctx)
 	msg, uerr := al.accessRequestsUnsafe(ctx)
 	if msg != "" {
 		al.warnAccessRequestsUnsafe(ctx, msg)
 	}
-	return errors.Join(err, cerr, uerr)
+	return errors.Join(err, merr, gerr, cerr, uerr)
+}
+
+// Audit log actions of the memberships that make gating stick (accessrequests/members.go).
+const (
+	// ActionAccessHeld: a device no longer matches a group that needs approval by what it reports, and still needs it.
+	ActionAccessHeld = "hold"
+	// ActionAccessRelease: an administrator released a held device.
+	ActionAccessRelease = "release"
+)
+
+// heldAuditID is the ID of the audit log entries of a membership.
+func heldAuditID(groupID, clientID string) string { return "member:" + groupID + "/" + clientID }
+
+// reconcileAccessMembers is the sweep's part of the memberships: see sweepAccessRequests.
+func (al *APIListener) reconcileAccessMembers(ctx context.Context) error {
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return err
+	}
+	list := al.clientService.GetAll(ctx)
+	left, err := al.accessRequests.Reconcile(ctx, list, groups)
+	if len(left) == 0 {
+		return err
+	}
+	names := make(map[string]string, len(list))
+	byID := make(map[string]*clientdata.Client, len(list))
+	for _, c := range list {
+		names[c.GetID()], byID[c.GetID()] = c.GetName(), c
+	}
+	for _, m := range left {
+		entry := al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessHeld).WithContext(ctx).
+			WithID(heldAuditID(m.GroupID, m.ClientID)).WithRequest(map[string]any{"group_id": m.GroupID, "since": m.Since,
+			"left_at": m.LeftAt})
+		if c := byID[m.ClientID]; c != nil {
+			entry = entry.WithClient(c)
+		}
+		if entry != nil {
+			entry.Username = accessrequests.SystemName
+			entry.Save()
+		}
+	}
+	al.accessRequests.MailHeld(ctx, left, names)
+	return err
 }
 
 // accessRequestsUnsafeEvery is how often the same warning of accessRequestsUnsafe is logged for an organization.
@@ -305,6 +354,9 @@ func (al *APIListener) addAccessRequestRoutes(secureAPI, adminOnly *mux.Router) 
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handleDeleteAccessPolicy).Methods(http.MethodDelete)
 	secureAPI.HandleFunc("/access-requests/devices", al.handleGetAccessDevices).Methods(http.MethodGet)
 	secureAPI.Handle("/access-requests/doors", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessDoors))).Methods(http.MethodGet)
+	secureAPI.Handle("/access-requests/held", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessHeld))).Methods(http.MethodGet)
+	secureAPI.Handle("/access-requests/held/{"+routes.ParamGroupID+"}/{"+routes.ParamClientID+"}/release",
+		al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleReleaseAccessHeld))).Methods(http.MethodPost)
 	secureAPI.HandleFunc("/access-requests", al.handleListAccessRequests).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/access-requests", al.handlePostAccessRequest).Methods(http.MethodPost)
 	secureAPI.HandleFunc(one, al.handleGetAccessRequest).Methods(http.MethodGet)
@@ -441,6 +493,10 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	}
 	al.auditLog.Entry(ApplicationClientAccessRequest, auditlog.ActionUpdate).WithHTTPRequest(req).WithID("policy:" + groupID).
 		WithRequest(p).Save()
+	// the devices that match now are held from now on (the sweep would within a minute)
+	if err := al.accessRequests.NoteMatching(ctx, al.clientService.GetAll(ctx), groups); err != nil {
+		al.Errorf("access requests: recording the devices of the group: %v", err)
+	}
 
 	// public ports to the group's devices are closed now (the sweep would within a minute)
 	closed, err := al.closeRefusedPublicTunnels(ctx)
@@ -453,6 +509,67 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed,
 		"doors_into_devices": into}))
+}
+
+// heldDevice is a device held in a group that needs approval after it stopped matching it.
+type heldDevice struct {
+	GroupID    string     `json:"group_id"`
+	ClientID   string     `json:"client_id"`
+	ClientName string     `json:"client_name"` // "": the device no longer exists
+	Since      time.Time  `json:"since"`
+	LeftAt     *time.Time `json:"left_at"`
+}
+
+func (al *APIListener) handleGetAccessHeld(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	held, err := al.accessRequests.Held(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := make([]heldDevice, 0, len(held))
+	for _, m := range held {
+		c, err := al.clientService.GetByID(ctx, m.ClientID)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		h := heldDevice{GroupID: m.GroupID, ClientID: m.ClientID, Since: m.Since, LeftAt: m.LeftAt}
+		if c != nil {
+			h.ClientName = c.GetName()
+		}
+		out = append(out, h)
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+func (al *APIListener) handleReleaseAccessHeld(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	vars := mux.Vars(req)
+	groupID, clientID := vars[routes.ParamGroupID], vars[routes.ParamClientID]
+	c, err := al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if err := al.accessRequests.Release(ctx, groupID, clientID, c, groups); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	entry := al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).
+		WithID(heldAuditID(groupID, clientID)).WithRequest(map[string]string{"group_id": groupID})
+	if c != nil {
+		entry = entry.WithClient(c)
+	} else {
+		entry = entry.WithClientID(clientID)
+	}
+	entry.Save()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // doorInto is a door (a tunnel between devices) whose exit is a device that needs an approved access request: the
@@ -646,44 +763,76 @@ func (al *APIListener) handleEndAccessRequest(w http.ResponseWriter, req *http.R
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
 }
 
-// vaultDevice returns the device a vault value is kept for, or one with just its ID when it's gone: client groups
-// that match on the ID still hold it.
-func (al *APIListener) vaultDevice(ctx context.Context, clientID string) (*clientdata.Client, error) {
-	client, err := al.clientService.GetByID(ctx, clientID)
+// vaultRefused returns which of the devices clientIDs user may not have the vault values of: a device that needs an
+// approved access request without their approval of the whole device, and, while the organization has the setting
+// on for any group, a device that no longer exists (who could approve it?): those are for administrators. names are
+// the devices' names, by ID.
+func (al *APIListener) vaultRefused(ctx context.Context, user *users.User, clientIDs []string) (refused map[string]bool, names map[string]string, err error) {
+	refused, names = map[string]bool{}, map[string]string{}
+	if al.accessRequests == nil || user.IsAdmin() || len(clientIDs) == 0 {
+		return refused, names, nil
+	}
+	var list []*clientdata.Client
+	var gone []string
+	for _, id := range clientIDs {
+		c, err := al.clientService.GetByID(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if c == nil {
+			gone = append(gone, id)
+			names[id] = id
+			continue
+		}
+		names[id] = c.GetName()
+		list = append(list, c)
+	}
+	if len(gone) > 0 {
+		policies, err := al.accessRequests.Policies(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(policies) > 0 {
+			for _, id := range gone {
+				refused[id] = true
+			}
+		}
+	}
+	if len(list) == 0 {
+		return refused, names, nil
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if client == nil {
-		client = &clientdata.Client{ID: clientID}
+	r, err := al.accessRequests.Refused(ctx, user, list, groups)
+	if err != nil {
+		return nil, nil, err
 	}
-	return client, nil
+	for id, v := range r {
+		refused[id] = refused[id] || v
+	}
+	return refused, names, nil
 }
 
 // vaultDeviceAllowed refuses a value kept in the vault for a device that needs an approved access request to someone
 // who isn't an administrator without an approval of the whole device: the values are the device's (its passwords).
+// See vaultRefused.
 func (al *APIListener) vaultDeviceAllowed(ctx context.Context, user *users.User, clientID string) error {
-	if al.accessRequests == nil || clientID == "" || user.IsAdmin() {
+	if clientID == "" {
 		return nil
 	}
-	client, err := al.vaultDevice(ctx, clientID)
-	if err != nil {
-		return err
-	}
-	groups, err := al.clientGroupProvider.GetAll(ctx)
-	if err != nil {
-		return err
-	}
-	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	refused, names, err := al.vaultRefused(ctx, user, []string{clientID})
 	if err != nil {
 		return err
 	}
 	if refused[clientID] {
-		return accessrequests.Refusal(fmt.Sprintf("The device %s needs an approved access request of the whole device for its values in the vault.", client.GetName()))
+		return accessrequests.Refusal(fmt.Sprintf("The device %s needs an approved access request of the whole device for its values in the vault.", names[clientID]))
 	}
 	return nil
 }
 
-// vaultValuesAllowed leaves out of items the values of devices vaultDeviceAllowed refuses.
+// vaultValuesAllowed leaves out of items the values of devices vaultRefused refuses.
 func (al *APIListener) vaultValuesAllowed(ctx context.Context, items []vault.ValueKey) ([]vault.ValueKey, error) {
 	if al.accessRequests == nil {
 		return items, nil
@@ -692,32 +841,20 @@ func (al *APIListener) vaultValuesAllowed(ctx context.Context, items []vault.Val
 	if err != nil {
 		return nil, err
 	}
-	if user.IsAdmin() {
-		return items, nil
-	}
-	var list []*clientdata.Client
+	var ids []string
 	seen := map[string]bool{}
 	for _, it := range items {
-		if it.ClientID == "" || seen[it.ClientID] {
-			continue
+		if it.ClientID != "" && !seen[it.ClientID] {
+			seen[it.ClientID] = true
+			ids = append(ids, it.ClientID)
 		}
-		seen[it.ClientID] = true
-		c, err := al.vaultDevice(ctx, it.ClientID)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, c)
 	}
-	if len(list) == 0 {
+	refused, _, err := al.vaultRefused(ctx, user, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(refused) == 0 {
 		return items, nil
-	}
-	groups, err := al.clientGroupProvider.GetAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	refused, err := al.accessRequests.Refused(ctx, user, list, groups)
-	if err != nil {
-		return nil, err
 	}
 	out := items[:0]
 	for _, it := range items {
@@ -742,18 +879,7 @@ func (al *APIListener) endAccessRequestsFor(ctx context.Context, f accessrequest
 // mayKeepForDevice tells whether user may keep something for the device in the vault from a remote session (a
 // password, a host key): not on an approval of one service only, which lets them sign in to it and no more.
 func (al *APIListener) mayKeepForDevice(ctx context.Context, user *users.User, clientID string) (bool, error) {
-	if al.accessRequests == nil || user.IsAdmin() {
-		return true, nil
-	}
-	client, err := al.vaultDevice(ctx, clientID)
-	if err != nil {
-		return false, err
-	}
-	groups, err := al.clientGroupProvider.GetAll(ctx)
-	if err != nil {
-		return false, err
-	}
-	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	refused, _, err := al.vaultRefused(ctx, user, []string{clientID})
 	if err != nil {
 		return false, err
 	}
