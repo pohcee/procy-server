@@ -222,7 +222,11 @@ type stuckCluster struct {
 func (c *stuckCluster) Changed(ctx context.Context, id string) {
 	n := c.now.Add(1)
 	defer c.now.Add(-1)
-	for m := c.most.Load(); n > m && !c.most.CompareAndSwap(m, n); m = c.most.Load() {
+	for {
+		m := c.most.Load()
+		if n <= m || c.most.CompareAndSwap(m, n) {
+			break
+		}
 	}
 	c.fakeCluster.Changed(ctx, id)
 	if id == c.stuck {
