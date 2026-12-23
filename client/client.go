@@ -98,18 +98,29 @@ type sshClientConnection struct {
 // a ping waits behind other data on a slow link.
 type readTimeConn struct {
 	net.Conn
-	last atomic.Int64 // unix nanoseconds
+	last atomic.Int64 // nanoseconds since readTimeBase, on the monotonic clock; 0: nothing yet
 }
+
+// readTimeBase is what readTimeConn counts from: a time with a monotonic reading, so the times it gives have one too.
+var readTimeBase = time.Now()
 
 func (c *readTimeConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
-		c.last.Store(time.Now().UnixNano())
+		c.touch()
 	}
 	return n, err
 }
 
-func (c *readTimeConn) lastRead() time.Time { return time.Unix(0, c.last.Load()) }
+func (c *readTimeConn) touch() { c.last.Store(max(int64(time.Since(readTimeBase)), 1)) }
+
+func (c *readTimeConn) lastRead() time.Time {
+	d := c.last.Load()
+	if d == 0 {
+		return time.Time{}
+	}
+	return readTimeBase.Add(time.Duration(d))
+}
 
 // NewClient creates a new client instance
 func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, error) {
@@ -546,7 +557,7 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 	}
 
 	conn := &readTimeConn{Conn: chshare.NewWebSocketConn(wsConn)}
-	conn.last.Store(time.Now().UnixNano())
+	conn.touch()
 
 	// perform SSH handshake on net.Conn
 	c.Debugf("Handshaking...")
