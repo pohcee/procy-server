@@ -108,26 +108,30 @@ func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, e
 	if err != nil {
 		return Gating{}, err
 	}
-	// one statement: each policy, with the members asked for (none: a row with an empty client)
+	// one statement: each policy, with the clients asked for that it holds (none: a row with an empty client)
 	var rows []struct {
 		Policy
 		ClientID sql.NullString `db:"client_id"`
 	}
-	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, m.client_id
-		FROM access_request_policies p LEFT JOIN access_request_members m
-		ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id`
-	args := []any{}
-	switch {
-	case clientIDs == nil:
-	case len(clientIDs) == 0:
-		q += ` AND 0`
-	default:
-		q += ` AND m.client_id IN (?` + strings.Repeat(", ?", len(clientIDs)-1) + `)`
+	in := func(col string) (string, []any) {
+		switch {
+		case clientIDs == nil:
+			return "", nil
+		case len(clientIDs) == 0:
+			return " AND 0", nil
+		}
+		args := make([]any, 0, len(clientIDs))
 		for _, id := range clientIDs {
 			args = append(args, id)
 		}
+		return " AND " + col + " IN (?" + strings.Repeat(", ?", len(clientIDs)-1) + ")", args
 	}
-	q += ` WHERE p.tenant_id = ? ORDER BY p.group_id, m.client_id`
+	own, ownArgs := in("m.client_id")
+	byAuth, authArgs := in("c.id")
+	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, h.client_id
+		FROM access_request_policies p LEFT JOIN (` + heldSQLite(own, byAuth) + `) h ON h.group_id = p.group_id
+		WHERE p.tenant_id = ? ORDER BY p.group_id, h.client_id`
+	args := append(append(append([]any{tid}, ownArgs...), tid), authArgs...)
 	if err := s.db.SelectContext(ctx, &rows, q, append(args, tid)...); err != nil {
 		return Gating{}, fmt.Errorf("access requests: %w", err)
 	}
@@ -147,6 +151,20 @@ func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, e
 	return g, nil
 }
 
+// heldSQLite selects (group_id, client_id) of the clients held: by their own membership, and by the credential of
+// another's that wasn't shared, without a row of their own (Store.Gating). Arguments: tenant, own's, tenant, byAuth's.
+func heldSQLite(own, byAuth string) string {
+	return `SELECT m.group_id, m.client_id FROM access_request_members m WHERE m.tenant_id = ? AND NOT m.released` + own + `
+		UNION ` + byAuthSQLite + byAuth
+}
+
+// byAuthSQLite selects (group_id, client_id) of the clients held by another's credential (argument: tenant).
+const byAuthSQLite = `SELECT s.group_id, c.id FROM clients c JOIN access_request_members s
+		ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
+		WHERE c.tenant_id = ? AND c.client_auth_id <> '' AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id
+		AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
+			AND x.client_id = c.id)`
+
 // NoteMembers implements Store.
 func (s *SQLiteStore) NoteMembers(ctx context.Context, matching map[string][]string) error {
 	tid, err := tenantOf(ctx)
@@ -156,9 +174,17 @@ func (s *SQLiteStore) NoteMembers(ctx context.Context, matching map[string][]str
 	now := s.clock()
 	for clientID, groups := range matching {
 		for _, g := range groups {
-			if _, err := s.db.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
-				SELECT tenant_id, group_id, ?, ? FROM access_request_policies WHERE tenant_id = ? AND group_id = ?
-				ON CONFLICT (tenant_id, group_id, client_id) DO NOTHING`, clientID, now, tid, g); err != nil {
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since,
+					client_auth_id, auth_shared)
+				SELECT p.tenant_id, p.group_id, ?, ?, coalesce(c.client_auth_id, ''),
+					coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM clients o WHERE o.tenant_id = p.tenant_id
+						AND o.client_auth_id = c.client_auth_id AND o.id <> ? AND NOT EXISTS (SELECT 1 FROM access_request_members x
+							WHERE x.tenant_id = p.tenant_id AND x.group_id = p.group_id AND x.client_id = o.id AND NOT x.released))
+				FROM access_request_policies p LEFT JOIN clients c ON c.tenant_id = p.tenant_id AND c.id = ?
+				WHERE p.tenant_id = ? AND p.group_id = ?
+				ON CONFLICT (tenant_id, group_id, client_id) DO UPDATE SET released = 0, left_at = NULL, via_auth = 0,
+					since = excluded.since, client_auth_id = excluded.client_auth_id, auth_shared = excluded.auth_shared
+				WHERE access_request_members.released`, clientID, now, clientID, clientID, tid, g); err != nil {
 				return fmt.Errorf("access requests: %w", err)
 			}
 		}
@@ -174,6 +200,44 @@ func (s *SQLiteStore) DeviceGating(ctx context.Context, clientID string, matchin
 	return s.Gating(ctx, []string{clientID})
 }
 
+// HoldByAuth implements Store.
+func (s *SQLiteStore) HoldByAuth(ctx context.Context) ([]Member, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var found []struct {
+		GroupID      string `db:"group_id"`
+		ClientID     string `db:"id"`
+		ClientAuthID string `db:"client_auth_id"`
+	}
+	if err := tx.SelectContext(ctx, &found, `SELECT DISTINCT s.group_id, c.id, c.client_auth_id FROM clients c
+		JOIN access_request_members s ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
+		WHERE c.tenant_id = ? AND c.client_auth_id <> '' AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id
+		AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
+			AND x.client_id = c.id) ORDER BY s.group_id, c.id`, tid); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	now := s.clock()
+	out := []Member{}
+	for _, f := range found {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since, left_at,
+			client_auth_id, via_auth) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING`,
+			tid, f.GroupID, f.ClientID, now, now, f.ClientAuthID); err != nil {
+			return nil, fmt.Errorf("access requests: %w", err)
+		}
+		at := now.UTC()
+		out = append(out, Member{GroupID: f.GroupID, ClientID: f.ClientID, Since: at, LeftAt: &at, ClientAuthID: f.ClientAuthID,
+			ViaAuth: true})
+	}
+	return out, tx.Commit()
+}
+
 // Members implements Store.
 func (s *SQLiteStore) Members(ctx context.Context) ([]Member, error) {
 	tid, err := tenantOf(ctx)
@@ -181,18 +245,20 @@ func (s *SQLiteStore) Members(ctx context.Context) ([]Member, error) {
 		return nil, err
 	}
 	list := []Member{}
-	if err := s.db.SelectContext(ctx, &list, `SELECT group_id, client_id, since, left_at FROM access_request_members
+	if err := s.db.SelectContext(ctx, &list, `SELECT `+MemberColumns+` FROM access_request_members
 		WHERE tenant_id = ? ORDER BY group_id, client_id`, tid); err != nil {
 		return nil, fmt.Errorf("access requests: %w", err)
 	}
+	return utcMembers(list), nil
+}
+
+// utcMembers sets the times of list in UTC.
+func utcMembers(list []Member) []Member {
 	for i := range list {
 		list[i].Since = list[i].Since.UTC()
-		if list[i].LeftAt != nil {
-			t := list[i].LeftAt.UTC()
-			list[i].LeftAt = &t
-		}
+		list[i].LeftAt = utc(list[i].LeftAt)
 	}
-	return list, nil
+	return list
 }
 
 // SetLeft implements Store.
@@ -201,10 +267,12 @@ func (s *SQLiteStore) SetLeft(ctx context.Context, clientID, groupID string, lef
 	if err != nil {
 		return false, err
 	}
-	q := `UPDATE access_request_members SET left_at = ? WHERE tenant_id = ? AND group_id = ? AND client_id = ? AND left_at IS NULL`
+	q := `UPDATE access_request_members SET left_at = ? WHERE tenant_id = ? AND group_id = ? AND client_id = ?
+		AND left_at IS NULL AND NOT released`
 	args := []any{s.clock(), tid, groupID, clientID}
 	if !left {
-		q = `UPDATE access_request_members SET left_at = NULL WHERE tenant_id = ? AND group_id = ? AND client_id = ? AND left_at IS NOT NULL`
+		q = `UPDATE access_request_members SET left_at = NULL WHERE tenant_id = ? AND group_id = ? AND client_id = ?
+			AND left_at IS NOT NULL AND NOT released`
 		args = args[1:]
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)
@@ -215,19 +283,61 @@ func (s *SQLiteStore) SetLeft(ctx context.Context, clientID, groupID string, lef
 	return n > 0, nil
 }
 
-// DeleteMember implements Store.
-func (s *SQLiteStore) DeleteMember(ctx context.Context, clientID, groupID string) (bool, error) {
+// SetNotice implements Store.
+func (s *SQLiteStore) SetNotice(ctx context.Context, m Member) error {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE access_request_members SET mailed_on = ?, audit_day = ?, audit_count = ?
+		WHERE tenant_id = ? AND group_id = ? AND client_id = ?`, m.MailedOn, m.AuditDay, m.AuditCount, tid, m.GroupID,
+		m.ClientID); err != nil {
+		return fmt.Errorf("access requests: %w", err)
+	}
+	return nil
+}
+
+// ReleaseMember implements Store.
+func (s *SQLiteStore) ReleaseMember(ctx context.Context, clientID, groupID string) (bool, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return false, err
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM access_request_members WHERE tenant_id = ? AND group_id = ? AND client_id = ?`,
-		tid, groupID, clientID)
+	res, err := s.db.ExecContext(ctx, `UPDATE access_request_members SET released = 1, left_at = NULL
+		WHERE tenant_id = ? AND group_id = ? AND client_id = ? AND NOT released`, tid, groupID, clientID)
 	if err != nil {
 		return false, fmt.Errorf("access requests: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// ClientKnown implements Store.
+func (s *SQLiteStore) ClientKnown(ctx context.Context, clientID string) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	var known bool
+	if err := s.db.GetContext(ctx, &known, `SELECT EXISTS (SELECT 1 FROM access_request_members WHERE tenant_id = ? AND client_id = ?)
+		OR EXISTS (SELECT 1 FROM access_requests WHERE tenant_id = ? AND client_id = ?)`, tid, clientID, tid, clientID); err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	return known, nil
+}
+
+// DeviceExists implements Store.
+func (s *SQLiteStore) DeviceExists(ctx context.Context, clientID string) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	if err := s.db.GetContext(ctx, &exists, `SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = ? AND id = ?)`,
+		tid, clientID); err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	return exists, nil
 }
 
 // RequestRow is a row of access_requests, for both stores.

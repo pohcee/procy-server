@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -65,7 +66,11 @@ type accessFixture struct {
 	closed *closeRecorder
 	ctx    context.Context
 	db     *sqlx.DB
+	shift  time.Duration // of the access requests' clock
 }
+
+// clock moves the access requests' clock by d.
+func (f *accessFixture) clock(d time.Duration) { f.shift += d }
 
 // closeRecorder records the tunnels closed through the dispatcher (the test devices have no connection to close).
 type closeRecorder struct {
@@ -140,7 +145,12 @@ func newAccessFixture(t *testing.T) *accessFixture {
 	useLocalDispatcher(f.al)
 	f.closed = &closeRecorder{Dispatcher: f.al.dispatcher}
 	f.al.dispatcher = f.closed
+	f.al.accessRequestsNow = func() time.Time { return time.Now().Add(f.shift) }
 	f.al.initAccessRequests(&Repositories{AccessRequests: accessrequests.NewSQLiteStore(db)})
+	for _, c := range devices { // stored as the server stores them: what tells that a device exists
+		_, err := db.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ('default', ?, ?, '{}')`, c.GetID(), c.GetClientAuthID())
+		require.NoError(t, err)
+	}
 	f.al.initRouter()
 	return f
 }
@@ -612,10 +622,14 @@ func TestHeldDevices(t *testing.T) {
 	c2, err := f.al.clientService.GetByID(f.ctx, "c2")
 	require.NoError(t, err)
 	c2.SetAttributes(models.Attributes{Tags: []string{"plant"}})
+	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+	require.NoError(t, err)
+	c1.SetAttributes(models.Attributes{Tags: []string{"plant"}})
 	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/tagged", `{"max_minutes":60}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	c2.SetAttributes(models.Attributes{Tags: []string{"office"}}) // what the device reports at its next connect
+	c1.SetAttributes(models.Attributes{Tags: []string{"office"}})
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code, "held")
 	held := func() string {
 		got := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
@@ -630,11 +644,11 @@ func TestHeldDevices(t *testing.T) {
 	for _, e := range f.audit.entries {
 		if e.Application == ApplicationClientAccessRequest && e.Action == ActionAccessHeld {
 			holds++
-			assert.Equal(t, "member:tagged/c2", e.ID)
+			assert.Contains(t, []string{"member:tagged/c1", "member:tagged/c2"}, e.ID)
 			assert.Equal(t, accessrequests.SystemName, e.Username)
 		}
 	}
-	assert.Equal(t, 1, holds, "recorded once")
+	assert.Equal(t, 2, holds, "recorded once each")
 
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/held", "").Code)
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodPost, "/access-requests/held/tagged/c2/release", "").Code)
@@ -659,6 +673,50 @@ func TestHeldDevices(t *testing.T) {
 	w = f.do(t, "root", http.MethodPut, "/client-groups/tagged", string(body))
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/clients/c1/stored-tunnels", "").Code,
+		"c1 had stopped matching by itself: still held")
+	last = f.audit.entries[len(f.audit.entries)-1]
+	assert.Equal(t, ActionAccessRelease, last.Action)
+	assert.Equal(t, "member:tagged", last.ID)
+	assert.JSONEq(t, `{"reason":"group_changed","group_id":"tagged","client_ids":["c2"]}`, fmt.Sprint(last.Request),
+		"the devices the edit released")
+}
+
+// A device held in a group signs in under a new client ID with its credential: held from its first check, recorded by
+// the sweep (the audit log, the administrators' mail) and released like the others.
+func TestHeldByCredential(t *testing.T) {
+	f := newAccessFixture(t)
+	saved := func(id, authID string) {
+		c := clients.New(t).ID(id).ClientAuthID(authID).AllowedUserGroups([]string{"vendors"}).Logger(testLog).Build()
+		require.NoError(t, f.al.clientService.GetRepo().Save(f.ctx, c))
+		_, err := f.db.Exec(`INSERT OR REPLACE INTO clients (tenant_id, id, client_auth_id, details) VALUES ('default', ?, ?, '{}')`, id, authID)
+		require.NoError(t, err)
+	}
+	saved("c1", "box")
+	f.turnOn(t)
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+
+	saved("c1-new", "box") // root on c1 starts the client with a new ID, in no group that needs approval
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/clients/c1-new/stored-tunnels", "").Code,
+		"held from its first check")
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	holds := 0
+	for _, e := range f.audit.entries {
+		if e.Application == ApplicationClientAccessRequest && e.Action == ActionAccessHeld && e.ID == "member:site/c1-new" {
+			holds++
+			assert.Contains(t, fmt.Sprint(e.Request), "client_auth_id")
+		}
+	}
+	assert.Equal(t, 1, holds, "recorded once")
+	got := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
+	assert.Contains(t, got.Body.String(), `"client_id":"c1-new"`)
+	w := f.do(t, "root", http.MethodPost, "/access-requests/held/site/c1-new/release", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c1-new/stored-tunnels", "").Code, "released")
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c1-new/stored-tunnels", "").Code,
+		"not held again by the credential")
 }
 
 // The sweep ends the requests of devices that no longer exist; their vault values are for administrators while the
@@ -682,19 +740,31 @@ func TestGoneDevices(t *testing.T) {
 
 	f.turnOn(t)
 	req := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
-	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, value, "").Code)
-	w := f.do(t, "vendor", http.MethodGet, "/vault", "")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.NotContains(t, w.Body.String(), `"client_id":"gone"`)
-	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, value, "").Code)
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, value, "").Code,
+		"a device access requests never knew: as before")
+	ofC1, err := f.al.vaultManager.Store(f.ctx, 0, &vault.InputValue{ClientID: "c1", Key: "k1", Value: "v", Type: vault.SecretType}, root)
+	require.NoError(t, err)
+	c1Value := "/vault/" + strconv.FormatInt(ofC1.ID, 10)
 
 	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
 	require.NoError(t, err)
 	require.NoError(t, f.al.clientService.GetRepo().Delete(f.ctx, c1)) // not through the API, which would end it
+	_, err = f.db.Exec(`DELETE FROM clients WHERE id = 'c1'`)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, c1Value, "").Code, "gone, with a request")
+	w := f.do(t, "vendor", http.MethodGet, "/vault", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), `"client_id":"c1"`)
+	assert.Contains(t, w.Body.String(), `"client_id":"gone"`)
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, c1Value, "").Code)
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
+	f.clock(2 * time.Minute)
 	require.NoError(t, f.al.sweepAccessRequests(f.ctx))
 	r, err := f.al.accessRequests.Get(f.ctx, root, req)
 	require.NoError(t, err)
 	assert.Equal(t, accessrequests.StateCancelled, r.State)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, c1Value, "").Code, "also after")
 }
 
 // On an approval of one service, the remote session may not trust a host key (or certificate) it hasn't seen before.

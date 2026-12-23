@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/repotest"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 var (
@@ -93,7 +94,7 @@ var (
 
 type harness struct {
 	m       *ar.Manager
-	store   storeRepos
+	store   *storeRepos
 	mail    *fakeMail
 	audit   *fakeAudit
 	now     time.Time // the manager's clock
@@ -102,7 +103,23 @@ type harness struct {
 
 type storeRepos struct {
 	ar.Store
-	advance func(time.Duration)
+	advance   func(time.Duration)
+	addClient func(ctx context.Context, id, clientAuthID string)
+	db        func(q string, args ...any)
+	existsErr error // DeviceExists fails with it
+}
+
+// DeviceExists is the store's, or existsErr.
+func (s *storeRepos) DeviceExists(ctx context.Context, clientID string) (bool, error) {
+	if s.existsErr != nil {
+		return false, s.existsErr
+	}
+	return s.Store.DeviceExists(ctx, clientID)
+}
+
+func (s *storeRepos) deleteClient(ctx context.Context, id string) {
+	tid, _ := tenant.FromContext(ctx)
+	s.db("DELETE FROM clients WHERE tenant_id = ? AND id = ?", string(tid), id)
 }
 
 func group(id string, clientIDs ...string) *cgroups.ClientGroup {
@@ -118,7 +135,7 @@ func group(id string, clientIDs ...string) *cgroups.ClientGroup {
 func newHarness(t *testing.T, on bool) *harness {
 	t.Helper()
 	repos := newSQLite(t)
-	h := &harness{store: storeRepos{Store: repos.Store, advance: repos.Advance}, mail: &fakeMail{}, audit: &fakeAudit{},
+	h := &harness{store: &storeRepos{Store: repos.Store, advance: repos.Advance, addClient: repos.AddClient, db: repos.Exec}, mail: &fakeMail{}, audit: &fakeAudit{},
 		now: time.Now(), clients: fakeClients{}}
 	for _, id := range []string{"c1", "c2", "c3"} {
 		h.clients[id] = repotest.StoreClient(id, nil)
@@ -134,7 +151,7 @@ func newHarness(t *testing.T, on bool) *harness {
 }
 
 func (h *harness) manager(now func() time.Time) *ar.Manager {
-	return ar.New(ar.Options{Store: h.store.Store, Clients: h.clients,
+	return ar.New(ar.Options{Store: h.store, Clients: h.clients,
 		Groups: fakeGroups{group("site", "c1", "c2"), group("office", "c3")},
 		Users:  fakeUsers{admin, vendor, approver, member, noMail}, Notify: h.mail, Audit: h.audit,
 		LinkBase: func(context.Context) string { return "https://procy.example" }, Now: now})

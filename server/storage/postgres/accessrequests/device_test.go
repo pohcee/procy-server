@@ -87,7 +87,7 @@ func TestDeviceGating(t *testing.T) {
 	assert.Error(t, err)
 
 	// a released device that reports a match again is a member again
-	found, err := s.DeleteMember(a, "c1", "site")
+	found, err := s.ReleaseMember(a, "c1", "site")
 	require.NoError(t, err)
 	assert.True(t, found)
 	g, err = dev.DeviceGating(a, "c1", nil)

@@ -104,8 +104,14 @@ func (al *APIListener) handlePutClientGroup(w http.ResponseWriter, req *http.Req
 		Save()
 	if al.accessRequests != nil {
 		// an administrator's change of the rules takes the devices it no longer matches out (accessrequests/members.go)
-		if err := al.accessRequests.GroupChanged(req.Context(), existing, &group, al.clientService.GetAll(req.Context())); err != nil {
+		released, err := al.accessRequests.GroupChanged(req.Context(), existing, &group, al.clientService.GetAll(req.Context()))
+		if err != nil {
 			al.Errorf("access requests: recording the devices of client group %q: %v", id, err)
+		}
+		if len(released) > 0 {
+			al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).
+				WithID("member:" + id).WithRequest(map[string]any{"reason": "group_changed", "group_id": id,
+				"client_ids": released}).Save()
 		}
 	}
 

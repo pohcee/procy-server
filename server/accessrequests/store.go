@@ -48,22 +48,35 @@ type Store interface {
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)
 
-	// Gating returns the policies, and the groups with a policy each of clientIDs is a member of (Gating.Held; nil
-	// clientIDs: every client), in one read.
+	// Gating returns the policies, and the groups with a policy each of clientIDs is held in (Gating.Held; nil
+	// clientIDs: every client), in one read. A client is held in a group by its own membership (not released), or,
+	// without a row of its own in the group, by a membership of another client with the same credential that wasn't
+	// shared (Member.AuthShared): the credential is read from the stored clients.
 	Gating(ctx context.Context, clientIDs []string) (Gating, error)
-	// NoteMembers records that each client (key) matches the groups (value); only groups with a policy are kept, and
-	// a membership already recorded is left as it is.
+	// NoteMembers records that each client (key) matches the groups (value); only groups with a policy are kept, a
+	// membership already recorded is left as it is, and a released one is a membership again. A new membership keeps
+	// the client's stored credential, and whether another client that isn't held in the group uses it too.
 	NoteMembers(ctx context.Context, matching map[string][]string) error
 	// DeviceGating is NoteMembers for one client, then Gating for it: what a device process does at a device's
 	// connect and before a public port (GatingSource).
 	DeviceGating(ctx context.Context, clientID string, matching []string) (Gating, error)
-	// Members returns every membership of the organization.
+	// HoldByAuth records the clients that Gating holds by another client's credential as members of their own
+	// (ViaAuth, LeftAt now), and returns them: for the audit log, the administrators' mail and a release.
+	HoldByAuth(ctx context.Context) ([]Member, error)
+	// Members returns every membership of the organization, released ones included.
 	Members(ctx context.Context) ([]Member, error)
 	// SetLeft records that the client no longer matches the group (left) or matches it again, and reports whether
-	// that changed anything.
+	// that changed anything. Released memberships aren't changed.
 	SetLeft(ctx context.Context, clientID, groupID string, left bool) (bool, error)
-	// DeleteMember forgets a membership (an administrator released the device), and reports whether there was one.
-	DeleteMember(ctx context.Context, clientID, groupID string) (bool, error)
+	// SetNotice records what the sweep told about a membership (Member.MailedOn, AuditDay, AuditCount).
+	SetNotice(ctx context.Context, m Member) error
+	// ReleaseMember lets a member go (an administrator released the device), and reports whether it was held.
+	ReleaseMember(ctx context.Context, clientID, groupID string) (bool, error)
+	// ClientKnown reports whether the client has, or had, a membership or a request.
+	ClientKnown(ctx context.Context, clientID string) (bool, error)
+	// DeviceExists reports whether the server stores the device clientID (the clients table next to this store's):
+	// what decides that a device is gone (Manager.EndGone). Any failure is an error, never false.
+	DeviceExists(ctx context.Context, clientID string) (bool, error)
 
 	// Sweep expires the pending requests older than pendingFor, and claims the approvals that ended (by time or
 	// early) and whose end wasn't recorded yet: it sets ended_at and end_reason of those that ran out. Each request

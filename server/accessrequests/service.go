@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // Audit log actions of the application "client.access_request".
@@ -83,6 +85,9 @@ type Options struct {
 type Manager struct {
 	o      Options
 	reader *PolicyReader // the policies, with the last known of each organization
+
+	goneMu sync.Mutex
+	gone   map[tenant.ID]map[string]time.Time // EndGone: devices seen gone, since when
 }
 
 var _ clients.AccessGate = (*Manager)(nil)
@@ -98,7 +103,7 @@ func New(o Options) *Manager {
 	if o.LinkBase == nil {
 		o.LinkBase = func(context.Context) string { return "" }
 	}
-	return &Manager{o: o, reader: NewPolicyReader(o.Log)}
+	return &Manager{o: o, reader: NewPolicyReader(o.Log), gone: map[tenant.ID]map[string]time.Time{}}
 }
 
 // gating is what decides the use of the devices clientIDs (nil: of every device): fresh, or the last known
@@ -863,10 +868,18 @@ func (s *Manager) EndFor(ctx context.Context, f Filter) (int, error) {
 
 // EndGone ends the running approvals and cancels the pending requests of devices of the organization of ctx that no
 // longer exist (EndFor, by device), for those a deletion didn't end: deleted while the process couldn't. It returns
-// how many.
+// how many. A device is gone only when the store says it doesn't exist (Store.DeviceExists, not the cache of
+// devices, which may not have loaded them) on two sweeps of this process at least GoneAfter apart; a failure decides
+// nothing.
 func (s *Manager) EndGone(ctx context.Context) (int, error) {
+	tid, _ := tenant.FromContext(ctx)
+	now := s.o.Now()
 	seen := map[string]bool{}
+	gone := map[string]time.Time{}
 	n := 0
+	s.goneMu.Lock()
+	before := s.gone[tid]
+	s.goneMu.Unlock()
 	for _, state := range []string{StatePending, StateApproved} {
 		list, err := s.o.Store.List(ctx, Filter{States: []string{state}, Running: state == StateApproved, Limit: DefaultListLimit})
 		if err != nil {
@@ -877,11 +890,19 @@ func (s *Manager) EndGone(ctx context.Context) (int, error) {
 				continue
 			}
 			seen[r.ClientID] = true
-			c, err := s.o.Clients.GetByID(ctx, r.ClientID)
+			exists, err := s.o.Store.DeviceExists(ctx, r.ClientID)
 			if err != nil {
-				return n, err
+				return n, err // nothing is decided on a failure: the devices seen gone are kept for the next sweep
 			}
-			if c != nil {
+			if exists {
+				continue
+			}
+			first, ok := before[r.ClientID]
+			if !ok {
+				first = now
+			}
+			if now.Sub(first) < GoneAfter {
+				gone[r.ClientID] = first
 				continue
 			}
 			ended, err := s.EndFor(ctx, Filter{ClientID: r.ClientID})
@@ -891,8 +912,15 @@ func (s *Manager) EndGone(ctx context.Context) (int, error) {
 			}
 		}
 	}
+	s.goneMu.Lock()
+	s.gone[tid] = gone
+	s.goneMu.Unlock()
 	return n, nil
 }
+
+// GoneAfter is how long the sweep must have seen a device gone from the store, on two sweeps, before it ends its
+// approvals and requests (EndGone): a device being moved or re-saved isn't taken for gone.
+const GoneAfter = time.Minute
 
 // Sweep records in the audit log the approvals that ran out, and expires the requests that waited too long, for
 // the organization of ctx. Approvals ended early were recorded when they were ended, so only the end by time is.

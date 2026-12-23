@@ -117,7 +117,13 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		// those it now matches (accessrequests/members.go)
 		var err error
 		if before != nil {
-			err = al.accessRequests.AttributesChanged(ctx, before, client, groups)
+			var released []string
+			released, err = al.accessRequests.AttributesChanged(ctx, before, client, groups)
+			if len(released) > 0 {
+				al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).WithClient(client).
+					WithID("member:/" + client.GetID()).WithRequest(map[string]any{"reason": "attributes_changed",
+					"client_id": client.GetID(), "group_ids": released}).Save()
+			}
 		} else {
 			err = al.accessRequests.NoteMatching(ctx, []*clientdata.Client{client}, groups)
 		}

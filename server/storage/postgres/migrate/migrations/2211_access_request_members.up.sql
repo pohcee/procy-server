@@ -1,37 +1,84 @@
 -- Access requests (stream B): the devices that matched a client group that needs approval. A device keeps needing
 -- approval under that group's policy while it is a member, also after what it reports no longer matches the group,
--- until an administrator releases it (left_at: when the server saw it no longer match). Deleted with the policy.
+-- until an administrator releases it (left_at: when the server saw it no longer match; released: let go, kept so that
+-- the device's credential doesn't hold it again). Deleted with the policy.
+--
+-- client_auth_id is the device's credential when it became a member. While it wasn't shared with another device that
+-- isn't held (auth_shared), a new client ID that signs in with it is held too (via_auth): the same machine.
+-- mailed_on, audit_day and audit_count limit the administrators' mail and the audit entries of a device that flips.
 CREATE TABLE access_request_members (
-    tenant_id text        NOT NULL,
-    group_id  text        NOT NULL,
-    client_id text        NOT NULL,
-    since     timestamptz NOT NULL DEFAULT now(),
-    left_at   timestamptz,
+    tenant_id      text        NOT NULL,
+    group_id       text        NOT NULL,
+    client_id      text        NOT NULL,
+    since          timestamptz NOT NULL DEFAULT now(),
+    left_at        timestamptz,
+    client_auth_id text        NOT NULL DEFAULT '',
+    auth_shared    boolean     NOT NULL DEFAULT false,
+    via_auth       boolean     NOT NULL DEFAULT false,
+    released       boolean     NOT NULL DEFAULT false,
+    mailed_on      text        NOT NULL DEFAULT '',
+    audit_day      text        NOT NULL DEFAULT '',
+    audit_count    integer     NOT NULL DEFAULT 0,
     PRIMARY KEY (tenant_id, group_id, client_id),
     FOREIGN KEY (tenant_id, group_id) REFERENCES access_request_policies (tenant_id, group_id) ON DELETE CASCADE
 );
 SELECT rport_enable_rls('access_request_members');
 CREATE INDEX access_request_members_client ON access_request_members (tenant_id, client_id);
+CREATE INDEX access_request_members_auth ON access_request_members (tenant_id, client_auth_id);
+CREATE INDEX IF NOT EXISTS clients_by_auth_id ON clients (tenant_id, client_auth_id);
+
+-- Turning a policy on or off is in the change feed: every node drops what it remembers of the organization having
+-- none (accessrequests.NoPolicies), so that its devices' connects record memberships again.
+SELECT rport_track_changes('access_request_policies', 'access_request_policies', 'tenant_id');
+
+-- rport_access_note (invoker's rights: row-level security and the caller's privileges apply): records that p_client matches the groups p_matching of the current tenant (only those with a
+-- policy). A new membership keeps the client's stored credential, and whether a client that isn't held in the group
+-- uses it too; a released one is a membership again. Shared by the API's store and device_access_gating.
+CREATE FUNCTION rport_access_note(p_tenant text, p_client text, p_matching text[], p_now timestamptz)
+    RETURNS void LANGUAGE sql VOLATILE SET search_path = public, pg_temp AS $$
+    INSERT INTO access_request_members AS m (tenant_id, group_id, client_id, since, client_auth_id, auth_shared)
+    SELECT p.tenant_id, p.group_id, p_client, p_now, coalesce(c.client_auth_id, ''),
+        coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM clients o WHERE o.tenant_id = p.tenant_id
+            AND o.client_auth_id = c.client_auth_id AND o.id <> p_client AND NOT EXISTS (SELECT 1 FROM access_request_members x
+                WHERE x.tenant_id = p.tenant_id AND x.group_id = p.group_id AND x.client_id = o.id AND NOT x.released))
+    FROM access_request_policies p LEFT JOIN clients c ON c.tenant_id = p.tenant_id AND c.id = p_client
+    WHERE p.tenant_id = p_tenant AND p.group_id = ANY (coalesce(p_matching, '{}'))
+    ON CONFLICT (tenant_id, group_id, client_id) DO UPDATE SET released = false, left_at = NULL, via_auth = false,
+        since = excluded.since, client_auth_id = excluded.client_auth_id, auth_shared = excluded.auth_shared
+        WHERE m.released;
+$$;
+
+-- rport_access_held (invoker's rights): (group_id, client_id) of the clients of p_tenant held in a group: by their own membership (not
+-- released), or, without a row of their own in the group, by the credential of another's membership that wasn't
+-- shared. p_all: every client, else those of p_clients.
+CREATE FUNCTION rport_access_held(p_tenant text, p_all boolean, p_clients text[])
+    RETURNS TABLE (group_id text, client_id text) LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+    SELECT m.group_id, m.client_id FROM access_request_members m
+        WHERE m.tenant_id = p_tenant AND NOT m.released AND (p_all OR m.client_id = ANY (p_clients))
+    UNION
+    SELECT s.group_id, c.id FROM clients c JOIN access_request_members s
+        ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
+        WHERE c.tenant_id = p_tenant AND (p_all OR c.id = ANY (p_clients)) AND c.client_auth_id <> ''
+        AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id
+        AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
+            AND x.client_id = c.id);
+$$;
 
 -- device_access_gating: for a device process at a device's connect and before a public port. It records that
--- p_client matches the groups p_matching (only those with a policy; a membership already there is left as it is),
--- and returns the client groups of p_tenant that need approval, with whether p_client is a member of each. It can
--- only add memberships, which make a device need approval: never fewer.
+-- p_client matches the groups p_matching (rport_access_note), and returns the client groups of p_tenant that need
+-- approval, with whether p_client is held in each (rport_access_held). It can only add memberships, which make a
+-- device need approval: never fewer.
 CREATE FUNCTION device_access_gating(p_tenant text, p_client text, p_matching text[])
     RETURNS TABLE (group_id text, held boolean)
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE prev text := current_setting('rport.tenant_id', true);
 BEGIN
     PERFORM set_config('rport.tenant_id', coalesce(p_tenant, ''), true);
-    IF coalesce(p_client, '') <> '' THEN
-        INSERT INTO access_request_members (tenant_id, group_id, client_id)
-            SELECT p.tenant_id, p.group_id, p_client FROM access_request_policies p
-            WHERE p.tenant_id = p_tenant AND p.group_id = ANY (coalesce(p_matching, '{}'))
-            ON CONFLICT DO NOTHING;
+    IF coalesce(p_client, '') <> '' AND cardinality(coalesce(p_matching, '{}')) > 0 THEN
+        PERFORM rport_access_note(p_tenant, p_client, p_matching, now());
     END IF;
-    RETURN QUERY SELECT p.group_id, m.client_id IS NOT NULL FROM access_request_policies p
-        LEFT JOIN access_request_members m ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id
-            AND m.client_id = p_client
+    RETURN QUERY SELECT p.group_id, h.client_id IS NOT NULL FROM access_request_policies p
+        LEFT JOIN rport_access_held(p_tenant, false, ARRAY[p_client]) h ON h.group_id = p.group_id
         WHERE p.tenant_id = p_tenant;
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
 END

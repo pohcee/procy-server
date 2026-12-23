@@ -14,10 +14,13 @@ import (
 	"github.com/pohcee/procy-server/server/repotest"
 )
 
-// Repos is a store under test and a way to move its clock forward.
+// Repos is a store under test, a way to move its clock forward, and to store a client (the stored clients, which the
+// store reads credentials from).
 type Repos struct {
-	Store   ar.Store
-	Advance func(d time.Duration)
+	Store     ar.Store
+	Advance   func(d time.Duration)
+	AddClient func(ctx context.Context, id, clientAuthID string)
+	Exec      func(q string, args ...any) // on the database, as its owner (SQLite placeholders)
 }
 
 var n int
@@ -327,12 +330,54 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		assert.False(t, changed, "not another organization's")
 
-		found, err := s.DeleteMember(a, "c1", "site")
+		found, err := s.ReleaseMember(a, "c1", "site")
 		require.NoError(t, err)
 		assert.True(t, found)
-		found, err = s.DeleteMember(a, "c1", "site")
+		found, err = s.ReleaseMember(a, "c1", "site")
 		require.NoError(t, err)
-		assert.False(t, found)
+		assert.False(t, found, "released once")
+		g, err = s.Gating(a, []string{"c1"})
+		require.NoError(t, err)
+		assert.Empty(t, g.Held, "released")
+		members, err = s.Members(a)
+		require.NoError(t, err)
+		assert.Len(t, members, 4, "the row stays")
+		changed, err = s.SetLeft(a, "c1", "site", true)
+		require.NoError(t, err)
+		assert.False(t, changed, "a released membership isn't marked")
+		require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+		g, err = s.Gating(a, []string{"c1"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c1": {"site"}}, g.Held, "matching again: a member again")
+		found, err = s.ReleaseMember(a, "c1", "site")
+		require.NoError(t, err)
+		assert.True(t, found)
+
+		// what the sweep told
+		require.NoError(t, s.SetNotice(a, ar.Member{GroupID: "site", ClientID: "c2", MailedOn: "2026-12-23", AuditDay: "2026-12-23", AuditCount: 3}))
+		members, err = s.Members(a)
+		require.NoError(t, err)
+		for _, m := range members {
+			if m.ClientID == "c2" && m.GroupID == "site" {
+				assert.Equal(t, "2026-12-23", m.MailedOn)
+				assert.Equal(t, 3, m.AuditCount)
+			}
+		}
+
+		// what the client had
+		known, err := s.ClientKnown(a, "c2")
+		require.NoError(t, err)
+		assert.True(t, known, "a membership")
+		known, err = s.ClientKnown(a, "nobody")
+		require.NoError(t, err)
+		assert.False(t, known)
+		create(t, s, a, "requested", "vendor")
+		known, err = s.ClientKnown(a, "requested")
+		require.NoError(t, err)
+		assert.True(t, known, "a request")
+		known, err = s.ClientKnown(b, "requested")
+		require.NoError(t, err)
+		assert.False(t, known, "not in another organization")
 
 		// turning the setting off forgets its members
 		_, err = s.DeletePolicy(a, "lab")
@@ -340,6 +385,94 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		all, err = s.Gating(a, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{"c2": {"site"}}, all.Held)
+	})
+
+	// A member's credential holds a new client ID that signs in with it, unless another device that isn't held used it
+	// already when the device became a member.
+	t.Run("Credential", func(t *testing.T) {
+		r := newRepos(t)
+		s := r.Store
+		_, err := s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+		require.NoError(t, err)
+		_, err = s.SetPolicy(b, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+		require.NoError(t, err)
+		r.AddClient(a, "c1", "own")
+		r.AddClient(a, "f1", "fleet")
+		r.AddClient(a, "f2", "fleet")
+		require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}, "f1": {"site"}}))
+		members, err := s.Members(a)
+		require.NoError(t, err)
+		for _, m := range members {
+			assert.Equal(t, map[string]string{"c1": "own", "f1": "fleet"}[m.ClientID], m.ClientAuthID)
+			assert.Equal(t, m.ClientID == "f1", m.AuthShared, "f2 used fleet already: %v", m)
+		}
+
+		// the same machine under a new ID, from its first check
+		r.AddClient(a, "c1-new", "own")
+		r.AddClient(a, "f3", "fleet")
+		r.AddClient(b, "c1-b", "own")
+		g, err := s.Gating(a, []string{"c1-new", "f2", "f3"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c1-new": {"site"}}, g.Held, "a shared credential holds nobody")
+		dg, err := s.DeviceGating(a, "c1-new", nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"site"}, dg.Held["c1-new"])
+		all, err := s.Gating(a, nil)
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c1": {"site"}, "c1-new": {"site"}, "f1": {"site"}}, all.Held)
+		gb, err := s.Gating(b, nil)
+		require.NoError(t, err)
+		assert.Empty(t, gb.Held, "not in another organization")
+
+		// the sweep makes it a member of its own, once
+		held, err := s.HoldByAuth(a)
+		require.NoError(t, err)
+		require.Len(t, held, 1)
+		assert.Equal(t, "c1-new", held[0].ClientID)
+		assert.True(t, held[0].ViaAuth)
+		assert.NotNil(t, held[0].LeftAt)
+		held, err = s.HoldByAuth(a)
+		require.NoError(t, err)
+		assert.Empty(t, held)
+
+		// a held ID doesn't make the credential shared: a membership noted again keeps it unshared
+		found, err := s.ReleaseMember(a, "c1", "site")
+		require.NoError(t, err)
+		assert.True(t, found)
+		require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+		members, err = s.Members(a)
+		require.NoError(t, err)
+		for _, m := range members {
+			if m.ClientID == "c1" {
+				assert.False(t, m.AuthShared, "c1-new is held")
+			}
+		}
+
+		// released: not held again by the credential
+		found, err = s.ReleaseMember(a, "c1-new", "site")
+		require.NoError(t, err)
+		assert.True(t, found)
+		g, err = s.Gating(a, []string{"c1-new"})
+		require.NoError(t, err)
+		assert.Empty(t, g.Held)
+		held, err = s.HoldByAuth(a)
+		require.NoError(t, err)
+		assert.Empty(t, held)
+	})
+
+	t.Run("DeviceExists", func(t *testing.T) {
+		r := newRepos(t)
+		r.AddClient(a, "c1", "x")
+		for ctx, want := range map[context.Context]bool{a: true, b: false} {
+			ok, err := r.Store.DeviceExists(ctx, "c1")
+			require.NoError(t, err)
+			assert.Equal(t, want, ok, "only in its organization")
+		}
+		ok, err := r.Store.DeviceExists(a, "c2")
+		require.NoError(t, err)
+		assert.False(t, ok)
+		_, err = r.Store.DeviceExists(context.Background(), "c1")
+		assert.Error(t, err, "no organization")
 	})
 
 	t.Run("MarkUsedOnce", func(t *testing.T) {

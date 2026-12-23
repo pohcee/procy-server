@@ -186,6 +186,8 @@ type APIListener struct {
 	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
 	// nil: no routes, no gate
 	accessRequests *accessrequests.Manager
+	// accessRequestsNow is the access requests' clock (nil: time.Now); tests move it
+	accessRequestsNow func() time.Time
 	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
 	// approvals; nil: one node
 	accessRequestsVersionCheck publicports.NodesChecker

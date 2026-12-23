@@ -1,6 +1,7 @@
 package accessrequests_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	ar "github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/accessrequests/storetest"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // newSQLite returns a store on a new clients.db, and a clock that the test moves.
@@ -31,6 +33,13 @@ func newSQLite(t *testing.T) storetest.Repos {
 		mu.Lock()
 		defer mu.Unlock()
 		shift += d
+	}, AddClient: func(ctx context.Context, id, authID string) {
+		tid, _ := tenant.FromContext(ctx)
+		_, err := db.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES (?, ?, ?, '{}')`, tid, id, authID)
+		require.NoError(t, err)
+	}, Exec: func(q string, args ...any) {
+		_, err := db.Exec(q, args...)
+		require.NoError(t, err)
 	}}
 }
 

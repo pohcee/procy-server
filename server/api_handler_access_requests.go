@@ -64,6 +64,7 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 		Notify:   mailer,
 		Audit:    accessRequestAudit{al: al},
 		LinkBase: al.webUIBase,
+		Now:      al.accessRequestsNow,
 		Log:      al.Fork("access-requests"),
 	})
 	g, ok := al.clientService.(interface{ SetAccessGate(clients.AccessGate) })
@@ -131,9 +132,19 @@ func (al *APIListener) reconcileAccessMembers(ctx context.Context) error {
 		names[c.GetID()], byID[c.GetID()] = c.GetName(), c
 	}
 	for _, m := range left {
+		if !m.Audit {
+			continue
+		}
+		detail := map[string]any{"group_id": m.GroupID, "since": m.Since, "left_at": m.LeftAt}
+		if m.ViaAuth {
+			detail["reason"] = "client_auth_id"
+			detail["client_auth_id"] = m.ClientAuthID
+		}
+		if m.AuditCount == accessrequests.HeldAuditsPerDay {
+			detail["note"] = "the last entry of today for this device and group"
+		}
 		entry := al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessHeld).WithContext(ctx).
-			WithID(heldAuditID(m.GroupID, m.ClientID)).WithRequest(map[string]any{"group_id": m.GroupID, "since": m.Since,
-			"left_at": m.LeftAt})
+			WithID(heldAuditID(m.GroupID, m.ClientID)).WithRequest(detail)
 		if c := byID[m.ClientID]; c != nil {
 			entry = entry.WithClient(c)
 		}
@@ -792,10 +803,17 @@ func (al *APIListener) vaultRefused(ctx context.Context, user *users.User, clien
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(policies) > 0 {
-			for _, id := range gone {
-				refused[id] = true
+		for _, id := range gone {
+			if len(policies) == 0 {
+				break
 			}
+			// only a device access requests knew of (a membership or a request): the vault values of other
+			// devices that are gone are as before
+			known, err := al.accessRequests.ClientKnown(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			refused[id] = known
 		}
 	}
 	if len(list) == 0 {

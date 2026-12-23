@@ -86,8 +86,19 @@ func (s *Store) DeletePolicy(ctx context.Context, groupID string) (bool, error) 
 	return n > 0, wrap(err)
 }
 
-// Gating implements ar.Store: one statement, each policy with the members asked for.
+// Gating implements ar.Store: one statement, each policy with the clients asked for that it holds
+// (rport_access_held).
 func (s *Store) Gating(ctx context.Context, clientIDs []string) (ar.Gating, error) {
+	var g ar.Gating
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		var err error
+		g, err = gating(ctx, tx, clientIDs)
+		return err
+	})
+	return g, wrap(err)
+}
+
+func gating(ctx context.Context, tx *sqlx.Tx, clientIDs []string) (ar.Gating, error) {
 	var rows []struct {
 		ar.Policy
 		ClientID sql.NullString `db:"client_id"`
@@ -96,14 +107,11 @@ func (s *Store) Gating(ctx context.Context, clientIDs []string) (ar.Gating, erro
 	if clientIDs == nil {
 		clientIDs = []string{}
 	}
-	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &rows, `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
-			m.client_id FROM access_request_policies p LEFT JOIN access_request_members m
-			ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id AND ($1 OR m.client_id = ANY ($2))
-			ORDER BY p.group_id, m.client_id`, all, clientIDs)
-	})
-	if err != nil {
-		return ar.Gating{}, wrap(err)
+	if err := tx.SelectContext(ctx, &rows, `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
+			h.client_id FROM access_request_policies p
+			LEFT JOIN rport_access_held(current_setting('rport.tenant_id'), $1, $2) h ON h.group_id = p.group_id
+			ORDER BY p.group_id, h.client_id`, all, clientIDs); err != nil {
+		return ar.Gating{}, err
 	}
 	g := ar.Gating{Policies: []ar.Policy{}}
 	var members []ar.Member
@@ -121,70 +129,60 @@ func (s *Store) Gating(ctx context.Context, clientIDs []string) (ar.Gating, erro
 	return g, nil
 }
 
-// NoteMembers implements ar.Store.
+// NoteMembers implements ar.Store (rport_access_note).
 func (s *Store) NoteMembers(ctx context.Context, matching map[string][]string) error {
-	var clients, groups []string
-	for c, gs := range matching {
-		for _, g := range gs {
-			clients, groups = append(clients, c), append(groups, g)
-		}
-	}
-	if len(clients) == 0 {
+	if len(matching) == 0 {
 		return nil
 	}
 	return wrap(postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
-			SELECT p.tenant_id, p.group_id, m.client_id, `+now+` FROM unnest($2::text[], $3::text[]) AS m (client_id, group_id)
-			JOIN access_request_policies p ON p.group_id = m.group_id
-			ON CONFLICT DO NOTHING`, s.ms(), clients, groups)
-		return err
+		for c, gs := range matching {
+			if len(gs) == 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `SELECT rport_access_note(current_setting('rport.tenant_id'), $2, $3, `+now+`)`,
+				s.ms(), c, gs); err != nil {
+				return err
+			}
+		}
+		return nil
 	}))
 }
 
-// DeviceGating implements ar.Store.
-// One statement, as Gating: the memberships are recorded in it (a statement doesn't see its own inserts, so a group of
-// matching with a policy counts as held either way).
+// DeviceGating implements ar.Store: in one transaction, the note (when the client matches a group) and the read.
 func (s *Store) DeviceGating(ctx context.Context, clientID string, matching []string) (ar.Gating, error) {
-	if len(matching) == 0 {
-		return s.Gating(ctx, []string{clientID})
-	}
-	var rows []struct {
-		ar.Policy
-		Held bool `db:"held"`
-	}
+	var g ar.Gating
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &rows, `WITH noted AS (
-				INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
-				SELECT p.tenant_id, p.group_id, $2, `+now+` FROM access_request_policies p WHERE p.group_id = ANY ($3)
-				ON CONFLICT DO NOTHING)
-			SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
-				m.client_id IS NOT NULL OR p.group_id = ANY ($3) AS held
-			FROM access_request_policies p LEFT JOIN access_request_members m
-				ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id AND m.client_id = $2
-			ORDER BY p.group_id`, s.ms(), clientID, matching)
-	})
-	if err != nil {
-		return ar.Gating{}, wrap(err)
-	}
-	g := ar.Gating{Policies: make([]ar.Policy, 0, len(rows)), Held: map[string][]string{}}
-	for _, r := range rows {
-		p := r.Policy
-		p.UpdatedAt = p.UpdatedAt.UTC()
-		g.Policies = append(g.Policies, p)
-		if r.Held {
-			g.Held[clientID] = append(g.Held[clientID], r.GroupID)
+		if len(matching) > 0 {
+			if _, err := tx.ExecContext(ctx, `SELECT rport_access_note(current_setting('rport.tenant_id'), $2, $3, `+now+`)`,
+				s.ms(), clientID, matching); err != nil {
+				return err
+			}
 		}
-	}
-	return g, nil
+		var err error
+		g, err = gating(ctx, tx, []string{clientID})
+		return err
+	})
+	return g, wrap(err)
 }
 
-// Members implements ar.Store.
-func (s *Store) Members(ctx context.Context) ([]ar.Member, error) {
+// HoldByAuth implements ar.Store.
+func (s *Store) HoldByAuth(ctx context.Context) ([]ar.Member, error) {
 	list := []ar.Member{}
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &list, `SELECT group_id, client_id, since, left_at FROM access_request_members
-			ORDER BY group_id, client_id`)
+		return tx.SelectContext(ctx, &list, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since, left_at,
+				client_auth_id, via_auth)
+			SELECT DISTINCT current_setting('rport.tenant_id'), s.group_id, c.id, `+now+`, `+now+`, c.client_auth_id, true
+			FROM clients c JOIN access_request_members s ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
+			WHERE c.client_auth_id <> '' AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id
+			AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
+				AND x.client_id = c.id)
+			ON CONFLICT DO NOTHING
+			RETURNING `+ar.MemberColumns, s.ms())
 	})
+	return utcMembers(list), wrap(err)
+}
+
+func utcMembers(list []ar.Member) []ar.Member {
 	for i := range list {
 		list[i].Since = list[i].Since.UTC()
 		if list[i].LeftAt != nil {
@@ -192,17 +190,27 @@ func (s *Store) Members(ctx context.Context) ([]ar.Member, error) {
 			list[i].LeftAt = &t
 		}
 	}
-	return list, wrap(err)
+	return list
+}
+
+// Members implements ar.Store.
+func (s *Store) Members(ctx context.Context) ([]ar.Member, error) {
+	list := []ar.Member{}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &list, `SELECT `+ar.MemberColumns+` FROM access_request_members ORDER BY group_id, client_id`)
+	})
+	return utcMembers(list), wrap(err)
 }
 
 // SetLeft implements ar.Store.
 func (s *Store) SetLeft(ctx context.Context, clientID, groupID string, left bool) (bool, error) {
 	var n int64
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		q := `UPDATE access_request_members SET left_at = ` + now + ` WHERE client_id = $2 AND group_id = $3 AND left_at IS NULL`
+		q := `UPDATE access_request_members SET left_at = ` + now + ` WHERE client_id = $2 AND group_id = $3 AND left_at IS NULL
+			AND NOT released`
 		if !left {
 			q = `UPDATE access_request_members SET left_at = NULL WHERE $1::bigint IS NOT NULL AND client_id = $2 AND group_id = $3
-				AND left_at IS NOT NULL`
+				AND left_at IS NOT NULL AND NOT released`
 		}
 		res, err := tx.ExecContext(ctx, q, s.ms(), clientID, groupID)
 		if err == nil {
@@ -213,17 +221,46 @@ func (s *Store) SetLeft(ctx context.Context, clientID, groupID string, left bool
 	return n > 0, wrap(err)
 }
 
-// DeleteMember implements ar.Store.
-func (s *Store) DeleteMember(ctx context.Context, clientID, groupID string) (bool, error) {
+// SetNotice implements ar.Store.
+func (s *Store) SetNotice(ctx context.Context, m ar.Member) error {
+	return wrap(postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE access_request_members SET mailed_on = $1, audit_day = $2, audit_count = $3
+			WHERE group_id = $4 AND client_id = $5`, m.MailedOn, m.AuditDay, m.AuditCount, m.GroupID, m.ClientID)
+		return err
+	}))
+}
+
+// ReleaseMember implements ar.Store.
+func (s *Store) ReleaseMember(ctx context.Context, clientID, groupID string) (bool, error) {
 	var n int64
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM access_request_members WHERE client_id = $1 AND group_id = $2`, clientID, groupID)
+		res, err := tx.ExecContext(ctx, `UPDATE access_request_members SET released = true, left_at = NULL
+			WHERE client_id = $1 AND group_id = $2 AND NOT released`, clientID, groupID)
 		if err == nil {
 			n, err = res.RowsAffected()
 		}
 		return err
 	})
 	return n > 0, wrap(err)
+}
+
+// ClientKnown implements ar.Store.
+func (s *Store) ClientKnown(ctx context.Context, clientID string) (bool, error) {
+	var known bool
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &known, `SELECT EXISTS (SELECT 1 FROM access_request_members WHERE client_id = $1)
+			OR EXISTS (SELECT 1 FROM access_requests WHERE client_id = $1)`, clientID)
+	})
+	return known, wrap(err)
+}
+
+// DeviceExists implements ar.Store.
+func (s *Store) DeviceExists(ctx context.Context, clientID string) (bool, error) {
+	var exists bool
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &exists, `SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1)`, clientID)
+	})
+	return exists, wrap(err)
 }
 
 // Create implements ar.Store.
