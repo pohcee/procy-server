@@ -25,7 +25,12 @@ get:
                   email_signup: {type: boolean, description: 'The email form is offered (off with `[signup] oidc_only`)'}
                   google_signup: {type: boolean, description: '"Continue with Google" is offered ([oidc] on)'}
                   google_signup_url: {type: string, example: /api/v1/oidc/signup}
-                  google_button_label: {type: string, example: Continue with Google}
+                  google_button_label: {type: string, description: 'The first provider''s button (earlier web UIs)', example: Continue with Google}
+                  oidc_signup_providers:
+                    type: array
+                    description: Every provider of `[oidc]`, in the order of the buttons ([oidc] on)
+                    items:
+                      $ref: ../components/schemas/OIDCProviderInfo.yaml
     '403':
       description: Signup by email is off (`[signup] oidc_only`); sign up with Google instead
       content:

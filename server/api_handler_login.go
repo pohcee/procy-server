@@ -199,7 +199,7 @@ func (al *APIListener) handleLogin(username, pwd string, newpwd string, skipPass
 				}
 			}
 		}
-		token, err := bearer.CreateAuthToken(ctx, al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
+		token, err := bearer.CreateAuthToken(bearer.WithWeb(ctx), al.apiSessions, al.config.API.JWTSecret, lifetime, username, scopes,
 			req.UserAgent(), chshare.RemoteIP(req))
 		if err != nil {
 			return "", err

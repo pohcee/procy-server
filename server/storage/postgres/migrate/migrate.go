@@ -263,6 +263,8 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	for _, fn := range OIDCFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
+	// operator access notices (migration 2330) are written only by triggers and OperatorFunctions
+	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON operator_access_notices FROM "+q)
 	// the operator functions (migration 1050) change tenants for the operator API
 	for _, fn := range OperatorFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
@@ -301,6 +303,7 @@ func GrantDevice(ctx context.Context, db *sqlx.DB, role string) error {
 	fns = append(fns, postgres.PortUseDeviceFunctions...)
 	fns = append(fns, postgres.PublicPortsDeviceFunctions...)
 	fns = append(fns, postgres.DoorsDeviceFunctions...)
+	fns = append(fns, postgres.AccessRequestsDeviceFunctions...)
 	for _, f := range append(fns, postgres.BillingDeviceFunctions...) {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+f+" TO "+q)
 	}
@@ -397,8 +400,12 @@ var SignupAccountFunctions = []string{
 // OIDCFunctions are the SECURITY DEFINER functions of OpenID Connect sign-in (migration 1700): the identities
 // pinned to accounts and the organizations' sign-in requirement.
 var OIDCFunctions = []string{
+	// the 4-argument form (migration 1700) is kept for processes of the previous release during an upgrade
 	"rport_oidc_resolve(text, text, text, boolean)",
+	"rport_oidc_resolve(text, text, text, boolean, text, boolean, text[], boolean, boolean)", // migration 2200: several providers
+	"rport_oidc_link(text, text, text, text, text)",                                          // migration 2200: Connect in the profile
 	"rport_oidc_unlink(text)",
+	"rport_oidc_unlink_group(text, text)", // migration 2200
 	"rport_set_require_oidc(text, boolean)",
 }
 
@@ -429,12 +436,22 @@ var OperatorFunctions = []string{
 	"rport_operator_port_use(text, timestamptz, integer, integer)",
 	// the organizations' public ports setting (migration 2050)
 	"rport_operator_public_ports()",
+	// operator access notices (migration 2330): the API nodes send them
+	"rport_operator_access_claim(integer, interval)",
+	"rport_operator_access_summarize(bigint, bigint, timestamptz)",
+	"rport_operator_access_gather(bigint, bigint, bigint[], bigint[])",
+	"rport_operator_access_set(bigint, bigint, text, text, integer, timestamptz, timestamptz, text)",
+	"rport_operator_access_audit(bigint, text)",
+	"rport_operator_access_latest(text, text, timestamptz)",
+	"rport_operator_access_exported(text, text, text)",
 }
 
 // ClientMoveFunctions are the SECURITY DEFINER functions of moving a client to another organization (migration
 // 1930), for the application role only: the device role never gets them.
 var ClientMoveFunctions = []string{
 	"rport_release_moved_client(text, text)",
+	// an operator's move tells the source organization's administrators (migration 2330)
+	"rport_operator_access_moved(text, text, text, text, text, text)",
 }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

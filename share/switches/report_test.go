@@ -17,7 +17,7 @@ import (
 func yes(b bool) *bool { return &b }
 
 var full = Device{
-	Paired: true, ID: "abc", Name: "pacs-gateway", Server: "https://connect.example.com",
+	Paired: true, ID: "abc", Name: "erp-gateway", Server: "https://connect.example.com",
 	TunnelAllowed: []string{"127.0.0.1:22", "127.0.0.1:11112"}, Commands: true, FileReception: true,
 	AcceptFromServer: yes(false), AcceptPeople: yes(true),
 }
@@ -28,7 +28,7 @@ const fullJSON = `{
     "on": true,
     "device": {
       "id": "abc",
-      "name": "pacs-gateway",
+      "name": "erp-gateway",
       "server": "https://connect.example.com"
     },
     "tunnel_allowed": [

@@ -1,0 +1,34 @@
+get:
+  tags:
+    - Recordings
+  summary: Where each chunk of a recording starts, to seek. Holds no output, so it isn't a viewing.
+  operationId: RecordingIndex
+  parameters:
+    - name: recording_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  chunks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        seq:
+                          type: integer
+                        t:
+                          type: integer
+                          description: Milliseconds from the start to the chunk's first event.
+    '404':
+      description: No such recording, or not of a device the user can access

@@ -50,6 +50,8 @@ type Options struct {
 	Notifier membership.Notifier
 	// PortUse, when set (a cluster), serves the public ports the organizations use.
 	PortUse portuse.Reader
+	// WakeNotices, when set, has the operator access notices sent now (an operator joined an organization).
+	WakeNotices func()
 }
 
 // Handler serves the operator API.
@@ -66,12 +68,13 @@ type Handler struct {
 	notifier    membership.Notifier
 	// portUseReader: nil without public-port use
 	portUseReader portuse.Reader
+	wakeNotices   func()
 }
 
 // NewHandler returns the operator API handler.
 func NewHandler(o Options) *Handler {
 	return &Handler{svc: o.Service, usage: o.Usage, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
-		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier, portUseReader: o.PortUse}
+		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier, portUseReader: o.PortUse, wakeNotices: o.WakeNotices}
 }
 
 // Mount registers the operator routes on r, a router for RoutePrefix behind authentication.
@@ -235,6 +238,9 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		// the operator adding itself needs no email
 		kind := membership.KindOf(&membership.Invited{NewAccount: a.NewAccount, Password: a.Password, Pending: a.Pending})
 		a.Notified = h.notify(r.Context(), membership.Notice{Organization: a.Organization, Login: a.Username, Kind: kind, Administrator: true})
+	}
+	if a.AccessNotice != nil && h.wakeNotices != nil {
+		h.wakeNotices()
 	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
 }

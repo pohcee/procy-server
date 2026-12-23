@@ -36,6 +36,11 @@ const (
 	CodeInternal               = "internal"
 	// CodeDeviceRefuses: the device refuses connections made by the server ([connections] accept_from_server).
 	CodeDeviceRefuses = "device_refuses"
+	// CodeRecordingUnavailable: the organization requires terminal sessions to be recorded, and this one can't be.
+	CodeRecordingUnavailable = "recording_unavailable"
+	// CodeAccessRequestRequired: the device needs an approved access request, and the person has none running for
+	// this (accessrequests.ErrCodeRequired).
+	CodeAccessRequestRequired = "access_request_required"
 )
 
 // Why a session ended, or why a websocket lost it (ReasonTakenOver, which never ends a session).
@@ -44,11 +49,14 @@ const (
 	ReasonDisconnected   = "disconnected"
 	ReasonIdle           = "idle"
 	ReasonAccessLost     = "access_lost"
+	ReasonAccessEnded    = "access_ended" // the approved access request it ran under ended (CodeAccessRequestRequired)
 	ReasonDeviceOffline  = "device_offline"
 	ReasonServerStopping = "server_stopping"
 	ReasonTakenOver      = "taken_over"
 	ReasonDesktopTaken   = "desktop_taken"   // somebody else signed in to the desktop
 	ReasonConnectionLost = "connection_lost" // the machine, the device or guacd dropped the desktop
+	// ReasonRecordingFailed: the organization requires recording, and the recording failed or reached its limit.
+	ReasonRecordingFailed = "recording_failed"
 )
 
 // Why the person is asked for a username and password.
@@ -191,6 +199,8 @@ type readyFrame struct {
 	Offset          int64  `json:"offset"`
 	End             int64  `json:"end"` // the output up to here was printed before
 	Truncated       bool   `json:"truncated"`
+	// Recording is RecordOn or RecordRequired while the session is recorded; there is none otherwise.
+	Recording string `json:"recording,omitempty"`
 
 	Drive *driveFrame `json:"drive,omitempty"`
 }
@@ -201,6 +211,13 @@ type keyAddedFrame struct {
 	KeyID   int64  `json:"key_id"`
 	OK      bool   `json:"ok"`
 	Result  string `json:"result"` // added, exists, no_shell or failed
+	Message string `json:"message"`
+}
+
+// recordingFrame tells that the recording of a session stopped, which goes on (RecordOn only).
+type recordingFrame struct {
+	Type    string `json:"type"`
+	State   string `json:"state"` // "stopped"
 	Message string `json:"message"`
 }
 

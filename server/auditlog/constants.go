@@ -30,6 +30,8 @@ const (
 	ActionRename   = "rename"
 	// ActionChange: files on a drive were changed, some at a time
 	ActionChange = "change"
+	// ActionView is the replay of a recording.
+	ActionView = "view"
 )
 
 const (
@@ -68,4 +70,8 @@ const (
 	ApplicationUserSSHKey = "user.ssh_key"
 	// ApplicationOrganizationPublicPorts: a change of the organization's public ports setting
 	ApplicationOrganizationPublicPorts = "organization.public_ports"
+	// ApplicationOrganizationRecordings is the organization's setting for recording terminal sessions.
+	ApplicationOrganizationRecordings = "organization.recordings"
+	// ApplicationClientRecording is a recording of a terminal session: viewed or deleted.
+	ApplicationClientRecording = "client.remote_session.recording"
 )

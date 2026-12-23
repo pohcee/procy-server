@@ -58,16 +58,20 @@ whose id another organization uses fails (HTTP 409).
 
 Platform operators manage the organizations. They are the administrators of the reserved organization `_system`,
 which `rportd migrate` creates. In `_system` they see only their own account, the operators, the `_system` audit log
-and the operator console; they can't see devices or data of other organizations. No device can belong to `_system`.
+and the operator console; they can't see devices or data of other organizations unless they join one, which its
+administrators are told about (see [Operators joining an organization](#operators-joining-an-organization)). No device
+can belong to `_system`.
 
-Operators sign in with Google only, so turn on [Sign in with Google](/docs/self-hosting/oidc/) first. Then add the
-first operator by their Google email address:
+Operators sign in with single sign-on only, so turn on [Sign in with Google or Microsoft](/docs/self-hosting/oidc/)
+first. Then add the first operator by the email address of their account at a provider that allows operators
+(`operators = true`):
 
 ```shell
 rportd org add-admin _system ops@example.com -c /etc/rport/rportd.conf
 ```
 
-With `[oidc]` on, the operator gets no password at all. They open the UI, choose **Sign in with Google**, and find the
+With `[oidc]` on, the operator gets no password at all. They open the UI, choose that provider's button (such as
+**Sign in with Google**), and find the
 **Operator console**: an overview, the organizations with their members, devices, usage and activity, pending signups
 and invitations, deletions, platform usage and billing, the servers of a cluster, and the operators' audit log.
 
@@ -97,8 +101,11 @@ rportd org remove-admin acme alice@example.com -c /etc/rport/rportd.conf
   printed once, that must be changed at the first login, unless it has to sign in with Google (operators, and
   organizations that require Google): then it gets none. A login that already has an account is invited, and becomes
   an administrator when it accepts.
+* `add-admin --reason "…"` gives a reason (one line, at most 500 characters) that the organization's administrators
+  see in the email about it (see [Operators joining an organization](#operators-joining-an-organization)).
 * `remove-admin` removes the membership, with its sessions and API tokens there, and the account too when it was its
-  last organization. The last administrator stays unless you add `--force`.
+  last organization. The last administrator stays unless you add `--force`. The removed administrator and the
+  remaining ones are emailed about it (see [Operators joining an organization](#operators-joining-an-organization)).
 * `suspend` applies on the next request: the organization's users can't sign in, their sessions and API tokens stop
   working, and its devices are refused when they connect (connected ones stay until they reconnect). `activate` undoes
   it.
@@ -110,6 +117,123 @@ Every change, from the API or the CLI, is written to the `_system` audit log.
 The console's views are **metadata only**: counts, usage, names, device versions and operating systems, audit log
 applications, actions, users and addresses. Never device contents, command output, files, vault values, device
 addresses or tags, or audit request and response bodies.
+
+### Operators joining an organization
+
+An operator who needs to see more than metadata makes themselves (or another operator) a member of the organization,
+usually an administrator: in the console, with `POST /api/v1/operator/organizations/{id}/admins`, or with
+`rportd org add-admin`. An operator who adds themselves joins at once; any other existing account is invited and joins
+when it accepts. As an administrator they then see everything in the organization.
+
+The organization's administrators learn of every way an operator gains access to the organization's data or devices:
+
+* **When:**
+  * an operator joins (at once, or by accepting an invitation, also one an administrator of the organization sent),
+    an operator who is a member gets more groups, or a member of the organization becomes an operator (joins
+    `_system`). Every member of `_system` counts as an operator here;
+  * the operator API or `rportd org add-admin` adds **any** login, operator or not (a new account, or an existing one),
+    or invites one: when the invitation is made, and again when it is accepted. Making a new organization and its
+    first administrator tells nobody (there is nobody before them), but any later addition is told to the
+    administrators there were;
+  * an operator moves a device out of the organization (`POST /api/v1/operator/organizations/{id}/clients/{client_id}/move`,
+    with an optional `reason`): the email names the device and the organization it went to. The organization it went
+    to is emailed too, naming the device but not where it came from ("another organization");
+  * an operator downloads the organization's export (`GET /api/v1/operator/organizations/{id}/export`, with an
+    optional `?reason=`): the notice is written before the export is handed out, and without it there is no export
+    (nor an audit entry of one). Account passwords and stored credentials are left out of an export, but scripts and
+    settings may contain secrets someone typed into them;
+  * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed
+    (see [Administrators an operator pushed out](#administrators-an-operator-pushed-out));
+  * an operator who is a member changes members on the website or with the organization's API (a session switched
+    into it, or one of its API tokens): adding, inviting, changing groups and removing members count like the operator
+    API's. Taking **Administrators** from someone emails them too. An operator leaving the organization tells nobody
+    (they give up access), and the operator who makes a change isn't emailed about it. An operator who is also an
+    ordinary administrator of their own organization can do all of this as before: it is told, not refused. While the
+    server can't check whether the signed-in user is an operator (the database doesn't answer), it refuses these
+    member changes (`POST /users`, `PUT` and `DELETE /users/{id}`, `POST /organization/members`, `PUT` and
+    `DELETE /user-groups/{name}`, and the sign-in changes below) rather than make them untold;
+  * an operator who is a member changes how **another** member signs in: renames their login (`PUT /users/{id}`), sets
+    a new password, a second factor or where its codes go (`PUT /users/{id}`), changes their sign-in method, removes
+    their second factor (`DELETE /users/{id}/totp-secret`), unlinks their Google, Microsoft or other sign-in
+    (`DELETE /users/{id}/oidc-identity`), makes, extends or revokes a service account's API token
+    (`/users/{id}/tokens`), or deletes their SSH key (`DELETE /users/{id}/ssh-keys/{key_id}`). The member is
+    emailed with the administrators; a renamed member at the old and the new address. The email and the audit entry
+    say what changed (`login`, `password`, `second_factor`, `second_factor_address`, `sign_in_method`, `identity`,
+    `token`, `ssh_key`), never the password, token, key or code itself. After several renames the email goes to the
+    first address, not the ones in between (those may be the operator's, or a mistyped stranger's). Changes to the
+    operator's own account tell nobody. Marking a password as expired and ending someone's sessions
+    (`DELETE /users/{id}/sessions`) aren't told: they give nobody a way in.
+* **Email:** to every administrator the organization had before the change, apart from the login itself (for a
+  removal or a sign-in change: and the member), whose login is an email address: who, when, with which groups (or which device to where),
+  who added them, the reason if one was given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
+  else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
+  organization's notification log. The notices of one change (deleting a group of many members, say) go out as one
+  email to each recipient, listing them all.
+* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export`,
+  `remove` or `sign_in`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
+  with the groups, reason, who invited them and whom the email is for. It is written before the email goes out and
+  doesn't say whether it arrived; the notification log does. A move has its own entries (`client.move`) in both
+  organizations.
+* **Member list:** `GET /api/v1/users` marks a member who is an operator with `"operator": true` and a member the
+  operator API added with `"added_by_operator": true`; the UI shows **Platform operator** or **Added by an
+  operator**. `"operator_notice": true` says a notice about the member went to other administrators with an email
+  address; the UI says administrators are emailed only then (not for a new organization's first administrator, nor
+  for members from before the server had these notices). Only the organization's own members are marked; no list of
+  operators is shown. If the marks can't be read, the list comes without them.
+
+The notice is written by the database in the same transaction as the change, so every way in (API, console, CLI,
+invitations, group changes, moves, removals) makes one (an export writes it before it is handed out), and an operator
+who leaves again doesn't take it back. Whether the operator API made a change is known only from its transaction,
+never from what a login or an invitation reads (invitations from before the upgrade whose inviter reads
+`operator:…` count as the operator API's). Each API node sends due notices every few seconds; a notice made while no
+node runs, or lost by a restart, is sent when one runs.
+The email goes out **at least once**: a node that stops between handing it to `[smtp]` and recording that may make it
+go out again. A failure the mail server certainly refused (no connection, a temporary refusal) is tried again, up to 6
+sends over about 9 hours, counting sends that got lost; any other failure is logged as failed at once, since sending
+again could deliver it twice. When the audit log entry can't be written or the notification log can't be read, that
+counts as a try too, with an error in the server log, so every notice comes to an end. The change never waits for the
+email, and nothing turns the email off.
+
+Without a usable `[smtp]` nobody is emailed: the server logs it at startup and for each notice, and the operator's
+answer says so (`access_notice.email` = `no_mail`). An organization without another administrator with an email login
+gets the audit log entry only (`no_recipients`). Standalone servers have no operators and none of this.
+
+#### Administrators an operator pushed out
+
+An operator could remove, demote or rename the administrators before doing something else, so that nobody who
+would object hears of it. So the administrators an operator removed, took **Administrators** from, or renamed in the
+last 30 days (a renamed one at the address they had before the first rename; one demoted and then renamed counts too)
+keep getting the organization's notices while no **independent administrator** is left. An independent administrator
+is a current administrator with an email login who is no operator, whom no operator ever added or renamed,
+and who was already an administrator when the first of those administrators was pushed out.
+
+While an independent administrator is left, the ones pushed out don't hear of what follows: an organization may ask an
+operator to remove a former employee, who shouldn't keep getting its emails. The email about their own removal,
+demotion or rename still goes to them.
+
+What someone does while signed in as another account that an operator added (an administrator account the operator
+holds, say) isn't treated as the operator's change: only the operator's own account is. Adding that account is told,
+and the member list marks it **Added by an operator**.
+
+**During an upgrade.** Until every node runs this release, operators shouldn't move devices, download exports or add
+or remove administrators: a node on an older release that takes such a request writes no notice of a move or an
+export and doesn't mark the change as the operator API's, so it isn't told. Joins of operators are told whichever node
+takes them (the database writes those notices).
+
+**Notices held up for long.** Nodes on a release without this feature don't send notices (the database still writes
+them). After a downgrade and an upgrade again, or nodes that were all down for long, notices older than 7 days when a
+node first handles them each get their audit log entry, but go out as one summary email per organization instead of
+one each, to whoever is an administrator then (and the members those notices say were removed).
+
+**What this doesn't cover.** A change of what an existing group may do (`PUT /user-groups/{name}`: its permissions and
+tunnel or command restrictions) isn't told, also when an operator widens it; it is in the audit log as
+`auth.user.group` `update`. Organization-wide sign-in settings (`PUT /organization/sign-in`), device credentials
+(`/clients-auth`) and withdrawn invitations aren't told either. A sign-in change made in several transactions (such
+as removing SSH keys without a passphrase before unlinking an identity) can come as more than one email.
+
+Whoever runs the servers or the database can get around it: they can change the database directly, run `rportd`
+commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell an organization what
+happens through the product, not what someone with that access does.
 
 ### Device limits
 
@@ -190,9 +314,10 @@ How a signup works:
    was proven, whether its domain has a mail server, whether it is a free mail provider, and earlier signups or denials
    of the same email or domain. Approving mails a "you're in" email; denying mails the operator's reason, if given.
 
-With [`[oidc]`](/docs/self-hosting/oidc/) on, the signup page also offers **Continue with Google**: the Google
-account's verified email replaces the emailed link (Gmail and Google Workspace addresses only), and the account signs
-in with Google and has no password.
+With [`[oidc]`](/docs/self-hosting/oidc/) on, the signup page also offers one button per provider, such as
+**Continue with Google** and **Continue with Microsoft**: the email the provider vouches for replaces the emailed link
+(for Google, Gmail and Google Workspace addresses only; for Microsoft, a domain the tenant has verified), and the
+account signs in with single sign-on and has no password. The signup queue shows which provider proved the email.
 
 Every step is written to the `_system` audit log. Signups expire after `token_ttl`; verified ones waiting for approval
 after 30 days.

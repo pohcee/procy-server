@@ -7,7 +7,7 @@ type NoticeKind string
 
 // Kinds of Notice.
 const (
-	// NoticeMember: a new account, a member at once without a password; it signs in with Google (OIDC).
+	// NoticeMember: a new account, a member at once without a password; it signs in with single sign-on (OIDC).
 	NoticeMember NoticeKind = "member"
 	// NoticeMemberPassword: a new account, a member at once with a generated password that the administrator who
 	// added it passes on (the email never holds it).

@@ -13,8 +13,8 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 )
 
-// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004) and tunnels between devices (clients 009,
-// tunnel_activity 005) apply in that order, on a new file and on one a released server left (clients 007,
+// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
+// tunnel_activity 005) and access requests (clients 010-012) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -22,12 +22,12 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 9},
+		{name: "clients", released: 7, latest: 12},
 		{name: "tunnel_activity", released: 1, latest: 5},
 	}
 	for _, c := range cases {
 		fsys := clients.FS
-		want := []string{"public_ports", "doors", "clients_delete_doors"}
+		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests", "access_request_members"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') AND name = ?"
 		if c.name == "tunnel_activity" {
 			fsys = tunnel_activity.FS

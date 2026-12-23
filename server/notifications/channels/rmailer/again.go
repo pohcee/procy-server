@@ -28,7 +28,11 @@ type NotSentError struct {
 	replied bool
 }
 
-func (e *NotSentError) Error() string { return e.err.Error() }
+// NotSentPrefix starts the message of a NotSentError, so the notification log tells such a failure from one that may
+// have reached the server (operator access notices send only those again).
+const NotSentPrefix = "not sent: "
+
+func (e *NotSentError) Error() string { return NotSentPrefix + e.err.Error() }
 
 func (e *NotSentError) Unwrap() error { return e.err }
 

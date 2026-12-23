@@ -1,0 +1,25 @@
+get:
+  tags:
+    - Users
+  summary: The provider accounts pinned to a member's login (administrators; with `[oidc]` enabled)
+  operationId: UserOIDCIdentitiesGet
+  parameters:
+    - name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/OIDCIdentity.yaml
+    '404':
+      description: No such user, or OIDC sign-in is not enabled

@@ -1,0 +1,19 @@
+get:
+  tags:
+    - Profile & Info
+  summary: The provider accounts pinned to the current login (with `[oidc]` enabled)
+  operationId: MeOIDCIdentitiesGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/OIDCIdentity.yaml
+    '404':
+      description: OIDC sign-in is not enabled

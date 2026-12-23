@@ -1,0 +1,46 @@
+parameters:
+  - name: group_id
+    in: path
+    required: true
+    schema:
+      type: string
+  - name: client_id
+    in: path
+    required: true
+    schema:
+      type: string
+post:
+  tags:
+    - Access Requests
+  summary: Release a held device from a client group
+  description: |-
+    Administrators only. The device then needs approval under the group only while it matches it. Recorded in the
+    audit log (client.access_request release).
+  operationId: AccessHeldRelease
+  responses:
+    '204':
+      description: Released
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: The device isn't held in that client group
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The device matches the client group, so it needs approval anyway
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

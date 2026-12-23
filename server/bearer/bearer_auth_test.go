@@ -84,5 +84,37 @@ func TestTokenSignedWithAnotherAlgorithmIsRejected(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = ParseToken(token, testSecret)
-	assert.Error(t, err, "only HS256 tokens are issued, so only HS256 may be accepted")
+	assert.Error(t, err, "only HS256 and HS384 tokens are issued, so only those may be accepted")
+}
+
+// A session of a provider other than the first is signed with HS384, which servers of the previous release refuse
+// (they accept HS256 only); this server accepts both.
+func TestLaterFormIsRefusedByEarlierServers(t *testing.T) {
+	store := &memSessions{}
+	token, err := CreateAuthToken(WithLaterForm(defaultCtx()), store, testSecret, time.Hour, "alice", nil, "test", "127.0.0.1")
+	require.NoError(t, err)
+	assert.True(t, validate(t, store, token))
+	parsed, err := ParseToken(token, testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "HS384", parsed.JwtToken.Method.Alg())
+	_, err = jwt.ParseWithClaims(token, &AppTokenClaims{}, func(*jwt.Token) (any, error) { return []byte(testSecret), nil },
+		jwt.WithValidMethods([]string{"HS256"}))
+	assert.Error(t, err, "the check of the previous release")
+
+	plain, err := CreateAuthToken(defaultCtx(), store, testSecret, time.Hour, "alice", nil, "test", "127.0.0.1")
+	require.NoError(t, err)
+	parsed, err = ParseToken(plain, testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "HS256", parsed.JwtToken.Method.Alg(), "everything else as before")
+}
+
+// The later form keeps the Web claim.
+func TestLaterFormKeepsWeb(t *testing.T) {
+	store := &memSessions{}
+	token, err := CreateAuthToken(WithWeb(WithLaterForm(defaultCtx())), store, testSecret, time.Hour, "alice", nil, "test", "127.0.0.1")
+	require.NoError(t, err)
+	parsed, err := ParseToken(token, testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "HS384", parsed.JwtToken.Method.Alg())
+	assert.True(t, parsed.AppClaims.Web)
 }

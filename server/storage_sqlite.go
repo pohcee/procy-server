@@ -20,6 +20,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/mattn/go-sqlite3"
 
+	"github.com/pohcee/procy-server/db/migration"
 	apisessionsmigration "github.com/pohcee/procy-server/db/migration/api_sessions"
 	apitokenmigration "github.com/pohcee/procy-server/db/migration/api_token"
 	auditlogmigration "github.com/pohcee/procy-server/db/migration/auditlog"
@@ -28,9 +29,11 @@ import (
 	jobsmigration "github.com/pohcee/procy-server/db/migration/jobs"
 	librarymigration "github.com/pohcee/procy-server/db/migration/library"
 	monitoringmigration "github.com/pohcee/procy-server/db/migration/monitoring"
+	recordingsmigration "github.com/pohcee/procy-server/db/migration/recordings"
 	tunnelactivitymigration "github.com/pohcee/procy-server/db/migration/tunnel_activity"
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -52,6 +55,7 @@ import (
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/publicports"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
@@ -64,6 +68,8 @@ const auditLogDBName = "auditlog.db"
 
 // sqliteFile is one SQLite database in the data directory.
 type sqliteFile struct {
+	// set names the migration set, as in migration.All
+	set        string
 	path       string
 	migrations fs.FS
 	opts       sqlite.DataSourceOptions
@@ -72,14 +78,14 @@ type sqliteFile struct {
 // sqliteFileSet is every SQLite database rportd may keep in its data directory.
 type sqliteFileSet struct {
 	clients, jobs, clientGroups, monitoring, notifications, library, apiToken, apiSessions, auditLog, vault sqliteFile
-	tunnelActivity                                                                                          sqliteFile
+	tunnelActivity, recordings                                                                              sqliteFile
 }
 
 func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	dir := config.Server.DataDir
 	opts := config.Server.GetSQLiteDataSourceOptions()
-	file := func(name string, migrations fs.FS) sqliteFile {
-		return sqliteFile{path: filepath.Join(dir, name), migrations: migrations, opts: opts}
+	file := func(set string, migrations fs.FS) sqliteFile {
+		return sqliteFile{set: set, path: filepath.Join(dir, set+".db"), migrations: migrations, opts: opts}
 	}
 
 	// particularly the client.db needs performant db access, so allow multi-threaded access
@@ -88,18 +94,23 @@ func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	clientsOpts := opts
 	clientsOpts.MaxOpenConnections = DefaultMaxClientDBConnections
 
+	// recordings.NewSQLiteStore needs one connection
+	recordingsOpts := opts
+	recordingsOpts.MaxOpenConnections = 1
+
 	return sqliteFileSet{
-		clients:        sqliteFile{path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
-		jobs:           file("jobs.db", jobsmigration.FS),
-		clientGroups:   file("client_groups.db", clientgroupsmigration.FS),
-		monitoring:     file("monitoring.db", monitoringmigration.FS),
-		notifications:  file("notifications.db", notificationsSQLite.Migrations),
-		library:        file("library.db", librarymigration.FS),
-		apiToken:       file("api_token.db", apitokenmigration.FS),
-		apiSessions:    file("api_sessions.db", apisessionsmigration.FS),
-		auditLog:       file(auditLogDBName, auditlogmigration.FS),
-		tunnelActivity: file("tunnel_activity.db", tunnelactivitymigration.FS),
-		vault:          sqliteFile{path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
+		clients:        sqliteFile{set: "clients", path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
+		jobs:           file("jobs", jobsmigration.FS),
+		clientGroups:   file("client_groups", clientgroupsmigration.FS),
+		monitoring:     file("monitoring", monitoringmigration.FS),
+		notifications:  file("notifications", notificationsSQLite.Migrations),
+		library:        file("library", librarymigration.FS),
+		apiToken:       file("api_token", apitokenmigration.FS),
+		apiSessions:    file("api_sessions", apisessionsmigration.FS),
+		auditLog:       sqliteFile{set: "auditlog", path: filepath.Join(dir, auditLogDBName), migrations: auditlogmigration.FS, opts: opts},
+		tunnelActivity: file("tunnel_activity", tunnelactivitymigration.FS),
+		recordings:     sqliteFile{set: "recordings", path: filepath.Join(dir, "recordings.db"), migrations: recordingsmigration.FS, opts: recordingsOpts},
+		vault:          sqliteFile{set: "vaults", path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
 	}
 }
 
@@ -117,6 +128,11 @@ func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	}
 	if config.Server.TunnelActivity {
 		files = append(files, set.tunnelActivity)
+	}
+	// also when recording is disabled here: an organization that requires it gets no terminals then. Not on a device
+	// process, which runs no terminals (see openRecordings)
+	if !deviceProcess(config) {
+		files = append(files, set.recordings)
 	}
 	vaultExists, err := fileExists(set.vault.path)
 	if err != nil {
@@ -153,8 +169,14 @@ func MigrateSQLite(config *chconfig.Config, l *logger.Logger) error {
 	if err != nil {
 		return err
 	}
+	recordingsFile := newSQLiteFileSet(config).recordings.path
 	for _, f := range files {
 		if err := migrateSQLiteFile(f, l); err != nil {
+			if f.path == recordingsFile {
+				// the server starts without it, see openRecordings
+				l.Errorf("%v: the server will run without recordings", err)
+				continue
+			}
 			return err
 		}
 	}
@@ -185,6 +207,61 @@ func migrateSQLiteFile(f sqliteFile, l *logger.Logger) error {
 	} else {
 		l.Infof("%s: migrated to version %d", f.path, after)
 	}
+	return db.Close()
+}
+
+// MigrateSQLiteBack takes every SQLite database the server would open with config back to the version the given
+// earlier release migrates to (see migration.Release), so that release starts on them. What the later migrations
+// added is gone then: their down migrations drop it. It creates no file and leaves alone the files that release
+// doesn't open and those already at or before its version. Run it with the server stopped, before installing the
+// earlier release. It logs one line per file.
+func MigrateSQLiteBack(config *chconfig.Config, release string, l *logger.Logger) error {
+	versions, err := migration.Release(release)
+	if err != nil {
+		return err
+	}
+	if config.Server.DataDir == "" {
+		return errors.New("data directory cannot be empty")
+	}
+	files, err := sqliteDatabases(config)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := migrateSQLiteFileBack(f, release, versions, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateSQLiteFileBack(f sqliteFile, release string, versions map[string]uint, l *logger.Logger) error {
+	exists, err := fileExists(f.path)
+	if err != nil || !exists {
+		return err
+	}
+	target, known := versions[f.set]
+	if !known {
+		l.Infof("%s: %s doesn't open it, left as it is", f.path, release)
+		return nil
+	}
+	db, err := sqlite.Open(f.path, f.opts)
+	if err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	defer db.Close()
+	before, err := schemaVersion(db)
+	if err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	if before <= int(target) {
+		l.Infof("%s: at version %d, nothing to take back", f.path, before)
+		return db.Close()
+	}
+	if err := sqlite.MigrateTo(db, f.migrations, target); err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	l.Infof("%s: taken back from version %d to %d", f.path, before, target)
 	return db.Close()
 }
 
@@ -404,6 +481,10 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
+	if !deviceProcess(config) {
+		st.openRecordings(set.recordings, &r, open, l)
+	}
+
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
 	err = st.openTunnelActivity(config, set.tunnelActivity, &r, open)
 	return &r, st, err
@@ -426,6 +507,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.Doors == nil && config.Doors.Enabled {
 		r.Doors = doors.NewSQLiteStore(db, config.Doors.MaxPerClient, l)
+	}
+	if r.AccessRequests == nil {
+		r.AccessRequests = accessrequests.NewSQLiteStore(db)
 	}
 }
 
@@ -472,6 +556,83 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 		mode = m
 	}
 	return store.Init(ctx, tenant.Default, mode)
+}
+
+// deviceProcess reports whether config is that of a device process ([storage] role = "device"). It has no browser
+// terminals, so it records nothing: it opens no recordings.db (nor its copy of the modes); the api processes of the
+// cluster record the terminals, in Postgres.
+func deviceProcess(config *chconfig.Config) bool {
+	return config.Storage.Role == chconfig.StorageRoleDevice
+}
+
+// recordingModesFile is the copy of each organization's recording mode next to recordings.db.
+const recordingModesFile = "recording-modes.json"
+
+// openRecordings opens recordings.db (f) with open into r's recordings, unless r has a store. Also when recording is
+// disabled: the settings say which organizations require recording, and so get no terminals here.
+//
+// A recordings.db that can't be opened doesn't stop the server, which also gives remote access: it runs without
+// recordings then (recordings.UnavailableStore), and the copy of the modes next to the file says which organizations
+// require recording; only their terminals are refused. Without that copy the modes are unknown, unless recordings.db
+// was never used (see recordingsNeverUsed): then no organization ever chose one.
+func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error), l *logger.Logger) {
+	if r.Recordings != nil {
+		return
+	}
+	mirrorPath := filepath.Join(filepath.Dir(f.path), recordingModesFile)
+	existed, err := fileExists(f.path)
+	if err != nil {
+		existed = true
+	}
+	copied, err := fileExists(mirrorPath)
+	if err != nil {
+		copied = true
+	}
+	if !existed && !copied {
+		// Before the database: if creating it fails half-way (a full disk), the next start still knows that nobody
+		// chose. If this fails too, recordingsNeverUsed tells.
+		if err := recordings.NewFileMirror(mirrorPath, true).SetModes(nil); err != nil {
+			l.Infof("writing an empty %s: %v", mirrorPath, err)
+		}
+	}
+	db, err := open(f)
+	if err != nil {
+		neverUsed := !existed || recordingsNeverUsed(f.path)
+		if r.RecordingModes == nil {
+			r.RecordingModes = recordings.NewFileMirror(mirrorPath, neverUsed)
+		}
+		l.Errorf("RECORDINGS ARE UNAVAILABLE: %v. The server runs without them: nothing is recorded or replayed, and "+
+			"terminals of organizations that require recording are refused. Restore or move away %s and restart.", err, f.path)
+		r.Recordings = recordings.NewUnavailableStore(err)
+		return
+	}
+	if r.RecordingModes == nil {
+		r.RecordingModes = recordings.NewFileMirror(mirrorPath, !existed)
+	}
+	r.Recordings = recordings.NewSQLiteStore(db)
+	s.shutdown = append(s.shutdown, db.Close)
+}
+
+// recordingsNeverUsed is true if the recordings.db at path is empty, or a database that never got its settings table:
+// its creation failed before any organization could choose a mode. One that can't be read is not.
+func recordingsNeverUsed(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if info.Size() == 0 {
+		return true
+	}
+	db, err := sqlx.Open("sqlite3", "file:"+path+"?mode=ro")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var tables int
+	if err := db.Get(&tables, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'recording_settings'"); err != nil {
+		return false
+	}
+	return tables == 0
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off

@@ -32,9 +32,16 @@ type AppTokenClaims struct {
 	// AMR is how the session signed in (RFC 8176 style): ["oidc"] for an OpenID Connect sign-in. Password
 	// sessions (and tokens issued before it was added) have none.
 	AMR []string `json:"amr,omitempty"`
+	// IDP is the id of the sign-in provider ([oidc]) of an OpenID Connect session. Sessions issued before several
+	// providers existed have none: they signed in through the first provider.
+	IDP string `json:"idp,omitempty"`
 	// SignedInAt is when the user signed in, in Unix milliseconds: a session that is made of another one has that of
 	// it. Tokens issued before it was added have none.
 	SignedInAt int64 `json:"sia,omitempty"`
+	// Web: the session signed in on the website (with a password, 2FA or OpenID Connect), or was made of one that did
+	// (another organization). procy login sessions, and tokens issued before it was added, don't. Only Web sessions
+	// may decide access requests.
+	Web bool `json:"web,omitempty"`
 	jwt.StandardClaims
 }
 
@@ -47,6 +54,30 @@ type authMethodKey struct{}
 // created without it is a password session.
 func WithAuthMethod(ctx context.Context, method string) context.Context {
 	return context.WithValue(ctx, authMethodKey{}, method)
+}
+
+type authProviderKey struct{}
+
+// WithAuthProvider returns ctx carrying the sign-in provider of the OpenID Connect session about to be created.
+func WithAuthProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, authProviderKey{}, provider)
+}
+
+type laterFormKey struct{}
+
+// WithLaterForm returns ctx for a session whose token older servers must refuse: it is signed with HS384, which
+// servers before several sign-in providers don't accept (they take HS256 only). A session of a provider other than
+// the first gets it, so that a node of the previous release, during an upgrade or after a rollback, never takes it
+// for a session of its only provider.
+func WithLaterForm(ctx context.Context) context.Context {
+	return context.WithValue(ctx, laterFormKey{}, true)
+}
+
+type webKey struct{}
+
+// WithWeb returns ctx for a session about to be created by a sign-in on the website, or out of one (AppTokenClaims.Web).
+func WithWeb(ctx context.Context) context.Context {
+	return context.WithValue(ctx, webKey{}, true)
 }
 
 type signedInAtKey struct{}
@@ -164,8 +195,16 @@ func CreateAuthToken(
 	}
 	if m, _ := ctx.Value(authMethodKey{}).(string); m != "" {
 		claims.AMR = []string{m}
+		if m == AuthMethodOIDC {
+			claims.IDP, _ = ctx.Value(authProviderKey{}).(string)
+		}
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	claims.Web, _ = ctx.Value(webKey{}).(bool)
+	method := jwt.SigningMethod(jwt.SigningMethodHS256)
+	if later, _ := ctx.Value(laterFormKey{}).(bool); later {
+		method = jwt.SigningMethodHS384
+	}
+	token := jwt.NewWithClaims(method, claims)
 	tokenStr, err := token.SignedString([]byte(JWTSecret))
 	if err != nil {
 		return "", err
@@ -228,7 +267,7 @@ func ParseToken(tokenStr string, JWTSecret string) (tokCtx *TokenContext, err er
 	appClaims := &AppTokenClaims{}
 	bearerToken, err := jwt.ParseWithClaims(tokenStr, appClaims, func(_ *jwt.Token) (i interface{}, err error) {
 		return []byte(JWTSecret), nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()})) // only HS256 tokens are issued
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg(), jwt.SigningMethodHS384.Alg()})) // see WithLaterForm
 	if err != nil {
 		// do not return error since it should respond with 401 instead of 500, just log it
 		return nil, err

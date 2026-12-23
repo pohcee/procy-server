@@ -15,6 +15,8 @@ const (
 	PermissionMonitoring = "monitoring"
 	PermissionUploads    = "uploads"
 	PermissionsAuditLog  = "auditlog"
+	// PermissionRecordings lists and replays the recordings of terminal sessions.
+	PermissionRecordings = "recordings"
 
 	// PermissionScripts is deprecated: it is merged into PermissionCommands.
 	// Stored groups may still carry it, so it is honored when read.
@@ -29,6 +31,7 @@ var AllPermissions = []string{
 	PermissionMonitoring,
 	PermissionUploads,
 	PermissionsAuditLog,
+	PermissionRecordings,
 }
 
 type Permissions struct {

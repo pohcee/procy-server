@@ -26,7 +26,7 @@ import (
 const (
 	testPersonKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 	testDeviceKey = "SHA256:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-	marker        = "PATIENT^MARKER"
+	marker        = "INVOICE-MARKER"
 )
 
 // openedChannel is what a fake device saw of one channel.

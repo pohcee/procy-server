@@ -99,8 +99,13 @@ If you didn't ask for this, ignore this email.
 
 func readyMail(base, org, orgID, method string) mail {
 	how := "with this email address and the password you chose"
-	if method == MethodGoogle {
+	switch method {
+	case MethodGoogle:
 		how = `with "Sign in with Google", using the Google account of this address`
+	case MethodMicrosoft:
+		how = `with "Sign in with Microsoft", using the work or school account of this address`
+	case MethodOIDC:
+		how = "with your single sign-on, using the account of this address"
 	}
 	return mail{
 		subject: "Your organization " + org + " is ready",
@@ -136,8 +141,13 @@ func notifyMail(base string, r *Signup, freeMail bool) mail {
 		mx = map[bool]string{true: "yes", false: "NO"}[*r.MXFound]
 	}
 	proven := "the emailed link"
-	if r.Method == MethodGoogle {
+	switch r.Method {
+	case MethodGoogle:
 		proven = "Google sign-in"
+	case MethodMicrosoft:
+		proven = "Microsoft sign-in (the tenant verified the domain)"
+	case MethodOIDC:
+		proven = "single sign-on"
 	}
 	kind := ""
 	if freeMail {

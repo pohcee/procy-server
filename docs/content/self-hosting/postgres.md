@@ -9,7 +9,7 @@ aliases:
 
 Keep a self-hosted server's data in Postgres instead of SQLite, and run several servers (*nodes*) on one shared
 database. This is what [procy.sh](https://procy.sh) runs on. You need it for
-[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [Google-only sign-in
+[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [single sign-on
 policies](/docs/self-hosting/oidc/), [usage and billing](/docs/self-hosting/payment-provider/) and clustering. A
 single server for one team doesn't need any of it: without a `[storage]` section the server keeps using its SQLite
 files.
@@ -123,6 +123,48 @@ role needs rights on the functions that came with them in 0.33, which the same `
 them a device process starts, serves no tunnels between devices and says so once in its log. While some nodes still run an
 older release, or have them turned off, these tunnels don't work for the devices connected to those nodes. Everything else
 does.
+
+[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's rights on
+`device_access_policies(text)` and `device_access_gating(text, text, text[])`, which the same `rportd migrate` command
+grants: device processes read through them which devices need approval, to refuse public ports to them, and record which
+client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
+requests on.
+
+### Going back from 0.35 to 0.34
+
+Do these steps in this order:
+
+1. Turn access requests off for every client group: delete every access request policy, in the web UI or with
+   `DELETE /api/v1/access-requests/policies/{group_id}`. 0.34 doesn't check approvals, and the policies are not kept
+   for going forward again.
+2. If `[oidc]` lists several providers, put the single-provider configuration back first, as described in
+   [rolling back a cluster](/docs/self-hosting/oidc/#upgrading-and-rolling-back-a-cluster).
+3. Take away the device role's rights on the functions that came with access requests, as the owner of the functions
+   or a superuser, before the first node goes back. Put the name of your device role in place of `procy_device`:
+
+   ```sql
+   REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM procy_device;
+   REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM procy_device;
+   ```
+
+4. Install 0.34 on each node, one right after another.
+
+A device process of 0.35.0 leaves the SQLite files in its data directory as 0.34 can open them. One of 0.35.0-rc.1
+migrated `api_sessions.db`, and 0.34 then stops at startup with `failed to open …/api_sessions.db: failed to migrate DB
+to the latest version: file does not exist`. On such nodes, before 0.34 starts, run with 0.35 still installed:
+
+```shell
+rportd migrate -c /etc/rport/rportd.conf --back-to 0.34
+```
+
+It changes only the SQLite files in the data directory, not Postgres. A device process keeps no sessions in that
+file, so deleting `api_sessions.db` and its `-wal` and `-shm` files works too.
+
+To go forward again, run `rportd migrate` with `--grant-device-to` before you start 0.35, and update the nodes right
+after one another: from the moment it has run, a device process of 0.34 that restarts refuses to start until its node
+runs 0.35. Set the access request policies again.
+
+On SQLite, see [going back from 0.35 to 0.34](/docs/self-hosting/quick-start/#going-back-from-035-to-034).
 
 ### Going back from 0.34 to 0.33
 
@@ -422,7 +464,7 @@ These need Postgres and have their own pages:
   organizations, device limits and self-service signup.
 * [Usage, plans and payments](/docs/self-hosting/payment-provider/): metering, billing plans, transfer limits and
   Stripe.
-* [Sign in with Google](/docs/self-hosting/oidc/): required for platform operators.
+* [Sign in with Google or Microsoft](/docs/self-hosting/oidc/): required for platform operators.
 
 ## Developing
 

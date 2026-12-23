@@ -62,9 +62,10 @@ func (al *APIListener) handleGetMe(w http.ResponseWriter, req *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
-	me.SignIn, me.OIDCLinked = details[user.Username].SignIn, details[user.Username].OIDCLinked
+	me.SignIn, me.OIDCLinked, me.OIDCProviders = details[user.Username].SignIn, details[user.Username].OIDCLinked, details[user.Username].OIDCProviders
 	if al.oidcLogin != nil {
 		me.AuthMethod = sessionAuthMethod(req, al.config.API.JWTSecret)
+		me.AuthProvider = al.sessionAuthProvider(req)
 	}
 	response := api.NewSuccessPayload(me)
 	al.writeJSONResponse(w, http.StatusOK, response)
@@ -433,7 +434,7 @@ func (al *APIListener) handleDeleteToken(w http.ResponseWriter, req *http.Reques
 	al.auditLog.Entry(tokenAuditApplication(req), auditlog.ActionDelete).
 		WithHTTPRequest(req).
 		WithID(user.Username).
-		WithRequest(req).
+		WithRequest(map[string]string{"prefix": prefix}).
 		Save()
 
 	al.Debugf("APIToken [%s] is deleted for user [%s].", prefix, user.Username)

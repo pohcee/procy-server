@@ -7,13 +7,15 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/signup"
 	chshare "github.com/pohcee/procy-server/share"
 )
 
-// Signup with Google ([signup] and [oidc]; operator console design, Part 3): the Google account's verified email
-// replaces the emailed link. GET /oidc/signup?organization=… starts an ordinary OIDC sign-in whose return_to is
+// Signup with Google, Microsoft or another provider ([signup] and [oidc]; operator console design, Part 3): the
+// account's email, verified by the provider, replaces the emailed link. GET /oidc/signup?provider=…&organization=…
+// starts an ordinary OIDC sign-in whose return_to is
 // oidcSignupReturn with the organization's name; the callback, seeing it, hands the verified email to the signup
 // service instead of signing in (no account is created before an operator approves) and sends the browser to the
 // web UI's oidcSignupUIPath with the outcome in the fragment.
@@ -21,11 +23,11 @@ import (
 const (
 	// oidcSignupReturn marks a pending sign-in as a signup; the organization name follows, query-escaped.
 	oidcSignupReturn = "/auth/signup/google?organization="
-	// oidcSignupUIPath is the page of the web UI a signup with Google ends on.
+	// oidcSignupUIPath is the page of the web UI a signup through a provider ends on (named after the first one).
 	oidcSignupUIPath = "/auth/signup/google"
 )
 
-// Reasons a signup with Google ends with (#error=…), besides the sign-in's own.
+// Reasons a signup through a provider ends with (#error=…), besides the sign-in's own.
 const (
 	oidcErrAccountExists = "account_exists"
 	oidcErrRateLimited   = "rate_limited"
@@ -33,11 +35,19 @@ const (
 	oidcErrDomainRefused = "domain_refused"
 )
 
-// oidcSignupTarget marks a request whose outcome goes to the signup page (oidcRedirect).
-type oidcSignupTarget struct{}
+// oidcSignupTarget marks a request whose outcome goes to the signup page (oidcRedirect); oidcSignupOrg carries the
+// organization name the person entered, which every outcome hands back.
+type (
+	oidcSignupTarget struct{}
+	oidcSignupOrg    struct{}
+)
 
-func withOIDCSignupTarget(req *http.Request) *http.Request {
-	return req.WithContext(context.WithValue(req.Context(), oidcSignupTarget{}, true))
+func withOIDCSignupTarget(req *http.Request, org string) *http.Request {
+	ctx := context.WithValue(req.Context(), oidcSignupTarget{}, true)
+	if org != "" {
+		ctx = context.WithValue(ctx, oidcSignupOrg{}, org)
+	}
+	return req.WithContext(ctx)
 }
 
 // oidcUIURL is the page of the web UI the outcome of req goes to: the sign-in callback page, or the signup page.
@@ -61,28 +71,47 @@ func signupOrganization(returnTo string) (string, bool) {
 	return org, true
 }
 
-// handleOIDCSignup handles GET /oidc/signup?organization=…: it starts a signup with Google.
+// handleOIDCSignup handles GET /oidc/signup?provider=…&organization=…: it starts a signup through the provider
+// (without provider, the first one).
 func (al *APIListener) handleOIDCSignup(w http.ResponseWriter, req *http.Request) {
-	req = withOIDCSignupTarget(req)
+	req = withOIDCSignupTarget(req, "")
 	org, err := signup.CheckOrganizationName(req.URL.Query().Get("organization"))
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")
 		al.oidcRedirect(w, req, url.Values{"error": {oidcErrInvalid}, "error_description": {"Enter the name of your organization (1 to 100 characters, no control characters)."}})
 		return
 	}
-	al.startOIDC(w, req, oidcSignupReturn+url.QueryEscape(org))
+	al.startOIDC(w, withOIDCSignupTarget(req, org), oidcSignupReturn+url.QueryEscape(org))
 }
 
-// oidcSignupFinish hands the verified identity of a signup's sign-in to the signup service.
-func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request, id *oidc.Identity, org string) {
-	if !id.Linkable {
+// signupMethod is how a signup through the provider proved its email (the signup queue shows it).
+func signupMethod(p chconfig.OIDCProvider) string {
+	switch p.Type {
+	case chconfig.OIDCTypeGoogle:
+		return signup.MethodGoogle
+	case chconfig.OIDCTypeMicrosoft:
+		return signup.MethodMicrosoft
+	}
+	return signup.MethodOIDC
+}
+
+// oidcSignupFinish hands the identity of a signup's sign-in, whose email the provider vouched for or a code
+// confirmed, to the signup service: a Microsoft signup is a Google signup with, at most, that code.
+func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request, p *oidc.Provider, id *oidc.Identity, org string) {
+	switch {
+	case !id.Linkable && p.Config().Type != chconfig.OIDCTypeGoogle:
+		// not reached: an address that isn't vouched for is confirmed first (oidcVerified)
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), oidcWho(p, id), "not linkable (signup)")
+		return
+	case !id.Linkable:
 		// the account could never sign in with Google (see oidc.LinkableEmail)
 		al.oidcFail(w, req, oidcErrUnmanagedEmail, "Google doesn't manage the address "+id.Email+
 			" of this Google account, so it can't sign in with Google. Sign up with the email form instead, or use a Gmail or Google Workspace account.",
 			id.Email, "not linkable (signup)")
 		return
 	}
-	res, err := al.signup.RequestVerified(req.Context(), id.Email, org, signup.MethodGoogle, chshare.RemoteIP(req))
+	res, err := al.signup.RequestVerified(req.Context(), id.Email, org, signupMethod(p.Config()), chshare.RemoteIP(req),
+		signup.ProviderIdentity{Issuer: id.Issuer, Subject: id.Subject, Group: id.Group, TenantID: id.TenantID, Confirmed: id.Confirmed})
 	switch {
 	case errors.Is(err, signup.ErrAccountExists), errors.Is(err, signup.ErrConflict):
 		al.oidcFail(w, req, oidcErrAccountExists, "There is already an account for "+id.Email+". Sign in instead.", id.Email, "signup: "+err.Error())
@@ -100,7 +129,7 @@ func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request
 		al.oidcFail(w, req, oidcErrServer, "The signup failed. Try again later.", id.Email, "signup: "+err.Error())
 		return
 	}
-	params := url.Values{"status": {res.Status}, "organization_name": {res.OrganizationName}, "email": {res.Username}}
+	params := url.Values{"status": {res.Status}, "organization_name": {res.OrganizationName}, "email": {res.Username}, "provider": {p.ID()}}
 	if res.Organization != "" {
 		params.Set("organization", res.Organization)
 	}

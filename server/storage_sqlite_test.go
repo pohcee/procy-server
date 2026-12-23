@@ -2,17 +2,23 @@ package chserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/db/migration"
+	recordingsmigration "github.com/pohcee/procy-server/db/migration/recordings"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -291,4 +297,176 @@ func TestTunnelActivityDatabase(t *testing.T) {
 	assert.Nil(t, repos.TunnelActivityWriter)
 	assert.Nil(t, repos.PortUseWriter)
 	assert.NoFileExists(t, filepath.Join(off.Server.DataDir, "tunnel_activity.db"))
+}
+
+// A damaged recordings.db stops neither "rportd migrate" nor the server; the other databases are migrated and opened.
+func TestDamagedRecordingsDatabaseDoesntStopTheServer(t *testing.T) {
+	config := storageTestConfig(t)
+	path := filepath.Join(config.Server.DataDir, "recordings.db")
+	require.NoError(t, os.WriteFile(path, []byte("not a database, not a database, not a database"), 0o600))
+
+	require.NoError(t, MigrateSQLite(config, testLog))
+	requireMigrated(t, filepath.Join(config.Server.DataDir, "clients.db"), "clients")
+
+	repos, err := openTestRepositories(t, config, nil, false)
+	require.NoError(t, err)
+	_, ok := repos.Recordings.(recordings.UnavailableStore)
+	assert.True(t, ok, "%T", repos.Recordings)
+	assert.NotNil(t, repos.RecordingModes)
+	assert.NotNil(t, repos.Clients)
+}
+
+// openRecordingsIn runs openRecordings for a recordings.db in dir with open, and returns the mode of the default
+// organization as a server would see it then.
+func openRecordingsIn(t *testing.T, dir string, open func(sqliteFile) (*sqlx.DB, error)) (recordings.Mode, error) {
+	t.Helper()
+	st := &sqliteStorage{}
+	t.Cleanup(func() {
+		for _, f := range st.shutdown {
+			_ = f()
+		}
+	})
+	var r Repositories
+	f := sqliteFile{path: filepath.Join(dir, "recordings.db"), migrations: recordingsmigration.FS}
+	st.openRecordings(f, &r, open, testLog)
+	svc := recordings.NewService(r.Recordings, nil, recordings.Options{Mirror: r.RecordingModes})
+	return svc.Check(storageTestCtx())
+}
+
+// failsLeaving is an open that fails as on a full disk, leaving content (nil: nothing) behind.
+func failsLeaving(content []byte) func(sqliteFile) (*sqlx.DB, error) {
+	return func(f sqliteFile) (*sqlx.DB, error) {
+		if content != nil {
+			if err := os.WriteFile(f.path, content, 0o600); err != nil {
+				return nil, err
+			}
+		}
+		return nil, errors.New("database or disk is full")
+	}
+}
+
+// A recordings.db whose creation failed on the first start doesn't make the next start refuse every terminal.
+func TestRecordingsCreationThatFailedIsNeverUsed(t *testing.T) {
+	dir := t.TempDir()
+	mode, err := openRecordingsIn(t, dir, failsLeaving([]byte{}))
+	require.NoError(t, err)
+	assert.Equal(t, recordings.Off, mode)
+	assert.FileExists(t, filepath.Join(dir, "recording-modes.json"), "an empty copy is written before the database")
+
+	mode, err = openRecordingsIn(t, dir, failsLeaving(nil))
+	require.NoError(t, err, "the second start: the file is there, and so is the empty copy")
+	assert.Equal(t, recordings.Off, mode)
+}
+
+// Without the copy either (the disk was full for it too), a recordings.db that is empty or never got its settings
+// table was never used; one that was used, or can't be read, still refuses.
+func TestRecordingsNeverUsedWithoutACopy(t *testing.T) {
+	schemaOnly := func(t *testing.T, path string) {
+		db, err := sqlite.Open(path, sqlite.DataSourceOptions{})
+		require.NoError(t, err)
+		db.MustExec("CREATE TABLE schema_migrations (version uint64, dirty bool)")
+		require.NoError(t, db.Close())
+	}
+	used := func(t *testing.T, path string) {
+		db, err := sqlite.New(path, recordingsmigration.FS, sqlite.DataSourceOptions{})
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+	}
+	for _, c := range []struct {
+		name    string
+		make    func(t *testing.T, path string)
+		refused bool
+	}{
+		{name: "empty file", make: func(t *testing.T, path string) { require.NoError(t, os.WriteFile(path, nil, 0o600)) }},
+		{name: "no settings table", make: schemaOnly},
+		{name: "used, now failing", make: used, refused: true},
+		{name: "damaged", make: func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("not a database ", 500)), 0o600))
+		}, refused: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c.make(t, filepath.Join(dir, "recordings.db"))
+			mode, err := openRecordingsIn(t, dir, failsLeaving(nil))
+			if c.refused {
+				assert.Equal(t, recordings.Required, mode)
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, recordings.Off, mode)
+		})
+	}
+}
+
+// A server that upgrades with a data directory it can't write to opens terminals as before.
+func TestRecordingsInAReadOnlyDataDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anyway")
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	mode, err := openRecordingsIn(t, dir, func(f sqliteFile) (*sqlx.DB, error) { return openSQLiteFile(f, false) })
+	require.NoError(t, err)
+	assert.Equal(t, recordings.Off, mode)
+	assert.NoFileExists(t, filepath.Join(dir, "recordings.db"))
+}
+
+// A device process ([storage] role = "device") runs no browser terminals, so it records nothing: it neither creates
+// recordings.db nor the copy of the modes, not at startup and not with rportd migrate.
+func TestDeviceProcessHasNoRecordings(t *testing.T) {
+	config := storageTestConfig(t)
+	config.Storage.Role = chconfig.StorageRoleDevice
+	dir := config.Server.DataDir
+
+	require.NoError(t, MigrateSQLite(config, testLog))
+	repos, err := openTestRepositories(t, config, nil, false)
+	require.NoError(t, err)
+
+	assert.Nil(t, repos.Recordings)
+	assert.Nil(t, repos.RecordingModes)
+	assert.NoFileExists(t, filepath.Join(dir, "recordings.db"))
+	assert.NoFileExists(t, filepath.Join(dir, recordingModesFile))
+	assert.FileExists(t, filepath.Join(dir, "clients.db"), "the rest is as before")
+}
+
+func TestMigrateSQLiteBackTo(t *testing.T) {
+	config := storageTestConfig(t)
+	config.API.AuditLog.Enable = true
+	config.Server.TunnelActivity = true
+	dir := config.Server.DataDir
+	require.NoError(t, MigrateSQLite(config, testLog))
+	require.NoError(t, os.Remove(filepath.Join(dir, "jobs.db")))
+
+	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
+
+	version := func(file string) int {
+		db, err := sqlite.Open(filepath.Join(dir, file), sqlite.DataSourceOptions{})
+		require.NoError(t, err)
+		defer db.Close()
+		v, err := schemaVersion(db)
+		require.NoError(t, err)
+		return v
+	}
+	assert.Equal(t, 6, version("api_sessions.db"))
+	assert.Equal(t, 9, version("clients.db"))
+	assert.Equal(t, 1, version("recordings.db"), "0.34 doesn't open recordings.db: kept for going forward again")
+	assert.NoFileExists(t, filepath.Join(dir, "jobs.db"), "going back creates nothing")
+	requireMigrated(t, filepath.Join(dir, "library.db"), "library")
+
+	// twice does no harm; going forward migrates up again
+	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
+	require.NoError(t, MigrateSQLite(config, testLog))
+	for file, set := range fixedSQLiteFiles {
+		requireMigrated(t, filepath.Join(dir, file), set)
+	}
+}
+
+func TestMigrateSQLiteBackToUnknownRelease(t *testing.T) {
+	config := storageTestConfig(t)
+	require.NoError(t, MigrateSQLite(config, testLog))
+	err := MigrateSQLiteBack(config, "0.20", testLog)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "0.34")
 }

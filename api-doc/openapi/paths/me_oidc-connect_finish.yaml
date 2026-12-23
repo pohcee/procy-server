@@ -1,0 +1,37 @@
+post:
+  tags:
+    - Profile & Info
+  summary: Finish connecting another sign-in provider
+  description: >-
+    With `[oidc]` enabled only. Takes the one-time `connect` code of the fragment (5 minutes), only from the
+    website session and the browser (its cookie) that started the connection, and pins the provider identity to the
+    login. The web UI calls it only after the person saw the account (`POST /me/oidc-connect/pending`) and clicked
+    Connect.
+  operationId: MeOIDCConnectFinishPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+  responses:
+    '200':
+      description: The connected identity
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/OIDCIdentity.yaml
+    '403':
+      description: '`connect_mismatch` (another session, account or browser) or `reauth_required` (not a website session)'
+    '404':
+      description: '`unknown_provider`, or OIDC sign-in is not enabled'
+    '409':
+      description: '`account_mismatch`: the provider account is pinned to another login'
+    '410':
+      description: '`connect_expired`'

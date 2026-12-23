@@ -13,6 +13,10 @@ func TestApprovalMails(t *testing.T) {
 	m = readyMail("https://ui.example", "Acme", "acme-x1", MethodGoogle)
 	assert.Contains(t, m.body, "Sign in with Google")
 	assert.NotContains(t, m.body, "password")
+	m = readyMail("https://ui.example", "Acme", "acme-x1", MethodMicrosoft)
+	assert.Contains(t, m.body, "Sign in with Microsoft")
+	assert.NotContains(t, m.body, "password")
+	assert.Contains(t, readyMail("https://ui.example", "Acme", "acme-x1", MethodOIDC).body, "single sign-on")
 
 	assert.NotContains(t, deniedMail("Acme", " ").body, "reason")
 	assert.Contains(t, deniedMail("Acme", "duplicate").body, "The reason given: duplicate")
@@ -23,6 +27,8 @@ func TestApprovalMails(t *testing.T) {
 	assert.Contains(t, n.body, "Mail server:  NO")
 	assert.Contains(t, n.body, "Google sign-in")
 	assert.Contains(t, n.body, "https://ui.example/operator/signups\n")
+	n = notifyMail("https://ui.example", &Signup{OrgName: "Acme", Method: MethodMicrosoft}, false)
+	assert.Contains(t, n.body, "Microsoft sign-in (the tenant verified the domain)")
 	assert.Contains(t, notifyMail("https://ui.example", &Signup{Domain: "gmail.com"}, true).body, "gmail.com (free mail)")
 	assert.Contains(t, notifyMail("https://ui.example", &Signup{}, false).body, "not checked")
 }

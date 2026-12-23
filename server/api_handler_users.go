@@ -11,6 +11,7 @@ import (
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	extperm "github.com/pohcee/procy-server/plus/capabilities/extendedpermission"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
@@ -39,8 +40,19 @@ type UserPayload struct {
 	SignIn *oidc.Method `json:"sign_in,omitempty"`
 	// OIDCLinked: an OIDC identity is pinned to the account; set with [oidc] enabled.
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
+	// OIDCProviders are the ids of the providers linked to the account; set with several providers in [oidc].
+	OIDCProviders []string `json:"oidc_providers,omitempty"`
+	// Operator marks a member who is a platform operator of the server (GET /users on a server with operators).
+	Operator bool `json:"operator,omitempty"`
+	// AddedByOperator marks a member whom the operator API added (GET /users on a server with operators).
+	AddedByOperator bool `json:"added_by_operator,omitempty"`
+	// OperatorNotice: with operator or added_by_operator, a notice about the member went to the organization's other
+	// administrators (not for a new organization's first administrator, nor a member from before the notices).
+	OperatorNotice bool `json:"operator_notice,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
+	// AuthProvider is the id of the sign-in provider of an "oidc" session (GET /me only).
+	AuthProvider string `json:"auth_provider,omitempty"`
 }
 
 type EffectiveExtendedPermissions struct {
@@ -64,15 +76,20 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
+	marks := al.operatorMarks(req.Context(), names)
 
 	usersToSend := make([]UserPayload, 0, len(usrs))
 	for _, user := range usrs {
 		payload := UserPayload{
-			Username:    user.Username,
-			Groups:      user.Groups,
-			TwoFASendTo: user.TwoFASendTo,
-			SignIn:      details[user.Username].SignIn,
-			OIDCLinked:  details[user.Username].OIDCLinked,
+			Username:        user.Username,
+			Groups:          user.Groups,
+			TwoFASendTo:     user.TwoFASendTo,
+			SignIn:          details[user.Username].SignIn,
+			OIDCLinked:      details[user.Username].OIDCLinked,
+			OIDCProviders:   details[user.Username].OIDCProviders,
+			Operator:        marks[user.Username].Operator,
+			AddedByOperator: marks[user.Username].AddedByOperator,
+			OperatorNotice:  marks[user.Username].Told,
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired
@@ -139,6 +156,8 @@ func (al *APIListener) handleChangeUser(w http.ResponseWriter, req *http.Request
 	}
 	if userIDExists && user.Username != "" && user.Username != userID {
 		al.unlinkStandalone(req.Context(), userID)
+		// renamed: a new user of the old name mustn't have their approvals
+		al.endAccessRequestsFor(req.Context(), accessrequests.Filter{RequestedBy: userID})
 	}
 	if method != "" {
 		name := userID
@@ -233,6 +252,8 @@ func (al *APIListener) handleDeleteUser(w http.ResponseWriter, req *http.Request
 	}
 
 	al.unlinkStandalone(req.Context(), userID)
+	// a new user of the same name mustn't have their approvals
+	al.endAccessRequestsFor(req.Context(), accessrequests.Filter{RequestedBy: userID})
 
 	// A deleted user must not keep access through existing sessions or API tokens.
 	if err := al.revokeUserAccess(req.Context(), userID); err != nil {
@@ -422,7 +443,7 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 		if m == oidc.MethodOIDC && !create && al.isCurrentUser(ctx, in.target) &&
 			in.authMethod != bearer.AuthMethodOIDC {
 			return "", false, errors2.APIError{HTTPStatus: http.StatusConflict,
-				Message: "sign in with Google before turning password sign-in off for yourself"}
+				Message: "sign in with " + al.oidcNames() + " before turning password sign-in off for yourself"}
 		}
 		method = m
 	}
@@ -467,7 +488,8 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 	if passwordless && !users.IsEmailLogin(in.Username) {
 		// OIDC sign-in finds the account by its email address: any other login could never sign in
 		return "", false, errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: fmt.Sprintf(
-			"%q would sign in with Google only, which finds the account by its email address: use the email address as the username (or make it a service account)", in.Username)}
+			"%q would sign in with %s only, which finds the account by its email address: use the email address as the username (or make it a service account)",
+			in.Username, al.oidcNames())}
 	}
 	return method, passwordless, nil
 }
@@ -478,7 +500,7 @@ func (al *APIListener) unlinkStandalone(ctx context.Context, username string) {
 	if al.oidcLogin == nil || al.memberships != nil {
 		return
 	}
-	if err := al.oidcLogin.store.Unlink(ctx, username); err != nil {
+	if err := al.oidcLogin.store.Unlink(ctx, username, ""); err != nil {
 		al.Errorf("oidc: unlink %q: %v", username, err)
 	}
 }

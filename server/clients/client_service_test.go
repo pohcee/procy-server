@@ -499,7 +499,7 @@ func TestCheckClientsAccess(t *testing.T) {
 			clientService := NewClientService(nil, nil, NewClientRepository(allClients, nil, testLog), testLog, nil)
 
 			// when
-			gotErr := clientService.CheckClientsAccess(tc.clients, tc.user, clientGroups)
+			gotErr := clientService.CheckClientsAccess(context.Background(), tc.clients, tc.user, clientGroups)
 
 			// then
 			if len(tc.wantClientIDsWithNoAccess) > 0 {

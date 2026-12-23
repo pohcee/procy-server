@@ -1,0 +1,54 @@
+type: object
+properties:
+  mode:
+    type: string
+    enum: ['off', 'on', required]
+    description: >-
+      `on`: record when possible; a session that can't be recorded goes on and the person is told. `required`: a
+      session that can't be recorded doesn't start, and one whose recording fails ends.
+  retention_days:
+    type: integer
+  effective_retention_days:
+    type: integer
+    description: >-
+      How long recordings are kept now. After a shortening, recordings are kept as long as before until
+      `retention_shortened_until` (7 days).
+  retention_shortened_until:
+    type: string
+    format: date-time
+    nullable: true
+  min_retention_days:
+    type: integer
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  max_retention_days:
+    type: integer
+  max_session_bytes:
+    type: integer
+  max_session_output_bytes:
+    type: integer
+    description: The most output of one session that is recorded, before compression.
+  max_organization_bytes:
+    type: integer
+  used_bytes:
+    type: integer
+    description: Stored bytes of all recordings, with half a kilobyte per chunk for its row.
+  vault:
+    type: string
+    enum: [unlocked, locked, not_set_up]
+    description: Recordings are made and replayed only while the vault is unlocked.
+  server_records:
+    type: boolean
+    description: False on a server where recording is disabled, or where its recordings database can't be opened; it refuses the terminals of organizations that require it.
+  problem:
+    type: string
+    description: Set when the server can't open its recordings database. It runs without recordings then; recordings can't be listed, replayed or changed, and the settings can't be changed (503 recordings_unavailable).
+  mode_copy_problem:
+    type: string
+    description: Set when the server can't write the copy of the recording modes next to its recordings database (it tries again every minute). Recording works; if that database were lost now, an older copy would decide which terminals are refused.
+  mode_unknown:
+    type: boolean
+    description: With a problem, the organization's mode can't be known either. Its terminals are refused as if recording were required, and mode says required.

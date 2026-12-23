@@ -60,6 +60,7 @@ func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capab
 	c := al.statusCapabilities()
 	c.RemoteDesktop = al.guacd != nil && al.guacd.Available(req.Context())
 	c.SSHKeys = c.SSHKeys && !al.inSystemTenant(req.Context())
+	c.SessionRecording = c.SessionRecording && !al.inSystemTenant(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
 	return c
 }
@@ -84,6 +85,11 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.SSHKeys = al.sshKeys != nil
 	c.SessionFiles = al.remoteSessions != nil
 	c.Drives = al.remoteSessions != nil && !al.config.Drives.Disabled
+	// also where this server doesn't record, or can't: the settings say so (server_records, problem), an administrator
+	// can still change them, and recordings made before are replayed
+	c.SessionRecording = al.recordings != nil
+	c.AccessRequests = al.accessRequests != nil
+	c.OIDCIdentities = al.oidcLogin != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

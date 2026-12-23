@@ -229,7 +229,9 @@ type SMTPConfig struct {
 	AuthUsername string `mapstructure:"auth_username"`
 	AuthPassword string `mapstructure:"auth_password"`
 	SenderEmail  string `mapstructure:"sender_email"`
-	Secure       bool   `mapstructure:"secure"`
+	// ReplyTo is where answers to the emails go; "" for SenderEmail
+	ReplyTo string `mapstructure:"reply_to"`
+	Secure  bool   `mapstructure:"secure"`
 }
 
 func (c *SMTPConfig) Validate() error {
@@ -243,6 +245,11 @@ func (c *SMTPConfig) Validate() error {
 
 	if err := email.Validate(c.SenderEmail); err != nil {
 		return fmt.Errorf("invalid smtp.sender_email: %v", err)
+	}
+	if c.ReplyTo != "" {
+		if err := email.Validate(c.ReplyTo); err != nil {
+			return fmt.Errorf("invalid smtp.reply_to: %v", err)
+		}
 	}
 
 	// Greet with the sender's domain, as the mailer does (rmailer WithHELO): relays such as Google's refuse the Go
@@ -387,6 +394,7 @@ type Config struct {
 	Connect       ConnectConfig        `mapstructure:"connect"`
 	PublicPorts   PublicPortsConfig    `mapstructure:"public_ports"`
 	Doors         DoorsConfig          `mapstructure:"doors"`
+	Recordings    RecordingsConfig     `mapstructure:"recordings"`
 }
 
 var (
@@ -452,6 +460,9 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 		return err
 	}
 	if err := c.PublicPorts.validate(); err != nil {
+		return err
+	}
+	if err := c.Recordings.validate(); err != nil {
 		return err
 	}
 	if err := c.validateDoors(mLog); err != nil {

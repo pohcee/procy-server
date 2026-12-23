@@ -466,6 +466,53 @@ func TestTimeLimits(t *testing.T) {
 	})
 }
 
+// An approved access request ends the session at its end time, not at the next check.
+func TestApprovalEndsTheSessionOnTime(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		ends := time.Now().Add(95 * time.Second)
+		s.backend.setEnds(ends)
+		p := s.connect(timedBackend{s.backend})
+		go p.readLoop()
+		p.send(openFrame())
+		p.expect("ready")
+		p.typed("x\r")
+		p.expectExit(ReasonAccessEnded)
+		assert.WithinDuration(t, ends, time.Now(), time.Second, "at the end time, not at a 30 s tick")
+		s.backend.emu.Lock()
+		defer s.backend.emu.Unlock()
+		require.NotEmpty(t, s.backend.targets)
+		assert.Equal(t, s.endings()[0].info.Target, s.backend.targets[0], "asked for the session's target")
+	})
+	run(t, Options{}, func(s *setup) { // an approval extended meanwhile: a timer that fires early asks again
+		s.backend.setEnds(time.Now().Add(10 * time.Second))
+		p := s.connect(timedBackend{s.backend})
+		go p.readLoop()
+		p.send(openFrame())
+		p.expect("ready")
+		s.backend.setEnds(time.Now().Add(100 * time.Second))
+		time.Sleep(20 * time.Second)
+		p.typed("y\r")
+		p.expectOutput("y")
+		p.expectExit(ReasonAccessEnded)
+	})
+}
+
+// Past the end time of the approval it relies on, a check that fails ends the session: no retries.
+func TestApprovalEndedAndCheckFails(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		ends := time.Now().Add(20 * time.Second)
+		s.backend.setEnds(ends)
+		p := s.connect(timedBackend{s.backend})
+		go p.readLoop()
+		p.send(openFrame())
+		p.expect("ready")
+		time.Sleep(5 * time.Second) // the first check has passed
+		s.backend.setAuthorize(ErrCheckFailed)
+		p.expectExit(ReasonAccessEnded)
+		assert.WithinDuration(t, ends, time.Now(), time.Second, "at the end time, not after the retries")
+	})
+}
+
 func TestLostAccessEndsTheSession(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		p, _ := s.open()

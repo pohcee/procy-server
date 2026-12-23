@@ -72,6 +72,14 @@ type Capabilities struct {
 	// Drives: folders of clients as drives on the computers of users (kinds sftp and smb of the same websocket, and
 	// /api/v1/drives). Reported only when true.
 	Drives bool `json:"drives,omitempty"`
+	// SessionRecording: the recordings API is here (/api/v1/recordings). Whether this server records, or can now, is in
+	// GET /recordings/settings (server_records, problem). Reported only when true.
+	SessionRecording bool `json:"session_recording,omitempty"`
+	// AccessRequests: devices can need an approval first (/api/v1/access-requests). Reported only when true.
+	AccessRequests bool `json:"access_requests,omitempty"`
+	// OIDCIdentities: the sign-in identities linked to a login can be listed and connected (GET /me/oidc-identities).
+	// Reported only when true.
+	OIDCIdentities bool `json:"oidc_identities,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

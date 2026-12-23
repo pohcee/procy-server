@@ -78,3 +78,41 @@ func Handle404(next http.Handler, error404Handler http.Handler) http.HandlerFunc
 		}
 	}
 }
+
+// KeepContentEncoding keeps the Content-Encoding that a middleware set before h, such as the gzip of
+// handlers.CompressHandler, which compresses what h writes whatever h does to the header. http.FileServer removes it
+// from its error answers (404 and the like, since Go 1.23): the browser then got a compressed body that it couldn't read.
+func KeepContentEncoding(h http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		enc := w.Header().Get("Content-Encoding")
+		if enc == "" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(&encodingKeeper{ResponseWriter: w, enc: enc}, r)
+	}
+}
+
+type encodingKeeper struct {
+	http.ResponseWriter
+	enc     string
+	written bool
+}
+
+func (w *encodingKeeper) WriteHeader(status int) {
+	if !w.written {
+		w.written = true
+		w.ResponseWriter.Header().Set("Content-Encoding", w.enc)
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *encodingKeeper) Write(p []byte) (int, error) {
+	if !w.written {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+// Unwrap lets http.ResponseController reach the writer below.
+func (w *encodingKeeper) Unwrap() http.ResponseWriter { return w.ResponseWriter }

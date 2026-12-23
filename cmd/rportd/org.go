@@ -68,7 +68,9 @@ var (
 			"once, that must be changed at the first login; a login that already has an account (a member of other " +
 			"organizations) is invited and becomes an administrator, with its own password, when it accepts. With the ID \"" + string(operator.SystemTenant) + "\" it " +
 			"adds a platform operator. With [oidc] enabled, operators (and administrators of organizations that require " +
-			"OIDC sign-in) get no password at all: they sign in with the OIDC provider (Google) using the email USERNAME.",
+			"OIDC sign-in) get no password at all: they sign in with an OIDC provider of [oidc] (such as Google or Microsoft) using the email USERNAME. " +
+			"The organization's other administrators are emailed about the addition or invitation, and again when an " +
+			"invitation is accepted (with --reason, if given); nothing turns that off.",
 		Example: "rportd org add-admin acme alice@example.com\nrportd org add-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgAddAdmin),
@@ -79,7 +81,8 @@ var (
 		Short: "remove an administrator from an organization (with the ID \"" + string(operator.SystemTenant) + "\": a platform operator)",
 		Long: "Remove an administrator's membership of the organization, with its sessions and API tokens there. The " +
 			"account goes too when this was its last organization. The last administrator of an organization is kept " +
-			"unless --force is given.",
+			"unless --force is given. The removed administrator and the organization's remaining administrators are " +
+			"emailed about it by the API nodes; operators can't turn that off.",
 		Example: "rportd org remove-admin acme alice@example.com\nrportd org remove-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgRemoveAdmin),
@@ -89,6 +92,7 @@ var (
 	orgForce       *bool
 	orgDeviceLimit *string
 	orgTwoFASendTo *string
+	orgAdminReason *string
 	orgJSON        *bool
 )
 
@@ -222,9 +226,12 @@ func runOrgSetLimit(ctx context.Context, w io.Writer, svc operator.Service, by o
 }
 
 func runOrgAddAdmin(ctx context.Context, w io.Writer, svc operator.Service, by operator.Actor, args []string) error {
-	a, err := svc.AddAdmin(ctx, by, args[0], operator.NewAdmin{Username: args[1], TwoFASendTo: *orgTwoFASendTo})
+	a, err := svc.AddAdmin(ctx, by, args[0], operator.NewAdmin{Username: args[1], TwoFASendTo: *orgTwoFASendTo, Reason: *orgAdminReason})
 	if err != nil {
 		return err
+	}
+	if n := a.AccessNotice; n != nil {
+		defer fmt.Fprintf(w, "administrators of %q: %s\n", a.Organization, n.Message)
 	}
 	if a.Pending {
 		fmt.Fprintf(w, "invited %q to %q as an administrator: the login has an account already, and becomes an administrator when it accepts (POST /api/v1/me/invitations/%s)\n",
@@ -232,7 +239,7 @@ func runOrgAddAdmin(ctx context.Context, w io.Writer, svc operator.Service, by o
 		return nil
 	}
 	if a.NoPassword {
-		fmt.Fprintf(w, "added administrator %q to %q without a password: they sign in with the OIDC provider (Google) as %s\n",
+		fmt.Fprintf(w, "added administrator %q to %q without a password: they sign in with single sign-on (an [oidc] provider) as %s\n",
 			a.Username, a.Organization, a.Username)
 		return nil
 	}
@@ -256,6 +263,7 @@ func init() {
 	orgDSN = orgCmd.PersistentFlags().String("dsn", "", "connection URL (schema owner or application role; default [storage] dsn)")
 	orgDeviceLimit = orgAddCmd.Flags().String("device-limit", "", "the most devices the organization may have (default unlimited)")
 	orgTwoFASendTo = orgAddAdminCmd.Flags().String("two-fa-send-to", "", "where 2FA tokens are sent (required when 2FA is on)")
+	orgAdminReason = orgAddAdminCmd.Flags().String("reason", "", "why: shown to the organization's administrators in the email about it (one line, at most 500 characters)")
 	orgJSON = orgListCmd.Flags().Bool("json", false, "print JSON")
 	orgForce = orgRemoveAdminCmd.Flags().Bool("force", false, "remove the last administrator too")
 

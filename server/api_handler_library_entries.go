@@ -344,7 +344,7 @@ func (al *APIListener) handleRunLibraryEntry(w http.ResponseWriter, req *http.Re
 		al.jsonError(w, err)
 		return
 	}
-	if err := al.clientService.CheckClientsAccess(reqBody.OrderedClients, curUser, clientGroups); err != nil {
+	if err := al.clientService.CheckClientsAccess(ctx, reqBody.OrderedClients, curUser, clientGroups); err != nil {
 		al.jsonError(w, err)
 		return
 	}

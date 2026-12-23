@@ -90,6 +90,12 @@ type nodeSettings struct {
 	extra string
 	// logFile gets the node's log at debug level; default: errors only, on the standard output
 	logFile string
+	// opts, when set, changes the node's server options
+	opts func(*chserver.ServerOpts)
+	// dataDir is [server] data_dir; default a fresh temporary directory
+	dataDir string
+	// api is extra [api] settings
+	api string
 }
 
 // nodeConf is the rportd.conf of a Postgres node with the API on apiAddr.
@@ -113,6 +119,9 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
 	if s.apiOff {
 		apiAddr = ""
 	}
+	if s.dataDir == "" {
+		s.dataDir = t.TempDir()
+	}
 	logging := `  log_level = "error"`
 	if s.logFile != "" {
 		logging = fmt.Sprintf("  log_level = \"debug\"\n  log_file = %q", s.logFile)
@@ -127,6 +136,7 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
 [api]
   address = %q
   jwt_secret = %q
+%s
 [storage]
   backend = "postgres"
   dsn = %q
@@ -137,7 +147,7 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
   node_id = %q
 %s
 %s
-`, s.listen, t.TempDir(), s.server, logging, apiAddr, testSecret, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
+`, s.listen, s.dataDir, s.server, logging, apiAddr, testSecret, s.api, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
 }
 
 func localKeyFile(t *testing.T) string {
@@ -186,6 +196,10 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 	if s.role == chconfig.StorageRoleDevice {
 		dsn, s.vault, s.apiOff = d.DeviceURL, "-", true
 	}
+	if s.listen == "" {
+		// known here too: without the API, the wait below dials the client listener
+		s.listen = freeAddr(t)
+	}
 	cfg := loadConfig(t, nodeConf(t, dsn, addr, s))
 	if s.logFile != "" {
 		require.NoError(t, cfg.Logging.LogOutput.Start())
@@ -196,6 +210,9 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 	require.NoError(t, err)
 	opts, closeOpts, err := NodeOpts(runCtx, cfg, db, &chserver.ServerOpts{FilesAPI: files.NewFileSystem()}, io.Discard)
 	require.NoError(t, err)
+	if s.opts != nil {
+		s.opts(opts)
+	}
 	srv, err := chserver.NewServer(runCtx, cfg, opts)
 	require.NoError(t, err)
 	done := make(chan error, 1)
