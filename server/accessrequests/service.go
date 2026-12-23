@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/models"
 )
 
 // Audit log actions of the application "client.access_request".
@@ -349,6 +350,38 @@ func (s *Manager) ApprovedUntil(ctx context.Context, t Target) (time.Time, bool,
 		return time.Time{}, false, err
 	}
 	return s.o.Now().Add(g.Remaining), true, nil
+}
+
+// CheckAttributes refuses a change of a device's tags and labels by someone who isn't an administrator when the
+// device would leave a client group that needs approval: with access to it, approved or not, they could otherwise take
+// it out of the setting. Joining such a group, and changes within, are fine. The caller holds the device's attributes
+// still from this check until it has saved them.
+func (s *Manager) CheckAttributes(ctx context.Context, user clients.User, client *clientdata.Client, groups []*cgroups.ClientGroup, attributes models.Attributes) error {
+	if user.IsAdmin() {
+		return nil
+	}
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
+		return nil
+	}
+	now, err := needing(policies, perr, client, groups)
+	if err != nil {
+		return err
+	}
+	if len(now) == 0 {
+		return nil
+	}
+	after := client.WithAttributes(attributes)
+	kept := make(map[string]bool)
+	for _, p := range requiring(policies, after, groups) {
+		kept[p.GroupID] = true
+	}
+	for _, p := range now {
+		if !kept[p.GroupID] {
+			return forbidden(fmt.Sprintf("With these tags the device would leave the client group %s, which needs an approved access request. Only administrators can do that.", p.GroupID))
+		}
+	}
+	return nil
 }
 
 // device returns a device of the organization, its groups and the organization's policies.

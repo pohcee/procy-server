@@ -27,6 +27,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -350,4 +351,28 @@ func TestAccessPolicyViewForMembers(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"approver_group":"site-approvers"`)
 	assert.Contains(t, w.Body.String(), `"updated_by":"root"`)
+}
+
+// An approved person can't change the tags of a device to take it out of a group that needs approval.
+func TestAttributesCantLeaveApprovalGroup(t *testing.T) {
+	f := newAccessFixture(t)
+	tag := json.RawMessage(`{"or":["plant"]}`)
+	require.NoError(t, f.al.clientGroupProvider.Create(f.ctx, &cgroups.ClientGroup{ID: "tagged",
+		Params: &cgroups.ClientParams{Tag: &tag}, AllowedUserGroups: []string{"vendors"}}))
+	c2, err := f.al.clientService.GetByID(f.ctx, "c2")
+	require.NoError(t, err)
+	c2.SetAttributes(models.Attributes{Tags: []string{"plant", "line-1"}})
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/tagged", `{"max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	f.approve(t, f.ask(t, `{"client_id":"c2","reason":"x","minutes":30}`))
+
+	w = f.do(t, "vendor", http.MethodPut, "/clients/c2/attributes", `{"tags":["line-1"]}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Equal(t, []string{"plant", "line-1"}, c2.GetTags(), "unchanged")
+
+	w = f.do(t, "vendor", http.MethodPut, "/clients/c2/attributes", `{"tags":["plant","line-2"],"labels":{"a":"b"}}`)
+	assert.NotEqual(t, http.StatusForbidden, w.Code, "a change that keeps it in the group: %s", w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/clients/c2/attributes", `{"tags":["line-1"]}`)
+	assert.NotEqual(t, http.StatusForbidden, w.Code, "administrators may: %s", w.Body.String())
 }
