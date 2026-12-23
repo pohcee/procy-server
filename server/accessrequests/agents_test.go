@@ -93,18 +93,18 @@ func TestAgentRunning(t *testing.T) {
 	h.approve(ctxA, t, admin, ended, 0)
 	h.approve(ctxA, t, admin, other, 0)
 	require.NoError(t, h.m.EndForAgent(ctxA, "agent:ops/a1", ended))
-	got, err := h.m.AgentRunning(ctxA, "agent:ops/a1", "c3")
+	got, err := h.m.AgentRunning(ctxA, "agent:ops/a1", "c3", nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, running, got[0].ID)
 	assert.NotEqual(t, pending, got[0].ID)
-	got, err = h.m.AgentRunning(ctxA, "agent:other/a2", "c3")
+	got, err = h.m.AgentRunning(ctxA, "agent:other/a2", "c3", nil)
 	require.NoError(t, err)
 	assert.Empty(t, got, "another agent's")
-	got, err = h.m.AgentRunning(ctxB, "agent:ops/a1", "c3")
+	got, err = h.m.AgentRunning(ctxB, "agent:ops/a1", "c3", nil)
 	require.NoError(t, err)
 	assert.Empty(t, got, "another organization's")
-	got, err = h.m.AgentRunning(ctxA, "vendor@example.com", "c3")
+	got, err = h.m.AgentRunning(ctxA, "vendor@example.com", "c3", nil)
 	require.NoError(t, err)
 	assert.Empty(t, got, "only agents")
 }
@@ -152,4 +152,51 @@ func TestFromAgent(t *testing.T) {
 	m.SetAgentFiled(func(context.Context, string) (bool, error) { return false, errors.New("the database is gone") })
 	_, err := m.FromAgent(ctxA, create("agent:ops/"+uuid.NewString()))
 	assert.Error(t, err, "fails closed")
+}
+
+// An approval of a recorded terminal gives an agent nothing: on a device in a group that allows recorded terminals
+// only, an agent can't ask, and an approval it got before the group's setting was turned on no longer counts.
+func TestAgentsAndRecordedTerminalsOnly(t *testing.T) {
+	h := newHarness(t, true)
+	const agent = "agent:ops/a1"
+	before, err := h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 15})
+	require.NoError(t, err)
+	assert.Equal(t, ar.KindDevice, before.Kind, "an agent asks for the device, never a terminal it can't open")
+	svc := &ar.Service{Host: "127.0.0.1", Port: 8080}
+	beforeSvc, err := h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Service: svc, Reason: "x", Minutes: 15})
+	require.NoError(t, err)
+	h.approve(ctxA, t, admin, before.ID, 0)
+	h.approve(ctxA, t, admin, beforeSvc.ID, 0)
+	got, err := h.m.AgentRunning(ctxA, agent, "c1", nil)
+	require.NoError(t, err)
+	require.Len(t, got, 2, "both run before the setting")
+
+	_, err = h.store.SetPolicy(ctxA, ar.Policy{GroupID: "site", ApproverGroup: "site-approvers", MaxMinutes: 120,
+		RecordedTerminalOnly: true, UpdatedBy: "admin"})
+	require.NoError(t, err)
+
+	_, err = h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 15})
+	require.Error(t, err)
+	assert.Equal(t, 400, status(err))
+	assert.Contains(t, err.Error(), "recorded terminal in the browser only")
+	_, err = h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Service: svc, Reason: "x", Minutes: 15})
+	assert.Equal(t, 400, status(err), "nor a service on it")
+
+	got, err = h.m.AgentRunning(ctxA, agent, "c1", nil)
+	require.NoError(t, err)
+	assert.Empty(t, got, "the approval of the device became one of a recorded terminal: no command, no file")
+	got, err = h.m.AgentRunning(ctxA, agent, "c1", svc)
+	require.NoError(t, err)
+	assert.Empty(t, got, "no service either")
+	_, ok, err := h.m.ApprovedUntil(ctxA, ar.Target{Username: agent, ClientID: "c1"})
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// c3 is in no such group: its approvals still count
+	other, err := h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c3", Reason: "x", Minutes: 15})
+	require.NoError(t, err)
+	h.approve(ctxA, t, admin, other.ID, 0)
+	got, err = h.m.AgentRunning(ctxA, agent, "c3", nil)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
 }

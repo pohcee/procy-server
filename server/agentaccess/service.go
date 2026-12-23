@@ -67,7 +67,7 @@ type Approvals interface {
 	AgentRequest(ctx context.Context, requester, id string) (*ar.Request, error)
 	EndForAgent(ctx context.Context, requester, id string) error
 	EndFor(ctx context.Context, f ar.Filter) (int, error)
-	AgentRunning(ctx context.Context, requester, clientID string) ([]ar.Request, error)
+	AgentRunning(ctx context.Context, requester, clientID string, service *ar.Service) ([]ar.Request, error)
 }
 
 var _ Approvals = (*ar.Manager)(nil)
@@ -887,8 +887,22 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 	if req.State == ar.StatePending {
 		return waitingAnswer(w, req), nil
 	}
-	// only the request for this call counts, never another approval for the device
-	if req.Running(time.Now()) {
+	// only the request for this call counts, never another approval for the device; and only while it lets an agent
+	// in: an approval that is (or became, by a group's setting) one of a recorded terminal gives an agent nothing
+	running, why := req.Running(time.Now()), "was "+req.State
+	if req.State == ar.StateApproved {
+		why = "ended before the call ran"
+	}
+	if running {
+		allowed, err := s.lets(ctx, requester, pc.dev.client.GetID(), pc.service, req.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			running, why = false, "is for a recorded terminal in the browser only, which an AI agent can't use"
+		}
+	}
+	if running {
 		c, err := s.o.Store.StartWaiting(ctx, w.ID, p.Agent)
 		if errors.Is(err, ErrConflict) {
 			return toolError("conflict", "This approved call runs or ran already (call_id "+w.ID+"). Ask "+CallStatusTool+" for its result."), nil
@@ -906,10 +920,6 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 			s.ClearRequestDetails(bg, w.RequestID)
 		}()
 		return s.run(ctx, p, pc, c, meta)
-	}
-	why := "was " + req.State
-	if req.State == ar.StateApproved {
-		why = "ended before the call ran"
 	}
 	o := Outcome{Error: "approval " + why}
 	_ = s.o.Store.FinishCall(ctx, w.ID, CallDenied, o, "")
@@ -1048,12 +1058,27 @@ func (s *Service) windowApproval(ctx context.Context, p *Principal, pc *prepared
 	return s.ask(ctx, p, &windowPC, meta, reason, "", WindowApprovalMinutes)
 }
 
+// lets reports whether the agent's running approval id lets it use the device (service nil) or service on it: its
+// kind, on the device as its policies are now, allows that (Approvals.AgentRunning).
+func (s *Service) lets(ctx context.Context, requester, clientID string, service *ar.Service, id string) (bool, error) {
+	running, err := s.o.Approvals.AgentRunning(ctx, requester, clientID, service)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range running {
+		if r.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // windowGranted reports whether the agent has a running approval of a window on the device that covers service (nil:
 // the whole device). Only requests agent access filed as windows count, never an approval for one call.
 // It reads the agent's running approvals on the device (one query), and only when one covers service, which of them
 // are windows.
 func (s *Service) windowGranted(ctx context.Context, p *Principal, clientID string, service *ar.Service) (bool, error) {
-	running, err := s.o.Approvals.AgentRunning(ctx, p.Agent.Requester(), clientID)
+	running, err := s.o.Approvals.AgentRunning(ctx, p.Agent.Requester(), clientID, service)
 	if err != nil {
 		return false, err
 	}

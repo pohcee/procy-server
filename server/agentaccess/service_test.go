@@ -171,13 +171,15 @@ func contains(in []string, s string) bool {
 type fakeApprovals struct {
 	mu       sync.Mutex
 	required map[string]bool
-	requests map[string]*ar.Request
-	askErr   error
-	failEnd  bool
-	onAsk    func()
-	asked    []ar.Ask
-	ended    []string
-	n        int
+	// recordedOnly: the devices in a group that allows approvals of a recorded terminal only (ar.RecordedOnly)
+	recordedOnly map[string]bool
+	requests     map[string]*ar.Request
+	askErr       error
+	failEnd      bool
+	onAsk        func()
+	asked        []ar.Ask
+	ended        []string
+	n            int
 }
 
 func (f *fakeApprovals) Required(_ context.Context, clientID string) (bool, error) {
@@ -186,10 +188,13 @@ func (f *fakeApprovals) Required(_ context.Context, clientID string) (bool, erro
 	return f.required[clientID], nil
 }
 
-func (f *fakeApprovals) AgentRunning(_ context.Context, requester, clientID string) ([]ar.Request, error) {
+func (f *fakeApprovals) AgentRunning(_ context.Context, requester, clientID string, _ *ar.Service) ([]ar.Request, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []ar.Request
+	if f.recordedOnly[clientID] {
+		return nil, nil // every approval there is one of a recorded terminal (ar.EffectiveKind)
+	}
 	for _, r := range f.requests {
 		if r.RequestedBy == requester && r.ClientID == clientID && r.Running(time.Now()) {
 			out = append(out, *r)
@@ -207,11 +212,15 @@ func (f *fakeApprovals) AskForAgent(_ context.Context, requester, _ string, a ar
 	if f.askErr != nil {
 		return nil, f.askErr
 	}
+	if f.recordedOnly[a.ClientID] {
+		return nil, apierrors.APIError{HTTPStatus: http.StatusBadRequest,
+			Message: "This device's approvals are for a recorded terminal in the browser only, which an AI agent can't use."}
+	}
 	if f.onAsk != nil {
 		f.onAsk()
 	}
 	f.n++
-	r := &ar.Request{ID: fmt.Sprintf("req-%d", f.n), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
+	r := &ar.Request{ID: fmt.Sprintf("req-%d", f.n), ClientID: a.ClientID, RequestedBy: requester, Kind: ar.KindDevice, Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes, State: ar.StatePending, CreatedAt: time.Now()}
 	f.requests[r.ID] = r
 	f.asked = append(f.asked, a)
@@ -343,7 +352,7 @@ func newFixture(t *testing.T) *fixture {
 		}},
 		lib:      &fakeLibrary{entries: map[string]*library.Entry{}, versions: map[string]map[int]*library.Version{}},
 		vault:    &fakeVault{values: map[int]vault.StoredValue{}},
-		approval: &fakeApprovals{required: map[string]bool{}, requests: map[string]*ar.Request{}},
+		approval: &fakeApprovals{required: map[string]bool{}, recordedOnly: map[string]bool{}, requests: map[string]*ar.Request{}},
 		audit:    &fakeAudit{},
 		a:        repotest.Ctx(repotest.TenantA), b: repotest.Ctx(repotest.TenantB)}
 	f.svc = aa.New(aa.Options{Store: f.store, Devices: f.devices, Dispatcher: f.device, Jobs: f.device, Library: f.lib,

@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/clients"
 )
 
 // Requests of AI agents (agent access, server/agentaccess). An agent isn't a member of the organization: it asks
@@ -80,6 +84,10 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 		return nil, err
 	}
 	req := requiring(policies, client, groups)
+	if RecordedOnly(req) {
+		// an agent can't open a terminal in the browser, and an approval of one gives it nothing (agentWays)
+		return nil, badRequest("This device's approvals are for a recorded terminal in the browser only, which an AI agent can't use.")
+	}
 	limit := DefaultMaxMinutes
 	if len(req) > 0 {
 		limit = maxOf(req)
@@ -94,7 +102,7 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 	if err := s.agentLimits(ctx, requester); err != nil {
 		return nil, err
 	}
-	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
+	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: requester, Kind: KindDevice, Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes}
 	if err := s.o.Store.Create(ctx, r); err != nil {
 		return nil, err
@@ -176,11 +184,39 @@ func (s *Manager) EndForAgent(ctx context.Context, requester, id string) error {
 	return nil
 }
 
-// AgentRunning returns the agent requester's approvals that run now on the device, in one query (agentaccess checks
-// them at every call, and every few seconds while a call runs).
-func (s *Manager) AgentRunning(ctx context.Context, requester, clientID string) ([]Request, error) {
+// AgentRunning returns the agent requester's approvals that run now on the device and let it in the way it would use
+// it: a service on it (service), or the device (nil: commands, scripts and files). Like a person's (Manager.running),
+// what an approval allows is its kind on the device as its policies are now (EffectiveKind): one of a recorded
+// terminal, also a device approval that became one when a group of the device was set to allow recorded terminals
+// only, gives an agent nothing. The scope (Request.Covers) is the caller's to check. agentaccess checks them at every
+// call, and every few seconds while a call runs.
+func (s *Manager) AgentRunning(ctx context.Context, requester, clientID string, service *Service) ([]Request, error) {
 	if !IsAgentRequester(requester) {
 		return nil, nil
 	}
-	return s.o.Store.List(ctx, Filter{RequestedBy: requester, ClientID: clientID, States: []string{StateApproved}, Running: true})
+	all, err := s.o.Store.List(ctx, Filter{RequestedBy: requester, ClientID: clientID, States: []string{StateApproved}, Running: true})
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	var policies []Policy
+	client, groups, gating, err := s.device(ctx, clientID)
+	var ae apierrors.APIError
+	switch {
+	case err == nil:
+		policies = requiring(gating, client, groups)
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusNotFound: // a device that is gone needs no policy
+	default:
+		return nil, err
+	}
+	way := clients.UseDevice
+	if service != nil {
+		way = clients.UseService
+	}
+	out := make([]Request, 0, len(all))
+	for _, r := range all {
+		if Allows(EffectiveKind(r.Kind, policies), way) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }

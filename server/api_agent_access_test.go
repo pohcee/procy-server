@@ -302,3 +302,47 @@ func TestAPersonWithAnAgentLikeLoginIsAPerson(t *testing.T) {
 	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
 	assert.True(t, view.FromAgent)
 }
+
+// An approval of a recorded terminal gives an agent nothing: once the group of c1 allows recorded terminals only, the
+// window the agent was given before no longer lets its tool run, and its own request is refused.
+func TestAgentsAndRecordedTerminalsOnly(t *testing.T) {
+	f := newAgentFixture(t)
+	var set agentaccess.Settings
+	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":true}`), http.StatusOK, &set)
+	var ag agentaccess.Agent
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents", `{"name":"ops"}`), http.StatusCreated, &ag)
+	var tok agentaccess.Token
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents/"+ag.ID+"/tokens", `{}`), http.StatusCreated, &tok)
+	var tl agentaccess.Tool
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/tools", `{"name":"api","kind":"http","client_ids":["c1"],"agent_ids":["`+
+		ag.ID+`"],"http":{"port":8080,"path_prefixes":["/status/"]}}`), http.StatusCreated, &tl)
+	f.turnOn(t)
+	call := func() map[string]any {
+		t.Helper()
+		code, out := f.mcp(t, tok.Token, "tools/call", map[string]any{"name": "api",
+			"arguments": map[string]any{"device": "Random Rport Client", "path": "/status/x"}})
+		require.Equal(t, http.StatusOK, code, out)
+		return out["result"].(map[string]any)
+	}
+	text := func(res map[string]any) string { return res["content"].([]any)[0].(map[string]any)["text"].(string) }
+
+	res := call()
+	require.Contains(t, text(res), "needs a person's approval", res)
+	reqID := res["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
+	f.approve(t, reqID)
+	assert.Contains(t, text(call()), "The request failed", "approved: it ran")
+
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site",
+		`{"approver_group":"site-approvers","max_minutes":120,"recorded_terminal_only":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	res = call()
+	assert.Equal(t, true, res["isError"])
+	assert.NotContains(t, text(res), "The request failed", "the window approved before no longer counts")
+	assert.Contains(t, text(res), "recorded terminal in the browser only", "and the agent's new request is refused")
+
+	var view accessrequests.View
+	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+reqID, ""), http.StatusOK, &view)
+	until, ok, err := f.al.accessRequests.ApprovedUntil(f.ctx, accessrequests.Target{Username: view.RequestedBy, ClientID: "c1"})
+	require.NoError(t, err)
+	assert.False(t, ok, "nor any other feature: %v", until)
+}
