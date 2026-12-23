@@ -403,9 +403,39 @@ func TestServerWithoutFailover(t *testing.T) {
 
 // A server with failover sends no list of exits for a door with one exit: the client opens it as before, version 1,
 // pinned to the first key of its config.
-func TestOneExitWithFailoverServer(t *testing.T) {
+// With a server that does failover, the entry uses only keys that the door's exits have. When the first key of the
+// config is that of an exit that was removed from the door, the connection goes to the exit that remains (#41 H1).
+func TestRemovedFirstExitIsNotPinned(t *testing.T) {
 	e := newFailoverEnv(t)
 	e.m.Connected(e.conn, doors.VersionFailover)
+	d := e.def()
+	d.Exits = d.Exits[1:] // exit-a, the config's exit_key, is no longer an exit of the door
+	d.ExitName = "b"
+	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})
+	require.NoError(t, err)
+	require.Equal(t, doors.StateListening, r.Doors[0].State, r.Doors[0].Detail)
+	assert.Equal(t, []byte("one"), lanEcho(t, e.listen, []byte("one")))
+	assert.Equal(t, []string{"exit-b"}, e.conn.exitIDs())
+	assert.Equal(t, "one", e.b.target.got.String())
+}
+
+// A server that does failover and sends no exits doesn't know the key of any: the entry doesn't guess one from its
+// config, and says so.
+func TestNoExitsWithFailoverServer(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.Connected(e.conn, doors.VersionFailover)
+	d := e.def()
+	d.Exits = nil
+	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})
+	require.NoError(t, err)
+	assert.Equal(t, doors.StateNotConfigured, r.Doors[0].State)
+	assert.Contains(t, r.Doors[0].Detail, "doesn't know the key of any exit device")
+}
+
+// A server before failover: the door's one exit, pinned to the first key of the config, as before.
+func TestOneExitWithOldServer(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.Connected(e.conn, doors.Version)
 	d := e.def()
 	d.Exits = nil
 	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})

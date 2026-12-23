@@ -457,8 +457,9 @@ func TestSyncOnConnectChangeAndTimer(t *testing.T) {
 	require.Equal(t, 1, p.entry.putCount())
 	p.entry.mu.Lock()
 	assert.Equal(t, sharedoors.Put{Doors: []sharedoors.Definition{{ID: "d1", Name: "door d1", Listen: p.door.Listen,
-		Target: p.echo.addr, Sources: []string{"192.0.2.0/24"}, ExitName: p.exit.id + "-name"}}}, p.entry.puts[0],
-		"only enabled doors, and never a key")
+		Target: p.echo.addr, Sources: []string{"192.0.2.0/24"}, ExitName: p.exit.id + "-name",
+		Exits: []sharedoors.Exit{{ID: p.exit.id, Name: p.exit.id + "-name", Key: p.exit.key.Fingerprint()}}}}}, p.entry.puts[0],
+		"only enabled doors; the exit's key only as it reported it, which the entry checks against its own config")
 	p.entry.mu.Unlock()
 	assert.Equal(t, &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}, h.svc.Reply(p.door))
 	assert.Equal(t, 0, p.exit.putCount(), "the exit isn't the entry of any door")

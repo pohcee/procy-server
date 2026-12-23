@@ -171,3 +171,34 @@ func setView(v DoorViews, id string, f func(*ClientView)) {
 func splitLines(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
+
+// An entry that does failover uses the key of the door's exit wherever its config lists it; one that doesn't uses
+// only its exit_key (#41 H1).
+func TestEntryKeysAfterAnExitWasRemoved(t *testing.T) {
+	entry, exit := views()
+	entry.DoorsVersion = sharedoors.VersionFailover
+	entry.Config.Entry[1].ExitKey, entry.Config.Entry[1].ExitKeys = otherKey, []string{exitKey}
+	s := ComputeDoorStatus(statusDoor(), DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening}})
+	assert.Equal(t, StatusListening, s.Status, s.Detail)
+
+	entry.DoorsVersion = sharedoors.Version
+	s = ComputeDoorStatus(statusDoor(), DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening}})
+	assert.Equal(t, StatusEntryNotConfigured, s.Status)
+	assert.Contains(t, s.Detail, "exit_key")
+
+	// two entries, one exit: the old entry's exit_key must be that exit's
+	d, v := groupViews()
+	d.ExitClientIDs = d.ExitClientIDs[1:]
+	d.ExitClientID = d.ExitClientIDs[0]
+	setView(v, "app2", func(c *ClientView) { c.DoorsVersion = sharedoors.Version }) // exit_key is db1's, exit_keys db2's
+	s = ComputeDoorStatus(d, v, bothListening())
+	assert.Equal(t, StatusDegraded, s.Status, s.Detail)
+	assert.Equal(t, StatusEntryNotConfigured, s.Devices[1].Status)
+	assert.Contains(t, s.Devices[1].Detail, "exit_key")
+	assert.Equal(t, StatusListening, s.Devices[0].Status, "the new entry uses exit_keys")
+
+	// and when no entry can: nothing works, and the status says so
+	setView(v, "app1", func(c *ClientView) { c.DoorsVersion = sharedoors.Version })
+	s = ComputeDoorStatus(d, v, bothListening())
+	assert.Equal(t, StatusEntryNotConfigured, s.Status, s.Detail)
+}

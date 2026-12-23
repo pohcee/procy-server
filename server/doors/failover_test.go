@@ -70,11 +70,12 @@ func TestSyncSendsTheExits(t *testing.T) {
 		assert.Equal(t, g.exits[0].id+"-name", def.ExitName, "the first, for a client before failover")
 	}
 
-	// one exit: no list, as before
+	// one exit: the list too, so that an entry that lists more keys than the door's exits pins the right one
 	p := h.pair("d2")
 	h.svc.Sync(tenantCtx(), p.entry.id)
 	p.entry.mu.Lock()
-	assert.Nil(t, p.entry.puts[0].Doors[0].Exits)
+	assert.Equal(t, []sharedoors.Exit{{ID: p.exit.id, Name: p.exit.id + "-name", Key: p.exit.key.Fingerprint()}},
+		p.entry.puts[0].Doors[0].Exits)
 	p.entry.mu.Unlock()
 }
 

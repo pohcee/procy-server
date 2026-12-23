@@ -906,11 +906,10 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 			ID: d.ID, Name: d.Name, Listen: d.Listen, Target: d.Target, Sources: sources,
 			ExitName: s.clientName(ctx, d.ExitClientID),
 		}
-		if len(d.Exits()) > 1 {
-			// several exits: the entry chooses (version 2). Without any known key, it gets the first exit as before.
-			if exits := s.exitsOf(ctx, d); len(exits) > 0 {
-				def.Exits = exits
-			}
+		// the exits whose keys are known, also when there is one: an entry that does failover (version 2) uses only
+		// these, and never a key of its config that none of the door's exits has (one that was removed, say)
+		if exits := s.exitsOf(ctx, d); len(exits) > 0 {
+			def.Exits = exits
 		}
 		put.Doors = append(put.Doors, def)
 	}

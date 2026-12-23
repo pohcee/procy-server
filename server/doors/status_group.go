@@ -195,18 +195,19 @@ func groupEntryMismatch(d Door, entry ClientView, views DoorViews) string {
 	if !sameAddress(e.Target, d.Target) {
 		return fmt.Sprintf("target: the entry device's config has %s for listen %s, which differs from the tunnel's %s", e.Target, d.Listen, d.Target)
 	}
-	keys := e.Keys()
 	exits := d.Exits()
 	if entry.DoorsVersion < sharedoors.VersionFailover {
-		exits = exits[:1]
+		// it uses exit_key, and only for the first exit
+		if xv := views[exits[0]]; xv.DeviceKey != "" && e.ExitKey != xv.DeviceKey {
+			return fmt.Sprintf("exit_key: the config of the entry device %s has %s, but the key of the exit device %s is %s",
+				entry.Name, e.ExitKey, xv.Name, xv.DeviceKey)
+		}
+		return ""
 	}
+	keys := e.Keys()
 	for _, x := range exits {
 		xv := views[x]
 		if xv.DeviceKey != "" && !slices.Contains(keys, xv.DeviceKey) {
-			if len(d.Exits()) == 1 {
-				return fmt.Sprintf("exit_key: the entry device's config has %s, but the key of the exit device %s is %s",
-					e.ExitKey, xv.Name, xv.DeviceKey)
-			}
 			return fmt.Sprintf("exit_keys: the config of the entry device %s lacks the key of the exit device %s, %s",
 				entry.Name, xv.Name, xv.DeviceKey)
 		}
