@@ -218,7 +218,7 @@ func TestConnectReachesTarget(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	assert.Equal(t, session.Result{OK: true}, result(t, results))
-	msg := bytes.Repeat([]byte("PATIENT^MARKER"), 5000)
+	msg := bytes.Repeat([]byte("INVOICE-MARKER"), 5000)
 	go func() { _, _ = conn.Write(msg) }()
 	got := make([]byte, len(msg))
 	_, err = io.ReadFull(conn, got)

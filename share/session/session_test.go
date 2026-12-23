@@ -193,7 +193,7 @@ func TestSession(t *testing.T) {
 	if d.gotFP != person.Fingerprint() || d.gotHelo.Target != target {
 		t.Errorf("Check got %q %+v", d.gotFP, d.gotHelo)
 	}
-	marker := bytes.Repeat([]byte("PATIENT^MARKER "), 1000)
+	marker := bytes.Repeat([]byte("INVOICE-MARKER "), 1000)
 	go func() {
 		_, _ = c.Write(marker)
 		_ = c.CloseWrite()
@@ -206,7 +206,7 @@ func TestSession(t *testing.T) {
 		t.Errorf("echo: %d bytes, want %d", len(got), len(marker))
 	}
 	c.Close()
-	if pRaw.saw([]byte("PATIENT^MARKER")) || dRaw.saw([]byte("PATIENT^MARKER")) {
+	if pRaw.saw([]byte("INVOICE-MARKER")) || dRaw.saw([]byte("INVOICE-MARKER")) {
 		t.Error("the marker is readable in the channel")
 	}
 	if pRaw.saw([]byte(target)) {

@@ -132,13 +132,13 @@ func TestReadFields(t *testing.T) {
   fallback_servers = ["https://a.example.com", "https://b.example.com"]
   auth = "ci:pw"
   id = "abc"
-  name = "pacs-gateway"
+  name = "erp-gateway"
   tunnel_allowed = ['127.0.0.1:22', '127.0.0.1:11112']
   data_dir = "/srv/rport"
 [logging]
   log_file = ""
 `))
-	if d.ID != "abc" || d.Name != "pacs-gateway" || d.DataDir != "/srv/rport" || d.LogFile != "" {
+	if d.ID != "abc" || d.Name != "erp-gateway" || d.DataDir != "/srv/rport" || d.LogFile != "" {
 		t.Errorf("got %+v", d)
 	}
 	if strings.Join(d.FallbackServers, ",") != "https://a.example.com,https://b.example.com" {

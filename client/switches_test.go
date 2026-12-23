@@ -24,7 +24,7 @@ func switchesConfig(dataDir string) *clientconfig.Config {
 	c.Client.Proxy = "http://u:SECRET@proxy.example.com"
 	c.Client.FallbackServers = []string{"https://u:SECRET@b.example.com"}
 	c.Client.Fingerprint = "SECRET"
-	c.Client.Name = "pacs-gateway"
+	c.Client.Name = "erp-gateway"
 	c.Client.DataDir = dataDir
 	c.Client.TunnelAllowed = []string{"127.0.0.1:22"}
 	c.Connection.HeadersRaw = []string{"Authorization: SECRET"}

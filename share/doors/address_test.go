@@ -9,15 +9,15 @@ import (
 )
 
 var validAddresses = map[string]string{
-	"192.0.2.20:11112":       "192.0.2.20:11112",
-	"[0:0:0:0:0:0:0:1]:104":  "[::1]:104",
-	"[::1]:104":              "[::1]:104",
-	"PACS.Example:104":       "pacs.example:104",
-	"[::ffff:192.0.2.1]:1":   "192.0.2.1:1",
-	"[2001:DB8::1]:65535":    "[2001:db8::1]:65535",
-	"localhost:104":          "localhost:104",
-	"[192.0.2.1]:104":        "192.0.2.1:104",
-	"pacs-1.example.org:104": "pacs-1.example.org:104",
+	"192.0.2.20:11112":          "192.0.2.20:11112",
+	"[0:0:0:0:0:0:0:1]:515":     "[::1]:515",
+	"[::1]:515":                 "[::1]:515",
+	"Printer.Example:515":       "printer.example:515",
+	"[::ffff:192.0.2.1]:1":      "192.0.2.1:1",
+	"[2001:DB8::1]:65535":       "[2001:db8::1]:65535",
+	"localhost:515":             "localhost:515",
+	"[192.0.2.1]:515":           "192.0.2.1:515",
+	"printer-1.example.org:515": "printer-1.example.org:515",
 }
 
 func TestParseAddress(t *testing.T) {
@@ -28,9 +28,9 @@ func TestParseAddress(t *testing.T) {
 		}
 	}
 	for _, in := range []string{
-		"", ":104", "104", "192.0.2.1", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:-1", "192.0.2.1:+5",
-		"::1:104", "192.0.2.0/24:104", "[fe80::1%eth0]:104", "pacs example:104", "pacs..example:104",
-		"-pacs.example:104", "192.0.2:104", "[]:104", "192.0.2.1:http",
+		"", ":515", "515", "192.0.2.1", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:-1", "192.0.2.1:+5",
+		"::1:515", "192.0.2.0/24:515", "[fe80::1%eth0]:515", "printer example:515", "printer..example:515",
+		"-printer.example:515", "192.0.2:515", "[]:515", "192.0.2.1:http",
 	} {
 		_, err := ParseAddress(in)
 		assert.Error(t, err, in)
@@ -53,7 +53,7 @@ func TestAddressIP(t *testing.T) {
 	ip, ok := a.IP()
 	assert.True(t, ok)
 	assert.Equal(t, netip.MustParseAddr("192.0.2.1"), ip)
-	a, err = ParseAddress("pacs.example:104")
+	a, err = ParseAddress("printer.example:515")
 	require.NoError(t, err)
 	_, ok = a.IP()
 	assert.False(t, ok)

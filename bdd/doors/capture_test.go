@@ -25,7 +25,9 @@ func startCapture(t *testing.T, port int) *capture {
 		return nil
 	}
 	c := &capture{file: filepath.Join(t.TempDir(), "port-"+strconv.Itoa(port)+".pcap")}
-	c.cmd = exec.Command(bin, "-i", "lo", "-U", "-s", "0", "-w", c.file, "tcp port "+strconv.Itoa(port))
+	// --immediate-mode: without it, packets wait in the kernel's buffer for up to a second, and a capture that is
+	// stopped right after the traffic has none of them
+	c.cmd = exec.Command(bin, "-i", "lo", "--immediate-mode", "-U", "-s", "0", "-w", c.file, "tcp port "+strconv.Itoa(port))
 	if err := c.cmd.Start(); err != nil {
 		t.Logf("tcpdump can't start (%v): the packet capture checks are skipped", err)
 		return nil

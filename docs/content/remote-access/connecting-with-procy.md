@@ -13,7 +13,7 @@ servers, on Linux, macOS and Windows.
 ```shell
 procy ssh web-01                    # an SSH session
 procy rdp office-pc                 # your remote desktop app
-procy forward pacs-gateway 11112    # a port of the device on localhost:11112
+procy forward erp-gateway 11112     # a port of the device on localhost:11112
 ```
 
 ## Install
@@ -46,13 +46,13 @@ Windows. See [procy-cli](/docs/api-and-cli/cli/) for all commands.
 
 You need the **tunnels** permission and access to the device, as for tunnels in the web interface.
 
-`procy` is for people. For a machine that can't run it or sign in, such as a scanner, use a
+`procy` is for people. For a machine that can't run it or sign in, such as a warehouse terminal, use a
 [tunnel between devices](/docs/remote-access/tunnels-between-devices/) (beta).
 
 ## Forward a port
 
 ```shell
-procy forward pacs-gateway 11112
+procy forward erp-gateway 11112
 procy forward --local 8443 web-01 443
 procy forward web-01 192.168.1.50:80
 ```
@@ -62,8 +62,8 @@ each connection to that port to the device. Give a host to reach another machine
 one it is the device itself. It prints:
 
 ```text
-Connected to pacs-gateway as jason. Encrypted from this computer to pacs-gateway.
-localhost:11112 → pacs-gateway 127.0.0.1:11112        Ctrl+C to stop
+Connected to erp-gateway as jason. Encrypted from this computer to erp-gateway.
+localhost:11112 → erp-gateway 127.0.0.1:11112        Ctrl+C to stop
 ```
 
 * The local port is the device's port unless you give another one with `--local`. If it is in use, `procy` says so
@@ -148,7 +148,7 @@ To refuse any connection that wouldn't be encrypted to the device, add `--end-to
 for every command:
 
 ```shell
-procy forward --end-to-end pacs-gateway 11112
+procy forward --end-to-end erp-gateway 11112
 PROCY_END_TO_END=1 procy ssh web-01
 ```
 

@@ -108,9 +108,9 @@ client-02     e0668077-d9b8-40aa-b5e6-420f38b05638   offline  10.2.20.11  0
 Forward a port of a device, or of a host on its network, to `localhost` on your computer:
 
 ```text
-$ procy forward pacs-gateway 11112
-Connected to pacs-gateway as jason. Encrypted from this computer to pacs-gateway.
-localhost:11112 → pacs-gateway 127.0.0.1:11112        Ctrl+C to stop
+$ procy forward erp-gateway 11112
+Connected to erp-gateway as jason. Encrypted from this computer to erp-gateway.
+localhost:11112 → erp-gateway 127.0.0.1:11112        Ctrl+C to stop
 $ procy forward --local 8443 web-01 192.168.1.50:443
 ```
 

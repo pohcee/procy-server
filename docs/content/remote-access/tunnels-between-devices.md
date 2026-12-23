@@ -12,7 +12,7 @@ aliases:
 the Procy server if you host it yourself.
 {{< /hint >}}
 
-A tunnel between devices lets a machine that can't run Procy, such as a scanner or a controller, reach **one** service at
+A tunnel between devices lets a machine that can't run Procy, such as a warehouse terminal or a controller, reach **one** service at
 another site. The machine connects to an address on a nearby device. The connection comes out at a second device, which
 passes it on to the service.
 
@@ -31,13 +31,13 @@ LAN machine ─────────▶ entry device ════════
 | **Allowed sources** | the addresses of the LAN machines that may use the tunnel |
 
 The LAN machine needs no software, VPN or password. You only give it another address to connect to. A tunnel between
-devices carries TCP only, and both devices must be in the same organization.
+devices carries any TCP protocol unchanged, and TCP only. Both devices must be in the same organization.
 
 `rport.conf`, `rportd.conf` and the API call these tunnels *doors*: `[doors]`, `[[doors.entry]]`, `/doors`.
 
 To reach a device from your own computer, use a [tunnel to a device](/docs/remote-access/managing-tunnels/) or
-[`procy`](/docs/remote-access/connecting-with-procy/) instead. For medical imaging, read this page first, then
-[DICOM through a tunnel](/docs/remote-access/dicom-tunnel/).
+[`procy`](/docs/remote-access/connecting-with-procy/) instead. For a worked example, read this page first, then
+[An application through a tunnel](/docs/remote-access/tcp-tunnel/).
 
 ## What is encrypted
 
@@ -102,8 +102,8 @@ You need to be an **administrator** in Procy, and to be able to edit `rport.conf
 written in three places: in Procy, on the entry device and on the exit device. It works only when all three match. So
 the Procy server alone can't open one, or lead it somewhere else.
 
-The examples use an entry device `ct-gateway` with the address `192.0.2.20`, LAN machines in `192.0.2.0/28`, and an
-exit device `pacs-gateway` that runs on the target machine.
+The examples use an entry device `warehouse-gateway` with the address `192.0.2.20`, LAN machines in `192.0.2.0/28`,
+and an exit device `erp-gateway` that runs on the target machine.
 
 ### 1. Update both clients
 
@@ -165,10 +165,10 @@ On the **entry** device, add at the end of the file:
 
 ```toml
 [[doors.entry]]
-  # tunnel CT to PACS, to the exit device pacs-gateway
+  # tunnel Warehouse to ERP, to the exit device erp-gateway
   listen = '192.0.2.20:11112'
   target = '127.0.0.1:11112'
-  exit_key = 'SHA256:<key of pacs-gateway>'
+  exit_key = 'SHA256:<key of erp-gateway>'
   sources = ['192.0.2.0/28']
 ```
 
@@ -176,9 +176,9 @@ On the **exit** device:
 
 ```toml
 [[doors.exit]]
-  # tunnel CT to PACS, from the entry device ct-gateway
+  # tunnel Warehouse to ERP, from the entry device warehouse-gateway
   target = '127.0.0.1:11112'
-  entry_keys = ['SHA256:<key of ct-gateway>']
+  entry_keys = ['SHA256:<key of warehouse-gateway>']
 ```
 
 The lines are enough: they turn tunnels between devices on for this client. Add the lines of further tunnels below them.
@@ -212,7 +212,7 @@ New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protoc
 
 **Linux:** if the entry device has a firewall, allow the same there.
 
-**Linux with a port below 1024**, such as 104: the client doesn't run as root, so systemd has to allow it. Run
+**Linux with a port below 1024**, such as 515: the client doesn't run as root, so systemd has to allow it. Run
 `sudo systemctl edit rport` and add:
 
 ```ini
@@ -365,11 +365,11 @@ export PROCY=https://procy.sh/api/v1
 export CREDS='you@example.com:<api-token>'
 
 curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' --data-raw '{
-  "name": "CT to PACS",
-  "entry_client_id": "ct-gateway",
+  "name": "Warehouse to ERP",
+  "entry_client_id": "warehouse-gateway",
   "listen": "192.0.2.20:11112",
   "sources": ["192.0.2.0/28"],
-  "exit_client_id": "pacs-gateway",
+  "exit_client_id": "erp-gateway",
   "target": "127.0.0.1:11112"
 }'
 ```

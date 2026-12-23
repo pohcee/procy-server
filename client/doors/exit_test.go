@@ -100,7 +100,7 @@ func sshPair(t *testing.T, handle func(ssh.NewChannel)) ssh.Conn {
 }
 
 func exitOpen() []byte {
-	b, _ := json.Marshal(doors.ExitOpen{V: doors.Version, DoorID: "d1", EntryName: "ct-gateway", ConnectionID: "c1"})
+	b, _ := json.Marshal(doors.ExitOpen{V: doors.Version, DoorID: "d1", EntryName: "warehouse-gateway", ConnectionID: "c1"})
 	return b
 }
 
@@ -128,12 +128,12 @@ func refusedCode(t *testing.T, err error) string {
 func roundTrip(t *testing.T, c session.Conn) {
 	t.Helper()
 	defer c.Close()
-	_, err := c.Write([]byte("PATIENT^MARKER"))
+	_, err := c.Write([]byte("INVOICE-MARKER"))
 	require.NoError(t, err)
 	require.NoError(t, c.CloseWrite())
 	got, err := io.ReadAll(c)
 	require.NoError(t, err)
-	assert.Equal(t, "PATIENT^MARKER", string(got))
+	assert.Equal(t, "INVOICE-MARKER", string(got))
 }
 
 func TestExitDialsConfiguredTarget(t *testing.T) {

@@ -455,7 +455,7 @@ func TestMoveWaitsForANewDoor(t *testing.T) {
 		}
 		_, err = tx.Exec(`INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, exit_client_id, target,
 				created_at, created_by, updated_at, updated_by)
-			VALUES ('a', 'd1', 'to pacs', 'mv03', '192.0.2.20:11112', 'mv02', '127.0.0.1:11112', now(), 'alice', now(), 'alice')`)
+			VALUES ('a', 'd1', 'to erp', 'mv03', '192.0.2.20:11112', 'mv02', '127.0.0.1:11112', now(), 'alice', now(), 'alice')`)
 		return err
 	})
 	assert.ErrorIs(t, <-moved, chserver.ErrMoveHasDoors)

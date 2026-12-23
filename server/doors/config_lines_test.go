@@ -24,7 +24,7 @@ func load(t *testing.T, toml string) clientconfig.DoorsConfig {
 
 func TestConfigLinesLoadAndMatch(t *testing.T) {
 	d := statusDoor()
-	d.Name = "CT to PACS\n[[doors.exit]]" // a name can't break out of its comment
+	d.Name = "Warehouse to ERP\n[[doors.exit]]" // a name can't break out of its comment
 	d.Sources = []string{"192.0.2.0/28", "2001:db8::/32"}
 	entry, exit := views()
 	entryTOML, exitTOML := ConfigLines(d, entry, exit)
@@ -53,8 +53,8 @@ func TestConfigLinesUnknownKeys(t *testing.T) {
 	entry.DeviceKey, exit.DeviceKey = "", ""
 	entryTOML, exitTOML := ConfigLines(d, entry, exit)
 	assert.Contains(t, entryTOML, "rport --print-device-key")
-	assert.Contains(t, entryTOML, "pacs-gateway")
-	assert.Contains(t, exitTOML, "ct-gateway")
+	assert.Contains(t, entryTOML, "erp-gateway")
+	assert.Contains(t, exitTOML, "warehouse-gateway")
 	// without the key the lines are all comments: pasted as they are, they change nothing
 	for _, lines := range []string{entryTOML, exitTOML} {
 		for _, l := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {

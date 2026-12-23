@@ -24,20 +24,20 @@ func TestSourcesAsWideAsPublicPortsList(t *testing.T) {
 }
 
 func validDoor() Door {
-	return Door{Name: "CT to PACS", EntryClientID: "ct", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.31"},
-		ExitClientID: "pacs", Target: "127.0.0.1:11112", Enabled: true}
+	return Door{Name: "Warehouse to ERP", EntryClientID: "warehouse", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.31"},
+		ExitClientID: "erp", Target: "127.0.0.1:11112", Enabled: true}
 }
 
 func TestDoorValidateNormalizes(t *testing.T) {
 	d := validDoor()
-	d.Name = "  CT to PACS "
-	d.Listen = "[0:0:0:0:0:0:0:1]:104"
-	d.Target = "PACS.Example:104"
+	d.Name = "  Warehouse to ERP "
+	d.Listen = "[0:0:0:0:0:0:0:1]:515"
+	d.Target = "Printer.Example:515"
 	d.Sources = []string{"192.0.2.31", "::ffff:192.0.2.32", "192.0.2.5/28", "2001:db8::/32", "192.0.2.31/32"}
 	require.NoError(t, d.Validate())
-	assert.Equal(t, "CT to PACS", d.Name)
-	assert.Equal(t, "[::1]:104", d.Listen)
-	assert.Equal(t, "pacs.example:104", d.Target)
+	assert.Equal(t, "Warehouse to ERP", d.Name)
+	assert.Equal(t, "[::1]:515", d.Listen)
+	assert.Equal(t, "printer.example:515", d.Target)
 	assert.Equal(t, []string{"192.0.2.31/32", "192.0.2.32/32", "192.0.2.0/28", "2001:db8::/32"}, d.Sources)
 
 	d = validDoor()
@@ -58,16 +58,16 @@ func TestDoorValidateRefuses(t *testing.T) {
 		"sources  ":       func(d *Door) { d.Sources = []string{"192.0.2.1", "::/0"} },
 		"sources   ":      func(d *Door) { d.Sources = []string{"host.example"} },
 		"sources    ":     func(d *Door) { d.Sources = []string{"192.0.2.1/33"} },
-		"listen":          func(d *Door) { d.Listen = ":104" },
-		"listen      ":    func(d *Door) { d.Listen = "gateway.example:104" },
+		"listen":          func(d *Door) { d.Listen = ":515" },
+		"listen      ":    func(d *Door) { d.Listen = "gateway.example:515" },
 		"listen ":         func(d *Door) { d.Listen = "192.0.2.1" },
 		"listen  ":        func(d *Door) { d.Listen = "192.0.2.1:0" },
 		"listen   ":       func(d *Door) { d.Listen = "192.0.2.1:65536" },
-		"listen    ":      func(d *Door) { d.Listen = "::1:104" },
-		"listen     ":     func(d *Door) { d.Listen = "192.0.2.0/24:104" },
-		"target":          func(d *Door) { d.Target = "[fe80::1%eth0]:104" },
-		"target ":         func(d *Door) { d.Target = "104" },
-		"target  ":        func(d *Door) { d.Target = "bad_host!:104" },
+		"listen    ":      func(d *Door) { d.Listen = "::1:515" },
+		"listen     ":     func(d *Door) { d.Listen = "192.0.2.0/24:515" },
+		"target":          func(d *Door) { d.Target = "[fe80::1%eth0]:515" },
+		"target ":         func(d *Door) { d.Target = "515" },
+		"target  ":        func(d *Door) { d.Target = "bad_host!:515" },
 	} {
 		d := validDoor()
 		change(&d)

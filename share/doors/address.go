@@ -60,7 +60,7 @@ func checkName(name string) error {
 	return nil
 }
 
-// String is the normalized form: "[::1]:104", "192.0.2.20:11112", "pacs.example:104".
+// String is the normalized form: "[::1]:515", "192.0.2.20:11112", "printer.example:515".
 func (a Address) String() string {
 	return net.JoinHostPort(a.Host, strconv.Itoa(a.Port))
 }
