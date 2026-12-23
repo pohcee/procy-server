@@ -430,3 +430,43 @@ func TestDeviceProcessHasNoRecordings(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, recordingModesFile))
 	assert.FileExists(t, filepath.Join(dir, "clients.db"), "the rest is as before")
 }
+
+func TestMigrateSQLiteBackTo(t *testing.T) {
+	config := storageTestConfig(t)
+	config.API.AuditLog.Enable = true
+	config.Server.TunnelActivity = true
+	dir := config.Server.DataDir
+	require.NoError(t, MigrateSQLite(config, testLog))
+	require.NoError(t, os.Remove(filepath.Join(dir, "jobs.db")))
+
+	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
+
+	version := func(file string) int {
+		db, err := sqlite.Open(filepath.Join(dir, file), sqlite.DataSourceOptions{})
+		require.NoError(t, err)
+		defer db.Close()
+		v, err := schemaVersion(db)
+		require.NoError(t, err)
+		return v
+	}
+	assert.Equal(t, 6, version("api_sessions.db"))
+	assert.Equal(t, 9, version("clients.db"))
+	assert.Equal(t, 1, version("recordings.db"), "0.34 doesn't open recordings.db: kept for going forward again")
+	assert.NoFileExists(t, filepath.Join(dir, "jobs.db"), "going back creates nothing")
+	requireMigrated(t, filepath.Join(dir, "library.db"), "library")
+
+	// twice does no harm; going forward migrates up again
+	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
+	require.NoError(t, MigrateSQLite(config, testLog))
+	for file, set := range fixedSQLiteFiles {
+		requireMigrated(t, filepath.Join(dir, file), set)
+	}
+}
+
+func TestMigrateSQLiteBackToUnknownRelease(t *testing.T) {
+	config := storageTestConfig(t)
+	require.NoError(t, MigrateSQLite(config, testLog))
+	err := MigrateSQLiteBack(config, "0.20", testLog)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "0.34")
+}
