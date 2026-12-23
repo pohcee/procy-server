@@ -904,3 +904,28 @@ func TestNoSecretInTheLog(t *testing.T) {
 		}
 	})
 }
+
+// On an approval of one service, a host key that isn't remembered yet isn't trusted: it would be kept for everyone.
+// The message says to have an administrator connect first; a changed key says it too.
+func TestNewHostKeyNeedsSomeoneWhoMayKeepIt(t *testing.T) {
+	const why = "An approval of one service can't trust it: ask an administrator to connect first."
+	run(t, Options{}, func(s *setup) {
+		s.backend.plan.NoNewHostKey = why
+		p := s.page()
+		p.send(openFrame())
+		msg := p.expectError(CodeHostKeyRejected)["message"]
+		assert.Contains(t, msg, "isn't known yet")
+		assert.Contains(t, msg, why)
+		assert.Empty(t, s.device.seen())
+		assert.Empty(t, s.backend.fingerprint, "not remembered")
+	})
+	other := newHostKey(t)
+	run(t, Options{}, func(s *setup) {
+		s.backend.fingerprint, s.backend.algorithm = ssh.FingerprintSHA256(other.PublicKey()), other.PublicKey().Type()
+		s.backend.plan.NoNewHostKey = why
+		p := s.page()
+		p.send(openFrame())
+		p.expect("host_key_changed")
+		assert.Contains(t, p.expectError(CodeHostKeyRejected)["message"], why)
+	})
+}

@@ -33,8 +33,10 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
+	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/doors"
+	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
@@ -693,4 +695,24 @@ func TestGoneDevices(t *testing.T) {
 	r, err := f.al.accessRequests.Get(f.ctx, root, req)
 	require.NoError(t, err)
 	assert.Equal(t, accessrequests.StateCancelled, r.State)
+}
+
+// On an approval of one service, the remote session may not trust a host key (or certificate) it hasn't seen before.
+func TestServiceApprovalTrustsNoNewHostKey(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.credentials = credentials.NewService(credentials.NewSQLiteStore(f.db, testLog), nil)
+	f.turnOn(t)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":3389}}`))
+	prepare := func(user string) *remotesession.Plan {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/ws/remote-sessions", nil)
+		req.SetBasicAuth(user, user)
+		b := &remoteSessionBackend{al: f.al, owner: remotesession.Owner{Tenant: "default", Username: user}, recheck: f.al.loginRecheck(req)}
+		p, err := b.Prepare(f.ctx, remotesession.Open{ClientID: "c1", Kind: remotesession.KindRDP})
+		require.NoError(t, err)
+		return p
+	}
+	p := prepare("vendor")
+	assert.Contains(t, p.NoNewHostKey, "administrator")
+	assert.False(t, p.CanAcceptHostKey)
+	assert.Empty(t, prepare("root").NoNewHostKey)
 }

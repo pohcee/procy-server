@@ -96,7 +96,11 @@ type Plan struct {
 	Explicit         bool
 	CanSave          bool
 	CanAcceptHostKey bool
-	RequireNLA       bool // of a sign-in that the person types
+	// NoNewHostKey, when set, is why the person may not trust a host key (or certificate) that isn't remembered yet,
+	// nor accept a changed one: it would be kept for everyone (an approval of one service only). The session stops
+	// with it before anything is sent.
+	NoNewHostKey string
+	RequireNLA   bool // of a sign-in that the person types
 }
 
 // HostKey is what a machine proves its identity with: the host key of an SSH server, or the certificate

@@ -609,17 +609,17 @@ func errKeyChangedAgain() *Error {
 
 // acceptHostKey asks the person whether to go on with a changed key.
 func (f *flow) acceptHostKey(changed *hostKeyChanged) error {
-	what := "host key"
-	if f.open.Kind == KindRDP {
-		what = "certificate"
-	}
+	what := f.hostKeyWord()
 	question := hostKeyChangedFrame{
 		Type: "host_key_changed", OldFingerprint: changed.old, NewFingerprint: changed.new, CanAccept: f.plan.CanAcceptHostKey,
 	}
 	if !f.plan.CanAcceptHostKey {
 		f.k.send(question)
-		return &Error{CodeHostKeyRejected, "The " + what + " of " + f.target.String() +
-			" has changed, and you don't have the permission to accept a new one."}
+		msg := "The " + what + " of " + f.target.String() + " has changed, and you don't have the permission to accept a new one."
+		if f.plan.NoNewHostKey != "" {
+			msg += " " + f.plan.NoNewHostKey
+		}
+		return &Error{CodeHostKeyRejected, msg}
 	}
 	reply, err := f.k.ask(question, "accept_host_key", nil)
 	switch {
@@ -632,6 +632,14 @@ func (f *flow) acceptHostKey(changed *hostKeyChanged) error {
 	}
 	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
 	return nil
+}
+
+// hostKeyWord is what the server of the session proves its identity with.
+func (f *flow) hostKeyWord() string {
+	if f.open.Kind == KindRDP {
+		return "certificate"
+	}
+	return "host key"
 }
 
 // ErrOtherHostKey is returned by Backend.TrustHost.
@@ -657,6 +665,9 @@ func (f *flow) checkHostKey(ctx context.Context, key HostKey) error {
 		case known != "" && (f.accepted == "" || known != f.replaces):
 			// Also if a key was accepted: it was to replace another one than this.
 			return &hostKeyChanged{algorithm: key.Algorithm, old: known, new: fingerprint}
+		case known == "" && f.plan.NoNewHostKey != "":
+			return &Error{CodeHostKeyRejected, "The " + f.hostKeyWord() + " of " + f.target.String() +
+				" isn't known yet, and you may not trust a new one. " + f.plan.NoNewHostKey}
 		}
 		if err = f.b.TrustHost(ctx, f.open.ClientID, f.target, key, known); !errors.Is(err, ErrOtherHostKey) {
 			return err
