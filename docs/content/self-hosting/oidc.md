@@ -200,10 +200,13 @@ a free one.
 
 | Claim | What it does here | How to add it | Without it |
 | --- | --- | --- | --- |
-| `email` | the address matched with a login | **Token configuration → Add optional claim**, token type **ID** | the person types their work address and confirms it with a code |
+| `email` | the address matched | **Token configuration → Add optional claim**, type **ID** | the person types their address and confirms it with a code |
 | `acct` | tells members (0) from guests (1) | the same | every first sign-in needs a code |
-| `xms_edov` | the tenant verified the address's domain | the portal no longer lists it: open **Manifest**, and add `{"name": "xms_edov", "essential": false}` to `optionalClaims.idToken` (the portal may warn that it isn't a valid optional claim; the claim is still sent) | every first sign-in needs a code, unless `tenant` and `allowed_domains` vouch for members |
+| `xms_edov` | the domain is verified | in **Manifest** (see below) | every first sign-in needs a code unless `tenant` and `allowed_domains` vouch |
 | `idp` | names a guest's home issuer | nothing: Microsoft sends it when it differs from the issuer | — |
+
+The portal no longer lists `xms_edov`: open **Manifest**, and add `{"name": "xms_edov", "essential": false}` to
+`optionalClaims.idToken`. The portal may warn that it isn't a valid optional claim; the claim is still sent.
 
 The server doesn't use `upn`, `preferred_username`, `verified_primary_email` or `verified_secondary_email`. Never
 turn on **`acceptMappedClaims`** in the manifest, and don't assign the app a claims-mapping policy: either lets a
@@ -362,7 +365,8 @@ To roll back:
    and nonce. The email must be verified as described above, and `allowed_domains` applies.
 3. When the provider doesn't vouch for the address, the server mails a code and the page asks for it (above).
    Otherwise, and after the right code, the server checks the sign-in policy, pins the account, and redirects to the
-   UI's page `/auth/oidc` with a one-time sign-in code in the URL fragment (valid for 5 minutes), or with an error. The page trades the code for a session at `POST /api/v1/oidc/token`. Only the browser
+   UI's page `/auth/oidc` with a one-time sign-in code in the URL fragment (valid for 5 minutes), or with an
+   error. The page trades the code for a session at `POST /api/v1/oidc/token`. Only the browser
    that started the sign-in can do that (the cookie goes with it), so nobody can sign someone else in to their own
    account with a link.
 

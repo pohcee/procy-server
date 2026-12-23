@@ -146,8 +146,8 @@ The organization's administrators learn of every way an operator gains access to
     While an organization has no administrator left with an email address, its notices also go to the administrators
     an operator removed in the last 30 days, so removing them first doesn't keep the next change quiet.
 * **Email:** to every administrator the organization had before the change, apart from the login itself (for a
-  removal: and the removed member), whose login is an email address: who, when, with which groups (or which device to where), who added them, the reason if one was
-  given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
+  removal: and the removed member), whose login is an email address: who, when, with which groups (or which device to where),
+  who added them, the reason if one was given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
   else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
   organization's notification log.
 * **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export` or
@@ -167,7 +167,8 @@ The notice is written by the database in the same transaction as the change, so 
 invitations, group changes, moves, removals) makes one (an export writes it before it is handed out), and an operator
 who leaves again doesn't take it back. Whether the operator API made a change is known only from its transaction,
 never from what a login or an invitation reads (invitations from before the upgrade whose inviter reads
-`operator:…` count as the operator API's). Each API node sends due notices every few seconds; a notice made while no node runs, or lost by a restart, is sent when one runs.
+`operator:…` count as the operator API's). Each API node sends due notices every few seconds; a notice made while no
+node runs, or lost by a restart, is sent when one runs.
 The email goes out **at least once**: a node that stops between handing it to `[smtp]` and recording that may make it
 go out again. A failure the mail server certainly refused (no connection, a temporary refusal) is tried again, up to 6
 sends over about 9 hours, counting sends that got lost; any other failure is logged as failed at once, since sending

@@ -15,13 +15,14 @@ done on a device.
 ## What is recorded, and what is not
 
 | Session | Recorded |
-|---|---|
+| --- | --- |
 | Terminal in the browser | Yes, when the organization turns recording on |
 | Commands and scripts run on devices, the library, schedules | No |
 | The terminal's file panel (uploads, downloads) | No: the audit log lists each file |
 | [Drives](/docs/remote-access/drives/) | No |
 | [Remote desktop](/docs/remote-access/remote-desktop/) (RDP), VNC | No |
-| [`procy connect`](/docs/remote-access/connecting-with-procy/), `procy ssh`, `ssh` through a tunnel, [tunnels between devices](/docs/remote-access/tunnels-between-devices/) | No, and cannot be |
+| [`procy connect`](/docs/remote-access/connecting-with-procy/), `procy ssh`, `ssh` through a tunnel | No, and cannot be |
+| [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) | No, and cannot be |
 | The script that adds your SSH key to a device | No |
 
 This holds also when recording is **Required**: Required applies to terminals in the browser only. The other ways in
@@ -108,7 +109,7 @@ window's title, and nothing you type goes anywhere.
 ## States
 
 | State | Meaning |
-|---|---|
+| --- | --- |
 | recording | The session is running. |
 | complete | Recorded to the end. |
 | truncated | It reached its size limit; the rest is missing. |
@@ -153,7 +154,7 @@ with when it was chosen, next to the database: `recording-modes.json`, written w
 hour, and every minute while writing it fails (the settings show that too). With the database unreadable:
 
 | The copy says | Terminals |
-|---|---|
+| --- | --- |
 | Required | refused |
 | On | open, not recorded, with a notice |
 | Off, or the organization isn't in it | open, as before |
