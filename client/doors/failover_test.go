@@ -694,3 +694,43 @@ func TestFailuresInFlightCountOnce(t *testing.T) {
 	assert.Equal(t, 2, l.health[x.key].fails, "an attempt that began after it")
 	l.mu.Unlock()
 }
+
+// Connections that wait for an exit (in setup, or held while reconnecting) are at most the door's max_connections; one
+// more is closed at once and counted (#41 M2).
+func TestWaitingConnectionsCapped(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.Connected(e.conn, doors.VersionFailover)
+	d := e.def()
+	d.MaxConnections = 3
+	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})
+	require.NoError(t, err)
+	require.Equal(t, doors.StateListening, r.Doors[0].State)
+	e.a.silent.Store(true)
+	e.b.silent.Store(true)
+	var waiting []net.Conn
+	for range 3 {
+		c, err := net.DialTimeout("tcp", e.listen, time.Second)
+		require.NoError(t, err)
+		defer c.Close()
+		waiting = append(waiting, c)
+	}
+	require.Eventually(t, func() bool { return len(e.conn.exitIDs()) >= 3 }, 2*time.Second, 10*time.Millisecond)
+	t0 := time.Now()
+	assert.True(t, lanClosed(t, e.listen), "the fourth")
+	assert.Less(t, time.Since(t0), 500*time.Millisecond)
+	for _, c := range waiting {
+		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		assert.True(t, errors.As(err, &ne) && ne.Timeout(), "still waiting: %v", err)
+	}
+	e.m.mu.Lock()
+	n := 0
+	for k, v := range e.m.denials {
+		if k.reason == doors.DenialBusy {
+			n += v
+		}
+	}
+	e.m.mu.Unlock()
+	assert.Equal(t, 1, n)
+}

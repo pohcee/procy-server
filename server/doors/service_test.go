@@ -458,7 +458,8 @@ func TestSyncOnConnectChangeAndTimer(t *testing.T) {
 	p.entry.mu.Lock()
 	assert.Equal(t, sharedoors.Put{Doors: []sharedoors.Definition{{ID: "d1", Name: "door d1", Listen: p.door.Listen,
 		Target: p.echo.addr, Sources: []string{"192.0.2.0/24"}, ExitName: p.exit.id + "-name",
-		Exits: []sharedoors.Exit{{ID: p.exit.id, Name: p.exit.id + "-name", Key: p.exit.key.Fingerprint()}}}}}, p.entry.puts[0],
+		Exits:          []sharedoors.Exit{{ID: p.exit.id, Name: p.exit.id + "-name", Key: p.exit.key.Fingerprint()}},
+		MaxConnections: 100}}}, p.entry.puts[0],
 		"only enabled doors; the exit's key only as it reported it, which the entry checks against its own config")
 	p.entry.mu.Unlock()
 	assert.Equal(t, &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}, h.svc.Reply(p.door))
@@ -753,4 +754,17 @@ func TestClientGoneWaitsForSync(t *testing.T) {
 	<-goneDone
 	locks, entries, synced, replies := h.svc.held()
 	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{locks, entries, synced, replies})
+}
+
+// Connections the entry refused because too many waited for an exit are recorded with that reason.
+func TestBusyDenials(t *testing.T) {
+	h := newHarness(t)
+	p := h.pair("d1")
+	minute := time.Now().UTC().Truncate(time.Minute)
+	h.svc.HandleDenials(p.entry.client, sharedoors.Denials{Items: []sharedoors.Denial{
+		{DoorID: "d1", SourceIP: "198.51.100.7", Minute: minute, Attempts: 4, Reason: sharedoors.DenialBusy}}})
+	rows := h.rowsNow()
+	require.Len(t, rows, 1)
+	assert.Equal(t, 4, rows[0].Attempts)
+	assert.Contains(t, rows[0].Reason, "too many connections waiting")
 }

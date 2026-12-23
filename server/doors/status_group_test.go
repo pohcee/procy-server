@@ -33,10 +33,10 @@ func groupViews() (Door, DoorViews) {
 		}}
 	}
 	v := DoorViews{
-		"app1":    {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entryKey, Name: "gw-a", Version: "0.40.0", Config: entryConf()},
-		"app2":   {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entry2Key, Name: "gw-b", Version: "0.40.0", Config: entryConf()},
+		"app1": {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entryKey, Name: "gw-a", Version: "0.40.0", Config: entryConf()},
+		"app2": {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entry2Key, Name: "gw-b", Version: "0.40.0", Config: entryConf()},
 		"db1":  {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: exitKey, Name: "dc-a", Version: "0.40.0", Config: exitConf()},
-		"db2": {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: exit2Key, Name: "dc-b", Version: "0.40.0", Config: exitConf()},
+		"db2":  {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: exit2Key, Name: "dc-b", Version: "0.40.0", Config: exitConf()},
 	}
 	return d, v
 }

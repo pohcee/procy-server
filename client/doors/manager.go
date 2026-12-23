@@ -89,6 +89,7 @@ type Manager struct {
 type denialKey struct {
 	door, source string
 	minute       time.Time
+	reason       string // doors.Denial.Reason
 }
 
 // NewManager reads cfg, which ParseAndValidate already checked. key may be zero (device.key can't be used): then
@@ -341,11 +342,17 @@ func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, err
 	return out, nil
 }
 
-// deny counts a refused connection.
-func (m *Manager) deny(doorID string, src netip.Addr) {
+// deny counts a connection refused because of its source.
+func (m *Manager) deny(doorID string, src netip.Addr) { m.denyBecause(doorID, src, "") }
+
+// denyBecause counts a refused connection, with the reason (doors.Denial.Reason).
+func (m *Manager) denyBecause(doorID string, src netip.Addr, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	k := denialKey{door: doorID, source: src.String(), minute: m.now().UTC().Truncate(time.Minute)}
+	if reason != "" && !m.failover {
+		return // a server before failover would take it for a refused source
+	}
+	k := denialKey{door: doorID, source: src.String(), minute: m.now().UTC().Truncate(time.Minute), reason: reason}
 	if _, ok := m.denials[k]; ok || len(m.denials) < maxDenialKeys {
 		m.denials[k]++
 		return
@@ -376,7 +383,8 @@ func (m *Manager) sendDenials(conn Conn) {
 	}
 	var msg doors.Denials
 	for k, n := range m.denials {
-		msg.Items = append(msg.Items, doors.Denial{DoorID: k.door, SourceIP: k.source, Minute: k.minute, Attempts: n})
+		msg.Items = append(msg.Items, doors.Denial{DoorID: k.door, SourceIP: k.source, Minute: k.minute, Attempts: n,
+			Reason: k.reason})
 	}
 	if m.overflow > 0 || len(msg.Items) > doors.MaxDenials {
 		cut := min(len(msg.Items), doors.MaxDenials-1)

@@ -124,9 +124,9 @@ type Service struct {
 	// retryKeep is how long the attempts of a LAN connection are taken as one after the last; offlineFor how long an
 	// exit found offline is answered as offline without looking again
 	retryKeep, offlineFor time.Duration
-	synced  map[clientKey]struct{}                     // the entry clients the timer syncs
-	names   map[clientKey]clientNameRead               // what ServiceOptions.StoredName answered
-	unknown map[clientKey]*rateLimiter                 // the doors a client asked for that aren't its own
+	synced                map[clientKey]struct{}       // the entry clients the timer syncs
+	names                 map[clientKey]clientNameRead // what ServiceOptions.StoredName answered
+	unknown               map[clientKey]*rateLimiter   // the doors a client asked for that aren't its own
 
 	// one sync of a client at a time: a client's lock is kept only while it is held or waited for
 	locksMu sync.Mutex
@@ -236,8 +236,8 @@ func NewService(o ServiceOptions) (*Service, error) {
 
 		retryKeep:  o.Limits.SetupTimeout + 5*time.Second,
 		offlineFor: time.Second,
-		synced:  map[clientKey]struct{}{},
-		locks:   map[clientKey]*clientLock{},
+		synced:     map[clientKey]struct{}{},
+		locks:      map[clientKey]*clientLock{},
 
 		readAgain: readAgain,
 	}, nil
@@ -891,6 +891,9 @@ func (s *Service) HandleDenials(entry *clientdata.Client, d sharedoors.Denials) 
 			continue
 		}
 		reason := "source not allowed (on the entry client)"
+		if it.Reason == sharedoors.DenialBusy {
+			reason = "too many connections waiting for an exit device (on the entry client)"
+		}
 		src := it.SourceIP
 		if src == "" {
 			src, reason = tunnelactivity.OverflowSource, "more sources than recorded one by one (on the entry client)"
@@ -937,7 +940,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		}
 		def := sharedoors.Definition{
 			ID: d.ID, Name: d.Name, Listen: d.Listen, Target: d.Target, Sources: sources,
-			ExitName: s.clientName(ctx, d.ExitClientID),
+			ExitName: s.clientName(ctx, d.ExitClientID), MaxConnections: s.opts.Limits.MaxConnections,
 		}
 		// the exits whose keys are known, also when there is one: an entry that does failover (version 2) uses only
 		// these, and never a key of its config that none of the door's exits has (one that was removed, say)

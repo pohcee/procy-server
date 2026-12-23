@@ -69,7 +69,13 @@ type Definition struct {
 	// them, with the key each one reported. The entry uses only those whose key is in its own config; the list can
 	// narrow and order what the config allows, never add to it.
 	Exits []Exit `json:"exits,omitempty"`
+	// MaxConnections (from a server with VersionFailover) is the door's most open connections. The entry lets at most
+	// as many wait for an exit (in setup, or held while it reconnects); 0: DefaultMaxConnections.
+	MaxConnections int `json:"max_connections,omitempty"`
 }
+
+// DefaultMaxConnections is Definition.MaxConnections when the server doesn't say.
+const DefaultMaxConnections = 100
 
 // Exit is one exit device of a door, as the server sends it to an entry.
 type Exit struct {
@@ -110,7 +116,12 @@ type Denial struct {
 	SourceIP string    `json:"source_ip"`
 	Minute   time.Time `json:"minute"`
 	Attempts int       `json:"attempts"`
+	// Reason (to a server with VersionFailover only) is why: "" a source that isn't allowed, DenialBusy.
+	Reason string `json:"reason,omitempty"`
 }
+
+// DenialBusy: too many connections of the door were waiting for an exit already (Definition.MaxConnections).
+const DenialBusy = "busy"
 
 // MaxDenials is the most items of one Denials message; the rest are dropped and counted in a last item with
 // SourceIP "".

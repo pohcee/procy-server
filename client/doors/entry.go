@@ -106,6 +106,7 @@ type listener struct {
 	held     *time.Timer   // ends the hold
 	door     activeDoor
 	conns    map[*entryConn]struct{}
+	inSetup  int                                 // the connections in conns that wait for an exit (setup, or held)
 	health   map[string]*exitHealth              // by exit key
 	pending  map[string]map[*entryConn]time.Time // the attempts waiting for an answer, by exit key, since when
 	stopped  bool
@@ -353,9 +354,27 @@ func (l *listener) handle(lan net.Conn) {
 		l.m.log.Debugf("Tunnel between devices %s: refused %s, which isn't an allowed source", door.ID, src)
 		return
 	}
+	if most := door.MaxConnections; (most > 0 && l.inSetup >= most) || (most <= 0 && l.inSetup >= doors.DefaultMaxConnections) {
+		l.mu.Unlock()
+		_ = lan.Close()
+		l.m.denyBecause(door.ID, src, doors.DenialBusy)
+		l.m.log.Debugf("Tunnel between devices %s: refused %s: too many connections wait for an exit device", door.ID, src)
+		return
+	}
 	l.conns[ec] = struct{}{}
+	l.inSetup++
 	l.mu.Unlock()
+	stillWaiting := true
+	doneWaiting := func() {
+		l.mu.Lock()
+		if stillWaiting {
+			stillWaiting = false
+			l.inSetup--
+		}
+		l.mu.Unlock()
+	}
 	defer func() {
+		doneWaiting()
 		l.mu.Lock()
 		delete(l.conns, ec)
 		l.mu.Unlock()
@@ -372,6 +391,7 @@ func (l *listener) handle(lan net.Conn) {
 		}
 	}()
 	inner, x, ok := l.connect(ctx, ec, src, int(ap.Port()))
+	doneWaiting()
 	if !ok {
 		return
 	}
