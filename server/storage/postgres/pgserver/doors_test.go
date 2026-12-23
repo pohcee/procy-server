@@ -50,6 +50,8 @@ type doorSite struct {
 	exit   clientconfig.DoorsConfig
 	// the clients' data directories: the keys in them
 	data map[string]string
+	// server is extra [server] settings of every node
+	server string
 }
 
 func newDoorSite(t *testing.T) *doorSite {
@@ -83,6 +85,9 @@ func (s *doorSite) log(name string) string { return filepath.Join(s.dir, name+".
 func (s *doorSite) node(n nodeSettings) *nodeFixture {
 	if n.logFile == "" {
 		n.logFile = s.log(n.nodeID)
+	}
+	if n.server == "" {
+		n.server = s.server
 	}
 	return startNodeOn(s.t, s.db, n)
 }
@@ -583,4 +588,41 @@ func TestExitReinstalledInCluster(t *testing.T) {
 			assert.False(t, s.tryOpen(), "the entry's config pins the other keys")
 		})
 	}
+}
+
+// A device of a tunnel between devices, offline longer than keep_disconnected_clients, stays in the API process after it
+// re-reads the device for a change made elsewhere (a device process, another API process or psql): it can be read,
+// listed and deleted, as the database keeps it (#41 M-1).
+func TestKeptDoorMemberAfterRefresh(t *testing.T) {
+	s := newDoorSite(t)
+	s.server = `  purge_disconnected_clients = true
+  keep_disconnected_clients = "2s"
+  purge_disconnected_clients_interval = "1s"`
+	s.apiNode(doorsOn)
+	listen := s.deviceNode("dev-a", "device", doorsOn)
+	s.client(doorEntry, listen, s.entry)
+	stopExit := s.client(doorExit, listen, s.exit)
+	id := s.create()
+	s.waitStatus(id, "listening", 5*time.Second)
+
+	stopExit()
+	s.eventually("the exit is disconnected", 20*time.Second, func() bool { return s.clientState(doorExit) == "disconnected" })
+	time.Sleep(4 * time.Second) // longer than keep_disconnected_clients, and a purge or more
+	require.Equal(t, "disconnected", s.clientState(doorExit), "kept before the change")
+
+	// a change made elsewhere: the change feed makes the API process read the device again
+	mustExec(t, s.db.Owner, "UPDATE clients SET details = details WHERE tenant_id = $1 AND id = $2", string(tenant.Default), doorExit)
+	time.Sleep(3 * time.Second)
+	assert.Equal(t, "disconnected", s.clientState(doorExit), "GET after the change")
+	code, out := s.api.do(t, http.MethodGet, "/clients", s.token, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Contains(t, fmt.Sprint(out["data"]), doorExit, "listed after the change")
+
+	code, out = s.api.do(t, http.MethodDelete, "/clients/"+doorExit, s.token, nil)
+	assert.Equal(t, http.StatusNoContent, code, out["_raw"])
+	var n int
+	require.NoError(t, s.db.Owner.Get(&n, "SELECT count(*) FROM clients WHERE id = $1", doorExit))
+	assert.Zero(t, n, "deleted")
+	code, _ = s.api.do(t, http.MethodGet, "/doors/"+id, s.token, nil)
+	assert.Equal(t, http.StatusNotFound, code, "with its only exit, the tunnel")
 }

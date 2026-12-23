@@ -81,7 +81,7 @@ func (s *Store) GetAll(ctx context.Context, l *logger.Logger) ([]*clientdata.Cli
 }
 
 // Get returns the client with the id, or nil when there is none. Like GetAll, it leaves out a client disconnected
-// for longer than keepDisconnectedClients.
+// for longer than keepDisconnectedClients, unless it has a live session or a door names it (#41).
 func (s *Store) Get(ctx context.Context, id string, l *logger.Logger) (*clientdata.Client, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *Store) Get(ctx context.Context, id string, l *logger.Logger) (*clientda
 	q := "SELECT id, client_auth_id, disconnected_at, details FROM client_records AS clients WHERE tenant_id = $1 AND id = $2"
 	args := []any{string(tid), id}
 	if s.keepDisconnectedClients != nil {
-		q += " AND (disconnected_at IS NULL OR disconnected_at >= $3)"
+		q += " AND (disconnected_at IS NULL OR disconnected_at >= $3 OR " + liveSession + " OR " + clients.DoorMemberSQL + ")"
 		args = append(args, s.cutoff())
 	}
 	var rows []row

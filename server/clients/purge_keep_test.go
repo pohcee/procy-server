@@ -52,3 +52,30 @@ func TestDevicesOfDoorsAreNotObsolete(t *testing.T) {
 	require.Len(t, deleted, 1)
 	assert.Empty(t, ids())
 }
+
+// A process that doesn't purge (another API process, a device process) reads the kept devices again when what it read
+// is older than keptMaxAge: a tunnel made elsewhere after its load keeps its devices listed there too (#41 M-1).
+func TestKeptReadAgainWhenOld(t *testing.T) {
+	store := keeperStore{memStore: newMemStore()}
+	b := ctxFor(tenantB)
+	store.put(t, tenantB, New(t).ID("late").DisconnectedDuration(2*hour).Logger(testLog).Build())
+	repo := NewClientRepositoryWithDB(nil, &hour, KeepConnectionStateOnLoad(store), testLog)
+	got, err := repo.GetByID(b, "late")
+	require.NoError(t, err)
+	assert.Nil(t, got, "obsolete before any tunnel names it")
+
+	// a tunnel made by another process names it
+	store.kept = []string{"late"}
+	repo.clientStore = KeepConnectionStateOnLoad(store)
+	got, err = repo.GetByID(b, "late")
+	require.NoError(t, err)
+	assert.Nil(t, got, "what was read a moment ago holds")
+
+	old := keptMaxAge
+	keptMaxAge = 0
+	t.Cleanup(func() { keptMaxAge = old })
+	got, err = repo.GetByID(b, "late")
+	require.NoError(t, err)
+	assert.NotNil(t, got, "read again once old")
+	assert.Len(t, repo.GetAllClients(b), 1)
+}
