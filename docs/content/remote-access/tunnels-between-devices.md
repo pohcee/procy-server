@@ -398,8 +398,10 @@ rport --doors-health -c /etc/rport/rport.conf
 
 It exits with 0 when the client runs, is connected to Procy, and listens on its tunnels' addresses, and with 1 and the
 reason otherwise. For 10 seconds after its connection to Procy closed, it still exits with 0 while the client keeps the
-addresses: when Procy restarts, every entry device loses it at once, and the address shouldn't move. With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as
-it moves to the device, and only those entries count for the check:
+addresses: when Procy restarts, every entry device loses it at once, and the address shouldn't move.
+
+With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as it moves to the
+device, and only those entries count for the check:
 
 ```toml
 [[doors.entry]]
