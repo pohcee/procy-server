@@ -415,3 +415,64 @@ func TestAgentAccessCapability(t *testing.T) {
 	assert.False(t, newAccessFixture(t).al.statusCapabilities().AgentAccess)
 	assert.True(t, newAgentFixture(t).al.statusCapabilities().AgentAccess)
 }
+
+// Turning agent access off answers an error when the agents' approvals couldn't all be ended, and saying it again ends
+// them (L4).
+func TestTurningAgentAccessOffEndsTheApprovalsOrSaysSo(t *testing.T) {
+	f := newAgentFixture(t)
+	var set agentaccess.Settings
+	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":true}`), http.StatusOK, &set)
+	var ag agentaccess.Agent
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents", `{"name":"ops"}`), http.StatusCreated, &ag)
+	var tok agentaccess.Token
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents/"+ag.ID+"/tokens", `{}`), http.StatusCreated, &tok)
+	var tl agentaccess.Tool
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/tools", `{"name":"api","kind":"http","client_ids":["c1"],"agent_ids":["`+
+		ag.ID+`"],"http":{"port":8080,"path_prefixes":["/status/"]}}`), http.StatusCreated, &tl)
+	f.turnOn(t)
+	_, out := f.mcp(t, tok.Token, "tools/call", map[string]any{"name": "api",
+		"arguments": map[string]any{"device": "Random Rport Client", "path": "/status/x"}})
+	reqID := out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
+	f.approve(t, reqID)
+
+	_, err := f.db.Exec("ALTER TABLE access_requests RENAME TO access_requests_away")
+	require.NoError(t, err)
+	w := f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":false}`)
+	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Agent access is off")
+	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/settings", ""), http.StatusOK, &set)
+	assert.False(t, set.Enabled, "off all the same")
+	_, err = f.db.Exec("ALTER TABLE access_requests_away RENAME TO access_requests")
+	require.NoError(t, err)
+
+	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":false}`), http.StatusOK, &set)
+	var view accessrequests.View
+	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+reqID, ""), http.StatusOK, &view)
+	assert.False(t, view.Running, "said again: ended")
+}
+
+// While a node of an earlier release runs, agent access can't be turned on, nor agents, tokens or tools made or
+// changed (their notices and approvals need every node); turning it off always works (L3).
+func TestAgentAccessWaitsForEveryNode(t *testing.T) {
+	f := newAgentFixture(t)
+	var ag agentaccess.Agent
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents", `{"name":"ops"}`), http.StatusCreated, &ag)
+	var tl agentaccess.Tool
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/tools", `{"name":"api","kind":"http","client_ids":["c2"],"agent_ids":["`+
+		ag.ID+`"],"http":{"port":8080,"path_prefixes":["/"]}}`), http.StatusCreated, &tl)
+	f.al.accessRequestsVersionCheck = fakeNodes{updating: true}
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPut, "/agent-access/settings", `{"enabled":true}`},
+		{http.MethodPost, "/agent-access/agents", `{"name":"other"}`},
+		{http.MethodPost, "/agent-access/agents/" + ag.ID + "/tokens", `{}`},
+		{http.MethodPost, "/agent-access/tools", `{"name":"x","kind":"http","client_ids":["c2"],"http":{"port":80,"path_prefixes":["/"]}}`},
+		{http.MethodPut, "/agent-access/tools/" + tl.ID, `{"name":"api","kind":"http","client_ids":["c2"],"http":{"port":80,"path_prefixes":["/"]}}`},
+	} {
+		w := f.do(t, "root", c.method, c.path, c.body)
+		assert.Equal(t, http.StatusConflict, w.Code, c.method+" "+c.path)
+		assert.Contains(t, w.Body.String(), "earlier release", c.path)
+	}
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":false}`).Code)
+	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
+	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/agents/"+ag.ID, "").Code)
+}

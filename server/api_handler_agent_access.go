@@ -121,20 +121,51 @@ func (al *APIListener) addAgentAccessRoutes(apiRouter, secureAPI, adminOnly *mux
 	adminOnly.HandleFunc("/agent-access/settings", al.wrapOperatorActing(al.handlePutAgentSettings)).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/agent-access/endpoint", al.handleGetAgentEndpoint).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/agent-access/agents", al.handleListAgents).Methods(http.MethodGet)
-	adminOnly.HandleFunc("/agent-access/agents", al.wrapOperatorActing(al.handlePostAgent)).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/agent-access/agents", al.wrapOperatorActing(al.agentNodesReadyFirst(al.handlePostAgent))).Methods(http.MethodPost)
 	adminOnly.HandleFunc(agent, al.handleGetAgent).Methods(http.MethodGet)
 	adminOnly.HandleFunc(agent, al.wrapOperatorActing(al.handlePutAgent)).Methods(http.MethodPut)
 	adminOnly.HandleFunc(agent, al.wrapOperatorActing(al.handleDeleteAgent)).Methods(http.MethodDelete)
 	adminOnly.HandleFunc(agent+"/tokens", al.handleListAgentTokens).Methods(http.MethodGet)
-	adminOnly.HandleFunc(agent+"/tokens", al.wrapOperatorActing(al.handlePostAgentToken)).Methods(http.MethodPost)
+	adminOnly.HandleFunc(agent+"/tokens", al.wrapOperatorActing(al.agentNodesReadyFirst(al.handlePostAgentToken))).Methods(http.MethodPost)
 	adminOnly.HandleFunc(agent+"/tokens/{"+paramAgentTokenID+"}", al.wrapOperatorActing(al.handleDeleteAgentToken)).Methods(http.MethodDelete)
 	adminOnly.HandleFunc("/agent-access/tools", al.handleListAgentTools).Methods(http.MethodGet)
-	adminOnly.HandleFunc("/agent-access/tools", al.wrapOperatorActing(al.handlePostAgentTool)).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/agent-access/tools", al.wrapOperatorActing(al.agentNodesReadyFirst(al.handlePostAgentTool))).Methods(http.MethodPost)
 	adminOnly.HandleFunc(tool, al.handleGetAgentTool).Methods(http.MethodGet)
-	adminOnly.HandleFunc(tool, al.wrapOperatorActing(al.handlePutAgentTool)).Methods(http.MethodPut)
+	adminOnly.HandleFunc(tool, al.wrapOperatorActing(al.agentNodesReadyFirst(al.handlePutAgentTool))).Methods(http.MethodPut)
 	adminOnly.HandleFunc(tool, al.wrapOperatorActing(al.handleDeleteAgentTool)).Methods(http.MethodDelete)
 	adminOnly.HandleFunc(tool+"/definition", al.handleGetAgentToolDefinition).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/agent-access/calls", al.handleListAgentCalls).Methods(http.MethodGet)
+}
+
+// agentNodesReady answers 409 ERR_CODE_NODES_UPDATING, and returns false, while a node of an earlier release runs:
+// it has no agent access (an agent's approvals and calls, the notices of an operator's changes of agents), so agent
+// access isn't turned on, nor agents, tokens or tools made or changed, until every node runs this release. Turning it
+// off, and deleting, always work.
+func (al *APIListener) agentNodesReady(w http.ResponseWriter, req *http.Request) bool {
+	nc := al.accessRequestsVersionCheck
+	if nc == nil {
+		return true
+	}
+	updating, err := nc.NodesUpdating(req.Context(), chshare.BuildVersion)
+	if err != nil {
+		al.jsonError(w, err)
+		return false
+	}
+	if updating {
+		al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
+			"Some servers of this installation still run an earlier release, which has no agent access. Try again when all are updated.")
+		return false
+	}
+	return true
+}
+
+// agentNodesReadyFirst serves next only when agentNodesReady.
+func (al *APIListener) agentNodesReadyFirst(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if al.agentNodesReady(w, req) {
+			next(w, req)
+		}
+	}
 }
 
 // agentAccessError answers err of the agent access store or service.
@@ -182,18 +213,24 @@ func (al *APIListener) handlePutAgentSettings(w http.ResponseWriter, req *http.R
 		al.jsonError(w, err)
 		return
 	}
+	if in.Enabled && !al.agentNodesReady(w, req) {
+		return
+	}
 	s, err := al.agentAccess.Store().SetSettings(req.Context(), in.Enabled, u.Username)
 	if err != nil {
 		al.agentAccessError(w, err)
 		return
 	}
+	al.adminAudit(req, agentaccess.ApplicationAgentSettings, "update", "", in)
 	if !in.Enabled {
-		// stopped: no approval waits or runs for an agent
+		// stopped: no approval waits or runs for an agent. Turning it off again ends what is left.
 		if err := al.agentAccess.EndAllApprovals(req.Context()); err != nil {
 			al.Errorf("agent access: ending the agents' approvals: %v", err)
+			al.jsonErrorResponseWithTitle(w, http.StatusInternalServerError,
+				"Agent access is off, but not all of the agents' approvals could be ended. Turn it off again to end them.")
+			return
 		}
 	}
-	al.adminAudit(req, agentaccess.ApplicationAgentSettings, "update", "", in)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(s))
 }
 
