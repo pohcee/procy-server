@@ -9,7 +9,7 @@ Access requests let a site decide when someone may reach its devices. Turn them 
 whose members approve, and from then on people who are not administrators reach those devices only while someone from that
 group has approved a request: for a set time, for a reason they gave, and with every step in the audit log.
 
-This suits devices that a vendor or a support team maintains but the site owns, for example equipment in a hospital or a
+This suits devices that a vendor or a support team maintains but the site owns, for example machines in a factory or a
 bank branch: the vendor keeps their account and their ordinary rights, and the site keeps the say over when they use them.
 
 ## Turn it on for a client group
