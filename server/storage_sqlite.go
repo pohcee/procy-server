@@ -20,6 +20,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/mattn/go-sqlite3"
 
+	"github.com/pohcee/procy-server/db/migration"
 	apisessionsmigration "github.com/pohcee/procy-server/db/migration/api_sessions"
 	apitokenmigration "github.com/pohcee/procy-server/db/migration/api_token"
 	auditlogmigration "github.com/pohcee/procy-server/db/migration/auditlog"
@@ -67,6 +68,8 @@ const auditLogDBName = "auditlog.db"
 
 // sqliteFile is one SQLite database in the data directory.
 type sqliteFile struct {
+	// set names the migration set, as in migration.All
+	set        string
 	path       string
 	migrations fs.FS
 	opts       sqlite.DataSourceOptions
@@ -81,8 +84,8 @@ type sqliteFileSet struct {
 func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	dir := config.Server.DataDir
 	opts := config.Server.GetSQLiteDataSourceOptions()
-	file := func(name string, migrations fs.FS) sqliteFile {
-		return sqliteFile{path: filepath.Join(dir, name), migrations: migrations, opts: opts}
+	file := func(set string, migrations fs.FS) sqliteFile {
+		return sqliteFile{set: set, path: filepath.Join(dir, set+".db"), migrations: migrations, opts: opts}
 	}
 
 	// particularly the client.db needs performant db access, so allow multi-threaded access
@@ -96,18 +99,18 @@ func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	recordingsOpts.MaxOpenConnections = 1
 
 	return sqliteFileSet{
-		clients:        sqliteFile{path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
-		jobs:           file("jobs.db", jobsmigration.FS),
-		clientGroups:   file("client_groups.db", clientgroupsmigration.FS),
-		monitoring:     file("monitoring.db", monitoringmigration.FS),
-		notifications:  file("notifications.db", notificationsSQLite.Migrations),
-		library:        file("library.db", librarymigration.FS),
-		apiToken:       file("api_token.db", apitokenmigration.FS),
-		apiSessions:    file("api_sessions.db", apisessionsmigration.FS),
-		auditLog:       file(auditLogDBName, auditlogmigration.FS),
-		tunnelActivity: file("tunnel_activity.db", tunnelactivitymigration.FS),
-		recordings:     sqliteFile{path: filepath.Join(dir, "recordings.db"), migrations: recordingsmigration.FS, opts: recordingsOpts},
-		vault:          sqliteFile{path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
+		clients:        sqliteFile{set: "clients", path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
+		jobs:           file("jobs", jobsmigration.FS),
+		clientGroups:   file("client_groups", clientgroupsmigration.FS),
+		monitoring:     file("monitoring", monitoringmigration.FS),
+		notifications:  file("notifications", notificationsSQLite.Migrations),
+		library:        file("library", librarymigration.FS),
+		apiToken:       file("api_token", apitokenmigration.FS),
+		apiSessions:    file("api_sessions", apisessionsmigration.FS),
+		auditLog:       sqliteFile{set: "auditlog", path: filepath.Join(dir, auditLogDBName), migrations: auditlogmigration.FS, opts: opts},
+		tunnelActivity: file("tunnel_activity", tunnelactivitymigration.FS),
+		recordings:     sqliteFile{set: "recordings", path: filepath.Join(dir, "recordings.db"), migrations: recordingsmigration.FS, opts: recordingsOpts},
+		vault:          sqliteFile{set: "vaults", path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
 	}
 }
 
@@ -201,6 +204,61 @@ func migrateSQLiteFile(f sqliteFile, l *logger.Logger) error {
 	} else {
 		l.Infof("%s: migrated to version %d", f.path, after)
 	}
+	return db.Close()
+}
+
+// MigrateSQLiteBack takes every SQLite database the server would open with config back to the version the given
+// earlier release migrates to (see migration.Release), so that release starts on them. What the later migrations
+// added is gone then: their down migrations drop it. It creates no file and leaves alone the files that release
+// doesn't open and those already at or before its version. Run it with the server stopped, before installing the
+// earlier release. It logs one line per file.
+func MigrateSQLiteBack(config *chconfig.Config, release string, l *logger.Logger) error {
+	versions, err := migration.Release(release)
+	if err != nil {
+		return err
+	}
+	if config.Server.DataDir == "" {
+		return errors.New("data directory cannot be empty")
+	}
+	files, err := sqliteDatabases(config)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := migrateSQLiteFileBack(f, release, versions, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateSQLiteFileBack(f sqliteFile, release string, versions map[string]uint, l *logger.Logger) error {
+	exists, err := fileExists(f.path)
+	if err != nil || !exists {
+		return err
+	}
+	target, known := versions[f.set]
+	if !known {
+		l.Infof("%s: %s doesn't open it, left as it is", f.path, release)
+		return nil
+	}
+	db, err := sqlite.Open(f.path, f.opts)
+	if err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	defer db.Close()
+	before, err := schemaVersion(db)
+	if err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	if before <= int(target) {
+		l.Infof("%s: at version %d, nothing to take back", f.path, before)
+		return db.Close()
+	}
+	if err := sqlite.MigrateTo(db, f.migrations, target); err != nil {
+		return fmt.Errorf("%s: %w", f.path, err)
+	}
+	l.Infof("%s: taken back from version %d to %d", f.path, before, target)
 	return db.Close()
 }
 

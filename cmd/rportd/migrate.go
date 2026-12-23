@@ -27,10 +27,15 @@ var migrateCmd = &cobra.Command{
 		"owner (--dsn, default [storage] dsn), and with --grant-to gives the application role the server connects " +
 		"as its privileges; --grant-device-to gives the device role (nodes with [storage] role = \"device\") its " +
 		"narrow privileges: lookup and ingest functions only, no table access. It also stores every client " +
-		"credential password that is not hashed yet as its argon2id hash. A Postgres node never migrates at startup.",
+		"credential password that is not hashed yet as its argon2id hash. A Postgres node never migrates at startup.\n\n" +
+		"With --back-to it takes the SQLite databases in the data directory back to the versions an earlier release " +
+		"migrates to, so that release starts on them, dropping what the later migrations added (see the docs, " +
+		"\"Going back\"). Stop the server first. On a Postgres node it takes back only the node's local files; the " +
+		"Postgres schema stays as it is.",
 	Example: "rportd migrate -c /etc/rport/rportd.conf\n" +
 		"rportd migrate -c /etc/rport/rportd.conf --dsn postgres://rport_owner@db/rport --grant-to rport_app " +
-		"--grant-device-to rport_device",
+		"--grant-device-to rport_device\n" +
+		"rportd migrate -c /etc/rport/rportd.conf --back-to 0.34",
 	Run: func(*cobra.Command, []string) {
 		out := logger.NewLogger("migrate", logger.LogOutput{File: os.Stdout}, logger.LogLevelInfo)
 		if err := runMigrate(out); err != nil {
@@ -43,6 +48,7 @@ var (
 	migrateDSN     *string
 	migrateGrantTo *string
 	migrateDevice  *string
+	migrateBackTo  *string
 )
 
 // runMigrate reads and validates the config, refuses to run as root unless allowed (as the server does) and
@@ -54,6 +60,12 @@ func runMigrate(out *logger.Logger) error {
 	}
 	if rootRefused(cfg) {
 		return errors.New(rootRefusedMsg)
+	}
+	if *migrateBackTo != "" {
+		if *migrateDSN != "" || *migrateGrantTo != "" || *migrateDevice != "" {
+			return errors.New("--back-to takes no --dsn, --grant-to or --grant-device-to: it doesn't change Postgres")
+		}
+		return chserver.MigrateSQLiteBack(cfg, *migrateBackTo, out)
 	}
 	if !cfg.Storage.IsPostgres() {
 		if *migrateDSN != "" || *migrateGrantTo != "" || *migrateDevice != "" {
@@ -110,6 +122,7 @@ func init() {
 	migrateDSN = migrateCmd.Flags().String("dsn", "", "Postgres: connection URL of the schema owner (default [storage] dsn)")
 	migrateGrantTo = migrateCmd.Flags().String("grant-to", "", "Postgres: give this role the privileges the server needs")
 	migrateDevice = migrateCmd.Flags().String("grant-device-to", "", "Postgres: give this role the privileges of a device process ([storage] role = \"device\")")
+	migrateBackTo = migrateCmd.Flags().String("back-to", "", "take the SQLite databases back to the versions of this earlier release (such as 0.34) instead")
 
 	// reset default usage func
 	migrateCmd.SetUsageFunc((&cobra.Command{}).UsageFunc())

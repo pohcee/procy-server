@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apisessions "github.com/pohcee/procy-server/db/migration/api_sessions"
+	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/share/logger"
 )
@@ -51,4 +53,46 @@ func TestRootRefused(t *testing.T) {
 
 	isRunningAsRoot = func() bool { return false }
 	assert.False(t, rootRefused(&chconfig.Config{}))
+}
+
+func TestMigrateBackTo(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeMigrateConfig(t, dataDir)
+	out, _ := commandOutput(t)
+	require.NoError(t, runMigrate(out))
+
+	setFlag(t, migrateBackTo, "0.34")
+	out, written := commandOutput(t)
+	require.NoError(t, runMigrate(out))
+	assert.Contains(t, written(), "api_sessions.db: taken back from version 7 to 6")
+	assert.Contains(t, written(), "clients.db: taken back from version 11 to 9")
+
+	setFlag(t, migrateBackTo, "0.2")
+	out, _ = commandOutput(t)
+	assert.ErrorContains(t, runMigrate(out), "the releases to go back to are 0.34")
+}
+
+// A Postgres node takes back only the SQLite files in its data directory, such as the api_sessions.db a device
+// process of 0.35.0-rc.1 migrated; it doesn't connect to Postgres.
+func TestMigrateBackToPostgresNode(t *testing.T) {
+	dataDir := t.TempDir()
+	writeConfig(t, "[server]\n"+
+		"  data_dir = \""+dataDir+"\"\n"+
+		"[storage]\n"+
+		"  backend = \"postgres\"\n"+
+		"  dsn = \"postgres://nobody@127.0.0.1:1/none\"\n"+
+		"  role = \"device\"\n")
+	db, err := sqlite.New(filepath.Join(dataDir, "api_sessions.db"), apisessions.FS, sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	setFlag(t, migrateBackTo, "0.34")
+	out, written := commandOutput(t)
+	require.NoError(t, runMigrate(out))
+	assert.Contains(t, written(), "api_sessions.db: taken back from version 7 to 6")
+	assert.NoFileExists(t, filepath.Join(dataDir, "clients.db"))
+
+	setFlag(t, migrateDevice, "procy_device")
+	out, _ = commandOutput(t)
+	assert.ErrorContains(t, runMigrate(out), "--back-to")
 }
