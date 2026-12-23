@@ -258,7 +258,15 @@ failed and none of its attempts is under way, and only after the door's source a
 with the same conn_id (in parallel, or after one that worked) counts as a connection of its own. At most 12 rounds over
 the door's exits count as one connection (the entry makes about 10 in its setup time); later attempts are new
 connections. The server keeps the retries of at most 256 LAN connections per entry device; beyond that, attempts are
-ordinary connections. An exit found offline is answered as `exit_offline` for 1 s without
+ordinary connections.
+
+**An exit's first or new key** (a device that connects for the first time, or was reinstalled) reaches the entries
+within seconds: a node keeps a key it read from the database for 5 min (`SyncEvery`), so three things read it again.
+The node the exit connects to, when it can list the doors (not a device process), tells every node about each door of
+the exit when the key isn't the one it saw there last; each reads the door's exits again and syncs its entries. A node
+that sends an entry a door without any exit's key reads the keys again after 10 s, doubling up to 5 min, while that
+lasts. An attempt that fails with `wrong_key` makes the entry's node read that exit's key again and sync the entry, at
+most every 10 s. Pinning is unchanged: the entry uses only keys that its own config names. An exit found offline is answered as `exit_offline` for 1 s without
 looking again (in a cluster each look is a query). The server bounds the opening of an exit's channel to 10 s
 (`doors.ExitOpenTimeout`), also through another node.
 
