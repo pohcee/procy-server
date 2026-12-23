@@ -14,9 +14,12 @@
 --     the rest);
 --   * an operator changes how another member signs in (kind account): their login (a rename), password, second
 --     factor or where its codes go, sign-in method, linked sign-in identities, API tokens or SSH keys. The member is
---     told with the administrators (a renamed one at the old and the new address), and for 30 days the notices also
---     go to the addresses an operator renamed administrators away from (so renaming them doesn't silence the rest).
---     Only what changed is kept, never a secret.
+--     told with the administrators (a renamed one at their original and their new address). Only what changed is
+--     kept, never a secret.
+--
+-- Administrators an operator pushed out (removed, demoted or renamed away) in the last 30 days keep getting the
+-- organization's notices while no independent administrator is left (rport_operator_access_admins), so pushing them
+-- out first doesn't silence what follows.
 --
 -- The operator API's transactions carry rport.access_by. So do a platform operator's membership changes inside an
 -- organization through the ordinary user API (a session switched into it, or its API token): the server sets it
@@ -46,8 +49,12 @@ CREATE TABLE operator_access_notices (
     -- account: what changed, in the order it changed: login, password, second_factor, second_factor_address,
     -- sign_in_method, identity, token, ssh_key
     changes         text[]      NOT NULL DEFAULT '{}',
-    -- account: the login before the transaction renamed it ('' when it didn't)
+    -- account: the login before the transaction renamed it ('' when it didn't), and the one before the operator
+    -- renames of the last 30 days (a chain of renames: the first, not the ones in between)
     old_login       text        NOT NULL DEFAULT '',
+    original_login  text        NOT NULL DEFAULT '',
+    -- account: the rename pushed an administrator out (they were one, or an operator demoted them in the last 30 days)
+    admin_out       boolean     NOT NULL DEFAULT false,
     -- an account notice is apart from the other notice of the same login and transaction
     account         boolean     GENERATED ALWAYS AS (kind = 'account') STORED,
     -- groups the same transaction removed first (a rewrite of the groups that puts back the same ones gains nothing)
@@ -163,34 +170,63 @@ CREATE FUNCTION rport_is_operator(p_username text) RETURNS boolean
     SELECT EXISTS (SELECT 1 FROM user_logins WHERE username = p_username AND tenant_id = '_system')
 $$;
 
+-- rport_operator_access_original: the login p_login of p_tenant had before the operator renames of the last 30 days
+-- (the first of a chain), else p_login.
+CREATE FUNCTION rport_operator_access_original(p_tenant text, p_login text) RETURNS text
+    LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+    SELECT coalesce((SELECT n.original_login FROM operator_access_notices n
+                      WHERE n.tenant_id = p_tenant AND n.kind = 'account' AND n.username = p_login AND n.original_login <> ''
+                        AND n.created_at > now() - interval '30 days'
+                      ORDER BY n.id DESC LIMIT 1), p_login)
+$$;
+
+-- rport_operator_access_outs: the administrators an operator pushed out of p_tenant in the last 30 days, by the
+-- notice that did (removed; demoted, not by themselves; renamed away, by their original login).
+CREATE FUNCTION rport_operator_access_outs(p_tenant text) RETURNS TABLE (id bigint, login text)
+    LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+    SELECT n.id, CASE WHEN n.kind = 'account' THEN n.original_login ELSE rport_operator_access_original(p_tenant, n.username) END
+      FROM operator_access_notices n
+     WHERE n.tenant_id = p_tenant AND n.created_at > now() - interval '30 days'
+       AND ((n.kind = 'removed' AND 'Administrators' = ANY (n.groups) AND n.actor <> '')
+            OR (n.kind = 'groups' AND 'Administrators' = ANY (n.removed) AND n.actor <> '' AND n.actor <> n.username)
+            OR (n.kind = 'account' AND n.admin_out AND n.original_login <> ''))
+$$;
+
 -- rport_operator_access_admins: whom a notice of p_tenant goes to: its administrators other than p_except and the
--- operator of the transaction (rport.access_by); when none of them has an email address for a login, also the
--- administrators the operator API removed, or took Administrators from, in the last 30 days; and always the logins an
--- operator renamed administrators away from in the last 30 days (row-level security limits user_groups to the
--- transaction's tenant, so the caller sets it to p_tenant).
+-- operator of the transaction (rport.access_by); and, while no independent administrator is left, the
+-- administrators an operator pushed out in the last 30 days (rport_operator_access_outs). An independent
+-- administrator is a current one (not p_except, whom the change is about) with an email login who is no operator, whom no operator added or renamed in those
+-- 30 days, and who was an administrator already at the first of those push-outs (its notice went to them). With one
+-- left, the pushed-out don't hear of what follows (an organization may ask an operator to remove a former employee);
+-- the notice of their own removal, demotion or rename still goes to them. Row-level security limits user_groups to
+-- the transaction's tenant, so the caller sets it to p_tenant.
 CREATE FUNCTION rport_operator_access_admins(p_tenant text, p_except text) RETURNS text[]
     LANGUAGE plpgsql STABLE SET search_path = public, pg_temp AS $$
 DECLARE
     a text[];
     -- the operator making the change (a member, when they work inside the organization) isn't told of it
     v_actor text := substr(rport_operator_access_by(), 10);
+    v_first bigint;
+    v_first_to text[];
 BEGIN
     SELECT coalesce(array_agg(username ORDER BY username), '{}') INTO a FROM user_groups
      WHERE tenant_id = p_tenant AND group_name = 'Administrators' AND username <> p_except AND username <> v_actor;
-    IF NOT EXISTS (SELECT 1 FROM unnest(a) AS x WHERE x LIKE '%_@_%') THEN
-        a := a || coalesce((SELECT array_agg(DISTINCT n.username ORDER BY n.username) FROM operator_access_notices n
-                             WHERE n.tenant_id = p_tenant AND n.created_at > now() - interval '30 days'
-                               AND ((n.kind = 'removed' AND 'Administrators' = ANY (n.groups))
-                                    OR (n.kind = 'groups' AND 'Administrators' = ANY (n.removed)
-                                        AND n.actor <> '' AND n.actor <> n.username))
-                               AND n.username <> p_except AND n.username <> v_actor AND NOT n.username = ANY (a)), '{}');
+    SELECT min(o.id) INTO v_first FROM rport_operator_access_outs(p_tenant) o;
+    IF v_first IS NULL THEN
+        RETURN a;
     END IF;
-    -- an operator who renames the administrators (to addresses of their own, say) doesn't silence what follows
-    a := a || coalesce((SELECT array_agg(DISTINCT n.old_login ORDER BY n.old_login) FROM operator_access_notices n
-                         WHERE n.tenant_id = p_tenant AND n.kind = 'account' AND n.old_login <> ''
-                           AND 'Administrators' = ANY (n.groups) AND n.created_at > now() - interval '30 days'
-                           AND n.old_login <> p_except AND n.old_login <> v_actor AND NOT n.old_login = ANY (a)), '{}');
-    RETURN a;
+    SELECT n.recipients INTO v_first_to FROM operator_access_notices n WHERE n.id = v_first;
+    IF EXISTS (SELECT 1 FROM user_groups g JOIN users u ON u.tenant_id = g.tenant_id AND u.username = g.username
+                WHERE g.tenant_id = p_tenant AND g.group_name = 'Administrators' AND g.username LIKE '%_@_%'
+                  AND g.username <> p_except AND u.operator_added_by = '' AND NOT rport_is_operator(g.username)
+                  AND g.username = ANY (v_first_to)
+                  AND NOT EXISTS (SELECT 1 FROM operator_access_notices r
+                                   WHERE r.tenant_id = p_tenant AND r.kind = 'account' AND r.old_login <> ''
+                                     AND r.username = g.username AND r.created_at > now() - interval '30 days')) THEN
+        RETURN a;
+    END IF;
+    RETURN a || coalesce((SELECT array_agg(DISTINCT o.login ORDER BY o.login) FROM rport_operator_access_outs(p_tenant) o
+                           WHERE o.login <> p_except AND o.login <> v_actor AND NOT o.login = ANY (a)), '{}');
 END
 $$;
 
@@ -319,14 +355,17 @@ BEGIN
         v_demoted := r.group_name = 'Administrators' AND v_access <> '' AND r.username <> substr(v_access, 10);
         INSERT INTO operator_access_notices AS n (tenant_id, username, kind, removed, actor, recipients)
             VALUES (r.tenant_id, r.username, 'groups', ARRAY[r.group_name], substr(v_access, 10),
-                    rport_operator_access_admins(r.tenant_id, r.username)
-                        || CASE WHEN v_demoted THEN ARRAY[r.username] ELSE '{}'::text[] END)
+                    rport_operator_access_union(rport_operator_access_admins(r.tenant_id, r.username),
+                        CASE WHEN v_demoted THEN ARRAY[r.username, rport_operator_access_original(r.tenant_id, r.username)]
+                             ELSE '{}'::text[] END))
             ON CONFLICT (tenant_id, username, txid, device_id, account) DO UPDATE SET
                 groups = array_remove(n.groups, r.group_name),
                 removed = CASE WHEN r.group_name = ANY (n.groups) THEN n.removed
                                ELSE array_append(array_remove(n.removed, r.group_name), r.group_name) END,
-                recipients = CASE WHEN v_demoted AND n.kind = 'groups' AND NOT r.username = ANY (n.recipients)
-                                  THEN n.recipients || r.username ELSE n.recipients END;
+                recipients = CASE WHEN v_demoted AND n.kind = 'groups'
+                                  THEN rport_operator_access_union(n.recipients,
+                                           ARRAY[r.username, rport_operator_access_original(r.tenant_id, r.username)])
+                                  ELSE n.recipients END;
     END IF;
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
     RETURN NULL;
@@ -379,7 +418,8 @@ BEGIN
     INSERT INTO operator_access_notices (tenant_id, username, kind, groups, actor, reason, recipients)
         VALUES (OLD.tenant_id, OLD.username, 'removed', v_groups, substr(v_access, 10),
                 left(coalesce(current_setting('rport.access_reason', true), ''), 500),
-                rport_operator_access_admins(OLD.tenant_id, OLD.username) || OLD.username)
+                rport_operator_access_union(rport_operator_access_admins(OLD.tenant_id, OLD.username),
+                    ARRAY[OLD.username, rport_operator_access_original(OLD.tenant_id, OLD.username)]))
         ON CONFLICT (tenant_id, username, txid, device_id, account) DO NOTHING;
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
     RETURN OLD;
@@ -465,8 +505,10 @@ DECLARE
     v_groups text[];
     v_to text[];
     v_was text[] := '{}';
-    v_was_to text[] := '{}';
+    v_was_out boolean;
     v_was_old text := '';
+    v_original text := '';
+    v_admin_out boolean := false;
 BEGIN
     IF v_access = '' OR coalesce(p_tenant, '') = '' OR left(p_tenant, 1) = '_' OR p_username = v_actor OR v_old = v_actor THEN
         RETURN;
@@ -478,22 +520,34 @@ BEGIN
     END IF;
     SELECT coalesce(array_agg(DISTINCT group_name ORDER BY group_name), '{}') INTO v_groups FROM user_groups
      WHERE tenant_id = p_tenant AND username IN (p_username, v_old);
-    v_to := array_remove(rport_operator_access_admins(p_tenant, p_username), v_old);
+    -- a rename: the old login is whom the change is about (still in user_groups), not someone left
+    v_to := rport_operator_access_admins(p_tenant, CASE WHEN v_old <> '' THEN v_old ELSE p_username END);
     IF v_old <> '' THEN
-        -- a rename: what the transaction changed under the old login goes with it
+        -- a rename: the original login is told, not the ones in between (the operator's own, or a stranger's typo)
+        v_original := rport_operator_access_original(p_tenant, v_old);
+        -- they count as an administrator pushed out if they are one, or an operator demoted them in the last 30 days
+        v_admin_out := 'Administrators' = ANY (v_groups) OR EXISTS (
+            SELECT 1 FROM operator_access_notices d
+             WHERE d.tenant_id = p_tenant AND d.kind = 'groups' AND d.username = v_old AND 'Administrators' = ANY (d.removed)
+               AND d.actor <> '' AND d.actor <> d.username AND d.created_at > now() - interval '30 days');
+        -- what the transaction changed under the old login goes with it
         DELETE FROM operator_access_notices n
          WHERE n.tenant_id = p_tenant AND n.username = v_old AND n.txid = txid_current() AND n.device_id = '' AND n.account
-        RETURNING n.changes, n.recipients, n.old_login INTO v_was, v_was_to, v_was_old;
-        v_to := v_to || v_old;
+        RETURNING n.changes, n.old_login, n.admin_out INTO v_was, v_was_old, v_was_out;
+        v_admin_out := v_admin_out OR coalesce(v_was_out, false);
+        v_to := array_remove(v_to, v_original) || v_original;
     END IF;
-    INSERT INTO operator_access_notices AS n (tenant_id, username, kind, groups, changes, old_login, actor, reason, recipients)
+    INSERT INTO operator_access_notices AS n (tenant_id, username, kind, groups, changes, old_login, original_login, admin_out,
+                                              actor, reason, recipients)
         VALUES (p_tenant, p_username, 'account', v_groups, rport_operator_access_union(v_was, p_changes),
-                coalesce(nullif(v_was_old, ''), v_old), v_actor,
+                coalesce(nullif(v_was_old, ''), v_old), v_original, v_admin_out, v_actor,
                 left(coalesce(current_setting('rport.access_reason', true), ''), 500),
-                rport_operator_access_union(rport_operator_access_union(v_was_to, v_to), ARRAY[p_username]))
+                rport_operator_access_union(v_to, ARRAY[p_username]))
         ON CONFLICT (tenant_id, username, txid, device_id, account) DO UPDATE SET
             changes = rport_operator_access_union(n.changes, EXCLUDED.changes),
             old_login = CASE WHEN n.old_login = '' THEN EXCLUDED.old_login ELSE n.old_login END,
+            original_login = CASE WHEN n.original_login = '' THEN EXCLUDED.original_login ELSE n.original_login END,
+            admin_out = n.admin_out OR EXCLUDED.admin_out,
             groups = EXCLUDED.groups,
             recipients = rport_operator_access_union(n.recipients, EXCLUDED.recipients);
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
@@ -709,7 +763,9 @@ $$;
 
 -- rport_operator_access_gather makes the claimed untried pending notice p_id (claim p_claim) the one email of the
 -- notices p_ids (claims p_claims) of its transaction that are still untried and pending: they are summarized into it,
--- to all of their recipients (each administrator gets one email for the transaction, L1). It returns p_id and those,
+-- to all of their recipients (each administrator gets one email for the transaction). Every recipient sees every
+-- change of the transaction: a route that changes several members in one transaction and tells a member of their
+-- own change must not have its notices gathered, or that member sees the others' changes. It returns p_id and those,
 -- oldest first; only p_id when none is left (it stays a notice of its own); nothing when p_id isn't so claimed.
 CREATE FUNCTION rport_operator_access_gather(p_id bigint, p_claim bigint, p_ids bigint[], p_claims bigint[])
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
@@ -845,6 +901,8 @@ $$;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_by() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_is_operator(text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_admins(text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_operator_access_original(text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_operator_access_outs(text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_inviter(membership_invitations) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_check() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_union(text[], text[]) FROM PUBLIC;

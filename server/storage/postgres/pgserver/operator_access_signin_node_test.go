@@ -202,7 +202,7 @@ func TestNodeOperatorRenamingAnAdministratorKeepsTellingTheOldAddress(t *testing
 
 	rename("new1@example.net", "new1b@example.net")
 	to, _ = nextMail(t, mail, sent)
-	assert.Equal(t, "admin2@example.com,admin@example.com,new1@example.net,new1b@example.net,new2@example.net", to)
+	assert.Equal(t, "admin2@example.com,admin@example.com,new1b@example.net,new2@example.net", to, "the original address, not the one in between")
 
 	// demoted, then removed: the original addresses are still told
 	code, out := h.do(t, http.MethodPut, "/users/new2@example.net", inAcme, map[string]any{"groups": []string{"Viewers"}})
@@ -213,6 +213,7 @@ func TestNodeOperatorRenamingAnAdministratorKeepsTellingTheOldAddress(t *testing
 	for _, want := range []string{"admin@example.com", "admin2@example.com", "new2@example.net", "new1b@example.net"} {
 		assert.Contains(t, strings.Split(to, ","), want)
 	}
+	assert.NotContains(t, strings.Split(to, ","), "new1@example.net")
 	code, out = h.do(t, http.MethodDelete, "/users/new1b@example.net", inAcme, nil)
 	require.Equal(t, http.StatusNoContent, code, out["_raw"])
 	sent++
@@ -264,4 +265,36 @@ func startOIDCNodeWith(t *testing.T, extra string) (*nodeFixture, *oidcfake.Serv
 	seedTenants(t, d)
 	h := startNodeOn(t, d, nodeSettings{extra: oidcOn(t, fake) + extra})
 	return h, fake, d
+}
+
+// The reviewer's sequence: both administrators demoted, then administrators the operator added: the demoted keep
+// hearing of what follows, also the second addition and after the demoted one is renamed.
+func TestNodeOperatorDemotingAllAdministratorsKeepsTellingThem(t *testing.T) {
+	mail := startSMTP(t)
+	h := startNodeWith(t, nodeSettings{extra: smtpSettings(mail)})
+	inAcme, _ := operatorInAcme(t, h, mail, h.login(t, "op"))
+	sent := 2
+	step := func(method, path string, body map[string]any, want int) []string {
+		t.Helper()
+		code, out := h.do(t, method, path, inAcme, body)
+		require.Equal(t, want, code, out["_raw"])
+		sent++
+		to, _ := nextMail(t, mail, sent)
+		return strings.Split(to, ",")
+	}
+	viewers := map[string]any{"groups": []string{"Viewers"}}
+	admin := func(login string) map[string]any {
+		return map[string]any{"username": login, "groups": []string{"Administrators"}, "password": "a long enough password 1"}
+	}
+
+	assert.Equal(t, []string{"admin2@example.com", "admin@example.com"}, step(http.MethodPut, "/users/admin@example.com", viewers, http.StatusNoContent))
+	assert.Contains(t, step(http.MethodPut, "/users/admin2@example.com", viewers, http.StatusNoContent), "admin2@example.com")
+	assert.Equal(t, []string{"admin2@example.com", "admin@example.com"}, step(http.MethodPost, "/users", admin("alias@evil.example"), http.StatusCreated))
+	assert.Equal(t, []string{"admin2@example.com", "admin@example.com", "alias@evil.example"},
+		step(http.MethodPost, "/users", admin("alias2@evil.example"), http.StatusCreated))
+	assert.Contains(t, step(http.MethodPut, "/users/admin@example.com", map[string]any{"username": "admin@evil.example"}, http.StatusNoContent),
+		"admin@example.com")
+	got := step(http.MethodPost, "/users", admin("alias3@evil.example"), http.StatusCreated)
+	assert.Subset(t, got, []string{"admin@example.com", "admin2@example.com"})
+	assert.NotContains(t, got, "admin@evil.example")
 }

@@ -171,7 +171,11 @@ func (w *Worker) together(n Notice, rest []Notice) []Notice {
 	return out
 }
 
-// gather sends n and others, notices of one transaction, in one email: each gets its audit entry.
+// gather sends n and others, notices of one transaction, in one email: each gets its audit entry. The email goes to
+// all of their recipients, and so shows each recipient every change of the transaction. That is right while a
+// transaction changes one member, or tells only administrators (a group deleted with its members). A route that
+// changes several members in one transaction and tells a member of their own change must not be gathered like this:
+// it would show that member the others' changes (send such notices on their own, or per recipient).
 func (w *Worker) gather(ctx context.Context, n Notice, others []Notice) error {
 	ns, err := w.o.Store.Gather(ctx, n, others)
 	if err != nil {

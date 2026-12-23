@@ -4,7 +4,8 @@
 // operator API makes (for any login), a device an operator moves out of the organization or into it, an operator's
 // download of the organization's export, a member the operator API removes (told to that member as well, and
 // counted so that removing every administrator first doesn't leave nobody to tell), and an operator's change of how
-// another member signs in (told to that member as well, a renamed administrator at the old address for 30 days).
+// another member signs in (told to that member as well). Administrators an operator pushed out (removed, demoted or
+// renamed) in the last 30 days keep being told while no independent administrator is left (migration 2330).
 //
 // The database writes a Notice in the transaction that makes the change (Postgres migration 2330), so no code path
 // skips it and an operator who removes themselves again doesn't undo it. A Worker on each API node sends the notices:

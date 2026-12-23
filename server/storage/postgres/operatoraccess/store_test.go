@@ -688,7 +688,7 @@ func TestAnOperatorChangingASignInIsNoticed(t *testing.T) {
 	ns = e.accountNotices(t)
 	require.Len(t, ns, 3)
 	assert.Equal(t, accountRow{Username: "d3@example.com", Changes: "login,password", OldLogin: "dave@example.com",
-		Recipients: "alice@example.com,carol@example.com,dave@example.com,d2@example.com,d3@example.com"}, ns[2])
+		Recipients: "alice@example.com,carol@example.com,dave@example.com,d3@example.com"}, ns[2], "not the login in between")
 }
 
 // L1: the notices of one transaction are claimed together and gathered into one email to all their recipients.
@@ -719,4 +719,113 @@ func TestStoreGathersATransactionsNotices(t *testing.T) {
 	sum, err := s.Summarize(context.Background(), got[0], time.Now())
 	require.NoError(t, err)
 	assert.Len(t, sum, 3)
+}
+
+// lastRecipients are the recipients of the newest notice.
+func (e *env) lastRecipients(t *testing.T) []string {
+	t.Helper()
+	var r string
+	require.NoError(t, e.super.Get(&r, "SELECT array_to_string(recipients, ',') FROM operator_access_notices ORDER BY id DESC LIMIT 1"))
+	return strings.Split(r, ",")
+}
+
+// pushOuts is an operator in acme (alice and carol its administrators, added by nobody's operator) with the ways to
+// push an administrator out.
+type pushOuts struct {
+	e  *env
+	op context.Context
+}
+
+func newPushOuts(t *testing.T) pushOuts {
+	e := newEnv(t)
+	e.join(byOperator(""), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)
+	return pushOuts{e: e, op: tenant.WithID(byOperator(""), "acme")}
+}
+
+func (p pushOuts) demote(t *testing.T, login string) {
+	t.Helper()
+	require.NoError(t, p.e.users.Update(p.op, &users.User{Groups: []string{"Viewers"}}, login))
+}
+
+func (p pushOuts) remove(t *testing.T, login string) {
+	t.Helper()
+	require.NoError(t, p.e.users.Delete(p.op, login))
+}
+
+func (p pushOuts) rename(t *testing.T, from, to string) {
+	t.Helper()
+	require.NoError(t, p.e.users.Update(p.op, &users.User{Username: to}, from))
+}
+
+func (p pushOuts) addAdmin(t *testing.T, login string) []string {
+	t.Helper()
+	require.NoError(t, p.e.users.Add(p.op, &users.User{Username: login, Groups: []string{users.Administrators}}))
+	return p.e.lastRecipients(t)
+}
+
+// The reviewer's sequence: demoted administrators keep hearing of what follows while the only administrators left
+// are ones an operator added, also after one of them is renamed.
+func TestPushedOutAdministratorsDemoted(t *testing.T) {
+	p := newPushOuts(t)
+	p.demote(t, "alice@example.com")
+	assert.ElementsMatch(t, []string{"carol@example.com", "alice@example.com"}, p.e.lastRecipients(t))
+	p.demote(t, "carol@example.com")
+	assert.Contains(t, p.e.lastRecipients(t), "carol@example.com")
+	assert.ElementsMatch(t, []string{"alice@example.com", "carol@example.com"}, p.addAdmin(t, "alias@evil.example"))
+	assert.ElementsMatch(t, []string{"alias@evil.example", "alice@example.com", "carol@example.com"}, p.addAdmin(t, "alias2@evil.example"))
+	// the demoted alice renamed: her own notice goes to her old address, and so do the later ones
+	p.rename(t, "alice@example.com", "alice@evil.example")
+	assert.Contains(t, p.e.lastRecipients(t), "alice@example.com")
+	got := p.addAdmin(t, "alias3@evil.example")
+	assert.Subset(t, got, []string{"alice@example.com", "carol@example.com"})
+	assert.NotContains(t, got, "alice@evil.example")
+}
+
+func TestPushedOutAdministratorsRemoved(t *testing.T) {
+	p := newPushOuts(t)
+	p.remove(t, "alice@example.com")
+	assert.ElementsMatch(t, []string{"carol@example.com", "alice@example.com"}, p.e.lastRecipients(t))
+	p.remove(t, "carol@example.com")
+	assert.Equal(t, []string{"carol@example.com"}, p.e.lastRecipients(t)[len(p.e.lastRecipients(t))-1:])
+	assert.Subset(t, p.addAdmin(t, "alias@evil.example"), []string{"alice@example.com", "carol@example.com"})
+	assert.Subset(t, p.addAdmin(t, "alias2@evil.example"), []string{"alias@evil.example", "alice@example.com", "carol@example.com"})
+}
+
+// Renamed administrators: the original addresses, not the ones in between.
+func TestPushedOutAdministratorsRenamed(t *testing.T) {
+	p := newPushOuts(t)
+	p.rename(t, "alice@example.com", "a1@evil.example")
+	assert.ElementsMatch(t, []string{"carol@example.com", "alice@example.com", "a1@evil.example"}, p.e.lastRecipients(t))
+	p.rename(t, "carol@example.com", "c1@evil.example")
+	p.rename(t, "a1@evil.example", "a2@evil.example")
+	got := p.e.lastRecipients(t)
+	assert.Subset(t, got, []string{"alice@example.com", "a2@evil.example", "carol@example.com"})
+	assert.NotContains(t, got, "a1@evil.example", "the one in between")
+	got = p.addAdmin(t, "alias@evil.example")
+	assert.ElementsMatch(t, []string{"a2@evil.example", "c1@evil.example", "alice@example.com", "carol@example.com"}, got)
+}
+
+func TestPushedOutAdministratorsMixed(t *testing.T) {
+	p := newPushOuts(t)
+	p.rename(t, "carol@example.com", "c1@evil.example")
+	p.demote(t, "alice@example.com")
+	p.remove(t, "c1@evil.example")
+	assert.Contains(t, p.e.lastRecipients(t), "carol@example.com", "the removal of a renamed one goes to the original too")
+	assert.Subset(t, p.addAdmin(t, "alias@evil.example"), []string{"alice@example.com", "carol@example.com"})
+	// a demoted, then renamed one counts as pushed out by the rename too
+	p.rename(t, "alice@example.com", "a1@evil.example")
+	assert.Subset(t, p.addAdmin(t, "alias2@evil.example"), []string{"alice@example.com", "carol@example.com"})
+}
+
+// With an independent administrator left, the removed one hears of their own removal and nothing after it.
+func TestPushedOutAdministratorWithAnIndependentOneLeft(t *testing.T) {
+	p := newPushOuts(t)
+	p.remove(t, "carol@example.com")
+	assert.ElementsMatch(t, []string{"alice@example.com", "carol@example.com"}, p.e.lastRecipients(t))
+	assert.Equal(t, []string{"alice@example.com"}, p.addAdmin(t, "alias@evil.example"))
+	assert.ElementsMatch(t, []string{"alice@example.com", "alias@evil.example"}, p.addAdmin(t, "alias2@evil.example"))
+	// an administrator the operator renamed isn't independent
+	p.rename(t, "alice@example.com", "a1@evil.example")
+	got := p.addAdmin(t, "alias3@evil.example")
+	assert.Subset(t, got, []string{"alice@example.com", "carol@example.com"})
 }

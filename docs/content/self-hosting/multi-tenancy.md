@@ -142,10 +142,8 @@ The organization's administrators learn of every way an operator gains access to
     optional `?reason=`): the notice is written before the export is handed out, and without it there is no export
     (nor an audit entry of one). Account passwords and stored credentials are left out of an export, but scripts and
     settings may contain secrets someone typed into them;
-  * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed.
-    While an organization has no administrator left with an email address, its notices also go to the administrators
-    an operator removed, or took **Administrators** from, in the last 30 days, so removing them first doesn't keep the
-    next change quiet;
+  * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed
+    (see [Administrators an operator pushed out](#administrators-an-operator-pushed-out));
   * an operator who is a member changes members on the website or with the organization's API (a session switched
     into it, or one of its API tokens): adding, inviting, changing groups and removing members count like the operator
     API's. Taking **Administrators** from someone emails them too. An operator leaving the organization tells nobody
@@ -161,9 +159,8 @@ The organization's administrators learn of every way an operator gains access to
     (`/users/{id}/tokens`), or deletes their SSH key (`DELETE /users/{id}/ssh-keys/{key_id}`). The member is
     emailed with the administrators; a renamed member at the old and the new address. The email and the audit entry
     say what changed (`login`, `password`, `second_factor`, `second_factor_address`, `sign_in_method`, `identity`,
-    `token`, `ssh_key`), never the password, token, key or code itself. For 30 days after an operator renames an
-    administrator, every notice of the organization also goes to the address they had before, so renaming the
-    administrators (to addresses the operator holds, say) doesn't keep the next change quiet. Changes to the
+    `token`, `ssh_key`), never the password, token, key or code itself. After several renames the email goes to the
+    first address, not the ones in between (those may be the operator's, or a mistyped stranger's). Changes to the
     operator's own account tell nobody. Marking a password as expired and ending someone's sessions
     (`DELETE /users/{id}/sessions`) aren't told: they give nobody a way in.
 * **Email:** to every administrator the organization had before the change, apart from the login itself (for a
@@ -200,6 +197,23 @@ email, and nothing turns the email off.
 Without a usable `[smtp]` nobody is emailed: the server logs it at startup and for each notice, and the operator's
 answer says so (`access_notice.email` = `no_mail`). An organization without another administrator with an email login
 gets the audit log entry only (`no_recipients`). Standalone servers have no operators and none of this.
+
+#### Administrators an operator pushed out
+
+An operator could remove, demote or rename the administrators before doing something else, so that nobody who
+would object hears of it. So the administrators an operator removed, took **Administrators** from, or renamed in the
+last 30 days (a renamed one at the address they had before the first rename; one demoted and then renamed counts too)
+keep getting the organization's notices while no **independent administrator** is left. An independent administrator
+is a current administrator with an email login who is no operator, whom no operator added or renamed in those 30 days,
+and who was already an administrator when the first of those administrators was pushed out.
+
+While an independent administrator is left, the ones pushed out don't hear of what follows: an organization may ask an
+operator to remove a former employee, who shouldn't keep getting its emails. The email about their own removal,
+demotion or rename still goes to them.
+
+What someone does while signed in as another account that an operator added (an administrator account the operator
+holds, say) isn't treated as the operator's change: only the operator's own account is. Adding that account is told,
+and the member list marks it **Added by an operator**.
 
 **During an upgrade.** Until every node runs this release, operators shouldn't move devices, download exports or add
 or remove administrators: a node on an older release that takes such a request writes no notice of a move or an
