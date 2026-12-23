@@ -227,6 +227,24 @@ Stop `rportd`, copy the data directory (`/var/lib/rport`) somewhere safe, instal
 It migrates its databases at startup. On Postgres, follow [the Postgres upgrades](/docs/self-hosting/postgres/#upgrades)
 instead.
 
+### Going back from 0.36 to 0.35
+
+0.35 doesn't start on databases 0.36 has migrated. With 0.36 still installed, stop the server, copy the data directory
+as below, and take the databases back to 0.35:
+
+```shell
+sudo -u rport rportd migrate -c /etc/rport/rportd.conf --back-to 0.35
+```
+
+Then install 0.35 and start it. What only 0.36 has is gone: the further entry and exit devices of
+[tunnels between devices](/docs/remote-access/tunnels-between-devices/) (each keeps its first ones), the setting of
+client groups that require [a recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only) and the
+approvals of one, and [agent access](/docs/automation/agent-access/). No approval lets more through than before: in an
+organization where a client group required recorded terminals only, the running approvals of a device end, and so do the
+agents' approvals. People ask again.
+
+To go further back, to 0.34, take the databases back to 0.34 instead, the same way.
+
 ### Going back from 0.35 to 0.34
 
 0.34 doesn't start on databases 0.35 has migrated: it stops with `failed to open …: failed to migrate DB to the latest

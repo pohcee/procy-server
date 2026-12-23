@@ -130,27 +130,55 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
-From 0.36, a tunnel between devices can have [several entry and exit devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
-`rportd migrate` adds the table `door_members` and two functions for device processes, `device_door_members` and
-`device_member_entry_doors`, and grants them with `--grant-device-to`. They are optional: without them a device process
-serves each tunnel through its first entry and exit device only, and says so once in its log. The order:
+### Upgrading to 0.36
+
+0.36 adds [failover for tunnels between devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices),
+[approvals of a recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only) and
+[agent access](/docs/automation/agent-access/). `rportd migrate` adds their tables, the column `kind` of access requests
+and the setting `recorded_terminal_only` of client groups. A device process gets two new functions,
+`device_door_members` and `device_member_entry_doors`, granted with `--grant-device-to`. They are optional: without them
+a device process serves each tunnel through its first entry and exit device only, and says so once in its log. The order:
 
 1. Run `rportd migrate --grant-device-to ROLE` with the new release.
 2. Update every node, the bootstrap node first. Don't restart a node of the older release in between: once the
    functions are granted, its device process refuses to start until it is updated.
-3. Only then give a tunnel a second entry or exit device: an older node serves only the first ones.
+3. Only then give a tunnel a second entry or exit device, require recorded terminals for a client group, or turn agent
+   access on. A node of 0.35 serves only a tunnel's first entry and exit device, doesn't know the setting of a client
+   group (it lets an approval of the device through there) and has no agent access.
+
+When a platform operator changes an organization's agents, their tokens or the tools published to them, its
+administrators are told by email, as for a service account's API token.
 
 ### Going back from 0.36 to 0.35
 
-The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. A device process of
-0.35 refuses to start while its database role may run the two new functions. Before the first node goes back, take those
-rights away (put the name of your device role in place of `procy_device`):
+Do these steps in this order:
 
-```sql
-REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
+1. If a client group requires recorded terminals only, turn that setting off, and end the running approvals of its
+   devices under **Access requests**: 0.35 lets an approval of the device through on every device, including those
+   approved before the setting was turned on. Approvals of a recorded terminal are kept and let nothing through in 0.35.
+2. If agent access is on in an organization, turn it off under **Settings, AI agents**. That ends the agents' approvals and
+   cancels their requests; 0.35 has no agents. The agents, their tokens and tools stay for going forward again.
+3. Take away the device role's rights on the functions that came with failover, as the owner of the functions or a
+   superuser, before the first node goes back. A device process of 0.35 refuses to start while its role may run them. Put
+   the name of your device role in place of `procy_device`:
+
+   ```sql
+   REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
+   ```
+
+4. Install 0.35 on each node, one right after another.
+
+The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. On each node, with
+0.36 still installed, also take the SQLite files in its data directory back (it changes nothing in Postgres):
+
+```shell
+rportd migrate -c /etc/rport/rportd.conf --back-to 0.35
 ```
 
-To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36, and set again what you turned
+off.
+
+On SQLite, see [going back from 0.36 to 0.35](/docs/self-hosting/quick-start/#going-back-from-036-to-035).
 
 ### Going back from 0.35 to 0.34
 

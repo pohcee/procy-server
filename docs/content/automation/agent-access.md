@@ -46,7 +46,7 @@ Declare the script's parameters. Each value reaches the script as a variable nam
 the script and quoted for its shell:
 
 | Device | Script | Variable |
-|---|---|---|
+| --- | --- | --- |
 | Linux, macOS | `sh`, `bash`, `dash`, `zsh`, `ksh` (an empty interpreter with such a `#!` line, too) | `$PROCY_PARAM_SERVICE` |
 | Windows | PowerShell | `$PROCY_PARAM_SERVICE` |
 | Windows | `cmd` | `%PROCY_PARAM_SERVICE%` |
@@ -124,6 +124,10 @@ those waiting.
 Who approves is set by the client groups' access request settings; on devices without them, administrators decide. Only
 a person signed in to the web UI can approve.
 
+An agent can't use a device in a client group that allows approvals of a
+[recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only): it can't ask there, and an
+approval it got before the setting was turned on no longer lets a call run.
+
 An agent's approvals end, and its waiting requests are cancelled, when the agent is disabled or deleted, when its last
 token is deleted, and when agent access is turned off; a request the agent was filing meanwhile is cancelled too. An agent
 asks as `agent:<name>/<id>`, so an agent made later with the same name has none of an old one's approvals. An agent can
@@ -135,7 +139,7 @@ reason, for a while.
 The endpoint is `https://<your server>/api/v1/mcp` (shown on **AI agents → Connect**). Agents send their token as
 `Authorization: Bearer <token>`.
 
-**Claude Code**
+With **Claude Code**:
 
 ```sh
 claude mcp add --transport http procy https://procy.example.com/api/v1/mcp \
@@ -184,8 +188,8 @@ earlier `2025-03-26` to `2025-11-25`.
 - Unpublish a tool, or change it: calls of it that run are stopped.
 
 An agent may send 300 requests a minute, counted on every node, refused ones included; past that the endpoint answers
-`429` until the next minute (each node remembers that, so it doesn't count those requests). A failed sign-in (a wrong token) isn't counted against an address: agent tokens hold a
-256-bit secret that can't be guessed, and blocking an address would lock out every agent behind it.
+`429` until the next minute (each node remembers that, so it doesn't count those requests). A failed sign-in (a wrong
+token) isn't counted against an address: agent tokens hold a 256-bit secret that can't be guessed, and blocking an address would lock out every agent behind it.
 
 A script that already started on a device keeps running there until it ends or reaches its time limit: Procy stops
 waiting for it and records the call as cancelled, but can't stop it on the device.
@@ -197,8 +201,10 @@ the device, the arguments (sensitive ones as `[redacted]`, long ones cut; for HT
 body), and the outcome. A refusal is recorded once; the same kind of refusal again, of the same tool on the same device,
 is counted, whatever the agent sent, and the count recorded about a minute later. Text an agent chose (a name, a value)
 is cut to 64 characters wherever Procy repeats it, in its answers, the server log and the audit log. A read-only
-organization, or one past its transfer limit, refuses agents too, but only once their token is checked. Changes to agents, tokens, tools and the switch are recorded with the administrator who made them. What an
-agent got back is kept for a day, so that `procy_call_status` can answer it, and then forgotten; the calls themselves are
+organization, or one past its transfer limit, refuses agents too, but only once their token is checked. Changes to
+agents, tokens, tools and the switch are recorded with the administrator who made them; when a platform operator makes
+them, the organization's administrators are also told by email, as for a service account's API token. What an agent got
+back is kept for a day, so that `procy_call_status` can answer it, and then forgotten; the calls themselves are
 kept for 90 days (the audit log keeps its own record). Library versions that a tool runs are kept when old versions are
 pruned.
 

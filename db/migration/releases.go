@@ -25,6 +25,22 @@ var releases = map[string]map[string]uint{
 		"auditlog":        2,
 		"tunnel_activity": 5,
 	},
+	// release 1 of the on-premises bridge: access requests and their members, sign-in identities (clients 10 to 12),
+	// browser sessions (api_sessions 7), and terminal recordings, which it is the first to open
+	"0.35": {
+		"clients":         12,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      1,
+	},
 }
 
 // Releases returns the releases Release knows, in order.

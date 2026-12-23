@@ -1,5 +1,11 @@
 -- Back to release 1: requests of other kinds than 'device' can't be kept (the older table can't hold their marker),
 -- and they would let nothing through there anyway.
+-- Release 1 lets a running approval of the device through wherever it is: in an organization with a group that allows
+-- recorded terminals only, the running device approvals end (they were of a recorded terminal there), and people ask
+-- again.
+UPDATE access_requests SET ended_at = strftime('%Y-%m-%d %H:%M:%f', 'now'), ended_by = 'rportd migrate', end_reason = 'revoked'
+WHERE kind = 'device' AND state = 'approved' AND ended_at IS NULL AND datetime(ends_at) > datetime('now')
+    AND tenant_id IN (SELECT tenant_id FROM access_request_policies WHERE recorded_terminal_only);
 ALTER TABLE access_request_policies DROP COLUMN recorded_terminal_only;
 CREATE TABLE access_requests_old (
     tenant_id TEXT NOT NULL DEFAULT 'default',

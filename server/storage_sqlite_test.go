@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -432,34 +433,45 @@ func TestDeviceProcessHasNoRecordings(t *testing.T) {
 }
 
 func TestMigrateSQLiteBackTo(t *testing.T) {
-	config := storageTestConfig(t)
-	config.API.AuditLog.Enable = true
-	config.Server.TunnelActivity = true
-	dir := config.Server.DataDir
-	require.NoError(t, MigrateSQLite(config, testLog))
-	require.NoError(t, os.Remove(filepath.Join(dir, "jobs.db")))
+	for _, c := range []struct {
+		release                   string
+		apiSessions, clients, rec int
+		recNote                   string
+	}{
+		{release: "0.34", apiSessions: 6, clients: 9, rec: 2, recNote: "0.34 doesn't open recordings.db: kept for going forward again"},
+		{release: "0.35", apiSessions: 7, clients: 12, rec: 1, recNote: "0.35 opens recordings.db at its first version"},
+	} {
+		t.Run(c.release, func(t *testing.T) {
+			config := storageTestConfig(t)
+			config.API.AuditLog.Enable = true
+			config.Server.TunnelActivity = true
+			dir := config.Server.DataDir
+			require.NoError(t, MigrateSQLite(config, testLog))
+			require.NoError(t, os.Remove(filepath.Join(dir, "jobs.db")))
 
-	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
+			require.NoError(t, MigrateSQLiteBack(config, c.release, testLog))
 
-	version := func(file string) int {
-		db, err := sqlite.Open(filepath.Join(dir, file), sqlite.DataSourceOptions{})
-		require.NoError(t, err)
-		defer db.Close()
-		v, err := schemaVersion(db)
-		require.NoError(t, err)
-		return v
-	}
-	assert.Equal(t, 6, version("api_sessions.db"))
-	assert.Equal(t, 9, version("clients.db"))
-	assert.Equal(t, 1, version("recordings.db"), "0.34 doesn't open recordings.db: kept for going forward again")
-	assert.NoFileExists(t, filepath.Join(dir, "jobs.db"), "going back creates nothing")
-	requireMigrated(t, filepath.Join(dir, "library.db"), "library")
+			version := func(file string) int {
+				db, err := sqlite.Open(filepath.Join(dir, file), sqlite.DataSourceOptions{})
+				require.NoError(t, err)
+				defer db.Close()
+				v, err := schemaVersion(db)
+				require.NoError(t, err)
+				return v
+			}
+			assert.Equal(t, c.apiSessions, version("api_sessions.db"))
+			assert.Equal(t, c.clients, version("clients.db"))
+			assert.Equal(t, c.rec, version("recordings.db"), c.recNote)
+			assert.NoFileExists(t, filepath.Join(dir, "jobs.db"), "going back creates nothing")
+			requireMigrated(t, filepath.Join(dir, "library.db"), "library")
 
-	// twice does no harm; going forward migrates up again
-	require.NoError(t, MigrateSQLiteBack(config, "0.34", testLog))
-	require.NoError(t, MigrateSQLite(config, testLog))
-	for file, set := range fixedSQLiteFiles {
-		requireMigrated(t, filepath.Join(dir, file), set)
+			// twice does no harm; going forward migrates up again
+			require.NoError(t, MigrateSQLiteBack(config, c.release, testLog))
+			require.NoError(t, MigrateSQLite(config, testLog))
+			for file, set := range fixedSQLiteFiles {
+				requireMigrated(t, filepath.Join(dir, file), set)
+			}
+		})
 	}
 }
 
@@ -469,4 +481,79 @@ func TestMigrateSQLiteBackToUnknownRelease(t *testing.T) {
 	err := MigrateSQLiteBack(config, "0.20", testLog)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "0.34")
+}
+
+// Going back never widens an approval. Release 1 has neither groups that allow recorded terminals only nor AI agents:
+// a running device approval in an organization that required recorded terminals somewhere would let the whole device
+// through there, and an agent's approval could be used by a login of the same name. They end; an agent's pending
+// requests are canceled. The rest stays.
+func TestMigrateSQLiteBackEndsWhatWouldWiden(t *testing.T) {
+	for _, release := range []string{"0.35"} { // 0.34 has no access requests at all
+		t.Run(release, func(t *testing.T) {
+			config := storageTestConfig(t)
+			dir := config.Server.DataDir
+			require.NoError(t, MigrateSQLite(config, testLog))
+			path := filepath.Join(dir, "clients.db")
+			db, err := sqlite.Open(path, sqlite.DataSourceOptions{})
+			require.NoError(t, err)
+			later := time.Now().UTC().Add(time.Hour)
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO access_request_policies (tenant_id, group_id, max_minutes, updated_at, updated_by, recorded_terminal_only)
+					VALUES ('default', 'site', 60, ?, 'admin', 1), ('other', 'site', 60, ?, 'admin', 0)`, []any{later, later}},
+				{`INSERT INTO agents (tenant_id, id, name, rate_per_minute, max_concurrent, created_at, created_by, updated_at, updated_by)
+					VALUES ('other', 'a1', 'ops', 30, 2, ?, 'admin', ?, 'admin')`, []any{later, later}},
+				{`INSERT INTO agent_requests (tenant_id, request_id, agent_id, purpose, client_id, created_at)
+					VALUES ('other', 'agent-running', 'a1', 'window', 'c1', ?), ('other', 'agent-pending', 'a1', 'call', 'c1', ?)`, []any{later, later}},
+			} {
+				_, err := db.Exec(q.sql, q.args...)
+				require.NoError(t, err, q.sql)
+			}
+			add := func(tenant, id, by, state string) {
+				var starts, ends any
+				if state == "approved" {
+					starts, ends = time.Now().UTC(), later
+				}
+				_, err := db.Exec(`INSERT INTO access_requests (tenant_id, id, client_id, requested_by, reason, minutes, state, created_at,
+					decided_by, starts_at, ends_at) VALUES (?, ?, 'c1', ?, 'x', 60, ?, ?, 'admin', ?, ?)`,
+					tenant, id, by, state, time.Now().UTC(), starts, ends)
+				require.NoError(t, err, id)
+			}
+			add("default", "strict-running", "sam", "approved")
+			add("default", "strict-pending", "sam", "pending")
+			add("other", "other-running", "sam", "approved")
+			add("other", "agent-running", "agent:ops/a1", "approved")
+			add("other", "agent-pending", "agent:ops/a1", "pending")
+			require.NoError(t, db.Close())
+
+			require.NoError(t, MigrateSQLiteBack(config, release, testLog))
+
+			db, err = sqlite.Open(path, sqlite.DataSourceOptions{})
+			require.NoError(t, err)
+			defer db.Close()
+			type row struct {
+				ID      string     `db:"id"`
+				State   string     `db:"state"`
+				EndedAt *time.Time `db:"ended_at"`
+			}
+			var rows []row
+			require.NoError(t, db.Select(&rows, "SELECT id, state, ended_at FROM access_requests ORDER BY id"))
+			got := map[string]string{}
+			for _, r := range rows {
+				got[r.ID] = r.State
+				if r.EndedAt != nil {
+					got[r.ID] = "ended"
+				}
+			}
+			assert.Equal(t, map[string]string{
+				"strict-running": "ended",     // the device needed recorded terminals only
+				"strict-pending": "pending",   // an approver decides it again
+				"other-running":  "approved",  // no such group in its organization
+				"agent-running":  "ended",     // agents are gone
+				"agent-pending":  "cancelled", //
+			}, got)
+		})
+	}
 }
