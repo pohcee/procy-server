@@ -456,9 +456,10 @@ How this behaves, as measured in a test with this configuration:
   and about 20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
 * When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
   the device that has it fails. Open connections aren't cut a second time.
-* When both devices lose Procy at once, for example while Procy restarts, both lose priority, and the address goes to
-  the one that is back first. New connections wait meanwhile (7 to 13 seconds in the test); those that waited at the
-  device that then loses the address fail (none to 47 of 300 in the test, depending on which device came back first).
+* When both devices lose Procy at once, for example while Procy restarts, the check stays good for 10 seconds, so the
+  address stays where it is. New connections wait meanwhile and then go on (up to about 8 seconds in the test, none
+  failed). If Procy is away longer, both lose priority, and the address goes to the one that is back first; connections
+  that waited at the other device fail.
 
 #### Windows
 

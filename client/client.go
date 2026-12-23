@@ -79,6 +79,7 @@ type Client struct {
 	watchdog           *Watchdog
 	deviceKey          session.Key          // zero when it can't be used: then ConnectVersion is 0
 	doors              *clientdoors.Manager // nil without [doors] enabled
+	healthStop         func()               // ends the doors' health file and waits until it is removed
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
 
@@ -177,6 +178,7 @@ func (c *Client) Run(ctx context.Context) (err error) {
 	}
 
 	err = c.Wait(ctx)
+	c.stopHealth()
 
 	if err != nil {
 		return err
@@ -208,7 +210,21 @@ func (c *Client) Start(ctx context.Context) error {
 
 	if c.doors != nil {
 		// for a local health check, such as keepalived's (rport --doors-health)
-		go c.doors.RunHealth(ctx, c.configHolder.Client.DataDir)
+		hctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		c.mu.Lock()
+		c.healthStop = func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+			}
+		}
+		c.mu.Unlock()
+		go func() {
+			defer close(done)
+			c.doors.RunHealth(hctx, c.configHolder.Client.DataDir)
+		}()
 	}
 
 	c.updates.Start(ctx)
@@ -879,8 +895,20 @@ func (c *Client) Wait(ctx context.Context) (err error) {
 // Close manually stops the client
 func (c *Client) Close() error {
 	c.stopRunning()
+	c.stopHealth()
 	c.watchdog.Close()
 	return c.CloseConnection()
+}
+
+// stopHealth removes the doors' health file, so a health check fails at once instead of passing until the file is too
+// old: the process may end before the goroutine that writes it would remove it.
+func (c *Client) stopHealth() {
+	c.mu.RLock()
+	stop := c.healthStop
+	c.mu.RUnlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (c *Client) CloseConnection() error {
