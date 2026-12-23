@@ -92,6 +92,8 @@ type nodeSettings struct {
 	logFile string
 	// dataDir is [server] data_dir; default a fresh temporary directory
 	dataDir string
+	// api is extra [api] settings
+	api string
 }
 
 // nodeConf is the rportd.conf of a Postgres node with the API on apiAddr.
@@ -132,6 +134,7 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
 [api]
   address = %q
   jwt_secret = %q
+%s
 [storage]
   backend = "postgres"
   dsn = %q
@@ -142,7 +145,7 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
   node_id = %q
 %s
 %s
-`, s.listen, s.dataDir, s.server, logging, apiAddr, testSecret, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
+`, s.listen, s.dataDir, s.server, logging, apiAddr, testSecret, s.api, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
 }
 
 func localKeyFile(t *testing.T) string {
