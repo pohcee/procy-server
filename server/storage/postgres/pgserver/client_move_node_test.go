@@ -380,9 +380,12 @@ func TestNodeMoveConnectedClientReconnectsIntoTarget(t *testing.T) {
 	// within a session renewal (20 s) and the client's reconnect
 	require.Eventually(t, func() bool { return clientState(t, a, tokB) == "connected" }, 60*time.Second, 200*time.Millisecond,
 		"the device reconnected into b")
-	var sessions []string
-	require.NoError(t, d.Owner.Select(&sessions, "SELECT tenant_id FROM client_sessions WHERE client_id = $1 AND lease_until > now()", peerClientID))
-	assert.Equal(t, []string{"b"}, sessions)
+	// the device is stored as connected just before its session is registered
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var sessions []string
+		assert.NoError(c, d.Owner.Select(&sessions, "SELECT tenant_id FROM client_sessions WHERE client_id = $1 AND lease_until > now()", peerClientID))
+		assert.Equal(c, []string{"b"}, sessions)
+	}, 10*time.Second, 50*time.Millisecond)
 	c, s, _, _ := clientRows(t, d, "a", peerClientID, peerAuthID)
 	assert.Equal(t, [2]int{0, 0}, [2]int{c, s}, "the old connection's close didn't store it in a again")
 	assert.Equal(t, "", clientState(t, a, tokA))
