@@ -29,7 +29,7 @@ const errCodeDeviceHasDoors = "device_has_doors"
 type moveClientRequest struct {
 	// Organization is the id of the target organization.
 	Organization string `json:"organization"`
-	// Reason (platform operators only) is shown in the email to the source organization's administrators.
+	// Reason (platform operators only) is shown in the emails to both organizations' administrators.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -100,7 +100,8 @@ func (al *APIListener) handleMoveClient(w http.ResponseWriter, req *http.Request
 
 // handleOperatorMoveClient handles POST /operator/organizations/{id}/clients/{client_id}/move (platform operators):
 // moves a client of any organization (active or suspended) to another active one. Also written to the system
-// tenant's audit log, and emailed to the source organization's administrators (operatoraccess).
+// tenant's audit log, and emailed to both organizations' administrators (operatoraccess; the target isn't told
+// the source).
 func (al *APIListener) handleOperatorMoveClient(w http.ResponseWriter, req *http.Request) {
 	var in moveClientRequest
 	if err := parseRequestBody(req.Body, &in); err != nil {

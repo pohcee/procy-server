@@ -60,6 +60,7 @@ type noticeRow struct {
 	DispatchedAt     *time.Time `db:"dispatched_at"`
 	Claim            int64      `db:"claim"`
 	Summary          bool       `db:"summary"`
+	SummaryTo        string     `db:"summary_to"`
 }
 
 func textList(raw string) ([]string, error) {
@@ -79,6 +80,12 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 	if err != nil {
 		return operatoraccess.Notice{}, err
 	}
+	var summaryTo []string
+	if r.SummaryTo != "" {
+		if summaryTo, err = textList(r.SummaryTo); err != nil {
+			return operatoraccess.Notice{}, err
+		}
+	}
 	var dispatched *time.Time
 	if r.DispatchedAt != nil {
 		t := r.DispatchedAt.UTC()
@@ -87,14 +94,15 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 	return operatoraccess.Notice{ID: r.ID, Organization: r.Organization, OrganizationName: r.OrganizationName, Operator: r.Username,
 		Kind: r.Kind, Groups: groups, InvitedBy: r.InvitedBy, Actor: r.Actor, Reason: r.Reason, DeviceID: r.DeviceID, DeviceName: r.DeviceName,
 		Target: r.Target, TargetName: r.TargetName, Recipients: recipients, CreatedAt: r.CreatedAt.UTC(), State: r.State, Audited: r.Audited,
-		NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched, Claim: r.Claim, Summary: r.Summary}, nil
+		NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched, Claim: r.Claim, Summary: r.Summary,
+		SummaryTo: summaryTo}, nil
 }
 
 // noticeColumns are the columns of rport_operator_access_claim and rport_operator_access_summarize, as noticeRow
 // reads them.
 const noticeColumns = `id, tenant_id, organization_name, username, kind, array_to_json(groups)::text AS groups, invited_by, actor,
 	reason, device_id, device_name, target, target_name, array_to_json(recipients)::text AS recipients, created_at, state,
-	audited, notification_id, tries, dispatched_at, claim, summary`
+	audited, notification_id, tries, dispatched_at, claim, summary, array_to_json(summary_to)::text AS summary_to`
 
 func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatoraccess.Notice, error) {
 	var out []operatoraccess.Notice
@@ -185,7 +193,8 @@ func (s Store) Latest(ctx context.Context, org, username string, since time.Time
 }
 
 // Marks implements operatoraccess.Backend: the members among usernames of the tenant of ctx who are platform operators
-// (members of the system tenant) or whom the operator API added. Only these members are looked up, so no list of
+// (members of the system tenant) or whom the operator API added, and whether a notice about them went to other
+// administrators. Only these members are looked up, so no list of
 // operators leaves the database.
 func (s Store) Marks(ctx context.Context, usernames []string) (map[string]operatoraccess.Mark, error) {
 	out := map[string]operatoraccess.Mark{}
@@ -207,11 +216,16 @@ func (s Store) Marks(ctx context.Context, usernames []string) (map[string]operat
 		Username string `db:"username"`
 		Operator bool   `db:"operator"`
 		Added    bool   `db:"added"`
+		Told     bool   `db:"told"`
 	}
 	err = postgres.InTenant(ctx, s.DB, func(tx *sqlx.Tx) error {
 		return tx.SelectContext(ctx, &rows, `SELECT u.username,
 				EXISTS (SELECT 1 FROM user_logins l WHERE l.username = u.username AND l.tenant_id = $2) AS operator,
-				u.operator_added_by <> '' AS added
+				u.operator_added_by <> '' AS added,
+				EXISTS (SELECT 1 FROM operator_access_notices n
+				         WHERE n.tenant_id = u.tenant_id AND n.username = u.username
+				           AND n.kind IN ('joined', 'added', 'invited', 'groups', 'operator')
+				           AND EXISTS (SELECT 1 FROM unnest(n.recipients) AS r WHERE r LIKE '%_@_%')) AS told
 			FROM users u
 			WHERE u.tenant_id = $1 AND u.username IN (SELECT jsonb_array_elements_text($3::jsonb))`, string(tid), string(SystemTenant), string(list))
 	})
@@ -220,7 +234,7 @@ func (s Store) Marks(ctx context.Context, usernames []string) (map[string]operat
 	}
 	for _, r := range rows {
 		if r.Operator || r.Added {
-			out[r.Username] = operatoraccess.Mark{Operator: r.Operator, AddedByOperator: r.Added}
+			out[r.Username] = operatoraccess.Mark{Operator: r.Operator, AddedByOperator: r.Added, Told: r.Told}
 		}
 	}
 	return out, nil

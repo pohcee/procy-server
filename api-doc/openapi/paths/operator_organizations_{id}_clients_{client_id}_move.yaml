@@ -6,7 +6,8 @@ post:
     As POST /clients/{client_id}/move, for a client of any organization (active or suspended) and without being a
     member of either. The target must be active and have a place left under its device limit. Written to the audit
     logs of both organizations and of `_system`, and emailed to the administrators of the client's organization
-    (`access_notice` in the answer says whether); nothing turns that off.
+    (`access_notice` in the answer says whether) and to those of the target, who are told the device but not the
+    organization it came from; nothing turns that off.
   operationId: OperatorOrganizationClientMovePost
   parameters:
     - name: id
@@ -35,7 +36,7 @@ post:
             reason:
               type: string
               maxLength: 500
-              description: Optional, one line, shown in the email to the administrators of the client's organization
+              description: Optional, one line, shown in the emails to the administrators of both organizations
     required: true
   responses:
     '200':

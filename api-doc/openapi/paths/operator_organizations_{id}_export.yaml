@@ -5,7 +5,8 @@ get:
   description: >-
     As GET /organization/export, for any organization. The organization's administrators are emailed about it and
     its audit log records it (`organization.operator_access`, action `export`); the notice is written before the
-    export is handed out, and without it there is no export (500). Nothing turns that off.
+    export is handed out, and without it there is no export (500) and no audit entry of one in `_system`. Nothing
+    turns that off.
   operationId: OperatorOrganizationExportGet
   parameters:
     - name: id

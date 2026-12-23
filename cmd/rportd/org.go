@@ -81,7 +81,8 @@ var (
 		Short: "remove an administrator from an organization (with the ID \"" + string(operator.SystemTenant) + "\": a platform operator)",
 		Long: "Remove an administrator's membership of the organization, with its sessions and API tokens there. The " +
 			"account goes too when this was its last organization. The last administrator of an organization is kept " +
-			"unless --force is given.",
+			"unless --force is given. The removed administrator and the organization's remaining administrators are " +
+			"emailed about it by the API nodes; operators can't turn that off.",
 		Example: "rportd org remove-admin acme alice@example.com\nrportd org remove-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgRemoveAdmin),

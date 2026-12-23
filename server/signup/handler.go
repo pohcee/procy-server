@@ -212,7 +212,8 @@ func (h *Handler) exportAny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by := operator.ActorOf(r)
-	h.export(w, r, by, mux.Vars(r)["id"], func(org string) error {
+	org := mux.Vars(r)["id"]
+	h.export(w, r, by, org, func() error {
 		if h.operatorExported == nil {
 			return nil
 		}
@@ -223,18 +224,12 @@ func (h *Handler) exportAny(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// export hands out org's export; before, a non-nil tell must succeed.
-func (h *Handler) export(w http.ResponseWriter, r *http.Request, by operator.Actor, org string, tell func(org string) error) {
-	e, err := h.svc.Export(r.Context(), by, org)
+// export hands out org's export; before (and before its audit entry), a non-nil tell must succeed.
+func (h *Handler) export(w http.ResponseWriter, r *http.Request, by operator.Actor, org string, tell func() error) {
+	e, err := h.svc.Export(r.Context(), by, org, tell)
 	if err != nil {
 		h.fail(w, err)
 		return
-	}
-	if tell != nil {
-		if err := tell(org); err != nil {
-			h.fail(w, err)
-			return
-		}
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", org+"-export.json"))
 	h.respond.JSON(w, http.StatusOK, api.NewSuccessPayload(e))

@@ -34,7 +34,7 @@ type ClientMove struct {
 	// organization, the source may be suspended, and the move is also written to the system tenant's audit log.
 	// Otherwise By must be an administrator of To (the API checked From).
 	Operator bool
-	// Reason is the operator's reason (Operator only), for the email to the source organization's administrators.
+	// Reason is the operator's reason (Operator only), for the emails to the source's and the target's administrators.
 	Reason string
 }
 

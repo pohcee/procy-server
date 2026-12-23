@@ -396,7 +396,8 @@ func (o *Operator) RemoveAdmin(ctx context.Context, by operator.Actor, id, usern
 	case err != nil:
 		return fmt.Errorf("organization %q: %w", id, err)
 	}
-	err = postgres.InTenantID(ctx, o.db, tenant.ID(id), func(tx *sqlx.Tx) error {
+	// the member and the remaining administrators are told (operatoraccess): the trigger goes by the transaction
+	err = postgres.InTenantID(postgres.WithOperatorAccess(ctx, by.Username, ""), o.db, tenant.ID(id), func(tx *sqlx.Tx) error {
 		var member bool
 		if err := tx.GetContext(ctx, &member, "SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND username = $2)", id, username); err != nil {
 			return err

@@ -5,8 +5,15 @@
 --     invitation), gets more groups there, or a member of it becomes an operator;
 --   * the operator API (or rportd org add-admin) adds or invites any login, operator or not (rport.access_by is set in
 --     those transactions, and the invitation keeps it in invited_by), and again when such an invitation is accepted;
---   * an operator moves a device out of the organization (rport_operator_access_moved, in the move's transaction);
---   * an operator downloads the organization's export (rport_operator_access_exported, before it is handed out).
+--   * an operator moves a device out of the organization, or into it (rport_operator_access_moved, in the move's
+--     transaction; the organization it came from isn't named to the one it went to);
+--   * an operator downloads the organization's export (rport_operator_access_exported, before it is handed out);
+--   * the operator API (rportd org remove-admin) removes a member: the member is told with the remaining
+--     administrators, and while an organization has no other administrator with an email address, its notices go to
+--     the administrators an operator removed in the last 30 days (so removing them first doesn't silence the rest).
+--
+-- What the operator API does is known only from its transactions (rport.access_by), never from what a login or an
+-- invitation's invited_by reads.
 --
 -- The triggers and functions below write a notice in the transaction that makes the change, so no code path can skip
 -- it, and an operator who removes themselves again doesn't take it back. The API nodes send the notices
@@ -19,25 +26,29 @@ CREATE TABLE operator_access_notices (
     username        text        NOT NULL,
     -- joined: an operator's new membership; added: a membership the operator API made for a login that is no
     -- operator; invited: an invitation the operator API made; groups: groups added to such a membership; operator: a
-    -- member became an operator; moved: an operator moved a device out of the organization; exported: an operator
-    -- downloaded the organization's export
-    kind            text        NOT NULL CHECK (kind IN ('joined', 'added', 'invited', 'groups', 'operator', 'moved', 'exported')),
-    -- the groups the membership gained (joined, added, invited, groups) or has (operator)
+    -- member became an operator; moved: an operator moved a device out of the organization; moved_in: an operator
+    -- moved a device into it; exported: an operator downloaded the organization's export; removed: the operator API
+    -- removed the member
+    kind            text        NOT NULL CHECK (kind IN ('joined', 'added', 'invited', 'groups', 'operator', 'moved',
+                                    'moved_in', 'exported', 'removed')),
+    -- the groups the membership gained (joined, added, invited, groups), has (operator) or had (removed)
     groups          text[]      NOT NULL DEFAULT '{}',
     -- groups the same transaction removed first (a rewrite of the groups that puts back the same ones gains nothing)
     removed         text[]      NOT NULL DEFAULT '{}',
-    -- who invited or added the login ("operator:<login>" through the operator API)
+    -- who invited or added the login: "operator:<login>" through the operator API, "member:<login>" for an invitation
+    -- of a member whose login starts with "operator:"
     invited_by      text        NOT NULL DEFAULT '',
     -- who made the change, when known: the operator of rport.access_by, or the login that accepted an invitation
     actor           text        NOT NULL DEFAULT '',
     -- the operator's reason, if given (rport.access_reason, or the accepted invitation's)
     reason          text        NOT NULL DEFAULT '',
-    -- moved: the device and the organization it went to
+    -- moved, moved_in: the device; moved: the organization it went to (moved_in: none, the source isn't named)
     device_id       text        NOT NULL DEFAULT '',
     device_name     text        NOT NULL DEFAULT '',
     target          text        NOT NULL DEFAULT '',
     target_name     text        NOT NULL DEFAULT '',
-    -- the organization's administrators when the change was made, apart from the login (or the operator)
+    -- the organization's administrators when the change was made, apart from the login (or the operator); removed:
+    -- and the login
     recipients      text[]      NOT NULL DEFAULT '{}',
     created_at      timestamptz NOT NULL DEFAULT now(),
     txid            bigint      NOT NULL DEFAULT txid_current(),
@@ -56,6 +67,8 @@ CREATE TABLE operator_access_notices (
     -- summary: this notice's email sums up the older notices of its organization whose summary_of is its id
     summary         boolean     NOT NULL DEFAULT false,
     summary_of      bigint,
+    -- summary: whom it goes to (the administrators when it was summed up, and those its notices removed)
+    summary_to      text[]      NOT NULL DEFAULT '{}',
     UNIQUE (tenant_id, username, txid, device_id)
 );
 CREATE INDEX operator_access_notices_due ON operator_access_notices (next_try_at) WHERE state IN ('pending', 'dispatched');
@@ -93,13 +106,27 @@ CREATE FUNCTION rport_operator_access_by() RETURNS text
 $$;
 
 -- An invitation keeps the reason its operator gave (rport.access_reason), for the notice when it is accepted. A
--- renewal by someone else without a reason drops the old one.
+-- renewal by someone else without a reason drops the old one. operator_by is the operator API's "operator:<login>"
+-- when its transaction made the invitation (rport.access_by), kept by later changes outside the operator API;
+-- invited_by is only what the inviter's login reads. Invitations from before this migration have no transaction to
+-- go by: those whose invited_by reads "operator:..." count as the operator API's (only released versions wrote them).
 ALTER TABLE membership_invitations ADD COLUMN reason text NOT NULL DEFAULT '';
-CREATE FUNCTION rport_invitation_reason() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE r text := coalesce(current_setting('rport.access_reason', true), '');
+ALTER TABLE membership_invitations ADD COLUMN operator_by text NOT NULL DEFAULT '';
+UPDATE membership_invitations SET operator_by = invited_by WHERE invited_by LIKE 'operator:_%';
+CREATE FUNCTION rport_invitation_reason() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    r text := coalesce(current_setting('rport.access_reason', true), '');
+    v text := rport_operator_access_by();
 BEGIN
     IF TG_OP = 'INSERT' OR r <> '' OR NEW.invited_by IS DISTINCT FROM OLD.invited_by THEN
         NEW.reason := left(r, 500);
+    END IF;
+    IF v <> '' THEN
+        NEW.operator_by := v;
+    ELSIF TG_OP = 'INSERT' THEN
+        NEW.operator_by := '';
+    ELSE
+        NEW.operator_by := OLD.operator_by;
     END IF;
     RETURN NEW;
 END
@@ -118,12 +145,33 @@ CREATE FUNCTION rport_is_operator(p_username text) RETURNS boolean
     SELECT EXISTS (SELECT 1 FROM user_logins WHERE username = p_username AND tenant_id = '_system')
 $$;
 
--- rport_operator_access_admins: the administrators of the transaction's tenant p_tenant other than p_except (row-level
--- security limits user_groups to the transaction's tenant, so the caller sets it to p_tenant).
+-- rport_operator_access_admins: whom a notice of p_tenant goes to: its administrators other than p_except; when none
+-- of them has an email address for a login, also the administrators the operator API removed in the last 30 days
+-- (row-level security limits user_groups to the transaction's tenant, so the caller sets it to p_tenant).
 CREATE FUNCTION rport_operator_access_admins(p_tenant text, p_except text) RETURNS text[]
+    LANGUAGE plpgsql STABLE SET search_path = public, pg_temp AS $$
+DECLARE
+    a text[];
+BEGIN
+    SELECT coalesce(array_agg(username ORDER BY username), '{}') INTO a FROM user_groups
+     WHERE tenant_id = p_tenant AND group_name = 'Administrators' AND username <> p_except;
+    IF NOT EXISTS (SELECT 1 FROM unnest(a) AS x WHERE x LIKE '%_@_%') THEN
+        a := a || coalesce((SELECT array_agg(DISTINCT n.username ORDER BY n.username) FROM operator_access_notices n
+                             WHERE n.tenant_id = p_tenant AND n.kind = 'removed' AND 'Administrators' = ANY (n.groups)
+                               AND n.created_at > now() - interval '30 days' AND n.username <> p_except
+                               AND NOT n.username = ANY (a)), '{}');
+    END IF;
+    RETURN a;
+END
+$$;
+
+-- rport_operator_access_inviter: who made the invitation i, as a notice names it: the operator API's
+-- "operator:<login>", or the inviter's login (prefixed "member:" when it would read like the operator API's).
+CREATE FUNCTION rport_operator_access_inviter(i membership_invitations) RETURNS text
     LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
-    SELECT coalesce(array_agg(username ORDER BY username), '{}') FROM user_groups
-     WHERE tenant_id = p_tenant AND group_name = 'Administrators' AND username <> p_except
+    SELECT CASE WHEN i.operator_by <> '' THEN i.operator_by
+                WHEN i.invited_by LIKE 'operator:%' THEN 'member:' || i.invited_by
+                ELSE i.invited_by END
 $$;
 
 -- Before a membership is added to an organization: whether the operator API makes it.
@@ -134,8 +182,8 @@ BEGIN
         RETURN NEW;
     END IF;
     IF v = '' THEN
-        SELECT invited_by INTO v FROM membership_invitations
-         WHERE tenant_id = NEW.tenant_id AND username = NEW.username AND invited_by LIKE 'operator:_%';
+        SELECT operator_by INTO v FROM membership_invitations
+         WHERE tenant_id = NEW.tenant_id AND username = NEW.username AND operator_by <> '';
     END IF;
     NEW.operator_added_by := coalesce(v, '');
     RETURN NEW;
@@ -164,7 +212,7 @@ BEGIN
         IF NOT v_operator AND NEW.operator_added_by = '' THEN
             RETURN NULL;
         END IF;
-        SELECT invited_by, reason INTO v_by, v_inv_reason FROM membership_invitations
+        SELECT rport_operator_access_inviter(i), reason INTO v_by, v_inv_reason FROM membership_invitations i
          WHERE tenant_id = NEW.tenant_id AND username = NEW.username;
         PERFORM set_config('rport.tenant_id', NEW.tenant_id, true);
         INSERT INTO operator_access_notices (tenant_id, username, kind, invited_by, actor, reason, recipients)
@@ -179,7 +227,7 @@ BEGIN
     IF NEW.tenant_id <> '_system' THEN
         RETURN NULL;
     END IF;
-    SELECT invited_by INTO v_by FROM membership_invitations WHERE tenant_id = '_system' AND username = NEW.username;
+    SELECT rport_operator_access_inviter(i) INTO v_by FROM membership_invitations i WHERE tenant_id = '_system' AND username = NEW.username;
     FOR t IN SELECT tenant_id FROM user_logins WHERE username = NEW.username AND left(tenant_id, 1) <> '_' ORDER BY tenant_id LOOP
         PERFORM set_config('rport.tenant_id', t, true);
         INSERT INTO operator_access_notices (tenant_id, username, kind, groups, invited_by, actor, reason, recipients)
@@ -250,20 +298,21 @@ CREATE TRIGGER user_groups_operator_access
     FOR EACH ROW EXECUTE FUNCTION rport_operator_access_groups();
 
 -- After the operator API invites a login (an operator inviting themselves joins at once, which the users trigger
--- tells): the administrators learn of the invitation already. A resend (no rport.access_by) tells nothing new.
+-- tells): the administrators learn of the invitation already. A resend of an invitation that is the operator API's
+-- already tells nothing new.
 CREATE FUNCTION rport_operator_access_invitations() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     prev text := current_setting('rport.tenant_id', true);
 BEGIN
-    IF left(NEW.tenant_id, 1) = '_' OR NEW.invited_by NOT LIKE 'operator:_%' OR NEW.invited_by = 'operator:' || NEW.username
-       OR (TG_OP = 'UPDATE' AND rport_operator_access_by() = '') THEN
+    IF left(NEW.tenant_id, 1) = '_' OR NEW.operator_by = '' OR NEW.operator_by = 'operator:' || NEW.username
+       OR (TG_OP = 'UPDATE' AND OLD.operator_by <> '') THEN
         RETURN NULL;
     END IF;
     PERFORM set_config('rport.tenant_id', NEW.tenant_id, true);
     INSERT INTO operator_access_notices (tenant_id, username, kind, groups, invited_by, actor, reason, recipients)
         VALUES (NEW.tenant_id, NEW.username, 'invited',
                 coalesce((SELECT array_agg(g ORDER BY g) FROM jsonb_array_elements_text(NEW.groups::jsonb) AS g), '{}'),
-                NEW.invited_by, substr(NEW.invited_by, 10), NEW.reason, rport_operator_access_admins(NEW.tenant_id, NEW.username))
+                NEW.operator_by, substr(NEW.operator_by, 10), NEW.reason, rport_operator_access_admins(NEW.tenant_id, NEW.username))
         ON CONFLICT (tenant_id, username, txid, device_id) DO NOTHING;
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
     RETURN NULL;
@@ -273,9 +322,37 @@ CREATE TRIGGER membership_invitations_operator_access
     AFTER INSERT OR UPDATE ON membership_invitations
     FOR EACH ROW EXECUTE FUNCTION rport_operator_access_invitations();
 
--- rport_operator_access_moved writes the notice of an operator's move of the device p_client (named p_name) from
--- p_from to p_to, in the move's transaction, after the device arrived in p_to. It returns the administrators of
--- p_from who are told. The move's own audit log entries are its audit.
+-- Before the operator API removes a member of an organization (rportd org remove-admin): the member and the
+-- remaining administrators are told, and the removal counts for rport_operator_access_admins' fallback.
+CREATE FUNCTION rport_operator_access_removed() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    prev text := current_setting('rport.tenant_id', true);
+    v_access text := rport_operator_access_by();
+    v_groups text[];
+BEGIN
+    IF v_access = '' OR left(OLD.tenant_id, 1) = '_' THEN
+        RETURN OLD;
+    END IF;
+    PERFORM set_config('rport.tenant_id', OLD.tenant_id, true);
+    SELECT coalesce(array_agg(group_name ORDER BY group_name), '{}') INTO v_groups FROM user_groups
+     WHERE tenant_id = OLD.tenant_id AND username = OLD.username;
+    INSERT INTO operator_access_notices (tenant_id, username, kind, groups, actor, reason, recipients)
+        VALUES (OLD.tenant_id, OLD.username, 'removed', v_groups, substr(v_access, 10),
+                left(coalesce(current_setting('rport.access_reason', true), ''), 500),
+                rport_operator_access_admins(OLD.tenant_id, OLD.username) || OLD.username)
+        ON CONFLICT (tenant_id, username, txid, device_id) DO NOTHING;
+    PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
+    RETURN OLD;
+END
+$$;
+CREATE TRIGGER users_operator_access_removed
+    BEFORE DELETE ON users
+    FOR EACH ROW EXECUTE FUNCTION rport_operator_access_removed();
+
+-- rport_operator_access_moved writes the notices of an operator's move of the device p_client (named p_name) from
+-- p_from to p_to, in the move's transaction, after the device arrived in p_to: to p_from's administrators (moved,
+-- naming p_to) and to p_to's (moved_in, not naming p_from). It returns the administrators of p_from who are told. The
+-- move's own audit log entries are its audit.
 CREATE FUNCTION rport_operator_access_moved(p_from text, p_client text, p_name text, p_to text, p_by text, p_reason text)
     RETURNS text[] LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
@@ -297,6 +374,10 @@ BEGIN
                                          target_name, recipients, audited)
         VALUES (p_from, p_by, 'moved', p_by, left(coalesce(p_reason, ''), 500), p_client, left(coalesce(p_name, ''), 200), p_to,
                 coalesce((SELECT name FROM tenants WHERE id = p_to), p_to), v_recipients, true);
+    PERFORM set_config('rport.tenant_id', p_to, true);
+    INSERT INTO operator_access_notices (tenant_id, username, kind, actor, reason, device_id, device_name, recipients, audited)
+        VALUES (p_to, p_by, 'moved_in', p_by, left(coalesce(p_reason, ''), 500), p_client, left(coalesce(p_name, ''), 200),
+                rport_operator_access_admins(p_to, p_by), true);
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
     RETURN v_recipients;
 END
@@ -340,7 +421,7 @@ CREATE FUNCTION rport_operator_access_claim(p_limit integer, p_lease interval)
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
                    recipients text[], created_at timestamptz, state text, audited boolean, notification_id text,
-                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean)
+                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[])
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 #variable_conflict use_column
 BEGIN
@@ -355,7 +436,7 @@ BEGIN
          WHERE n.id = due.id AND t.id = n.tenant_id
         RETURNING n.id, n.tenant_id, t.name, n.username, n.kind, n.groups, n.invited_by, n.actor, n.reason, n.device_id,
                   n.device_name, n.target, n.target_name, n.recipients, n.created_at, n.state, n.audited,
-                  n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary;
+                  n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to;
     PERFORM set_config('rport.operator_access_all', '', true);
 END
 $$;
@@ -363,19 +444,21 @@ $$;
 -- rport_operator_access_summarize makes the claimed pending notice p_id (claim p_claim) the summary of its
 -- organization's other pending notices made before p_before that nobody tried yet: they are summarized (their claim
 -- counts up, so a node that holds one of them drops it), and their
--- audit entries and the one email go out with p_id. It returns p_id and the notices it sums up, oldest first;
+-- audit entries and the one email go out with p_id, to summary_to: the organization's administrators now (not the
+-- logins the notices are about) and the members its notices removed. It returns p_id and the notices it sums up, oldest first;
 -- nothing when p_id isn't so claimed any more. Called again it returns the same, with any further old notices while
 -- p_id is pending (a dispatched p_id that is sent again sums up the same).
 CREATE FUNCTION rport_operator_access_summarize(p_id bigint, p_claim bigint, p_before timestamptz)
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
                    recipients text[], created_at timestamptz, state text, audited boolean, notification_id text,
-                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean)
+                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[])
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 #variable_conflict use_column
 DECLARE
     v_tenant text;
     v_state text;
+    v_to text[];
 BEGIN
     PERFORM rport_operator_access_check();
     SELECT l.tenant_id, l.state INTO v_tenant, v_state FROM operator_access_notices l
@@ -392,11 +475,19 @@ BEGIN
                          WHERE o.tenant_id = v_tenant AND o.id <> p_id AND o.state = 'pending' AND NOT o.summary
                            AND o.tries = 0 AND o.created_at < p_before
                            FOR UPDATE SKIP LOCKED);
+        PERFORM set_config('rport.tenant_id', v_tenant, true);
+        v_to := rport_operator_access_admins(v_tenant, '');
+        PERFORM set_config('rport.tenant_id', '_system', true);
+        SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO v_to FROM (
+            SELECT unnest(v_to) AS x
+            EXCEPT SELECT o.username FROM operator_access_notices o WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind <> 'removed'
+            UNION SELECT o.username FROM operator_access_notices o WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind = 'removed') AS r;
+        UPDATE operator_access_notices l SET summary_to = v_to WHERE l.id = p_id;
     END IF;
     RETURN QUERY
         SELECT n.id, n.tenant_id, t.name, n.username, n.kind, n.groups, n.invited_by, n.actor, n.reason, n.device_id,
                n.device_name, n.target, n.target_name, n.recipients, n.created_at, n.state, n.audited,
-               n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary
+               n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to
           FROM operator_access_notices n JOIN tenants t ON t.id = n.tenant_id
          WHERE n.id = p_id OR n.summary_of = p_id
          ORDER BY n.created_at, n.id;
@@ -406,7 +497,8 @@ $$;
 
 -- rport_operator_access_set records the outcome of a try of notice p_id by the node of claim p_claim: false (nothing
 -- changed) when another node claimed it since. Only these changes are allowed: pending to pending (another try),
--- dispatched, failed, no_mail, no_recipients or no_change; dispatched to dispatched (checked again), sent, failed or
+-- dispatched, failed, no_mail, no_recipients, or no_change (only a groups notice that gained no group); dispatched to
+-- dispatched (checked again), sent, failed or
 -- pending (another try). The other states are final.
 CREATE FUNCTION rport_operator_access_set(p_id bigint, p_claim bigint, p_state text, p_notification_id text, p_tries integer,
                                           p_next_try timestamptz, p_dispatched_at timestamptz, p_detail text)
@@ -414,14 +506,18 @@ CREATE FUNCTION rport_operator_access_set(p_id bigint, p_claim bigint, p_state t
 DECLARE
     v_state text;
     v_claim bigint;
+    v_kind text;
+    v_groups text[];
 BEGIN
     PERFORM rport_operator_access_check();
-    SELECT n.state, n.claim INTO v_state, v_claim FROM operator_access_notices n WHERE n.id = p_id FOR UPDATE;
+    SELECT n.state, n.claim, n.kind, n.groups INTO v_state, v_claim, v_kind, v_groups FROM operator_access_notices n
+     WHERE n.id = p_id FOR UPDATE;
     IF NOT FOUND OR v_claim <> p_claim THEN
         PERFORM set_config('rport.operator_access_all', '', true);
         RETURN false;
     END IF;
-    IF NOT ((v_state = 'pending' AND p_state IN ('pending', 'dispatched', 'failed', 'no_mail', 'no_recipients', 'no_change'))
+    IF NOT ((v_state = 'pending' AND p_state IN ('pending', 'dispatched', 'failed', 'no_mail', 'no_recipients'))
+            OR (v_state = 'pending' AND p_state = 'no_change' AND v_kind = 'groups' AND v_groups = '{}')
             OR (v_state = 'dispatched' AND p_state IN ('dispatched', 'sent', 'failed', 'pending'))) THEN
         RAISE EXCEPTION 'operator access notice %: invalid state change from % to %', p_id, v_state, p_state
             USING ERRCODE = 'check_violation';
@@ -452,8 +548,8 @@ BEGIN
     INSERT INTO auditlog (tenant_id, timestamp, username, remote_ip, application, action, affected_id, request)
         VALUES (n.tenant_id, n.created_at, coalesce(nullif(n.actor, ''), n.username), '', 'organization.operator_access',
                 CASE n.kind WHEN 'joined' THEN 'join' WHEN 'added' THEN 'add' WHEN 'invited' THEN 'invite'
-                            WHEN 'groups' THEN 'update' WHEN 'moved' THEN 'move' WHEN 'exported' THEN 'export'
-                            ELSE 'operator' END,
+                            WHEN 'groups' THEN 'update' WHEN 'moved' THEN 'move' WHEN 'moved_in' THEN 'move'
+                            WHEN 'exported' THEN 'export' WHEN 'removed' THEN 'remove' ELSE 'operator' END,
                 n.username, p_request);
     PERFORM set_config('rport.tenant_id', '_system', true);
     UPDATE operator_access_notices SET audited = true WHERE id = p_id;
@@ -471,7 +567,7 @@ CREATE FUNCTION rport_operator_access_latest(p_tenant text, p_username text, p_s
 BEGIN
     PERFORM rport_operator_access_check();
     RETURN QUERY SELECT n.id, n.kind, n.groups, n.recipients, n.state FROM operator_access_notices n
-                  WHERE n.tenant_id = p_tenant AND n.username = p_username AND n.kind NOT IN ('moved', 'exported')
+                  WHERE n.tenant_id = p_tenant AND n.username = p_username AND n.kind NOT IN ('moved', 'moved_in', 'exported', 'removed')
                     AND n.created_at >= p_since
                   ORDER BY n.id DESC LIMIT 1;
     PERFORM set_config('rport.operator_access_all', '', true);
@@ -482,6 +578,7 @@ $$;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_by() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_is_operator(text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_admins(text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_operator_access_inviter(membership_invitations) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_check() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_moved(text, text, text, text, text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_access_exported(text, text, text) FROM PUBLIC;

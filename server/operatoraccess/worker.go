@@ -151,9 +151,26 @@ func (w *Worker) handle(ctx context.Context, n Notice) error {
 		return w.set(ctx, n, Update{State: StateNoChange, NextTry: w.o.Now()})
 	}
 	if err := w.audit(ctx, n); err != nil {
-		return err
+		return w.troubled(ctx, n, "audit log", err)
 	}
 	return w.send(ctx, n, []Notice{n})
+}
+
+// troubled records that n's audit entry or its email's outcome couldn't be written or read: it counts as a try, so
+// the notice comes to an end (failed after MaxTries) even while that lasts.
+func (w *Worker) troubled(ctx context.Context, n Notice, what string, err error) error {
+	tries := n.Tries + 1
+	why := fmt.Sprintf("%s: %v", what, err)
+	if tries >= MaxTries {
+		w.o.Logger.Errorf("operator access: %s %s in %q: the %s failed (try %d), giving up; the administrators may not be told: %v",
+			n.Operator, n.Kind, n.Organization, what, tries, err)
+		return w.set(ctx, n, Update{State: StateFailed, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now(),
+			DispatchedAt: n.DispatchedAt, Detail: why})
+	}
+	w.o.Logger.Errorf("operator access: %s %s in %q: the %s failed (try %d of %d, again in %s): %v",
+		n.Operator, n.Kind, n.Organization, what, tries, MaxTries, Backoff(tries), err)
+	return w.set(ctx, n, Update{State: n.State, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now().Add(Backoff(tries)),
+		DispatchedAt: n.DispatchedAt, Detail: why})
 }
 
 // summarize sends n, a notice older than StaleAfter, with its organization's other such notices: each gets its audit
@@ -171,20 +188,29 @@ func (w *Worker) summarize(ctx context.Context, n Notice) error {
 			continue
 		}
 		if err := w.audit(ctx, m); err != nil {
-			return err
+			return w.troubled(ctx, n, "audit log", err)
 		}
 	}
 	n.Summary = true
 	return w.send(ctx, n, ns)
 }
 
+// recipientsOf are whom the email about ns (n's own, or n's summary) goes to.
+func recipientsOf(n Notice, ns []Notice) []string {
+	if n.Summary {
+		for _, m := range ns {
+			if m.ID == n.ID {
+				return m.SummaryTo
+			}
+		}
+		return n.SummaryTo
+	}
+	return n.Recipients
+}
+
 // send emails the notices ns (n's own, or n's summary) unless there is nobody to email or no mail.
 func (w *Worker) send(ctx context.Context, n Notice, ns []Notice) error {
-	var recipients []string
-	for _, m := range ns {
-		recipients = append(recipients, m.Recipients...)
-	}
-	answer := AnswerFor(recipients, w.o.MailReady)
+	answer := AnswerFor(recipientsOf(n, ns), w.o.MailReady)
 	switch answer.Email {
 	case EmailNoRecipients:
 		w.o.Logger.Infof("operator access: %s %s in %q: not emailed: %s", n.Operator, n.Kind, n.Organization, answer.Message)
@@ -241,11 +267,7 @@ func (w *Worker) dispatch(ctx context.Context, n Notice, ns []Notice) error {
 	} else {
 		subject, body = Mail(n, w.o.BaseURL)
 	}
-	var recipients []string
-	for _, m := range ns {
-		recipients = append(recipients, m.Recipients...)
-	}
-	to := Addresses(recipients)
+	to := Addresses(recipientsOf(n, ns))
 	tries := n.Tries + 1
 	id, err := w.o.Dispatcher.Dispatch(tenant.WithID(ctx, tenant.ID(n.Organization)), refs.NewIdentifiable(RefType, strconv.FormatInt(n.ID, 10)),
 		notifications.NotificationData{
@@ -282,7 +304,7 @@ func (w *Worker) check(ctx context.Context, n Notice) error {
 	now := w.o.Now()
 	d, found, err := w.o.Log.Details(tenant.WithID(ctx, tenant.ID(n.Organization)), n.NotificationID)
 	if err != nil {
-		return err
+		return w.troubled(ctx, n, "notification log", err)
 	}
 	switch {
 	case found && d.State == notifications.ProcessingStateDone:

@@ -185,7 +185,8 @@ func TestAMemberWhoBecomesAnOperator(t *testing.T) {
 	e := newEnv(t)
 	e.add(t, "beta", "dave-b@example.com", users.Administrators) // another member of beta, not an operator
 	// dave, a member of acme, joins the system tenant
-	e.join(context.Background(), t, "_system", "dave@example.com", "operator:op@example.com", users.Administrators)
+	require.NoError(t, e.users.Invite(tenant.WithID(byOperator(""), "_system"), "dave@example.com", []string{users.Administrators}, "operator:op@example.com"))
+	require.NoError(t, e.users.AcceptInvitation(in("_system"), "dave@example.com"))
 	assert.Equal(t, []row{{Tenant: "acme", Username: "dave@example.com", Kind: "operator", Groups: "Support",
 		InvitedBy: "operator:op@example.com", Actor: "dave@example.com", Recipients: "alice@example.com,carol@example.com", State: "pending"}},
 		e.notices(t))
@@ -305,14 +306,25 @@ func TestStoreClaimAuditSetLatest(t *testing.T) {
 
 func TestStoreMarksAmongTheMembers(t *testing.T) {
 	e := newEnv(t)
-	e.join(context.Background(), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)
+	e.join(byOperator(""), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)
 	require.NoError(t, e.users.Add(tenant.WithID(byOperator(""), "acme"), &users.User{Username: "helper@example.net", Groups: []string{"Support"}}))
 	s := Store{DB: e.app}
 	got, err := s.Marks(in("acme"), []string{"alice@example.com", "op@example.com", "helper@example.net", "nobody@example.com"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]operatoraccess.Mark{
-		"op@example.com":     {Operator: true, AddedByOperator: true},
-		"helper@example.net": {AddedByOperator: true},
+		"op@example.com":     {Operator: true, AddedByOperator: true, Told: true},
+		"helper@example.net": {AddedByOperator: true, Told: true},
+	}, got)
+	// a new organization's first administrator, and an operator who was a member before the upgrade: nobody was told
+	mustExec(t, e.owner, "INSERT INTO tenants (id, name) VALUES ('gamma', 'Gamma')")
+	require.NoError(t, e.users.Add(tenant.WithID(byOperator(""), "gamma"), &users.User{Username: "first@example.org", Groups: []string{users.Administrators}}))
+	e.join(context.Background(), t, "gamma", "op@example.com", "first@example.org", users.Administrators)
+	mustExec(t, e.super, "DELETE FROM operator_access_notices WHERE tenant_id = 'gamma' AND username = 'op@example.com'")
+	got, err = s.Marks(in("gamma"), []string{"first@example.org", "op@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]operatoraccess.Mark{
+		"first@example.org": {AddedByOperator: true},
+		"op@example.com":    {Operator: true},
 	}, got)
 	got, err = s.Marks(in("beta"), []string{"op@example.com", "helper@example.net"})
 	require.NoError(t, err)
@@ -436,6 +448,8 @@ func TestStoreSetIsFencedAndAllowsOnlyValidChanges(t *testing.T) {
 	assert.ErrorContains(t, err, "invalid state change from pending to sent")
 	err = s.Set(ctx, n.ID, operatoraccess.Update{Claim: n.Claim, State: operatoraccess.StateSummarized, NextTry: time.Now()})
 	assert.Error(t, err)
+	err = s.Set(ctx, n.ID, operatoraccess.Update{Claim: n.Claim, State: operatoraccess.StateNoChange, NextTry: time.Now()})
+	assert.ErrorContains(t, err, "invalid state change from pending to no_change", "a join gains something")
 	require.NoError(t, s.Set(ctx, n.ID, operatoraccess.Update{Claim: n.Claim, State: operatoraccess.StateNoMail, NextTry: time.Now()}))
 	err = s.Set(ctx, n.ID, operatoraccess.Update{Claim: n.Claim, State: operatoraccess.StatePending, NextTry: time.Now()})
 	assert.ErrorContains(t, err, "invalid state change from no_mail to pending", "final")
@@ -445,24 +459,31 @@ func TestStoreSummarizesOldNotices(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.add(t, "_system", "op2@example.com", users.Administrators)
+	e.add(t, "acme", "gone@example.com", users.Administrators)
+	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "acme"), "gone@example.com"))
 	e.join(context.Background(), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)
 	e.join(context.Background(), t, "acme", "op2@example.com", "operator:op2@example.com", "Support")
 	e.join(context.Background(), t, "beta", "op@example.com", "operator:op@example.com", users.Administrators)
 	mustExec(t, e.super, "UPDATE operator_access_notices SET created_at = now() - interval '8 days'")
+	// carol is no administrator any more (not through the operator API)
+	mustExec(t, e.super, "DELETE FROM users WHERE tenant_id = 'acme' AND username = 'carol@example.com'")
 	s := Store{DB: e.app}
 	ns, err := s.Claim(ctx, 10, time.Minute)
 	require.NoError(t, err)
-	require.Len(t, ns, 3)
+	require.Len(t, ns, 4)
 	lead := ns[0]
 	require.Equal(t, "acme", lead.Organization)
+	require.Equal(t, operatoraccess.KindRemoved, lead.Kind)
 
 	sum, err := s.Summarize(ctx, lead, time.Now().Add(-operatoraccess.StaleAfter))
 	require.NoError(t, err)
-	require.Len(t, sum, 2, "the organization's old notices, not beta's")
+	require.Len(t, sum, 3, "the organization's old notices, not beta's")
 	assert.Equal(t, lead.ID, sum[0].ID)
 	assert.True(t, sum[0].Summary)
-	assert.Equal(t, operatoraccess.StateSummarized, sum[1].State)
-	assert.Equal(t, "op2@example.com", sum[1].Operator)
+	assert.Equal(t, operatoraccess.StateSummarized, sum[2].State)
+	assert.Equal(t, "op2@example.com", sum[2].Operator)
+	assert.Equal(t, []string{"alice@example.com", "gone@example.com"}, sum[0].SummaryTo,
+		"the administrators now (not the operators it is about), and the one an operator removed")
 
 	// the other copy this node holds is out of date now
 	err = s.Set(ctx, ns[1].ID, operatoraccess.Update{Claim: ns[1].Claim, State: operatoraccess.StateNoMail, NextTry: time.Now()})
@@ -471,4 +492,93 @@ func TestStoreSummarizesOldNotices(t *testing.T) {
 	stale, err := s.Summarize(ctx, operatoraccess.Notice{ID: lead.ID, Claim: lead.Claim - 1}, time.Now())
 	require.NoError(t, err)
 	assert.Empty(t, stale)
+}
+
+// N1: a device an operator moves into an organization is told there too, without naming where it came from.
+func TestAMoveIntoAnOrganizationIsNoticedThere(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	require.NoError(t, postgres.InTenantID(ctx, e.app, "beta", func(tx *sqlx.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO clients_auth (tenant_id, id, password) VALUES ('beta', 'auth-dev-1', 'x')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ('beta', 'dev-1', 'auth-dev-1', '{}')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec("SELECT rport_operator_access_moved('acme', 'dev-1', 'Front desk', 'beta', 'op@example.com', 'asked')")
+		return err
+	}))
+	var got []struct {
+		Tenant     string `db:"tenant_id"`
+		Kind       string `db:"kind"`
+		Device     string `db:"device_id"`
+		Name       string `db:"device_name"`
+		Target     string `db:"target"`
+		TargetName string `db:"target_name"`
+		Recipients string `db:"recipients"`
+		Audited    bool   `db:"audited"`
+	}
+	require.NoError(t, e.super.Select(&got, `SELECT tenant_id, kind, device_id, device_name, target, target_name,
+		array_to_string(recipients, ',') AS recipients, audited FROM operator_access_notices ORDER BY id`))
+	require.Len(t, got, 2)
+	assert.Equal(t, "acme", got[0].Tenant)
+	assert.Equal(t, "moved", got[0].Kind)
+	in := got[1]
+	assert.Equal(t, "beta", in.Tenant)
+	assert.Equal(t, "moved_in", in.Kind)
+	assert.Equal(t, "dev-1", in.Device)
+	assert.Equal(t, "Front desk", in.Name)
+	assert.Empty(t, in.Target, "the source isn't named to the target")
+	assert.Empty(t, in.TargetName)
+	assert.Equal(t, "bob@example.com", in.Recipients)
+	assert.True(t, in.Audited, "the move has its own audit entries in the target")
+}
+
+// N2: an administrator the operator API (or rportd org) removes is told, with the remaining ones; while an
+// organization has nobody else to tell, the administrators an operator removed in the last 30 days are told.
+func TestAnOperatorRemovingAnAdministratorIsNoticed(t *testing.T) {
+	e := newEnv(t)
+	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "acme"), "alice@example.com"))
+	// an administrator's own removal of a member tells nobody
+	require.NoError(t, e.users.Delete(in("acme"), "dave@example.com"))
+	assert.Equal(t, []row{{Tenant: "acme", Username: "alice@example.com", Kind: "removed", Groups: "Administrators",
+		Actor: "op@example.com", Recipients: "carol@example.com,alice@example.com", State: "pending"}}, e.notices(t))
+
+	// remove beta's only administrator, then add another: bob is told
+	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "beta"), "bob@example.com"))
+	require.NoError(t, e.users.Add(tenant.WithID(byOperator(""), "beta"), &users.User{Username: "new@example.net", Groups: []string{users.Administrators}}))
+	ns := e.notices(t)
+	require.Len(t, ns, 3)
+	assert.Equal(t, "bob@example.com", ns[1].Recipients, "the removed administrator, nobody else")
+	assert.Equal(t, "added", ns[2].Kind)
+	assert.Equal(t, "bob@example.com", ns[2].Recipients, "nobody else to tell: the administrator an operator removed")
+
+	// older than 30 days: not any more
+	mustExec(t, e.super, "UPDATE operator_access_notices SET created_at = now() - interval '31 days' WHERE kind = 'removed'")
+	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "beta"), "new@example.net"))
+	require.NoError(t, e.users.Add(tenant.WithID(byOperator(""), "beta"), &users.User{Username: "newer@example.net", Groups: []string{users.Administrators}}))
+	ns = e.notices(t)
+	assert.Equal(t, "new@example.net", ns[len(ns)-1].Recipients)
+}
+
+// N3: an invitation is the operator API's only when its transaction says so (rport.access_by), whatever invited_by
+// reads: an administrator whose login starts with "operator:" makes ordinary invitations.
+func TestAnInvitationIsTheOperatorsOnlyByItsTransaction(t *testing.T) {
+	e := newEnv(t)
+	e.add(t, "beta", "operator:op@example.com", users.Administrators)
+	require.NoError(t, e.users.Invite(in("beta"), "dave@example.com", []string{users.Administrators}, "operator:op@example.com"))
+	require.NoError(t, e.users.AcceptInvitation(in("beta"), "dave@example.com"))
+	assert.Empty(t, e.notices(t))
+	var added string
+	require.NoError(t, e.super.Get(&added, "SELECT operator_added_by FROM users WHERE tenant_id = 'beta' AND username = 'dave@example.com'"))
+	assert.Empty(t, added)
+
+	// an operator accepting such an invitation is told as an operator's join, invited by a member
+	e.add(t, "_system", "op2@example.com", users.Administrators)
+	require.NoError(t, e.users.Invite(in("beta"), "op2@example.com", []string{"Support"}, "operator:op@example.com"))
+	require.NoError(t, e.users.AcceptInvitation(in("beta"), "op2@example.com"))
+	ns := e.notices(t)
+	require.Len(t, ns, 1)
+	assert.Equal(t, "joined", ns[0].Kind)
+	assert.Equal(t, "member:operator:op@example.com", ns[0].InvitedBy, "not mistaken for the operator API")
 }

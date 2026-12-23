@@ -196,6 +196,7 @@ func TestNodeOperatorMoveEmailsTheSourceAdministrators(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, AddTenant(ctx, d.Owner, "x", "Other Org"))
 	require.NoError(t, AddUser(ctx, d.App, "a", "admin@a.example.com", testPassword, []string{"Administrators"}))
+	require.NoError(t, AddUser(ctx, d.App, "x", "admin@x.example.com", testPassword, []string{"Administrators"}))
 	addMovableClient(t, d, "a", "mv01", nil)
 	h := startNodeOn(t, d, nodeSettings{extra: smtpSettings(mail)})
 	op := h.login(t, "op")
@@ -211,7 +212,12 @@ func TestNodeOperatorMoveEmailsTheSourceAdministrators(t *testing.T) {
 	assert.EqualValues(t, 1, notice["recipients"], "alice's login is no email address")
 
 	var got map[string]string
-	require.Eventually(t, func() bool { got = mails(mail); return len(got) == 1 }, 15*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { got = mails(mail); return len(got) == 2 }, 15*time.Second, 50*time.Millisecond)
+	// N1: the target's administrators learn of the device, not where it came from
+	in := got["admin@x.example.com"]
+	assert.Contains(t, in, `A platform operator moved the device "name-mv01" into "Other Org"`)
+	assert.Contains(t, in, "from another organization")
+	assert.NotContains(t, in, "(id a)")
 	text := got["admin@a.example.com"]
 	for _, want := range []string{
 		`A platform operator moved the device "name-mv01" out of`,
@@ -287,7 +293,13 @@ func TestNodeOperatorExportEmailsTheAdministrators(t *testing.T) {
 	require.NoError(t, h.db.Owner.Get(&n, "SELECT count(*) FROM operator_access_notices WHERE kind = 'exported'"))
 	assert.Equal(t, 1, n)
 
-	// no notice, no export
+	// no notice, no export, and no audit entry of one in the system tenant
+	exports := func() (n int) {
+		require.NoError(t, h.db.Owner.Get(&n, "SELECT count(*) FROM auditlog WHERE tenant_id = '_system' AND application = 'organization.export'"))
+		return n
+	}
+	before := exports()
+	require.Positive(t, before)
 	var app string
 	require.NoError(t, h.db.App.Get(&app, "SELECT current_user"))
 	_, err := h.db.Owner.Exec(`REVOKE EXECUTE ON FUNCTION rport_operator_access_exported(text, text, text) FROM "` + app + `"`)
@@ -295,4 +307,39 @@ func TestNodeOperatorExportEmailsTheAdministrators(t *testing.T) {
 	code, out = h.do(t, http.MethodGet, "/operator/organizations/b/export", op, nil)
 	assert.Equal(t, http.StatusInternalServerError, code, out["_raw"])
 	assert.NotContains(t, out["_raw"], "admin@b.example.com")
+	assert.Equal(t, before, exports(), "a refused export isn't audited as one")
+}
+
+// N2: rportd org remove-admin tells the administrator it removes and the remaining ones; once nobody is left, the
+// next operator change is told to the administrators an operator removed.
+func TestNodeOperatorRemovingAnAdministratorEmailsThem(t *testing.T) {
+	mail := startSMTP(t)
+	d := pgtest.New(t)
+	seedTenants(t, d)
+	ctx := context.Background()
+	require.NoError(t, AddUser(ctx, d.App, "a", "one@a.example.com", testPassword, []string{"Administrators"}))
+	require.NoError(t, AddUser(ctx, d.App, "a", "two@a.example.com", testPassword, []string{"Administrators"}))
+	o := NewOperator(d.App, &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}})
+	by := operator.Actor{Username: "op"}
+	require.NoError(t, o.RemoveAdmin(ctx, by, "a", "one@a.example.com", false))
+	require.NoError(t, o.RemoveAdmin(ctx, by, "a", "two@a.example.com", false))
+	require.NoError(t, o.RemoveAdmin(ctx, by, "a", "alice", true))
+	_, err := o.AddAdmin(ctx, by, "a", operator.NewAdmin{Username: "new@elsewhere.example.net"})
+	require.NoError(t, err)
+
+	startNodeOn(t, d, nodeSettings{extra: smtpSettings(mail)})
+	require.Eventually(t, func() bool { return len(mail.Messages()) >= 4 }, 15*time.Second, 50*time.Millisecond)
+	time.Sleep(time.Second)
+	got := mails(mail)
+	require.Len(t, got, 1, "every email went to the same two: %v", got)
+	text := got["one@a.example.com,two@a.example.com"]
+	for _, want := range []string{
+		"removed one@a.example.com", // to the removed one and the remaining one
+		"removed two@a.example.com", // alice is left, but has no address: the one an operator removed is told too
+		"removed alice",
+		"added new@elsewhere.example.net", // nobody left to tell: the administrators an operator removed
+	} {
+		assert.Contains(t, text, want)
+	}
+	assert.Len(t, mail.Messages(), 4)
 }

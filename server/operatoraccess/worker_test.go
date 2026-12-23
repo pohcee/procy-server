@@ -29,6 +29,10 @@ type fakeStore struct {
 	audits  map[int64]string
 	// summaryOf: the summary notice of a summarized one
 	summaryOf map[int64]int64
+	// admins are an organization's administrators now (Summarize's SummaryTo)
+	admins map[string][]string
+	// auditErr, the error of Audit
+	auditErr error
 }
 
 func newFakeStore(now func() time.Time, ns ...Notice) *fakeStore {
@@ -72,6 +76,9 @@ func (s *fakeStore) Claim(_ context.Context, limit int, lease time.Duration) ([]
 func (s *fakeStore) Audit(_ context.Context, id int64, request string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.auditErr != nil {
+		return false, s.auditErr
+	}
 	n := s.notices[id]
 	if n.Audited {
 		return false, nil
@@ -106,6 +113,9 @@ func (s *fakeStore) Summarize(_ context.Context, lead Notice, before time.Time) 
 	l := s.notices[lead.ID]
 	if l.Claim != lead.Claim || (l.State != StatePending && l.State != StateDispatched) {
 		return nil, nil
+	}
+	if l.State == StatePending {
+		l.SummaryTo = s.admins[l.Organization]
 	}
 	l.Summary = true
 	var out []Notice
@@ -162,11 +172,15 @@ type fakeLog struct {
 	mu    sync.Mutex
 	state map[string]notifications.ProcessingState
 	err   map[string]string
+	fail  error
 }
 
 func (l *fakeLog) Details(_ context.Context, nid string) (notifications.NotificationDetails, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.fail != nil {
+		return notifications.NotificationDetails{}, false, l.fail
+	}
 	st, ok := l.state[nid]
 	if !ok {
 		return notifications.NotificationDetails{}, false, nil
@@ -330,6 +344,7 @@ func TestWorkerSumsUpOldNotices(t *testing.T) {
 	fresh := joined
 	fresh.ID = 15
 	f := newFixture(t, true, a1, a2, a3, b1, fresh)
+	f.store.admins = map[string][]string{"acme": {"alice@example.com", "erin@example.com", "frank"}, "beta": {"bob@example.com"}}
 	f.run(t)
 
 	byOrg := map[tenant.ID][]sent{}
@@ -348,7 +363,8 @@ func TestWorkerSumsUpOldNotices(t *testing.T) {
 	assert.Contains(t, summary.data.Subject, "3 changes")
 	assert.Contains(t, summary.data.Content, "ops2@example.com")
 	assert.Contains(t, summary.data.Content, "Front desk")
-	assert.ElementsMatch(t, []string{"alice@example.com", "carol@example.com", "dave@example.com"}, summary.data.Recipients)
+	assert.Equal(t, []string{"alice@example.com", "erin@example.com"}, summary.data.Recipients,
+		"those who are administrators now (Summarize's SummaryTo), not those of the old notices")
 	for _, id := range []int64{11, 12, 14, 15} {
 		_, ok := f.store.audits[id]
 		assert.True(t, ok, "notice %d audited", id)
@@ -452,4 +468,33 @@ func TestWorkerRunWakesAndStops(t *testing.T) {
 	require.Eventually(t, func() bool { disp.mu.Lock(); defer disp.mu.Unlock(); return len(disp.sent) == 1 }, 5*time.Second, 10*time.Millisecond)
 	cancel()
 	<-done
+}
+
+// N5: a notice whose audit entry or notification log can't be written or read still comes to an end: each failure
+// counts as a try.
+func TestWorkerCountsAuditAndLogFailuresAsTries(t *testing.T) {
+	f := newFixture(t, true, joined)
+	f.store.auditErr = errors.New("audit log: disk full")
+	for i := 0; i < 3*MaxTries; i++ {
+		f.run(t)
+		f.clock.add(24 * time.Hour)
+	}
+	n := f.store.get(1)
+	assert.Equal(t, StateFailed, n.State)
+	assert.Equal(t, MaxTries, n.Tries)
+	assert.Contains(t, n.Detail, "disk full")
+	assert.Empty(t, f.disp.sent, "nothing is emailed without its audit entry")
+
+	f = newFixture(t, true, joined)
+	f.run(t)
+	require.Len(t, f.disp.sent, 1)
+	f.log.fail = errors.New("notification log: connection refused")
+	for i := 0; i < 3*MaxTries; i++ {
+		f.clock.add(24 * time.Hour)
+		f.run(t)
+	}
+	n = f.store.get(1)
+	assert.Equal(t, StateFailed, n.State)
+	assert.Contains(t, n.Detail, "connection refused")
+	assert.Len(t, f.disp.sent, 1, "not sent again: it may have arrived")
 }

@@ -44,7 +44,7 @@ type ClientMover struct {
 	db   *sqlx.DB
 	keep *time.Duration
 	now  func() time.Time
-	// mailReady: [smtp] is usable, so an operator's move is emailed to the source's administrators
+	// mailReady: [smtp] is usable, so an operator's move is emailed to the source's and the target's administrators
 	mailReady bool
 }
 
@@ -134,19 +134,27 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		}
 	}
 	if mv.Operator {
-		// the source's administrators are told (operatoraccess), in this transaction
+		// the source's and the target's administrators are told (operatoraccess), in this transaction
 		var raw string
 		if err := tx.GetContext(ctx, &raw, "SELECT array_to_json(rport_operator_access_moved($1, $2, $3, $4, $5, $6))::text",
 			string(mv.From), id, s.name(id), string(mv.To), mv.By.Username, mv.Reason); err != nil {
-			return nil, fmt.Errorf("move client: the notice to the source's administrators: %w", grantHint(err))
+			return nil, fmt.Errorf("move client: the notices to the organizations' administrators: %w", moveGrantHint(err))
 		}
 		var recipients []string
 		if err := json.Unmarshal([]byte(raw), &recipients); err != nil {
-			return nil, fmt.Errorf("move client: the notice to the source's administrators: %w", err)
+			return nil, fmt.Errorf("move client: the notices to the organizations' administrators: %w", err)
 		}
 		out.AccessNotice = operatoraccess.AnswerFor(recipients, m.mailReady)
 	}
 	return out, nil
+}
+
+// moveGrantHint adds to a permission error how to give the application role the client-move privileges.
+func moveGrantHint(err error) error {
+	if isCode(err, "42501") {
+		return fmt.Errorf("%w (give the application role the client-move privileges: run \"rportd migrate --grant-to ROLE\" as the schema owner)", err)
+	}
+	return err
 }
 
 // name is the client's name, as its record or state has it ("" when neither does).

@@ -179,6 +179,7 @@ func TestMailOperatorExported(t *testing.T) {
 	for _, want := range []string{
 		"the platform operator ops@example.com downloaded the export of your organization",
 		"script library",
+		"Account passwords and stored credentials are removed; scripts and settings may contain secrets someone typed\ninto them.",
 		`Reason:  "support case"`,
 		"If you didn't expect this, reply to this email, or ask ops@example.com directly",
 	} {
@@ -186,4 +187,53 @@ func TestMailOperatorExported(t *testing.T) {
 	}
 	assert.NotContains(t, body, "Role:")
 	assert.NotContains(t, body, "What this lets them see")
+}
+
+// N1: the target of an operator's move learns of the device, not where it came from.
+func TestMailOperatorMovedADeviceIn(t *testing.T) {
+	n := Notice{Organization: "beta", OrganizationName: "Beta", Operator: "ops@example.com", Actor: "ops@example.com", Kind: KindMovedIn,
+		DeviceID: "dev-1", DeviceName: "Front desk", Reason: "customer asked", CreatedAt: joinedAt}
+	subject, body := Mail(n, "https://ui.example.com")
+	assert.Equal(t, `A platform operator moved the device "Front desk" into "Beta"`, subject)
+	for _, want := range []string{
+		`the platform operator ops@example.com moved the device "Front desk" (id dev-1) into your organization "Beta" (id beta)`,
+		"from another organization",
+		"Device:  Front desk (id dev-1)",
+		`Reason:  "customer asked"`,
+		"https://ui.example.com/audits",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "To:")
+	assert.NotContains(t, body, "Role:")
+	_, sum := MailSummary([]Notice{n}, "")
+	assert.Contains(t, sum, `moved the device "Front desk" (id dev-1) in from another organization`)
+}
+
+// N2: the administrator an operator removes is told, and so are the others.
+func TestMailOperatorRemovedAnAdministrator(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "alice@example.com", Actor: "ops@example.com", Kind: KindRemoved,
+		Groups: []string{"Administrators"}, CreatedAt: joinedAt}
+	subject, body := Mail(n, "https://ui.example.com")
+	assert.Equal(t, `A platform operator removed alice@example.com from "Acme"`, subject)
+	for _, want := range []string{
+		`the platform operator ops@example.com removed alice@example.com (Administrators) from your organization "Acme" (id acme)`,
+		"Who:     alice@example.com",
+		"or ask ops@example.com directly",
+		"administrator of \"Acme\", or were until this change",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "What this lets them see")
+	_, sum := MailSummary([]Notice{n}, "")
+	assert.Contains(t, sum, "the platform operator ops@example.com removed alice@example.com (Administrators)")
+}
+
+// N3: an invitation of a member whose login reads "operator:..." is not the operator API's.
+func TestMailInvitedByAMember(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "op2@example.com", Kind: KindJoined, Groups: []string{"Support"},
+		InvitedBy: "member:operator:ops@example.com", CreatedAt: joinedAt}
+	_, body := Mail(n, "")
+	assert.Contains(t, body, `Added:   invited by the member "operator:ops@example.com"`)
+	assert.NotContains(t, body, "by the platform operator")
 }

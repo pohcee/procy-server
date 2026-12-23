@@ -59,12 +59,20 @@ func Mail(n Notice, base string) (subject, body string) {
 	case KindExported:
 		subject = fmt.Sprintf("A platform operator downloaded the export of %q", name)
 		lead = fmt.Sprintf("the platform operator %s downloaded the export of your organization %s: its members and\n"+
-			"groups, devices and device groups, stored tunnels, schedules and script library (no passwords or other secrets).",
-			operator, org)
+			"groups, devices and device groups, stored tunnels, schedules and script library.\n"+
+			"Account passwords and stored credentials are removed; scripts and settings may contain secrets someone typed\n"+
+			"into them.", operator, org)
 	case KindMoved:
 		subject = fmt.Sprintf("A platform operator moved the device %q out of %q", oneLine(n.DeviceName), name)
 		lead = fmt.Sprintf("the platform operator %s moved the device %s out of your organization %s\nto the organization %s.",
 			operator, device(n), org, target(n))
+	case KindMovedIn:
+		subject = fmt.Sprintf("A platform operator moved the device %q into %q", oneLine(n.DeviceName), name)
+		lead = fmt.Sprintf("the platform operator %s moved the device %s into your organization %s\nfrom another organization.",
+			operator, device(n), org)
+	case KindRemoved:
+		subject = fmt.Sprintf("A platform operator removed %s from %q", operator, name)
+		lead = fmt.Sprintf("the platform operator %s removed %s (%s) from your organization %s.", byOperator(n), operator, groups, org)
 	default:
 		subject = fmt.Sprintf("A platform operator joined %q", name)
 		lead = fmt.Sprintf("a platform operator of this service joined your organization %s.", org)
@@ -80,6 +88,10 @@ func Mail(n Notice, base string) (subject, body string) {
 	case KindMoved:
 		fmt.Fprintf(&b, "Device:  %s (id %s)\n", oneLine(n.DeviceName), oneLine(n.DeviceID))
 		fmt.Fprintf(&b, "To:      %s (id %s)\n", oneLine(n.TargetName), oneLine(n.Target))
+	case KindMovedIn:
+		fmt.Fprintf(&b, "Device:  %s (id %s)\n", oneLine(n.DeviceName), oneLine(n.DeviceID))
+	case KindRemoved:
+		fmt.Fprintf(&b, "Had:     %s\n", groups)
 	case KindExported:
 	default:
 		fmt.Fprintf(&b, "Role:    %s\n", groups)
@@ -95,6 +107,11 @@ func Mail(n Notice, base string) (subject, body string) {
 	case KindMoved:
 		b.WriteString("\nWhat this means: the device, its stored tunnels and its connection settings are now in the other\n" +
 			"organization; its members can reach it, and yours no longer can.\n")
+	case KindMovedIn:
+		b.WriteString("\nWhat this means: the device, its stored tunnels and its connection settings are now in your\n" +
+			"organization; its members can reach it.\n")
+	case KindRemoved:
+		b.WriteString("\nWhat this means: they can no longer sign in to the organization or reach its devices.\n")
 	case KindExported:
 	default:
 		b.WriteString("\nWhat this lets them see: ")
@@ -120,7 +137,7 @@ func Mail(n Notice, base string) (subject, body string) {
 	if contact := contactOf(n, actor); contact != "" {
 		fmt.Fprintf(&b, ", or ask %s directly", contact)
 	}
-	footer(&b, name)
+	footer(&b, name, n.Kind == KindRemoved)
 	return subject, b.String()
 }
 
@@ -146,7 +163,7 @@ func MailSummary(ns []Notice, base string) (subject, body string) {
 	subject = fmt.Sprintf("Platform operator access to %q: %s", name, changes)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Hello,\n\nthese changes gave platform operators of this service access to your organization %q (id %s).\n"+
+	fmt.Fprintf(&b, "Hello,\n\nplatform operators of this service made these changes to your organization %q (id %s).\n"+
 		"They were made more than %d days ago, but the server couldn't tell you then. Each is in the organization's\n"+
 		"audit log.\n\n", name, org, int(StaleAfter.Hours()/24))
 	for _, it := range items {
@@ -156,7 +173,7 @@ func MailSummary(ns []Notice, base string) (subject, body string) {
 	b.WriteString("\n")
 	links(&b, name, base)
 	b.WriteString("\nIf you didn't expect any of this, remove the members you don't want, and reply to this email")
-	footer(&b, name)
+	footer(&b, name, false)
 	return subject, b.String()
 }
 
@@ -175,6 +192,10 @@ func summaryLine(n Notice) string {
 		s = fmt.Sprintf("the platform operator %s invited %s (%s)", byOperator(n), operator, groups)
 	case KindMoved:
 		s = fmt.Sprintf("the platform operator %s moved the device %s to %s", operator, device(n), target(n))
+	case KindMovedIn:
+		s = fmt.Sprintf("the platform operator %s moved the device %s in from another organization", operator, device(n))
+	case KindRemoved:
+		s = fmt.Sprintf("the platform operator %s removed %s (%s)", byOperator(n), operator, groups)
 	case KindExported:
 		s = fmt.Sprintf("the platform operator %s downloaded the organization's export", operator)
 	default:
@@ -239,7 +260,7 @@ func undo(n Notice) string {
 		return "withdraw the invitation"
 	case KindMoved:
 		return "ask for the device back"
-	case KindExported:
+	case KindMovedIn, KindExported, KindRemoved:
 		return ""
 	}
 	return "remove them"
@@ -271,9 +292,15 @@ func links(b *strings.Builder, name, base string) {
 	}
 }
 
-func footer(b *strings.Builder, name string) {
-	fmt.Fprintf(b, ".\n\nYou get this email because you are an administrator of %q. It is sent whenever a platform\n"+
-		"operator gains access to the organization; operators can't turn it off.\n", name)
+// footer ends the email; removed: it tells of a removal, which its member gets too.
+func footer(b *strings.Builder, name string, removed bool) {
+	were := "or a platform operator removed you as one recently"
+	if removed {
+		were = "or were until this change"
+	}
+	fmt.Fprintf(b, ".\n\nYou get this email because you are an administrator of %q, %s. It is sent whenever\n"+
+		"a platform operator gains access to the organization or removes one of its members;\n"+
+		"operators can't turn it off.\n", name, were)
 }
 
 func addedBy(n Notice) string {
@@ -287,6 +314,8 @@ func addedBy(n Notice) string {
 		return "by the platform operator " + strings.TrimPrefix(by, "operator:")
 	case strings.HasPrefix(by, "signup:"):
 		return "through a signup"
+	case strings.HasPrefix(by, "member:"):
+		return fmt.Sprintf("invited by the member %q", strings.TrimPrefix(by, "member:"))
 	default:
 		return "invited by " + by
 	}

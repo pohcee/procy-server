@@ -1,8 +1,9 @@
 // Package operatoraccess tells an organization's administrators of every way a platform operator (a member of the
 // system organization) gains access to the organization's data or devices: an operator's membership (joining it, or
 // accepting an invitation), more groups on it, a member who becomes an operator, any membership or invitation the
-// operator API makes (for any login), a device an operator moves out of the organization, and an operator's download
-// of the organization's export.
+// operator API makes (for any login), a device an operator moves out of the organization or into it, an operator's
+// download of the organization's export, and a member the operator API removes (told to that member as well, and
+// counted so that removing every administrator first doesn't leave nobody to tell).
 //
 // The database writes a Notice in the transaction that makes the change (Postgres migration 2330), so no code path
 // skips it and an operator who removes themselves again doesn't undo it. A Worker on each API node sends the notices:
@@ -34,6 +35,10 @@ const (
 	KindInvited = "invited"
 	// KindMoved: an operator moved a device out of the organization.
 	KindMoved = "moved"
+	// KindMovedIn: an operator moved a device into the organization (from one it isn't told).
+	KindMovedIn = "moved_in"
+	// KindRemoved: the operator API (rportd org remove-admin) removed the member.
+	KindRemoved = "removed"
 	// KindExported: an operator downloaded the organization's export.
 	KindExported = "exported"
 )
@@ -64,8 +69,8 @@ const StaleAfter = 7 * 24 * time.Hour
 // ErrSuperseded: another node claimed the notice since (Store.Set changed nothing).
 var ErrSuperseded = errors.New("operator access notice: claimed by another node since")
 
-// Audit log application of the entries in the organization (actions join, add, invite, update and operator; a move
-// has its own entries).
+// Audit log application of the entries in the organization (actions join, add, invite, update, operator, export and
+// remove; a move has its own entries).
 const AuditApplication = "organization.operator_access"
 
 // Email outcomes, as the operator API's answer gives them.
@@ -83,28 +88,32 @@ type Notice struct {
 	Organization     string
 	OrganizationName string
 	// Operator is the login that gained access (an operator, or a login the operator API added or invited); for
-	// KindMoved the operator who moved the device.
+	// KindMoved, KindMovedIn and KindExported the operator; KindRemoved the member removed.
 	Operator string
 	Kind     string
-	// Groups are the groups the membership gained (KindJoined, KindAdded, KindInvited, KindGroups) or has
-	// (KindOperator).
+	// Groups are the groups the membership gained (KindJoined, KindAdded, KindInvited, KindGroups), has
+	// (KindOperator) or had (KindRemoved).
 	Groups []string
-	// InvitedBy is who invited or added the login ("operator:<login>" through the operator API); "" when unknown.
+	// InvitedBy is who invited or added the login: "operator:<login>" through the operator API, "member:<login>" for a
+	// member whose login reads like that; "" when unknown.
 	InvitedBy string
 	// Actor is who made the change, when known: the operator of the operator API, or the login that accepted an
 	// invitation.
 	Actor  string
 	Reason string
-	// KindMoved: the device, and the organization it went to.
+	// KindMoved, KindMovedIn: the device; KindMoved: the organization it went to.
 	DeviceID, DeviceName, Target, TargetName string
 	// Recipients are the logins of the organization's administrators when the change was made, apart from the
-	// login (the operator).
+	// login (the operator); KindRemoved: and the login. While none has an email address, also the administrators
+	// the operator API removed in the last 30 days.
 	Recipients []string
 	CreatedAt  time.Time
 	// Claim is the claim the notice was handed out with (Update.Claim).
 	Claim int64
-	// Summary: the notice's email sums up older ones (Store.Summarize).
-	Summary bool
+	// Summary: the notice's email sums up older ones (Store.Summarize), to SummaryTo: the organization's
+	// administrators when it was summed up, and the members its notices removed.
+	Summary   bool
+	SummaryTo []string
 
 	State          string
 	Audited        bool
@@ -201,6 +210,9 @@ type Mark struct {
 	Operator bool
 	// AddedByOperator: the operator API made the membership.
 	AddedByOperator bool
+	// Told: a notice about the member was made for other administrators with an email address (not, say, for a new
+	// organization's first administrator, or a member from before the notices).
+	Told bool
 }
 
 // Backend is a server's operator access notices (Postgres): the Store the Worker sends, and the member list's marks.

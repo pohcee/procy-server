@@ -43,6 +43,9 @@ type UserPayload struct {
 	Operator bool `json:"operator,omitempty"`
 	// AddedByOperator marks a member whom the operator API added (GET /users on a server with operators).
 	AddedByOperator bool `json:"added_by_operator,omitempty"`
+	// OperatorNotice: with operator or added_by_operator, a notice about the member went to the organization's other
+	// administrators (not for a new organization's first administrator, nor a member from before the notices).
+	OperatorNotice bool `json:"operator_notice,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 }
@@ -80,6 +83,7 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 			OIDCLinked:      details[user.Username].OIDCLinked,
 			Operator:        marks[user.Username].Operator,
 			AddedByOperator: marks[user.Username].AddedByOperator,
+			OperatorNotice:  marks[user.Username].Told,
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired

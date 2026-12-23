@@ -44,6 +44,12 @@ properties:
       A platform operator added the member through the operator API (directly, or by an invitation the member
       accepted). Servers with platform operators (Postgres) only, in GET /users; left out otherwise. The organization's
       audit log has the entry (`organization.operator_access`).
+  operator_notice:
+    type: boolean
+    description: >-
+      With `operator` or `added_by_operator`: a notice about the member was made for the organization's other
+      administrators with an email address. Left out for a new organization's first administrator and for members
+      from before the server had these notices, about whom nobody was emailed.
   auth_method:
     type: string
     enum:
