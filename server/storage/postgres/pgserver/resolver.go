@@ -13,6 +13,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/routes"
@@ -79,6 +80,13 @@ func (r *Resolver) Resolve(req *http.Request) (tenant.ID, error) {
 		return r.fromUsername(req, user, loginOrganization(req, ""))
 	}
 	if tok, ok := bearer.GetBearerToken(req); ok {
+		if tid, ok := agentaccess.TokenTenant(tok); ok {
+			if strings.TrimSuffix(req.URL.Path, "/") != routes.AgentMCPRoute {
+				return Unresolved, nil
+			}
+			// an AI agent's token names its organization; the MCP endpoint checks the token in it
+			return r.active(req, tid)
+		}
 		return r.fromToken(req, tok)
 	}
 	if req.Method == http.MethodPost && strings.TrimSuffix(req.URL.Path, "/") == loginPath {

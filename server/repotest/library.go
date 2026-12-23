@@ -390,6 +390,19 @@ func Library(t *testing.T, newRepo Factory[library.Repository]) {
 		assert.Equal(t, []int{6, 5, 1}, libVersionNumbers(a, t, r, "id1"))
 	})
 
+	t.Run("PruneKeepsPinned", func(t *testing.T) {
+		r := newRepo(t)
+		e, v := libEntry("id1", "A")
+		require.NoError(t, r.Insert(a, e, v))
+		for n := 2; n <= 6; n++ {
+			libAddVersion(a, t, r, "id1", n, libT0.Add(time.Duration(n)*time.Hour))
+		}
+		n, err := r.Prune(a, 2, time.Time{}, library.Pin{EntryID: "id1", Version: 3}, library.Pin{EntryID: "other", Version: 2})
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, n)
+		assert.Equal(t, []int{6, 5, 3, 1}, libVersionNumbers(a, t, r, "id1"), "a version a tool pins stays")
+	})
+
 	t.Run("PruneByAge", func(t *testing.T) {
 		r := newRepo(t)
 		e, v := libEntry("id1", "A")

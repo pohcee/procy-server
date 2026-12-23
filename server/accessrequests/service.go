@@ -86,8 +86,9 @@ type Options struct {
 
 // Manager decides access requests. It is the clients.AccessGate of the server.
 type Manager struct {
-	o      Options
-	reader *PolicyReader // the policies, with the last known of each organization
+	o          Options
+	reader     *PolicyReader // the policies, with the last known of each organization
+	agentFiled func(ctx context.Context, id string) (bool, error)
 
 	goneMu sync.Mutex
 	gone   map[tenant.ID]map[string]time.Time // EndGone: devices seen gone, since when
@@ -622,6 +623,8 @@ type View struct {
 	Running    bool   `json:"active"`
 	CanDecide  bool   `json:"can_decide"`
 	CanEnd     bool   `json:"can_end"`
+	// FromAgent: an AI agent's request (Manager.FromAgent), decided only with its details shown
+	FromAgent bool `json:"from_agent"`
 }
 
 // viewer answers, for one person, what they may see and do with requests; it reads the devices and groups once.
@@ -687,6 +690,9 @@ func (v *viewer) view(r Request) (View, bool, error) {
 	}
 	out.CanDecide = approver && !own && r.State == StatePending
 	out.CanEnd = out.Running || (own && r.State == StatePending)
+	if out.FromAgent, err = v.s.FromAgent(v.ctx, &r); err != nil {
+		return View{}, false, err
+	}
 	return out, true, nil
 }
 
@@ -869,10 +875,12 @@ func (s *Manager) stillMember(ctx context.Context, username string, client *clie
 	}
 	for _, u := range all {
 		if u.Username == username {
+			// a person, also one whose login starts with AgentPrefix (made before it was reserved)
 			return client.HasAccessViaUserGroups(u.Groups) || client.UserGroupHasAccessViaClientGroup(u.Groups, groups), nil
 		}
 	}
-	return false, nil
+	// an agent isn't a member: agentaccess checks the agent at each use
+	return IsAgentRequester(username), nil
 }
 
 // End ends a request early: the requester cancels it while it waits, or ends their approval; an approver denies it

@@ -34,6 +34,7 @@ import (
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -510,6 +511,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.AccessRequests == nil {
 		r.AccessRequests = accessrequests.NewSQLiteStore(db)
+	}
+	if r.AgentAccess == nil {
+		r.AgentAccess = agentaccess.NewSQLiteStore(db)
 	}
 }
 

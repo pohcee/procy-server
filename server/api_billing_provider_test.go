@@ -23,12 +23,18 @@ type onePlan map[string]*billing.Plan
 
 func (p onePlan) Get(id string) *billing.Plan { return p[id] }
 
-func billingProviderListener(t *testing.T, store *billingtest.MemStore) *APIListener {
+// stripeProviderForTests is the payment provider on a fake Stripe.
+func stripeProviderForTests(t *testing.T) billing.Provider {
 	t.Helper()
 	f := stripetest.New(t)
 	p, err := stripe.New(stripe.Options{SecretKey: stripetest.SecretKey, WebhookSecret: stripetest.WebhookSecret, BackendURL: f.Server.URL})
 	require.NoError(t, err)
-	svc, err := billing.NewService(billing.Options{Provider: p, Store: store, Plans: onePlan{}})
+	return p
+}
+
+func billingProviderListener(t *testing.T, store *billingtest.MemStore) *APIListener {
+	t.Helper()
+	svc, err := billing.NewService(billing.Options{Provider: stripeProviderForTests(t), Store: store, Plans: onePlan{}})
 	require.NoError(t, err)
 	al := &APIListener{
 		insecureForTests: true,

@@ -24,13 +24,13 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 13},
+		{name: "clients", released: 7, latest: 15},
 		{name: "tunnel_activity", released: 1, latest: 5},
 		{name: "recordings", released: 1, latest: 2},
 	}
 	for _, c := range cases {
 		fsys := clients.FS
-		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests", "access_request_members"}
+		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests", "access_request_members", "agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls", "agent_requests", "agent_request_counts"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') AND name = ?"
 		switch c.name {
 		case "tunnel_activity":

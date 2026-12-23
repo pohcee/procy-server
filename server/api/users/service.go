@@ -261,6 +261,10 @@ func IsEmailLogin(login string) bool {
 	return err == nil && a.Address == login && a.Name == ""
 }
 
+// ReservedAgentPrefix starts the names AI agents use in access requests and job histories (agentaccess): no login
+// may start with it, so that an agent's approvals never apply to a person.
+const ReservedAgentPrefix = "agent:"
+
 func (as *APIService) validate(ctx context.Context, dataToChange *User, usernameToFind string, requirePassword bool) error {
 	errs := errors2.APIErrors{}
 	var zxcvbnUserInputs []string
@@ -305,6 +309,12 @@ func (as *APIService) validate(ctx context.Context, dataToChange *User, username
 		if strings.TrimSpace(dataToChange.Username) != dataToChange.Username {
 			errs = append(errs, errors2.APIError{
 				Message:    "username must not start or end with whitespace",
+				HTTPStatus: http.StatusBadRequest,
+			})
+		}
+		if dataToChange.Username != usernameToFind && strings.HasPrefix(strings.ToLower(dataToChange.Username), ReservedAgentPrefix) {
+			errs = append(errs, errors2.APIError{
+				Message:    "usernames starting with \"" + ReservedAgentPrefix + "\" are reserved for AI agents",
 				HTTPStatus: http.StatusBadRequest,
 			})
 		}

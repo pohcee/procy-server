@@ -371,7 +371,7 @@ func (s *SQLiteStore) SetDeleted(ctx context.Context, id string, at *time.Time, 
 // Prune deletes old versions and returns how many were removed. A version goes
 // when it is not among the newest `keep` (if keep > 0) or is older than
 // olderThan (if non-zero). The active version and version 1 are never removed.
-func (s *SQLiteStore) Prune(ctx context.Context, keep int, olderThan time.Time) (int64, error) {
+func (s *SQLiteStore) Prune(ctx context.Context, keep int, olderThan time.Time, pinned ...Pin) (int64, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return 0, err
@@ -389,10 +389,15 @@ func (s *SQLiteStore) Prune(ctx context.Context, keep int, olderThan time.Time) 
 		conds = append(conds, "`created_at` < ?")
 		args = append(args, olderThan.UTC())
 	}
+	keepPinned := ""
+	for _, p := range pinned {
+		keepPinned += " AND NOT (`entry_id` = ? AND `version` = ?)"
+		args = append(args, p.EntryID, p.Version)
+	}
 	res, err := s.db.ExecContext(ctx,
 		"DELETE FROM `entry_versions` WHERE `tenant_id` = ? AND `version` > 1"+
 			" AND `version` <> (SELECT `active_version` FROM `entries` WHERE `entries`.`tenant_id` = `entry_versions`.`tenant_id` AND `entries`.`id` = `entry_versions`.`entry_id`)"+
-			" AND ("+strings.Join(conds, " OR ")+")", args...)
+			" AND ("+strings.Join(conds, " OR ")+")"+keepPinned, args...)
 	if err != nil {
 		return 0, err
 	}
