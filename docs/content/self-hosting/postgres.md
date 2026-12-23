@@ -153,12 +153,44 @@ administrators are told by email, as for a service account's API token.
 
 Do these steps in this order:
 
-1. If a client group requires recorded terminals only, turn that setting off, and end the running approvals of its
-   devices under **Access requests**: 0.35 lets an approval of the device through on every device, including those
-   approved before the setting was turned on. Approvals of a recorded terminal are kept and let nothing through in 0.35.
-2. If agent access is on in an organization, turn it off under **Settings, AI agents**. That ends the agents' approvals and
-   cancels their requests; 0.35 has no agents. The agents, their tokens and tools stay for going forward again.
-3. Take away the device role's rights on the functions that came with failover, as the owner of the functions or a
+1. Before the first node goes back, run this as the owner of the schema (the role that runs `rportd migrate`), for all
+   organizations at once. 0.35 lets an approval of the device through on every device and has no AI agents, so it ends
+   the running approvals of the device in organizations where a client group requires recorded terminals only (those
+   approvals counted as a recorded terminal), turns that setting off, ends the agents' approvals, cancels their requests
+   and turns agent access off. Approvals of a recorded terminal are kept and let nothing through in 0.35. The agents,
+   their tokens and tools stay for going forward again. The tables enforce row-level security on their owner too, so
+   the transaction lifts that for its own statements, and puts it back:
+
+   ```sql
+   -- Going back from 0.36 to 0.35: run as the owner of the schema
+   BEGIN;
+   ALTER TABLE access_requests NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_requests NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_settings NO FORCE ROW LEVEL SECURITY;
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.35', end_reason = 'revoked'
+    WHERE kind = 'device' AND state = 'approved' AND ended_at IS NULL AND ends_at > now()
+      AND tenant_id IN (SELECT tenant_id FROM access_request_policies WHERE recorded_terminal_only);
+   UPDATE access_request_policies SET recorded_terminal_only = false WHERE recorded_terminal_only;
+   UPDATE access_requests r SET ended_at = now(), ended_by = 'going back to 0.35', end_reason = 'revoked'
+    WHERE r.state = 'approved' AND r.ended_at IS NULL AND r.ends_at > now()
+      AND (r.requested_by LIKE 'agent:%/%'
+           OR EXISTS (SELECT 1 FROM agent_requests a WHERE a.tenant_id = r.tenant_id AND a.request_id = r.id));
+   UPDATE access_requests r SET state = 'cancelled'
+    WHERE r.state = 'pending'
+      AND (r.requested_by LIKE 'agent:%/%'
+           OR EXISTS (SELECT 1 FROM agent_requests a WHERE a.tenant_id = r.tenant_id AND a.request_id = r.id));
+   UPDATE agent_settings SET enabled = false, updated_at = now(), updated_by = 'going back to 0.35' WHERE enabled;
+   ALTER TABLE access_requests FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_requests FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_settings FORCE ROW LEVEL SECURITY;
+   COMMIT;
+   ```
+
+   Don't turn agent access or the setting on again before the nodes run 0.35.
+
+2. Take away the device role's rights on the functions that came with failover, as the owner of the functions or a
    superuser, before the first node goes back. A device process of 0.35 refuses to start while its role may run them. Put
    the name of your device role in place of `procy_device`:
 
@@ -166,7 +198,7 @@ Do these steps in this order:
    REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
    ```
 
-4. Install 0.35 on each node, one right after another.
+3. Install 0.35 on each node, one right after another.
 
 The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. On each node, with
 0.36 still installed, also take the SQLite files in its data directory back (it changes nothing in Postgres):
