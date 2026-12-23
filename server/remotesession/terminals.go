@@ -27,7 +27,7 @@ func (s *session) terminal() bool {
 // for "".
 func (m *Manager) Terminals(id tenant.ID) []Terminal {
 	var list []Terminal
-	for _, s := range m.those(func(s *session) bool { return s.terminal() && s.owner.Tenant == id }) {
+	for _, s := range m.those(func(s *session) bool { return s.terminal() && (id == "" || s.owner.Tenant == id) }) {
 		list = append(list, Terminal{s.snapshot(), s.owner, s.recording.Load()})
 	}
 	slices.SortFunc(list, func(a, b Terminal) int {

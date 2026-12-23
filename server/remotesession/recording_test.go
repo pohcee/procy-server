@@ -282,6 +282,7 @@ func TestEndUnrecordedTerminals(t *testing.T) {
 		require.Len(t, terminals, 1)
 		assert.False(t, terminals[0].Recorded)
 		assert.Empty(t, s.m.Terminals("other"))
+		assert.Len(t, s.m.Terminals(""), 1, "of all organizations")
 		assert.Zero(t, s.m.EndUnrecorded(testOwner.Tenant, terminals[0].StartedAt), "only those that started before")
 		assert.Zero(t, s.m.EndUnrecorded("other", time.Now().Add(time.Hour)), "only the organization's")
 		assert.Equal(t, 1, s.m.EndUnrecorded(testOwner.Tenant, time.Now().Add(time.Second)))
