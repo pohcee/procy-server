@@ -20,9 +20,38 @@ type Repos struct {
 	Store     ar.Store
 	Advance   func(d time.Duration)
 	AddClient func(ctx context.Context, id, clientAuthID string)
-	Exec      func(q string, args ...any) // on the database, as its owner (SQLite placeholders)
+	// AddClientState stores what a device reported through a device process (Postgres: client_state), which wins over
+	// the clients row; nil where devices are stored only as clients (SQLite).
+	AddClientState func(ctx context.Context, id, clientAuthID string)
+	// DeleteClient deletes a device wherever it is stored.
+	DeleteClient func(ctx context.Context, id string)
+	Exec         func(q string, args ...any) // on the database, as its owner (SQLite placeholders)
 	// ReleaseOne runs what a server of release 1 (0.35.0) runs on the same database; nil: not checked.
 	ReleaseOne *ReleaseOne
+}
+
+// Placements are the ways a device can be stored: as a client, only as reported state (a device process on
+// Postgres), or both with the reported state's credential winning.
+var Placements = []string{"clients", "state", "both"}
+
+// Place stores the device id with the credential authID as placement says; false when the store has no such place.
+func (r Repos) Place(ctx context.Context, placement, id, authID string) bool {
+	switch placement {
+	case "clients":
+		r.AddClient(ctx, id, authID)
+	case "state":
+		if r.AddClientState == nil {
+			return false
+		}
+		r.AddClientState(ctx, id, authID)
+	case "both":
+		if r.AddClientState == nil {
+			return false
+		}
+		r.AddClient(ctx, id, "stale-"+authID) // the reported state's credential wins
+		r.AddClientState(ctx, id, authID)
+	}
+	return true
 }
 
 // ReleaseOne is the statements of the store of release 1 (0.35.0), copied as they were, which know no kinds: a node of
@@ -152,11 +181,19 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		_, err = s.Approve(b, r.ID, "admin", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrNotFound, "not through another organization")
 
+		asked, err := s.Get(a, r.ID)
+		require.NoError(t, err)
+		require.Greater(t, asked.Minutes, 30)
+		assert.Equal(t, asked.Minutes, asked.AskedMinutes)
 		got, err := s.Approve(a, r.ID, "admin", 30, "ok", ar.PendingFor, "")
 		require.NoError(t, err)
 		assert.Equal(t, ar.StateApproved, got.State)
 		assert.Equal(t, "admin", got.DecidedBy)
 		assert.Equal(t, 30, got.Minutes, "the approved time")
+		assert.Equal(t, asked.Minutes, got.AskedMinutes, "the asked time, kept")
+		again, err := s.Get(a, r.ID)
+		require.NoError(t, err)
+		assert.Equal(t, asked.Minutes, again.AskedMinutes)
 		require.NotNil(t, got.StartsAt)
 		require.NotNil(t, got.EndsAt)
 		assert.Equal(t, 30*time.Minute, got.EndsAt.Sub(*got.StartsAt))
@@ -512,6 +549,166 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 			g, err := s.Gating(a, []string{"c1-new"})
 			require.NoError(t, err)
 			assert.Equal(t, []string{"lab", "site"}, g.Held["c1-new"], "materialized %v", materialized)
+		}
+	})
+
+	// A device is a device wherever it is stored: as a client, only as the state a device process reported, or both
+	// (the reported credential wins).
+	t.Run("DevicesWhereverStored", func(t *testing.T) {
+		for _, placement := range Placements {
+			t.Run(placement, func(t *testing.T) {
+				r := newRepos(t)
+				s := r.Store
+				if !r.Place(a, placement, "c1", "box") {
+					t.Skip("the store keeps devices as clients only")
+				}
+				ok, err := s.DeviceExists(a, "c1")
+				require.NoError(t, err)
+				assert.True(t, ok, "exists")
+				ok, err = s.DeviceExists(b, "c1")
+				require.NoError(t, err)
+				assert.False(t, ok, "not in another organization")
+
+				_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+				require.NoError(t, err)
+				require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+				members, err := s.Members(a)
+				require.NoError(t, err)
+				require.Len(t, members, 1)
+				assert.Equal(t, "box", members[0].ClientAuthID, "its credential")
+				assert.False(t, members[0].AuthShared)
+
+				// a new client ID with the credential, from its first check; one with the stale credential isn't
+				r.Place(a, placement, "c1-new", "box")
+				r.Place(a, placement, "other", "stale-box")
+				g, err := s.Gating(a, []string{"c1-new", "other"})
+				require.NoError(t, err)
+				assert.Equal(t, map[string][]string{"c1-new": {"site"}}, g.Held)
+				held, err := s.HoldByAuth(a)
+				require.NoError(t, err)
+				require.Len(t, held, 1)
+				assert.Equal(t, "c1-new", held[0].ClientID)
+				assert.Equal(t, "box", held[0].ClientAuthID)
+
+				// a credential others already used holds nobody
+				r.Place(a, placement, "f1", "fleet")
+				r.Place(a, placement, "f2", "fleet")
+				require.NoError(t, s.NoteMembers(a, map[string][]string{"f1": {"site"}}))
+				members, err = s.Members(a)
+				require.NoError(t, err)
+				for _, m := range members {
+					if m.ClientID == "f1" {
+						assert.True(t, m.AuthShared, "f2 used it")
+					}
+				}
+
+				// deleted from wherever it was stored: gone
+				r.DeleteClient(a, "c1")
+				ok, err = s.DeviceExists(a, "c1")
+				require.NoError(t, err)
+				assert.False(t, ok, "gone")
+			})
+		}
+	})
+
+	// A group that requires recorded terminals narrows, in the data, the approvals of its devices wherever they are
+	// stored, also of a new client ID held by the credential (Manager.NarrowRequired, as the sweep runs it).
+	t.Run("NarrowRequiredWhereverStored", func(t *testing.T) {
+		for _, placement := range Placements {
+			t.Run(placement, func(t *testing.T) {
+				r := newRepos(t)
+				s := r.Store
+				if !r.Place(a, placement, "c1", "box") {
+					t.Skip("the store keeps devices as clients only")
+				}
+				r.Place(a, placement, "free", "own")
+				_, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
+				require.NoError(t, err)
+				require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+				r.Place(a, placement, "c1-new", "box") // after: held by the credential
+				ids := map[string]string{}
+				for _, c := range []string{"c1", "c1-new", "free"} {
+					req := newRequest(c, "sam", nil)
+					require.NoError(t, s.Create(a, req))
+					_, err := s.Approve(a, req.ID, "admin", 60, "", ar.PendingFor, "")
+					require.NoError(t, err)
+					ids[c] = req.ID
+				}
+
+				narrowed, err := ar.New(ar.Options{Store: s}).NarrowRequired(a)
+				require.NoError(t, err)
+				got := []string{}
+				for _, n := range narrowed {
+					got = append(got, n.ClientID)
+				}
+				assert.ElementsMatch(t, []string{"c1", "c1-new"}, got)
+				for c, kind := range map[string]string{"c1": ar.KindRecordedTerminal, "c1-new": ar.KindRecordedTerminal, "free": ar.KindDevice} {
+					req, err := s.Get(a, ids[c])
+					require.NoError(t, err)
+					assert.Equal(t, kind, req.Kind, c)
+				}
+				if old := r.ReleaseOne; old != nil {
+					scopes, err := old.Running(a, "sam")
+					require.NoError(t, err)
+					covering := 0
+					for _, sc := range scopes {
+						if sc.Covers(nil) {
+							covering++
+						}
+					}
+					assert.Equal(t, 1, covering, "release 1 reads only the free device's approval as the device")
+				}
+				// the policy turned off: nothing is widened
+				_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+				require.NoError(t, err)
+				req, err := s.Get(a, ids["c1"])
+				require.NoError(t, err)
+				assert.Equal(t, ar.KindRecordedTerminal, req.Kind)
+			})
+		}
+	})
+
+	// The sweep ends nothing of a device that exists wherever it is stored, also with a cache that doesn't have it
+	// (Manager.EndGone reads only the store), and ends the requests of one deleted from everywhere.
+	t.Run("EndGoneWhereverStored", func(t *testing.T) {
+		for _, placement := range Placements {
+			t.Run(placement, func(t *testing.T) {
+				r := newRepos(t)
+				s := r.Store
+				if !r.Place(a, placement, "c1", "box") {
+					t.Skip("the store keeps devices as clients only")
+				}
+				now := time.Now()
+				m := ar.New(ar.Options{Store: s, Now: func() time.Time { return now }})
+				running := create(t, s, a, "c1", "vendor")
+				_, err := s.Approve(a, running.ID, "admin", 60, "", ar.PendingFor, "")
+				require.NoError(t, err)
+				waiting := create(t, s, a, "c1", "member")
+				for i := 0; i < 4; i++ { // sweeps a minute apart
+					n, err := m.EndGone(a)
+					require.NoError(t, err)
+					assert.Zero(t, n, "sweep %d", i)
+					now = now.Add(time.Minute + time.Second)
+				}
+				for id, want := range map[string]string{running.ID: ar.StateApproved, waiting.ID: ar.StatePending} {
+					got, err := s.Get(a, id)
+					require.NoError(t, err)
+					assert.Equal(t, want, got.State)
+					assert.Empty(t, got.EndReason)
+				}
+
+				r.DeleteClient(a, "c1")
+				n, err := m.EndGone(a)
+				require.NoError(t, err)
+				assert.Zero(t, n, "seen gone once")
+				now = now.Add(time.Minute + time.Second)
+				n, err = m.EndGone(a)
+				require.NoError(t, err)
+				assert.Equal(t, 2, n, "deleted: ended")
+				got, err := s.Get(a, running.ID)
+				require.NoError(t, err)
+				assert.Equal(t, ar.EndRemoved, got.EndReason)
+			})
 		}
 	})
 

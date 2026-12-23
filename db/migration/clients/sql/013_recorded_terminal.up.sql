@@ -14,6 +14,7 @@ CREATE TABLE access_requests_new (
     kind_service_port INTEGER NOT NULL DEFAULT 0,
     reason TEXT NOT NULL,
     minutes INTEGER NOT NULL,
+    asked_minutes INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL,
     created_at DATETIME NOT NULL,
     decided_by TEXT NOT NULL DEFAULT '',
@@ -37,9 +38,9 @@ CREATE TABLE access_requests_new (
         OR kind <> 'device' AND service_host = '' AND service_port = -1)
 );
 INSERT INTO access_requests_new (tenant_id, id, client_id, requested_by, service_host, service_port, reason, minutes,
-    state, created_at, decided_by, decided_at, comment, starts_at, ends_at, ended_at, ended_by, end_reason,
+    asked_minutes, state, created_at, decided_by, decided_at, comment, starts_at, ends_at, ended_at, ended_by, end_reason,
     first_used_at, end_logged)
-SELECT tenant_id, id, client_id, requested_by, service_host, service_port, reason, minutes, state, created_at,
+SELECT tenant_id, id, client_id, requested_by, service_host, service_port, reason, minutes, asked_minutes, state, created_at,
     decided_by, decided_at, comment, starts_at, ends_at, ended_at, ended_by, end_reason, first_used_at, end_logged
 FROM access_requests;
 DROP TABLE access_requests;

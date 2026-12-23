@@ -205,7 +205,7 @@ An approval ends:
 
 - **at its end time**: sessions and `procy connect` connections that it opened close at that moment, on whichever node they
   run. The time is kept by the database, so it holds when a node restarts or its clock is a little off;
-- **when an approver revokes it, or the requester ends it early**: open sessions close within 30 seconds;
+- **when an approver revokes it, or the requester ends it early**: open sessions close within half a minute;
 - **when the person loses access** in other ways, as before;
 - **when the user is deleted or renamed, or the device is deleted or moved to another organization**: their requests are
   cancelled and approvals ended, so that a new user of the same name, or a device with the same ID, starts with none. The

@@ -141,6 +141,8 @@ type Server struct {
 	// accessNoter records the memberships of devices at their connect, off the connect's path; nil without access
 	// requests
 	accessNoter *accessrequests.Noter
+	// accessRequestsSweepEvery is how often the access requests sweep runs (ServerOpts.AccessRequestsSweepEvery)
+	accessRequestsSweepEvery time.Duration
 }
 
 type ServerOpts struct {
@@ -219,6 +221,10 @@ type ServerOpts struct {
 	// ClientMover, when set (Postgres), moves clients between organizations (POST /clients/{id}/move and the
 	// operator route). nil: no such routes, as on standalone servers.
 	ClientMover ClientMover
+	// AccessRequestsNow and AccessRequestsSweepEvery, when set, replace the access requests' clock (time.Now) and
+	// how often their sweep runs (accessRequestsSweepEvery): for tests of a cluster.
+	AccessRequestsNow        func() time.Time
+	AccessRequestsSweepEvery time.Duration
 }
 
 // NewServer creates and returns a new rport server
@@ -235,6 +241,11 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		uiJobWebSockets: ws.NewWebSocketCache(),
 		fileGrants:      dispatch.NewFileGrants(),
 		jobsDoneChannel: jobrunner.NewDoneChannels(),
+
+		accessRequestsSweepEvery: accessRequestsSweepEvery,
+	}
+	if opts.AccessRequestsSweepEvery > 0 {
+		s.accessRequestsSweepEvery = opts.AccessRequestsSweepEvery
 	}
 
 	s.acme = acme.New(s.Logger.Fork("acme"), config.Server.DataDir, config.Server.AcmeHTTPPort)
@@ -462,6 +473,8 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		Acme:          s.acme,
 		UIJobStreams:  &s.uiJobWebSockets,
 		Capabilities:  s.capabilitiesOverride,
+		// nil means time.Now
+		AccessRequestsNow: opts.AccessRequestsNow,
 		// nil means tenant.DefaultResolver
 		TenantResolver: opts.TenantResolver,
 		VaultKeys:      s.vaultKeys,
@@ -675,7 +688,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 		if s.apiListener.accessRequests != nil {
 			go runPeriodic(ctx, s.cluster, s.Logger.Fork("access requests"), "access-requests-sweep",
-				taskFunc(s.apiListener.sweepAccessRequests), accessRequestsSweepEvery)
+				taskFunc(s.apiListener.sweepAccessRequests), s.accessRequestsSweepEvery)
 		}
 
 		s.runClusterNotificationsCleanup(ctx)

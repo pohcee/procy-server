@@ -31,6 +31,18 @@ func newRepos(t *testing.T) storetest.Repos {
 		tid, _ := tenant.FromContext(ctx)
 		_, err := d.Owner.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ($1, $2, $3, '{}')`, string(tid), id, authID)
 		require.NoError(t, err)
+	}, AddClientState: func(ctx context.Context, id, authID string) {
+		tid, _ := tenant.FromContext(ctx)
+		_, err := d.Owner.Exec(`INSERT INTO client_state (tenant_id, client_id, client_auth_id, details, reported_at)
+			VALUES ($1, $2, $3, '{}', now())`, string(tid), id, authID)
+		require.NoError(t, err)
+	}, DeleteClient: func(ctx context.Context, id string) {
+		tid, _ := tenant.FromContext(ctx)
+		for _, q := range []string{`DELETE FROM clients WHERE tenant_id = $1 AND id = $2`,
+			`DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2`} {
+			_, err := d.Owner.Exec(q, string(tid), id)
+			require.NoError(t, err)
+		}
 	}, ReleaseOne: &storetest.ReleaseOne{
 		// the statements of release 1's Postgres store (0.35.0), on the application role under row-level security
 		Running: func(ctx context.Context, username string) (out []storetest.ReleaseOneScope, err error) {

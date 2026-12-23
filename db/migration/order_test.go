@@ -15,7 +15,7 @@ import (
 )
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
-// tunnel_activity 005), access requests (clients 010, 011), recorded terminal approvals (clients 012) and the approval of a
+// tunnel_activity 005), access requests (clients 010-012), recorded terminal approvals (clients 013) and the approval of a
 // recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
@@ -24,7 +24,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 12},
+		{name: "clients", released: 7, latest: 13},
 		{name: "tunnel_activity", released: 1, latest: 5},
 		{name: "recordings", released: 1, latest: 2},
 	}
@@ -71,22 +71,23 @@ func TestStepMigrationsInOrder(t *testing.T) {
 	}
 }
 
-// TestRecordedTerminalMigration: clients 012 keeps the requests of release 1 as device requests, and going down keeps
+// TestRecordedTerminalMigration: clients 013 keeps the requests of release 1 as device requests, and going down keeps
 // them while dropping the requests of other kinds, which the older table can't hold.
 func TestRecordedTerminalMigration(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "x.db"), sqlite.DataSourceOptions{})
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, sqlite.MigrateTo(db, clients.FS, 11))
+	require.NoError(t, sqlite.MigrateTo(db, clients.FS, 12))
 	_, err = db.Exec(`INSERT INTO access_requests (id, client_id, requested_by, service_host, service_port, reason, minutes,
-		state, created_at) VALUES ('old', 'c1', 'sam', '127.0.0.1', 22, 'x', 30, 'approved', '2026-12-23T00:00:00Z')`)
+		asked_minutes, state, created_at) VALUES ('old', 'c1', 'sam', '127.0.0.1', 22, 'x', 30, 45, 'approved', '2026-12-23T00:00:00Z')`)
 	require.NoError(t, err)
 	require.NoError(t, sqlite.Migrate(db, clients.FS))
 	var kind string
-	var port int
-	require.NoError(t, db.QueryRow(`SELECT kind, service_port FROM access_requests WHERE id = 'old'`).Scan(&kind, &port))
+	var port, asked int
+	require.NoError(t, db.QueryRow(`SELECT kind, service_port, asked_minutes FROM access_requests WHERE id = 'old'`).Scan(&kind, &port, &asked))
 	assert.Equal(t, "device", kind)
 	assert.Equal(t, 22, port)
+	assert.Equal(t, 45, asked, "what was asked is kept")
 	_, err = db.Exec(`INSERT INTO access_requests (id, client_id, requested_by, service_host, service_port, kind,
 		kind_service_port, reason, minutes, state, created_at) VALUES ('new', 'c1', 'sam', '', -1, 'recorded_terminal', 22,
 		'x', 30, 'approved', '2026-12-23T00:00:00Z')`)
@@ -94,10 +95,11 @@ func TestRecordedTerminalMigration(t *testing.T) {
 	_, err = db.Exec(`UPDATE access_request_policies SET recorded_terminal_only = 1`)
 	require.NoError(t, err)
 
-	require.NoError(t, sqlite.MigrateTo(db, clients.FS, 11))
+	require.NoError(t, sqlite.MigrateTo(db, clients.FS, 12))
 	var ids []string
 	require.NoError(t, db.Select(&ids, `SELECT id FROM access_requests`))
 	assert.Equal(t, []string{"old"}, ids)
-	require.NoError(t, db.QueryRow(`SELECT service_port FROM access_requests WHERE id = 'old'`).Scan(&port))
+	require.NoError(t, db.QueryRow(`SELECT service_port, asked_minutes FROM access_requests WHERE id = 'old'`).Scan(&port, &asked))
 	assert.Equal(t, 22, port)
+	assert.Equal(t, 45, asked)
 }

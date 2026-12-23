@@ -77,11 +77,16 @@ type closeRecorder struct {
 	dispatch.Dispatcher
 	mu     sync.Mutex
 	closed []string
+	// notFound: another node closed each tunnel already
+	notFound bool
 }
 
 func (r *closeRecorder) CloseTunnel(_ context.Context, clientID, tunnelID string, _ bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.notFound {
+		return dispatch.ErrTunnelNotFound
+	}
 	r.closed = append(r.closed, clientID+"/"+tunnelID)
 	return nil
 }
@@ -799,4 +804,68 @@ func TestTooManyRequestsReachThePerson(t *testing.T) {
 	w := f.do(t, "vendor", http.MethodPost, "/access-requests", `{"client_id":"c1","reason":"x","minutes":30}`)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "waiting")
+}
+
+// In a cluster the API node's copy of a device another node holds follows that node's reports, so for a moment it
+// may miss a tunnel the device has (or show the device disconnected), and a tunnel may be closed by the time the API
+// node closes it. The answer to turning the setting on still lists every tunnel open before that the change closed,
+// each closed by ID through the dispatcher.
+func TestAccessRequestsListTunnelsClosedByTheDevicesNode(t *testing.T) {
+	for _, how := range []string{"gone from the list", "not found", "looks disconnected"} {
+		t.Run(how, func(t *testing.T) {
+			f := newAccessFixture(t)
+			c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+			require.NoError(t, err)
+			var want []string
+			for _, tun := range c1.GetTunnels() {
+				want = append(want, tun.ID)
+			}
+			require.NotEmpty(t, want)
+			if how == "not found" {
+				f.closed.notFound = true
+			}
+			f.al.accessRequests.OnPolicyChange(func(tenant.ID) { // the device's node, on the change
+				switch how {
+				case "gone from the list":
+					c1.SetTunnels(nil)
+				case "looks disconnected": // this process's copy, for a moment
+					c1.SetTunnels(nil)
+					c1.SetDisconnectedNow()
+				}
+			})
+
+			w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"site-approvers","max_minutes":120}`)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var out struct {
+				Data struct {
+					Closed []closedPublicTunnel `json:"closed_public_tunnels"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+			var got []string
+			for _, c := range out.Data.Closed {
+				assert.Equal(t, "c1", c.ClientID)
+				got = append(got, c.TunnelID)
+			}
+			assert.ElementsMatch(t, want, got)
+		})
+	}
+}
+
+// Turning the setting on while a node of an earlier release runs, or before the device processes may read it, is
+// refused with the access requests' own code (not the public ports' one), and the reason.
+func TestAccessRequestsNodesUpdatingCode(t *testing.T) {
+	for name, set := range map[string]func(f *accessFixture){
+		"earlier release": func(f *accessFixture) { f.al.accessRequestsVersionCheck = fakeNodes{updating: true} },
+		"not granted":     func(f *accessFixture) { f.al.accessRequestsGrantCheck = fakeGrants{ungranted: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAccessFixture(t)
+			set(f)
+			w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":120}`)
+			assert.Equal(t, http.StatusConflict, w.Code)
+			assert.Equal(t, "ERR_CODE_NODES_UPDATING", accessErrCode(t, w))
+			assert.Equal(t, accessrequests.ErrCodeNodesUpdating, accessErrCode(t, w))
+		})
+	}
 }

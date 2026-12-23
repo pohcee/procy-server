@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,7 +98,7 @@ func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	merr := al.reconcileAccessMembers(ctx)
 	_, nerr := al.accessRequests.NarrowRequired(ctx) // after the memberships: devices that joined such a group
 	_, gerr := al.accessRequests.EndGone(ctx)
-	_, cerr := al.closeRefusedPublicTunnels(ctx)
+	_, cerr := al.closeRefusedPublicTunnels(ctx, nil)
 	msg, uerr := al.accessRequestsUnsafe(ctx)
 	if msg != "" {
 		al.warnAccessRequestsUnsafe(ctx, msg)
@@ -208,9 +209,15 @@ func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error)
 }
 
 // closeRefusedPublicTunnels closes, through the dispatcher (on whichever node holds each device), the public port
-// tunnels of the devices of the organization of ctx that need approved access requests, and returns them. Each is in
-// the audit log (client.tunnel delete, reason access_requests).
-func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context) ([]closedPublicTunnel, error) {
+// tunnels of the devices of the organization of ctx that need approved access requests, and returns them. Each it
+// closes is in the audit log (client.tunnel delete, reason access_requests).
+//
+// before, when set, is what openPublicTunnels listed before the change of the setting that this closes for. This
+// process's list of the tunnels of devices other nodes hold may be behind, or lose one for a moment, as those nodes
+// report; so the tunnels of before are closed too, by ID (the dispatcher finds the node that holds the device), for
+// the devices that need approval now, and those not found any more (closed since) are returned with the ones closed
+// here.
+func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context, before map[string]closedPublicTunnel) ([]closedPublicTunnel, error) {
 	closed := []closedPublicTunnel{}
 	gating, err := al.accessRequests.GatingAll(ctx)
 	if err != nil || len(gating.Policies) == 0 || al.dispatcher == nil {
@@ -220,25 +227,71 @@ func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context) ([]closedP
 	if err != nil {
 		return closed, err
 	}
+	tried := map[string]bool{}
+	closeOne := func(c *clientdata.Client, t closedPublicTunnel) {
+		key := t.ClientID + "/" + t.TunnelID
+		if tried[key] {
+			return
+		}
+		tried[key] = true
+		err := al.dispatcher.CloseTunnel(ctx, t.ClientID, t.TunnelID, true)
+		switch {
+		case err == nil:
+			al.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).WithContext(ctx).WithClient(c).
+				WithID(t.TunnelID).WithRequest(map[string]string{"reason": "access_requests"}).Save()
+			closed = append(closed, t)
+		case errors.Is(err, dispatch.ErrTunnelNotFound):
+			if _, ok := before[key]; ok { // open before the change, closed since
+				closed = append(closed, t)
+			}
+		case errors.Is(err, context.Canceled):
+		default:
+			al.Debugf("access requests: closing tunnel %s of %s: %v", t.TunnelID, t.ClientID, err)
+		}
+	}
+	had := map[string]bool{} // the devices of before
+	for _, t := range before {
+		had[t.ClientID] = true
+	}
+	refused := map[string]*clientdata.Client{}
 	for _, c := range al.clientService.GetAll(ctx) {
-		if !c.IsConnected() || !accessrequests.Requires(gating, c, groups) {
+		// a device connected before may look disconnected here for a moment: its node closes what is open
+		if !(c.IsConnected() || had[c.GetID()]) || !accessrequests.Requires(gating, c, groups) {
 			continue
 		}
+		refused[c.GetID()] = c
 		for _, t := range c.GetTunnels() {
-			err := al.dispatcher.CloseTunnel(ctx, c.GetID(), t.ID, true)
-			switch {
-			case err == nil:
-				al.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).WithContext(ctx).WithClient(c).
-					WithID(t.ID).WithRequest(map[string]string{"reason": "access_requests"}).Save()
-				port, _ := strconv.Atoi(t.Remote.LocalPort)
-				closed = append(closed, closedPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: port})
-			case errors.Is(err, dispatch.ErrTunnelNotFound), errors.Is(err, context.Canceled):
-			default:
-				al.Debugf("access requests: closing tunnel %s of %s: %v", t.ID, c.GetID(), err)
-			}
+			port, _ := strconv.Atoi(t.Remote.LocalPort)
+			closeOne(c, closedPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: port})
+		}
+	}
+	keys := make([]string, 0, len(before))
+	for key := range before {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if t := before[key]; refused[t.ClientID] != nil {
+			closeOne(refused[t.ClientID], t)
 		}
 	}
 	return closed, nil
+}
+
+// openPublicTunnels lists the public port tunnels of the connected devices of the organization of ctx (by client
+// ID/tunnel ID), for closeRefusedPublicTunnels after a change of the setting.
+func (al *APIListener) openPublicTunnels(ctx context.Context) map[string]closedPublicTunnel {
+	out := map[string]closedPublicTunnel{}
+	for _, c := range al.clientService.GetAll(ctx) {
+		if !c.IsConnected() {
+			continue
+		}
+		for _, t := range c.GetTunnels() {
+			port, _ := strconv.Atoi(t.Remote.LocalPort)
+			out[c.GetID()+"/"+t.ID] = closedPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: port}
+		}
+	}
+	return out
 }
 
 // webUIBase is the address of the web UI for links in emails: [signup] public_url, else [api] base_url.
@@ -482,7 +535,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 		if updating {
-			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
 				"Some servers of this installation still run an earlier release, which doesn't check access requests. Try again when all are updated.")
 			return
 		}
@@ -495,11 +548,13 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 		if ungranted {
-			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
 				"The device processes of this installation may not read this setting yet. Grant it with rportd migrate --grant-device-to ROLE, then try again.")
 			return
 		}
 	}
+	// the tunnels open before: the devices' nodes may close those of the group's devices before this process does
+	before := al.openPublicTunnels(ctx)
 	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
 		MaxMinutes: in.MaxMinutes, RecordedTerminalOnly: in.RecordedTerminalOnly, UpdatedBy: user.Username})
 	if err != nil {
@@ -519,7 +574,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	}
 
 	// public ports to the group's devices are closed now (the sweep would within a minute)
-	closed, err := al.closeRefusedPublicTunnels(ctx)
+	closed, err := al.closeRefusedPublicTunnels(ctx, before)
 	if err != nil {
 		al.Errorf("access requests: closing public ports: %v", err)
 	}
