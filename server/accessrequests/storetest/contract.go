@@ -644,6 +644,72 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, 1, covering)
 	})
 
+	// Narrowed in the data, the requests of the device that wait or run on a device that requires recorded terminals
+	// cover nothing for release 1, and stay so (nothing widens them back).
+	t.Run("NarrowToRecorded", func(t *testing.T) {
+		rp := newRepos(t)
+		s := rp.Store
+		running := newRequest("c1", "sam", nil)
+		pending := newRequest("c1", "sam", &ar.Service{Host: "127.0.0.1", Port: 3389})
+		other := newRequest("c2", "sam", nil)
+		ended := newRequest("c1", "alex", nil)
+		for _, r := range []*ar.Request{running, pending, other, ended} {
+			require.NoError(t, s.Create(a, r))
+		}
+		for _, r := range []*ar.Request{running, other, ended} {
+			_, err := s.Approve(a, r.ID, "admin", 60, "", ar.PendingFor, "")
+			require.NoError(t, err)
+		}
+		_, err := s.End(a, ended.ID, "alex", ar.EndEnded)
+		require.NoError(t, err)
+
+		none, err := s.NarrowToRecorded(a, nil)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+		none, err = s.NarrowToRecorded(b, []string{"c1"})
+		require.NoError(t, err)
+		assert.Empty(t, none, "another organization")
+
+		got, err := s.NarrowToRecorded(a, []string{"c1"})
+		require.NoError(t, err)
+		ids := []string{}
+		for _, r := range got {
+			ids = append(ids, r.ID)
+			assert.Equal(t, ar.KindRecordedTerminal, r.Kind)
+		}
+		assert.ElementsMatch(t, []string{running.ID, pending.ID}, ids)
+		p, err := s.Get(a, pending.ID)
+		require.NoError(t, err)
+		assert.Equal(t, &ar.Service{Host: "127.0.0.1", Port: 3389}, p.Service, "the scope is kept")
+		for id, kind := range map[string]string{other.ID: ar.KindDevice, ended.ID: ar.KindDevice} {
+			r, err := s.Get(a, id)
+			require.NoError(t, err)
+			assert.Equal(t, kind, r.Kind, "not narrowed")
+		}
+		again, err := s.NarrowToRecorded(a, []string{"c1"})
+		require.NoError(t, err)
+		assert.Empty(t, again, "once")
+		// approved now, the pending one is a recorded terminal
+		_, err = s.Approve(a, pending.ID, "admin", 60, "", ar.PendingFor, "")
+		require.NoError(t, err)
+
+		if old := rp.ReleaseOne; old != nil {
+			scopes, err := old.Running(a, "sam")
+			require.NoError(t, err)
+			require.Len(t, scopes, 3)
+			covering := 0
+			for _, sc := range scopes {
+				for _, use := range []*ar.Service{nil, {Host: "127.0.0.1", Port: 22}, {Host: "127.0.0.1", Port: 3389}} {
+					if sc.Covers(use) {
+						covering++
+						break
+					}
+				}
+			}
+			assert.Equal(t, 1, covering, "release 1 reads only c2's approval as covering anything")
+		}
+	})
+
 	t.Run("MarkUsedOnce", func(t *testing.T) {
 		s := newRepos(t).Store
 		r := create(t, s, a, "c1", "vendor")

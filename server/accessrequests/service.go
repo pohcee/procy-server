@@ -32,6 +32,9 @@ const (
 	ActionUse     = "use"
 	ActionEnd     = "end"
 	ActionExpire  = "expire"
+	// ActionNarrow: the server rewrote a request of the device to a recorded terminal only, as a group of the
+	// device requires (NarrowRequired).
+	ActionNarrow = "narrow"
 )
 
 // Event is one entry for the audit log.
@@ -1032,6 +1035,39 @@ func (s *Manager) Sweep(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// NarrowRequired rewrites, in the store, the requests of the device that wait or run for devices held in a group
+// that requires recorded terminals, to approvals of a recorded terminal only, and records each in the audit log. Call
+// it after the memberships are noted (NoteMatching): when such a policy is set, and in the sweep, for devices that
+// joined such a group since. Reading a request still narrows it as the policies say (EffectiveKind); this keeps it so
+// in the data, for nodes of release 1 (which read it as nothing) and after the policy is turned off.
+func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
+	g, err := s.o.Store.Gating(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	recorded := map[string]bool{}
+	for _, p := range g.Policies {
+		if p.RecordedTerminalOnly {
+			recorded[p.GroupID] = true
+		}
+	}
+	if len(recorded) == 0 {
+		return nil, nil
+	}
+	var ids []string
+	for clientID, groups := range g.Held {
+		if slices.ContainsFunc(groups, func(id string) bool { return recorded[id] }) {
+			ids = append(ids, clientID)
+		}
+	}
+	slices.Sort(ids)
+	narrowed, err := s.o.Store.NarrowToRecorded(ctx, ids)
+	for _, r := range narrowed {
+		s.audit(ctx, Event{Action: ActionNarrow, Request: r})
+	}
+	return narrowed, err
 }
 
 func (s *Manager) audit(ctx context.Context, e Event) {

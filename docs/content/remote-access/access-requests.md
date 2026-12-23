@@ -141,8 +141,10 @@ Administrators keep access without a request, public tunnels aside.
 An approval can be for a **recorded terminal only**. With it, the person may open the device's terminal in the browser,
 and nothing else on the device: no files panel, commands, scripts, library entries, schedules, uploads, drives, remote
 desktop or VNC, `procy connect` (nor `procy ssh`, `procy scp`, `procy forward`, `procy mount`), tunnels, vault values of
-the device, saving a password, trusting a new host key, or the script that adds an SSH key. The terminal can sign in with
-a password saved for the device, or with the person's own SSH key, as any terminal can.
+the device, seeing or saving a password, trusting a new host key, or the script that adds an SSH key. The terminal can
+sign in with a password saved for the device, without showing it, or with the person's own SSH key, as any terminal can.
+An approval for the whole device lets the recorded terminal reach any SSH server the device can reach whose host key an
+administrator already trusted for that device; one for an SSH server, only that server.
 
 The terminal is always [recorded](/docs/remote-access/session-recording/), whatever the organization's recording
 setting, also when it is **Off**. If the recording can't start (the vault is locked, the recordings are full, their
@@ -152,8 +154,10 @@ the approval, and the request's page links to its recordings for those who may r
 Ask for it on the device page (**Request access**, then **Recorded terminal only**), for the whole device or for one SSH
 server. An approver who gets a request for the whole device may approve it as a recorded terminal only; never the other
 way round. A client group may require it (**Recorded terminal only** in its setting): then every request for its devices
-is for a recorded terminal, and an approval of the whole device that is already running counts as one. A device in
-several groups needs it if one of them requires it.
+is for a recorded terminal. Requests of the device that wait or run on its devices are rewritten to recorded terminals
+when the setting is saved, and within a minute for a device that joins the group later; each is in the audit log as
+`narrow`, by `(procy-server)`, and the person sees it on the device page. Turning the setting off again doesn't widen
+them: people ask again. A device in several groups needs it if one of them requires it.
 
 Someone who holds an approval of the device and one of a recorded terminal gets the wider one, unless a group requires
 recorded terminals. When the wider approval ends and only the recorded one remains, a terminal opened under the wider
@@ -167,10 +171,10 @@ everywhere else on this page.
 
 On a server with several nodes, approvals of a recorded terminal, and groups that require them, can be used only once
 every node runs this release: until then the server answers `409` (`ERR_CODE_NODES_UPDATING`), as for the setting itself.
-A node of an earlier release reads an approval of a recorded terminal as no approval at all. Before going back to an
-earlier release, turn **Recorded terminal only** off on every group: a node of an earlier release would read a running
-approval of the whole device as one of the whole device. Approvals of a recorded terminal stay in a Postgres database,
-where an earlier release reads them as nothing; the SQLite downgrade deletes them.
+A node of an earlier release reads an approval of a recorded terminal as no approval at all, also one that was rewritten
+because a group requires it, so going back never widens an approval. An earlier release doesn't know the setting itself:
+there, new requests of the device are of the whole device again. Approvals of a recorded terminal stay in a Postgres
+database, where an earlier release reads them as nothing; the SQLite downgrade deletes them.
 
 ## Ask for access
 

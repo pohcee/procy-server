@@ -95,13 +95,14 @@ type devicesUngranted interface {
 func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	err := al.accessRequests.Sweep(ctx)
 	merr := al.reconcileAccessMembers(ctx)
+	_, nerr := al.accessRequests.NarrowRequired(ctx) // after the memberships: devices that joined such a group
 	_, gerr := al.accessRequests.EndGone(ctx)
 	_, cerr := al.closeRefusedPublicTunnels(ctx)
 	msg, uerr := al.accessRequestsUnsafe(ctx)
 	if msg != "" {
 		al.warnAccessRequestsUnsafe(ctx, msg)
 	}
-	return errors.Join(err, merr, gerr, cerr, uerr)
+	return errors.Join(err, merr, nerr, gerr, cerr, uerr)
 }
 
 // Audit log actions of the memberships that make gating stick (accessrequests/members.go).
@@ -510,6 +511,11 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	// the devices that match now are held from now on (the sweep would within a minute)
 	if err := al.accessRequests.NoteMatching(ctx, al.clientService.GetAll(ctx), groups); err != nil {
 		al.Errorf("access requests: recording the devices of the group: %v", err)
+	}
+	// the requests of the device that wait or run on the group's devices become of a recorded terminal, in the data
+	// (the sweep would within a minute)
+	if _, err := al.accessRequests.NarrowRequired(ctx); err != nil {
+		al.Errorf("access requests: narrowing to recorded terminals: %v", err)
 	}
 
 	// public ports to the group's devices are closed now (the sweep would within a minute)

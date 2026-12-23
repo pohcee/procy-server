@@ -48,6 +48,10 @@ type Store interface {
 	Running(ctx context.Context, username, clientID string) ([]Grant, error)
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)
+	// NarrowToRecorded rewrites the device requests (of the device or one service) of clientIDs that wait or run to
+	// KindRecordedTerminal, with NarrowSQL, and returns them as they are now. Nodes of release 1 then read them as
+	// nothing, and turning the policy off doesn't widen them again.
+	NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error)
 
 	// Gating returns the policies, and the groups with a policy each of clientIDs is held in (Gating.Held; nil
 	// clientIDs: every client), in one read. A client is held in a group by its own membership (not released), or,

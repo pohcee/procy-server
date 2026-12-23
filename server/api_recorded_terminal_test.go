@@ -22,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotesession"
+	"github.com/pohcee/procy-server/share/query"
 )
 
 // recordedAPI is a terminal API where c1 is in the group "site", which needs approval (recorded terminals only if
@@ -308,4 +309,49 @@ func TestRecordedTerminalCapability(t *testing.T) {
 	code, got := a.do("sam", http.MethodGet, "/status", nil)
 	require.Equal(t, http.StatusOK, code, got)
 	assert.Contains(t, got, `"recorded_terminal_access":true`)
+}
+
+// Turning "recorded terminal only" on rewrites the running and waiting requests of the device in the data, recorded in
+// the audit log; turning it off again doesn't widen them: people ask again.
+func TestRequiringRecordedNarrowsInTheData(t *testing.T) {
+	a := newRecordedAPI(t, false)
+	running := a.ask(map[string]any{"client_id": "c1", "reason": "update", "minutes": 60})
+	a.approve(running, "")
+	a.ok(http.StatusOK, "root", http.MethodPut, "/access-requests/policies/site", map[string]any{"max_minutes": 120, "recorded_terminal_only": true})
+
+	r, err := a.repos.AccessRequests.Get(storageTestCtx(), running)
+	require.NoError(t, err)
+	assert.Equal(t, accessrequests.KindRecordedTerminal, r.Kind, "in the data")
+	var narrowed []string
+	entries, err := a.repos.AuditLog.List(storageTestCtx(), &query.ListOptions{Pagination: &query.Pagination{Limit: "100", Offset: "0"}})
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Application == ApplicationClientAccessRequest && e.Action == accessrequests.ActionNarrow {
+			narrowed = append(narrowed, e.ID+" "+e.Username)
+		}
+	}
+	assert.Equal(t, []string{running + " " + accessrequests.SystemName}, narrowed)
+
+	a.ok(http.StatusOK, "root", http.MethodPut, "/access-requests/policies/site", map[string]any{"max_minutes": 120, "recorded_terminal_only": false})
+	a.refused("sam", http.MethodGet, "/clients/c1/stored-tunnels", nil)
+	assert.True(t, a.plan("sam", remotesession.Open{}).RecordedOnly, "still a recorded terminal only")
+
+	// a request of the device asked now is of the device again
+	a.approve(a.ask(map[string]any{"client_id": "c1", "reason": "again", "minutes": 60}), "")
+	assert.Equal(t, http.StatusOK, func() int { code, _ := a.do("sam", http.MethodGet, "/clients/c1/stored-tunnels", nil); return code }())
+}
+
+// The sweep narrows what a device brings into a group that requires recorded terminals (here written as a node of
+// an earlier release would).
+func TestSweepNarrows(t *testing.T) {
+	a := newRecordedAPI(t, true)
+	ctx := storageTestCtx()
+	r := &accessrequests.Request{ID: "old-1", ClientID: "c1", RequestedBy: "sam", Reason: "x", Minutes: 60, Kind: accessrequests.KindDevice}
+	require.NoError(t, a.repos.AccessRequests.Create(ctx, r))
+	_, err := a.repos.AccessRequests.Approve(ctx, r.ID, "root", 60, "", accessrequests.PendingFor, "")
+	require.NoError(t, err)
+	require.NoError(t, a.al.sweepAccessRequests(ctx))
+	got, err := a.repos.AccessRequests.Get(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, accessrequests.KindRecordedTerminal, got.Kind)
 }

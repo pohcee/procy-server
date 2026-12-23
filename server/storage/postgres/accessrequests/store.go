@@ -442,6 +442,25 @@ func (s *Store) Running(ctx context.Context, username, clientID string) ([]ar.Gr
 	return out, nil
 }
 
+// NarrowToRecorded implements ar.Store. One update: a node that approves a request meanwhile either comes first
+// (and its approval is narrowed) or after (and it approves the narrowed request).
+func (s *Store) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]ar.Request, error) {
+	if len(clientIDs) == 0 {
+		return []ar.Request{}, nil
+	}
+	rows := []ar.RequestRow{}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &rows, `UPDATE access_requests SET `+ar.NarrowSQL("$3")+`
+			WHERE kind = 'device' AND client_id = ANY($2::text[])
+			AND (state = 'pending' OR (state = 'approved' AND ended_at IS NULL AND ends_at > `+now+`))
+			RETURNING `+ar.RequestColumns, s.ms(), clientIDs, ar.KindRecordedTerminal)
+	})
+	if err != nil {
+		return nil, wrap(err)
+	}
+	return ar.Rows(rows), nil
+}
+
 // MarkUsed implements ar.Store.
 func (s *Store) MarkUsed(ctx context.Context, id string) (bool, error) {
 	var n int64

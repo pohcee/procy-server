@@ -657,6 +657,53 @@ func (s *SQLiteStore) Running(ctx context.Context, username, clientID string) ([
 	return out, nil
 }
 
+// NarrowToRecorded implements Store.
+func (s *SQLiteStore) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil || len(clientIDs) == 0 {
+		return []Request{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := s.clock()
+	in := "?" + strings.Repeat(", ?", len(clientIDs)-1)
+	cond := `tenant_id = ? AND kind = 'device' AND client_id IN (` + in + `)
+		AND (state = 'pending' OR (state = 'approved' AND ended_at IS NULL AND ends_at > ?))`
+	args := []any{tid}
+	for _, id := range clientIDs {
+		args = append(args, id)
+	}
+	args = append(args, now)
+	var ids []string
+	if err := tx.SelectContext(ctx, &ids, `SELECT id FROM access_requests WHERE `+cond, args...); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	out := []Request{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE access_requests SET `+NarrowSQL("?")+` WHERE `+cond,
+		append([]any{KindRecordedTerminal}, args...)...); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	for _, id := range ids {
+		r, err := s.get(ctx, tx, tid, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	return out, nil
+}
+
 // MarkUsed implements Store.
 func (s *SQLiteStore) MarkUsed(ctx context.Context, id string) (bool, error) {
 	tid, err := tenantOf(ctx)
