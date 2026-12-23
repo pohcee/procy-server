@@ -80,7 +80,8 @@ type Options struct {
 
 // Manager decides access requests. It is the clients.AccessGate of the server.
 type Manager struct {
-	o Options
+	o      Options
+	reader *PolicyReader // the policies, with the last known of each organization
 }
 
 var _ clients.AccessGate = (*Manager)(nil)
@@ -96,8 +97,11 @@ func New(o Options) *Manager {
 	if o.LinkBase == nil {
 		o.LinkBase = func(context.Context) string { return "" }
 	}
-	return &Manager{o: o}
+	return &Manager{o: o, reader: NewPolicyReader(o.Store, o.Log)}
 }
+
+// policies are the organization's policies for deciding a use: fresh, or the last known (PolicyReader).
+func (s *Manager) policies(ctx context.Context) ([]Policy, error) { return s.reader.Read(ctx) }
 
 // Policies returns the organization's client groups that need an approved request.
 func (s *Manager) Policies(ctx context.Context) ([]Policy, error) { return s.o.Store.Policies(ctx) }
@@ -165,7 +169,7 @@ func requiring(policies []Policy, client *clientdata.Client, groups []*cgroups.C
 	}
 	var out []Policy
 	for _, g := range groups {
-		if p, ok := byID[g.ID]; ok && client.BelongsTo(g) {
+		if p, ok := byID[g.ID]; ok && inGroup(client, g) {
 			out = append(out, p)
 		}
 	}
@@ -201,45 +205,89 @@ func usernameOf(u clients.User) string {
 	return ""
 }
 
-// Allow implements clients.AccessGate: the check of every use of a device by a person who isn't an administrator
-// and has access through their groups.
+// Allow is AllowAll for one device.
 func (s *Manager) Allow(ctx context.Context, user clients.User, client *clientdata.Client, groups []*cgroups.ClientGroup, use clients.Use) (time.Time, error) {
+	return s.AllowAll(ctx, user, []*clientdata.Client{client}, groups, use)
+}
+
+// AllowAll implements clients.AccessGate: the check of a use of devices by a person who isn't an administrator and
+// has access to them through their groups. It reads the policies once, and the person's running approvals once if
+// a device needs one; with no policy in the organization, nothing else. It returns the earliest end of an approval
+// relied on. Policies that can't be read: PolicyReader.
+func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clientdata.Client, groups []*cgroups.ClientGroup, use clients.Use) (time.Time, error) {
 	if user.IsAdmin() {
 		return time.Time{}, nil
 	}
-	policies, err := s.o.Store.Policies(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
-	req := requiring(policies, client, groups)
-	if len(req) == 0 {
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
 		return time.Time{}, nil // as before access requests
-	}
-	switch use.Kind {
-	case clients.UseSchedule:
-		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
-	case clients.UsePublicPort:
-		return time.Time{}, Refusal(PublicPortRefusal(client.GetName()))
 	}
 	var service *Service
 	if use.Kind == clients.UseService {
 		service = &Service{Host: use.Host, Port: use.Port}
 	}
-	g, ok, err := s.running(ctx, usernameOf(user), client.GetID(), service)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if !ok {
-		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
-	}
-	if g.FirstUsedAt == nil {
-		if first, err := s.o.Store.MarkUsed(ctx, g.ID); err != nil {
-			s.o.Log.Errorf("access request %s: recording its first use: %v", g.ID, err)
-		} else if first {
-			s.audit(ctx, Event{Action: ActionUse, Username: g.RequestedBy, Request: g.Request})
+	var (
+		until  time.Time
+		grants []Grant
+		loaded bool
+	)
+	for _, client := range list {
+		req, err := needing(policies, perr, client, groups)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if len(req) == 0 {
+			continue
+		}
+		switch use.Kind {
+		case clients.UseSchedule:
+			return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
+		case clients.UsePublicPort:
+			return time.Time{}, Refusal(PublicPortRefusal(client.GetName()))
+		}
+		if !loaded {
+			if username := usernameOf(user); username != "" {
+				if grants, err = s.o.Store.Running(ctx, username, ""); err != nil {
+					return time.Time{}, err
+				}
+			}
+			loaded = true
+		}
+		g, ok := best(grants, client.GetID(), service)
+		if !ok {
+			return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
+		}
+		s.firstUse(ctx, g)
+		if end := s.o.Now().Add(g.Remaining); until.IsZero() || end.Before(until) {
+			until = end
 		}
 	}
-	return s.o.Now().Add(g.Remaining), nil
+	return until, nil
+}
+
+// firstUse records the first use of g in the audit log.
+func (s *Manager) firstUse(ctx context.Context, g Grant) {
+	if g.FirstUsedAt != nil {
+		return
+	}
+	if first, err := s.o.Store.MarkUsed(ctx, g.ID); err != nil {
+		s.o.Log.Errorf("access request %s: recording its first use: %v", g.ID, err)
+	} else if first {
+		s.audit(ctx, Event{Action: ActionUse, Username: g.RequestedBy, Request: g.Request})
+	}
+}
+
+// best is the running approval among grants for clientID that covers service (nil: the whole device) and lasts
+// longest.
+func best(grants []Grant, clientID string, service *Service) (Grant, bool) {
+	var out Grant
+	found := false
+	for _, g := range grants {
+		if g.ClientID == clientID && g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > out.Remaining) {
+			out, found = g, true
+		}
+	}
+	return out, found
 }
 
 // running returns the running approval of username for clientID that covers service (nil: the whole device), the
@@ -252,14 +300,8 @@ func (s *Manager) running(ctx context.Context, username, clientID string, servic
 	if err != nil {
 		return Grant{}, false, err
 	}
-	var best Grant
-	found := false
-	for _, g := range grants {
-		if g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > best.Remaining) {
-			best, found = g, true
-		}
-	}
-	return best, found, nil
+	g, ok := best(grants, clientID, service)
+	return g, ok, nil
 }
 
 // Target is what an approval is asked about (Approvals).
@@ -313,7 +355,7 @@ func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Clie
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	policies, err := s.o.Store.Policies(ctx)
+	policies, err := s.policies(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -398,7 +440,7 @@ func (s *Manager) viewer(ctx context.Context, u *users.User) (*viewer, error) {
 	if err != nil {
 		return nil, err
 	}
-	policies, err := s.o.Store.Policies(ctx)
+	policies, err := s.policies(ctx)
 	if err != nil {
 		return nil, err
 	}

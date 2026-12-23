@@ -329,7 +329,7 @@ func (s *SQLiteStore) Running(ctx context.Context, username, clientID string) ([
 	}
 	rows := []RequestRow{}
 	err = s.db.SelectContext(ctx, &rows, `SELECT `+RequestColumns+` FROM access_requests WHERE tenant_id = ?
-		AND requested_by = ? AND client_id = ? AND state = 'approved' AND ended_at IS NULL`, tid, username, clientID)
+		AND requested_by = ? AND (? = '' OR client_id = ?) AND state = 'approved' AND ended_at IS NULL`, tid, username, clientID, clientID)
 	if err != nil {
 		return nil, fmt.Errorf("access requests: %w", err)
 	}

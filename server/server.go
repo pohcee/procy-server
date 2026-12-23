@@ -722,7 +722,7 @@ func (s *Server) setupPortGuard(repos *Repositories) {
 	default:
 		return
 	}
-	p.SetPortGuard(accessrequests.PortGuard{Policies: src, Groups: repos.ClientGroups}.Refuse)
+	p.SetPortGuard(accessrequests.NewPortGuard(src, repos.ClientGroups, s.Logger.Fork("access-requests")).Refuse)
 }
 
 // setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store

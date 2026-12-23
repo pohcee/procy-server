@@ -31,11 +31,12 @@ type Use struct {
 	Port int
 }
 
-// AccessGate decides, after the user's groups gave them access, whether a device may be used now
-// (accessrequests.Gate). It is asked for users who aren't administrators only. It returns when an approval that the
-// answer relies on ends (zero: none), or an error: a refusal is an APIError with HTTP status 403.
+// AccessGate decides, after the user's groups gave them access, whether devices may be used now
+// (accessrequests.Manager), all at once so that a check of many devices costs one. It is asked for users who aren't
+// administrators only. It returns when the first approval that the answer relies on ends (zero: none), or an error:
+// a refusal is an APIError with HTTP status 403; another error is a failure to check.
 type AccessGate interface {
-	Allow(ctx context.Context, user User, client *clientdata.Client, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+	AllowAll(ctx context.Context, user User, clients []*clientdata.Client, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
 }
 
 // SetAccessGate sets the gate of every access check; nil: none (as before access requests).
@@ -51,3 +52,7 @@ type PortGuard func(client *clientdata.Client) error
 
 // SetPortGuard sets the guard of every public port this process starts; nil: none.
 func (s *ClientServiceProvider) SetPortGuard(g PortGuard) { s.portGuard = g }
+
+// ErrCodeAccessRequestUnknown is the API error code of a public port refused because whether its device needs
+// approved access requests can't be known now; a device's connect skips such a tunnel and tries it again later.
+const ErrCodeAccessRequestUnknown = "access_request_unknown"
