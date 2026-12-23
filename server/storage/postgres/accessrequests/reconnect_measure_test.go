@@ -52,7 +52,11 @@ func TestMeasureReconnects(t *testing.T) {
 		t.Skip("set RPORT_MEASURE_RECONNECTS=1 to measure")
 	}
 	const devices = 5000
-	for _, mode := range []string{"save only (as origin/main)", "noter, no policy", "noter, policy, every device in the group"} {
+	var modes []string
+	for round := 0; round < 3; round++ { // interleaved: the machine's load changes
+		modes = append(modes, "save only (as origin/main)", "noter, no policy", "noter, policy, every device in the group")
+	}
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			d := pgtest.New(t, repotest.TenantA)
 			postgres.Limit(d.App, chconfig.DefaultStorageMaxOpenConns) // as a node opens it
