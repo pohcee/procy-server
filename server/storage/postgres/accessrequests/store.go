@@ -176,6 +176,12 @@ func (s *Store) DeviceGating(ctx context.Context, clientID string, matching []st
 	return g, wrap(err)
 }
 
+// devicesSQL is every device with its credential: stored as reported by a device process (client_state), as a
+// clients row, or both, the reported credential winning (as the view client_records, without the documents).
+const devicesSQL = `(SELECT cs.tenant_id, cs.client_id AS id, cs.client_auth_id FROM client_state cs
+	UNION ALL SELECT k.tenant_id, k.id, k.client_auth_id FROM clients k WHERE NOT EXISTS
+		(SELECT 1 FROM client_state ks WHERE ks.tenant_id = k.tenant_id AND ks.client_id = k.id OFFSET 0))`
+
 // HoldByAuth implements ar.Store.
 func (s *Store) HoldByAuth(ctx context.Context) ([]ar.Member, error) {
 	list := []ar.Member{}
@@ -183,7 +189,7 @@ func (s *Store) HoldByAuth(ctx context.Context) ([]ar.Member, error) {
 		return tx.SelectContext(ctx, &list, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since, left_at,
 				client_auth_id, via_auth)
 			SELECT DISTINCT current_setting('rport.tenant_id'), s.group_id, c.id, `+now+`, `+now+`, c.client_auth_id, true
-			FROM clients c JOIN access_request_members s ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
+			FROM `+devicesSQL+` c JOIN access_request_members s ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
 			WHERE c.client_auth_id <> '' AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id
 			AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
 				AND x.client_id = c.id)
@@ -269,7 +275,9 @@ func (s *Store) ClientKnown(ctx context.Context, clientID string) (bool, error) 
 func (s *Store) DeviceExists(ctx context.Context, clientID string) (bool, error) {
 	var exists bool
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.GetContext(ctx, &exists, `SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1)`, clientID)
+		// stored as reported by a device process, as a clients row, or both (as the view client_records)
+		return tx.GetContext(ctx, &exists, `SELECT EXISTS (SELECT 1 FROM client_state WHERE client_id = $1)
+			OR EXISTS (SELECT 1 FROM clients WHERE id = $1)`, clientID)
 	})
 	return exists, wrap(err)
 }

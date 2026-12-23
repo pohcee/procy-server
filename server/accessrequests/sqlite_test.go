@@ -37,6 +37,10 @@ func newSQLite(t *testing.T) storetest.Repos {
 		tid, _ := tenant.FromContext(ctx)
 		_, err := db.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES (?, ?, ?, '{}')`, tid, id, authID)
 		require.NoError(t, err)
+	}, DeleteClient: func(ctx context.Context, id string) {
+		tid, _ := tenant.FromContext(ctx)
+		_, err := db.Exec(`DELETE FROM clients WHERE tenant_id = ? AND id = ?`, tid, id)
+		require.NoError(t, err)
 	}, Exec: func(q string, args ...any) {
 		_, err := db.Exec(q, args...)
 		require.NoError(t, err)
