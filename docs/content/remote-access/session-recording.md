@@ -132,6 +132,8 @@ well makes few chunks. Terminal output compresses well: an hour of typical work 
   row. When it is full, required sessions can't start and others aren't recorded until recordings are deleted or the
   retention is shortened.
 
+On procy.sh the limits are 25 MB per session and 250 MB per organization.
+
 Each recording is encrypted with a key of its own (AES-256-GCM), and that key with the organization's vault key. On a
 self-hosted server with a passphrase vault, recordings can't be made or replayed while the vault is locked: with
 **Required**, terminals don't start then.
