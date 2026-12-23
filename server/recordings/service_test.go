@@ -314,7 +314,7 @@ func TestInterruptedAndRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var expired []int
 		e := newEnv(t, recordings.Options{Expired: func(_ context.Context, n int) { expired = append(expired, n) }})
-		_, _, err := e.svc.PutSetting(e.ctx, "on", 2, "jason", false)
+		_, _, err := e.svc.PutSetting(e.ctx, "on", 2, "sam", false)
 		require.NoError(t, err)
 		lost := e.start(false)
 		require.NoError(t, lost.Output([]byte("before the crash")))
@@ -370,7 +370,7 @@ func TestLimits(t *testing.T) {
 	require.ErrorIs(t, r2.Output(noise), recordings.ErrOrganizationFull)
 	r2.Close("exited")
 
-	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "jason", false)
+	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "sam", false)
 	require.NoError(t, err)
 	_, err = e.svc.Check(e.ctx)
 	var unavailable *recordings.Unavailable
@@ -392,7 +392,7 @@ func TestCheck(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, recordings.Off, mode, "off by default")
 
-	_, _, err = e.svc.PutSetting(e.ctx, "on", 30, "jason", false)
+	_, _, err = e.svc.PutSetting(e.ctx, "on", 30, "sam", false)
 	require.NoError(t, err)
 	e.vault.lock(true)
 	mode, err = e.svc.Check(e.ctx)
@@ -403,7 +403,7 @@ func TestCheck(t *testing.T) {
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Message, "vault is locked")
 
-	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "jason", false)
+	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "sam", false)
 	require.NoError(t, err)
 	mode, err = e.svc.Check(e.ctx)
 	assert.Equal(t, recordings.Required, mode)
@@ -413,7 +413,7 @@ func TestCheck(t *testing.T) {
 		mode string
 		days int
 	}{{"always", 30}, {"on", 0}, {"on", recordings.DefaultMaxRetentionDays + 1}} {
-		_, _, err = e.svc.PutSetting(e.ctx, bad.mode, bad.days, "jason", true)
+		_, _, err = e.svc.PutSetting(e.ctx, bad.mode, bad.days, "sam", true)
 		assert.Error(t, err, bad)
 	}
 }

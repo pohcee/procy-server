@@ -210,9 +210,9 @@ func TestSeal(t *testing.T) {
 func TestShorteningTheRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, recordings.Options{MinRetentionDays: 5})
-		_, _, err := e.svc.PutSetting(e.ctx, "on", 4, "jason", true)
+		_, _, err := e.svc.PutSetting(e.ctx, "on", 4, "sam", true)
 		assert.Error(t, err, "under the server's minimum")
-		_, change, err := e.svc.PutSetting(e.ctx, "on", 30, "jason", false)
+		_, change, err := e.svc.PutSetting(e.ctx, "on", 30, "sam", false)
 		require.NoError(t, err, "the first choice")
 		assert.Equal(t, recordings.Change{}, change)
 
@@ -258,14 +258,14 @@ func TestShorteningTheRetention(t *testing.T) {
 
 func TestDisabledServer(t *testing.T) {
 	e := newEnv(t, recordings.Options{Disabled: true})
-	_, _, err := e.svc.PutSetting(e.ctx, "required", 30, "jason", false)
+	_, _, err := e.svc.PutSetting(e.ctx, "required", 30, "sam", false)
 	require.NoError(t, err)
 	_, err = e.svc.Check(e.ctx)
 	var unavailable *recordings.Unavailable
 	require.ErrorAs(t, err, &unavailable, "required, and this server doesn't record")
 	assert.Contains(t, unavailable.Message, "this server doesn't record")
 
-	_, _, err = e.svc.PutSetting(e.ctx, "on", 30, "jason", false)
+	_, _, err = e.svc.PutSetting(e.ctx, "on", 30, "sam", false)
 	require.NoError(t, err)
 	mode, err := e.svc.Check(e.ctx)
 	require.NoError(t, err)

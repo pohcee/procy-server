@@ -54,7 +54,7 @@ func Recordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		require.NoError(t, err)
 		assert.False(t, found)
 
-		st := recordings.Setting{Mode: recordings.Required, RetentionDays: 30, UpdatedAt: recT0, UpdatedBy: "jason",
+		st := recordings.Setting{Mode: recordings.Required, RetentionDays: 30, UpdatedAt: recT0, UpdatedBy: "sam",
 			PreviousRetentionDays: 90, RetentionChangedAt: recT0, EndUnrecordedBefore: recT0.Add(time.Hour)}
 		require.NoError(t, s.PutSetting(a, st))
 		got, found, err := s.Setting(a)
@@ -62,7 +62,7 @@ func Recordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		require.True(t, found)
 		assert.Equal(t, recordings.Required, got.Mode)
 		assert.Equal(t, 30, got.RetentionDays)
-		assert.Equal(t, "jason", got.UpdatedBy)
+		assert.Equal(t, "sam", got.UpdatedBy)
 		assert.True(t, recT0.Equal(got.UpdatedAt))
 		assert.Equal(t, 90, got.PreviousRetentionDays)
 		assert.True(t, recT0.Equal(got.RetentionChangedAt))
