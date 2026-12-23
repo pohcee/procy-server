@@ -779,6 +779,17 @@ func (s *Manager) link(ctx context.Context, r *Request) string {
 
 // mailApprovers emails everyone who may decide r, except the requester. The email has no secret: the link only
 // opens the request, which needs a sign-in to decide.
+// oneLine is s without control characters (line breaks among them): a device's name in a subject can't add a
+// header.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
 func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientdata.Client, policies []Policy) {
 	if s.o.Notify == nil || s.o.Users == nil {
 		return
@@ -788,7 +799,7 @@ func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientd
 		s.o.Log.Errorf("access request %s: listing the approvers: %v", r.ID, err)
 		return
 	}
-	subject := fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client))
+	subject := oneLine(fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client)))
 	body := fmt.Sprintf("%s asks for access to %s for %s.\n\nReason: %s\n\n"+
 		"To approve or deny it, open %s and sign in. Nobody can decide it by replying to this email or by opening the link alone.\n"+
 		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), r.Reason, s.link(ctx, r))
@@ -837,7 +848,7 @@ func (s *Manager) mailRequester(ctx context.Context, r *Request, v *viewer) {
 		body += "\nComment: " + r.Comment + "\n"
 	}
 	body += "\nDetails: " + s.link(ctx, r) + "\n"
-	if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, subject, body); err != nil {
+	if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, oneLine(subject), body); err != nil {
 		s.o.Log.Errorf("access request %s: emailing the requester: %v", r.ID, err)
 	}
 }

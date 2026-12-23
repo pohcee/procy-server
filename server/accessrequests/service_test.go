@@ -468,3 +468,18 @@ func TestDecidedMeanwhile(t *testing.T) {
 	}
 	assert.NotContains(t, h.audit.actions(), ar.ActionApprove)
 }
+
+// A device's name can't add a header to the emails.
+func TestSubjectIsOneLine(t *testing.T) {
+	h := newHarness(t, true)
+	h.clients["c1"].Name = "pump\r\nBcc: someone@example.com"
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, approver, r.ID, 30)
+	h.mail.mu.Lock()
+	defer h.mail.mu.Unlock()
+	require.NotEmpty(t, h.mail.sent)
+	for _, m := range h.mail.sent {
+		assert.NotContains(t, m.subject, "\n")
+		assert.NotContains(t, m.subject, "\r")
+	}
+}
