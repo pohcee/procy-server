@@ -234,6 +234,10 @@ func (o *oidcLogin) providerOfGroup(group string) (*oidc.Provider, bool) {
 // initOIDC sets up OIDC sign-in ([oidc]) on the listener's storage; standalone, the email of a sign-in is matched
 // against the API users.
 func (al *APIListener) initOIDC(repos *Repositories, client *http.Client) error {
+	if al.config.Storage.Role == chconfig.StorageRoleDevice {
+		// a device process serves no API and keeps no OIDC store: [oidc] in its config is the api processes'
+		return nil
+	}
 	o, err := newOIDCLogin(al.config.OIDC, repos.OIDC, client)
 	if err != nil {
 		return err

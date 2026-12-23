@@ -90,6 +90,8 @@ type nodeSettings struct {
 	extra string
 	// logFile gets the node's log at debug level; default: errors only, on the standard output
 	logFile string
+	// dataDir is [server] data_dir; default a fresh temporary directory
+	dataDir string
 }
 
 // nodeConf is the rportd.conf of a Postgres node with the API on apiAddr.
@@ -112,6 +114,9 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
 	}
 	if s.apiOff {
 		apiAddr = ""
+	}
+	if s.dataDir == "" {
+		s.dataDir = t.TempDir()
 	}
 	logging := `  log_level = "error"`
 	if s.logFile != "" {
@@ -137,7 +142,7 @@ func nodeConf(t *testing.T, dsn, apiAddr string, s nodeSettings) string {
   node_id = %q
 %s
 %s
-`, s.listen, t.TempDir(), s.server, logging, apiAddr, testSecret, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
+`, s.listen, s.dataDir, s.server, logging, apiAddr, testSecret, dsn, s.role, s.vault, s.nodeID, s.cluster, s.extra)
 }
 
 func localKeyFile(t *testing.T) string {
@@ -185,6 +190,10 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 	dsn := d.AppURL
 	if s.role == chconfig.StorageRoleDevice {
 		dsn, s.vault, s.apiOff = d.DeviceURL, "-", true
+	}
+	if s.listen == "" {
+		// known here too: without the API, the wait below dials the client listener
+		s.listen = freeAddr(t)
 	}
 	cfg := loadConfig(t, nodeConf(t, dsn, addr, s))
 	if s.logFile != "" {
