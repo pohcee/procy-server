@@ -27,7 +27,7 @@ func uiPagePaths(t *testing.T, pages string) []string {
 	t.Helper()
 	param := regexp.MustCompile(`\[\.*[^\]]+\]`)
 	var paths []string
-	require.NoError(t, filepath.WalkDir(pages, func(path string, d fs.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(pages, func(path string, d fs.DirEntry, err error) error { //nolint:gosec // G703: a folder the test was given
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".vue") {
 			return err
 		}
@@ -84,7 +84,7 @@ func TestEveryUIPageIsServed(t *testing.T) {
 	if docRoot == "" || pages == "" {
 		t.Skip("set PROCY_UI_DOCROOT and PROCY_UI_PAGES to check a built UI")
 	}
-	index, err := os.ReadFile(filepath.Join(docRoot, "index.html"))
+	index, err := os.ReadFile(filepath.Join(docRoot, "index.html")) //nolint:gosec // G703: a folder the test was given
 	require.NoError(t, err)
 	al := newRouteSnapshotListener(&chconfig.Config{API: chconfig.APIConfig{MaxRequestBytes: 1024 * 1024, DocRoot: docRoot}})
 	al.initRouter()
