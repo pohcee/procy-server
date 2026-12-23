@@ -142,21 +142,35 @@ The organization's administrators learn of every way an operator gains access to
     optional `?reason=`): the notice is written before the export is handed out, and without it there is no export
     (nor an audit entry of one). Account passwords and stored credentials are left out of an export, but scripts and
     settings may contain secrets someone typed into them;
-  * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed.
-    While an organization has no administrator left with an email address, its notices also go to the administrators
-    an operator removed, or took **Administrators** from, in the last 30 days, so removing them first doesn't keep the
-    next change quiet;
+  * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed
+    (see [Administrators an operator pushed out](#administrators-an-operator-pushed-out));
   * an operator who is a member changes members on the website or with the organization's API (a session switched
     into it, or one of its API tokens): adding, inviting, changing groups and removing members count like the operator
     API's. Taking **Administrators** from someone emails them too. An operator leaving the organization tells nobody
-    (they give up access), and the operator who makes a change isn't emailed about it.
+    (they give up access), and the operator who makes a change isn't emailed about it. An operator who is also an
+    ordinary administrator of their own organization can do all of this as before: it is told, not refused. While the
+    server can't check whether the signed-in user is an operator (the database doesn't answer), it refuses these
+    member changes (`POST /users`, `PUT` and `DELETE /users/{id}`, `POST /organization/members`, `PUT` and
+    `DELETE /user-groups/{name}`, and the sign-in changes below) rather than make them untold;
+  * an operator who is a member changes how **another** member signs in: renames their login (`PUT /users/{id}`), sets
+    a new password, a second factor or where its codes go (`PUT /users/{id}`), changes their sign-in method, removes
+    their second factor (`DELETE /users/{id}/totp-secret`), unlinks their Google, Microsoft or other sign-in
+    (`DELETE /users/{id}/oidc-identity`), makes, extends or revokes a service account's API token
+    (`/users/{id}/tokens`), or deletes their SSH key (`DELETE /users/{id}/ssh-keys/{key_id}`). The member is
+    emailed with the administrators; a renamed member at the old and the new address. The email and the audit entry
+    say what changed (`login`, `password`, `second_factor`, `second_factor_address`, `sign_in_method`, `identity`,
+    `token`, `ssh_key`), never the password, token, key or code itself. After several renames the email goes to the
+    first address, not the ones in between (those may be the operator's, or a mistyped stranger's). Changes to the
+    operator's own account tell nobody. Marking a password as expired and ending someone's sessions
+    (`DELETE /users/{id}/sessions`) aren't told: they give nobody a way in.
 * **Email:** to every administrator the organization had before the change, apart from the login itself (for a
-  removal: and the removed member), whose login is an email address: who, when, with which groups (or which device to where),
+  removal or a sign-in change: and the member), whose login is an email address: who, when, with which groups (or which device to where),
   who added them, the reason if one was given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
   else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
-  organization's notification log.
-* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export` or
-  `remove`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
+  organization's notification log. The notices of one change (deleting a group of many members, say) go out as one
+  email to each recipient, listing them all.
+* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export`,
+  `remove` or `sign_in`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
   with the groups, reason, who invited them and whom the email is for. It is written before the email goes out and
   doesn't say whether it arrived; the notification log does. A move has its own entries (`client.move`) in both
   organizations.
@@ -184,6 +198,23 @@ Without a usable `[smtp]` nobody is emailed: the server logs it at startup and f
 answer says so (`access_notice.email` = `no_mail`). An organization without another administrator with an email login
 gets the audit log entry only (`no_recipients`). Standalone servers have no operators and none of this.
 
+#### Administrators an operator pushed out
+
+An operator could remove, demote or rename the administrators before doing something else, so that nobody who
+would object hears of it. So the administrators an operator removed, took **Administrators** from, or renamed in the
+last 30 days (a renamed one at the address they had before the first rename; one demoted and then renamed counts too)
+keep getting the organization's notices while no **independent administrator** is left. An independent administrator
+is a current administrator with an email login who is no operator, whom no operator added or renamed in those 30 days,
+and who was already an administrator when the first of those administrators was pushed out.
+
+While an independent administrator is left, the ones pushed out don't hear of what follows: an organization may ask an
+operator to remove a former employee, who shouldn't keep getting its emails. The email about their own removal,
+demotion or rename still goes to them.
+
+What someone does while signed in as another account that an operator added (an administrator account the operator
+holds, say) isn't treated as the operator's change: only the operator's own account is. Adding that account is told,
+and the member list marks it **Added by an operator**.
+
 **During an upgrade.** Until every node runs this release, operators shouldn't move devices, download exports or add
 or remove administrators: a node on an older release that takes such a request writes no notice of a move or an
 export and doesn't mark the change as the operator API's, so it isn't told. Joins of operators are told whichever node
@@ -194,9 +225,15 @@ them). After a downgrade and an upgrade again, or nodes that were all down for l
 node first handles them each get their audit log entry, but go out as one summary email per organization instead of
 one each, to whoever is an administrator then (and the members those notices say were removed).
 
-**What this doesn't cover.** Whoever runs the servers or the database can get around it: they can change the database
-directly, run `rportd` commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell
-an organization what happens through the product, not what someone with that access does.
+**What this doesn't cover.** A change of what an existing group may do (`PUT /user-groups/{name}`: its permissions and
+tunnel or command restrictions) isn't told, also when an operator widens it; it is in the audit log as
+`auth.user.group` `update`. Organization-wide sign-in settings (`PUT /organization/sign-in`), device credentials
+(`/clients-auth`) and withdrawn invitations aren't told either. A sign-in change made in several transactions (such
+as removing SSH keys without a passphrase before unlinking an identity) can come as more than one email.
+
+Whoever runs the servers or the database can get around it: they can change the database directly, run `rportd`
+commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell an organization what
+happens through the product, not what someone with that access does.
 
 ### Device limits
 

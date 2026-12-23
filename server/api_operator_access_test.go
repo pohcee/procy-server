@@ -29,6 +29,9 @@ func (b marksBackend) Set(context.Context, int64, operatoraccess.Update) error {
 func (b marksBackend) Summarize(context.Context, operatoraccess.Notice, time.Time) ([]operatoraccess.Notice, error) {
 	return nil, nil
 }
+func (b marksBackend) Gather(context.Context, operatoraccess.Notice, []operatoraccess.Notice) ([]operatoraccess.Notice, error) {
+	return nil, nil
+}
 func (b marksBackend) Exported(context.Context, string, string, string) ([]string, error) {
 	return nil, b.err
 }

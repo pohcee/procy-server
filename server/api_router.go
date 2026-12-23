@@ -222,7 +222,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/organization/invitations/{username}", al.handleWithdrawInvitation).Methods(http.MethodDelete)
 	}
 	adminOnly.HandleFunc("/users/{user_id}/totp-secret", al.wrapStaticPassModeMiddleware(
-		al.wrapTotPEnabledMiddleware(al.handleDeleteUsersTotP),
+		al.wrapTotPEnabledMiddleware(al.wrapOperatorActing(al.handleDeleteUsersTotP)),
 	)).Methods(http.MethodDelete)
 
 	if al.signInPolicies != nil {
@@ -237,7 +237,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/organization/public-ports", al.handlePutPublicPorts).Methods(http.MethodPut)
 	}
 	if al.oidcLogin != nil {
-		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.handleDeleteUserOIDCIdentity).Methods(http.MethodDelete)
+		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.wrapOperatorActing(al.handleDeleteUserOIDCIdentity)).Methods(http.MethodDelete)
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-connect", al.handlePostMeOIDCConnect).Methods(http.MethodPost)
@@ -247,9 +247,9 @@ func (al *APIListener) initRouter() {
 	if al.signInPolicies != nil {
 		// service accounts' API tokens (api_handler_service_accounts.go)
 		adminOnly.HandleFunc("/users/{user_id}/tokens", al.handleGetToken).Methods(http.MethodGet)
-		adminOnly.HandleFunc("/users/{user_id}/tokens", al.handlePostToken).Methods(http.MethodPost)
-		adminOnly.HandleFunc("/users/{user_id}/tokens/{prefix}", al.handlePutToken).Methods(http.MethodPut)
-		adminOnly.HandleFunc("/users/{user_id}/tokens/{prefix}", al.handleDeleteToken).Methods(http.MethodDelete)
+		adminOnly.HandleFunc("/users/{user_id}/tokens", al.wrapOperatorActing(al.handlePostToken)).Methods(http.MethodPost)
+		adminOnly.HandleFunc("/users/{user_id}/tokens/{prefix}", al.wrapOperatorActing(al.handlePutToken)).Methods(http.MethodPut)
+		adminOnly.HandleFunc("/users/{user_id}/tokens/{prefix}", al.wrapOperatorActing(al.handleDeleteToken)).Methods(http.MethodDelete)
 	}
 	adminOnly.HandleFunc("/users/{user_id}/sessions", al.handleGetUserAPISessions).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/users/{user_id}/sessions", al.handleDeleteAllUserAPISessions).Methods(http.MethodDelete)
@@ -257,7 +257,7 @@ func (al *APIListener) initRouter() {
 
 	adminOnly.HandleFunc("/user-groups", al.handleListUserGroups).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleGetUserGroup)).Methods(http.MethodGet)
-	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleUpdateUserGroup)).Methods(http.MethodPut)
+	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleUpdateUserGroup))).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleDeleteUserGroup))).Methods(http.MethodDelete)
 
 	adminOnly.HandleFunc("/clients-auth", al.handleGetClientsAuth).Methods(http.MethodGet)

@@ -158,7 +158,7 @@ func TestMailSummary(t *testing.T) {
 			Target: "other", TargetName: "Other Org", CreatedAt: joinedAt.Add(time.Hour)},
 		{Organization: "acme", OrganizationName: "Acme", Operator: "x@example.com", Kind: KindGroups, CreatedAt: joinedAt},
 	}
-	subject, body := MailSummary(ns, "https://ui.example.com")
+	subject, body := MailSummary(ns, "https://ui.example.com", true)
 	assert.Equal(t, `Platform operator access to "Acme": 2 changes`, subject, "a group rewrite that gained nothing isn't one")
 	for _, want := range []string{
 		"2026-12-23 14:05 UTC: the platform operator ops@example.com joined (Administrators)",
@@ -206,7 +206,7 @@ func TestMailOperatorMovedADeviceIn(t *testing.T) {
 	}
 	assert.NotContains(t, body, "To:")
 	assert.NotContains(t, body, "Role:")
-	_, sum := MailSummary([]Notice{n}, "")
+	_, sum := MailSummary([]Notice{n}, "", true)
 	assert.Contains(t, sum, `moved the device "Front desk" (id dev-1) in from another organization`)
 }
 
@@ -225,7 +225,7 @@ func TestMailOperatorRemovedAnAdministrator(t *testing.T) {
 		assert.Contains(t, body, want)
 	}
 	assert.NotContains(t, body, "What this lets them see")
-	_, sum := MailSummary([]Notice{n}, "")
+	_, sum := MailSummary([]Notice{n}, "", true)
 	assert.Contains(t, sum, "the platform operator ops@example.com removed alice@example.com (Administrators)")
 }
 
@@ -261,6 +261,24 @@ func TestMailOperatorTookAGroupAway(t *testing.T) {
 	assert.Contains(t, body, `the platform operator "operator" changed the groups of admin2@example.com`)
 	assert.Contains(t, body, "now also in: Viewers; no longer in: Administrators.")
 	assert.Contains(t, body, "Lost:    Administrators")
-	_, sum := MailSummary([]Notice{n}, "")
+	_, sum := MailSummary([]Notice{n}, "", true)
 	assert.Contains(t, sum, `the platform operator "operator" took Administrators from admin2@example.com and added Viewers`)
+}
+
+func TestMailAccount(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "new@example.net", OldLogin: "old@example.com", Kind: KindAccount,
+		Changes: []string{ChangeLogin, ChangeIdentity}, Actor: "ops@example.com", Groups: []string{"Administrators"}}
+	subject, body := Mail(n, "")
+	assert.Equal(t, `A platform operator changed how new@example.net signs in to "Acme"`, subject)
+	text := strings.Join(strings.Fields(body), " ")
+	for _, want := range []string{"renamed the login old@example.com", "to new@example.net", "Was: old@example.com",
+		"Changed: login, linked sign-in identity", "holds no password or token", "or it is about your login",
+		"check their sign-in under Settings, Users, and reply"} {
+		assert.Contains(t, text, want)
+	}
+	n.OldLogin, n.Changes = "", []string{ChangePassword, ChangeToken}
+	_, body = Mail(n, "")
+	assert.Contains(t, strings.Join(strings.Fields(body), " "), "changed how new@example.net, a member of your organization")
+	_, sum := MailSummary([]Notice{n}, "", false)
+	assert.Contains(t, sum, "changed how new@example.net signs in: password, API token")
 }

@@ -70,6 +70,27 @@ func (s *fakeStore) Claim(_ context.Context, limit int, lease time.Duration) ([]
 		s.notices[id].Claim++
 		out = append(out, *s.notices[id])
 	}
+	// and the other untried notices of their transactions
+	claimed := map[int64]bool{}
+	for _, n := range out {
+		claimed[n.ID] = true
+	}
+	var more []int64
+	for _, n := range out {
+		for id, o := range s.notices {
+			if !claimed[id] && n.TxID != 0 && o.TxID == n.TxID && o.Organization == n.Organization && o.State == StatePending &&
+				o.Tries == 0 && !o.Summary {
+				claimed[id] = true
+				more = append(more, id)
+			}
+		}
+	}
+	sort.Slice(more, func(i, j int) bool { return more[i] < more[j] })
+	for _, id := range more {
+		s.next[id] = s.now().Add(lease)
+		s.notices[id].Claim++
+		out = append(out, *s.notices[id])
+	}
 	return out, nil
 }
 
@@ -114,18 +135,61 @@ func (s *fakeStore) Summarize(_ context.Context, lead Notice, before time.Time) 
 	if l.Claim != lead.Claim || (l.State != StatePending && l.State != StateDispatched) {
 		return nil, nil
 	}
-	if l.State == StatePending {
+	again := l.Summary
+	if l.State == StatePending && !again {
 		l.SummaryTo = s.admins[l.Organization]
 	}
 	l.Summary = true
 	var out []Notice
 	for id, n := range s.notices {
-		if l.State == StatePending && id != lead.ID && n.Organization == l.Organization && n.State == StatePending && !n.Summary && n.Tries == 0 &&
+		if l.State == StatePending && !again && id != lead.ID && n.Organization == l.Organization && n.State == StatePending && !n.Summary && n.Tries == 0 &&
 			n.CreatedAt.Before(before) {
 			n.State, n.Claim = StateSummarized, n.Claim+1
 			s.summaryOf[id] = lead.ID
 		}
 	}
+	for id, n := range s.notices {
+		if id == lead.ID || s.summaryOf[id] == lead.ID {
+			out = append(out, *n)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (s *fakeStore) Gather(_ context.Context, lead Notice, others []Notice) ([]Notice, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.notices[lead.ID]
+	if l.Claim != lead.Claim || l.State != StatePending || l.Tries != 0 || l.Summary {
+		return nil, nil
+	}
+	var to []string
+	gathered := false
+	for _, o := range others {
+		n := s.notices[o.ID]
+		if n.Claim == o.Claim && n.State == StatePending && n.Tries == 0 && !n.Summary && n.TxID == l.TxID && n.Organization == l.Organization {
+			n.State, n.Claim = StateSummarized, n.Claim+1
+			s.summaryOf[o.ID] = lead.ID
+			gathered = true
+		}
+	}
+	if gathered {
+		seen := map[string]bool{}
+		for id, n := range s.notices {
+			if id == lead.ID || s.summaryOf[id] == lead.ID {
+				for _, r := range n.Recipients {
+					if !seen[r] {
+						seen[r] = true
+						to = append(to, r)
+					}
+				}
+			}
+		}
+		sort.Strings(to)
+		l.Summary, l.SummaryTo = true, to
+	}
+	var out []Notice
 	for id, n := range s.notices {
 		if id == lead.ID || s.summaryOf[id] == lead.ID {
 			out = append(out, *n)
@@ -512,4 +576,34 @@ func TestWorkerTellsOfGroupsAnOperatorTookAway(t *testing.T) {
 	assert.Equal(t, []string{"alice@example.com", "admin2@example.com"}, f.disp.sent[0].data.Recipients)
 	assert.Equal(t, []any{"Administrators"}, auditOf(t, f, 4)["removed"])
 	assert.Equal(t, StateNoChange, f.store.get(5).State)
+}
+
+// L1: the notices of one transaction are one email, to all of their recipients; each has its audit entry.
+func TestWorkerSendsATransactionsNoticesInOneEmail(t *testing.T) {
+	var ns []Notice
+	for i := range 31 {
+		ns = append(ns, Notice{ID: int64(i + 1), Organization: "acme", OrganizationName: "Acme", Operator: fmt.Sprintf("m%d@example.com", i),
+			Kind: KindGroups, Removed: []string{"Team"}, Actor: "ops@example.com", TxID: 77,
+			Recipients: []string{"alice@example.com", "carol@example.com"}})
+	}
+	other := Notice{ID: 40, Organization: "acme", OrganizationName: "Acme", Operator: "dev@example.com", Kind: KindAccount,
+		Changes: []string{ChangePassword}, Actor: "ops@example.com", TxID: 78, Recipients: []string{"alice@example.com", "dev@example.com"}}
+	f := newFixture(t, true, append(ns, other)...)
+	for range 3 {
+		f.run(t)
+	}
+	require.Len(t, f.disp.sent, 2, "one email per transaction")
+	sum := f.disp.sent[0]
+	assert.Equal(t, []string{"alice@example.com", "carol@example.com"}, sum.data.Recipients)
+	assert.Contains(t, sum.data.Content, "at once")
+	assert.NotContains(t, sum.data.Content, "days ago")
+	for i := range 31 {
+		assert.Contains(t, sum.data.Content, fmt.Sprintf("m%d@example.com", i))
+	}
+	assert.Len(t, f.store.audits, 32)
+	acc := f.disp.sent[1]
+	assert.Equal(t, []string{"alice@example.com", "dev@example.com"}, acc.data.Recipients)
+	a := auditOf(t, f, 40)
+	assert.Equal(t, []any{"password"}, a["changes"])
+	assert.Equal(t, "account", a["kind"])
 }

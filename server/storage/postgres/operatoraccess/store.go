@@ -63,6 +63,9 @@ type noticeRow struct {
 	Summary          bool       `db:"summary"`
 	SummaryTo        string     `db:"summary_to"`
 	Removed          string     `db:"removed"`
+	TxID             int64      `db:"txid"`
+	Changes          string     `db:"changes"`
+	OldLogin         string     `db:"old_login"`
 }
 
 func textList(raw string) ([]string, error) {
@@ -94,6 +97,12 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 			return operatoraccess.Notice{}, err
 		}
 	}
+	var changes []string
+	if r.Changes != "" {
+		if changes, err = textList(r.Changes); err != nil {
+			return operatoraccess.Notice{}, err
+		}
+	}
 	var dispatched *time.Time
 	if r.DispatchedAt != nil {
 		t := r.DispatchedAt.UTC()
@@ -103,15 +112,15 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 		Kind: r.Kind, Groups: groups, InvitedBy: r.InvitedBy, Actor: r.Actor, Reason: r.Reason, DeviceID: r.DeviceID, DeviceName: r.DeviceName,
 		Target: r.Target, TargetName: r.TargetName, Recipients: recipients, CreatedAt: r.CreatedAt.UTC(), State: r.State, Audited: r.Audited,
 		NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched, Claim: r.Claim, Summary: r.Summary,
-		SummaryTo: summaryTo, Removed: removed}, nil
+		SummaryTo: summaryTo, Removed: removed, TxID: r.TxID, Changes: changes, OldLogin: r.OldLogin}, nil
 }
 
-// noticeColumns are the columns of rport_operator_access_claim and rport_operator_access_summarize, as noticeRow
-// reads them.
+// noticeColumns are the columns of rport_operator_access_claim, rport_operator_access_summarize and
+// rport_operator_access_gather, as noticeRow reads them.
 const noticeColumns = `id, tenant_id, organization_name, username, kind, array_to_json(groups)::text AS groups, invited_by, actor,
 	reason, device_id, device_name, target, target_name, array_to_json(recipients)::text AS recipients, created_at, state,
 	audited, notification_id, tries, dispatched_at, claim, summary, array_to_json(summary_to)::text AS summary_to,
-	array_to_json(removed)::text AS removed`
+	array_to_json(removed)::text AS removed, txid, array_to_json(changes)::text AS changes, old_login`
 
 func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatoraccess.Notice, error) {
 	var out []operatoraccess.Notice
@@ -147,6 +156,31 @@ func (s Store) Summarize(ctx context.Context, n operatoraccess.Notice, before ti
 	out, err := s.notices(ctx, "SELECT "+noticeColumns+" FROM rport_operator_access_summarize($1, $2, $3)", n.ID, n.Claim, before.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("operator access notice %d: summarize: %w", n.ID, err)
+	}
+	return out, nil
+}
+
+// Gather implements operatoraccess.Store.
+func (s Store) Gather(ctx context.Context, n operatoraccess.Notice, others []operatoraccess.Notice) ([]operatoraccess.Notice, error) {
+	ids := make([]int64, 0, len(others))
+	claims := make([]int64, 0, len(others))
+	for _, o := range others {
+		ids, claims = append(ids, o.ID), append(claims, o.Claim)
+	}
+	idList, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	claimList, err := json.Marshal(claims)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.notices(ctx, `SELECT `+noticeColumns+` FROM rport_operator_access_gather($1, $2,
+		ARRAY(SELECT x::bigint FROM jsonb_array_elements_text($3::jsonb) WITH ORDINALITY AS e(x, o) ORDER BY o),
+		ARRAY(SELECT x::bigint FROM jsonb_array_elements_text($4::jsonb) WITH ORDINALITY AS e(x, o) ORDER BY o))`,
+		n.ID, n.Claim, string(idList), string(claimList))
+	if err != nil {
+		return nil, fmt.Errorf("operator access notice %d: gather: %w", n.ID, err)
 	}
 	return out, nil
 }

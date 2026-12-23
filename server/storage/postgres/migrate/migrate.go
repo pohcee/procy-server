@@ -439,6 +439,7 @@ var OperatorFunctions = []string{
 	// operator access notices (migration 2330): the API nodes send them
 	"rport_operator_access_claim(integer, interval)",
 	"rport_operator_access_summarize(bigint, bigint, timestamptz)",
+	"rport_operator_access_gather(bigint, bigint, bigint[], bigint[])",
 	"rport_operator_access_set(bigint, bigint, text, text, integer, timestamptz, timestamptz, text)",
 	"rport_operator_access_audit(bigint, text)",
 	"rport_operator_access_latest(text, text, timestamptz)",
