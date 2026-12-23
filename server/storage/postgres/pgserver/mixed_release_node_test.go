@@ -35,7 +35,7 @@ func startEarlierNode(t *testing.T, d *pgtest.DB, extra string) *nodeFixture {
 	require.NoError(t, os.WriteFile(path, []byte(conf), 0600))
 	logFile, err := os.Create(filepath.Join(dir, "out.log"))
 	require.NoError(t, err)
-	cmd := exec.Command(bin, "-c", path)
+	cmd := exec.Command(bin, "-c", path) //nolint:gosec // a test: the binary the person running it named
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 	stop := func() {
