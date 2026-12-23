@@ -62,7 +62,7 @@ func (al *APIListener) handleGetMe(w http.ResponseWriter, req *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
-	me.SignIn, me.OIDCLinked = details[user.Username].SignIn, details[user.Username].OIDCLinked
+	me.SignIn, me.OIDCLinked, me.OIDCProviders = details[user.Username].SignIn, details[user.Username].OIDCLinked, details[user.Username].OIDCProviders
 	if al.oidcLogin != nil {
 		me.AuthMethod = sessionAuthMethod(req, al.config.API.JWTSecret)
 		me.AuthProvider = al.sessionAuthProvider(req)

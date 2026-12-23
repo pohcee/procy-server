@@ -142,8 +142,9 @@ type Store interface {
 	// email ignoring case, which it pins id to (ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise). An
 	// account has at most one identity per issuer and per group (id.Group; "" is the issuer).
 	Resolve(ctx context.Context, id Identity) (string, error)
-	// Linked reports which of usernames have an identity pinned.
-	Linked(ctx context.Context, usernames []string) (map[string]bool, error)
+	// Linked returns the groups (see Identity.Group) of the identities pinned to each of usernames; a username with
+	// none is absent.
+	Linked(ctx context.Context, usernames []string) (map[string][]string, error)
 	// Identities returns the identities pinned to username.
 	Identities(ctx context.Context, username string) ([]PinnedIdentity, error)
 	// Unlink removes the identities of group ("" for all) pinned to username (a member of the tenant of ctx on

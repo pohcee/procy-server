@@ -142,6 +142,7 @@ func TestSignInProvidersStandalone(t *testing.T) {
 	assert.Equal(t, "oidc", me["auth_method"], "the stored method values don't change")
 	assert.Equal(t, "microsoft", me["auth_provider"])
 	assert.ElementsMatch(t, []string{"google", "microsoft"}, f.linked(t, ms))
+	assert.Equal(t, []any{"google", "microsoft"}, me["oidc_providers"])
 	assert.Equal(t, "select_account", f.microsoft.LastAuthorize.Get("prompt"))
 	assert.Equal(t, "S256", f.microsoft.LastAuthorize.Get("code_challenge_method"))
 

@@ -262,7 +262,9 @@ func (f *fakeIdentities) Identities(context.Context, string) ([]oidc.PinnedIdent
 	return nil, nil
 }
 
-func (f *fakeIdentities) Linked(context.Context, []string) (map[string]bool, error) { return nil, nil }
+func (f *fakeIdentities) Linked(context.Context, []string) (map[string][]string, error) {
+	return nil, nil
+}
 
 type memberPolicies struct {
 	oidc.Policies

@@ -81,7 +81,7 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 		assert.Equal(t, "carol@example.com", u)
 		linked, err = s.Linked(ctx, []string{"carol@example.com", "dave@example.com"})
 		require.NoError(t, err)
-		assert.Equal(t, map[string]bool{"carol@example.com": true}, linked)
+		assert.Equal(t, map[string][]string{"carol@example.com": {iss}}, linked, "no group: the issuer is the group")
 
 		// the same Google account after its email changed: still carol
 		u, err = s.Resolve(ctx, oidc.Identity{Issuer: iss, Subject: "sub-carol", Email: "carol.new@example.com", EmailVerified: true, Linkable: true})
@@ -305,6 +305,9 @@ func providersContract(ctx context.Context, t *testing.T, s oidc.Store, addAccou
 	require.Len(t, ids, 2)
 	groups := []string{ids[0].Group, ids[1].Group}
 	assert.ElementsMatch(t, []string{google, msGroup}, groups)
+	linked, err := s.Linked(ctx, []string{"erin@example.com", "frank@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"erin@example.com": {google, msGroup}}, linked, "each group once")
 
 	// the same email in another tenant: Microsoft's group allows one identity, whatever the tenant
 	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"))

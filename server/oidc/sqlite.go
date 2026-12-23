@@ -195,21 +195,25 @@ func matchEmail(logins []string, email string) (string, error) {
 }
 
 // Linked implements Store.
-func (s *SQLiteStore) Linked(ctx context.Context, usernames []string) (map[string]bool, error) {
-	out := map[string]bool{}
+func (s *SQLiteStore) Linked(ctx context.Context, usernames []string) (map[string][]string, error) {
+	out := map[string][]string{}
 	if len(usernames) == 0 {
 		return out, nil
 	}
-	q, args, err := sqlx.In("SELECT DISTINCT username FROM oidc_identities WHERE username IN (?)", usernames)
+	q, args, err := sqlx.In(`SELECT DISTINCT username, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group FROM oidc_identities
+		WHERE username IN (?) ORDER BY username, issuer_group`, usernames)
 	if err != nil {
 		return nil, err
 	}
-	var linked []string
-	if err := s.db.SelectContext(ctx, &linked, s.db.Rebind(q), args...); err != nil {
+	var rows []struct {
+		Username string `db:"username"`
+		Group    string `db:"issuer_group"`
+	}
+	if err := s.db.SelectContext(ctx, &rows, s.db.Rebind(q), args...); err != nil {
 		return nil, fmt.Errorf("oidc: identities: %w", err)
 	}
-	for _, u := range linked {
-		out[u] = true
+	for _, r := range rows {
+		out[r.Username] = append(out[r.Username], r.Group)
 	}
 	return out, nil
 }

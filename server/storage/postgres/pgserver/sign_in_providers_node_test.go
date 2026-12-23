@@ -179,6 +179,16 @@ func TestNodeMixedProviders(t *testing.T) {
 	gailMS := h.providerLogin(t, "microsoft", "")
 	assert.Equal(t, "gail@example.com", h.me(t, gailMS)["username"])
 	assert.ElementsMatch(t, []string{"google:Google", "microsoft:Microsoft"}, h.identities(t, "/me/oidc-identities", gailMS))
+	// the users list names each member's providers: no request per member
+	code, out = h.do(t, http.MethodGet, "/users", gailMS, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	providers := map[string]any{}
+	for _, u := range out["data"].([]any) {
+		m := u.(map[string]any)
+		providers[m["username"].(string)] = m["oidc_providers"]
+	}
+	assert.Equal(t, []any{"google", "microsoft"}, providers["gail@example.com"])
+	assert.Equal(t, []any{"microsoft"}, providers["mike@example.com"])
 
 	// the same email in another tenant can't take mike over; his own sign-in still works after his email changed
 	microsoft.SignInAs(microsoftUser(tenantFabrikam, "00000000-0000-0000-0000-00000000b002", "mike@example.com"))

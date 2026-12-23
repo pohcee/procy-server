@@ -258,11 +258,11 @@ func TestOIDCStandaloneUnlinkOnDelete(t *testing.T) {
 	require.NotEmpty(t, oidcfake.NewBrowser(t).SignIn(t, f.startURL("")).Get("code"))
 	linked, err := f.srv.apiListener.oidcLogin.store.Linked(ctx, []string{oidcTestUser})
 	require.NoError(t, err)
-	require.True(t, linked[oidcTestUser])
+	require.NotEmpty(t, linked[oidcTestUser])
 	f.srv.apiListener.unlinkStandalone(ctx, oidcTestUser)
 	linked, err = f.srv.apiListener.oidcLogin.store.Linked(ctx, []string{oidcTestUser})
 	require.NoError(t, err)
-	assert.False(t, linked[oidcTestUser])
+	assert.Empty(t, linked[oidcTestUser])
 }
 
 func TestSafeReturnTo(t *testing.T) {

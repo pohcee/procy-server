@@ -39,6 +39,8 @@ type UserPayload struct {
 	SignIn *oidc.Method `json:"sign_in,omitempty"`
 	// OIDCLinked: an OIDC identity is pinned to the account; set with [oidc] enabled.
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
+	// OIDCProviders are the ids of the providers linked to the account; set with several providers in [oidc].
+	OIDCProviders []string `json:"oidc_providers,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 	// AuthProvider is the id of the sign-in provider of an "oidc" session (GET /me only).
@@ -70,11 +72,12 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 	usersToSend := make([]UserPayload, 0, len(usrs))
 	for _, user := range usrs {
 		payload := UserPayload{
-			Username:    user.Username,
-			Groups:      user.Groups,
-			TwoFASendTo: user.TwoFASendTo,
-			SignIn:      details[user.Username].SignIn,
-			OIDCLinked:  details[user.Username].OIDCLinked,
+			Username:      user.Username,
+			Groups:        user.Groups,
+			TwoFASendTo:   user.TwoFASendTo,
+			SignIn:        details[user.Username].SignIn,
+			OIDCLinked:    details[user.Username].OIDCLinked,
+			OIDCProviders: details[user.Username].OIDCProviders,
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired

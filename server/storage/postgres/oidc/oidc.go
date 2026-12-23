@@ -127,17 +127,21 @@ func (s *Store) Resolve(ctx context.Context, id oidc.Identity) (string, error) {
 }
 
 // Linked implements oidc.Store.
-func (s *Store) Linked(ctx context.Context, usernames []string) (map[string]bool, error) {
-	out := map[string]bool{}
+func (s *Store) Linked(ctx context.Context, usernames []string) (map[string][]string, error) {
+	out := map[string][]string{}
 	if len(usernames) == 0 {
 		return out, nil
 	}
-	var linked []string
-	if err := s.db.SelectContext(ctx, &linked, "SELECT DISTINCT username FROM account_identities WHERE username = ANY($1)", usernames); err != nil {
+	var rows []struct {
+		Username string `db:"username"`
+		Group    string `db:"issuer_group"`
+	}
+	if err := s.db.SelectContext(ctx, &rows, `SELECT DISTINCT username, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group
+		FROM account_identities WHERE username = ANY($1) ORDER BY username, issuer_group`, usernames); err != nil {
 		return nil, fmt.Errorf("oidc: identities: %w", err)
 	}
-	for _, u := range linked {
-		out[u] = true
+	for _, r := range rows {
+		out[r.Username] = append(out[r.Username], r.Group)
 	}
 	return out, nil
 }

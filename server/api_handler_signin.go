@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -171,7 +172,7 @@ func (al *APIListener) handlePutMeSignIn(w http.ResponseWriter, req *http.Reques
 			al.jsonError(w, err)
 			return
 		}
-		if !linked[user.Username] {
+		if len(linked[user.Username]) == 0 {
 			al.jsonErrorResponseWithTitle(w, http.StatusConflict, "sign in with "+al.oidcNames()+" once before turning password sign-in off")
 			return
 		}
@@ -303,6 +304,8 @@ func (al *APIListener) handleGetMeOIDCIdentities(w http.ResponseWriter, req *htt
 type signInDetails struct {
 	SignIn     *oidc.Method
 	OIDCLinked *bool
+	// OIDCProviders are the ids of the configured providers linked (with several providers only)
+	OIDCProviders []string
 }
 
 // signInDetailsOf returns the sign-in fields of usernames in the tenant of ctx.
@@ -315,7 +318,7 @@ func (al *APIListener) signInDetailsOf(ctx context.Context, usernames []string) 
 			return nil, err
 		}
 	}
-	var linked map[string]bool
+	var linked map[string][]string
 	if al.oidcLogin != nil {
 		var err error
 		if linked, err = al.oidcLogin.store.Linked(ctx, usernames); err != nil {
@@ -332,8 +335,17 @@ func (al *APIListener) signInDetailsOf(ctx context.Context, usernames []string) 
 			d.SignIn = &m
 		}
 		if linked != nil {
-			l := linked[u]
+			l := len(linked[u]) > 0
 			d.OIDCLinked = &l
+			if len(al.oidcLogin.providers) > 1 {
+				// in the order of the buttons
+				d.OIDCProviders = []string{}
+				for _, p := range al.oidcLogin.providers {
+					if slices.Contains(linked[u], p.Config().IssuerGroup()) {
+						d.OIDCProviders = append(d.OIDCProviders, p.ID())
+					}
+				}
+			}
 		}
 		out[u] = d
 	}

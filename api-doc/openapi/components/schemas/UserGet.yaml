@@ -33,6 +33,14 @@ properties:
     type: boolean
     description: >-
       An OIDC identity is pinned to the account (it signed in through OIDC at least once); with `[oidc]` enabled only.
+  oidc_providers:
+    type: array
+    description: >-
+      The ids of the `[oidc]` providers linked to the login; with several providers configured only (GET /users,
+      GET /me)
+    items:
+      type: string
+    example: [google, microsoft]
   auth_method:
     type: string
     enum:
