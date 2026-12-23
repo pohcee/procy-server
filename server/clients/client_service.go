@@ -111,6 +111,9 @@ type ClientServiceProvider struct {
 	gate AccessGate
 	// portGuard refuses public ports to devices that need approved access requests (nil: none)
 	portGuard PortGuard
+	// connectNoter is told of each device that connected, as it reported itself (access requests record the groups it
+	// matched); nil: none
+	connectNoter func(ctx context.Context, client *clientdata.Client)
 
 	// meter counts the tunnels' bytes (usage metering); nil: off
 	meter *metering.Meter
@@ -480,6 +483,9 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, err
 	}
 	s.recheckPortsAfterSave(ctx, client, clog)
+	if s.connectNoter != nil {
+		s.connectNoter(context.WithoutCancel(ctx), client) // returns at once
+	}
 	if len(skip.retry) > 0 {
 		go s.retryGuarded(client, skip.retry, clog)
 	}

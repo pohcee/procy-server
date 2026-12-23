@@ -15,7 +15,7 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// SQLiteStore keeps agent access in clients.db (standalone servers; migration clients/011). Its clock is this
+// SQLiteStore keeps agent access in clients.db (standalone servers; migration clients/012). Its clock is this
 // process's: a standalone server is one machine. It doesn't close the database.
 type SQLiteStore struct {
 	db  *sqlx.DB

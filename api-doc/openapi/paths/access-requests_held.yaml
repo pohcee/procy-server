@@ -1,0 +1,32 @@
+get:
+  tags:
+    - Access Requests
+  summary: List the devices held in a client group they no longer match
+  description: |-
+    Administrators only. Once a device matched a client group that needs approval, it keeps needing approval under that
+    group after what it reports no longer matches, until an administrator releases it.
+  operationId: AccessHeldList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/AccessHeldDevice.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

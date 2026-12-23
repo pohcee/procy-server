@@ -124,9 +124,11 @@ them a device process starts, serves no tunnels between devices and says so once
 older release, or have them turned off, these tunnels don't work for the devices connected to those nodes. Everything else
 does.
 
-[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's right on
-`device_access_policies(text)`, which the same `rportd migrate` command grants: device processes read through it which
-devices need approval, to refuse public ports to them. Until then, the server refuses to turn access requests on.
+[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's rights on
+`device_access_policies(text)` and `device_access_gating(text, text, text[])`, which the same `rportd migrate` command
+grants: device processes read through them which devices need approval, to refuse public ports to them, and record which
+client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
+requests on.
 
 ### Going back to a release before access requests
 
@@ -136,6 +138,7 @@ of your device role in place of `procy_device`:
 
 ```sql
 REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM procy_device;
+REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM procy_device;
 ```
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start the new release.

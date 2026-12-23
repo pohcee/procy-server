@@ -114,9 +114,10 @@ type Repositories struct {
 	// AgentAccess keeps AI agents, their tokens, the tools published to them and their calls (clients.db or
 	// Postgres). nil: no agent access.
 	AgentAccess agentaccess.Store
-	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_policies) to refuse public
-	// ports to devices that need approved access requests. nil with AccessRequests nil: none refused.
-	AccessPolicies accessrequests.PolicySource
+	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_gating, which also records
+	// the groups a device matches) to refuse public ports to devices that need approved access requests. nil with
+	// AccessRequests nil: none refused.
+	AccessPolicies accessrequests.GatingSource
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

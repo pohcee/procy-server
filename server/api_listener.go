@@ -189,6 +189,8 @@ type APIListener struct {
 	accessRequests *accessrequests.Manager
 	// agentAccess runs AI agents' calls of published tools (Repositories.AgentAccess); nil: none.
 	agentAccess *agentaccess.Service
+	// accessRequestsNow is the access requests' clock (nil: time.Now); tests move it
+	accessRequestsNow func() time.Time
 	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
 	// approvals; nil: one node
 	accessRequestsVersionCheck publicports.NodesChecker

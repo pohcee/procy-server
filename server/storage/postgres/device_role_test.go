@@ -450,7 +450,7 @@ func TestCheckDeviceRoleRefusesMembership(t *testing.T) {
 // A device process of the previous release (whose role check knows DeviceFunctions without the 6-argument
 // heartbeat of migration 1800) still starts: the device role has no SECURITY DEFINER function it doesn't know. The
 // tunnel activity, port use, public ports, doors and access requests grants (migrations 1900, 2010, 2050, 2060, 2110,
-// 2210) are the exception:
+// 2210, 2211) are the exception:
 // a release before them starts only while they aren't given.
 func TestDeviceRoleOfPreviousReleaseStillPasses(t *testing.T) {
 	d := pgtest.New(t)

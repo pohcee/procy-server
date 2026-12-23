@@ -243,12 +243,6 @@ func (b *remoteSessionBackend) may(ctx context.Context, u *users.User, permissio
 	return false, nil
 }
 
-// access returns the user if they may open terminals on the client (the whole device).
-func (b *remoteSessionBackend) access(ctx context.Context, clientID string) (context.Context, *users.User, error) {
-	ctx, u, _, err := b.accessFor(ctx, clientID, clients.Use{Kind: clients.UseDevice})
-	return ctx, u, err
-}
-
 // accessFor returns the user if they may use the client so, and when an approved access request that this relies
 // on ends (zero: none).
 func (b *remoteSessionBackend) accessFor(ctx context.Context, clientID string, use clients.Use) (context.Context, *users.User, time.Time, error) {
@@ -348,12 +342,17 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	if err != nil {
 		return nil, err
 	}
-	if mayVault {
-		if mayVault, err = b.al.mayKeepForDevice(ctx, u, o.ClientID); err != nil {
-			return nil, checkFailed(err)
-		}
+	// an approval of one service lets its holder sign in, and keep nothing for the device: no password, and no host
+	// key, also not one seen the first time (everyone would trust it after)
+	mayKeep, err := b.al.mayKeepForDevice(ctx, u, o.ClientID)
+	if err != nil {
+		return nil, checkFailed(err)
 	}
+	mayVault = mayVault && mayKeep
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
+	if !mayKeep {
+		p.NoNewHostKey = "An approval of one service can't trust it: ask an administrator to connect to the device once first, or ask for access to the whole device."
+	}
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}

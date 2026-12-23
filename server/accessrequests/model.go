@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -233,4 +234,60 @@ func plural(n int, unit string) string {
 		return "1 " + unit
 	}
 	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// Gating is what decides whether devices need approval: the organization's policies, and the groups with a policy
+// each device is a member of (client ID → group IDs, sorted). A device is a member of a group once it has matched it;
+// it stays one, also after what it reports no longer matches, until an administrator releases it or the policy is
+// turned off.
+type Gating struct {
+	Policies []Policy
+	Held     map[string][]string
+}
+
+// Member is a device's membership of a group that needs approval.
+type Member struct {
+	GroupID  string     `json:"group_id" db:"group_id"`
+	ClientID string     `json:"client_id" db:"client_id"`
+	Since    time.Time  `json:"since" db:"since"`
+	LeftAt   *time.Time `json:"left_at" db:"left_at"` // when the server saw it no longer match; nil while it does
+	// ClientAuthID is the device's credential when it became a member; AuthShared, whether another device that isn't
+	// held in the group already used it then. While it wasn't shared, a new client ID that signs in with it is held
+	// too (ViaAuth): it can be the same machine under a new ID.
+	ClientAuthID string `json:"client_auth_id" db:"client_auth_id"`
+	AuthShared   bool   `json:"auth_shared" db:"auth_shared"`
+	ViaAuth      bool   `json:"via_auth" db:"via_auth"`
+	// Released: an administrator let the device go. The row stays, so that its credential doesn't hold it again;
+	// matching the group again makes it a member again.
+	Released bool `json:"-" db:"released"`
+	// What the sweep told about it: the day (YYYY-MM-DD, UTC) of the last mail, and the audit entries of a day.
+	MailedOn   string `json:"-" db:"mailed_on"`
+	AuditDay   string `json:"-" db:"audit_day"`
+	AuditCount int    `json:"-" db:"audit_count"`
+}
+
+// MemberColumns are the columns of a Member, for both stores.
+const MemberColumns = `group_id, client_id, since, left_at, client_auth_id, auth_shared, via_auth, released, mailed_on,
+	audit_day, audit_count`
+
+// heldIn reports whether g holds clientID in groupID.
+func (g Gating) heldIn(clientID, groupID string) bool {
+	for _, id := range g.Held[clientID] {
+		if id == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+// HeldFrom builds Gating.Held from memberships.
+func HeldFrom(members []Member) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range members {
+		out[m.ClientID] = append(out[m.ClientID], m.GroupID)
+	}
+	for _, ids := range out {
+		sort.Strings(ids)
+	}
+	return out
 }

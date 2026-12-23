@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/server/accessrequests/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 func newRepos(t *testing.T) storetest.Repos {
@@ -24,6 +25,10 @@ func newRepos(t *testing.T) storetest.Repos {
 		mu.Lock()
 		defer mu.Unlock()
 		s.shift += dur
+	}, AddClient: func(ctx context.Context, id, authID string) {
+		tid, _ := tenant.FromContext(ctx)
+		_, err := d.Owner.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ($1, $2, $3, '{}')`, string(tid), id, authID)
+		require.NoError(t, err)
 	}}
 }
 

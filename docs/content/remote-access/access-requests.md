@@ -31,18 +31,67 @@ and for how long at most.
 
 Client groups match devices on what the devices report about themselves (name, hostname, OS, tags, addresses) or on their
 client ID. Whole-device access (a shell, commands, an approval for SSH or remote desktop) lets someone change what a device
-reports, for example the tags in its configuration, and so take it out of the group at its next connection. For a group
-that needs approval, **match on client IDs** (or on the client authentication IDs), which only administrators change.
+reports, for example the tags in its configuration. For a group that needs approval, **match on client IDs** (or on the
+client authentication IDs), which only administrators change.
+
+Procy doesn't let such a change take a device out of the group. Once a device has matched a group that needs approval, it
+keeps needing approval under that group's setting, also after what it reports no longer matches, until an administrator
+releases it. This holds across reconnects, server restarts and nodes, for a device that was offline when it changed, and
+for a device that is deleted and comes back with the same client ID. The server records what a device matches when it
+connects, before it opens a public port and every minute, so a device that enters a group and leaves it again between two
+of those checks is held too.
+
+The device's credential (its client authentication ID) holds too. Someone with root on a held device could start the
+client under a new client ID with the same credentials, as a device that matches nothing, and a device reinstalled under
+a new client ID signs in the same way. A device added later with the credential of a device in this group is held until
+an administrator releases it: every client ID that first signs in with that credential after the device became a
+member, from its first check. A credential that other devices already used when the device joined holds nobody: Procy
+can't tell those devices apart. Give each device in a group that needs approval its own credential. **Add device** on
+the website does that: it makes a new credential for each device. A credential is shared when you install with an
+existing one (**Install** on a credential in Client access), use the single `auth =` of the server configuration (see
+[client authentication](/docs/self-hosting/client-authentication/)), or install many devices from a script with one
+credential. The client group editor reminds you when you turn approval on. Several devices held through one credential
+can be released together in the client group editor.
+
+Every minute the server looks for devices that no longer match a group they're held in, or that are held by a credential.
+It records each one in the audit log (`client.access_request` `hold`, at most 10 entries a day per device and group, for a
+device that keeps flipping) and emails the administrators about it: one email per check listing the devices, and each
+device and group at most once a day. Administrators see such devices in
+the client group editor and on the device page ("no longer matches the group, still needs approval"), with **Release**:
+after that the device needs approval under the group only while it matches it. Releasing is recorded as `release`. A
+device that matches the group again needs no release.
+
+What administrators change themselves takes effect at once, without a release, wherever Procy can tell it apart from a
+change by the device:
+
+- **editing the group's rules**: a device that matched the old rules and doesn't match the new ones leaves the group. A
+  device that had already stopped matching the old rules by itself stays held;
+- **tags and labels an administrator changes on the website**: the device leaves the groups it matched before the change
+  and doesn't match after;
+- **turning the setting off, or deleting the group**: every device leaves it. Turning it on again starts with the devices
+  that match then.
+
+Both edits record the devices they release in the audit log as `release`. Anything else that makes a device stop
+matching, such as a new name, hostname, address or tags in its own configuration, counts as a change by the device.
 
 Through Procy itself, someone who isn't an administrator can't change a device's tags or labels so that it leaves a group
 that needs approval: the server refuses the change. The device's ACL, its client authentication, client groups and moving a
 device to another organization are for administrators only.
 
-A group that matches on the connection state still needs approval for its devices while they are offline.
+A group that matches on the connection state still needs approval for its devices while they are offline. Access requests
+don't go by the connection state, so a group whose only rule is the connection state covers every device of the
+organization: the client group editor warns about that.
 
 On a server with several nodes, update every node, and grant the device role its new right with `rportd migrate
 --grant-device-to` (see [Postgres](/docs/self-hosting/postgres/#upgrades)), before turning the setting on: until then the
-server refuses to save it, because a node that can't read it wouldn't check it.
+server refuses to save it, because a node that can't read it wouldn't check it. The server learns that the last node
+updated within about a minute; nodes of an earlier release neither check approvals nor record what devices match.
+
+Device processes serve the devices of every organization, so the device role's right takes the organization as an
+argument: it reads which client groups of an organization need approval and whether a device is held, and records that
+a device matches such a group. It never reads requests or approvals, ends a membership or releases a device. A device
+process taken over could at most make devices of another organization need approval, until an administrator releases
+them.
 
 ## What needs an approval
 
@@ -54,14 +103,19 @@ each of these:
 - commands, scripts and library entries run on the device, and file uploads to it;
 - the device's tunnel settings and other actions on the device;
 - the values kept in the vault for the device (its passwords): a person who isn't an administrator sees, changes or adds
-  them only with an approval of the whole device. Values for no device, and those of other devices, are as before.
+  them only with an approval of the whole device. Values for no device, and those of other devices, are as before. While
+  any client group of the organization needs approval, the values kept for a device that no longer exists are for
+  administrators only, if the device was held in a group or had a request; those of other devices are as before.
 
 People still see the device in their list and its details, so they can ask for access. Nothing else changes for them: an
 approval only opens what their usual rights and client group access already allow; it never adds rights.
 
 An approval of one service lets its holder sign in to that service, also with a password saved for the device, but not
-save a password or accept a host key for the device: that needs an approval of the whole device. An approval for SSH or
-remote desktop is in effect whole-device access, as it gives a shell or a desktop on the device.
+save a password or accept a host key for the device: that needs an approval of the whole device. That includes the first
+host key (or remote desktop certificate) Procy sees for a service: an approval of one service can't trust it, so the
+session stops and says so. Have an administrator connect to the device once first, so Procy knows the key, or ask for the
+whole device. An approval for SSH or remote desktop is in effect whole-device access, as it gives a shell or a desktop on
+the device.
 
 Some things can't check an approval, so they are refused on devices that need one:
 
@@ -88,8 +142,9 @@ email (the `[smtp]` section of the server configuration, see [Email and 2FA mess
 and the request shows on their **Access requests** page.
 
 One open request per device and service at a time, at most 10 waiting for a decision and 30 a day per person. A request
-nobody decides within 24 hours expires. The service's host must be a hostname or an IP address. The email doesn't contain
-the reason: approvers read it in Procy.
+nobody decides within 24 hours expires. The service's host must be a hostname or an IP address. Write a host name with
+characters outside ASCII in its punycode form (`xn--…`), as DNS has it. The email doesn't contain the reason: approvers
+read it in Procy.
 
 ## Approve or deny
 
@@ -110,7 +165,10 @@ An approval ends:
 - **when an approver revokes it, or the requester ends it early**: open sessions close within 30 seconds;
 - **when the person loses access** in other ways, as before;
 - **when the user is deleted or renamed, or the device is deleted or moved to another organization**: their requests are
-  cancelled and approvals ended, so that a new user of the same name, or a device with the same ID, starts with none.
+  cancelled and approvals ended, so that a new user of the same name, or a device with the same ID, starts with none. The
+  server also checks every minute for requests and approvals of devices that no longer exist, for example deleted while
+  a node was down, and ends them: only when the database says the device doesn't exist, on two checks at least a minute
+  apart. A check that fails ends nothing.
 
 If the server can't check an approval at its end time (the database doesn't answer), the session or connection ends: it
 isn't kept open on a check that can't tell.
@@ -126,6 +184,11 @@ Each check reads the group settings of the organization. If the database doesn't
   fails as any failed check does: sessions retry it, a request is answered `503` (`access_request_unknown`), and a public
   tunnel the device's own configuration asks for is skipped and tried again every 30 seconds.
 
+A node that has read nothing yet doesn't know the devices held in a group they no longer match either: while its
+database doesn't answer, such a device, in no client group now, is allowed there. A node reads the settings at its first
+check, so this is only a node that started while its database was away, and then only for a person who could still sign
+in to it.
+
 Every minute the server also checks again what it checked when the setting was turned on (every node on this release, the
 device role granted), and logs a loud error for each organization with the setting on while it isn't so.
 
@@ -134,22 +197,25 @@ device role granted), and logs a loud error for each organization with the setti
 Every step is in the audit log under `client.access_request`: `create`, `approve`, `deny`, `cancel`, `use` (the first time
 an approval is used), `end` (ended early, by time, or with the user or device) and `expire` (a request nobody decided). What
 the server does by itself is recorded under the name `(procy-server)`. Changes to the group setting are recorded as
-`update` and `delete`.
+`update` and `delete`. A device that no longer matches a group it's held in is recorded as `hold`, and its release as
+`release`, both with the ID `member:{group_id}/{client_id}`.
 
 ## API
 
-| Method and path                                      | What it does                                                                                         |
-|------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-| `GET /api/v1/access-requests/policies`               | the client groups that need approval (approvers and who set it: administrators only)                 |
-| `PUT /api/v1/access-requests/policies/{group_id}`    | turn it on or change it (administrators): `closed_public_tunnels`, `doors_into_devices`              |
-| `GET /api/v1/access-requests/doors`                  | tunnels between devices into devices that need approval (administrators)                             |
-| `DELETE /api/v1/access-requests/policies/{group_id}` | turn it off (administrators)                                                                         |
-| `GET /api/v1/access-requests/devices`                | the devices you can see that need approval, and your approval                                        |
-| `GET /api/v1/access-requests?state=pending`          | your requests and those you may decide (`pending`, `active`, `all`)                                  |
-| `POST /api/v1/access-requests`                       | ask: `client_id`, optional `service` (`host`, `port`), `reason`, `minutes`                           |
-| `GET /api/v1/access-requests/{id}`                   | one request                                                                                          |
-| `POST /api/v1/access-requests/{id}/approve`          | approve, signed in: optional `minutes`, `comment`                                                    |
-| `POST /api/v1/access-requests/{id}/deny`             | deny, signed in: optional `comment`                                                                  |
-| `POST /api/v1/access-requests/{id}/end`              | cancel a pending request, or end a running approval early                                            |
+| Method and path                                                    | What it does                                                                            |
+|--------------------------------------------------------------------|-----------------------------------------------------------------------------------------|
+| `GET /api/v1/access-requests/policies`                             | the client groups that need approval (approvers and who set it: administrators only)    |
+| `PUT /api/v1/access-requests/policies/{group_id}`                  | turn it on or change it (administrators): `closed_public_tunnels`, `doors_into_devices` |
+| `GET /api/v1/access-requests/doors`                                | tunnels between devices into devices that need approval (administrators)                |
+| `DELETE /api/v1/access-requests/policies/{group_id}`               | turn it off (administrators)                                                            |
+| `GET /api/v1/access-requests/held`                                 | devices that no longer match a group they're held in (administrators)                   |
+| `POST /api/v1/access-requests/held/{group_id}/{client_id}/release` | release a held device (administrators); `409` while it still matches the group          |
+| `GET /api/v1/access-requests/devices`                              | the devices you can see that need approval, and your approval                           |
+| `GET /api/v1/access-requests?state=pending`                        | your requests and those you may decide (`pending`, `active`, `all`)                     |
+| `POST /api/v1/access-requests`                                     | ask: `client_id`, optional `service` (`host`, `port`), `reason`, `minutes`              |
+| `GET /api/v1/access-requests/{id}`                                 | one request                                                                             |
+| `POST /api/v1/access-requests/{id}/approve`                        | approve, signed in: optional `minutes`, `comment`                                       |
+| `POST /api/v1/access-requests/{id}/deny`                           | deny, signed in: optional `comment`                                                     |
+| `POST /api/v1/access-requests/{id}/end`                            | cancel a pending request, or end a running approval early                               |
 
 A refused action answers `403` with the error code `access_request_required`; too many requests answer `429`.

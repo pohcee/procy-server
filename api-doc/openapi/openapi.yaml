@@ -342,6 +342,10 @@ paths:
     $ref: paths/access-requests_devices.yaml
   /access-requests/doors:
     $ref: paths/access-requests_doors.yaml
+  /access-requests/held:
+    $ref: paths/access-requests_held.yaml
+  /access-requests/held/{group_id}/{client_id}/release:
+    $ref: paths/access-requests_held_{group_id}_{client_id}_release.yaml
   /access-requests/policies:
     $ref: paths/access-requests_policies.yaml
   /access-requests/policies/{group_id}:

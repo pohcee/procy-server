@@ -137,6 +137,9 @@ type Server struct {
 	publicPorts *publicports.ProcessEnforcer
 	// publicPortsWatcher applies the setting's changes of every node (a cluster); nil standalone
 	publicPortsWatcher *publicports.Watcher
+	// accessNoter records the memberships of devices at their connect, off the connect's path; nil without access
+	// requests
+	accessNoter *accessrequests.Noter
 }
 
 type ServerOpts struct {
@@ -711,13 +714,13 @@ func (s *Server) Run(ctx context.Context) error {
 
 // setupPortGuard refuses every public port this process starts to a device that needs approved access requests
 // (accessrequests.PortGuard), reading the policies from repos.AccessRequests, or in a device process
-// repos.AccessPolicies.
+// repos.AccessPolicies, and records at each connect which of those groups the device matches.
 func (s *Server) setupPortGuard(repos *Repositories) {
 	p, ok := s.clientService.(*clients.ClientServiceProvider)
 	if !ok || repos.ClientGroups == nil {
 		return
 	}
-	var src accessrequests.PolicySource
+	var src accessrequests.GatingSource
 	switch {
 	case repos.AccessRequests != nil:
 		src = repos.AccessRequests
@@ -726,7 +729,16 @@ func (s *Server) setupPortGuard(repos *Repositories) {
 	default:
 		return
 	}
-	p.SetPortGuard(accessrequests.NewPortGuard(src, repos.ClientGroups, s.Logger.Fork("access-requests")).Refuse)
+	guard := accessrequests.NewPortGuard(src, repos.ClientGroups, s.Logger.Fork("access-requests"))
+	p.SetPortGuard(guard.Refuse)
+	// a device's memberships of groups that need approval are recorded at its connect, as it reported itself, by a
+	// few workers; the organizations without a policy cost nothing until one is turned on (here, or on any node
+	// through the change feed: watchCluster)
+	s.accessNoter = accessrequests.NewNoter(guard, 0, 0)
+	p.SetConnectNoter(s.accessNoter.Note)
+	if s.apiListener != nil && s.apiListener.accessRequests != nil {
+		s.apiListener.accessRequests.OnPolicyChange(s.accessNoter.PolicyChanged)
+	}
 }
 
 // setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store
@@ -875,6 +887,9 @@ func (s *Server) Close() error {
 		wg.Go(s.peer.Close)
 	}
 	wg.Go(s.apiListener.Close)
+	if s.accessNoter != nil {
+		s.accessNoter.Stop()
+	}
 	if s.config.CaddyEnabled() {
 		wg.Go(s.caddyServer.Close)
 	}

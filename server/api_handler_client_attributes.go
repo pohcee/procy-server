@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/comm"
@@ -77,16 +78,22 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 	// that needs approval when each alone wouldn't
 	attributesMu.Lock()
 	defer attributesMu.Unlock()
+	var (
+		before *clientdata.Client // what client groups matched on before the change
+		groups []*cgroups.ClientGroup
+	)
 	if al.accessRequests != nil {
 		user, err := al.getUserModelForAuth(ctx)
 		if err != nil {
 			al.jsonError(w, err)
 			return
 		}
-		groups, err := al.clientGroupProvider.GetAll(ctx)
-		if err != nil {
+		if groups, err = al.clientGroupProvider.GetAll(ctx); err != nil {
 			al.jsonError(w, err)
 			return
+		}
+		if user.IsAdmin() {
+			before = client.WithAttributes(client.GetAttributes())
 		}
 		if err := al.accessRequests.CheckAttributes(ctx, user, client, groups, attributes); err != nil {
 			al.jsonError(w, err)
@@ -105,6 +112,25 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 	}
 
 	client.SetAttributes(attributes)
+	if al.accessRequests != nil {
+		// an administrator's change takes the device out of the groups it no longer matches; anyone's puts it in
+		// those it now matches (accessrequests/members.go)
+		var err error
+		if before != nil {
+			var released []string
+			released, err = al.accessRequests.AttributesChanged(ctx, before, client, groups)
+			if len(released) > 0 {
+				al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).WithClient(client).
+					WithID("member:/" + client.GetID()).WithRequest(map[string]any{"reason": "attributes_changed",
+					"client_id": client.GetID(), "group_ids": released}).Save()
+			}
+		} else {
+			err = al.accessRequests.NoteMatching(ctx, []*clientdata.Client{client}, groups)
+		}
+		if err != nil {
+			al.Errorf("access requests: recording the client groups of %s: %v", client.GetID(), err)
+		}
+	}
 
 	err = al.clientService.GetRepo().Save(ctx, client)
 	if err != nil {

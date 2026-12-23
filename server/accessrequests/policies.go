@@ -15,57 +15,91 @@ import (
 // ErrPoliciesUnknown: the organization's settings can't be read now, and none were read since this process started.
 var ErrPoliciesUnknown = errors.New("access requests: the organization's settings can't be read")
 
-// PolicyReader reads the policies of the organization of ctx and remembers the last list it read of each. When a
-// read fails it answers with that list, so that a database that is away for a moment changes nothing for anybody: a
-// policy can only change through the same database.
+// PolicyReader reads what decides the use of devices (Gating: the policies of the organization of ctx, and the
+// memberships of the devices asked about) and remembers the last it read of each organization and device. When a read
+// fails it answers with that, so that a database that is away for a moment changes nothing for anybody: a policy can
+// only change through the same database.
 //
-// The rule, for a device, when the policies can't be read now:
-//   - a list was read for the organization since this process started: the device is decided by that list (refused
-//     where it needs approval, as before otherwise);
-//   - nothing was read: a device in no client group can't need approval (a policy belongs to a group) and is used as
-//     before; a device in a group might, and its use fails as a failure to check (ErrPoliciesUnknown): sessions retry,
-//     and a public port the device asked for at its connect is tried again later.
+// The rule, for a device, when they can't be read now:
+//   - the policies were read for the organization since this process started: the device is decided by them and by
+//     its memberships last read here (refused where it needs approval, as before otherwise);
+//   - nothing was read: a device in no client group can't need approval by a group it matches, and is used as before
+//     (a membership this process never read isn't known); a device in a group might, and its use fails as a failure
+//     to check (ErrPoliciesUnknown): sessions retry, and a public port the device asked for at its connect is tried
+//     again later.
 //
 // Group membership counts here without the connection state (inGroup).
 type PolicyReader struct {
-	Source PolicySource
-	Log    *logger.Logger
+	Log *logger.Logger
 
 	mu    sync.Mutex
-	known map[tenant.ID][]Policy
+	known map[tenant.ID]*knownGating
 }
 
-// NewPolicyReader reads from source.
-func NewPolicyReader(source PolicySource, log *logger.Logger) *PolicyReader {
-	return &PolicyReader{Source: source, Log: log, known: map[tenant.ID][]Policy{}}
+type knownGating struct {
+	policies []Policy
+	held     map[string][]string
 }
 
-// Read returns the policies of the organization of ctx, fresh or else the last read; ErrPoliciesUnknown (wrapped)
-// when neither.
-func (r *PolicyReader) Read(ctx context.Context) ([]Policy, error) {
+// NewPolicyReader logs to log.
+func NewPolicyReader(log *logger.Logger) *PolicyReader {
+	return &PolicyReader{Log: log, known: map[tenant.ID]*knownGating{}}
+}
+
+// Read returns fetch's Gating for clientIDs (nil: every device) in the organization of ctx, fresh or else the last
+// read; ErrPoliciesUnknown (wrapped) when neither.
+func (r *PolicyReader) Read(ctx context.Context, clientIDs []string, fetch func() (Gating, error)) (Gating, error) {
 	tid, _ := tenant.FromContext(ctx)
-	list, err := r.Source.Policies(ctx)
+	g, err := fetch()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.known == nil {
-		r.known = map[tenant.ID][]Policy{}
+		r.known = map[tenant.ID]*knownGating{}
 	}
+	k := r.known[tid]
 	if err == nil {
-		r.known[tid] = list
-		return list, nil
+		if g.Held == nil {
+			g.Held = map[string][]string{}
+		}
+		if k == nil {
+			k = &knownGating{held: map[string][]string{}}
+			r.known[tid] = k
+		}
+		k.policies = g.Policies
+		if clientIDs == nil {
+			k.held = make(map[string][]string, len(g.Held))
+		}
+		for _, id := range clientIDs {
+			delete(k.held, id)
+		}
+		for id, groups := range g.Held {
+			k.held[id] = groups
+		}
+		return g, nil
 	}
-	if last, ok := r.known[tid]; ok {
+	if k != nil {
 		if r.Log != nil {
 			r.Log.Errorf("access requests: reading the settings of %q: %v; using those read before", tid, err)
 		}
-		return last, nil
+		out := Gating{Policies: k.policies, Held: map[string][]string{}}
+		if clientIDs == nil {
+			for id, groups := range k.held {
+				out.Held[id] = groups
+			}
+		}
+		for _, id := range clientIDs {
+			if groups, ok := k.held[id]; ok {
+				out.Held[id] = groups
+			}
+		}
+		return out, nil
 	}
-	return nil, fmt.Errorf("%w: %v", ErrPoliciesUnknown, err)
+	return Gating{}, fmt.Errorf("%w: %v", ErrPoliciesUnknown, err)
 }
 
 // needing returns the policies that client needs approval under. With the policies unknown (perr), it is
 // ErrPoliciesUnknown for a device in a client group, and none for a device in none.
-func needing(policies []Policy, perr error, client *clientdata.Client, groups []*cgroups.ClientGroup) ([]Policy, error) {
+func needing(g Gating, perr error, client *clientdata.Client, groups []*cgroups.ClientGroup) ([]Policy, error) {
 	if perr != nil {
 		for _, g := range groups {
 			if inGroup(client, g) {
@@ -74,7 +108,7 @@ func needing(policies []Policy, perr error, client *clientdata.Client, groups []
 		}
 		return nil, nil
 	}
-	return requiring(policies, client, groups), nil
+	return requiring(g, client, groups), nil
 }
 
 // inGroup is client.BelongsTo(g) without the connection state: a group that matches on it mustn't stop requiring
