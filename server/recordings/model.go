@@ -219,6 +219,9 @@ type Store interface {
 	// Interrupt marks the recordings being recorded whose seen_at is more than staleAfter ago by the database's clock
 	// as interrupted, ended at their seen_at.
 	Interrupt(ctx context.Context, staleAfter time.Duration) (int, error)
+	// Reconcile sets the organization's usage to the sum of its recordings' stored bytes, and returns both: they
+	// differ only if something went wrong.
+	Reconcile(ctx context.Context) (before, after int64, err error)
 	// Tenants returns the organizations that may have recordings or settings.
 	Tenants(ctx context.Context) ([]tenant.ID, error)
 }

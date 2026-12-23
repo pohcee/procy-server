@@ -35,6 +35,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 		DefaultRetentionDays: c.DefaultRetentionDays,
 		MinRetentionDays:     c.MinRetentionDays,
 		Disabled:             c.Disabled,
+		Mirror:               repos.RecordingModes,
 		Log:                  al.Logger,
 		Expired: func(ctx context.Context, n int) {
 			e := al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDelete).WithContext(ctx)
@@ -126,8 +127,14 @@ type recordingSettings struct {
 	UsedBytes               int64      `json:"used_bytes"`
 	// Vault is "unlocked", "locked" or "not_set_up": recordings are made and replayed only while it is unlocked.
 	Vault string `json:"vault"`
-	// ServerRecords is false on a server where recording is disabled: it refuses terminals that must be recorded.
+	// ServerRecords is false on a server where recording is disabled, or where its database can't be opened: it
+	// refuses terminals that must be recorded.
 	ServerRecords bool `json:"server_records"`
+	// Problem says why recordings are unavailable on this server (its database can't be opened); empty if they aren't.
+	Problem string `json:"problem,omitempty"`
+	// ModeUnknown: with a Problem, the organization's mode can't be known either; its terminals are refused as if
+	// recording were required.
+	ModeUnknown bool `json:"mode_unknown,omitempty"`
 }
 
 // Vault states of recordingSettings.
@@ -138,14 +145,20 @@ const (
 )
 
 func (al *APIListener) recordingSettings(ctx context.Context, st recordings.Setting) (recordingSettings, error) {
+	problem := al.recordings.Problem()
 	used, err := al.recordings.Used(ctx)
-	if err != nil {
+	if err != nil && problem == nil {
 		return recordingSettings{}, err
 	}
 	l := al.recordings.Limits()
 	out := recordingSettings{Setting: st, MinRetentionDays: al.recordings.MinRetentionDays(),
 		MaxRetentionDays: al.recordings.MaxRetentionDays(), MaxSessionBytes: l.Session, MaxSessionOutputBytes: l.SessionOutput,
 		MaxOrganizationBytes: l.Organization, UsedBytes: used, Vault: al.vaultState(ctx), ServerRecords: !al.recordings.Disabled()}
+	if problem != nil {
+		out.ServerRecords = false
+		out.Problem = "the server can't open the recordings database: nothing is recorded or replayed until an " +
+			"administrator of the server restores it (see the server's log)"
+	}
 	days, until := st.EffectiveRetentionDays(al.recordings.Now())
 	out.EffectiveRetentionDays = days
 	if !until.IsZero() {
@@ -182,9 +195,15 @@ func (al *APIListener) handleGetRecordingSettings(w http.ResponseWriter, req *ht
 		return
 	}
 	st, err := al.recordings.Setting(ctx)
+	unknown := false
+	if err != nil && al.recordings.Problem() != nil {
+		// refused as if required, see recordings.Service.Setting
+		st, err, unknown = recordings.Setting{Mode: recordings.Required, RetentionDays: al.recordings.MaxRetentionDays()}, nil, true
+	}
 	if err == nil {
 		var out recordingSettings
 		if out, err = al.recordingSettings(ctx, st); err == nil {
+			out.ModeUnknown = unknown
 			al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 			return
 		}

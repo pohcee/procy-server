@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -318,4 +320,57 @@ func TestEndUnrecordedTerminalsOfOtherNodes(t *testing.T) {
 	require.NoError(t, err)
 	exit := p.next("", "exit")
 	assert.Equal(t, remotesession.ReasonRecordingRequired, exit["reason"])
+}
+
+// A recordings.db that can't be opened doesn't stop the server: it runs without recordings, and refuses only the
+// terminals of organizations that require recording, by the copy of the modes next to the file, or all of them when
+// that copy can't be read.
+func TestDamagedRecordingsDatabase(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		modes   string // the copy next to recordings.db; "" for none
+		refused bool
+		record  string
+	}{
+		{name: "required", modes: `{"modes":{"default":"required"}}`, refused: true},
+		{name: "on", modes: `{"modes":{"default":"on"}}`, record: remotesession.RecordOn},
+		{name: "never chosen", modes: `{"modes":{}}`},
+		{name: "no copy", refused: true},
+		{name: "damaged copy", modes: `{"mo`, refused: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newRecordingAPI(t, func(config *chconfig.Config) {
+				dir := config.Server.DataDir
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "recordings.db"), []byte(strings.Repeat("not a database ", 500)), 0o600))
+				if c.modes != "" {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "recording-modes.json"), []byte(c.modes), 0o600))
+				}
+			})
+			var st recordingSettings
+			require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "tunnels", http.MethodGet, "/recordings/settings", nil), &st))
+			assert.NotEmpty(t, st.Problem)
+			assert.False(t, st.ServerRecords)
+			assert.False(t, a.al.statusCapabilities().SessionRecording)
+
+			p, err := a.prepare("tunnels", remotesession.Open{})
+			if c.refused {
+				assert.Equal(t, recordings.Required, st.Mode)
+				requireCode(t, remotesession.CodeRecordingUnavailable, err)
+				assert.Contains(t, err.Error(), "can't open its recordings database")
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, c.record, p.Record)
+			}
+			assert.Equal(t, c.modes == "" || c.modes == `{"mo`, st.ModeUnknown)
+
+			code, _ := a.do("root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "off", "retention_days": 30, "confirm": true})
+			assert.Equal(t, http.StatusServiceUnavailable, code, "nothing can be changed")
+			code, _ = a.do("root", http.MethodGet, "/recordings", nil)
+			assert.Equal(t, http.StatusServiceUnavailable, code)
+
+			log, err := os.ReadFile(a.log)
+			require.NoError(t, err)
+			assert.Contains(t, string(log), "RECORDINGS ARE UNAVAILABLE")
+		})
+	}
 }

@@ -42,4 +42,10 @@ properties:
     description: Recordings are made and replayed only while the vault is unlocked.
   server_records:
     type: boolean
-    description: False on a server where recording is disabled; it refuses the terminals of organizations that require it.
+    description: False on a server where recording is disabled, or where its recordings database can't be opened; it refuses the terminals of organizations that require it.
+  problem:
+    type: string
+    description: Set when the server can't open its recordings database. It runs without recordings then; recordings can't be listed, replayed or changed, and the settings can't be changed (503 recordings_unavailable).
+  mode_unknown:
+    type: boolean
+    description: With a problem, the organization's mode can't be known either. Its terminals are refused as if recording were required, and mode says required.

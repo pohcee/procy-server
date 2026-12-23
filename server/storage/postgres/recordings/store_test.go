@@ -68,3 +68,37 @@ func TestRowLevelSecurity(t *testing.T) {
 	require.NoError(t, tx.Get(&n, "SELECT (SELECT count(*) FROM session_recording_chunks) + (SELECT count(*) FROM session_recordings)"))
 	assert.Zero(t, n)
 }
+
+func TestReconcileCorrectsTheCounter(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
+	s := New(d.App)
+	a := repotest.Ctx(repotest.TenantA)
+	now := time.Now().UTC()
+	require.NoError(t, s.Create(a, rec.Recording{ID: "r1", ClientID: "c", Username: "u", Kind: "ssh", StartedAt: now,
+		SeenAt: now, DataKey: "k"}))
+	require.NoError(t, s.Append(a, "r1", rec.Chunk{Seq: 0, Data: []byte("12345")}, rec.Limits{}))
+	want := int64(5 + rec.ChunkOverhead)
+
+	d.Owner.MustExec("UPDATE recording_usage SET stored_bytes = 99999 WHERE tenant_id = 'a'")
+	before, after, err := s.Reconcile(a)
+	require.NoError(t, err)
+	assert.EqualValues(t, 99999, before)
+	assert.Equal(t, want, after)
+	used, err := s.Used(a)
+	require.NoError(t, err)
+	assert.Equal(t, want, used)
+
+	d.Owner.MustExec("DELETE FROM recording_usage")
+	_, after, err = s.Reconcile(a)
+	require.NoError(t, err)
+	assert.Equal(t, want, after, "a missing row is made again")
+	used, err = s.Used(a)
+	require.NoError(t, err)
+	assert.Equal(t, want, used)
+
+	b := repotest.Ctx(repotest.TenantB)
+	before, after, err = s.Reconcile(b)
+	require.NoError(t, err)
+	assert.Zero(t, before)
+	assert.Zero(t, after, "another organization")
+}

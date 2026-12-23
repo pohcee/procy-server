@@ -108,8 +108,11 @@ type Repositories struct {
 	// goes away with either of its devices.
 	Doors doors.Store
 	// Recordings keeps the recordings of terminal sessions and each organization's setting (recordings.db, or Postgres).
-	// nil with [recordings] disabled: nothing is recorded.
+	// A recordings.db that can't be opened is a recordings.UnavailableStore: the server runs without recordings.
 	Recordings recordings.Store
+	// RecordingModes is a copy of each organization's mode next to recordings.db, for when that can't be read. nil
+	// with Postgres.
+	RecordingModes recordings.ModeMirror
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

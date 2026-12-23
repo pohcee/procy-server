@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
@@ -51,18 +52,21 @@ type Options struct {
 	MinRetentionDays int
 	// Disabled: this server records nothing. Organizations that require recording get no terminals here.
 	Disabled bool
-	Log      *logger.Logger
-	Now      func() time.Time
+	// Mirror keeps a copy of the modes for when the store can't be read; nil: none (Postgres).
+	Mirror ModeMirror
+	Log    *logger.Logger
+	Now    func() time.Time
 	// Expired is told how many recordings of the organization of ctx the sweeper deleted; nil: nobody.
 	Expired func(ctx context.Context, n int)
 }
 
 // Service manages settings and recordings. Who asks is the caller's to check.
 type Service struct {
-	store Store
-	vault Vault
-	o     Options
-	log   *logger.Logger
+	store    Store
+	vault    Vault
+	o        Options
+	log      *logger.Logger
+	mirrorMu sync.Mutex
 }
 
 // NewService returns a service that keeps recordings in store, their keys encrypted with v.
@@ -111,11 +115,20 @@ func (s *Service) Disabled() bool { return s.o.Disabled }
 // Now is the service's clock.
 func (s *Service) Now() time.Time { return s.o.Now() }
 
-// Setting returns the organization's setting, or the default one: off.
+// Problem says why the store can't be used, nil if it can.
+func (s *Service) Problem() error {
+	if p, ok := s.store.(Problem); ok {
+		return p.Problem()
+	}
+	return nil
+}
+
+// Setting returns the organization's setting, or the default one: off. When the store can't be read, the mode comes
+// from the mirror; without one that answers, the setting is unknown (an error).
 func (s *Service) Setting(ctx context.Context) (Setting, error) {
 	st, found, err := s.store.Setting(ctx)
 	if err != nil {
-		return Setting{}, err
+		return s.mirrored(ctx, err)
 	}
 	if !found {
 		return Setting{Mode: Off, RetentionDays: s.o.DefaultRetentionDays}, nil
@@ -124,6 +137,88 @@ func (s *Service) Setting(ctx context.Context) (Setting, error) {
 	st.RetentionDays = min(max(st.RetentionDays, s.o.MinRetentionDays), s.o.MaxRetentionDays)
 	st.PreviousRetentionDays = min(st.PreviousRetentionDays, s.o.MaxRetentionDays)
 	return st, nil
+}
+
+// mirrored returns the setting by the mirror, for when the store failed with err.
+func (s *Service) mirrored(ctx context.Context, err error) (Setting, error) {
+	tid, terr := tenant.FromContext(ctx)
+	if s.o.Mirror == nil || terr != nil {
+		return Setting{}, err
+	}
+	modes, merr := s.o.Mirror.Modes()
+	if merr != nil {
+		return Setting{}, fmt.Errorf("%w; and its copy: %w", err, merr)
+	}
+	mode, ok := modes[tid]
+	if !ok {
+		mode = Off
+	}
+	return Setting{Mode: mode, RetentionDays: s.o.DefaultRetentionDays}, nil
+}
+
+// RestoreFromMirror gives each organization in the mirror that has no setting in the store its mode back: a
+// recordings.db that was moved away, or restored from an older backup, doesn't turn Required off. It returns how many
+// it restored.
+func (s *Service) RestoreFromMirror(ctx context.Context) (int, error) {
+	if s.o.Mirror == nil || s.Problem() != nil {
+		return 0, nil
+	}
+	s.mirrorMu.Lock()
+	defer s.mirrorMu.Unlock()
+	return s.restoreLocked(ctx)
+}
+
+func (s *Service) restoreLocked(ctx context.Context) (int, error) {
+	modes, err := s.o.Mirror.Modes()
+	if err != nil {
+		return 0, nil // no copy yet, or one that can't be read: SyncMirror writes it again
+	}
+	n := 0
+	for tid, mode := range modes {
+		tctx := tenant.WithID(ctx, tid)
+		_, found, err := s.store.Setting(tctx)
+		if err != nil {
+			return n, err
+		}
+		if found || mode == Off {
+			continue
+		}
+		st := Setting{Mode: mode, RetentionDays: s.o.DefaultRetentionDays, UpdatedAt: s.o.Now().UTC().Truncate(time.Millisecond),
+			UpdatedBy: "_system"}
+		if err := s.store.PutSetting(tctx, st); err != nil {
+			return n, err
+		}
+		s.log.Infof("%s: recording mode %s restored from the copy next to the recordings", tid, mode)
+		n++
+	}
+	return n, nil
+}
+
+// SyncMirror copies every organization's mode to the mirror, after RestoreFromMirror.
+func (s *Service) SyncMirror(ctx context.Context) error {
+	if s.o.Mirror == nil || s.Problem() != nil {
+		return nil
+	}
+	s.mirrorMu.Lock()
+	defer s.mirrorMu.Unlock()
+	if _, err := s.restoreLocked(ctx); err != nil {
+		return fmt.Errorf("restoring the modes from their copy: %w", err)
+	}
+	tenants, err := s.store.Tenants(ctx)
+	if err != nil {
+		return err
+	}
+	modes := map[tenant.ID]Mode{}
+	for _, tid := range tenants {
+		st, found, err := s.store.Setting(tenant.WithID(ctx, tid))
+		if err != nil {
+			return err
+		}
+		if found {
+			modes[tid] = st.Mode
+		}
+	}
+	return s.o.Mirror.SetModes(modes)
 }
 
 // ErrConfirmationRequired is returned for a change of the setting that turns recording off or shortens the
@@ -183,6 +278,9 @@ func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int
 	if err := s.store.PutSetting(ctx, st); err != nil {
 		return Setting{}, Change{}, err
 	}
+	if err := s.SyncMirror(ctx); err != nil {
+		s.log.Errorf("copying the recording mode next to the recordings: %v", err) // SyncMirror tries again
+	}
 	return st, change, nil
 }
 
@@ -225,6 +323,11 @@ func errDisabled() *Unavailable {
 		"Ask the server's administrator."}
 }
 
+func errNoDatabase() *Unavailable {
+	return &Unavailable{"This organization records terminal sessions, and this server can't open its recordings " +
+		"database. Ask the server's administrator."}
+}
+
 func errCannotRecord() *Unavailable {
 	return &Unavailable{"This organization records terminal sessions, and the session can't be recorded now. " +
 		"Try again later."}
@@ -237,6 +340,9 @@ func (s *Service) Check(ctx context.Context) (Mode, error) {
 	if err != nil {
 		// The setting may say required: nobody gets an unrecorded session for a database that doesn't answer.
 		s.log.Errorf("reading the recording setting: %v", err)
+		if s.Problem() != nil {
+			return Required, errNoDatabase()
+		}
 		return Required, errCannotRecord()
 	}
 	if st.Mode != Required {
@@ -248,6 +354,9 @@ func (s *Service) Check(ctx context.Context) (Mode, error) {
 func (s *Service) canStart(ctx context.Context) error {
 	if s.o.Disabled {
 		return errDisabled()
+	}
+	if s.Problem() != nil {
+		return errNoDatabase()
 	}
 	if s.vault.IsLocked(ctx) {
 		return errVaultLocked()
@@ -476,6 +585,12 @@ func (s *Service) Sweep(ctx context.Context) (deleted int, err error) {
 	var errs []error
 	for _, tid := range tenants {
 		tctx := tenant.WithID(ctx, tid)
+		if before, after, err := s.store.Reconcile(tctx); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
+			continue
+		} else if before != after {
+			s.log.Errorf("%s: the usage of recordings was %d bytes, the recordings hold %d: corrected", tid, before, after)
+		}
 		if _, err := s.store.Interrupt(tctx, StaleAfter); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 			continue
@@ -504,15 +619,28 @@ func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(SweepEvery)
 	defer ticker.Stop()
 	for {
-		if n, err := s.Sweep(ctx); err != nil && ctx.Err() == nil {
-			s.log.Errorf("sweeping recordings: %v", err)
-		} else if n > 0 {
-			s.log.Infof("deleted %d recordings past their retention", n)
+		if p := s.Problem(); p != nil {
+			s.log.Errorf("RECORDINGS ARE UNAVAILABLE: %v. Nothing is recorded or replayed. Terminals of organizations "+
+				"that require recording, by the copy of the settings next to the database, are refused; others go on "+
+				"unrecorded. Restore or remove the file and restart.", p)
+		} else if err := s.SyncMirror(ctx); err != nil && ctx.Err() == nil {
+			s.log.Errorf("copying the recording modes next to the recordings: %v", err)
+		}
+		if s.Problem() == nil {
+			s.sweepAndLog(ctx)
 		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+func (s *Service) sweepAndLog(ctx context.Context) {
+	if n, err := s.Sweep(ctx); err != nil && ctx.Err() == nil {
+		s.log.Errorf("sweeping recordings: %v", err)
+	} else if n > 0 {
+		s.log.Infof("deleted %d recordings past their retention", n)
 	}
 }

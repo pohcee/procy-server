@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -291,4 +292,21 @@ func TestTunnelActivityDatabase(t *testing.T) {
 	assert.Nil(t, repos.TunnelActivityWriter)
 	assert.Nil(t, repos.PortUseWriter)
 	assert.NoFileExists(t, filepath.Join(off.Server.DataDir, "tunnel_activity.db"))
+}
+
+// A damaged recordings.db stops neither "rportd migrate" nor the server; the other databases are migrated and opened.
+func TestDamagedRecordingsDatabaseDoesntStopTheServer(t *testing.T) {
+	config := storageTestConfig(t)
+	path := filepath.Join(config.Server.DataDir, "recordings.db")
+	require.NoError(t, os.WriteFile(path, []byte("not a database, not a database, not a database"), 0o600))
+
+	require.NoError(t, MigrateSQLite(config, testLog))
+	requireMigrated(t, filepath.Join(config.Server.DataDir, "clients.db"), "clients")
+
+	repos, err := openTestRepositories(t, config, nil, false)
+	require.NoError(t, err)
+	_, ok := repos.Recordings.(recordings.UnavailableStore)
+	assert.True(t, ok, "%T", repos.Recordings)
+	assert.NotNil(t, repos.RecordingModes)
+	assert.NotNil(t, repos.Clients)
 }

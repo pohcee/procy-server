@@ -133,6 +133,31 @@ Deleting a recording, by hand or by retention, deletes its chunks and its key. A
 they took in `recordings.db` right away. Postgres frees it at its next vacuum, which runs on its own. Backups of the
 database keep a recording until those backups expire.
 
+The server counts what each organization stores as recordings are written and deleted, and checks the count against
+the recordings themselves every hour; a difference is corrected and logged.
+
+### A damaged recordings.db
+
+A standalone server whose `recordings.db` can't be opened still starts, because it also gives remote access. It runs
+without recordings then: nothing is recorded or replayed, the settings can't be changed, its log says
+`RECORDINGS ARE UNAVAILABLE` with the reason, and the organization's recording settings show the problem.
+
+Terminals are refused only where recording must not be skipped. The server keeps a copy of each organization's mode
+next to the database, `recording-modes.json`, written whenever a setting changes and every hour. With the database
+unreadable:
+
+| The copy says | Terminals |
+|---|---|
+| Required | refused |
+| On | open, not recorded, with a notice |
+| Off, or the organization isn't in it | open, as before |
+| nothing: the copy is missing or damaged | refused, as the mode can't be known |
+
+A missing copy means "off" only when `recordings.db` didn't exist either: no organization ever chose a mode. To recover,
+restore `recordings.db` from a backup, or move it away to start with no recordings, and restart the server. Each
+organization that has no setting in the database then gets its mode back from the copy, with the default retention:
+neither a new database nor an older backup turns **Required** off.
+
 ## Server settings
 
 Self-hosted servers can change the limits in `rportd.conf`:

@@ -421,9 +421,31 @@ func (s *SQLiteStore) Interrupt(ctx context.Context, staleAfter time.Duration) (
 	return int(n), err
 }
 
+func (s *SQLiteStore) Reconcile(ctx context.Context) (before, after int64, err error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = s.inTx(ctx, func(tx *sqlx.Tx) error {
+		if err := tx.GetContext(ctx, &before, "SELECT coalesce(sum(stored_bytes), 0) FROM recording_usage WHERE tenant_id = ?", tid); err != nil {
+			return err
+		}
+		if err := tx.GetContext(ctx, &after, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = ?", tid); err != nil {
+			return err
+		}
+		if before == after {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO recording_usage (tenant_id, stored_bytes) VALUES (?, ?)
+			ON CONFLICT (tenant_id) DO UPDATE SET stored_bytes = excluded.stored_bytes`, tid, after)
+		return err
+	})
+	return before, after, err
+}
+
 func (s *SQLiteStore) Tenants(ctx context.Context) ([]tenant.ID, error) {
 	var ids []tenant.ID
 	err := s.db.SelectContext(ctx, &ids, `SELECT tenant_id FROM recording_settings UNION SELECT tenant_id FROM session_recordings
-		ORDER BY 1`)
+		UNION SELECT tenant_id FROM recording_usage ORDER BY 1`)
 	return ids, err
 }

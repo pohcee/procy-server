@@ -162,8 +162,14 @@ func MigrateSQLite(config *chconfig.Config, l *logger.Logger) error {
 	if err != nil {
 		return err
 	}
+	recordingsFile := newSQLiteFileSet(config).recordings.path
 	for _, f := range files {
 		if err := migrateSQLiteFile(f, l); err != nil {
+			if f.path == recordingsFile {
+				// the server starts without it, see openRecordings
+				l.Errorf("%v: the server will run without recordings", err)
+				continue
+			}
 			return err
 		}
 	}
@@ -413,9 +419,7 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
-	if err := st.openRecordings(set.recordings, &r, open); err != nil {
-		return nil, nil, err
-	}
+	st.openRecordings(set.recordings, &r, open, l)
 
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
 	err = st.openTunnelActivity(config, set.tunnelActivity, &r, open)
@@ -487,19 +491,36 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 	return store.Init(ctx, tenant.Default, mode)
 }
 
+// recordingModesFile is the copy of each organization's recording mode next to recordings.db.
+const recordingModesFile = "recording-modes.json"
+
 // openRecordings opens recordings.db (f) with open into r's recordings, unless r has a store. Also when recording is
 // disabled: the settings say which organizations require recording, and so get no terminals here.
-func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
+//
+// A recordings.db that can't be opened doesn't stop the server, which also gives remote access: it runs without
+// recordings then (recordings.UnavailableStore), and the copy of the modes next to the file says which organizations
+// require recording; only their terminals are refused. Without that copy the modes are unknown, unless recordings.db
+// didn't exist either: then no organization ever chose one.
+func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error), l *logger.Logger) {
 	if r.Recordings != nil {
-		return nil
+		return
+	}
+	existed, err := fileExists(f.path)
+	if err != nil {
+		existed = true
+	}
+	if r.RecordingModes == nil {
+		r.RecordingModes = recordings.NewFileMirror(filepath.Join(filepath.Dir(f.path), recordingModesFile), !existed)
 	}
 	db, err := open(f)
 	if err != nil {
-		return err
+		l.Errorf("RECORDINGS ARE UNAVAILABLE: %v. The server runs without them: nothing is recorded or replayed, and "+
+			"terminals of organizations that require recording are refused. Restore or move away %s and restart.", err, f.path)
+		r.Recordings = recordings.NewUnavailableStore(err)
+		return
 	}
 	r.Recordings = recordings.NewSQLiteStore(db)
 	s.shutdown = append(s.shutdown, db.Close)
-	return nil
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off

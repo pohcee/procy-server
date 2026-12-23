@@ -322,6 +322,29 @@ func (s *Store) Interrupt(ctx context.Context, staleAfter time.Duration) (n int,
 	return n, err
 }
 
+// Reconcile locks the organization's usage row first: an Append that is under way waits for it and adds its chunk
+// after, one that committed is in the sum.
+func (s *Store) Reconcile(ctx context.Context) (before, after int64, err error) {
+	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO recording_usage (tenant_id, stored_bytes) VALUES ($1, 0)
+			ON CONFLICT (tenant_id) DO NOTHING`, string(tid)); err != nil {
+			return err
+		}
+		if err := tx.GetContext(ctx, &before, "SELECT stored_bytes FROM recording_usage WHERE tenant_id = $1 FOR UPDATE", string(tid)); err != nil {
+			return err
+		}
+		if err := tx.GetContext(ctx, &after, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = $1", string(tid)); err != nil {
+			return err
+		}
+		if before == after {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE recording_usage SET stored_bytes = $2 WHERE tenant_id = $1", string(tid), after)
+		return err
+	})
+	return before, after, err
+}
+
 // Tenants returns every organization: whether one has recordings can only be seen inside it.
 func (s *Store) Tenants(ctx context.Context) ([]tenant.ID, error) {
 	var ids []tenant.ID
