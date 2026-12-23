@@ -88,6 +88,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	// also where this server doesn't record, or can't: the settings say so (server_records, problem), an administrator
 	// can still change them, and recordings made before are replayed
 	c.SessionRecording = al.recordings != nil
+	c.RecordedTerminalAccess = al.accessRequests != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}

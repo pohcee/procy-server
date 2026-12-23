@@ -21,6 +21,31 @@ type Repos struct {
 	Advance   func(d time.Duration)
 	AddClient func(ctx context.Context, id, clientAuthID string)
 	Exec      func(q string, args ...any) // on the database, as its owner (SQLite placeholders)
+	// ReleaseOne runs what a server of release 1 (0.35.0) runs on the same database; nil: not checked.
+	ReleaseOne *ReleaseOne
+}
+
+// ReleaseOne is the statements of the store of release 1 (0.35.0), copied as they were, which know no kinds: a node of
+// that release in a mixed cluster, or after going back, runs them on the rows this release writes.
+type ReleaseOne struct {
+	// Running returns the scope columns of the approvals of username it reads as running.
+	Running func(ctx context.Context, username string) ([]ReleaseOneScope, error)
+	// Approve approves a pending request as release 1 does, for 60 minutes.
+	Approve func(ctx context.Context, id, by string) error
+}
+
+// ReleaseOneScope is what release 1 reads as the scope of a request.
+type ReleaseOneScope struct {
+	ServiceHost string `db:"service_host"`
+	ServicePort int    `db:"service_port"`
+}
+
+// Covers is the check of release 1 (accessrequests.Request.Covers of 0.35.0): a service port 0 is the whole device.
+func (r ReleaseOneScope) Covers(service *ar.Service) bool {
+	if r.ServicePort == 0 {
+		return true
+	}
+	return service != nil && (ar.Service{Host: r.ServiceHost, Port: r.ServicePort}).Matches(service.Host, service.Port)
 }
 
 var n int
@@ -122,12 +147,12 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		rp := newRepos(t)
 		s := rp.Store
 		r := create(t, s, a, "c1", "vendor")
-		_, err := s.Approve(a, r.ID, "vendor", 30, "", ar.PendingFor)
+		_, err := s.Approve(a, r.ID, "vendor", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrConflict, "nobody approves their own request")
-		_, err = s.Approve(b, r.ID, "admin", 30, "", ar.PendingFor)
+		_, err = s.Approve(b, r.ID, "admin", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrNotFound, "not through another organization")
 
-		got, err := s.Approve(a, r.ID, "admin", 30, "ok", ar.PendingFor)
+		got, err := s.Approve(a, r.ID, "admin", 30, "ok", ar.PendingFor, "")
 		require.NoError(t, err)
 		assert.Equal(t, ar.StateApproved, got.State)
 		assert.Equal(t, "admin", got.DecidedBy)
@@ -135,7 +160,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NotNil(t, got.StartsAt)
 		require.NotNil(t, got.EndsAt)
 		assert.Equal(t, 30*time.Minute, got.EndsAt.Sub(*got.StartsAt))
-		_, err = s.Approve(a, r.ID, "admin", 30, "", ar.PendingFor)
+		_, err = s.Approve(a, r.ID, "admin", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrConflict, "once")
 		_, err = s.Deny(a, r.ID, "admin", "")
 		assert.ErrorIs(t, err, ar.ErrConflict, "decided")
@@ -180,7 +205,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("EndEarly", func(t *testing.T) {
 		s := newRepos(t).Store
 		r := create(t, s, a, "c1", "vendor")
-		_, err := s.Approve(a, r.ID, "admin", 60, "", ar.PendingFor)
+		_, err := s.Approve(a, r.ID, "admin", 60, "", ar.PendingFor, "")
 		require.NoError(t, err)
 		_, err = s.End(b, r.ID, "admin", ar.EndRevoked)
 		assert.ErrorIs(t, err, ar.ErrNotFound)
@@ -210,7 +235,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		got, err = s.Cancel(a, r.ID, "vendor")
 		require.NoError(t, err)
 		assert.Equal(t, ar.StateCancelled, got.State)
-		_, err = s.Approve(a, r.ID, "admin", 30, "", ar.PendingFor)
+		_, err = s.Approve(a, r.ID, "admin", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrConflict, "a request the requester took back")
 		_, err = s.Cancel(a, r.ID, "vendor")
 		assert.ErrorIs(t, err, ar.ErrConflict)
@@ -222,7 +247,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		r := create(t, s, a, "c1", "vendor")
 		late := create(t, s, a, "c1", "vendor")
 		rp.Advance(ar.PendingFor + time.Second)
-		_, err := s.Approve(a, late.ID, "admin", 30, "", ar.PendingFor)
+		_, err := s.Approve(a, late.ID, "admin", 30, "", ar.PendingFor, "")
 		assert.ErrorIs(t, err, ar.ErrConflict, "waited too long")
 
 		expired, ended, err := s.Sweep(a, ar.PendingFor)
@@ -249,7 +274,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 			id      string
 			minutes int
 		}{{a, timed.ID, 10}, {a, early.ID, 60}, {a, running.ID, 60}, {b, ofB.ID, 10}} {
-			_, err := s.Approve(x.ctx, x.id, "admin", x.minutes, "", ar.PendingFor)
+			_, err := s.Approve(x.ctx, x.id, "admin", x.minutes, "", ar.PendingFor, "")
 			require.NoError(t, err)
 		}
 		_, err := s.End(a, early.ID, "vendor", ar.EndEnded)
@@ -503,6 +528,120 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.False(t, ok)
 		_, err = r.Store.DeviceExists(context.Background(), "c1")
 		assert.Error(t, err, "no organization")
+	})
+
+	t.Run("Kinds", func(t *testing.T) {
+		s := newRepos(t).Store
+		rec := newRequest("c1", "sam", &ar.Service{Host: "10.0.0.7", Port: 22})
+		rec.Kind = ar.KindRecordedTerminal
+		require.NoError(t, s.Create(a, rec))
+		dev := newRequest("c1", "sam", nil)
+		require.NoError(t, s.Create(a, dev))
+		assert.Equal(t, ar.KindDevice, dev.Kind, "the default")
+		got, err := s.Get(a, rec.ID)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, got.Kind)
+		assert.Equal(t, &ar.Service{Host: "10.0.0.7", Port: 22}, got.Service, "its own scope")
+
+		_, err = s.Approve(a, rec.ID, "alex", 30, "", ar.PendingFor, ar.KindDevice)
+		assert.ErrorIs(t, err, ar.ErrWider, "never wider")
+		got, err = s.Approve(a, rec.ID, "alex", 30, "", ar.PendingFor, "")
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, got.Kind)
+
+		svc := newRequest("c2", "sam", &ar.Service{Host: "127.0.0.1", Port: 22})
+		require.NoError(t, s.Create(a, svc))
+		got, err = s.Approve(a, svc.ID, "alex", 30, "", ar.PendingFor, ar.KindRecordedTerminal)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, got.Kind, "narrowed")
+		assert.Equal(t, &ar.Service{Host: "127.0.0.1", Port: 22}, got.Service, "with the service asked for")
+
+		running, err := s.Running(a, "sam", "")
+		require.NoError(t, err)
+		kinds := map[string]string{}
+		for _, g := range running {
+			kinds[g.ID] = g.Kind
+		}
+		assert.Equal(t, map[string]string{rec.ID: ar.KindRecordedTerminal, svc.ID: ar.KindRecordedTerminal}, kinds)
+		list, err := s.List(a, ar.Filter{RequestedBy: "sam"})
+		require.NoError(t, err)
+		assert.Len(t, list, 3)
+
+		p, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
+		require.NoError(t, err)
+		assert.True(t, p.RecordedTerminalOnly)
+		policies, err := s.Policies(a)
+		require.NoError(t, err)
+		require.Len(t, policies, 1)
+		assert.True(t, policies[0].RecordedTerminalOnly)
+		g, err := s.Gating(a, []string{"c1"})
+		require.NoError(t, err)
+		require.Len(t, g.Policies, 1)
+		assert.True(t, g.Policies[0].RecordedTerminalOnly)
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+		require.NoError(t, err)
+		policies, err = s.Policies(a)
+		require.NoError(t, err)
+		assert.False(t, policies[0].RecordedTerminalOnly, "turned off again")
+	})
+
+	t.Run("ReleaseOneLetsNothingThrough", func(t *testing.T) {
+		rp := newRepos(t)
+		if rp.ReleaseOne == nil {
+			t.Skip("no statements of release 1 for this store")
+		}
+		s, old := rp.Store, rp.ReleaseOne
+		// asked as a recorded terminal: a node of release 1 approves it
+		asked := newRequest("c1", "sam", nil)
+		asked.Kind = ar.KindRecordedTerminal
+		require.NoError(t, s.Create(a, asked))
+		require.NoError(t, old.Approve(a, asked.ID, "alex"))
+		got, err := s.Get(a, asked.ID)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, got.Kind, "still recorded only for this release")
+		assert.Nil(t, got.Service)
+		// asked as the device, narrowed by this release
+		narrowed := newRequest("c1", "sam", nil)
+		require.NoError(t, s.Create(a, narrowed))
+		_, err = s.Approve(a, narrowed.ID, "alex", 60, "", ar.PendingFor, ar.KindRecordedTerminal)
+		require.NoError(t, err)
+		// and one of one SSH server
+		one := newRequest("c1", "sam", &ar.Service{Host: "127.0.0.1", Port: 22})
+		one.Kind = ar.KindRecordedTerminal
+		require.NoError(t, s.Create(a, one))
+		_, err = s.Approve(a, one.ID, "alex", 60, "", ar.PendingFor, "")
+		require.NoError(t, err)
+
+		scopes, err := old.Running(a, "sam")
+		require.NoError(t, err)
+		require.Len(t, scopes, 3, "release 1 reads them as running approvals ...")
+		for _, sc := range scopes {
+			for _, use := range []*ar.Service{nil, {Host: "127.0.0.1", Port: 22}, {Host: "localhost", Port: 3389},
+				{Host: "", Port: 0}, {Host: "10.0.0.7", Port: 443}} {
+				assert.False(t, sc.Covers(use), "... that cover nothing: %+v for %+v", sc, use)
+			}
+		}
+
+		running, err := s.Running(a, "sam", "c1")
+		require.NoError(t, err)
+		assert.Len(t, running, 3)
+		for _, g := range running {
+			assert.Equal(t, ar.KindRecordedTerminal, g.Kind)
+		}
+
+		// a device approval is what it was for release 1
+		dev := newRequest("c1", "sam", nil)
+		require.NoError(t, s.Create(a, dev))
+		require.NoError(t, old.Approve(a, dev.ID, "alex"))
+		scopes, err = old.Running(a, "sam")
+		require.NoError(t, err)
+		covering := 0
+		for _, sc := range scopes {
+			if sc.Covers(nil) {
+				covering++
+			}
+		}
+		assert.Equal(t, 1, covering)
 	})
 
 	t.Run("MarkUsedOnce", func(t *testing.T) {

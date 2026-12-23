@@ -80,14 +80,15 @@ func (s *Store) PutSetting(ctx context.Context, st rec.Setting) error {
 }
 
 const columns = `id, session_id, client_id, client_name, username, login, kind, host, port, cols, rows, started_at,
-	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal`
+	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal,
+	access_request_id`
 
 func (s *Store) Create(ctx context.Context, r rec.Recording) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+columns+`)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, now(), $14, $15, $16, 0, 0, 0, 0, $17, NULL)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, now(), $14, $15, $16, 0, 0, 0, 0, $17, NULL, $18)`,
 			string(tid), r.ID, r.SessionID, r.ClientID, r.ClientName, r.Username, r.Login, r.Kind, r.Host, r.Port, r.Cols,
-			r.Rows, r.StartedAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey)
+			r.Rows, r.StartedAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID)
 		return err
 	})
 }
@@ -198,6 +199,9 @@ func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, c
 		}
 		if f.Username != "" {
 			add("username = $%d", f.Username)
+		}
+		if f.AccessRequestID != "" {
+			add("access_request_id = $%d", f.AccessRequestID)
 		}
 		if !f.Since.IsZero() {
 			add("started_at >= $%d", f.Since)

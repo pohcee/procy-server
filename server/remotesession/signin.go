@@ -77,6 +77,9 @@ func (f *flow) run() (*session, error) {
 	if plan == nil {
 		return nil, errors.New("there is no plan")
 	}
+	if plan.RecordedOnly && f.open.Kind != KindSSH {
+		return nil, errRecordedOnly("it doesn't allow this kind of session.")
+	}
 	f.plan = plan
 	f.target = plan.Target
 	if f.target.Host == "" {
@@ -834,7 +837,9 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 			f.made, opened = s, true
 			break
 		}
-		s.files = sessionfiles.New(ctx, s.client, s.movedFiles, s.crash)
+		if !s.info.RecordedOnly { // the files panel isn't recorded
+			s.files = sessionfiles.New(ctx, s.client, s.movedFiles, s.crash)
+		}
 		if !s.whenEnded(cancel) { // something has panicked
 			return nil, a.prompted, errInternal()
 		}
@@ -859,6 +864,7 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 	info := Info{
 		SessionID: randomText(sessionIDBytes), ClientID: f.open.ClientID, Kind: KindSSH, Target: f.target,
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
+		RecordedOnly: f.plan.RecordedOnly, AccessRequestID: f.plan.AccessRequestID,
 	}
 	if si.Key != nil {
 		info.KeyID, info.KeyName, info.KeyFingerprint = si.Key.ID, si.Key.Name, ssh.FingerprintSHA256(si.Key.Public)
@@ -892,6 +898,9 @@ const ReasonNotStarted = "not_started"
 // can't start stops the session; another one only adds to the notice.
 func (f *flow) record(s *session, at size) error {
 	mode := f.plan.Record
+	if f.plan.RecordedOnly {
+		mode = RecordRequired // whatever the organization's mode
+	}
 	if mode != RecordOn && mode != RecordRequired {
 		return nil
 	}

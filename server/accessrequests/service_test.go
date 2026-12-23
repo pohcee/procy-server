@@ -153,7 +153,7 @@ func newHarness(t *testing.T, on bool) *harness {
 func (h *harness) manager(now func() time.Time) *ar.Manager {
 	return ar.New(ar.Options{Store: h.store, Clients: h.clients,
 		Groups: fakeGroups{group("site", "c1", "c2"), group("office", "c3")},
-		Users:  fakeUsers{admin, vendor, approver, member, noMail}, Notify: h.mail, Audit: h.audit,
+		Users:  fakeUsers{admin, vendor, approver, member, noMail, sam}, Notify: h.mail, Audit: h.audit,
 		LinkBase: func(context.Context) string { return "https://procy.example" }, Now: now})
 }
 
@@ -466,7 +466,7 @@ func TestDevices(t *testing.T) {
 // conflictingStore decides every request elsewhere first: its Approve and Deny find it decided.
 type conflictingStore struct{ ar.Store }
 
-func (conflictingStore) Approve(context.Context, string, string, int, string, time.Duration) (*ar.Request, error) {
+func (conflictingStore) Approve(context.Context, string, string, int, string, time.Duration, string) (*ar.Request, error) {
 	return nil, ar.ErrConflict
 }
 

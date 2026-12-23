@@ -32,9 +32,10 @@ type Store interface {
 	Get(ctx context.Context, id string) (*Request, error)
 	List(ctx context.Context, f Filter) ([]Request, error)
 
-	// Approve approves a pending request that hasn't waited longer than pendingFor, from now for minutes.
-	// ErrConflict when it isn't pending (any more).
-	Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration) (*Request, error)
+	// Approve approves a pending request that hasn't waited longer than pendingFor, from now for minutes. kind "" keeps
+	// the kind asked for; KindRecordedTerminal narrows a device request to it (its service is kept). ErrConflict when
+	// it isn't pending (any more); ErrWider for a kind that isn't narrower than the one asked for.
+	Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration, kind string) (*Request, error)
 	// Deny denies a pending request. ErrConflict when it isn't pending.
 	Deny(ctx context.Context, id, by, comment string) (*Request, error)
 	// Cancel withdraws a pending request. ErrConflict when it isn't pending.

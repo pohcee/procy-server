@@ -297,7 +297,8 @@ func badRecordingQuery(name string) error {
 // handleListRecordings handles GET /recordings?client_id=&username=&since=&until=&limit=&offset=.
 func (al *APIListener) handleListRecordings(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	f := recordings.Filter{ClientID: q.Get("client_id"), Username: q.Get("username")}
+	f := recordings.Filter{ClientID: q.Get("client_id"), Username: q.Get("username"),
+		AccessRequestID: q.Get("access_request_id")}
 	for name, into := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
 		if v := q.Get(name); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
@@ -615,6 +616,7 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 	r, err := b.al.recordings.Start(ctx, recordings.Start{
 		SessionID: s.SessionID, ClientID: s.ClientID, ClientName: name, Username: b.owner.Username, Login: s.Username,
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Cols: cols, Rows: rows, Required: required,
+		AccessRequestID: s.AccessRequestID,
 	})
 	var unavailable *recordings.Unavailable
 	if errors.As(err, &unavailable) {
@@ -624,7 +626,7 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 		return nil, err
 	}
 	b.audit(auditlog.ApplicationClientRecording, auditlog.ActionStart, s.ClientID).WithID(r.ID()).
-		WithRequest(map[string]any{"session_id": s.SessionID, "required": required}).Save()
+		WithRequest(map[string]any{"session_id": s.SessionID, "required": required, "access_request_id": s.AccessRequestID}).Save()
 	return sessionRecorder{r}, nil
 }
 

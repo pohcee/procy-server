@@ -75,6 +75,9 @@ type Capabilities struct {
 	// SessionRecording: the recordings API is here (/api/v1/recordings). Whether this server records, or can now, is in
 	// GET /recordings/settings (server_records, problem). Reported only when true.
 	SessionRecording bool `json:"session_recording,omitempty"`
+	// RecordedTerminalAccess: access requests have kinds, and an approval may be for a recorded terminal in the browser
+	// only (kind recorded_terminal, policies' recorded_terminal_only). Reported only when true.
+	RecordedTerminalAccess bool `json:"recorded_terminal_access,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

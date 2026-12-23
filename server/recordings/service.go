@@ -446,29 +446,32 @@ type Unavailable struct{ Message string }
 
 func (u *Unavailable) Error() string { return u.Message }
 
-func errVaultLocked() *Unavailable {
-	return &Unavailable{"This organization records terminal sessions, and the session can't be recorded while the " +
-		"vault is locked. An administrator must unlock the vault."}
+// Why a session must be recorded, for the messages of Unavailable.
+const (
+	whyOrganization = "This organization records terminal sessions"
+	whyApproval     = "Your approval is for a recorded terminal only"
+)
+
+func errVaultLocked(why string) *Unavailable {
+	return &Unavailable{why + ", and the session can't be recorded while the vault is locked. An administrator must " +
+		"unlock the vault."}
 }
 
-func errFull() *Unavailable {
-	return &Unavailable{"This organization records terminal sessions, and its recordings have used all the storage " +
-		"they may. An administrator must delete recordings or shorten how long they are kept."}
+func errFull(why string) *Unavailable {
+	return &Unavailable{why + ", and the organization's recordings have used all the storage they may. An " +
+		"administrator must delete recordings or shorten how long they are kept."}
 }
 
-func errDisabled() *Unavailable {
-	return &Unavailable{"This organization records terminal sessions, and this server doesn't record them. " +
-		"Ask the server's administrator."}
+func errDisabled(why string) *Unavailable {
+	return &Unavailable{why + ", and this server doesn't record terminal sessions. Ask the server's administrator."}
 }
 
-func errNoDatabase() *Unavailable {
-	return &Unavailable{"This organization records terminal sessions, and this server can't open its recordings " +
-		"database. Ask the server's administrator."}
+func errNoDatabase(why string) *Unavailable {
+	return &Unavailable{why + ", and this server can't open its recordings database. Ask the server's administrator."}
 }
 
-func errCannotRecord() *Unavailable {
-	return &Unavailable{"This organization records terminal sessions, and the session can't be recorded now. " +
-		"Try again later."}
+func errCannotRecord(why string) *Unavailable {
+	return &Unavailable{why + ", and the session can't be recorded now. Try again later."}
 }
 
 // Check returns how a new session of the organization is recorded. For Required it returns an *Unavailable if
@@ -479,33 +482,39 @@ func (s *Service) Check(ctx context.Context) (Mode, error) {
 		// The setting may say required: nobody gets an unrecorded session for a database that doesn't answer.
 		s.log.Errorf("reading the recording setting: %v", err)
 		if s.Problem() != nil {
-			return Required, errNoDatabase()
+			return Required, errNoDatabase(whyOrganization)
 		}
-		return Required, errCannotRecord()
+		return Required, errCannotRecord(whyOrganization)
 	}
 	if st.Mode != Required {
 		return st.Mode, nil
 	}
-	return Required, s.canStart(ctx)
+	return Required, s.canStart(ctx, whyOrganization)
 }
 
-func (s *Service) canStart(ctx context.Context) error {
+// CheckApproval returns an *Unavailable if a recording that an approval of a recorded terminal requires can't start
+// now, whatever the organization's mode, so that nobody signs in for nothing.
+func (s *Service) CheckApproval(ctx context.Context) error {
+	return s.canStart(ctx, whyApproval)
+}
+
+func (s *Service) canStart(ctx context.Context, why string) error {
 	if s.o.Disabled {
-		return errDisabled()
+		return errDisabled(why)
 	}
 	if s.Problem() != nil {
-		return errNoDatabase()
+		return errNoDatabase(why)
 	}
 	if s.vault.IsLocked(ctx) {
-		return errVaultLocked()
+		return errVaultLocked(why)
 	}
 	used, err := s.store.Used(ctx)
 	if err != nil {
 		s.log.Errorf("reading what recordings use: %v", err)
-		return errCannotRecord()
+		return errCannotRecord(why)
 	}
 	if used+maxSealed+ChunkOverhead > s.o.Limits.Organization { // not even one more chunk would fit
-		return errFull()
+		return errFull(why)
 	}
 	return nil
 }
@@ -523,6 +532,8 @@ type Start struct {
 	Cols       int
 	Rows       int
 	Required   bool
+	// AccessRequestID is the approval of a recorded terminal that the session runs under (it requires the recording).
+	AccessRequestID string
 }
 
 // Start begins a recording. It returns an *Unavailable, or another error, if it can't.
@@ -531,14 +542,18 @@ func (s *Service) Start(ctx context.Context, st Start) (*Recorder, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.canStart(ctx); err != nil {
+	why := whyOrganization
+	if st.AccessRequestID != "" {
+		why = whyApproval
+	}
+	if err := s.canStart(ctx, why); err != nil {
 		return nil, err
 	}
 	key := newDataKey()
 	wrapped, err := s.vault.Encrypt(ctx, key)
 	if err != nil {
 		if s.vault.IsLocked(ctx) {
-			return nil, errVaultLocked()
+			return nil, errVaultLocked(why)
 		}
 		return nil, err
 	}
@@ -547,7 +562,7 @@ func (s *Service) Start(ctx context.Context, st Start) (*Recorder, error) {
 		ID: newID(), SessionID: st.SessionID, ClientID: st.ClientID, ClientName: st.ClientName, Username: st.Username,
 		Login: st.Login, Kind: st.Kind, Host: st.Host, Port: st.Port, Cols: st.Cols, Rows: st.Rows,
 		StartedAt: now.UTC().Truncate(time.Millisecond), SeenAt: now.UTC(), State: StateRecording, Required: st.Required,
-		DataKey: wrapped,
+		DataKey: wrapped, AccessRequestID: st.AccessRequestID,
 	}
 	if err := s.store.Create(ctx, rec); err != nil {
 		return nil, err

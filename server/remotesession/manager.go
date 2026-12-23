@@ -104,6 +104,11 @@ type Plan struct {
 	RequireNLA   bool // of a sign-in that the person types
 	// Record is RecordOn or RecordRequired for a terminal that is to be recorded; "" for none.
 	Record string
+	// RecordedOnly: the person may use this terminal only because of an approval of a recorded terminal
+	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, and is checked
+	// with RecordedAuthorizer. Only for terminals (KindSSH).
+	RecordedOnly    bool
+	AccessRequestID string
 }
 
 // How a terminal is recorded (Plan.Record).
@@ -151,6 +156,9 @@ type Info struct {
 	KeyFingerprint  string
 	StartedAt       time.Time
 	Drive           *DriveInfo // nil for other kinds
+	// RecordedOnly and AccessRequestID are the plan's (Plan.RecordedOnly).
+	RecordedOnly    bool
+	AccessRequestID string
 }
 
 // Backend is one websocket's view of the server: its user, with the permissions of the sign-in that
@@ -212,6 +220,18 @@ type Backend interface {
 // are checked again at that end.
 type TargetAuthorizer interface {
 	AuthorizeTarget(ctx context.Context, clientID string, t Target) (time.Time, error)
+}
+
+// RecordedAuthorizer authorizes a session that runs only because of an approval of a recorded terminal
+// (Info.RecordedOnly), and says when that access ends. Such a session is never asked about with Authorize or
+// AuthorizeTarget: a Backend without this method ends it.
+type RecordedAuthorizer interface {
+	AuthorizeRecorded(ctx context.Context, clientID string, t Target) (time.Time, error)
+}
+
+// errRecordedOnly refuses what a terminal that runs only because of an approval of a recorded terminal can't do.
+func errRecordedOnly(what string) *Error {
+	return &Error{Code: CodeAccessRequestRequired, Message: "Your approval is for a recorded terminal only: " + what}
 }
 
 // Options of a Manager. A value that is zero or less means the default.

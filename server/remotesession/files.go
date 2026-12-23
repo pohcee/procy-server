@@ -21,6 +21,10 @@ var ErrNoSession = &sessionfiles.Error{Status: http.StatusNotFound, Code: CodeSe
 
 var errAccessLost = &sessionfiles.Error{Status: http.StatusForbidden, Message: "You don't have access to this device anymore."}
 
+// errFilesRecordedOnly: a terminal of an approval of a recorded terminal has no files panel (it isn't recorded).
+var errFilesRecordedOnly = &sessionfiles.Error{Status: http.StatusForbidden, Code: CodeAccessRequestRequired,
+	Message: "Your approval is for a recorded terminal only: its files can't be opened."}
+
 // FilesAccess are the files of a session for one request. Done must be called at its end.
 type FilesAccess struct {
 	*sessionfiles.Files
@@ -52,6 +56,13 @@ func (m *Manager) FilesForTicket(ctx context.Context, sessionID string) (*FilesA
 func (m *Manager) files(ctx context.Context, sessionID string, may func(*session) bool) (*FilesAccess, error) {
 	m.mu.Lock()
 	s := m.sessions[sessionID]
+	if s != nil && !m.closed && s.info.RecordedOnly {
+		m.mu.Unlock()
+		if _, ok := s.backendIf(may); ok { // its owner learns why; anybody else that there is no such session
+			return nil, errFilesRecordedOnly
+		}
+		return nil, ErrNoSession
+	}
 	if s == nil || m.closed || s.files == nil { // the last one is a desktop
 		m.mu.Unlock()
 		return nil, ErrNoSession
