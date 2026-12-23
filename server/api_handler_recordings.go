@@ -44,8 +44,19 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 			}
 			e.WithResponse(map[string]any{"reason": "retention", "count": n}).Save()
 		},
+		Restored: func(ctx context.Context, from, to recordings.Mode) {
+			e := al.auditLog.Entry(auditlog.ApplicationOrganizationRecordings, auditlog.ActionUpdate).WithContext(ctx)
+			if e != nil {
+				e.Username = "_system"
+			}
+			e.WithResponse(map[string]any{"reason": "restored_from_copy", "mode_before": from, "mode": to}).Save()
+		},
 	})
 	al.views = &recentViews{seen: map[viewKey]time.Time{}}
+	// before any route exists: a recordings.db that was replaced gets its modes back before the first terminal
+	if err := al.recordings.SyncMirror(ctx); err != nil {
+		al.Errorf("COPYING THE RECORDING MODES next to the recordings failed: %v", err)
+	}
 	go al.recordings.Run(ctx)
 	go al.endUnrecordedTerminals(ctx, endUnrecordedEvery)
 }
@@ -56,6 +67,7 @@ var endUnrecordedEvery = 10 * time.Second
 // endUnrecordedTerminals ends, on this server, the terminals that an administrator ended on any server for not being
 // recorded (POST /recordings/unrecorded/end), until ctx ends.
 func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Duration) {
+	failed := map[tenant.ID]string{}
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -66,17 +78,23 @@ func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Du
 		}
 		seen := map[tenant.ID]bool{}
 		for _, t := range al.remoteSessions.Terminals("") {
-			if t.Recorded || seen[t.Owner.Tenant] {
+			tid := t.Owner.Tenant
+			if t.Recorded || seen[tid] {
 				continue
 			}
-			seen[t.Owner.Tenant] = true
-			st, err := al.recordings.Setting(tenant.WithID(ctx, t.Owner.Tenant))
+			seen[tid] = true
+			before, err := al.recordings.EndUnrecordedBefore(tenant.WithID(ctx, tid))
 			if err != nil {
-				al.Errorf("reading the recording setting of %s: %v", t.Owner.Tenant, err)
+				// once per error, not every round
+				if msg := err.Error(); failed[tid] != msg {
+					failed[tid] = msg
+					al.Errorf("reading the recording setting of %s: %v", tid, err)
+				}
 				continue
 			}
-			if !st.EndUnrecordedBefore.IsZero() {
-				al.remoteSessions.EndUnrecorded(t.Owner.Tenant, st.EndUnrecordedBefore)
+			delete(failed, tid)
+			if !before.IsZero() {
+				al.remoteSessions.EndUnrecorded(tid, before)
 			}
 		}
 	}
@@ -135,6 +153,10 @@ type recordingSettings struct {
 	// ModeUnknown: with a Problem, the organization's mode can't be known either; its terminals are refused as if
 	// recording were required.
 	ModeUnknown bool `json:"mode_unknown,omitempty"`
+	// ModeCopyProblem: the copy of the modes next to the recordings database couldn't be written (it is tried again
+	// every minute). Recording works; if the database were lost now, an older copy would decide which terminals are
+	// refused. Empty when the copy is up to date, or there is none (Postgres).
+	ModeCopyProblem string `json:"mode_copy_problem,omitempty"`
 }
 
 // Vault states of recordingSettings.
@@ -154,6 +176,10 @@ func (al *APIListener) recordingSettings(ctx context.Context, st recordings.Sett
 	out := recordingSettings{Setting: st, MinRetentionDays: al.recordings.MinRetentionDays(),
 		MaxRetentionDays: al.recordings.MaxRetentionDays(), MaxSessionBytes: l.Session, MaxSessionOutputBytes: l.SessionOutput,
 		MaxOrganizationBytes: l.Organization, UsedBytes: used, Vault: al.vaultState(ctx), ServerRecords: !al.recordings.Disabled()}
+	if al.recordings.MirrorProblem() != nil {
+		out.ModeCopyProblem = "the server can't write the copy of the recording modes next to its recordings database " +
+			"(see the server's log); it tries again every minute"
+	}
 	if problem != nil {
 		out.ServerRecords = false
 		out.Problem = "the server can't open the recordings database: nothing is recorded or replayed until an " +

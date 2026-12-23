@@ -58,6 +58,9 @@ type Options struct {
 	Now    func() time.Time
 	// Expired is told how many recordings of the organization of ctx the sweeper deleted; nil: nobody.
 	Expired func(ctx context.Context, n int)
+	// Restored is told that the organization of ctx got its mode back from the mirror (from what the store said;
+	// "" when it had no setting); nil: nobody.
+	Restored func(ctx context.Context, from, to Mode)
 }
 
 // Service manages settings and recordings. Who asks is the caller's to check.
@@ -67,6 +70,16 @@ type Service struct {
 	o        Options
 	log      *logger.Logger
 	mirrorMu sync.Mutex
+	// mirrorErr is why the last write of the mirror failed; nil when it is up to date.
+	mirrorErr error
+	// modes caches each organization's mode and end_unrecorded_before for EndUnrecordedBefore.
+	modesMu sync.Mutex
+	modes   map[tenant.ID]cachedMode
+}
+
+type cachedMode struct {
+	mode Mode
+	read time.Time
 }
 
 // NewService returns a service that keeps recordings in store, their keys encrypted with v.
@@ -94,10 +107,13 @@ func NewService(store Store, v Vault, o Options) *Service {
 	if o.Expired == nil {
 		o.Expired = func(context.Context, int) {}
 	}
+	if o.Restored == nil {
+		o.Restored = func(context.Context, Mode, Mode) {}
+	}
 	if o.Log == nil {
 		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError)
 	}
-	return &Service{store: store, vault: v, o: o, log: o.Log.Fork("recordings")}
+	return &Service{store: store, vault: v, o: o, log: o.Log.Fork("recordings"), modes: map[tenant.ID]cachedMode{}}
 }
 
 // Limits returns the limits on stored bytes.
@@ -149,76 +165,140 @@ func (s *Service) mirrored(ctx context.Context, err error) (Setting, error) {
 	if merr != nil {
 		return Setting{}, fmt.Errorf("%w; and its copy: %w", err, merr)
 	}
-	mode, ok := modes[tid]
+	c, ok := modes[tid]
 	if !ok {
-		mode = Off
+		c.Mode = Off
 	}
-	return Setting{Mode: mode, RetentionDays: s.o.DefaultRetentionDays}, nil
+	return Setting{Mode: c.Mode, RetentionDays: s.o.DefaultRetentionDays}, nil
 }
 
-// RestoreFromMirror gives each organization in the mirror that has no setting in the store its mode back: a
-// recordings.db that was moved away, or restored from an older backup, doesn't turn Required off. It returns how many
-// it restored.
-func (s *Service) RestoreFromMirror(ctx context.Context) (int, error) {
-	if s.o.Mirror == nil || s.Problem() != nil {
-		return 0, nil
+// strictness orders the modes: Required is the strictest.
+func strictness(m Mode) int {
+	switch m {
+	case Required:
+		return 2
+	case On:
+		return 1
 	}
-	s.mirrorMu.Lock()
-	defer s.mirrorMu.Unlock()
-	return s.restoreLocked(ctx)
+	return 0
 }
 
-func (s *Service) restoreLocked(ctx context.Context) (int, error) {
-	modes, err := s.o.Mirror.Modes()
-	if err != nil {
-		return 0, nil // no copy yet, or one that can't be read: SyncMirror writes it again
-	}
-	n := 0
-	for tid, mode := range modes {
-		tctx := tenant.WithID(ctx, tid)
-		_, found, err := s.store.Setting(tctx)
-		if err != nil {
-			return n, err
-		}
-		if found || mode == Off {
-			continue
-		}
-		st := Setting{Mode: mode, RetentionDays: s.o.DefaultRetentionDays, UpdatedAt: s.o.Now().UTC().Truncate(time.Millisecond),
-			UpdatedBy: "_system"}
-		if err := s.store.PutSetting(tctx, st); err != nil {
-			return n, err
-		}
-		s.log.Infof("%s: recording mode %s restored from the copy next to the recordings", tid, mode)
-		n++
-	}
-	return n, nil
-}
-
-// SyncMirror copies every organization's mode to the mirror, after RestoreFromMirror.
+// SyncMirror makes the store and the mirror agree, then writes the mirror. For each organization the newer of the two
+// wins, by the time its mode was chosen; on a tie, or without a time, the stricter mode wins. So a recordings.db that
+// was moved away, or restored from an older backup, doesn't turn Required off, and a change an administrator made after
+// the backup isn't undone either. A mode the mirror gives back is logged loudly and told to Options.Restored.
+//
+// A clock that went back can't make a weaker mode win: PutSetting never gives a setting a time before the one it
+// replaces, in the store or in the mirror.
 func (s *Service) SyncMirror(ctx context.Context) error {
 	if s.o.Mirror == nil || s.Problem() != nil {
 		return nil
 	}
 	s.mirrorMu.Lock()
 	defer s.mirrorMu.Unlock()
-	if _, err := s.restoreLocked(ctx); err != nil {
-		return fmt.Errorf("restoring the modes from their copy: %w", err)
+	err := s.syncLocked(ctx)
+	s.mirrorErr = err
+	return err
+}
+
+func (s *Service) syncLocked(ctx context.Context) error {
+	copies, err := s.o.Mirror.Modes()
+	if err != nil {
+		copies = nil // none yet, or one that can't be read: the store's modes are written again
 	}
 	tenants, err := s.store.Tenants(ctx)
 	if err != nil {
 		return err
 	}
-	modes := map[tenant.ID]Mode{}
+	all := map[tenant.ID]bool{}
 	for _, tid := range tenants {
-		st, found, err := s.store.Setting(tenant.WithID(ctx, tid))
+		all[tid] = true
+	}
+	for tid := range copies {
+		all[tid] = true
+	}
+	out := map[tenant.ID]ModeCopy{}
+	for tid := range all {
+		tctx := tenant.WithID(ctx, tid)
+		st, found, err := s.store.Setting(tctx)
 		if err != nil {
 			return err
 		}
+		c, inCopy := copies[tid]
+		if inCopy && copyWins(c, st, found) {
+			from := Mode("")
+			restored := Setting{Mode: c.Mode, RetentionDays: s.o.DefaultRetentionDays, UpdatedAt: c.ChangedAt, UpdatedBy: "_system"}
+			if found {
+				from = st.Mode
+				restored = st
+				restored.Mode, restored.UpdatedAt, restored.UpdatedBy = c.Mode, c.ChangedAt, "_system"
+			}
+			if restored.UpdatedAt.IsZero() {
+				restored.UpdatedAt = s.o.Now().UTC().Truncate(time.Millisecond)
+				if found && !restored.UpdatedAt.After(st.UpdatedAt) {
+					restored.UpdatedAt = st.UpdatedAt.Add(time.Millisecond)
+				}
+			}
+			if err := s.store.PutSetting(tctx, restored); err != nil {
+				return err
+			}
+			s.forget(tid)
+			if from == "" {
+				s.log.Errorf("%s: RECORDING MODE RESTORED: the recordings database has no setting for this organization; "+
+					"it is %s again, by the copy next to it (chosen %s)", tid, c.Mode, describeTime(c.ChangedAt))
+			} else {
+				s.log.Errorf("%s: RECORDING MODE RESTORED: the recordings database said %s (chosen %s), the copy next to it "+
+					"%s (chosen %s): it is %s again", tid, from, describeTime(st.UpdatedAt), c.Mode, describeTime(c.ChangedAt), c.Mode)
+			}
+			s.o.Restored(tctx, from, c.Mode)
+			st, found = restored, true
+		}
 		if found {
-			modes[tid] = st.Mode
+			out[tid] = ModeCopy{Mode: st.Mode, ChangedAt: st.UpdatedAt}
 		}
 	}
-	return s.o.Mirror.SetModes(modes)
+	return s.o.Mirror.SetModes(out)
+}
+
+func describeTime(t time.Time) string {
+	if t.IsZero() {
+		return "at an unknown time"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// copyWins is true if the mirror's c is to replace the store's st (found: the store has one).
+func copyWins(c ModeCopy, st Setting, found bool) bool {
+	if !found {
+		return c.Mode != Off // no setting is off already
+	}
+	if c.Mode == st.Mode {
+		return false
+	}
+	if c.ChangedAt.IsZero() || st.UpdatedAt.IsZero() || c.ChangedAt.Equal(st.UpdatedAt) {
+		return strictness(c.Mode) > strictness(st.Mode)
+	}
+	return c.ChangedAt.After(st.UpdatedAt)
+}
+
+// MirrorProblem says why the copy of the modes is out of date (its last write failed), nil when it isn't.
+func (s *Service) MirrorProblem() error {
+	s.mirrorMu.Lock()
+	defer s.mirrorMu.Unlock()
+	return s.mirrorErr
+}
+
+// mirrorTime is when the mirror says the organization of ctx chose its mode; zero when it doesn't say.
+func (s *Service) mirrorTime(ctx context.Context) time.Time {
+	tid, err := tenant.FromContext(ctx)
+	if s.o.Mirror == nil || err != nil {
+		return time.Time{}
+	}
+	copies, err := s.o.Mirror.Modes()
+	if err != nil {
+		return time.Time{}
+	}
+	return copies[tid].ChangedAt
 }
 
 // ErrConfirmationRequired is returned for a change of the setting that turns recording off or shortens the
@@ -267,7 +347,13 @@ func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int
 	if (change.TurnedOff || change.Shortened) && !confirmed {
 		return Setting{}, Change{}, ErrConfirmationRequired
 	}
-	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: now, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore}
+	// never before the setting it replaces, here or in the mirror: a clock that went back must not make an older
+	// setting look newer (see SyncMirror)
+	at := now
+	if floor := laterOf(before.UpdatedAt, s.mirrorTime(ctx)); !at.After(floor) {
+		at = floor.Add(time.Millisecond)
+	}
+	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: at, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore}
 	switch {
 	case change.Shortened:
 		st.PreviousRetentionDays, st.RetentionChangedAt = kept, now
@@ -278,6 +364,7 @@ func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int
 	if err := s.store.PutSetting(ctx, st); err != nil {
 		return Setting{}, Change{}, err
 	}
+	s.forgetCtx(ctx)
 	if err := s.SyncMirror(ctx); err != nil {
 		s.log.Errorf("copying the recording mode next to the recordings: %v", err) // SyncMirror tries again
 	}
@@ -300,7 +387,58 @@ func (s *Service) EndUnrecorded(ctx context.Context) (time.Time, error) {
 			Message: "the organization doesn't require recording: no terminal is ended for not being recorded"}
 	}
 	st.EndUnrecordedBefore = s.o.Now().UTC().Truncate(time.Millisecond)
+	s.forgetCtx(ctx)
 	return st.EndUnrecordedBefore, s.store.PutSetting(ctx, st)
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// ModeCacheFor is how long EndUnrecordedBefore keeps the mode of an organization that doesn't require recording.
+const ModeCacheFor = time.Minute
+
+// EndUnrecordedBefore returns the organization's Setting.EndUnrecordedBefore. Only an organization that requires
+// recording has one that matters; for the others it reads the setting at most once per ModeCacheFor, as nothing is
+// ended there until recording is made required (on this server at once, on others within ModeCacheFor).
+func (s *Service) EndUnrecordedBefore(ctx context.Context) (time.Time, error) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	now := s.o.Now()
+	s.modesMu.Lock()
+	c, ok := s.modes[tid]
+	s.modesMu.Unlock()
+	if ok && c.mode != Required && now.Sub(c.read) < ModeCacheFor && now.Sub(c.read) >= 0 {
+		return time.Time{}, nil
+	}
+	st, err := s.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	s.modesMu.Lock()
+	s.modes[tid] = cachedMode{mode: st.Mode, read: now}
+	s.modesMu.Unlock()
+	if st.Mode != Required {
+		return time.Time{}, nil
+	}
+	return st.EndUnrecordedBefore, nil
+}
+
+func (s *Service) forget(tid tenant.ID) {
+	s.modesMu.Lock()
+	delete(s.modes, tid)
+	s.modesMu.Unlock()
+}
+
+func (s *Service) forgetCtx(ctx context.Context) {
+	if tid, err := tenant.FromContext(ctx); err == nil {
+		s.forget(tid)
+	}
 }
 
 // Unavailable is returned when a session that must be recorded can't be. Message is for the person.
@@ -420,6 +558,7 @@ func (s *Service) Start(ctx context.Context, st Start) (*Recorder, error) {
 	}
 	if st.Cols > 0 && st.Rows > 0 {
 		_ = r.Resize(st.Cols, st.Rows)
+		r.resizedAt = time.Time{} // the first size the page sends, fitting its window, is recorded at once
 	}
 	go r.loop()
 	return r, nil
@@ -614,23 +753,38 @@ func (s *Service) Sweep(ctx context.Context) (deleted int, err error) {
 	return deleted, errors.Join(errs...)
 }
 
-// Run sweeps now and every SweepEvery until ctx ends.
+// MirrorRetryEvery is how often a copy of the modes whose write failed is written again.
+var MirrorRetryEvery = time.Minute
+
+// Run sweeps now and every SweepEvery until ctx ends, and keeps the copy of the modes up to date: every SweepEvery, and
+// every MirrorRetryEvery while its last write failed.
 func (s *Service) Run(ctx context.Context) {
+	retry := MirrorRetryEvery
 	ticker := time.NewTicker(SweepEvery)
 	defer ticker.Stop()
+	retries := time.NewTicker(retry)
+	defer retries.Stop()
+	sweep := true
 	for {
 		if p := s.Problem(); p != nil {
-			s.log.Errorf("RECORDINGS ARE UNAVAILABLE: %v. Nothing is recorded or replayed. Terminals of organizations "+
-				"that require recording, by the copy of the settings next to the database, are refused; others go on "+
-				"unrecorded. Restore or remove the file and restart.", p)
-		} else if err := s.SyncMirror(ctx); err != nil && ctx.Err() == nil {
-			s.log.Errorf("copying the recording modes next to the recordings: %v", err)
+			if sweep {
+				s.log.Errorf("RECORDINGS ARE UNAVAILABLE: %v. Nothing is recorded or replayed. Terminals of organizations "+
+					"that require recording, by the copy of the settings next to the database, are refused; others go on "+
+					"unrecorded. Restore or remove the file and restart.", p)
+			}
+		} else if sweep || s.MirrorProblem() != nil {
+			if err := s.SyncMirror(ctx); err != nil && ctx.Err() == nil {
+				s.log.Errorf("COPYING THE RECORDING MODES next to the recordings failed, trying again in %v: %v", retry, err)
+			}
 		}
-		if s.Problem() == nil {
+		if sweep && s.Problem() == nil {
 			s.sweepAndLog(ctx)
 		}
 		select {
 		case <-ticker.C:
+			sweep = true
+		case <-retries.C:
+			sweep = false
 		case <-ctx.Done():
 			return
 		}

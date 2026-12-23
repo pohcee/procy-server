@@ -3,6 +3,8 @@ package recordings_test
 import (
 	"bytes"
 	"crypto/rand"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -83,6 +85,44 @@ func TestResizesCoalesce(t *testing.T) {
 	assert.Equal(t, [2]int{90, 20}, [2]int{events[2].Cols, events[2].Rows})
 }
 
+// A hostile page can't make replay crawl: sizes are recorded at most once a second, and the last one always is.
+func TestResizesAtMostOncePerSecond(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+	e := newEnv(t, recordings.Options{Now: clock})
+	r := e.start(false) // 80x24
+	for i := range 1000 {
+		require.NoError(t, r.Output([]byte("x")))
+		require.NoError(t, r.Resize(100+i%50, 30))
+		advance(10 * time.Millisecond)
+	}
+	require.NoError(t, r.Output([]byte("y")))
+	require.NoError(t, r.Resize(132, 43))
+	r.Close("exited")
+	var sizes [][2]int
+	var out []byte
+	for _, ev := range e.replay(r.ID()) {
+		if ev.Output != nil {
+			out = append(out, ev.Output...)
+		} else {
+			sizes = append(sizes, [2]int{ev.Cols, ev.Rows})
+		}
+	}
+	assert.LessOrEqual(t, len(sizes), 1+1+10+1, "the start, the first change, one a second for 10 s, the last")
+	assert.Equal(t, [2]int{132, 43}, sizes[len(sizes)-1], "the last size is recorded")
+	assert.Equal(t, strings.Repeat("x", 1000)+"y", string(out), "all output")
+}
+
 // Many small events make more chunks, and pages of a bounded number of events.
 func TestManyEventsArePagedInBounds(t *testing.T) {
 	e := newEnv(t, recordings.Options{})
@@ -97,7 +137,7 @@ func TestManyEventsArePagedInBounds(t *testing.T) {
 	r.Close("exited")
 	rec, err := e.svc.Get(e.ctx, r.ID())
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, rec.Chunks, 200000/recordings.MaxChunkEvents)
+	assert.GreaterOrEqual(t, rec.Chunks, 100000/recordings.MaxChunkEvents)
 
 	var got []byte
 	from := 0

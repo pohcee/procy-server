@@ -23,6 +23,9 @@ const (
 	// closeTimeout bounds Close, which a stopping server waits for.
 	closeTimeout = 4 * time.Second
 	tick         = time.Second
+	// ResizeEvery is the least time between two sizes recorded with output between them; the last size is always
+	// recorded, at most this late. A page that resizes all the time can't make a replay crawl.
+	ResizeEvery = time.Second
 )
 
 // Recorder records one session. Its methods may be called from several goroutines; Output and Resize keep the order
@@ -56,12 +59,15 @@ type Recorder struct {
 	chunkEvents int
 	lastResize  int // where the last event of buf starts if it is a size, -1 if not
 	cols, rows  int // the last size recorded
-	output      int64
-	seq         int
-	writing     chan struct{} // closed when the chunk under way is stored; nil if none
-	stored      time.Time     // the last chunk or touch
-	closed      bool
-	closeOnce   sync.Once
+	resizedAt   time.Time
+	// pendingCols, pendingRows: a size that came too soon after the last one, recorded later; 0 if none
+	pendingCols, pendingRows int
+	output                   int64
+	seq                      int
+	writing                  chan struct{} // closed when the chunk under way is stored; nil if none
+	stored                   time.Time     // the last chunk or touch
+	closed                   bool
+	closeOnce                sync.Once
 
 	// What is stored, for the seal: written by the chunk under way, read after it (see waitLocked).
 	chain        []byte
@@ -125,6 +131,7 @@ func (r *Recorder) Output(p []byte) error {
 		p, full = p[:max(limit-r.output, 0)], true
 	}
 	r.output += int64(len(p))
+	r.pendingLocked(false)
 	t := r.ms()
 	for len(p) > 0 {
 		room := BlockBytes - maxEvent - len(r.buf)
@@ -159,10 +166,33 @@ func (r *Recorder) Resize(cols, rows int) error {
 	if err := r.usable(); err != nil {
 		return err
 	}
+	r.pendingCols, r.pendingRows = 0, 0
 	if cols == r.cols && rows == r.rows {
 		return nil
 	}
+	if r.lastResize < 0 && !r.resizedAt.IsZero() && r.now().Sub(r.resizedAt) < ResizeEvery {
+		r.pendingCols, r.pendingRows = cols, rows // recorded by the next output, tick or Close after ResizeEvery
+		return nil
+	}
+	r.recordSizeLocked(cols, rows)
+	return r.Err()
+}
+
+// pendingLocked records the size that waits, once ResizeEvery has gone by since the last one (or now, with all). r.mu
+// is held.
+func (r *Recorder) pendingLocked(all bool) {
+	if r.pendingCols == 0 || (!all && r.now().Sub(r.resizedAt) < ResizeEvery) {
+		return
+	}
+	cols, rows := r.pendingCols, r.pendingRows
+	r.pendingCols, r.pendingRows = 0, 0
+	r.recordSizeLocked(cols, rows)
+}
+
+// recordSizeLocked adds a size event, in place of a size with no output after it. r.mu is held.
+func (r *Recorder) recordSizeLocked(cols, rows int) {
 	r.cols, r.rows = cols, rows
+	r.resizedAt = r.now()
 	if r.lastResize >= 0 {
 		r.buf = r.buf[:r.lastResize]
 		r.bufEvents--
@@ -173,7 +203,6 @@ func (r *Recorder) Resize(cols, rows int) error {
 	t := r.ms()
 	r.lastResize = len(r.buf)
 	r.add(t, func(b []byte) []byte { return appendResize(b, t, cols, rows) })
-	return r.Err()
 }
 
 // usable is nil if events may be added. r.mu is held.
@@ -315,6 +344,9 @@ func (r *Recorder) loop() {
 			return
 		}
 		r.mu.Lock()
+		if r.Err() == nil {
+			r.pendingLocked(false)
+		}
 		now := r.now()
 		since := r.since()
 		switch {
@@ -349,6 +381,9 @@ func (r *Recorder) Close(reason string) {
 			<-r.loopDone
 			r.mu.Lock()
 			defer r.mu.Unlock()
+			if r.Err() == nil {
+				r.pendingLocked(true)
+			}
 			r.closed = true
 			r.flushLocked()
 			r.waitLocked()

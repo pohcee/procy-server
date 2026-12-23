@@ -56,7 +56,11 @@ log as such. A shortened retention deletes nothing for 7 days: until then, recor
 mistake, or a change made to get rid of a recording, can be noticed and undone.
 
 People see it before and during a session: the terminal says "This session will be recorded" while it connects, and its
-bar shows **Recorded** for as long as the recording runs. Each change of the setting is in the audit log.
+bar shows **Recorded** for as long as the recording runs. On a server that doesn't record, or can't now, the terminal
+doesn't say it will be recorded.
+
+Each change of the setting is in the audit log, as is a mode the server gives back from its copy (below), by `_system`,
+as long as the server's audit log is on (on a self-hosted server, `enable_audit_log` in `[api]`).
 
 When an organization switches to **Required**, terminals that are already open stay unrecorded. The settings show how
 many are open, and an administrator can end them. In a cluster the count covers the node that answers; ending them ends
@@ -144,9 +148,9 @@ A standalone server whose `recordings.db` can't be opened still starts, because 
 without recordings then: nothing is recorded or replayed, the settings can't be changed, its log says
 `RECORDINGS ARE UNAVAILABLE` with the reason, and the organization's recording settings show the problem.
 
-Terminals are refused only where recording must not be skipped. The server keeps a copy of each organization's mode
-next to the database, `recording-modes.json`, written whenever a setting changes and every hour. With the database
-unreadable:
+Terminals are refused only where recording must not be skipped. The server keeps a copy of each organization's mode,
+with when it was chosen, next to the database: `recording-modes.json`, written whenever a setting changes and every
+hour, and every minute while writing it fails (the settings show that too). With the database unreadable:
 
 | The copy says | Terminals |
 |---|---|
@@ -155,10 +159,19 @@ unreadable:
 | Off, or the organization isn't in it | open, as before |
 | nothing: the copy is missing or damaged | refused, as the mode can't be known |
 
-A missing copy means "off" only when `recordings.db` didn't exist either: no organization ever chose a mode. To recover,
-restore `recordings.db` from a backup, or move it away to start with no recordings, and restart the server. Each
-organization that has no setting in the database then gets its mode back from the copy, with the default retention:
-neither a new database nor an older backup turns **Required** off.
+A missing copy means "off" only when `recordings.db` was never used: it didn't exist, is empty, or never got its tables
+(its creation failed, for example on a full disk). A server writes an empty copy before it creates `recordings.db` for
+the first time.
+
+To recover, restore `recordings.db` from a backup, or move it away to start with no recordings, and restart the server.
+Before it accepts a terminal, the server compares the database with the copy: for each organization the mode chosen
+last wins, so neither a new database nor an older backup turns **Required** off, and a change made after the backup
+isn't undone. When they can't be told apart by time, the stricter mode wins. A mode given back this way is in the log
+(`RECORDING MODE RESTORED`) and the audit log.
+
+What the copy can't protect against: **deleting both** `recordings.db` and `recording-modes.json`, or going back to a
+server version from before recording existed, starts every organization at **Off**. Keep both files in your backups,
+and check the setting after such a change.
 
 ## Server settings
 

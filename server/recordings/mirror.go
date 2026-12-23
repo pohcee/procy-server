@@ -16,19 +16,27 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
+// ModeCopy is an organization's mode as the mirror keeps it, with when it was chosen (zero: not known).
+type ModeCopy struct {
+	Mode      Mode
+	ChangedAt time.Time
+}
+
 // ModeMirror keeps a copy of each organization's mode outside the store. When the store can't be read (a damaged
-// recordings.db), it still says which organizations require recording: only their terminals are refused then.
+// recordings.db), it still says which organizations require recording: only their terminals are refused then. When the
+// store is replaced (moved away, restored from an older backup), it gives the organizations the newer of the two.
 type ModeMirror interface {
-	// Modes returns the copy. An organization that isn't in it is off. An error means that the modes can't be known.
-	Modes() (map[tenant.ID]Mode, error)
+	// Modes returns the copy. An organization that isn't in it never chose. An error means that the modes can't be
+	// known.
+	Modes() (map[tenant.ID]ModeCopy, error)
 	// SetModes replaces the copy.
-	SetModes(map[tenant.ID]Mode) error
+	SetModes(map[tenant.ID]ModeCopy) error
 }
 
 // FileMirror is a ModeMirror in a JSON file, replaced whole on each change.
 type FileMirror struct {
 	path string
-	// absentIsOff: a missing file means that no organization ever chose (the store didn't exist either).
+	// absentIsOff: a missing file means that no organization ever chose (the store was never used).
 	absentIsOff bool
 	mu          sync.Mutex
 }
@@ -39,18 +47,23 @@ func NewFileMirror(path string, absentIsOff bool) *FileMirror {
 	return &FileMirror{path: path, absentIsOff: absentIsOff}
 }
 
-type mirrorFile struct {
-	Note    string               `json:"note"`
-	Updated time.Time            `json:"updated"`
-	Modes   map[tenant.ID]string `json:"modes"`
+type mirrorEntry struct {
+	Mode      string     `json:"mode"`
+	ChangedAt *time.Time `json:"changed_at,omitempty"`
 }
 
-func (m *FileMirror) Modes() (map[tenant.ID]Mode, error) {
+type mirrorFile struct {
+	Note    string                    `json:"note"`
+	Updated time.Time                 `json:"updated"`
+	Modes   map[tenant.ID]mirrorEntry `json:"modes"`
+}
+
+func (m *FileMirror) Modes() (map[tenant.ID]ModeCopy, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := os.ReadFile(m.path)
 	if errors.Is(err, fs.ErrNotExist) && m.absentIsOff {
-		return map[tenant.ID]Mode{}, nil
+		return map[tenant.ID]ModeCopy{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -59,26 +72,33 @@ func (m *FileMirror) Modes() (map[tenant.ID]Mode, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("%s: %w", m.path, err)
 	}
-	modes := map[tenant.ID]Mode{}
-	for id, s := range f.Modes {
-		mode, err := ParseMode(s)
+	modes := map[tenant.ID]ModeCopy{}
+	for id, e := range f.Modes {
+		mode, err := ParseMode(e.Mode)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.path, err)
 		}
-		modes[id] = mode
+		c := ModeCopy{Mode: mode}
+		if e.ChangedAt != nil {
+			c.ChangedAt = *e.ChangedAt
+		}
+		modes[id] = c
 	}
 	return modes, nil
 }
 
-func (m *FileMirror) SetModes(modes map[tenant.ID]Mode) error {
+func (m *FileMirror) SetModes(modes map[tenant.ID]ModeCopy) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f := mirrorFile{Note: "a copy of the recording mode of each organization; the settings are in recordings.db",
-		Updated: time.Now().UTC(), Modes: map[tenant.ID]string{}}
-	for id, mode := range modes {
-		if mode != Off {
-			f.Modes[id] = string(mode)
+		Updated: time.Now().UTC(), Modes: map[tenant.ID]mirrorEntry{}}
+	for id, c := range modes {
+		e := mirrorEntry{Mode: string(c.Mode)}
+		if !c.ChangedAt.IsZero() {
+			at := c.ChangedAt.UTC()
+			e.ChangedAt = &at
 		}
+		f.Modes[id] = e
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {

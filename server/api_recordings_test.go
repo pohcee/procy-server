@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -332,8 +333,8 @@ func TestDamagedRecordingsDatabase(t *testing.T) {
 		refused bool
 		record  string
 	}{
-		{name: "required", modes: `{"modes":{"default":"required"}}`, refused: true},
-		{name: "on", modes: `{"modes":{"default":"on"}}`, record: remotesession.RecordOn},
+		{name: "required", modes: `{"modes":{"default":{"mode":"required"}}}`, refused: true},
+		{name: "on", modes: `{"modes":{"default":{"mode":"on"}}}`, record: remotesession.RecordOn},
 		{name: "never chosen", modes: `{"modes":{}}`},
 		{name: "no copy", refused: true},
 		{name: "damaged copy", modes: `{"mo`, refused: true},
@@ -373,4 +374,61 @@ func TestDamagedRecordingsDatabase(t *testing.T) {
 			assert.Contains(t, string(log), "RECORDINGS ARE UNAVAILABLE")
 		})
 	}
+}
+
+// A recordings.db that was moved away gets the organization's mode back from the copy at startup, before the first
+// terminal, with an audit entry.
+func TestModeRestoredAtStartup(t *testing.T) {
+	a := newRecordingAPI(t, func(config *chconfig.Config) {
+		require.NoError(t, os.WriteFile(filepath.Join(config.Server.DataDir, "recording-modes.json"),
+			[]byte(`{"modes":{"default":{"mode":"required","changed_at":"2026-12-01T00:00:00Z"}}}`), 0o600))
+	})
+	assert.Equal(t, remotesession.RecordRequired, a.plan("tunnels", remotesession.Open{}).Record)
+	entries := a.recordingAudit()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "organization.recordings update _system", actions(entries)[0])
+	assert.JSONEq(t, `{"reason":"restored_from_copy","mode_before":"","mode":"required"}`, entries[0].Response)
+	log, err := os.ReadFile(a.log)
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "RECORDING MODE RESTORED")
+}
+
+// A copy of the modes that can't be written shows in the settings; recording still works.
+func TestModeCopyProblemInTheSettings(t *testing.T) {
+	a := newRecordingAPI(t, func(config *chconfig.Config) {
+		// a directory where the copy goes: it can't be replaced
+		require.NoError(t, os.MkdirAll(filepath.Join(config.Server.DataDir, "recording-modes.json", "x"), 0o700))
+	})
+	var st recordingSettings
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+	assert.NotEmpty(t, st.ModeCopyProblem)
+	assert.True(t, st.ServerRecords)
+	assert.Empty(t, st.Problem)
+}
+
+// The ender of unrecorded terminals logs a setting it can't read once, not every round.
+func TestEndUnrecordedLogsAnErrorOnce(t *testing.T) {
+	a := newRecordingAPI(t)
+	target := newSSHTarget(t, map[string]string{"deploy": "s3cret-pw"})
+	a.device.addr = target.addr
+	a.create("vault", "c1", password("deploy", "s3cret-pw"))
+	p, _ := a.dial("tunnels", "")
+	p.send(openC1())
+	p.next("", "ready")
+	p.next("ready> ")
+
+	// the service's own ender ticks every 10 s: not during this test
+	a.al.recordings = recordings.NewService(recordings.NewUnavailableStore(errors.New("disk I/O error")), nil, recordings.Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.al.endUnrecordedTerminals(ctx, 10*time.Millisecond)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	<-done
+	log, err := os.ReadFile(a.log)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(log), "reading the recording setting of default"))
 }

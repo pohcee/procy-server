@@ -500,27 +500,65 @@ const recordingModesFile = "recording-modes.json"
 // A recordings.db that can't be opened doesn't stop the server, which also gives remote access: it runs without
 // recordings then (recordings.UnavailableStore), and the copy of the modes next to the file says which organizations
 // require recording; only their terminals are refused. Without that copy the modes are unknown, unless recordings.db
-// didn't exist either: then no organization ever chose one.
+// was never used (see recordingsNeverUsed): then no organization ever chose one.
 func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error), l *logger.Logger) {
 	if r.Recordings != nil {
 		return
 	}
+	mirrorPath := filepath.Join(filepath.Dir(f.path), recordingModesFile)
 	existed, err := fileExists(f.path)
 	if err != nil {
 		existed = true
 	}
-	if r.RecordingModes == nil {
-		r.RecordingModes = recordings.NewFileMirror(filepath.Join(filepath.Dir(f.path), recordingModesFile), !existed)
+	copied, err := fileExists(mirrorPath)
+	if err != nil {
+		copied = true
+	}
+	if !existed && !copied {
+		// Before the database: if creating it fails half-way (a full disk), the next start still knows that nobody
+		// chose. If this fails too, recordingsNeverUsed tells.
+		if err := recordings.NewFileMirror(mirrorPath, true).SetModes(nil); err != nil {
+			l.Infof("writing an empty %s: %v", mirrorPath, err)
+		}
 	}
 	db, err := open(f)
 	if err != nil {
+		neverUsed := !existed || recordingsNeverUsed(f.path)
+		if r.RecordingModes == nil {
+			r.RecordingModes = recordings.NewFileMirror(mirrorPath, neverUsed)
+		}
 		l.Errorf("RECORDINGS ARE UNAVAILABLE: %v. The server runs without them: nothing is recorded or replayed, and "+
 			"terminals of organizations that require recording are refused. Restore or move away %s and restart.", err, f.path)
 		r.Recordings = recordings.NewUnavailableStore(err)
 		return
 	}
+	if r.RecordingModes == nil {
+		r.RecordingModes = recordings.NewFileMirror(mirrorPath, !existed)
+	}
 	r.Recordings = recordings.NewSQLiteStore(db)
 	s.shutdown = append(s.shutdown, db.Close)
+}
+
+// recordingsNeverUsed is true if the recordings.db at path is empty, or a database that never got its settings table:
+// its creation failed before any organization could choose a mode. One that can't be read is not.
+func recordingsNeverUsed(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if info.Size() == 0 {
+		return true
+	}
+	db, err := sqlx.Open("sqlite3", "file:"+path+"?mode=ro")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var tables int
+	if err := db.Get(&tables, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'recording_settings'"); err != nil {
+		return false
+	}
+	return tables == 0
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off

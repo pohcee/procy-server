@@ -46,6 +46,9 @@ properties:
   problem:
     type: string
     description: Set when the server can't open its recordings database. It runs without recordings then; recordings can't be listed, replayed or changed, and the settings can't be changed (503 recordings_unavailable).
+  mode_copy_problem:
+    type: string
+    description: Set when the server can't write the copy of the recording modes next to its recordings database (it tries again every minute). Recording works; if that database were lost now, an older copy would decide which terminals are refused.
   mode_unknown:
     type: boolean
     description: With a problem, the organization's mode can't be known either. Its terminals are refused as if recording were required, and mode says required.

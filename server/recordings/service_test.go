@@ -64,9 +64,23 @@ func (v *fakeVault) lock(locked bool) {
 // faultyStore fails or hangs Append on request.
 type faultyStore struct {
 	recordings.Store
-	mu   sync.Mutex
-	fail error
-	hang bool
+	mu    sync.Mutex
+	fail  error
+	hang  bool
+	reads int
+}
+
+func (s *faultyStore) Setting(ctx context.Context) (recordings.Setting, bool, error) {
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	return s.Store.Setting(ctx)
+}
+
+func (s *faultyStore) settingReads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
 }
 
 func (s *faultyStore) set(fail error, hang bool) {

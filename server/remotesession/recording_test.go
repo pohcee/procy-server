@@ -270,7 +270,7 @@ func TestResizeFloodMakesFewSizes(t *testing.T) {
 		p.expectExit(ReasonExited)
 		time.Sleep(time.Second)
 		_, sizes, _ := rec.got()
-		assert.Less(t, len(sizes), 50, "at most one size per resizeGap")
+		assert.Less(t, len(sizes), 6, "at most one size a second recorded")
 		assert.Equal(t, size{132, 43}, sizes[len(sizes)-1], "the last one counts")
 	})
 }
