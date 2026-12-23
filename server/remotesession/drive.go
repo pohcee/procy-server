@@ -376,15 +376,23 @@ func (s *session) report(over <-chan struct{}) {
 	ticker := time.NewTicker(changesEvery)
 	defer ticker.Stop()
 	for last := false; !last; {
+		full := false
 		select {
 		case <-ticker.C:
 		case <-s.drive.many:
+			full = true
 		case <-over:
 			last = true
 		}
 		s.drive.mu.Lock()
 		changes := s.drive.changes
 		s.drive.changes = nil
+		if full {
+			// only whole entries: the rest waits for the ticker, with what follows. A signal that came while the
+			// changes were taken finds fewer than changesAtOnce, and makes no entry.
+			whole := len(changes) - len(changes)%changesAtOnce
+			changes, s.drive.changes = changes[:whole], slices.Clone(changes[whole:])
+		}
 		s.drive.mu.Unlock()
 		if len(changes) == 0 {
 			continue
