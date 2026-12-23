@@ -185,7 +185,7 @@ type APIListener struct {
 	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
 	signupAPI *signup.Handler
-	// signup is APIListenerOptions.Signup (Google signup through [oidc]); nil without it
+	// signup is APIListenerOptions.Signup (signup through an [oidc] provider); nil without it
 	signup *signup.Service
 	// billing serves GET /billing; nil: billing off
 	billing *BillingAPI
@@ -636,7 +636,7 @@ func (al *APIListener) checkBasicAuth(ctx context.Context, httpverb, urlpath, us
 	if !al.config.API.IsTwoFAOn() && !al.config.API.TotPEnabled {
 		if verifyPassword(user.Password, password) {
 			// an expired password must be changed first; API tokens (below) are separate credentials and keep
-			// working, as for members who sign in with Google and never use their password
+			// working, as for members who sign in with single sign-on and never use their password
 			if user.PasswordExpired != nil && *user.PasswordExpired {
 				return false, username, ErrThatPasswordHasExpired
 			}

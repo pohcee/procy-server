@@ -60,14 +60,16 @@ Platform operators manage the organizations. They are the administrators of the 
 which `rportd migrate` creates. In `_system` they see only their own account, the operators, the `_system` audit log
 and the operator console; they can't see devices or data of other organizations. No device can belong to `_system`.
 
-Operators sign in with Google only, so turn on [Sign in with Google](/docs/self-hosting/oidc/) first. Then add the
-first operator by their Google email address:
+Operators sign in with single sign-on only, so turn on [Sign in with Google or Microsoft](/docs/self-hosting/oidc/)
+first. Then add the first operator by the email address of their account at a provider that allows operators (by
+default the first one of `[oidc]`):
 
 ```shell
 rportd org add-admin _system ops@example.com -c /etc/rport/rportd.conf
 ```
 
-With `[oidc]` on, the operator gets no password at all. They open the UI, choose **Sign in with Google**, and find the
+With `[oidc]` on, the operator gets no password at all. They open the UI, choose that provider's button (such as
+**Sign in with Google**), and find the
 **Operator console**: an overview, the organizations with their members, devices, usage and activity, pending signups
 and invitations, deletions, platform usage and billing, the servers of a cluster, and the operators' audit log.
 
@@ -190,9 +192,10 @@ How a signup works:
    was proven, whether its domain has a mail server, whether it is a free mail provider, and earlier signups or denials
    of the same email or domain. Approving mails a "you're in" email; denying mails the operator's reason, if given.
 
-With [`[oidc]`](/docs/self-hosting/oidc/) on, the signup page also offers **Continue with Google**: the Google
-account's verified email replaces the emailed link (Gmail and Google Workspace addresses only), and the account signs
-in with Google and has no password.
+With [`[oidc]`](/docs/self-hosting/oidc/) on, the signup page also offers one button per provider, such as
+**Continue with Google** and **Continue with Microsoft**: the email the provider vouches for replaces the emailed link
+(for Google, Gmail and Google Workspace addresses only; for Microsoft, a domain the tenant has verified), and the
+account signs in with single sign-on and has no password. The signup queue shows which provider proved the email.
 
 Every step is written to the `_system` audit log. Signups expire after `token_ttl`; verified ones waiting for approval
 after 30 days.

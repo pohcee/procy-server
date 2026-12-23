@@ -1,7 +1,7 @@
 get:
   tags:
     - Login
-  summary: Start an OpenID Connect sign-in ("Sign in with Google")
+  summary: Start an OpenID Connect sign-in ("Sign in with Google", "Sign in with Microsoft")
   description: >-
     Public; with `[oidc]` enabled only. A browser navigation, not an API call: stores a pending sign-in (state, nonce
     and PKCE verifier; 10 minutes, used once), sets the HttpOnly cookie `procy_oidc` that binds it to this browser,
@@ -9,6 +9,14 @@ get:
   operationId: OIDCLoginGet
   security: []
   parameters:
+    - name: provider
+      in: query
+      description: >-
+        The id of the provider (`providers` of `GET /auth/provider`); default the first. An unknown id returns to the
+        web UI with `#error=unknown_provider`.
+      schema:
+        type: string
+        example: microsoft
     - name: return_to
       in: query
       description: A path of the web UI to return to after the sign-in (absolute path on the same site; others are dropped)

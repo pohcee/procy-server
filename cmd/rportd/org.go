@@ -68,7 +68,7 @@ var (
 			"once, that must be changed at the first login; a login that already has an account (a member of other " +
 			"organizations) is invited and becomes an administrator, with its own password, when it accepts. With the ID \"" + string(operator.SystemTenant) + "\" it " +
 			"adds a platform operator. With [oidc] enabled, operators (and administrators of organizations that require " +
-			"OIDC sign-in) get no password at all: they sign in with the OIDC provider (Google) using the email USERNAME.",
+			"OIDC sign-in) get no password at all: they sign in with an OIDC provider of [oidc] (such as Google or Microsoft) using the email USERNAME.",
 		Example: "rportd org add-admin acme alice@example.com\nrportd org add-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgAddAdmin),
@@ -232,7 +232,7 @@ func runOrgAddAdmin(ctx context.Context, w io.Writer, svc operator.Service, by o
 		return nil
 	}
 	if a.NoPassword {
-		fmt.Fprintf(w, "added administrator %q to %q without a password: they sign in with the OIDC provider (Google) as %s\n",
+		fmt.Fprintf(w, "added administrator %q to %q without a password: they sign in with single sign-on (an [oidc] provider) as %s\n",
 			a.Username, a.Organization, a.Username)
 		return nil
 	}

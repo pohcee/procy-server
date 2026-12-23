@@ -39,6 +39,12 @@ properties:
       - password
       - oidc
     description: How the current session signed in (GET /me with `[oidc]` enabled only)
+  auth_provider:
+    type: string
+    description: >-
+      The id of the provider the current session signed in through (GET /me, OIDC sessions only). Absent for
+      sessions of earlier releases, which count as the first provider.
+    example: microsoft
   group_permissions_enabled:
     type: boolean
     description: | 

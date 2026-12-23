@@ -78,6 +78,8 @@ paths:
     $ref: paths/oidc_token.yaml
   /oidc/signup:
     $ref: paths/oidc_signup.yaml
+  /oidc/admin-consent:
+    $ref: paths/oidc_admin-consent.yaml
   /cli-login:
     $ref: paths/cli-login.yaml
   /cli-login/token:
@@ -104,6 +106,8 @@ paths:
     $ref: paths/me_token.yaml
   /me/sign-in:
     $ref: paths/me_sign-in.yaml
+  /me/oidc-identities:
+    $ref: paths/me_oidc-identities.yaml
   /me/organizations:
     $ref: paths/me_organizations.yaml
   /me/organization:
@@ -126,6 +130,8 @@ paths:
     $ref: paths/users_{user_id}_ssh-keys_{ssh_key_id}.yaml
   /users/{user_id}/oidc-identity:
     $ref: paths/users_{user_id}_oidc-identity.yaml
+  /users/{user_id}/oidc-identities:
+    $ref: paths/users_{user_id}_oidc-identities.yaml
   /users/{user_id}/tokens:
     $ref: paths/users_{user_id}_tokens.yaml
   /users/{user_id}/tokens/{prefix}:

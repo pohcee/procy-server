@@ -1,10 +1,11 @@
 delete:
   tags:
     - Users
-  summary: Unpin the OIDC identity of a member's account (administrators; with `[oidc]` enabled)
+  summary: Unpin the OIDC identities of a member's account (administrators; with `[oidc]` enabled)
   description: >-
-    The account's next OIDC sign-in pins the identity it signs in with (matched by email). Use it when a member
-    changed their Google account. Refused (403) for an account that is a member of other organizations too.
+    The account's next sign-in through that provider pins the identity it signs in with (matched by email). Use it
+    when a member changed their Google or Microsoft account. Without `provider` every pin of the account goes.
+    Refused (403) for an account that is a member of other organizations too.
   operationId: UserOIDCIdentityDelete
   parameters:
     - name: user_id
@@ -12,9 +13,21 @@ delete:
       required: true
       schema:
         type: string
+    - name: provider
+      in: query
+      description: The id of the provider whose pin goes; default all
+      schema:
+        type: string
+        example: microsoft
   responses:
     '204':
       description: Unpinned
+    '400':
+      description: No such provider
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
     '404':
       description: No such user
       content:

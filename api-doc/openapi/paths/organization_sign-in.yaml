@@ -18,11 +18,12 @@ get:
 put:
   tags:
     - Users
-  summary: Require OIDC sign-in ("Sign in with Google") for the organization (administrators; Postgres servers only)
+  summary: Require OIDC sign-in (any provider of `[oidc]`) for the organization (administrators; Postgres servers only)
   description: >-
     With `require_oidc` the members can no longer sign in with a password: password logins get 403
     `oidc_required`, and password sessions stop working at their next request (other nodes within 15 seconds).
-    Requiring OIDC needs `[oidc]` enabled (409 otherwise).
+    Requiring OIDC needs `[oidc]` enabled (409 otherwise), and a session signed in through OIDC (any provider).
+    Members keep signing in through whichever provider they use.
   operationId: OrganizationSignInPut
   requestBody:
     required: true

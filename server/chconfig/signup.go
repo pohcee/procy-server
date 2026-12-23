@@ -35,7 +35,7 @@ type SignupConfig struct {
 	PublicURL string `mapstructure:"public_url"`
 	// RequireApproval holds verified signups until an operator approves them.
 	RequireApproval bool `mapstructure:"require_approval"`
-	// OIDCOnly: signups only through OIDC ("Continue with Google"; needs [oidc]). The email form is refused, and
+	// OIDCOnly: signups only through OIDC ("Continue with Google" or Microsoft; needs [oidc]). The email form is refused, and
 	// every organization a signup creates requires OIDC sign-in for its members.
 	OIDCOnly bool `mapstructure:"oidc_only"`
 	// Captcha is "turnstile", "hcaptcha" or "" (none). The secret is read from CaptchaSecretFile; the site key is
