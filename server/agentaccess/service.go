@@ -120,7 +120,7 @@ type Options struct {
 	JobPollEvery time.Duration
 	// RefusalWindow is how long the same refusal again is counted, not recorded (default 1 minute).
 	RefusalWindow time.Duration
-	Log          *logger.Logger
+	Log           *logger.Logger
 }
 
 // Service runs agents' calls.
