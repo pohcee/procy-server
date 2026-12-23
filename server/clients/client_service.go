@@ -109,6 +109,8 @@ type ClientServiceProvider struct {
 
 	// gate is asked after the user's groups gave access (access requests); nil: none
 	gate AccessGate
+	// portGuard refuses public ports to devices that need approved access requests (nil: none)
+	portGuard PortGuard
 
 	// meter counts the tunnels' bytes (usage metering); nil: off
 	meter *metering.Meter
@@ -647,12 +649,13 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 	return tunnels, nil
 }
 
-// isRefusal says whether err is the refusal of a tunnel by the organization's public ports or by the device
-// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER).
+// isRefusal says whether err is the refusal of a tunnel by the organization's public ports, by the device
+// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER) or by the PortGuard (a device that
+// needs approved access requests).
 func isRefusal(err error) bool {
 	var ae apiErrors.APIError
 	return portsRefusal(err) != "" || errors.Is(err, clienttunnel.ErrDeviceRefuses) ||
-		(errors.As(err, &ae) && ae.ErrCode == publicports.ErrCodeDeviceRefusesServer)
+		(errors.As(err, &ae) && (ae.ErrCode == publicports.ErrCodeDeviceRefusesServer || ae.ErrCode == ErrCodeAccessRequestRequired))
 }
 
 // hasCode says whether err is an API error with a code (answered as it is, not as "unable to start tunnel").
@@ -1116,6 +1119,11 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 	if err := s.checkPorts(client, remote); err != nil {
 		return nil, err
+	}
+	if s.portGuard != nil {
+		if err := s.portGuard(client); err != nil {
+			return nil, err
+		}
 	}
 	if s.afterPortsCheck != nil {
 		s.afterPortsCheck()

@@ -53,6 +53,10 @@ tags:
       device). The API, rport.conf and rportd.conf call such a tunnel a door. They are on unless rportd.conf has
       `[doors] enabled = false`. Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
       machine to the entry device, and from the exit device to the target, are not encrypted by Procy.
+  - name: Access Requests
+    description: >-
+      Client groups whose devices people who aren't administrators use only while an approver has approved their
+      request, for a set time. For more details https://procy.sh/docs/remote-access/access-requests/
   - name: Operator
     description: >-
       Platform operator API (Postgres servers only): manage the organizations of the server. Available to
@@ -332,6 +336,22 @@ paths:
     $ref: paths/client-groups.yaml
   /client-groups/{group_id}:
     $ref: paths/client-groups_{group_id}.yaml
+  /access-requests:
+    $ref: paths/access-requests.yaml
+  /access-requests/devices:
+    $ref: paths/access-requests_devices.yaml
+  /access-requests/policies:
+    $ref: paths/access-requests_policies.yaml
+  /access-requests/policies/{group_id}:
+    $ref: paths/access-requests_policies_{group_id}.yaml
+  /access-requests/{access_request_id}:
+    $ref: paths/access-requests_{access_request_id}.yaml
+  /access-requests/{access_request_id}/approve:
+    $ref: paths/access-requests_{access_request_id}_approve.yaml
+  /access-requests/{access_request_id}/deny:
+    $ref: paths/access-requests_{access_request_id}_deny.yaml
+  /access-requests/{access_request_id}/end:
+    $ref: paths/access-requests_{access_request_id}_end.yaml
   /client-tags:
     $ref: paths/client-tags.yaml
   /users:

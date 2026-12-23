@@ -5,8 +5,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"github.com/pohcee/procy-server/server/accessrequests"
-	"github.com/pohcee/procy-server/server/publicports"
 	"io"
 	"net/http"
 	"os"
@@ -21,6 +19,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jpillora/requestlog"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
@@ -59,6 +58,7 @@ import (
 	"github.com/pohcee/procy-server/server/billing"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/pairing"
+	"github.com/pohcee/procy-server/server/publicports"
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	"github.com/pohcee/procy-server/server/api"
@@ -189,6 +189,7 @@ type APIListener struct {
 	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
 	// approvals; nil: one node
 	accessRequestsVersionCheck publicports.NodesChecker
+	accessRequestsGrantCheck   devicesUngranted
 	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
 	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup

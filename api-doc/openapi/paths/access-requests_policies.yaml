@@ -1,0 +1,23 @@
+get:
+  tags:
+    - Access Requests
+  summary: List the client groups that need approved access requests
+  operationId: AccessPoliciesList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/AccessPolicy.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

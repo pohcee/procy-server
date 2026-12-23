@@ -273,7 +273,7 @@ func accessError(err error) error {
 		return err
 	}
 	if accessrequests.IsRefusal(err) {
-		return &remotesession.Error{Code: accessrequests.ErrCodeRequired, Message: refusalMessage(err)}
+		return &remotesession.Error{Code: remotesession.CodeAccessRequestRequired, Message: refusalMessage(err)}
 	}
 	return &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "There is no such device, or you don't have access to it."}
 }
@@ -308,6 +308,9 @@ func (b *remoteSessionBackend) authorizeUse(ctx context.Context, clientID string
 		return time.Time{}, err
 	}
 	_, _, until, err := b.accessFor(ctx, clientID, use)
+	if accessrequests.IsRefusal(err) {
+		return time.Time{}, accessError(err) // ends the session with access_ended
+	}
 	if err != nil {
 		return time.Time{}, err
 	}

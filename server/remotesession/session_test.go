@@ -476,7 +476,7 @@ func TestApprovalEndsTheSessionOnTime(t *testing.T) {
 		p.send(openFrame())
 		p.expect("ready")
 		p.typed("x\r")
-		p.expectExit(ReasonAccessLost)
+		p.expectExit(ReasonAccessEnded)
 		assert.WithinDuration(t, ends, time.Now(), time.Second, "at the end time, not at a 30 s tick")
 		s.backend.emu.Lock()
 		defer s.backend.emu.Unlock()
@@ -493,7 +493,7 @@ func TestApprovalEndsTheSessionOnTime(t *testing.T) {
 		time.Sleep(20 * time.Second)
 		p.typed("y\r")
 		p.expectOutput("y")
-		p.expectExit(ReasonAccessLost)
+		p.expectExit(ReasonAccessEnded)
 	})
 }
 

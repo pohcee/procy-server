@@ -2,7 +2,9 @@ package chserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -16,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/routes"
@@ -42,6 +45,7 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 		return
 	}
 	al.accessRequestsVersionCheck, _ = repos.PublicPorts.(publicports.NodesChecker)
+	al.accessRequestsGrantCheck, _ = repos.AccessRequests.(devicesUngranted)
 	var mailer accessrequests.Notifier
 	if al.notificationsStorage != nil {
 		mailer = accessRequestMailer{d: notifications.NewDispatcher(al.notificationsStorage)}
@@ -62,6 +66,54 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 	if al.scheduleManager != nil {
 		al.scheduleManager.SetRunGuard(al.scheduleRunGuard)
 	}
+}
+
+// devicesUngranted is the Postgres store, which knows whether every device role may read the policies.
+type devicesUngranted interface {
+	DevicesUngranted(ctx context.Context) (bool, error)
+}
+
+// sweepAccessRequests ends requests by time (accessrequests.Manager.Sweep) and closes the public port tunnels of
+// devices that need approved access requests: those open when the setting was turned on or the device joined the
+// group, and any a device process started before it could read the setting.
+func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
+	err := al.accessRequests.Sweep(ctx)
+	_, cerr := al.closeRefusedPublicTunnels(ctx)
+	return errors.Join(err, cerr)
+}
+
+// closeRefusedPublicTunnels closes, through the dispatcher (on whichever node holds each device), the public port
+// tunnels of the devices of the organization of ctx that need approved access requests, and returns them. Each is in
+// the audit log (client.tunnel delete, reason access_requests).
+func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context) ([]closedPublicTunnel, error) {
+	closed := []closedPublicTunnel{}
+	policies, err := al.accessRequests.Policies(ctx)
+	if err != nil || len(policies) == 0 || al.dispatcher == nil {
+		return closed, err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return closed, err
+	}
+	for _, c := range al.clientService.GetAll(ctx) {
+		if !c.IsConnected() || !accessrequests.Requires(policies, c, groups) {
+			continue
+		}
+		for _, t := range c.GetTunnels() {
+			err := al.dispatcher.CloseTunnel(ctx, c.GetID(), t.ID, true)
+			switch {
+			case err == nil:
+				al.auditLog.Entry(auditlog.ApplicationClientTunnel, auditlog.ActionDelete).WithContext(ctx).WithClient(c).
+					WithID(t.ID).WithRequest(map[string]string{"reason": "access_requests"}).Save()
+				port, _ := strconv.Atoi(t.Remote.LocalPort)
+				closed = append(closed, closedPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: port})
+			case errors.Is(err, dispatch.ErrTunnelNotFound), errors.Is(err, context.Canceled):
+			default:
+				al.Debugf("access requests: closing tunnel %s of %s: %v", t.ID, c.GetID(), err)
+			}
+		}
+	}
+	return closed, nil
 }
 
 // webUIBase is the address of the web UI for links in emails: [signup] public_url, else [api] base_url.
@@ -162,27 +214,16 @@ func (al *APIListener) scheduleTargets(ctx context.Context, s *schedule.Schedule
 	return list, err
 }
 
-// guardPublicPorts refuses a public port tunnel to a device that needs an approved access request, for users who
-// aren't administrators, approved or not: approvals are for signed-in connections only.
+// guardPublicPorts refuses a public port tunnel to a device that needs approved access requests, for everyone
+// (administrators too): a public port is guarded only by its ACL and can't check an approval. The device process
+// refuses it again (clients.PortGuard); this answers early, with the reason.
 func (al *APIListener) guardPublicPorts(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if al.accessRequests == nil || al.insecureForTests {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ctx := r.Context()
-		user, err := al.getUserModelForAuth(ctx)
-		if err != nil {
-			al.jsonError(w, err)
-			return
-		}
-		groups, err := al.clientGroupProvider.GetAll(ctx)
-		if err != nil {
-			al.jsonError(w, err)
-			return
-		}
-		if _, err := al.clientService.CheckClientAccessFor(ctx, mux.Vars(r)[routes.ParamClientID], user, groups,
-			clients.Use{Kind: clients.UsePublicPort}); err != nil {
+		if err := al.accessRequests.RefusePublicPort(r.Context(), mux.Vars(r)[routes.ParamClientID]); err != nil {
 			al.jsonError(w, err)
 			return
 		}
@@ -233,12 +274,12 @@ func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
 }
 
-// openPublicTunnel is a public port that stays open to a device of a group whose setting was turned on.
-type openPublicTunnel struct {
+// closedPublicTunnel is a public port tunnel closed because its device needs approved access requests.
+type closedPublicTunnel struct {
 	ClientID   string `json:"client_id"`
 	ClientName string `json:"client_name"`
 	TunnelID   string `json:"tunnel_id"`
-	Port       string `json:"port"`
+	Port       int    `json:"port"`
 }
 
 type accessPolicyInput struct {
@@ -287,6 +328,19 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 	}
+	if gc := al.accessRequestsGrantCheck; gc != nil {
+		// a device role that can't read the setting wouldn't refuse public ports
+		ungranted, err := gc.DevicesUngranted(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if ungranted {
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+				"The device processes of this installation may not read this setting yet. Grant it with rportd migrate --grant-device-to ROLE, then try again.")
+			return
+		}
+	}
 	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
 		MaxMinutes: in.MaxMinutes, UpdatedBy: user.Username})
 	if err != nil {
@@ -296,16 +350,12 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	al.auditLog.Entry(ApplicationClientAccessRequest, auditlog.ActionUpdate).WithHTTPRequest(req).WithID("policy:" + groupID).
 		WithRequest(p).Save()
 
-	open := []openPublicTunnel{}
-	for _, c := range al.clientService.GetUserClients(ctx, groups, user) {
-		if !c.BelongsTo(group) || !c.IsConnected() {
-			continue
-		}
-		for _, t := range c.GetTunnels() {
-			open = append(open, openPublicTunnel{ClientID: c.GetID(), ClientName: c.GetName(), TunnelID: t.ID, Port: t.Remote.LocalPort})
-		}
+	// public ports to the group's devices are closed now (the sweep would within a minute)
+	closed, err := al.closeRefusedPublicTunnels(ctx)
+	if err != nil {
+		al.Errorf("access requests: closing public ports: %v", err)
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "open_public_tunnels": open}))
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed}))
 }
 
 func (al *APIListener) handleDeleteAccessPolicy(w http.ResponseWriter, req *http.Request) {

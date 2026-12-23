@@ -724,7 +724,7 @@ func (b *fakeBackend) authorizeTarget(_ context.Context, _ string, t Target) (ti
 		return time.Time{}, b.authorize
 	}
 	if !b.ends.IsZero() && !time.Now().Before(b.ends) {
-		return time.Time{}, errors.New("the approval ended")
+		return time.Time{}, &Error{Code: CodeAccessRequestRequired, Message: "the approval ended"}
 	}
 	return b.ends, nil
 }

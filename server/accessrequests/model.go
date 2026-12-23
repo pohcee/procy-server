@@ -12,6 +12,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/pohcee/procy-server/server/clients"
 )
 
 // States of a request. An approved request is running while it hasn't ended and its end time hasn't come.
@@ -19,7 +21,7 @@ const (
 	StatePending   = "pending"
 	StateApproved  = "approved"
 	StateDenied    = "denied"
-	StateCancelled = "cancelled"
+	StateCancelled = "cancelled" //nolint:misspell // the stored and API value
 	StateExpired   = "expired"
 )
 
@@ -42,7 +44,7 @@ const (
 )
 
 // ErrCodeRequired is the API error code of a use that needs an approved request.
-const ErrCodeRequired = "access_request_required"
+const ErrCodeRequired = clients.ErrCodeAccessRequestRequired
 
 var (
 	// ErrNotFound: no such request, or not one of this organization.

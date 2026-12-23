@@ -41,3 +41,19 @@ CREATE TABLE access_requests (
 SELECT rport_enable_rls('access_requests');
 CREATE INDEX access_requests_user ON access_requests (tenant_id, requested_by, client_id, state);
 CREATE INDEX access_requests_state ON access_requests (tenant_id, state, end_logged);
+
+-- device_access_policies: the client groups of p_tenant that need approved access requests, for the device
+-- processes (which read no table): they refuse public port tunnels to those groups' devices. No row: none.
+CREATE FUNCTION device_access_policies(p_tenant text) RETURNS TABLE (group_id text)
+    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE prev text := current_setting('rport.tenant_id', true);
+BEGIN
+    PERFORM set_config('rport.tenant_id', coalesce(p_tenant, ''), true);
+    RETURN QUERY SELECT p.group_id FROM access_request_policies p WHERE p.tenant_id = p_tenant;
+    PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
+END
+$$;
+-- Granted to device roles by migrate.GrantDevice (postgres.AccessRequestsDeviceFunctions), never here: a device
+-- process of the previous release refuses a SECURITY DEFINER function it doesn't know. Until it is granted, device
+-- processes find no group that needs approval, and the API refuses to turn the setting on.
+REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM PUBLIC;

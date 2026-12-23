@@ -14,6 +14,7 @@ import (
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	alertingcap "github.com/pohcee/procy-server/plus/capabilities/alerting"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -496,6 +497,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		portsMax = publicports.Open // config validation sets it; a Config built in code may leave it empty
 	}
 	s.setupPublicPorts(repos.PublicPorts, portsMax)
+	s.setupPortGuard(repos)
 
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
@@ -664,7 +666,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 		if s.apiListener.accessRequests != nil {
 			go runPeriodic(ctx, s.cluster, s.Logger.Fork("access requests"), "access-requests-sweep",
-				taskFunc(s.apiListener.accessRequests.Sweep), accessRequestsSweepEvery)
+				taskFunc(s.apiListener.sweepAccessRequests), accessRequestsSweepEvery)
 		}
 
 		s.runClusterNotificationsCleanup(ctx)
@@ -701,6 +703,26 @@ func (s *Server) Run(ctx context.Context) error {
 	time.Sleep(500 * time.Millisecond)
 
 	return err
+}
+
+// setupPortGuard refuses every public port this process starts to a device that needs approved access requests
+// (accessrequests.PortGuard), reading the policies from repos.AccessRequests, or in a device process
+// repos.AccessPolicies.
+func (s *Server) setupPortGuard(repos *Repositories) {
+	p, ok := s.clientService.(*clients.ClientServiceProvider)
+	if !ok || repos.ClientGroups == nil {
+		return
+	}
+	var src accessrequests.PolicySource
+	switch {
+	case repos.AccessRequests != nil:
+		src = repos.AccessRequests
+	case repos.AccessPolicies != nil:
+		src = repos.AccessPolicies
+	default:
+		return
+	}
+	p.SetPortGuard(accessrequests.PortGuard{Policies: src, Groups: repos.ClientGroups}.Refuse)
 }
 
 // setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store

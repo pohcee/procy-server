@@ -654,7 +654,7 @@ func (s *session) keepAuthorized() {
 			failed++
 			s.m.log.Errorf("session %s: checking access: %v", s.info.SessionID, err)
 		default:
-			s.end(ReasonAccessLost, nil)
+			s.end(lostReason(err), nil)
 			return false
 		}
 		return true
@@ -676,6 +676,16 @@ func (s *session) keepAuthorized() {
 			return
 		}
 	}
+}
+
+// lostReason is why a session ends whose access check failed with err: ReasonAccessEnded when its approved access
+// request ended, else ReasonAccessLost.
+func lostReason(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Code == CodeAccessRequestRequired {
+		return ReasonAccessEnded
+	}
+	return ReasonAccessLost
 }
 
 // authorize also asks about the saved credential of a drive, which may stay open for weeks. A terminal or desktop is

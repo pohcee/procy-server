@@ -154,14 +154,14 @@ func signedIn(u *users.User) ar.Actor { return ar.Actor{User: u, SignedIn: true}
 
 var device = clients.Use{Kind: clients.UseDevice}
 
-func (h *harness) ask(t *testing.T, ctx context.Context, u *users.User, clientID string, service *ar.Service, minutes int) *ar.Request {
+func (h *harness) ask(ctx context.Context, t *testing.T, u *users.User, clientID string, service *ar.Service, minutes int) *ar.Request {
 	t.Helper()
 	r, err := h.m.Ask(ctx, ar.Actor{User: u}, ar.Ask{ClientID: clientID, Service: service, Reason: "fix the printer", Minutes: minutes})
 	require.NoError(t, err)
 	return r
 }
 
-func (h *harness) approve(t *testing.T, ctx context.Context, by *users.User, id string, minutes int) *ar.View {
+func (h *harness) approve(ctx context.Context, t *testing.T, by *users.User, id string, minutes int) *ar.View {
 	t.Helper()
 	v, err := h.m.Decide(ctx, signedIn(by), id, ar.Decision{Approve: true, Minutes: minutes})
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestOnlyDevicesOfTheGroup(t *testing.T) {
 
 func TestAskApproveUseEnd(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 90)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 90)
 	assert.Equal(t, ar.StatePending, r.State)
 
 	// the approvers are emailed: administrators and the approver group, with an address, not the requester
@@ -229,7 +229,7 @@ func TestAskApproveUseEnd(t *testing.T) {
 	_, err = h.m.Decide(ctxA, signedIn(approver), r.ID, ar.Decision{Approve: true, Minutes: 120})
 	assert.Equal(t, 400, status(err), "not longer than asked")
 
-	v := h.approve(t, ctxA, approver, r.ID, 60)
+	v := h.approve(ctxA, t, approver, r.ID, 60)
 	assert.Equal(t, ar.StateApproved, v.State)
 	assert.True(t, v.Running)
 	assert.Equal(t, 60, v.Minutes, "a shorter time than asked")
@@ -265,8 +265,8 @@ func TestAskApproveUseEnd(t *testing.T) {
 
 func TestApproverRevokes(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 60)
-	h.approve(t, ctxA, admin, r.ID, 0)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 60)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	_, err := h.allow(ctxA, vendor, "c1", device)
 	require.NoError(t, err)
 	_, err = h.m.End(ctxA, ar.Actor{User: member}, r.ID)
@@ -281,7 +281,7 @@ func TestApproverRevokes(t *testing.T) {
 func TestNobodyApprovesTheirOwn(t *testing.T) {
 	h := newHarness(t, true)
 	// an approver who asks for access themselves
-	r := h.ask(t, ctxA, approver, "c1", nil, 60)
+	r := h.ask(ctxA, t, approver, "c1", nil, 60)
 	for _, d := range []ar.Decision{{Approve: true}, {}} {
 		_, err := h.m.Decide(ctxA, signedIn(approver), r.ID, d)
 		assert.Equal(t, 403, status(err))
@@ -289,14 +289,14 @@ func TestNobodyApprovesTheirOwn(t *testing.T) {
 	assert.NotContains(t, h.mail.to(), "approver@example.com", "not asked to approve their own")
 	_, err := h.m.Ask(ctxA, ar.Actor{User: admin}, ar.Ask{ClientID: "c1", Reason: "x", Minutes: 30})
 	assert.Equal(t, 400, status(err), "administrators don't ask")
-	h.approve(t, ctxA, admin, r.ID, 0)
+	h.approve(ctxA, t, admin, r.ID, 0)
 }
 
 func TestServiceOnly(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", &ar.Service{Host: "", Port: 3389}, 60)
+	r := h.ask(ctxA, t, vendor, "c1", &ar.Service{Host: "", Port: 3389}, 60)
 	assert.Equal(t, "127.0.0.1", r.Service.Host)
-	h.approve(t, ctxA, admin, r.ID, 0)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	for _, host := range []string{"127.0.0.1", "localhost", "::1", ""} {
 		_, err := h.allow(ctxA, vendor, "c1", clients.Use{Kind: clients.UseService, Host: host, Port: 3389})
 		assert.NoError(t, err, host)
@@ -311,8 +311,8 @@ func TestServiceOnly(t *testing.T) {
 
 func TestEndsOnTimeAndIsRecordedOnce(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 30)
-	h.approve(t, ctxA, admin, r.ID, 0)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	h.advance(29 * time.Minute)
 	until, err := h.allow(ctxA, vendor, "c1", device)
 	require.NoError(t, err)
@@ -337,8 +337,8 @@ func TestEndsOnTimeAndIsRecordedOnce(t *testing.T) {
 // A node whose clock is off arms its timer by what the store says is left, not by its own reading of the end time.
 func TestClockOfTheNodeDiffers(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 30)
-	h.approve(t, ctxA, admin, r.ID, 0)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	for _, skew := range []time.Duration{-7 * time.Second, 7 * time.Second} {
 		nodeNow := time.Now().Add(skew)
 		other := h.manager(func() time.Time { return nodeNow })
@@ -351,8 +351,8 @@ func TestClockOfTheNodeDiffers(t *testing.T) {
 // Approvals are in the store: a restarted node (a new manager on the same store) knows them.
 func TestRestart(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 30)
-	h.approve(t, ctxA, admin, r.ID, 0)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	restarted := h.manager(time.Now)
 	_, err := restarted.Allow(ctxA, vendor, h.clients["c1"], fakeGroups{group("site", "c1")}, device)
 	assert.NoError(t, err)
@@ -363,12 +363,12 @@ func TestRestart(t *testing.T) {
 func TestRemovedMember(t *testing.T) {
 	h := newHarness(t, true)
 	gone := &users.User{Username: "gone@example.com", Groups: []string{"vendors"}}
-	r := h.ask(t, ctxA, gone, "c1", nil, 30)
+	r := h.ask(ctxA, t, gone, "c1", nil, 30)
 	_, err := h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
 	assert.Equal(t, 409, status(err), "not a user of the organization")
 
 	moved := &users.User{Username: "member", Groups: []string{"others"}}
-	r = h.ask(t, ctxA, member, "c1", nil, 30)
+	r = h.ask(ctxA, t, member, "c1", nil, 30)
 	h.m = ar.New(ar.Options{Store: h.store.Store, Clients: h.clients, Groups: fakeGroups{group("site", "c1", "c2")},
 		Users: fakeUsers{admin, moved}, Now: time.Now})
 	_, err = h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
@@ -379,7 +379,7 @@ func TestRemovedMember(t *testing.T) {
 
 func TestAnotherOrganization(t *testing.T) {
 	h := newHarness(t, true)
-	r := h.ask(t, ctxA, vendor, "c1", nil, 30)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
 	_, err := h.m.Decide(ctxB, signedIn(admin), r.ID, ar.Decision{Approve: true})
 	assert.Equal(t, 404, status(err))
 	_, err = h.m.Get(ctxB, admin, r.ID)
@@ -393,8 +393,8 @@ func TestAnotherOrganization(t *testing.T) {
 
 func TestListShowsWhatEachMaySee(t *testing.T) {
 	h := newHarness(t, true)
-	mine := h.ask(t, ctxA, vendor, "c1", nil, 30)
-	h.ask(t, ctxA, member, "c2", nil, 30)
+	mine := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.ask(ctxA, t, member, "c2", nil, 30)
 
 	list, err := h.m.List(ctxA, vendor, "")
 	require.NoError(t, err)
@@ -418,10 +418,10 @@ func TestListShowsWhatEachMaySee(t *testing.T) {
 
 func TestOneRequestAtATime(t *testing.T) {
 	h := newHarness(t, true)
-	h.ask(t, ctxA, vendor, "c1", nil, 30)
+	h.ask(ctxA, t, vendor, "c1", nil, 30)
 	_, err := h.m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c1", Reason: "again", Minutes: 30})
 	assert.Equal(t, 409, status(err))
-	h.ask(t, ctxA, vendor, "c1", &ar.Service{Port: 22}, 30)
+	h.ask(ctxA, t, vendor, "c1", &ar.Service{Port: 22}, 30)
 	_, err = h.m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c1", Reason: "long", Minutes: 121})
 	assert.Equal(t, 400, status(err), "longer than the group allows")
 }
@@ -429,7 +429,7 @@ func TestOneRequestAtATime(t *testing.T) {
 func TestDevices(t *testing.T) {
 	h := newHarness(t, true)
 	visible := []*clientdata.Client{h.clients["c1"], h.clients["c2"], h.clients["c3"]}
-	r := h.ask(t, ctxA, vendor, "c1", nil, 30)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
 	list, err := h.m.Devices(ctxA, vendor, visible)
 	require.NoError(t, err)
 	require.Len(t, list, 2, "c1 and c2 need approval, c3 doesn't")
@@ -437,10 +437,34 @@ func TestDevices(t *testing.T) {
 	assert.Nil(t, list[0].ApprovedUntil)
 	assert.Equal(t, 120, list[0].MaxMinutes)
 
-	h.approve(t, ctxA, admin, r.ID, 0)
+	h.approve(ctxA, t, admin, r.ID, 0)
 	list, err = h.m.Devices(ctxA, vendor, visible)
 	require.NoError(t, err)
 	require.NotNil(t, list[0].ApprovedUntil)
 	assert.Equal(t, "device", list[0].Scope)
 	assert.Empty(t, list[0].PendingRequestID)
+}
+
+// conflictingStore decides every request elsewhere first: its Approve and Deny find it decided.
+type conflictingStore struct{ ar.Store }
+
+func (conflictingStore) Approve(context.Context, string, string, int, string, time.Duration) (*ar.Request, error) {
+	return nil, ar.ErrConflict
+}
+
+func (conflictingStore) Deny(context.Context, string, string, string) (*ar.Request, error) {
+	return nil, ar.ErrConflict
+}
+
+// Two approvers deciding at once: the second is told, nothing else happens.
+func TestDecidedMeanwhile(t *testing.T) {
+	h := newHarness(t, true)
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.store.Store = conflictingStore{h.store.Store}
+	m := h.manager(func() time.Time { return h.now })
+	for _, approve := range []bool{true, false} {
+		_, err := m.Decide(ctxA, signedIn(approver), r.ID, ar.Decision{Approve: approve})
+		assert.Equal(t, 409, status(err), "approve %v", approve)
+	}
+	assert.NotContains(t, h.audit.actions(), ar.ActionApprove)
 }

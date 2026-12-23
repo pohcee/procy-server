@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
+	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -44,11 +46,32 @@ func (m *memAuditLog) applications() []string {
 // through its own ACL and in no group. root is an administrator, vendor and approver are in vendors, approver also in
 // site-approvers.
 type accessFixture struct {
-	al    *APIListener
-	users *users.UserDatabase
-	udb   *sqlx.DB
-	audit *memAuditLog
-	ctx   context.Context
+	al     *APIListener
+	users  *users.UserDatabase
+	udb    *sqlx.DB
+	audit  *memAuditLog
+	closed *closeRecorder
+	ctx    context.Context
+}
+
+// closeRecorder records the tunnels closed through the dispatcher (the test devices have no connection to close).
+type closeRecorder struct {
+	dispatch.Dispatcher
+	mu     sync.Mutex
+	closed []string
+}
+
+func (r *closeRecorder) CloseTunnel(_ context.Context, clientID, tunnelID string, _ bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = append(r.closed, clientID+"/"+tunnelID)
+	return nil
+}
+
+func (r *closeRecorder) all() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.closed...)
 }
 
 func newAccessFixture(t *testing.T) *accessFixture {
@@ -102,6 +125,8 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		storedTunnels: storedtunnels.New(&memStoredTunnels{}),
 	}
 	useLocalDispatcher(f.al)
+	f.closed = &closeRecorder{Dispatcher: f.al.dispatcher}
+	f.al.dispatcher = f.closed
 	f.al.initAccessRequests(&Repositories{AccessRequests: accessrequests.NewSQLiteStore(db)})
 	f.al.initRouter()
 	return f
@@ -193,6 +218,12 @@ func TestAccessRequestsPolicyIsForAdministrators(t *testing.T) {
 func TestAccessRequestsGateTheDeviceRoutes(t *testing.T) {
 	f := newAccessFixture(t)
 	f.turnOn(t)
+	closed := f.closed.all()
+	assert.NotEmpty(t, closed, "the public ports open to c1 are closed when the setting is turned on")
+	for _, c := range closed {
+		assert.True(t, strings.HasPrefix(c, "c1/"), "only those of the group's devices: %s", c)
+	}
+	assert.Contains(t, f.audit.applications(), auditlog.ApplicationClientTunnel)
 
 	w := f.do(t, "vendor", http.MethodGet, "/clients/c1", "")
 	assert.Equal(t, http.StatusOK, w.Code, "the details stay readable, to ask for access")
@@ -203,6 +234,13 @@ func TestAccessRequestsGateTheDeviceRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code, "a device in no group with the setting")
 	w = f.do(t, "root", http.MethodGet, "/clients/c1/stored-tunnels", "")
 	assert.Equal(t, http.StatusOK, w.Code, "administrators keep their access")
+	w = f.do(t, "root", http.MethodPut, "/clients/c1/tunnels?local=8080&remote=22", "")
+	assert.Equal(t, http.StatusForbidden, w.Code, "but no public port, for nobody")
+	assert.Equal(t, accessrequests.ErrCodeRequired, accessErrCode(t, w))
+	w = f.do(t, "root", http.MethodPost, "/clients/c1/stored-tunnels", `{"name":"x","local":"0.0.0.0:8080","remote":"127.0.0.1:22"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	w = f.do(t, "root", http.MethodPut, "/clients/c2/tunnels?local=8080&remote=22", "")
+	assert.NotEqual(t, accessrequests.ErrCodeRequired, accessErrCode(t, w), "a device in no group with the setting")
 
 	id := f.ask(t, `{"client_id":"c1","reason":"update the firmware","minutes":60}`)
 	w = f.do(t, "root", http.MethodPost, "/access-requests/"+id+"/approve", `{}`)

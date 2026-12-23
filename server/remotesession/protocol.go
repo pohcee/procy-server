@@ -36,6 +36,9 @@ const (
 	CodeInternal               = "internal"
 	// CodeDeviceRefuses: the device refuses connections made by the server ([connections] accept_from_server).
 	CodeDeviceRefuses = "device_refuses"
+	// CodeAccessRequestRequired: the device needs an approved access request, and the person has none running for
+	// this (accessrequests.ErrCodeRequired).
+	CodeAccessRequestRequired = "access_request_required"
 )
 
 // Why a session ended, or why a websocket lost it (ReasonTakenOver, which never ends a session).
@@ -44,6 +47,7 @@ const (
 	ReasonDisconnected   = "disconnected"
 	ReasonIdle           = "idle"
 	ReasonAccessLost     = "access_lost"
+	ReasonAccessEnded    = "access_ended" // the approved access request it ran under ended (CodeAccessRequestRequired)
 	ReasonDeviceOffline  = "device_offline"
 	ReasonServerStopping = "server_stopping"
 	ReasonTakenOver      = "taken_over"

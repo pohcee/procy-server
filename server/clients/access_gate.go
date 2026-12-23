@@ -40,3 +40,14 @@ type AccessGate interface {
 
 // SetAccessGate sets the gate of every access check; nil: none (as before access requests).
 func (s *ClientServiceProvider) SetAccessGate(g AccessGate) { s.gate = g }
+
+// ErrCodeAccessRequestRequired is the API error code of a use that needs an approved access request
+// (accessrequests.ErrCodeRequired).
+const ErrCodeAccessRequestRequired = "access_request_required"
+
+// PortGuard refuses a public port tunnel to client: an APIError with ErrCodeAccessRequestRequired, or nil
+// (accessrequests.PortGuard). It is asked for every public port, whoever opens it, the device's own included.
+type PortGuard func(client *clientdata.Client) error
+
+// SetPortGuard sets the guard of every public port this process starts; nil: none.
+func (s *ClientServiceProvider) SetPortGuard(g PortGuard) { s.portGuard = g }

@@ -1,0 +1,60 @@
+post:
+  tags:
+    - Access Requests
+  summary: Approve an access request
+  description: |-
+    An approver (a member of the group's approver group, or an administrator), signed in with a session token: never
+    with an API token or a password sent with the request, and never the requester. The approval runs from now.
+  operationId: AccessRequestApprove
+  parameters:
+    - name: access_request_id
+      in: path
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            minutes:
+              type: integer
+              description: At most what was asked; omitted for what was asked.
+            comment:
+              type: string
+              maxLength: 500
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/AccessRequest.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not signed in with a session, or the requester
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such request, or not one the user may decide
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: Not pending or running any more
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

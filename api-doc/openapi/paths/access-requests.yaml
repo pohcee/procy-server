@@ -1,0 +1,108 @@
+get:
+  tags:
+    - Access Requests
+  summary: List access requests
+  description: |-
+    The requests the user may see: their own, and those they may decide (administrators: all).
+  operationId: AccessRequestsList
+  parameters:
+    - name: state
+      in: query
+      description: '`pending`, `active` (approved and running) or `all` (the default)'
+      schema:
+        type: string
+        enum: [pending, active, all]
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/AccessRequest.yaml
+    '400':
+      description: Invalid state
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Access Requests
+  summary: Ask for access to a device
+  description: |-
+    For a person who has access to the device through their groups, on a device that needs approved access requests.
+    Administrators have access without a request. The approvers are emailed when the server can send email. One
+    pending request per device and service.
+  operationId: AccessRequestsPost
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [client_id, reason, minutes]
+          properties:
+            client_id:
+              type: string
+            service:
+              description: One service on the device (host and port as the device dials them); omitted for the whole device.
+              type: object
+              properties:
+                host:
+                  type: string
+                  example: 127.0.0.1
+                port:
+                  type: integer
+                  example: 3389
+            reason:
+              type: string
+              maxLength: 500
+            minutes:
+              type: integer
+              minimum: 5
+              description: At most the longest approval of the device's groups.
+  responses:
+    '201':
+      description: Created
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/AccessRequest.yaml
+    '400':
+      description: Invalid request, or the device needs no approval
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such device, or no access to it through the groups
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: A request for this is already pending
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

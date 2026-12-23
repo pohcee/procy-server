@@ -1,0 +1,112 @@
+parameters:
+  - name: group_id
+    in: path
+    required: true
+    schema:
+      type: string
+put:
+  tags:
+    - Access Requests
+  summary: Turn access requests on for a client group, or change the setting
+  description: |-
+    Administrators only. Closes the public port tunnels open to the group's devices (refused from then on, for
+    everyone). Refused with 409 ERR_CODE_NODES_UPDATING while a server of the installation runs an earlier release,
+    or a device database role lacks its grant.
+  operationId: AccessPolicyPut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            approver_group:
+              type: string
+              description: The user group whose members decide requests, besides administrators.
+            max_minutes:
+              type: integer
+              minimum: 5
+              maximum: 10080
+              description: The longest approval; 0 for 240.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  policy:
+                    $ref: ../components/schemas/AccessPolicy.yaml
+                  closed_public_tunnels:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_id:
+                          type: string
+                        client_name:
+                          type: string
+                        tunnel_id:
+                          type: string
+                        port:
+                          type: integer
+    '400':
+      description: Invalid setting
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client group
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: A server runs an earlier release, or a device role lacks its grant
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Access Requests
+  summary: Turn access requests off for a client group
+  operationId: AccessPolicyDelete
+  responses:
+    '204':
+      description: Turned off
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: The group has no such setting
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

@@ -204,7 +204,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		assert.Equal(t, ar.StateCancelled, got.State)
 		_, err = s.Approve(a, r.ID, "admin", 30, "", ar.PendingFor)
-		assert.ErrorIs(t, err, ar.ErrConflict, "a cancelled request")
+		assert.ErrorIs(t, err, ar.ErrConflict, "a request the requester took back")
 		_, err = s.Cancel(a, r.ID, "vendor")
 		assert.ErrorIs(t, err, ar.ErrConflict)
 	})

@@ -219,7 +219,7 @@ func (s *Manager) Allow(ctx context.Context, user clients.User, client *clientda
 	case clients.UseSchedule:
 		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
 	case clients.UsePublicPort:
-		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can open public ports to it. Use procy forward or the browser.", client.GetName()))
+		return time.Time{}, Refusal(PublicPortRefusal(client.GetName()))
 	}
 	var service *Service
 	if use.Kind == clients.UseService {
@@ -557,9 +557,9 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 		if minutes == 0 {
 			minutes = r.Minutes
 		}
-		c, err := v.client(r.ClientID)
-		if err != nil {
-			return nil, err
+		c, cerr := v.client(r.ClientID)
+		if cerr != nil {
+			return nil, cerr
 		}
 		limit := r.Minutes
 		if c != nil {
