@@ -793,3 +793,36 @@ func TestHTTPTool(t *testing.T) {
 		assert.NotContains(t, string(b), secret)
 	}
 }
+
+// The switch, read from the shared store, stops calls that run on another node.
+func TestSwitchStopsCallsOnEveryNode(t *testing.T) {
+	f := newFixture(t)
+	f.device.finish = nil
+	ops, _ := f.agent(f.a, "ops")
+	f.script(f.a, "slow", aa.ApprovalNever, nil, ops.Agent.ID)
+	nodes := []*aa.Service{f.svc}
+	for range 2 {
+		nodes = append(nodes, aa.New(aa.Options{Store: f.store, Devices: f.devices, Dispatcher: f.device, Jobs: f.device,
+			Library: f.lib, Approvals: f.approval, RecheckEvery: 20 * time.Millisecond, JobPollEvery: 5 * time.Millisecond}))
+	}
+	ops.Agent.MaxConcurrent = 5
+	require.NoError(t, f.store.UpdateAgent(f.a, &ops.Agent))
+	done := make(chan *aa.Result, len(nodes))
+	for _, n := range nodes {
+		go func() {
+			res, err := n.Call(f.a, ops, "slow", args("device", "db-1"), aa.CallMeta{})
+			assert.NoError(t, err)
+			done <- res
+		}()
+	}
+	require.Eventually(t, func() bool { return f.device.jobCount() == len(nodes) }, 5*time.Second, 5*time.Millisecond)
+	f.on(f.a, false) // as an administrator on any node
+	for range nodes {
+		select {
+		case res := <-done:
+			assert.Contains(t, res.Text, "turned off")
+		case <-time.After(5 * time.Second):
+			t.Fatal("a call kept running")
+		}
+	}
+}
