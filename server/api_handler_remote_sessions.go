@@ -243,12 +243,6 @@ func (b *remoteSessionBackend) may(ctx context.Context, u *users.User, permissio
 	return false, nil
 }
 
-// access returns the user if they may open terminals on the client (the whole device).
-func (b *remoteSessionBackend) access(ctx context.Context, clientID string) (context.Context, *users.User, error) {
-	ctx, u, _, err := b.accessFor(ctx, clientID, clients.Use{Kind: clients.UseDevice})
-	return ctx, u, err
-}
-
 // accessFor returns the user if they may use the client so, and when an approved access request that this relies
 // on ends (zero: none).
 func (b *remoteSessionBackend) accessFor(ctx context.Context, clientID string, use clients.Use) (context.Context, *users.User, time.Time, error) {

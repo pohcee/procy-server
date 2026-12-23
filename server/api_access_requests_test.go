@@ -716,3 +716,16 @@ func TestServiceApprovalTrustsNoNewHostKey(t *testing.T) {
 	assert.False(t, p.CanAcceptHostKey)
 	assert.Empty(t, prepare("root").NoNewHostKey)
 }
+
+// A refusal of the request itself (too many waiting) reaches the person with its status and reason, not as an internal
+// error.
+func TestTooManyRequestsReachThePerson(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	for port := range 10 {
+		f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":`+strconv.Itoa(1000+port)+`}}`)
+	}
+	w := f.do(t, "vendor", http.MethodPost, "/access-requests", `{"client_id":"c1","reason":"x","minutes":30}`)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "waiting")
+}
