@@ -39,11 +39,15 @@ type exitKeys struct {
 	later map[clientKey]bool
 	wait  map[clientKey]time.Duration
 	last  map[clientKey]time.Time
-	// tell: the doors whose nodes are still to be told, in order, each once (told: while one goroutine tells them)
+	// tell: the doors whose nodes are still to be told, in order, each once; workers: the goroutines telling them
 	tell    []doorKey
 	telling map[doorKey]bool
-	told    bool
+	workers int
 }
+
+// tellWorkers is how many goroutines tell the nodes about the doors of exits with a new key at most: a door whose
+// nodes don't answer holds up only one of them.
+const tellWorkers = 4
 
 func (k *exitKeys) init() {
 	if k.seen == nil {
@@ -54,7 +58,7 @@ func (k *exitKeys) init() {
 }
 
 // exitConnected is called by the sync of client, connected here: when its key isn't the one this node saw last, the
-// nodes are told about each door that has it as an exit (tellExitDoors: one door at a time, each once while it waits).
+// nodes are told about each door that has it as an exit (tellExitDoors: a few workers, each door once while it waits).
 // Without a Store (a device process) it does nothing.
 func (s *Service) exitConnected(ctx context.Context, client *clientdata.Client) {
 	if s.opts.Store == nil || client.DeviceKey == "" {
@@ -86,19 +90,20 @@ func (s *Service) exitConnected(ctx context.Context, client *clientdata.Client) 
 			s.keys.tell = append(s.keys.tell, dk)
 		}
 	}
-	if !s.keys.told && len(s.keys.tell) > 0 {
-		s.keys.told = true
+	for s.keys.workers < min(tellWorkers, len(s.keys.tell)) {
+		s.keys.workers++
 		go s.tellExitDoors(context.WithoutCancel(ctx))
 	}
 }
 
-// tellExitDoors tells the nodes about the doors of exitConnected, one at a time: after a restart every exit's key is
-// new to this node, and its doors would otherwise each start a goroutine and a round of peer calls at once.
+// tellExitDoors is one of at most tellWorkers goroutines that tell the nodes about the doors of exitConnected, one
+// door after another: after a restart every exit's key is new to this node, and its doors would otherwise each start a
+// goroutine and a round of peer calls at once.
 func (s *Service) tellExitDoors(ctx context.Context) {
 	for {
 		s.keys.mu.Lock()
 		if len(s.keys.tell) == 0 {
-			s.keys.told = false
+			s.keys.workers--
 			s.keys.mu.Unlock()
 			return
 		}
