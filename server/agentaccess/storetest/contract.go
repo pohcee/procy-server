@@ -217,8 +217,10 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		s := r.Store
 		x := agent(t, s, a, "ops")
 		w := call(x, "t", aa.CallWaiting)
-		w.Fingerprint, w.RequestID = "fp-1", "req-1"
+		w.Fingerprint = "fp-1"
 		require.NoError(t, s.BeginCall(a, w, *x))
+		assert.ErrorIs(t, s.SetCallRequest(b, w.ID, "req-1"), aa.ErrNotFound, "another organization's call")
+		require.NoError(t, s.SetCallRequest(a, w.ID, "req-1"))
 		got, err := s.WaitingCall(a, x.ID, "fp-1")
 		require.NoError(t, err)
 		assert.Equal(t, w.ID, got.ID)

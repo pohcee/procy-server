@@ -523,6 +523,16 @@ func (s *SQLiteStore) StartWaiting(ctx context.Context, id string, a Agent) (*Ca
 	return s.Call(ctx, id)
 }
 
+// SetCallRequest implements Store.
+func (s *SQLiteStore) SetCallRequest(ctx context.Context, id, requestID string) error {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agent_calls SET request_id = ? WHERE tenant_id = ? AND id = ?`, requestID, tid, id)
+	return affected(res, err)
+}
+
 // FinishCall implements Store.
 func (s *SQLiteStore) FinishCall(ctx context.Context, id, state string, o Outcome, result string) error {
 	tid, err := tenantOf(ctx)

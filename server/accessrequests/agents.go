@@ -1,0 +1,89 @@
+package accessrequests
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+// Requests of AI agents (agent access, server/agentaccess). An agent isn't a member of the organization: it asks
+// through agentaccess for one call of a risky tool, or for a time to use read-only tools on a device that needs
+// approved access requests. Its requester name is AgentPrefix + its name, which no login may start with
+// (users.ValidateLogin), so its approvals never apply to a person.
+
+// AgentPrefix starts the requester name of an agent.
+const AgentPrefix = "agent:"
+
+// IsAgentRequester reports whether name is an agent's requester name.
+func IsAgentRequester(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
+
+// AskForAgent files a request of the agent requester (AgentPrefix + name) for a device or a service on it, and emails
+// the approvers. Unlike Ask, the device needn't be in a group that needs approval: then only administrators decide.
+// There is no check for an earlier pending request: agentaccess binds each request to one call.
+func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a Ask) (*Request, error) {
+	if !IsAgentRequester(requester) {
+		return nil, badRequest("Not an agent.")
+	}
+	client, groups, policies, err := s.device(ctx, a.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	req := requiring(policies, client, groups)
+	limit := DefaultMaxMinutes
+	if len(req) > 0 {
+		limit = maxOf(req)
+	}
+	if err := a.Validate(limit); err != nil {
+		return nil, badRequest(capitalize(err.Error()) + ".")
+	}
+	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
+		Reason: a.Reason, Minutes: a.Minutes}
+	if err := s.o.Store.Create(ctx, r); err != nil {
+		return nil, err
+	}
+	s.audit(ctx, Event{Action: ActionCreate, Username: requester, RemoteIP: remoteIP, Request: *r})
+	s.mailApprovers(ctx, r, client, req)
+	return r, nil
+}
+
+// AgentRequest returns a request of the agent requester, ErrNotFound for none (or another's).
+func (s *Manager) AgentRequest(ctx context.Context, requester, id string) (*Request, error) {
+	r, err := s.o.Store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if r.RequestedBy != requester || !IsAgentRequester(requester) {
+		return nil, ErrNotFound
+	}
+	return r, nil
+}
+
+// EndForAgent ends the agent's request: cancels it while it waits, ends the approval while it runs. A request that
+// ended already is no error.
+func (s *Manager) EndForAgent(ctx context.Context, requester, id string) error {
+	r, err := s.AgentRequest(ctx, requester, id)
+	if err != nil {
+		return err
+	}
+	var updated *Request
+	action := ActionEnd
+	switch {
+	case r.State == StatePending:
+		action = ActionCancel
+		updated, err = s.o.Store.Cancel(ctx, id, requester)
+	case r.Running(s.o.Now()):
+		updated, err = s.o.Store.End(ctx, id, requester, EndEnded)
+	default:
+		return nil
+	}
+	if errors.Is(err, ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.audit(ctx, Event{Action: action, Username: requester, Request: *updated})
+	return nil
+}

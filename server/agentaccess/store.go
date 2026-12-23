@@ -56,6 +56,8 @@ type Store interface {
 	// WaitingCall returns the newest call of the agent with the fingerprint that waits for approval (not longer
 	// than WaitingFor), or ErrNotFound.
 	WaitingCall(ctx context.Context, agentID, fingerprint string) (*Call, error)
+	// SetCallRequest records the access request a waiting call waits for.
+	SetCallRequest(ctx context.Context, id, requestID string) error
 	// StartWaiting moves a waiting call to running if a.MaxConcurrent allows it; ErrConflict when it doesn't wait any
 	// more (another node started it), ErrLimit when too many run.
 	StartWaiting(ctx context.Context, id string, a Agent) (*Call, error)

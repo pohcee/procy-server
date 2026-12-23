@@ -518,6 +518,8 @@ const (
 // Outcome is what came of a call, without its output.
 type Outcome struct {
 	ExitCode   *int   `json:"exit_code,omitempty"`
+	// Status is a script job's status (successful, failed, unknown).
+	Status     string `json:"status,omitempty"`
 	HTTPStatus int    `json:"http_status,omitempty"`
 	Bytes      int    `json:"bytes,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`

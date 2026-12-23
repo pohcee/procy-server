@@ -592,7 +592,8 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 // stillMember reports whether username is still a user of the organization with access to client through their
 // groups (true when the users can't be listed: the gate checks the groups at every use anyway).
 func (s *Manager) stillMember(ctx context.Context, username string, client *clientdata.Client, groups []*cgroups.ClientGroup) (bool, error) {
-	if s.o.Users == nil || client == nil {
+	if s.o.Users == nil || client == nil || IsAgentRequester(username) {
+		// an agent isn't a member: agentaccess checks the agent at each use
 		return true, nil
 	}
 	all, err := s.o.Users.GetAll(ctx)
