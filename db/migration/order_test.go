@@ -15,7 +15,7 @@ import (
 )
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
-// tunnel_activity 005), access requests (clients 010, 011) and door members (clients 013) apply in that order, on a new file and on one a released server left (clients 007,
+// tunnel_activity 005), access requests (clients 010, 011, 012) and door members (clients 014) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -23,7 +23,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 13},
+		{name: "clients", released: 7, latest: 14},
 		{name: "tunnel_activity", released: 1, latest: 5},
 	}
 	for _, c := range cases {
@@ -58,7 +58,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 				}
 				// and down again, one at a time, newest first: doors go before public ports
 				for v := c.latest - 1; v >= c.released; v-- {
-					// a number kept for a migration that isn't here yet (clients 012) is skipped
+					// a number kept for a migration that isn't here yet (clients 013, recorded terminal) is skipped
 					if m, _ := fs.Glob(fsys, fmt.Sprintf("%03d_*.up.sql", v)); len(m) == 0 {
 						continue
 					}

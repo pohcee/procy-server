@@ -1,4 +1,4 @@
--- Failover for tunnels between devices (server/doors; clients.db 013_door_members): a door's entry and exit devices
+-- Failover for tunnels between devices (server/doors; clients.db 014_door_members): a door's entry and exit devices
 -- after the first of each role, whose first stay in doors.entry_client_id and doors.exit_client_id, so that a process
 -- from before reads a working door with one of each. position is the place in the role's list, from 1. Deleting the
 -- door deletes its members; deleting a device takes it out of the doors it is a member of (the doors whose first

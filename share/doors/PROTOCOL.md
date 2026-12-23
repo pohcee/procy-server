@@ -201,7 +201,7 @@ it out of the others.
 
 A door may have up to 8 entry devices and up to 8 exit devices, in order. Their first are the door's
 `entry_client_id` and `exit_client_id` as before; the others are stored apart (`door_members`, SQLite `clients.db`
-migration 013, Postgres 2280), so that a process from before reads a working door with its first entry and exit. A
+migration 014, Postgres 2280), so that a process from before reads a working door with its first entry and exit. A
 device is never an entry and an exit of the same door. Deleting a device that is the first entry (exit) of a door with
 others of that role moves the next one up (a trigger on `clients`, in the same migrations); the last entry or exit of a
 door still takes the door with it.
