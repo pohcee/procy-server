@@ -799,7 +799,7 @@ func (s *Manager) End(ctx context.Context, by Actor, id string) (*View, error) {
 // EndFor ends the running approvals and cancels the pending requests that f selects (RequestedBy or ClientID) in
 // the organization of ctx, as the server: when the person leaves the organization, or the device is deleted or moves
 // to another. Approvals are tied to the username and the device ID, which a new user or device could have again. It
-// returns how many it ended or cancelled.
+// returns how many it ended or called off.
 func (s *Manager) EndFor(ctx context.Context, f Filter) (int, error) {
 	if f.RequestedBy == "" && f.ClientID == "" {
 		return 0, errors.New("access requests: ending for nobody")

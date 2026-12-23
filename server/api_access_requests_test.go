@@ -528,12 +528,12 @@ func TestEndedWithUserOrDevice(t *testing.T) {
 	id = f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
 	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
 	require.NoError(t, err)
-	past := time.Now().Add(-10 * time.Minute)
-	c1.SetDisconnectedAt(&past)
+	gone := time.Now().Add(-10 * time.Minute)
+	c1.SetDisconnectedAt(&gone)
 	w = f.do(t, "root", http.MethodDelete, "/clients/c1", "")
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	st, _ := state(id)
-	assert.Equal(t, accessrequests.StateCancelled, st, "cancelled with the device")
+	assert.Equal(t, accessrequests.StateCancelled, st, "ended with the device")
 }
 
 func mustUser(t *testing.T, f *accessFixture, name string) *users.User {
