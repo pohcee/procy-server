@@ -100,6 +100,10 @@ and its calls run until the approval ends.
 Who approves is set by the client groups' access request settings; on devices without them, administrators decide. Only
 a person signed in to the web UI can approve.
 
+An agent's approvals end, and its waiting requests are cancelled, when the agent is disabled or deleted, when its last
+token is deleted, and when agent access is turned off. An agent can have at most 10 requests waiting and make 100 a
+day; past that, the calls that need an approval are refused, with the reason, for a while.
+
 ## Connect an agent
 
 The endpoint is `https://<your server>/api/v1/mcp` (shown on **AI agents → Connect**). Agents send their token as

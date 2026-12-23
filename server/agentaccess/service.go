@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	ar "github.com/pohcee/procy-server/server/accessrequests"
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/library"
@@ -752,7 +753,7 @@ func (s *Service) ask(ctx context.Context, p *Principal, pc *prepared, meta Call
 		Service: pc.service, Reason: reason, Minutes: minutes})
 	if err != nil {
 		_ = s.o.Store.FinishCall(ctx, c.ID, CallRefused, Outcome{Error: "the approval couldn't be requested"}, "")
-		if ar.IsRefusal(err) {
+		if ar.IsRefusal(err) || refusedRequest(err) {
 			return toolError("refused", "Not run: the approval couldn't be requested: "+shortErr(err)), nil
 		}
 		return nil, err
@@ -1140,6 +1141,12 @@ func (s *Service) audit(ctx context.Context, e AuditEvent) {
 	if s.o.Audit != nil {
 		s.o.Audit.Record(context.WithoutCancel(ctx), e)
 	}
+}
+
+// refusedRequest is a request access requests refused (for example 429, too many waiting): the agent is told why.
+func refusedRequest(err error) bool {
+	var ae apierrors.APIError
+	return errors.As(err, &ae) && ae.HTTPStatus >= 400 && ae.HTTPStatus < 500
 }
 
 // EndApprovals ends the agent's running approvals and cancels its pending requests, for an agent that was disabled,

@@ -297,11 +297,15 @@ func (al *APIListener) handleDeleteAgent(w http.ResponseWriter, req *http.Reques
 		al.agentAccessError(w, err)
 		return
 	}
+	// first, and refused if it fails: an agent made later with the same name mustn't find this one's approvals
+	if err := al.agentAccess.EndApprovals(ctx, a); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	if err := al.agentAccess.Store().DeleteAgent(ctx, id); err != nil {
 		al.agentAccessError(w, err)
 		return
 	}
-	al.endAgentApprovals(ctx, a)
 	al.adminAudit(req, agentaccess.ApplicationAgent, "delete", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

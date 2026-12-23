@@ -19,6 +19,7 @@ import (
 
 	ar "github.com/pohcee/procy-server/server/accessrequests"
 	aa "github.com/pohcee/procy-server/server/agentaccess"
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/library"
@@ -165,6 +166,7 @@ type fakeApprovals struct {
 	mu       sync.Mutex
 	required map[string]bool
 	requests map[string]*ar.Request
+	askErr   error
 	asked    []ar.Ask
 	ended    []string
 	n        int
@@ -192,6 +194,9 @@ func (f *fakeApprovals) AskForAgent(_ context.Context, requester, _ string, a ar
 	defer f.mu.Unlock()
 	if err := a.Validate(ar.DefaultMaxMinutes); err != nil {
 		return nil, err
+	}
+	if f.askErr != nil {
+		return nil, f.askErr
 	}
 	f.n++
 	r := &ar.Request{ID: fmt.Sprintf("req-%d", f.n), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
@@ -613,6 +618,19 @@ func TestApprovalRunsExactlyTheApprovedCallOnce(t *testing.T) {
 	st, err = f.svc.Call(f.a, spy, aa.CallStatusTool, args("call_id", ran.Structured["call_id"]), aa.CallMeta{})
 	require.NoError(t, err)
 	assert.Equal(t, "There is no such call of yours.", st.Text)
+}
+
+func TestTooManyRequestsAreRefusedWithTheReason(t *testing.T) {
+	f := newFixture(t)
+	ops, _ := f.agent(f.a, "ops")
+	f.script(f.a, "restart", aa.ApprovalAlways, serviceParam(), ops.Agent.ID)
+	f.approval.askErr = apierrors.APIError{HTTPStatus: http.StatusTooManyRequests, Message: "This agent has 10 requests waiting"}
+	res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx"), aa.CallMeta{})
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+	assert.Equal(t, "refused", res.Structured["status"])
+	assert.Contains(t, res.Text, "10 requests waiting")
+	assert.Equal(t, 0, f.device.jobCount())
 }
 
 func TestApprovalOfAChangedToolDoesntCount(t *testing.T) {
