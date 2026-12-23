@@ -1,5 +1,7 @@
 type: object
-description: A tunnel between devices whose exit device needs an approved access request.
+description: |-
+  A tunnel between devices with an exit device that needs an approved access request: its first exit or, with failover,
+  a further one.
 properties:
   id:
     type: string
@@ -7,3 +9,9 @@ properties:
     type: string
   exit_client_id:
     type: string
+    description: The first of exit_client_ids.
+  exit_client_ids:
+    type: array
+    description: The tunnel's exit devices that need approval, in the tunnel's order.
+    items:
+      type: string

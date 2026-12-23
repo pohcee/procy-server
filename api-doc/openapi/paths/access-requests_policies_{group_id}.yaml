@@ -59,7 +59,7 @@ put:
                           type: integer
                   doors_into_devices:
                     description: |-
-                      Tunnels between devices whose exit is a device that needs approval: they keep working, review them.
+                      Tunnels between devices with an exit device, first or further, that needs approval: they keep working, review them.
                     type: array
                     items:
                       $ref: ../components/schemas/AccessDoorInto.yaml
