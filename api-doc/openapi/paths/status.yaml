@@ -161,6 +161,16 @@ get:
                           Folders of a client, and shared drives that it reaches, as drives on a computer
                           (`/ws/remote-sessions` with `kind` `sftp` or `smb`, and `/clients/{client_id}/drives`). Present
                           only when true.
+                      access_requests:
+                        type: boolean
+                        description: >-
+                          Devices can need an approval before they are used (`/access-requests`). Present only when
+                          true.
+                      oidc_identities:
+                        type: boolean
+                        description: >-
+                          The sign-in identities linked to a login can be listed and connected
+                          (`/me/oidc-identities`, `/me/oidc-connect`). Present only when true.
                       library:
                         type: boolean
                         description: The script and command library

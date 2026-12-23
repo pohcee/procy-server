@@ -213,3 +213,11 @@ func TestStatusKeepsExistingFields(t *testing.T) {
 		assert.Contains(t, data, key)
 	}
 }
+
+// The status says that sign-in identities can be listed (GET /me/oidc-identities), only with OIDC sign-in.
+func TestOIDCIdentitiesCapability(t *testing.T) {
+	al := newStatusTestListener(&chconfig.Config{}, nil)
+	assert.False(t, al.statusCapabilities().OIDCIdentities)
+	al.oidcLogin = &oidcLogin{}
+	assert.True(t, al.statusCapabilities().OIDCIdentities)
+}
