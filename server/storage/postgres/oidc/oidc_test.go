@@ -32,6 +32,18 @@ func TestStoreContract(t *testing.T) {
 	oidcfake.StoreContract(ctx, t, pgoidc.New(d.App), func(t *testing.T, u string) { addUser(t, d, tenantA, u) })
 }
 
+func TestReleasedPinsContract(t *testing.T) {
+	d := pgtest.New(t, tenantA)
+	ctx := tenant.WithID(context.Background(), tenantA)
+	oidcfake.ReleasedPinsContract(ctx, t, pgoidc.New(d.App), func(t *testing.T, u string) { addUser(t, d, tenantA, u) },
+		func(t *testing.T, issuer, subject, username string) {
+			// as the released version pinned: no issuer group
+			_, err := d.Owner.Exec("INSERT INTO account_identities (issuer, subject, username, email) VALUES ($1, $2, $3, $3)",
+				issuer, subject, username)
+			require.NoError(t, err)
+		})
+}
+
 func TestResolveVerifiesEmailAndUnpinsOnRename(t *testing.T) {
 	d := pgtest.New(t, tenantA)
 	ctx := tenant.WithID(context.Background(), tenantA)

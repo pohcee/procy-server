@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,4 +41,20 @@ func TestConfirmationIP(t *testing.T) {
 	assert.Equal(t, "2001:db8:1:2::/64", oidc.ConfirmationIP("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
 	assert.Equal(t, oidc.ConfirmationIP("2001:db8:1:2::1"), oidc.ConfirmationIP("2001:db8:1:2:ffff::9"))
 	assert.Equal(t, "not-an-ip", oidc.ConfirmationIP("not-an-ip"))
+}
+
+// Google's tokens may name its issuer without https://: it is one issuer.
+func TestNormalizeIssuer(t *testing.T) {
+	assert.Equal(t, "https://accounts.google.com", oidc.NormalizeIssuer("accounts.google.com"))
+	assert.Equal(t, "https://accounts.google.com", oidc.NormalizeIssuer("https://accounts.google.com"))
+	assert.Equal(t, "https://idp.example", oidc.NormalizeIssuer("https://idp.example"))
+	assert.False(t, oidc.LinkableEmail(oidc.Identity{Issuer: oidc.NormalizeIssuer("accounts.google.com"), Email: "ann@elsewhere.example"}),
+		"Google's rules whichever form the token has")
+}
+
+func TestShownTextCuts(t *testing.T) {
+	assert.Equal(t, "abc", oidc.ShownText(" a\u200bb\x07c ", 64))
+	cut := oidc.ShownText(strings.Repeat("x", 100), oidc.MaxDisplayName)
+	assert.Equal(t, oidc.MaxDisplayName, len([]rune(cut)))
+	assert.True(t, strings.HasSuffix(cut, "…"))
 }

@@ -125,8 +125,10 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity, pin bool, groups
 	if err != nil {
 		return Resolution{}, err
 	}
+	id.Issuer = NormalizeIssuer(id.Issuer)
+	iss, bare := issuerForms(id.Issuer)
 	var username string
-	err = s.db.GetContext(ctx, &username, "SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?", id.Issuer, id.Subject)
+	err = s.db.GetContext(ctx, &username, "SELECT username FROM oidc_identities WHERE issuer IN (?, ?) AND subject = ? LIMIT 1", iss, bare, id.Subject)
 	if err == nil && !contains(all, username) {
 		// the login was deleted or renamed: the pin was for its former owner
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_identities WHERE username = ?", username); err != nil {
@@ -136,8 +138,8 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity, pin bool, groups
 	}
 	switch {
 	case err == nil:
-		_, err := s.db.ExecContext(ctx, "UPDATE oidc_identities SET last_login_at = ?, email = ? WHERE issuer = ? AND subject = ?",
-			time.Now().UTC(), id.Email, id.Issuer, id.Subject)
+		_, err := s.db.ExecContext(ctx, "UPDATE oidc_identities SET last_login_at = ?, email = ? WHERE issuer IN (?, ?) AND subject = ?",
+			time.Now().UTC(), id.Email, iss, bare, id.Subject)
 		if err != nil {
 			return Resolution{}, fmt.Errorf("oidc: %w", err)
 		}
@@ -154,10 +156,11 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity, pin bool, groups
 	}
 	group := groupOf(id)
 	var pins []struct {
-		Issuer string `db:"issuer"`
-		Group  string `db:"issuer_group"`
+		Issuer   string `db:"issuer"`
+		Group    string `db:"issuer_group"`
+		Released bool   `db:"released"`
 	}
-	if err := s.db.SelectContext(ctx, &pins, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group
+	if err := s.db.SelectContext(ctx, &pins, `SELECT issuer, `+PinGroupSQL+` AS issuer_group, issuer_group = '' AS released
 			FROM oidc_identities WHERE username = ?`, username); err != nil {
 		return Resolution{}, fmt.Errorf("oidc: identity: %w", err)
 	}
@@ -172,8 +175,13 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity, pin bool, groups
 				return Resolution{Username: username}, ErrOtherProvider
 			}
 		}
-		// only providers no longer configured: the address is confirmed first
-		if !id.Confirmed {
+		// only providers no longer configured: the address is confirmed first, unless the released version would
+		// have linked it (Identity.ReleasedLink, every pin the released version's)
+		released := id.ReleasedLink
+		for _, p := range pins {
+			released = released && p.Released
+		}
+		if !id.Confirmed && !released {
 			return Resolution{Username: username}, ErrConfirmFirst
 		}
 	}
@@ -208,8 +216,10 @@ func groupOf(id Identity) string {
 func (s *SQLiteStore) Link(ctx context.Context, username string, id Identity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id.Issuer = NormalizeIssuer(id.Issuer)
+	iss, bare := issuerForms(id.Issuer)
 	var owner string
-	err := s.db.GetContext(ctx, &owner, "SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?", id.Issuer, id.Subject)
+	err := s.db.GetContext(ctx, &owner, "SELECT username FROM oidc_identities WHERE issuer IN (?, ?) AND subject = ? LIMIT 1", iss, bare, id.Subject)
 	switch {
 	case err == nil && owner == username:
 		return nil
@@ -220,7 +230,7 @@ func (s *SQLiteStore) Link(ctx context.Context, username string, id Identity) er
 	}
 	var n int
 	if err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM oidc_identities WHERE username = ?
-			AND (issuer = ? OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, id.Issuer, groupOf(id)); err != nil {
+			AND (issuer = ? OR `+PinGroupSQL+` = ?)`, username, id.Issuer, groupOf(id)); err != nil {
 		return fmt.Errorf("oidc: identity: %w", err)
 	}
 	if n > 0 {
@@ -296,8 +306,10 @@ func (s *SQLiteStore) ReserveConfirmation(ctx context.Context, c Confirmation, l
 func (s *SQLiteStore) GetConfirmation(ctx context.Context, tokenHash, bindingHash string, now time.Time) (*Confirmation, error) {
 	c := &Confirmation{}
 	err := s.db.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = ?", tokenHash)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 ||
-		c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= ConfirmationAttempts) {
+	if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		return nil, ErrOtherBrowser
+	}
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= ConfirmationAttempts) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -312,8 +324,11 @@ func (s *SQLiteStore) TryConfirmation(ctx context.Context, tokenHash, bindingHas
 	defer s.mu.Unlock()
 	c := &Confirmation{}
 	err := s.db.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = ?", tokenHash)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
-		// another browser: as if there were none, and no attempt counted
+	if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		// another browser (or its cookie expired): no attempt counted
+		return nil, 0, ErrOtherBrowser
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, ErrNotFound
 	}
 	if err != nil {
@@ -355,7 +370,10 @@ func (s *SQLiteStore) SetConfirmationEmail(ctx context.Context, tokenHash, bindi
 	c := &Confirmation{}
 	err = tx.GetContext(ctx, c, "SELECT "+confirmationColumns+` FROM oidc_confirmations WHERE token_hash = ? AND email = '' AND code_hash = ''
 		AND used_at IS NULL AND expires_at > ?`, tokenHash, now.UTC())
-	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+	if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		return nil, ErrOtherBrowser
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -419,7 +437,7 @@ func (s *SQLiteStore) Linked(ctx context.Context, usernames []string) (map[strin
 	if len(usernames) == 0 {
 		return out, nil
 	}
-	q, args, err := sqlx.In(`SELECT DISTINCT username, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group FROM oidc_identities
+	q, args, err := sqlx.In(`SELECT DISTINCT username, `+PinGroupSQL+` AS issuer_group FROM oidc_identities
 		WHERE username IN (?) ORDER BY username, issuer_group`, usernames)
 	if err != nil {
 		return nil, err
@@ -440,7 +458,7 @@ func (s *SQLiteStore) Linked(ctx context.Context, usernames []string) (map[strin
 // Identities implements Store.
 func (s *SQLiteStore) Identities(ctx context.Context, username string) ([]PinnedIdentity, error) {
 	out := []PinnedIdentity{}
-	err := s.db.SelectContext(ctx, &out, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group, email, linked_at,
+	err := s.db.SelectContext(ctx, &out, `SELECT issuer, `+PinGroupSQL+` AS issuer_group, email, linked_at,
 		last_login_at FROM oidc_identities WHERE username = ? ORDER BY linked_at, issuer`, username)
 	if err != nil {
 		return nil, fmt.Errorf("oidc: identities: %w", err)
@@ -451,7 +469,7 @@ func (s *SQLiteStore) Identities(ctx context.Context, username string) ([]Pinned
 // Unlink implements Store.
 func (s *SQLiteStore) Unlink(ctx context.Context, username, group string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM oidc_identities WHERE username = ?
-			AND (? = '' OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, group, group); err != nil {
+			AND (? = '' OR `+PinGroupSQL+` = ?)`, username, group, group); err != nil {
 		return fmt.Errorf("oidc: unlink: %w", err)
 	}
 	return nil

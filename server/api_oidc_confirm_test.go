@@ -444,7 +444,7 @@ func TestEmailCodeNamesTheAccountAsking(t *testing.T) {
 
 	m := mail.last(t, oidcTestUser, "Your code:")
 	for _, want := range []string{
-		"the Microsoft account mallory_contoso#EXT#@contoso.example (Ann (really)), Microsoft Entra tenant " + contosoTenant,
+		"\n  Microsoft account: mallory_contoso#EXT#@contoso.example\n  Name: \"Ann (really)\"\n  Microsoft Entra tenant: " + contosoTenant + "\n",
 		"Entering the code lets that Microsoft account sign in to",
 		"as you, the owner of " + oidcTestUser,
 		"from 127.0.0.1, browser: Go-http-client",

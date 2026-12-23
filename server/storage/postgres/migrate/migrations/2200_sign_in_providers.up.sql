@@ -24,6 +24,15 @@ ALTER TABLE signups ADD COLUMN idp_group text NOT NULL DEFAULT '';
 ALTER TABLE signups ADD COLUMN idp_tenant text NOT NULL DEFAULT '';
 ALTER TABLE signups ADD COLUMN email_confirmed boolean NOT NULL DEFAULT false;
 
+-- rport_oidc_group is the group of a pinned identity: its issuer_group, else (pinned by the previous release) its
+-- issuer, Google's in one form (its ID tokens may name it without https://, and that release pinned the issuer as
+-- the token had it).
+CREATE FUNCTION rport_oidc_group(p_issuer text, p_group text) RETURNS text
+    LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
+    SELECT CASE coalesce(nullif(p_group, ''), p_issuer) WHEN 'accounts.google.com' THEN 'https://accounts.google.com'
+        ELSE coalesce(nullif(p_group, ''), p_issuer) END
+$$;
+
 -- rport_oidc_resolve with the identity's group and p_pin (see migration 1700 for the outcomes). Emails compare in
 -- ASCII lower case only: an address with any other character matches no account, so a look-alike letter (the
 -- Kelvin sign for K) that lower() would fold can't reach another account. An email links an account only while it
@@ -33,22 +42,28 @@ ALTER TABLE signups ADD COLUMN email_confirmed boolean NOT NULL DEFAULT false;
 -- anything is pinned. A pinned identity confirms the account's email only when p_linkable. Only identities of the
 -- groups of p_groups (the providers configured now; NULL: all) count as another provider: an account whose
 -- identities are all of providers no longer configured is linked by the email only when p_confirmed (an emailed
--- code confirmed the address), else 'confirm'. The four-argument form stays for nodes of the previous release.
+-- code confirmed the address), else 'confirm'; or when p_released (the legacy provider, vouching for the email by
+-- the previous release's rules) and every one of them was pinned by the previous release (no issuer_group): that
+-- release linked such accounts by email, and an unchanged configuration keeps its sign-ins. Google's issuer is one
+-- with or without https:// (rport_oidc_group). The four-argument form stays for nodes of the previous release.
 CREATE FUNCTION rport_oidc_resolve(p_issuer text, p_subject text, p_email text, p_linkable boolean, p_group text,
-    p_pin boolean, p_groups text[], p_confirmed boolean, OUT login text, OUT outcome text)
+    p_pin boolean, p_groups text[], p_confirmed boolean, p_released boolean, OUT login text, OUT outcome text)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     n integer;
-    grp text := coalesce(nullif(p_group, ''), p_issuer);
+    iss text := rport_oidc_group(p_issuer, '');
+    bare text := CASE iss WHEN 'https://accounts.google.com' THEN 'accounts.google.com' ELSE iss END;
+    grp text := rport_oidc_group(iss, p_group);
     v_email text := translate(btrim(coalesce(p_email, '')), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
     ascii boolean;
 BEGIN
     PERFORM rport_app_caller();
     ascii := v_email ~ '^[\x20-\x7e]+$';
-    SELECT i.username INTO login FROM account_identities i WHERE i.issuer = p_issuer AND i.subject = p_subject;
+    SELECT i.username INTO login FROM account_identities i WHERE i.issuer IN (iss, bare) AND i.subject = p_subject
+        LIMIT 1;
     IF FOUND THEN
         UPDATE account_identities i SET last_login_at = now(), email = p_email
-            WHERE i.issuer = p_issuer AND i.subject = p_subject;
+            WHERE i.issuer IN (iss, bare) AND i.subject = p_subject;
         -- only an email the provider vouches for confirms the account's
         IF p_linkable AND ascii AND translate(login, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') = v_email THEN
             UPDATE accounts a SET email_verified_at = coalesce(a.email_verified_at, now()) WHERE a.username = login;
@@ -80,22 +95,25 @@ BEGIN
     END IF;
     PERFORM 1 FROM accounts a WHERE a.username = login FOR UPDATE;
     -- a concurrent first sign-in of the same identity may have pinned it meanwhile
-    IF EXISTS (SELECT 1 FROM account_identities i WHERE i.issuer = p_issuer AND i.subject = p_subject AND i.username = login) THEN
+    IF EXISTS (SELECT 1 FROM account_identities i WHERE i.issuer IN (iss, bare) AND i.subject = p_subject
+            AND i.username = login) THEN
         outcome := 'pinned';
         RETURN;
     END IF;
     IF EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login
-            AND (i.issuer = p_issuer OR coalesce(nullif(i.issuer_group, ''), i.issuer) = grp)) THEN
+            AND (i.issuer IN (iss, bare) OR rport_oidc_group(i.issuer, i.issuer_group) = grp)) THEN
         login := NULL;
         outcome := 'mismatch';
         RETURN;
     END IF;
     IF EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login
-            AND (p_groups IS NULL OR coalesce(nullif(i.issuer_group, ''), i.issuer) = ANY (p_groups))) THEN
+            AND (p_groups IS NULL OR rport_oidc_group(i.issuer, i.issuer_group) = ANY (p_groups))) THEN
         outcome := 'other_provider';
         RETURN;
     END IF;
-    IF NOT coalesce(p_confirmed, false) AND EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login) THEN
+    IF NOT coalesce(p_confirmed, false) AND EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login)
+            AND NOT (coalesce(p_released, false)
+                AND NOT EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login AND i.issuer_group <> '')) THEN
         outcome := 'confirm';
         RETURN;
     END IF;
@@ -104,7 +122,7 @@ BEGIN
         RETURN;
     END IF;
     INSERT INTO account_identities (issuer, subject, username, email, last_login_at, issuer_group)
-        VALUES (p_issuer, p_subject, login, p_email, now(), grp);
+        VALUES (iss, p_subject, login, p_email, now(), grp);
     UPDATE accounts a SET email_verified_at = coalesce(a.email_verified_at, now()) WHERE a.username = login;
     outcome := 'linked';
 END
@@ -117,23 +135,25 @@ CREATE FUNCTION rport_oidc_link(p_username text, p_issuer text, p_subject text, 
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     owner text;
-    grp text := coalesce(nullif(p_group, ''), p_issuer);
+    iss text := rport_oidc_group(p_issuer, '');
+    bare text := CASE iss WHEN 'https://accounts.google.com' THEN 'accounts.google.com' ELSE iss END;
+    grp text := rport_oidc_group(iss, p_group);
 BEGIN
     PERFORM rport_app_caller();
     PERFORM 1 FROM accounts a WHERE a.username = p_username FOR UPDATE;
     IF NOT FOUND THEN
         RETURN 'unknown';
     END IF;
-    SELECT i.username INTO owner FROM account_identities i WHERE i.issuer = p_issuer AND i.subject = p_subject;
+    SELECT i.username INTO owner FROM account_identities i WHERE i.issuer IN (iss, bare) AND i.subject = p_subject LIMIT 1;
     IF FOUND THEN
         RETURN CASE WHEN owner = p_username THEN 'pinned' ELSE 'mismatch' END;
     END IF;
     IF EXISTS (SELECT 1 FROM account_identities i WHERE i.username = p_username
-            AND (i.issuer = p_issuer OR coalesce(nullif(i.issuer_group, ''), i.issuer) = grp)) THEN
+            AND (i.issuer IN (iss, bare) OR rport_oidc_group(i.issuer, i.issuer_group) = grp)) THEN
         RETURN 'mismatch';
     END IF;
     INSERT INTO account_identities (issuer, subject, username, email, last_login_at, issuer_group)
-        VALUES (p_issuer, p_subject, p_username, p_email, now(), grp);
+        VALUES (iss, p_subject, p_username, p_email, now(), grp);
     RETURN 'linked';
 END
 $$;
@@ -148,13 +168,14 @@ BEGIN
         RETURN false;
     END IF;
     DELETE FROM account_identities i WHERE i.username = p_username
-        AND (coalesce(p_group, '') = '' OR coalesce(nullif(i.issuer_group, ''), i.issuer) = p_group);
+        AND (coalesce(p_group, '') = '' OR rport_oidc_group(i.issuer, i.issuer_group) = p_group);
     RETURN true;
 END
 $$;
 
-REVOKE EXECUTE ON FUNCTION rport_oidc_resolve(text, text, text, boolean, text, boolean, text[], boolean) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_oidc_resolve(text, text, text, boolean, text, boolean, text[], boolean, boolean) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_oidc_link(text, text, text, text, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_oidc_group(text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_oidc_unlink_group(text, text) FROM PUBLIC;
 
 -- Connecting a provider from a signed-in session ("Connect Microsoft" in the profile): the pending sign-in names the

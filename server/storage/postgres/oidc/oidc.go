@@ -119,8 +119,8 @@ func (s *Store) Resolve(ctx context.Context, id oidc.Identity, pin bool, groups 
 	if groups != nil {
 		g = groups
 	}
-	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5, $6, $7, $8)",
-		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group, pin, g, id.Confirmed); err != nil {
+	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		oidc.NormalizeIssuer(id.Issuer), id.Subject, id.Email, id.Linkable, id.Group, pin, g, id.Confirmed, id.ReleasedLink); err != nil {
 		return oidc.Resolution{}, fmt.Errorf("oidc: resolve identity: %w", err)
 	}
 	switch out.Outcome {
@@ -218,8 +218,10 @@ func (s *Store) ReserveConfirmation(ctx context.Context, c oidc.Confirmation, l 
 func (s *Store) GetConfirmation(ctx context.Context, tokenHash, bindingHash string, now time.Time) (*oidc.Confirmation, error) {
 	c := &oidc.Confirmation{}
 	err := s.db.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = $1", tokenHash)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 ||
-		c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= oidc.ConfirmationAttempts) {
+	if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		return nil, oidc.ErrOtherBrowser
+	}
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= oidc.ConfirmationAttempts) {
 		return nil, oidc.ErrNotFound
 	}
 	if err != nil {
@@ -237,8 +239,11 @@ func (s *Store) TryConfirmation(ctx context.Context, tokenHash, bindingHash, cod
 	err := inTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		c := &oidc.Confirmation{}
 		err := tx.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = $1 FOR UPDATE", tokenHash)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
-			// another browser: as if there were none, and no attempt counted
+		if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+			// another browser (or its cookie expired): no attempt counted
+			return oidc.ErrOtherBrowser
+		}
+		if errors.Is(err, sql.ErrNoRows) {
 			return oidc.ErrNotFound
 		}
 		if err != nil {
@@ -284,7 +289,10 @@ func (s *Store) SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash
 		}
 		err := tx.GetContext(ctx, c, "SELECT "+confirmationColumns+` FROM oidc_confirmations WHERE token_hash = $1 AND email = '' AND code_hash = ''
 			AND used_at IS NULL AND expires_at > $2 FOR UPDATE`, tokenHash, now)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		if err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+			return oidc.ErrOtherBrowser
+		}
+		if errors.Is(err, sql.ErrNoRows) {
 			return oidc.ErrNotFound
 		}
 		if err != nil {
@@ -320,7 +328,7 @@ func (s *Store) Linked(ctx context.Context, usernames []string) (map[string][]st
 		Username string `db:"username"`
 		Group    string `db:"issuer_group"`
 	}
-	if err := s.db.SelectContext(ctx, &rows, `SELECT DISTINCT username, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group
+	if err := s.db.SelectContext(ctx, &rows, `SELECT DISTINCT username, `+oidc.PinGroupSQL+` AS issuer_group
 		FROM account_identities WHERE username = ANY($1) ORDER BY username, issuer_group`, usernames); err != nil {
 		return nil, fmt.Errorf("oidc: identities: %w", err)
 	}
@@ -333,7 +341,7 @@ func (s *Store) Linked(ctx context.Context, usernames []string) (map[string][]st
 // Identities implements oidc.Store.
 func (s *Store) Identities(ctx context.Context, username string) ([]oidc.PinnedIdentity, error) {
 	out := []oidc.PinnedIdentity{}
-	err := s.db.SelectContext(ctx, &out, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group, email, linked_at,
+	err := s.db.SelectContext(ctx, &out, `SELECT issuer, `+oidc.PinGroupSQL+` AS issuer_group, email, linked_at,
 		last_login_at FROM account_identities WHERE username = $1 ORDER BY linked_at, issuer`, username)
 	if err != nil {
 		return nil, fmt.Errorf("oidc: identities: %w", err)

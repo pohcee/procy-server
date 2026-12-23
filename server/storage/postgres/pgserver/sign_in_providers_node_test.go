@@ -411,3 +411,50 @@ func (h *nodeFixture) connect(t *testing.T, tok, provider string) {
 	code, out = h.browserPostAs(t, b, "/me/oidc-connect/finish", tok, map[string]string{"code": frag.Get("connect")})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 }
+
+// Pins written by the released version of an issuer replaced before this release: the legacy provider links the
+// account by email as the released version did, with or without mail (with mail, the link is emailed); Microsoft
+// (not the legacy provider) needs the emailed code, refused without mail.
+func TestNodeReleasedPinsKeepLinkingByEmail(t *testing.T) {
+	for _, withMail := range []bool{false, true} {
+		t.Run(map[bool]string{false: "without smtp", true: "with smtp"}[withMail], func(t *testing.T) {
+			google := oidcfake.New(t, "google-client", "google-secret")
+			microsoft := oidcfake.NewMicrosoft(t, "ms-client", "ms-secret")
+			d := pgtest.New(t)
+			seedTenants(t, d)
+			ctx := context.Background()
+			require.NoError(t, AddUser(ctx, d.App, "a", "olga@example.com", testPassword, nil))
+			require.NoError(t, AddUser(ctx, d.App, "a", "mona@example.com", testPassword, nil))
+			// pins of the released version's function (four arguments, no group), of an issuer since replaced
+			for _, u := range []string{"olga", "mona"} {
+				var outcome string
+				require.NoError(t, d.App.Get(&outcome, "SELECT outcome FROM rport_oidc_resolve('https://replaced-idp.example', $1, $2, true)",
+					"r-"+u, u+"@example.com"))
+				require.Equal(t, "linked", outcome)
+			}
+			extra := twoProviders(t, google, microsoft)
+			sink := &mailSink{}
+			if withMail {
+				signupOverrides.mailer = sink
+				t.Cleanup(func() { signupOverrides.mailer = nil })
+				extra += "[signup]\n  enabled = true\n  public_url = \"https://ui.example\"\n  mail = \"log\"\n"
+			}
+			h := startNodeOn(t, d, nodeSettings{extra: extra})
+
+			google.SignInAs(googleUser("g-olga", "olga@example.com"))
+			h.providerLogin(t, "google", "")
+			if withMail {
+				sink.lastAbout(t, "olga@example.com", "was connected to your account")
+			}
+
+			microsoft.SignInAs(microsoftUser(tenantContoso, "00000000-0000-0000-0000-00000000a0a0", "mona@example.com"))
+			frag, _ := h.providerSignIn(t, "microsoft")
+			assert.Empty(t, frag.Get("code"), frag)
+			if withMail {
+				assert.NotEmpty(t, frag.Get("confirm"), frag)
+			} else {
+				assert.Equal(t, "email_confirmation_unavailable", frag.Get("error"), frag)
+			}
+		})
+	}
+}

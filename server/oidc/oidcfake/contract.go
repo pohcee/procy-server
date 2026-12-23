@@ -481,15 +481,17 @@ func confirmationsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	assert.Equal(t, "t", shown.TenantID)
 	assert.Equal(t, "ann@example.com", shown.Email)
 	_, err = s.GetConfirmation(ctx, oidc.Hash("tok-1"), oidc.Hash("browser-2"), now)
-	assert.ErrorIs(t, err, oidc.ErrNotFound, "another browser")
+	assert.ErrorIs(t, err, oidc.ErrOtherBrowser, "another browser")
 	_, err = s.GetConfirmation(ctx, oidc.Hash("tok-1"), oidc.Hash("browser-1"), now.Add(oidc.ConfirmationTTL+time.Second))
 	assert.ErrorIs(t, err, oidc.ErrNotFound, "expired")
 
 	try := func(token, binding, code string) (*oidc.Confirmation, int, error) {
 		return s.TryConfirmation(ctx, oidc.Hash(token), oidc.Hash(binding), oidc.ConfirmationCode(token, code), now)
 	}
-	// another browser: as if there were none, and no attempt counted
+	// another browser: refused (not a guess), and no attempt counted
 	_, _, err = try("tok-1", "browser-2", "123456")
+	assert.ErrorIs(t, err, oidc.ErrOtherBrowser)
+	_, _, err = try("tok-never", "browser-1", "123456")
 	assert.ErrorIs(t, err, oidc.ErrNotFound)
 	_, left, err := try("tok-1", "browser-1", "000000")
 	assert.ErrorIs(t, err, oidc.ErrWrongCode)
@@ -537,7 +539,7 @@ func confirmationsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	_, err = setEmail("tok-6", "browser-6", "late@example.com", "555555", now.Add(oidc.ConfirmationTTL+time.Second))
 	assert.ErrorIs(t, err, oidc.ErrNotFound, "expired")
 	_, err = setEmail("tok-5", "browser-1", "dee@example.com", "333333", now)
-	assert.ErrorIs(t, err, oidc.ErrNotFound, "another browser")
+	assert.ErrorIs(t, err, oidc.ErrOtherBrowser, "another browser")
 	set, err := setEmail("tok-5", "browser-5", "dee@example.com", "333333", now)
 	require.NoError(t, err)
 	assert.Equal(t, "dee@example.com", set.Email)
@@ -593,4 +595,59 @@ func connectTicketsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 func resolve(ctx context.Context, s oidc.Store, id oidc.Identity) (string, error) {
 	r, err := s.Resolve(ctx, id, true, nil)
 	return r.Username, err
+}
+
+// ReleasedPinsContract: pins written by the released version (no issuer group) of an issuer no longer configured
+// let the legacy provider link the account by its email, as the released version did (Identity.ReleasedLink); a pin
+// of this version, or another provider, doesn't. Google's issuer is one whether or not a pin has "https://". pin
+// writes a pinned identity as the released version did (issuer, subject, login; no group).
+func ReleasedPinsContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount func(t *testing.T, username string),
+	pin func(t *testing.T, issuer, subject, username string)) {
+	const google = "https://accounts.google.com"
+	groups := []string{google, "https://login.microsoftonline.com"}
+	vouched := func(sub, email string) oidc.Identity {
+		return oidc.Identity{Issuer: google, Subject: sub, Email: email, EmailVerified: true, Linkable: true, Group: google}
+	}
+
+	t.Run("released pins of a replaced issuer", func(t *testing.T) {
+		addAccount(t, "rita@example.com")
+		pin(t, "https://replaced-idp.example", "r-1", "rita@example.com")
+		id := vouched("g-rita", "rita@example.com")
+		_, err := s.Resolve(ctx, id, true, groups)
+		assert.ErrorIs(t, err, oidc.ErrConfirmFirst, "not the legacy provider: confirmed first")
+		id.ReleasedLink = true
+		r, err := s.Resolve(ctx, id, false, groups)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.Resolution{Username: "rita@example.com"}, r)
+		r, err = s.Resolve(ctx, id, true, groups)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.Resolution{Username: "rita@example.com", Linked: true}, r)
+	})
+
+	t.Run("a pin of this version never qualifies", func(t *testing.T) {
+		addAccount(t, "theo@example.com")
+		pin(t, "https://replaced-idp.example", "t-1", "theo@example.com")
+		old := oidc.Identity{Issuer: "https://removed-idp.example", Subject: "t-2", Email: "theo@example.com", EmailVerified: true, Linkable: true,
+			Group: "https://removed-idp.example", Confirmed: true}
+		_, err := s.Resolve(ctx, old, true, []string{"https://removed-idp.example"})
+		require.NoError(t, err, "pinned by this version, with its group")
+		id := vouched("g-theo", "theo@example.com")
+		id.ReleasedLink = true
+		_, err = s.Resolve(ctx, id, true, groups)
+		assert.ErrorIs(t, err, oidc.ErrConfirmFirst)
+	})
+
+	t.Run("Google's issuer with and without https", func(t *testing.T) {
+		addAccount(t, "gwen@example.com")
+		pin(t, "accounts.google.com", "g-gwen", "gwen@example.com")
+		r, err := s.Resolve(ctx, vouched("g-gwen", "gwen@example.com"), true, groups)
+		require.NoError(t, err)
+		assert.Equal(t, oidc.Resolution{Username: "gwen@example.com", Pinned: true}, r, "the same Google identity")
+		_, err = s.Resolve(ctx, vouched("g-other", "gwen@example.com"), true, groups)
+		assert.ErrorIs(t, err, oidc.ErrMismatch, "another Google identity of the same account")
+		ids, err := s.Identities(ctx, "gwen@example.com")
+		require.NoError(t, err)
+		require.Len(t, ids, 1)
+		assert.Equal(t, google, ids[0].Group)
+	})
 }

@@ -100,29 +100,37 @@ func (al *APIListener) serviceName() string {
 	return "Procy"
 }
 
-// providerAccount describes the provider account of id (in an email, from what the provider sent).
+// providerAccount describes the provider account of id in an email, from what the provider sent: one indented
+// line each for its address (or sign-in name), the name it gives itself (quoted, at most oidc.MaxDisplayName
+// characters, never mixed with the address or the tenant) and, for Microsoft, its tenant.
 func providerAccount(p *oidc.Provider, id *oidc.Identity) string {
 	name := p.Config().Name()
-	who := id.Account
+	who := mailText(id.Account)
 	if who == "" {
-		who = id.Email
+		who = mailText(id.Email)
 	}
 	var b strings.Builder
 	if who != "" {
-		fmt.Fprintf(&b, "the %s account %s", name, who)
+		fmt.Fprintf(&b, "  %s account: %s\n", name, who)
 	} else {
-		fmt.Fprintf(&b, "a %s account without an email address", name)
+		fmt.Fprintf(&b, "  %s account: one without an email address\n", name)
 	}
-	if id.DisplayName != "" {
-		fmt.Fprintf(&b, " (%s)", id.DisplayName)
+	if n := shownName(id.DisplayName); n != "" {
+		fmt.Fprintf(&b, "  Name: \"%s\"\n", n)
 	}
 	if p.Config().Type == chconfig.OIDCTypeMicrosoft {
-		fmt.Fprintf(&b, ", Microsoft Entra tenant %s", id.TenantID)
+		fmt.Fprintf(&b, "  Microsoft Entra tenant: %s\n", mailText(id.TenantID))
 		if who == "" {
-			fmt.Fprintf(&b, ", object %s", id.Subject)
+			fmt.Fprintf(&b, "  Object id: %s\n", mailText(id.Subject))
 		}
 	}
 	return b.String()
+}
+
+// shownName is the name an account gives itself as an email quotes it: at most oidc.MaxDisplayName characters, no
+// double quote of its own.
+func shownName(s string) string {
+	return oidc.ShownText(strings.ReplaceAll(s, `"`, "'"), oidc.MaxDisplayName)
 }
 
 // mailText makes s fit for one line of an email: control characters out, at most maxMailText characters.
@@ -148,8 +156,9 @@ func (al *APIListener) confirmMail(req *http.Request, p *oidc.Provider, id *oidc
 		browser = "unknown"
 	}
 	subject = "Your code for " + service
-	body = fmt.Sprintf(`Someone is signing in to %s with %s and asked to use this email address, %s.
+	body = fmt.Sprintf(`Someone is signing in to %s with this %s account and asked to use this email address, %s:
 
+%s
 Entering the code lets that %s account sign in to %s as you, the owner of %s. Enter it only if that account is
 yours and you are signing in right now.
 
@@ -161,7 +170,7 @@ The request: %s, from %s, browser: %s.
 
 Never give this code to anyone and never enter it on a page you didn't open yourself: %s never asks for it by
 email, phone or chat. If you didn't just sign in, ignore this email: nothing changes without the code.
-`, service, providerAccount(p, id), email, p.Config().Name(), service, email, code, int(oidc.ConfirmationTTL/time.Minute),
+`, service, p.Config().Name(), email, providerAccount(p, id), p.Config().Name(), service, email, code, int(oidc.ConfirmationTTL/time.Minute),
 		al.oidcLogin.now().UTC().Format("2006-01-02 15:04 MST"), chshare.RemoteIP(req), browser, service)
 	return subject, body
 }
@@ -205,6 +214,11 @@ func (al *APIListener) oidcConfirm(w http.ResponseWriter, req *http.Request, pro
 		}
 	}
 	token, err := oidc.RandomToken()
+	binding := ""
+	if err == nil {
+		// the confirmation's own cookie (oidcFlow): a second confirmation in another tab keeps it
+		binding, err = o.bind(w, req, flowConfirm)
+	}
 	code := ""
 	if err == nil && email != "" {
 		code, err = oidc.RandomDigits(confirmCodeDigits)
@@ -214,7 +228,7 @@ func (al *APIListener) oidcConfirm(w http.ResponseWriter, req *http.Request, pro
 		return
 	}
 	now := o.now()
-	c := oidc.Confirmation{TokenHash: oidc.Hash(token), BindingHash: p.bindingHash, Provider: provider.ID(), Issuer: id.Issuer,
+	c := oidc.Confirmation{TokenHash: oidc.Hash(token), BindingHash: oidc.Hash(binding), Provider: provider.ID(), Issuer: id.Issuer,
 		Subject: id.Subject, Email: email, Group: id.Group, TenantID: id.TenantID, ReturnTo: p.returnTo,
 		IP: oidc.ConfirmationIP(chshare.RemoteIP(req)), Account: id.Account, DisplayName: id.DisplayName, CreatedAt: now,
 		ExpiresAt: now.Add(oidc.ConfirmationTTL)}
@@ -238,7 +252,6 @@ func (al *APIListener) oidcConfirm(w http.ResponseWriter, req *http.Request, pro
 	}
 	al.auditOIDCAs(req, who, "confirmation_sent", email)
 	al.Infof("oidc: %s sign-in of %q: the address isn't vouched for, a code was sent to %q", provider.ID(), who, email)
-	al.oidcSetCookie(w, p.binding, int(oidc.ConfirmationTTL/time.Second))
 	params := url.Values{"confirm": {token}, "provider": {provider.ID()}}
 	if email != "" {
 		params.Set("email", email)
@@ -290,16 +303,6 @@ type oidcConfirmRequest struct {
 	Email string `json:"email"`
 }
 
-// confirmationCookie returns the browser binding of req for a confirmation or a connection (never the cookie of
-// the previous release), "" without one or with several.
-func (al *APIListener) confirmationCookie(req *http.Request) string {
-	b, _, ok := al.oidcLogin.binding(req, false)
-	if !ok {
-		return ""
-	}
-	return b
-}
-
 // oidcAccountInfo is the provider account a code page or a pending connection shows: from what the provider sent,
 // never from the URL.
 type oidcAccountInfo struct {
@@ -324,13 +327,13 @@ func (al *APIListener) handleOIDCConfirmInfo(w http.ResponseWriter, req *http.Re
 		al.jsonError(w, err)
 		return
 	}
-	binding := al.confirmationCookie(req)
+	binding := al.browserBinding(req, flowConfirm)
 	var c *oidc.Confirmation
 	err := oidc.ErrNotFound
 	if binding != "" {
 		c, err = o.store.GetConfirmation(req.Context(), oidc.Hash(in.Token), oidc.Hash(binding), o.now())
 	}
-	if errors.Is(err, oidc.ErrNotFound) {
+	if errors.Is(err, oidc.ErrNotFound) || errors.Is(err, oidc.ErrOtherBrowser) {
 		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConfirmationExpired, "The sign-in expired: start again.")
 		return
 	}
@@ -345,7 +348,7 @@ func (al *APIListener) handleOIDCConfirmInfo(w http.ResponseWriter, req *http.Re
 	}
 	exp := c.ExpiresAt.UTC()
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(oidcAccountInfo{Provider: provider.ID(), ProviderLabel: provider.Config().Name(),
-		ProviderType: provider.Config().Type, Account: c.Account, DisplayName: c.DisplayName, Tenant: c.TenantID, Email: c.Email,
+		ProviderType: provider.Config().Type, Account: c.Account, DisplayName: oidc.ShownText(c.DisplayName, oidc.MaxDisplayName), Tenant: c.TenantID, Email: c.Email,
 		NeedsEmail: c.Email == "", ExpiresAt: &exp}))
 }
 
@@ -361,7 +364,7 @@ func (al *APIListener) handleOIDCConfirm(w http.ResponseWriter, req *http.Reques
 		al.jsonError(w, err)
 		return
 	}
-	binding := al.confirmationCookie(req)
+	binding := al.browserBinding(req, flowConfirm)
 	if binding == "" {
 		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConfirmationExpired, "The code expired or was used up: start again.")
 		return
@@ -374,10 +377,11 @@ func (al *APIListener) handleOIDCConfirm(w http.ResponseWriter, req *http.Reques
 		al.jsonErrorResponseWithErrCode(w, http.StatusBadRequest, errCodeInvalidCode, fmt.Sprintf("%d attempts left.", left))
 		return
 	case errors.Is(err, oidc.ErrNotFound):
-		// a made-up token (or another browser's): it counts for the IP ban
+		// a made-up token: it counts for the IP ban
 		al.handleBannedIPs(req, false)
 		fallthrough
-	case errors.Is(err, oidc.ErrExpired):
+	case errors.Is(err, oidc.ErrOtherBrowser), errors.Is(err, oidc.ErrExpired):
+		// another browser's (or this one's cookie expired): refused, but no guess
 		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConfirmationExpired, "The code expired or was used up: start again.")
 		return
 	case err != nil:
@@ -396,7 +400,7 @@ func (al *APIListener) handleOIDCConfirm(w http.ResponseWriter, req *http.Reques
 	id := c.Identity()
 	al.auditOIDCAs(req, oidcWho(provider, &id), "confirmation_confirmed", c.Email)
 	lw := &locationWriter{ResponseWriter: w}
-	al.oidcFinish(lw, req, provider, &id, oidcPending{returnTo: c.ReturnTo, bindingHash: c.BindingHash, binding: binding})
+	al.oidcFinish(lw, req, provider, &id, oidcPending{returnTo: c.ReturnTo})
 	location := w.Header().Get("Location")
 	w.Header().Del("Location")
 	if !lw.redirected || location == "" {
@@ -433,11 +437,15 @@ func (al *APIListener) handleOIDCConfirmEmail(w http.ResponseWriter, req *http.R
 		al.jsonError(w, err)
 		return
 	}
-	c, err := o.store.SetConfirmationEmail(ctx, oidc.Hash(in.Token), oidc.Hash(al.confirmationCookie(req)), email,
+	c, err := o.store.SetConfirmationEmail(ctx, oidc.Hash(in.Token), oidc.Hash(al.browserBinding(req, flowConfirm)), email,
 		oidc.ConfirmationCode(in.Token, code), oidc.ConfirmationIP(chshare.RemoteIP(req)), o.now(), al.confirmLimits())
 	switch {
 	case errors.Is(err, oidc.ErrNotFound):
 		al.handleBannedIPs(req, false)
+		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConfirmationExpired, "The sign-in expired: start again.")
+		return
+	case errors.Is(err, oidc.ErrOtherBrowser):
+		// another browser's (or this one's cookie expired): refused, but no guess
 		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConfirmationExpired, "The sign-in expired: start again.")
 		return
 	case errors.Is(err, oidc.ErrLimited):
@@ -479,10 +487,11 @@ func (al *APIListener) oidcLinked(req *http.Request, provider *oidc.Provider, id
 	}
 	service := al.serviceName()
 	subject := provider.Config().Name() + " sign-in added to your " + service + " account"
-	body := fmt.Sprintf(`%s was connected to your account %s at %s. You can sign in with %s from now on.
+	body := fmt.Sprintf(`A %s account was connected to your account %s at %s. You can sign in with %s from now on:
 
+%s
 If you didn't do this, remove it under Profile, "Sign-in accounts", and tell an administrator of your organization.
-`, providerAccount(provider, id), username, service, provider.Config().Name())
+`, provider.Config().Name(), username, service, provider.Config().Name(), providerAccount(provider, id))
 	ctx, cancel := afterRequest(req.Context())
 	go func() {
 		defer cancel()
@@ -562,9 +571,12 @@ func (al *APIListener) handlePostMeOIDCConnect(w http.ResponseWriter, req *http.
 			return
 		}
 	}
-	token, err1 := oidc.LaterCode()
-	binding, err2 := oidc.RandomToken()
-	err = errors.Join(err1, err2)
+	token, err := oidc.LaterCode()
+	binding := ""
+	if err == nil {
+		// the connection's own cookie (oidcFlow): a connection or sign-in in another tab keeps it
+		binding, err = o.bind(w, req, flowConnect)
+	}
 	if err == nil {
 		err = o.store.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.TicketHash(token), Username: s.Username, BindingHash: oidc.Hash(binding),
 			ExpiresAt: o.now().Add(connectStartTTL), Provider: provider.ID(), Purpose: oidc.PurposeConnectStart, SessionID: s.SessionID,
@@ -576,7 +588,6 @@ func (al *APIListener) handlePostMeOIDCConnect(w http.ResponseWriter, req *http.
 	}
 	al.auditOIDCAs(withOIDCProvider(req, provider.ID()), s.Username, "connect_started", s.Username)
 	w.Header().Set("Cache-Control", "no-store")
-	al.oidcSetCookie(w, binding, int(connectStartTTL/time.Second))
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]string{
 		"url": "/api/v1" + oidcRoutePrefix + "/login?connect=" + url.QueryEscape(token)}))
 }
@@ -593,8 +604,9 @@ func (al *APIListener) startOIDCConnect(w http.ResponseWriter, req *http.Request
 	if err == nil && t.Purpose != oidc.PurposeConnectStart {
 		err = oidc.ErrNotFound
 	}
-	if err == nil && subtle.ConstantTimeCompare([]byte(oidc.Hash(al.confirmationCookie(req))), []byte(t.BindingHash)) != 1 {
-		// another browser than the one whose session started it: nothing happens
+	if err == nil && subtle.ConstantTimeCompare([]byte(oidc.Hash(al.browserBinding(req, flowConnect))), []byte(t.BindingHash)) != 1 {
+		// another browser than the one whose session started it (a newer connection in the same browser keeps the
+		// binding: oidcLogin.bind): nothing happens
 		al.auditOIDCAs(withOIDCProvider(req, t.Provider), "", "connect_other_browser", t.Username)
 		al.oidcRedirect(w, req, url.Values{"error": {oidcErrInvalidState}, "error_description": {"This connection was started in another browser. Start again from your profile."},
 			"connect": {"1"}})
@@ -636,7 +648,7 @@ func (al *APIListener) oidcConnected(w http.ResponseWriter, req *http.Request, p
 		al.oidcFail(w, req, oidcErrServer, "Connecting the account failed. Try again later.", login.ConnectUser, err.Error())
 		return
 	}
-	al.oidcSetCookie(w, binding, int(oidc.ConnectTTL/time.Second))
+	o.setCookie(w, flowConnect, binding)
 	params := url.Values{"connect": {code}, "provider": {provider.ID()}}
 	if login.ReturnTo != "" {
 		params.Set("return_to", login.ReturnTo)
@@ -665,7 +677,7 @@ func (al *APIListener) connectTicket(w http.ResponseWriter, req *http.Request, c
 		return nil, nil, nil
 	}
 	if s.Username != t.Username || s.SessionID != t.SessionID ||
-		subtle.ConstantTimeCompare([]byte(oidc.Hash(al.confirmationCookie(req))), []byte(t.BindingHash)) != 1 {
+		subtle.ConstantTimeCompare([]byte(oidc.Hash(al.browserBinding(req, flowConnect))), []byte(t.BindingHash)) != 1 {
 		// another session, account or browser than the one that started it (login CSRF): nothing is linked
 		al.auditOIDCAs(withOIDCProvider(req, t.Provider), s.Username, "connect_mismatch", t.Username)
 		al.jsonErrorResponseWithErrCode(w, http.StatusForbidden, errCodeConnectMismatch, "This connection was started by another session.")
@@ -693,7 +705,7 @@ func (al *APIListener) handlePostMeOIDCConnectPending(w http.ResponseWriter, req
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(oidcAccountInfo{Provider: provider.ID(), ProviderLabel: provider.Config().Name(),
-		ProviderType: provider.Config().Type, Account: t.IDAccount, DisplayName: t.IDName, Tenant: t.IDTenant, Email: t.IDEmail}))
+		ProviderType: provider.Config().Type, Account: t.IDAccount, DisplayName: oidc.ShownText(t.IDName, oidc.MaxDisplayName), Tenant: t.IDTenant, Email: t.IDEmail}))
 }
 
 // handlePostMeOIDCConnectFinish handles POST /me/oidc-connect/finish {code}: the session and browser that started a
@@ -715,7 +727,6 @@ func (al *APIListener) handlePostMeOIDCConnectFinish(w http.ResponseWriter, req 
 		al.jsonErrorResponseWithErrCode(w, http.StatusGone, errCodeConnectExpired, "The connection expired. Start again from your profile.")
 		return
 	}
-	al.oidcSetCookie(w, "", -1)
 	id := oidc.Identity{Issuer: t.IDIssuer, Subject: t.IDSubject, Email: t.IDEmail, Group: t.IDGroup, TenantID: t.IDTenant, Provider: provider.ID(),
 		Account: t.IDAccount, DisplayName: t.IDName}
 	err := o.store.Link(ctx, s.Username, id)

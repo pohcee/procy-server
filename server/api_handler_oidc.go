@@ -38,13 +38,17 @@ import (
 
 const (
 	oidcRoutePrefix = "/oidc"
-	// oidcCookie binds a pending sign-in to the browser that started it (login CSRF): over https oidcHostCookie,
-	// which only this host can set (no Domain, Path /, Secure), so that a sibling subdomain can't plant or shadow
-	// it; over plain http (tests, servers without TLS) oidcCookie. Releases before several providers used
-	// oidcCookie over https too: it is read only for an ordinary sign-in of the legacy provider (oidcLogin.binding),
-	// and can go once every node runs this release (see oidc.md, "Upgrading and rolling back a cluster").
-	oidcCookie     = "procy_oidc"
-	oidcHostCookie = "__Host-procy_oidc"
+	// oidcCookie binds a pending sign-in to the browser that started it (login CSRF); a confirmation and a
+	// connection have their own (oidcFlow). Over https the name has the __Host- prefix: only this host can set it
+	// (no Domain, Path /, Secure), so that a sibling subdomain can't plant or shadow it; over plain http (tests,
+	// servers without TLS) it doesn't. Releases before several providers used oidcCookie over https too: it is read
+	// only for a sign-in that a node of such a release started (oidcLogin.binding), and can go once every node runs
+	// this release (see oidc.md, "Upgrading and rolling back a cluster").
+	oidcCookie        = "procy_oidc"
+	oidcHostPrefix    = "__Host-"
+	oidcHostCookie    = oidcHostPrefix + oidcCookie
+	oidcConfirmCookie = "procy_oidc_confirm"
+	oidcConnectCookie = "procy_oidc_connect"
 	// maxReturnTo bounds the path a sign-in returns to.
 	maxReturnTo = 512
 	// signInPolicyTTL is how long a membership's sign-in policy is cached for sessions.
@@ -238,6 +242,9 @@ func (al *APIListener) initOIDC(repos *Repositories, client *http.Client) error 
 	al.cliLogin = newCLILogin(repos.OIDC)
 	if o != nil {
 		al.initOIDCMail()
+		if w := oidcStartupWarning(al.config.OIDC); w != "" {
+			al.Infof("%s", w)
+		}
 	}
 	if s, ok := repos.OIDC.(interface {
 		SetLogins(func(context.Context) ([]string, error))
@@ -495,43 +502,106 @@ func (al *APIListener) auditOIDC(req *http.Request, action, id string) {
 	e.Save()
 }
 
-func (al *APIListener) oidcSetCookie(w http.ResponseWriter, value string, maxAge int) {
-	al.oidcLogin.setCookie(w, value, maxAge)
+// oidcFlow is a kind of flow a browser binding belongs to: each kind has its own cookie, so that one never
+// replaces another's, and a browser keeps one binding per kind (oidcLogin.bind) for all its flows of that kind, so
+// that a second tab doesn't break the first.
+type oidcFlow int
+
+const (
+	// flowSignIn: GET /oidc/login, the callback, POST /oidc/token
+	flowSignIn oidcFlow = iota
+	// flowConfirm: an emailed code, from the callback to POST /oidc/confirm
+	flowConfirm
+	// flowConnect: POST /me/oidc-connect, GET /oidc/login?connect=, the callback, POST /me/oidc-connect/finish
+	flowConnect
+)
+
+func (f oidcFlow) cookie() string {
+	switch f {
+	case flowConfirm:
+		return oidcConfirmCookie
+	case flowConnect:
+		return oidcConnectCookie
+	}
+	return oidcCookie
+}
+
+// maxAge is how long the cookie of a flow lives: as long as the longest flow of its kind takes (each step sets it
+// again). Never cleared at the end of a flow: another tab's flow of the kind may still need it; it binds nothing
+// once its flows are used or expired.
+func (f oidcFlow) maxAge() time.Duration {
+	switch f {
+	case flowConfirm:
+		return oidc.ConfirmationTTL
+	case flowConnect:
+		return connectStartTTL + oidc.LoginTTL + oidc.ConnectTTL
+	}
+	return oidc.LoginTTL + oidc.TicketTTL
 }
 
 // secure reports whether the server is reached over https (from redirect_url).
 func (o *oidcLogin) secure() bool { return strings.HasPrefix(o.cfg.RedirectURL, "https://") }
 
-// setCookie sets the browser binding cookie (value "" with maxAge -1 clears it, and the one of the previous release).
-func (o *oidcLogin) setCookie(w http.ResponseWriter, value string, maxAge int) {
-	// Path /: the connection steps under /me need it too
-	c := &http.Cookie{
-		Name:     oidcCookie,
-		Value:    value,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		// the callback is a top-level navigation from the provider: Lax cookies are sent with it
-		SameSite: http.SameSiteLaxMode,
-	}
+func (o *oidcLogin) cookieName(f oidcFlow) string {
 	if o.secure() {
-		c.Name, c.Secure = oidcHostCookie, true
+		return oidcHostPrefix + f.cookie()
 	}
-	if maxAge < 0 && o.cookiePath != "/" {
-		// the previous release's cookie (on the OIDC routes' path) goes too
-		//nolint:gosec // G124: clears a cookie; HttpOnly, and Secure over https
-		http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: o.cookiePath, MaxAge: -1, HttpOnly: true, Secure: o.secure(),
-			SameSite: http.SameSiteLaxMode})
-	}
-	//nolint:gosec // G124: HttpOnly and SameSite are set; Secure (and the __Host- prefix) whenever the server is reached over https
-	http.SetCookie(w, c)
+	return f.cookie()
 }
 
-// binding returns the browser binding of req: false when it has none, or more than one cookie of the name (one may
-// have been planted). legacyOK: the step may have started on a node of the previous release (an ordinary sign-in
-// of the legacy provider), so over https the cookie of that release counts when there is no other (legacy true).
-// Never for a confirmation or a connection, which that release doesn't have.
-func (o *oidcLogin) binding(req *http.Request, legacyOK bool) (value string, legacy, ok bool) {
+// setCookie sets the browser binding cookie of flow f to value.
+func (o *oidcLogin) setCookie(w http.ResponseWriter, f oidcFlow, value string) {
+	if f == flowSignIn && !o.secure() && o.cookiePath != "/" {
+		// over http the previous release's cookie has the same name on the OIDC routes' path: two would be refused
+		//nolint:gosec // G124: clears a cookie; HttpOnly (and never Secure: plain http)
+		http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: o.cookiePath, MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
+	// Path /: the connection steps under /me need it too
+	//nolint:gosec // G124: HttpOnly and SameSite are set; Secure (and the __Host- prefix) whenever the server is reached over https
+	http.SetCookie(w, &http.Cookie{
+		Name:     o.cookieName(f),
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(f.maxAge() / time.Second),
+		HttpOnly: true,
+		Secure:   o.secure(),
+		// the callback is a top-level navigation from the provider: Lax cookies are sent with it
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// bind returns the browser binding of flow f for a new flow, and sets its cookie: the one the browser has (its
+// other flows of the kind keep working), else a new one.
+func (o *oidcLogin) bind(w http.ResponseWriter, req *http.Request, f oidcFlow) (string, error) {
+	v, _, ok := o.binding(req, f, false)
+	if !ok || !wellFormedBinding(v) {
+		var err error
+		if v, err = oidc.RandomToken(); err != nil {
+			return "", err
+		}
+	}
+	o.setCookie(w, f, v)
+	return v, nil
+}
+
+// wellFormedBinding reports whether v is a binding as oidc.RandomToken makes them.
+func wellFormedBinding(v string) bool {
+	if len(v) != 43 {
+		return false
+	}
+	for _, c := range v {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// binding returns the browser binding of flow f of req: false when it has none, or more than one cookie of the name
+// (one may have been planted). legacyOK: a node of the previous release started the sign-in (it stored no
+// provider), so over https the cookie of that release counts when there is no other (legacy true). Never for a
+// sign-in this release started, a confirmation or a connection.
+func (o *oidcLogin) binding(req *http.Request, f oidcFlow, legacyOK bool) (value string, legacy, ok bool) {
 	named := func(name string) []string {
 		var out []string
 		for _, c := range req.Cookies() {
@@ -541,19 +611,24 @@ func (o *oidcLogin) binding(req *http.Request, legacyOK bool) (value string, leg
 		}
 		return out
 	}
-	name := oidcCookie
-	if o.secure() {
-		name = oidcHostCookie
-	}
-	if v := named(name); len(v) > 0 {
+	if v := named(o.cookieName(f)); len(v) > 0 {
 		return v[0], false, len(v) == 1 && v[0] != ""
 	}
-	if o.secure() && legacyOK {
+	if f == flowSignIn && o.secure() && legacyOK {
 		if v := named(oidcCookie); len(v) == 1 && v[0] != "" {
 			return v[0], true, true
 		}
 	}
 	return "", false, false
+}
+
+// browserBinding returns the binding cookie of flow f of req ("" without one, or with several).
+func (al *APIListener) browserBinding(req *http.Request, f oidcFlow) string {
+	b, _, ok := al.oidcLogin.binding(req, f, false)
+	if !ok {
+		return ""
+	}
+	return b
 }
 
 // handleOIDCLogin handles GET /oidc/login?provider=…&return_to=/path: it starts a sign-in and redirects to the
@@ -598,10 +673,13 @@ func (al *APIListener) startOIDC(w http.ResponseWriter, req *http.Request, retur
 func (al *APIListener) beginOIDC(w http.ResponseWriter, req *http.Request, provider *oidc.Provider, l oidc.Login) {
 	o := al.oidcLogin
 	req = withOIDCProvider(req, provider.ID())
+	flow := flowSignIn
+	if l.ConnectUser != "" {
+		flow = flowConnect
+	}
 	state, err1 := oidc.RandomToken()
 	nonce, err2 := oidc.RandomToken()
-	binding, err3 := oidc.RandomToken()
-	if err := errors.Join(err1, err2, err3); err != nil {
+	if err := errors.Join(err1, err2); err != nil {
 		al.jsonError(w, err)
 		return
 	}
@@ -611,14 +689,16 @@ func (al *APIListener) beginOIDC(w http.ResponseWriter, req *http.Request, provi
 		al.oidcFail(w, req, oidcErrServer, "The sign-in provider can't be reached. Try again later.", "", err.Error())
 		return
 	}
-	l.StateHash, l.Nonce, l.Verifier, l.BindingHash = oidc.Hash(state), nonce, verifier, oidc.Hash(binding)
-	l.ExpiresAt, l.Provider = o.now().Add(oidc.LoginTTL), provider.ID()
-	err = o.store.SaveLogin(req.Context(), l)
+	binding, err := o.bind(w, req, flow)
+	if err == nil {
+		l.StateHash, l.Nonce, l.Verifier, l.BindingHash = oidc.Hash(state), nonce, verifier, oidc.Hash(binding)
+		l.ExpiresAt, l.Provider = o.now().Add(oidc.LoginTTL), provider.ID()
+		err = o.store.SaveLogin(req.Context(), l)
+	}
 	if err != nil {
 		al.oidcFail(w, req, oidcErrServer, "The sign-in could not be started. Try again later.", "", err.Error())
 		return
 	}
-	al.oidcSetCookie(w, binding, int(oidc.LoginTTL/time.Second))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, req, authURL, http.StatusFound)
 }
@@ -642,8 +722,6 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 	if state := q.Get("state"); state != "" {
 		login, takeErr = o.store.TakeLogin(ctx, oidc.Hash(state), o.now())
 	}
-	// the cookie is cleared unless the sign-in succeeds (then it binds the code until POST /oidc/token)
-	al.oidcSetCookie(w, "", -1)
 	if login != nil && al.signup != nil {
 		if org, ok := signupOrganization(login.ReturnTo); ok {
 			// a signup: its outcome goes to the signup page
@@ -681,8 +759,12 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 		al.oidcRedirect(w, req, url.Values{"error": {oidcErrInvalidState}, "error_description": {"The sign-in expired or was used already. Start again."}})
 		return
 	}
-	// the cookie of the previous release only for an ordinary sign-in of the legacy provider it may have started
-	binding, legacyCookie, ok := o.binding(req, login.ConnectUser == "" && o.legacy(login.Provider))
+	// the cookie of the previous release only for a sign-in that a node of that release started (no provider)
+	flow := flowSignIn
+	if login.ConnectUser != "" {
+		flow = flowConnect
+	}
+	binding, legacyCookie, ok := o.binding(req, flow, login.ConnectUser == "" && login.Provider == "")
 	if !ok || subtle.ConstantTimeCompare([]byte(oidc.Hash(binding)), []byte(login.BindingHash)) != 1 {
 		al.oidcFail(w, req, oidcErrInvalidState, "The sign-in was started in another browser. Start again.", "", "browser binding cookie missing, repeated or wrong")
 		return
@@ -708,15 +790,16 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 		al.oidcConnected(w, req, provider, id, login, binding)
 		return
 	}
-	al.oidcVerified(w, req, provider, id, oidcPending{returnTo: login.ReturnTo, bindingHash: login.BindingHash, binding: binding,
+	al.oidcVerified(w, req, provider, id, oidcPending{returnTo: login.ReturnTo, binding: binding,
 		legacyCookie: legacyCookie})
 }
 
 // oidcPending is what the end of a sign-in needs of its start (the pending sign-in, or a confirmation).
 type oidcPending struct {
 	returnTo string
-	// bindingHash and binding: the browser binding, as stored and as the cookie has it
-	bindingHash, binding string
+	// binding: the browser's sign-in binding the callback checked ("" after an emailed code: oidcFinish takes the
+	// browser's)
+	binding string
 	// legacyCookie: the binding came in the cookie of the previous release (a sign-in started on such a node): fine
 	// for an ordinary sign-in, never for a confirmation
 	legacyCookie bool
@@ -746,6 +829,9 @@ func (al *APIListener) oidcVerified(w http.ResponseWriter, req *http.Request, pr
 			fmt.Sprintf("domain not allowed, hd=%s, domain verified=%t", id.HostedDomain, id.DomainVerified))
 		return
 	}
+	// the released version linked an account by the email of a sign-in of its one provider, vouched for by these
+	// rules: the legacy provider keeps that for accounts only that version pinned (oidc.Identity.ReleasedLink)
+	id.ReleasedLink = al.oidcLogin.legacy(provider.ID()) && id.EmailVerified && id.Email != "" && oidc.LinkableEmail(*id)
 	if !id.Linkable && !google {
 		r, err := al.oidcLogin.store.Resolve(req.Context(), *id, false, al.oidcLogin.groups())
 		switch {
@@ -818,21 +904,31 @@ func (al *APIListener) oidcFinish(w http.ResponseWriter, req *http.Request, prov
 			al.oidcLinked(req, provider, id, username, "linked")
 		}
 	}
+	// the code is bound to the browser's sign-in cookie: the one the callback checked, or (after an emailed code)
+	// the one it has or gets now
+	binding := p.binding
+	if binding == "" {
+		binding, err = o.bind(w, req, flowSignIn)
+	} else {
+		o.setCookie(w, flowSignIn, binding)
+	}
+	if err != nil {
+		al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", username, err.Error())
+		return
+	}
 	// a provider other than the legacy one gets a code that nodes of the previous release don't find
 	code, err := oidc.RandomToken()
 	if !o.legacy(provider.ID()) {
 		code, err = oidc.LaterCode()
 	}
 	if err == nil {
-		err = o.store.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.TicketHash(code), Username: username, BindingHash: p.bindingHash,
+		err = o.store.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.TicketHash(code), Username: username, BindingHash: oidc.Hash(binding),
 			ExpiresAt: o.now().Add(oidc.TicketTTL), Provider: provider.ID()})
 	}
 	if err != nil {
 		al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", username, err.Error())
 		return
 	}
-	// the same browser trades the code: the binding cookie stays until then
-	al.oidcSetCookie(w, p.binding, int(oidc.TicketTTL/time.Second))
 	params := url.Values{"code": {code}, "provider": {provider.ID()}}
 	if p.returnTo != "" {
 		params.Set("return_to", p.returnTo)
@@ -967,8 +1063,8 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	// login CSRF: a code is traded only by the browser that started its sign-in (the cookie of the previous release
-	// only for an ordinary sign-in of the legacy provider, which a node of that release may have started)
-	if c, _, ok := o.binding(req, t.Purpose == "" && o.legacy(t.Provider)); !ok ||
+	// only for a code that a node of that release wrote: no provider)
+	if c, _, ok := o.binding(req, flowSignIn, t.Purpose == "" && t.Provider == ""); !ok ||
 		subtle.ConstantTimeCompare([]byte(oidc.Hash(c)), []byte(t.BindingHash)) != 1 {
 		al.jsonErrorResponseWithTitle(w, http.StatusUnauthorized, "the sign-in was started in another browser: sign in again")
 		return
@@ -1040,7 +1136,6 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 	}
 	al.auditOIDC(withOIDCProvider(req.WithContext(api.WithUser(tctx, t.Username)), providerID), "success", t.Username)
 	al.loginSucceeded(tctx, t.Username)
-	al.oidcSetCookie(w, "", -1)
 	resp := loginResponse{Token: &tokenStr}
 	if al.memberships != nil && len(orgs) > 1 {
 		current := string(tid)
@@ -1205,4 +1300,19 @@ func redactForAccessLog(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, req)
 	})
+}
+
+// oidcStartupWarning is the warning a server logs at startup about cfg, "" for none: the list form without a
+// legacy provider (chconfig.OIDCConfig.LegacyProvider) ends the sessions and pending sign-ins of earlier releases.
+func oidcStartupWarning(cfg chconfig.OIDCConfig) string {
+	if !cfg.Enabled || len(cfg.Providers) == 0 {
+		return ""
+	}
+	if _, ok := cfg.LegacyProvider(); ok {
+		return ""
+	}
+	return "warning: [oidc]: no provider of the list is the legacy one (legacy = true, or a provider of type google): " +
+		"sessions, pending sign-ins and procy login approvals of earlier releases (which name no provider) end, and " +
+		"accounts only an earlier release pinned need an emailed code. Mark the provider that was the single " +
+		"[oidc] provider before with legacy = true (see oidc.md)."
 }

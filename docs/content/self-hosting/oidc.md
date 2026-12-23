@@ -53,8 +53,21 @@ this server, either because the provider vouches for the address or because a co
   issuer), a sign-in through a configured provider links it by the address only after a **code mailed to the
   address**, whichever provider it is and whatever it vouches for; the new link is mailed to the account and audited.
   Without `[smtp]` such a sign-in is refused (`email_confirmation_unavailable`); the person signs in with their
-  password, or an administrator removes the old pins. Briefly removing a provider therefore never lets another one
-  take its accounts by email alone.
+  password, or an administrator removes the old pins (below). Briefly removing a provider therefore never lets
+  another one take its accounts by email alone.
+* **One exception keeps an unchanged configuration working:** pins written by the release before several providers
+  (they have no issuer group), for example of an issuer replaced back then. The **legacy provider** (below) links
+  such a login by the address without a code, as that release did, when it vouches for the address by that
+  release's rules (a verified email; for Google, a Gmail or Workspace address), and only when **every** old pin of the
+  login is of that kind. The link is audited and, when the server can send email, mailed to the account. Another
+  provider, or a pin written by this release (even of a provider removed since), still needs the code.
+* **Google's issuer is one with or without `https://`**: Google's ID tokens may name it `accounts.google.com`, and
+  earlier releases pinned it as the token had it. Such pins are the same Google account.
+* **Removing old pins on a server that can't send email:** an administrator opens the member on the **Users** page
+  and removes its sign-in accounts, or calls `GET /api/v1/users/{user}/oidc-identities` to see them and
+  `DELETE /api/v1/users/{user}/oidc-identity` (every pin; with `?provider=<id>` one configured provider's). Pins of a
+  provider no longer configured go only with the call without `provider`. The next sign-in then links the login by
+  its address, through a provider that vouches for it.
 * An administrator removes a pin on the **Users** page (`DELETE /api/v1/users/{user}/oidc-identity?provider=<id>`;
   without `provider` every pin) when someone changes accounts; `GET /api/v1/users/{user}/oidc-identities` lists them,
   and members see their own at `GET /api/v1/me/oidc-identities`. Renaming a login removes the pins too. Every new
@@ -79,7 +92,8 @@ page asks for it. A Microsoft account that sends no address first asks for the p
   tenant id) and say so plainly. The email also gives the time, client address and browser of the request. Someone
   who gets a code they didn't ask for ignores it: nothing changes without the code.
 * The code has 6 digits, works for 10 minutes and 5 attempts, once, and only in the browser that started the sign-in
-  (`POST /api/v1/oidc/confirm`, with the sign-in's cookie). It is stored as a hash.
+  (`POST /api/v1/oidc/confirm`, with the confirmation's cookie). It is stored as a hash. A valid code page opened in
+  another browser is refused, but isn't counted as a guess for the IP ban; a made-up one is.
 * At most 5 codes an hour per address and per provider account, and 20 per client address (an IPv6 address counts
   by its /64), also for a typed address. Each count and its new code are one step under a database lock, so parallel
   requests on any number of nodes never pass a limit.
@@ -98,8 +112,10 @@ page asks for it. A Microsoft account that sends no address first asks for the p
 ## Connect another provider
 
 A member who signs in with one provider connects another on their **Profile** (**Connect Microsoft**). It works only
-from a session signed in **on the website** (password, 2FA or single sign-on; not a `procy login` session, nor one
-from before this release) within the last 15 minutes (`reauth_required` otherwise; sign in again), and only for that
+from a session signed in **on the website**: a session made by a password sign-in (with its second factor, when one
+is required) or a provider sign-in on the website, or made from such a session by switching organization. Never a
+`procy login` session (even one a website session approved), an API token, or a session from before this release.
+The session must be from the last 15 minutes (`reauth_required` otherwise; sign in again), and only for that
 session **and browser**:
 
 1. `POST /api/v1/me/oidc-connect {provider}` sets a cookie binding the connection to this browser and returns the
@@ -263,8 +279,9 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   sign-ins and `procy login` approvals don't record a provider and count as its, and its sessions and sign-in codes
   keep the forms those releases accept. It is fixed, never the first of the list by position: the provider of the
   single-provider form, else the one with `legacy = true` (at most one), else the `google` type provider. Mark your
-  former provider `legacy = true` when it isn't Google. Without a legacy provider, sessions naming none end and
-  every session has the newer form. Reordering the list changes nothing.
+  former provider `legacy = true` when it isn't Google. Without a legacy provider, sessions naming none end, every
+  session has the newer form, and logins only earlier releases pinned need an emailed code; the server logs a
+  warning at start-up. Reordering the list changes nothing.
 * There may be one `microsoft` provider; a generic provider can't use Google's issuer.
 
 The older single-provider form still works and is the same as one provider (id `google` when `issuer` is Google's or
@@ -307,14 +324,23 @@ ones refuse what only the newer ones should take:
   redeems the code).
 
 * over https the sign-in cookie is now `__Host-procy_oidc` (set by this host only, path `/`), where earlier releases
-  used `procy_oidc`. A sign-in of the legacy provider started on an earlier node still finishes on a newer one
-  (which accepts the old cookie for that, and only for that: never for a code or a connection); one started on a
-  newer node and finished on an earlier one fails with "started in another browser", and the person signs in again.
-  The old cookie can be dropped in the release after this one, once every node runs this one.
+  used `procy_oidc`. A sign-in started on an earlier node still finishes on a newer one, which accepts the old cookie
+  for that only: a pending sign-in or a sign-in code that an earlier node wrote (it names no provider), never one a
+  newer node wrote, a confirmation or a connection. One started on a newer node and finished on an earlier one fails
+  with "started in another browser", and the person signs in again. The old cookie can be dropped in the release
+  after this one, once every node runs this one.
 
-Sessions of the legacy provider, password sessions and API tokens work on every node. **Upgrade notes:** pins of a
-provider you remove no longer block other providers; such accounts link by email only after an emailed code (see
-[How accounts are matched](#how-accounts-are-matched)). To roll back:
+Sessions of the legacy provider, password sessions and API tokens work on every node. **Upgrade notes:**
+
+* Pins of a provider you remove no longer block other providers; such accounts link by email only after an emailed
+  code, except pins earlier releases wrote, which the legacy provider still links by email as before (see
+  [How accounts are matched](#how-accounts-are-matched)). Without `[smtp]`, remove old pins as described there.
+* With the list form, keep a legacy provider (`legacy = true` on your former provider unless it is Google). The
+  server logs a warning at start-up when there is none.
+* A sign-in, a confirmation and a connection each have their own cookie (`procy_oidc`, `procy_oidc_confirm`,
+  `procy_oidc_connect`, over https with `__Host-`), kept per browser, so a second tab doesn't break the first.
+
+To roll back:
 
 1. Put the single-provider configuration (or a list with the legacy provider only) back on every node and restart
    them: the sessions of the other providers end at their next request.
@@ -324,10 +350,12 @@ provider you remove no longer block other providers; such accounts link by email
 
 ## How a sign-in works
 
-1. The button sends the browser to `GET /api/v1/oidc/login?provider=<id>` (without `provider`: the legacy one). The
-   server stores a pending sign-in (provider, random state, nonce and PKCE verifier; valid for 10 minutes, used once),
-   sets a cookie that binds it to this browser (over https `__Host-procy_oidc`, which no other host, not even a
-   sibling subdomain, can set or shadow; a request with two such cookies is refused), and redirects to the provider.
+1. The button sends the browser to `GET /api/v1/oidc/login?provider=<id>` (without `provider`, as earlier web UIs
+   send it: the first provider of the list). The server stores a pending sign-in (provider, random state, nonce and
+   PKCE verifier; valid for 10 minutes, used once), binds it to this browser with a cookie (over https
+   `__Host-procy_oidc`, which no other host, not even a sibling subdomain, can set or shadow; a request with two such
+   cookies is refused), and redirects to the provider. The browser keeps one such value for all its sign-ins (a
+   confirmation and a connection have their own cookie), so a sign-in in a second tab doesn't break the first.
 2. The provider sends the browser back to `GET /api/v1/oidc/callback`. The server checks the cookie, redeems the code
    with the PKCE verifier of the provider the sign-in started with (never one the request names), and verifies the ID
    token: signature, issuer (for Microsoft, the issuer of the token's own tenant), audience (the client ID), expiry
@@ -337,6 +365,12 @@ provider you remove no longer block other providers; such accounts link by email
    UI's page `/auth/oidc` with a one-time sign-in code in the URL fragment (valid for 5 minutes), or with an error. The page trades the code for a session at `POST /api/v1/oidc/token`. Only the browser
    that started the sign-in can do that (the cookie goes with it), so nobody can sign someone else in to their own
    account with a link.
+
+**Keep other web pages off this host name.** Cookies don't keep ports apart: a page served on the server's own host
+name at another port, such as a device's web page through a tunnel, receives the binding cookies and can set its own.
+With one it could sign a visitor in to the page owner's own account (login CSRF); it can't take over a sign-in or a
+connection, which also need the one-time values that only the server's own pages see. Give tunnels another host name
+(`[server] tunnel_host`).
 
 Failed single sign-ons don't count toward the password-guessing bans; only made-up sign-in codes at
 `POST /api/v1/oidc/token` count against the IP address. Every sign-in, failed or successful, is written to the audit

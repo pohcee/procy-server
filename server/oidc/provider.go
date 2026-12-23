@@ -196,17 +196,25 @@ type idClaims struct {
 }
 
 // shownText makes s fit to be shown: control and formatting characters out, at most 200 characters.
-func shownText(s string) string {
-	s = strings.Map(func(r rune) rune {
+func shownText(s string) string { return ShownText(s, 200) }
+
+// MaxDisplayName is the most characters of a display name shown (with "…" when cut): what an account calls itself
+// is shown quoted and short, apart from its address and tenant, so a long one can't pass for them.
+const MaxDisplayName = 64
+
+// ShownText makes s fit to be shown: control and formatting characters out, at most limit characters (the last
+// one "…" when cut).
+func ShownText(s string, limit int) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
-	}, s)
-	if r := []rune(s); len(r) > 200 {
-		s = string(r[:200]) + "…"
+	}, s))
+	if r := []rune(s); len(r) > limit {
+		s = strings.TrimSpace(string(r[:limit-1])) + "…"
 	}
-	return strings.TrimSpace(s)
+	return s
 }
 
 // member reports whether the claims show a member (not a guest) of the token's tenant: acct is 0, and idp, if
@@ -253,7 +261,7 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 		return nil, fmt.Errorf("oidc: ID token claims: %w", err)
 	}
 	id := &Identity{
-		Issuer:        idt.Issuer,
+		Issuer:        NormalizeIssuer(idt.Issuer),
 		Subject:       idt.Subject,
 		Email:         strings.TrimSpace(c.Email),
 		EmailVerified: truthy(c.EmailVerified),
@@ -261,7 +269,7 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 		Provider:      p.cfg.ID,
 		Group:         p.cfg.IssuerGroup(),
 		Account:       shownText(c.PreferredUsername),
-		DisplayName:   shownText(c.Name),
+		DisplayName:   ShownText(c.Name, MaxDisplayName),
 	}
 	if id.Account == "" {
 		id.Account = shownText(id.Email)

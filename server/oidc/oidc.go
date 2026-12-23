@@ -46,6 +46,9 @@ var (
 	// ErrConfirmFirst: the account the email matches has identities only of providers no longer configured; its
 	// address must be confirmed by an emailed code (Identity.Confirmed) before the email links it.
 	ErrConfirmFirst = errors.New("oidc: the address must be confirmed first")
+	// ErrOtherBrowser: the confirmation exists, but this browser didn't start it (or its binding cookie expired):
+	// refused, but not a guessed token.
+	ErrOtherBrowser = errors.New("oidc: started in another browser")
 	// ErrLimited: too many confirmations were started (ConfirmationLimits).
 	ErrLimited = errors.New("oidc: too many confirmations")
 	// ErrWrongCode: the confirmation code is wrong; attempts remain.
@@ -184,11 +187,42 @@ type Identity struct {
 	DomainVerified bool
 	// Confirmed: the provider didn't vouch for Email, a code mailed to it confirmed it (Confirmation.Identity).
 	Confirmed bool
+	// ReleasedLink: the sign-in went through the legacy provider (chconfig.OIDCConfig.LegacyProvider), which vouches
+	// for Email by the released version's rules (EmailVerified, LinkableEmail). An account whose identities are all
+	// of providers no longer configured, every one pinned by the released version (no issuer group), is then linked
+	// by the email as that version did, without a code: an unchanged configuration keeps its sign-ins. A pin of this
+	// version (it has a group), or another provider, still needs Confirmed.
+	ReleasedLink bool
 }
 
 // googleIssuer is Google's issuer; its consumer accounts may carry an email of another domain that the account
-// holder verified once and may no longer control.
-const googleIssuer = "https://accounts.google.com"
+// holder verified once and may no longer control. Google's ID tokens may name it without the scheme
+// (googleIssuerBare), and the released version pinned identities under the issuer as the token had it.
+const (
+	googleIssuer     = "https://accounts.google.com"
+	googleIssuerBare = "accounts.google.com"
+)
+
+// NormalizeIssuer returns the one form an issuer is compared in: Google's with https:// (its tokens may leave it out).
+func NormalizeIssuer(issuer string) string {
+	if issuer == googleIssuerBare {
+		return googleIssuer
+	}
+	return issuer
+}
+
+// issuerForms returns the forms issuer may have been pinned under (Google's with and without the scheme).
+func issuerForms(issuer string) (string, string) {
+	if NormalizeIssuer(issuer) == googleIssuer {
+		return googleIssuer, googleIssuerBare
+	}
+	return issuer, issuer
+}
+
+// PinGroupSQL is the SQL expression of the group of a pinned identity: its issuer_group, else (pinned by the released
+// version) its issuer, Google's in one form.
+const PinGroupSQL = `CASE coalesce(nullif(issuer_group, ''), issuer) WHEN 'accounts.google.com' THEN 'https://accounts.google.com'
+	ELSE coalesce(nullif(issuer_group, ''), issuer) END`
 
 // LinkableEmail reports whether a first sign-in of id may pin it by its email. For Google, only accounts whose email
 // Google manages: a Workspace account (hd claim) or a Gmail address. Other issuers are trusted with email_verified.
@@ -298,19 +332,19 @@ type Store interface {
 	// expired a day ago.
 	ReserveConfirmation(ctx context.Context, c Confirmation, l ConfirmationLimits) error
 	// GetConfirmation returns the confirmation tokenHash for the browser bindingHash while it can be used:
-	// ErrNotFound when there is none, another browser asks, or it expired or was used.
+	// ErrOtherBrowser when another browser asks, ErrNotFound when there is none, or it expired or was used.
 	GetConfirmation(ctx context.Context, tokenHash, bindingHash string, now time.Time) (*Confirmation, error)
 	// SetConfirmationEmail sets the address of a confirmation the provider sent none for (typed by the person) and
-	// the hash of the code mailed to it, once, and returns the confirmation: ErrNotFound when there is none, another
-	// browser asks, it has an address already, or it expired or was used. Like ReserveConfirmation, in one step,
+	// the hash of the code mailed to it, once, and returns the confirmation: ErrOtherBrowser when another browser
+	// asks, ErrNotFound when there is none, it has an address already, or it expired or was used. Like ReserveConfirmation, in one step,
 	// ErrLimited when l.Email others have the address, l.Identity others its identity, or l.IP others come from ip
 	// (the address of the request typing it).
 	SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash, ip string, now time.Time,
 		l ConfirmationLimits) (*Confirmation, error)
 	// TryConfirmation checks the code of the confirmation tokenHash (codeHash: ConfirmationCode) from the browser
 	// bindingHash: the confirmation, used, when it is right; ErrWrongCode with the attempts left when it isn't;
-	// ErrExpired when it expired, was used, or has no attempts left; ErrNotFound when there is none or another
-	// browser asks (no attempt is counted then).
+	// ErrExpired when it expired, was used, or has no attempts left; ErrNotFound when there is none; ErrOtherBrowser
+	// when another browser asks (no attempt is counted then).
 	TryConfirmation(ctx context.Context, tokenHash, bindingHash, codeHash string, now time.Time) (*Confirmation, int, error)
 	// Linked returns the groups (see Identity.Group) of the identities pinned to each of usernames; a username with
 	// none is absent.
