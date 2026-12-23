@@ -97,6 +97,6 @@ func TestPolicies(t *testing.T) {
 	assert.Error(t, err)
 
 	// unlinking needs the login to be a member of the tenant
-	assert.ErrorIs(t, s.Unlink(ctxB, "gina@example.com"), oidc.ErrNoSuchUser)
-	require.NoError(t, s.Unlink(ctxA, "gina@example.com"))
+	assert.ErrorIs(t, s.Unlink(ctxB, "gina@example.com", ""), oidc.ErrNoSuchUser)
+	require.NoError(t, s.Unlink(ctxA, "gina@example.com", ""))
 }

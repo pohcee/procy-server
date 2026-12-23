@@ -153,9 +153,9 @@ func NewSignup(cfg *chconfig.Config, db *sqlx.DB, op operator.Service, keys vaul
 	if s, ok := keys.(signup.Shredder); ok {
 		shredder = s
 	}
-	var providers []signup.SignupProvider
+	var providers []signup.Provider
 	for _, p := range cfg.OIDC.List() {
-		providers = append(providers, signup.SignupProvider{ID: p.ID, Type: p.Type, Name: p.Name()})
+		providers = append(providers, signup.Provider{ID: p.ID, Type: p.Type, Name: p.Name()})
 	}
 	return signup.New(signup.Options{
 		Config:    sc,

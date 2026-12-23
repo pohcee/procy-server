@@ -43,10 +43,10 @@ type Options struct {
 	// GoogleSignup: signup through the [oidc] providers is offered ([oidc] on); GoogleSignupURL starts it.
 	GoogleSignup bool
 	// Providers are the [oidc] providers a signup may go through, first one first (no list: one, Google).
-	Providers []SignupProvider
-	Shredder     Shredder
-	Log          *logger.Logger
-	Now          func() time.Time
+	Providers []Provider
+	Shredder  Shredder
+	Log       *logger.Logger
+	Now       func() time.Time
 }
 
 // Service runs signups and deletions.
@@ -84,18 +84,18 @@ type PublicConfig struct {
 	GoogleSignupURL   string `json:"google_signup_url,omitempty"`
 	GoogleButtonLabel string `json:"google_button_label,omitempty"`
 	// Providers are the sign-in providers a signup may go through ("Continue with …").
-	Providers []SignupProviderLink `json:"oidc_signup_providers,omitempty"`
+	Providers []ProviderLink `json:"oidc_signup_providers,omitempty"`
 }
 
-// SignupProvider is an [oidc] provider a signup may go through.
-type SignupProvider struct {
+// Provider is an [oidc] provider a signup may go through.
+type Provider struct {
 	ID, Type string
 	// Name is the provider's short name ("Google", "Microsoft", "Okta").
 	Name string
 }
 
-// SignupProviderLink is a "Continue with …" button of the signup page; SignupURL takes &organization=….
-type SignupProviderLink struct {
+// ProviderLink is a "Continue with …" button of the signup page; SignupURL takes &organization=….
+type ProviderLink struct {
 	ID          string `json:"id"`
 	Type        string `json:"type"`
 	ButtonLabel string `json:"button_label"`
@@ -125,7 +125,7 @@ func (s *Service) PublicConfig() PublicConfig {
 			if i == 0 {
 				pc.GoogleButtonLabel = label
 			}
-			pc.Providers = append(pc.Providers, SignupProviderLink{ID: p.ID, Type: p.Type, ButtonLabel: label,
+			pc.Providers = append(pc.Providers, ProviderLink{ID: p.ID, Type: p.Type, ButtonLabel: label,
 				SignupURL: GoogleSignupURL + "?provider=" + url.QueryEscape(p.ID)})
 		}
 	}

@@ -91,13 +91,13 @@ func (l *CLILogin) State(now time.Time) string {
 // CLIDecision is the approval (or denial) of a CLI sign-in.
 type CLIDecision struct {
 	// All but Denied bind an approval to the approving session; empty for a denial.
-	ApprovedBy string
+	ApprovedBy   string
 	TenantID     string
 	AuthMethod   string
 	AuthProvider string
 	SessionID    int64
-	SignedInAt int64
-	Denied     bool
+	SignedInAt   int64
+	Denied       bool
 }
 
 // PollTooSoon reports whether a poll at now comes too soon after the last accepted poll of l.

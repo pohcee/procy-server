@@ -238,8 +238,8 @@ func TestSignInProvidersAdminConsent(t *testing.T) {
 	assert.Equal(t, "unknown_provider", frag.Get("error"), "only Microsoft has an administrator approval")
 
 	for q, want := range map[string]string{
-		"admin_consent=True&tenant=" + contosoTenant + "&state=" + url.QueryEscape(state): "granted",
-		"error=access_denied&error_description=AADSTS65004&state=" + url.QueryEscape(state):  "failed",
+		"admin_consent=True&tenant=" + contosoTenant + "&state=" + url.QueryEscape(state):   "granted",
+		"error=access_denied&error_description=AADSTS65004&state=" + url.QueryEscape(state): "failed",
 		"admin_consent=False&state=" + url.QueryEscape(state):                               "failed",
 	} {
 		loc = get(f.base + "/api/v1/oidc/callback?" + q)

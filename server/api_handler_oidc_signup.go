@@ -92,8 +92,7 @@ func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request
 	switch {
 	case !id.Linkable && p.Config().Type == chconfig.OIDCTypeMicrosoft:
 		// the email names nobody Microsoft vouches for: it could never link the new account
-		reason, _ := unverifiedDomainFailure(id)
-		al.oidcFail(w, req, reason, "Microsoft can't confirm that your organization owns the domain of this account's email address, "+
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, "Microsoft can't confirm that your organization owns the domain of this account's email address, "+
 			"so it can't be used to sign up. Sign up with the email form instead, or ask your IT administrator to verify the domain in Microsoft Entra.",
 			id.Email, "not linkable (signup): domain not verified by the tenant "+id.TenantID)
 		return

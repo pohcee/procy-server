@@ -29,7 +29,6 @@ var (
 	ErrOtherTenant = errors.New("oidc: the account belongs to another Microsoft tenant")
 )
 
-
 // microsoftTenantPlaceholder is the part of Microsoft's issuer template that a token's tid replaces.
 const microsoftTenantPlaceholder = "{tenantid}"
 

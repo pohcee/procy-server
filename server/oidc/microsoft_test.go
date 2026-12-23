@@ -71,16 +71,16 @@ func TestMicrosoftRefusesWrongIssuerOrTenant(t *testing.T) {
 	ann := oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com", EDOV: true}
 
 	for name, mutate := range map[string]func(u *oidcfake.User){
-		"iss of another tenant":    func(u *oidcfake.User) { u.Issuer = fake.TenantIssuer(tenantB) },
-		"iss of the template":      func(u *oidcfake.User) { u.Issuer = fake.URL + "/{tenantid}/v2.0" },
-		"iss of another host":      func(u *oidcfake.User) { u.Issuer = "https://login.example.com/" + tenantA + "/v2.0" },
-		"iss v1":                   func(u *oidcfake.User) { u.Issuer = fake.URL + "/" + tenantA + "/" },
-		"tid not a GUID":           func(u *oidcfake.User) { u.TenantID = "organizations" },
-		"tid with a path":          func(u *oidcfake.User) { u.TenantID = tenantA + "/x" },
-		"no tid":                   func(u *oidcfake.User) { u.Extra = map[string]any{"tid": nil} },
+		"iss of another tenant":     func(u *oidcfake.User) { u.Issuer = fake.TenantIssuer(tenantB) },
+		"iss of the template":       func(u *oidcfake.User) { u.Issuer = fake.URL + "/{tenantid}/v2.0" },
+		"iss of another host":       func(u *oidcfake.User) { u.Issuer = "https://login.example.com/" + tenantA + "/v2.0" },
+		"iss v1":                    func(u *oidcfake.User) { u.Issuer = fake.URL + "/" + tenantA + "/" },
+		"tid not a GUID":            func(u *oidcfake.User) { u.TenantID = "organizations" },
+		"tid with a path":           func(u *oidcfake.User) { u.TenantID = tenantA + "/x" },
+		"no tid":                    func(u *oidcfake.User) { u.Extra = map[string]any{"tid": nil} },
 		"tid and iss of a stranger": func(u *oidcfake.User) { u.Extra = map[string]any{"tid": tenantB} },
-		"no oid":                   func(u *oidcfake.User) { u.ObjectID = "" },
-		"oid not a GUID":           func(u *oidcfake.User) { u.ObjectID = "ann" },
+		"no oid":                    func(u *oidcfake.User) { u.ObjectID = "" },
+		"oid not a GUID":            func(u *oidcfake.User) { u.ObjectID = "ann" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := ann
@@ -188,13 +188,13 @@ func TestMicrosoftOneTenant(t *testing.T) {
 				u := member
 				u.ObjectID = objGuest
 				u.Extra = extra
-				id, err := signInMicrosoft(t, fake, p, u)
+				guest, err := signInMicrosoft(t, fake, p, u)
 				require.NoError(t, err, what)
-				assert.False(t, id.Linkable, what)
+				assert.False(t, guest.Linkable, what)
 				u.EDOV = true
-				id, err = signInMicrosoft(t, fake, p, u)
+				guest, err = signInMicrosoft(t, fake, p, u)
 				require.NoError(t, err, what)
-				assert.True(t, id.Linkable, "%s with xms_edov", what)
+				assert.True(t, guest.Linkable, "%s with xms_edov", what)
 			}
 			u := member
 			u.Extra = map[string]any{"acct": 0, "idp": fake.TenantIssuer(tenantA)}

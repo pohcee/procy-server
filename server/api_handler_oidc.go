@@ -84,7 +84,7 @@ type oidcLogin struct {
 	// providers are those of [oidc], in its order; the first is the one older web UIs and CLIs know
 	providers []*oidc.Provider
 	store     oidc.Store
-	now      func() time.Time
+	now       func() time.Time
 	// cookiePath is the path of the OIDC routes as the browser sees them (from redirect_url: a proxy may add a
 	// prefix), where the binding cookie is sent
 	cookiePath string
@@ -133,14 +133,6 @@ func (o *oidcLogin) firstID() string {
 		return ""
 	}
 	return o.providers[0].ID()
-}
-
-// label returns the button label of the provider id, or a neutral name for one that is no longer configured.
-func (o *oidcLogin) label(id string) string {
-	if p, ok := o.provider(id); ok {
-		return p.Config().ButtonLabel
-	}
-	return "single sign-on"
 }
 
 // name returns the short name of the provider id for texts ("Google", "Microsoft", else its button label).
@@ -612,8 +604,7 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 	username, err := o.store.Resolve(ctx, *id)
 	switch {
 	case errors.Is(err, oidc.ErrNotLinkable) && microsoft:
-		reason, description := unverifiedDomainFailure(id)
-		al.oidcFail(w, req, reason, description, who, "not linkable: domain not verified by the tenant")
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), who, "not linkable: domain not verified by the tenant")
 		return
 	case errors.Is(err, oidc.ErrNotLinkable):
 		al.oidcFail(w, req, oidcErrUnmanagedEmail, "Google doesn't manage the address "+id.Email+
@@ -880,13 +871,14 @@ func providerErrorReason(p *oidc.Provider, e, description string) (reason, text 
 	return oidcErrServer, "The sign-in was canceled or refused at the provider."
 }
 
-// unverifiedDomainFailure is the reason and text of a Microsoft identity that can't be linked to an account.
-func unverifiedDomainFailure(id *oidc.Identity) (reason, text string) {
+// unverifiedDomainText is the text of oidcErrUnverifiedDomain: a Microsoft identity that can't be linked to an
+// account.
+func unverifiedDomainText(id *oidc.Identity) string {
 	if id.Email == "" {
-		return oidcErrUnverifiedDomain, "Microsoft didn't send an email address for this account, so it can't be matched with an account here. " +
+		return "Microsoft didn't send an email address for this account, so it can't be matched with an account here. " +
 			"Ask your IT administrator to give it one, or sign in with your password."
 	}
-	return oidcErrUnverifiedDomain, "Microsoft can't confirm that your organization owns the domain of " + id.Email +
+	return "Microsoft can't confirm that your organization owns the domain of " + id.Email +
 		", so the address can't be matched with an account here. Your IT administrator can verify the domain in Microsoft Entra; " +
 		"until then, sign in with your password."
 }

@@ -258,7 +258,9 @@ func (f *fakeIdentities) Unlink(_ context.Context, username, _ string) error {
 
 func (f *fakeIdentities) EndSignIns(context.Context, string, string) error { return nil }
 
-func (f *fakeIdentities) Identities(context.Context, string) ([]oidc.PinnedIdentity, error) { return nil, nil }
+func (f *fakeIdentities) Identities(context.Context, string) ([]oidc.PinnedIdentity, error) {
+	return nil, nil
+}
 
 func (f *fakeIdentities) Linked(context.Context, []string) (map[string]bool, error) { return nil, nil }
 
