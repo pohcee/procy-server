@@ -213,8 +213,9 @@ func migrateSQLiteFile(f sqliteFile, l *logger.Logger) error {
 
 // MigrateSQLiteBack takes every SQLite database the server would open with config back to the version the given
 // earlier release migrates to (see migration.Release), so that release starts on them. What the later migrations
-// added is gone then: their down migrations drop it. It creates no file and leaves alone the files that release
-// doesn't open and those already at or before its version. Run it with the server stopped, before installing the
+// added is gone then: their down migrations drop it. It creates no file and leaves alone those already at or
+// before its version. A file the release doesn't open goes to the version of the first later release that does
+// (migration.KeptFor), so that release starts on it again; with none, it is left as it is. Run it with the server stopped, before installing the
 // earlier release. It logs one line per file.
 func MigrateSQLiteBack(config *chconfig.Config, release string, l *logger.Logger) error {
 	versions, err := migration.Release(release)
@@ -243,8 +244,11 @@ func migrateSQLiteFileBack(f sqliteFile, release string, versions map[string]uin
 	}
 	target, known := versions[f.set]
 	if !known {
-		l.Infof("%s: %s doesn't open it, left as it is", f.path, release)
-		return nil
+		// a later release may start on it again, and then needs a version it knows
+		if target, known = migration.KeptFor(release, f.set); !known {
+			l.Infof("%s: %s doesn't open it, left as it is", f.path, release)
+			return nil
+		}
 	}
 	db, err := sqlite.Open(f.path, f.opts)
 	if err != nil {
