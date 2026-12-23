@@ -260,7 +260,7 @@ func TestFlushesWhatWaits(t *testing.T) {
 func TestInterruptedAndRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var expired []int
-		e := newEnv(t, recordings.Options{Expired: func(ctx context.Context, n int) { expired = append(expired, n) }})
+		e := newEnv(t, recordings.Options{Expired: func(_ context.Context, n int) { expired = append(expired, n) }})
 		_, err := e.svc.PutSetting(e.ctx, "on", 2, "jason")
 		require.NoError(t, err)
 		lost := e.start(false)

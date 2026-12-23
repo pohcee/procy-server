@@ -40,18 +40,21 @@ const (
 	kindResize = 'r'
 )
 
+// unsigned is v, which is never negative here.
+func unsigned[T int | int64](v T) uint64 { return uint64(max(v, 0)) } //nolint:gosec // not negative
+
 func appendOutput(buf []byte, t int64, p []byte) []byte {
 	buf = append(buf, kindOutput)
-	buf = binary.AppendUvarint(buf, uint64(t))
-	buf = binary.AppendUvarint(buf, uint64(len(p)))
+	buf = binary.AppendUvarint(buf, unsigned(t))
+	buf = binary.AppendUvarint(buf, unsigned(len(p)))
 	return append(buf, p...)
 }
 
 func appendResize(buf []byte, t int64, cols, rows int) []byte {
 	buf = append(buf, kindResize)
-	buf = binary.AppendUvarint(buf, uint64(t))
-	buf = binary.AppendUvarint(buf, uint64(cols))
-	return binary.AppendUvarint(buf, uint64(rows))
+	buf = binary.AppendUvarint(buf, unsigned(t))
+	buf = binary.AppendUvarint(buf, unsigned(cols))
+	return binary.AppendUvarint(buf, unsigned(rows))
 }
 
 var errBadEvents = errors.New("recordings: a chunk holds events that can't be read")

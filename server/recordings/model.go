@@ -151,8 +151,8 @@ type Store interface {
 	Get(ctx context.Context, id string) (Recording, error)
 	// List returns recordings newest first, and how many fit the filter.
 	List(ctx context.Context, f Filter) ([]Recording, int, error)
-	// Chunks returns the chunks from seq from on, in order, at most max of them.
-	Chunks(ctx context.Context, id string, from, max int) ([]Chunk, error)
+	// Chunks returns the chunks from seq from on, in order, at most limit of them.
+	Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error)
 	// Delete deletes a recording that has ended, with its chunks. It returns ErrNotFound or ErrInProgress.
 	Delete(ctx context.Context, id string) error
 	// Used is the stored bytes of all recordings of the organization.

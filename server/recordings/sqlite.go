@@ -241,14 +241,14 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Recording, int, err
 	return res, count, nil
 }
 
-func (s *SQLiteStore) Chunks(ctx context.Context, id string, from, max int) ([]Chunk, error) {
+func (s *SQLiteStore) Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var res []Chunk
 	err = s.db.SelectContext(ctx, &res, `SELECT seq, at_ms, output_bytes, data FROM session_recording_chunks
-		WHERE tenant_id = ? AND recording_id = ? AND seq >= ? ORDER BY seq LIMIT ?`, tid, id, from, max)
+		WHERE tenant_id = ? AND recording_id = ? AND seq >= ? ORDER BY seq LIMIT ?`, tid, id, from, limit)
 	return res, err
 }
 

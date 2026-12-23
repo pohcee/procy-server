@@ -414,13 +414,8 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
-	if r.Recordings == nil && !config.Recordings.Disabled {
-		db, err := open(set.recordings)
-		if err != nil {
-			return nil, nil, err
-		}
-		r.Recordings = recordings.NewSQLiteStore(db)
-		st.shutdown = append(st.shutdown, db.Close)
+	if err := st.openRecordings(config, set.recordings, &r, open); err != nil {
+		return nil, nil, err
 	}
 
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
@@ -491,6 +486,20 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 		mode = m
 	}
 	return store.Init(ctx, tenant.Default, mode)
+}
+
+// openRecordings opens recordings.db (f) with open into r's recordings, unless they are disabled or r has a store.
+func (s *sqliteStorage) openRecordings(config *chconfig.Config, f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
+	if r.Recordings != nil || config.Recordings.Disabled {
+		return nil
+	}
+	db, err := open(f)
+	if err != nil {
+		return err
+	}
+	r.Recordings = recordings.NewSQLiteStore(db)
+	s.shutdown = append(s.shutdown, db.Close)
+	return nil
 }
 
 // openTunnelActivity opens tunnel_activity.db (f) with open into r's tunnel activity, unless tunnel activity is off

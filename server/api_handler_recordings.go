@@ -43,7 +43,11 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 	go al.recordings.Run(ctx)
 }
 
+// addRecordingRoutes adds the routes of recordings, if this server records.
 func (al *APIListener) addRecordingRoutes(secureAPI, adminOnly *mux.Router) {
+	if al.recordings == nil {
+		return
+	}
 	secureAPI.HandleFunc("/recordings/settings", al.handleGetRecordingSettings).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/recordings/settings", al.handlePutRecordingSettings).Methods(http.MethodPut)
 	view := al.permissionsMiddleware(users.PermissionRecordings)
@@ -344,16 +348,21 @@ func (s sessionRecorder) Failed() <-chan struct{}     { return s.r.Failed() }
 func (s sessionRecorder) Err() error                  { return personal(s.r.Err()) }
 func (s sessionRecorder) Close(reason string)         { s.r.Close(reason) }
 
+// sentence is an error that is shown to the person as it is.
+type sentence string
+
+func (s sentence) Error() string { return string(s) }
+
 func personal(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, recordings.ErrSessionFull):
-		return errors.New("The recording has reached its size limit.")
+		return sentence("The recording has reached its size limit.")
 	case errors.Is(err, recordings.ErrOrganizationFull):
-		return errors.New("The organization's recordings have used all the storage they may.")
+		return sentence("The organization's recordings have used all the storage they may.")
 	case errors.Is(err, recordings.ErrEnded):
-		return errors.New("The recording has ended.")
+		return sentence("The recording has ended.")
 	}
-	return errors.New("The recording could not be stored.")
+	return sentence("The recording could not be stored.")
 }

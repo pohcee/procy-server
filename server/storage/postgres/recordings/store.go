@@ -194,10 +194,10 @@ func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, c
 	return list, count, err
 }
 
-func (s *Store) Chunks(ctx context.Context, id string, from, max int) (res []rec.Chunk, err error) {
+func (s *Store) Chunks(ctx context.Context, id string, from, limit int) (res []rec.Chunk, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		return tx.SelectContext(ctx, &res, `SELECT seq, at_ms, output_bytes, data FROM session_recording_chunks
-			WHERE tenant_id = $1 AND recording_id = $2 AND seq >= $3 ORDER BY seq LIMIT $4`, string(tid), id, from, max)
+			WHERE tenant_id = $1 AND recording_id = $2 AND seq >= $3 ORDER BY seq LIMIT $4`, string(tid), id, from, limit)
 	})
 	return res, err
 }

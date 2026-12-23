@@ -12,6 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// sentence is an error for the person, as a Recorder gives.
+type sentence string
+
+func (s sentence) Error() string { return string(s) }
+
 // fakeRecorder keeps what it is given. It can be slow, and fail after some bytes or on request.
 type fakeRecorder struct {
 	mu       sync.Mutex
@@ -49,7 +54,7 @@ func (r *fakeRecorder) Output(p []byte) error {
 		r.output = append(r.output, p...)
 		if r.failAt > 0 && len(r.output) >= r.failAt {
 			r.mu.Unlock()
-			r.fail(errors.New("The recording has reached its size limit."))
+			r.fail(sentence("The recording has reached its size limit."))
 			return r.Err()
 		}
 	}
@@ -192,7 +197,7 @@ func TestOptionalRecordingFailsHalfway(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		rec := recordWith(s, RecordOn)
 		p, ready := s.open()
-		rec.fail(errors.New("The recording has reached its size limit."))
+		rec.fail(sentence("The recording has reached its size limit."))
 		f := p.expect("recording")
 		assert.Equal(t, "stopped", f["state"])
 		assert.Contains(t, f["message"], "size limit")
