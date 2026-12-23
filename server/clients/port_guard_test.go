@@ -2,7 +2,9 @@ package clients
 
 import (
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,4 +62,51 @@ func TestNoPortGuard(t *testing.T) {
 	env := newPortsEnv(t, publicports.Open, 1)
 	c, _ := startOwn(t, env, "c1", "0.9.14", []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
 	assert.Len(t, c.GetTunnels(), 1)
+}
+
+// A tunnel of the device's own configuration, skipped because the guard couldn't know, is tried again until it can.
+func TestPortGuardUnknownIsRetried(t *testing.T) {
+	old := guardRetryEvery
+	guardRetryEvery = 20 * time.Millisecond
+	t.Cleanup(func() { guardRetryEvery = old })
+
+	env := newPortsEnv(t, publicports.Open, 1)
+	var unknown atomic.Bool
+	unknown.Store(true)
+	env.s.SetPortGuard(func(*clientdata.Client) error {
+		if unknown.Load() {
+			return apiErrors.APIError{HTTPStatus: http.StatusServiceUnavailable, ErrCode: ErrCodeAccessRequestUnknown, Message: "can't know"}
+		}
+		return nil
+	})
+	c, logs := startOwn(t, env, "c1", "0.9.14", []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
+	assert.True(t, c.IsConnected())
+	assert.Empty(t, c.GetTunnels())
+	assert.Contains(t, logs(), "not started: can't know")
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, c.GetTunnels(), "still unknown")
+	unknown.Store(false)
+	require.Eventually(t, func() bool { return len(c.GetTunnels()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	saved, err := env.s.repo.GetByID(c.GetContext(), "c1")
+	require.NoError(t, err)
+	assert.Len(t, saved.GetTunnels(), 1, "saved")
+}
+
+// Refused for good (needs approval): not tried again.
+func TestPortGuardRefusalNotRetried(t *testing.T) {
+	old := guardRetryEvery
+	guardRetryEvery = 20 * time.Millisecond
+	t.Cleanup(func() { guardRetryEvery = old })
+
+	env := newPortsEnv(t, publicports.Open, 1)
+	var calls atomic.Int32
+	env.s.SetPortGuard(func(c *clientdata.Client) error {
+		calls.Add(1)
+		return guardOn("c1")(c)
+	})
+	startOwn(t, env, "c1", "0.9.14", []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
+	n := calls.Load()
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, n, calls.Load())
 }

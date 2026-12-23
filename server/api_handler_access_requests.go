@@ -3,14 +3,18 @@ package chserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
 
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
@@ -22,8 +26,10 @@ import (
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/refs"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // Access requests (pohcee/procy#46): time-limited access that an organization's approvers grant, for the devices of
@@ -84,7 +90,60 @@ type devicesUngranted interface {
 func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	err := al.accessRequests.Sweep(ctx)
 	_, cerr := al.closeRefusedPublicTunnels(ctx)
-	return errors.Join(err, cerr)
+	msg, uerr := al.accessRequestsUnsafe(ctx)
+	if msg != "" {
+		al.warnAccessRequestsUnsafe(ctx, msg)
+	}
+	return errors.Join(err, cerr, uerr)
+}
+
+// accessRequestsUnsafeEvery is how often the same warning of accessRequestsUnsafe is logged for an organization.
+const accessRequestsUnsafeEvery = time.Hour
+
+// accessRequestsWarned is when each organization was last warned of (tenant.ID → time.Time).
+var accessRequestsWarned sync.Map
+
+func (al *APIListener) warnAccessRequestsUnsafe(ctx context.Context, msg string) {
+	tid, _ := tenant.FromContext(ctx)
+	now := time.Now()
+	if last, ok := accessRequestsWarned.Load(tid); ok && now.Sub(last.(time.Time)) < accessRequestsUnsafeEvery {
+		return
+	}
+	accessRequestsWarned.Store(tid, now)
+	al.Errorf("ACCESS REQUESTS ARE NOT ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
+}
+
+// accessRequestsUnsafe tells, when the organization of ctx has the setting on, whether something that was checked
+// when it was turned on isn't so any more: a node of an earlier release runs (it doesn't check approvals), or the
+// device role may not read the setting (its device processes don't refuse public ports). "" when all is well.
+func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error) {
+	nc, gc := al.accessRequestsVersionCheck, al.accessRequestsGrantCheck
+	if nc == nil && gc == nil {
+		return "", nil
+	}
+	policies, err := al.accessRequests.Policies(ctx)
+	if err != nil || len(policies) == 0 {
+		return "", err
+	}
+	if nc != nil {
+		updating, err := nc.NodesUpdating(ctx, chshare.BuildVersion)
+		if err != nil {
+			return "", err
+		}
+		if updating {
+			return "a server of an earlier release runs, which doesn't check access requests: update it", nil
+		}
+	}
+	if gc != nil {
+		ungranted, err := gc.DevicesUngranted(ctx)
+		if err != nil {
+			return "", err
+		}
+		if ungranted {
+			return "the device processes may not read the setting, so they don't refuse public ports: grant it with rportd migrate --grant-device-to ROLE", nil
+		}
+	}
+	return "", nil
 }
 
 // closeRefusedPublicTunnels closes, through the dispatcher (on whichever node holds each device), the public port
@@ -172,7 +231,7 @@ func (a accessRequestAudit) Record(ctx context.Context, e accessrequests.Event) 
 	}
 	entry.Username, entry.RemoteIP = e.Username, e.RemoteIP
 	if entry.Username == "" { // the server: an approval that ran out, a request nobody decided
-		entry.Username = r.RequestedBy
+		entry.Username = accessrequests.SystemName
 	}
 	entry.Save()
 }
@@ -245,6 +304,7 @@ func (al *APIListener) addAccessRequestRoutes(secureAPI, adminOnly *mux.Router) 
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handlePutAccessPolicy).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handleDeleteAccessPolicy).Methods(http.MethodDelete)
 	secureAPI.HandleFunc("/access-requests/devices", al.handleGetAccessDevices).Methods(http.MethodGet)
+	secureAPI.Handle("/access-requests/doors", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessDoors))).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/access-requests", al.handleListAccessRequests).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/access-requests", al.handlePostAccessRequest).Methods(http.MethodPost)
 	secureAPI.HandleFunc(one, al.handleGetAccessRequest).Methods(http.MethodGet)
@@ -264,19 +324,40 @@ func (al *APIListener) actor(req *http.Request) (accessrequests.Actor, error) {
 	if _, _, basic := req.BasicAuth(); !basic {
 		if tok, ok := bearer.GetBearerToken(req); ok {
 			parsed, err := bearer.ParseToken(tok, al.config.API.JWTSecret)
-			a.SignedIn = err == nil && parsed.AppClaims.Username == u.Username
+			// a procy login token isn't a sign-in on the website: it lives for weeks on a computer
+			a.SignedIn = err == nil && parsed.AppClaims.Username == u.Username && parsed.AppClaims.Web
 		}
 	}
 	return a, nil
 }
 
+// publicPolicy is a policy as members who aren't administrators see it: which groups, and for how long at most;
+// not who decides or who set it.
+type publicPolicy struct {
+	GroupID    string `json:"group_id"`
+	MaxMinutes int    `json:"max_minutes"`
+}
+
 func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.Request) {
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	list, err := al.accessRequests.Policies(req.Context())
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+	if user.IsAdmin() {
+		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+		return
+	}
+	out := make([]publicPolicy, 0, len(list))
+	for _, p := range list {
+		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes})
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
 
 // closedPublicTunnel is a public port tunnel closed because its device needs approved access requests.
@@ -320,6 +401,12 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "There is no such client group.")
 		return
 	}
+	if g := strings.TrimSpace(in.ApproverGroup); g != "" {
+		if err := al.userService.ExistGroups(ctx, []string{g}); err != nil {
+			al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, fmt.Sprintf("There is no user group %q.", g))
+			return
+		}
+	}
 	if nc := al.accessRequestsVersionCheck; nc != nil {
 		// a node of an earlier release wouldn't check approvals
 		updating, err := nc.NodesUpdating(ctx, chshare.BuildVersion)
@@ -360,7 +447,62 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	if err != nil {
 		al.Errorf("access requests: closing public ports: %v", err)
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed}))
+	into, err := al.doorsIntoGatedDevices(ctx)
+	if err != nil {
+		al.Errorf("access requests: listing doors into devices: %v", err)
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed,
+		"doors_into_devices": into}))
+}
+
+// doorInto is a door (a tunnel between devices) whose exit is a device that needs an approved access request: the
+// door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the device
+// without a request.
+type doorInto struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	ExitClientID string `json:"exit_client_id"`
+}
+
+// doorsIntoGatedDevices lists the doors whose exit device needs an approved access request.
+func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, error) {
+	out := []doorInto{}
+	if al.doors == nil || al.accessRequests == nil {
+		return out, nil
+	}
+	list, err := al.doors.store.List(ctx)
+	if err != nil {
+		return out, err
+	}
+	required := map[string]bool{}
+	for _, d := range list {
+		need, seen := required[d.ExitClientID]
+		if !seen {
+			need, err = al.accessRequests.Required(ctx, d.ExitClientID)
+			if err != nil && !isNotFound(err) {
+				return out, err
+			}
+			required[d.ExitClientID] = need
+		}
+		if need {
+			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: d.ExitClientID})
+		}
+	}
+	return out, nil
+}
+
+func isNotFound(err error) bool {
+	var ae apierrors.APIError
+	return errors.As(err, &ae) && ae.HTTPStatus == http.StatusNotFound
+}
+
+func (al *APIListener) handleGetAccessDoors(w http.ResponseWriter, req *http.Request) {
+	into, err := al.doorsIntoGatedDevices(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(into))
 }
 
 func (al *APIListener) handleDeleteAccessPolicy(w http.ResponseWriter, req *http.Request) {
@@ -502,4 +644,118 @@ func (al *APIListener) handleEndAccessRequest(w http.ResponseWriter, req *http.R
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// vaultDevice returns the device a vault value is kept for, or one with just its ID when it's gone: client groups
+// that match on the ID still hold it.
+func (al *APIListener) vaultDevice(ctx context.Context, clientID string) (*clientdata.Client, error) {
+	client, err := al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		client = &clientdata.Client{ID: clientID}
+	}
+	return client, nil
+}
+
+// vaultDeviceAllowed refuses a value kept in the vault for a device that needs an approved access request to someone
+// who isn't an administrator without an approval of the whole device: the values are the device's (its passwords).
+func (al *APIListener) vaultDeviceAllowed(ctx context.Context, user *users.User, clientID string) error {
+	if al.accessRequests == nil || clientID == "" || user.IsAdmin() {
+		return nil
+	}
+	client, err := al.vaultDevice(ctx, clientID)
+	if err != nil {
+		return err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	if err != nil {
+		return err
+	}
+	if refused[clientID] {
+		return accessrequests.Refusal(fmt.Sprintf("The device %s needs an approved access request of the whole device for its values in the vault.", client.GetName()))
+	}
+	return nil
+}
+
+// vaultValuesAllowed leaves out of items the values of devices vaultDeviceAllowed refuses.
+func (al *APIListener) vaultValuesAllowed(ctx context.Context, items []vault.ValueKey) ([]vault.ValueKey, error) {
+	if al.accessRequests == nil {
+		return items, nil
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if user.IsAdmin() {
+		return items, nil
+	}
+	var list []*clientdata.Client
+	seen := map[string]bool{}
+	for _, it := range items {
+		if it.ClientID == "" || seen[it.ClientID] {
+			continue
+		}
+		seen[it.ClientID] = true
+		c, err := al.vaultDevice(ctx, it.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	if len(list) == 0 {
+		return items, nil
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, list, groups)
+	if err != nil {
+		return nil, err
+	}
+	out := items[:0]
+	for _, it := range items {
+		if !refused[it.ClientID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// endAccessRequestsFor ends the approvals and cancels the requests f selects (accessrequests.Manager.EndFor): a user
+// who was deleted, or a device that was deleted or moved. A failure is logged; what it was for is done.
+func (al *APIListener) endAccessRequestsFor(ctx context.Context, f accessrequests.Filter) {
+	if al.accessRequests == nil {
+		return
+	}
+	if _, err := al.accessRequests.EndFor(ctx, f); err != nil {
+		al.Errorf("access requests: ending those of %+v: %v", f, err)
+	}
+}
+
+// mayKeepForDevice tells whether user may keep something for the device in the vault from a remote session (a
+// password, a host key): not on an approval of one service only, which lets them sign in to it and no more.
+func (al *APIListener) mayKeepForDevice(ctx context.Context, user *users.User, clientID string) (bool, error) {
+	if al.accessRequests == nil || user.IsAdmin() {
+		return true, nil
+	}
+	client, err := al.vaultDevice(ctx, clientID)
+	if err != nil {
+		return false, err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	if err != nil {
+		return false, err
+	}
+	return !refused[clientID], nil
 }

@@ -144,11 +144,15 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		for _, other := range []struct {
 			ctx            context.Context
 			user, clientID string
-		}{{a, "other", "c1"}, {a, "vendor", "c2"}, {b, "vendor", "c1"}} {
+		}{{a, "other", "c1"}, {a, "vendor", "c2"}, {b, "vendor", "c1"}, {a, "other", ""}, {b, "vendor", ""}} {
 			none, err := s.Running(other.ctx, other.user, other.clientID)
 			require.NoError(t, err)
 			assert.Empty(t, none, other)
 		}
+		all, err := s.Running(a, "vendor", "")
+		require.NoError(t, err)
+		require.Len(t, all, 1, "every device of the user")
+		assert.Equal(t, "c1", all[0].ClientID)
 		list, err := s.List(a, ar.Filter{Running: true})
 		require.NoError(t, err)
 		assert.Len(t, list, 1)

@@ -35,6 +35,10 @@ type AppTokenClaims struct {
 	// SignedInAt is when the user signed in, in Unix milliseconds: a session that is made of another one has that of
 	// it. Tokens issued before it was added have none.
 	SignedInAt int64 `json:"sia,omitempty"`
+	// Web: the session signed in on the website (with a password, 2FA or OpenID Connect), or was made of one that did
+	// (another organization). procy login sessions, and tokens issued before it was added, don't. Only Web sessions
+	// may decide access requests.
+	Web bool `json:"web,omitempty"`
 	jwt.StandardClaims
 }
 
@@ -47,6 +51,13 @@ type authMethodKey struct{}
 // created without it is a password session.
 func WithAuthMethod(ctx context.Context, method string) context.Context {
 	return context.WithValue(ctx, authMethodKey{}, method)
+}
+
+type webKey struct{}
+
+// WithWeb returns ctx for a session about to be created by a sign-in on the website, or out of one (AppTokenClaims.Web).
+func WithWeb(ctx context.Context) context.Context {
+	return context.WithValue(ctx, webKey{}, true)
 }
 
 type signedInAtKey struct{}
@@ -165,6 +176,7 @@ func CreateAuthToken(
 	if m, _ := ctx.Value(authMethodKey{}).(string); m != "" {
 		claims.AMR = []string{m}
 	}
+	claims.Web, _ = ctx.Value(webKey{}).(bool)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenStr, err := token.SignedString([]byte(JWTSecret))
 	if err != nil {

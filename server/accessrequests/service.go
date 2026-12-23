@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/models"
 )
 
 // Audit log actions of the application "client.access_request".
@@ -80,7 +81,8 @@ type Options struct {
 
 // Manager decides access requests. It is the clients.AccessGate of the server.
 type Manager struct {
-	o Options
+	o      Options
+	reader *PolicyReader // the policies, with the last known of each organization
 }
 
 var _ clients.AccessGate = (*Manager)(nil)
@@ -96,8 +98,11 @@ func New(o Options) *Manager {
 	if o.LinkBase == nil {
 		o.LinkBase = func(context.Context) string { return "" }
 	}
-	return &Manager{o: o}
+	return &Manager{o: o, reader: NewPolicyReader(o.Store, o.Log)}
 }
+
+// policies are the organization's policies for deciding a use: fresh, or the last known (PolicyReader).
+func (s *Manager) policies(ctx context.Context) ([]Policy, error) { return s.reader.Read(ctx) }
 
 // Policies returns the organization's client groups that need an approved request.
 func (s *Manager) Policies(ctx context.Context) ([]Policy, error) { return s.o.Store.Policies(ctx) }
@@ -119,7 +124,8 @@ func (s *Manager) DeletePolicy(ctx context.Context, groupID string) (bool, error
 type Actor struct {
 	User     *users.User
 	RemoteIP string
-	// SignedIn: the request carries the token of a sign-in session, not an API token or a password.
+	// SignedIn: the request carries the token of a session signed in on the website (bearer.AppTokenClaims.Web), not
+	// an API token, a password or a procy login token.
 	SignedIn bool
 }
 
@@ -133,6 +139,10 @@ func badRequest(msg string) error {
 
 func forbidden(msg string) error {
 	return apierrors.APIError{HTTPStatus: http.StatusForbidden, Message: msg}
+}
+
+func tooMany(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusTooManyRequests, Message: msg}
 }
 
 func conflict(msg string) error {
@@ -165,7 +175,7 @@ func requiring(policies []Policy, client *clientdata.Client, groups []*cgroups.C
 	}
 	var out []Policy
 	for _, g := range groups {
-		if p, ok := byID[g.ID]; ok && client.BelongsTo(g) {
+		if p, ok := byID[g.ID]; ok && inGroup(client, g) {
 			out = append(out, p)
 		}
 	}
@@ -181,17 +191,22 @@ func maxOf(policies []Policy) int {
 	return m
 }
 
-// mayApprove reports whether u may decide requests for a device that policies apply to.
+// mayApprove reports whether u may decide requests for a device that policies apply to: administrators always;
+// anybody else only as a member of the approver group of every one of them (a policy without an approver group is
+// for administrators only, and so is a device that needs no approval any more).
 func mayApprove(u *users.User, policies []Policy) bool {
 	if u.IsAdmin() {
 		return true
 	}
+	if len(policies) == 0 {
+		return false
+	}
 	for _, p := range policies {
-		if p.ApproverGroup != "" && slices.Contains(u.Groups, p.ApproverGroup) {
-			return true
+		if p.ApproverGroup == "" || !slices.Contains(u.Groups, p.ApproverGroup) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func usernameOf(u clients.User) string {
@@ -201,45 +216,129 @@ func usernameOf(u clients.User) string {
 	return ""
 }
 
-// Allow implements clients.AccessGate: the check of every use of a device by a person who isn't an administrator
-// and has access through their groups.
+// Allow is AllowAll for one device.
 func (s *Manager) Allow(ctx context.Context, user clients.User, client *clientdata.Client, groups []*cgroups.ClientGroup, use clients.Use) (time.Time, error) {
+	return s.AllowAll(ctx, user, []*clientdata.Client{client}, groups, use)
+}
+
+// AllowAll implements clients.AccessGate: the check of a use of devices by a person who isn't an administrator and
+// has access to them through their groups. It reads the policies once, and the person's running approvals once if
+// a device needs one; with no policy in the organization, nothing else. It returns the earliest end of an approval
+// relied on. Policies that can't be read: PolicyReader.
+func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clientdata.Client, groups []*cgroups.ClientGroup, use clients.Use) (time.Time, error) {
 	if user.IsAdmin() {
 		return time.Time{}, nil
 	}
-	policies, err := s.o.Store.Policies(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
-	req := requiring(policies, client, groups)
-	if len(req) == 0 {
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
 		return time.Time{}, nil // as before access requests
-	}
-	switch use.Kind {
-	case clients.UseSchedule:
-		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
-	case clients.UsePublicPort:
-		return time.Time{}, Refusal(PublicPortRefusal(client.GetName()))
 	}
 	var service *Service
 	if use.Kind == clients.UseService {
 		service = &Service{Host: use.Host, Port: use.Port}
 	}
-	g, ok, err := s.running(ctx, usernameOf(user), client.GetID(), service)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if !ok {
-		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
-	}
-	if g.FirstUsedAt == nil {
-		if first, err := s.o.Store.MarkUsed(ctx, g.ID); err != nil {
-			s.o.Log.Errorf("access request %s: recording its first use: %v", g.ID, err)
-		} else if first {
-			s.audit(ctx, Event{Action: ActionUse, Username: g.RequestedBy, Request: g.Request})
+	var (
+		until  time.Time
+		grants []Grant
+		loaded bool
+	)
+	for _, client := range list {
+		req, err := needing(policies, perr, client, groups)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if len(req) == 0 {
+			continue
+		}
+		switch use.Kind {
+		case clients.UseSchedule:
+			return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
+		case clients.UsePublicPort:
+			return time.Time{}, Refusal(PublicPortRefusal(client.GetName()))
+		}
+		if !loaded {
+			if username := usernameOf(user); username != "" {
+				if grants, err = s.o.Store.Running(ctx, username, ""); err != nil {
+					return time.Time{}, err
+				}
+			}
+			loaded = true
+		}
+		g, ok := best(grants, client.GetID(), service)
+		if !ok {
+			return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
+		}
+		s.firstUse(ctx, g)
+		if end := s.o.Now().Add(g.Remaining); until.IsZero() || end.Before(until) {
+			until = end
 		}
 	}
-	return s.o.Now().Add(g.Remaining), nil
+	return until, nil
+}
+
+// Refused returns the IDs of the devices of list that user can't use as a whole now: those that need an approval
+// they don't have, and, when the policies can't be read (PolicyReader), those that may. It records no use. For lists,
+// such as the vault's values of devices; it reads the policies and the approvals once.
+func (s *Manager) Refused(ctx context.Context, user clients.User, list []*clientdata.Client, groups []*cgroups.ClientGroup) (map[string]bool, error) {
+	out := map[string]bool{}
+	if user.IsAdmin() {
+		return out, nil
+	}
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
+		return out, nil
+	}
+	var (
+		grants []Grant
+		loaded bool
+	)
+	for _, client := range list {
+		req, err := needing(policies, perr, client, groups)
+		if err != nil {
+			out[client.GetID()] = true
+			continue
+		}
+		if len(req) == 0 {
+			continue
+		}
+		if !loaded {
+			if username := usernameOf(user); username != "" {
+				if grants, err = s.o.Store.Running(ctx, username, ""); err != nil {
+					return nil, err
+				}
+			}
+			loaded = true
+		}
+		if _, ok := best(grants, client.GetID(), nil); !ok {
+			out[client.GetID()] = true
+		}
+	}
+	return out, nil
+}
+
+// firstUse records the first use of g in the audit log.
+func (s *Manager) firstUse(ctx context.Context, g Grant) {
+	if g.FirstUsedAt != nil {
+		return
+	}
+	if first, err := s.o.Store.MarkUsed(ctx, g.ID); err != nil {
+		s.o.Log.Errorf("access request %s: recording its first use: %v", g.ID, err)
+	} else if first {
+		s.audit(ctx, Event{Action: ActionUse, Username: g.RequestedBy, Request: g.Request})
+	}
+}
+
+// best is the running approval among grants for clientID that covers service (nil: the whole device) and lasts
+// longest.
+func best(grants []Grant, clientID string, service *Service) (Grant, bool) {
+	var out Grant
+	found := false
+	for _, g := range grants {
+		if g.ClientID == clientID && g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > out.Remaining) {
+			out, found = g, true
+		}
+	}
+	return out, found
 }
 
 // running returns the running approval of username for clientID that covers service (nil: the whole device), the
@@ -252,14 +351,8 @@ func (s *Manager) running(ctx context.Context, username, clientID string, servic
 	if err != nil {
 		return Grant{}, false, err
 	}
-	var best Grant
-	found := false
-	for _, g := range grants {
-		if g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > best.Remaining) {
-			best, found = g, true
-		}
-	}
-	return best, found, nil
+	g, ok := best(grants, clientID, service)
+	return g, ok, nil
 }
 
 // Target is what an approval is asked about (Approvals).
@@ -300,6 +393,38 @@ func (s *Manager) ApprovedUntil(ctx context.Context, t Target) (time.Time, bool,
 	return s.o.Now().Add(g.Remaining), true, nil
 }
 
+// CheckAttributes refuses a change of a device's tags and labels by someone who isn't an administrator when the
+// device would leave a client group that needs approval: with access to it, approved or not, they could otherwise take
+// it out of the setting. Joining such a group, and changes within, are fine. The caller holds the device's attributes
+// still from this check until it has saved them.
+func (s *Manager) CheckAttributes(ctx context.Context, user clients.User, client *clientdata.Client, groups []*cgroups.ClientGroup, attributes models.Attributes) error {
+	if user.IsAdmin() {
+		return nil
+	}
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
+		return nil
+	}
+	now, err := needing(policies, perr, client, groups)
+	if err != nil {
+		return err
+	}
+	if len(now) == 0 {
+		return nil
+	}
+	after := client.WithAttributes(attributes)
+	kept := make(map[string]bool)
+	for _, p := range requiring(policies, after, groups) {
+		kept[p.GroupID] = true
+	}
+	for _, p := range now {
+		if !kept[p.GroupID] {
+			return forbidden(fmt.Sprintf("With these tags the device would leave the client group %s, which needs an approved access request. Only administrators can do that.", p.GroupID))
+		}
+	}
+	return nil
+}
+
 // device returns a device of the organization, its groups and the organization's policies.
 func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Client, []*cgroups.ClientGroup, []Policy, error) {
 	client, err := s.o.Clients.GetByID(ctx, clientID)
@@ -313,7 +438,7 @@ func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Clie
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	policies, err := s.o.Store.Policies(ctx)
+	policies, err := s.policies(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -341,14 +466,30 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if err := a.Validate(maxOf(req)); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
 	}
-	pending, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), ClientID: a.ClientID, States: []string{StatePending}})
+	// the person's recent requests: at most MaxPerDay a day, MaxPending waiting at once, one per device and service
+	recent, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), Limit: MaxPerDay + 1})
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range pending {
-		if s.o.Now().Before(p.CreatedAt.Add(PendingFor)) && sameScope(p.Service, a.Service) {
+	now := s.o.Now()
+	pending, today := 0, 0
+	for _, p := range recent {
+		if now.Sub(p.CreatedAt) < 24*time.Hour {
+			today++
+		}
+		if p.State != StatePending || !now.Before(p.CreatedAt.Add(PendingFor)) {
+			continue
+		}
+		pending++
+		if p.ClientID == a.ClientID && sameScope(p.Service, a.Service) {
 			return nil, conflict("You have asked for this already; the request waits for a decision.")
 		}
+	}
+	if pending >= MaxPending {
+		return nil, tooMany(fmt.Sprintf("You have %d requests waiting for a decision. Wait for them, or take some back.", pending))
+	}
+	if today >= MaxPerDay {
+		return nil, tooMany(fmt.Sprintf("You have asked %d times in the last 24 hours, the most there can be.", today))
 	}
 	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: by.name(), Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes}
@@ -398,7 +539,7 @@ func (s *Manager) viewer(ctx context.Context, u *users.User) (*viewer, error) {
 	if err != nil {
 		return nil, err
 	}
-	policies, err := s.o.Store.Policies(ctx)
+	policies, err := s.policies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +660,7 @@ type Decision struct {
 // Decide approves or denies a pending request. Only a signed-in approver who isn't the requester may.
 func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (*View, error) {
 	if !by.SignedIn {
-		return nil, forbidden("Deciding an access request needs a signed-in session in the web interface, not an API token.")
+		return nil, forbidden("Deciding an access request needs you signed in to Procy in the browser: an API token, a password or a procy login session can't. If you are signed in, sign out and in again.")
 	}
 	d.Comment = strings.TrimSpace(d.Comment)
 	if len([]rune(d.Comment)) > MaxComment {
@@ -656,6 +797,46 @@ func (s *Manager) End(ctx context.Context, by Actor, id string) (*View, error) {
 	return &view, err
 }
 
+// EndFor ends the running approvals and cancels the pending requests that f selects (RequestedBy or ClientID) in
+// the organization of ctx, as the server: when the person leaves the organization, or the device is deleted or moves
+// to another. Approvals are tied to the username and the device ID, which a new user or device could have again. It
+// returns how many it ended or cancelled.
+func (s *Manager) EndFor(ctx context.Context, f Filter) (int, error) {
+	if f.RequestedBy == "" && f.ClientID == "" {
+		return 0, errors.New("access requests: ending for nobody")
+	}
+	n := 0
+	for _, state := range []string{StatePending, StateApproved} {
+		list, err := s.o.Store.List(ctx, Filter{RequestedBy: f.RequestedBy, ClientID: f.ClientID, States: []string{state},
+			Running: state == StateApproved, Limit: DefaultListLimit})
+		if err != nil {
+			return n, err
+		}
+		for _, r := range list {
+			var (
+				updated *Request
+				action  string
+			)
+			if state == StatePending {
+				action = ActionCancel
+				updated, err = s.o.Store.Cancel(ctx, r.ID, SystemName)
+			} else {
+				action = ActionEnd
+				updated, err = s.o.Store.End(ctx, r.ID, SystemName, EndRemoved)
+			}
+			if errors.Is(err, ErrConflict) {
+				continue // decided or ended meanwhile
+			}
+			if err != nil {
+				return n, err
+			}
+			s.audit(ctx, Event{Action: action, Request: *updated})
+			n++
+		}
+	}
+	return n, nil
+}
+
 // Sweep records in the audit log the approvals that ran out, and expires the requests that waited too long, for
 // the organization of ctx. Approvals ended early were recorded when they were ended, so only the end by time is.
 func (s *Manager) Sweep(ctx context.Context) error {
@@ -709,6 +890,12 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		return nil, err
 	}
 	now := s.o.Now()
+	var running []Grant // of every device, read once
+	if !u.IsAdmin() {
+		if running, err = s.o.Store.Running(ctx, u.Username, ""); err != nil {
+			return nil, err
+		}
+	}
 	for _, c := range visible {
 		req := requiring(policies, c, groups)
 		if len(req) == 0 {
@@ -716,11 +903,10 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		}
 		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req)}
 		if !u.IsAdmin() {
-			grants, err := s.o.Store.Running(ctx, u.Username, c.GetID())
-			if err != nil {
-				return nil, err
-			}
-			for _, g := range grants {
+			for _, g := range running {
+				if g.ClientID != c.GetID() {
+					continue
+				}
 				until := now.Add(g.Remaining)
 				// the whole device before a service, then the longest
 				better := d.ApprovedUntil == nil || (g.Service == nil && d.Service != nil) ||
@@ -801,9 +987,10 @@ func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientd
 		return
 	}
 	subject := oneLine(fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client)))
-	body := fmt.Sprintf("%s asks for access to %s for %s.\n\nReason: %s\n\n"+
-		"To approve or deny it, open %s and sign in. Nobody can decide it by replying to this email or by opening the link alone.\n"+
-		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), r.Reason, s.link(ctx, r))
+	// the reason stays out of the email (it may say more than an inbox should keep); the request shows it
+	body := fmt.Sprintf("%s asks for access to %s for %s.\n\n"+
+		"To see why, and to approve or deny it, open %s and sign in to Procy in the browser. Nobody can decide it by replying to this email or by opening the link alone.\n"+
+		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), s.link(ctx, r))
 	for _, u := range all {
 		if u.Username == r.RequestedBy || !mayApprove(u, policies) {
 			continue

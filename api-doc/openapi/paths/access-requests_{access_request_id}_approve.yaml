@@ -3,8 +3,9 @@ post:
     - Access Requests
   summary: Approve an access request
   description: |-
-    An approver (a member of the group's approver group, or an administrator), signed in with a session token: never
-    with an API token or a password sent with the request, and never the requester. The approval runs from now.
+    An approver (a member of the approver group of every group of the device that needs approval, or an
+    administrator), signed in on the website: never with an API token, a password sent with the request or a
+    `procy login` session, and never the requester. The approval runs from now.
   operationId: AccessRequestApprove
   parameters:
     - name: access_request_id

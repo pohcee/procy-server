@@ -815,6 +815,19 @@ func (c *Client) SetAttributes(attributes models.Attributes) {
 	c.flock.Unlock()
 }
 
+// WithAttributes returns a copy of the client, with what client groups match on, that has the given tags and labels:
+// to see which groups the client would be in with them.
+func (c *Client) WithAttributes(attributes models.Attributes) *Client {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return &Client{
+		ID: c.ID, Name: c.Name, OS: c.OS, OSArch: c.OSArch, OSFamily: c.OSFamily, OSKernel: c.OSKernel,
+		Hostname: c.Hostname, IPv4: c.IPv4, IPv6: c.IPv6, Version: c.Version, Address: c.Address,
+		ClientAuthID: c.ClientAuthID, DisconnectedAt: c.DisconnectedAt, LastHeartbeatAt: c.LastHeartbeatAt,
+		AllowedUserGroups: c.AllowedUserGroups, Tags: attributes.Tags, Labels: attributes.Labels,
+	}
+}
+
 // NewClientID generates a new client ID.
 func NewClientID() (string, error) {
 	return random.UUID4()

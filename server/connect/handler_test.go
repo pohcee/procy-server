@@ -683,3 +683,36 @@ func TestApprovalEndsOnTime(t *testing.T) {
 	assert.Equal(t, "access_lost", e["code"])
 	assert.WithinDuration(t, b.ends, time.Now(), 200*time.Millisecond)
 }
+
+// failingTimedBackend's checks fail (not a refusal) from the end of its approval on.
+type failingTimedBackend struct {
+	*fakeBackend
+	ends time.Time
+}
+
+func (b *failingTimedBackend) Recheck(ctx context.Context) error {
+	_ = b.fakeBackend.Recheck(ctx)
+	if !time.Now().Before(b.ends) {
+		return errors.New("the store is down")
+	}
+	return nil
+}
+
+func (b *failingTimedBackend) AccessEnds() time.Time { return b.ends }
+
+// Past the end time of the approval, a check that fails ends the connection: no retries.
+func TestApprovalEndedAndCheckFails(t *testing.T) {
+	b := &failingTimedBackend{fakeBackend: &fakeBackend{}, ends: time.Now().Add(300 * time.Millisecond)}
+	b.session = deviceSession(b.fakeBackend, true)
+	o := fastOptions()
+	o.RecheckEvery, o.Silence, o.PingEvery = time.Hour, time.Hour, time.Hour
+	ws := serve(t, b, testRequest(false), o)
+	require.Equal(t, true, readJSON(t, ws)["ok"])
+	e := readJSON(t, ws)
+	assert.Equal(t, "end", e["type"])
+	assert.Equal(t, "access_lost", e["code"])
+	assert.WithinDuration(t, b.ends, time.Now(), 200*time.Millisecond)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	assert.Equal(t, 2, b.rechecks, "at the start and once at the end time")
+}

@@ -22,7 +22,10 @@ put:
           properties:
             approver_group:
               type: string
-              description: The user group whose members decide requests, besides administrators.
+              description: |-
+                The user group whose members decide requests, besides administrators; it must exist. Empty: only
+                administrators decide. A device in several groups with the setting is decided by those in the
+                approver group of every one.
             max_minutes:
               type: integer
               minimum: 5
@@ -54,8 +57,14 @@ put:
                           type: string
                         port:
                           type: integer
+                  doors_into_devices:
+                    description: |-
+                      Tunnels between devices whose exit is a device that needs approval: they keep working, review them.
+                    type: array
+                    items:
+                      $ref: ../components/schemas/AccessDoorInto.yaml
     '400':
-      description: Invalid setting
+      description: Invalid setting, or no such approver group
       content:
         application/json:
           schema:

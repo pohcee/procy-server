@@ -1,0 +1,9 @@
+type: object
+description: A tunnel between devices whose exit device needs an approved access request.
+properties:
+  id:
+    type: string
+  name:
+    type: string
+  exit_client_id:
+    type: string

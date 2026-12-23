@@ -340,6 +340,8 @@ paths:
     $ref: paths/access-requests.yaml
   /access-requests/devices:
     $ref: paths/access-requests_devices.yaml
+  /access-requests/doors:
+    $ref: paths/access-requests_doors.yaml
   /access-requests/policies:
     $ref: paths/access-requests_policies.yaml
   /access-requests/policies/{group_id}:

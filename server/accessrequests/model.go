@@ -12,6 +12,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/pohcee/procy-server/server/clients"
 )
@@ -30,6 +31,7 @@ const (
 	EndExpired = "expired" // its time was up
 	EndRevoked = "revoked" // an approver ended it
 	EndEnded   = "ended"   // the requester ended it
+	EndRemoved = "removed" // the requester left the organization, or the device was deleted or moved to another
 )
 
 // Limits.
@@ -39,9 +41,17 @@ const (
 	DefaultMaxMinutes = 4 * 60
 	MaxReason         = 500
 	MaxComment        = 500
+	// MaxPending is how many requests of one person may wait for a decision at once, MaxPerDay how many they may
+	// make in 24 hours.
+	MaxPending = 10
+	MaxPerDay  = 30
 	// PendingFor is how long a request waits for a decision.
 	PendingFor = 24 * time.Hour
 )
+
+// SystemName is who the audit log names for what the server does by itself: an approval that ran out, a request
+// nobody decided, the requests ended for a member or device that went away. No user can have it.
+const SystemName = "(procy-server)"
 
 // ErrCodeRequired is the API error code of a use that needs an approved request.
 const ErrCodeRequired = clients.ErrCodeAccessRequestRequired
@@ -75,6 +85,9 @@ func (p *Policy) Validate() error {
 		return fmt.Errorf("the longest approval must be between %d minutes and %d days", MinMinutes, MaxMinutes/(24*60))
 	}
 	p.ApproverGroup = strings.TrimSpace(p.ApproverGroup)
+	if len([]rune(p.ApproverGroup)) > 150 || strings.IndexFunc(p.ApproverGroup, unicode.IsControl) >= 0 {
+		return errors.New("the approver group isn't a valid user group name")
+	}
 	return nil
 }
 
@@ -175,11 +188,33 @@ func (a *Ask) Validate(maxMinutes int) error {
 		if a.Service.Port < 1 || a.Service.Port > 65535 {
 			return errors.New("the port of the service must be between 1 and 65535")
 		}
-		if strings.ContainsAny(a.Service.Host, " /\t\n") || len(a.Service.Host) > 253 {
-			return errors.New("the host of the service isn't valid")
+		if !validHost(a.Service.Host) {
+			return errors.New("the host of the service must be a hostname or an IP address")
 		}
 	}
 	return nil
+}
+
+// validHost reports whether h is an IP address (IPv6 with or without brackets) or a hostname: labels of letters,
+// digits, hyphens and underscores, at most 253 characters.
+func validHost(h string) bool {
+	if ip := net.ParseIP(strings.Trim(h, "[]")); ip != nil {
+		return true
+	}
+	if len(h) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(h, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // FormatMinutes writes a duration of minutes for people: "4 hours", "1 day 2 hours", "90 minutes".

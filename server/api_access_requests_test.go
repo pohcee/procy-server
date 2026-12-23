@@ -5,28 +5,38 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	clientsmigration "github.com/pohcee/procy-server/db/migration/clients"
+	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	auditconfig "github.com/pohcee/procy-server/server/auditlog/config"
+	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
+	"github.com/pohcee/procy-server/server/vault"
+	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -52,6 +62,7 @@ type accessFixture struct {
 	audit  *memAuditLog
 	closed *closeRecorder
 	ctx    context.Context
+	db     *sqlx.DB
 }
 
 // closeRecorder records the tunnels closed through the dispatcher (the test devices have no connection to close).
@@ -100,15 +111,15 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		`CREATE TABLE "group_details" ("name" TEXT, "permissions" TEXT)`,
 		`INSERT INTO "users" VALUES ('root','root',false), ('vendor','vendor',false), ('approver','approver',false)`,
 		`INSERT INTO "groups" VALUES ('root','` + users.Administrators + `'), ('vendor','vendors'), ('approver','vendors'), ('approver','site-approvers')`,
-		`INSERT INTO "group_details" VALUES ('vendors','{"commands":true,"scheduler":true,"tunnels":true}'), ('site-approvers','{}'),
-			('` + users.Administrators + `','{"commands":true,"scheduler":true,"tunnels":true}')`,
+		`INSERT INTO "group_details" VALUES ('vendors','{"commands":true,"scheduler":true,"tunnels":true,"vault":true}'), ('site-approvers','{}'),
+			('` + users.Administrators + `','{"commands":true,"scheduler":true,"tunnels":true,"vault":true}')`,
 	} {
 		_, err := udb.Exec(q)
 		require.NoError(t, err, q)
 	}
 	provider, err := users.NewUserDatabase(udb, "users", "groups", "group_details", false, false, false, testLog)
 	require.NoError(t, err)
-	f := &accessFixture{users: provider, udb: udb, audit: &memAuditLog{}, ctx: ctx}
+	f := &accessFixture{users: provider, udb: udb, audit: &memAuditLog{}, ctx: ctx, db: db}
 	audit, err := auditlog.New(ctx, testLog, noClients{}, auditconfig.Config{Enable: true}, f.audit)
 	require.NoError(t, err)
 	f.al = &APIListener{
@@ -326,4 +337,265 @@ func TestUploadsUseTheGate(t *testing.T) {
 	require.NoError(t, err)
 	err = f.al.uploads.Access().CheckClientsAccess(f.ctx, []*clientdata.Client{c1}, vendor, groups)
 	assert.True(t, accessrequests.IsRefusal(err), "%v", err)
+}
+
+func TestAccessPolicyApproverGroupMustExist(t *testing.T) {
+	f := newAccessFixture(t)
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"no-such-group","max_minutes":60}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"a\u0007b","max_minutes":60}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"","max_minutes":60}`)
+	assert.Equal(t, http.StatusOK, w.Code, "none: administrators only: %s", w.Body.String())
+	f.turnOn(t)
+}
+
+// Only administrators see who decides and who set the setting.
+func TestAccessPolicyViewForMembers(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	w := f.do(t, "vendor", http.MethodGet, "/access-requests/policies", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120}]}`, w.Body.String())
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"approver_group":"site-approvers"`)
+	assert.Contains(t, w.Body.String(), `"updated_by":"root"`)
+}
+
+// An approved person can't change the tags of a device to take it out of a group that needs approval.
+func TestAttributesCantLeaveApprovalGroup(t *testing.T) {
+	f := newAccessFixture(t)
+	tag := json.RawMessage(`{"or":["plant"]}`)
+	require.NoError(t, f.al.clientGroupProvider.Create(f.ctx, &cgroups.ClientGroup{ID: "tagged",
+		Params: &cgroups.ClientParams{Tag: &tag}, AllowedUserGroups: []string{"vendors"}}))
+	c2, err := f.al.clientService.GetByID(f.ctx, "c2")
+	require.NoError(t, err)
+	c2.SetAttributes(models.Attributes{Tags: []string{"plant", "line-1"}})
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/tagged", `{"max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	f.approve(t, f.ask(t, `{"client_id":"c2","reason":"x","minutes":30}`))
+
+	w = f.do(t, "vendor", http.MethodPut, "/clients/c2/attributes", `{"tags":["line-1"]}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Equal(t, []string{"plant", "line-1"}, c2.GetTags(), "unchanged")
+
+	w = f.do(t, "vendor", http.MethodPut, "/clients/c2/attributes", `{"tags":["plant","line-2"],"labels":{"a":"b"}}`)
+	assert.NotEqual(t, http.StatusForbidden, w.Code, "a change that keeps it in the group: %s", w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/clients/c2/attributes", `{"tags":["line-1"]}`)
+	assert.NotEqual(t, http.StatusForbidden, w.Code, "administrators may: %s", w.Body.String())
+}
+
+// Values kept in the vault for a device that needs approval are the device's: someone who isn't an administrator
+// needs an approval of the whole device to see or change them.
+func TestVaultValuesOfGatedDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	factory := vault.NewStatefulDbProviderFactory(func() (vault.DbProvider, error) {
+		vdb, err := sqlite.New(filepath.Join(t.TempDir(), "vault.db"), vaultsmigration.FS, sqlite.DataSourceOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return vault.NewSqliteProvider(vdb, testLog), nil
+	}, &vault.NotInitDbProvider{})
+	f.al.vaultManager = vault.NewManagerWithKeyProvider(factory, &vault.Aes256PassManager{}, staticVaultKeys{}, testLog)
+	t.Cleanup(func() { _ = f.al.vaultManager.Close() })
+	root, err := f.users.GetByUsername(f.ctx, "root")
+	require.NoError(t, err)
+	store := func(clientID string) string {
+		id, err := f.al.vaultManager.Store(f.ctx, 0, &vault.InputValue{ClientID: clientID, Key: "k-" + clientID, Value: "v", Type: vault.SecretType}, root)
+		require.NoError(t, err)
+		return strconv.FormatInt(id.ID, 10)
+	}
+	c1, c2, shared := store("c1"), store("c2"), store("")
+
+	list := func(user string) string {
+		w := f.do(t, user, http.MethodGet, "/vault", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	assert.Contains(t, list("vendor"), `"client_id":"c1"`, "off: as before")
+	f.turnOn(t)
+
+	body := list("vendor")
+	assert.NotContains(t, body, `"client_id":"c1"`)
+	assert.Contains(t, body, `"client_id":"c2"`)
+	assert.Contains(t, list("root"), `"client_id":"c1"`)
+	for _, id := range []string{c2, shared} {
+		assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/vault/"+id, "").Code, id)
+	}
+	w := f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, accessrequests.ErrCodeRequired, accessErrCode(t, w))
+	w = f.do(t, "vendor", http.MethodPut, "/vault/"+c1, `{"client_id":"c2","key":"k","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "not by moving it to another device: %s", w.Body.String())
+	w = f.do(t, "vendor", http.MethodPut, "/vault/"+c2, `{"client_id":"c1","key":"k","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "nor onto the device: %s", w.Body.String())
+	w = f.do(t, "vendor", http.MethodPost, "/vault", `{"client_id":"c1","key":"k2","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	w = f.do(t, "vendor", http.MethodDelete, "/vault/"+c1, "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, "/vault/"+c1, "").Code)
+
+	// a service only isn't enough
+	svc := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":3389}}`)
+	f.approve(t, svc)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "").Code)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"y","minutes":30}`))
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "").Code)
+	assert.Contains(t, list("vendor"), `"client_id":"c1"`)
+}
+
+// Doors into a device that needs approval keep working: administrators made them. They're listed when the setting
+// is turned on, and by /access-requests/doors, for the warning.
+func TestDoorsIntoGatedDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	store := doors.NewSQLiteStore(f.db, 10, testLog)
+	f.al.doors = &doorsAPI{store: store}
+	for _, d := range []*doors.Door{
+		{ID: "d1", Name: "into c1", EntryClientID: "c2", Listen: "127.0.0.1:3389", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c1", Target: "127.0.0.1:3389", Enabled: true},
+		{ID: "d2", Name: "into c2", EntryClientID: "c1", Listen: "127.0.0.1:22", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2", Target: "127.0.0.1:22", Enabled: true},
+	} {
+		require.NoError(t, store.Insert(f.ctx, d))
+	}
+	w := f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]`)
+
+	w = f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]}`, w.Body.String())
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/doors", "").Code)
+}
+
+// Only a session signed in on the website decides: not a procy login token, which lives for weeks on a computer.
+func TestDecideOnlySignedInOnTheWebsite(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.config.API.JWTSecret = "secret"
+	sign := func(c bearer.AppTokenClaims) string {
+		s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte("secret"))
+		require.NoError(t, err)
+		return s
+	}
+	for name, tc := range map[string]struct {
+		claims bearer.AppTokenClaims
+		want   bool
+	}{
+		"website":        {bearer.AppTokenClaims{Username: "root", Web: true}, true},
+		"procy login":    {bearer.AppTokenClaims{Username: "root"}, false},
+		"someone else's": {bearer.AppTokenClaims{Username: "vendor", Web: true}, false},
+		"website, oidc":  {bearer.AppTokenClaims{Username: "root", Web: true, AMR: []string{bearer.AuthMethodOIDC}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+sign(tc.claims))
+			req = req.WithContext(api.WithUser(f.ctx, "root"))
+			a, err := f.al.actor(req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, a.SignedIn)
+		})
+	}
+}
+
+// Deleting a user ends their requests and approvals; deleting a device ends those for it.
+func TestEndedWithUserOrDevice(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.apiSessions = newEmptyAPISessionCache(t)
+	f.al.tokenManager = authorization.NewManager(CommonAPITokenTestDb(t, "x", "prefixtkn", "n", authorization.APITokenReadWrite,
+		"mynicefi-xedl-enth-long-livedpasswor"))
+	f.turnOn(t)
+	id := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
+	f.approve(t, id)
+	state := func(id string) (string, bool) {
+		r, err := f.al.accessRequests.Get(f.ctx, mustUser(t, f, "root"), id)
+		require.NoError(t, err)
+		return r.State, r.Running
+	}
+
+	w := f.do(t, "root", http.MethodDelete, "/users/vendor", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	_, running := state(id)
+	assert.False(t, running, "ended with the user")
+
+	_, err := f.udb.Exec(`INSERT INTO "users" VALUES ('vendor','vendor',false)`)
+	require.NoError(t, err)
+	_, err = f.udb.Exec(`INSERT INTO "groups" VALUES ('vendor','vendors')`)
+	require.NoError(t, err)
+	id = f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
+	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+	require.NoError(t, err)
+	past := time.Now().Add(-10 * time.Minute)
+	c1.SetDisconnectedAt(&past)
+	w = f.do(t, "root", http.MethodDelete, "/clients/c1", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	st, _ := state(id)
+	assert.Equal(t, accessrequests.StateCancelled, st, "cancelled with the device")
+}
+
+func mustUser(t *testing.T, f *accessFixture, name string) *users.User {
+	t.Helper()
+	u, err := f.users.GetByUsername(f.ctx, name)
+	require.NoError(t, err)
+	return u
+}
+
+type fakeNodes struct{ updating bool }
+
+func (n fakeNodes) NodesUpdating(context.Context, string) (bool, error) { return n.updating, nil }
+
+type fakeGrants struct{ ungranted bool }
+
+func (g fakeGrants) DevicesUngranted(context.Context) (bool, error) { return g.ungranted, nil }
+
+// What was checked when the setting was turned on is checked again each sweep: a node of an earlier release that
+// joined later, or a device role that lost the grant, is reported loudly.
+func TestAccessRequestsUnsafeIsRechecked(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.accessRequestsVersionCheck = fakeNodes{}
+	f.al.accessRequestsGrantCheck = fakeGrants{}
+	f.turnOn(t)
+	msg, err := f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, msg)
+
+	f.al.accessRequestsVersionCheck = fakeNodes{updating: true}
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, msg, "earlier release")
+
+	f.al.accessRequestsVersionCheck = fakeNodes{}
+	f.al.accessRequestsGrantCheck = fakeGrants{ungranted: true}
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, msg, "grant")
+
+	require.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/access-requests/policies/site", "").Code)
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, msg, "no setting on: nothing to warn about")
+}
+
+// An approval of one service lets its holder sign in to it, not keep a password or a host key for the device.
+func TestServiceApprovalSavesNothing(t *testing.T) {
+	f := newAccessFixture(t)
+	vendor := mustUser(t, f, "vendor")
+	ok, err := f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.True(t, ok, "off: as before")
+	f.turnOn(t)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":3389}}`))
+	ok, err = f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	ok, err = f.al.mayKeepForDevice(f.ctx, mustUser(t, f, "root"), "c1")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"y","minutes":30}`))
+	ok, err = f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.True(t, ok, "the whole device")
 }

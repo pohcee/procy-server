@@ -2,6 +2,8 @@ get:
   tags:
     - Access Requests
   summary: List the client groups that need approved access requests
+  description: |-
+    Administrators see every field; others only `group_id` and `max_minutes`.
   operationId: AccessPoliciesList
   responses:
     '200':

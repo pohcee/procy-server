@@ -3,10 +3,13 @@ package accessrequests
 import (
 	"context"
 	"fmt"
+	"net/http"
 
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/logger"
 )
 
 // PolicySource lists the policies of the organization of ctx: the Store, or in a device process a reader through
@@ -19,13 +22,19 @@ type PolicySource interface {
 // administrators and the device's own configuration included: a public port is guarded only by its ACL and can't
 // check an approval.
 type PortGuard struct {
-	Policies PolicySource
+	Policies *PolicyReader
 	Groups   GroupLister
 }
 
-// Refuse is a Refusal when client needs approved access requests, or when that can't be read (the connect of a
-// device skips refused tunnels; it doesn't fail); nil otherwise.
-func (g PortGuard) Refuse(client *clientdata.Client) error {
+// NewPortGuard guards with the policies of source (PolicyReader: the last known when they can't be read).
+func NewPortGuard(source PolicySource, groups GroupLister, log *logger.Logger) *PortGuard {
+	return &PortGuard{Policies: NewPolicyReader(source, log), Groups: groups}
+}
+
+// Refuse is a Refusal when client needs approved access requests; when that can't be known (PolicyReader), an
+// APIError with clients.ErrCodeAccessRequestUnknown, after which a device's connect skips the tunnel and tries it
+// again later; nil otherwise.
+func (g *PortGuard) Refuse(client *clientdata.Client) error {
 	ctx := client.GetContext()
 	if ctx == nil {
 		ctx = context.Background()
@@ -34,22 +43,28 @@ func (g PortGuard) Refuse(client *clientdata.Client) error {
 }
 
 // RefuseIn is Refuse in the organization of ctx.
-func (g PortGuard) RefuseIn(ctx context.Context, client *clientdata.Client) error {
-	policies, err := g.Policies.Policies(ctx)
-	if err != nil {
-		return Refusal(fmt.Sprintf("Couldn't check whether the device %s needs approved access requests: %v", client.GetName(), err))
-	}
-	if len(policies) == 0 {
+func (g *PortGuard) RefuseIn(ctx context.Context, client *clientdata.Client) error {
+	policies, perr := g.Policies.Read(ctx)
+	if perr == nil && len(policies) == 0 {
 		return nil
 	}
 	groups, err := g.Groups.GetAll(ctx)
 	if err != nil {
-		return Refusal(fmt.Sprintf("Couldn't check whether the device %s needs approved access requests: %v", client.GetName(), err))
+		return unknownRefusal(client, err)
 	}
-	if len(requiring(policies, client, groups)) == 0 {
+	req, err := needing(policies, perr, client, groups)
+	if err != nil {
+		return unknownRefusal(client, err)
+	}
+	if len(req) == 0 {
 		return nil
 	}
 	return Refusal(PublicPortRefusal(client.GetName()))
+}
+
+func unknownRefusal(client *clientdata.Client, err error) error {
+	return apierrors.APIError{HTTPStatus: http.StatusServiceUnavailable, ErrCode: clients.ErrCodeAccessRequestUnknown,
+		Message: fmt.Sprintf("Couldn't check whether the device %s needs approved access requests; trying again later: %v", client.GetName(), err)}
 }
 
 // PublicPortRefusal is the message of a refused public port to the device name.
@@ -57,11 +72,11 @@ func PublicPortRefusal(name string) string {
 	return fmt.Sprintf("The device %s needs approved access requests, so public ports to it are off. Connect with procy connect or in the browser instead.", name)
 }
 
-var _ clients.PortGuard = PortGuard{}.Refuse
+var _ clients.PortGuard = (&PortGuard{}).Refuse
 
-// PortGuard is the PortGuard of the manager's store and groups.
-func (s *Manager) PortGuard() PortGuard {
-	return PortGuard{Policies: s.o.Store, Groups: s.o.Groups}
+// PortGuard is the PortGuard of the manager's policies and groups.
+func (s *Manager) PortGuard() *PortGuard {
+	return &PortGuard{Policies: s.reader, Groups: s.o.Groups}
 }
 
 // RefusePublicPort is PortGuard.RefuseIn for the device clientID; nil when there is no such device (the caller

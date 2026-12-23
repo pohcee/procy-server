@@ -637,6 +637,7 @@ func (s *session) keepAuthorized() {
 		}
 	}
 	failed := 0
+	var ends time.Time // of the approval the access relied on at the last check that passed; zero: none
 	check := func() bool {
 		s.mu.Lock()
 		b, generation := s.backend, s.generation
@@ -648,8 +649,14 @@ func (s *session) keepAuthorized() {
 		switch {
 		case err == nil:
 			failed = 0
+			ends = until
 			arm(until)
 		case !same: // resumed with another sign-in meanwhile, which counts from now on
+		case isCheckFailure(err) && !ends.IsZero() && !time.Now().Before(ends):
+			// the approval has ended: a check that can't tell whether another one runs doesn't keep the session
+			s.m.log.Errorf("session %s: checking access after its approval ended: %v", s.info.SessionID, err)
+			s.end(ReasonAccessEnded, nil)
+			return false
 		case isCheckFailure(err) && failed+1 < authorizeRetries:
 			failed++
 			s.m.log.Errorf("session %s: checking access: %v", s.info.SessionID, err)

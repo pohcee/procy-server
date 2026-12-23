@@ -42,7 +42,8 @@ type Store interface {
 	// End ends a running approval now, with reason. ErrConflict when it doesn't run.
 	End(ctx context.Context, id, by, reason string) (*Request, error)
 
-	// Running returns the approvals of username for clientID that run now, with what is left of each.
+	// Running returns the approvals of username for clientID ("": every device) that run now, with what is left of
+	// each.
 	Running(ctx context.Context, username, clientID string) ([]Grant, error)
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 
 	"github.com/gorilla/mux"
 
@@ -15,6 +16,10 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/models"
 )
+
+// attributesMu serializes changes of devices' tags and labels made through the API (rare), for the access requests
+// check in handleUpdateClientAttributes.
+var attributesMu sync.Mutex
 
 type clientCtxKeyType int
 
@@ -68,6 +73,27 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		return
 	}
 
+	// held from the check until the change is saved, so two changes can't together take a device out of a group
+	// that needs approval when each alone wouldn't
+	attributesMu.Lock()
+	defer attributesMu.Unlock()
+	if al.accessRequests != nil {
+		user, err := al.getUserModelForAuth(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		groups, err := al.clientGroupProvider.GetAll(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if err := al.accessRequests.CheckAttributes(ctx, user, client, groups, attributes); err != nil {
+			al.jsonError(w, err)
+			return
+		}
+	}
+
 	err = al.dispatcher.UpdateAttributes(ctx, client.GetID(), attributes)
 	if err != nil {
 		if _, ok := err.(*comm.ClientError); ok {
@@ -83,6 +109,7 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 	err = al.clientService.GetRepo().Save(ctx, client)
 	if err != nil {
 		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload("client attributes updated, error saving changes to local db, changes will be visible after next client connection"))
+		return
 	}
 
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload("ok"))

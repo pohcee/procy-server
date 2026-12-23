@@ -219,7 +219,7 @@ func (s *Store) Running(ctx context.Context, username, clientID string) ([]ar.Gr
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
 		return tx.SelectContext(ctx, &rows, `SELECT `+ar.RequestColumns+`,
 			(extract(epoch FROM ends_at - `+now+`) * 1000)::bigint AS remaining_ms
-			FROM access_requests WHERE requested_by = $2 AND client_id = $3 AND state = 'approved'
+			FROM access_requests WHERE requested_by = $2 AND ($3 = '' OR client_id = $3) AND state = 'approved'
 			AND ended_at IS NULL AND ends_at > `+now, s.ms(), username, clientID)
 	})
 	if err != nil {

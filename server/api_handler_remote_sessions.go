@@ -348,6 +348,11 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	if err != nil {
 		return nil, err
 	}
+	if mayVault {
+		if mayVault, err = b.al.mayKeepForDevice(ctx, u, o.ClientID); err != nil {
+			return nil, checkFailed(err)
+		}
+	}
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
@@ -751,6 +756,9 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, 
 	ctx, u, err := b.user(ctx)
 	if err != nil {
 		return err
+	}
+	if ok, err := b.al.mayKeepForDevice(ctx, u, clientID); err != nil || !ok {
+		return errors.Join(err, errors.New("an approval of one service doesn't let you save a password for the device"))
 	}
 	list, err := b.al.credentials.List(ctx, clientID, u)
 	if err != nil {
