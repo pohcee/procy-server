@@ -221,6 +221,42 @@ Both programs read the config file given with `--config` (or `-c`). The commente
 [`rport.example.conf`](https://github.com/pohcee/procy-server/blob/main/rport.example.conf) are in the release
 archives and list every setting. Command line options and environment variables override the config file.
 
+## Upgrades
+
+Stop `rportd`, copy the data directory (`/var/lib/rport`) somewhere safe, install the new release and start it again.
+It migrates its databases at startup. On Postgres, follow [the Postgres upgrades](/docs/self-hosting/postgres/#upgrades)
+instead.
+
+### Going back from 0.35 to 0.34
+
+0.34 doesn't start on databases 0.35 has migrated: it stops with `failed to open …: failed to migrate DB to the latest
+version: file does not exist`. With 0.35 still installed, take them back first:
+
+1. If `[oidc]` lists several providers, put the single-provider configuration back, as described in
+   [rolling back](/docs/self-hosting/oidc/#upgrading-and-rolling-back-a-cluster).
+2. Stop the server and copy the data directory:
+
+   ```shell
+   sudo systemctl stop rportd
+   sudo cp -a /var/lib/rport /var/lib/rport.0.35
+   ```
+
+3. Take the databases back to 0.34. It prints one line per file:
+
+   ```shell
+   sudo -u rport rportd migrate -c /etc/rport/rportd.conf --back-to 0.34
+   ```
+
+4. Install 0.34 and start it.
+
+Devices, users and their sessions, client groups and tunnels between devices stay. What only 0.35 has is gone:
+[access requests](/docs/remote-access/access-requests/) and their settings, and sign-ins with the other providers.
+0.34 doesn't record terminals: `recordings.db` and `recording-modes.json` stay in the data directory, unused, and an
+organization that requires recording gets terminals without it.
+
+To go forward again, install 0.35 and start it. It migrates the databases again, and the recordings are back. Set up
+access requests again.
+
 ## Next steps
 
 * Install the [web UI](/docs/self-hosting/web-ui/) and [turn on HTTPS](/docs/self-hosting/securing-rportd-with-https/).
