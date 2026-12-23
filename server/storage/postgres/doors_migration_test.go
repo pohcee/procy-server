@@ -56,7 +56,7 @@ func unknownTo032(t *testing.T, device *sqlx.DB) []string {
 	require.NoError(t, device.Select(&extra, `SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 		WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prorettype <> 'trigger'::regtype
 			AND has_function_privilege(current_user, p.oid, 'EXECUTE')
-			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid) ORDER BY 1`, functionsOf032()))
+			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid) ORDER BY p.oid::regprocedure::text COLLATE "C"`, functionsOf032()))
 	return extra
 }
 
