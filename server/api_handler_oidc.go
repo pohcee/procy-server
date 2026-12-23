@@ -521,8 +521,9 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 	q := req.URL.Query()
 	w.Header().Set("Cache-Control", "no-store")
 
-	if q.Get("admin_consent") != "" && q.Get("code") == "" {
-		// the end of a Microsoft administrator's approval (GET /oidc/admin-consent): nobody signs in
+	if q.Get("code") == "" && (q.Get("admin_consent") != "" || strings.HasPrefix(q.Get("state"), oidcAdminConsentState)) {
+		// the end of a Microsoft administrator's approval (GET /oidc/admin-consent), granted or not: nobody signs
+		// in
 		al.oidcAdminConsentDone(w, req)
 		return
 	}
@@ -924,7 +925,7 @@ func (al *APIListener) oidcAdminConsentDone(w http.ResponseWriter, req *http.Req
 			params.Set("provider", p.ID())
 		}
 	}
-	al.Infof("oidc: administrator approval ended (%s) from %s: %s %s", params.Get("admin_consent"), chshare.RemoteIP(req), q.Get("error"),
+	al.Infof("oidc: administrator approval ended (%s) from %s: %q %q", params.Get("admin_consent"), chshare.RemoteIP(req), q.Get("error"),
 		q.Get("error_description"))
 	al.oidcRedirect(w, req, params)
 }

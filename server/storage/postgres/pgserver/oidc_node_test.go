@@ -159,7 +159,7 @@ func TestNodeOIDCOperatorsAndPolicies(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/organization/sign-in", olga, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	assert.Equal(t, map[string]any{"require_oidc": true, "oidc_enabled": true}, out["data"])
+	assert.Equal(t, map[string]any{"require_oidc": true, "oidc_enabled": true, "providers": []any{"single sign-on"}}, out["data"])
 
 	// b's administrator manages the members' sign-in
 	bob := h.login(t, "bob")
