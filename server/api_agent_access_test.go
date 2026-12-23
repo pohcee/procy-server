@@ -168,7 +168,7 @@ func TestAgentAccessEndToEnd(t *testing.T) {
 	code, _ = f.mcp(t, tok.Token, "tools/list", nil)
 	assert.Equal(t, http.StatusUnauthorized, code)
 	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+pending, ""), http.StatusOK, &view)
-	assert.Equal(t, accessrequests.StateCancelled, view.State, "the agent's pending request is cancelled with its last token")
+	assert.Equal(t, accessrequests.StateCancelled, view.State, "the agent's pending request ends with its last token")
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/agents/"+ag.ID, "").Code)
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
 }
