@@ -258,7 +258,9 @@ failed and none of its attempts is under way, and only after the door's source a
 with the same conn_id (in parallel, or after one that worked) counts as a connection of its own. At most 12 rounds over
 the door's exits count as one connection (the entry makes about 10 in its setup time); later attempts are new
 connections. The server keeps the retries of at most 256 LAN connections per entry device; beyond that, attempts are
-ordinary connections.
+ordinary connections. The 256 are shared by the entry device's doors: one busy door can take them all, and the
+retries of its other doors then count as new connections against their rates. A failure waits in the server's memory
+for those 2 to 6 s before it is written: if the server stops meanwhile, it is not recorded.
 
 **An exit's first or new key** (a device that connects for the first time, or was reinstalled) reaches the entries
 within seconds: a node keeps a key it read from the database for 5 min (`SyncEvery`), so four things read it again.

@@ -344,8 +344,9 @@ confirm, and the audit log has each change.
 
 With `purge_disconnected_clients` on, a device that is an entry or exit device of a tunnel is never purged for being
 offline longer than `keep_disconnected_clients`: it stays in the device list until you delete it. While it is offline
-that long, it doesn't count against an organization's device limit on a Postgres cluster; it counts again once it
-connects.
+that long, it doesn't count against an organization's device limit on a Postgres cluster, and when it connects again
+it is admitted as a new device: an organization at its device limit refuses it. Mind this for a standby exit device
+that is off for long: leave room under the limit for it, or delete devices you no longer use.
 
 ## Failover: several entry or exit devices
 
