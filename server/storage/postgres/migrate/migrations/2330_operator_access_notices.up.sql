@@ -10,7 +10,12 @@
 --   * an operator downloads the organization's export (rport_operator_access_exported, before it is handed out);
 --   * the operator API (rportd org remove-admin) removes a member: the member is told with the remaining
 --     administrators, and while an organization has no other administrator with an email address, its notices go to
---     the administrators an operator removed in the last 30 days (so removing them first doesn't silence the rest).
+--     the administrators an operator removed or demoted in the last 30 days (so removing them first doesn't silence
+--     the rest).
+--
+-- The operator API's transactions carry rport.access_by. So do a platform operator's membership changes inside an
+-- organization through the ordinary user API (a session switched into it, or its API token): the server sets it
+-- for them.
 --
 -- What the operator API does is known only from its transactions (rport.access_by), never from what a login or an
 -- invitation's invited_by reads.
@@ -145,21 +150,27 @@ CREATE FUNCTION rport_is_operator(p_username text) RETURNS boolean
     SELECT EXISTS (SELECT 1 FROM user_logins WHERE username = p_username AND tenant_id = '_system')
 $$;
 
--- rport_operator_access_admins: whom a notice of p_tenant goes to: its administrators other than p_except; when none
--- of them has an email address for a login, also the administrators the operator API removed in the last 30 days
+-- rport_operator_access_admins: whom a notice of p_tenant goes to: its administrators other than p_except and the
+-- operator of the transaction (rport.access_by); when none
+-- of them has an email address for a login, also the administrators the operator API removed, or took Administrators
+-- from, in the last 30 days
 -- (row-level security limits user_groups to the transaction's tenant, so the caller sets it to p_tenant).
 CREATE FUNCTION rport_operator_access_admins(p_tenant text, p_except text) RETURNS text[]
     LANGUAGE plpgsql STABLE SET search_path = public, pg_temp AS $$
 DECLARE
     a text[];
+    -- the operator making the change (a member, when they work inside the organization) isn't told of it
+    v_actor text := substr(rport_operator_access_by(), 10);
 BEGIN
     SELECT coalesce(array_agg(username ORDER BY username), '{}') INTO a FROM user_groups
-     WHERE tenant_id = p_tenant AND group_name = 'Administrators' AND username <> p_except;
+     WHERE tenant_id = p_tenant AND group_name = 'Administrators' AND username <> p_except AND username <> v_actor;
     IF NOT EXISTS (SELECT 1 FROM unnest(a) AS x WHERE x LIKE '%_@_%') THEN
         a := a || coalesce((SELECT array_agg(DISTINCT n.username ORDER BY n.username) FROM operator_access_notices n
-                             WHERE n.tenant_id = p_tenant AND n.kind = 'removed' AND 'Administrators' = ANY (n.groups)
-                               AND n.created_at > now() - interval '30 days' AND n.username <> p_except
-                               AND NOT n.username = ANY (a)), '{}');
+                             WHERE n.tenant_id = p_tenant AND n.created_at > now() - interval '30 days'
+                               AND ((n.kind = 'removed' AND 'Administrators' = ANY (n.groups))
+                                    OR (n.kind = 'groups' AND 'Administrators' = ANY (n.removed)
+                                        AND n.actor <> '' AND n.actor <> n.username))
+                               AND n.username <> p_except AND n.username <> v_actor AND NOT n.username = ANY (a)), '{}');
     END IF;
     RETURN a;
 END
@@ -252,6 +263,7 @@ CREATE FUNCTION rport_operator_access_groups() RETURNS trigger LANGUAGE plpgsql 
 DECLARE
     prev text := current_setting('rport.tenant_id', true);
     v_access text := rport_operator_access_by();
+    v_demoted boolean;
     r record;
 BEGIN
     IF TG_OP = 'INSERT' THEN
@@ -279,15 +291,23 @@ BEGIN
             ON CONFLICT (tenant_id, username, txid, device_id) DO UPDATE SET
                 removed = array_remove(n.removed, r.group_name),
                 groups = CASE WHEN r.group_name = ANY (n.removed) THEN n.groups
-                              ELSE array_append(array_remove(n.groups, r.group_name), r.group_name) END;
+                              ELSE array_append(array_remove(n.groups, r.group_name), r.group_name) END,
+                -- Administrators given back in the same transaction: the member wasn't demoted after all
+                recipients = CASE WHEN r.group_name = 'Administrators' AND n.kind = 'groups'
+                                  THEN array_remove(n.recipients, r.username) ELSE n.recipients END;
     ELSIF EXISTS (SELECT 1 FROM users WHERE tenant_id = r.tenant_id AND username = r.username) THEN
+        -- an administrator an operator demotes (not themselves) is told too, like one removed
+        v_demoted := r.group_name = 'Administrators' AND v_access <> '' AND r.username <> substr(v_access, 10);
         INSERT INTO operator_access_notices AS n (tenant_id, username, kind, removed, actor, recipients)
             VALUES (r.tenant_id, r.username, 'groups', ARRAY[r.group_name], substr(v_access, 10),
-                    rport_operator_access_admins(r.tenant_id, r.username))
+                    rport_operator_access_admins(r.tenant_id, r.username)
+                        || CASE WHEN v_demoted THEN ARRAY[r.username] ELSE '{}'::text[] END)
             ON CONFLICT (tenant_id, username, txid, device_id) DO UPDATE SET
                 groups = array_remove(n.groups, r.group_name),
                 removed = CASE WHEN r.group_name = ANY (n.groups) THEN n.removed
-                               ELSE array_append(array_remove(n.removed, r.group_name), r.group_name) END;
+                               ELSE array_append(array_remove(n.removed, r.group_name), r.group_name) END,
+                recipients = CASE WHEN v_demoted AND n.kind = 'groups' AND NOT r.username = ANY (n.recipients)
+                                  THEN n.recipients || r.username ELSE n.recipients END;
     END IF;
     PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
     RETURN NULL;
@@ -330,7 +350,8 @@ DECLARE
     v_access text := rport_operator_access_by();
     v_groups text[];
 BEGIN
-    IF v_access = '' OR left(OLD.tenant_id, 1) = '_' THEN
+    -- an operator leaving gives up access: nothing to tell
+    IF v_access = '' OR left(OLD.tenant_id, 1) = '_' OR OLD.username = substr(v_access, 10) THEN
         RETURN OLD;
     END IF;
     PERFORM set_config('rport.tenant_id', OLD.tenant_id, true);
@@ -421,7 +442,7 @@ CREATE FUNCTION rport_operator_access_claim(p_limit integer, p_lease interval)
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
                    recipients text[], created_at timestamptz, state text, audited boolean, notification_id text,
-                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[])
+                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[], removed text[])
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 #variable_conflict use_column
 BEGIN
@@ -436,7 +457,7 @@ BEGIN
          WHERE n.id = due.id AND t.id = n.tenant_id
         RETURNING n.id, n.tenant_id, t.name, n.username, n.kind, n.groups, n.invited_by, n.actor, n.reason, n.device_id,
                   n.device_name, n.target, n.target_name, n.recipients, n.created_at, n.state, n.audited,
-                  n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to;
+                  n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to, n.removed;
     PERFORM set_config('rport.operator_access_all', '', true);
 END
 $$;
@@ -452,7 +473,7 @@ CREATE FUNCTION rport_operator_access_summarize(p_id bigint, p_claim bigint, p_b
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
                    recipients text[], created_at timestamptz, state text, audited boolean, notification_id text,
-                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[])
+                   tries integer, dispatched_at timestamptz, claim bigint, summary boolean, summary_to text[], removed text[])
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 #variable_conflict use_column
 DECLARE
@@ -487,7 +508,7 @@ BEGIN
     RETURN QUERY
         SELECT n.id, n.tenant_id, t.name, n.username, n.kind, n.groups, n.invited_by, n.actor, n.reason, n.device_id,
                n.device_name, n.target, n.target_name, n.recipients, n.created_at, n.state, n.audited,
-               n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to
+               n.notification_id, n.tries, n.dispatched_at, n.claim, n.summary, n.summary_to, n.removed
           FROM operator_access_notices n JOIN tenants t ON t.id = n.tenant_id
          WHERE n.id = p_id OR n.summary_of = p_id
          ORDER BY n.created_at, n.id;
@@ -497,7 +518,8 @@ $$;
 
 -- rport_operator_access_set records the outcome of a try of notice p_id by the node of claim p_claim: false (nothing
 -- changed) when another node claimed it since. Only these changes are allowed: pending to pending (another try),
--- dispatched, failed, no_mail, no_recipients, or no_change (only a groups notice that gained no group); dispatched to
+-- dispatched, failed, no_mail, no_recipients, or no_change (only a groups notice that gained no group, and lost
+-- none an operator took away); dispatched to
 -- dispatched (checked again), sent, failed or
 -- pending (another try). The other states are final.
 CREATE FUNCTION rport_operator_access_set(p_id bigint, p_claim bigint, p_state text, p_notification_id text, p_tries integer,
@@ -508,16 +530,20 @@ DECLARE
     v_claim bigint;
     v_kind text;
     v_groups text[];
+    v_removed text[];
+    v_actor text;
 BEGIN
     PERFORM rport_operator_access_check();
-    SELECT n.state, n.claim, n.kind, n.groups INTO v_state, v_claim, v_kind, v_groups FROM operator_access_notices n
+    SELECT n.state, n.claim, n.kind, n.groups, n.removed, n.actor INTO v_state, v_claim, v_kind, v_groups, v_removed, v_actor
+      FROM operator_access_notices n
      WHERE n.id = p_id FOR UPDATE;
     IF NOT FOUND OR v_claim <> p_claim THEN
         PERFORM set_config('rport.operator_access_all', '', true);
         RETURN false;
     END IF;
     IF NOT ((v_state = 'pending' AND p_state IN ('pending', 'dispatched', 'failed', 'no_mail', 'no_recipients'))
-            OR (v_state = 'pending' AND p_state = 'no_change' AND v_kind = 'groups' AND v_groups = '{}')
+            OR (v_state = 'pending' AND p_state = 'no_change' AND v_kind = 'groups' AND v_groups = '{}'
+                AND (v_removed = '{}' OR v_actor = ''))
             OR (v_state = 'dispatched' AND p_state IN ('dispatched', 'sent', 'failed', 'pending'))) THEN
         RAISE EXCEPTION 'operator access notice %: invalid state change from % to %', p_id, v_state, p_state
             USING ERRCODE = 'check_violation';

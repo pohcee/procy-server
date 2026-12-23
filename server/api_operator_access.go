@@ -2,8 +2,10 @@ package chserver
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
+	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
@@ -97,4 +99,24 @@ func (al *APIListener) operatorExported(ctx context.Context, by, org, reason str
 	}
 	al.wakeOperatorAccess()
 	return nil
+}
+
+// wrapOperatorActing makes a membership change (members added, invited, changed or removed, groups deleted) of a
+// platform operator inside an organization, in a session switched into it or with its API token, count as the
+// operator API's, so the organization's administrators are told of it like any other operator change. Without
+// operators it does nothing. When it can't be told whether the user is an operator, the change isn't made.
+func (al *APIListener) wrapOperatorActing(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if al.operatorAccess == nil {
+			next(w, r)
+			return
+		}
+		ctx, err := al.operatorAccess.backend.ActingOperator(r.Context(), api.GetUser(r.Context(), al.Logger))
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		next(w, r.WithContext(ctx))
+		al.wakeOperatorAccess()
+	}
 }

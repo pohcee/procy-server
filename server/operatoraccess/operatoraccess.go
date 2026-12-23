@@ -56,7 +56,8 @@ const (
 	StateNoMail = "no_mail"
 	// StateNoRecipients: the organization had no other administrator whose login is an email address.
 	StateNoRecipients = "no_recipients"
-	// StateNoChange: groups were rewritten without adding any (no audit entry, no email).
+	// StateNoChange: groups were rewritten without adding any, nor an operator taking any (no audit entry, no
+	// email).
 	StateNoChange = "no_change"
 	// StateSummarized: the notice is in the summary email of another one (Notice.Summary).
 	StateSummarized = "summarized"
@@ -94,6 +95,8 @@ type Notice struct {
 	// Groups are the groups the membership gained (KindJoined, KindAdded, KindInvited, KindGroups), has
 	// (KindOperator) or had (KindRemoved).
 	Groups []string
+	// Removed (KindGroups) are the groups the membership lost; the email tells of them when an operator took them.
+	Removed []string
 	// InvitedBy is who invited or added the login: "operator:<login>" through the operator API, "member:<login>" for a
 	// member whose login reads like that; "" when unknown.
 	InvitedBy string
@@ -223,4 +226,12 @@ type Backend interface {
 	// Exported writes the notice of the operator by's download of the organization org's export, with reason, and
 	// returns the administrators who are told. The export is handed out only after it.
 	Exported(ctx context.Context, org, by, reason string) ([]string, error)
+	// ActingOperator returns ctx made to carry an operator API change by username when username is a platform
+	// operator acting in an organization (the tenant of ctx), so its membership changes there are told; else ctx.
+	ActingOperator(ctx context.Context, username string) (context.Context, error)
+}
+
+// gainsNothing: n is a group rewrite that gained nothing, and lost nothing an operator took away.
+func gainsNothing(n Notice) bool {
+	return n.Kind == KindGroups && len(n.Groups) == 0 && (len(n.Removed) == 0 || n.Actor == "")
 }

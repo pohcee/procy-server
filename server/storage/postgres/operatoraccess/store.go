@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -61,6 +62,7 @@ type noticeRow struct {
 	Claim            int64      `db:"claim"`
 	Summary          bool       `db:"summary"`
 	SummaryTo        string     `db:"summary_to"`
+	Removed          string     `db:"removed"`
 }
 
 func textList(raw string) ([]string, error) {
@@ -86,6 +88,12 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 			return operatoraccess.Notice{}, err
 		}
 	}
+	var removed []string
+	if r.Removed != "" {
+		if removed, err = textList(r.Removed); err != nil {
+			return operatoraccess.Notice{}, err
+		}
+	}
 	var dispatched *time.Time
 	if r.DispatchedAt != nil {
 		t := r.DispatchedAt.UTC()
@@ -95,14 +103,15 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 		Kind: r.Kind, Groups: groups, InvitedBy: r.InvitedBy, Actor: r.Actor, Reason: r.Reason, DeviceID: r.DeviceID, DeviceName: r.DeviceName,
 		Target: r.Target, TargetName: r.TargetName, Recipients: recipients, CreatedAt: r.CreatedAt.UTC(), State: r.State, Audited: r.Audited,
 		NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched, Claim: r.Claim, Summary: r.Summary,
-		SummaryTo: summaryTo}, nil
+		SummaryTo: summaryTo, Removed: removed}, nil
 }
 
 // noticeColumns are the columns of rport_operator_access_claim and rport_operator_access_summarize, as noticeRow
 // reads them.
 const noticeColumns = `id, tenant_id, organization_name, username, kind, array_to_json(groups)::text AS groups, invited_by, actor,
 	reason, device_id, device_name, target, target_name, array_to_json(recipients)::text AS recipients, created_at, state,
-	audited, notification_id, tries, dispatched_at, claim, summary, array_to_json(summary_to)::text AS summary_to`
+	audited, notification_id, tries, dispatched_at, claim, summary, array_to_json(summary_to)::text AS summary_to,
+	array_to_json(removed)::text AS removed`
 
 func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatoraccess.Notice, error) {
 	var out []operatoraccess.Notice
@@ -250,4 +259,25 @@ func (s Store) Exported(ctx context.Context, org, by, reason string) ([]string, 
 		return nil, fmt.Errorf("operator access notice of the export of %q: %w", org, err)
 	}
 	return textList(raw)
+}
+
+// ActingOperator implements operatoraccess.Backend: in an organization's tenant, a member of the system tenant's
+// changes carry the operator API's setting (postgres.WithOperatorAccess), whichever way they signed in.
+func (s Store) ActingOperator(ctx context.Context, username string) (context.Context, error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil || username == "" || strings.HasPrefix(string(tid), "_") {
+		return ctx, nil
+	}
+	var operator bool
+	err = postgres.InTenant(ctx, s.DB, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &operator, "SELECT EXISTS (SELECT 1 FROM user_logins WHERE username = $1 AND tenant_id = $2)",
+			username, string(SystemTenant))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("whether %q is a platform operator: %w", username, err)
+	}
+	if !operator {
+		return ctx, nil
+	}
+	return postgres.WithOperatorAccess(ctx, username, ""), nil
 }

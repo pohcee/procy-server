@@ -3,6 +3,8 @@ package chserver
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -30,6 +32,9 @@ func (b marksBackend) Summarize(context.Context, operatoraccess.Notice, time.Tim
 func (b marksBackend) Exported(context.Context, string, string, string) ([]string, error) {
 	return nil, b.err
 }
+func (b marksBackend) ActingOperator(ctx context.Context, _ string) (context.Context, error) {
+	return ctx, b.err
+}
 func (b marksBackend) Marks(context.Context, []string) (map[string]operatoraccess.Mark, error) {
 	return b.marks, b.err
 }
@@ -44,4 +49,16 @@ func TestOperatorMarksNeverFailTheMemberList(t *testing.T) {
 
 	al.operatorAccess = &operatorAccess{backend: marksBackend{err: errors.New("database down")}}
 	assert.Nil(t, al.operatorMarks(context.Background(), []string{"a"}))
+}
+
+// P4: when it can't be told whether the user changing members is a platform operator, the change isn't made.
+func TestOperatorActingFailsClosed(t *testing.T) {
+	al := &APIListener{Logger: logger.NewLogger("test", logger.LogOutput{}, logger.LogLevelError),
+		operatorAccess: &operatorAccess{backend: marksBackend{err: errors.New("db down")}}}
+	called := false
+	h := al.wrapOperatorActing(func(http.ResponseWriter, *http.Request) { called = true })
+	w := httptest.NewRecorder()
+	h(w, httptest.NewRequest(http.MethodDelete, "/users/alice", nil))
+	assert.False(t, called)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }

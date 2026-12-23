@@ -237,3 +237,30 @@ func TestMailInvitedByAMember(t *testing.T) {
 	assert.Contains(t, body, `Added:   invited by the member "operator:ops@example.com"`)
 	assert.NotContains(t, body, "by the platform operator")
 }
+
+// A login that is no email address is quoted, so "the platform operator operator" doesn't happen.
+func TestMailQuotesLoginsThatArentAddresses(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "operator", Kind: KindExported, Actor: "operator", CreatedAt: joinedAt}
+	_, body := Mail(n, "")
+	assert.Contains(t, body, `the platform operator "operator" downloaded the export`)
+	assert.Contains(t, body, "Who:     operator")
+	added := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "helper", Kind: KindAdded, Groups: []string{"Viewers"},
+		InvitedBy: "operator:operator", Actor: "operator", CreatedAt: joinedAt}
+	subject, body := Mail(added, "")
+	assert.Equal(t, `A platform operator added "helper" as a member of "Acme"`, subject)
+	assert.Contains(t, body, `the platform operator "operator" added "helper" to your organization`)
+	assert.Contains(t, body, `Added:   by the platform operator "operator"`)
+}
+
+// P4: an operator taking Administrators away is told, to the member too.
+func TestMailOperatorTookAGroupAway(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "admin2@example.com", Kind: KindGroups, Groups: []string{"Viewers"},
+		Removed: []string{"Administrators"}, Actor: "operator", CreatedAt: joinedAt}
+	subject, body := Mail(n, "")
+	assert.Equal(t, `A platform operator changed the groups of admin2@example.com in "Acme"`, subject)
+	assert.Contains(t, body, `the platform operator "operator" changed the groups of admin2@example.com`)
+	assert.Contains(t, body, "now also in: Viewers; no longer in: Administrators.")
+	assert.Contains(t, body, "Lost:    Administrators")
+	_, sum := MailSummary([]Notice{n}, "")
+	assert.Contains(t, sum, `the platform operator "operator" took Administrators from admin2@example.com and added Viewers`)
+}
