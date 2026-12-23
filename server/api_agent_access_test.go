@@ -409,3 +409,9 @@ func TestAgentChangesAreToldOfAnActingOperator(t *testing.T) {
 	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/agents/"+ag.ID+"/tokens", ""), http.StatusOK, &toks)
 	assert.Len(t, toks, 1, "nothing changed")
 }
+
+// The status reports agent access only where it is served, so the UI asks for its pages only then.
+func TestAgentAccessCapability(t *testing.T) {
+	assert.False(t, newAccessFixture(t).al.statusCapabilities().AgentAccess)
+	assert.True(t, newAgentFixture(t).al.statusCapabilities().AgentAccess)
+}

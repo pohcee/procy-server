@@ -176,6 +176,11 @@ get:
                         description: >-
                           Access requests may be for a recorded terminal only (`kind` `recorded_terminal`), and groups may
                           require it (`recorded_terminal_only`). Present only when true.
+                      agent_access:
+                        type: boolean
+                        description: >-
+                          AI agents can be given tools (`/agent-access`, the MCP endpoint `/mcp`). Present only when
+                          true.
                       library:
                         type: boolean
                         description: The script and command library

@@ -83,6 +83,9 @@ type Capabilities struct {
 	// RecordedTerminalAccess: access requests have kinds, and an approval may be for a recorded terminal in the browser
 	// only (kind recorded_terminal, policies' recorded_terminal_only). Reported only when true.
 	RecordedTerminalAccess bool `json:"recorded_terminal_access,omitempty"`
+	// AgentAccess: AI agents can be given tools (/api/v1/agent-access, the MCP endpoint /api/v1/mcp). Reported only
+	// when true.
+	AgentAccess bool `json:"agent_access,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

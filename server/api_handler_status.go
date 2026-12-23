@@ -91,6 +91,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.AccessRequests = al.accessRequests != nil
 	c.OIDCIdentities = al.oidcLogin != nil
 	c.RecordedTerminalAccess = al.accessRequests != nil
+	c.AgentAccess = al.agentAccess != nil
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}
