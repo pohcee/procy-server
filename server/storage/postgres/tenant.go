@@ -62,6 +62,26 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 	return nil
 }
 
+// AccessReasonSetting is the transaction-local setting that carries an operator's reason for gaining access to an
+// organization to the triggers that write operator access notices (migration 2330).
+const AccessReasonSetting = "rport.access_reason"
+
+type accessReasonKey struct{}
+
+// WithAccessReason makes the transactions begun with ctx (InTenant, InTenantID) carry reason in
+// AccessReasonSetting.
+func WithAccessReason(ctx context.Context, reason string) context.Context {
+	if reason == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, accessReasonKey{}, reason)
+}
+
+func accessReason(ctx context.Context) string {
+	r, _ := ctx.Value(accessReasonKey{}).(string)
+	return r
+}
+
 // beginTries is how often a transaction is begun when the connections it gets turn out to be dead.
 const beginTries = 3
 
@@ -72,7 +92,7 @@ func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, erro
 		tx, err := db.BeginTxx(ctx, nil)
 		if err != nil {
 			err = fmt.Errorf("pg: begin: %w", err)
-		} else if _, err = tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id)); err != nil {
+		} else if err = setTenant(ctx, tx, id); err != nil {
 			_ = tx.Rollback()
 			err = fmt.Errorf("pg: set tenant: %w", err)
 		} else {
@@ -84,4 +104,14 @@ func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, erro
 			return nil, err
 		}
 	}
+}
+
+// setTenant sets the transaction's tenant, and the access reason ctx carries, if any.
+func setTenant(ctx context.Context, tx *sqlx.Tx, id tenant.ID) error {
+	if r := accessReason(ctx); r != "" {
+		_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true), set_config($3, $4, true)", TenantSetting, string(id), AccessReasonSetting, r)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id))
+	return err
 }

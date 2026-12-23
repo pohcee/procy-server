@@ -39,6 +39,8 @@ type UserPayload struct {
 	SignIn *oidc.Method `json:"sign_in,omitempty"`
 	// OIDCLinked: an OIDC identity is pinned to the account; set with [oidc] enabled.
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
+	// Operator marks a member who is a platform operator of the server (GET /users on a server with operators).
+	Operator bool `json:"operator,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 }
@@ -64,6 +66,11 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
+	operators, err := al.operatorMarks(req.Context(), names)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
 
 	usersToSend := make([]UserPayload, 0, len(usrs))
 	for _, user := range usrs {
@@ -73,6 +80,7 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 			TwoFASendTo: user.TwoFASendTo,
 			SignIn:      details[user.Username].SignIn,
 			OIDCLinked:  details[user.Username].OIDCLinked,
+			Operator:    operators[user.Username],
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired

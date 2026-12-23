@@ -40,6 +40,7 @@ import (
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/ports"
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/publicports"
@@ -174,6 +175,10 @@ type ServerOpts struct {
 	// lists them, GET /me/organizations and POST /me/organization (switch) and POST /organization/members
 	// (invite) exist. Nil: one organization per login and none of these routes, as on standalone servers.
 	Memberships membership.Service
+	// OperatorAccess, when set (Postgres nodes), sends the notices that tell an organization's administrators of a
+	// platform operator who gained access to it, and marks the operators in its member list. Nil: none, as on
+	// standalone servers (they have no operators).
+	OperatorAccess operatoraccess.Backend
 	// Cluster, when set, is how the server shares its database with other nodes: background work runs for every
 	// active tenant on one node at a time, scheduled runs are claimed, and what the server caches follows the
 	// changes other nodes make. nil means cluster.Standalone (the default tenant, everything runs here).
@@ -458,6 +463,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		VaultKeys:      s.vaultKeys,
 		Operator:       opts.Operator,
 		Memberships:    opts.Memberships,
+		OperatorAccess: opts.OperatorAccess,
 		Usage:          usageReader(opts.Metering),
 		Signup:         opts.Signup,
 		SignInPolicies: opts.SignInPolicies,

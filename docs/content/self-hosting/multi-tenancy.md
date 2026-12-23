@@ -58,7 +58,9 @@ whose id another organization uses fails (HTTP 409).
 
 Platform operators manage the organizations. They are the administrators of the reserved organization `_system`,
 which `rportd migrate` creates. In `_system` they see only their own account, the operators, the `_system` audit log
-and the operator console; they can't see devices or data of other organizations. No device can belong to `_system`.
+and the operator console; they can't see devices or data of other organizations unless they join one, which its
+administrators are told about (see [Operators joining an organization](#operators-joining-an-organization)). No device
+can belong to `_system`.
 
 Operators sign in with Google only, so turn on [Sign in with Google](/docs/self-hosting/oidc/) first. Then add the
 first operator by their Google email address:
@@ -97,6 +99,8 @@ rportd org remove-admin acme alice@example.com -c /etc/rport/rportd.conf
   printed once, that must be changed at the first login, unless it has to sign in with Google (operators, and
   organizations that require Google): then it gets none. A login that already has an account is invited, and becomes
   an administrator when it accepts.
+* `add-admin --reason "…"` gives a reason (one line, at most 500 characters) that the organization's administrators
+  see when the login is a platform operator.
 * `remove-admin` removes the membership, with its sessions and API tokens there, and the account too when it was its
   last organization. The last administrator stays unless you add `--force`.
 * `suspend` applies on the next request: the organization's users can't sign in, their sessions and API tokens stop
@@ -110,6 +114,37 @@ Every change, from the API or the CLI, is written to the `_system` audit log.
 The console's views are **metadata only**: counts, usage, names, device versions and operating systems, audit log
 applications, actions, users and addresses. Never device contents, command output, files, vault values, device
 addresses or tags, or audit request and response bodies.
+
+### Operators joining an organization
+
+An operator who needs to see more than metadata makes themselves (or another operator) a member of the organization,
+usually an administrator: in the console, with `POST /api/v1/operator/organizations/{id}/admins`, or with
+`rportd org add-admin`. An operator who adds themselves joins at once; another operator's account is invited and joins
+when it accepts. As an administrator they then see everything in the organization.
+
+The organization's administrators learn of every operator who gains access to it:
+
+* **When:** an operator joins (at once, or by accepting an invitation, also one an administrator of the organization
+  sent), an operator who is a member gets more groups, or a member of the organization becomes an operator (joins
+  `_system`). Every member of `_system` counts as an operator here.
+* **Email:** to every administrator the organization had before the change, apart from the operator, whose login is an
+  email address: who joined, when, with which groups, the reason if one was given, what that lets them see, and links
+  to the member list and audit log. The links use `[signup] public_url`, or else `[api] base_url`; without either the
+  email names the pages instead. It is sent through `[smtp]` and shows in the organization's notification log.
+* **Audit log:** an entry `organization.operator_access` (`join`, `update` or `operator`) in the organization's own
+  audit log, by the operator, with the groups, reason, who invited them and whether the email went out.
+* **Member list:** `GET /api/v1/users` marks the member with `"operator": true`; the UI shows **Platform operator**.
+  Only the organization's own members are marked; no list of operators is shown.
+
+The notice is written by the database in the same transaction as the membership, so every way in (API, console, CLI,
+invitations, group changes) makes one, and an operator who leaves again doesn't take it back. Each API node sends due
+notices every few seconds; a notice made while no node runs, or lost by a restart, is sent when one runs, once across
+the cluster. A failed email is tried again (6 times over about 9 hours), then logged as failed; the membership never
+waits for it. Nothing turns the email off.
+
+Without a usable `[smtp]` nobody is emailed: the server logs it at startup and for each notice, and the operator's
+answer says so (`access_notice.email` = `no_mail`). An organization without another administrator with an email login
+gets the audit log entry and the mark only (`no_recipients`). Standalone servers have no operators and none of this.
 
 ### Device limits
 

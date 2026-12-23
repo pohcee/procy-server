@@ -68,7 +68,9 @@ var (
 			"once, that must be changed at the first login; a login that already has an account (a member of other " +
 			"organizations) is invited and becomes an administrator, with its own password, when it accepts. With the ID \"" + string(operator.SystemTenant) + "\" it " +
 			"adds a platform operator. With [oidc] enabled, operators (and administrators of organizations that require " +
-			"OIDC sign-in) get no password at all: they sign in with the OIDC provider (Google) using the email USERNAME.",
+			"OIDC sign-in) get no password at all: they sign in with the OIDC provider (Google) using the email USERNAME. " +
+			"When USERNAME is a platform operator, the organization's other administrators are emailed once it joins " +
+			"(with --reason, if given); nothing turns that off.",
 		Example: "rportd org add-admin acme alice@example.com\nrportd org add-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgAddAdmin),
@@ -89,6 +91,7 @@ var (
 	orgForce       *bool
 	orgDeviceLimit *string
 	orgTwoFASendTo *string
+	orgAdminReason *string
 	orgJSON        *bool
 )
 
@@ -222,9 +225,12 @@ func runOrgSetLimit(ctx context.Context, w io.Writer, svc operator.Service, by o
 }
 
 func runOrgAddAdmin(ctx context.Context, w io.Writer, svc operator.Service, by operator.Actor, args []string) error {
-	a, err := svc.AddAdmin(ctx, by, args[0], operator.NewAdmin{Username: args[1], TwoFASendTo: *orgTwoFASendTo})
+	a, err := svc.AddAdmin(ctx, by, args[0], operator.NewAdmin{Username: args[1], TwoFASendTo: *orgTwoFASendTo, Reason: *orgAdminReason})
 	if err != nil {
 		return err
+	}
+	if n := a.AccessNotice; n != nil {
+		defer fmt.Fprintf(w, "%q is a platform operator: %s\n", a.Username, n.Message)
 	}
 	if a.Pending {
 		fmt.Fprintf(w, "invited %q to %q as an administrator: the login has an account already, and becomes an administrator when it accepts (POST /api/v1/me/invitations/%s)\n",
@@ -256,6 +262,7 @@ func init() {
 	orgDSN = orgCmd.PersistentFlags().String("dsn", "", "connection URL (schema owner or application role; default [storage] dsn)")
 	orgDeviceLimit = orgAddCmd.Flags().String("device-limit", "", "the most devices the organization may have (default unlimited)")
 	orgTwoFASendTo = orgAddAdminCmd.Flags().String("two-fa-send-to", "", "where 2FA tokens are sent (required when 2FA is on)")
+	orgAdminReason = orgAddAdminCmd.Flags().String("reason", "", "why: shown to the organization's administrators when USERNAME is a platform operator (one line, at most 500 characters)")
 	orgJSON = orgListCmd.Flags().Bool("json", false, "print JSON")
 	orgForce = orgRemoveAdminCmd.Flags().Bool("force", false, "remove the last administrator too")
 

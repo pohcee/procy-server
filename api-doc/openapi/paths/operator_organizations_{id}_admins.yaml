@@ -7,7 +7,10 @@ post:
     returned once, that must be changed at the first login. A login that already has an account (a member of other
     organizations) gets an invitation and becomes an administrator, with its own password, when its owner accepts it
     (`POST /me/invitations/{organization}`). With the id `_system` it adds another platform operator.
-    Written to the audit log of `_system` (without the password).
+    Written to the audit log of `_system` (without the password). When the login is a platform operator who gains
+    access now (an operator adding itself joins at once), the organization's other administrators are emailed and
+    the organization's audit log records it (`organization.operator_access`); `access_notice` says whether the email
+    goes out. Nothing turns that off. An invited operator's notice is made when the invitation is accepted.
   operationId: OperatorOrganizationAdminsPost
   parameters:
     - name: id
@@ -30,6 +33,13 @@ post:
             two_fa_send_to:
               type: string
               description: Where 2FA tokens are sent; required when the server sends 2FA tokens
+            reason:
+              type: string
+              maxLength: 500
+              description: >-
+                Optional, one line: why the login gets access. Shown in the email to the organization's
+                administrators and in its audit log when the login is a platform operator (kept with an invitation
+                until it is accepted).
     required: true
   responses:
     '201':

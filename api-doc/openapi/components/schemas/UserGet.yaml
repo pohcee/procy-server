@@ -33,6 +33,12 @@ properties:
     type: boolean
     description: >-
       An OIDC identity is pinned to the account (it signed in through OIDC at least once); with `[oidc]` enabled only.
+  operator:
+    type: boolean
+    description: >-
+      The member is a platform operator of the server (a member of the system organization). Servers with platform
+      operators (Postgres) only, in GET /users; left out otherwise. The organization's administrators were emailed when
+      the operator joined.
   auth_method:
     type: string
     enum:

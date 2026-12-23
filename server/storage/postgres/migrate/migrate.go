@@ -263,6 +263,8 @@ func GrantApp(ctx context.Context, db *sqlx.DB, role string) error {
 	for _, fn := range OIDCFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
 	}
+	// operator access notices (migration 2330) are written only by triggers and OperatorFunctions
+	stmts = append(stmts, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON operator_access_notices FROM "+q)
 	// the operator functions (migration 1050) change tenants for the operator API
 	for _, fn := range OperatorFunctions {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+fn+" TO "+q)
@@ -429,6 +431,11 @@ var OperatorFunctions = []string{
 	"rport_operator_port_use(text, timestamptz, integer, integer)",
 	// the organizations' public ports setting (migration 2050)
 	"rport_operator_public_ports()",
+	// operator access notices (migration 2330): the API nodes send them
+	"rport_operator_access_claim(integer, interval)",
+	"rport_operator_access_set(bigint, text, text, integer, timestamptz, timestamptz, text)",
+	"rport_operator_access_audit(bigint, text)",
+	"rport_operator_access_latest(text, text, timestamptz)",
 }
 
 // ClientMoveFunctions are the SECURITY DEFINER functions of moving a client to another organization (migration

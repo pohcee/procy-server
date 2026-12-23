@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
@@ -400,7 +402,8 @@ func TestOperatorAddAdminWithOIDC(t *testing.T) {
 	self := operator.Actor{Username: "jason@example.com", RemoteIP: "192.0.2.1"}
 	joined, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com"})
 	require.NoError(t, err)
-	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Joined: true}, *joined)
+	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Joined: true,
+		AccessNotice: &operatoraccess.Answer{Email: operatoraccess.EmailNoRecipients, Message: joined.AccessNotice.Message}}, *joined)
 	u, err := pgusers.New(d.App).GetByUsername(tenant.WithID(ctx, "acme"), "jason@example.com")
 	require.NoError(t, err)
 	require.NotNil(t, u, "a member without accepting")
@@ -414,4 +417,62 @@ func TestOperatorAddAdminWithOIDC(t *testing.T) {
 	assert.ElementsMatch(t, []string{"_system", "acme"}, ids, "an operator and an administrator of acme")
 	_, err = o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com"})
 	assert.ErrorIs(t, err, operator.ErrExists)
+}
+
+// An operator who joins an organization is told whether its other administrators are emailed; the reason goes with
+// the notice.
+func TestOperatorJoinTellsTheAdministrators(t *testing.T) {
+	d := pgtest.New(t)
+	ctx := context.Background()
+	cfg := &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}, OIDC: chconfig.OIDCConfig{Enabled: true},
+		SMTP: chconfig.SMTPConfig{Server: "smtp.example.com:587", SenderEmail: "procy@example.com"}}
+	o := NewOperator(d.App, cfg)
+	for _, id := range []string{"acme", "beta"} {
+		_, err := o.Create(ctx, ops, operator.NewOrganization{ID: id})
+		require.NoError(t, err)
+	}
+	_, err := o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "alice@example.com"})
+	require.NoError(t, err)
+	_, err = o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "carol"})
+	require.NoError(t, err)
+	_, err = o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	self := operator.Actor{Username: "jason@example.com", RemoteIP: "192.0.2.1"}
+
+	for _, bad := range []string{"two\nlines", strings.Repeat("x", 501)} {
+		_, err = o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com", Reason: bad})
+		assert.ErrorIs(t, err, operator.ErrInvalid)
+	}
+	a, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com", Reason: " Ticket 4711 "})
+	require.NoError(t, err)
+	require.NotNil(t, a.AccessNotice)
+	assert.Equal(t, operatoraccess.EmailQueued, a.AccessNotice.Email)
+	assert.Equal(t, 1, a.AccessNotice.Recipients, "alice; carol's login is no email address")
+	var reason string
+	require.NoError(t, d.Owner.Get(&reason, "SELECT reason FROM operator_access_notices WHERE tenant_id = 'acme'"))
+	assert.Equal(t, "Ticket 4711", reason)
+	rows := systemAudit(t, d.App)
+	assert.JSONEq(t, `{"username":"jason@example.com","reason":"Ticket 4711"}`, rows[len(rows)-1].Request)
+
+	// beta has no administrator yet
+	a, err = o.AddAdmin(ctx, self, "beta", operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, operatoraccess.EmailNoRecipients, a.AccessNotice.Email)
+
+	// a login that isn't an operator: no notice
+	a, err = o.AddAdmin(ctx, ops, "beta", operator.NewAdmin{Username: "bob@example.com"})
+	require.NoError(t, err)
+	assert.Nil(t, a.AccessNotice)
+
+	// without [smtp]
+	o = NewOperator(d.App, &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}, OIDC: chconfig.OIDCConfig{Enabled: true}})
+	_, err = o.Create(ctx, ops, operator.NewOrganization{ID: "gamma"})
+	require.NoError(t, err)
+	_, err = o.AddAdmin(ctx, ops, "gamma", operator.NewAdmin{Username: "dora@example.com"})
+	require.NoError(t, err)
+	a, err = o.AddAdmin(ctx, self, "gamma", operator.NewAdmin{Username: "jason@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, operatoraccess.EmailNoMail, a.AccessNotice.Email)
+	assert.Equal(t, 1, a.AccessNotice.Recipients)
+	assert.Contains(t, a.AccessNotice.Message, "[smtp]")
 }

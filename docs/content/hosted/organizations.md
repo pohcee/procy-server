@@ -209,6 +209,28 @@ Platform operators can move a device between any two organizations with the oper
 The API call is `POST /api/v1/clients/{client_id}/move` with `{"organization": "<target id>"}`. It needs a sign-in
 session: API tokens belong to one organization and can't move devices.
 
+## Platform operators
+
+Platform operators run the service: on procy.sh the Procy team, on a self-hosted server its operators. Without being
+members of your organization they see **metadata only**, in their console: its name, status, device count and limit,
+usage, members with their groups and sign-in methods, device names, versions, operating systems and online state,
+pending invitations, and who did what in the audit log, without the contents. They never see device contents, command
+output, files, vault values, device addresses or tags this way. They can suspend or reactivate the organization, set
+its device limit, require Google sign-in, move a device to another organization, and add administrators.
+
+To help you with something inside the organization, an operator has to become a member of it, usually an
+administrator. Then they see and can do everything an administrator can, including terminal recordings where they are
+on. **Whenever an operator gains access to your organization, you are told:**
+
+- Every administrator the organization had before, apart from the operator, gets an email: who joined, when, with
+  which groups, the reason they gave, what that lets them see, and where to review and remove members.
+- The organization's audit log records it (`organization.operator_access`), and **Settings → Users** shows the
+  member as **Platform operator**.
+
+This happens when an operator joins, accepts an invitation (also one of yours), gets more groups, or when one of your
+members becomes an operator. It still happens if the operator leaves again right away, and operators can't turn it
+off. If you didn't expect it, remove them with **Remove from organization** and reply to the email.
+
 ## Export your organization
 
 Under **Settings → Organization**, **Download export** gives you the organization's configuration as JSON: users and
