@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -96,12 +97,35 @@ func startEmbedded() (func(), string, error) {
 	if err := os.MkdirAll(cache, 0o755); err != nil { //nolint:gosec // G703: test cache in the user cache dir
 		return nil, "", err
 	}
+	// test binaries of several packages start at once; only one may download into the shared cache
+	unlock, err := lockFile(filepath.Join(cache, ".lock"))
+	if err != nil {
+		return nil, "", err
+	}
+	defer unlock()
+	// The free port is free only until something else takes it: under load, often the local end of a connection.
+	// Postgres listens only where the URL points, so that it fails then, and is started again on another port: with
+	// the default ("localhost": ::1 and 127.0.0.1) it ran on ::1 alone, its own check of it passed, and every
+	// connection to 127.0.0.1 was refused.
+	var errs []error
+	for range 5 {
+		stop, u, err := startEmbeddedOnce(cache)
+		if err == nil {
+			return stop, u, nil
+		}
+		errs = append(errs, err)
+	}
+	return nil, "", errors.Join(errs...)
+}
+
+func startEmbeddedOnce(cache string) (func(), string, error) {
 	runtime, err := os.MkdirTemp("", "rport-pgtest-")
 	if err != nil {
 		return nil, "", err
 	}
 	port, err := freePort()
 	if err != nil {
+		_ = os.RemoveAll(runtime)
 		return nil, "", err
 	}
 	cfg := embeddedpostgres.DefaultConfig().
@@ -110,17 +134,10 @@ func startEmbedded() (func(), string, error) {
 		Username("postgres").Password("postgres").Database("postgres").
 		CachePath(cache).
 		RuntimePath(runtime).
+		StartParameters(map[string]string{"listen_addresses": "127.0.0.1"}).
 		Logger(nil)
 	ep := embeddedpostgres.NewDatabase(cfg)
-
-	// test binaries of several packages start at once; only one may download into the shared cache
-	unlock, err := lockFile(filepath.Join(cache, ".lock"))
-	if err != nil {
-		return nil, "", err
-	}
-	err = ep.Start()
-	unlock()
-	if err != nil {
+	if err := ep.Start(); err != nil {
 		_ = os.RemoveAll(runtime)
 		return nil, "", fmt.Errorf("start embedded postgres: %w", err)
 	}
