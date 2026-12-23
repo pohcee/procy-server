@@ -69,7 +69,7 @@ func TestApproversSeeEveryArgumentWhole(t *testing.T) {
 	assert.Contains(t, reason, "shortened")
 	assert.Contains(t, reason, "note1=left<U+202E>right", "the sentence can't be turned around")
 	assert.NotContains(t, reason, "\u202e")
-	assert.Contains(t, reason, "Open the request in Procy")
+	assert.Contains(t, reason, "The request's page shows the whole call")
 
 	// more than 16 KB in all: refused, with the reason
 	big := strings.Repeat("b", aa.MaxStringLength)

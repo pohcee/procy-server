@@ -198,6 +198,9 @@ Do these steps in this order:
    REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
    ```
 
+   From then on, the device processes of 0.36 that still run serve only the first entry device of each tunnel between
+   devices, so go on with the next step at once.
+
 3. Install 0.35 on each node, one right after another.
 
 The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. On each node, with
@@ -206,6 +209,9 @@ The tunnels keep their first entry and exit device; the others are kept in `door
 ```shell
 rportd migrate -c /etc/rport/rportd.conf --back-to 0.35
 ```
+
+Where a node runs separate API and device processes, use the configuration file of the device process: its data
+directory has the files.
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36, and set again what you turned
 off.

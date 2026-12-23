@@ -862,7 +862,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 	if errors.Is(err, ErrNotFound) {
 		reason := fmt.Sprintf("AI agent %q asks to run its tool %q once: %s. Approving runs exactly this call, once.",
 			p.Agent.Name, pc.tool.Name, pc.summary)
-		note := " Open the request in Procy to see the whole call before deciding: it shows every argument"
+		note := " The request's page shows the whole call before you decide: every argument"
 		if len(pc.httpReq.Body) > 0 {
 			note += " and the body"
 		}

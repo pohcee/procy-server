@@ -100,7 +100,7 @@ each parameter's value; for an HTTP request, the method, the whole path and the 
 formatting characters are written out (`<U+202E>`), a `<U+` that the agent sent is written `<U+003C>U+` so it can't pass
 for one, and characters outside ASCII are marked, so an approver reads what would be sent. The only values not shown are
 those of sensitive parameters: the approver sees that the agent chose one, and how many characters it has. The email
-shortens long values, says so, and points to the request in Procy.
+to approvers names the agent and the device only, and points to the request in Procy: nothing the call sends is in it.
 
 A call that needs approval sends at most 16 KB in all (its arguments, path and body, as the approver is shown them), or
 it is refused with the reason: apart from sensitive values, Procy never asks a person to approve what it can't show

@@ -172,7 +172,7 @@ func (al *APIListener) warnAccessRequestsUnsafe(ctx context.Context, msg string)
 		return
 	}
 	accessRequestsWarned.Store(tid, now)
-	al.Errorf("ACCESS REQUESTS ARE NOT ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
+	al.Errorf("ACCESS REQUESTS MAY NOT BE ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
 }
 
 // accessRequestsUnsafe tells, when the organization of ctx has the setting on, whether something that was checked
@@ -193,7 +193,7 @@ func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error)
 			return "", err
 		}
 		if updating {
-			return "a server of an earlier release runs, which doesn't check access requests: update it", nil
+			return "a server of an earlier release runs, which may not check them as this release does: update it", nil
 		}
 	}
 	if gc != nil {
@@ -537,7 +537,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 		}
 		if updating {
 			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
-				"Some servers of this installation still run an earlier release, which doesn't check access requests. Try again when all are updated.")
+				"Some servers of this installation still run an earlier release, which may not check access requests as this one does. Try again when all are updated.")
 			return
 		}
 	}

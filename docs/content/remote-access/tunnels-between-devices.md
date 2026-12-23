@@ -459,10 +459,14 @@ root and nobody else can change it, as the installer leaves it.
 How this behaves, as measured in a test with this configuration:
 
 * The device that holds the address and stops working loses its priority, and the other one takes the address: new
-  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off,
+  connections fail for 6 to 10 seconds when the client stops, about 4 seconds when the whole device hangs or goes off,
   and about 20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
 * When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
   the device that has it fails. Open connections aren't cut a second time.
+* The exception is a device that froze as a whole and goes on later, such as a paused virtual machine: it still believes
+  that it has the address. If its own IP address is the higher of the two, it takes the shared address back, and open
+  connections end again.
+* When only the client freezes and the device goes on, new connections hang for up to 20 seconds before the address moves.
 * When both devices lose Procy at once, for example while Procy restarts, the check stays good for 10 seconds, so the
   address stays where it is. New connections wait meanwhile and then go on (up to about 8 seconds in the test, none
   failed). If Procy is away longer, both lose priority, and the address goes to the one that is back first; connections
