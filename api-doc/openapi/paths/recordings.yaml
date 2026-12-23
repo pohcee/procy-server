@@ -1,0 +1,31 @@
+get:
+  tags:
+    - Recordings
+  summary: Recordings of terminal sessions, newest first (permission `recordings`)
+  operationId: RecordingsList
+  parameters:
+    - {name: client_id, in: query, schema: {type: string}}
+    - {name: username, in: query, schema: {type: string}, description: Who used the terminal}
+    - {name: since, in: query, schema: {type: string, format: date-time}, description: Started at or after (RFC 3339)}
+    - {name: until, in: query, schema: {type: string, format: date-time}, description: Started before (RFC 3339)}
+    - {name: limit, in: query, schema: {type: integer, maximum: 500}}
+    - {name: offset, in: query, schema: {type: integer}}
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/Recording.yaml
+              meta:
+                type: object
+                properties:
+                  count:
+                    type: integer
+    '403':
+      description: Without the `recordings` permission

@@ -1,0 +1,48 @@
+get:
+  tags:
+    - Recordings
+  summary: Whether the organization records terminal sessions in the browser (every member)
+  operationId: RecordingSettingsGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/RecordingSettings.yaml
+put:
+  tags:
+    - Recordings
+  summary: Change the recording of terminal sessions (administrators). The change is in the audit log.
+  operationId: RecordingSettingsPut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [mode, retention_days]
+          properties:
+            mode:
+              type: string
+              enum: ['off', 'on', required]
+            retention_days:
+              type: integer
+              minimum: 1
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/RecordingSettings.yaml
+    '400':
+      description: Invalid mode or retention
+    '403':
+      description: Not an administrator

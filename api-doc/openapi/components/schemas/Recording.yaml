@@ -1,0 +1,56 @@
+type: object
+description: >-
+  A recorded terminal session in the browser. Only output and terminal sizes are recorded, never keystrokes. Remote
+  desktops, drives and connections through `procy connect`, `ssh` or a tunnel are not recorded.
+properties:
+  id:
+    type: string
+  session_id:
+    type: string
+    description: The session's id, as in the audit log entries of the terminal
+  client_id:
+    type: string
+  client_name:
+    type: string
+  username:
+    type: string
+    description: Who used the terminal
+  login:
+    type: string
+    description: The account on the device
+  kind:
+    type: string
+    enum: [ssh]
+  host:
+    type: string
+  port:
+    type: integer
+  cols:
+    type: integer
+  rows:
+    type: integer
+  started_at:
+    type: string
+    format: date-time
+  ended_at:
+    type: string
+    format: date-time
+    nullable: true
+  state:
+    type: string
+    enum: [recording, complete, truncated, failed, interrupted]
+    description: >-
+      `truncated`: a size limit was reached; `failed`: it couldn't be stored; `interrupted`: its server stopped without
+      closing it (at most the last 5 seconds are missing). In those three what came after is missing.
+  end_reason:
+    type: string
+  required:
+    type: boolean
+  output_bytes:
+    type: integer
+  stored_bytes:
+    type: integer
+  chunks:
+    type: integer
+  duration_ms:
+    type: integer

@@ -1,0 +1,23 @@
+type: object
+properties:
+  mode:
+    type: string
+    enum: ['off', 'on', required]
+    description: >-
+      `on`: record when possible; a session that can't be recorded goes on and the person is told. `required`: a
+      session that can't be recorded doesn't start, and one whose recording fails ends.
+  retention_days:
+    type: integer
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  max_retention_days:
+    type: integer
+  max_session_bytes:
+    type: integer
+  max_organization_bytes:
+    type: integer
+  used_bytes:
+    type: integer

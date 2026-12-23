@@ -33,6 +33,8 @@ tags:
     description: For more details https://procy.sh/docs/automation/command-execution/
   - name: Users
     description: For more details https://procy.sh/docs/hosted/users/
+  - name: Recordings
+    description: For more details https://procy.sh/docs/remote-access/session-recording/
   - name: Usage
     description: >-
       Usage metering (Postgres servers with `[metering] enabled` only): what an organization used per hour, day or
@@ -116,6 +118,14 @@ paths:
     $ref: paths/organization_public-ports.yaml
   /organization/public-ports/impact:
     $ref: paths/organization_public-ports_impact.yaml
+  /recordings/settings:
+    $ref: paths/recordings_settings.yaml
+  /recordings:
+    $ref: paths/recordings.yaml
+  /recordings/{recording_id}:
+    $ref: paths/recordings_{recording_id}.yaml
+  /recordings/{recording_id}/events:
+    $ref: paths/recordings_{recording_id}_events.yaml
   /me/ssh-keys:
     $ref: paths/me_ssh-keys.yaml
   /me/ssh-keys/{ssh_key_id}:
