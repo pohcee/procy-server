@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/db/migration"
 	recordingsmigration "github.com/pohcee/procy-server/db/migration/recordings"
 	"github.com/pohcee/procy-server/db/sqlite"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/recordings"
@@ -548,11 +549,11 @@ func TestMigrateSQLiteBackEndsWhatWouldWiden(t *testing.T) {
 				}
 			}
 			assert.Equal(t, map[string]string{
-				"strict-running": "ended",     // the device needed recorded terminals only
-				"strict-pending": "pending",   // an approver decides it again
-				"other-running":  "approved",  // no such group in its organization
-				"agent-running":  "ended",     // agents are gone
-				"agent-pending":  "cancelled", //
+				"strict-running": "ended",    // the device needed recorded terminals only
+				"strict-pending": "pending",  // an approver decides it again
+				"other-running":  "approved", // no such group in its organization
+				"agent-running":  "ended",    // agents are gone
+				"agent-pending":  accessrequests.StateCancelled,
 			}, got)
 		})
 	}
