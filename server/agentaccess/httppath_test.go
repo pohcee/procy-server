@@ -10,14 +10,14 @@ import (
 func TestCheckPathAllowsUnderPrefix(t *testing.T) {
 	prefixes := []string{"/api/v1/", "/status"}
 	for raw, want := range map[string]string{
-		"/api/v1/":                  "/api/v1/",
-		"/api/v1":                   "/api/v1",
+		"/api/v1/":               "/api/v1/",
+		"/api/v1":                "/api/v1",
 		"/api/v1/items?limit=10": "/api/v1/items?limit=10",
-		"/api/v1/a%20b":             "/api/v1/a%20b",
-		"/status":                   "/status",
-		"/status/":                  "/status/",
-		"/status/x?q=%2F..%2F":      "/status/x?q=%2F..%2F",
-		"/api/v1/x?":                "/api/v1/x?",
+		"/api/v1/a%20b":          "/api/v1/a%20b",
+		"/status":                "/status",
+		"/status/":               "/status/",
+		"/status/x?q=%2F..%2F":   "/status/x?q=%2F..%2F",
+		"/api/v1/x?":             "/api/v1/x?",
 	} {
 		got, err := CheckPath(raw, prefixes)
 		require.NoError(t, err, raw)
