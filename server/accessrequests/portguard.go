@@ -52,9 +52,19 @@ func contextOf(client *clientdata.Client) context.Context {
 // context. Failures are logged.
 func (g *PortGuard) Note(client *clientdata.Client) { g.NoteIn(contextOf(client), client) }
 
-// NoteIn is Note in the organization of ctx.
+// NoteIn is Note in the organization of ctx. A device in no client group costs one read of the groups.
 func (g *PortGuard) NoteIn(ctx context.Context, client *clientdata.Client) {
-	if _, err := g.need(ctx, client); err != nil && g.Reader.Log != nil {
+	groups, err := g.Groups.GetAll(ctx)
+	if err == nil {
+		match := matching(client, groups)
+		if len(match) == 0 {
+			return // nothing to record
+		}
+		_, err = g.Reader.Read(ctx, []string{client.GetID()}, func() (Gating, error) {
+			return g.Source.DeviceGating(ctx, client.GetID(), match)
+		})
+	}
+	if err != nil && g.Reader.Log != nil {
 		g.Reader.Log.Errorf("access requests: recording the groups of %s: %v", client.GetID(), err)
 	}
 }
