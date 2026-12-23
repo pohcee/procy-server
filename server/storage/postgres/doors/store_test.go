@@ -199,3 +199,46 @@ func TestTimesAreUTC(t *testing.T) {
 	assert.WithinDuration(t, door.CreatedAt, got.CreatedAt, time.Millisecond)
 	assert.Equal(t, time.UTC, got.UpdatedAt.Location())
 }
+
+// The first and a further exit of a door deleted at the same time, in either order: the second delete waits for the
+// first transaction and may then fail on the foreign key (the first exit's delete made the further one first, or the
+// further one went while it did); it is tried once more, which deletes the door with its last exit (#41 L-1).
+func TestFirstAndFurtherMemberDeletedTogether(t *testing.T) {
+	for _, held := range []string{"c2", "c3"} {
+		t.Run("held "+held, func(t *testing.T) {
+			d, s := newDB(t)
+			door := storetest.NewDoor("d", "c1", "c2", 1000)
+			door.ExitClientIDs = []string{"c2", "c3"}
+			require.NoError(t, s.Insert(ctxA, door))
+			other := map[string]string{"c2": "c3", "c3": "c2"}[held]
+
+			first, err := d.Owner.Beginx()
+			require.NoError(t, err)
+			defer first.Rollback() //nolint:errcheck
+			_, err = first.Exec("DELETE FROM clients WHERE tenant_id = 'a' AND id = $1", held)
+			require.NoError(t, err)
+
+			done := make(chan error, 1)
+			go func() { done <- pgclients.New(d.App, nil).Delete(ctxA, other, nil) }()
+			select {
+			case err := <-done:
+				t.Logf("the delete didn't wait for the other: %v", err)
+			case <-time.After(500 * time.Millisecond):
+			}
+			require.NoError(t, first.Commit())
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the delete didn't end")
+			}
+			var n int
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM clients WHERE tenant_id = 'a' AND id IN ('c2', 'c3')"))
+			assert.Zero(t, n, "both deleted")
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM doors WHERE tenant_id = 'a'"))
+			assert.Zero(t, n, "and the door with its last exit")
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM door_members WHERE tenant_id = 'a'"))
+			assert.Zero(t, n)
+		})
+	}
+}

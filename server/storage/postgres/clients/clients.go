@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/clients"
@@ -245,13 +246,27 @@ func (s *Store) Delete(ctx context.Context, id string, _ *logger.Logger) error {
 	if err != nil {
 		return err
 	}
-	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2", string(tid), id); err != nil {
+	del := func() error {
+		return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2", string(tid), id); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = $2", string(tid), id)
 			return err
-		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = $2", string(tid), id)
-		return err
-	})
+		})
+	}
+	err = del()
+	if isForeignKeyViolation(err) {
+		// the first entry or exit of a door, deleted while another transaction deleted the device that would move up
+		// in its place (migration 2280): that one is gone now, and the door goes with its last one or the next moves up
+		err = del()
+	}
+	return err
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 // Close does nothing: the database is shared and closed by its owner.
