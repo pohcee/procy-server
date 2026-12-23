@@ -130,6 +130,11 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		if err != nil {
 			al.Errorf("access requests: recording the client groups of %s: %v", client.GetID(), err)
 		}
+		// a device that now matches a group that requires recorded terminals: its approvals are narrowed (the
+		// sweep would within a minute)
+		if _, err := al.accessRequests.NarrowRequired(ctx); err != nil {
+			al.Errorf("access requests: narrowing to recorded terminals: %v", err)
+		}
 	}
 
 	err = al.clientService.GetRepo().Save(ctx, client)

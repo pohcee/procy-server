@@ -22,6 +22,10 @@ const (
 	UseSchedule
 	// UsePublicPort is a public port tunnel to the device.
 	UsePublicPort
+	// UseRecordedTerminal is a terminal in the browser to Use.Host:Use.Port (an SSH server as the device dials it) that
+	// this server records, required, with nothing else through it: no files, no added key. An approval of a recorded
+	// terminal only lets this through (accessrequests.Allows).
+	UseRecordedTerminal
 )
 
 // Use is one use of a device.

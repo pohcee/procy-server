@@ -8,6 +8,9 @@ properties:
   session_id:
     type: string
     description: The session's id, as in the audit log entries of the terminal
+  access_request_id:
+    type: string
+    description: The approval of a recorded terminal that the session ran under; empty for none
   client_id:
     type: string
   client_name:

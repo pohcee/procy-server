@@ -110,7 +110,8 @@ func (s *SQLiteStore) PutSetting(ctx context.Context, st Setting) error {
 }
 
 const sqliteColumns = `id, session_id, client_id, client_name, username, login, kind, host, port, cols, rows, started_at,
-	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal`
+	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal,
+	access_request_id`
 
 type sqliteRecording struct {
 	Recording
@@ -136,9 +137,9 @@ func (s *SQLiteStore) Create(ctx context.Context, r Recording) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+sqliteColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL, ?)`,
 		tid, r.ID, r.SessionID, r.ClientID, r.ClientName, r.Username, r.Login, r.Kind, r.Host, r.Port, r.Cols, r.Rows,
-		millis(r.StartedAt), millis(s.now()), StateRecording, r.EndReason, r.Required, r.DataKey)
+		millis(r.StartedAt), millis(s.now()), StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID)
 	return err
 }
 
@@ -265,6 +266,9 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Recording, int, err
 	}
 	if f.Username != "" {
 		where, args = append(where, "username = ?"), append(args, f.Username)
+	}
+	if f.AccessRequestID != "" {
+		where, args = append(where, "access_request_id = ?"), append(args, f.AccessRequestID)
 	}
 	if !f.Since.IsZero() {
 		where, args = append(where, "started_at >= ?"), append(args, millis(f.Since))

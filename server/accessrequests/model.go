@@ -66,16 +66,20 @@ var (
 	ErrNotFound = errors.New("there is no such access request")
 	// ErrConflict: the request isn't in a state that allows the change (decided, ended, expired meanwhile).
 	ErrConflict = errors.New("the access request was changed meanwhile")
+	// ErrWider: an approval can't be for more than was asked.
+	ErrWider = errors.New("an approval can't be for more than was asked")
 )
 
 // Policy is the setting of one client group: its devices need an approved request.
 type Policy struct {
 	GroupID string `json:"group_id" db:"group_id"`
 	// ApproverGroup is a user group whose members may approve besides the administrators; "" for none.
-	ApproverGroup string    `json:"approver_group" db:"approver_group"`
-	MaxMinutes    int       `json:"max_minutes" db:"max_minutes"`
-	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
-	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
+	ApproverGroup string `json:"approver_group" db:"approver_group"`
+	MaxMinutes    int    `json:"max_minutes" db:"max_minutes"`
+	// RecordedTerminalOnly: approvals for the group's devices are of recorded terminals only (KindRecordedTerminal).
+	RecordedTerminalOnly bool      `json:"recorded_terminal_only" db:"recorded_terminal_only"`
+	UpdatedAt            time.Time `json:"updated_at" db:"updated_at"`
+	UpdatedBy            string    `json:"updated_by" db:"updated_by"`
 }
 
 // Validate checks p and fills in the default maximum.
@@ -124,11 +128,13 @@ func normalHost(h string) string {
 
 // Request is one person's request for access to a device, or a service on it.
 type Request struct {
-	ID          string   `json:"id"`
-	ClientID    string   `json:"client_id"`
-	RequestedBy string   `json:"requested_by"`
-	Service     *Service `json:"service"` // nil: the whole device
-	Reason      string   `json:"reason"`
+	ID          string `json:"id"`
+	ClientID    string `json:"client_id"`
+	RequestedBy string `json:"requested_by"`
+	// Kind is KindDevice or KindRecordedTerminal; another (of a newer server) allows nothing (Allows).
+	Kind    string   `json:"kind"`
+	Service *Service `json:"service"` // nil: the whole device (or, for a recorded terminal, any SSH server it reaches)
+	Reason  string   `json:"reason"`
 	// Minutes is how long the request asked for, and, once approved, how long the approver gave.
 	Minutes int `json:"minutes"`
 	// AskedMinutes is how long the request asked for, also after an approver gave less (Minutes).
@@ -167,10 +173,12 @@ type Grant struct {
 
 // Ask is what a person asks for.
 type Ask struct {
-	ClientID string   `json:"client_id"`
-	Service  *Service `json:"service"`
-	Reason   string   `json:"reason"`
-	Minutes  int      `json:"minutes"`
+	ClientID string `json:"client_id"`
+	// Kind is KindDevice or KindRecordedTerminal; "" is KindDevice, or KindRecordedTerminal where a policy requires it.
+	Kind    string   `json:"kind"`
+	Service *Service `json:"service"`
+	Reason  string   `json:"reason"`
+	Minutes int      `json:"minutes"`
 }
 
 // Validate checks a, against the longest approval max.
@@ -187,6 +195,8 @@ func (a *Ask) Validate(maxMinutes int) error {
 		return fmt.Errorf("ask for at least %d minutes", MinMinutes)
 	case a.Minutes > maxMinutes:
 		return fmt.Errorf("an approval for this device lasts at most %s", FormatMinutes(maxMinutes))
+	case a.Kind != "" && !KnownKind(a.Kind):
+		return fmt.Errorf("ask for %q or %q", KindDevice, KindRecordedTerminal)
 	}
 	if a.Service != nil {
 		a.Service.Host = strings.TrimSpace(a.Service.Host)

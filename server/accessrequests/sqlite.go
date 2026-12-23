@@ -49,8 +49,8 @@ func (s *SQLiteStore) Policies(ctx context.Context) ([]Policy, error) {
 		return nil, err
 	}
 	list := []Policy{}
-	err = s.db.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, updated_at, updated_by
-		FROM access_request_policies WHERE tenant_id = ? ORDER BY group_id`, tid)
+	err = s.db.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only,
+		updated_at, updated_by FROM access_request_policies WHERE tenant_id = ? ORDER BY group_id`, tid)
 	if err != nil {
 		return nil, fmt.Errorf("access requests: %w", err)
 	}
@@ -70,10 +70,12 @@ func (s *SQLiteStore) SetPolicy(ctx context.Context, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	p.UpdatedAt = s.clock()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group, max_minutes, updated_at, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
-		max_minutes = excluded.max_minutes, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedAt, p.UpdatedBy)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group, max_minutes,
+		recorded_terminal_only, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
+		max_minutes = excluded.max_minutes, recorded_terminal_only = excluded.recorded_terminal_only,
+		updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.RecordedTerminalOnly, p.UpdatedAt, p.UpdatedBy)
 	if err != nil {
 		return Policy{}, fmt.Errorf("access requests: %w", err)
 	}
@@ -150,7 +152,7 @@ func gatingSQLite(tid string, clientIDs []string) (string, []any) {
 	}
 	own, ownArgs := in("m.client_id")
 	byAuth, authArgs := in("c.id")
-	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, h.client_id
+	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.updated_at, p.updated_by, h.client_id
 		FROM access_request_policies p LEFT JOIN (` + heldSQLite(own, byAuth) + `) h ON h.group_id = p.group_id
 		WHERE p.tenant_id = ? ORDER BY p.group_id, h.client_id`
 	args := append(append(append([]any{tid}, ownArgs...), tid), authArgs...)
@@ -362,6 +364,9 @@ type RequestRow struct {
 	RequestedBy string     `db:"requested_by"`
 	ServiceHost string     `db:"service_host"`
 	ServicePort int        `db:"service_port"`
+	Kind        string     `db:"kind"`
+	KindHost    string     `db:"kind_service_host"`
+	KindPort    int        `db:"kind_service_port"`
 	Reason      string     `db:"reason"`
 	Minutes     int        `db:"minutes"`
 	Asked       int        `db:"asked_minutes"`
@@ -379,8 +384,9 @@ type RequestRow struct {
 }
 
 // RequestColumns are the columns of a RequestRow, for both stores.
-const RequestColumns = `id, client_id, requested_by, service_host, service_port, reason, minutes, asked_minutes, state, created_at,
-	decided_by, decided_at, comment, starts_at, ends_at, ended_at, ended_by, end_reason, first_used_at`
+const RequestColumns = `id, client_id, requested_by, service_host, service_port, kind, kind_service_host,
+	kind_service_port, reason, minutes, asked_minutes, state, created_at, decided_by, decided_at, comment, starts_at,
+	ends_at, ended_at, ended_by, end_reason, first_used_at`
 
 func utc(t *time.Time) *time.Time {
 	if t == nil {
@@ -401,8 +407,14 @@ func (r RequestRow) Request() Request {
 	if out.AskedMinutes == 0 { // approved before the asked time was kept
 		out.AskedMinutes = r.Minutes
 	}
-	if r.ServicePort != 0 {
-		out.Service = &Service{Host: r.ServiceHost, Port: r.ServicePort}
+	out.Kind = r.Kind
+	host, port := r.ServiceHost, r.ServicePort
+	if r.Kind != KindDevice {
+		// the service columns hold LegacyMarkerPort for nodes of release 1 (ServiceColumns): the scope is here
+		host, port = r.KindHost, r.KindPort
+	}
+	if port > 0 {
+		out.Service = &Service{Host: host, Port: port}
 	}
 	return out
 }
@@ -416,12 +428,42 @@ func Rows(rows []RequestRow) []Request {
 	return out
 }
 
-// ServiceColumns returns the service_host and service_port of r.
-func ServiceColumns(r *Request) (string, int) {
-	if r.Service == nil {
-		return "", 0
+// LegacyMarkerPort is the service_port of every request that isn't of KindDevice, with service_host "". Servers of
+// release 1 (0.35.0) know no kinds: they read service_host and service_port as the scope of any request, and a service
+// with port -1 covers no connection and isn't the whole device, so such a request lets nothing through there, pending
+// (one of them approving it keeps the columns) or approved. The databases check it.
+const LegacyMarkerPort = -1
+
+// Columns are what a request stores of its kind and scope.
+type Columns struct {
+	ServiceHost, KindHost string
+	ServicePort, KindPort int
+	Kind                  string
+}
+
+// ServiceColumns returns the kind and scope columns of r: a device request in the service columns, any other kind in
+// the kind columns, with the service columns holding LegacyMarkerPort.
+func ServiceColumns(r *Request) Columns {
+	host, port := "", 0
+	if r.Service != nil {
+		host, port = r.Service.Host, r.Service.Port
 	}
-	return r.Service.Host, r.Service.Port
+	kind := r.Kind
+	if kind == "" {
+		kind = KindDevice
+	}
+	if kind == KindDevice {
+		return Columns{Kind: kind, ServiceHost: host, ServicePort: port}
+	}
+	return Columns{Kind: kind, ServicePort: LegacyMarkerPort, KindHost: host, KindPort: port}
+}
+
+// NarrowSQL is the SET clause of an approval that narrows a device request to kind (with one placeholder, the kind):
+// its scope moves to the kind columns and the service columns get the marker. It reads the columns before the update,
+// as SQL does. Nothing for kind "" or KindDevice.
+func NarrowSQL(placeholder string) string {
+	return `kind = ` + placeholder + `, kind_service_host = service_host, kind_service_port = service_port,
+		service_host = '', service_port = -1`
 }
 
 // Create implements Store.
@@ -432,10 +474,13 @@ func (s *SQLiteStore) Create(ctx context.Context, r *Request) error {
 	}
 	r.CreatedAt = s.clock()
 	r.State, r.AskedMinutes = StatePending, r.Minutes
-	host, port := ServiceColumns(r)
+	c := ServiceColumns(r)
+	r.Kind = c.Kind
 	_, err = s.db.ExecContext(ctx, `INSERT INTO access_requests (tenant_id, id, client_id, requested_by, service_host,
-		service_port, reason, minutes, asked_minutes, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tid, r.ID, r.ClientID, r.RequestedBy, host, port, r.Reason, r.Minutes, r.Minutes, r.State, r.CreatedAt)
+		service_port, kind, kind_service_host, kind_service_port, reason, minutes, asked_minutes, state, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tid, r.ID, r.ClientID, r.RequestedBy, c.ServiceHost, c.ServicePort, c.Kind, c.KindHost, c.KindPort, r.Reason,
+		r.Minutes, r.Minutes, r.State, r.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("access requests: %w", err)
 	}
@@ -545,14 +590,21 @@ func (s *SQLiteStore) change(ctx context.Context, id string, fn func(r *Request,
 }
 
 // Approve implements Store.
-func (s *SQLiteStore) Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration) (*Request, error) {
+func (s *SQLiteStore) Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration, kind string) (*Request, error) {
 	return s.change(ctx, id, func(r *Request, now time.Time) (string, []any, error) {
 		if r.State != StatePending || !now.Before(r.CreatedAt.Add(pendingFor)) || by == r.RequestedBy {
 			return "", nil, ErrConflict
 		}
-		ends := now.Add(time.Duration(minutes) * time.Minute)
-		return `state = 'approved', decided_by = ?, decided_at = ?, comment = ?, starts_at = ?, ends_at = ?, minutes = ?`,
-			[]any{by, now, comment, now, ends, minutes}, nil
+		set, args := `state = 'approved', decided_by = ?, decided_at = ?, comment = ?, starts_at = ?, ends_at = ?, minutes = ?`,
+			[]any{by, now, comment, now, now.Add(time.Duration(minutes) * time.Minute), minutes}
+		switch {
+		case kind == "" || kind == r.Kind:
+		case r.Kind == KindDevice && narrower(r.Kind, kind):
+			set, args = set+", "+NarrowSQL("?"), append(args, kind)
+		default:
+			return "", nil, ErrWider
+		}
+		return set, args, nil
 	})
 }
 
@@ -605,6 +657,53 @@ func (s *SQLiteStore) Running(ctx context.Context, username, clientID string) ([
 		if r.Running(now) {
 			out = append(out, Grant{Request: r, Remaining: r.EndsAt.Sub(now)})
 		}
+	}
+	return out, nil
+}
+
+// NarrowToRecorded implements Store.
+func (s *SQLiteStore) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil || len(clientIDs) == 0 {
+		return []Request{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := s.clock()
+	in := "?" + strings.Repeat(", ?", len(clientIDs)-1)
+	cond := `tenant_id = ? AND kind = 'device' AND client_id IN (` + in + `)
+		AND (state = 'pending' OR (state = 'approved' AND ended_at IS NULL AND ends_at > ?))`
+	args := []any{tid}
+	for _, id := range clientIDs {
+		args = append(args, id)
+	}
+	args = append(args, now)
+	var ids []string
+	if err := tx.SelectContext(ctx, &ids, `SELECT id FROM access_requests WHERE `+cond, args...); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	out := []Request{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE access_requests SET `+NarrowSQL("?")+` WHERE `+cond,
+		append([]any{KindRecordedTerminal}, args...)...); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	for _, id := range ids {
+		r, err := s.get(ctx, tx, tid, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
 	}
 	return out, nil
 }

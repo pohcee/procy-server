@@ -107,6 +107,8 @@ type Recording struct {
 	Chunks      int        `json:"chunks" db:"chunks"`
 	DurationMs  int64      `json:"duration_ms" db:"duration_ms"`
 	DataKey     string     `json:"-" db:"data_key"`
+	// AccessRequestID is the approval of a recorded terminal the session ran under; "" for none.
+	AccessRequestID string `json:"access_request_id" db:"access_request_id"`
 	// Seal is set when the recording ended: what it was, sealed with its key (see seal.go).
 	Seal []byte `json:"-" db:"seal"`
 	// Integrity is set by Service.Get: IntegrityVerified, IntegrityChanged or IntegrityUnsealed.
@@ -160,10 +162,12 @@ type Filter struct {
 	ClientIDs []string
 	ClientID  string
 	Username  string
-	Since     time.Time
-	Until     time.Time
-	Limit     int
-	Offset    int
+	// AccessRequestID selects the recordings made under one approval.
+	AccessRequestID string
+	Since           time.Time
+	Until           time.Time
+	Limit           int
+	Offset          int
 }
 
 // MaxListLimit is the most recordings that one List returns.

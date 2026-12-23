@@ -32,9 +32,10 @@ type Store interface {
 	Get(ctx context.Context, id string) (*Request, error)
 	List(ctx context.Context, f Filter) ([]Request, error)
 
-	// Approve approves a pending request that hasn't waited longer than pendingFor, from now for minutes.
-	// ErrConflict when it isn't pending (any more).
-	Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration) (*Request, error)
+	// Approve approves a pending request that hasn't waited longer than pendingFor, from now for minutes. kind "" keeps
+	// the kind asked for; KindRecordedTerminal narrows a device request to it (its service is kept). ErrConflict when
+	// it isn't pending (any more); ErrWider for a kind that isn't narrower than the one asked for.
+	Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration, kind string) (*Request, error)
 	// Deny denies a pending request. ErrConflict when it isn't pending.
 	Deny(ctx context.Context, id, by, comment string) (*Request, error)
 	// Cancel withdraws a pending request. ErrConflict when it isn't pending.
@@ -47,6 +48,10 @@ type Store interface {
 	Running(ctx context.Context, username, clientID string) ([]Grant, error)
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)
+	// NarrowToRecorded rewrites the device requests (of the device or one service) of clientIDs that wait or run to
+	// KindRecordedTerminal, with NarrowSQL, and returns them as they are now. Nodes of release 1 then read them as
+	// nothing, and turning the policy off doesn't widen them again.
+	NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error)
 
 	// Gating returns the policies, and the groups with a policy each of clientIDs is held in (Gating.Held; nil
 	// clientIDs: every client), in one read. A client is held in a group by its own membership (not released), or,

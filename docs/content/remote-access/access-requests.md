@@ -19,6 +19,8 @@ Administrators open **Client groups**, edit a group and set **Approval needed** 
 - **Approvers**: the user group whose members decide requests. Administrators can always decide them too. Leave it empty
   and only administrators decide.
 - **Longest approval**: the most time one approval may give, from 5 minutes to 7 days (4 hours unless you change it).
+- **Recorded terminal only** (optional): approvals of the group's devices allow a recorded terminal in the browser and
+  nothing else. See [Recorded terminal only](#recorded-terminal-only).
 
 Groups without the setting behave exactly as before. A device in several groups with the setting needs approval once; the
 shortest longest approval among those groups applies, and only someone in the approver group of every one of them (or an
@@ -134,10 +136,50 @@ warns on them and when you make a new one. Review them.
 
 Administrators keep access without a request, public tunnels aside.
 
+## Recorded terminal only
+
+An approval can be for a **recorded terminal only**. With it, the person may open the device's terminal in the browser,
+and nothing else on the device: no files panel, commands, scripts, library entries, schedules, uploads, drives, remote
+desktop or VNC, `procy connect` (nor `procy ssh`, `procy scp`, `procy forward`, `procy mount`), tunnels, vault values of
+the device, seeing or saving a password, trusting a new host key, or the script that adds an SSH key. The terminal can
+sign in with a password saved for the device, without showing it, or with the person's own SSH key, as any terminal can.
+An approval for the whole device lets the recorded terminal reach any SSH server the device can reach whose host key an
+administrator already trusted for that device; one for an SSH server, only that server.
+
+The terminal is always [recorded](/docs/remote-access/session-recording/), whatever the organization's recording
+setting, also when it is **Off**. If the recording can't start (the vault is locked, the recordings are full, their
+storage doesn't answer), the terminal doesn't start; if the recording stops, the terminal ends. A recording keeps the ID of
+the approval, and the request's page links to its recordings for those who may replay them.
+
+Ask for it on the device page (**Request access**, then **Recorded terminal only**), for the whole device or for one SSH
+server. An approver who gets a request for the whole device may approve it as a recorded terminal only; never the other
+way round. A client group may require it (**Recorded terminal only** in its setting): then every request for its devices
+is for a recorded terminal. Requests of the device that wait or run on its devices are rewritten to recorded terminals
+when the setting is saved, and within a minute for a device that joins the group later; each is in the audit log as
+`narrow`, by `(procy-server)`, and the person sees it on the device page. Turning the setting off again doesn't widen
+them: people ask again. A device in several groups needs it if one of them requires it.
+
+Someone who holds an approval of the device and one of a recorded terminal gets the wider one, unless a group requires
+recorded terminals. When the wider approval ends and only the recorded one remains, a terminal opened under the wider
+one ends (it wasn't recorded); open a new one.
+
+Know what this does and doesn't do. It limits the ways in through Procy to one recorded terminal. A recording shows the
+screen, not everything done: someone with a shell on the device can start other programs, keep things off the screen,
+or open their own way in from the device, which Procy doesn't see. The terminal in the browser runs through the Procy
+server, which sees what it shows: that's how it is recorded. Administrators keep their access without a request, as
+everywhere else on this page.
+
+On a server with several nodes, approvals of a recorded terminal, and groups that require them, can be used only once
+every node runs this release: until then the server answers `409` (`ERR_CODE_NODES_UPDATING`), as for the setting itself.
+A node of an earlier release reads an approval of a recorded terminal as no approval at all, also one that was rewritten
+because a group requires it, so going back never widens an approval. An earlier release doesn't know the setting itself:
+there, new requests of the device are of the whole device again. Approvals of a recorded terminal stay in a Postgres
+database, where an earlier release reads them as nothing; the SQLite downgrade deletes them.
+
 ## Ask for access
 
 On the device page, **Request access** asks for the whole device or one service on it (a host and port, such as the remote
-desktop port), for a time up to the longest approval, with a reason. The approvers get an email, if the server can send
+desktop port), or for a recorded terminal only, for a time up to the longest approval, with a reason. The approvers get an email, if the server can send
 email (the `[smtp]` section of the server configuration, see [Email and 2FA messages](/docs/self-hosting/2fa-messaging/)),
 and the request shows on their **Access requests** page.
 
@@ -151,7 +193,8 @@ read it in Procy.
 Approvers open the request in Procy in the browser, signed in, and approve or deny it. The email only links to the request;
 it can't approve anything by itself, and nor can an API token, a password sent with the request or a `procy login` session:
 deciding always needs someone signed in on the website. (Sessions from before this release may need to sign in again.) An
-approver may give less time than asked, and may add a comment that the requester sees. Nobody can approve their own request.
+approver may give less time than asked, may approve a request for the device as a recorded terminal only, and may add a
+comment that the requester sees. Nobody can approve their own request.
 
 The approval runs from the moment it's given. If by then the requester is no longer a user, or no longer has access to the
 device through their groups, it can't be approved. Removing someone later ends their access at once, approval or not.
@@ -212,10 +255,12 @@ the server does by itself is recorded under the name `(procy-server)`. Changes t
 | `POST /api/v1/access-requests/held/{group_id}/{client_id}/release` | release a held device (administrators); `409` while it still matches the group          |
 | `GET /api/v1/access-requests/devices`                              | the devices you can see that need approval, and your approval                           |
 | `GET /api/v1/access-requests?state=pending`                        | your requests and those you may decide (`pending`, `active`, `all`)                     |
-| `POST /api/v1/access-requests`                                     | ask: `client_id`, optional `service` (`host`, `port`), `reason`, `minutes`              |
+| `POST /api/v1/access-requests`                                     | ask: `client_id`, optional `service` (`host`, `port`) and `kind`, `reason`, `minutes`   |
 | `GET /api/v1/access-requests/{id}`                                 | one request                                                                             |
-| `POST /api/v1/access-requests/{id}/approve`                        | approve, signed in: optional `minutes`, `comment`                                       |
+| `POST /api/v1/access-requests/{id}/approve`                        | approve, signed in: optional `minutes`, `comment`, `kind` (only narrower)               |
 | `POST /api/v1/access-requests/{id}/deny`                           | deny, signed in: optional `comment`                                                     |
 | `POST /api/v1/access-requests/{id}/end`                            | cancel a pending request, or end a running approval early                               |
 
-A refused action answers `403` with the error code `access_request_required`; too many requests answer `429`.
+A refused action answers `403` with the error code `access_request_required`; too many requests answer `429`. `kind` is
+`device` (the default) or `recorded_terminal`; the policy's `recorded_terminal_only` requires the latter. Recordings of
+an approval are listed by `GET /api/v1/recordings?access_request_id={id}`.

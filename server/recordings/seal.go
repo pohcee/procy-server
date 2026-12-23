@@ -32,29 +32,32 @@ func chainNext(h []byte, seq int, tag []byte) []byte {
 
 // sealedRecording is what a seal holds.
 type sealedRecording struct {
-	V           int    `json:"v"`
-	Tenant      string `json:"tenant"`
-	ID          string `json:"id"`
-	SessionID   string `json:"session_id"`
-	ClientID    string `json:"client_id"`
-	ClientName  string `json:"client_name"`
-	Username    string `json:"username"`
-	Login       string `json:"login"`
-	Kind        string `json:"kind"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Cols        int    `json:"cols"`
-	Rows        int    `json:"rows"`
-	Required    bool   `json:"required"`
-	StartedAt   int64  `json:"started_at"`
-	EndedAt     int64  `json:"ended_at"`
-	State       string `json:"state"`
-	EndReason   string `json:"end_reason"`
-	DurationMs  int64  `json:"duration_ms"`
-	Chunks      int    `json:"chunks"`
-	OutputBytes int64  `json:"output_bytes"`
-	StoredBytes int64  `json:"stored_bytes"`
-	Chain       string `json:"chain"`
+	V          int    `json:"v"`
+	Tenant     string `json:"tenant"`
+	ID         string `json:"id"`
+	SessionID  string `json:"session_id"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	Username   string `json:"username"`
+	Login      string `json:"login"`
+	Kind       string `json:"kind"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	Cols       int    `json:"cols"`
+	Rows       int    `json:"rows"`
+	Required   bool   `json:"required"`
+	// AccessRequestID is left out when empty, so that the seals of recordings without one, made before it existed,
+	// still match.
+	AccessRequestID string `json:"access_request_id,omitempty"`
+	StartedAt       int64  `json:"started_at"`
+	EndedAt         int64  `json:"ended_at"`
+	State           string `json:"state"`
+	EndReason       string `json:"end_reason"`
+	DurationMs      int64  `json:"duration_ms"`
+	Chunks          int    `json:"chunks"`
+	OutputBytes     int64  `json:"output_bytes"`
+	StoredBytes     int64  `json:"stored_bytes"`
+	Chain           string `json:"chain"`
 }
 
 func describe(tid tenant.ID, r Recording, chain []byte) ([]byte, error) {
@@ -64,7 +67,7 @@ func describe(tid tenant.ID, r Recording, chain []byte) ([]byte, error) {
 	return json.Marshal(sealedRecording{
 		V: 1, Tenant: string(tid), ID: r.ID, SessionID: r.SessionID, ClientID: r.ClientID, ClientName: r.ClientName,
 		Username: r.Username, Login: r.Login, Kind: r.Kind, Host: r.Host, Port: r.Port, Cols: r.Cols, Rows: r.Rows,
-		Required: r.Required, StartedAt: r.StartedAt.UnixMilli(), EndedAt: r.EndedAt.UnixMilli(), State: r.State,
+		Required: r.Required, AccessRequestID: r.AccessRequestID, StartedAt: r.StartedAt.UnixMilli(), EndedAt: r.EndedAt.UnixMilli(), State: r.State,
 		EndReason: r.EndReason, DurationMs: r.DurationMs, Chunks: r.Chunks, OutputBytes: r.OutputBytes,
 		StoredBytes: r.StoredBytes, Chain: hex.EncodeToString(chain),
 	})

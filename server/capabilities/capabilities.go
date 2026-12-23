@@ -80,6 +80,9 @@ type Capabilities struct {
 	// OIDCIdentities: the sign-in identities linked to a login can be listed and connected (GET /me/oidc-identities).
 	// Reported only when true.
 	OIDCIdentities bool `json:"oidc_identities,omitempty"`
+	// RecordedTerminalAccess: access requests have kinds, and an approval may be for a recorded terminal in the browser
+	// only (kind recorded_terminal, policies' recorded_terminal_only). Reported only when true.
+	RecordedTerminalAccess bool `json:"recorded_terminal_access,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

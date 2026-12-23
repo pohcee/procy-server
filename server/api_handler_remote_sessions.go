@@ -26,6 +26,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/publicports"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/sshkeys"
@@ -286,6 +287,11 @@ func serviceUse(t remotesession.Target) clients.Use {
 	return clients.Use{Kind: clients.UseService, Host: t.Host, Port: t.Port}
 }
 
+// recordedUse is a terminal to t that is recorded, as required, and has nothing else (accessrequests.Allows).
+func recordedUse(t remotesession.Target) clients.Use {
+	return clients.Use{Kind: clients.UseRecordedTerminal, Host: t.Host, Port: t.Port}
+}
+
 func (b *remoteSessionBackend) Authorize(ctx context.Context, clientID string) error {
 	_, err := b.authorizeUse(ctx, clientID, clients.Use{Kind: clients.UseDevice})
 	return err
@@ -295,6 +301,12 @@ func (b *remoteSessionBackend) Authorize(ctx context.Context, clientID string) e
 // and ends at a set time.
 func (b *remoteSessionBackend) AuthorizeTarget(ctx context.Context, clientID string, t remotesession.Target) (time.Time, error) {
 	return b.authorizeUse(ctx, clientID, serviceUse(t))
+}
+
+// AuthorizeRecorded implements remotesession.RecordedAuthorizer: a terminal that runs only because of an approval of a
+// recorded terminal.
+func (b *remoteSessionBackend) AuthorizeRecorded(ctx context.Context, clientID string, t remotesession.Target) (time.Time, error) {
+	return b.authorizeUse(ctx, clientID, recordedUse(t))
 }
 
 func (b *remoteSessionBackend) authorizeUse(ctx context.Context, clientID string, use clients.Use) (time.Time, error) {
@@ -317,7 +329,7 @@ func (b *remoteSessionBackend) authorizeUse(ctx context.Context, clientID string
 func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open) (*remotesession.Plan, error) {
 	b.drive.Store(isDrive(o.Kind))
 	asked := targetOf(o.Kind, o.Host, o.Port)
-	ctx, u, _, err := b.accessFor(ctx, o.ClientID, serviceUse(asked))
+	ctx, u, recordedOnly, err := b.terminalAccess(ctx, o, asked)
 	if err != nil {
 		return nil, accessError(err)
 	}
@@ -343,6 +355,9 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 		return nil, err
 	}
 	record, err := b.recordMode(ctx, o.Kind) // before anybody signs in for a session that can't start
+	if recordedOnly {
+		record, err = remotesession.RecordRequired, b.recordable(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -356,6 +371,18 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault, Record: record}
 	if !mayKeep {
 		p.NoNewHostKey = "An approval of one service can't trust it: ask an administrator to connect to the device once first, or ask for access to the whole device."
+	}
+	if recordedOnly {
+		p.CanSave, p.CanAcceptHostKey, p.RecordedOnly = false, false, true
+		p.NoNewHostKey = "An approval of a recorded terminal can't trust it: ask an administrator to connect to the device once first."
+		g, ok, err := b.al.accessRequests.RecordedTerminal(ctx, u.Username, o.ClientID, accessrequests.Service{Host: asked.Host, Port: asked.Port})
+		if err != nil {
+			return nil, checkFailed(err)
+		}
+		if !ok { // ended meanwhile
+			return nil, accessError(accessrequests.Refusal("Your approval of a recorded terminal has ended."))
+		}
+		p.AccessRequestID = g.ID
 	}
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
@@ -380,7 +407,11 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 		return nil, err
 	}
 	if p.Target != asked { // a saved credential's own address: an approval for one service must cover it too
-		if _, _, _, err := b.accessFor(ctx, o.ClientID, serviceUse(p.Target)); err != nil {
+		use := serviceUse(p.Target)
+		if recordedOnly {
+			use = recordedUse(p.Target)
+		}
+		if _, _, _, err := b.accessFor(ctx, o.ClientID, use); err != nil {
 			return nil, accessError(err)
 		}
 	}
@@ -391,6 +422,39 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 		}
 	}
 	return p, nil
+}
+
+// terminalAccess checks that the user may open the session o to asked: as a connection to that service (an approval of
+// the device or of the service), or else, for a terminal, as a recorded terminal (recordedOnly): an approval of a recorded
+// terminal, or of the device where a policy requires recorded terminals only. A wider approval wins.
+func (b *remoteSessionBackend) terminalAccess(ctx context.Context, o remotesession.Open, asked remotesession.Target) (context.Context, *users.User, bool, error) {
+	uctx, u, _, err := b.accessFor(ctx, o.ClientID, serviceUse(asked))
+	if err == nil || o.Kind != remotesession.KindSSH || !accessrequests.IsRefusal(err) || b.al.accessRequests == nil {
+		return uctx, u, false, err
+	}
+	rctx, ru, _, rerr := b.accessFor(ctx, o.ClientID, recordedUse(asked))
+	if rerr != nil {
+		if accessrequests.IsRefusal(rerr) {
+			return uctx, u, false, err // the first refusal says what is missing
+		}
+		return rctx, ru, false, rerr
+	}
+	return rctx, ru, true, nil
+}
+
+// recordable refuses a terminal that an approval of a recorded terminal requires to be recorded, when it can't be now
+// (whatever the organization's recording mode).
+func (b *remoteSessionBackend) recordable(ctx context.Context) error {
+	if b.al.recordings == nil {
+		return &remotesession.Error{Code: remotesession.CodeRecordingUnavailable,
+			Message: "Your approval is for a recorded terminal only, and this server doesn't record terminal sessions."}
+	}
+	err := b.al.recordings.CheckApproval(ctx)
+	var unavailable *recordings.Unavailable
+	if errors.As(err, &unavailable) {
+		return &remotesession.Error{Code: remotesession.CodeRecordingUnavailable, Message: unavailable.Message}
+	}
+	return err
 }
 
 // credentialType returns the type of the credentials for a kind of session.
@@ -719,6 +783,14 @@ func (b *remoteSessionBackend) TrustHost(ctx context.Context, clientID string, t
 			return err
 		}
 	}
+	// what is kept is for everyone: not on an approval of one service or of a recorded terminal (the plan says so
+	// before; this holds if it didn't)
+	if uctx, u, err := b.user(ctx); err != nil {
+		return err
+	} else if ok, err := b.al.mayKeepForDevice(uctx, u, clientID); err != nil || !ok {
+		return errors.Join(err, &remotesession.Error{Code: remotesession.CodeHostKeyRejected,
+			Message: "Your approval doesn't let you trust a host key for the device: ask an administrator to connect to it once first."})
+	}
 	err := b.al.knownHosts.Put(ctx, clientID, t.Host, t.Port, knownhosts.Key{
 		Algorithm: key.Algorithm, Fingerprint: key.Fingerprint, PublicKey: key.Key,
 		AddedBy: b.owner.Username, AddedAt: time.Now().UTC().Truncate(time.Second),
@@ -846,6 +918,8 @@ type remoteSessionAudit struct {
 	KeyID           int64  `json:"key_id,omitempty"` // a personal key
 	KeyName         string `json:"key_name,omitempty"`
 	KeyFingerprint  string `json:"key_fingerprint,omitempty"`
+	// an approval of a recorded terminal that the session runs under
+	AccessRequestID string `json:"access_request_id,omitempty"`
 
 	// of a drive
 	Share     string `json:"share,omitempty"`
@@ -862,7 +936,7 @@ func (b *remoteSessionBackend) auditSession(action string, s remotesession.Info)
 	what := remoteSessionAudit{
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Username: s.Username,
 		CredentialID: s.CredentialID, CredentialLabel: s.CredentialLabel,
-		KeyID: s.KeyID, KeyName: s.KeyName, KeyFingerprint: s.KeyFingerprint,
+		KeyID: s.KeyID, KeyName: s.KeyName, KeyFingerprint: s.KeyFingerprint, AccessRequestID: s.AccessRequestID,
 	}
 	if d := s.Drive; d != nil {
 		application = auditlog.ApplicationClientDrive

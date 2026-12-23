@@ -25,6 +25,14 @@ post:
             comment:
               type: string
               maxLength: 500
+            kind:
+              type: string
+              enum: [device, recorded_terminal]
+              description: |-
+                Narrows what was asked: `recorded_terminal` approves a request of the device as a recorded terminal only.
+                Omitted: what was asked (or `recorded_terminal` where a group of the device requires it). Never wider
+                than what was asked (400). A `recorded_terminal` is refused with 409 ERR_CODE_NODES_UPDATING while a
+                server of the installation runs an earlier release.
   responses:
     '200':
       description: Successful Operation
@@ -53,8 +61,16 @@ post:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
+    '400':
+      description: An unknown kind, or one wider than what was asked
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: Not pending or running any more
+      description: >-
+        Not pending or running any more, or (ERR_CODE_NODES_UPDATING) a recorded terminal while a server of the
+        installation runs an earlier release
       content:
         application/json:
           schema:
