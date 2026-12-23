@@ -1,0 +1,39 @@
+get:
+  tags:
+    - Recordings
+  summary: The organization's open terminals that aren't recorded, on this server (administrators)
+  operationId: RecordingsUnrecorded
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                  this_server_only:
+                    type: boolean
+                    description: In a cluster, the other nodes may have more.
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        session_id:
+                          type: string
+                        client_id:
+                          type: string
+                        client_name:
+                          type: string
+                        username:
+                          type: string
+                        started_at:
+                          type: string
+                          format: date-time
+    '403':
+      description: Not an administrator

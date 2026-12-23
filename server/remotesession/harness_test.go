@@ -557,6 +557,10 @@ type fakeBackend struct {
 	err    error // of Prepare
 	script bool  // not signed in, so without personal keys
 
+	recorder    *fakeRecorder // given by Record
+	recordErr   error         // of Record
+	recordCalls int           // calls of Record
+
 	emu       sync.Mutex
 	authorize error
 	trust     error
@@ -711,6 +715,17 @@ func (b *fakeBackend) Authorize(context.Context, string) error {
 	b.emu.Lock()
 	defer b.emu.Unlock()
 	return b.authorize
+}
+
+func (b *fakeBackend) Record(_ context.Context, _ Info, cols, rows int, _ bool) (Recorder, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.recordCalls++
+	if b.recordErr != nil {
+		return nil, b.recordErr
+	}
+	b.recorder.start(cols, rows)
+	return b.recorder, nil
 }
 
 func (b *fakeBackend) Started(i Info) {

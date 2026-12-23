@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,6 +98,28 @@ type Plan struct {
 	CanSave          bool
 	CanAcceptHostKey bool
 	RequireNLA       bool // of a sign-in that the person types
+	// Record is RecordOn or RecordRequired for a terminal that is to be recorded; "" for none.
+	Record string
+}
+
+// How a terminal is recorded (Plan.Record).
+const (
+	// RecordOn records when possible: without a recording, the session goes on and the person is told.
+	RecordOn = "on"
+	// RecordRequired: no recording, no session.
+	RecordRequired = "required"
+)
+
+// Recorder records the output and the sizes of a terminal (Backend.Record). Output and Resize may wait while what came
+// before is stored. Their errors, and Err, must be fit to show to the person: they say why the recording stopped.
+type Recorder interface {
+	Output(p []byte) error
+	Resize(cols, rows int) error
+	// Failed is closed when the recording has failed, also between calls; Err says why.
+	Failed() <-chan struct{}
+	Err() error
+	// Close stores what is left; reason is why the session ended. It returns within a few seconds.
+	Close(reason string)
 }
 
 // HostKey is what a machine proves its identity with: the host key of an SSH server, or the certificate
@@ -168,6 +191,9 @@ type Backend interface {
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
+	// Record starts the recording of a terminal whose plan asks for one, before its shell starts. An *Error is shown to
+	// the person; for RecordRequired any error stops the session.
+	Record(ctx context.Context, s Info, cols, rows int, required bool) (Recorder, error)
 	// Started and Ended are called once each, in this order, and only for sessions with a shell. Ended
 	// is called on the Backend of the last websocket. A session that nobody resumed ends with
 	// ReasonDisconnected.
@@ -360,6 +386,9 @@ func (f *flow) start() {
 		if s.drive != nil {
 			s.drive.discard()
 		}
+		if s.recorder != nil {
+			s.recorder.Close(ReasonNotStarted)
+		}
 		k.fail(errInternal())
 		return
 	}
@@ -375,7 +404,7 @@ func (f *flow) start() {
 	b.Started(s.info)
 	if !m.add(s) {
 		s.end(ReasonServerStopping, nil)
-	} else if !s.start(k, f.notice) {
+	} else if !s.start(k, strings.TrimSpace(f.notice+" "+f.recordNote)) {
 		s.end(ReasonDisconnected, nil)
 	}
 }

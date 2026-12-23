@@ -1,0 +1,24 @@
+post:
+  tags:
+    - Recordings
+  summary: >-
+    End the organization's open terminals that aren't recorded (administrators, organizations that require recording):
+    on this server at once, on the other nodes of a cluster within about 10 seconds. In the audit log.
+  operationId: RecordingsUnrecordedEnd
+  responses:
+    '200':
+      description: Ended on this server
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  ended:
+                    type: integer
+    '403':
+      description: Not an administrator
+    '409':
+      description: The organization doesn't require recording

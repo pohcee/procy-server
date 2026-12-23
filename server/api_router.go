@@ -224,6 +224,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/organization/sign-in", al.handlePutOrganizationSignIn).Methods(http.MethodPut)
 		secureAPI.HandleFunc("/me/sign-in", al.handlePutMeSignIn).Methods(http.MethodPut)
 	}
+	al.addRecordingRoutes(secureAPI, adminOnly)
 	if al.publicPorts != nil {
 		secureAPI.HandleFunc("/organization/public-ports", al.handleGetPublicPorts).Methods(http.MethodGet)
 		adminOnly.HandleFunc("/organization/public-ports/impact", al.handleGetPublicPortsImpact).Methods(http.MethodGet)

@@ -32,6 +32,7 @@ A user who isn't an administrator can do nothing until one of their user groups 
 | `vault` | read and use the vault, and see and manage the devices' saved credentials |
 | `monitoring` | see monitoring data |
 | `auditlog` | read the audit log |
+| `recordings` | list and replay [recorded terminal sessions](/docs/remote-access/session-recording/) of the devices the member can access (deleting them, and turning recording on, is for administrators) |
 
 [Your own SSH keys](/docs/remote-access/terminal/#your-own-ssh-keys) need no permission and no permission gives access
 to somebody else's, not even to administrators.

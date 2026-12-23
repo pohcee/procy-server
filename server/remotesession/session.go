@@ -51,6 +51,12 @@ type session struct {
 	ctx    context.Context // ends the connection to the device
 	files  *sessionfiles.Files
 
+	// recorder records the output, nil if nothing does. recording is true while it does: an optional one that failed
+	// is left alone, but still closed at the end.
+	recorder       Recorder
+	recordRequired bool
+	recording      atomic.Bool
+
 	desktop *desktop // instead of client, shell, conn and files
 	drive   *drive   // instead of shell and files; without client for smb
 
@@ -130,6 +136,16 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	total := len(p)
+	if s.recording.Load() {
+		if err := s.recorder.Output(p); err != nil {
+			s.recordingFailed(err)
+			if s.recordRequired {
+				return 0, errEnded // not shown: it isn't recorded
+			}
+		}
+	} else if s.recordRequired {
+		return 0, errEnded // the recording stopped: nothing more is shown
+	}
 	for len(p) > 0 {
 		n, k, err := s.keep(p, traffic, from)
 		if err != nil {
@@ -319,9 +335,23 @@ func (s *session) sendSize(current size) {
 		if to != current {
 			current = to
 			_ = s.shell.WindowChange(to.rows, to.cols)
+			if s.recording.Load() {
+				if err := s.recorder.Resize(to.cols, to.rows); err != nil {
+					s.recordingFailed(err)
+				}
+			}
+			// at most one size per resizeGap: the sizes a page sends meanwhile make one
+			select {
+			case <-time.After(resizeGap):
+			case <-s.done:
+				return
+			}
 		}
 	}
 }
+
+// resizeGap is the least time between two sizes that a session passes on.
+const resizeGap = 50 * time.Millisecond
 
 // opens is true if token may resume the session.
 func (s *session) opens(token tokenHash) bool {
@@ -428,6 +458,12 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 	ready.CredentialID = s.info.CredentialID
 	ready.CredentialLabel = s.info.CredentialLabel
 	ready.KeyID, ready.KeyName = s.info.KeyID, s.info.KeyName
+	if s.recording.Load() {
+		ready.Recording = RecordOn
+		if s.recordRequired {
+			ready.Recording = RecordRequired
+		}
+	}
 	if ready.Drive = s.driveFrame(); ready.Drive != nil {
 		ready.ResumeToken = ""
 	}
@@ -561,6 +597,9 @@ func (s *session) run(current size, finished func()) {
 		work(s.waitForShell)
 		work(func() { s.sendSize(current) })
 		work(s.keepAlive)
+		if s.recorder != nil {
+			work(s.watchRecording)
+		}
 	}
 	go func() {
 		<-s.done
@@ -574,6 +613,12 @@ func (s *session) run(current size, finished func()) {
 			b.Ended(s.snapshot(), reason)
 		})
 		wg.Wait()
+		if s.recorder != nil {
+			s.mu.Lock()
+			reason := s.reason
+			s.mu.Unlock()
+			s.contained(func() { s.recorder.Close(reason) })
+		}
 		s.contained(finished)
 	}()
 }
@@ -710,5 +755,37 @@ func (s *session) keepAlive() {
 				_, _, _ = s.client.SendRequest("keepalive@openssh.com", true, nil)
 			})
 		}
+	}
+}
+
+// watchRecording notices a recording that fails between outputs.
+func (s *session) watchRecording() {
+	select {
+	case <-s.recorder.Failed():
+		s.recordingFailed(s.recorder.Err())
+	case <-s.done:
+	}
+}
+
+// recordingFailed ends a session that must be recorded. Another one goes on unrecorded, and the browser is told.
+func (s *session) recordingFailed(err error) {
+	if !s.recording.CompareAndSwap(true, false) {
+		return
+	}
+	if s.recordRequired {
+		s.m.log.Infof("session %s: ended, as its recording failed: %v", s.info.SessionID, err)
+		s.end(ReasonRecordingFailed, nil)
+		return
+	}
+	s.m.log.Infof("session %s: no longer recorded: %v", s.info.SessionID, err)
+	message := "The recording stopped. The rest of this session isn't recorded."
+	if err != nil {
+		message = err.Error() + " The rest of this session isn't recorded."
+	}
+	s.mu.Lock()
+	k := s.att
+	s.mu.Unlock()
+	if k != nil {
+		k.send(recordingFrame{Type: "recording", State: "stopped", Message: message})
 	}
 }
