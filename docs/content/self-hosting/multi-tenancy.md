@@ -144,20 +144,24 @@ The organization's administrators learn of every way an operator gains access to
     settings may contain secrets someone typed into them;
   * `rportd org remove-admin` removes a member: the removed member and the remaining administrators are emailed.
     While an organization has no administrator left with an email address, its notices also go to the administrators
-    an operator removed in the last 30 days, so removing them first doesn't keep the next change quiet.
+    an operator removed, or took **Administrators** from, in the last 30 days, so removing them first doesn't keep the
+    next change quiet;
+  * an operator who is a member changes members on the website or with the organization's API (a session switched
+    into it, or one of its API tokens): adding, inviting, changing groups and removing members count like the operator
+    API's. Taking **Administrators** from someone emails them too. An operator leaving the organization tells nobody
+    (they give up access), and the operator who makes a change isn't emailed about it.
 * **Email:** to every administrator the organization had before the change, apart from the login itself (for a
   removal: and the removed member), whose login is an email address: who, when, with which groups (or which device to where),
   who added them, the reason if one was given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
   else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
   organization's notification log.
 * **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export` or
-  `remove`) in the
-  organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
+  `remove`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
   with the groups, reason, who invited them and whom the email is for. It is written before the email goes out and
   doesn't say whether it arrived; the notification log does. A move has its own entries (`client.move`) in both
   organizations.
 * **Member list:** `GET /api/v1/users` marks a member who is an operator with `"operator": true` and a member the
-  operator API added with `"added_by_operator": true`; the UI shows **Platform operator** or **Added by a platform
+  operator API added with `"added_by_operator": true`; the UI shows **Platform operator** or **Added by an
   operator**. `"operator_notice": true` says a notice about the member went to other administrators with an email
   address; the UI says administrators are emailed only then (not for a new organization's first administrator, nor
   for members from before the server had these notices). Only the organization's own members are marked; no list of

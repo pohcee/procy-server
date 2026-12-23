@@ -210,14 +210,14 @@ func (al *APIListener) initRouter() {
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)
 	adminOnly.HandleFunc("/users", al.wrapStaticPassModeMiddleware(al.handleGetUsers)).Methods(http.MethodGet)
-	adminOnly.HandleFunc("/users", al.wrapStaticPassModeMiddleware(al.handleChangeUser)).Methods(http.MethodPost)
-	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.handleChangeUser)).Methods(http.MethodPut)
-	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.handleDeleteUser)).Methods(http.MethodDelete)
+	adminOnly.HandleFunc("/users", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleChangeUser))).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleChangeUser))).Methods(http.MethodPut)
+	adminOnly.HandleFunc("/users/{user_id}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleDeleteUser))).Methods(http.MethodDelete)
 	if al.sshKeys != nil {
 		al.addSSHKeyRoutes(secureAPI, adminOnly)
 	}
 	if al.memberships != nil {
-		adminOnly.HandleFunc("/organization/members", al.handleInviteMember).Methods(http.MethodPost)
+		adminOnly.HandleFunc("/organization/members", al.wrapOperatorActing(al.handleInviteMember)).Methods(http.MethodPost)
 		adminOnly.HandleFunc("/organization/invitations", al.handleGetPendingInvitations).Methods(http.MethodGet)
 		adminOnly.HandleFunc("/organization/invitations/{username}", al.handleWithdrawInvitation).Methods(http.MethodDelete)
 	}
@@ -258,7 +258,7 @@ func (al *APIListener) initRouter() {
 	adminOnly.HandleFunc("/user-groups", al.handleListUserGroups).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleGetUserGroup)).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleUpdateUserGroup)).Methods(http.MethodPut)
-	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleDeleteUserGroup)).Methods(http.MethodDelete)
+	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleDeleteUserGroup))).Methods(http.MethodDelete)
 
 	adminOnly.HandleFunc("/clients-auth", al.handleGetClientsAuth).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/clients-auth/{client_auth_id}", al.handleGetClientAuth).Methods(http.MethodGet)

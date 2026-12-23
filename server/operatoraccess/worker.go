@@ -147,7 +147,7 @@ func (w *Worker) handle(ctx context.Context, n Notice) error {
 	if n.State == StateDispatched {
 		return w.check(ctx, n)
 	}
-	if n.Kind == KindGroups && len(n.Groups) == 0 {
+	if gainsNothing(n) {
 		return w.set(ctx, n, Update{State: StateNoChange, NextTry: w.o.Now()})
 	}
 	if err := w.audit(ctx, n); err != nil {
@@ -184,7 +184,7 @@ func (w *Worker) summarize(ctx context.Context, n Notice) error {
 		return ErrSuperseded
 	}
 	for _, m := range ns {
-		if m.Kind == KindGroups && len(m.Groups) == 0 {
+		if gainsNothing(m) {
 			continue
 		}
 		if err := w.audit(ctx, m); err != nil {
@@ -242,7 +242,7 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 	if to == nil {
 		to = []string{}
 	}
-	b, err := json.Marshal(map[string]any{
+	request := map[string]any{
 		"operator":   n.Operator,
 		"kind":       n.Kind,
 		"groups":     groups,
@@ -250,7 +250,11 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 		"invited_by": n.InvitedBy,
 		"by":         n.Actor,
 		"email_to":   to,
-	})
+	}
+	if lostByOperator(n) {
+		request["removed"] = n.Removed
+	}
+	b, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}

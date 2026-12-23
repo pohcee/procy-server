@@ -152,21 +152,41 @@ REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entr
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
 
-### Going back to a release before access requests
+### Going back from 0.35 to 0.34
 
-Turn access requests off for every client group first: an earlier release doesn't check them. Then, as with the other
-device functions, take away the device role's right on the new function before the first node goes back, putting the name
-of your device role in place of `procy_device`:
+Do these steps in this order:
 
-```sql
-REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM procy_device;
-REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM procy_device;
+1. Turn access requests off for every client group: delete every access request policy, in the web UI or with
+   `DELETE /api/v1/access-requests/policies/{group_id}`. 0.34 doesn't check approvals, and the policies are not kept
+   for going forward again.
+2. If `[oidc]` lists several providers, put the single-provider configuration back first, as described in
+   [rolling back a cluster](/docs/self-hosting/oidc/#upgrading-and-rolling-back-a-cluster).
+3. Take away the device role's rights on the functions that came with access requests, as the owner of the functions
+   or a superuser, before the first node goes back. Put the name of your device role in place of `procy_device`:
+
+   ```sql
+   REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM procy_device;
+   REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM procy_device;
+   ```
+
+4. Install 0.34 on each node, one right after another.
+
+A device process of 0.35.0 leaves the SQLite files in its data directory as 0.34 can open them. One of 0.35.0-rc.1
+migrated `api_sessions.db`, and 0.34 then stops at startup with `failed to open …/api_sessions.db: failed to migrate DB
+to the latest version: file does not exist`. On such nodes, before 0.34 starts, run with 0.35 still installed:
+
+```shell
+rportd migrate -c /etc/rport/rportd.conf --back-to 0.34
 ```
 
-To go forward, run `rportd migrate` with `--grant-device-to` again before you start the new release.
+It changes only the SQLite files in the data directory, not Postgres. A device process keeps no sessions in that
+file, so deleting `api_sessions.db` and its `-wal` and `-shm` files works too.
 
-On SQLite, an earlier release doesn't start on a database that this one has changed. Restore the data directory from a
-backup made before the upgrade.
+To go forward again, run `rportd migrate` with `--grant-device-to` before you start 0.35, and update the nodes right
+after one another: from the moment it has run, a device process of 0.34 that restarts refuses to start until its node
+runs 0.35. Set the access request policies again.
+
+On SQLite, see [going back from 0.35 to 0.34](/docs/self-hosting/quick-start/#going-back-from-035-to-034).
 
 ### Going back from 0.34 to 0.33
 

@@ -498,3 +498,18 @@ func TestWorkerCountsAuditAndLogFailuresAsTries(t *testing.T) {
 	assert.Contains(t, n.Detail, "connection refused")
 	assert.Len(t, f.disp.sent, 1, "not sent again: it may have arrived")
 }
+
+// P4: a group rewrite in which an operator took Administrators away is emailed; one by an administrator that gained
+// nothing isn't.
+func TestWorkerTellsOfGroupsAnOperatorTookAway(t *testing.T) {
+	demoted := Notice{ID: 4, Organization: "acme", Operator: "admin2@example.com", Kind: KindGroups, Removed: []string{"Administrators"},
+		Actor: "ops@example.com", Recipients: []string{"alice@example.com", "admin2@example.com"}}
+	byAdmin := Notice{ID: 5, Organization: "acme", Operator: "ops@example.com", Kind: KindGroups, Removed: []string{"Administrators"},
+		Recipients: []string{"alice@example.com"}}
+	f := newFixture(t, true, demoted, byAdmin)
+	f.run(t)
+	require.Len(t, f.disp.sent, 1)
+	assert.Equal(t, []string{"alice@example.com", "admin2@example.com"}, f.disp.sent[0].data.Recipients)
+	assert.Equal(t, []any{"Administrators"}, auditOf(t, f, 4)["removed"])
+	assert.Equal(t, StateNoChange, f.store.get(5).State)
+}

@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -242,10 +243,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		fileGrants:      dispatch.NewFileGrants(),
 		jobsDoneChannel: jobrunner.NewDoneChannels(),
 
-		accessRequestsSweepEvery: accessRequestsSweepEvery,
-	}
-	if opts.AccessRequestsSweepEvery > 0 {
-		s.accessRequestsSweepEvery = opts.AccessRequestsSweepEvery
+		accessRequestsSweepEvery: cmp.Or(opts.AccessRequestsSweepEvery, accessRequestsSweepEvery),
 	}
 
 	s.acme = acme.New(s.Logger.Fork("acme"), config.Server.DataDir, config.Server.AcmeHTTPPort)

@@ -161,8 +161,8 @@ func TestNodeOperatorAddingAnyLoginEmailsTheAdministrators(t *testing.T) {
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
 		`A platform operator added helper@example.net as an administrator of "Acme Corp"`,
-		`A platform operator invited bob to "Acme Corp"`,
-		`A platform operator added bob as an administrator of "Acme Corp"`,
+		`A platform operator invited "bob" to "Acme Corp"`,
+		`A platform operator added "bob" as an administrator of "Acme Corp"`,
 	} {
 		assert.Contains(t, all, want)
 	}
@@ -322,10 +322,59 @@ func TestNodeOperatorRemovingAnAdministratorEmailsThem(t *testing.T) {
 	for _, want := range []string{
 		"removed one@a.example.com", // to the removed one and the remaining one
 		"removed two@a.example.com", // alice is left, but has no address: the one an operator removed is told too
-		"removed alice",
+		`removed "alice"`,
 		"added new@elsewhere.example.net", // nobody left to tell: the administrators an operator removed
 	} {
 		assert.Contains(t, text, want)
 	}
 	assert.Len(t, mail.messages(), 4)
+}
+
+// P4: an operator who joined an organization and changes its members on the website (a session switched into it, or
+// an API token of it) is told like the operator API: taking Administrators away, removing an administrator and adding
+// one. Once no administrator with an email address is left, the ones the operator demoted or removed are told.
+func TestNodeOperatorChangingMembersOnTheWebsiteEmailsTheAdministrators(t *testing.T) {
+	mail := startSMTP(t)
+	h := startNodeWith(t, nodeSettings{extra: smtpSettings(mail)})
+	op := h.login(t, "op")
+	code, out := h.do(t, http.MethodPost, "/operator/organizations", op, map[string]any{"id": "acme", "name": "Acme Corp"})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	addOrgAdmin(t, h, op, "acme", "admin@example.com")
+	addOrgAdmin(t, h, op, "acme", "admin2@example.com")
+	code, out = h.do(t, http.MethodPost, "/operator/organizations/acme/admins", op, map[string]any{"username": "op"})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	require.Eventually(t, func() bool { return len(mail.messages()) == 2 }, 15*time.Second, 50*time.Millisecond)
+
+	code, out = h.do(t, http.MethodPost, "/me/organization", op, map[string]string{"organization": "acme"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	inAcme := data(t, out)["token"].(string)
+	code, out = h.do(t, http.MethodPost, "/me/tokens", inAcme, map[string]string{"scope": "read+write", "name": "ops"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	apiToken := data(t, out)["token"].(string)
+
+	// takes Administrators away from admin2, removes admin with the API token, adds helper
+	code, out = h.do(t, http.MethodPut, "/users/admin2@example.com", inAcme, map[string]any{"groups": []string{"Viewers"}})
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	code, out = h.basic(t, http.MethodDelete, "/users/admin@example.com", "op", apiToken)
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	code, out = h.do(t, http.MethodPost, "/users", inAcme, map[string]any{"username": "helper@example.net", "groups": []string{"Administrators"},
+		"password": "a long enough password 1"})
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+
+	require.Eventually(t, func() bool { return len(mail.messages()) == 5 }, 15*time.Second, 50*time.Millisecond)
+	text := mails(mail)["admin2@example.com,admin@example.com"]
+	for _, want := range []string{
+		`no longer in: Administrators`,               // the demotion, to admin and to admin2
+		`removed admin@example.com (Administrators)`, // admin2 is no administrator now: told as demoted by an operator
+		`added helper@example.net`,                   // nobody with an address left: the demoted and the removed
+	} {
+		assert.Contains(t, text, want)
+	}
+	require.Eventually(t, func() bool { return len(orgAudit(t, h, "acme")) >= 6 }, 5*time.Second, 50*time.Millisecond)
+	var actions []string
+	for _, e := range orgAudit(t, h, "acme")[3:] {
+		assert.Equal(t, "op", e.Username)
+		actions = append(actions, e.Action)
+	}
+	assert.Equal(t, []string{"update", "remove", "add"}, actions)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/api/jobs"
+	"github.com/pohcee/procy-server/server/api/session"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/cgroups"
@@ -428,3 +429,23 @@ func (NoUsers) GetByUsername(context.Context, string) (*users.User, error) { ret
 func (NoUsers) Add(context.Context, *users.User) error                     { return ErrNotOnDeviceProcess }
 func (NoUsers) Update(context.Context, *users.User, string) error          { return ErrNotOnDeviceProcess }
 func (NoUsers) Delete(context.Context, string) error                       { return ErrNotOnDeviceProcess }
+
+// NoAPISessions is the API session store of a device process: it serves no API, so it has no sessions. It keeps the
+// process off api_sessions.db, which an api process of a standalone server would migrate: a device process that left
+// the file as an earlier release had it can go back to that release.
+type NoAPISessions struct{}
+
+var _ session.StorageProvider = NoAPISessions{}
+
+func (NoAPISessions) Get(context.Context, int64) (bool, session.APISession, error) {
+	return false, session.APISession{}, nil
+}
+func (NoAPISessions) GetAll(context.Context) ([]session.APISession, error) { return nil, nil }
+func (NoAPISessions) Save(context.Context, session.APISession) (int64, error) {
+	return 0, ErrNotOnDeviceProcess
+}
+func (NoAPISessions) Delete(context.Context, int64) error             { return nil }
+func (NoAPISessions) DeleteExpired(context.Context) error             { return nil }
+func (NoAPISessions) Close() error                                    { return nil }
+func (NoAPISessions) DeleteAllByUser(context.Context, string) error   { return nil }
+func (NoAPISessions) DeleteByID(context.Context, string, int64) error { return nil }
