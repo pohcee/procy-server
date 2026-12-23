@@ -35,9 +35,11 @@ type PurgeKeeper interface {
 	KeptIDs(ctx context.Context) ([]string, error)
 }
 
-// DoorMemberSQL is true for a row of clients that a door names as an entry or exit device (SQLite and Postgres).
-const DoorMemberSQL = `(EXISTS (SELECT 1 FROM doors kd WHERE kd.tenant_id = clients.tenant_id
-		AND (kd.entry_client_id = clients.id OR kd.exit_client_id = clients.id))
+// DoorMemberSQL is true for a row of clients that a door names as an entry or exit device (SQLite and Postgres). Three
+// EXISTS, not one with an OR: each is a semi-join the planner can hash or look up by index; an OR in one scans the
+// doors for every device (#41 M-2).
+const DoorMemberSQL = `(EXISTS (SELECT 1 FROM doors kd WHERE kd.tenant_id = clients.tenant_id AND kd.entry_client_id = clients.id)
+	OR EXISTS (SELECT 1 FROM doors kx WHERE kx.tenant_id = clients.tenant_id AND kx.exit_client_id = clients.id)
 	OR EXISTS (SELECT 1 FROM door_members km WHERE km.tenant_id = clients.tenant_id AND km.client_id = clients.id))`
 
 // SqliteProvider stores clients. Every method is scoped to the tenant carried by its context

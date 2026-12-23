@@ -26,8 +26,11 @@ END;
 
 -- A device that is deleted while it is the first entry (exit) of a door that has others of that role: the next one
 -- moves up, so that the door stays and clients_delete_doors leaves it alone. The last entry or exit still takes the
--- door with it.
+-- door with it. Only for a device that is the first entry or exit of a door (by index: a purge of thousands of devices
+-- in no door costs nothing here).
 CREATE TRIGGER clients_promote_door_members BEFORE DELETE ON clients
+WHEN EXISTS (SELECT 1 FROM doors WHERE tenant_id = OLD.tenant_id AND entry_client_id = OLD.id)
+    OR EXISTS (SELECT 1 FROM doors WHERE tenant_id = OLD.tenant_id AND exit_client_id = OLD.id)
 BEGIN
     UPDATE doors SET entry_client_id = (
             SELECT m.client_id FROM door_members m
