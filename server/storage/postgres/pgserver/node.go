@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
 	"github.com/pohcee/procy-server/server/storage/postgres/migrate"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
+	pgoperatoraccess "github.com/pohcee/procy-server/server/storage/postgres/operatoraccess"
 	pgusage "github.com/pohcee/procy-server/server/storage/postgres/usage"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
@@ -160,9 +161,12 @@ func NodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, base *chse
 	opts.TenantResolver = NewResolver(db, cfg.API.JWTSecret)
 	opts.Operator = NewOperator(db, cfg)
 	opts.Memberships = NewMemberships(db, cfg)
+	opts.OperatorAccess = pgoperatoraccess.Store{DB: db}
 	opts.SignInPolicies = pgoidc.New(db)
 	opts.LoginRecorder = NewLoginRecorder(db)
-	opts.ClientMover = NewClientMover(db, keepDisconnectedClients(cfg))
+	mover := NewClientMover(db, keepDisconnectedClients(cfg))
+	mover.mailReady = smtpReady(cfg)
+	opts.ClientMover = mover
 	// every repository is injected; refuse rather than create any SQLite file
 	opts.SkipMigrations = true
 	if cfg.Storage.Role == chconfig.StorageRoleAPI {

@@ -41,6 +41,13 @@ type UserPayload struct {
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
 	// OIDCProviders are the ids of the providers linked to the account; set with several providers in [oidc].
 	OIDCProviders []string `json:"oidc_providers,omitempty"`
+	// Operator marks a member who is a platform operator of the server (GET /users on a server with operators).
+	Operator bool `json:"operator,omitempty"`
+	// AddedByOperator marks a member whom the operator API added (GET /users on a server with operators).
+	AddedByOperator bool `json:"added_by_operator,omitempty"`
+	// OperatorNotice: with operator or added_by_operator, a notice about the member went to the organization's other
+	// administrators (not for a new organization's first administrator, nor a member from before the notices).
+	OperatorNotice bool `json:"operator_notice,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 	// AuthProvider is the id of the sign-in provider of an "oidc" session (GET /me only).
@@ -68,16 +75,20 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
+	marks := al.operatorMarks(req.Context(), names)
 
 	usersToSend := make([]UserPayload, 0, len(usrs))
 	for _, user := range usrs {
 		payload := UserPayload{
-			Username:      user.Username,
-			Groups:        user.Groups,
-			TwoFASendTo:   user.TwoFASendTo,
-			SignIn:        details[user.Username].SignIn,
-			OIDCLinked:    details[user.Username].OIDCLinked,
-			OIDCProviders: details[user.Username].OIDCProviders,
+			Username:        user.Username,
+			Groups:          user.Groups,
+			TwoFASendTo:     user.TwoFASendTo,
+			SignIn:          details[user.Username].SignIn,
+			OIDCLinked:      details[user.Username].OIDCLinked,
+			OIDCProviders:   details[user.Username].OIDCProviders,
+			Operator:        marks[user.Username].Operator,
+			AddedByOperator: marks[user.Username].AddedByOperator,
+			OperatorNotice:  marks[user.Username].Told,
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired

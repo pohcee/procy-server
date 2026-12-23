@@ -195,7 +195,8 @@ The device's access rules (the user groups allowed to reach it) are cleared, bec
 organization's groups. Set them again in the target. Device groups in the old organization no longer include it.
 Its saved [credentials](/docs/remote-access/terminal/#credentials) and remembered SSH host keys are deleted. Add the
 credentials again in the target.
-Both organizations' audit logs record the move.
+Both organizations' audit logs record the move. When a platform operator moves the device, the entry in the
+organization it goes to doesn't say which organization it came from.
 
 The move is refused when:
 
@@ -209,13 +210,53 @@ Platform operators can move a device between any two organizations with the oper
 The API call is `POST /api/v1/clients/{client_id}/move` with `{"organization": "<target id>"}`. It needs a sign-in
 session: API tokens belong to one organization and can't move devices.
 
+## Platform operators
+
+Platform operators run the service: on procy.sh the Procy team, on a self-hosted server its operators. Without being
+members of your organization they see **metadata only**, in their console: its name, status, device count and limit,
+usage, members with their groups and sign-in methods, device names, versions, operating systems and online state,
+pending invitations, and who did what in the audit log, without the contents. They never see device contents, command
+output, files, vault values, device addresses or tags this way. They can suspend or reactivate the organization, set
+its device limit, require single sign-on, add or remove administrators, move a device to another organization, and
+download the organization's export (configuration without account passwords or stored credentials; scripts and
+settings may still contain secrets someone typed into them).
+
+To help you with something inside the organization, an operator has to become a member of it, usually an
+administrator. Then they see and can do everything an administrator can, including terminal recordings where they are
+on. **Whenever an operator gains access to your organization's data or devices, you are told:**
+
+- when an operator joins, accepts an invitation (also one of yours), gets more groups, or one of your members becomes
+  an operator;
+- when an operator adds anyone to your organization, operator or not, or invites them: when invited, and again when
+  they accept. Only the first administrator of a new organization is added without telling anyone, as there is nobody
+  yet;
+- when an operator moves one of your devices to another organization, moves a device into your organization (the
+  email names the device, not where it came from), or downloads your organization's export;
+- when an operator removes one of your administrators: the removed administrator gets the email too. While your
+  organization has no administrator left with an email login, the emails go to the administrators an operator removed
+  in the last 30 days.
+
+Every administrator the organization had before, apart from the person added, gets an email: who, when, with which
+groups (or which device went where), the reason the operator gave, what that lets them see, and where to review and
+remove members. The organization's audit log records it (`organization.operator_access`, or `client.move` for a move),
+and **Settings → Users** marks members as **Platform operator** or **Added by a platform operator** (it says
+administrators were emailed only when a notice went to some).
+
+It still happens if the operator leaves again right away, and operators can't turn it off. If you didn't expect it,
+remove them with **Remove from organization** and reply to the email. The email is sent at least once; you don't get it
+if the server can't send email, if delivery fails for good, or if your organization has no administrator with an
+email login. The audit log has the entry either way (a move in its own entries). While the service is being updated
+there are a few minutes when a move, an export or an added administrator may not be told; operators are asked not to
+do these then. Like anyone who runs the servers and the database, operators could get around this outside the
+product; the email tells you what happens through it.
+
 ## Export your organization
 
 Under **Settings → Organization**, **Download export** gives you the organization's configuration as JSON: users and
 their groups, user groups, devices, device groups, stored tunnels, schedules and the script library.
 
-The export contains no secrets: no passwords, two-factor secrets, API tokens, device credentials, SSH keys or vault
-values.
+The export leaves out account passwords and stored credentials: passwords, two-factor secrets, API tokens, device
+credentials, SSH keys and vault values. Scripts and settings may still contain secrets someone typed into them.
 Each export is recorded in the platform's audit log.
 
 ## Delete your organization

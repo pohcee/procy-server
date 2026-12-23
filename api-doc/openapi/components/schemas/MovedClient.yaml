@@ -20,3 +20,5 @@ properties:
     type: integer
     description: How many stored tunnels moved with the client
     example: 2
+  access_notice:
+    $ref: ./OperatorAccessNotice.yaml

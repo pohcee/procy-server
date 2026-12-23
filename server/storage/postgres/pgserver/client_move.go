@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -43,6 +44,8 @@ type ClientMover struct {
 	db   *sqlx.DB
 	keep *time.Duration
 	now  func() time.Time
+	// mailReady: [smtp] is usable, so an operator's move is emailed to the source's and the target's administrators
+	mailReady bool
 }
 
 var _ chserver.ClientMover = (*ClientMover)(nil)
@@ -126,11 +129,52 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 		audited = append(audited, operator.SystemTenant)
 	}
 	for _, tid := range audited {
-		if err := m.audit(ctx, tx, tid, mv.By, out); err != nil {
+		if err := m.audit(ctx, tx, tid, mv, out); err != nil {
 			return nil, err
 		}
 	}
+	if mv.Operator {
+		// the source's and the target's administrators are told (operatoraccess), in this transaction
+		var raw string
+		if err := tx.GetContext(ctx, &raw, "SELECT array_to_json(rport_operator_access_moved($1, $2, $3, $4, $5, $6))::text",
+			string(mv.From), id, s.name(id), string(mv.To), mv.By.Username, mv.Reason); err != nil {
+			return nil, fmt.Errorf("move client: the notices to the organizations' administrators: %w", moveGrantHint(err))
+		}
+		var recipients []string
+		if err := json.Unmarshal([]byte(raw), &recipients); err != nil {
+			return nil, fmt.Errorf("move client: the notices to the organizations' administrators: %w", err)
+		}
+		out.AccessNotice = operatoraccess.AnswerFor(recipients, m.mailReady)
+	}
 	return out, nil
+}
+
+// moveGrantHint adds to a permission error how to give the application role the client-move privileges.
+func moveGrantHint(err error) error {
+	if isCode(err, "42501") {
+		return fmt.Errorf("%w (give the application role the client-move privileges: run \"rportd migrate --grant-to ROLE\" as the schema owner)", err)
+	}
+	return err
+}
+
+// name is the client's name, as its record or state has it ("" when neither does).
+func (s *movedSource) name(id string) string {
+	if s.rec != nil {
+		if c, err := clients.DecodeStoredClient(clients.StoredClient{ID: id, ClientAuthID: s.rec.ClientAuthID, Details: s.rec.Details}, nil); err == nil {
+			if n := c.GetName(); n != "" {
+				return n
+			}
+		}
+	}
+	if s.state != nil {
+		var d struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal([]byte(s.state.Details), &d) == nil {
+			return d.Name
+		}
+	}
+	return ""
 }
 
 // movedSource is what a move takes from the source organization, read under lock.
@@ -391,25 +435,30 @@ func withoutACL(id string, rec *movedClientRow) (string, error) {
 	return sc.Details, nil
 }
 
-// moveAudit is the request of a move's audit log entries.
+// moveAudit is the request of a move's audit log entries. From is left out of the target's entry when a platform
+// operator moved the client: the target isn't told whose device it was.
 type moveAudit struct {
-	From          tenant.ID `json:"from"`
+	From          tenant.ID `json:"from,omitempty"`
 	To            tenant.ID `json:"to"`
 	ClientAuthID  string    `json:"client_auth_id"`
 	StoredTunnels int       `json:"stored_tunnels"`
 }
 
-func (m *ClientMover) audit(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, by chserver.MoveActor, out *chserver.MovedClient) error {
+func (m *ClientMover) audit(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, mv chserver.ClientMove, out *chserver.MovedClient) error {
 	if err := setTenant(ctx, tx, tid); err != nil {
 		return err
 	}
-	b, err := json.Marshal(moveAudit{From: out.From, To: out.To, ClientAuthID: out.ClientAuthID, StoredTunnels: out.StoredTunnels})
+	from := out.From
+	if mv.Operator && tid == out.To {
+		from = ""
+	}
+	b, err := json.Marshal(moveAudit{From: from, To: out.To, ClientAuthID: out.ClientAuthID, StoredTunnels: out.StoredTunnels})
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO auditlog (tenant_id, timestamp, username, remote_ip, application, action, affected_id, client_id, request)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)`,
-		string(tid), m.now().UTC(), by.Username, by.RemoteIP, auditlog.ApplicationClient, auditlog.ActionMove, out.ClientID, string(b))
+		string(tid), m.now().UTC(), mv.By.Username, mv.By.RemoteIP, auditlog.ApplicationClient, auditlog.ActionMove, out.ClientID, string(b))
 	if err != nil {
 		return fmt.Errorf("move client: audit log of %q: %w", tid, err)
 	}

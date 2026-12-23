@@ -30,3 +30,8 @@ properties:
     description: >-
       True when an email told the login it was added or invited (with `[signup]` mail set up and a login that is an
       email address). The addition stands either way.
+  joined:
+    type: boolean
+    description: True when an existing account became a member at once (an operator adding itself)
+  access_notice:
+    $ref: ./OperatorAccessNotice.yaml

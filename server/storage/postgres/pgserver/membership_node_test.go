@@ -321,7 +321,10 @@ func TestNodeInviteNewLoginAndSuspendedOrganization(t *testing.T) {
 	// the operator adds an existing account as an admin: an invitation, no password; it keeps its own
 	code, out = h.do(t, http.MethodPost, "/operator/organizations/b/admins", op, map[string]any{"username": "alice"})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true, "notified": false}, out["data"])
+	// b's administrators are told about the operator's invitation (this server has no [smtp])
+	assert.Equal(t, map[string]any{"organization": "b", "username": "alice", "new_account": false, "password_expired": false, "pending": true, "notified": false,
+		"access_notice": map[string]any{"email": "no_mail", "recipients": float64(1),
+			"message": "this server has no [smtp]: the 1 other administrator(s) are not emailed; it is in the organization's audit log"}}, out["data"])
 	code, out = h.do(t, http.MethodPost, "/operator/organizations/b/admins", op, map[string]any{"username": "dave@example.com"})
 	assert.Equal(t, http.StatusConflict, code, "a member already: %s", out["_raw"])
 }

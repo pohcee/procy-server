@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -88,6 +89,9 @@ type NewAdmin struct {
 	Username string `json:"username"`
 	// TwoFASendTo is required when the server sends 2FA tokens.
 	TwoFASendTo string `json:"two_fa_send_to,omitempty"`
+	// Reason, optional, is why the operator gives the login access (one line, at most operatoraccess.MaxReason
+	// characters). The email to the organization's administrators shows it when the login is an operator.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Admin is an added administrator. For a new login (NewAccount) Password is generated, shown only once, and must be
@@ -107,6 +111,9 @@ type Admin struct {
 	// NoPassword: the new login has no password; it signs in through OIDC only (operators, and organizations that
 	// require OIDC, with [oidc] enabled).
 	NoPassword bool `json:"no_password,omitempty"`
+	// AccessNotice, when the login is a platform operator who gained access now (Joined), says whether the
+	// organization's other administrators are emailed about it. Nothing turns that email off.
+	AccessNotice *operatoraccess.Answer `json:"access_notice,omitempty"`
 }
 
 // Member is a member of an organization as operators see it.

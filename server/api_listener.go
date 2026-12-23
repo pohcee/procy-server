@@ -43,6 +43,7 @@ import (
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotedesktop"
@@ -118,6 +119,9 @@ type APIListenerOptions struct {
 	Operator operator.Service
 	// Memberships, when set, serves the organization routes of logins in several organizations; nil: none.
 	Memberships membership.Service
+	// OperatorAccess, when set (a server with operators), sends the operator access notices and marks the operators
+	// in the member list; nil: none.
+	OperatorAccess operatoraccess.Backend
 	// Usage, when set (usage metering on), serves GET /usage and the operator usage routes, and reports the usage
 	// capability.
 	Usage metering.Reader
@@ -176,6 +180,8 @@ type APIListener struct {
 	operatorAPI *operator.Handler
 	// notifier emails the logins added or invited to an organization (the signup mailer); nil without [signup]
 	notifier membership.Notifier
+	// operatorAccess: nil without APIListenerOptions.OperatorAccess (standalone)
+	operatorAccess *operatorAccess
 	// memberships: logins in several organizations; nil without APIListenerOptions.Memberships (standalone)
 	memberships membership.Service
 	// usage reads the usage for GET /usage; nil: metering off
@@ -411,6 +417,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		publicPorts:            newPublicPortsAPI(repos),
 	}
 	a.initCredentials(repos)
+	a.initOperatorAccess(o.OperatorAccess, config)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
@@ -431,7 +438,8 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
 		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
-			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse})
+			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse,
+			WakeNotices: a.wakeOperatorAccess})
 	}
 
 	logGroupPermissionsNotice(userService, a.Logger)
@@ -522,6 +530,7 @@ func (al *APIListener) Start(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
+	al.startOperatorAccess(ctx)
 
 	return nil
 }
@@ -557,6 +566,8 @@ func (al *APIListener) Close() error {
 		g.Go(al.uploads.Close)
 	}
 
+	// the notices' worker queues notifications: it stops first
+	al.stopOperatorAccess()
 	g.Go(al.notificationsStorage.Close)
 	g.Go(al.notificationsProcessor.Close)
 
@@ -932,6 +943,9 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 		return nil, errors.New("signup needs the operator API (a server on Postgres)")
 	}
 	al.signupAPI = signup.NewHandler(o.Signup, al.responder(), al.getUserModelForAuth)
+	if al.operatorAccess != nil {
+		al.signupAPI.SetOperatorExported(al.operatorExported)
+	}
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil

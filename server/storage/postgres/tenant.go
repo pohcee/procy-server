@@ -62,6 +62,27 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 	return nil
 }
 
+// AccessBySetting and AccessReasonSetting are the transaction-local settings that tell the triggers that write
+// operator access notices (migration 2330) that the operator API makes the change ("operator:<login>") and why.
+const (
+	AccessBySetting     = "rport.access_by"
+	AccessReasonSetting = "rport.access_reason"
+)
+
+type operatorAccessKey struct{}
+
+type operatorAccess struct{ by, reason string }
+
+// WithOperatorAccess makes the transactions begun with ctx (InTenant, InTenantID) carry the operator API's change:
+// AccessBySetting "operator:"+by and AccessReasonSetting reason. Every membership, group or invitation they make is
+// told to the organization's administrators.
+func WithOperatorAccess(ctx context.Context, by, reason string) context.Context {
+	if by == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, operatorAccessKey{}, operatorAccess{by: "operator:" + by, reason: reason})
+}
+
 // beginTries is how often a transaction is begun when the connections it gets turn out to be dead.
 const beginTries = 3
 
@@ -72,7 +93,7 @@ func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, erro
 		tx, err := db.BeginTxx(ctx, nil)
 		if err != nil {
 			err = fmt.Errorf("pg: begin: %w", err)
-		} else if _, err = tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id)); err != nil {
+		} else if err = setTenant(ctx, tx, id); err != nil {
 			_ = tx.Rollback()
 			err = fmt.Errorf("pg: set tenant: %w", err)
 		} else {
@@ -84,4 +105,15 @@ func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, erro
 			return nil, err
 		}
 	}
+}
+
+// setTenant sets the transaction's tenant, and the operator API's change ctx carries, if any.
+func setTenant(ctx context.Context, tx *sqlx.Tx, id tenant.ID) error {
+	if a, ok := ctx.Value(operatorAccessKey{}).(operatorAccess); ok {
+		_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true), set_config($3, $4, true), set_config($5, $6, true)",
+			TenantSetting, string(id), AccessBySetting, a.by, AccessReasonSetting, a.reason)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id))
+	return err
 }

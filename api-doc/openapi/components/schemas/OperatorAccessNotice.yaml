@@ -1,0 +1,23 @@
+type: object
+description: >-
+  Whether the organization's administrators (those it had before the change, apart from the login) are emailed about a
+  change of the operator API. The organization's audit log records it either way (a move in its own entries), and the
+  change never waits for the email. Nothing turns it off.
+properties:
+  email:
+    type: string
+    enum:
+      - queued
+      - no_mail
+      - no_recipients
+      - unknown
+    description: >-
+      `queued`: handed to `[smtp]`, at least once (retried, and sent once a node runs); `no_mail`: the server has no
+      usable `[smtp]`; `no_recipients`: no other administrator whose login is an email address; `unknown`: the notice
+      could not be read back.
+  recipients:
+    type: integer
+    description: How many administrators are emailed
+  message:
+    type: string
+    description: The same in words
