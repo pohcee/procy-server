@@ -210,10 +210,12 @@ func TestNotConfiguredReadsTheKeysAgain(t *testing.T) {
 	assert.LessOrEqual(t, reads.Load(), int32(8), "backed off")
 }
 
-// stuckCluster is a fakeCluster whose Changed of door stuck waits for release, and that counts the calls under way.
+// stuckCluster is a fakeCluster whose Changed waits for gate (when set) and, of door stuck, for release, and that counts
+// the calls under way.
 type stuckCluster struct {
 	fakeCluster
 	stuck   string
+	gate    chan struct{}
 	release chan struct{}
 	now     atomic.Int32
 	most    atomic.Int32
@@ -228,6 +230,9 @@ func (c *stuckCluster) Changed(ctx context.Context, id string) {
 			break
 		}
 	}
+	if c.gate != nil {
+		<-c.gate
+	}
 	c.fakeCluster.Changed(ctx, id)
 	if id == c.stuck {
 		<-c.release
@@ -239,7 +244,9 @@ func (c *stuckCluster) Changed(ctx context.Context, id string) {
 // doors with a few workers (tellWorkers), each door once however many of its exits connect while it waits, not with
 // a goroutine per door; a door whose nodes don't answer holds up only its worker (#41 L-2).
 func TestExitKeysToldByFewWorkers(t *testing.T) {
-	cluster := &stuckCluster{stuck: "d0", release: make(chan struct{})}
+	// the nodes answer only once every exit has connected: however slow the machine, the workers have taken at most
+	// tellWorkers doors off the queue by then
+	cluster := &stuckCluster{stuck: "d0", gate: make(chan struct{}), release: make(chan struct{})}
 	h := newHarness(t, func(o *ServiceOptions) { o.Cluster = cluster })
 	h.svc.opts.Store = h.store
 	const n = 40
@@ -253,6 +260,7 @@ func TestExitKeysToldByFewWorkers(t *testing.T) {
 		h.svc.exitConnected(ctx, &clientdata.Client{ID: fmt.Sprintf("x%d", i), DeviceKey: fmt.Sprintf("SHA256:k%d", i)})
 	}
 	h.svc.exitConnected(ctx, &clientdata.Client{ID: "shared", DeviceKey: "SHA256:shared"})
+	close(cluster.gate)
 	told := func() map[string]int {
 		cluster.mu.Lock()
 		defer cluster.mu.Unlock()
@@ -272,6 +280,6 @@ func TestExitKeysToldByFewWorkers(t *testing.T) {
 	for _, k := range told() {
 		total += k
 	}
-	// once each, those being told when the shared exit connected aside: their news came after
+	// once each, those being told when the shared exit connected aside: their news came after (their shared key)
 	assert.LessOrEqual(t, total, n+tellWorkers)
 }
