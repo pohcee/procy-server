@@ -13,6 +13,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
@@ -248,6 +249,7 @@ func (al *APIListener) addAccessRequestRoutes(secureAPI, adminOnly *mux.Router) 
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handlePutAccessPolicy).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handleDeleteAccessPolicy).Methods(http.MethodDelete)
 	secureAPI.HandleFunc("/access-requests/devices", al.handleGetAccessDevices).Methods(http.MethodGet)
+	secureAPI.Handle("/access-requests/doors", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessDoors))).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/access-requests", al.handleListAccessRequests).Methods(http.MethodGet)
 	secureAPI.HandleFunc("/access-requests", al.handlePostAccessRequest).Methods(http.MethodPost)
 	secureAPI.HandleFunc(one, al.handleGetAccessRequest).Methods(http.MethodGet)
@@ -389,7 +391,62 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	if err != nil {
 		al.Errorf("access requests: closing public ports: %v", err)
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed}))
+	into, err := al.doorsIntoGatedDevices(ctx)
+	if err != nil {
+		al.Errorf("access requests: listing doors into devices: %v", err)
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed,
+		"doors_into_devices": into}))
+}
+
+// doorInto is a door (a tunnel between devices) whose exit is a device that needs an approved access request: the
+// door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the device
+// without a request.
+type doorInto struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	ExitClientID string `json:"exit_client_id"`
+}
+
+// doorsIntoGatedDevices lists the doors whose exit device needs an approved access request.
+func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, error) {
+	out := []doorInto{}
+	if al.doors == nil || al.accessRequests == nil {
+		return out, nil
+	}
+	list, err := al.doors.store.List(ctx)
+	if err != nil {
+		return out, err
+	}
+	required := map[string]bool{}
+	for _, d := range list {
+		need, seen := required[d.ExitClientID]
+		if !seen {
+			need, err = al.accessRequests.Required(ctx, d.ExitClientID)
+			if err != nil && !isNotFound(err) {
+				return out, err
+			}
+			required[d.ExitClientID] = need
+		}
+		if need {
+			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: d.ExitClientID})
+		}
+	}
+	return out, nil
+}
+
+func isNotFound(err error) bool {
+	var ae apierrors.APIError
+	return errors.As(err, &ae) && ae.HTTPStatus == http.StatusNotFound
+}
+
+func (al *APIListener) handleGetAccessDoors(w http.ResponseWriter, req *http.Request) {
+	into, err := al.doorsIntoGatedDevices(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(into))
 }
 
 func (al *APIListener) handleDeleteAccessPolicy(w http.ResponseWriter, req *http.Request) {

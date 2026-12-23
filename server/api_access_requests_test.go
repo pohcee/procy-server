@@ -30,6 +30,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
@@ -57,6 +58,7 @@ type accessFixture struct {
 	audit  *memAuditLog
 	closed *closeRecorder
 	ctx    context.Context
+	db     *sqlx.DB
 }
 
 // closeRecorder records the tunnels closed through the dispatcher (the test devices have no connection to close).
@@ -113,7 +115,7 @@ func newAccessFixture(t *testing.T) *accessFixture {
 	}
 	provider, err := users.NewUserDatabase(udb, "users", "groups", "group_details", false, false, false, testLog)
 	require.NoError(t, err)
-	f := &accessFixture{users: provider, udb: udb, audit: &memAuditLog{}, ctx: ctx}
+	f := &accessFixture{users: provider, udb: udb, audit: &memAuditLog{}, ctx: ctx, db: db}
 	audit, err := auditlog.New(ctx, testLog, noClients{}, auditconfig.Config{Enable: true}, f.audit)
 	require.NoError(t, err)
 	f.al = &APIListener{
@@ -438,4 +440,30 @@ func TestVaultValuesOfGatedDevices(t *testing.T) {
 	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"y","minutes":30}`))
 	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "").Code)
 	assert.Contains(t, list("vendor"), `"client_id":"c1"`)
+}
+
+// Doors into a device that needs approval keep working: administrators made them. They're listed when the setting
+// is turned on, and by /access-requests/doors, for the warning.
+func TestDoorsIntoGatedDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	store := doors.NewSQLiteStore(f.db, 10, testLog)
+	f.al.doors = &doorsAPI{store: store}
+	for _, d := range []*doors.Door{
+		{ID: "d1", Name: "into c1", EntryClientID: "c2", Listen: "127.0.0.1:3389", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c1", Target: "127.0.0.1:3389", Enabled: true},
+		{ID: "d2", Name: "into c2", EntryClientID: "c1", Listen: "127.0.0.1:22", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2", Target: "127.0.0.1:22", Enabled: true},
+	} {
+		require.NoError(t, store.Insert(f.ctx, d))
+	}
+	w := f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]`)
+
+	w = f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]}`, w.Body.String())
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/doors", "").Code)
 }
