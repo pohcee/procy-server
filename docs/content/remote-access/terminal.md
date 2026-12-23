@@ -199,6 +199,13 @@ Procy remembers the SSH host key of each device the first time it connects. If t
 before it sends a password and shows both fingerprints. That is expected after the device was reinstalled. If it
 wasn't, find out why first. Accepting the new key needs the `vault` permission.
 
+## Recording
+
+An organization can record its terminals in the browser: what the screen shows, including typed text that the shell
+echoes, and the terminal's sizes. The terminal says so before it connects, and its bar shows **Recorded**. Commands,
+scripts, the file panel, drives, remote desktops and connections through `procy connect`, `ssh` or a tunnel are not
+recorded. See [recording terminal sessions](/docs/remote-access/session-recording/).
+
 ## Audit log
 
 The audit log records the start and end of each session, with the user, the device and the credential or the fingerprint

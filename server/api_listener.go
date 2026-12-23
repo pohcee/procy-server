@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jpillora/requestlog"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
@@ -43,7 +44,9 @@ import (
 	notificationsSQLite "github.com/pohcee/procy-server/server/notifications/repository/sqlite"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
@@ -57,6 +60,7 @@ import (
 	"github.com/pohcee/procy-server/server/billing"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/pairing"
+	"github.com/pohcee/procy-server/server/publicports"
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	"github.com/pohcee/procy-server/server/api"
@@ -117,6 +121,9 @@ type APIListenerOptions struct {
 	Operator operator.Service
 	// Memberships, when set, serves the organization routes of logins in several organizations; nil: none.
 	Memberships membership.Service
+	// OperatorAccess, when set (a server with operators), sends the operator access notices and marks the operators
+	// in the member list; nil: none.
+	OperatorAccess operatoraccess.Backend
 	// Usage, when set (usage metering on), serves GET /usage and the operator usage routes, and reports the usage
 	// capability.
 	Usage metering.Reader
@@ -175,17 +182,28 @@ type APIListener struct {
 	operatorAPI *operator.Handler
 	// notifier emails the logins added or invited to an organization (the signup mailer); nil without [signup]
 	notifier membership.Notifier
+	// operatorAccess: nil without APIListenerOptions.OperatorAccess (standalone)
+	operatorAccess *operatorAccess
 	// memberships: logins in several organizations; nil without APIListenerOptions.Memberships (standalone)
 	memberships membership.Service
 	// usage reads the usage for GET /usage; nil: metering off
 	usage metering.Reader
 	// tunnelActivity reads the organization's tunnel connections (Repositories.TunnelActivity); nil: no routes
 	tunnelActivity tunnelactivity.Reader
+	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
+	// nil: no routes, no gate
+	accessRequests *accessrequests.Manager
+	// accessRequestsNow is the access requests' clock (nil: time.Now); tests move it
+	accessRequestsNow func() time.Time
+	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
+	// approvals; nil: one node
+	accessRequestsVersionCheck publicports.NodesChecker
+	accessRequestsGrantCheck   devicesUngranted
 	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
 	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
 	signupAPI *signup.Handler
-	// signup is APIListenerOptions.Signup (Google signup through [oidc]); nil without it
+	// signup is APIListenerOptions.Signup (signup through an [oidc] provider); nil without it
 	signup *signup.Service
 	// billing serves GET /billing; nil: billing off
 	billing *BillingAPI
@@ -193,6 +211,8 @@ type APIListener struct {
 	meter *metering.Meter
 	// oidcLogin is OIDC sign-in; nil without [oidc] enabled
 	oidcLogin *oidcLogin
+	// oidcSMTP mails confirmation codes and link notices through [smtp] (oidcMail); nil without a usable [smtp]
+	oidcSMTP signup.Mailer
 	// cliLogin is the CLI sign-in ("procy login"); nil when the storage has no OIDC store
 	cliLogin *cliLogin
 	// signInPolicies stores the sign-in policy; nil: standalone
@@ -240,6 +260,11 @@ type APIListener struct {
 	knownHosts knownhosts.Store
 	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
 	preferences preferences.Store
+	// recordings records browser terminals and replays them; nil without Repositories.Recordings or remoteSessions:
+	// nothing is recorded, no routes
+	recordings *recordings.Service
+	// views remembers recent replays, so that one viewing is one audit entry
+	views *recentViews
 	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
 	sshKeys *sshkeys.Service
 	pairing *pairing.Service
@@ -403,8 +428,11 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		publicPorts:            newPublicPortsAPI(repos),
 	}
 	a.initCredentials(repos)
+	a.initOperatorAccess(o.OperatorAccess, config)
+	a.initAccessRequests(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
+	a.initRecordings(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
@@ -422,7 +450,8 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
 		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
-			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse})
+			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse,
+			WakeNotices: a.wakeOperatorAccess})
 	}
 
 	logGroupPermissionsNotice(userService, a.Logger)
@@ -513,6 +542,7 @@ func (al *APIListener) Start(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
+	al.startOperatorAccess(ctx)
 
 	return nil
 }
@@ -548,6 +578,8 @@ func (al *APIListener) Close() error {
 		g.Go(al.uploads.Close)
 	}
 
+	// the notices' worker queues notifications: it stops first
+	al.stopOperatorAccess()
 	g.Go(al.notificationsStorage.Close)
 	g.Go(al.notificationsProcessor.Close)
 
@@ -636,7 +668,7 @@ func (al *APIListener) checkBasicAuth(ctx context.Context, httpverb, urlpath, us
 	if !al.config.API.IsTwoFAOn() && !al.config.API.TotPEnabled {
 		if verifyPassword(user.Password, password) {
 			// an expired password must be changed first; API tokens (below) are separate credentials and keep
-			// working, as for members who sign in with Google and never use their password
+			// working, as for members who sign in with single sign-on and never use their password
 			if user.PasswordExpired != nil && *user.PasswordExpired {
 				return false, username, ErrThatPasswordHasExpired
 			}
@@ -923,6 +955,9 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 		return nil, errors.New("signup needs the operator API (a server on Postgres)")
 	}
 	al.signupAPI = signup.NewHandler(o.Signup, al.responder(), al.getUserModelForAuth)
+	if al.operatorAccess != nil {
+		al.signupAPI.SetOperatorExported(al.operatorExported)
+	}
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil

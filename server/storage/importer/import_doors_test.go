@@ -22,7 +22,7 @@ func TestImportDoors(t *testing.T) {
 	pg := pgtest.New(t)
 	d := newDataDir(t)
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	door := doors.Door{Name: "CT to PACS", EntryClientID: "c1", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28", "2001:db8::/32"},
+	door := doors.Door{Name: "Warehouse to ERP", EntryClientID: "c1", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28", "2001:db8::/32"},
 		ExitClientID: "c2", Target: "127.0.0.1:11112", CreatedAt: at, CreatedBy: "alice", UpdatedAt: at, UpdatedBy: "bob"}
 	gone := door
 	gone.ExitClientID, gone.Listen = "gone", "192.0.2.20:11113"

@@ -1,0 +1,31 @@
+get:
+  tags:
+    - Recordings
+  summary: One recording (permission `recordings`)
+  operationId: RecordingGet
+  parameters:
+    - {name: recording_id, in: path, required: true, schema: {type: string}}
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Recording.yaml
+    '404':
+      description: Not found
+delete:
+  tags:
+    - Recordings
+  summary: Delete a recording that has ended (administrators). In the audit log.
+  operationId: RecordingDelete
+  parameters:
+    - {name: recording_id, in: path, required: true, schema: {type: string}}
+  responses:
+    '204':
+      description: Deleted, with its key, so nothing of it can be read any more
+    '409':
+      description: The session is still being recorded

@@ -1,0 +1,48 @@
+get:
+  tags:
+    - Access Requests
+  summary: The devices the user sees that need approved access requests
+  description: With the user's running approval of each, if any.
+  operationId: AccessDevicesList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    client_id:
+                      type: string
+                    client_name:
+                      type: string
+                    max_minutes:
+                      type: integer
+                    approved_until:
+                      type: string
+                      format: date-time
+                      nullable: true
+                    scope:
+                      type: string
+                      enum: [device, service, '']
+                    service:
+                      type: object
+                      nullable: true
+                      properties:
+                        host:
+                          type: string
+                        port:
+                          type: integer
+                    request_id:
+                      type: string
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

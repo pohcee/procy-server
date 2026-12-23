@@ -2,6 +2,7 @@ package migration
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"testing"
 
@@ -13,8 +14,8 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 )
 
-// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004) tunnels between devices (clients 009,
-// tunnel_activity 005) and door members (clients 010) apply in that order, on a new file and on one a released server left (clients 007,
+// TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
+// tunnel_activity 005), access requests (clients 010, 011) and door members (clients 013) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -22,12 +23,13 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 10},
+		{name: "clients", released: 7, latest: 13},
 		{name: "tunnel_activity", released: 1, latest: 5},
 	}
 	for _, c := range cases {
 		fsys := clients.FS
-		want := []string{"public_ports", "doors", "clients_delete_doors", "door_members"}
+		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests",
+			"access_request_members", "door_members"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') AND name = ?"
 		if c.name == "tunnel_activity" {
 			fsys = tunnel_activity.FS
@@ -56,6 +58,10 @@ func TestStepMigrationsInOrder(t *testing.T) {
 				}
 				// and down again, one at a time, newest first: doors go before public ports
 				for v := c.latest - 1; v >= c.released; v-- {
+					// a number kept for a migration that isn't here yet (clients 012) is skipped
+					if m, _ := fs.Glob(fsys, fmt.Sprintf("%03d_*.up.sql", v)); len(m) == 0 {
+						continue
+					}
 					require.NoError(t, sqlite.MigrateTo(db, fsys, v), "down to %d", v)
 				}
 			})

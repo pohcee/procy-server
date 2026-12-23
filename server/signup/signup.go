@@ -79,7 +79,7 @@ var (
 	// ErrMail: the email could not be sent.
 	ErrMail = errors.New("the email could not be sent")
 	// ErrEmailSignupOff: [signup] oidc_only refuses signups by email (and links mailed before it was set).
-	ErrEmailSignupOff = errors.New("signup by email is off: continue with Google")
+	ErrEmailSignupOff = errors.New("signup by email is off: continue with single sign-on")
 	// ErrAccountExists: the proven email has an account already (sign in instead). It is also ErrConflict.
 	ErrAccountExists = fmt.Errorf("%w: this email address has an account; sign in instead", ErrConflict)
 )
@@ -116,10 +116,20 @@ type Signup struct {
 	DecidedBy      string     `json:"decided_by" db:"decided_by"`
 	Reason         string     `json:"reason" db:"reason"`
 	OrganizationID *string    `json:"organization_id" db:"organization_id"`
-	// Method is how the email was proven: MethodEmail (the emailed link) or MethodGoogle (a Google sign-in).
+	// Method is how the email was proven: MethodEmail (the emailed link), MethodGoogle, MethodMicrosoft or
+	// MethodOIDC (a sign-in through that provider).
 	Method string `json:"method" db:"method"`
 	// MXFound: the email domain had a mail server when the signup was requested; nil when not looked up.
 	MXFound *bool `json:"mx_found" db:"mx_found"`
+	// The provider identity of a signup through a provider (MethodGoogle, MethodMicrosoft, MethodOIDC): pinned to
+	// the account when the organization is created, and shown to the operators (Microsoft: the tenant id and the
+	// object id name the person, the email is the tenant's to set). Empty for MethodEmail.
+	IDPIssuer  string `json:"idp_issuer" db:"idp_issuer"`
+	IDPSubject string `json:"idp_subject" db:"idp_subject"`
+	IDPGroup   string `json:"-" db:"idp_group"`
+	IDPTenant  string `json:"idp_tenant" db:"idp_tenant"`
+	// EmailConfirmed: the provider didn't vouch for the email, a code mailed to it confirmed it.
+	EmailConfirmed bool `json:"email_confirmed" db:"email_confirmed"`
 
 	// What the operators' queue shows (List only).
 	// FreeMail: the domain is a large free mail provider (the domain checks below don't apply to it).
@@ -136,7 +146,18 @@ type Signup struct {
 const (
 	MethodEmail  = "email"
 	MethodGoogle = "google"
+	// MethodMicrosoft: a Microsoft sign-in whose tenant verified the email's domain.
+	MethodMicrosoft = "microsoft"
+	// MethodOIDC: a sign-in through another OpenID Connect provider that verified the email.
+	MethodOIDC = "oidc"
 )
+
+// ProviderIdentity is the provider identity a signup through a provider proved its email with.
+type ProviderIdentity struct {
+	Issuer, Subject, Group, TenantID string
+	// Confirmed: the provider didn't vouch for the email; a code mailed to it confirmed it.
+	Confirmed bool
+}
 
 // Update changes a signup's status (and what goes with it). PasswordHash is cleared when ClearPassword.
 type Update struct {

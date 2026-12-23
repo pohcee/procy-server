@@ -45,6 +45,7 @@ type groupUsers struct {
 	noGroups    bool                   // it can't evaluate group permissions
 	mu          sync.Mutex             // guards stored, and permissions where they change during requests
 	stored      map[string]*users.User // those that were added or changed; nil when deleted
+	saved       map[string][]string    // groups with a stored row: their permissions as stored
 }
 
 func (g *groupUsers) store(name string, u *users.User) {
@@ -120,6 +121,9 @@ func (g *groupUsers) GetByUsername(_ context.Context, name string) (*users.User,
 func (g *groupUsers) GetGroup(_ context.Context, name string) (users.Group, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if perms, ok := g.saved[name]; ok { // a row as stored, also of Administrators
+		return users.Group{Name: name, Permissions: users.NewPermissions(perms...)}, nil
+	}
 	return users.NewGroup(name, nil, nil, g.permissions[name]...), nil
 }
 

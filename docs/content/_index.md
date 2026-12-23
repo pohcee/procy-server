@@ -14,8 +14,8 @@ and web tunnels from the browser, and keep shared secrets in a vault.
 
 Every connection starts on the device's side. Nothing on the device's network has to accept incoming connections.
 People reach devices through their sign-in to Procy, with the website or the [`procy`](/docs/api-and-cli/cli/)
-command, without opening a port on the internet. Tunnels can also link two devices directly, for example a modality and
-a PACS at different sites.
+command, without opening a port on the internet. Tunnels can also link two devices directly, for example warehouse
+terminals and their ERP server at different sites.
 
 **New in December 2026:** connections through your sign-in by default, a public ports setting per organization,
 tunnels between devices and one `procy` program for every system. See [What's new](/docs/whats-new/).

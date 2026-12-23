@@ -1,0 +1,48 @@
+post:
+  tags:
+    - Access Requests
+  summary: End an access request
+  description: |-
+    The requester cancels a pending request or ends their running approval; an approver denies a pending request or
+    revokes a running approval. Open sessions that it allowed end within 30 seconds.
+  operationId: AccessRequestEnd
+  parameters:
+    - name: access_request_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/AccessRequest.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not signed in with a session, or the requester
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such request, or not one the user may decide
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: Not pending or running any more
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

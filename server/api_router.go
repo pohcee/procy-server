@@ -39,6 +39,8 @@ var vueHistoryPaths = []string{
 	"cli-login",
 	// a terminal on a device (/connect/<client id>), opened in a tab of its own
 	"connect",
+	// access requests, and one of them (/access-requests/<id>, the link in the approvers' email)
+	"access-requests",
 }
 
 func (al *APIListener) initRouter() {
@@ -59,6 +61,7 @@ func (al *APIListener) initRouter() {
 		AuditLog:    al.auditLog,
 		Targets:     al.targets(),
 		Groups:      al.clientGroupProvider,
+		Access:      al.clientService,
 		CurrentUser: al.getUserModelForAuth,
 		Respond:     al.responder(),
 		Upgrader:    &apiUpgrader,
@@ -157,13 +160,13 @@ func (al *APIListener) initRouter() {
 
 	clientTunnels := clientDetails.NewRoute().Subrouter()
 	clientTunnels.Use(al.permissionsMiddleware(users.PermissionTunnels))
-	clientTunnels.Handle("/tunnels", al.transferGuard(http.HandlerFunc(al.handlePutClientTunnel))).Methods(http.MethodPut)
+	clientTunnels.Handle("/tunnels", al.guardPublicPorts(al.transferGuard(http.HandlerFunc(al.handlePutClientTunnel)))).Methods(http.MethodPut)
 	clientTunnels.HandleFunc("/tunnels/{tunnel_id}", al.handleDeleteClientTunnel).Methods(http.MethodDelete)
 	clientTunnels.HandleFunc("/tunnels/{tunnel_id}/acl", al.handlePutClientTunnelACL).Methods(http.MethodPut)
 	clientTunnels.HandleFunc("/stored-tunnels", al.handleGetStoredTunnels).Methods(http.MethodGet)
-	clientTunnels.HandleFunc("/stored-tunnels", al.handlePostStoredTunnels).Methods(http.MethodPost)
+	clientTunnels.Handle("/stored-tunnels", al.guardPublicPorts(http.HandlerFunc(al.handlePostStoredTunnels))).Methods(http.MethodPost)
 	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handleDeleteStoredTunnel).Methods(http.MethodDelete)
-	clientTunnels.HandleFunc("/stored-tunnels/{tunnel_id}", al.handlePutStoredTunnel).Methods(http.MethodPut)
+	clientTunnels.Handle("/stored-tunnels/{tunnel_id}", al.guardPublicPorts(http.HandlerFunc(al.handlePutStoredTunnel))).Methods(http.MethodPut)
 
 	if al.credentials != nil {
 		al.addCredentialRoutes(secureAPI, clientDetails)
@@ -200,6 +203,7 @@ func (al *APIListener) initRouter() {
 
 	adminOnly := secureAPI.NewRoute().Subrouter()
 	adminOnly.Use(al.wrapAdminAccessMiddleware)
+	al.addAccessRequestRoutes(secureAPI, adminOnly)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)
@@ -224,6 +228,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/organization/sign-in", al.handlePutOrganizationSignIn).Methods(http.MethodPut)
 		secureAPI.HandleFunc("/me/sign-in", al.handlePutMeSignIn).Methods(http.MethodPut)
 	}
+	al.addRecordingRoutes(secureAPI, adminOnly)
 	if al.publicPorts != nil {
 		secureAPI.HandleFunc("/organization/public-ports", al.handleGetPublicPorts).Methods(http.MethodGet)
 		adminOnly.HandleFunc("/organization/public-ports/impact", al.handleGetPublicPortsImpact).Methods(http.MethodGet)
@@ -231,6 +236,11 @@ func (al *APIListener) initRouter() {
 	}
 	if al.oidcLogin != nil {
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.handleDeleteUserOIDCIdentity).Methods(http.MethodDelete)
+		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/oidc-connect", al.handlePostMeOIDCConnect).Methods(http.MethodPost)
+		secureAPI.HandleFunc("/me/oidc-connect/pending", al.handlePostMeOIDCConnectPending).Methods(http.MethodPost)
+		secureAPI.HandleFunc("/me/oidc-connect/finish", al.handlePostMeOIDCConnectFinish).Methods(http.MethodPost)
 	}
 	if al.signInPolicies != nil {
 		// service accounts' API tokens (api_handler_service_accounts.go)
@@ -311,6 +321,11 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc(oidcRoutePrefix+"/login", al.handleOIDCLogin).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/callback", al.handleOIDCCallback).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/token", al.handleOIDCToken).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/admin-consent", al.handleOIDCAdminConsent).Methods(http.MethodGet)
+		// confirming an address the provider doesn't vouch for (api_handler_oidc_confirm.go)
+		api.HandleFunc(oidcRoutePrefix+"/confirm", al.handleOIDCConfirm).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/confirm/email", al.handleOIDCConfirmEmail).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/confirm/info", al.handleOIDCConfirmInfo).Methods(http.MethodPost)
 	}
 	if al.cliLogin != nil {
 		api.HandleFunc(cliLoginRoute, al.handleCLILoginStart).Methods(http.MethodPost)
@@ -409,7 +424,9 @@ func (al *APIListener) initRouter() {
 		r.Use(func(next http.Handler) http.Handler { return requestlog.WrapWith(next, *al.requestLogOptions) })
 	}
 	if al.accessLogFile != nil {
-		r.Use(func(next http.Handler) http.Handler { return handlers.CombinedLoggingHandler(al.accessLogFile, next) })
+		r.Use(func(next http.Handler) http.Handler {
+			return redactForAccessLog(handlers.CombinedLoggingHandler(al.accessLogFile, next))
+		})
 	}
 
 	if len(al.config.API.CORS) > 0 {

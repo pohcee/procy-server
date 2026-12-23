@@ -19,19 +19,19 @@ const (
 )
 
 func statusDoor() Door {
-	d := Door{ID: "d1", Name: "CT to PACS", EntryClientID: "ct", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28"},
-		ExitClientID: "pacs", Target: "127.0.0.1:11112", Enabled: true}
+	d := Door{ID: "d1", Name: "Warehouse to ERP", EntryClientID: "warehouse", Listen: "192.0.2.20:11112", Sources: []string{"192.0.2.0/28"},
+		ExitClientID: "erp", Target: "127.0.0.1:11112", Enabled: true}
 	return d
 }
 
 // views returns an entry and an exit that both have the door in their configs, as it should be.
 func views() (entry, exit ClientView) {
-	entry = ClientView{Online: true, DoorsVersion: 1, DeviceKey: entryKey, Name: "ct-gateway", Version: FirstClientVersion,
+	entry = ClientView{Online: true, DoorsVersion: 1, DeviceKey: entryKey, Name: "warehouse-gateway", Version: FirstClientVersion,
 		Config: &clientconfig.DoorsConfig{Enabled: true, Entry: []clientconfig.DoorEntry{
-			{Listen: "192.0.2.21:104", Target: "127.0.0.1:104", ExitKey: otherKey},
+			{Listen: "192.0.2.21:515", Target: "127.0.0.1:515", ExitKey: otherKey},
 			{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: exitKey},
 		}}}
-	exit = ClientView{Online: true, DoorsVersion: 1, DeviceKey: exitKey, Name: "pacs-gateway", Version: "0.40.1",
+	exit = ClientView{Online: true, DoorsVersion: 1, DeviceKey: exitKey, Name: "erp-gateway", Version: "0.40.1",
 		Config: &clientconfig.DoorsConfig{Enabled: true, Exit: []clientconfig.DoorExit{
 			{Target: "127.0.0.1:11112", EntryKeys: []string{otherKey, entryKey}},
 		}}}
@@ -128,7 +128,7 @@ func TestStatusExitNotConfigured(t *testing.T) {
 		detail []string
 	}{
 		"doors off":   {func(x *ClientView) { x.Config.Enabled = false }, []string{"[doors] isn't enabled"}},
-		"target":      {func(x *ClientView) { x.Config.Exit[0].Target = "127.0.0.1:104" }, []string{"target 127.0.0.1:11112"}},
+		"target":      {func(x *ClientView) { x.Config.Exit[0].Target = "127.0.0.1:515" }, []string{"target 127.0.0.1:11112"}},
 		"missing key": {func(x *ClientView) { x.Config.Exit[0].EntryKeys = []string{otherKey} }, []string{"entry_keys", entryKey}},
 	} {
 		entry, exit := views()
@@ -144,13 +144,13 @@ func TestStatusExitNotConfigured(t *testing.T) {
 // Addresses are compared in normal form only.
 func TestStatusNormalizedAddresses(t *testing.T) {
 	d := statusDoor()
-	d.Listen, d.Target = "[::1]:104", "pacs.example:104"
+	d.Listen, d.Target = "[::1]:515", "printer.example:515"
 	entry, exit := views()
-	entry.Config.Entry[1].Listen, entry.Config.Entry[1].Target = "[0:0:0:0:0:0:0:1]:104", "PACS.Example:104"
-	exit.Config.Exit[0].Target = "PACS.EXAMPLE:104"
+	entry.Config.Entry[1].Listen, entry.Config.Entry[1].Target = "[0:0:0:0:0:0:0:1]:515", "Printer.Example:515"
+	exit.Config.Exit[0].Target = "PRINTER.EXAMPLE:515"
 	assert.Equal(t, StatusListening, ComputeStatus(d, entry, exit, listening, 0).Status)
 	// a config entry that doesn't parse matches nothing
-	entry.Config.Entry[1].Listen = "[::1]:104:5"
+	entry.Config.Entry[1].Listen = "[::1]:515:5"
 	assert.Equal(t, StatusEntryNotConfigured, ComputeStatus(d, entry, exit, listening, 0).Status)
 }
 
@@ -186,11 +186,11 @@ func TestStatusNeedsUpdateAndNoKey(t *testing.T) {
 }
 
 func TestClientViewOf(t *testing.T) {
-	c := &clientdata.Client{ID: "ct", Name: "ct-gateway", Version: "0.40.0", DeviceKey: entryKey, DoorsVersion: 1,
+	c := &clientdata.Client{ID: "warehouse", Name: "warehouse-gateway", Version: "0.40.0", DeviceKey: entryKey, DoorsVersion: 1,
 		ClientConfiguration: &clientconfig.Config{Doors: clientconfig.DoorsConfig{Enabled: true}}}
 	v := ClientViewOf(c)
 	assert.True(t, v.Online)
-	assert.Equal(t, "ct-gateway", v.Name)
+	assert.Equal(t, "warehouse-gateway", v.Name)
 	require.NotNil(t, v.Config)
 	assert.True(t, v.Config.Enabled)
 	assert.Equal(t, ClientView{}, ClientViewOf(nil))
@@ -216,8 +216,8 @@ func TestStatusNotEnabled(t *testing.T) {
 		{"0.34.0", lines, turnedOff, turnedOff, setIt},
 		{"0.34.0-rc.1", lines, turnedOff, turnedOff, setIt},
 		{"0.0.0-src", lines, turnedOff, turnedOff, setIt},
-		{"0.34.0", none, "isn't in the rport.conf of the entry device ct-gateway: add the [[doors.entry]] lines",
-			"isn't in the rport.conf of the exit device pacs-gateway: add the [[doors.exit]] lines", "enabled"},
+		{"0.34.0", none, "isn't in the rport.conf of the entry device warehouse-gateway: add the [[doors.entry]] lines",
+			"isn't in the rport.conf of the exit device erp-gateway: add the [[doors.exit]] lines", "enabled"},
 		{"0.33.0", none, "add the [[doors.entry]] lines, and enabled = true under [doors]",
 			"add the [[doors.exit]] lines, and enabled = true under [doors]", turnedOff},
 	} {
@@ -290,7 +290,7 @@ func TestStatusNarrowerSources(t *testing.T) {
 			assert.Equal(t, tc.narrower, got.Detail != "", got.Detail)
 			if tc.narrower {
 				assert.Contains(t, got.Detail, "sources")
-				assert.Contains(t, got.Detail, "ct-gateway")
+				assert.Contains(t, got.Detail, "warehouse-gateway")
 			}
 		})
 	}
@@ -303,5 +303,5 @@ func TestStatusConfigMistake(t *testing.T) {
 	got := ComputeStatus(statusDoor(), entry, exit, nil, 0)
 	assert.Equal(t, StatusEntryNotConfigured, got.Status)
 	assert.Contains(t, got.Detail, "doors.entry[0].exit_key: no")
-	assert.Contains(t, got.Detail, "ct-gateway")
+	assert.Contains(t, got.Detail, "warehouse-gateway")
 }

@@ -1,0 +1,33 @@
+get:
+  tags:
+    - Login
+  summary: Send a Microsoft tenant's administrator to approve the app for their organization
+  description: >-
+    Public; with `[oidc]` enabled only. A browser navigation, not an API call. The web UI links to it after a
+    sign-in ended with `admin_consent_required`. Redirects to the Microsoft provider's administrator consent page;
+    Microsoft returns the browser to `GET /oidc/callback`, which ends at `<ui_url>/auth/oidc#admin_consent=granted`
+    (or `failed`) `&provider=…`. Nothing Microsoft returns is trusted: it only tells the web UI what to show.
+  operationId: OIDCAdminConsentGet
+  security: []
+  parameters:
+    - name: provider
+      in: query
+      description: The id of a Microsoft provider; default the first provider
+      schema:
+        type: string
+        example: microsoft
+    - name: signup
+      in: query
+      description: >-
+        `1` when started from the signup page: the administrator's browser returns to the signup page, where the
+        signup is started again (nothing of the earlier attempt is kept)
+      schema:
+        type: string
+        enum: ['1']
+  responses:
+    '302':
+      description: >-
+        To Microsoft's administrator consent page, or to the web UI with `#error=unknown_provider` for an unknown
+        provider or one that isn't Microsoft
+    '404':
+      description: OIDC sign-in is not enabled

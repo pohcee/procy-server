@@ -1,0 +1,46 @@
+get:
+  tags:
+    - Recordings
+  summary: Replay a recording (permission `recordings`). Each viewing is in the audit log.
+  description: >-
+    Returns the recorded events from chunk `from` on, about a megabyte of output at most. Ask again with `next` until
+    `done`. Output (`o`) is the raw bytes the terminal received, base64: a character can be split between events.
+    It is somebody else's terminal output and must be treated as untrusted. Needs the vault unlocked (409 otherwise).
+  operationId: RecordingEvents
+  parameters:
+    - {name: recording_id, in: path, required: true, schema: {type: string}}
+    - {name: from, in: query, schema: {type: integer, minimum: 0}}
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        t:
+                          type: integer
+                          description: Milliseconds since the start
+                        o:
+                          type: string
+                          format: byte
+                          description: Output
+                        cols:
+                          type: integer
+                          description: With rows, a new terminal size instead of output
+                        rows:
+                          type: integer
+                  next:
+                    type: integer
+                  done:
+                    type: boolean
+    '409':
+      description: The vault is locked

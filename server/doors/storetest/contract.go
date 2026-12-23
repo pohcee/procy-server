@@ -84,7 +84,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 
 	t.Run("round trip", func(t *testing.T) {
 		s := setup(t).Doors
-		d := NewDoor("CT to PACS", "c1", "c2", 11112)
+		d := NewDoor("Warehouse to ERP", "c1", "c2", 11112)
 		d.Sources = []string{"192.0.2.31", "2001:db8::/32"}
 		require.NoError(t, s.Insert(a, d))
 		require.NotEmpty(t, d.ID)

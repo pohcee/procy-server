@@ -10,6 +10,35 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Access requests: time-limited, approved access
+
+Administrators can require approval for the devices of a client group. People who aren't administrators then ask for
+access with a reason, someone from the approver group allows it for a set time, and access ends by itself when that time
+is over. This covers the website and the `procy` commands. Public ports are closed on those devices, and every request and
+decision is in the audit log. Tunnels between devices that administrators set up keep working.
+
+Groups without the setting work as before. See [Access requests](/docs/remote-access/access-requests/).
+
+### Recordings of browser terminals
+
+An organization can record the terminals its people open on the website and replay them later. It is off until an
+administrator turns it on: **Record when possible**, or **Required** (no recording, no terminal). The person sees that the
+session is recorded.
+
+Recordings show what was on the screen. Connections through `procy` and tunnels are encrypted to the device and can't be
+recorded. See [Recording terminal sessions](/docs/remote-access/session-recording/).
+
+### You are told when an operator gets access
+
+When a platform operator (on procy.sh, the people who run it) joins your organization, adds or removes an administrator,
+moves a device in or out, or downloads its export, your administrators get an email. Operators can't turn that off. See
+[Organizations](/docs/hosted/organizations/).
+
+### Several sign-in providers on one server
+
+A self-hosted server can offer more than one sign-in provider, for example Google, Microsoft and your own, and one
+organization can have members of each. See [Sign in with OpenID Connect](/docs/self-hosting/oidc/).
+
 ### Connections through your sign-in, by default
 
 Reaching a device no longer needs a port on the internet. `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp`,
@@ -47,13 +76,13 @@ computer allows: connect out, accept connections, be managed. See
 ### Tunnels between devices
 
 The Tunnels page now has two kinds of tunnel: **To a device**, as before, and **Between devices**. A tunnel between
-devices lets programs on one site reach a service at another, for example a modality sending studies to a PACS, through
+devices lets programs on one site reach a service at another, for example terminals in a warehouse reaching their ERP server, through
 the Procy clients on both sides. Procy servers relay this traffic encrypted and don't see its contents. Nothing opens
 on the internet, and both devices' configs must agree.
 
 Tunnels between devices are on by default with client 0.34.0 or newer, as soon as a device's config has a tunnel's
 lines. See [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) and the
-[DICOM example](/docs/remote-access/dicom-tunnel/).
+[worked example](/docs/remote-access/tcp-tunnel/).
 
 ### One `procy` program
 

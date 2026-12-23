@@ -1,0 +1,37 @@
+post:
+  tags:
+    - Login
+  summary: What the code page shows of a confirmation
+  description: >-
+    Public; with `[oidc]` enabled only, from the browser that started the sign-in (its cookie). Says, from what the
+    provider sent and never from the URL, which provider account asks to sign in as which address: the code page
+    shows it and says that entering the code lets that account sign in as the owner of the address (the mailbox is
+    what proves it). `account` is the account's sign-in name (Microsoft `preferred_username`, else its email),
+    `display_name` its name claim, `tenant` the Microsoft tenant id; any may be empty. `email` is the address the
+    code went to, empty while `needs_email` (the person types one first, `POST /oidc/confirm/email`).
+  operationId: OIDCConfirmInfoPost
+  security: []
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: The `confirm` value of the fragment
+  responses:
+    '200':
+      description: The provider account asking
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/OIDCAccountInfo.yaml
+    '410':
+      description: '`confirmation_expired`: unknown, expired, used, or another browser'
+    '404':
+      description: OIDC sign-in is not enabled

@@ -60,9 +60,9 @@ Accept connections can be on while be managed is off.
 
 ```text
 $ sudo "$(command -v procy)" status --switches
-This computer: pacs-gateway
+This computer: erp-gateway
   Connect out          off   Nobody is signed in to Procy here.
-  Accept connections   on    Device pacs-gateway on connect.procy.sh. The client is running.
+  Accept connections   on    Device erp-gateway on connect.procy.sh. The client is running.
                              Only these services: 127.0.0.1:22, 127.0.0.1:11112
   Be managed           on    Commands on, scripts off, file reception on.
 Client: rport 0.31.0 (/usr/local/bin/rport, systemd). Last update: success, 0.30.3 to 0.31.0, 2026-12-20 10:04 UTC.
@@ -106,7 +106,7 @@ On Windows:
     "on": true,
     "device": {
       "id": "",
-      "name": "pacs-gateway",
+      "name": "erp-gateway",
       "server": "https://connect.procy.sh"
     },
     "tunnel_allowed": ["127.0.0.1:22", "127.0.0.1:11112"],

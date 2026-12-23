@@ -1,0 +1,21 @@
+type: object
+description: A sign-in provider of `[oidc]`, as a login or signup page shows it. No secrets.
+properties:
+  id:
+    type: string
+    description: The provider's id (`[[oidc.providers]] id`; `google` or `oidc` for the single-provider form)
+    example: microsoft
+  type:
+    type: string
+    enum: [google, microsoft, generic]
+  button_label:
+    type: string
+    example: Sign in with Microsoft
+  login_url:
+    type: string
+    description: Where the browser goes to start a sign-in (GET /oidc/login?provider=…); in `/auth/provider` only
+    example: /api/v1/oidc/login?provider=microsoft
+  signup_url:
+    type: string
+    description: Where the browser goes to start a signup (GET /oidc/signup?provider=…); in `/signup` only
+    example: /api/v1/oidc/signup?provider=microsoft

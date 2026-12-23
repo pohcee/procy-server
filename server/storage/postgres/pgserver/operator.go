@@ -21,9 +21,12 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	pgoperatoraccess "github.com/pohcee/procy-server/server/storage/postgres/operatoraccess"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -57,6 +60,9 @@ type Operator struct {
 	newPublicPorts string
 	// publicPortsMax is [public_ports] max, the most an organization's public ports may be
 	publicPortsMax string
+	// notices are the operator access notices (migration 2330); mailReady: [smtp] is usable, so they are emailed
+	notices   pgoperatoraccess.Store
+	mailReady bool
 }
 
 var _ operator.Service = (*Operator)(nil)
@@ -73,7 +79,15 @@ func NewOperator(db *sqlx.DB, cfg *chconfig.Config) *Operator {
 		twoFAAll:         cfg.API.IsTwoFAOn(),
 		newPublicPorts:   cfg.PublicPorts.NewOrganizations,
 		publicPortsMax:   cfg.PublicPorts.Max,
+		notices:          pgoperatoraccess.Store{DB: db},
+		mailReady:        smtpReady(cfg),
 	}
+}
+
+// smtpReady reports whether cfg has a usable [smtp].
+func smtpReady(cfg *chconfig.Config) bool {
+	_, err := rmailer.ConfigFromSMTPConfig(cfg.SMTP)
+	return err == nil
 }
 
 // SetUserGuard tells g of the accounts that are created.
@@ -285,9 +299,19 @@ func (o *Operator) change(ctx context.Context, id string, fn func(tx *sqlx.Tx) e
 
 // AddAdmin implements operator.Service.
 func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, in operator.NewAdmin) (*operator.Admin, error) {
+	reason, err := operatoraccess.CheckReason(in.Reason)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", operator.ErrInvalid, err)
+	}
+	in.Reason = reason
+	// every membership, group and invitation this makes is the operator API's: the triggers write the operator
+	// access notices from the transactions' settings
+	ctx = postgres.WithOperatorAccess(ctx, by.Username, reason)
+	// a notice of this call is newer than this (with room for the database's clock)
+	since := o.now().Add(-time.Minute)
 	var status string
 	var requireOIDC bool
-	err := o.db.QueryRowxContext(ctx, "SELECT status, require_oidc FROM tenants WHERE id = $1", id).Scan(&status, &requireOIDC)
+	err = o.db.QueryRowxContext(ctx, "SELECT status, require_oidc FROM tenants WHERE id = $1", id).Scan(&status, &requireOIDC)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, operator.ErrNotFound
@@ -326,8 +350,26 @@ func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, i
 	if err != nil {
 		return nil, fmt.Errorf("admin %q added to %q, but the audit log entry failed: %w", in.Username, id, err)
 	}
-	return &operator.Admin{Organization: id, Username: in.Username, NewAccount: inv.NewAccount, Password: inv.Password,
-		PasswordExpired: inv.PasswordExpired, Pending: inv.Pending, Joined: joined, NoPassword: inv.NewAccount && inv.Password == ""}, nil
+	a := &operator.Admin{Organization: id, Username: in.Username, NewAccount: inv.NewAccount, Password: inv.Password,
+		PasswordExpired: inv.PasswordExpired, Pending: inv.Pending, Joined: joined, NoPassword: inv.NewAccount && inv.Password == ""}
+	if tenant.ID(id) != operator.SystemTenant {
+		a.AccessNotice = o.accessNotice(ctx, id, in.Username, since)
+	}
+	return a, nil
+}
+
+// accessNotice describes the operator access notice that adding or inviting username to id made (nil: none). The
+// change is made either way: a failure to read the notice back is only reported.
+func (o *Operator) accessNotice(ctx context.Context, id, username string, since time.Time) *operatoraccess.Answer {
+	n, err := o.notices.Latest(ctx, id, username, since)
+	if err != nil {
+		return &operatoraccess.Answer{Email: operatoraccess.EmailUnknown, Message: fmt.Sprintf("added; whether the "+
+			"organization's administrators are emailed could not be read: %v", err)}
+	}
+	if n == nil {
+		return nil
+	}
+	return operatoraccess.AnswerFor(n.Recipients, o.mailReady)
 }
 
 // SetRequireOIDC implements operator.Service.
@@ -354,7 +396,8 @@ func (o *Operator) RemoveAdmin(ctx context.Context, by operator.Actor, id, usern
 	case err != nil:
 		return fmt.Errorf("organization %q: %w", id, err)
 	}
-	err = postgres.InTenantID(ctx, o.db, tenant.ID(id), func(tx *sqlx.Tx) error {
+	// the member and the remaining administrators are told (operatoraccess): the trigger goes by the transaction
+	err = postgres.InTenantID(postgres.WithOperatorAccess(ctx, by.Username, ""), o.db, tenant.ID(id), func(tx *sqlx.Tx) error {
 		var member bool
 		if err := tx.GetContext(ctx, &member, "SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND username = $2)", id, username); err != nil {
 			return err

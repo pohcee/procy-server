@@ -87,6 +87,11 @@ func (al *APIListener) handleListVaultValues(w http.ResponseWriter, req *http.Re
 		al.jsonError(w, err)
 		return
 	}
+	items, err = al.vaultValuesAllowed(req.Context(), items)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
 
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(items))
 }
@@ -138,6 +143,10 @@ func (al *APIListener) handleReadVaultValue(w http.ResponseWriter, req *http.Req
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("Cannot find a vault value by the provided id: %d", id))
 		return
 	}
+	if err := al.vaultDeviceAllowed(req.Context(), curUser, storedValue.ClientID); err != nil {
+		al.jsonError(w, err)
+		return
+	}
 
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(storedValue))
 }
@@ -163,6 +172,24 @@ func (al *APIListener) handleVaultStoreValue(w http.ResponseWriter, req *http.Re
 	if err != nil {
 		al.jsonError(w, err)
 		return
+	}
+
+	if err := al.vaultDeviceAllowed(req.Context(), curUser, vaultKeyValue.ClientID); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if id != 0 {
+		existing, found, err := al.vaultManager.GetOne(req.Context(), id, curUser)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if found {
+			if err := al.vaultDeviceAllowed(req.Context(), curUser, existing.ClientID); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+		}
 	}
 
 	storedValue, err := al.vaultManager.Store(req.Context(), int64(id), &vaultKeyValue, curUser)
@@ -225,6 +252,10 @@ func (al *APIListener) handleVaultDeleteValue(w http.ResponseWriter, req *http.R
 	}
 	if !found {
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("Cannot find a vault value by the provided id: %d", id))
+		return
+	}
+	if err := al.vaultDeviceAllowed(req.Context(), curUser, storedValue.ClientID); err != nil {
+		al.jsonError(w, err)
 		return
 	}
 

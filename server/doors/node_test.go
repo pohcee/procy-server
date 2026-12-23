@@ -352,15 +352,15 @@ func TestStoredName(t *testing.T) {
 	h := newHarness(t, func(o *ServiceOptions) {
 		o.StoredClient = func(_ context.Context, id string) (string, string) {
 			reads++
-			if id == "pacs" {
-				return "pacs-gateway", "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+			if id == "erp" {
+				return "erp-gateway", "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 			}
 			return "", ""
 		}
 	})
-	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
-	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
-	assert.Equal(t, "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", h.svc.clientKeyOf(tenantCtx(), "pacs"))
+	assert.Equal(t, "erp-gateway", h.svc.clientName(tenantCtx(), "erp"))
+	assert.Equal(t, "erp-gateway", h.svc.clientName(tenantCtx(), "erp"))
+	assert.Equal(t, "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", h.svc.clientKeyOf(tenantCtx(), "erp"))
 	assert.Equal(t, "unknown", h.svc.clientName(tenantCtx(), "unknown"))
 	assert.Equal(t, "", h.svc.clientKeyOf(tenantCtx(), "unknown"))
 	assert.Equal(t, 2, reads)

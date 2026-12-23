@@ -6,13 +6,16 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/connect"
@@ -143,57 +146,68 @@ func (al *APIListener) connectError(w http.ResponseWriter, err error) {
 var errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
 
 // connectChecks checks what a connection to clientID needs besides the sign-in: the tunnels permission, no Plus
-// tunnel rules, access to the device, which isn't paused, and the transfer limit. A refusal is a *connect.Refusal;
-// another error is a failure to check.
-func (al *APIListener) connectChecks(ctx context.Context, username, clientID string) (*clientdata.Client, error) {
+// tunnel rules, access to the device (or, through an approved access request, to the service of use), which isn't
+// paused, and the transfer limit. A refusal is a *connect.Refusal; another error is a failure to check. It returns
+// when an approved access request that the access relies on ends (zero: none).
+func (al *APIListener) connectChecks(ctx context.Context, username, clientID string, use clients.Use) (*clientdata.Client, time.Time, error) {
 	ctx = api.WithUser(ctx, username)
 	u, err := al.getUserModelForAuth(ctx)
 	if err != nil {
 		if isRefusal(err) {
-			return nil, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
+			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
 		}
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
 		if isRefusal(err) {
-			return nil, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
+			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
 		}
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
-		return nil, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
+		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
 			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
 	}
 	groups, err := al.clientGroupProvider.GetAll(ctx)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	if err := al.clientService.CheckClientAccess(ctx, clientID, u, groups); err != nil {
-		if isRefusal(err) {
-			return nil, errConnectNoAccess
+	until, err := al.clientService.CheckClientAccessFor(ctx, clientID, u, groups, use)
+	if err != nil {
+		if accessrequests.IsRefusal(err) {
+			// no_access, which every procy shows with this message and doesn't try again
+			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
 		}
-		return nil, err
+		if isRefusal(err) {
+			return nil, time.Time{}, errConnectNoAccess
+		}
+		return nil, time.Time{}, err
 	}
 	client, err := al.clientService.GetByID(ctx, clientID)
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, time.Time{}, err
 	case client == nil:
-		return nil, errConnectNoAccess
+		return nil, time.Time{}, errConnectNoAccess
 	case client.IsPaused():
-		return nil, &connect.Refusal{Code: connect.CodeDevicePaused,
+		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeDevicePaused,
 			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
 	case client.RefusesPeople():
-		return nil, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
+		return nil, time.Time{}, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
 	}
 	if al.billing != nil && al.billing.Enforcer != nil {
 		if tid, err := tenant.FromContext(ctx); err == nil {
 			if err := al.billing.Enforcer.Allow(tid); err != nil {
-				return nil, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
+				return nil, time.Time{}, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
 			}
 		}
 	}
-	return client, nil
+	return client, until, nil
+}
+
+// connectUse is a connection to the target of t, for the access check.
+func connectUse(t connectTarget) clients.Use {
+	return clients.Use{Kind: clients.UseService, Host: t.req.Host, Port: t.req.Port}
 }
 
 // isRefusal: err is the API's 4xx refusal, and not a failure to check.
@@ -253,7 +267,7 @@ func (al *APIListener) handleConnectPreflight(w http.ResponseWriter, r *http.Req
 		al.jsonError(w, err)
 		return
 	}
-	client, err := al.connectChecks(r.Context(), user.Username, t.clientID)
+	client, _, err := al.connectChecks(r.Context(), user.Username, t.clientID, connectUse(t))
 	if err != nil {
 		al.connectError(w, err)
 		return
@@ -289,7 +303,7 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 	}
 	t.req.Username = b.owner.Username
 	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
-	cb := &connectBackend{al: al, rs: b, clientID: t.clientID}
+	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t)}
 	name, refusesServer := "", false
 	if c, err := al.clientService.GetByID(r.Context(), t.clientID); err == nil && c != nil {
 		name, refusesServer = c.GetName(), c.RefusesServer()
@@ -312,6 +326,9 @@ type connectBackend struct {
 	al       *APIListener
 	rs       *remoteSessionBackend
 	clientID string
+	use      clients.Use // the connection's target
+	mu       sync.Mutex
+	until    time.Time // when an approved access request ends, as of the last check; zero: none
 }
 
 func (b *connectBackend) Recheck(ctx context.Context) error {
@@ -321,8 +338,20 @@ func (b *connectBackend) Recheck(ctx context.Context) error {
 		}
 		return &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
 	}
-	_, err := b.al.connectChecks(ctx, b.rs.owner.Username, b.clientID)
+	_, until, err := b.al.connectChecks(ctx, b.rs.owner.Username, b.clientID, b.use)
+	if err == nil {
+		b.mu.Lock()
+		b.until = until
+		b.mu.Unlock()
+	}
 	return err
+}
+
+// AccessEnds implements connect.Deadliner.
+func (b *connectBackend) AccessEnds() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.until
 }
 
 func (b *connectBackend) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {

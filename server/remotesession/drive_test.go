@@ -282,13 +282,15 @@ func TestChangesAreReportedInParts(t *testing.T) {
 			p.expectOutput("{}")
 		}
 		time.Sleep(time.Minute)
-		n := 0
+		n, sizes := 0, []int{}
 		for _, part := range s.backend.reported() {
 			assert.LessOrEqual(t, len(part), 100)
 			n += len(part)
+			sizes = append(sizes, len(part))
 		}
 		assert.Equal(t, 150, n)
-		assert.LessOrEqual(t, len(s.backend.reported()), 3)
+		// a full entry as soon as there is one, the rest at the next tick: never a sliver in between
+		assert.Equal(t, []int{100, 50}, sizes)
 	})
 }
 

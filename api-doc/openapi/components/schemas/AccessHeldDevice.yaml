@@ -1,0 +1,29 @@
+type: object
+description: |-
+  A device that no longer matches a client group that needs approval, by what it reports about itself, or that signs in
+  with the credential of a device held in the group, and still needs approval under it until an administrator releases
+  it.
+properties:
+  group_id:
+    type: string
+  client_id:
+    type: string
+  client_name:
+    type: string
+    description: Empty when the device no longer exists.
+  since:
+    type: string
+    format: date-time
+    description: When the device was first seen matching the group.
+  left_at:
+    type: string
+    format: date-time
+    description: When the server found that it no longer matches.
+  via_auth:
+    type: boolean
+    description: |-
+      Held because it signs in with the credential (client authentication ID) of a device held in the group: a client
+      ID first seen after that device became a member.
+  client_auth_id:
+    type: string
+    description: The credential (client authentication ID) the device signed in with when it was held.

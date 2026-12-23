@@ -25,10 +25,10 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-const marker = "PATIENT^MARKER"
+const marker = "INVOICE-MARKER"
 
 func payloadWithMarker(n int) []byte {
-	b := bytes.Repeat([]byte("dicom-bytes "), n/12+1)[:n]
+	b := bytes.Repeat([]byte("order-lines "), n/12+1)[:n]
 	copy(b[n/2:], marker)
 	return b
 }

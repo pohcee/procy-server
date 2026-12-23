@@ -7,6 +7,7 @@ import (
 
 	chserver "github.com/pohcee/procy-server/server"
 	"github.com/pohcee/procy-server/server/chconfig"
+	pgaccessrequests "github.com/pohcee/procy-server/server/storage/postgres/accessrequests"
 	"github.com/pohcee/procy-server/server/storage/postgres/apitokens"
 	pgauditlog "github.com/pohcee/procy-server/server/storage/postgres/auditlog"
 	"github.com/pohcee/procy-server/server/storage/postgres/clientauth"
@@ -20,6 +21,7 @@ import (
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	pgportuse "github.com/pohcee/procy-server/server/storage/postgres/portuse"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
+	pgrecordings "github.com/pohcee/procy-server/server/storage/postgres/recordings"
 	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	"github.com/pohcee/procy-server/server/storage/postgres/sessions"
 	pgstoredtunnels "github.com/pohcee/procy-server/server/storage/postgres/storedtunnels"
@@ -57,7 +59,9 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		Preferences:    remoteaccess.NewPreferences(db),
 		SSHKeys:        remoteaccess.NewSSHKeys(db),
 		Drives:         remoteaccess.NewDrives(db),
+		AccessRequests: pgaccessrequests.New(db),
 	}
+	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {
 		r.Doors = pgdoors.NewStore(db, cfg.Doors.MaxPerClient)
 	}

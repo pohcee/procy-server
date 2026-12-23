@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/storage/outbox"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	pgaccessrequests "github.com/pohcee/procy-server/server/storage/postgres/accessrequests"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
@@ -200,6 +201,9 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 	opts.Repositories.PortUseWriter = device.PortUse{Outbox: ob}
 	// the organizations' public ports setting, through device_public_ports (open while it isn't granted)
 	opts.Repositories.PublicPorts = &pgpublicports.DeviceStore{DB: db, Log: log}
+	// the client groups that need approved access requests, through device_access_policies (none while it isn't
+	// granted): public ports to their devices are refused
+	opts.Repositories.AccessPolicies = &pgaccessrequests.DevicePolicies{DB: db, Log: log}
 	if cfg.Doors.Enabled {
 		// the doors, through device_entry_doors and device_door; until they are granted the store finds none and says so
 		store := pgdoors.NewDeviceStore(db, log)

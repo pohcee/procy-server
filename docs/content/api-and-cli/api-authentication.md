@@ -81,10 +81,10 @@ secrets store), give it the smallest scope that works, and set an expiry for tok
 ## Service accounts
 
 A script or CI job shouldn't use a person's token: it stops working when that person leaves, and in an organization
-that requires Google sign-in the job has no Google account to sign in with. Use a **service account** instead
+that requires single sign-on the job has no Google or Microsoft account to sign in with. Use a **service account** instead
 (servers with `[storage] backend = "postgres"`, such as hosted Procy):
 
-* It is a member whose sign-in method is **service**. It never signs in: no password, no Google, no sessions. Its
+* It is a member whose sign-in method is **service**. It never signs in: no password, no single sign-on, no sessions. Its
   login can be any name, such as `ci-rollout`; it doesn't need to be an email address.
 * Its groups decide what it may do, as for anyone else. Give it the smallest set that works.
 * An administrator creates and revokes its API tokens; the job sends one with basic authentication as
@@ -142,7 +142,7 @@ that token to get a full session token; see
 ### Session tokens for a CLI, without a password
 
 A command-line tool can get a session token the way a TV signs in (a device authorization, as in RFC 8628), with
-Google or a password, and two-factor sign-in done in the browser:
+Google, Microsoft or a password, and two-factor sign-in done in the browser:
 
 1. `POST /cli-login` (no authentication, optional `{"client_name": "laptop"}`) returns a `device_code`, a short
    `user_code` such as `ABCD-EFGH`, a `verification_uri` (the web interface's `/cli-login` page), `expires_in`
@@ -156,7 +156,7 @@ Google or a password, and two-factor sign-in done in the browser:
    the session's lifetime: 30 days by default, at most 90 days.
 
 The session is for the login that approved it, in the organization of the approving session, and signed in the same
-way (Google or password), so the organization's sign-in policy applies. It can switch organizations with
+way (the same provider, or a password), so the organization's sign-in policy applies. It can switch organizations with
 `POST /me/organization`, is listed with your other sessions, and `DELETE /logout` ends it. The page's address comes
 from `[oidc] ui_url`, else `[signup] public_url`, else `[api] base_url`, else the address the tool called.
 

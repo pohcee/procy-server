@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -33,6 +34,8 @@ type ClientMove struct {
 	// organization, the source may be suspended, and the move is also written to the system tenant's audit log.
 	// Otherwise By must be an administrator of To (the API checked From).
 	Operator bool
+	// Reason is the operator's reason (Operator only), for the emails to the source's and the target's administrators.
+	Reason string
 }
 
 // MoveActor is who moves a client.
@@ -49,6 +52,8 @@ type MovedClient struct {
 	To           tenant.ID `json:"to"`
 	// StoredTunnels is how many stored tunnels moved with the client.
 	StoredTunnels int `json:"stored_tunnels"`
+	// AccessNotice (an operator's move): whether the source organization's administrators are emailed.
+	AccessNotice *operatoraccess.Answer `json:"access_notice,omitempty"`
 }
 
 // MoveHasDoorsError is ErrMoveHasDoors with the names of the doors.

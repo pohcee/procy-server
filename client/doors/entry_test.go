@@ -53,7 +53,7 @@ func (e *entryEnv) def(sources ...string) doors.Definition {
 	if len(sources) == 0 {
 		sources = []string{"127.0.0.1"}
 	}
-	return doors.Definition{ID: "d1", Name: "pacs", Listen: e.listen, Target: e.echo.addr, Sources: sources, ExitName: "pacs-gateway"}
+	return doors.Definition{ID: "d1", Name: "erp", Listen: e.listen, Target: e.echo.addr, Sources: sources, ExitName: "erp-gateway"}
 }
 
 func (e *entryEnv) put(t *testing.T, defs ...doors.Definition) doors.PutReply {
@@ -110,7 +110,7 @@ func TestEntryCarriesBytes(t *testing.T) {
 	e := newEntryEnv(t)
 	e.start(t)
 
-	msg := bytes.Repeat([]byte("PATIENT^MARKER "), 10000)
+	msg := bytes.Repeat([]byte("INVOICE-MARKER "), 10000)
 	c, err := net.Dial("tcp", e.listen)
 	require.NoError(t, err)
 	defer c.Close()
@@ -142,7 +142,7 @@ func TestEntryUsesConfiguredKey(t *testing.T) {
 	c, err := net.Dial("tcp", e.listen)
 	require.NoError(t, err)
 	defer c.Close()
-	payload := bytes.Repeat([]byte("PATIENT^MARKER "), 64<<10/15)
+	payload := bytes.Repeat([]byte("INVOICE-MARKER "), 64<<10/15)
 	go func() { _, _ = c.Write(payload) }()
 	ch := e.conn.lastChannel(t)
 	assert.Equal(t, session.Result{OK: false, Code: session.CodeWrongKey}, ch.result(t))
@@ -161,7 +161,7 @@ func TestEntryNoDataBeforeAnswer(t *testing.T) {
 	c, err := net.Dial("tcp", e.listen)
 	require.NoError(t, err)
 	defer c.Close()
-	msg := bytes.Repeat([]byte("PATIENT^MARKER "), 64<<10/15)
+	msg := bytes.Repeat([]byte("INVOICE-MARKER "), 64<<10/15)
 	go func() {
 		_, _ = c.Write(msg)
 		_ = c.(*net.TCPConn).CloseWrite()

@@ -194,7 +194,8 @@ func TestTunnelActivityGrantIsOptional(t *testing.T) {
 	// GrantDevice gives too), still passes its check
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "port use isn't required either")
-	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions) {
+	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions,
+		postgres.AccessRequestsDeviceFunctions) {
 		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
 	}
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "nor the public ports setting, doors and their members")

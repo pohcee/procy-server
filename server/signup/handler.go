@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -21,14 +22,22 @@ const maxBody = 16 << 10
 
 // Handler serves the signup API.
 type Handler struct {
-	svc         *Service
-	respond     *api.Responder
-	currentUser func(ctx context.Context) (*users.User, error)
+	// operatorExported: nil, or tells the organization's administrators of an operator's export
+	operatorExported func(ctx context.Context, by, org, reason string) error
+	svc              *Service
+	respond          *api.Responder
+	currentUser      func(ctx context.Context) (*users.User, error)
 }
 
 // NewHandler returns the signup API handler. currentUser returns the authenticated user of a request.
 func NewHandler(svc *Service, respond *api.Responder, currentUser func(ctx context.Context) (*users.User, error)) *Handler {
 	return &Handler{svc: svc, respond: respond, currentUser: currentUser}
+}
+
+// SetOperatorExported makes an operator's export of an organization call fn (the operator, the organization and the
+// reason) before the export is handed out; an error of fn refuses it.
+func (h *Handler) SetOperatorExported(fn func(ctx context.Context, by, org, reason string) error) {
+	h.operatorExported = fn
 }
 
 // MountPublic registers the unauthenticated routes on r (below routes.AllRoutesPrefix).
@@ -191,16 +200,33 @@ func (h *Handler) own(w http.ResponseWriter, r *http.Request) (string, operator.
 func (h *Handler) exportOwn(w http.ResponseWriter, r *http.Request) {
 	org, by, ok := h.own(w, r)
 	if ok {
-		h.export(w, r, by, org)
+		h.export(w, r, by, org, nil)
 	}
 }
 
+// exportAny is an operator's export of any organization: its administrators are told first (?reason= is optional).
 func (h *Handler) exportAny(w http.ResponseWriter, r *http.Request) {
-	h.export(w, r, operator.ActorOf(r), mux.Vars(r)["id"])
+	reason, err := operatoraccess.CheckReason(r.URL.Query().Get("reason"))
+	if err != nil {
+		h.fail(w, fmt.Errorf("%w: %v", ErrInvalid, err))
+		return
+	}
+	by := operator.ActorOf(r)
+	org := mux.Vars(r)["id"]
+	h.export(w, r, by, org, func() error {
+		if h.operatorExported == nil {
+			return nil
+		}
+		if err := h.operatorExported(r.Context(), by.Username, org, reason); err != nil {
+			return fmt.Errorf("the organization's administrators could not be told, so it isn't exported: %w", err)
+		}
+		return nil
+	})
 }
 
-func (h *Handler) export(w http.ResponseWriter, r *http.Request, by operator.Actor, org string) {
-	e, err := h.svc.Export(r.Context(), by, org)
+// export hands out org's export; before (and before its audit entry), a non-nil tell must succeed.
+func (h *Handler) export(w http.ResponseWriter, r *http.Request, by operator.Actor, org string, tell func() error) {
+	e, err := h.svc.Export(r.Context(), by, org, tell)
 	if err != nil {
 		h.fail(w, err)
 		return

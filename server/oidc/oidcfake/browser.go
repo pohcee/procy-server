@@ -48,8 +48,8 @@ func (b *Browser) Callback(t testing.TB, callbackURL string) (uiURL string, frag
 	loc := b.Redirect(t, callbackURL)
 	u, err := url.Parse(loc)
 	require.NoError(t, err)
-	f, err := url.ParseQuery(u.Fragment)
-	require.NoError(t, err)
+	f, err := url.ParseQuery(u.EscapedFragment())
+	require.NoError(t, err, loc)
 	u.Fragment = ""
 	return u.String(), f
 }

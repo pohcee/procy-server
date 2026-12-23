@@ -151,14 +151,20 @@ func (s *Service) ListDeletions(ctx context.Context, state string, limit int) ([
 	return s.o.Store.ListDeletions(ctx, state, limit)
 }
 
-// Export returns the configuration of an organization without secrets, and audits who took it.
-func (s *Service) Export(ctx context.Context, by operator.Actor, org string) (*Export, error) {
+// Export returns the configuration of an organization without secrets, and audits who took it. A non-nil tell runs
+// before: when it fails, there is no export and no audit entry.
+func (s *Service) Export(ctx context.Context, by operator.Actor, org string, tell func() error) (*Export, error) {
 	if err := checkOrganization(org); err != nil {
 		return nil, err
 	}
 	e, err := s.o.Store.Export(ctx, org)
 	if err != nil {
 		return nil, err
+	}
+	if tell != nil {
+		if err := tell(); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.audit(ctx, by, AuditApplicationExport, AuditActionExport, org, nil); err != nil {
 		return nil, err

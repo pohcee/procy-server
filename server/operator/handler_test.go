@@ -18,16 +18,18 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
 type fakeService struct {
-	calls []string
-	limit *int
-	by    Actor
-	err   error
+	calls  []string
+	reason string
+	limit  *int
+	by     Actor
+	err    error
 	// the console's data (console_test.go)
 	orgs      []OrganizationDetail
 	days      []DayUsage
@@ -74,6 +76,7 @@ func (f *fakeService) SetDeviceLimit(_ context.Context, by Actor, id string, lim
 
 func (f *fakeService) AddAdmin(_ context.Context, by Actor, id string, a NewAdmin) (*Admin, error) {
 	f.calls = append(f.calls, "admin "+id+" "+a.Username)
+	f.reason = a.Reason
 	f.by = by
 	if f.admin != nil {
 		return f.admin, f.err
@@ -343,4 +346,34 @@ func TestOperatorNotifiesAddedLogins(t *testing.T) {
 	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"h@example.com"}`)
 	require.Equal(t, http.StatusCreated, code, "a failed email doesn't fail the addition: %s", out["_raw"])
 	assert.Equal(t, false, out["data"].(map[string]any)["notified"])
+}
+
+// An operator joining gives its reason to the service, is told about the notice, and has it sent at once.
+func TestOperatorJoinWakesTheNotices(t *testing.T) {
+	log := logger.NewLogger("test", logger.LogOutput{File: nil}, logger.LogLevelError)
+	svc := &fakeService{}
+	woken := 0
+	h := NewHandler(Options{Service: svc, Respond: &api.Responder{Log: log}, WakeNotices: func() { woken++ },
+		CurrentUser: func(context.Context) (*users.User, error) { return operatorUser.user, nil }})
+	r := mux.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req.WithContext(tenant.WithID(req.Context(), SystemTenant)))
+		})
+	})
+	h.Mount(r.PathPrefix(routes.AllRoutesPrefix + RoutePrefix).Subrouter())
+
+	svc.admin = &Admin{Organization: "acme", Username: "op@example.com", Joined: true,
+		AccessNotice: &operatoraccess.Answer{Email: operatoraccess.EmailQueued, Recipients: 2, Message: "emailed"}}
+	code, out := do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"op@example.com","reason":"ticket 4711"}`)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	assert.Equal(t, "ticket 4711", svc.reason)
+	assert.Equal(t, map[string]any{"email": "queued", "recipients": float64(2), "message": "emailed"}, out["data"].(map[string]any)["access_notice"])
+	assert.Equal(t, 1, woken)
+
+	svc.admin = &Admin{Organization: "acme", Username: "new@example.com", NewAccount: true}
+	code, out = do(t, r, http.MethodPost, "/operator/organizations/acme/admins", `{"username":"new@example.com"}`)
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	assert.NotContains(t, out["_raw"], "access_notice")
+	assert.Equal(t, 1, woken, "no notice, nothing to send")
 }

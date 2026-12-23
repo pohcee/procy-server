@@ -1,0 +1,14 @@
+type: object
+description: A client group whose devices need approved access requests.
+properties:
+  group_id:
+    type: string
+  approver_group:
+    type: string
+  max_minutes:
+    type: integer
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string

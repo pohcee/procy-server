@@ -30,7 +30,20 @@ type User struct {
 	Email         string
 	EmailVerified bool
 	HostedDomain  string
+
+	// Microsoft (NewMicrosoft): TenantID is the tid claim (its issuer is the template with it, unless Issuer is set),
+	// ObjectID the oid claim, EDOV the xms_edov claim as sent (nil: absent). Subject, when empty, is a pairwise value.
+	TenantID string
+	ObjectID string
+	EDOV     any
+	// Issuer, when set, is the iss claim instead of the provider's (a token of another tenant or issuer).
+	Issuer string
+	// Extra claims are added to the ID token (and override the others).
+	Extra map[string]any
 }
+
+// PersonalTenant is the tenant id of personal Microsoft accounts.
+const PersonalTenant = "9188040d-6c67-4c5b-b112-36a304b66dad"
 
 type grant struct {
 	user          User
@@ -55,7 +68,37 @@ type Server struct {
 	NonceOverride string
 	// Deny makes the authorization endpoint answer error=access_denied (the user canceled).
 	Deny bool
+	// DenyWith, when set, is the error and error_description the authorization endpoint answers instead.
+	DenyWith [2]string
+	// microsoft: the discovery document names the issuer template URL/{tenantid}/v2.0, and ID tokens carry tid
+	// and oid as Microsoft Entra ID's do
+	microsoft bool
+	// LastAuthorize is the query of the last authorization request.
+	LastAuthorize url.Values
 }
+
+// NewMicrosoft starts a fake Microsoft Entra ID (the organizations authority): use URL+"/organizations/v2.0" as the
+// issuer of the provider. Its discovery document is at that path too.
+func NewMicrosoft(t testing.TB, clientID, secret string) *Server {
+	t.Helper()
+	s := New(t, clientID, secret)
+	s.microsoft = true
+	return s
+}
+
+// Authority is the issuer to configure: the server's URL, or for Microsoft its organizations authority.
+func (s *Server) Authority() string {
+	if s.microsoft {
+		return s.URL + "/organizations/v2.0"
+	}
+	return s.URL
+}
+
+// TenantAuthority is the authority of the Microsoft tenant tid only.
+func (s *Server) TenantAuthority(tid string) string { return s.URL + "/" + tid + "/v2.0" }
+
+// TenantIssuer is the issuer of the Microsoft tenant tid.
+func (s *Server) TenantIssuer(tid string) string { return s.URL + "/" + tid + "/v2.0" }
 
 // New starts a fake provider for the client clientID with secret.
 func New(t testing.TB, clientID, secret string) *Server {
@@ -65,6 +108,9 @@ func New(t testing.TB, clientID, secret string) *Server {
 	s := &Server{ClientID: clientID, ClientSecret: secret, key: key, grants: map[string]grant{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", s.discovery)
+	mux.HandleFunc("/organizations/v2.0/.well-known/openid-configuration", s.discovery)
+	// a tenant's own authority (TenantAuthority): its discovery document names the tenant's issuer
+	mux.HandleFunc("/{tid}/v2.0/.well-known/openid-configuration", s.discovery)
 	mux.HandleFunc("/jwks", s.jwks)
 	mux.HandleFunc("/authorize", s.authorize)
 	mux.HandleFunc("/token", s.token)
@@ -88,9 +134,16 @@ func (s *Server) SecretFile(t testing.TB) string {
 	return p
 }
 
-func (s *Server) discovery(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
+	issuer := s.URL
+	if s.microsoft {
+		issuer = s.URL + "/{tenantid}/v2.0"
+		if tid := r.PathValue("tid"); tid != "" {
+			issuer = s.TenantIssuer(tid)
+		}
+	}
 	writeJSON(w, map[string]any{
-		"issuer":                                s.URL,
+		"issuer":                                issuer,
 		"authorization_endpoint":                s.URL + "/authorize",
 		"token_endpoint":                        s.URL + "/token",
 		"jwks_uri":                              s.URL + "/jwks",
@@ -115,7 +168,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	back := redirect.Query()
 	back.Set("state", q.Get("state"))
 	s.mu.Lock()
-	deny := s.Deny
+	s.LastAuthorize = q
+	deny := s.Deny || s.DenyWith[0] != ""
+	denyWith := s.DenyWith
 	if !deny {
 		code := randomString()
 		s.grants[code] = grant{user: s.next, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"),
@@ -125,6 +180,10 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if deny {
 		back.Set("error", "access_denied")
+		if denyWith[0] != "" {
+			back.Set("error", denyWith[0])
+			back.Set("error_description", denyWith[1])
+		}
 	}
 	redirect.RawQuery = back.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound) //nolint:gosec // G710: a test provider redirects where the test says
@@ -165,6 +224,33 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if g.user.HostedDomain != "" {
 		claims["hd"] = g.user.HostedDomain
+	}
+	if s.microsoft {
+		// Microsoft sends no email_verified; the issuer is the tenant's
+		delete(claims, "email_verified")
+		claims["iss"] = s.TenantIssuer(g.user.TenantID)
+		claims["tid"] = g.user.TenantID
+		claims["oid"] = g.user.ObjectID
+		claims["ver"] = "2.0"
+		if g.user.Subject == "" {
+			claims["sub"] = "pairwise-" + g.user.ObjectID
+		}
+		if g.user.EDOV != nil {
+			claims["xms_edov"] = g.user.EDOV
+		}
+		if g.user.Email == "" {
+			delete(claims, "email")
+		}
+	}
+	if g.user.Issuer != "" {
+		claims["iss"] = g.user.Issuer
+	}
+	for k, v := range g.user.Extra {
+		if v == nil {
+			delete(claims, k)
+		} else {
+			claims[k] = v
+		}
 	}
 	writeJSON(w, map[string]any{"access_token": randomString(), "token_type": "Bearer", "expires_in": 3600,
 		"id_token": s.Sign(claims)})

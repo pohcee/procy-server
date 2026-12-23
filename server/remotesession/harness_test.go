@@ -557,8 +557,14 @@ type fakeBackend struct {
 	err    error // of Prepare
 	script bool  // not signed in, so without personal keys
 
+	recorder    *fakeRecorder // given by Record
+	recordErr   error         // of Record
+	recordCalls int           // calls of Record
+
 	emu       sync.Mutex
 	authorize error
+	ends      time.Time // of an approved access request; zero: none
+	targets   []Target  // that AuthorizeTarget was asked about
 	trust     error
 	saveErr   error
 	credErr   error // of CheckCredential
@@ -707,10 +713,47 @@ func (b *fakeBackend) setAuthorize(err error) {
 	b.authorize = err
 }
 
+// timedBackend is a TargetAuthorizer: access that ends at ends.
+type timedBackend struct{ *fakeBackend }
+
+func (t timedBackend) AuthorizeTarget(ctx context.Context, id string, target Target) (time.Time, error) {
+	return t.authorizeTarget(ctx, id, target)
+}
+
+func (b *fakeBackend) authorizeTarget(_ context.Context, _ string, t Target) (time.Time, error) {
+	b.emu.Lock()
+	defer b.emu.Unlock()
+	b.targets = append(b.targets, t)
+	if b.authorize != nil {
+		return time.Time{}, b.authorize
+	}
+	if !b.ends.IsZero() && !time.Now().Before(b.ends) {
+		return time.Time{}, &Error{Code: CodeAccessRequestRequired, Message: "the approval ended"}
+	}
+	return b.ends, nil
+}
+
+func (b *fakeBackend) setEnds(t time.Time) {
+	b.emu.Lock()
+	defer b.emu.Unlock()
+	b.ends = t
+}
+
 func (b *fakeBackend) Authorize(context.Context, string) error {
 	b.emu.Lock()
 	defer b.emu.Unlock()
 	return b.authorize
+}
+
+func (b *fakeBackend) Record(_ context.Context, _ Info, cols, rows int, _ bool) (Recorder, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.recordCalls++
+	if b.recordErr != nil {
+		return nil, b.recordErr
+	}
+	b.recorder.start(cols, rows)
+	return b.recorder, nil
 }
 
 func (b *fakeBackend) Started(i Info) {

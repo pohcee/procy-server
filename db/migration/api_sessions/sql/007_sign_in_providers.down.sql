@@ -1,0 +1,17 @@
+DROP TABLE oidc_confirmations;
+ALTER TABLE oidc_tickets DROP COLUMN id_name;
+ALTER TABLE oidc_tickets DROP COLUMN id_account;
+ALTER TABLE oidc_tickets DROP COLUMN id_tenant;
+ALTER TABLE oidc_tickets DROP COLUMN id_group;
+ALTER TABLE oidc_tickets DROP COLUMN id_email;
+ALTER TABLE oidc_tickets DROP COLUMN id_subject;
+ALTER TABLE oidc_tickets DROP COLUMN id_issuer;
+ALTER TABLE oidc_tickets DROP COLUMN return_to;
+ALTER TABLE oidc_tickets DROP COLUMN session_id;
+ALTER TABLE oidc_tickets DROP COLUMN purpose;
+ALTER TABLE oidc_logins DROP COLUMN connect_session;
+ALTER TABLE oidc_logins DROP COLUMN connect_user;
+ALTER TABLE oidc_identities DROP COLUMN issuer_group;
+ALTER TABLE cli_logins DROP COLUMN auth_provider;
+ALTER TABLE oidc_tickets DROP COLUMN provider;
+ALTER TABLE oidc_logins DROP COLUMN provider;

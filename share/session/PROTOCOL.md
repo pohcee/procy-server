@@ -121,7 +121,7 @@ header `Procy-Connect: 1`.
 
 ```jsonc
 // 200
-{"data":{"version":1,"client_id":"…","client_name":"pacs-gateway","user":"jason",
+{"data":{"version":1,"client_id":"…","client_name":"erp-gateway","user":"jason",
          "encrypted":true,          // what the device record says now: connect_version >= 1 and a device_key
          "device_key":"SHA256:…",   // "" when not encrypted
          "online":true,
@@ -150,7 +150,7 @@ node with sessions refuses before it opens anything and an old node answers 404 
 // server → procy, exactly once, first
 {"type":"answer","v":1,"ok":true,
  "mode":"device",                       // "device": TLS to the device follows inside the binary frames; "server": plain bytes
- "client_id":"…","client_name":"pacs-gateway","user":"jason",
+ "client_id":"…","client_name":"erp-gateway","user":"jason",
  "device_key":"SHA256:…",               // mode device only
  "reason":"",                           // mode server: device_old | device_key_missing | no_person_key | node_old
  "half_close":true,                     // mode server only, optional: see "Half-close of a plain stream"

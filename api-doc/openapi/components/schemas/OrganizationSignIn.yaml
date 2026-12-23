@@ -7,3 +7,9 @@ properties:
   oidc_enabled:
     type: boolean
     description: OIDC sign-in (`[oidc]`) is enabled on the server
+  providers:
+    type: array
+    description: The short names of the server's sign-in providers, for texts ("Require Google or Microsoft sign-in")
+    items:
+      type: string
+    example: [Google, Microsoft]

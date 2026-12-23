@@ -91,11 +91,11 @@ properties:
     description: >-
       TOML to add to the entry device's rport.conf (a client of 0.33.0 also needs `enabled = true` under `[doors]`);
       the exit's key filled in when known, else `'SHA256:…'` with a comment to run `rport --print-device-key` on the exit device
-    example: "[[doors.entry]]\n  # tunnel CT to PACS, to the exit device pacs-gateway\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = 'SHA256:…'\n  sources = ['192.0.2.0/28']\n"
+    example: "[[doors.entry]]\n  # tunnel Warehouse to ERP, to the exit device erp-gateway\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = 'SHA256:…'\n  sources = ['192.0.2.0/28']\n"
   exit_config:
     type: string
     description: TOML to add to the exit device's rport.conf, the entry's key filled in when known
-    example: "[[doors.exit]]\n  # tunnel CT to PACS, from the entry device ct-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
+    example: "[[doors.exit]]\n  # tunnel Warehouse to ERP, from the entry device warehouse-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
   open_connections:
     type: integer
   devices:

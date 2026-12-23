@@ -52,15 +52,17 @@ func (s Store) Insert(ctx context.Context, r signup.Signup) error {
 			method = signup.MethodEmail
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO signups (id, email, domain, remote_ip, org_name, password_hash, token_hash, status, created_at, expires_at,
-			verified_at, method, mx_found)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			r.ID, r.Email, r.Domain, r.RemoteIP, r.OrgName, r.PasswordHash, r.TokenHash, r.Status, r.CreatedAt, r.ExpiresAt, r.VerifiedAt, method, r.MXFound)
+			verified_at, method, mx_found, idp_issuer, idp_subject, idp_group, idp_tenant, email_confirmed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+			r.ID, r.Email, r.Domain, r.RemoteIP, r.OrgName, r.PasswordHash, r.TokenHash, r.Status, r.CreatedAt, r.ExpiresAt, r.VerifiedAt, method, r.MXFound,
+			r.IDPIssuer, r.IDPSubject, r.IDPGroup, r.IDPTenant, r.EmailConfirmed)
 		return err
 	})
 }
 
 const signupColumns = `id, email, domain, remote_ip, org_name, password_hash, token_hash, status, created_at, expires_at,
-	verified_at, decided_at, decided_by, reason, organization_id, method, mx_found`
+	verified_at, decided_at, decided_by, reason, organization_id, method, mx_found, idp_issuer, idp_subject, idp_group, idp_tenant,
+	email_confirmed`
 
 // Get implements signup.Store.
 func (s Store) Get(ctx context.Context, id string) (*signup.Signup, error) {

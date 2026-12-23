@@ -25,7 +25,7 @@ import (
 	"github.com/pohcee/procy-server/share/session"
 )
 
-const marker = "PATIENT^MARKER"
+const marker = "INVOICE-MARKER"
 
 // wsConn is the binary frames of /ws/connect as a connection: {"type":"eof"} ends a direction.
 type wsConn struct {

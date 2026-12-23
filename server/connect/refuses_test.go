@@ -10,7 +10,7 @@ import (
 	chshare "github.com/pohcee/procy-server/share"
 )
 
-const serverRefusedMsg = "pacs-gateway doesn't accept connections made by the Procy server (its [connections] accept_from_server setting)."
+const serverRefusedMsg = "erp-gateway doesn't accept connections made by the Procy server (its [connections] accept_from_server setting)."
 
 // An updated device that refuses only the server: procy's connection works, encrypted to the device.
 func TestRefusesServerConnectDeviceMode(t *testing.T) {
@@ -64,7 +64,7 @@ func TestRefusesPeopleConnectAnswer(t *testing.T) {
 	a := readJSON(t, serve(t, b, testRequest(false), Options{}))
 	assert.Equal(t, false, a["ok"])
 	assert.Equal(t, "device_refuses", a["code"])
-	assert.Equal(t, "pacs-gateway doesn't accept connections from people's procy (its [connections] accept_people setting).",
+	assert.Equal(t, "erp-gateway doesn't accept connections from people's procy (its [connections] accept_people setting).",
 		a["message"])
 	assert.Equal(t, 0, b.streamCalls())
 }

@@ -160,7 +160,7 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 	require.NoError(t, err)
 	c1.DeviceKey = "SHA256:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
 
-	in := newDoorInput("CT to PACS", "c1", "c2")
+	in := newDoorInput("Warehouse to ERP", "c1", "c2")
 	in["listen"] = "[0:0:0:0:0:0:0:1]:11112"
 	d := a.create("root", in)
 	assert.NotEmpty(t, d.ID)
@@ -195,13 +195,13 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 	assert.Equal(t, 3, got.Today.Denied)
 	assert.Equal(t, 1, got.Today.Failed)
 	assert.Equal(t, int64(150), got.Today.Bytes)
-	assert.Equal(t, []string{"CT to PACS"}, doorNames(a.list("root", "")))
+	assert.Equal(t, []string{"Warehouse to ERP"}, doorNames(a.list("root", "")))
 
-	change := newDoorInput("CT to PACS, renamed", "c1", "c2")
+	change := newDoorInput("Warehouse to ERP, renamed", "c1", "c2")
 	change["enabled"] = false
 	var changed doorAnswer
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/doors/"+d.ID, change), &changed))
-	assert.Equal(t, "CT to PACS, renamed", changed.Name)
+	assert.Equal(t, "Warehouse to ERP, renamed", changed.Name)
 	assert.False(t, changed.Enabled)
 	assert.Equal(t, "192.0.2.20:11112", changed.Listen)
 	assert.Equal(t, d.CreatedAt.Unix(), changed.CreatedAt.Unix())
@@ -236,12 +236,12 @@ func TestDoorsAPICreateReadChangeDelete(t *testing.T) {
 		case auditlog.ActionCreate:
 			assert.Nil(t, values.Old)
 			require.NotNil(t, values.New)
-			assert.Equal(t, "CT to PACS", values.New.Name)
+			assert.Equal(t, "Warehouse to ERP", values.New.Name)
 		case auditlog.ActionUpdate:
 			require.NotNil(t, values.Old)
 			require.NotNil(t, values.New)
-			assert.Equal(t, "CT to PACS", values.Old.Name)
-			assert.Equal(t, "CT to PACS, renamed", values.New.Name)
+			assert.Equal(t, "Warehouse to ERP", values.Old.Name)
+			assert.Equal(t, "Warehouse to ERP, renamed", values.New.Name)
 		case auditlog.ActionDelete:
 			require.NotNil(t, values.Old)
 			assert.Nil(t, values.New)
@@ -333,7 +333,7 @@ func TestDoorsAPIDoesNotWaitForTheEntry(t *testing.T) {
 		var res struct {
 			Data doorAnswer `json:"data"`
 		}
-		code, body := a.do("root", http.MethodPost, "/doors", newDoorInput("CT to PACS", "c1", "c2"))
+		code, body := a.do("root", http.MethodPost, "/doors", newDoorInput("Warehouse to ERP", "c1", "c2"))
 		if code == http.StatusCreated {
 			_ = json.Unmarshal([]byte(body), &res)
 		} else {

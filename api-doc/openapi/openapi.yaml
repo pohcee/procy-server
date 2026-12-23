@@ -33,6 +33,8 @@ tags:
     description: For more details https://procy.sh/docs/automation/command-execution/
   - name: Users
     description: For more details https://procy.sh/docs/hosted/users/
+  - name: Recordings
+    description: For more details https://procy.sh/docs/remote-access/session-recording/
   - name: Usage
     description: >-
       Usage metering (Postgres servers with `[metering] enabled` only): what an organization used per hour, day or
@@ -53,6 +55,10 @@ tags:
       device). The API, rport.conf and rportd.conf call such a tunnel a door. They are on unless rportd.conf has
       `[doors] enabled = false`. Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
       machine to the entry device, and from the exit device to the target, are not encrypted by Procy.
+  - name: Access Requests
+    description: >-
+      Client groups whose devices people who aren't administrators use only while an approver has approved their
+      request, for a set time. For more details https://procy.sh/docs/remote-access/access-requests/
   - name: Operator
     description: >-
       Platform operator API (Postgres servers only): manage the organizations of the server. Available to
@@ -78,6 +84,14 @@ paths:
     $ref: paths/oidc_token.yaml
   /oidc/signup:
     $ref: paths/oidc_signup.yaml
+  /oidc/admin-consent:
+    $ref: paths/oidc_admin-consent.yaml
+  /oidc/confirm:
+    $ref: paths/oidc_confirm.yaml
+  /oidc/confirm/email:
+    $ref: paths/oidc_confirm_email.yaml
+  /oidc/confirm/info:
+    $ref: paths/oidc_confirm_info.yaml
   /cli-login:
     $ref: paths/cli-login.yaml
   /cli-login/token:
@@ -104,6 +118,14 @@ paths:
     $ref: paths/me_token.yaml
   /me/sign-in:
     $ref: paths/me_sign-in.yaml
+  /me/oidc-identities:
+    $ref: paths/me_oidc-identities.yaml
+  /me/oidc-connect:
+    $ref: paths/me_oidc-connect.yaml
+  /me/oidc-connect/pending:
+    $ref: paths/me_oidc-connect_pending.yaml
+  /me/oidc-connect/finish:
+    $ref: paths/me_oidc-connect_finish.yaml
   /me/organizations:
     $ref: paths/me_organizations.yaml
   /me/organization:
@@ -116,6 +138,20 @@ paths:
     $ref: paths/organization_public-ports.yaml
   /organization/public-ports/impact:
     $ref: paths/organization_public-ports_impact.yaml
+  /recordings/settings:
+    $ref: paths/recordings_settings.yaml
+  /recordings:
+    $ref: paths/recordings.yaml
+  /recordings/{recording_id}:
+    $ref: paths/recordings_{recording_id}.yaml
+  /recordings/{recording_id}/events:
+    $ref: paths/recordings_{recording_id}_events.yaml
+  /recordings/{recording_id}/index:
+    $ref: paths/recordings_{recording_id}_index.yaml
+  /recordings/unrecorded:
+    $ref: paths/recordings_unrecorded.yaml
+  /recordings/unrecorded/end:
+    $ref: paths/recordings_unrecorded_end.yaml
   /me/ssh-keys:
     $ref: paths/me_ssh-keys.yaml
   /me/ssh-keys/{ssh_key_id}:
@@ -126,6 +162,8 @@ paths:
     $ref: paths/users_{user_id}_ssh-keys_{ssh_key_id}.yaml
   /users/{user_id}/oidc-identity:
     $ref: paths/users_{user_id}_oidc-identity.yaml
+  /users/{user_id}/oidc-identities:
+    $ref: paths/users_{user_id}_oidc-identities.yaml
   /users/{user_id}/tokens:
     $ref: paths/users_{user_id}_tokens.yaml
   /users/{user_id}/tokens/{prefix}:
@@ -332,6 +370,28 @@ paths:
     $ref: paths/client-groups.yaml
   /client-groups/{group_id}:
     $ref: paths/client-groups_{group_id}.yaml
+  /access-requests:
+    $ref: paths/access-requests.yaml
+  /access-requests/devices:
+    $ref: paths/access-requests_devices.yaml
+  /access-requests/doors:
+    $ref: paths/access-requests_doors.yaml
+  /access-requests/held:
+    $ref: paths/access-requests_held.yaml
+  /access-requests/held/{group_id}/{client_id}/release:
+    $ref: paths/access-requests_held_{group_id}_{client_id}_release.yaml
+  /access-requests/policies:
+    $ref: paths/access-requests_policies.yaml
+  /access-requests/policies/{group_id}:
+    $ref: paths/access-requests_policies_{group_id}.yaml
+  /access-requests/{access_request_id}:
+    $ref: paths/access-requests_{access_request_id}.yaml
+  /access-requests/{access_request_id}/approve:
+    $ref: paths/access-requests_{access_request_id}_approve.yaml
+  /access-requests/{access_request_id}/deny:
+    $ref: paths/access-requests_{access_request_id}_deny.yaml
+  /access-requests/{access_request_id}/end:
+    $ref: paths/access-requests_{access_request_id}_end.yaml
   /client-tags:
     $ref: paths/client-tags.yaml
   /users:

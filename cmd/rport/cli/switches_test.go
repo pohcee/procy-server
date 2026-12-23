@@ -71,7 +71,7 @@ func TestPrintSwitchesAsRead(t *testing.T) {
   server = "https://u:SECRET@connect.example.com/path"
   auth = "id:SECRET"
   id = "abc"
-  name = "pacs-gateway"
+  name = "erp-gateway"
   tunnel_allowed = ['127.0.0.1:22', '127.0.0.1:11112']
 [remote-commands]
   enabled = false

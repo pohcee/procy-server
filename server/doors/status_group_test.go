@@ -129,7 +129,7 @@ func TestGroupDown(t *testing.T) {
 func TestSingleDoorStatusUnchanged(t *testing.T) {
 	entry, exit := views()
 	d := statusDoor()
-	s := ComputeDoorStatus(d, DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening, Open: 2}})
+	s := ComputeDoorStatus(d, DoorViews{"warehouse": entry, "erp": exit}, map[string]EntryReply{"warehouse": {Reply: listening, Open: 2}})
 	devices := s.Devices
 	s.Devices = nil
 	assert.Equal(t, ComputeStatus(d, entry, exit, listening, 2), s)
@@ -178,11 +178,11 @@ func TestEntryKeysAfterAnExitWasRemoved(t *testing.T) {
 	entry, exit := views()
 	entry.DoorsVersion = sharedoors.VersionFailover
 	entry.Config.Entry[1].ExitKey, entry.Config.Entry[1].ExitKeys = otherKey, []string{exitKey}
-	s := ComputeDoorStatus(statusDoor(), DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening}})
+	s := ComputeDoorStatus(statusDoor(), DoorViews{"warehouse": entry, "erp": exit}, map[string]EntryReply{"warehouse": {Reply: listening}})
 	assert.Equal(t, StatusListening, s.Status, s.Detail)
 
 	entry.DoorsVersion = sharedoors.Version
-	s = ComputeDoorStatus(statusDoor(), DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening}})
+	s = ComputeDoorStatus(statusDoor(), DoorViews{"warehouse": entry, "erp": exit}, map[string]EntryReply{"warehouse": {Reply: listening}})
 	assert.Equal(t, StatusEntryNotConfigured, s.Status)
 	assert.Contains(t, s.Detail, "exit_key")
 

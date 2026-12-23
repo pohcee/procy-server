@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	doorMarker = "PATIENT^MARKER"
+	doorMarker = "INVOICE-MARKER"
 	doorsOn    = "" // doors are on by default
 	doorsOff   = "\n[doors]\n  enabled = false\n"
 	doorEntry  = "door-entry"
@@ -152,7 +152,7 @@ func (s *doorSite) eventually(what string, within time.Duration, ok func() bool)
 }
 
 func (s *doorSite) input(enabled bool) map[string]any {
-	return map[string]any{"name": "ct to pacs", "entry_client_id": doorEntry, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
+	return map[string]any{"name": "warehouse to erp", "entry_client_id": doorEntry, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
 		"exit_client_id": doorExit, "target": s.target.Addr().String(), "enabled": enabled}
 }
 
@@ -247,7 +247,7 @@ func send(t *testing.T, from, to *net.TCPConn, b []byte) {
 }
 
 func markedPayload(n int) []byte {
-	b := bytes.Repeat([]byte("dicom "), n/6+1)[:n]
+	b := bytes.Repeat([]byte("order "), n/6+1)[:n]
 	for i := 0; i+len(doorMarker) < n; i += 32 << 10 {
 		copy(b[i:], doorMarker)
 	}
@@ -282,7 +282,7 @@ func (s *doorSite) noMarker(names ...string) {
 		require.NoError(s.t, err)
 		assert.NotEmpty(s.t, b, n)
 		assert.NotContains(s.t, string(b), doorMarker, n)
-		assert.NotContains(s.t, string(b), "dicom dicom", n)
+		assert.NotContains(s.t, string(b), "order order", n)
 	}
 }
 
@@ -498,7 +498,7 @@ func TestMoveRefusedByDoors(t *testing.T) {
 		addMovableClient(t, d, "a", id, nil)
 	}
 	tok, op := h.loginTo(t, "alice", "a"), h.login(t, "op")
-	code, out := h.do(t, http.MethodPost, "/doors", tok, map[string]any{"name": "ct to pacs", "entry_client_id": "mv01",
+	code, out := h.do(t, http.MethodPost, "/doors", tok, map[string]any{"name": "warehouse to erp", "entry_client_id": "mv01",
 		"listen": "192.0.2.20:11112", "sources": []string{"192.0.2.0/24"}, "exit_client_id": "mv02", "target": "127.0.0.1:11112"})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	id := out["data"].(map[string]any)["id"].(string)
@@ -508,7 +508,7 @@ func TestMoveRefusedByDoors(t *testing.T) {
 			code, out = h.do(t, http.MethodPost, path+client+"/move", token, map[string]string{"organization": "b"})
 			assert.Equal(t, http.StatusConflict, code, out["_raw"])
 			assert.Contains(t, out["_raw"], "device_has_doors")
-			assert.Contains(t, errorTitle(out), "ct to pacs")
+			assert.Contains(t, errorTitle(out), "warehouse to erp")
 		}
 	}
 	assert.Empty(t, moveAudits(t, d, "a"))

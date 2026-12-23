@@ -33,8 +33,18 @@ func TestSQLiteStore(t *testing.T) {
 		logins = append(logins, u)
 	})
 
+	oidcfake.ReleasedPinsContract(context.Background(), t, s, func(_ *testing.T, u string) {
+		mu.Lock()
+		defer mu.Unlock()
+		logins = append(logins, u)
+	}, func(t *testing.T, issuer, subject, username string) {
+		_, err := db.Exec(`INSERT INTO oidc_identities (issuer, subject, username, email, linked_at, last_login_at)
+			VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`, issuer, subject, username, username)
+		require.NoError(t, err)
+	})
+
 	// two logins differing only in case are ambiguous
 	logins = append(logins, "Eve@example.com", "eve@example.com")
-	_, err = s.Resolve(context.Background(), oidc.Identity{Issuer: "i", Subject: "eve", Email: "eve@example.com", EmailVerified: true, Linkable: true})
+	_, err = s.Resolve(context.Background(), oidc.Identity{Issuer: "i", Subject: "eve", Email: "eve@example.com", EmailVerified: true, Linkable: true}, true, nil)
 	assert.ErrorIs(t, err, oidc.ErrAmbiguous)
 }

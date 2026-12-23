@@ -1,0 +1,56 @@
+post:
+  tags:
+    - Login
+  summary: Finish a sign-in with the code emailed to confirm the address
+  description: >-
+    Public; with `[oidc]` and `[smtp]` enabled only. When the provider doesn't vouch for the account's email (a
+    Microsoft guest or an account without `xms_edov`, or a generic provider without `email_verified`),
+    `GET /oidc/callback` emails a six-digit code and redirects to the web UI with
+    `#confirm=<token>&provider=…&email=…` (or `&needs_email=1` when the provider sent no address: then
+    `POST /oidc/confirm/email` comes first), plus `&organization_name=…` during a signup. The code must be entered in
+    the same browser (a cookie binds it). Codes are kept hashed, last 10 minutes and allow 5 attempts; at most 5
+    codes an hour per address and per provider identity and 20 per IP address (an IPv6 address by its /64), counted
+    with each new code in one step under a database lock. The cookie is `procy_oidc_confirm` (over https
+    `__Host-procy_oidc_confirm`), kept per browser so a second confirmation doesn't break the first; a request with
+    two of them is refused. A valid token from another browser gets 410 too, but isn't counted for the IP ban. The page shows the account asking from `POST /oidc/confirm/info`, and the
+    email names it with the time, IP address and browser of the request. The answer is the same whether or not
+    an account with the address exists. On success the sign-in (or signup) carries on as if the provider had vouched
+    for the address, and the answer names where the browser goes next. Google's rule is unchanged: Google sign-ins
+    never get a code.
+  operationId: OIDCConfirmPost
+  security: []
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [token, code]
+          properties:
+            token:
+              type: string
+              description: The `confirm` value of the fragment
+            code:
+              type: string
+              description: The emailed code
+  responses:
+    '200':
+      description: The address is confirmed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  location:
+                    type: string
+                    description: >-
+                      Where the browser goes next: the web UI with a sign-in code (`#code=…`), a signup result or an
+                      error, as at the end of `GET /oidc/callback`
+    '400':
+      description: '`invalid_code`: wrong code; the message says how many attempts are left'
+    '410':
+      description: '`confirmation_expired`: expired, used up, from another browser, or the provider was removed'
+    '404':
+      description: OIDC sign-in is not enabled

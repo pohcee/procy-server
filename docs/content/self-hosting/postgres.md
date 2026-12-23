@@ -9,7 +9,7 @@ aliases:
 
 Keep a self-hosted server's data in Postgres instead of SQLite, and run several servers (*nodes*) on one shared
 database. This is what [procy.sh](https://procy.sh) runs on. You need it for
-[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [Google-only sign-in
+[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [single sign-on
 policies](/docs/self-hosting/oidc/), [usage and billing](/docs/self-hosting/payment-provider/) and clustering. A
 single server for one team doesn't need any of it: without a `[storage]` section the server keeps using its SQLite
 files.
@@ -145,6 +145,28 @@ REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entr
 ```
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
+
+[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's rights on
+`device_access_policies(text)` and `device_access_gating(text, text, text[])`, which the same `rportd migrate` command
+grants: device processes read through them which devices need approval, to refuse public ports to them, and record which
+client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
+requests on.
+
+### Going back to a release before access requests
+
+Turn access requests off for every client group first: an earlier release doesn't check them. Then, as with the other
+device functions, take away the device role's right on the new function before the first node goes back, putting the name
+of your device role in place of `procy_device`:
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM procy_device;
+REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM procy_device;
+```
+
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start the new release.
+
+On SQLite, an earlier release doesn't start on a database that this one has changed. Restore the data directory from a
+backup made before the upgrade.
 
 ### Going back from 0.34 to 0.33
 
@@ -446,7 +468,7 @@ These need Postgres and have their own pages:
   organizations, device limits and self-service signup.
 * [Usage, plans and payments](/docs/self-hosting/payment-provider/): metering, billing plans, transfer limits and
   Stripe.
-* [Sign in with Google](/docs/self-hosting/oidc/): required for platform operators.
+* [Sign in with Google or Microsoft](/docs/self-hosting/oidc/): required for platform operators.
 
 ## Developing
 

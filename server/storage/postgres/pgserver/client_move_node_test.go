@@ -345,7 +345,11 @@ func TestNodeOperatorMoveClient(t *testing.T) {
 		rows := moveAudits(t, d, tid)
 		require.Len(t, rows, 1, tid)
 		assert.Equal(t, "op", rows[0].Username)
-		assert.JSONEq(t, `{"from": "a", "to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`, rows[0].Request)
+		want := `{"from": "a", "to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`
+		if tid == "x" { // the target isn't told which organization it came from
+			want = `{"to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`
+		}
+		assert.JSONEq(t, want, rows[0].Request, tid)
 	}
 }
 
@@ -376,9 +380,12 @@ func TestNodeMoveConnectedClientReconnectsIntoTarget(t *testing.T) {
 	// within a session renewal (20 s) and the client's reconnect
 	require.Eventually(t, func() bool { return clientState(t, a, tokB) == "connected" }, 60*time.Second, 200*time.Millisecond,
 		"the device reconnected into b")
-	var sessions []string
-	require.NoError(t, d.Owner.Select(&sessions, "SELECT tenant_id FROM client_sessions WHERE client_id = $1 AND lease_until > now()", peerClientID))
-	assert.Equal(t, []string{"b"}, sessions)
+	// the device is stored as connected just before its session is registered
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var sessions []string
+		assert.NoError(c, d.Owner.Select(&sessions, "SELECT tenant_id FROM client_sessions WHERE client_id = $1 AND lease_until > now()", peerClientID))
+		assert.Equal(c, []string{"b"}, sessions)
+	}, 10*time.Second, 50*time.Millisecond)
 	c, s, _, _ := clientRows(t, d, "a", peerClientID, peerAuthID)
 	assert.Equal(t, [2]int{0, 0}, [2]int{c, s}, "the old connection's close didn't store it in a again")
 	assert.Equal(t, "", clientState(t, a, tokA))
@@ -455,7 +462,7 @@ func TestMoveWaitsForANewDoor(t *testing.T) {
 		}
 		_, err = tx.Exec(`INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, exit_client_id, target,
 				created_at, created_by, updated_at, updated_by)
-			VALUES ('a', 'd1', 'to pacs', 'mv03', '192.0.2.20:11112', 'mv02', '127.0.0.1:11112', now(), 'alice', now(), 'alice')`)
+			VALUES ('a', 'd1', 'to erp', 'mv03', '192.0.2.20:11112', 'mv02', '127.0.0.1:11112', now(), 'alice', now(), 'alice')`)
 		return err
 	})
 	assert.ErrorIs(t, <-moved, chserver.ErrMoveHasDoors)

@@ -57,6 +57,7 @@ type flow struct {
 	turn       func()               // gives back the turn at the server, nil without one
 	waitUntil  time.Time            // for turns
 	reserved   *failure             // the next connection, or the current one, if it may fail
+	recordNote string               // why a session that was to be recorded isn't
 }
 
 func (t Target) String() string { return net.JoinHostPort(t.Host, strconv.Itoa(t.Port)) }
@@ -609,17 +610,17 @@ func errKeyChangedAgain() *Error {
 
 // acceptHostKey asks the person whether to go on with a changed key.
 func (f *flow) acceptHostKey(changed *hostKeyChanged) error {
-	what := "host key"
-	if f.open.Kind == KindRDP {
-		what = "certificate"
-	}
+	what := f.hostKeyWord()
 	question := hostKeyChangedFrame{
 		Type: "host_key_changed", OldFingerprint: changed.old, NewFingerprint: changed.new, CanAccept: f.plan.CanAcceptHostKey,
 	}
 	if !f.plan.CanAcceptHostKey {
 		f.k.send(question)
-		return &Error{CodeHostKeyRejected, "The " + what + " of " + f.target.String() +
-			" has changed, and you don't have the permission to accept a new one."}
+		msg := "The " + what + " of " + f.target.String() + " has changed, and you don't have the permission to accept a new one."
+		if f.plan.NoNewHostKey != "" {
+			msg += " " + f.plan.NoNewHostKey
+		}
+		return &Error{CodeHostKeyRejected, msg}
 	}
 	reply, err := f.k.ask(question, "accept_host_key", nil)
 	switch {
@@ -632,6 +633,14 @@ func (f *flow) acceptHostKey(changed *hostKeyChanged) error {
 	}
 	f.accepted, f.replaces, f.algorithm = changed.new, changed.old, changed.algorithm
 	return nil
+}
+
+// hostKeyWord is what the server of the session proves its identity with.
+func (f *flow) hostKeyWord() string {
+	if f.open.Kind == KindRDP {
+		return "certificate"
+	}
+	return "host key"
 }
 
 // ErrOtherHostKey is returned by Backend.TrustHost.
@@ -657,6 +666,9 @@ func (f *flow) checkHostKey(ctx context.Context, key HostKey) error {
 		case known != "" && (f.accepted == "" || known != f.replaces):
 			// Also if a key was accepted: it was to replace another one than this.
 			return &hostKeyChanged{algorithm: key.Algorithm, old: known, new: fingerprint}
+		case known == "" && f.plan.NoNewHostKey != "":
+			return &Error{CodeHostKeyRejected, "The " + f.hostKeyWord() + " of " + f.target.String() +
+				" isn't known yet, and you may not trust a new one. " + f.plan.NoNewHostKey}
 		}
 		if err = f.b.TrustHost(ctx, f.open.ClientID, f.target, key, known); !errors.Is(err, ErrOtherHostKey) {
 			return err
@@ -785,6 +797,13 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 		s, err = f.shell(client, si)
 	}
 	a.hand(s)
+	if made := s; made != nil && made.recorder != nil {
+		defer func() {
+			if s == nil { // it won't run
+				made.recorder.Close(ReasonNotStarted)
+			}
+		}()
+	}
 	inTime := a.dog.stop()
 	switch {
 	case a.hasCrashed() != nil:
@@ -800,6 +819,8 @@ func (f *flow) connect(o *offer) (s *session, answered bool, err error) {
 			err = &Error{CodeSignInFailed, "Signed in as " + si.Username + ", but the SSH server at " + a.target +
 				" doesn't offer its files (SFTP)."}
 		}
+	case errors.As(err, new(*Error)):
+		s = nil
 	case err != nil:
 		f.m.log.Infof("client %q: opening a shell at %s: %v", f.open.ClientID, a.target, err)
 		s, err = nil, &Error{CodeSignInFailed, "Signed in as " + si.Username + ", but the SSH server at " + a.target +
@@ -848,7 +869,13 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 	if s.stdin, err = shell.StdinPipe(); err != nil {
 		return nil, err
 	}
+	if err = f.record(s, at); err != nil {
+		return nil, err
+	}
 	if err = shell.Shell(); err != nil {
+		if s.recorder != nil {
+			s.recorder.Close(ReasonNotStarted)
+		}
 		return nil, err
 	}
 	if command := strings.TrimSpace(si.FirstCommand); command != "" {
@@ -856,4 +883,36 @@ func (f *flow) shell(client *ssh.Client, si SignIn) (*session, error) {
 		signal(s.inReady)
 	}
 	return s, nil
+}
+
+// ReasonNotStarted closes the recording of a shell that didn't start.
+const ReasonNotStarted = "not_started"
+
+// record starts the recording of a terminal whose plan asks for one, before its first output. One that is required and
+// can't start stops the session; another one only adds to the notice.
+func (f *flow) record(s *session, at size) error {
+	mode := f.plan.Record
+	if mode != RecordOn && mode != RecordRequired {
+		return nil
+	}
+	required := mode == RecordRequired
+	rec, err := f.b.Record(f.m.ctxFor(f.b), s.info, at.cols, at.rows, required)
+	if err != nil {
+		var known *Error
+		if !errors.As(err, &known) {
+			f.m.log.Errorf("client %q: starting a recording: %v", f.open.ClientID, err)
+			known = &Error{CodeRecordingUnavailable, "The session can't be recorded now. Try again later."}
+		}
+		if required {
+			if known.Code != CodeRecordingUnavailable {
+				known = &Error{CodeRecordingUnavailable, known.Message}
+			}
+			return known
+		}
+		f.recordNote = "This session is not recorded: " + known.Message
+		return nil
+	}
+	s.recorder, s.recordRequired = rec, required
+	s.recording.Store(true)
+	return nil
 }
