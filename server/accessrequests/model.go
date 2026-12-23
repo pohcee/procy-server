@@ -79,7 +79,10 @@ type Policy struct {
 	// RecordedTerminalOnly: approvals for the group's devices are of recorded terminals only (KindRecordedTerminal).
 	RecordedTerminalOnly bool      `json:"recorded_terminal_only" db:"recorded_terminal_only"`
 	UpdatedAt            time.Time `json:"updated_at" db:"updated_at"`
-	UpdatedBy            string    `json:"updated_by" db:"updated_by"`
+	// KeepRecorded (Store.SetPolicy): RecordedTerminalOnly wasn't given (a client of release 1), so a stored policy
+	// keeps its value, and a new one is off. The store decides it in its upsert and returns the value in effect.
+	KeepRecorded bool   `json:"-" db:"-"`
+	UpdatedBy    string `json:"updated_by" db:"updated_by"`
 }
 
 // Validate checks p and fills in the default maximum.

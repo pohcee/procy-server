@@ -59,18 +59,26 @@ func (s *Store) SetPolicy(ctx context.Context, p ar.Policy) (ar.Policy, error) {
 	if err := p.Validate(); err != nil {
 		return ar.Policy{}, err
 	}
+	if p.KeepRecorded {
+		p.RecordedTerminalOnly = false // a new policy
+	}
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.GetContext(ctx, &p.UpdatedAt, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group,
+		// KeepRecorded: a stored policy keeps its value, decided in the one statement
+		return tx.QueryRowxContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group,
 			max_minutes, recorded_terminal_only, updated_at, updated_by)
 			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $6, `+now+`, $5)
 			ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
-			max_minutes = excluded.max_minutes, recorded_terminal_only = excluded.recorded_terminal_only,
+			max_minutes = excluded.max_minutes,
+			recorded_terminal_only = CASE WHEN $7 THEN access_request_policies.recorded_terminal_only
+			                              ELSE excluded.recorded_terminal_only END,
 			updated_at = excluded.updated_at, updated_by = excluded.updated_by
-			RETURNING updated_at`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedBy, p.RecordedTerminalOnly)
+			RETURNING updated_at, recorded_terminal_only`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedBy,
+			p.RecordedTerminalOnly, p.KeepRecorded).Scan(&p.UpdatedAt, &p.RecordedTerminalOnly)
 	})
 	if err != nil {
 		return ar.Policy{}, wrap(err)
 	}
+	p.KeepRecorded = false
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	return p, nil
 }

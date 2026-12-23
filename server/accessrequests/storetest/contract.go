@@ -751,6 +751,21 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 		policies, err = s.Policies(a)
 		require.NoError(t, err)
 		assert.False(t, policies[0].RecordedTerminalOnly, "turned off again")
+
+		// a client of release 1 sends no recorded_terminal_only: the stored value stays (M1)
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
+		require.NoError(t, err)
+		p, err = s.SetPolicy(a, ar.Policy{GroupID: "site", ApproverGroup: "approvers", MaxMinutes: 90, KeepRecorded: true, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		assert.True(t, p.RecordedTerminalOnly, "the value in effect")
+		assert.Equal(t, 90, p.MaxMinutes)
+		policies, err = s.Policies(a)
+		require.NoError(t, err)
+		assert.True(t, policies[0].RecordedTerminalOnly, "kept")
+		assert.Equal(t, "approvers", policies[0].ApproverGroup)
+		p, err = s.SetPolicy(a, ar.Policy{GroupID: "lab", RecordedTerminalOnly: true, KeepRecorded: true, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		assert.False(t, p.RecordedTerminalOnly, "a new policy: off")
 	})
 
 	t.Run("ReleaseOneLetsNothingThrough", func(t *testing.T) {

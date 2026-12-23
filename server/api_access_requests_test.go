@@ -885,3 +885,37 @@ func TestAccessRequestsCapability(t *testing.T) {
 	f.al.accessRequests = nil
 	assert.False(t, f.al.statusCapabilities().AccessRequests)
 }
+
+// A UI or API client of 0.35 sends a policy without recorded_terminal_only: the stored value stays, and the answer
+// and the audit log show the value in effect (M1).
+func TestAPolicyOfAnOlderClientKeepsRecordedTerminalsOnly(t *testing.T) {
+	f := newAccessFixture(t)
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site",
+		`{"approver_group":"site-approvers","max_minutes":120,"recorded_terminal_only":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"site-approvers","max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out struct {
+		Data struct {
+			Policy accessrequests.Policy `json:"policy"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	assert.True(t, out.Data.Policy.RecordedTerminalOnly, "the answer: the value in effect")
+	assert.Equal(t, 60, out.Data.Policy.MaxMinutes)
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	assert.Contains(t, w.Body.String(), `"recorded_terminal_only":true`, "kept")
+	var audited bool
+	for _, e := range f.audit.entries {
+		if e.ID == "policy:site" {
+			audited = strings.Contains(e.Request, `"recorded_terminal_only":true`)
+		}
+	}
+	assert.True(t, audited, "the audit log: the value in effect")
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60,"recorded_terminal_only":false}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	assert.Contains(t, w.Body.String(), `"recorded_terminal_only":false`, "turned off when given")
+}

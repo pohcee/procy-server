@@ -488,9 +488,10 @@ type closedPublicTunnel struct {
 }
 
 type accessPolicyInput struct {
-	ApproverGroup        string `json:"approver_group"`
-	MaxMinutes           int    `json:"max_minutes"`
-	RecordedTerminalOnly bool   `json:"recorded_terminal_only"`
+	ApproverGroup string `json:"approver_group"`
+	MaxMinutes    int    `json:"max_minutes"`
+	// RecordedTerminalOnly left out (a client of 0.35) keeps the stored value, off for a new policy
+	RecordedTerminalOnly *bool `json:"recorded_terminal_only"`
 }
 
 func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Request) {
@@ -556,7 +557,8 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	// the tunnels open before: the devices' nodes may close those of the group's devices before this process does
 	before := al.openPublicTunnels(ctx)
 	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
-		MaxMinutes: in.MaxMinutes, RecordedTerminalOnly: in.RecordedTerminalOnly, UpdatedBy: user.Username})
+		MaxMinutes: in.MaxMinutes, RecordedTerminalOnly: in.RecordedTerminalOnly != nil && *in.RecordedTerminalOnly,
+		KeepRecorded: in.RecordedTerminalOnly == nil, UpdatedBy: user.Username})
 	if err != nil {
 		al.jsonError(w, err)
 		return

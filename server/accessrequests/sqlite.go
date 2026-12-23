@@ -70,15 +70,22 @@ func (s *SQLiteStore) SetPolicy(ctx context.Context, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	p.UpdatedAt = s.clock()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group, max_minutes,
-		recorded_terminal_only, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+	if p.KeepRecorded {
+		p.RecordedTerminalOnly = false // a new policy
+	}
+	// KeepRecorded: a stored policy keeps its value, decided in the one statement
+	err = s.db.GetContext(ctx, &p.RecordedTerminalOnly, `INSERT INTO access_request_policies (tenant_id, group_id,
+		approver_group, max_minutes, recorded_terminal_only, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
-		max_minutes = excluded.max_minutes, recorded_terminal_only = excluded.recorded_terminal_only,
-		updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.RecordedTerminalOnly, p.UpdatedAt, p.UpdatedBy)
+		max_minutes = excluded.max_minutes,
+		recorded_terminal_only = CASE WHEN ? THEN access_request_policies.recorded_terminal_only ELSE excluded.recorded_terminal_only END,
+		updated_at = excluded.updated_at, updated_by = excluded.updated_by
+		RETURNING recorded_terminal_only`,
+		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.RecordedTerminalOnly, p.UpdatedAt, p.UpdatedBy, p.KeepRecorded)
 	if err != nil {
 		return Policy{}, fmt.Errorf("access requests: %w", err)
 	}
+	p.KeepRecorded = false
 	return p, nil
 }
 
