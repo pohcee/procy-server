@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -545,9 +546,12 @@ func TestHoldEnds(t *testing.T) {
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(2*time.Second)))
 	_, err = c.Read(make([]byte, 1))
 	assert.ErrorIs(t, err, io.EOF)
+	// The line is written last, after the grace is read: only then may the test change it.
+	require.Eventually(t, func() bool {
+		return strings.Contains(e.log(), "no connection to the server for 200ms")
+	}, 2*time.Second, 10*time.Millisecond)
 	_, err = net.DialTimeout("tcp", e.listen, time.Second)
 	assert.Error(t, err)
-	assert.Contains(t, e.log(), "no connection to the server for 200ms")
 
 	e.m.grace = time.Minute
 	e.conn = &routeConn{t: t, exits: e.conn.exits, first: "exit-a"}
