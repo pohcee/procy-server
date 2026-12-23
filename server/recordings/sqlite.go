@@ -257,7 +257,7 @@ func (s *SQLiteStore) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.inTx(ctx, func(tx *sqlx.Tx) error {
+	err = s.inTx(ctx, func(tx *sqlx.Tx) error {
 		var state string
 		err := tx.GetContext(ctx, &state, "SELECT state FROM session_recordings WHERE tenant_id = ? AND id = ?", tid, id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -271,10 +271,24 @@ func (s *SQLiteStore) Delete(ctx context.Context, id string) error {
 		}
 		return deleteRecordings(ctx, tx, tid, "id = ?", id)
 	})
+	if err == nil {
+		s.checkpoint(ctx)
+	}
+	return err
 }
 
-// deleteRecordings deletes the recordings of tid that fit cond, and their chunks.
+// checkpoint moves what was written ahead (WAL) into the database file and empties the log, so that what was deleted
+// is gone from both.
+func (s *SQLiteStore) checkpoint(ctx context.Context) {
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+}
+
+// deleteRecordings deletes the recordings of tid that fit cond, and their chunks. What they took in the file is
+// overwritten (secure_delete); the caller checkpoints after the commit.
 func deleteRecordings(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, cond string, args ...any) error {
+	if _, err := tx.ExecContext(ctx, "PRAGMA secure_delete = ON"); err != nil {
+		return err
+	}
 	all := append([]any{tid}, args...)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_recording_chunks WHERE tenant_id = ? AND recording_id IN
 		(SELECT id FROM session_recordings WHERE tenant_id = ? AND `+cond+`)`, append([]any{tid}, all...)...); err != nil {
@@ -310,6 +324,9 @@ func (s *SQLiteStore) Expire(ctx context.Context, before time.Time) (int, error)
 		}
 		return deleteRecordings(ctx, tx, tid, cond, millis(before))
 	})
+	if err == nil && n > 0 {
+		s.checkpoint(ctx)
+	}
 	return n, err
 }
 

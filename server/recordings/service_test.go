@@ -232,6 +232,43 @@ func TestStoredEncrypted(t *testing.T) {
 	assert.ErrorIs(t, err, recordings.ErrVaultLocked)
 }
 
+// A deleted recording leaves nothing behind in the files of a standalone server: neither its chunks nor its key.
+func TestDeletedLeavesNothingInTheFile(t *testing.T) {
+	e := newEnv(t, recordings.Options{})
+	r := e.start(false)
+	chunk := make([]byte, 3*recordings.ChunkBytes)
+	_, _ = rand.Read(chunk) // doesn't compress: what is stored is as long, and unlike anything else
+	require.NoError(t, r.Output(chunk))
+	r.Close("exited")
+	rec, err := e.store.Get(e.ctx, r.ID())
+	require.NoError(t, err)
+	chunks, err := e.store.Chunks(e.ctx, r.ID(), 0, 1)
+	require.NoError(t, err)
+	require.Len(t, chunks, 1)
+	sealed := chunks[0].Data[100:132]
+
+	contains := func(name string, what []byte) bool {
+		b, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		require.NoError(t, err)
+		return bytes.Contains(b, what)
+	}
+	files := []string{e.path, e.path + "-wal"}
+	found := false
+	for _, name := range files {
+		found = found || contains(name, sealed)
+	}
+	require.True(t, found, "the test looks for what is stored")
+
+	require.NoError(t, e.svc.Delete(e.ctx, r.ID()))
+	for _, name := range files {
+		assert.False(t, contains(name, sealed), "a chunk in %s", name)
+		assert.False(t, contains(name, []byte(rec.DataKey)), "the key in %s", name)
+	}
+}
+
 func TestFlushesWhatWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, recordings.Options{})

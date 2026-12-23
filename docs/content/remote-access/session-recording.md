@@ -82,8 +82,11 @@ and printing a 100 MB log about 15 MB.
 
 Each recording is encrypted with a key of its own (AES-256-GCM), and that key with the organization's vault key. On a
 self-hosted server with a passphrase vault, recordings can't be made or replayed while the vault is locked: with
-**Required**, terminals don't start then. Deleting a recording, by hand or by retention, deletes its key with it, so
-nothing left of it in the database's free space can be read. Backups of the database keep it until those backups expire.
+**Required**, terminals don't start then.
+
+Deleting a recording, by hand or by retention, deletes its chunks and its key. A standalone server overwrites the space
+they took in `recordings.db` right away. Postgres frees it at its next vacuum, which runs on its own. Backups of the
+database keep a recording until those backups expire.
 
 ## Server settings
 
