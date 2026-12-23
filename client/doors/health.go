@@ -131,8 +131,22 @@ func writeHealth(path string, h Health) error {
 	if err := os.WriteFile(tmp, b, 0o644); err != nil { //nolint:gosec // read by the health check of another user; no secret
 		return err
 	}
-	return os.Rename(tmp, path)
+	// On Windows the replacement fails while a check has the file open (Go opens files without FILE_SHARE_DELETE);
+	// the check holds it only for a moment.
+	for try := 1; ; try++ {
+		err := healthRename(tmp, path)
+		if err == nil || try == healthRenameTries {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
+
+// healthRename replaces the health file (tests); healthRenameTries is how often writeHealth tries before it gives up
+// until the next write.
+var healthRename = os.Rename
+
+const healthRenameTries = 5
 
 // CheckHealth reads HealthFile in dir: nil when the doors of this device can take connections now, else why not.
 // It checks that the client writes the file (it runs and doesn't hang), is connected to a server with doors from which
@@ -214,6 +228,9 @@ func readHealthFileOnce(path string) ([]byte, error) {
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s isn't a regular file", path)
 	}
+	// On Windows, Lstat's FileInfo reads the file's identity only when SameFile first needs it, by its path: later, it
+	// would be the identity of whatever file is there then, and a replacement would go unnoticed. Read it now.
+	_ = os.SameFile(before, before)
 	healthFileOpening()
 	f, err := os.Open(path)
 	if err != nil {

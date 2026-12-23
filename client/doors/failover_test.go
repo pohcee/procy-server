@@ -731,7 +731,9 @@ func TestRunHealthWritesFile(t *testing.T) {
 	require.Eventually(t, func() bool { return CheckHealth(dir, time.Now()) == nil }, time.Second, 10*time.Millisecond)
 	fi, err := os.Stat(filepath.Join(dir, HealthFile))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), fi.Mode().Perm())
+	if runtime.GOOS != "windows" { // there the data directory's ACL, inherited, says who reads it; Perm is 0666
+		assert.Equal(t, os.FileMode(0o644), fi.Mode().Perm())
+	}
 	cancel()
 	<-done
 	_, err = os.Stat(filepath.Join(dir, HealthFile))

@@ -1,6 +1,8 @@
 package doors
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -30,4 +32,25 @@ func TestHealthFileReplacedWhileRead(t *testing.T) {
 	healthFileOpening = func() { require.NoError(t, writeHealth(path, Health{WrittenAt: time.Now()})) }
 	_, err = readHealthFile(path)
 	assert.ErrorContains(t, err, "changed while it was opened")
+}
+
+// On Windows the replacement fails while the check has the file open (it opens it without FILE_SHARE_DELETE): the
+// client tries again a few times before it gives up until the next write.
+func TestHealthFileReplacedAfterTheCheckClosedIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), HealthFile)
+	fails := 2
+	healthRename = func(from, to string) error {
+		if fails > 0 {
+			fails--
+			return errors.New("the process cannot access the file because it is being used by another process")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { healthRename = os.Rename })
+	require.NoError(t, writeHealth(path, Health{WrittenAt: time.Now()}))
+	_, err := readHealthFile(path)
+	require.NoError(t, err)
+
+	fails = 100
+	assert.Error(t, writeHealth(path, Health{WrittenAt: time.Now()}), "gives up")
 }
