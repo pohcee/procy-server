@@ -121,13 +121,13 @@ type Service struct {
 	entries map[doorKey]map[string]struct{}            // the entry clients each door was last synced to
 	retries map[retryKey]*retry                        // the LAN connections whose attempts may come again
 	offline map[clientKey]time.Time                    // the exits found offline, and when
-	// retryKeep is how long the attempts of a LAN connection are taken as one after the last; retryQuiet the same after
-	// a failure that the entry doesn't wait out; offlineFor how long an exit found offline is answered as offline
-	// without looking again
-	retryKeep, retryQuiet, offlineFor time.Duration
-	synced                            map[clientKey]struct{}       // the entry clients the timer syncs
-	names                             map[clientKey]clientNameRead // what ServiceOptions.StoredName answered
-	unknown                           map[clientKey]*rateLimiter   // the doors a client asked for that aren't its own
+	// retryKeep is how long the attempts of a LAN connection are taken as one after the last one started; after a
+	// failure, retryPause when the entry waits it out (its longest pause between rounds and a margin), else retryQuiet;
+	// offlineFor how long an exit found offline is answered as offline without looking again
+	retryKeep, retryPause, retryQuiet, offlineFor time.Duration
+	synced                                        map[clientKey]struct{}       // the entry clients the timer syncs
+	names                                         map[clientKey]clientNameRead // what ServiceOptions.StoredName answered
+	unknown                                       map[clientKey]*rateLimiter   // the doors a client asked for that aren't its own
 
 	// one sync of a client at a time: a client's lock is kept only while it is held or waited for
 	locksMu sync.Mutex
@@ -236,6 +236,7 @@ func NewService(o ServiceOptions) (*Service, error) {
 		offline: map[clientKey]time.Time{},
 
 		retryKeep:  o.Limits.SetupTimeout + 5*time.Second,
+		retryPause: 6 * time.Second, // client/doors roundMax (4 s) and a margin
 		retryQuiet: 2 * time.Second,
 		offlineFor: time.Second,
 		synced:     map[clientKey]struct{}{},

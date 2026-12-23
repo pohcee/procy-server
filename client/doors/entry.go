@@ -30,7 +30,8 @@ var (
 	coolFirst = 5 * time.Second
 	coolMax   = 60 * time.Second
 	// roundFirst is the wait before the exits are tried again when all failed for a reason that may pass (an exit
-	// that is reconnecting); it doubles up to roundMax, within the setup time.
+	// that is reconnecting); it doubles up to roundMax, within the setup time. The server takes an attempt within its
+	// retryPause (6 s) of a failure as a retry of the same LAN connection: keep roundMax below it.
 	roundFirst = 500 * time.Millisecond
 	roundMax   = 4 * time.Second
 	// slowAfter: an exit that hasn't answered an attempt for this long is tried after the others by new connections

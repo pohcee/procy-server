@@ -93,8 +93,9 @@ func (s *Service) dropRetryLocked(k retryKey, r *retry, record bool) {
 	r.failure = nil
 }
 
-// failed records a failed attempt: at once without a retry, else when no other attempt follows (within retryQuiet
-// when the entry doesn't wait this failure out).
+// failed records a failed attempt: at once without a retry, else when no other attempt follows within retryPause
+// (the entry waits a failure of this connection out and tries again after a pause) or retryQuiet (it tries its other
+// exits at once, or gives up).
 func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port int, key, code string) {
 	rec := func() { act.OpenKey(ip, port, key).Fail(code) }
 	if r == nil {
@@ -105,8 +106,12 @@ func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port i
 	defer s.mu.Unlock()
 	r.failure = rec
 	r.waited = r.waited || waitedOut(code)
-	if !r.waited && s.retries[r.k] == r {
-		s.keepRetryLocked(r, min(s.retryQuiet, s.retryKeep))
+	if s.retries[r.k] == r {
+		keep := s.retryQuiet
+		if r.waited {
+			keep = s.retryPause
+		}
+		s.keepRetryLocked(r, min(keep, s.retryKeep))
 	}
 }
 

@@ -298,6 +298,30 @@ func TestFailureAfterAWaitedOutOneWaits(t *testing.T) {
 	}
 }
 
+// A failure that the entry waits out is recorded when no attempt follows within the entry's longest pause between
+// rounds and a margin: not only after the setup time, which counts from the last attempt's start (#41 M1).
+func TestWaitedOutFailureRecordedAfterThePause(t *testing.T) {
+	h := newHarness(t)
+	h.svc.retryKeep = time.Hour
+	h.svc.retryPause = 200 * time.Millisecond
+	g := h.group("d1")
+	h.clients.remove(testTenant, g.exits[0].id)
+	data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+		SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+	_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+	var refused *ssh.OpenChannelError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, CodeExitOffline, refused.Message)
+	require.Eventually(t, func() bool {
+		for _, r := range h.rowsNow() {
+			if r.Status == tunnelactivity.StatusFailed {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 50*time.Millisecond)
+}
+
 // The attempts of one LAN connection stop being retries: after the setup time, or after too many.
 func TestRetriesAreBounded(t *testing.T) {
 	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 1 })
