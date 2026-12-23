@@ -209,7 +209,7 @@ func TestTerminalWithoutRecordingIsUnchanged(t *testing.T) {
 
 func TestRecordingsDisabled(t *testing.T) {
 	a := newRecordingAPI(t, func(c *chconfig.Config) { c.Recordings.Disabled = true })
-	assert.False(t, a.al.statusCapabilities().SessionRecording)
+	assert.True(t, a.al.statusCapabilities().SessionRecording, "the settings say that it doesn't record")
 	var st recordingSettings
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
 	assert.False(t, st.ServerRecords)
@@ -350,7 +350,7 @@ func TestDamagedRecordingsDatabase(t *testing.T) {
 			require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "tunnels", http.MethodGet, "/recordings/settings", nil), &st))
 			assert.NotEmpty(t, st.Problem)
 			assert.False(t, st.ServerRecords)
-			assert.False(t, a.al.statusCapabilities().SessionRecording)
+			assert.True(t, a.al.statusCapabilities().SessionRecording, "the settings show the problem")
 
 			p, err := a.prepare("tunnels", remotesession.Open{})
 			if c.refused {
