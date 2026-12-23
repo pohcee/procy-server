@@ -116,7 +116,8 @@ type Signup struct {
 	DecidedBy      string     `json:"decided_by" db:"decided_by"`
 	Reason         string     `json:"reason" db:"reason"`
 	OrganizationID *string    `json:"organization_id" db:"organization_id"`
-	// Method is how the email was proven: MethodEmail (the emailed link) or MethodGoogle (a Google sign-in).
+	// Method is how the email was proven: MethodEmail (the emailed link), MethodGoogle, MethodMicrosoft or
+	// MethodOIDC (a sign-in through that provider).
 	Method string `json:"method" db:"method"`
 	// MXFound: the email domain had a mail server when the signup was requested; nil when not looked up.
 	MXFound *bool `json:"mx_found" db:"mx_found"`
@@ -136,6 +137,10 @@ type Signup struct {
 const (
 	MethodEmail  = "email"
 	MethodGoogle = "google"
+	// MethodMicrosoft: a Microsoft sign-in whose tenant verified the email's domain.
+	MethodMicrosoft = "microsoft"
+	// MethodOIDC: a sign-in through another OpenID Connect provider that verified the email.
+	MethodOIDC = "oidc"
 )
 
 // Update changes a signup's status (and what goes with it). PasswordHash is cleared when ClearPassword.

@@ -73,7 +73,8 @@ own at the first sign-in:
 
 %s the organization %s%s.
 
-Sign in with "Sign in with Google", using the Google account of this address (there is no password):
+Sign in with the single sign-on button of the sign-in page (such as "Sign in with Google" or "Sign in with
+Microsoft"), using the account of this address (there is no password):
 
 %s
 `, lead("added you to", "added to"), org, role, base+SignInPath)}

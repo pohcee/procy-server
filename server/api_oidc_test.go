@@ -111,8 +111,13 @@ func TestOIDCStandaloneHappyPath(t *testing.T) {
 	// the login page learns about the button; no secrets
 	code, out := oidcCall(t, http.MethodGet, f.base+"/api/v1/auth/provider", "", nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	assert.Equal(t, map[string]any{"enabled": true, "button_label": "Sign in with Google", "login_url": "/api/v1/oidc/login"},
-		out["data"].(map[string]any)["oidc"])
+	// the fields of earlier releases describe the first provider; providers lists them all
+	info := out["data"].(map[string]any)["oidc"].(map[string]any)
+	assert.Equal(t, true, info["enabled"])
+	assert.Equal(t, "Sign in with Google", info["button_label"])
+	assert.Equal(t, "/api/v1/oidc/login", info["login_url"])
+	assert.Equal(t, []any{map[string]any{"id": "oidc", "type": "generic", "button_label": "Sign in with Google",
+		"login_url": "/api/v1/oidc/login?provider=oidc"}}, info["providers"])
 	assert.NotContains(t, out["_raw"], "procy-secret")
 
 	b := oidcfake.NewBrowser(t)

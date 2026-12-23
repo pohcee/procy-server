@@ -32,6 +32,9 @@ type AppTokenClaims struct {
 	// AMR is how the session signed in (RFC 8176 style): ["oidc"] for an OpenID Connect sign-in. Password
 	// sessions (and tokens issued before it was added) have none.
 	AMR []string `json:"amr,omitempty"`
+	// IDP is the id of the sign-in provider ([oidc]) of an OpenID Connect session. Sessions issued before several
+	// providers existed have none: they signed in through the first provider.
+	IDP string `json:"idp,omitempty"`
 	// SignedInAt is when the user signed in, in Unix milliseconds: a session that is made of another one has that of
 	// it. Tokens issued before it was added have none.
 	SignedInAt int64 `json:"sia,omitempty"`
@@ -47,6 +50,13 @@ type authMethodKey struct{}
 // created without it is a password session.
 func WithAuthMethod(ctx context.Context, method string) context.Context {
 	return context.WithValue(ctx, authMethodKey{}, method)
+}
+
+type authProviderKey struct{}
+
+// WithAuthProvider returns ctx carrying the sign-in provider of the OpenID Connect session about to be created.
+func WithAuthProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, authProviderKey{}, provider)
 }
 
 type signedInAtKey struct{}
@@ -164,6 +174,9 @@ func CreateAuthToken(
 	}
 	if m, _ := ctx.Value(authMethodKey{}).(string); m != "" {
 		claims.AMR = []string{m}
+		if m == AuthMethodOIDC {
+			claims.IDP, _ = ctx.Value(authProviderKey{}).(string)
+		}
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenStr, err := token.SignedString([]byte(JWTSecret))

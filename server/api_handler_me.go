@@ -65,6 +65,7 @@ func (al *APIListener) handleGetMe(w http.ResponseWriter, req *http.Request) {
 	me.SignIn, me.OIDCLinked = details[user.Username].SignIn, details[user.Username].OIDCLinked
 	if al.oidcLogin != nil {
 		me.AuthMethod = sessionAuthMethod(req, al.config.API.JWTSecret)
+		me.AuthProvider = al.sessionAuthProvider(req)
 	}
 	response := api.NewSuccessPayload(me)
 	al.writeJSONResponse(w, http.StatusOK, response)

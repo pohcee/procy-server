@@ -43,8 +43,8 @@ func (s *SQLiteStore) SaveLogin(ctx context.Context, l Login) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_tickets WHERE expires_at < ?", time.Now().UTC().Add(-time.Hour)); err != nil {
 		return fmt.Errorf("oidc: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt.UTC())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt.UTC(), l.Provider)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in: %w", err)
 	}
@@ -55,7 +55,7 @@ func (s *SQLiteStore) SaveLogin(ctx context.Context, l Login) error {
 func (s *SQLiteStore) TakeLogin(ctx context.Context, stateHash string, now time.Time) (*Login, error) {
 	l := &Login{}
 	err := s.db.GetContext(ctx, l, `DELETE FROM oidc_logins WHERE state_hash = ?
-		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at`, stateHash)
+		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider`, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -70,8 +70,8 @@ func (s *SQLiteStore) TakeLogin(ctx context.Context, stateHash string, now time.
 
 // SaveTicket implements Store.
 func (s *SQLiteStore) SaveTicket(ctx context.Context, t Ticket) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at) VALUES (?, ?, ?, ?)",
-		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt.UTC())
+	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider) VALUES (?, ?, ?, ?, ?)",
+		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt.UTC(), t.Provider)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in code: %w", err)
 	}
@@ -84,7 +84,7 @@ func (s *SQLiteStore) GetTicket(ctx context.Context, codeHash string, now time.T
 		Ticket
 		UsedAt *time.Time `db:"used_at"`
 	}
-	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, used_at FROM oidc_tickets WHERE code_hash = ?", codeHash)
+	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, provider, used_at FROM oidc_tickets WHERE code_hash = ?", codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -148,15 +148,20 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	group := id.Group
+	if group == "" {
+		group = id.Issuer
+	}
 	var pinned int
-	if err := s.db.GetContext(ctx, &pinned, "SELECT count(*) FROM oidc_identities WHERE username = ? AND issuer = ?", username, id.Issuer); err != nil {
+	if err := s.db.GetContext(ctx, &pinned, `SELECT count(*) FROM oidc_identities WHERE username = ?
+			AND (issuer = ? OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, id.Issuer, group); err != nil {
 		return "", fmt.Errorf("oidc: identity: %w", err)
 	}
 	if pinned > 0 {
 		return "", ErrMismatch
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO oidc_identities (issuer, subject, username, email, linked_at, last_login_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, id.Issuer, id.Subject, username, id.Email, time.Now().UTC(), time.Now().UTC())
+	_, err = s.db.ExecContext(ctx, `INSERT INTO oidc_identities (issuer, subject, username, email, linked_at, last_login_at, issuer_group)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id.Issuer, id.Subject, username, id.Email, time.Now().UTC(), time.Now().UTC(), group)
 	if err != nil {
 		return "", fmt.Errorf("oidc: pin identity: %w", err)
 	}
@@ -209,9 +214,21 @@ func (s *SQLiteStore) Linked(ctx context.Context, usernames []string) (map[strin
 	return out, nil
 }
 
+// Identities implements Store.
+func (s *SQLiteStore) Identities(ctx context.Context, username string) ([]PinnedIdentity, error) {
+	out := []PinnedIdentity{}
+	err := s.db.SelectContext(ctx, &out, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group, email, linked_at,
+		last_login_at FROM oidc_identities WHERE username = ? ORDER BY linked_at, issuer`, username)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: identities: %w", err)
+	}
+	return out, nil
+}
+
 // Unlink implements Store.
-func (s *SQLiteStore) Unlink(ctx context.Context, username string) error {
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_identities WHERE username = ?", username); err != nil {
+func (s *SQLiteStore) Unlink(ctx context.Context, username, group string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM oidc_identities WHERE username = ?
+			AND (? = '' OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, group, group); err != nil {
 		return fmt.Errorf("oidc: unlink: %w", err)
 	}
 	return nil

@@ -321,7 +321,7 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 		al.cliTokenError(w, cliErrAccessDenied, "the account is no longer a member of the organization")
 		return
 	}
-	if err := al.cliSessionAllowed(tctx, l.ApprovedBy, l.AuthMethod); err != nil {
+	if err := al.cliSessionAllowed(tctx, l.ApprovedBy, l.AuthMethod, l.AuthProvider); err != nil {
 		al.auditCLILogin(tctx, req, l.ApprovedBy, "token_refused", l, "sign-in policy: "+err.Error())
 		al.cliTokenError(w, cliErrAccessDenied, "the organization's sign-in policy no longer allows this sign-in")
 		return
@@ -340,7 +340,7 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	}
 	tctx = bearer.WithSignedInAt(tctx, l.SignedInAt)
 	if l.AuthMethod == bearer.AuthMethodOIDC {
-		tctx = bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC)
+		tctx = bearer.WithAuthProvider(bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC), al.cliProvider(l.AuthProvider))
 	}
 	lifetime := cliTokenLifetime(in.TokenLifetime)
 	expiresAt := time.Now().Add(lifetime)
@@ -375,9 +375,18 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	}))
 }
 
+// cliProvider is the provider of a CLI sign-in approved by an OIDC session: "" (approved by an earlier release) is
+// the first provider.
+func (al *APIListener) cliProvider(id string) string {
+	if id == "" && al.oidcLogin != nil {
+		return al.oidcLogin.firstID()
+	}
+	return id
+}
+
 // cliSessionAllowed checks, as POST /me/organization does, that username may have a session in the tenant of ctx
-// that signed in by method (bearer.AuthMethodOIDC or a password).
-func (al *APIListener) cliSessionAllowed(ctx context.Context, username, method string) error {
+// that signed in by method (bearer.AuthMethodOIDC through provider, or a password).
+func (al *APIListener) cliSessionAllowed(ctx context.Context, username, method, provider string) error {
 	policy, err := al.signInPolicy(ctx, username)
 	if err != nil {
 		return err
@@ -386,7 +395,7 @@ func (al *APIListener) cliSessionAllowed(ctx context.Context, username, method s
 		return errServiceAccount
 	}
 	if method == bearer.AuthMethodOIDC {
-		if !policy.OIDCAllowed() {
+		if !al.oidcAllowedVia(policy, al.cliProvider(provider)) {
 			return errOIDCNotAllowed
 		}
 		return nil
@@ -397,7 +406,8 @@ func (al *APIListener) cliSessionAllowed(ctx context.Context, username, method s
 	return nil
 }
 
-var errOIDCNotAllowed = errors.New("you can't use Google sign-in in this organization: sign in with your password")
+var errOIDCNotAllowed = errors.New("you can't use this sign-in provider in this organization: sign in with your password " +
+	"or with a provider the organization allows")
 
 type cliLoginInfo struct {
 	UserCode   string    `json:"user_code"`
@@ -486,7 +496,8 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 	action := "deny"
 	if !deny {
 		method := sessionAuthMethod(req, al.config.API.JWTSecret)
-		if err := al.cliSessionAllowed(ctx, user.Username, method); err != nil {
+		provider := al.sessionAuthProvider(req)
+		if err := al.cliSessionAllowed(ctx, user.Username, method, provider); err != nil {
 			if errors.Is(err, errOIDCNotAllowed) {
 				al.jsonErrorResponseWithTitle(w, http.StatusForbidden, err.Error())
 				return
@@ -494,7 +505,7 @@ func (al *APIListener) decideCLILogin(w http.ResponseWriter, req *http.Request, 
 			al.respondSignInError(w, err)
 			return
 		}
-		d = oidc.CLIDecision{ApprovedBy: user.Username, TenantID: string(tid), AuthMethod: method}
+		d = oidc.CLIDecision{ApprovedBy: user.Username, TenantID: string(tid), AuthMethod: method, AuthProvider: provider}
 		if s := al.loginSession(req); s != nil {
 			d.SessionID, d.SignedInAt = s.SessionID, s.SignedInAt
 		}

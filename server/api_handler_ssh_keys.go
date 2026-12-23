@@ -486,7 +486,11 @@ func (al *APIListener) addSSHKeyIn(ctx, here context.Context, username string, s
 	if err != nil {
 		return nil, err
 	}
-	if session.IsOIDC() && !policy.OIDCAllowed() || !session.IsOIDC() && !policy.PasswordAllowed() {
+	provider := session.IDP
+	if session.IsOIDC() && provider == "" && al.oidcLogin != nil {
+		provider = al.oidcLogin.firstID()
+	}
+	if session.IsOIDC() && !al.oidcAllowedVia(policy, provider) || !session.IsOIDC() && !policy.PasswordAllowed() {
 		return nil, errors2.APIError{HTTPStatus: http.StatusForbidden, Message: "the organization requires another way to sign in"}
 	}
 	u, err := al.userService.GetByUsername(ctx, username)

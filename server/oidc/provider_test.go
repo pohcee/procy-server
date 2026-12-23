@@ -17,8 +17,8 @@ import (
 const redirect = "http://127.0.0.1:1/api/v1/oidc/callback"
 
 func providerFor(fake *oidcfake.Server, domains ...string) *oidc.Provider {
-	return oidc.NewProvider(chconfig.OIDCConfig{Enabled: true, Issuer: fake.URL, ClientID: fake.ClientID,
-		ClientSecret: fake.ClientSecret, RedirectURL: redirect, AllowedDomains: domains}, nil)
+	return oidc.NewProvider(chconfig.OIDCProvider{ID: "oidc", Type: chconfig.OIDCTypeGeneric, Issuer: fake.URL, ClientID: fake.ClientID,
+		ClientSecret: fake.ClientSecret, AllowedDomains: domains}, redirect, nil)
 }
 
 // authorize runs the provider's authorization endpoint and returns the code and state of the callback.
@@ -52,7 +52,7 @@ func TestProviderExchange(t *testing.T) {
 	id, err := p.Exchange(context.Background(), code, verifier, "nonce-1")
 	require.NoError(t, err)
 	assert.Equal(t, oidc.Identity{Issuer: fake.URL, Subject: "sub-1", Email: "Alice@Example.com", EmailVerified: true,
-		HostedDomain: "example.com"}, *id)
+		HostedDomain: "example.com", Linkable: true, Provider: "oidc", Group: fake.URL}, *id)
 
 	// a code is redeemed once
 	_, err = p.Exchange(context.Background(), code, verifier, "nonce-1")
@@ -92,7 +92,7 @@ func TestProviderUnverifiedEmail(t *testing.T) {
 }
 
 func TestProviderUnreachable(t *testing.T) {
-	p := oidc.NewProvider(chconfig.OIDCConfig{Issuer: "http://127.0.0.1:1", ClientID: "c", RedirectURL: redirect}, nil)
+	p := oidc.NewProvider(chconfig.OIDCProvider{ID: "oidc", Type: chconfig.OIDCTypeGeneric, Issuer: "http://127.0.0.1:1", ClientID: "c"}, redirect, nil)
 	_, err := p.AuthURL("s", "n", "v")
 	assert.Error(t, err)
 }

@@ -251,12 +251,14 @@ type fakeIdentities struct {
 	unlinked []string
 }
 
-func (f *fakeIdentities) Unlink(_ context.Context, username string) error {
+func (f *fakeIdentities) Unlink(_ context.Context, username, _ string) error {
 	f.unlinked = append(f.unlinked, username)
 	return nil
 }
 
 func (f *fakeIdentities) EndSignIns(context.Context, string, string) error { return nil }
+
+func (f *fakeIdentities) Identities(context.Context, string) ([]oidc.PinnedIdentity, error) { return nil, nil }
 
 func (f *fakeIdentities) Linked(context.Context, []string) (map[string]bool, error) { return nil, nil }
 

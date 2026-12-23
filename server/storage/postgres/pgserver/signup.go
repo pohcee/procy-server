@@ -153,6 +153,10 @@ func NewSignup(cfg *chconfig.Config, db *sqlx.DB, op operator.Service, keys vaul
 	if s, ok := keys.(signup.Shredder); ok {
 		shredder = s
 	}
+	var providers []signup.SignupProvider
+	for _, p := range cfg.OIDC.List() {
+		providers = append(providers, signup.SignupProvider{ID: p.ID, Type: p.Type, Name: p.Name()})
+	}
 	return signup.New(signup.Options{
 		Config:    sc,
 		Passwords: signup.PasswordRules{MinLength: cfg.API.PasswordMinLength, MinScore: cfg.API.PasswordZxcvbnMinscore},
@@ -167,6 +171,7 @@ func NewSignup(cfg *chconfig.Config, db *sqlx.DB, op operator.Service, keys vaul
 		LookupMX:  lookupMX,
 		// "Continue with Google" on the signup page; the server package serves its route with [oidc]
 		GoogleSignup: cfg.OIDC.Enabled,
+		Providers:    providers,
 		Shredder:     shredder,
 		Log:          log,
 	}), nil

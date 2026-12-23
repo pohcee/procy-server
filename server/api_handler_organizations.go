@@ -139,11 +139,13 @@ func (al *APIListener) handleSwitchOrganization(w http.ResponseWriter, req *http
 		return
 	}
 	if sessionAuthMethod(req, al.config.API.JWTSecret) == bearer.AuthMethodOIDC {
-		if !policy.OIDCAllowed() {
-			al.jsonErrorResponseWithTitle(w, http.StatusForbidden, fmt.Sprintf("you can't use Google sign-in in %q: sign in with your password", in.Organization))
+		provider := al.sessionAuthProvider(req)
+		if !al.oidcAllowedVia(policy, provider) {
+			al.jsonErrorResponseWithTitle(w, http.StatusForbidden, fmt.Sprintf("you can't use %s sign-in in %q: %s", al.oidcLogin.name(provider),
+				in.Organization, al.otherSignIn(policy)))
 			return
 		}
-		target = bearer.WithAuthMethod(target, bearer.AuthMethodOIDC)
+		target = bearer.WithAuthProvider(bearer.WithAuthMethod(target, bearer.AuthMethodOIDC), provider)
 	} else if !policy.PasswordAllowed() {
 		al.respondSignInError(w, al.errOIDCRequired())
 		return

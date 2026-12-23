@@ -1,4 +1,4 @@
-// Package oidc is OpenID Connect sign-in ("Sign in with Google"): the provider (discovery, the authorization code
+// Package oidc is OpenID Connect sign-in ("Sign in with Google", "Sign in with Microsoft", others): the providers (discovery, the authorization code
 // flow with PKCE, ID token verification), the storage of pending sign-ins and of the identities pinned to accounts,
 // and the sign-in policy of memberships and organizations. The HTTP handlers live with the other login handlers in
 // the server package; the Postgres storage in storage/postgres/oidc, the standalone one (SQLite) here.
@@ -49,8 +49,18 @@ type Identity struct {
 	// HostedDomain is Google's hd claim (the Workspace domain), "" for none.
 	HostedDomain string
 	// Linkable: the identity may be pinned to the account its email matches. Only identities whose email the
-	// provider vouches for are (see LinkableEmail); an identity pinned already signs in regardless.
+	// provider vouches for are (see LinkableEmail; Microsoft: DomainVerified); an identity pinned already signs in
+	// regardless.
 	Linkable bool
+	// Provider is the id of the provider of [oidc] the sign-in went through.
+	Provider string
+	// Group is the provider's issuer group (chconfig.OIDCProvider.IssuerGroup): an account has at most one identity
+	// pinned per group.
+	Group string
+	// TenantID is Microsoft's tid ("" for other providers).
+	TenantID string
+	// DomainVerified is Microsoft's xms_edov: the tenant verified the domain of Email.
+	DomainVerified bool
 }
 
 // googleIssuer is Google's issuer; its consumer accounts may carry an email of another domain that the account
@@ -86,6 +96,9 @@ type Login struct {
 	BindingHash string    `db:"binding_hash"`
 	ReturnTo    string    `db:"return_to"`
 	ExpiresAt   time.Time `db:"expires_at"`
+	// Provider is the id of the provider the sign-in went to; the callback takes the provider from here, never from
+	// the request. "" (written by an earlier release) is the first provider.
+	Provider string `db:"provider"`
 }
 
 // Ticket is a finished sign-in waiting for POST /oidc/token: a one-time code (stored as a hash) naming the login.
@@ -95,6 +108,19 @@ type Ticket struct {
 	// BindingHash is the browser binding of the sign-in: the code is traded only by the browser that started it.
 	BindingHash string    `db:"binding_hash"`
 	ExpiresAt   time.Time `db:"expires_at"`
+	// Provider is the provider the sign-in went through ("" from an earlier release: the first provider).
+	Provider string `db:"provider"`
+}
+
+// PinnedIdentity is a provider identity pinned to an account.
+type PinnedIdentity struct {
+	Issuer string `db:"issuer"`
+	// Group is the identity's issuer group (the provider's configured issuer; the issuer for one pinned by an
+	// earlier release).
+	Group       string     `db:"issuer_group"`
+	Email       string     `db:"email"`
+	LinkedAt    time.Time  `db:"linked_at"`
+	LastLoginAt *time.Time `db:"last_login_at"`
 }
 
 // Store keeps pending sign-ins, sign-in codes and the identities pinned to accounts. Every node of a cluster uses
@@ -113,13 +139,16 @@ type Store interface {
 	// UseTicket marks the sign-in code used; ErrExpired when it was used (or expired) meanwhile.
 	UseTicket(ctx context.Context, codeHash string, now time.Time) error
 	// Resolve returns the login of id: the account id is pinned to, else the one account whose login equals the
-	// email ignoring case, which it pins id to (ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise).
+	// email ignoring case, which it pins id to (ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise). An
+	// account has at most one identity per issuer and per group (id.Group; "" is the issuer).
 	Resolve(ctx context.Context, id Identity) (string, error)
 	// Linked reports which of usernames have an identity pinned.
 	Linked(ctx context.Context, usernames []string) (map[string]bool, error)
-	// Unlink removes the identities pinned to username (a member of the tenant of ctx on Postgres); the next
-	// sign-in pins again.
-	Unlink(ctx context.Context, username string) error
+	// Identities returns the identities pinned to username.
+	Identities(ctx context.Context, username string) ([]PinnedIdentity, error)
+	// Unlink removes the identities of group ("" for all) pinned to username (a member of the tenant of ctx on
+	// Postgres); the next sign-in pins again.
+	Unlink(ctx context.Context, username, group string) error
 
 	// SaveCLILogin stores a CLI sign-in and deletes those expired for longer than CLILoginGrace; ErrConflict when its
 	// device or user code is in use.

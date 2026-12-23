@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -39,8 +40,10 @@ type Options struct {
 	// LookupMX, when set, is looked up for every signup request to show the operators whether the domain has a mail
 	// server (Signup.MXFound); refusing domains without one is Domains' (check_mx).
 	LookupMX func(ctx context.Context, domain string) error
-	// GoogleSignup: "Continue with Google" is offered ([oidc] on); GoogleSignupURL starts it.
+	// GoogleSignup: signup through the [oidc] providers is offered ([oidc] on); GoogleSignupURL starts it.
 	GoogleSignup bool
+	// Providers are the [oidc] providers a signup may go through, first one first (no list: one, Google).
+	Providers []SignupProvider
 	Shredder     Shredder
 	Log          *logger.Logger
 	Now          func() time.Time
@@ -76,12 +79,31 @@ type PublicConfig struct {
 	EmailSignup bool `json:"email_signup"`
 	// GoogleSignup: the page offers "Continue with Google" (GET GoogleSignupURL?organization=…): the Google account's
 	// verified email replaces the emailed link.
+	// The google_* fields describe the first provider, for web UIs of earlier releases; Providers lists them all.
 	GoogleSignup      bool   `json:"google_signup"`
 	GoogleSignupURL   string `json:"google_signup_url,omitempty"`
 	GoogleButtonLabel string `json:"google_button_label,omitempty"`
+	// Providers are the sign-in providers a signup may go through ("Continue with …").
+	Providers []SignupProviderLink `json:"oidc_signup_providers,omitempty"`
 }
 
-// GoogleSignupURL is the route that starts a signup with Google (the server package serves it with [oidc]).
+// SignupProvider is an [oidc] provider a signup may go through.
+type SignupProvider struct {
+	ID, Type string
+	// Name is the provider's short name ("Google", "Microsoft", "Okta").
+	Name string
+}
+
+// SignupProviderLink is a "Continue with …" button of the signup page; SignupURL takes &organization=….
+type SignupProviderLink struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	ButtonLabel string `json:"button_label"`
+	SignupURL   string `json:"signup_url"`
+}
+
+// GoogleSignupURL is the route that starts a signup through the first provider (the server package serves it with
+// [oidc]); ?provider=… names another one.
 const GoogleSignupURL = "/api/v1/oidc/signup"
 
 // PublicConfig returns the settings the signup page shows.
@@ -98,6 +120,14 @@ func (s *Service) PublicConfig() PublicConfig {
 	}
 	if s.o.GoogleSignup {
 		pc.GoogleSignup, pc.GoogleSignupURL, pc.GoogleButtonLabel = true, GoogleSignupURL, "Continue with Google"
+		for i, p := range s.o.Providers {
+			label := "Continue with " + p.Name
+			if i == 0 {
+				pc.GoogleButtonLabel = label
+			}
+			pc.Providers = append(pc.Providers, SignupProviderLink{ID: p.ID, Type: p.Type, ButtonLabel: label,
+				SignupURL: GoogleSignupURL + "?provider=" + url.QueryEscape(p.ID)})
+		}
 	}
 	return pc
 }

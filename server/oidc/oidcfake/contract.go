@@ -21,7 +21,7 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 
 	t.Run("logins are taken once", func(t *testing.T) {
 		l := oidc.Login{StateHash: oidc.Hash("state-1"), Nonce: "n", Verifier: "v", BindingHash: oidc.Hash("b"), ReturnTo: "/x",
-			ExpiresAt: now.Add(oidc.LoginTTL)}
+			ExpiresAt: now.Add(oidc.LoginTTL), Provider: "microsoft"}
 		require.NoError(t, s.SaveLogin(ctx, l))
 		got, err := s.TakeLogin(ctx, l.StateHash, now)
 		require.NoError(t, err)
@@ -29,6 +29,7 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 		assert.Equal(t, l.Verifier, got.Verifier)
 		assert.Equal(t, l.BindingHash, got.BindingHash)
 		assert.Equal(t, "/x", got.ReturnTo)
+		assert.Equal(t, "microsoft", got.Provider, "the callback takes the provider from the stored sign-in")
 		_, err = s.TakeLogin(ctx, l.StateHash, now)
 		assert.ErrorIs(t, err, oidc.ErrNotFound, "replayed state")
 		_, err = s.TakeLogin(ctx, oidc.Hash("never"), now)
@@ -41,12 +42,13 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 	})
 
 	t.Run("tickets are used once", func(t *testing.T) {
-		tk := oidc.Ticket{CodeHash: oidc.Hash("code-1"), Username: "someone", BindingHash: "b", ExpiresAt: now.Add(oidc.TicketTTL)}
+		tk := oidc.Ticket{CodeHash: oidc.Hash("code-1"), Username: "someone", BindingHash: "b", ExpiresAt: now.Add(oidc.TicketTTL), Provider: "microsoft"}
 		require.NoError(t, s.SaveTicket(ctx, tk))
 		got, err := s.GetTicket(ctx, tk.CodeHash, now)
 		require.NoError(t, err)
 		assert.Equal(t, "someone", got.Username)
 		assert.Equal(t, "b", got.BindingHash)
+		assert.Equal(t, "microsoft", got.Provider)
 		require.NoError(t, s.UseTicket(ctx, tk.CodeHash, now))
 		assert.ErrorIs(t, s.UseTicket(ctx, tk.CodeHash, now), oidc.ErrExpired)
 		_, err = s.GetTicket(ctx, tk.CodeHash, now)
@@ -98,7 +100,7 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 		assert.Equal(t, "carol@example.com", u)
 
 		// unlinking lets the next sign-in pin again
-		require.NoError(t, s.Unlink(ctx, "carol@example.com"))
+		require.NoError(t, s.Unlink(ctx, "carol@example.com", ""))
 		u, err = s.Resolve(ctx, oidc.Identity{Issuer: iss, Subject: "sub-carol-2", Email: "carol@example.com", EmailVerified: true, Linkable: true})
 		require.NoError(t, err)
 		assert.Equal(t, "carol@example.com", u)
@@ -108,6 +110,8 @@ func StoreContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount f
 		require.NoError(t, err)
 		assert.Equal(t, "carol@example.com", u, "the pinned subject names carol, not dave")
 	})
+
+	t.Run("several providers", func(t *testing.T) { providersContract(ctx, t, s, addAccount) })
 
 	t.Run("CLI sign-ins", func(t *testing.T) { cliLoginContract(ctx, t, s) })
 }
@@ -165,7 +169,7 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.True(t, p.LastPollAt.Equal(first))
 
 		require.NoError(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{ApprovedBy: "ann@example.com", TenantID: tid, AuthMethod: "oidc",
-			SessionID: 1 << 48, SignedInAt: now.UnixMilli()}, now))
+			AuthProvider: "microsoft", SessionID: 1 << 48, SignedInAt: now.UnixMilli()}, now))
 		assert.ErrorIs(t, s.DecideCLILogin(ctx, l.UserCodeHash, oidc.CLIDecision{Denied: true}, now), oidc.ErrDecided)
 		got, err = s.CLILoginByUserCode(ctx, l.UserCodeHash)
 		require.NoError(t, err)
@@ -173,6 +177,7 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		assert.Equal(t, "ann@example.com", got.ApprovedBy)
 		assert.Equal(t, tid, got.TenantID)
 		assert.Equal(t, "oidc", got.AuthMethod)
+		assert.Equal(t, "microsoft", got.AuthProvider)
 
 		time.Sleep(time.Second)
 		p, _, err = s.PollCLILogin(ctx, l.DeviceCodeHash)
@@ -274,4 +279,62 @@ func cliLoginContract(ctx context.Context, t *testing.T, s oidc.Store) {
 		_, err = s.CLILoginByUserCode(ctx, recent.UserCodeHash)
 		assert.NoError(t, err, "expired within the grace period: kept, so a late poll learns it expired")
 	})
+}
+
+// providersContract: identities of several providers, Microsoft's per-tenant issuers in one group.
+func providersContract(ctx context.Context, t *testing.T, s oidc.Store, addAccount func(t *testing.T, username string)) {
+	addAccount(t, "erin@example.com")
+	addAccount(t, "frank@example.com")
+	google := "https://accounts.google.example"
+	msGroup := "https://login.microsoft.example/organizations/v2.0"
+	tenantA := "https://login.microsoft.example/11111111-2222-3333-4444-555555555555/v2.0"
+	tenantB := "https://login.microsoft.example/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/v2.0"
+	ms := func(issuer, oid, email string) oidc.Identity {
+		return oidc.Identity{Issuer: issuer, Subject: oid, Email: email, EmailVerified: true, Linkable: true, Group: msGroup, Provider: "microsoft"}
+	}
+
+	// one account, two providers
+	u, err := s.Resolve(ctx, oidc.Identity{Issuer: google, Subject: "g-erin", Email: "erin@example.com", EmailVerified: true, Linkable: true, Group: google})
+	require.NoError(t, err)
+	assert.Equal(t, "erin@example.com", u)
+	u, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "Erin@example.com"))
+	require.NoError(t, err)
+	assert.Equal(t, "erin@example.com", u)
+	ids, err := s.Identities(ctx, "erin@example.com")
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	groups := []string{ids[0].Group, ids[1].Group}
+	assert.ElementsMatch(t, []string{google, msGroup}, groups)
+
+	// the same email in another tenant: Microsoft's group allows one identity, whatever the tenant
+	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"))
+	assert.ErrorIs(t, err, oidc.ErrMismatch)
+	// the pinned tenant still signs in, with a changed email too
+	u, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "erin.renamed@example.com"))
+	require.NoError(t, err)
+	assert.Equal(t, "erin@example.com", u)
+	// the same object id in another tenant is another person
+	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin", "frank@example.com"))
+	require.NoError(t, err, "frank's first sign-in")
+
+	// unlinking Microsoft keeps Google
+	require.NoError(t, s.Unlink(ctx, "erin@example.com", msGroup))
+	ids, err = s.Identities(ctx, "erin@example.com")
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
+	assert.Equal(t, google, ids[0].Group)
+	assert.Equal(t, "erin@example.com", ids[0].Email)
+	assert.False(t, ids[0].LinkedAt.IsZero())
+	// and the account may be linked to the other tenant now (an administrator moved it)
+	u, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"))
+	require.NoError(t, err)
+	assert.Equal(t, "erin@example.com", u)
+
+	// another identity of the same issuer can't link the account either
+	_, err = s.Resolve(ctx, oidc.Identity{Issuer: google, Subject: "g-impostor", Email: "erin@example.com", EmailVerified: true, Linkable: true})
+	assert.ErrorIs(t, err, oidc.ErrMismatch)
+
+	ids, err = s.Identities(ctx, "nobody@example.com")
+	require.NoError(t, err)
+	assert.Empty(t, ids)
 }

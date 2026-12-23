@@ -36,8 +36,8 @@ func (s *Store) SaveLogin(ctx context.Context, l oidc.Login) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_tickets WHERE expires_at < now() - interval '1 hour'"); err != nil {
 		return fmt.Errorf("oidc: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt, l.Provider)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in: %w", err)
 	}
@@ -48,7 +48,7 @@ func (s *Store) SaveLogin(ctx context.Context, l oidc.Login) error {
 func (s *Store) TakeLogin(ctx context.Context, stateHash string, now time.Time) (*oidc.Login, error) {
 	l := &oidc.Login{}
 	err := s.db.GetContext(ctx, l, `DELETE FROM oidc_logins WHERE state_hash = $1
-		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at`, stateHash)
+		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider`, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, oidc.ErrNotFound
 	}
@@ -63,8 +63,8 @@ func (s *Store) TakeLogin(ctx context.Context, stateHash string, now time.Time) 
 
 // SaveTicket implements oidc.Store.
 func (s *Store) SaveTicket(ctx context.Context, t oidc.Ticket) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at) VALUES ($1, $2, $3, $4)",
-		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt)
+	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider) VALUES ($1, $2, $3, $4, $5)",
+		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt, t.Provider)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in code: %w", err)
 	}
@@ -77,7 +77,7 @@ func (s *Store) GetTicket(ctx context.Context, codeHash string, now time.Time) (
 		oidc.Ticket
 		UsedAt *time.Time `db:"used_at"`
 	}
-	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, used_at FROM oidc_tickets WHERE code_hash = $1", codeHash)
+	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, provider, used_at FROM oidc_tickets WHERE code_hash = $1", codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, oidc.ErrNotFound
 	}
@@ -109,7 +109,8 @@ func (s *Store) Resolve(ctx context.Context, id oidc.Identity) (string, error) {
 		Login   sql.NullString `db:"login"`
 		Outcome string         `db:"outcome"`
 	}
-	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4)", id.Issuer, id.Subject, id.Email, id.Linkable); err != nil {
+	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5)",
+		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group); err != nil {
 		return "", fmt.Errorf("oidc: resolve identity: %w", err)
 	}
 	switch out.Outcome {
@@ -141,11 +142,22 @@ func (s *Store) Linked(ctx context.Context, usernames []string) (map[string]bool
 	return out, nil
 }
 
+// Identities implements oidc.Store.
+func (s *Store) Identities(ctx context.Context, username string) ([]oidc.PinnedIdentity, error) {
+	out := []oidc.PinnedIdentity{}
+	err := s.db.SelectContext(ctx, &out, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group, email, linked_at,
+		last_login_at FROM account_identities WHERE username = $1 ORDER BY linked_at, issuer`, username)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: identities: %w", err)
+	}
+	return out, nil
+}
+
 // Unlink implements oidc.Store: username must be a member of the tenant of ctx.
-func (s *Store) Unlink(ctx context.Context, username string) error {
+func (s *Store) Unlink(ctx context.Context, username, group string) error {
 	return postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
 		var ok bool
-		if err := tx.GetContext(ctx, &ok, "SELECT rport_oidc_unlink($1)", username); err != nil {
+		if err := tx.GetContext(ctx, &ok, "SELECT rport_oidc_unlink_group($1, $2)", username, group); err != nil {
 			return fmt.Errorf("oidc: unlink: %w", err)
 		}
 		if !ok {

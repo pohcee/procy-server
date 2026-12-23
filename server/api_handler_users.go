@@ -41,6 +41,8 @@ type UserPayload struct {
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
+	// AuthProvider is the id of the sign-in provider of an "oidc" session (GET /me only).
+	AuthProvider string `json:"auth_provider,omitempty"`
 }
 
 type EffectiveExtendedPermissions struct {
@@ -422,7 +424,7 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 		if m == oidc.MethodOIDC && !create && al.isCurrentUser(ctx, in.target) &&
 			in.authMethod != bearer.AuthMethodOIDC {
 			return "", false, errors2.APIError{HTTPStatus: http.StatusConflict,
-				Message: "sign in with Google before turning password sign-in off for yourself"}
+				Message: "sign in with " + al.oidcNames() + " before turning password sign-in off for yourself"}
 		}
 		method = m
 	}
@@ -467,7 +469,8 @@ func (al *APIListener) checkUserSignIn(ctx context.Context, in userChangeRequest
 	if passwordless && !users.IsEmailLogin(in.Username) {
 		// OIDC sign-in finds the account by its email address: any other login could never sign in
 		return "", false, errors2.APIError{HTTPStatus: http.StatusBadRequest, Message: fmt.Sprintf(
-			"%q would sign in with Google only, which finds the account by its email address: use the email address as the username (or make it a service account)", in.Username)}
+			"%q would sign in with %s only, which finds the account by its email address: use the email address as the username (or make it a service account)",
+			in.Username, al.oidcNames())}
 	}
 	return method, passwordless, nil
 }
@@ -478,7 +481,7 @@ func (al *APIListener) unlinkStandalone(ctx context.Context, username string) {
 	if al.oidcLogin == nil || al.memberships != nil {
 		return
 	}
-	if err := al.oidcLogin.store.Unlink(ctx, username); err != nil {
+	if err := al.oidcLogin.store.Unlink(ctx, username, ""); err != nil {
 		al.Errorf("oidc: unlink %q: %v", username, err)
 	}
 }

@@ -231,6 +231,8 @@ func (al *APIListener) initRouter() {
 	}
 	if al.oidcLogin != nil {
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.handleDeleteUserOIDCIdentity).Methods(http.MethodDelete)
+		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
 	}
 	if al.signInPolicies != nil {
 		// service accounts' API tokens (api_handler_service_accounts.go)
@@ -311,6 +313,7 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc(oidcRoutePrefix+"/login", al.handleOIDCLogin).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/callback", al.handleOIDCCallback).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/token", al.handleOIDCToken).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/admin-consent", al.handleOIDCAdminConsent).Methods(http.MethodGet)
 	}
 	if al.cliLogin != nil {
 		api.HandleFunc(cliLoginRoute, al.handleCLILoginStart).Methods(http.MethodPost)
