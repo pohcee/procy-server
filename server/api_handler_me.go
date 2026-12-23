@@ -434,7 +434,7 @@ func (al *APIListener) handleDeleteToken(w http.ResponseWriter, req *http.Reques
 	al.auditLog.Entry(tokenAuditApplication(req), auditlog.ActionDelete).
 		WithHTTPRequest(req).
 		WithID(user.Username).
-		WithRequest(req).
+		WithRequest(map[string]string{"prefix": prefix}).
 		Save()
 
 	al.Debugf("APIToken [%s] is deleted for user [%s].", prefix, user.Username)

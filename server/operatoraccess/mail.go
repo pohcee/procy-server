@@ -65,6 +65,7 @@ func Mail(n Notice, base string) (subject, body string) {
 			lead = fmt.Sprintf("the platform operator %s changed the groups of %s, a member of your organization %s:\n"+
 				"now also in: %s; no longer in: %s.", byOperator(n), operator, org, gained, lost)
 		case rport != "" && rport != oneLine(n.Operator):
+			subject = fmt.Sprintf("A platform operator changed the groups of %s in %q", operator, name)
 			lead = fmt.Sprintf("the platform operator %s added %s, a member of your organization %s, to: %s.", who(rport), operator, org, groups)
 		default:
 			lead = fmt.Sprintf("the platform operator %s, a member of your organization %s, was added to: %s.", operator, org, groups)

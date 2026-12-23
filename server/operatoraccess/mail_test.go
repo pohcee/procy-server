@@ -57,6 +57,12 @@ func TestMailWordsPerKind(t *testing.T) {
 		subject: `A platform operator has more access to "Acme"`,
 		want:    []string{"the platform operator ops@example.com, a member of your organization", "was added to: Administrators"},
 	}, {
+		name: "a member's groups added by an operator",
+		n: Notice{Organization: "acme", OrganizationName: "Acme", Operator: "carl@example.com", Kind: KindGroups,
+			Groups: []string{"Approvers"}, Actor: "ops@example.com", InvitedBy: "operator:ops@example.com"},
+		subject: `A platform operator changed the groups of carl@example.com in "Acme"`,
+		want:    []string{"the platform operator ops@example.com added carl@example.com, a member of your organization"},
+	}, {
 		name:    "became an operator",
 		n:       Notice{Organization: "acme", OrganizationName: "Acme", Operator: "ops@example.com", Kind: KindOperator, Groups: []string{"Viewers"}},
 		subject: `A member of "Acme" is now a platform operator`,

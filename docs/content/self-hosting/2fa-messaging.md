@@ -26,6 +26,7 @@ The server sends messages for:
 [smtp]
   server = 'smtp.example.com:587'
   sender_email = 'procy@example.com'
+  reply_to = 'support@example.com'
   auth_username = 'john.doe'
   auth_password = 'secret'
   secure = false
@@ -36,6 +37,11 @@ The server sends messages for:
 
 `sender_email`
 : The sender address of the server's emails. Required.
+
+`reply_to`
+: Where answers to the emails go, such as an administrator who didn't expect
+  [an operator's change](/docs/self-hosting/multi-tenancy/). Default: `sender_email`, so set it when nobody reads that
+  mailbox. 2FA codes don't carry it.
 
 `auth_username`, `auth_password`
 : Credentials, if the server needs them.

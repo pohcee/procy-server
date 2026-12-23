@@ -19,7 +19,7 @@ import (
 )
 
 func smtpSettings(s *smtpSink) string {
-	return fmt.Sprintf("[smtp]\n  server = \"127.0.0.1:%d\"\n  sender_email = \"procy@example.com\"\n", s.port())
+	return fmt.Sprintf("[smtp]\n  server = \"127.0.0.1:%d\"\n  sender_email = \"procy@example.com\"\n  reply_to = \"support@example.com\"\n", s.port())
 }
 
 // unfolded is a message's text with its quoted-printable lines and folded headers joined.
@@ -92,6 +92,7 @@ func TestNodeOperatorJoinEmailsTheAdministrators(t *testing.T) {
 	text := got["admin2@example.com,admin@example.com"]
 	require.NotEmpty(t, text, got)
 	assert.Contains(t, text, "Acme Corp")
+	assert.Contains(t, text, "Reply-To: <support@example.com>")
 	assert.Contains(t, text, "Who:     op")
 	assert.Contains(t, text, "Role:    Administrators")
 	assert.Contains(t, text, `Reason:  "ticket 4711"`)
