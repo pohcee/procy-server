@@ -544,7 +544,7 @@ func TestFailover(t *testing.T) {
 
 	if path := os.Getenv("FAILOVER_RESULTS"); path != "" {
 		b, _ := json.MarshalIndent(results, "", "  ")
-		require.NoError(t, os.WriteFile(path, b, 0o600))
+		require.NoError(t, os.WriteFile(path, b, 0o600)) //nolint:gosec // a path the person running the test chose
 	}
 }
 

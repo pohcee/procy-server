@@ -401,7 +401,7 @@ func TestRunRemovesTheHealthFile(t *testing.T) {
 	path := filepath.Join(dir, clientdoors.HealthFile)
 	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 5*time.Second, 10*time.Millisecond)
 	cancel()
-	<-done
+	assert.ErrorIs(t, <-done, context.Canceled)
 	_, err := os.Stat(path)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }

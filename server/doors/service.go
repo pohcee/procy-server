@@ -395,25 +395,33 @@ func (s *Service) stored(ctx context.Context, id string) clientNameRead {
 	return n
 }
 
+// entryRequest reads the EntryOpen of ch, or rejects ch as a bad request.
+func (s *Service) entryRequest(entry *clientdata.Client, ch ssh.NewChannel) (sharedoors.EntryOpen, netip.Addr, bool) {
+	var req sharedoors.EntryOpen
+	if err := json.Unmarshal(ch.ExtraData(), &req); err != nil || req.DoorID == "" ||
+		(req.V != sharedoors.Version && req.V != sharedoors.VersionFailover) {
+		s.log.Debugf("tunnel between devices: client %s: refused a %s channel: its data can't be used", entry.GetID(), sharedoors.ChannelEntry)
+		_ = ch.Reject(ssh.ConnectionFailed, CodeBadRequest)
+		return req, netip.Addr{}, false
+	}
+	source, err := netip.ParseAddr(req.SourceIP)
+	if err != nil || req.SourcePort < 0 || req.SourcePort > 65535 {
+		_ = ch.Reject(ssh.ConnectionFailed, CodeBadRequest)
+		return req, netip.Addr{}, false
+	}
+	return req, source.Unmap(), true
+}
+
 // HandleEntryChannel handles a ChannelEntry channel of the authenticated client entry; runs in its own goroutine.
 // The caller has checked that entry takes doors. Nothing is sent to the exit client unless the door is enabled,
 // names entry as its entry, allows the source and is within its limits; the exit's channel is opened before the
 // entry's is accepted, so that an exit that can't be reached is a rejection with its reason.
 func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel) {
 	ctx, tid := clientContext(entry)
-	var req sharedoors.EntryOpen
-	if err := json.Unmarshal(ch.ExtraData(), &req); err != nil || req.DoorID == "" ||
-		(req.V != sharedoors.Version && req.V != sharedoors.VersionFailover) {
-		s.log.Debugf("tunnel between devices: client %s: refused a %s channel: its data can't be used", entry.GetID(), sharedoors.ChannelEntry)
-		_ = ch.Reject(ssh.ConnectionFailed, CodeBadRequest)
+	req, source, ok := s.entryRequest(entry, ch)
+	if !ok {
 		return
 	}
-	source, err := netip.ParseAddr(req.SourceIP)
-	if err != nil || req.SourcePort < 0 || req.SourcePort > 65535 {
-		_ = ch.Reject(ssh.ConnectionFailed, CodeBadRequest)
-		return
-	}
-	source = source.Unmap()
 	d, err := s.entryDoor(ctx, clientKey{tid, entry.GetID()}, req.DoorID)
 	if errors.Is(err, errTooManyUnknown) {
 		_ = ch.Reject(ssh.ResourceShortage, CodeLimit)
