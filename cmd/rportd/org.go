@@ -69,8 +69,8 @@ var (
 			"organizations) is invited and becomes an administrator, with its own password, when it accepts. With the ID \"" + string(operator.SystemTenant) + "\" it " +
 			"adds a platform operator. With [oidc] enabled, operators (and administrators of organizations that require " +
 			"OIDC sign-in) get no password at all: they sign in with the OIDC provider (Google) using the email USERNAME. " +
-			"When USERNAME is a platform operator, the organization's other administrators are emailed once it joins " +
-			"(with --reason, if given); nothing turns that off.",
+			"The organization's other administrators are emailed about the addition or invitation, and again when an " +
+			"invitation is accepted (with --reason, if given); nothing turns that off.",
 		Example: "rportd org add-admin acme alice@example.com\nrportd org add-admin " + string(operator.SystemTenant) + " ops@example.com",
 		Args:    cobra.ExactArgs(2),
 		Run:     orgRun(runOrgAddAdmin),
@@ -230,7 +230,7 @@ func runOrgAddAdmin(ctx context.Context, w io.Writer, svc operator.Service, by o
 		return err
 	}
 	if n := a.AccessNotice; n != nil {
-		defer fmt.Fprintf(w, "%q is a platform operator: %s\n", a.Username, n.Message)
+		defer fmt.Fprintf(w, "administrators of %q: %s\n", a.Organization, n.Message)
 	}
 	if a.Pending {
 		fmt.Fprintf(w, "invited %q to %q as an administrator: the login has an account already, and becomes an administrator when it accepts (POST /api/v1/me/invitations/%s)\n",
@@ -262,7 +262,7 @@ func init() {
 	orgDSN = orgCmd.PersistentFlags().String("dsn", "", "connection URL (schema owner or application role; default [storage] dsn)")
 	orgDeviceLimit = orgAddCmd.Flags().String("device-limit", "", "the most devices the organization may have (default unlimited)")
 	orgTwoFASendTo = orgAddAdminCmd.Flags().String("two-fa-send-to", "", "where 2FA tokens are sent (required when 2FA is on)")
-	orgAdminReason = orgAddAdminCmd.Flags().String("reason", "", "why: shown to the organization's administrators when USERNAME is a platform operator (one line, at most 500 characters)")
+	orgAdminReason = orgAddAdminCmd.Flags().String("reason", "", "why: shown to the organization's administrators in the email about it (one line, at most 500 characters)")
 	orgJSON = orgListCmd.Flags().Bool("json", false, "print JSON")
 	orgForce = orgRemoveAdminCmd.Flags().Bool("force", false, "remove the last administrator too")
 

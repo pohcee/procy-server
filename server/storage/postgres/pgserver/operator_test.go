@@ -249,6 +249,8 @@ func TestOperatorAddAdmin(t *testing.T) {
 	// an existing account is invited, and joins with its own password when its owner accepts
 	joined, err := o.AddAdmin(ctx, ops, "default", operator.NewAdmin{Username: "alice@example.com"})
 	require.NoError(t, err)
+	require.NotNil(t, joined.AccessNotice, "the invitation is told to the organization's administrators")
+	joined.AccessNotice = nil
 	assert.Equal(t, operator.Admin{Organization: "default", Username: "alice@example.com", Pending: true}, *joined)
 	ud, err := pgusers.New(d.App).GetByUsername(tenant.WithID(ctx, "default"), "alice@example.com")
 	require.NoError(t, err)
@@ -396,14 +398,18 @@ func TestOperatorAddAdminWithOIDC(t *testing.T) {
 	// another operator's account is invited; the operator adding itself joins at once
 	invited, err := o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "jason@example.com"})
 	require.NoError(t, err)
+	require.NotNil(t, invited.AccessNotice, "the invitation is told to the organization's administrators")
+	invited.AccessNotice = nil
 	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Pending: true}, *invited)
 	require.NoError(t, pgusers.New(d.App).DeleteInvitation(tenant.WithID(ctx, "acme"), "jason@example.com"))
 
 	self := operator.Actor{Username: "jason@example.com", RemoteIP: "192.0.2.1"}
 	joined, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com"})
 	require.NoError(t, err)
-	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Joined: true,
-		AccessNotice: &operatoraccess.Answer{Email: operatoraccess.EmailNoRecipients, Message: joined.AccessNotice.Message}}, *joined)
+	require.NotNil(t, joined.AccessNotice)
+	assert.Equal(t, operatoraccess.EmailNoRecipients, joined.AccessNotice.Email)
+	joined.AccessNotice = nil
+	assert.Equal(t, operator.Admin{Organization: "acme", Username: "jason@example.com", Joined: true}, *joined)
 	u, err := pgusers.New(d.App).GetByUsername(tenant.WithID(ctx, "acme"), "jason@example.com")
 	require.NoError(t, err)
 	require.NotNil(t, u, "a member without accepting")
@@ -435,34 +441,36 @@ func TestOperatorJoinTellsTheAdministrators(t *testing.T) {
 	require.NoError(t, err)
 	_, err = o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "carol"})
 	require.NoError(t, err)
-	_, err = o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: "jason@example.com"})
+	_, err = o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: "ops@example.com"})
 	require.NoError(t, err)
-	self := operator.Actor{Username: "jason@example.com", RemoteIP: "192.0.2.1"}
+	self := operator.Actor{Username: "ops@example.com", RemoteIP: "192.0.2.1"}
 
 	for _, bad := range []string{"two\nlines", strings.Repeat("x", 501)} {
-		_, err = o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com", Reason: bad})
+		_, err = o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "ops@example.com", Reason: bad})
 		assert.ErrorIs(t, err, operator.ErrInvalid)
 	}
-	a, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "jason@example.com", Reason: " Ticket 4711 "})
+	a, err := o.AddAdmin(ctx, self, "acme", operator.NewAdmin{Username: "ops@example.com", Reason: " Ticket 4711 "})
 	require.NoError(t, err)
 	require.NotNil(t, a.AccessNotice)
 	assert.Equal(t, operatoraccess.EmailQueued, a.AccessNotice.Email)
 	assert.Equal(t, 1, a.AccessNotice.Recipients, "alice; carol's login is no email address")
 	var reason string
-	require.NoError(t, d.Owner.Get(&reason, "SELECT reason FROM operator_access_notices WHERE tenant_id = 'acme'"))
+	require.NoError(t, d.Owner.Get(&reason, "SELECT reason FROM operator_access_notices WHERE tenant_id = 'acme' AND username = 'ops@example.com'"))
 	assert.Equal(t, "Ticket 4711", reason)
 	rows := systemAudit(t, d.App)
-	assert.JSONEq(t, `{"username":"jason@example.com","reason":"Ticket 4711"}`, rows[len(rows)-1].Request)
+	assert.JSONEq(t, `{"username":"ops@example.com","reason":"Ticket 4711"}`, rows[len(rows)-1].Request)
 
 	// beta has no administrator yet
-	a, err = o.AddAdmin(ctx, self, "beta", operator.NewAdmin{Username: "jason@example.com"})
+	a, err = o.AddAdmin(ctx, self, "beta", operator.NewAdmin{Username: "ops@example.com"})
 	require.NoError(t, err)
 	assert.Equal(t, operatoraccess.EmailNoRecipients, a.AccessNotice.Email)
 
-	// a login that isn't an operator: no notice
+	// a login that isn't an operator: told all the same, to the administrators there were (ops)
 	a, err = o.AddAdmin(ctx, ops, "beta", operator.NewAdmin{Username: "bob@example.com"})
 	require.NoError(t, err)
-	assert.Nil(t, a.AccessNotice)
+	require.NotNil(t, a.AccessNotice)
+	assert.Equal(t, operatoraccess.EmailQueued, a.AccessNotice.Email)
+	assert.Equal(t, 1, a.AccessNotice.Recipients)
 
 	// without [smtp]
 	o = NewOperator(d.App, &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}, OIDC: chconfig.OIDCConfig{Enabled: true}})
@@ -470,7 +478,7 @@ func TestOperatorJoinTellsTheAdministrators(t *testing.T) {
 	require.NoError(t, err)
 	_, err = o.AddAdmin(ctx, ops, "gamma", operator.NewAdmin{Username: "dora@example.com"})
 	require.NoError(t, err)
-	a, err = o.AddAdmin(ctx, self, "gamma", operator.NewAdmin{Username: "jason@example.com"})
+	a, err = o.AddAdmin(ctx, self, "gamma", operator.NewAdmin{Username: "ops@example.com"})
 	require.NoError(t, err)
 	assert.Equal(t, operatoraccess.EmailNoMail, a.AccessNotice.Email)
 	assert.Equal(t, 1, a.AccessNotice.Recipients)

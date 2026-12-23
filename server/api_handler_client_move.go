@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/routes"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -28,6 +29,8 @@ const errCodeDeviceHasDoors = "device_has_doors"
 type moveClientRequest struct {
 	// Organization is the id of the target organization.
 	Organization string `json:"organization"`
+	// Reason (platform operators only) is shown in the email to the source organization's administrators.
+	Reason string `json:"reason,omitempty"`
 }
 
 // handleMoveClient handles POST /clients/{client_id}/move (administrators, Postgres nodes): moves the client to
@@ -97,7 +100,7 @@ func (al *APIListener) handleMoveClient(w http.ResponseWriter, req *http.Request
 
 // handleOperatorMoveClient handles POST /operator/organizations/{id}/clients/{client_id}/move (platform operators):
 // moves a client of any organization (active or suspended) to another active one. Also written to the system
-// tenant's audit log.
+// tenant's audit log, and emailed to the source organization's administrators (operatoraccess).
 func (al *APIListener) handleOperatorMoveClient(w http.ResponseWriter, req *http.Request) {
 	var in moveClientRequest
 	if err := parseRequestBody(req.Body, &in); err != nil {
@@ -108,6 +111,11 @@ func (al *APIListener) handleOperatorMoveClient(w http.ResponseWriter, req *http
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, "organization is required")
 		return
 	}
+	reason, err := operatoraccess.CheckReason(in.Reason)
+	if err != nil {
+		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	by := operator.ActorOf(req)
 	vars := mux.Vars(req)
 	al.moveClient(w, req, ClientMove{
@@ -116,6 +124,7 @@ func (al *APIListener) handleOperatorMoveClient(w http.ResponseWriter, req *http
 		To:       tenant.ID(in.Organization),
 		By:       MoveActor{Username: by.Username, RemoteIP: by.RemoteIP},
 		Operator: true,
+		Reason:   reason,
 	})
 }
 
@@ -134,6 +143,9 @@ func (al *APIListener) moveClient(w http.ResponseWriter, req *http.Request, m Cl
 		return
 	}
 	al.afterClientMove(req.Context(), moved)
+	if moved.AccessNotice != nil {
+		al.wakeOperatorAccess()
+	}
 	al.Infof("client %q moved from organization %q to %q by %s", moved.ClientID, moved.From, moved.To, m.By.Username)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(moved))
 }

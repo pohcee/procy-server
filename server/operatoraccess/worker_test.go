@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -25,10 +27,12 @@ type fakeStore struct {
 	notices map[int64]*Notice
 	next    map[int64]time.Time
 	audits  map[int64]string
+	// summaryOf: the summary notice of a summarized one
+	summaryOf map[int64]int64
 }
 
 func newFakeStore(now func() time.Time, ns ...Notice) *fakeStore {
-	s := &fakeStore{now: now, notices: map[int64]*Notice{}, next: map[int64]time.Time{}, audits: map[int64]string{}}
+	s := &fakeStore{now: now, notices: map[int64]*Notice{}, next: map[int64]time.Time{}, audits: map[int64]string{}, summaryOf: map[int64]int64{}}
 	for i := range ns {
 		n := ns[i]
 		if n.State == "" {
@@ -36,6 +40,9 @@ func newFakeStore(now func() time.Time, ns ...Notice) *fakeStore {
 		}
 		s.notices[n.ID] = &n
 		s.next[n.ID] = now()
+		if n.CreatedAt.IsZero() {
+			s.notices[n.ID].CreatedAt = now()
+		}
 	}
 	return s
 }
@@ -56,6 +63,7 @@ func (s *fakeStore) Claim(_ context.Context, limit int, lease time.Duration) ([]
 			break
 		}
 		s.next[id] = s.now().Add(lease)
+		s.notices[id].Claim++
 		out = append(out, *s.notices[id])
 	}
 	return out, nil
@@ -77,9 +85,44 @@ func (s *fakeStore) Set(_ context.Context, id int64, u Update) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := s.notices[id]
+	if n.Claim != u.Claim {
+		return ErrSuperseded
+	}
+	ok := map[string][]string{
+		StatePending:    {StatePending, StateDispatched, StateFailed, StateNoMail, StateNoRecipients, StateNoChange},
+		StateDispatched: {StateDispatched, StateSent, StateFailed, StatePending},
+	}[n.State]
+	if !slices.Contains(ok, u.State) {
+		return fmt.Errorf("invalid state change from %s to %s", n.State, u.State)
+	}
 	n.State, n.NotificationID, n.Tries, n.DispatchedAt, n.Detail = u.State, u.NotificationID, u.Tries, u.DispatchedAt, u.Detail
 	s.next[id] = u.NextTry
 	return nil
+}
+
+func (s *fakeStore) Summarize(_ context.Context, lead Notice, before time.Time) ([]Notice, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.notices[lead.ID]
+	if l.Claim != lead.Claim || (l.State != StatePending && l.State != StateDispatched) {
+		return nil, nil
+	}
+	l.Summary = true
+	var out []Notice
+	for id, n := range s.notices {
+		if l.State == StatePending && id != lead.ID && n.Organization == l.Organization && n.State == StatePending && !n.Summary && n.Tries == 0 &&
+			n.CreatedAt.Before(before) {
+			n.State, n.Claim = StateSummarized, n.Claim+1
+			s.summaryOf[id] = lead.ID
+		}
+	}
+	for id, n := range s.notices {
+		if id == lead.ID || s.summaryOf[id] == lead.ID {
+			out = append(out, *n)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 func (s *fakeStore) get(id int64) Notice {
@@ -200,8 +243,8 @@ func TestWorkerEmailsTheAdministratorsAndConfirmsDelivery(t *testing.T) {
 
 	a := auditOf(t, f, 1)
 	assert.Equal(t, "ops@example.com", a["operator"])
-	assert.Equal(t, "queued", a["email"])
-	assert.EqualValues(t, 2, a["recipients"])
+	assert.NotContains(t, a, "email", "the entry is written before the email goes out: it doesn't claim an outcome")
+	assert.Equal(t, []any{"alice@example.com", "carol@example.com"}, a["email_to"])
 	assert.Equal(t, "ticket 1", a["reason"])
 	assert.Equal(t, []any{"Administrators"}, a["groups"])
 
@@ -232,7 +275,103 @@ func TestWorkerSendsAgainWhatARestartLost(t *testing.T) {
 	f.run(t)
 	require.Len(t, f.disp.sent, 2)
 	assert.Equal(t, StateDispatched, f.store.get(1).State)
+	assert.Equal(t, 2, f.store.get(1).Tries, "every send counts")
 	assert.Len(t, f.store.audits, 1)
+}
+
+func TestWorkerGivesUpOnAnEmailThatKeepsGettingLost(t *testing.T) {
+	f := newFixture(t, true, joined)
+	for i := 0; i < 3*MaxTries; i++ {
+		f.run(t)
+		f.clock.add(LostAfter + CheckAfter)
+	}
+	assert.Len(t, f.disp.sent, MaxTries, "sent at most MaxTries times")
+	n := f.store.get(1)
+	assert.Equal(t, StateFailed, n.State)
+	assert.Contains(t, n.Detail, "lost")
+}
+
+func TestWorkerRetriesOnlyEmailsThatCertainlyWerentSent(t *testing.T) {
+	f := newFixture(t, true, joined)
+	f.run(t)
+	id := f.disp.sent[0].id
+	// the server may have taken it: sending it again could make a second copy
+	f.log.state[id], f.log.err[id] = notifications.ProcessingStateError, "failed to send mail: connection reset"
+	f.clock.add(CheckAfter)
+	f.run(t)
+	n := f.store.get(1)
+	assert.Equal(t, StateFailed, n.State)
+	assert.Contains(t, n.Detail, "connection reset")
+	f.clock.add(24 * time.Hour)
+	f.run(t)
+	assert.Len(t, f.disp.sent, 1)
+}
+
+func TestWorkerDropsTheOutcomeOfANodeWhoseClaimIsOutOfDate(t *testing.T) {
+	f := newFixture(t, true, joined)
+	stale, err := f.store.Claim(context.Background(), 1, ClaimLease)
+	require.NoError(t, err)
+	f.clock.add(ClaimLease)
+	f.run(t) // another node claims it again and sends it
+	require.Len(t, f.disp.sent, 1)
+	err = f.store.Set(context.Background(), 1, Update{Claim: stale[0].Claim, State: StateFailed})
+	assert.ErrorIs(t, err, ErrSuperseded)
+	assert.Equal(t, StateDispatched, f.store.get(1).State)
+}
+
+func TestWorkerSumsUpOldNotices(t *testing.T) {
+	old := joinedAt.Add(-StaleAfter - time.Hour)
+	a1, a2, a3, b1 := joined, joined, joined, joined
+	a1.ID, a1.CreatedAt = 11, old
+	a2.ID, a2.CreatedAt, a2.Operator, a2.Recipients = 12, old.Add(time.Minute), "ops2@example.com", []string{"dave@example.com"}
+	a3.ID, a3.CreatedAt, a3.Kind, a3.DeviceID, a3.DeviceName, a3.Target, a3.TargetName, a3.Audited =
+		13, old.Add(2*time.Minute), KindMoved, "dev-1", "Front desk", "other", "Other Org", true
+	b1.ID, b1.CreatedAt, b1.Organization, b1.OrganizationName = 14, old, "beta", "Beta"
+	fresh := joined
+	fresh.ID = 15
+	f := newFixture(t, true, a1, a2, a3, b1, fresh)
+	f.run(t)
+
+	byOrg := map[tenant.ID][]sent{}
+	for _, s := range f.disp.sent {
+		byOrg[s.tenant] = append(byOrg[s.tenant], s)
+	}
+	require.Len(t, byOrg["acme"], 2, "one summary and the recent notice on its own")
+	require.Len(t, byOrg["beta"], 1)
+	var summary sent
+	for _, s := range byOrg["acme"] {
+		if s.ref.ID() == "11" {
+			summary = s
+		}
+	}
+	require.NotEmpty(t, summary.id, "the oldest notice carries the summary")
+	assert.Contains(t, summary.data.Subject, "3 changes")
+	assert.Contains(t, summary.data.Content, "ops2@example.com")
+	assert.Contains(t, summary.data.Content, "Front desk")
+	assert.ElementsMatch(t, []string{"alice@example.com", "carol@example.com", "dave@example.com"}, summary.data.Recipients)
+	for _, id := range []int64{11, 12, 14, 15} {
+		_, ok := f.store.audits[id]
+		assert.True(t, ok, "notice %d audited", id)
+	}
+	_, ok := f.store.audits[13]
+	assert.False(t, ok, "a move has its own audit entries")
+	assert.Equal(t, StateSummarized, f.store.get(12).State)
+	assert.Equal(t, StateSummarized, f.store.get(13).State)
+	assert.Equal(t, StateDispatched, f.store.get(11).State)
+
+	// lost and sent again: the same summary
+	before := len(f.disp.sent)
+	f.clock.add(LostAfter + CheckAfter)
+	f.run(t)
+	var again []sent
+	for _, s := range f.disp.sent[before:] {
+		if s.ref.ID() == "11" {
+			again = append(again, s)
+		}
+	}
+	require.Len(t, again, 1)
+	assert.Equal(t, summary.data.Subject, again[0].data.Subject)
+	assert.Equal(t, summary.data.Content, again[0].data.Content)
 }
 
 func TestWorkerRetriesAFailedEmailThenGivesUp(t *testing.T) {
@@ -241,14 +380,14 @@ func TestWorkerRetriesAFailedEmailThenGivesUp(t *testing.T) {
 		f.run(t)
 		require.Len(t, f.disp.sent, try)
 		f.log.state[f.disp.sent[try-1].id] = notifications.ProcessingStateError
-		f.log.err[f.disp.sent[try-1].id] = "550 no such user"
+		f.log.err[f.disp.sent[try-1].id] = "not sent: 450 mailbox busy"
 		f.clock.add(CheckAfter)
 		f.run(t)
 		f.clock.add(24 * time.Hour)
 	}
 	n := f.store.get(1)
 	assert.Equal(t, StateFailed, n.State)
-	assert.Contains(t, n.Detail, "550 no such user")
+	assert.Contains(t, n.Detail, "450 mailbox busy")
 	f.run(t)
 	assert.Len(t, f.disp.sent, MaxTries)
 }
@@ -277,13 +416,13 @@ func TestWorkerWithoutMailOrRecipients(t *testing.T) {
 	f.run(t)
 	assert.Empty(t, f.disp.sent)
 	assert.Equal(t, StateNoMail, f.store.get(1).State)
-	assert.Equal(t, "no_mail", auditOf(t, f, 1)["email"])
+	assert.NotContains(t, auditOf(t, f, 1), "email")
 
 	f = newFixture(t, true, noAdmins)
 	f.run(t)
 	assert.Empty(t, f.disp.sent)
 	assert.Equal(t, StateNoRecipients, f.store.get(2).State)
-	assert.Equal(t, "no_recipients", auditOf(t, f, 2)["email"])
+	assert.Equal(t, []any{}, auditOf(t, f, 2)["email_to"])
 }
 
 func TestWorkerSkipsGroupRewritesThatGainNothing(t *testing.T) {

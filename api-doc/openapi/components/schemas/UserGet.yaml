@@ -37,8 +37,13 @@ properties:
     type: boolean
     description: >-
       The member is a platform operator of the server (a member of the system organization). Servers with platform
-      operators (Postgres) only, in GET /users; left out otherwise. The organization's administrators were emailed when
-      the operator joined.
+      operators (Postgres) only, in GET /users; left out otherwise.
+  added_by_operator:
+    type: boolean
+    description: >-
+      A platform operator added the member through the operator API (directly, or by an invitation the member
+      accepted). Servers with platform operators (Postgres) only, in GET /users; left out otherwise. The organization's
+      audit log has the entry (`organization.operator_access`).
   auth_method:
     type: string
     enum:

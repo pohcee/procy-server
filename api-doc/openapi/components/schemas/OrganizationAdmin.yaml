@@ -34,26 +34,4 @@ properties:
     type: boolean
     description: True when an existing account became a member at once (an operator adding itself)
   access_notice:
-    type: object
-    description: >-
-      Set when the login is a platform operator who gained access to the organization now: whether the
-      organization's other administrators (those it had before) are emailed about it. The audit log entry and the
-      mark in the member list are made either way; the addition never waits for the email.
-    properties:
-      email:
-        type: string
-        enum:
-          - queued
-          - no_mail
-          - no_recipients
-          - unknown
-        description: >-
-          `queued`: emailed through `[smtp]` (retried, and sent once a node runs); `no_mail`: the server has no
-          usable `[smtp]`; `no_recipients`: no other administrator whose login is an email address; `unknown`: the
-          notice could not be read back.
-      recipients:
-        type: integer
-        description: How many administrators are emailed
-      message:
-        type: string
-        description: The same in words
+    $ref: ./OperatorAccessNotice.yaml

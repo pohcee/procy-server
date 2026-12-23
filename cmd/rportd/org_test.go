@@ -173,6 +173,7 @@ func TestOrgAdminsWithOIDC(t *testing.T) {
 	out, err = org(t, runOrgAddAdmin, "acme", "ops@example.com")
 	require.NoError(t, err)
 	assert.Contains(t, out, `invited "ops@example.com" to "acme"`)
+	assert.Contains(t, out, `administrators of "acme": this server has no [smtp]: the 2 other administrator(s) are not emailed`)
 	var reason string
 	require.NoError(t, d.Owner.Get(&reason, "SELECT reason FROM membership_invitations WHERE tenant_id = 'acme' AND username = 'ops@example.com'"))
 	assert.Equal(t, "Ticket 4711", reason)
@@ -181,7 +182,8 @@ func TestOrgAdminsWithOIDC(t *testing.T) {
 		Reason     string `db:"reason"`
 		Recipients string `db:"recipients"`
 	}
-	require.NoError(t, d.Owner.Get(&notice, "SELECT reason, array_to_string(recipients, ',') AS recipients FROM operator_access_notices WHERE tenant_id = 'acme'"))
+	require.NoError(t, d.Owner.Get(&notice, `SELECT reason, array_to_string(recipients, ',') AS recipients FROM operator_access_notices
+		WHERE tenant_id = 'acme' AND username = 'ops@example.com' AND kind = 'joined'`))
 	assert.Equal(t, "Ticket 4711", notice.Reason)
 	assert.Equal(t, "alice@example.com,bob@example.com", notice.Recipients)
 	_, err = org(t, runOrgRemoveAdmin, "acme", "ops@example.com")

@@ -41,6 +41,8 @@ type UserPayload struct {
 	OIDCLinked *bool `json:"oidc_linked,omitempty"`
 	// Operator marks a member who is a platform operator of the server (GET /users on a server with operators).
 	Operator bool `json:"operator,omitempty"`
+	// AddedByOperator marks a member whom the operator API added (GET /users on a server with operators).
+	AddedByOperator bool `json:"added_by_operator,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 }
@@ -66,21 +68,18 @@ func (al *APIListener) handleGetUsers(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
-	operators, err := al.operatorMarks(req.Context(), names)
-	if err != nil {
-		al.jsonError(w, err)
-		return
-	}
+	marks := al.operatorMarks(req.Context(), names)
 
 	usersToSend := make([]UserPayload, 0, len(usrs))
 	for _, user := range usrs {
 		payload := UserPayload{
-			Username:    user.Username,
-			Groups:      user.Groups,
-			TwoFASendTo: user.TwoFASendTo,
-			SignIn:      details[user.Username].SignIn,
-			OIDCLinked:  details[user.Username].OIDCLinked,
-			Operator:    operators[user.Username],
+			Username:        user.Username,
+			Groups:          user.Groups,
+			TwoFASendTo:     user.TwoFASendTo,
+			SignIn:          details[user.Username].SignIn,
+			OIDCLinked:      details[user.Username].OIDCLinked,
+			Operator:        marks[user.Username].Operator,
+			AddedByOperator: marks[user.Username].AddedByOperator,
 		}
 		if user.PasswordExpired != nil {
 			payload.PasswordExpired = *user.PasswordExpired

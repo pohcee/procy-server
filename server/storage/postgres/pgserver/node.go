@@ -164,7 +164,9 @@ func NodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, base *chse
 	opts.OperatorAccess = pgoperatoraccess.Store{DB: db}
 	opts.SignInPolicies = pgoidc.New(db)
 	opts.LoginRecorder = NewLoginRecorder(db)
-	opts.ClientMover = NewClientMover(db, keepDisconnectedClients(cfg))
+	mover := NewClientMover(db, keepDisconnectedClients(cfg))
+	mover.mailReady = smtpReady(cfg)
+	opts.ClientMover = mover
 	// every repository is injected; refuse rather than create any SQLite file
 	opts.SkipMigrations = true
 	if cfg.Storage.Role == chconfig.StorageRoleAPI {

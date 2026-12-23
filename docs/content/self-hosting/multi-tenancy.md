@@ -100,7 +100,7 @@ rportd org remove-admin acme alice@example.com -c /etc/rport/rportd.conf
   organizations that require Google): then it gets none. A login that already has an account is invited, and becomes
   an administrator when it accepts.
 * `add-admin --reason "…"` gives a reason (one line, at most 500 characters) that the organization's administrators
-  see when the login is a platform operator.
+  see in the email about it (see [Operators joining an organization](#operators-joining-an-organization)).
 * `remove-admin` removes the membership, with its sessions and API tokens there, and the account too when it was its
   last organization. The last administrator stays unless you add `--force`.
 * `suspend` applies on the next request: the organization's users can't sign in, their sessions and API tokens stop
@@ -119,32 +119,58 @@ addresses or tags, or audit request and response bodies.
 
 An operator who needs to see more than metadata makes themselves (or another operator) a member of the organization,
 usually an administrator: in the console, with `POST /api/v1/operator/organizations/{id}/admins`, or with
-`rportd org add-admin`. An operator who adds themselves joins at once; another operator's account is invited and joins
+`rportd org add-admin`. An operator who adds themselves joins at once; any other existing account is invited and joins
 when it accepts. As an administrator they then see everything in the organization.
 
-The organization's administrators learn of every operator who gains access to it:
+The organization's administrators learn of every way an operator gains access to the organization's data or devices:
 
-* **When:** an operator joins (at once, or by accepting an invitation, also one an administrator of the organization
-  sent), an operator who is a member gets more groups, or a member of the organization becomes an operator (joins
-  `_system`). Every member of `_system` counts as an operator here.
-* **Email:** to every administrator the organization had before the change, apart from the operator, whose login is an
-  email address: who joined, when, with which groups, the reason if one was given, what that lets them see, and links
-  to the member list and audit log. The links use `[signup] public_url`, or else `[api] base_url`; without either the
-  email names the pages instead. It is sent through `[smtp]` and shows in the organization's notification log.
-* **Audit log:** an entry `organization.operator_access` (`join`, `update` or `operator`) in the organization's own
-  audit log, by the operator, with the groups, reason, who invited them and whether the email went out.
-* **Member list:** `GET /api/v1/users` marks the member with `"operator": true`; the UI shows **Platform operator**.
-  Only the organization's own members are marked; no list of operators is shown.
+* **When:**
+  * an operator joins (at once, or by accepting an invitation, also one an administrator of the organization sent),
+    an operator who is a member gets more groups, or a member of the organization becomes an operator (joins
+    `_system`). Every member of `_system` counts as an operator here;
+  * the operator API or `rportd org add-admin` adds **any** login, operator or not (a new account, or an existing one),
+    or invites one: when the invitation is made, and again when it is accepted. Making a new organization and its
+    first administrator tells nobody (there is nobody before them), but any later addition is told to the
+    administrators there were;
+  * an operator moves a device out of the organization (`POST /api/v1/operator/organizations/{id}/clients/{client_id}/move`,
+    with an optional `reason`): the email names the device and the organization it went to;
+  * an operator downloads the organization's export (`GET /api/v1/operator/organizations/{id}/export`, with an
+    optional `?reason=`): the notice is written before the export is handed out, and without it there is no export.
+* **Email:** to every administrator the organization had before the change, apart from the login itself, whose login
+  is an email address: who, when, with which groups (or which device to where), who added them, the reason if one was
+  given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
+  else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
+  organization's notification log.
+* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator` or `export`) in the
+  organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
+  with the groups, reason, who invited them and whom the email is for. It is written before the email goes out and
+  doesn't say whether it arrived; the notification log does. A move has its own entries (`client.move`) in both
+  organizations.
+* **Member list:** `GET /api/v1/users` marks a member who is an operator with `"operator": true` and a member the
+  operator API added with `"added_by_operator": true`; the UI shows **Platform operator** or **Added by a platform
+  operator**. Only the organization's own members are marked; no list of operators is shown. If the marks can't be
+  read, the list comes without them.
 
-The notice is written by the database in the same transaction as the membership, so every way in (API, console, CLI,
-invitations, group changes) makes one, and an operator who leaves again doesn't take it back. Each API node sends due
-notices every few seconds; a notice made while no node runs, or lost by a restart, is sent when one runs, once across
-the cluster. A failed email is tried again (6 times over about 9 hours), then logged as failed; the membership never
-waits for it. Nothing turns the email off.
+The notice is written by the database in the same transaction as the change, so every way in (API, console, CLI,
+invitations, group changes, moves) makes one (an export writes it before it is handed out), and an operator who leaves again doesn't take it back. Each API node
+sends due notices every few seconds; a notice made while no node runs, or lost by a restart, is sent when one runs.
+The email goes out **at least once**: a node that stops between handing it to `[smtp]` and recording that may make it
+go out again. A failure the mail server certainly refused (no connection, a temporary refusal) is tried again, up to 6
+sends over about 9 hours, counting sends that got lost; any other failure is logged as failed at once, since sending
+again could deliver it twice. The change never waits for the email, and nothing turns the email off.
 
 Without a usable `[smtp]` nobody is emailed: the server logs it at startup and for each notice, and the operator's
 answer says so (`access_notice.email` = `no_mail`). An organization without another administrator with an email login
-gets the audit log entry and the mark only (`no_recipients`). Standalone servers have no operators and none of this.
+gets the audit log entry only (`no_recipients`). Standalone servers have no operators and none of this.
+
+**Notices held up for long.** Nodes on a release without this feature don't send notices (the database still writes
+them). After a downgrade and an upgrade again, or nodes that were all down for long, notices older than 7 days when a
+node first handles them each get their audit log entry, but go out as one summary email per organization instead of
+one each.
+
+**What this doesn't cover.** Whoever runs the servers or the database can get around it: they can change the database
+directly, run `rportd` commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell
+an organization what happens through the product, not what someone with that access does.
 
 ### Device limits
 

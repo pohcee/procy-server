@@ -72,11 +72,29 @@ func (al *APIListener) wakeOperatorAccess() {
 	}
 }
 
-// operatorMarks returns which of usernames, members of the organization of ctx, are platform operators (nil without
-// operators).
-func (al *APIListener) operatorMarks(ctx context.Context, usernames []string) (map[string]bool, error) {
+// operatorMarks returns the marks of the members among usernames of the organization of ctx (nil without
+// operators). The member list never fails for them: a failed lookup is logged and leaves the marks out.
+func (al *APIListener) operatorMarks(ctx context.Context, usernames []string) map[string]operatoraccess.Mark {
 	if al.operatorAccess == nil {
-		return nil, nil
+		return nil
 	}
-	return al.operatorAccess.backend.Operators(ctx, usernames)
+	marks, err := al.operatorAccess.backend.Marks(ctx, usernames)
+	if err != nil {
+		al.Errorf("member list: the platform operator marks are left out: %v", err)
+		return nil
+	}
+	return marks
+}
+
+// operatorExported tells the administrators of org that the operator by downloads its export, before it is handed
+// out (signup's operator export).
+func (al *APIListener) operatorExported(ctx context.Context, by, org, reason string) error {
+	if al.operatorAccess == nil {
+		return nil
+	}
+	if _, err := al.operatorAccess.backend.Exported(ctx, org, by, reason); err != nil {
+		return err
+	}
+	al.wakeOperatorAccess()
+	return nil
 }

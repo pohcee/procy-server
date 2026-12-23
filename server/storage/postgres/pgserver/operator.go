@@ -304,8 +304,9 @@ func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, i
 		return nil, fmt.Errorf("%w: %v", operator.ErrInvalid, err)
 	}
 	in.Reason = reason
-	// the triggers that write the operator access notice take the reason from the transactions
-	ctx = postgres.WithAccessReason(ctx, reason)
+	// every membership, group and invitation this makes is the operator API's: the triggers write the operator
+	// access notices from the transactions' settings
+	ctx = postgres.WithOperatorAccess(ctx, by.Username, reason)
 	// a notice of this call is newer than this (with room for the database's clock)
 	since := o.now().Add(-time.Minute)
 	var status string
@@ -351,14 +352,14 @@ func (o *Operator) AddAdmin(ctx context.Context, by operator.Actor, id string, i
 	}
 	a := &operator.Admin{Organization: id, Username: in.Username, NewAccount: inv.NewAccount, Password: inv.Password,
 		PasswordExpired: inv.PasswordExpired, Pending: inv.Pending, Joined: joined, NoPassword: inv.NewAccount && inv.Password == ""}
-	if !a.Pending && tenant.ID(id) != operator.SystemTenant {
+	if tenant.ID(id) != operator.SystemTenant {
 		a.AccessNotice = o.accessNotice(ctx, id, in.Username, since)
 	}
 	return a, nil
 }
 
-// accessNotice describes the operator access notice that adding username to id made (nil: none, the login is no
-// operator). The change is made either way: a failure to read the notice back is only reported.
+// accessNotice describes the operator access notice that adding or inviting username to id made (nil: none). The
+// change is made either way: a failure to read the notice back is only reported.
 func (o *Operator) accessNotice(ctx context.Context, id, username string, since time.Time) *operatoraccess.Answer {
 	n, err := o.notices.Latest(ctx, id, username, since)
 	if err != nil {

@@ -216,20 +216,30 @@ members of your organization they see **metadata only**, in their console: its n
 usage, members with their groups and sign-in methods, device names, versions, operating systems and online state,
 pending invitations, and who did what in the audit log, without the contents. They never see device contents, command
 output, files, vault values, device addresses or tags this way. They can suspend or reactivate the organization, set
-its device limit, require Google sign-in, move a device to another organization, and add administrators.
+its device limit, require Google sign-in, add administrators, move a device to another organization, and download the
+organization's export (configuration only, no secrets).
 
 To help you with something inside the organization, an operator has to become a member of it, usually an
 administrator. Then they see and can do everything an administrator can, including terminal recordings where they are
-on. **Whenever an operator gains access to your organization, you are told:**
+on. **Whenever an operator gains access to your organization's data or devices, you are told:**
 
-- Every administrator the organization had before, apart from the operator, gets an email: who joined, when, with
-  which groups, the reason they gave, what that lets them see, and where to review and remove members.
-- The organization's audit log records it (`organization.operator_access`), and **Settings → Users** shows the
-  member as **Platform operator**.
+- when an operator joins, accepts an invitation (also one of yours), gets more groups, or one of your members becomes
+  an operator;
+- when an operator adds anyone to your organization, operator or not, or invites them: when invited, and again when
+  they accept. Only the first administrator of a new organization is added without telling anyone, as there is nobody
+  yet;
+- when an operator moves one of your devices to another organization, or downloads your organization's export.
 
-This happens when an operator joins, accepts an invitation (also one of yours), gets more groups, or when one of your
-members becomes an operator. It still happens if the operator leaves again right away, and operators can't turn it
-off. If you didn't expect it, remove them with **Remove from organization** and reply to the email.
+Every administrator the organization had before, apart from the person added, gets an email: who, when, with which
+groups (or which device went where), the reason the operator gave, what that lets them see, and where to review and
+remove members. The organization's audit log records it (`organization.operator_access`, or `client.move` for a move),
+and **Settings → Users** marks members as **Platform operator** or **Added by a platform operator**.
+
+It still happens if the operator leaves again right away, and operators can't turn it off. If you didn't expect it,
+remove them with **Remove from organization** and reply to the email. The email is sent at least once; you don't get it
+if the server can't send email, if delivery fails for good, or if your organization has no administrator with an
+email login. The audit log has the entry either way (a move in its own entries). Like anyone who runs the servers and the database, operators could get around this
+outside the product; the email tells you what happens through it.
 
 ## Export your organization
 

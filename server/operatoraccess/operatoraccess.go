@@ -1,12 +1,14 @@
-// Package operatoraccess tells an organization's administrators of every platform operator (a member of the system
-// organization) who gains access to the organization: a membership (an operator joining it, or accepting an
-// invitation), more groups on a membership, or a member who becomes an operator.
+// Package operatoraccess tells an organization's administrators of every way a platform operator (a member of the
+// system organization) gains access to the organization's data or devices: an operator's membership (joining it, or
+// accepting an invitation), more groups on it, a member who becomes an operator, any membership or invitation the
+// operator API makes (for any login), a device an operator moves out of the organization, and an operator's download
+// of the organization's export.
 //
 // The database writes a Notice in the transaction that makes the change (Postgres migration 2330), so no code path
 // skips it and an operator who removes themselves again doesn't undo it. A Worker on each API node sends the notices:
 // an entry in the organization's audit log, and an email to the administrators the organization had before the
-// change (apart from the operator) through the server's notifications ([smtp]). The email never holds up the change.
-// Operators can't turn it off. Standalone servers have no operators and none of this.
+// change (apart from the login) through the server's notifications ([smtp]), at least once. The email never holds up
+// the change. Operators can't turn it off. Standalone servers have no operators and none of this.
 package operatoraccess
 
 import (
@@ -26,6 +28,14 @@ const (
 	KindGroups = "groups"
 	// KindOperator: a member of the organization became an operator.
 	KindOperator = "operator"
+	// KindAdded: the operator API added a login that is no operator (directly, or by an invitation it accepted).
+	KindAdded = "added"
+	// KindInvited: the operator API invited a login.
+	KindInvited = "invited"
+	// KindMoved: an operator moved a device out of the organization.
+	KindMoved = "moved"
+	// KindExported: an operator downloaded the organization's export.
+	KindExported = "exported"
 )
 
 // States of a Notice.
@@ -43,12 +53,22 @@ const (
 	StateNoRecipients = "no_recipients"
 	// StateNoChange: groups were rewritten without adding any (no audit entry, no email).
 	StateNoChange = "no_change"
+	// StateSummarized: the notice is in the summary email of another one (Notice.Summary).
+	StateSummarized = "summarized"
 )
 
-// Audit log application of the entries in the organization (actions join, update and operator).
+// StaleAfter: a notice that is older than this when it is first handled (its nodes were down, or ran a release
+// without the worker) is audited, and goes out in one summary email per organization with the others as old.
+const StaleAfter = 7 * 24 * time.Hour
+
+// ErrSuperseded: another node claimed the notice since (Store.Set changed nothing).
+var ErrSuperseded = errors.New("operator access notice: claimed by another node since")
+
+// Audit log application of the entries in the organization (actions join, add, invite, update and operator; a move
+// has its own entries).
 const AuditApplication = "organization.operator_access"
 
-// Email outcomes, as the audit log entry and the operator API's answer give them.
+// Email outcomes, as the operator API's answer gives them.
 const (
 	EmailQueued       = "queued"
 	EmailNoMail       = "no_mail"
@@ -62,18 +82,29 @@ type Notice struct {
 	ID               int64
 	Organization     string
 	OrganizationName string
-	// Operator is the operator's login.
+	// Operator is the login that gained access (an operator, or a login the operator API added or invited); for
+	// KindMoved the operator who moved the device.
 	Operator string
 	Kind     string
-	// Groups are the groups the membership gained (KindJoined, KindGroups) or has (KindOperator).
+	// Groups are the groups the membership gained (KindJoined, KindAdded, KindInvited, KindGroups) or has
+	// (KindOperator).
 	Groups []string
-	// InvitedBy is who invited the operator ("operator:<login>" through the operator API); "" when unknown.
+	// InvitedBy is who invited or added the login ("operator:<login>" through the operator API); "" when unknown.
 	InvitedBy string
-	Reason    string
+	// Actor is who made the change, when known: the operator of the operator API, or the login that accepted an
+	// invitation.
+	Actor  string
+	Reason string
+	// KindMoved: the device, and the organization it went to.
+	DeviceID, DeviceName, Target, TargetName string
 	// Recipients are the logins of the organization's administrators when the change was made, apart from the
-	// operator.
+	// login (the operator).
 	Recipients []string
 	CreatedAt  time.Time
+	// Claim is the claim the notice was handed out with (Update.Claim).
+	Claim int64
+	// Summary: the notice's email sums up older ones (Store.Summarize).
+	Summary bool
 
 	State          string
 	Audited        bool
@@ -85,6 +116,8 @@ type Notice struct {
 
 // Update is the outcome of a try of a Notice.
 type Update struct {
+	// Claim is the Notice's: the outcome of a node whose claim is out of date is dropped (ErrSuperseded).
+	Claim          int64
 	State          string
 	NotificationID string
 	Tries          int
@@ -100,8 +133,12 @@ type Store interface {
 	// Audit writes the notice's entry in its organization's audit log with the given request (JSON), once: false
 	// when it was written already.
 	Audit(ctx context.Context, id int64, request string) (bool, error)
-	// Set records the outcome of a try.
+	// Set records the outcome of a try; ErrSuperseded when another node claimed the notice since.
 	Set(ctx context.Context, id int64, u Update) error
+	// Summarize makes the claimed pending notice n the summary of its organization's other pending notices made
+	// before before that nobody tried yet, and returns n and those, oldest first; none when n isn't so claimed any
+	// more.
+	Summarize(ctx context.Context, n Notice, before time.Time) ([]Notice, error)
 }
 
 // Answer is what the operator API (and rportd org add-admin) tells the operator about the notice its change made.
@@ -120,10 +157,10 @@ func AnswerFor(recipients []string, mailReady bool) *Answer {
 	switch {
 	case n == 0:
 		return &Answer{Email: EmailNoRecipients, Message: "the organization has no other administrator with an email address: " +
-			"nobody was emailed; the join is in the organization's audit log and member list"}
+			"nobody is emailed; it is in the organization's audit log"}
 	case !mailReady:
 		return &Answer{Email: EmailNoMail, Recipients: n, Message: fmt.Sprintf("this server has no [smtp]: the %d other "+
-			"administrator(s) were not emailed; the join is in the organization's audit log and member list", n)}
+			"administrator(s) are not emailed; it is in the organization's audit log", n)}
 	default:
 		return &Answer{Email: EmailQueued, Recipients: n, Message: fmt.Sprintf("the organization's %d other administrator(s) "+
 			"are emailed about it", n)}
@@ -158,9 +195,20 @@ func CheckReason(r string) (string, error) {
 	return r, nil
 }
 
+// Mark is what the member list shows at a member.
+type Mark struct {
+	// Operator: the member is a platform operator.
+	Operator bool
+	// AddedByOperator: the operator API made the membership.
+	AddedByOperator bool
+}
+
 // Backend is a server's operator access notices (Postgres): the Store the Worker sends, and the member list's marks.
 type Backend interface {
 	Store
-	// Operators returns which of usernames, members of the organization of ctx, are platform operators.
-	Operators(ctx context.Context, usernames []string) (map[string]bool, error)
+	// Marks returns the marks of those of usernames, members of the organization of ctx, that have one.
+	Marks(ctx context.Context, usernames []string) (map[string]Mark, error)
+	// Exported writes the notice of the operator by's download of the organization org's export, with reason, and
+	// returns the administrators who are told. The export is handed out only after it.
+	Exported(ctx context.Context, org, by, reason string) ([]string, error)
 }

@@ -3,7 +3,9 @@ get:
     - Operator
   summary: Export an organization. Platform operators only
   description: >-
-    As GET /organization/export, for any organization.
+    As GET /organization/export, for any organization. The organization's administrators are emailed about it and
+    its audit log records it (`organization.operator_access`, action `export`); the notice is written before the
+    export is handed out, and without it there is no export (500). Nothing turns that off.
   operationId: OperatorOrganizationExportGet
   parameters:
     - name: id
@@ -11,6 +13,13 @@ get:
       required: true
       schema:
         type: string
+    - name: reason
+      in: query
+      required: false
+      description: Optional, one line of at most 500 characters, shown in the email to the organization's administrators
+      schema:
+        type: string
+        maxLength: 500
   responses:
     '200':
       description: The export
@@ -21,6 +30,12 @@ get:
             properties:
               data:
                 $ref: ../components/schemas/OrganizationExport.yaml
+    '400':
+      description: The reason is longer than 500 characters or not one line
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
     '401':
       description: Not authenticated
       content:

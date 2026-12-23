@@ -3,11 +3,14 @@ package operatoraccess
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pohcee/procy-server/server/notifications"
+	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/refs"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -125,7 +128,11 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, n := range ns {
-		if err := w.handle(ctx, n); err != nil {
+		err := w.handle(ctx, n)
+		switch {
+		case errors.Is(err, ErrSuperseded):
+			w.o.Logger.Infof("operator access notice %d (%s in %s): %v", n.ID, n.Operator, n.Organization, err)
+		case err != nil:
 			// the notice stays claimed until its lease ends, then it is tried again
 			w.o.Logger.Errorf("operator access notice %d (%s in %s): %v", n.ID, n.Operator, n.Organization, err)
 		}
@@ -134,33 +141,80 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) handle(ctx context.Context, n Notice) error {
+	if n.State == StatePending && (n.Summary || (n.Tries == 0 && w.o.Now().Sub(n.CreatedAt) > StaleAfter)) {
+		return w.summarize(ctx, n)
+	}
 	if n.State == StateDispatched {
 		return w.check(ctx, n)
 	}
 	if n.Kind == KindGroups && len(n.Groups) == 0 {
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateNoChange, NextTry: w.o.Now()})
+		return w.set(ctx, n, Update{State: StateNoChange, NextTry: w.o.Now()})
 	}
-	answer := AnswerFor(n.Recipients, w.o.MailReady)
-	if !n.Audited {
-		if err := w.audit(ctx, n, answer); err != nil {
+	if err := w.audit(ctx, n); err != nil {
+		return err
+	}
+	return w.send(ctx, n, []Notice{n})
+}
+
+// summarize sends n, a notice older than StaleAfter, with its organization's other such notices: each gets its audit
+// entry, all go in one email.
+func (w *Worker) summarize(ctx context.Context, n Notice) error {
+	ns, err := w.o.Store.Summarize(ctx, n, w.o.Now().Add(-StaleAfter))
+	if err != nil {
+		return err
+	}
+	if len(ns) == 0 {
+		return ErrSuperseded
+	}
+	for _, m := range ns {
+		if m.Kind == KindGroups && len(m.Groups) == 0 {
+			continue
+		}
+		if err := w.audit(ctx, m); err != nil {
 			return err
 		}
 	}
+	n.Summary = true
+	return w.send(ctx, n, ns)
+}
+
+// send emails the notices ns (n's own, or n's summary) unless there is nobody to email or no mail.
+func (w *Worker) send(ctx context.Context, n Notice, ns []Notice) error {
+	var recipients []string
+	for _, m := range ns {
+		recipients = append(recipients, m.Recipients...)
+	}
+	answer := AnswerFor(recipients, w.o.MailReady)
 	switch answer.Email {
 	case EmailNoRecipients:
 		w.o.Logger.Infof("operator access: %s %s in %q: not emailed: %s", n.Operator, n.Kind, n.Organization, answer.Message)
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateNoRecipients, NextTry: w.o.Now(), Detail: answer.Message})
+		return w.set(ctx, n, Update{State: StateNoRecipients, NextTry: w.o.Now(), Detail: answer.Message})
 	case EmailNoMail:
 		w.o.Logger.Errorf("operator access: %s %s in %q: not emailed: %s", n.Operator, n.Kind, n.Organization, answer.Message)
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateNoMail, NextTry: w.o.Now(), Detail: answer.Message})
+		return w.set(ctx, n, Update{State: StateNoMail, NextTry: w.o.Now(), Detail: answer.Message})
 	}
-	return w.dispatch(ctx, n)
+	return w.dispatch(ctx, n, ns)
 }
 
-func (w *Worker) audit(ctx context.Context, n Notice, a *Answer) error {
+func (w *Worker) set(ctx context.Context, n Notice, u Update) error {
+	u.Claim = n.Claim
+	return w.o.Store.Set(ctx, n.ID, u)
+}
+
+// audit writes n's entry in its organization's audit log (once; a move has its own entries). It is written before
+// the email goes out, so it names whom the email is for, not whether it arrived (the organization's notification log
+// shows that).
+func (w *Worker) audit(ctx context.Context, n Notice) error {
+	if n.Audited || n.Kind == KindMoved {
+		return nil
+	}
 	groups := n.Groups
 	if groups == nil {
 		groups = []string{}
+	}
+	to := Addresses(n.Recipients)
+	if to == nil {
+		to = []string{}
 	}
 	b, err := json.Marshal(map[string]any{
 		"operator":   n.Operator,
@@ -168,8 +222,8 @@ func (w *Worker) audit(ctx context.Context, n Notice, a *Answer) error {
 		"groups":     groups,
 		"reason":     n.Reason,
 		"invited_by": n.InvitedBy,
-		"email":      a.Email,
-		"recipients": a.Recipients,
+		"by":         n.Actor,
+		"email_to":   to,
 	})
 	if err != nil {
 		return err
@@ -178,35 +232,49 @@ func (w *Worker) audit(ctx context.Context, n Notice, a *Answer) error {
 	return err
 }
 
-func (w *Worker) dispatch(ctx context.Context, n Notice) error {
-	subject, body := Mail(n, w.o.BaseURL)
+// dispatch queues the email about ns (n's, or its summary). Every send counts towards MaxTries, also one that got
+// lost.
+func (w *Worker) dispatch(ctx context.Context, n Notice, ns []Notice) error {
+	var subject, body string
+	if n.Summary {
+		subject, body = MailSummary(ns, w.o.BaseURL)
+	} else {
+		subject, body = Mail(n, w.o.BaseURL)
+	}
+	var recipients []string
+	for _, m := range ns {
+		recipients = append(recipients, m.Recipients...)
+	}
+	to := Addresses(recipients)
 	tries := n.Tries + 1
 	id, err := w.o.Dispatcher.Dispatch(tenant.WithID(ctx, tenant.ID(n.Organization)), refs.NewIdentifiable(RefType, strconv.FormatInt(n.ID, 10)),
 		notifications.NotificationData{
 			Target:      string(notifications.TargetMail),
-			Recipients:  Addresses(n.Recipients),
+			Recipients:  to,
 			Subject:     subject,
 			Content:     body,
 			ContentType: notifications.ContentTypeTextPlain,
 		})
 	if err != nil {
-		return w.failed(ctx, n, tries, fmt.Sprintf("queue: %v", err))
+		// the queue didn't take it: certainly not sent
+		return w.failed(ctx, n, tries, fmt.Sprintf("queue: %v", err), true)
 	}
 	now := w.o.Now()
-	w.o.Logger.Infof("operator access: %s %s in %q: emailing %d administrator(s)", n.Operator, n.Kind, n.Organization, len(Addresses(n.Recipients)))
-	return w.o.Store.Set(ctx, n.ID, Update{State: StateDispatched, NotificationID: id.ID(), Tries: tries, NextTry: now.Add(CheckAfter), DispatchedAt: &now})
+	w.o.Logger.Infof("operator access: %s %s in %q: emailing %d administrator(s)", n.Operator, n.Kind, n.Organization, len(to))
+	return w.set(ctx, n, Update{State: StateDispatched, NotificationID: id.ID(), Tries: tries, NextTry: now.Add(CheckAfter), DispatchedAt: &now})
 }
 
-// failed records a failed try: tried again later, or failed for good after MaxTries.
-func (w *Worker) failed(ctx context.Context, n Notice, tries int, why string) error {
-	if tries >= MaxTries {
-		w.o.Logger.Errorf("operator access: %s %s in %q: the email to the administrators failed %d times, giving up: %s",
+// failed records a failed try: tried again later when the email certainly wasn't sent (again), or failed for good
+// after MaxTries or when it may have been sent.
+func (w *Worker) failed(ctx context.Context, n Notice, tries int, why string, again bool) error {
+	if !again || tries >= MaxTries {
+		w.o.Logger.Errorf("operator access: %s %s in %q: the email to the administrators failed (try %d), giving up: %s",
 			n.Operator, n.Kind, n.Organization, tries, why)
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateFailed, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now(), Detail: why})
+		return w.set(ctx, n, Update{State: StateFailed, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now(), Detail: why})
 	}
 	w.o.Logger.Errorf("operator access: %s %s in %q: the email to the administrators failed (try %d of %d, again in %s): %s",
 		n.Operator, n.Kind, n.Organization, tries, MaxTries, Backoff(tries), why)
-	return w.o.Store.Set(ctx, n.ID, Update{State: StatePending, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now().Add(Backoff(tries)), Detail: why})
+	return w.set(ctx, n, Update{State: StatePending, NotificationID: n.NotificationID, Tries: tries, NextTry: w.o.Now().Add(Backoff(tries)), Detail: why})
 }
 
 // check reads the outcome of a dispatched email.
@@ -218,15 +286,25 @@ func (w *Worker) check(ctx context.Context, n Notice) error {
 	}
 	switch {
 	case found && d.State == notifications.ProcessingStateDone:
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateSent, NotificationID: n.NotificationID, Tries: n.Tries, NextTry: now, DispatchedAt: n.DispatchedAt})
+		return w.set(ctx, n, Update{State: StateSent, NotificationID: n.NotificationID, Tries: n.Tries, NextTry: now, DispatchedAt: n.DispatchedAt})
 	case found && d.State == notifications.ProcessingStateError:
-		return w.failed(ctx, n, n.Tries, d.Err)
+		// only a failure the mailer knows the server didn't accept is sent again: anything else may have arrived
+		return w.failed(ctx, n, n.Tries, d.Err, strings.HasPrefix(d.Err, rmailer.NotSentPrefix))
 	case !found && n.DispatchedAt != nil && now.Sub(*n.DispatchedAt) >= LostAfter:
-		// the node that queued it stopped before processing it
-		return w.dispatch(ctx, Notice{ID: n.ID, Organization: n.Organization, OrganizationName: n.OrganizationName, Operator: n.Operator,
-			Kind: n.Kind, Groups: n.Groups, InvitedBy: n.InvitedBy, Reason: n.Reason, Recipients: n.Recipients, CreatedAt: n.CreatedAt,
-			Tries: n.Tries - 1})
+		// the node that queued it stopped before processing it (or before logging that it did): sent again, at least
+		// once in all, within MaxTries
+		if n.Tries >= MaxTries {
+			return w.failed(ctx, n, n.Tries, "lost: not in the notification log after "+LostAfter.String(), false)
+		}
+		if !n.Summary {
+			return w.dispatch(ctx, n, []Notice{n})
+		}
+		ns, err := w.o.Store.Summarize(ctx, Notice{ID: n.ID, Claim: n.Claim}, now.Add(-StaleAfter))
+		if err != nil {
+			return err
+		}
+		return w.dispatch(ctx, n, ns)
 	default:
-		return w.o.Store.Set(ctx, n.ID, Update{State: StateDispatched, NotificationID: n.NotificationID, Tries: n.Tries, NextTry: now.Add(CheckAfter), DispatchedAt: n.DispatchedAt})
+		return w.set(ctx, n, Update{State: StateDispatched, NotificationID: n.NotificationID, Tries: n.Tries, NextTry: now.Add(CheckAfter), DispatchedAt: n.DispatchedAt})
 	}
 }

@@ -62,24 +62,25 @@ func InTenantID(ctx context.Context, db *sqlx.DB, id tenant.ID, fn func(tx *sqlx
 	return nil
 }
 
-// AccessReasonSetting is the transaction-local setting that carries an operator's reason for gaining access to an
-// organization to the triggers that write operator access notices (migration 2330).
-const AccessReasonSetting = "rport.access_reason"
+// AccessBySetting and AccessReasonSetting are the transaction-local settings that tell the triggers that write
+// operator access notices (migration 2330) that the operator API makes the change ("operator:<login>") and why.
+const (
+	AccessBySetting     = "rport.access_by"
+	AccessReasonSetting = "rport.access_reason"
+)
 
-type accessReasonKey struct{}
+type operatorAccessKey struct{}
 
-// WithAccessReason makes the transactions begun with ctx (InTenant, InTenantID) carry reason in
-// AccessReasonSetting.
-func WithAccessReason(ctx context.Context, reason string) context.Context {
-	if reason == "" {
+type operatorAccess struct{ by, reason string }
+
+// WithOperatorAccess makes the transactions begun with ctx (InTenant, InTenantID) carry the operator API's change:
+// AccessBySetting "operator:"+by and AccessReasonSetting reason. Every membership, group or invitation they make is
+// told to the organization's administrators.
+func WithOperatorAccess(ctx context.Context, by, reason string) context.Context {
+	if by == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, accessReasonKey{}, reason)
-}
-
-func accessReason(ctx context.Context) string {
-	r, _ := ctx.Value(accessReasonKey{}).(string)
-	return r
+	return context.WithValue(ctx, operatorAccessKey{}, operatorAccess{by: "operator:" + by, reason: reason})
 }
 
 // beginTries is how often a transaction is begun when the connections it gets turn out to be dead.
@@ -106,10 +107,11 @@ func beginTenant(ctx context.Context, db *sqlx.DB, id tenant.ID) (*sqlx.Tx, erro
 	}
 }
 
-// setTenant sets the transaction's tenant, and the access reason ctx carries, if any.
+// setTenant sets the transaction's tenant, and the operator API's change ctx carries, if any.
 func setTenant(ctx context.Context, tx *sqlx.Tx, id tenant.ID) error {
-	if r := accessReason(ctx); r != "" {
-		_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true), set_config($3, $4, true)", TenantSetting, string(id), AccessReasonSetting, r)
+	if a, ok := ctx.Value(operatorAccessKey{}).(operatorAccess); ok {
+		_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true), set_config($3, $4, true), set_config($5, $6, true)",
+			TenantSetting, string(id), AccessBySetting, a.by, AccessReasonSetting, a.reason)
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", TenantSetting, string(id))

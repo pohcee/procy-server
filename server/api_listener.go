@@ -934,6 +934,9 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 		return nil, errors.New("signup needs the operator API (a server on Postgres)")
 	}
 	al.signupAPI = signup.NewHandler(o.Signup, al.responder(), al.getUserModelForAuth)
+	if al.operatorAccess != nil {
+		al.signupAPI.SetOperatorExported(al.operatorExported)
+	}
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil

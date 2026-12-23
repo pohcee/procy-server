@@ -101,3 +101,89 @@ func TestCheckReason(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Empty(t, r)
 }
+
+func TestMailOperatorAPIChangesForAnyLogin(t *testing.T) {
+	added := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "helper@example.net", Kind: KindAdded,
+		Groups: []string{"Administrators"}, InvitedBy: "operator:ops@example.com", Actor: "ops@example.com", Reason: "migration help", CreatedAt: joinedAt}
+	subject, body := Mail(added, "https://ui.example.com")
+	assert.Equal(t, `A platform operator added helper@example.net as an administrator of "Acme"`, subject)
+	for _, want := range []string{
+		"the platform operator ops@example.com added helper@example.net to your organization",
+		"Who:     helper@example.net",
+		"Added:   by the platform operator ops@example.com",
+		`Reason:  "migration help"`,
+		"see and change everything in the organization",
+		"https://ui.example.com/users",
+	} {
+		assert.Contains(t, body, want)
+	}
+
+	invited := added
+	invited.Kind, invited.Groups = KindInvited, []string{"Viewers"}
+	subject, body = Mail(invited, "https://ui.example.com")
+	assert.Equal(t, `A platform operator invited helper@example.net to "Acme"`, subject)
+	for _, want := range []string{
+		"the platform operator ops@example.com invited helper@example.net to your organization",
+		"gets this access when they accept",
+		"withdraw the invitation",
+		"what the groups Viewers allow",
+	} {
+		assert.Contains(t, body, want)
+	}
+}
+
+func TestMailOperatorMovedADevice(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "ops@example.com", Actor: "ops@example.com", Kind: KindMoved,
+		DeviceID: "dev-1", DeviceName: "Front desk", Target: "other", TargetName: "Other Org", Reason: "customer asked", CreatedAt: joinedAt}
+	subject, body := Mail(n, "https://ui.example.com")
+	assert.Equal(t, `A platform operator moved the device "Front desk" out of "Acme"`, subject)
+	for _, want := range []string{
+		`the platform operator ops@example.com moved the device "Front desk" (id dev-1) out of your organization "Acme" (id acme)`,
+		`to the organization "Other Org" (id other)`,
+		"Device:  Front desk (id dev-1)",
+		"To:      Other Org (id other)",
+		`Reason:  "customer asked"`,
+		"its members can reach it",
+		"https://ui.example.com/audits",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "Role:")
+}
+
+func TestMailSummary(t *testing.T) {
+	ns := []Notice{
+		{Organization: "acme", OrganizationName: "Acme", Operator: "ops@example.com", Kind: KindJoined, Groups: []string{"Administrators"}, CreatedAt: joinedAt},
+		{Organization: "acme", OrganizationName: "Acme", Operator: "ops@example.com", Kind: KindMoved, DeviceID: "dev-1", DeviceName: "Front desk",
+			Target: "other", TargetName: "Other Org", CreatedAt: joinedAt.Add(time.Hour)},
+		{Organization: "acme", OrganizationName: "Acme", Operator: "x@example.com", Kind: KindGroups, CreatedAt: joinedAt},
+	}
+	subject, body := MailSummary(ns, "https://ui.example.com")
+	assert.Equal(t, `Platform operator access to "Acme": 2 changes`, subject, "a group rewrite that gained nothing isn't one")
+	for _, want := range []string{
+		"2026-12-23 14:05 UTC: the platform operator ops@example.com joined (Administrators)",
+		`2026-12-23 15:05 UTC: the platform operator ops@example.com moved the device "Front desk" (id dev-1) to "Other Org" (id other)`,
+		"more than 7 days ago",
+		"https://ui.example.com/audits",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "x@example.com")
+}
+
+func TestMailOperatorExported(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "ops@example.com", Actor: "ops@example.com", Kind: KindExported,
+		Reason: "support case", CreatedAt: joinedAt}
+	subject, body := Mail(n, "https://ui.example.com")
+	assert.Equal(t, `A platform operator downloaded the export of "Acme"`, subject)
+	for _, want := range []string{
+		"the platform operator ops@example.com downloaded the export of your organization",
+		"script library",
+		`Reason:  "support case"`,
+		"If you didn't expect this, reply to this email, or ask ops@example.com directly",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "Role:")
+	assert.NotContains(t, body, "What this lets them see")
+}

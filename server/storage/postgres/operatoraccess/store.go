@@ -45,7 +45,12 @@ type noticeRow struct {
 	Kind             string     `db:"kind"`
 	Groups           string     `db:"groups"`
 	InvitedBy        string     `db:"invited_by"`
+	Actor            string     `db:"actor"`
 	Reason           string     `db:"reason"`
+	DeviceID         string     `db:"device_id"`
+	DeviceName       string     `db:"device_name"`
+	Target           string     `db:"target"`
+	TargetName       string     `db:"target_name"`
 	Recipients       string     `db:"recipients"`
 	CreatedAt        time.Time  `db:"created_at"`
 	State            string     `db:"state"`
@@ -53,6 +58,8 @@ type noticeRow struct {
 	NotificationID   string     `db:"notification_id"`
 	Tries            int        `db:"tries"`
 	DispatchedAt     *time.Time `db:"dispatched_at"`
+	Claim            int64      `db:"claim"`
+	Summary          bool       `db:"summary"`
 }
 
 func textList(raw string) ([]string, error) {
@@ -78,19 +85,22 @@ func (r noticeRow) notice() (operatoraccess.Notice, error) {
 		dispatched = &t
 	}
 	return operatoraccess.Notice{ID: r.ID, Organization: r.Organization, OrganizationName: r.OrganizationName, Operator: r.Username,
-		Kind: r.Kind, Groups: groups, InvitedBy: r.InvitedBy, Reason: r.Reason, Recipients: recipients, CreatedAt: r.CreatedAt.UTC(),
-		State: r.State, Audited: r.Audited, NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched}, nil
+		Kind: r.Kind, Groups: groups, InvitedBy: r.InvitedBy, Actor: r.Actor, Reason: r.Reason, DeviceID: r.DeviceID, DeviceName: r.DeviceName,
+		Target: r.Target, TargetName: r.TargetName, Recipients: recipients, CreatedAt: r.CreatedAt.UTC(), State: r.State, Audited: r.Audited,
+		NotificationID: r.NotificationID, Tries: r.Tries, DispatchedAt: dispatched, Claim: r.Claim, Summary: r.Summary}, nil
 }
 
-// Claim implements operatoraccess.Store.
-func (s Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]operatoraccess.Notice, error) {
+// noticeColumns are the columns of rport_operator_access_claim and rport_operator_access_summarize, as noticeRow
+// reads them.
+const noticeColumns = `id, tenant_id, organization_name, username, kind, array_to_json(groups)::text AS groups, invited_by, actor,
+	reason, device_id, device_name, target, target_name, array_to_json(recipients)::text AS recipients, created_at, state,
+	audited, notification_id, tries, dispatched_at, claim, summary`
+
+func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatoraccess.Notice, error) {
 	var out []operatoraccess.Notice
 	err := s.inSystem(ctx, func(tx *sqlx.Tx) error {
 		var rows []noticeRow
-		if err := tx.SelectContext(ctx, &rows, `SELECT id, tenant_id, organization_name, username, kind,
-				array_to_json(groups)::text AS groups, invited_by, reason, array_to_json(recipients)::text AS recipients,
-				created_at, state, audited, notification_id, tries, dispatched_at
-			FROM rport_operator_access_claim($1, make_interval(secs => $2))`, limit, lease.Seconds()); err != nil {
+		if err := tx.SelectContext(ctx, &rows, q, args...); err != nil {
 			return err
 		}
 		out = make([]operatoraccess.Notice, 0, len(rows))
@@ -103,8 +113,23 @@ func (s Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]ope
 		}
 		return nil
 	})
+	return out, err
+}
+
+// Claim implements operatoraccess.Store.
+func (s Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]operatoraccess.Notice, error) {
+	out, err := s.notices(ctx, "SELECT "+noticeColumns+" FROM rport_operator_access_claim($1, make_interval(secs => $2))", limit, lease.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("operator access notices: claim: %w", err)
+	}
+	return out, nil
+}
+
+// Summarize implements operatoraccess.Store.
+func (s Store) Summarize(ctx context.Context, n operatoraccess.Notice, before time.Time) ([]operatoraccess.Notice, error) {
+	out, err := s.notices(ctx, "SELECT "+noticeColumns+" FROM rport_operator_access_summarize($1, $2, $3)", n.ID, n.Claim, before.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("operator access notice %d: summarize: %w", n.ID, err)
 	}
 	return out, nil
 }
@@ -123,13 +148,16 @@ func (s Store) Audit(ctx context.Context, id int64, request string) (bool, error
 
 // Set implements operatoraccess.Store.
 func (s Store) Set(ctx context.Context, id int64, u operatoraccess.Update) error {
+	var done bool
 	err := s.inSystem(ctx, func(tx *sqlx.Tx) error {
-		_, err := tx.ExecContext(ctx, "SELECT rport_operator_access_set($1, $2, $3, $4, $5, $6, $7)",
-			id, u.State, u.NotificationID, u.Tries, u.NextTry.UTC(), u.DispatchedAt, u.Detail)
-		return err
+		return tx.GetContext(ctx, &done, "SELECT rport_operator_access_set($1, $2, $3, $4, $5, $6, $7, $8)",
+			id, u.Claim, u.State, u.NotificationID, u.Tries, u.NextTry.UTC(), u.DispatchedAt, u.Detail)
 	})
 	if err != nil {
 		return fmt.Errorf("operator access notice %d: set %s: %w", id, u.State, err)
+	}
+	if !done {
+		return fmt.Errorf("notice %d: %w", id, operatoraccess.ErrSuperseded)
 	}
 	return nil
 }
@@ -139,9 +167,8 @@ func (s Store) Set(ctx context.Context, id int64, u operatoraccess.Update) error
 func (s Store) Latest(ctx context.Context, org, username string, since time.Time) (*operatoraccess.Notice, error) {
 	var rows []noticeRow
 	err := s.inSystem(ctx, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &rows, `SELECT id, $1::text AS tenant_id, '' AS organization_name, $2::text AS username, kind,
-				array_to_json(groups)::text AS groups, '' AS invited_by, '' AS reason, array_to_json(recipients)::text AS recipients,
-				now() AS created_at, state, false AS audited, '' AS notification_id, 0 AS tries, NULL::timestamptz AS dispatched_at
+		return tx.SelectContext(ctx, &rows, `SELECT id, $1::text AS tenant_id, $2::text AS username, kind,
+				array_to_json(groups)::text AS groups, array_to_json(recipients)::text AS recipients, now() AS created_at, state
 			FROM rport_operator_access_latest($1, $2, $3)`, org, username, since.UTC())
 	})
 	if err != nil {
@@ -157,10 +184,11 @@ func (s Store) Latest(ctx context.Context, org, username string, since time.Time
 	return &n, nil
 }
 
-// Operators returns which of usernames, members of the tenant of ctx, are platform operators (members of the system
-// tenant). Only these members are looked up, so no list of operators leaves the database.
-func (s Store) Operators(ctx context.Context, usernames []string) (map[string]bool, error) {
-	out := map[string]bool{}
+// Marks implements operatoraccess.Backend: the members among usernames of the tenant of ctx who are platform operators
+// (members of the system tenant) or whom the operator API added. Only these members are looked up, so no list of
+// operators leaves the database.
+func (s Store) Marks(ctx context.Context, usernames []string) (map[string]operatoraccess.Mark, error) {
+	out := map[string]operatoraccess.Mark{}
 	if len(usernames) == 0 {
 		return out, nil
 	}
@@ -175,17 +203,37 @@ func (s Store) Operators(ctx context.Context, usernames []string) (map[string]bo
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var rows []struct {
+		Username string `db:"username"`
+		Operator bool   `db:"operator"`
+		Added    bool   `db:"added"`
+	}
 	err = postgres.InTenant(ctx, s.DB, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &names, `SELECT u.username FROM users u
-			JOIN user_logins l ON l.username = u.username AND l.tenant_id = $2
+		return tx.SelectContext(ctx, &rows, `SELECT u.username,
+				EXISTS (SELECT 1 FROM user_logins l WHERE l.username = u.username AND l.tenant_id = $2) AS operator,
+				u.operator_added_by <> '' AS added
+			FROM users u
 			WHERE u.tenant_id = $1 AND u.username IN (SELECT jsonb_array_elements_text($3::jsonb))`, string(tid), string(SystemTenant), string(list))
 	})
 	if err != nil {
-		return nil, fmt.Errorf("operators among the members: %w", err)
+		return nil, fmt.Errorf("operator marks of the members: %w", err)
 	}
-	for _, n := range names {
-		out[n] = true
+	for _, r := range rows {
+		if r.Operator || r.Added {
+			out[r.Username] = operatoraccess.Mark{Operator: r.Operator, AddedByOperator: r.Added}
+		}
 	}
 	return out, nil
+}
+
+// Exported implements operatoraccess.Backend.
+func (s Store) Exported(ctx context.Context, org, by, reason string) ([]string, error) {
+	var raw string
+	err := postgres.InTenantID(ctx, s.DB, tenant.ID(org), func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &raw, "SELECT array_to_json(rport_operator_access_exported($1, $2, $3))::text", org, by, reason)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("operator access notice of the export of %q: %w", org, err)
+	}
+	return textList(raw)
 }

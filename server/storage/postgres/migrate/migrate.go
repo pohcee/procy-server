@@ -433,15 +433,19 @@ var OperatorFunctions = []string{
 	"rport_operator_public_ports()",
 	// operator access notices (migration 2330): the API nodes send them
 	"rport_operator_access_claim(integer, interval)",
-	"rport_operator_access_set(bigint, text, text, integer, timestamptz, timestamptz, text)",
+	"rport_operator_access_summarize(bigint, bigint, timestamptz)",
+	"rport_operator_access_set(bigint, bigint, text, text, integer, timestamptz, timestamptz, text)",
 	"rport_operator_access_audit(bigint, text)",
 	"rport_operator_access_latest(text, text, timestamptz)",
+	"rport_operator_access_exported(text, text, text)",
 }
 
 // ClientMoveFunctions are the SECURITY DEFINER functions of moving a client to another organization (migration
 // 1930), for the application role only: the device role never gets them.
 var ClientMoveFunctions = []string{
 	"rport_release_moved_client(text, text)",
+	// an operator's move tells the source organization's administrators (migration 2330)
+	"rport_operator_access_moved(text, text, text, text, text, text)",
 }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

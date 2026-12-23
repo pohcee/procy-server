@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -43,6 +44,8 @@ type ClientMover struct {
 	db   *sqlx.DB
 	keep *time.Duration
 	now  func() time.Time
+	// mailReady: [smtp] is usable, so an operator's move is emailed to the source's administrators
+	mailReady bool
 }
 
 var _ chserver.ClientMover = (*ClientMover)(nil)
@@ -130,7 +133,40 @@ func (m *ClientMover) move(ctx context.Context, tx *sqlx.Tx, mv chserver.ClientM
 			return nil, err
 		}
 	}
+	if mv.Operator {
+		// the source's administrators are told (operatoraccess), in this transaction
+		var raw string
+		if err := tx.GetContext(ctx, &raw, "SELECT array_to_json(rport_operator_access_moved($1, $2, $3, $4, $5, $6))::text",
+			string(mv.From), id, s.name(id), string(mv.To), mv.By.Username, mv.Reason); err != nil {
+			return nil, fmt.Errorf("move client: the notice to the source's administrators: %w", grantHint(err))
+		}
+		var recipients []string
+		if err := json.Unmarshal([]byte(raw), &recipients); err != nil {
+			return nil, fmt.Errorf("move client: the notice to the source's administrators: %w", err)
+		}
+		out.AccessNotice = operatoraccess.AnswerFor(recipients, m.mailReady)
+	}
 	return out, nil
+}
+
+// name is the client's name, as its record or state has it ("" when neither does).
+func (s *movedSource) name(id string) string {
+	if s.rec != nil {
+		if c, err := clients.DecodeStoredClient(clients.StoredClient{ID: id, ClientAuthID: s.rec.ClientAuthID, Details: s.rec.Details}, nil); err == nil {
+			if n := c.GetName(); n != "" {
+				return n
+			}
+		}
+	}
+	if s.state != nil {
+		var d struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal([]byte(s.state.Details), &d) == nil {
+			return d.Name
+		}
+	}
+	return ""
 }
 
 // movedSource is what a move takes from the source organization, read under lock.
