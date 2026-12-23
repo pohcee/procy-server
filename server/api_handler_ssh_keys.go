@@ -158,7 +158,10 @@ func afterRequest(ctx context.Context) (context.Context, context.CancelFunc) {
 // fromSession returns ctx for a session that is made of the login session of req.
 func (al *APIListener) fromSession(ctx context.Context, req *http.Request) context.Context {
 	if s := al.loginSession(req); s != nil {
-		return bearer.WithSignedInAt(ctx, s.SignedInAt)
+		ctx = bearer.WithSignedInAt(ctx, s.SignedInAt)
+		if s.Web {
+			ctx = bearer.WithWeb(ctx)
+		}
 	}
 	return ctx
 }

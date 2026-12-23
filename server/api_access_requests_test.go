@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,10 +21,12 @@ import (
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	auditconfig "github.com/pohcee/procy-server/server/auditlog/config"
+	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
@@ -466,4 +469,33 @@ func TestDoorsIntoGatedDevices(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]}`, w.Body.String())
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/doors", "").Code)
+}
+
+// Only a session signed in on the website decides: not a procy login token, which lives for weeks on a computer.
+func TestDecideOnlySignedInOnTheWebsite(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.config.API.JWTSecret = "secret"
+	sign := func(c bearer.AppTokenClaims) string {
+		s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte("secret"))
+		require.NoError(t, err)
+		return s
+	}
+	for name, tc := range map[string]struct {
+		claims bearer.AppTokenClaims
+		want   bool
+	}{
+		"website":        {bearer.AppTokenClaims{Username: "root", Web: true}, true},
+		"procy login":    {bearer.AppTokenClaims{Username: "root"}, false},
+		"someone else's": {bearer.AppTokenClaims{Username: "vendor", Web: true}, false},
+		"website, oidc":  {bearer.AppTokenClaims{Username: "root", Web: true, AMR: []string{bearer.AuthMethodOIDC}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+sign(tc.claims))
+			req = req.WithContext(api.WithUser(f.ctx, "root"))
+			a, err := f.al.actor(req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, a.SignedIn)
+		})
+	}
 }

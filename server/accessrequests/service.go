@@ -124,7 +124,8 @@ func (s *Manager) DeletePolicy(ctx context.Context, groupID string) (bool, error
 type Actor struct {
 	User     *users.User
 	RemoteIP string
-	// SignedIn: the request carries the token of a sign-in session, not an API token or a password.
+	// SignedIn: the request carries the token of a session signed in on the website (bearer.AppTokenClaims.Web), not
+	// an API token, a password or a procy login token.
 	SignedIn bool
 }
 
@@ -659,7 +660,7 @@ type Decision struct {
 // Decide approves or denies a pending request. Only a signed-in approver who isn't the requester may.
 func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (*View, error) {
 	if !by.SignedIn {
-		return nil, forbidden("Deciding an access request needs a signed-in session in the web interface, not an API token.")
+		return nil, forbidden("Deciding an access request needs you signed in to Procy in the browser: an API token, a password or a procy login session can't. If you are signed in, sign out and in again.")
 	}
 	d.Comment = strings.TrimSpace(d.Comment)
 	if len([]rune(d.Comment)) > MaxComment {

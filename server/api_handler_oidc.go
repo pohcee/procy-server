@@ -575,7 +575,7 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 		al.jsonErrorResponseWithTitle(w, http.StatusForbidden, "the account is no longer a member there")
 		return
 	}
-	tokenStr, err := bearer.CreateAuthToken(tctx, al.apiSessions, al.config.API.JWTSecret, lifetime, t.Username,
+	tokenStr, err := bearer.CreateAuthToken(bearer.WithWeb(tctx), al.apiSessions, al.config.API.JWTSecret, lifetime, t.Username,
 		bearer.ScopesAllExcluding2FaCheck, req.UserAgent(), chshare.RemoteIP(req))
 	if err != nil {
 		al.jsonErrorResponse(w, http.StatusInternalServerError, err)

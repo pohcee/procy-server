@@ -269,7 +269,8 @@ func (al *APIListener) actor(req *http.Request) (accessrequests.Actor, error) {
 	if _, _, basic := req.BasicAuth(); !basic {
 		if tok, ok := bearer.GetBearerToken(req); ok {
 			parsed, err := bearer.ParseToken(tok, al.config.API.JWTSecret)
-			a.SignedIn = err == nil && parsed.AppClaims.Username == u.Username
+			// a procy login token isn't a sign-in on the website: it lives for weeks on a computer
+			a.SignedIn = err == nil && parsed.AppClaims.Username == u.Username && parsed.AppClaims.Web
 		}
 	}
 	return a, nil
