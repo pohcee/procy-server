@@ -357,7 +357,11 @@ first exit device: the tunnel's status is then `degraded` and names it.
 The entry device tries the exit devices in the order of the tunnel. It moves to the next one when an exit device
 isn't connected, refuses, can't reach the target, or doesn't answer within 12 seconds. An exit device that failed is
 tried last for a while (from 5 seconds up to a minute), so new connections don't wait for it each time. While an exit
-device leaves a connection unanswered for more than 3 seconds, new connections try the others first. When all
+device leaves a connection unanswered for more than 3 seconds, new connections try the others first.
+
+Measured in a test: when the first exit device stops, or its target refuses, new connections don't notice. When its
+target or its connection to Procy goes silent, the connections that already wait for it take about 10 seconds longer,
+and new ones go to the next exit device after 3 seconds. No connection failed in either case. When all
 fail, the entry device tries again for up to 30 seconds before it closes the LAN machine's connection.
 
 Each exit device needs the target and the keys of **all** entry devices. Each entry device lists all exit devices'
@@ -395,8 +399,8 @@ it moves to the device, and only those entries count for the check:
 
 #### Linux: keepalived
 
-On two Linux entry devices with [keepalived](https://www.keepalived.org/), on the same network as the LAN machines.
-On the second device, use `state BACKUP` and `priority 100`:
+On two Linux entry devices with [keepalived](https://www.keepalived.org/), on the same network as the LAN machines,
+use the same `/etc/keepalived/keepalived.conf` on both:
 
 ```text
 global_defs {
@@ -409,13 +413,14 @@ vrrp_script procy_tunnels {
   interval 2
   fall 2
   rise 2
+  weight -50
 }
 
 vrrp_instance procy {
-  state MASTER
+  state BACKUP
   interface eth0
   virtual_router_id 51
-  priority 150
+  priority 100
   advert_int 1
   virtual_ipaddress {
     192.0.2.20/24
@@ -426,9 +431,19 @@ vrrp_instance procy {
 }
 ```
 
-`rport --doors-health` reads the client's data directory from the `rport.conf` that `-c` names. Use the paths and the
-interface of your devices. When the entry device holding the address fails, or loses its connection
-to Procy, the other one takes the address within about 5 seconds.
+Use the paths, the interface and a free `virtual_router_id` of your network. `rport --doors-health` reads the client's
+data directory from the `rport.conf` that `-c` names. keepalived runs the check only if the `rport` program belongs to
+root and nobody else can change it, as the installer leaves it.
+
+How this behaves, as measured in a test with this configuration:
+
+* The device that holds the address and stops working loses its priority, and the other one takes the address: new
+  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device stops, and about
+  15 seconds when its connection to Procy stops answering without closing.
+* When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
+  the device that has it fails. Open connections aren't cut a second time.
+* When both devices lose Procy at once, for example while Procy restarts, the address stays where it is. The entry
+  device accepts new connections meanwhile and serves them when it is back.
 
 #### Windows
 
