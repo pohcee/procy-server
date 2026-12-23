@@ -90,6 +90,8 @@ type nodeSettings struct {
 	extra string
 	// logFile gets the node's log at debug level; default: errors only, on the standard output
 	logFile string
+	// opts, when set, changes the node's server options
+	opts func(*chserver.ServerOpts)
 }
 
 // nodeConf is the rportd.conf of a Postgres node with the API on apiAddr.
@@ -196,6 +198,9 @@ func startNodeOn(t *testing.T, d *pgtest.DB, s nodeSettings) *nodeFixture {
 	require.NoError(t, err)
 	opts, closeOpts, err := NodeOpts(runCtx, cfg, db, &chserver.ServerOpts{FilesAPI: files.NewFileSystem()}, io.Discard)
 	require.NoError(t, err)
+	if s.opts != nil {
+		s.opts(opts)
+	}
 	srv, err := chserver.NewServer(runCtx, cfg, opts)
 	require.NoError(t, err)
 	done := make(chan error, 1)

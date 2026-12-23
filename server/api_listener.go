@@ -95,6 +95,8 @@ type APIListenerOptions struct {
 	// Repositories is the storage; every field the API uses must be set.
 	Repositories  *Repositories
 	ClientService clients.ClientService
+	// AccessRequestsNow is the access requests' clock (nil: time.Now); tests move it.
+	AccessRequestsNow func() time.Time
 	// Dispatcher does the work on clients.
 	Dispatcher dispatch.Dispatcher
 	// JobRunner runs the commands, scripts and library entries the API starts.
@@ -426,6 +428,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		clientMover:            o.ClientMover,
 		preferences:            repos.Preferences,
 		publicPorts:            newPublicPortsAPI(repos),
+		accessRequestsNow:      o.AccessRequestsNow,
 	}
 	a.initCredentials(repos)
 	a.initOperatorAccess(o.OperatorAccess, config)
