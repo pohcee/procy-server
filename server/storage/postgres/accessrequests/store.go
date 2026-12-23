@@ -142,11 +142,40 @@ func (s *Store) NoteMembers(ctx context.Context, matching map[string][]string) e
 }
 
 // DeviceGating implements ar.Store.
+// One statement, as Gating: the memberships are recorded in it (a statement doesn't see its own inserts, so a group of
+// matching with a policy counts as held either way).
 func (s *Store) DeviceGating(ctx context.Context, clientID string, matching []string) (ar.Gating, error) {
-	if err := s.NoteMembers(ctx, map[string][]string{clientID: matching}); err != nil {
-		return ar.Gating{}, err
+	if len(matching) == 0 {
+		return s.Gating(ctx, []string{clientID})
 	}
-	return s.Gating(ctx, []string{clientID})
+	var rows []struct {
+		ar.Policy
+		Held bool `db:"held"`
+	}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &rows, `WITH noted AS (
+				INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
+				SELECT p.tenant_id, p.group_id, $2, `+now+` FROM access_request_policies p WHERE p.group_id = ANY ($3)
+				ON CONFLICT DO NOTHING)
+			SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
+				m.client_id IS NOT NULL OR p.group_id = ANY ($3) AS held
+			FROM access_request_policies p LEFT JOIN access_request_members m
+				ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id AND m.client_id = $2
+			ORDER BY p.group_id`, s.ms(), clientID, matching)
+	})
+	if err != nil {
+		return ar.Gating{}, wrap(err)
+	}
+	g := ar.Gating{Policies: make([]ar.Policy, 0, len(rows)), Held: map[string][]string{}}
+	for _, r := range rows {
+		p := r.Policy
+		p.UpdatedAt = p.UpdatedAt.UTC()
+		g.Policies = append(g.Policies, p)
+		if r.Held {
+			g.Held[clientID] = append(g.Held[clientID], r.GroupID)
+		}
+	}
+	return g, nil
 }
 
 // Members implements ar.Store.
