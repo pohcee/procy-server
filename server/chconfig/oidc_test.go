@@ -144,6 +144,8 @@ type = "microsoft"
 client_id = "m"
 client_secret_file = "` + secret + `"
 `
+	google += "operators = true\n"
+	microsoft += "operators = false\n"
 	c := loadOIDC(t, head+google+microsoft)
 	require.NoError(t, c.parseAndValidateOIDC())
 	require.Len(t, c.OIDC.Providers, 2)
@@ -152,8 +154,10 @@ client_secret_file = "` + secret + `"
 	assert.Equal(t, DefaultMicrosoftIssuer, m.Issuer)
 	assert.Equal(t, DefaultMicrosoftButtonLabel, m.ButtonLabel)
 	assert.Equal(t, "s3cret", m.ClientSecret)
-	assert.True(t, g.OperatorsAllowed(), "the first provider is the operators' by default")
-	assert.False(t, m.OperatorsAllowed(), "adding Microsoft doesn't widen operator access")
+	assert.True(t, g.OperatorsAllowed())
+	assert.False(t, m.OperatorsAllowed())
+	assert.Equal(t, MicrosoftGroup, m.IssuerGroup(), "one group whatever the authority or tenant")
+	assert.Equal(t, DefaultOIDCIssuer, g.IssuerGroup())
 	p, ok := c.OIDC.Provider("microsoft")
 	assert.True(t, ok)
 	assert.Equal(t, "m", p.ClientID)
@@ -168,13 +172,15 @@ client_secret_file = "` + secret + `"
 	assert.Equal(t, "https://login.microsoftonline.com/aaaaaaaa-2222-3333-4444-555555555555/v2.0", c.OIDC.Providers[1].Issuer,
 		"one company's server: the tenant's authority")
 
-	c = loadOIDC(t, head+google+microsoft+"operators = true\n")
+	// operators don't depend on the order: written for every provider of the list, at least one true
+	c = loadOIDC(t, head+microsoft+strings.Replace(google, "operators = true", "operators = false", 1)+"")
+	assert.ErrorContains(t, c.parseAndValidateOIDC(), "operators")
+	c = loadOIDC(t, head+strings.Replace(microsoft, "operators = false\n", "", 1)+google)
+	assert.ErrorContains(t, c.parseAndValidateOIDC(), "operators")
+	c = loadOIDC(t, head+strings.Replace(microsoft, "operators = false", "operators = true", 1)+google)
 	require.NoError(t, c.parseAndValidateOIDC())
+	assert.True(t, c.OIDC.Providers[0].OperatorsAllowed())
 	assert.True(t, c.OIDC.Providers[1].OperatorsAllowed())
-
-	c = loadOIDC(t, head+strings.Replace(google, `type = "google"`, "type = \"google\"\noperators = false", 1)+microsoft)
-	require.NoError(t, c.parseAndValidateOIDC())
-	assert.False(t, c.OIDC.Providers[0].OperatorsAllowed())
 
 	for name, toml := range map[string]string{
 		"mixed forms":         head + "client_id = \"x\"\n" + google,
@@ -202,16 +208,16 @@ client_secret_file = "` + secret + `"
 
 func TestOIDCProviderDomainAllowed(t *testing.T) {
 	g := OIDCProvider{Type: OIDCTypeGoogle, AllowedDomains: []string{"example.com"}}
-	assert.False(t, g.DomainAllowed("a@example.com", "", true), "Google: only the Workspace domain counts")
-	assert.True(t, g.DomainAllowed("a@other.com", "example.com", false))
+	assert.False(t, g.DomainAllowed("a@example.com", ""), "Google: only the Workspace domain counts")
+	assert.True(t, g.DomainAllowed("a@other.com", "example.com"))
 
+	// Microsoft: the email's domain; that the address is the person's is proven apart (vouched for or confirmed)
 	m := OIDCProvider{Type: OIDCTypeMicrosoft, AllowedDomains: []string{"Example.com"}}
-	assert.True(t, m.DomainAllowed("a@example.com", "", true))
-	assert.False(t, m.DomainAllowed("a@example.com", "", false), "Microsoft: an email domain the tenant didn't verify")
-	assert.False(t, m.DomainAllowed("a@other.com", "", true))
-	assert.True(t, OIDCProvider{Type: OIDCTypeMicrosoft}.DomainAllowed("a@x.com", "", false), "no list: everyone")
+	assert.True(t, m.DomainAllowed("a@example.com", ""))
+	assert.False(t, m.DomainAllowed("a@other.com", ""))
+	assert.True(t, OIDCProvider{Type: OIDCTypeMicrosoft}.DomainAllowed("a@x.com", ""), "no list: everyone")
 
 	o := OIDCProvider{Type: OIDCTypeGeneric, AllowedDomains: []string{"example.com"}}
-	assert.True(t, o.DomainAllowed("a@example.com", "", false))
-	assert.False(t, o.DomainAllowed("nodomain", "", false))
+	assert.True(t, o.DomainAllowed("a@example.com", ""))
+	assert.False(t, o.DomainAllowed("nodomain", ""))
 }

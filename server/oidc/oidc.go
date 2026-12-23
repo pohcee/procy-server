@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 )
@@ -38,7 +39,94 @@ var (
 	ErrNotLinkable = errors.New("oidc: the email of this account can't be linked")
 	// ErrNoSuchUser: the login is not a member of the organization.
 	ErrNoSuchUser = errors.New("oidc: no such user")
+	// ErrOtherProvider: the account the email matches signs in through another provider already: a second one is
+	// linked from a session of the account (Connect), never by email.
+	ErrOtherProvider = errors.New("oidc: the account is linked to another provider")
+	// ErrWrongCode: the confirmation code is wrong; attempts remain.
+	ErrWrongCode = errors.New("oidc: wrong confirmation code")
 )
+
+// Confirmations of an address a provider didn't vouch for.
+const (
+	// ConfirmationTTL is how long a mailed code is valid.
+	ConfirmationTTL = 10 * time.Minute
+	// ConfirmationAttempts is how many codes may be tried for one confirmation.
+	ConfirmationAttempts = 5
+	// ConfirmationWindow is the window of the rate limits (ConfirmationCounts).
+	ConfirmationWindow = time.Hour
+	// ConnectTTL is how long a connection may take from the profile to the provider and back.
+	ConnectTTL = 10 * time.Minute
+)
+
+// Ticket purposes.
+const (
+	// PurposeSignIn is a sign-in code for POST /oidc/token.
+	PurposeSignIn = ""
+	// PurposeConnectStart starts connecting a provider to the account of a session (GET /oidc/login?connect=).
+	PurposeConnectStart = "connect_start"
+	// PurposeConnect is a connected identity waiting for the session that started it to accept it.
+	PurposeConnect = "connect"
+)
+
+// NormalizeEmail returns email in the one form emails are compared in: ASCII lower case. ok is false for an email
+// with any non-ASCII character (look-alike letters such as the Kelvin sign that Unicode case folding maps to ASCII
+// ones); such an email matches no account.
+func NormalizeEmail(email string) (normalized string, ok bool) {
+	b := []byte(strings.TrimSpace(email))
+	for i, c := range b {
+		switch {
+		case c >= 0x7f || c < 0x20:
+			return "", false
+		case 'A' <= c && c <= 'Z':
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b), len(b) > 0
+}
+
+// Resolution is the account Resolve found for an identity.
+type Resolution struct {
+	Username string
+	// Pinned: the identity is pinned to the account already (not a first sign-in).
+	Pinned bool
+	// Linked: Resolve pinned the identity to the account now.
+	Linked bool
+}
+
+// Confirmation is a pending confirmation of an address: the identity of a sign-in whose provider didn't vouch for
+// its email, waiting for the code mailed to the address. The token (held by the web UI) and the code are stored as
+// hashes only; BindingHash ties it to the browser that started the sign-in.
+type Confirmation struct {
+	TokenHash   string     `db:"token_hash"`
+	CodeHash    string     `db:"code_hash"`
+	BindingHash string     `db:"binding_hash"`
+	Provider    string     `db:"provider"`
+	Issuer      string     `db:"issuer"`
+	Subject     string     `db:"subject"`
+	Email       string     `db:"email"`
+	Group       string     `db:"issuer_group"`
+	TenantID    string     `db:"idp_tenant"`
+	ReturnTo    string     `db:"return_to"`
+	IP          string     `db:"ip"`
+	Attempts    int        `db:"attempts"`
+	CreatedAt   time.Time  `db:"created_at"`
+	ExpiresAt   time.Time  `db:"expires_at"`
+	UsedAt      *time.Time `db:"used_at"`
+}
+
+// Identity returns the identity c confirms the email of (Linkable: the address is the person's).
+func (c Confirmation) Identity() Identity {
+	return Identity{Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: true, Linkable: true, Provider: c.Provider,
+		Group: c.Group, TenantID: c.TenantID, Confirmed: true}
+}
+
+// ConfirmationCode returns the hash a code is stored as: with the token, so equal codes never hash alike.
+func ConfirmationCode(token, code string) string { return Hash(token + "\x00" + code) }
+
+// ConfirmationCounts are the confirmations started within ConfirmationWindow, for the rate limits.
+type ConfirmationCounts struct {
+	Email, Identity, IP int
+}
 
 // Identity is a verified sign-in at the provider.
 type Identity struct {
@@ -61,6 +149,8 @@ type Identity struct {
 	TenantID string
 	// DomainVerified is Microsoft's xms_edov: the tenant verified the domain of Email.
 	DomainVerified bool
+	// Confirmed: the provider didn't vouch for Email, a code mailed to it confirmed it (Confirmation.Identity).
+	Confirmed bool
 }
 
 // googleIssuer is Google's issuer; its consumer accounts may carry an email of another domain that the account
@@ -99,6 +189,10 @@ type Login struct {
 	// Provider is the id of the provider the sign-in went to; the callback takes the provider from here, never from
 	// the request. "" (written by an earlier release) is the first provider.
 	Provider string `db:"provider"`
+	// ConnectUser and ConnectSession: a connection of a provider to the account of a session (Connect in the
+	// profile), not a sign-in; "" for a sign-in.
+	ConnectUser    string `db:"connect_user"`
+	ConnectSession int64  `db:"connect_session"`
 }
 
 // Ticket is a finished sign-in waiting for POST /oidc/token: a one-time code (stored as a hash) naming the login.
@@ -110,6 +204,17 @@ type Ticket struct {
 	ExpiresAt   time.Time `db:"expires_at"`
 	// Provider is the provider the sign-in went through ("" from an earlier release: the first provider).
 	Provider string `db:"provider"`
+	// Purpose is PurposeSignIn, PurposeConnectStart or PurposeConnect.
+	Purpose string `db:"purpose"`
+	// SessionID is the session a connection belongs to (connect purposes).
+	SessionID int64  `db:"session_id"`
+	ReturnTo  string `db:"return_to"`
+	// The identity a connection pins (PurposeConnect).
+	IDIssuer  string `db:"id_issuer"`
+	IDSubject string `db:"id_subject"`
+	IDEmail   string `db:"id_email"`
+	IDGroup   string `db:"id_group"`
+	IDTenant  string `db:"id_tenant"`
 }
 
 // PinnedIdentity is a provider identity pinned to an account.
@@ -138,10 +243,30 @@ type Store interface {
 	GetTicket(ctx context.Context, codeHash string, now time.Time) (*Ticket, error)
 	// UseTicket marks the sign-in code used; ErrExpired when it was used (or expired) meanwhile.
 	UseTicket(ctx context.Context, codeHash string, now time.Time) error
-	// Resolve returns the login of id: the account id is pinned to, else the one account whose login equals the
-	// email ignoring case, which it pins id to (ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise). An
-	// account has at most one identity per issuer and per group (id.Group; "" is the issuer).
-	Resolve(ctx context.Context, id Identity) (string, error)
+	// Resolve returns the login of id: the account id is pinned to, else (id.Linkable) the one account whose login
+	// equals the email in ASCII lower case (NormalizeEmail), which it pins id to when pin is true
+	// (ErrNotLinkable, ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise). An account has at most one identity
+	// per issuer and per group (id.Group; "" is the issuer), and an email links an account only while it has no
+	// identity of another group (ErrOtherProvider, with the Resolution's Username set).
+	Resolve(ctx context.Context, id Identity, pin bool) (Resolution, error)
+	// Link pins id to username whatever its email (a connection from a session of the account): ErrMismatch when
+	// id is pinned to another account or username has another identity of id's group. Linking an identity pinned
+	// to username already is no error.
+	Link(ctx context.Context, username string, id Identity) error
+	// SaveConfirmation stores a pending confirmation (and may delete those used or expired a day ago).
+	SaveConfirmation(ctx context.Context, c Confirmation) error
+	// CountConfirmations counts the confirmations started since: of email (normalized), of the identity (issuer,
+	// subject), and from ip.
+	CountConfirmations(ctx context.Context, since time.Time, email, issuer, subject, ip string) (ConfirmationCounts, error)
+	// SetConfirmationEmail sets the address of a confirmation the provider sent none for (typed by the person) and
+	// the hash of the code mailed to it, once, and returns the confirmation: ErrNotFound when there is none, another
+	// browser asks, it has an address already, or it expired or was used.
+	SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash string, now time.Time) (*Confirmation, error)
+	// TryConfirmation checks the code of the confirmation tokenHash (codeHash: ConfirmationCode) from the browser
+	// bindingHash: the confirmation, used, when it is right; ErrWrongCode with the attempts left when it isn't;
+	// ErrExpired when it expired, was used, or has no attempts left; ErrNotFound when there is none or another
+	// browser asks (no attempt is counted then).
+	TryConfirmation(ctx context.Context, tokenHash, bindingHash, codeHash string, now time.Time) (*Confirmation, int, error)
 	// Linked returns the groups (see Identity.Group) of the identities pinned to each of usernames; a username with
 	// none is absent.
 	Linked(ctx context.Context, usernames []string) (map[string][]string, error)
@@ -250,4 +375,35 @@ func RandomToken() (string, error) {
 func Hash(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
+}
+
+// laterCodePrefix starts the codes (sign-in codes of a provider other than the first, connections) that a server of
+// the previous release must not find: it looks a code up by Hash(code), TicketHash differs for these.
+const laterCodePrefix = "l."
+
+// LaterCode returns a one-time code that only servers with several providers find (TicketHash).
+func LaterCode() (string, error) {
+	t, err := RandomToken()
+	return laterCodePrefix + t, err
+}
+
+// TicketHash is the hash a ticket's code is stored as.
+func TicketHash(code string) string {
+	if strings.HasPrefix(code, laterCodePrefix) {
+		return Hash("later\x00" + code)
+	}
+	return Hash(code)
+}
+
+// RandomDigits returns n random decimal digits (an emailed confirmation code).
+func RandomDigits(n int) (string, error) {
+	b := make([]byte, n)
+	for i := range b {
+		v, err := rand.Int(rand.Reader, big.NewInt(10))
+		if err != nil {
+			return "", fmt.Errorf("oidc: random: %w", err)
+		}
+		b[i] = byte('0' + v.Int64())
+	}
+	return string(b), nil
 }

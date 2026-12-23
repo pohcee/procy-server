@@ -76,6 +76,18 @@ const (
 	oidcErrWrongTenant = "wrong_tenant"
 	// an unknown provider in GET /oidc/login or /oidc/signup
 	oidcErrUnknownProvider = "unknown_provider"
+	// the provider doesn't vouch for the email, and this server can't send the code that would confirm it
+	oidcErrConfirmUnavailable = "email_confirmation_unavailable"
+	// the provider sent no email address, and this server can't send the code that would confirm a typed one
+	oidcErrEmailRequired = "email_required"
+	// too many confirmation codes for the address, the identity or from the address of the request
+	oidcErrConfirmLimited = "confirmation_limited"
+	// the confirmation code could not be sent
+	oidcErrConfirmFailed = "confirmation_failed"
+	// the email is an account's that signs in through another provider: connect this one from a session
+	oidcErrOtherProvider = "other_provider"
+	// an address the provider sent that this server can't use (not plain ASCII)
+	oidcErrInvalidEmail = "invalid_email"
 )
 
 // oidcLogin is the OIDC sign-in of an API listener; nil without [oidc] enabled.
@@ -150,7 +162,7 @@ func (o *oidcLogin) name(id string) string {
 func providerName(p chconfig.OIDCProvider) string { return p.Name() }
 
 // names returns the names of the providers for texts: "Google", "Google or Microsoft", "Google, Microsoft or Okta".
-func (o *oidcLogin) names(only func(chconfig.OIDCProvider) bool) string {
+func (o *oidcLogin) names(only func(chconfig.OIDCProvider) bool, none ...string) string {
 	var out []string
 	for _, p := range o.providers {
 		if only == nil || only(p.Config()) {
@@ -159,6 +171,9 @@ func (o *oidcLogin) names(only func(chconfig.OIDCProvider) bool) string {
 	}
 	switch len(out) {
 	case 0:
+		if len(none) > 0 {
+			return none[0]
+		}
 		return "single sign-on"
 	case 1:
 		return out[0]
@@ -194,6 +209,9 @@ func (al *APIListener) initOIDC(repos *Repositories, client *http.Client) error 
 	}
 	al.oidcLogin = o
 	al.cliLogin = newCLILogin(repos.OIDC)
+	if o != nil {
+		al.initOIDCMail()
+	}
 	if s, ok := repos.OIDC.(interface {
 		SetLogins(func(context.Context) ([]string, error))
 	}); ok {
@@ -354,6 +372,10 @@ func (al *APIListener) sessionAllowed(ctx context.Context, claims *bearer.AppTok
 		return true, nil
 	}
 	if claims.IsOIDC() {
+		if _, ok := al.oidcLogin.provider(claims.IDP); !ok {
+			// the provider was removed from [oidc]: its sessions end
+			return false, nil
+		}
 		// an operator session of a provider that operators may no longer use ends
 		return !p.System || al.oidcLogin.operatorAllowed(claims.IDP), nil
 	}
@@ -401,7 +423,8 @@ func (al *APIListener) oidcFail(w http.ResponseWriter, req *http.Request, reason
 	if provider != "" {
 		what += " with " + provider
 	}
-	al.Infof("oidc: %s failed (%s) for %q from %s: %s", what, reason, who, chshare.RemoteIP(req), detail)
+	// %q: who and detail hold text of the provider and of the request
+	al.Infof("oidc: %s failed (%s) for %q from %s: %q", what, reason, who, chshare.RemoteIP(req), detail)
 	ctx := req.Context()
 	if al.memberships != nil {
 		// a failed sign-in belongs to no organization yet: the platform operators' audit log has it
@@ -412,8 +435,18 @@ func (al *APIListener) oidcFail(w http.ResponseWriter, req *http.Request, reason
 	if provider != "" {
 		params.Set("provider", provider)
 	}
+	if org, ok := req.Context().Value(oidcSignupOrg{}).(string); ok {
+		// the signup page keeps what the person entered
+		params.Set("organization_name", org)
+	}
+	if v, _ := req.Context().Value(oidcConnectTarget{}).(bool); v {
+		params.Set("connect", "1")
+	}
 	al.oidcRedirect(w, req, params)
 }
+
+// oidcConnectTarget marks a request of a connection (Connect in the profile), whose errors the web UI shows there.
+type oidcConnectTarget struct{}
 
 // oidcProviderTarget carries the id of the provider of a sign-in, for oidcFail.
 type oidcProviderTarget struct{}
@@ -448,6 +481,10 @@ func (al *APIListener) oidcSetCookie(w http.ResponseWriter, value string, maxAge
 // handleOIDCLogin handles GET /oidc/login?provider=…&return_to=/path: it starts a sign-in and redirects to the
 // provider (without provider, the first one).
 func (al *APIListener) handleOIDCLogin(w http.ResponseWriter, req *http.Request) {
+	if c := req.URL.Query().Get("connect"); c != "" {
+		al.startOIDCConnect(w, req, c)
+		return
+	}
 	al.startOIDC(w, req, safeReturnTo(req.URL.Query().Get("return_to")))
 }
 
@@ -468,11 +505,16 @@ func (al *APIListener) requestedProvider(w http.ResponseWriter, req *http.Reques
 // startOIDC stores a pending sign-in with the provider the request names that ends at returnTo (or a signup, see
 // oidcSignupReturn) and redirects to the provider.
 func (al *APIListener) startOIDC(w http.ResponseWriter, req *http.Request, returnTo string) {
-	o := al.oidcLogin
 	provider, ok := al.requestedProvider(w, req)
 	if !ok {
 		return
 	}
+	al.beginOIDC(w, req, provider, oidc.Login{ReturnTo: returnTo})
+}
+
+// beginOIDC stores the pending sign-in l (its secrets filled in here) with provider and redirects to it.
+func (al *APIListener) beginOIDC(w http.ResponseWriter, req *http.Request, provider *oidc.Provider, l oidc.Login) {
+	o := al.oidcLogin
 	req = withOIDCProvider(req, provider.ID())
 	state, err1 := oidc.RandomToken()
 	nonce, err2 := oidc.RandomToken()
@@ -487,15 +529,9 @@ func (al *APIListener) startOIDC(w http.ResponseWriter, req *http.Request, retur
 		al.oidcFail(w, req, oidcErrServer, "The sign-in provider can't be reached. Try again later.", "", err.Error())
 		return
 	}
-	err = o.store.SaveLogin(req.Context(), oidc.Login{
-		StateHash:   oidc.Hash(state),
-		Nonce:       nonce,
-		Verifier:    verifier,
-		BindingHash: oidc.Hash(binding),
-		ReturnTo:    returnTo,
-		ExpiresAt:   o.now().Add(oidc.LoginTTL),
-		Provider:    provider.ID(),
-	})
+	l.StateHash, l.Nonce, l.Verifier, l.BindingHash = oidc.Hash(state), nonce, verifier, oidc.Hash(binding)
+	l.ExpiresAt, l.Provider = o.now().Add(oidc.LoginTTL), provider.ID()
+	err = o.store.SaveLogin(req.Context(), l)
 	if err != nil {
 		al.oidcFail(w, req, oidcErrServer, "The sign-in could not be started. Try again later.", "", err.Error())
 		return
@@ -528,10 +564,13 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 	// the cookie is cleared unless the sign-in succeeds (then it binds the code until POST /oidc/token)
 	al.oidcSetCookie(w, "", -1)
 	if login != nil && al.signup != nil {
-		if _, ok := signupOrganization(login.ReturnTo); ok {
+		if org, ok := signupOrganization(login.ReturnTo); ok {
 			// a signup: its outcome goes to the signup page
-			req = withOIDCSignupTarget(req)
+			req = withOIDCSignupTarget(req, org)
 		}
+	}
+	if login != nil && login.ConnectUser != "" {
+		req = req.WithContext(context.WithValue(req.Context(), oidcConnectTarget{}, true))
 	}
 	// the provider of the pending sign-in, never one the request names
 	var provider *oidc.Provider
@@ -582,48 +621,82 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 		al.oidcFail(w, req, oidcErrServer, "The sign-in could not be verified. Try again later.", "", err.Error())
 		return
 	}
-	microsoft := provider.Config().Type == chconfig.OIDCTypeMicrosoft
-	who := id.Email
-	if microsoft {
-		// the tenant and object id name the person; the email is the tenant's to set
-		who = id.Email + " (tenant " + id.TenantID + ", object " + id.Subject + ")"
+	if login.ConnectUser != "" {
+		al.oidcConnected(w, req, provider, id, login)
+		return
 	}
-	if !microsoft && (!id.EmailVerified || id.Email == "") {
+	al.oidcVerified(w, req, provider, id, oidcPending{returnTo: login.ReturnTo, bindingHash: login.BindingHash, binding: cookie.Value})
+}
+
+// oidcPending is what the end of a sign-in needs of its start (the pending sign-in, or a confirmation).
+type oidcPending struct {
+	returnTo string
+	// bindingHash and binding: the browser binding, as stored and as the cookie has it
+	bindingHash, binding string
+}
+
+// oidcWho names the person of id in logs and audit entries.
+func oidcWho(p *oidc.Provider, id *oidc.Identity) string {
+	if p.Config().Type == chconfig.OIDCTypeMicrosoft {
+		// the tenant and object id name the person; the email is the tenant's to set
+		return id.Email + " (tenant " + id.TenantID + ", object " + id.Subject + ")"
+	}
+	return id.Email
+}
+
+// oidcVerified goes on with a verified identity of provider: an email the provider doesn't vouch for (or none) is
+// confirmed by a code first (oidcConfirm), unless the identity is pinned already; Google's rules are unchanged (an
+// unverified or unmanaged address is refused).
+func (al *APIListener) oidcVerified(w http.ResponseWriter, req *http.Request, provider *oidc.Provider, id *oidc.Identity, p oidcPending) {
+	who := oidcWho(provider, id)
+	google := provider.Config().Type == chconfig.OIDCTypeGoogle
+	if google && (!id.EmailVerified || id.Email == "") {
 		al.oidcFail(w, req, oidcErrEmailUnverified, "The email address of this account is not verified at the provider.", id.Email, "email not verified")
 		return
 	}
-	if !provider.DomainAllowed(*id) {
+	if id.Email != "" && !provider.DomainAllowed(*id) {
 		al.oidcFail(w, req, oidcErrDomainNotAllowed, "Accounts of this domain can't sign in here.", who,
 			fmt.Sprintf("domain not allowed, hd=%s, domain verified=%t", id.HostedDomain, id.DomainVerified))
 		return
 	}
-	if org, ok := signupOrganization(login.ReturnTo); ok && al.signup != nil {
+	if !id.Linkable && !google {
+		r, err := al.oidcLogin.store.Resolve(req.Context(), *id, false)
+		switch {
+		case err == nil && r.Pinned:
+			// signed in before: the pinned identity needs no proof of the address
+			if _, ok := signupOrganization(p.returnTo); ok && al.signup != nil {
+				al.oidcFail(w, req, oidcErrAccountExists, "There is already an account for "+r.Username+". Sign in instead.", who,
+					"signup of an identity pinned to an account")
+				return
+			}
+		case err == nil, errors.Is(err, oidc.ErrNotLinkable):
+			al.oidcConfirm(w, req, provider, id, p)
+			return
+		default:
+			al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", who, err.Error())
+			return
+		}
+	}
+	al.oidcFinish(w, req, provider, id, p)
+}
+
+// oidcFinish ends a sign-in (or a signup) of an identity whose email the provider vouched for, a code confirmed, or
+// that is pinned already: the sign-in policy is checked before anything is pinned, then the browser gets a one-time
+// sign-in code.
+func (al *APIListener) oidcFinish(w http.ResponseWriter, req *http.Request, provider *oidc.Provider, id *oidc.Identity, p oidcPending) {
+	o := al.oidcLogin
+	ctx := req.Context()
+	who := oidcWho(provider, id)
+	if org, ok := signupOrganization(p.returnTo); ok && al.signup != nil {
 		al.oidcSignupFinish(w, req, provider, id, org)
 		return
 	}
-	username, err := o.store.Resolve(ctx, *id)
-	switch {
-	case errors.Is(err, oidc.ErrNotLinkable) && microsoft:
-		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), who, "not linkable: domain not verified by the tenant")
-		return
-	case errors.Is(err, oidc.ErrNotLinkable):
-		al.oidcFail(w, req, oidcErrUnmanagedEmail, "Google doesn't manage the address "+id.Email+
-			" of this Google account, so it can't be linked. Sign in with your password, or use a Gmail or Google Workspace account.", id.Email, "not linkable")
-		return
-	case errors.Is(err, oidc.ErrUnknownAccount):
-		al.oidcFail(w, req, oidcErrUnknownAccount, "There is no account for "+id.Email+". Ask your administrator to add you, or sign up.", who, "no account")
-		return
-	case errors.Is(err, oidc.ErrAmbiguous):
-		al.oidcFail(w, req, oidcErrAmbiguous, "Several accounts match "+id.Email+". Ask your administrator.", who, "ambiguous")
-		return
-	case errors.Is(err, oidc.ErrMismatch):
-		al.oidcFail(w, req, oidcErrAccountMismatch, "The account "+id.Email+" is linked to a different "+o.name(provider.ID())+" account.", who,
-			"pinned to another identity; this one is "+id.Issuer+" "+id.Subject)
-		return
-	case err != nil:
-		al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", who, err.Error())
+	r, err := o.store.Resolve(ctx, *id, false)
+	if err != nil {
+		al.oidcResolveFailed(w, req, provider, id, r, err)
 		return
 	}
+	username := r.Username
 	all, orgs, err := al.oidcOrganizations(ctx, username, provider.ID())
 	if err != nil {
 		al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", username, err.Error())
@@ -639,9 +712,27 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 			"no organization allows it")
 		return
 	}
+	if !r.Pinned {
+		// allowed: now the identity is pinned (Resolve checks again, atomically)
+		if r, err = o.store.Resolve(ctx, *id, true); err != nil {
+			al.oidcResolveFailed(w, req, provider, id, r, err)
+			return
+		}
+		if r.Username != username {
+			al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again.", who, "the account changed during the sign-in")
+			return
+		}
+		if r.Linked {
+			al.oidcLinked(req, provider, id, username, "linked")
+		}
+	}
+	// a provider other than the first gets a code that nodes of the previous release don't find
 	code, err := oidc.RandomToken()
+	if provider.ID() != o.firstID() {
+		code, err = oidc.LaterCode()
+	}
 	if err == nil {
-		err = o.store.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.Hash(code), Username: username, BindingHash: login.BindingHash,
+		err = o.store.SaveTicket(ctx, oidc.Ticket{CodeHash: oidc.TicketHash(code), Username: username, BindingHash: p.bindingHash,
 			ExpiresAt: o.now().Add(oidc.TicketTTL), Provider: provider.ID()})
 	}
 	if err != nil {
@@ -649,12 +740,60 @@ func (al *APIListener) handleOIDCCallback(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	// the same browser trades the code: the binding cookie stays until then
-	al.oidcSetCookie(w, cookie.Value, int(oidc.TicketTTL/time.Second))
+	al.oidcSetCookie(w, p.binding, int(oidc.TicketTTL/time.Second))
 	params := url.Values{"code": {code}, "provider": {provider.ID()}}
-	if login.ReturnTo != "" {
-		params.Set("return_to", login.ReturnTo)
+	if p.returnTo != "" {
+		params.Set("return_to", p.returnTo)
 	}
 	al.oidcRedirect(w, req, params)
+}
+
+// oidcResolveFailed ends a sign-in whose identity Resolve refused (r: what it found).
+func (al *APIListener) oidcResolveFailed(w http.ResponseWriter, req *http.Request, provider *oidc.Provider, id *oidc.Identity, r oidc.Resolution,
+	err error) {
+	o := al.oidcLogin
+	who := oidcWho(provider, id)
+	name := o.name(provider.ID())
+	switch {
+	case errors.Is(err, oidc.ErrNotLinkable) && provider.Config().Type == chconfig.OIDCTypeGoogle:
+		al.oidcFail(w, req, oidcErrUnmanagedEmail, "Google doesn't manage the address "+id.Email+
+			" of this Google account, so it can't be linked. Sign in with your password, or use a Gmail or Google Workspace account.", id.Email, "not linkable")
+	case errors.Is(err, oidc.ErrNotLinkable):
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), who, "not linkable")
+	case errors.Is(err, oidc.ErrOtherProvider):
+		// shown only once the address is vouched for or confirmed: it says the account exists
+		way := al.signInWays(req.Context(), r.Username)
+		al.oidcFail(w, req, oidcErrOtherProvider, "The account "+r.Username+" signs in with "+way+". Sign in with "+way+", then connect "+name+
+			" in your profile.", who, "the account has an identity of another provider")
+	case errors.Is(err, oidc.ErrUnknownAccount):
+		al.oidcFail(w, req, oidcErrUnknownAccount, "There is no account for "+id.Email+". Ask your administrator to add you, or sign up.", who, "no account")
+	case errors.Is(err, oidc.ErrAmbiguous):
+		al.oidcFail(w, req, oidcErrAmbiguous, "Several accounts match "+id.Email+". Ask your administrator.", who, "ambiguous")
+	case errors.Is(err, oidc.ErrMismatch):
+		al.oidcFail(w, req, oidcErrAccountMismatch, "The account "+id.Email+" is linked to a different "+name+" account.", who,
+			"pinned to another identity; this one is "+id.Issuer+" "+id.Subject)
+	default:
+		al.oidcFail(w, req, oidcErrServer, "The sign-in failed. Try again later.", who, err.Error())
+	}
+}
+
+// signInWays names the providers the account of username signs in with ("Google", "Google or Microsoft"), or "your
+// password" when none of them is offered any more.
+func (al *APIListener) signInWays(ctx context.Context, username string) string {
+	ids, err := al.oidcLogin.store.Identities(ctx, username)
+	if err != nil {
+		return "the way you use now"
+	}
+	seen := map[string]bool{}
+	return al.oidcLogin.names(func(c chconfig.OIDCProvider) bool {
+		for _, id := range ids {
+			if id.Group == c.IssuerGroup() && !seen[c.ID] {
+				seen[c.ID] = true
+				return true
+			}
+		}
+		return false
+	}, "your password")
 }
 
 // oidcOrganizations returns the organizations username may sign in to through the OIDC provider (id, "" the
@@ -712,8 +851,12 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 	if in.Organization == "" {
 		in.Organization = req.URL.Query().Get(organizationParam)
 	}
-	codeHash := oidc.Hash(in.Code)
+	codeHash := oidc.TicketHash(in.Code)
 	t, err := o.store.GetTicket(ctx, codeHash, o.now())
+	if err == nil && t.Purpose != oidc.PurposeSignIn {
+		// a connection's code signs nobody in
+		err = oidc.ErrNotFound
+	}
 	switch {
 	case errors.Is(err, oidc.ErrNotFound):
 		// a code that never existed is guessed: it counts for the IP ban
@@ -771,7 +914,7 @@ func (al *APIListener) handleOIDCToken(w http.ResponseWriter, req *http.Request)
 	if providerID == "" {
 		providerID = o.firstID()
 	}
-	tctx := bearer.WithAuthProvider(bearer.WithAuthMethod(tenant.WithID(ctx, tid), bearer.AuthMethodOIDC), providerID)
+	tctx := al.oidcSessionContext(tenant.WithID(ctx, tid), providerID)
 	user, err := al.userService.GetByUsername(tctx, t.Username)
 	if err != nil {
 		al.jsonError(w, err)
@@ -845,11 +988,16 @@ func (al *APIListener) logOIDC() {
 	if al.oidcLogin == nil {
 		return
 	}
+	var operators []string
 	for _, p := range al.oidcLogin.providers {
 		c := p.Config()
 		al.Logf(logger.LogLevelInfo, "OIDC sign-in enabled: provider %s (%s), issuer %s, operators %t, callback %s", c.ID, c.Type, c.Issuer,
 			c.OperatorsAllowed(), al.oidcLogin.cfg.RedirectURL)
+		if c.OperatorsAllowed() {
+			operators = append(operators, c.ID)
+		}
 	}
+	al.Logf(logger.LogLevelInfo, "OIDC: platform operators may sign in through %s only", strings.Join(operators, ", "))
 }
 
 // providerErrorReason maps an error the provider sent the callback to a reason for the web UI. Microsoft reports
@@ -890,7 +1038,12 @@ func (al *APIListener) handleOIDCAdminConsent(w http.ResponseWriter, req *http.R
 	if !ok {
 		return
 	}
-	u := p.AdminConsentURL(oidcAdminConsentState + p.ID())
+	state := oidcAdminConsentState + p.ID()
+	if req.URL.Query().Get("signup") == "1" {
+		// back to the signup page, where the person continues their signup
+		state += oidcAdminConsentSignup
+	}
+	u := p.AdminConsentURL(state)
 	w.Header().Set("Cache-Control", "no-store")
 	if u == "" {
 		al.oidcRedirect(w, req, url.Values{"error": {oidcErrUnknownProvider}, "error_description": {"This provider has no administrator approval."},
@@ -904,6 +1057,9 @@ func (al *APIListener) handleOIDCAdminConsent(w http.ResponseWriter, req *http.R
 // nothing: the outcome only tells the web UI what to show.
 const oidcAdminConsentState = "admin-consent:"
 
+// oidcAdminConsentSignup ends the state of an approval asked for from the signup page (GET /oidc/admin-consent?signup=1).
+const oidcAdminConsentSignup = ":signup"
+
 // oidcAdminConsentDone ends an administrator's approval at the web UI. Nothing is trusted from the request (not the
 // tenant Microsoft names): it only says whether to sign in now.
 func (al *APIListener) oidcAdminConsentDone(w http.ResponseWriter, req *http.Request) {
@@ -913,6 +1069,10 @@ func (al *APIListener) oidcAdminConsentDone(w http.ResponseWriter, req *http.Req
 		params.Set("admin_consent", "failed")
 	}
 	if id, ok := strings.CutPrefix(q.Get("state"), oidcAdminConsentState); ok {
+		var signup bool
+		if id, signup = strings.CutSuffix(id, oidcAdminConsentSignup); signup && al.signup != nil {
+			req = withOIDCSignupTarget(req, "")
+		}
 		if p, ok := al.oidcLogin.provider(id); ok && id != "" {
 			params.Set("provider", p.ID())
 		}

@@ -60,6 +60,10 @@ func startProvidersServer(t *testing.T, tenant string) *providersFixture {
 		{ID: "microsoft", Type: chconfig.OIDCTypeMicrosoft, Issuer: issuer, ClientID: microsoft.ClientID, ClientSecret: microsoft.ClientSecret,
 			ButtonLabel: chconfig.DefaultMicrosoftButtonLabel, Operators: &no, Tenant: tenant},
 	}
+	if tenant != "" {
+		// one company's server: its members' addresses of these domains count as vouched for without xms_edov
+		cfg.OIDC.Providers[1].AllowedDomains = []string{"example.com"}
+	}
 
 	s, err := NewServer(context.Background(), cfg, &ServerOpts{FilesAPI: files.NewFileSystem()})
 	require.NoError(t, err)
@@ -107,7 +111,7 @@ func (f *providersFixture) linked(t *testing.T, token string) []string {
 }
 
 func annAtMicrosoft(tid string) oidcfake.User {
-	return oidcfake.User{TenantID: tid, ObjectID: annOID, Email: oidcTestUser, EDOV: true}
+	return oidcfake.User{TenantID: tid, ObjectID: annOID, Email: oidcTestUser, EDOV: true, Extra: map[string]any{"acct": 0}}
 }
 
 // One account signs in with Google and with Microsoft; each session knows its provider, the CLI too.
@@ -135,7 +139,12 @@ func TestSignInProvidersStandalone(t *testing.T) {
 	gs := f.session(t, "google")
 	assert.Equal(t, "google", f.me(t, gs)["auth_provider"])
 
+	// ann signs in with Google: Microsoft isn't linked by email, she connects it from her session
 	f.microsoft.SignInAs(annAtMicrosoft(contosoTenant))
+	frag, _ = f.signIn(t, "microsoft")
+	assert.Equal(t, "other_provider", frag.Get("error"), frag)
+	code, out = f.connect(t, gs, "microsoft")
+	require.Equal(t, http.StatusOK, code, out["_raw"])
 	ms := f.session(t, "microsoft")
 	me := f.me(t, ms)
 	assert.Equal(t, oidcTestUser, me["username"])
@@ -163,17 +172,17 @@ func TestSignInProvidersStandaloneRefusals(t *testing.T) {
 	f.session(t, "microsoft")
 
 	t.Run("the same email at another tenant", func(t *testing.T) {
-		f.microsoft.SignInAs(oidcfake.User{TenantID: fabrikamTenant, ObjectID: annOID, Email: oidcTestUser, EDOV: true})
+		f.microsoft.SignInAs(oidcfake.User{TenantID: fabrikamTenant, ObjectID: annOID, Email: oidcTestUser, EDOV: true, Extra: map[string]any{"acct": 0}})
 		frag, _ := f.signIn(t, "microsoft")
 		assert.Equal(t, "account_mismatch", frag.Get("error"), "the same oid in another tenant is another person")
 		assert.Equal(t, "microsoft", frag.Get("provider"))
 	})
-	t.Run("a domain the tenant didn't verify", func(t *testing.T) {
+	t.Run("a domain the tenant didn't verify, without a mailer", func(t *testing.T) {
 		u := annAtMicrosoft(fabrikamTenant)
 		u.ObjectID, u.EDOV, u.Email = "00000000-0000-0000-0000-0000000000b1", nil, "nobody@example.com"
 		f.microsoft.SignInAs(u)
 		frag, _ := f.signIn(t, "microsoft")
-		assert.Equal(t, "unverified_domain", frag.Get("error"))
+		assert.Equal(t, "email_confirmation_unavailable", frag.Get("error"), "the address would need a code")
 	})
 	t.Run("a personal account", func(t *testing.T) {
 		f.microsoft.SignInAs(oidcfake.User{TenantID: oidcfake.PersonalTenant, ObjectID: "00000000-0000-0000-0000-0000000000c1", Email: "x@example.com"})
@@ -252,8 +261,8 @@ func TestSignInProvidersAdminConsent(t *testing.T) {
 	}
 }
 
-// A server of one Microsoft tenant: only that tenant signs in, and its members' emails match without xms_edov;
-// guests still need it.
+// A server of one Microsoft tenant: only that tenant signs in, and its members' addresses of allowed_domains match
+// without xms_edov; a guest's never does (a code would confirm it).
 func TestSignInProvidersOneTenant(t *testing.T) {
 	f := startProvidersServer(t, contosoTenant)
 
@@ -264,12 +273,12 @@ func TestSignInProvidersOneTenant(t *testing.T) {
 	guest := oidcfake.User{TenantID: contosoTenant, ObjectID: annOID, Email: oidcTestUser, Extra: map[string]any{"acct": 1}}
 	f.microsoft.SignInAs(guest)
 	frag, _ = f.signIn(t, "microsoft")
-	assert.Equal(t, "unverified_domain", frag.Get("error"), "a guest without xms_edov")
+	assert.Equal(t, "email_confirmation_unavailable", frag.Get("error"), "a guest: the address needs a code")
 
 	noAcct := oidcfake.User{TenantID: contosoTenant, ObjectID: annOID, Email: oidcTestUser}
 	f.microsoft.SignInAs(noAcct)
 	frag, _ = f.signIn(t, "microsoft")
-	assert.Equal(t, "unverified_domain", frag.Get("error"), "no acct claim: member or guest can't be told")
+	assert.Equal(t, "email_confirmation_unavailable", frag.Get("error"), "no acct claim: member or guest can't be told")
 
 	member := oidcfake.User{TenantID: contosoTenant, ObjectID: annOID, Email: oidcTestUser, Extra: map[string]any{"acct": 0}}
 	f.microsoft.SignInAs(member)

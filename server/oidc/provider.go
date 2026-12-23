@@ -251,18 +251,21 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 		id.Subject = c.ObjectID
 		id.TenantID = c.TenantID
 		id.HostedDomain = ""
-		// Microsoft vouches for no email (it sends no email_verified): the address is shown and, when the tenant
-		// verified its domain, matched with an account
-		id.EmailVerified = id.Email != ""
-		// a member of the one tenant the server trusts (tenant): its email is the tenant's to vouch for; anyone else,
-		// guests of that tenant included, needs xms_edov
-		trusted := p.cfg.Tenant != "" && c.member(idt.Issuer)
-		id.DomainVerified = id.Email != "" && (truthy(c.EDOV) || trusted)
+		// Microsoft sends no email_verified. It vouches for the email of a member of the token's tenant whose
+		// domain the tenant verified (xms_edov); with tenant set (one company's server), also for a member's email
+		// of a domain of allowed_domains. A guest's email never: for a guest, xms_edov says how the guest signed in,
+		// and the inviting tenant's administrator sets the guest's mail. Not vouched for, the address is confirmed
+		// by a code mailed to it before it links an account.
+		member := c.member(idt.Issuer)
+		listed := p.cfg.Tenant != "" && p.cfg.EmailDomainListed(id.Email)
+		id.DomainVerified = id.Email != "" && member && (truthy(c.EDOV) || listed)
+		id.EmailVerified = id.DomainVerified
 		id.Linkable = id.DomainVerified
 	case chconfig.OIDCTypeGoogle:
 		id.Linkable = LinkableEmail(*id)
 	default:
-		id.Linkable = true
+		// a generic provider vouches for the email it says it verified; otherwise the address is confirmed by a code
+		id.Linkable = id.EmailVerified && id.Email != ""
 	}
 	return id, nil
 }
@@ -289,5 +292,5 @@ func (p *Provider) checkMicrosoft(issuer string, c idClaims) error {
 
 // DomainAllowed reports whether the provider's allowed_domains let id sign in.
 func (p *Provider) DomainAllowed(id Identity) bool {
-	return p.cfg.DomainAllowed(id.Email, id.HostedDomain, id.DomainVerified)
+	return p.cfg.DomainAllowed(id.Email, id.HostedDomain)
 }

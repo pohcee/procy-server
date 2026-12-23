@@ -399,7 +399,8 @@ var SignupAccountFunctions = []string{
 var OIDCFunctions = []string{
 	// the 4-argument form (migration 1700) is kept for processes of the previous release during an upgrade
 	"rport_oidc_resolve(text, text, text, boolean)",
-	"rport_oidc_resolve(text, text, text, boolean, text)", // migration 2200: several providers
+	"rport_oidc_resolve(text, text, text, boolean, text, boolean)", // migration 2200: several providers
+	"rport_oidc_link(text, text, text, text, text)",                // migration 2200: Connect in the profile
 	"rport_oidc_unlink(text)",
 	"rport_oidc_unlink_group(text, text)", // migration 2200
 	"rport_set_require_oidc(text, boolean)",

@@ -340,7 +340,7 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 	}
 	tctx = bearer.WithSignedInAt(tctx, l.SignedInAt)
 	if l.AuthMethod == bearer.AuthMethodOIDC {
-		tctx = bearer.WithAuthProvider(bearer.WithAuthMethod(tctx, bearer.AuthMethodOIDC), al.cliProvider(l.AuthProvider))
+		tctx = al.oidcSessionContext(tctx, al.cliProvider(l.AuthProvider))
 	}
 	lifetime := cliTokenLifetime(in.TokenLifetime)
 	expiresAt := time.Now().Add(lifetime)

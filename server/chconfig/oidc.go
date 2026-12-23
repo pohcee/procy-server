@@ -93,7 +93,8 @@ type OIDCProvider struct {
 	ButtonLabel      string `mapstructure:"button_label"`
 	// AllowedDomains, when set, allows only accounts of these domains (see DomainAllowed).
 	AllowedDomains []string `mapstructure:"allowed_domains"`
-	// Operators: platform operators may sign in through this provider. nil: only the first provider.
+	// Operators: platform operators may sign in through this provider. Required in [[oidc.providers]], at least one
+	// true; the single-provider form allows them.
 	Operators *bool `mapstructure:"operators"`
 	// Tenant (microsoft only) is the id (a GUID) of the one Microsoft Entra tenant that may sign in: a server of one
 	// company. Its members' emails then match accounts without xms_edov (the server's owner trusts the tenant);
@@ -108,10 +109,30 @@ type OIDCProvider struct {
 // Operators is always set).
 func (p OIDCProvider) OperatorsAllowed() bool { return p.Operators != nil && *p.Operators }
 
+// MicrosoftGroup is the issuer group of Microsoft: fixed, whatever the authority (organizations, one tenant, a
+// national cloud), so changing it keeps the account's one Microsoft identity.
+const MicrosoftGroup = "microsoft"
+
 // IssuerGroup is the key under which the identities of the provider are pinned to accounts: an account has at most
-// one identity per group. For Microsoft it is the authority, whatever the tenant, so a second tenant can't link an
-// account that a first one is linked to.
-func (p OIDCProvider) IssuerGroup() string { return p.Issuer }
+// one identity per group. Google's is its issuer, Microsoft's MicrosoftGroup (whatever the tenant, so a second
+// tenant can't link an account that a first one is linked to), a generic provider's its issuer.
+func (p OIDCProvider) IssuerGroup() string {
+	if p.Type == OIDCTypeMicrosoft {
+		return MicrosoftGroup
+	}
+	return p.Issuer
+}
+
+// EmailDomainListed reports whether the domain of email is one of AllowedDomains (false without any).
+func (p OIDCProvider) EmailDomainListed(email string) bool {
+	domain := emailDomain(email)
+	for _, d := range p.AllowedDomains {
+		if domain != "" && strings.EqualFold(strings.TrimSpace(d), domain) {
+			return true
+		}
+	}
+	return false
+}
 
 // Name is the provider's short name for texts: "Google", "Microsoft", else its button label without "Sign in with".
 func (p OIDCProvider) Name() string {
@@ -216,17 +237,17 @@ func setProviderDefaults(p *OIDCProvider) {
 }
 
 // DomainAllowed reports whether a verified account of email (Workspace domain hd, "" for none) may sign in. With
-// Google only the Workspace domain counts: a consumer account may carry an address of any domain. With Microsoft,
-// domainVerified must be true (xms_edov: the tenant verified the email's domain). Single-provider form; see
+// Google only the Workspace domain counts: a consumer account may carry an address of any domain. Single-provider
+// form; see
 // OIDCProvider.DomainAllowed.
 func (o OIDCConfig) DomainAllowed(email, hd string) bool {
 	p := o.legacyProvider()
-	return p.DomainAllowed(email, hd, false)
+	return p.DomainAllowed(email, hd)
 }
 
 // DomainAllowed reports whether an account of email may sign in through the provider: hd is Google's Workspace
-// domain ("" for none), domainVerified Microsoft's xms_edov.
-func (p OIDCProvider) DomainAllowed(email, hd string, domainVerified bool) bool {
+// domain ("" for none).
+func (p OIDCProvider) DomainAllowed(email, hd string) bool {
 	if len(p.AllowedDomains) == 0 {
 		return true
 	}
@@ -236,10 +257,8 @@ func (p OIDCProvider) DomainAllowed(email, hd string, domainVerified bool) bool 
 		// only the Workspace domain: a consumer account may carry an address of any domain
 		domain = hd
 	case OIDCTypeMicrosoft:
-		// a tenant may set any address: its domain counts only when the tenant verified it
-		if domainVerified {
-			domain = emailDomain(email)
-		}
+		// the email's domain: that the address is the person's is proven apart (vouched for, or confirmed by code)
+		domain = emailDomain(email)
 	default:
 		domain = hd
 		if domain == "" {
@@ -304,6 +323,7 @@ func (c *Config) parseAndValidateOIDC() error {
 		o.Providers = []OIDCProvider{p}
 	}
 	ids, issuers := map[string]bool{}, map[string]bool{}
+	operators := false
 	microsoft := 0
 	for i := range o.Providers {
 		p := &o.Providers[i]
@@ -375,10 +395,13 @@ func (c *Config) parseAndValidateOIDC() error {
 			}
 		}
 		if p.Operators == nil {
-			// adding a provider doesn't widen who may sign in as a platform operator
-			first := i == 0
-			p.Operators = &first
+			// who may sign in as a platform operator never depends on the order of the list
+			return fmt.Errorf("%s: set operators = true or false: whether platform operators may sign in through it", where)
 		}
+		operators = operators || *p.Operators
+	}
+	if !operators {
+		return errors.New("[[oidc.providers]]: no provider has operators = true, so platform operators could never sign in")
 	}
 	if legacy {
 		// the single-provider keys keep their validated values

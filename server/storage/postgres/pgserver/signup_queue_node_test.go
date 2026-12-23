@@ -193,10 +193,13 @@ func TestSignupWithGoogle(t *testing.T) {
 	_, frag = googleSignup(t, h, "Another")
 	assert.Equal(t, "account_exists", frag.Get("error"), frag)
 
-	// (an address Google doesn't manage is refused like at sign-in: oidc.LinkableEmail, Google's issuer only)
+	// an address the (generic) provider didn't verify is confirmed by a code within the signup (Google's own issuer
+	// refuses it, like at sign-in)
 	fake.SignInAs(oidcfake.User{Subject: "google-mo", Email: "mo@gmail.com", EmailVerified: false})
 	_, frag = googleSignup(t, h, "Mo")
-	assert.Equal(t, "email_unverified", frag.Get("error"), frag)
+	assert.NotEmpty(t, frag.Get("confirm"), frag)
+	assert.Equal(t, "mo@gmail.com", frag.Get("email"))
+	sink.lastAbout(t, "mo@gmail.com", "Your code:")
 
 	// a bad name never reaches the provider
 	b := oidcfake.NewBrowser(t)

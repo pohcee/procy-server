@@ -44,9 +44,12 @@ type Options struct {
 	GoogleSignup bool
 	// Providers are the [oidc] providers a signup may go through, first one first (no list: one, Google).
 	Providers []Provider
-	Shredder  Shredder
-	Log       *logger.Logger
-	Now       func() time.Time
+	// LinkIdentity pins the provider identity of a signup through a provider to its account once the organization
+	// is created, so that its first sign-in needs no further proof; nil: the first sign-in links it by email.
+	LinkIdentity func(ctx context.Context, username string, id ProviderIdentity) error
+	Shredder     Shredder
+	Log          *logger.Logger
+	Now          func() time.Time
 }
 
 // Service runs signups and deletions.
@@ -66,6 +69,9 @@ func New(o Options) *Service {
 	}
 	return &Service{o: o, now: now}
 }
+
+// Mailer returns the mailer of the signup emails (the server's [smtp], or the log with mail = "log").
+func (s *Service) Mailer() Mailer { return s.o.Mailer }
 
 // PublicConfig is what the signup page needs to know (GET /signup).
 type PublicConfig struct {
@@ -380,6 +386,14 @@ func (s *Service) complete(ctx context.Context, row *Signup, by operator.Actor, 
 		}
 		return nil, err
 	}
+	if row.IDPSubject != "" && s.o.LinkIdentity != nil {
+		// the account's first sign-in through the provider needs no further proof (a Microsoft address confirmed by
+		// a code would need one again otherwise); it may still link it by email
+		if err := s.o.LinkIdentity(ctx, row.Email, ProviderIdentity{Issuer: row.IDPIssuer, Subject: row.IDPSubject, Group: row.IDPGroup,
+			TenantID: row.IDPTenant}); err != nil {
+			s.o.Log.Errorf("signup %s: pin the sign-in identity of %s: %v", row.ID, row.Email, err)
+		}
+	}
 	plan, err := s.o.Plans.StartOrganization(ctx, by, org.ID)
 	if err != nil {
 		// the organization works; its plan is set by an operator
@@ -483,7 +497,7 @@ func (s *Service) notifyOperators(ctx context.Context, row *Signup) {
 // Request (no captcha: the provider's sign-in stands for it), then no link: the signup waits for approval at once,
 // or, without [signup] require_approval, the organization is created (no password: the account signs in with
 // Google). ErrAccountExists when the email has a proven account.
-func (s *Service) RequestVerified(ctx context.Context, email, organization, method, remoteIP string) (*Result, error) {
+func (s *Service) RequestVerified(ctx context.Context, email, organization, method, remoteIP string, pid ProviderIdentity) (*Result, error) {
 	addr, domain, org, err := admit(email, organization)
 	if err != nil {
 		return nil, err
@@ -505,7 +519,8 @@ func (s *Service) RequestVerified(ctx context.Context, email, organization, meth
 	}
 	by := signupActor(addr, remoteIP)
 	row := &Signup{ID: id, Email: addr, Domain: domain, RemoteIP: remoteIP, OrgName: org, CreatedAt: now, VerifiedAt: &now,
-		Method: method, MXFound: s.lookupMX(ctx, domain)}
+		Method: method, MXFound: s.lookupMX(ctx, domain), IDPIssuer: pid.Issuer, IDPSubject: pid.Subject, IDPGroup: pid.Group,
+		IDPTenant: pid.TenantID, EmailConfirmed: pid.Confirmed}
 	if s.o.Config.RequireApproval {
 		row.Status, row.ExpiresAt = StatusAwaitingApproval, approvalExpiry(now)
 	} else {
@@ -515,7 +530,14 @@ func (s *Service) RequestVerified(ctx context.Context, email, organization, meth
 	if err := s.o.Store.Insert(ctx, *row); err != nil {
 		return nil, err
 	}
-	if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionVerify, id, map[string]string{"organization": org, "method": method}); err != nil {
+	verified := map[string]string{"organization": org, "method": method}
+	if pid.Subject != "" {
+		verified["idp_subject"], verified["idp_tenant"] = pid.Subject, pid.TenantID
+		if pid.Confirmed {
+			verified["email"] = "confirmed by code"
+		}
+	}
+	if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionVerify, id, verified); err != nil {
 		return nil, err
 	}
 	if s.o.Config.RequireApproval {

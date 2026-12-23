@@ -1,0 +1,34 @@
+package oidc_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/oidc"
+)
+
+func TestLaterCodes(t *testing.T) {
+	code, err := oidc.LaterCode()
+	require.NoError(t, err)
+	assert.NotEqual(t, oidc.Hash(code), oidc.TicketHash(code), "a server of the previous release (Hash) doesn't find it")
+	plain, err := oidc.RandomToken()
+	require.NoError(t, err)
+	assert.Equal(t, oidc.Hash(plain), oidc.TicketHash(plain), "other codes as before")
+	d, err := oidc.RandomDigits(6)
+	require.NoError(t, err)
+	assert.Regexp(t, `^[0-9]{6}$`, d)
+}
+
+func TestNormalizeEmail(t *testing.T) {
+	for in, want := range map[string]string{"Ann@Example.COM": "ann@example.com", " a@b.example ": "a@b.example"} {
+		got, ok := oidc.NormalizeEmail(in)
+		assert.True(t, ok, in)
+		assert.Equal(t, want, got)
+	}
+	for _, in := range []string{"\u212Aelvin@example.com", "ann@exаmple.com", "a\x00@b", "a\x7f@b", ""} {
+		_, ok := oidc.NormalizeEmail(in)
+		assert.False(t, ok, "%q", in)
+	}
+}

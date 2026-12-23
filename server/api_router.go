@@ -233,6 +233,8 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.handleDeleteUserOIDCIdentity).Methods(http.MethodDelete)
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/oidc-connect", al.handlePostMeOIDCConnect).Methods(http.MethodPost)
+		secureAPI.HandleFunc("/me/oidc-connect/finish", al.handlePostMeOIDCConnectFinish).Methods(http.MethodPost)
 	}
 	if al.signInPolicies != nil {
 		// service accounts' API tokens (api_handler_service_accounts.go)
@@ -314,6 +316,9 @@ func (al *APIListener) initRouter() {
 		api.HandleFunc(oidcRoutePrefix+"/callback", al.handleOIDCCallback).Methods(http.MethodGet)
 		api.HandleFunc(oidcRoutePrefix+"/token", al.handleOIDCToken).Methods(http.MethodPost)
 		api.HandleFunc(oidcRoutePrefix+"/admin-consent", al.handleOIDCAdminConsent).Methods(http.MethodGet)
+		// confirming an address the provider doesn't vouch for (api_handler_oidc_confirm.go)
+		api.HandleFunc(oidcRoutePrefix+"/confirm", al.handleOIDCConfirm).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/confirm/email", al.handleOIDCConfirmEmail).Methods(http.MethodPost)
 	}
 	if al.cliLogin != nil {
 		api.HandleFunc(cliLoginRoute, al.handleCLILoginStart).Methods(http.MethodPost)

@@ -193,6 +193,8 @@ type APIListener struct {
 	meter *metering.Meter
 	// oidcLogin is OIDC sign-in; nil without [oidc] enabled
 	oidcLogin *oidcLogin
+	// oidcSMTP mails confirmation codes and link notices through [smtp] (oidcMail); nil without a usable [smtp]
+	oidcSMTP signup.Mailer
 	// cliLogin is the CLI sign-in ("procy login"); nil when the storage has no OIDC store
 	cliLogin *cliLogin
 	// signInPolicies stores the sign-in policy; nil: standalone

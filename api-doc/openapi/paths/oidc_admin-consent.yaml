@@ -16,6 +16,14 @@ get:
       schema:
         type: string
         example: microsoft
+    - name: signup
+      in: query
+      description: >-
+        `1` when started from the signup page: the administrator's browser returns to the signup page, where the
+        signup is started again (nothing of the earlier attempt is kept)
+      schema:
+        type: string
+        enum: ['1']
   responses:
     '302':
       description: >-

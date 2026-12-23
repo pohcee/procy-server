@@ -11,10 +11,12 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
+	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/signup"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	pgsignup "github.com/pohcee/procy-server/server/storage/postgres/signup"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
@@ -172,7 +174,11 @@ func NewSignup(cfg *chconfig.Config, db *sqlx.DB, op operator.Service, keys vaul
 		// "Continue with Google" on the signup page; the server package serves its route with [oidc]
 		GoogleSignup: cfg.OIDC.Enabled,
 		Providers:    providers,
-		Shredder:     shredder,
-		Log:          log,
+		LinkIdentity: func(ctx context.Context, username string, id signup.ProviderIdentity) error {
+			return pgoidc.New(db).Link(ctx, username, oidc.Identity{Issuer: id.Issuer, Subject: id.Subject, Email: username, Group: id.Group,
+				TenantID: id.TenantID})
+		},
+		Shredder: shredder,
+		Log:      log,
 	}), nil
 }

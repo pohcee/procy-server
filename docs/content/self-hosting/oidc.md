@@ -18,37 +18,78 @@ Microsoft, and the same person may use both for the same login.
 
 ## How accounts are matched
 
-Every provider works the same way: the email address the provider vouches for is matched with an existing login of
-this server.
+Every provider works the same way: the email address of the provider's account is matched with an existing login of
+this server, either because the provider vouches for the address or because a code mailed to it confirms it.
 
 * **A sign-in never creates an account.** It signs in to an existing login whose username is the account's email
-  address (case is ignored). Users still come from an administrator, an invitation or
-  [self-service signup](/docs/self-hosting/multi-tenancy/#self-service-signup). Adding a member never says which
-  provider they will use.
-* **The provider must vouch for the address**, and each does that differently:
-  * **Google:** only addresses Google manages can be linked: Gmail and Google Workspace accounts. A consumer Google
-    account registered with another address (which its holder may no longer control) is refused (`unmanaged_email`).
-  * **Microsoft:** only when the user's tenant has verified the domain of the address (the `xms_edov` claim, see
-    [below](#create-the-microsoft-app)). Otherwise the sign-in is refused (`unverified_domain`): any tenant
-    administrator can put any address on an account, so an unverified one proves nothing. Personal Microsoft accounts
-    (outlook.com, hotmail.com) are refused (`personal_account`).
+  address. Addresses compare in ASCII lower case only; an address with any other character (a look-alike letter such
+  as the Kelvin sign for K) matches no login. Users still come from an administrator, an invitation or
+  [self-service signup](/docs/self-hosting/multi-tenancy/#self-service-signup), where Google and Microsoft accounts
+  sign up the same way. Adding a member never says which provider they will use.
+* **The provider vouches for the address**, each in its own way:
+  * **Google:** only addresses Google manages: Gmail and Google Workspace accounts. A consumer Google account
+    registered with another address (which its holder may no longer control) is refused (`unmanaged_email`), and so is
+    an unverified one (`email_unverified`). Google never gets a code.
+  * **Microsoft:** only a **member** of the token's tenant (`acct` 0, and no `idp` naming another issuer) whose
+    tenant verified the domain of the address (`xms_edov` true). With `tenant` set, also a member's address of a
+    domain in that provider's `allowed_domains`. Never a guest's address (`acct` 1): for a guest, `xms_edov` only
+    says how the guest signed in at home, and the inviting tenant's administrator can set any address on a guest.
+    Personal Microsoft accounts (outlook.com, hotmail.com) are refused (`personal_account`).
   * **Another provider:** when its ID token says `email_verified`.
-
-  Whoever is refused signs in with the password.
+* **Otherwise a code confirms the address.** See [below](#when-the-provider-doesnt-vouch-for-the-address). A
+  Microsoft account without an email address types its work address, which is then confirmed the same way.
 * **The first sign-in pins the provider's account** to the login: Google's issuer and subject; Microsoft's tenant
   and the user's object id (never the email or UPN). Afterwards the login is found by the pin, even if the email
-  changes, and a different account of the same provider that later claims the address is refused
-  (`account_mismatch`), also the same person's account in another Microsoft tenant. A login has at most one pin per
-  provider, so one Google and one Microsoft account. An administrator removes a pin on the **Users** page
-  (`DELETE /api/v1/users/{user}/oidc-identity?provider=<id>`; without `provider` every pin) when someone changes
-  accounts; `GET /api/v1/users/{user}/oidc-identities` lists them, and members see their own at
-  `GET /api/v1/me/oidc-identities`. Renaming a login removes the pins too.
+  changes, without a code, and a different account of the same provider that later claims the address is refused
+  (`account_mismatch`), also the same person's account in another Microsoft tenant and also after a code. A login has
+  at most one pin per provider, so one Google and one Microsoft account. The organization's sign-in policy is checked
+  before anything is pinned, so a refused sign-in links nothing.
+* **An address links a login only while it has no pin of another provider.** Someone who signs in with Google and
+  then tries Microsoft gets `other_provider` ("Sign in with Google, then connect Microsoft in your profile"), shown
+  only once the address is vouched for or confirmed. They connect it from their profile
+  ([below](#connect-another-provider)); the addresses need not match.
+* An administrator removes a pin on the **Users** page (`DELETE /api/v1/users/{user}/oidc-identity?provider=<id>`;
+  without `provider` every pin) when someone changes accounts; `GET /api/v1/users/{user}/oidc-identities` lists them,
+  and members see their own at `GET /api/v1/me/oidc-identities`. Renaming a login removes the pins too. Every new
+  pin is written to the audit log and mailed to the account (when the server can send email).
 * **No second factor from the server.** The provider enforces its own (Google 2-Step Verification, Microsoft Entra
   MFA or Conditional Access), so a single sign-on asks for no TOTP or 2FA code. To require a second factor for every
   member, enforce it at the provider.
 * A member of several organizations gets the same organization picker as after a password. The session is the same as
   after a password login (token, lifetime, permissions), and remembers the provider (`auth_provider` of
   `GET /api/v1/me`).
+
+## When the provider doesn't vouch for the address
+
+A Microsoft account whose tenant didn't verify the domain, a guest, an account whose token lacks `acct` or `xms_edov`,
+or a generic provider without `email_verified`: instead of refusing, the server mails a code to the address and the
+page asks for it. A Microsoft account that sends no address first asks for the person's work address (`POST
+/api/v1/oidc/confirm/email`); a typed address is never trusted before its code comes back.
+
+* The code has 6 digits, works for 10 minutes and 5 attempts, once, and only in the browser that started the sign-in
+  (`POST /api/v1/oidc/confirm`, with the sign-in's cookie). It is stored as a hash.
+* At most 5 codes an hour per address and per provider account, and 20 per client address.
+* The page and the email are the same whether or not the address has a login; only after the right code does the
+  sign-in say "There is no account for …".
+* The email names the server and the provider account that asked (for Microsoft, its tenant id), and says never to
+  pass the code on.
+* With the right code the sign-in or signup goes on as if the provider had vouched: the identity is pinned, so later
+  sign-ins need no code. In a signup, the code is a step of the same signup (the organization name stays).
+* Every step is in the audit log (`confirmation_sent`, `confirmation_wrong_code`, `confirmation_confirmed`), and
+  works across the nodes of a cluster.
+* **The server must be able to send email:** `[smtp]`, or the signup mailer. Without one these sign-ins are refused
+  with `email_confirmation_unavailable` (or `email_required` when Microsoft sent no address); members sign in with
+  their password instead.
+
+## Connect another provider
+
+A member who signs in with one provider connects another on their **Profile** (**Connect Microsoft**). It works only
+from a session that signed in within the last 15 minutes (`reauth_required` otherwise; sign in again), and only for
+that session: `POST /api/v1/me/oidc-connect {provider}` returns the address the browser goes to, the provider signs
+the person in, and `POST /api/v1/me/oidc-connect/finish {code}` from the same session pins that account. A connection
+started by another session or account is refused (`connect_mismatch`), so a link someone else sends can't attach
+their account to yours. The provider account's address need not be the login's. The account gets an email about it,
+and the audit log an entry (`connected`).
 
 ## Who may sign in how
 
@@ -106,9 +147,8 @@ a free one.
 3. Under **Redirect URI** pick the platform **Web** and enter the server's callback, exactly:
    `https://<api domain>/api/v1/oidc/callback`. Register.
 4. From **Overview**, copy the **Application (client) ID**, and for a single tenant the **Directory (tenant) ID**.
-5. Open **Token configuration → Add optional claim**, token type **ID**, and tick `email`, `xms_edov` and `acct`.
-   Accept turning on the Microsoft Graph `email` permission when asked. Without `xms_edov` nobody can be matched by
-   email (`unverified_domain`); `acct` tells members from guests (see `tenant`).
+5. Add the optional claims of the **ID** token (table below). Accept turning on the Microsoft Graph `email`
+   permission when asked.
 6. **API permissions** needs only the delegated Microsoft Graph permissions `openid`, `email` and `profile` (the
    default `User.Read` may stay).
 7. Open **Certificates & secrets → Client secrets → New client secret**, and copy its **Value** (not the secret ID)
@@ -116,10 +156,24 @@ a free one.
    `0640`, owner `root`, group `rport`. Secrets expire (at most after 24 months): note the date and replace the file
    before then.
 
+**Optional claims.** As of December 2026:
+
+| Claim | What it does here | How to add it | Without it |
+| --- | --- | --- | --- |
+| `email` | the address matched with a login | **Token configuration → Add optional claim**, token type **ID** | the person types their work address and confirms it with a code |
+| `acct` | tells members (0) from guests (1) | the same | every first sign-in needs a code |
+| `xms_edov` | the tenant verified the address's domain | the portal no longer lists it: open **Manifest**, and add `{"name": "xms_edov", "essential": false}` to `optionalClaims.idToken` (the portal may warn that it isn't a valid optional claim; the claim is still sent) | every first sign-in needs a code, unless `tenant` and `allowed_domains` vouch for members |
+| `idp` | names a guest's home issuer | nothing: Microsoft sends it when it differs from the issuer | — |
+
+The server doesn't use `upn`, `preferred_username`, `verified_primary_email` or `verified_secondary_email`. Never
+turn on **`acceptMappedClaims`** in the manifest, and don't assign the app a claims-mapping policy: either lets a
+tenant administrator rewrite claims such as `email` in the tokens this server trusts.
+
 **Approval by each organization.** Many tenants don't let their users consent to apps of an unverified publisher, so
 their first sign-in ends with `admin_consent_required`. The page then shows the tenant's administrator a link,
 `https://<api domain>/api/v1/oidc/admin-consent?provider=microsoft`, that sends them to Microsoft to approve the app
-for their whole organization, and back to the sign-in page. Verifying yourself as a publisher (**Branding &
+for their whole organization, and back to the sign-in page (with `&signup=1`, back to the signup page, where the
+person finishes their signup later with the organization name they entered). Verifying yourself as a publisher (**Branding &
 properties → Publisher verification**, which needs a Microsoft AI Cloud Partner Program ID) makes approval rarer, but
 is optional.
 
@@ -147,8 +201,8 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   client_secret_file = "/etc/rport/oidc-client-secret"
   ## Only these Google Workspace domains (hd claim).
   #allowed_domains = ["example.com"]
-  ## Platform operators may sign in through this provider. Default: true for the first provider only.
-  #operators = true
+  ## Platform operators may sign in through this provider: required, and true for at least one provider.
+  operators = true
 
 [[oidc.providers]]
   id = "microsoft"
@@ -159,10 +213,10 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   #issuer = "https://login.microsoftonline.com/organizations/v2.0"
   ## One company only: its Directory (tenant) ID.
   #tenant = "11111111-2222-3333-4444-555555555555"
-  ## Only these email domains (which the tenant must have verified).
+  ## Only these email domains. With tenant, a member's address of one of them counts as vouched for.
   #allowed_domains = ["example.com"]
   #button_label = "Sign in with Microsoft"
-  #operators = false
+  operators = false
 
 #[[oidc.providers]]
 #  id = "okta"
@@ -171,16 +225,17 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
 #  client_id = "…"
 #  client_secret_file = "/etc/rport/oidc-okta-secret"
 #  button_label = "Sign in with Okta"
+#  operators = false
 ```
 
 * **`tenant`** (Microsoft only) admits one tenant: any other gets `wrong_tenant`, checked against both the `tid`
-  claim and the issuer. Its members' emails then match without `xms_edov`, because that company's own directory
-  vouches for them. **Guests** (accounts invited from elsewhere) still need `xms_edov`, and so does everyone when the
-  `acct` claim is missing (step 5), since members and guests can't be told apart without it. Without `tenant`,
-  `xms_edov` is always required.
-* **`operators`** decides which providers platform operators may use. Without it only the first provider allows
-  them, so **reordering the providers changes it**. Sessions of an earlier release, which don't record their
-  provider, count as the first provider too.
+  claim and the issuer. Its members' addresses of a domain in `allowed_domains` then count as vouched for without
+  `xms_edov`, because that company's own directory vouches for them. Other addresses, guests (accounts invited from
+  elsewhere) and everyone when the `acct` claim is missing need `xms_edov` or a code.
+* **`operators`** must be set on every `[[oidc.providers]]` entry, and be true for at least one, or the server
+  doesn't start. The start-up log lists the providers operators may use. The older single-provider form allows
+  operators, as before. Sessions of an earlier release, which don't record their provider, count as the first
+  provider.
 * There may be one `microsoft` provider; a generic provider can't use Google's issuer.
 
 The older single-provider form still works and is the same as one provider (id `google` when `issuer` is Google's or
@@ -206,9 +261,29 @@ discovery document and keys are fetched on its first sign-in, so the server star
 reached. `redirect_url` and the issuers must be `https` (plain `http` only for `localhost` and loopback addresses).
 
 In a [cluster](/docs/self-hosting/postgres/#run-several-nodes), give every API process the same `[oidc]` settings. A
-sign-in may start on one node and come back to another: pending sign-ins are kept in the database. To add a provider
-to a cluster, first upgrade every node to a release that knows `[[oidc.providers]]`, then the web UI, and only then
-change the configuration: an earlier node can't read the new form.
+sign-in may start on one node and come back to another: pending sign-ins and codes are kept in the database. Removing
+a provider from `[oidc]` ends its sessions at their next request.
+
+### Upgrading and rolling back a cluster
+
+To add a provider, first upgrade every node to a release that knows `[[oidc.providers]]`, then the web UI, and only
+then change the configuration: an earlier node can't read the new form. While nodes of both releases run, the earlier
+ones refuse what only the newer ones should take:
+
+* a session of any provider but the first is signed with HS384, and earlier nodes accept HS256 only: they answer 401,
+  and the web UI signs in again on whichever node it reaches;
+* its sign-in code is looked up in a form earlier nodes don't find, so they can't turn it into a session of their one
+  provider;
+* a pending sign-in of another provider that comes back to an earlier node fails its checks (the wrong provider
+  redeems the code).
+
+Sessions of the first provider, password sessions and API tokens work on every node. To roll back:
+
+1. Put the single-provider configuration (or a list with the first provider only) back on every node and restart
+   them: the sessions of the other providers end at their next request.
+2. Install the earlier release. It refuses any session of another provider that is left (HS384); those people sign in
+   again with the first provider or their password.
+3. Pins, codes and connections stay in the database for the next upgrade; the earlier release ignores them.
 
 ## How a sign-in works
 
@@ -219,8 +294,9 @@ change the configuration: an earlier node can't read the new form.
    with the PKCE verifier of the provider the sign-in started with (never one the request names), and verifies the ID
    token: signature, issuer (for Microsoft, the issuer of the token's own tenant), audience (the client ID), expiry
    and nonce. The email must be verified as described above, and `allowed_domains` applies.
-3. The server redirects to the UI's page `/auth/oidc` with a one-time sign-in code in the URL fragment (valid for 5
-   minutes), or with an error. The page trades the code for a session at `POST /api/v1/oidc/token`. Only the browser
+3. When the provider doesn't vouch for the address, the server mails a code and the page asks for it (above).
+   Otherwise, and after the right code, the server checks the sign-in policy, pins the account, and redirects to the
+   UI's page `/auth/oidc` with a one-time sign-in code in the URL fragment (valid for 5 minutes), or with an error. The page trades the code for a session at `POST /api/v1/oidc/token`. Only the browser
    that started the sign-in can do that (the cookie goes with it), so nobody can sign someone else in to their own
    account with a link.
 

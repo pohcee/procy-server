@@ -10,9 +10,11 @@ get:
     administrator signs in with single sign-on (no password). The browser ends at the web UI's `/auth/signup/google` with
     `#status=awaiting_approval&organization_name=…&email=…`, `#status=completed&organization=…&organization_name=…&email=…`
     or `#error=<reason>&error_description=<text>` (reasons of `GET /oidc/callback`, plus `account_exists`,
-    `rate_limited`, `invalid`, `domain_refused`), each with `&provider=…`. Only emails the provider vouches for
-    are accepted, the same as for a first sign-in (Google: Workspace or Gmail; Microsoft: a domain the tenant
-    verified). The signup queue's `method` is `google`, `microsoft` or `oidc`. Rate limits, domain lists and the MX lookup are those of
+    `rate_limited`, `invalid`, `domain_refused`), each with `&provider=…`. Emails are vouched for as for a first sign-in
+    (Google: Workspace or Gmail; Microsoft: a tenant member with `xms_edov`, or `tenant` with `allowed_domains`).
+    Otherwise (Microsoft or another provider; never Google) the signup pauses for an emailed code
+    (`#confirm=…&organization_name=…`, see `POST /oidc/confirm`) and then carries on with what was entered. The
+    provider identity is pinned to the new account when the organization is created. The signup queue's `method` is `google`, `microsoft` or `oidc`. Rate limits, domain lists and the MX lookup are those of
     `POST /signup`; there is no captcha.
   operationId: OIDCSignupGet
   security: []

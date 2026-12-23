@@ -4,6 +4,7 @@ package oidc
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -36,8 +37,9 @@ func (s *Store) SaveLogin(ctx context.Context, l oidc.Login) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_tickets WHERE expires_at < now() - interval '1 hour'"); err != nil {
 		return fmt.Errorf("oidc: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt, l.Provider)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider,
+		connect_user, connect_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo,
+		l.ExpiresAt, l.Provider, l.ConnectUser, l.ConnectSession)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in: %w", err)
 	}
@@ -48,7 +50,7 @@ func (s *Store) SaveLogin(ctx context.Context, l oidc.Login) error {
 func (s *Store) TakeLogin(ctx context.Context, stateHash string, now time.Time) (*oidc.Login, error) {
 	l := &oidc.Login{}
 	err := s.db.GetContext(ctx, l, `DELETE FROM oidc_logins WHERE state_hash = $1
-		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider`, stateHash)
+		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider, connect_user, connect_session`, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, oidc.ErrNotFound
 	}
@@ -63,8 +65,10 @@ func (s *Store) TakeLogin(ctx context.Context, stateHash string, now time.Time) 
 
 // SaveTicket implements oidc.Store.
 func (s *Store) SaveTicket(ctx context.Context, t oidc.Ticket) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider) VALUES ($1, $2, $3, $4, $5)",
-		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt, t.Provider)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider, purpose, session_id,
+		return_to, id_issuer, id_subject, id_email, id_group, id_tenant) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt, t.Provider, t.Purpose, t.SessionID, t.ReturnTo, t.IDIssuer, t.IDSubject, t.IDEmail,
+		t.IDGroup, t.IDTenant)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in code: %w", err)
 	}
@@ -77,7 +81,8 @@ func (s *Store) GetTicket(ctx context.Context, codeHash string, now time.Time) (
 		oidc.Ticket
 		UsedAt *time.Time `db:"used_at"`
 	}
-	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, provider, used_at FROM oidc_tickets WHERE code_hash = $1", codeHash)
+	err := s.db.GetContext(ctx, &row, `SELECT code_hash, username, binding_hash, expires_at, provider, purpose, session_id, return_to,
+		id_issuer, id_subject, id_email, id_group, id_tenant, used_at FROM oidc_tickets WHERE code_hash = $1`, codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, oidc.ErrNotFound
 	}
@@ -104,26 +109,149 @@ func (s *Store) UseTicket(ctx context.Context, codeHash string, now time.Time) e
 }
 
 // Resolve implements oidc.Store (rport_oidc_resolve).
-func (s *Store) Resolve(ctx context.Context, id oidc.Identity) (string, error) {
+func (s *Store) Resolve(ctx context.Context, id oidc.Identity, pin bool) (oidc.Resolution, error) {
 	var out struct {
 		Login   sql.NullString `db:"login"`
 		Outcome string         `db:"outcome"`
 	}
-	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5)",
-		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group); err != nil {
-		return "", fmt.Errorf("oidc: resolve identity: %w", err)
+	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5, $6)",
+		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group, pin); err != nil {
+		return oidc.Resolution{}, fmt.Errorf("oidc: resolve identity: %w", err)
 	}
 	switch out.Outcome {
-	case "pinned", "linked":
-		return out.Login.String, nil
+	case "pinned":
+		return oidc.Resolution{Username: out.Login.String, Pinned: true}, nil
+	case "linked":
+		return oidc.Resolution{Username: out.Login.String, Linked: true}, nil
+	case "linkable":
+		return oidc.Resolution{Username: out.Login.String}, nil
+	case "other_provider":
+		return oidc.Resolution{Username: out.Login.String}, oidc.ErrOtherProvider
 	case "ambiguous":
-		return "", oidc.ErrAmbiguous
+		return oidc.Resolution{}, oidc.ErrAmbiguous
 	case "mismatch":
-		return "", oidc.ErrMismatch
+		return oidc.Resolution{}, oidc.ErrMismatch
 	case "unlinkable":
-		return "", oidc.ErrNotLinkable
+		return oidc.Resolution{}, oidc.ErrNotLinkable
 	}
-	return "", oidc.ErrUnknownAccount
+	return oidc.Resolution{}, oidc.ErrUnknownAccount
+}
+
+// Link implements oidc.Store (rport_oidc_link).
+func (s *Store) Link(ctx context.Context, username string, id oidc.Identity) error {
+	var outcome string
+	if err := s.db.GetContext(ctx, &outcome, "SELECT rport_oidc_link($1, $2, $3, $4, $5)", username, id.Issuer, id.Subject, id.Email,
+		id.Group); err != nil {
+		return fmt.Errorf("oidc: link identity: %w", err)
+	}
+	switch outcome {
+	case "linked", "pinned":
+		return nil
+	case "mismatch":
+		return oidc.ErrMismatch
+	}
+	return oidc.ErrUnknownAccount
+}
+
+// SaveConfirmation implements oidc.Store.
+func (s *Store) SaveConfirmation(ctx context.Context, c oidc.Confirmation) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_confirmations WHERE expires_at < now() - interval '1 day'"); err != nil {
+		return fmt.Errorf("oidc: %w", err)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_confirmations (token_hash, code_hash, binding_hash, provider, issuer, subject, email,
+		issuer_group, idp_tenant, return_to, ip, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		c.TokenHash, c.CodeHash, c.BindingHash, c.Provider, c.Issuer, c.Subject, c.Email, c.Group, c.TenantID, c.ReturnTo, c.IP, c.CreatedAt,
+		c.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("oidc: save confirmation: %w", err)
+	}
+	return nil
+}
+
+// CountConfirmations implements oidc.Store.
+func (s *Store) CountConfirmations(ctx context.Context, since time.Time, email, issuer, subject, ip string) (oidc.ConfirmationCounts, error) {
+	var c oidc.ConfirmationCounts
+	err := s.db.GetContext(ctx, &c, `SELECT
+			(SELECT count(*) FROM oidc_confirmations WHERE email = $2 AND created_at >= $1) AS email,
+			(SELECT count(*) FROM oidc_confirmations WHERE issuer = $3 AND subject = $4 AND created_at >= $1) AS identity,
+			(SELECT count(*) FROM oidc_confirmations WHERE ip = $5 AND created_at >= $1) AS ip`, since, email, issuer, subject, ip)
+	if err != nil {
+		return oidc.ConfirmationCounts{}, fmt.Errorf("oidc: confirmations: %w", err)
+	}
+	return c, nil
+}
+
+// TryConfirmation implements oidc.Store. The row is locked, so concurrent attempts on several nodes count one by one.
+func (s *Store) TryConfirmation(ctx context.Context, tokenHash, bindingHash, codeHash string, now time.Time) (*oidc.Confirmation, int, error) {
+	var (
+		out  *oidc.Confirmation
+		left int
+	)
+	err := inTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		c := &oidc.Confirmation{}
+		err := tx.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
+			return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = $1 FOR UPDATE`, tokenHash)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+			// another browser: as if there were none, and no attempt counted
+			return oidc.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		if c.CodeHash == "" {
+			return oidc.ErrNotFound
+		}
+		if c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= oidc.ConfirmationAttempts {
+			return oidc.ErrExpired
+		}
+		if subtle.ConstantTimeCompare([]byte(c.CodeHash), []byte(codeHash)) != 1 {
+			if _, err := tx.ExecContext(ctx, "UPDATE oidc_confirmations SET attempts = attempts + 1 WHERE token_hash = $1", tokenHash); err != nil {
+				return fmt.Errorf("oidc: confirmation: %w", err)
+			}
+			left = oidc.ConfirmationAttempts - c.Attempts - 1
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE oidc_confirmations SET used_at = $2 WHERE token_hash = $1", tokenHash, now); err != nil {
+			return fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		out = c
+		return nil
+	})
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case out != nil:
+		return out, 0, nil
+	case left <= 0:
+		return nil, 0, oidc.ErrExpired
+	}
+	return nil, left, oidc.ErrWrongCode
+}
+
+// SetConfirmationEmail implements oidc.Store.
+func (s *Store) SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash string, now time.Time) (*oidc.Confirmation, error) {
+	c := &oidc.Confirmation{}
+	err := inTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		err := tx.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
+			return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = $1 AND email = '' AND code_hash = ''
+			AND used_at IS NULL AND expires_at > $2 FOR UPDATE`, tokenHash, now)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+			return oidc.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE oidc_confirmations SET email = $2, code_hash = $3 WHERE token_hash = $1", tokenHash, email,
+			codeHash); err != nil {
+			return fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.Email, c.CodeHash = email, codeHash
+	return c, nil
 }
 
 // Linked implements oidc.Store.
@@ -272,4 +400,25 @@ func (s *Store) Methods(ctx context.Context) (map[string]oidc.Method, error) {
 		return nil, fmt.Errorf("oidc: sign-in methods: %w", err)
 	}
 	return out, nil
+}
+
+// inTx runs fn in a transaction (no tenant: the tables of pending sign-ins aren't tenant data), committed when fn
+// returns nil.
+func inTx(ctx context.Context, db *sqlx.DB, fn func(tx *sqlx.Tx) error) (err error) {
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("oidc: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("oidc: commit: %w", err)
+	}
+	return nil
 }

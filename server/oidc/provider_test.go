@@ -89,6 +89,7 @@ func TestProviderUnverifiedEmail(t *testing.T) {
 	id, err := p.Exchange(context.Background(), code, verifier, "n")
 	require.NoError(t, err)
 	assert.False(t, id.EmailVerified)
+	assert.False(t, id.Linkable, "a generic provider vouches only for a verified email: the address is confirmed by a code")
 }
 
 func TestProviderUnreachable(t *testing.T) {

@@ -51,7 +51,8 @@ func TestMicrosoftExchange(t *testing.T) {
 	assert.Equal(t, "example.com", u.Query().Get("domain_hint"))
 	assert.Empty(t, u.Query().Get("hd"), "Google's hint only for Google")
 
-	id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "Ann@Example.com", EDOV: true})
+	id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "Ann@Example.com", EDOV: true,
+		Extra: map[string]any{"acct": 0}})
 	require.NoError(t, err)
 	assert.Equal(t, fake.TenantIssuer(tenantA), id.Issuer)
 	assert.Equal(t, objAnn, id.Subject, "the object id, not the pairwise sub")
@@ -61,7 +62,7 @@ func TestMicrosoftExchange(t *testing.T) {
 	assert.True(t, id.DomainVerified)
 	assert.True(t, id.Linkable)
 	assert.Equal(t, "microsoft", id.Provider)
-	assert.Equal(t, fake.Authority(), id.Group)
+	assert.Equal(t, chconfig.MicrosoftGroup, id.Group)
 	assert.True(t, p.DomainAllowed(*id))
 }
 
@@ -106,10 +107,13 @@ func TestMicrosoftRefusesWrongIssuerOrTenant(t *testing.T) {
 	})
 }
 
-// The email links an account (or signs up) only when Microsoft says the tenant verified its domain (xms_edov).
+// Microsoft vouches for the email of a member of the token's tenant (acct 0, idp absent or the issuer) with
+// xms_edov true. For a guest, xms_edov describes how the guest authenticated, not who owns the address (and the
+// tenant's administrator sets a guest's mail): never vouched for. Without acct nobody is known to be a member.
 func TestMicrosoftDomainVerified(t *testing.T) {
 	fake := oidcfake.NewMicrosoft(t, "client-1", "secret-1")
 	p := microsoftFor(fake)
+	member := map[string]any{"acct": 0}
 	for _, tc := range []struct {
 		edov     any
 		verified bool
@@ -117,22 +121,42 @@ func TestMicrosoftDomainVerified(t *testing.T) {
 		{true, true}, {"true", true}, {"True", true}, {"1", true}, {1, true},
 		{nil, false}, {false, false}, {"false", false}, {"0", false}, {0, false}, {"yes", false}, {map[string]any{}, false},
 	} {
-		id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com", EDOV: tc.edov})
+		id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com", EDOV: tc.edov, Extra: member})
 		require.NoError(t, err, "%v", tc.edov)
 		assert.Equal(t, tc.verified, id.DomainVerified, "%#v", tc.edov)
 		assert.Equal(t, tc.verified, id.Linkable, "%#v", tc.edov)
+		assert.True(t, id.EmailVerified == id.Linkable, "Microsoft vouches for nothing else")
 	}
+	for what, extra := range map[string]map[string]any{
+		"guest":                   {"acct": 1},
+		"guest as a string":       {"acct": "1"},
+		"no acct":                 {},
+		"acct not a number":       {"acct": "member"},
+		"idp of another tenant":   {"acct": 0, "idp": fake.TenantIssuer(tenantB)},
+		"idp of personal account": {"acct": 0, "idp": "live.com"},
+	} {
+		id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objGuest, Email: "victim@example.com", EDOV: true, Extra: extra})
+		require.NoError(t, err, what)
+		assert.False(t, id.Linkable, "%s with xms_edov: not vouched for", what)
+		assert.False(t, id.EmailVerified, what)
+	}
+	u := oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com", EDOV: true, Extra: map[string]any{"acct": 0, "idp": fake.TenantIssuer(tenantA)}}
+	id, err := signInMicrosoft(t, fake, p, u)
+	require.NoError(t, err)
+	assert.True(t, id.Linkable, "idp is the issuer: a member")
+
 	// no email: nothing to link, but a pinned identity may still sign in
-	id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, EDOV: true})
+	id, err = signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, EDOV: true, Extra: member})
 	require.NoError(t, err)
 	assert.False(t, id.Linkable)
 	assert.Empty(t, id.Email)
 
-	// allowed_domains needs a verified domain
+	// allowed_domains looks at the email's domain; the address is proven apart
 	pd := microsoftFor(fake, "example.com")
 	id, err = signInMicrosoft(t, fake, pd, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com"})
 	require.NoError(t, err)
-	assert.False(t, pd.DomainAllowed(*id))
+	assert.True(t, pd.DomainAllowed(*id))
+	assert.False(t, id.Linkable)
 }
 
 func TestMicrosoftDiscoveryMustBeATemplate(t *testing.T) {
@@ -158,29 +182,38 @@ func TestAdminConsentURL(t *testing.T) {
 
 const objGuest = "0e0e0e0e-0000-1111-2222-444444444444"
 
-func tenantProvider(fake *oidcfake.Server, authority string) *oidc.Provider {
+func tenantProvider(fake *oidcfake.Server, authority string, domains ...string) *oidc.Provider {
 	return oidc.NewProvider(chconfig.OIDCProvider{ID: "microsoft", Type: chconfig.OIDCTypeMicrosoft, Issuer: authority,
-		ClientID: fake.ClientID, ClientSecret: fake.ClientSecret, Tenant: tenantA}, redirect, nil)
+		ClientID: fake.ClientID, ClientSecret: fake.ClientSecret, Tenant: tenantA, AllowedDomains: domains}, redirect, nil)
 }
 
-// A server of one company (tenant): only that tenant signs in, and its members' emails match without xms_edov; its
-// guests, and anyone whose token doesn't say member, still need xms_edov.
+// A server of one company (tenant): only that tenant signs in. A member's email is vouched for with xms_edov, or
+// when its domain is one of the provider's allowed_domains; a guest's never, nor anyone's whose token doesn't say
+// member.
 func TestMicrosoftOneTenant(t *testing.T) {
 	fake := oidcfake.NewMicrosoft(t, "client-1", "secret-1")
 	for name, authority := range map[string]string{"tenant authority": fake.TenantAuthority(tenantA), "organizations authority": fake.Authority()} {
 		t.Run(name, func(t *testing.T) {
-			p := tenantProvider(fake, authority)
+			p := tenantProvider(fake, authority, "example.com")
 			member := oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com", Extra: map[string]any{"acct": 0}}
 
 			id, err := signInMicrosoft(t, fake, p, member)
 			require.NoError(t, err)
-			assert.True(t, id.Linkable, "a member of the trusted tenant")
-			assert.True(t, id.DomainVerified)
+			assert.True(t, id.Linkable, "a member of the trusted tenant, of an allowed domain")
 			assert.Equal(t, fake.TenantIssuer(tenantA), id.Issuer)
+
+			other := member
+			other.Email = "ann@other.example"
+			id, err = signInMicrosoft(t, fake, p, other)
+			require.NoError(t, err)
+			assert.False(t, id.Linkable, "a member's address of a domain not listed, without xms_edov")
+			other.EDOV = true
+			id, err = signInMicrosoft(t, fake, p, other)
+			require.NoError(t, err)
+			assert.True(t, id.Linkable, "with xms_edov")
 
 			for what, extra := range map[string]map[string]any{
 				"guest":                   {"acct": 1},
-				"guest as a string":       {"acct": "1"},
 				"no acct":                 {},
 				"idp of another tenant":   {"acct": 0, "idp": fake.TenantIssuer(tenantB)},
 				"idp of personal account": {"acct": 0, "idp": "live.com"},
@@ -188,28 +221,20 @@ func TestMicrosoftOneTenant(t *testing.T) {
 				u := member
 				u.ObjectID = objGuest
 				u.Extra = extra
+				u.EDOV = true
 				guest, err := signInMicrosoft(t, fake, p, u)
 				require.NoError(t, err, what)
-				assert.False(t, guest.Linkable, what)
-				u.EDOV = true
-				guest, err = signInMicrosoft(t, fake, p, u)
-				require.NoError(t, err, what)
-				assert.True(t, guest.Linkable, "%s with xms_edov", what)
+				assert.False(t, guest.Linkable, "%s, even with xms_edov and an allowed domain", what)
 			}
-			u := member
-			u.Extra = map[string]any{"acct": 0, "idp": fake.TenantIssuer(tenantA)}
-			id, err = signInMicrosoft(t, fake, p, u)
-			require.NoError(t, err)
-			assert.True(t, id.Linkable, "idp is the issuer: a member")
 
-			u = member
+			u := member
 			u.TenantID = tenantB
 			_, err = signInMicrosoft(t, fake, p, u)
 			assert.ErrorIs(t, err, oidc.ErrOtherTenant)
 		})
 	}
-	// without tenant, a member still needs xms_edov
-	id, err := signInMicrosoft(t, fake, microsoftFor(fake), oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com",
+	// without tenant, allowed_domains vouches for nothing: a member needs xms_edov
+	id, err := signInMicrosoft(t, fake, microsoftFor(fake, "example.com"), oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com",
 		Extra: map[string]any{"acct": 0}})
 	require.NoError(t, err)
 	assert.False(t, id.Linkable)

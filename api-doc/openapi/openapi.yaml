@@ -80,6 +80,10 @@ paths:
     $ref: paths/oidc_signup.yaml
   /oidc/admin-consent:
     $ref: paths/oidc_admin-consent.yaml
+  /oidc/confirm:
+    $ref: paths/oidc_confirm.yaml
+  /oidc/confirm/email:
+    $ref: paths/oidc_confirm_email.yaml
   /cli-login:
     $ref: paths/cli-login.yaml
   /cli-login/token:
@@ -108,6 +112,10 @@ paths:
     $ref: paths/me_sign-in.yaml
   /me/oidc-identities:
     $ref: paths/me_oidc-identities.yaml
+  /me/oidc-connect:
+    $ref: paths/me_oidc-connect.yaml
+  /me/oidc-connect/finish:
+    $ref: paths/me_oidc-connect_finish.yaml
   /me/organizations:
     $ref: paths/me_organizations.yaml
   /me/organization:

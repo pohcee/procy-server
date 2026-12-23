@@ -1,0 +1,34 @@
+post:
+  tags:
+    - Profile & Info
+  summary: Start connecting another sign-in provider to the current login
+  description: >-
+    With `[oidc]` enabled only. Needs a session from a web sign-in in the last 15 minutes (not an API token). The
+    provider's email need not match the login. Answers with a URL that the same browser opens; it goes to the
+    provider, whose callback redirects to `<ui_url>/auth/oidc#connect=<code>&provider=…`, and the web UI finishes with
+    `POST /me/oidc-connect/finish` from the same session. Automatic linking by email happens only for accounts
+    without an identity of another provider; otherwise this is how a second provider is added. Every new link is
+    audited and emailed to the account.
+  operationId: MeOIDCConnectPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [provider]
+          properties:
+            provider:
+              type: string
+              example: microsoft
+            return_to:
+              type: string
+              description: A path of the web UI to return to
+  responses:
+    '200':
+      description: '`data.url` is the URL to open'
+    '403':
+      description: '`reauth_required`: an API token, or the last sign-in is too old'
+    '404':
+      description: '`unknown_provider`, or OIDC sign-in is not enabled'
+    '409':
+      description: '`already_linked`: the login has an account of this provider'

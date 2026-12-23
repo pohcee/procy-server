@@ -61,8 +61,8 @@ which `rportd migrate` creates. In `_system` they see only their own account, th
 and the operator console; they can't see devices or data of other organizations. No device can belong to `_system`.
 
 Operators sign in with single sign-on only, so turn on [Sign in with Google or Microsoft](/docs/self-hosting/oidc/)
-first. Then add the first operator by the email address of their account at a provider that allows operators (by
-default the first one of `[oidc]`):
+first. Then add the first operator by the email address of their account at a provider that allows operators
+(`operators = true`):
 
 ```shell
 rportd org add-admin _system ops@example.com -c /etc/rport/rportd.conf

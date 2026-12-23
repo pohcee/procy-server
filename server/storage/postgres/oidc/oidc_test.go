@@ -38,9 +38,9 @@ func TestResolveVerifiesEmailAndUnpinsOnRename(t *testing.T) {
 	s := pgoidc.New(d.App)
 	addUser(t, d, tenantA, "erin@example.com")
 
-	u, err := s.Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "erin", Email: "ERIN@example.com", EmailVerified: true, Linkable: true})
+	r, err := s.Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "erin", Email: "ERIN@example.com", EmailVerified: true, Linkable: true}, true)
 	require.NoError(t, err)
-	assert.Equal(t, "erin@example.com", u)
+	assert.Equal(t, "erin@example.com", r.Username)
 	var verified bool
 	require.NoError(t, d.Owner.Get(&verified, "SELECT email_verified_at IS NOT NULL FROM accounts WHERE username = 'erin@example.com'"))
 	assert.True(t, verified, "a Google sign-in proves the mailbox")
@@ -61,7 +61,7 @@ func TestAmbiguousEmail(t *testing.T) {
 	ctx := tenant.WithID(context.Background(), tenantA)
 	addUser(t, d, tenantA, "Frank@example.com")
 	addUser(t, d, tenantA, "frank@example.com")
-	_, err := pgoidc.New(d.App).Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "f", Email: "frank@example.com", EmailVerified: true, Linkable: true})
+	_, err := pgoidc.New(d.App).Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "f", Email: "frank@example.com", EmailVerified: true, Linkable: true}, true)
 	assert.ErrorIs(t, err, oidc.ErrAmbiguous)
 }
 
@@ -99,4 +99,25 @@ func TestPolicies(t *testing.T) {
 	// unlinking needs the login to be a member of the tenant
 	assert.ErrorIs(t, s.Unlink(ctxB, "gina@example.com", ""), oidc.ErrNoSuchUser)
 	require.NoError(t, s.Unlink(ctxA, "gina@example.com", ""))
+}
+
+// Pending confirmations come before any organization, so they aren't tenant data; the device role reaches neither
+// them nor the functions that pin identities.
+func TestConfirmationsAndLinkAreOutOfDeviceReach(t *testing.T) {
+	d := pgtest.New(t, tenantA)
+	addUser(t, d, tenantA, "hal@example.com")
+	_, err := d.Device.Exec("SELECT count(*) FROM oidc_confirmations")
+	assert.Error(t, err)
+	_, err = d.Device.Exec("SELECT rport_oidc_link('hal@example.com', 'i', 's', 'e', 'g')")
+	assert.Error(t, err)
+	_, err = d.Device.Exec("SELECT * FROM rport_oidc_resolve('i', 's', 'hal@example.com', true, 'g', true)")
+	assert.Error(t, err)
+	// the application role links through the function only
+	_, err = d.App.Exec("SELECT count(*) FROM oidc_confirmations")
+	assert.NoError(t, err)
+	var outcome string
+	require.NoError(t, d.App.Get(&outcome, "SELECT rport_oidc_link('hal@example.com', 'i', 's', 'e', 'g')"))
+	assert.Equal(t, "linked", outcome)
+	require.NoError(t, d.App.Get(&outcome, "SELECT rport_oidc_link('nobody@example.com', 'i', 's2', 'e', 'g2')"))
+	assert.Equal(t, "unknown", outcome)
 }

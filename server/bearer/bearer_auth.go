@@ -59,6 +59,16 @@ func WithAuthProvider(ctx context.Context, provider string) context.Context {
 	return context.WithValue(ctx, authProviderKey{}, provider)
 }
 
+type laterFormKey struct{}
+
+// WithLaterForm returns ctx for a session whose token older servers must refuse: it is signed with HS384, which
+// servers before several sign-in providers don't accept (they take HS256 only). A session of a provider other than
+// the first gets it, so that a node of the previous release, during an upgrade or after a rollback, never takes it
+// for a session of its only provider.
+func WithLaterForm(ctx context.Context) context.Context {
+	return context.WithValue(ctx, laterFormKey{}, true)
+}
+
 type signedInAtKey struct{}
 
 // WithSignedInAt returns ctx for a session about to be created out of one whose user signed in at that time (AppTokenClaims).
@@ -178,7 +188,11 @@ func CreateAuthToken(
 			claims.IDP, _ = ctx.Value(authProviderKey{}).(string)
 		}
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	method := jwt.SigningMethod(jwt.SigningMethodHS256)
+	if later, _ := ctx.Value(laterFormKey{}).(bool); later {
+		method = jwt.SigningMethodHS384
+	}
+	token := jwt.NewWithClaims(method, claims)
 	tokenStr, err := token.SignedString([]byte(JWTSecret))
 	if err != nil {
 		return "", err
@@ -241,7 +255,7 @@ func ParseToken(tokenStr string, JWTSecret string) (tokCtx *TokenContext, err er
 	appClaims := &AppTokenClaims{}
 	bearerToken, err := jwt.ParseWithClaims(tokenStr, appClaims, func(_ *jwt.Token) (i interface{}, err error) {
 		return []byte(JWTSecret), nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()})) // only HS256 tokens are issued
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg(), jwt.SigningMethodHS384.Alg()})) // see WithLaterForm
 	if err != nil {
 		// do not return error since it should respond with 401 instead of 500, just log it
 		return nil, err

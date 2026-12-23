@@ -145,7 +145,7 @@ func (al *APIListener) handleSwitchOrganization(w http.ResponseWriter, req *http
 				in.Organization, al.otherSignIn(policy)))
 			return
 		}
-		target = bearer.WithAuthProvider(bearer.WithAuthMethod(target, bearer.AuthMethodOIDC), provider)
+		target = al.oidcSessionContext(target, provider)
 	} else if !policy.PasswordAllowed() {
 		al.respondSignInError(w, al.errOIDCRequired())
 		return

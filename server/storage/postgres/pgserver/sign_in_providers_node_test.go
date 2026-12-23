@@ -36,12 +36,14 @@ func twoProviders(t *testing.T, google, microsoft *oidcfake.Server) string {
   button_label = "Sign in with Google"
   client_id = %q
   client_secret_file = %q
+  operators = true
 [[oidc.providers]]
   id = "microsoft"
   type = "microsoft"
   issuer = %q
   client_id = %q
   client_secret_file = %q
+  operators = false
 `, oidcRedirect, google.URL, google.ClientID, google.SecretFile(t), microsoft.Authority(), microsoft.ClientID, microsoft.SecretFile(t))
 }
 
@@ -72,7 +74,7 @@ func (h *nodeFixture) providerLogin(t *testing.T, provider, org string) string {
 }
 
 func microsoftUser(tid, oid, email string) oidcfake.User {
-	return oidcfake.User{TenantID: tid, ObjectID: oid, Email: email, EDOV: true}
+	return oidcfake.User{TenantID: tid, ObjectID: oid, Email: email, EDOV: true, Extra: map[string]any{"acct": 0}}
 }
 
 func googleUser(sub, email string) oidcfake.User {
@@ -174,8 +176,11 @@ func TestNodeMixedProviders(t *testing.T) {
 		assert.Equal(t, provider, h.me(t, cli)["auth_provider"], "the CLI session signed in as its approver did")
 	}
 
-	// gail uses both providers for the same account
+	// gail uses both providers for the same account: her email doesn't link Microsoft, she connects it
 	microsoft.SignInAs(microsoftUser(tenantFabrikam, "00000000-0000-0000-0000-00000000b001", "gail@example.com"))
+	frag, _ := h.providerSignIn(t, "microsoft")
+	assert.Equal(t, "other_provider", frag.Get("error"), frag)
+	h.connect(t, gail, "microsoft")
 	gailMS := h.providerLogin(t, "microsoft", "")
 	assert.Equal(t, "gail@example.com", h.me(t, gailMS)["username"])
 	assert.ElementsMatch(t, []string{"google:Google", "microsoft:Microsoft"}, h.identities(t, "/me/oidc-identities", gailMS))
@@ -192,18 +197,20 @@ func TestNodeMixedProviders(t *testing.T) {
 
 	// the same email in another tenant can't take mike over; his own sign-in still works after his email changed
 	microsoft.SignInAs(microsoftUser(tenantFabrikam, "00000000-0000-0000-0000-00000000b002", "mike@example.com"))
-	frag, _ := h.providerSignIn(t, "microsoft")
+	frag, _ = h.providerSignIn(t, "microsoft")
 	assert.Equal(t, "account_mismatch", frag.Get("error"))
 	assert.Equal(t, "microsoft", frag.Get("provider"))
 	microsoft.SignInAs(microsoftUser(tenantContoso, "00000000-0000-0000-0000-00000000a001", "mike.renamed@example.com"))
 	h.providerLogin(t, "microsoft", "")
 
-	// an email whose domain the tenant didn't verify (no xms_edov) links nothing
+	// an email whose domain the tenant didn't verify (no xms_edov) links nothing: a code would confirm it, and this
+	// node can't send email
 	code, out = h.do(t, http.MethodPost, "/users", gail, map[string]any{"username": "nora@example.com", "sign_in": "oidc", "groups": []string{"Viewers"}})
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
-	microsoft.SignInAs(oidcfake.User{TenantID: tenantFabrikam, ObjectID: "00000000-0000-0000-0000-00000000b003", Email: "nora@example.com"})
+	microsoft.SignInAs(oidcfake.User{TenantID: tenantFabrikam, ObjectID: "00000000-0000-0000-0000-00000000b003", Email: "nora@example.com",
+		Extra: map[string]any{"acct": 0}})
 	frag, _ = h.providerSignIn(t, "microsoft")
-	assert.Equal(t, "unverified_domain", frag.Get("error"))
+	assert.Equal(t, "email_confirmation_unavailable", frag.Get("error"))
 	assert.Empty(t, h.identities(t, "/users/nora@example.com/oidc-identities", gail))
 
 	// an administrator unlinks gail's Microsoft account only
@@ -259,6 +266,9 @@ func TestNodeOperatorsThroughTheirProviderOnly(t *testing.T) {
 	require.NoError(t, store.Invite(ctxA, "root@example.com", []string{"Viewers"}, "alice"))
 	require.NoError(t, store.AcceptInvitation(ctxA, "root@example.com"))
 	microsoft.SignInAs(microsoftUser(tenantContoso, "00000000-0000-0000-0000-00000000c001", "root@example.com"))
+	frag, _ = h.providerSignIn(t, "microsoft")
+	assert.Equal(t, "other_provider", frag.Get("error"), "root signs in with Google: Microsoft is connected, not linked by email")
+	h.connect(t, root, "microsoft")
 	frag, b := h.providerSignIn(t, "microsoft")
 	require.NotEmpty(t, frag.Get("code"), frag)
 	code, data := h.oidcToken(t, b, frag.Get("code"), string(operator.SystemTenant))
@@ -323,7 +333,7 @@ func TestNodeSignInsOfAnEarlierRelease(t *testing.T) {
 }
 
 // A signup with Microsoft: the provider is named in the queue, the mails and the fragment, and an address whose
-// domain the tenant didn't verify can't sign up through it (no proof the person owns the address).
+// domain the tenant didn't verify is confirmed by a code within the signup.
 func TestNodeSignupWithMicrosoft(t *testing.T) {
 	google := oidcfake.New(t, "google-client", "google-secret")
 	microsoft := oidcfake.NewMicrosoft(t, "ms-client", "ms-secret")
@@ -356,10 +366,12 @@ func TestNodeSignupWithMicrosoft(t *testing.T) {
 		return frag
 	}
 
-	microsoft.SignInAs(oidcfake.User{TenantID: tenantFabrikam, ObjectID: "00000000-0000-0000-0000-00000000d001", Email: "dana@fabrikam.example"})
+	microsoft.SignInAs(oidcfake.User{TenantID: tenantFabrikam, ObjectID: "00000000-0000-0000-0000-00000000d001", Email: "dana@fabrikam.example",
+		Extra: map[string]any{"acct": 0}})
 	frag := signup("Dana's Lab")
-	assert.Equal(t, "unverified_domain", frag.Get("error"), frag)
-	assert.Empty(t, queueRows(t, h, op, "awaiting_approval")["dana@fabrikam.example"])
+	assert.NotEmpty(t, frag.Get("confirm"), frag)
+	assert.Equal(t, "Dana's Lab", frag.Get("organization_name"))
+	assert.Empty(t, queueRows(t, h, op, "awaiting_approval")["dana@fabrikam.example"], "nothing before the code")
 
 	microsoft.SignInAs(microsoftUser(tenantContoso, "00000000-0000-0000-0000-00000000d002", "Dana@Contoso.example"))
 	frag = signup("Dana's Lab")
@@ -375,4 +387,24 @@ func TestNodeSignupWithMicrosoft(t *testing.T) {
 
 	dana := h.providerLogin(t, "microsoft", "")
 	assert.Equal(t, "microsoft", h.me(t, dana)["auth_provider"])
+}
+
+// connect connects provider to the account of the session tok (Connect in the profile), as the provider's current
+// user.
+func (h *nodeFixture) connect(t *testing.T, tok, provider string) {
+	t.Helper()
+	code, out := h.do(t, http.MethodPost, "/me/oidc-connect", tok, map[string]string{"provider": provider})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	start, err := url.Parse(out["data"].(map[string]any)["url"].(string))
+	require.NoError(t, err)
+	base, err := url.Parse(h.base)
+	require.NoError(t, err)
+	b := oidcfake.NewBrowser(t)
+	cb, err := url.Parse(b.Authorize(t, b.Start(t, base.Scheme+"://"+base.Host+start.RequestURI())))
+	require.NoError(t, err)
+	cb.Host = base.Host
+	_, frag := b.Callback(t, cb.String())
+	require.NotEmpty(t, frag.Get("connect"), frag)
+	code, out = h.do(t, http.MethodPost, "/me/oidc-connect/finish", tok, map[string]string{"code": frag.Get("connect")})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
 }

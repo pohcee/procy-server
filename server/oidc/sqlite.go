@@ -2,10 +2,10 @@ package oidc
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,8 +43,9 @@ func (s *SQLiteStore) SaveLogin(ctx context.Context, l Login) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_tickets WHERE expires_at < ?", time.Now().UTC().Add(-time.Hour)); err != nil {
 		return fmt.Errorf("oidc: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo, l.ExpiresAt.UTC(), l.Provider)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_logins (state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider,
+		connect_user, connect_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, l.StateHash, l.Nonce, l.Verifier, l.BindingHash, l.ReturnTo,
+		l.ExpiresAt.UTC(), l.Provider, l.ConnectUser, l.ConnectSession)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in: %w", err)
 	}
@@ -55,7 +56,7 @@ func (s *SQLiteStore) SaveLogin(ctx context.Context, l Login) error {
 func (s *SQLiteStore) TakeLogin(ctx context.Context, stateHash string, now time.Time) (*Login, error) {
 	l := &Login{}
 	err := s.db.GetContext(ctx, l, `DELETE FROM oidc_logins WHERE state_hash = ?
-		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider`, stateHash)
+		RETURNING state_hash, nonce, verifier, binding_hash, return_to, expires_at, provider, connect_user, connect_session`, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -70,8 +71,10 @@ func (s *SQLiteStore) TakeLogin(ctx context.Context, stateHash string, now time.
 
 // SaveTicket implements Store.
 func (s *SQLiteStore) SaveTicket(ctx context.Context, t Ticket) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider) VALUES (?, ?, ?, ?, ?)",
-		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt.UTC(), t.Provider)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider, purpose, session_id,
+		return_to, id_issuer, id_subject, id_email, id_group, id_tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt.UTC(), t.Provider, t.Purpose, t.SessionID, t.ReturnTo, t.IDIssuer, t.IDSubject,
+		t.IDEmail, t.IDGroup, t.IDTenant)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in code: %w", err)
 	}
@@ -84,7 +87,8 @@ func (s *SQLiteStore) GetTicket(ctx context.Context, codeHash string, now time.T
 		Ticket
 		UsedAt *time.Time `db:"used_at"`
 	}
-	err := s.db.GetContext(ctx, &row, "SELECT code_hash, username, binding_hash, expires_at, provider, used_at FROM oidc_tickets WHERE code_hash = ?", codeHash)
+	err := s.db.GetContext(ctx, &row, `SELECT code_hash, username, binding_hash, expires_at, provider, purpose, session_id, return_to,
+		id_issuer, id_subject, id_email, id_group, id_tenant, used_at FROM oidc_tickets WHERE code_hash = ?`, codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -111,22 +115,22 @@ func (s *SQLiteStore) UseTicket(ctx context.Context, codeHash string, now time.T
 }
 
 // Resolve implements Store.
-func (s *SQLiteStore) Resolve(ctx context.Context, id Identity) (string, error) {
+func (s *SQLiteStore) Resolve(ctx context.Context, id Identity, pin bool) (Resolution, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.logins == nil {
-		return "", ErrUnknownAccount
+		return Resolution{}, ErrUnknownAccount
 	}
 	all, err := s.logins(ctx)
 	if err != nil {
-		return "", err
+		return Resolution{}, err
 	}
 	var username string
 	err = s.db.GetContext(ctx, &username, "SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?", id.Issuer, id.Subject)
 	if err == nil && !contains(all, username) {
 		// the login was deleted or renamed: the pin was for its former owner
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_identities WHERE username = ?", username); err != nil {
-			return "", fmt.Errorf("oidc: %w", err)
+			return Resolution{}, fmt.Errorf("oidc: %w", err)
 		}
 		err = sql.ErrNoRows
 	}
@@ -135,37 +139,181 @@ func (s *SQLiteStore) Resolve(ctx context.Context, id Identity) (string, error) 
 		_, err := s.db.ExecContext(ctx, "UPDATE oidc_identities SET last_login_at = ?, email = ? WHERE issuer = ? AND subject = ?",
 			time.Now().UTC(), id.Email, id.Issuer, id.Subject)
 		if err != nil {
-			return "", fmt.Errorf("oidc: %w", err)
+			return Resolution{}, fmt.Errorf("oidc: %w", err)
 		}
-		return username, nil
+		return Resolution{Username: username, Pinned: true}, nil
 	case !errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("oidc: identity: %w", err)
+		return Resolution{}, fmt.Errorf("oidc: identity: %w", err)
 	}
 	if !id.Linkable {
-		return "", ErrNotLinkable
+		return Resolution{}, ErrNotLinkable
 	}
 	username, err = matchEmail(all, id.Email)
 	if err != nil {
-		return "", err
+		return Resolution{}, err
 	}
-	group := id.Group
-	if group == "" {
-		group = id.Issuer
+	group := groupOf(id)
+	var pins []struct {
+		Issuer string `db:"issuer"`
+		Group  string `db:"issuer_group"`
 	}
-	var pinned int
-	if err := s.db.GetContext(ctx, &pinned, `SELECT count(*) FROM oidc_identities WHERE username = ?
-			AND (issuer = ? OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, id.Issuer, group); err != nil {
-		return "", fmt.Errorf("oidc: identity: %w", err)
+	if err := s.db.SelectContext(ctx, &pins, `SELECT issuer, coalesce(nullif(issuer_group, ''), issuer) AS issuer_group
+			FROM oidc_identities WHERE username = ?`, username); err != nil {
+		return Resolution{}, fmt.Errorf("oidc: identity: %w", err)
 	}
-	if pinned > 0 {
-		return "", ErrMismatch
+	for _, p := range pins {
+		if p.Issuer == id.Issuer || p.Group == group {
+			return Resolution{}, ErrMismatch
+		}
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO oidc_identities (issuer, subject, username, email, linked_at, last_login_at, issuer_group)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, id.Issuer, id.Subject, username, id.Email, time.Now().UTC(), time.Now().UTC(), group)
+	if len(pins) > 0 {
+		return Resolution{Username: username}, ErrOtherProvider
+	}
+	if !pin {
+		return Resolution{Username: username}, nil
+	}
+	if err := s.insertPin(ctx, username, id); err != nil {
+		return Resolution{}, err
+	}
+	return Resolution{Username: username, Linked: true}, nil
+}
+
+func (s *SQLiteStore) insertPin(ctx context.Context, username string, id Identity) error {
+	now := time.Now().UTC()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_identities (issuer, subject, username, email, linked_at, last_login_at, issuer_group)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id.Issuer, id.Subject, username, id.Email, now, now, groupOf(id))
 	if err != nil {
-		return "", fmt.Errorf("oidc: pin identity: %w", err)
+		return fmt.Errorf("oidc: pin identity: %w", err)
 	}
-	return username, nil
+	return nil
+}
+
+// groupOf is the group id is pinned under ("" is its issuer).
+func groupOf(id Identity) string {
+	if id.Group != "" {
+		return id.Group
+	}
+	return id.Issuer
+}
+
+// Link implements Store.
+func (s *SQLiteStore) Link(ctx context.Context, username string, id Identity) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var owner string
+	err := s.db.GetContext(ctx, &owner, "SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?", id.Issuer, id.Subject)
+	switch {
+	case err == nil && owner == username:
+		return nil
+	case err == nil:
+		return ErrMismatch
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("oidc: identity: %w", err)
+	}
+	var n int
+	if err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM oidc_identities WHERE username = ?
+			AND (issuer = ? OR coalesce(nullif(issuer_group, ''), issuer) = ?)`, username, id.Issuer, groupOf(id)); err != nil {
+		return fmt.Errorf("oidc: identity: %w", err)
+	}
+	if n > 0 {
+		return ErrMismatch
+	}
+	return s.insertPin(ctx, username, id)
+}
+
+// SaveConfirmation implements Store.
+func (s *SQLiteStore) SaveConfirmation(ctx context.Context, c Confirmation) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_confirmations WHERE expires_at < ?", time.Now().UTC().Add(-24*time.Hour)); err != nil {
+		return fmt.Errorf("oidc: %w", err)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_confirmations (token_hash, code_hash, binding_hash, provider, issuer, subject, email,
+		issuer_group, idp_tenant, return_to, ip, attempts, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		c.TokenHash, c.CodeHash, c.BindingHash, c.Provider, c.Issuer, c.Subject, c.Email, c.Group, c.TenantID, c.ReturnTo, c.IP,
+		c.CreatedAt.UTC(), c.ExpiresAt.UTC())
+	if err != nil {
+		return fmt.Errorf("oidc: save confirmation: %w", err)
+	}
+	return nil
+}
+
+// CountConfirmations implements Store.
+func (s *SQLiteStore) CountConfirmations(ctx context.Context, since time.Time, email, issuer, subject, ip string) (ConfirmationCounts, error) {
+	var c ConfirmationCounts
+	err := s.db.GetContext(ctx, &c.Email, "SELECT count(*) FROM oidc_confirmations WHERE email = ? AND created_at >= ?", email, since.UTC())
+	if err == nil {
+		err = s.db.GetContext(ctx, &c.Identity, "SELECT count(*) FROM oidc_confirmations WHERE issuer = ? AND subject = ? AND created_at >= ?",
+			issuer, subject, since.UTC())
+	}
+	if err == nil {
+		err = s.db.GetContext(ctx, &c.IP, "SELECT count(*) FROM oidc_confirmations WHERE ip = ? AND created_at >= ?", ip, since.UTC())
+	}
+	if err != nil {
+		return c, fmt.Errorf("oidc: count confirmations: %w", err)
+	}
+	return c, nil
+}
+
+// TryConfirmation implements Store.
+func (s *SQLiteStore) TryConfirmation(ctx context.Context, tokenHash, bindingHash, codeHash string, now time.Time) (*Confirmation, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := &Confirmation{}
+	err := s.db.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
+		return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = ?`, tokenHash)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		// another browser: as if there were none, and no attempt counted
+		return nil, 0, ErrNotFound
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("oidc: confirmation: %w", err)
+	}
+	if c.CodeHash == "" {
+		// no address yet (SetConfirmationEmail), so no code was sent
+		return nil, 0, ErrNotFound
+	}
+	if c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= ConfirmationAttempts {
+		return nil, 0, ErrExpired
+	}
+	if subtle.ConstantTimeCompare([]byte(c.CodeHash), []byte(codeHash)) != 1 {
+		if _, err := s.db.ExecContext(ctx, "UPDATE oidc_confirmations SET attempts = attempts + 1 WHERE token_hash = ?", tokenHash); err != nil {
+			return nil, 0, fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		left := ConfirmationAttempts - c.Attempts - 1
+		if left <= 0 {
+			return nil, 0, ErrExpired
+		}
+		return nil, left, ErrWrongCode
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE oidc_confirmations SET used_at = ? WHERE token_hash = ?", now.UTC(), tokenHash); err != nil {
+		return nil, 0, fmt.Errorf("oidc: confirmation: %w", err)
+	}
+	return c, 0, nil
+}
+
+// SetConfirmationEmail implements Store.
+func (s *SQLiteStore) SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash string, now time.Time) (*Confirmation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := &Confirmation{}
+	err := s.db.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
+		return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = ? AND email = '' AND code_hash = ''
+		AND used_at IS NULL AND expires_at > ?`, tokenHash, now.UTC())
+	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("oidc: confirmation: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE oidc_confirmations SET email = ?, code_hash = ? WHERE token_hash = ? AND email = '' AND code_hash = ''",
+		email, codeHash, tokenHash)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: confirmation: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, ErrNotFound
+	}
+	c.Email, c.CodeHash = email, codeHash
+	return c, nil
 }
 
 func contains(list []string, s string) bool {
@@ -179,9 +327,13 @@ func contains(list []string, s string) bool {
 
 // matchEmail returns the one login of logins equal to email ignoring case.
 func matchEmail(logins []string, email string) (string, error) {
+	want, ok := NormalizeEmail(email)
+	if !ok {
+		return "", ErrUnknownAccount
+	}
 	var found []string
 	for _, l := range logins {
-		if email != "" && strings.EqualFold(l, email) {
+		if n, ok := NormalizeEmail(l); ok && n == want {
 			found = append(found, l)
 		}
 	}

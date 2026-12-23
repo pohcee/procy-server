@@ -121,6 +121,15 @@ type Signup struct {
 	Method string `json:"method" db:"method"`
 	// MXFound: the email domain had a mail server when the signup was requested; nil when not looked up.
 	MXFound *bool `json:"mx_found" db:"mx_found"`
+	// The provider identity of a signup through a provider (MethodGoogle, MethodMicrosoft, MethodOIDC): pinned to
+	// the account when the organization is created, and shown to the operators (Microsoft: the tenant id and the
+	// object id name the person, the email is the tenant's to set). Empty for MethodEmail.
+	IDPIssuer  string `json:"idp_issuer" db:"idp_issuer"`
+	IDPSubject string `json:"idp_subject" db:"idp_subject"`
+	IDPGroup   string `json:"-" db:"idp_group"`
+	IDPTenant  string `json:"idp_tenant" db:"idp_tenant"`
+	// EmailConfirmed: the provider didn't vouch for the email, a code mailed to it confirmed it.
+	EmailConfirmed bool `json:"email_confirmed" db:"email_confirmed"`
 
 	// What the operators' queue shows (List only).
 	// FreeMail: the domain is a large free mail provider (the domain checks below don't apply to it).
@@ -142,6 +151,13 @@ const (
 	// MethodOIDC: a sign-in through another OpenID Connect provider that verified the email.
 	MethodOIDC = "oidc"
 )
+
+// ProviderIdentity is the provider identity a signup through a provider proved its email with.
+type ProviderIdentity struct {
+	Issuer, Subject, Group, TenantID string
+	// Confirmed: the provider didn't vouch for the email; a code mailed to it confirmed it.
+	Confirmed bool
+}
 
 // Update changes a signup's status (and what goes with it). PasswordHash is cleared when ClearPassword.
 type Update struct {

@@ -7,21 +7,31 @@ get:
     the pending sign-in of `state` once, checks the browser cookie, redeems `code` with the PKCE verifier at the
     provider the sign-in started with (never one the request names), verifies the ID token (signature, issuer,
     audience, expiry, nonce; Microsoft: the issuer of the token's tenant), requires the email to be vouched for
-    (Google: `email_verified` and a Workspace or Gmail address; Microsoft: `xms_edov`, or a member of `tenant`;
-    others: `email_verified`), applies the provider's `allowed_domains`, and maps the identity to an account: the
-    account the identity is pinned to, else the one login equal to the email ignoring case, which the identity is then
-    pinned to (one pin per provider). No account is ever created. Then it redirects to the web UI,
+    (Google: `email_verified` and a Workspace or Gmail address; Microsoft: a member of the tenant (`acct` 0, no
+    foreign `idp`) with `xms_edov` true, or with `tenant` set an address in `allowed_domains`; others:
+    `email_verified`), applies the provider's `allowed_domains`, and maps the identity to an account: the account the
+    identity is pinned to, else the one login equal to the email (ASCII, ignoring case), which the identity is then
+    pinned to (one pin per provider) — but only if the account has no identity of another provider (else
+    `other_provider`: sign in the usual way and connect the provider in the profile, `POST /me/oidc-connect`).
+    The organization policy is checked before pinning. When a provider other than Google doesn't vouch for the
+    address, a code is emailed instead (see `POST /oidc/confirm`): the redirect is `#confirm=…`. No account is ever
+    created. Sessions of a provider other than the first are signed in a form (HS384) that servers before this
+    release refuse. Then it redirects to the web UI,
     `<ui_url>/auth/oidc`, with a one-time sign-in code (5 minutes) in the fragment: `#code=…&return_to=…&provider=…`;
     on failure `#error=<reason>&error_description=<text>&provider=…`, the reason being one of `access_denied`,
     `invalid_state`, `email_unverified`, `domain_not_allowed`, `unknown_account`, `ambiguous_account`,
     `account_mismatch` (the account is pinned to another identity of that provider), `oidc_not_allowed` (no
     organization of the account allows OIDC sign-in for it), `unmanaged_email` (Google), `unverified_domain`,
     `personal_account`, `wrong_tenant` and `admin_consent_required` (Microsoft), `operator_provider` (a platform
-    operator through a provider without `operators`), `unknown_provider` (the provider was removed meanwhile) or
-    `server_error`. Failed callbacks never count for the password ban.
+    operator through a provider without `operators`), `unknown_provider` (the provider was removed meanwhile),
+    `other_provider` (the account signs in with another provider; shown only once the address is vouched for or
+    confirmed), `email_confirmation_unavailable` (the address needs an emailed code and `[smtp]` isn't set up),
+    `email_required` (no address and no `[smtp]`), `confirmation_limited`, `confirmation_failed`, `invalid_email` or
+    `server_error`. During `POST /me/oidc-connect` it ends at `#connect=<code>&provider=…&return_to=…`. Failed callbacks never count for the password ban.
 
     It also ends a Microsoft administrator's approval (`GET /oidc/admin-consent`): then it redirects to
-    `<ui_url>/auth/oidc#admin_consent=granted|failed&provider=…` and signs nobody in.
+    `<ui_url>/auth/oidc#admin_consent=granted|failed&provider=…` (`/auth/signup/google` when started with
+    `signup=1`) and signs nobody in.
   operationId: OIDCCallbackGet
   security: []
   parameters:

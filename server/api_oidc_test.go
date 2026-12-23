@@ -182,7 +182,8 @@ func TestOIDCStandaloneRefusals(t *testing.T) {
 	t.Run("unverified email", func(t *testing.T) {
 		u := ann
 		u.EmailVerified = false
-		assert.Equal(t, "email_unverified", signIn(t, u).Get("error"))
+		// a generic provider's unverified address would be confirmed by a code; this server can't send one
+		assert.Equal(t, "email_confirmation_unavailable", signIn(t, u).Get("error"))
 	})
 	t.Run("domain not allowed", func(t *testing.T) {
 		assert.Equal(t, "domain_not_allowed", signIn(t, oidcfake.User{Subject: "x", Email: "ann@other.com", EmailVerified: true}).Get("error"),
