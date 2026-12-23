@@ -851,3 +851,21 @@ func TestAccessRequestsListTunnelsClosedByTheDevicesNode(t *testing.T) {
 		})
 	}
 }
+
+// Turning the setting on while a node of an earlier release runs, or before the device processes may read it, is
+// refused with the access requests' own code (not the public ports' one), and the reason.
+func TestAccessRequestsNodesUpdatingCode(t *testing.T) {
+	for name, set := range map[string]func(f *accessFixture){
+		"earlier release": func(f *accessFixture) { f.al.accessRequestsVersionCheck = fakeNodes{updating: true} },
+		"not granted":     func(f *accessFixture) { f.al.accessRequestsGrantCheck = fakeGrants{ungranted: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAccessFixture(t)
+			set(f)
+			w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":120}`)
+			assert.Equal(t, http.StatusConflict, w.Code)
+			assert.Equal(t, "ERR_CODE_NODES_UPDATING", accessErrCode(t, w))
+			assert.Equal(t, accessrequests.ErrCodeNodesUpdating, accessErrCode(t, w))
+		})
+	}
+}

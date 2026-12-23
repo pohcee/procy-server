@@ -364,6 +364,7 @@ type RequestRow struct {
 	ServicePort int        `db:"service_port"`
 	Reason      string     `db:"reason"`
 	Minutes     int        `db:"minutes"`
+	Asked       int        `db:"asked_minutes"`
 	State       string     `db:"state"`
 	CreatedAt   time.Time  `db:"created_at"`
 	DecidedBy   string     `db:"decided_by"`
@@ -378,7 +379,7 @@ type RequestRow struct {
 }
 
 // RequestColumns are the columns of a RequestRow, for both stores.
-const RequestColumns = `id, client_id, requested_by, service_host, service_port, reason, minutes, state, created_at,
+const RequestColumns = `id, client_id, requested_by, service_host, service_port, reason, minutes, asked_minutes, state, created_at,
 	decided_by, decided_at, comment, starts_at, ends_at, ended_at, ended_by, end_reason, first_used_at`
 
 func utc(t *time.Time) *time.Time {
@@ -395,7 +396,10 @@ func (r RequestRow) Request() Request {
 		ID: r.ID, ClientID: r.ClientID, RequestedBy: r.RequestedBy, Reason: r.Reason, Minutes: r.Minutes, State: r.State,
 		CreatedAt: r.CreatedAt.UTC(), DecidedBy: r.DecidedBy, DecidedAt: utc(r.DecidedAt), Comment: r.Comment,
 		StartsAt: utc(r.StartsAt), EndsAt: utc(r.EndsAt), EndedAt: utc(r.EndedAt), EndedBy: r.EndedBy, EndReason: r.EndReason,
-		FirstUsedAt: utc(r.FirstUsedAt),
+		FirstUsedAt: utc(r.FirstUsedAt), AskedMinutes: r.Asked,
+	}
+	if out.AskedMinutes == 0 { // approved before the asked time was kept
+		out.AskedMinutes = r.Minutes
 	}
 	if r.ServicePort != 0 {
 		out.Service = &Service{Host: r.ServiceHost, Port: r.ServicePort}
@@ -427,11 +431,11 @@ func (s *SQLiteStore) Create(ctx context.Context, r *Request) error {
 		return err
 	}
 	r.CreatedAt = s.clock()
-	r.State = StatePending
+	r.State, r.AskedMinutes = StatePending, r.Minutes
 	host, port := ServiceColumns(r)
 	_, err = s.db.ExecContext(ctx, `INSERT INTO access_requests (tenant_id, id, client_id, requested_by, service_host,
-		service_port, reason, minutes, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tid, r.ID, r.ClientID, r.RequestedBy, host, port, r.Reason, r.Minutes, r.State, r.CreatedAt)
+		service_port, reason, minutes, asked_minutes, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tid, r.ID, r.ClientID, r.RequestedBy, host, port, r.Reason, r.Minutes, r.Minutes, r.State, r.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("access requests: %w", err)
 	}

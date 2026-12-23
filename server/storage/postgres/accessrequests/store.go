@@ -287,14 +287,14 @@ func (s *Store) Create(ctx context.Context, r *ar.Request) error {
 	host, port := ar.ServiceColumns(r)
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
 		return tx.GetContext(ctx, &r.CreatedAt, `INSERT INTO access_requests (tenant_id, id, client_id, requested_by,
-			service_host, service_port, reason, minutes, state, created_at)
-			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $5, $6, $7, $8, 'pending', `+now+`) RETURNING created_at`,
+			service_host, service_port, reason, minutes, asked_minutes, state, created_at)
+			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $5, $6, $7, $8, $8, 'pending', `+now+`) RETURNING created_at`,
 			s.ms(), r.ID, r.ClientID, r.RequestedBy, host, port, r.Reason, r.Minutes)
 	})
 	if err != nil {
 		return wrap(err)
 	}
-	r.CreatedAt, r.State = r.CreatedAt.UTC(), ar.StatePending
+	r.CreatedAt, r.State, r.AskedMinutes = r.CreatedAt.UTC(), ar.StatePending, r.Minutes
 	return nil
 }
 

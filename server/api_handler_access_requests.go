@@ -531,7 +531,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 		if updating {
-			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
 				"Some servers of this installation still run an earlier release, which doesn't check access requests. Try again when all are updated.")
 			return
 		}
@@ -544,7 +544,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 		if ungranted {
-			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
 				"The device processes of this installation may not read this setting yet. Grant it with rportd migrate --grant-device-to ROLE, then try again.")
 			return
 		}
