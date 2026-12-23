@@ -11,6 +11,7 @@
 //	go test -tags docker_e2e -v -timeout 40m ./bdd/doors_failover/
 //
 // FAILOVER_RESULTS, when set, is a file that gets the measurements as JSON.
+// FAILOVER_ONLY runs only the scenarios whose name has one of its comma-separated parts; FAILOVER_LOGS, when set, logs the entries' logs after each.
 package doorsfailover_test
 
 import (
@@ -25,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -455,9 +457,9 @@ func TestFailover(t *testing.T) {
 	time.Sleep(5 * time.Second)
 
 	var results []Measurement
-	only := os.Getenv("FAILOVER_ONLY") // runs only the scenarios whose name has it (and the baseline)
+	only := os.Getenv("FAILOVER_ONLY") // runs only the scenarios whose name has one of its comma-separated parts (and the baseline)
 	run := func(name string, breakIt, repair func()) {
-		if only != "" && name != "baseline" && !strings.Contains(name, only) {
+		if only != "" && name != "baseline" && !slices.ContainsFunc(strings.Split(only, ","), func(o string) bool { return strings.Contains(name, o) }) {
 			return
 		}
 		from := time.Now()
@@ -469,9 +471,9 @@ func TestFailover(t *testing.T) {
 			m.Scenario, m.New, m.Failed, m.GapSeconds, m.SlowestMS, m.Dropped, m.Mismatches, m.Errors)
 		assert.Zero(t, m.Mismatches, "%s: never a byte twice, lost or changed", name)
 		results = append(results, m)
-		if m.Failed > m.New/2 || t.Failed() {
+		if m.Failed > m.New/2 || t.Failed() || os.Getenv("FAILOVER_LOGS") != "" { // FAILOVER_LOGS: always
 			for _, h := range []string{"e1", "e2"} {
-				logs, _ := docker("exec", e.name(h), "sh", "-c", "tail -n 30 /tmp/keepalived.log; tail -n 40 /var/lib/rport/rport.log; ip -4 addr show eth0")
+				logs, _ := docker("exec", e.name(h), "sh", "-c", "tail -n 30 /tmp/keepalived.log; tail -n 80 /var/lib/rport/rport.log; ip -4 addr show eth0")
 				t.Logf("%s after %q:\n%s", h, name, logs)
 			}
 		}

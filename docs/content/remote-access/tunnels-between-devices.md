@@ -439,11 +439,12 @@ How this behaves, as measured in a test with this configuration:
 
 * The device that holds the address and stops working loses its priority, and the other one takes the address: new
   connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off, and about
-  15 seconds when its connection to Procy stops answering without closing.
+  20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
 * When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
   the device that has it fails. Open connections aren't cut a second time.
-* When both devices lose Procy at once, for example while Procy restarts, the address stays where it is. The entry
-  device accepts new connections meanwhile and serves them when it is back.
+* When both devices lose Procy at once, for example while Procy restarts, both lose priority, and the address goes to
+  the one that is back first. New connections wait meanwhile (7 to 13 seconds in the test); those that waited at the
+  device that then loses the address fail (none to 47 of 300 in the test, depending on which device came back first).
 
 #### Windows
 
