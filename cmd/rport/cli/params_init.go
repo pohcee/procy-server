@@ -60,6 +60,7 @@ func SetPFlags(pFlags *pflag.FlagSet) {
 	pFlags.String("service", "", "")
 	pFlags.Bool("print-device-key", false, "")
 	pFlags.Bool("print-switches", false, "")
+	pFlags.Bool("doors-health", false, "")
 
 	// needed ony when installing service to configure OS service
 	pFlags.String("service-user", "rport", "")

@@ -329,8 +329,10 @@ func TestPutSourcesOnly(t *testing.T) {
 	nc.Close()
 }
 
+// With reconnect_grace = 0, as before 0.36, the entry stops listening as soon as its connection ends.
 func TestDisconnectedStopsListening(t *testing.T) {
 	e := newEntryEnv(t)
+	e.m.grace = 0
 	e.start(t)
 	old := e.conn
 	e.m.Disconnected(old)

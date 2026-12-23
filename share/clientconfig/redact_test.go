@@ -101,6 +101,7 @@ func TestSecretLookingFieldsAreReviewed(t *testing.T) {
 		"connection.headers",           // values cleared
 		"connection.http_headers",      // values cleared
 		"doors.entry.exit_key",         // a device key's fingerprint, public
+		"doors.entry.exit_keys",        // device keys' fingerprints, public
 		"doors.exit.entry_keys",        // device keys' fingerprints, public
 	}
 	secretish := regexp.MustCompile(`(?i)auth|pass|secret|token|key|cred|header|cookie`)

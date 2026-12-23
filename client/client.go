@@ -186,6 +186,11 @@ func (c *Client) Start(ctx context.Context) error {
 	//connection loop
 	go c.connectionLoop(ctx, true)
 
+	if c.doors != nil {
+		// for a local health check, such as keepalived's (rport --doors-health)
+		go c.doors.RunHealth(ctx, c.configHolder.Client.DataDir)
+	}
+
 	c.updates.Start(ctx)
 
 	return nil

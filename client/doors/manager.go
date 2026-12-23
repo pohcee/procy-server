@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +48,8 @@ const keepAlive = 60 * time.Second
 type entryConf struct {
 	listen  doors.Address
 	target  doors.Address
-	exitKey string
+	keys    []string       // the exits' keys, exit_key first
+	shared  bool           // shared_address
 	sources []netip.Prefix // nil: only the server's list applies
 }
 
@@ -66,16 +69,21 @@ type Manager struct {
 	exits   map[string]exitConf  // by normalized target
 	now     func() time.Time
 	setup   time.Duration // setupTimeout; tests shorten it before the first connection
+	grace   time.Duration // [doors] reconnect_grace; 0: listeners stop when the connection ends
+	t       timings       // the package's timings when the manager was made
 
 	mu          sync.Mutex
 	conn        Conn                 // the current connection; nil when there is none
 	gone        Conn                 // the last connection that ended: a late Connected of it is ignored
 	ready       bool                 // the current connection's server has doors
+	failover    bool                 // the current connection's server does failover (doors.VersionFailover)
 	oldLogged   bool                 // the "server has no doors" line was logged for the current run of such servers
 	listeners   map[string]*listener // by normalized listen address
 	denials     map[denialKey]int    // at most maxDenialKeys
 	overflow    int                  // the refused connections counted beyond maxDenialKeys
-	stopDenials chan struct{}
+	stopDenials chan struct{}        // ends the denials and the ping loop of the current connection
+	answered    time.Time            // the last time the current connection's server answered a ping
+	since       time.Time            // when the current connection's doors became ready
 }
 
 type denialKey struct {
@@ -96,13 +104,15 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 		exits:     map[string]exitConf{},
 		now:       time.Now,
 		setup:     setupTimeout,
+		grace:     cfg.Grace(),
+		t:         currentTimings(),
 		listeners: map[string]*listener{},
 		denials:   map[denialKey]int{},
 	}
 	for _, e := range cfg.Entry {
 		listen, _ := doors.ParseAddress(e.Listen)
 		target, _ := doors.ParseAddress(e.Target)
-		ec := entryConf{listen: listen, target: target, exitKey: e.ExitKey}
+		ec := entryConf{listen: listen, target: target, keys: e.Keys(), shared: e.SharedAddress}
 		if e.Sources != nil {
 			ec.sources, _ = doors.ParseSources(e.Sources)
 		}
@@ -122,17 +132,19 @@ func NewManager(cfg clientconfig.DoorsConfig, key session.Key, l *logger.Logger)
 	return m, nil
 }
 
-// Connected starts a new connection to a server. Listeners of an earlier connection stop. With serverDoorsVersion
-// 0 nothing listens, and that is logged once for a run of such servers.
+// Connected starts a new connection to a server. Listeners of an earlier connection are held for the reconnect grace
+// (or stop, without one) until a Put of this connection takes them. With serverDoorsVersion 0 nothing listens, and
+// that is logged once for a run of such servers.
 func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if conn == nil || conn == m.gone {
 		return
 	}
-	m.stopAllLocked()
+	m.endConnLocked(serverDoorsVersion >= doors.Version)
 	m.conn = conn
 	m.ready = serverDoorsVersion >= doors.Version
+	m.failover = serverDoorsVersion >= doors.VersionFailover
 	if !m.ready {
 		if !m.oldLogged {
 			m.log.Infof("Tunnels between devices: the server doesn't support them, so this client doesn't listen for any. " +
@@ -142,13 +154,16 @@ func (m *Manager) Connected(conn Conn, serverDoorsVersion int) {
 		return
 	}
 	m.oldLogged = false
+	m.answered, m.since = m.now(), m.now()
 	stop := make(chan struct{})
 	m.stopDenials = stop
 	go m.denialsLoop(conn, stop)
+	go m.pingLoop(conn, stop)
 }
 
-// Disconnected ends conn: nothing listens until the next Connected and Put. The denials counted so far are sent if
-// conn can still take them. A conn that isn't the current one changes nothing.
+// Disconnected ends conn: its listeners are held for the reconnect grace, or stop without one; nothing new listens
+// until the next Connected and Put. The denials counted so far are sent if conn can still take them. A conn that
+// isn't the current one changes nothing.
 func (m *Manager) Disconnected(conn Conn) {
 	m.mu.Lock()
 	if conn == nil || m.conn != conn {
@@ -156,26 +171,49 @@ func (m *Manager) Disconnected(conn Conn) {
 		return
 	}
 	ready := m.ready
-	m.stopAllLocked()
+	m.endConnLocked(true)
 	m.conn = nil
 	m.gone = conn
 	m.ready = false
+	m.failover = false
 	m.mu.Unlock()
 	if ready {
 		m.sendDenials(conn)
 	}
 }
 
-// stopAllLocked stops every listener and its connections, and the denials loop.
-func (m *Manager) stopAllLocked() {
-	for k, l := range m.listeners {
-		l.stop()
-		delete(m.listeners, k)
-	}
+// endConnLocked ends what belongs to the current connection: its loops, and its listeners, which are held for the
+// reconnect grace when keep is set and there is one, else stopped.
+func (m *Manager) endConnLocked(keep bool) {
 	if m.stopDenials != nil {
 		close(m.stopDenials)
 		m.stopDenials = nil
 	}
+	for k, l := range m.listeners {
+		if keep && m.grace > 0 {
+			l.hold(m.grace, func() { m.expire(k, l) })
+			continue
+		}
+		l.stop()
+		delete(m.listeners, k)
+	}
+}
+
+// expire stops l, held since its connection ended, unless a Put took it meanwhile.
+func (m *Manager) expire(addr string, l *listener) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.listeners[addr] == l && l.isHeld() {
+		l.stop()
+		delete(m.listeners, addr)
+		m.log.Infof("Tunnel between devices %s: stopped listening on %s: no connection to the server for %s",
+			l.def().ID, addr, m.grace)
+	}
+}
+
+// stopAllLocked stops every listener and its connections, and the loops of the current connection.
+func (m *Manager) stopAllLocked() {
+	m.endConnLocked(false)
 }
 
 // Put is PutOn for the current connection.
@@ -250,13 +288,16 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 		return fail(doors.StateError, "another tunnel listens on %s", listen)
 	}
 	def := activeDoor{Definition: d, sources: sources}
-	if l, ok := m.listeners[listen.String()]; ok && l.conn == conn {
-		l.update(def)
+	if def.exits, err = m.candidates(ec, d); err != nil {
+		return fail(doors.StateNotConfigured, "%v", err)
+	}
+	if l, ok := m.listeners[listen.String()]; ok && l.heldOrOf(conn) {
+		l.bind(conn, m.failover, def)
 		keep[listen.String()] = true
 		st.State = doors.StateListening
 		return st
 	}
-	l, err := m.listen(conn, ec, def)
+	l, err := m.listen(conn, m.failover, ec, def)
 	if err != nil {
 		if addrInUse(err) {
 			return fail(doors.StateAddressInUse, "%s is in use by another program", listen)
@@ -268,6 +309,32 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 	m.log.Infof("Tunnel between devices %q (%s): listening on %s for %s via %s", d.Name, d.ID, listen, ec.target, d.ExitName)
 	st.State = doors.StateListening
 	return st
+}
+
+// candidates are the exits of d that ec may use: with a server that does failover, those of d.Exits whose key is in
+// ec's own config, in the server's order; with one that doesn't, the one exit it reaches, pinned to ec's first key.
+func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, error) {
+	if !m.failover {
+		return []candidate{{name: d.ExitName, key: ec.keys[0]}}, nil
+	}
+	var out []candidate
+	for _, x := range d.Exits {
+		if slices.Contains(ec.keys, x.Key) && x.ID != "" && !slices.ContainsFunc(out, func(c candidate) bool { return c.id == x.ID }) {
+			out = append(out, candidate{id: x.ID, name: x.Name, key: x.Key})
+		}
+	}
+	if len(out) == 0 {
+		if len(d.Exits) == 0 {
+			return nil, errors.New("Procy doesn't know the key of any exit device of this tunnel yet")
+		}
+		names := make([]string, 0, len(d.Exits))
+		for _, x := range d.Exits {
+			names = append(names, fmt.Sprintf("%s (%s)", x.Name, x.Key))
+		}
+		return nil, fmt.Errorf("exit_key: none of the exit devices' keys is in this client's config for listen %s: %s",
+			ec.listen, strings.Join(names, ", "))
+	}
+	return out, nil
 }
 
 // deny counts a refused connection.
