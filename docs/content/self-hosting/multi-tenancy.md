@@ -149,14 +149,31 @@ The organization's administrators learn of every way an operator gains access to
   * an operator who is a member changes members on the website or with the organization's API (a session switched
     into it, or one of its API tokens): adding, inviting, changing groups and removing members count like the operator
     API's. Taking **Administrators** from someone emails them too. An operator leaving the organization tells nobody
-    (they give up access), and the operator who makes a change isn't emailed about it.
+    (they give up access), and the operator who makes a change isn't emailed about it. An operator who is also an
+    ordinary administrator of their own organization can do all of this as before: it is told, not refused. While the
+    server can't check whether the signed-in user is an operator (the database doesn't answer), it refuses these
+    member changes (`POST /users`, `PUT` and `DELETE /users/{id}`, `POST /organization/members`, `PUT` and
+    `DELETE /user-groups/{name}`, and the sign-in changes below) rather than make them untold;
+  * an operator who is a member changes how **another** member signs in: renames their login (`PUT /users/{id}`), sets
+    a new password, a second factor or where its codes go (`PUT /users/{id}`), changes their sign-in method, removes
+    their second factor (`DELETE /users/{id}/totp-secret`), unlinks their Google, Microsoft or other sign-in
+    (`DELETE /users/{id}/oidc-identity`), makes, extends or revokes a service account's API token
+    (`/users/{id}/tokens`), or deletes their SSH key (`DELETE /users/{id}/ssh-keys/{key_id}`). The member is
+    emailed with the administrators; a renamed member at the old and the new address. The email and the audit entry
+    say what changed (`login`, `password`, `second_factor`, `second_factor_address`, `sign_in_method`, `identity`,
+    `token`, `ssh_key`), never the password, token, key or code itself. For 30 days after an operator renames an
+    administrator, every notice of the organization also goes to the address they had before, so renaming the
+    administrators (to addresses the operator holds, say) doesn't keep the next change quiet. Changes to the
+    operator's own account tell nobody. Marking a password as expired and ending someone's sessions
+    (`DELETE /users/{id}/sessions`) aren't told: they give nobody a way in.
 * **Email:** to every administrator the organization had before the change, apart from the login itself (for a
-  removal: and the removed member), whose login is an email address: who, when, with which groups (or which device to where),
+  removal or a sign-in change: and the member), whose login is an email address: who, when, with which groups (or which device to where),
   who added them, the reason if one was given, what that lets them see, and links to the member list and audit log. The links use `[signup] public_url`, or
   else `[api] base_url`; without either the email names the pages instead. It is sent through `[smtp]` and shows in the
-  organization's notification log.
-* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export` or
-  `remove`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
+  organization's notification log. The notices of one change (deleting a group of many members, say) go out as one
+  email to each recipient, listing them all.
+* **Audit log:** an entry `organization.operator_access` (`join`, `add`, `invite`, `update`, `operator`, `export`,
+  `remove` or `sign_in`) in the organization's own audit log, by whoever made the change (the operator, or the login that accepted an invitation),
   with the groups, reason, who invited them and whom the email is for. It is written before the email goes out and
   doesn't say whether it arrived; the notification log does. A move has its own entries (`client.move`) in both
   organizations.
@@ -194,9 +211,15 @@ them). After a downgrade and an upgrade again, or nodes that were all down for l
 node first handles them each get their audit log entry, but go out as one summary email per organization instead of
 one each, to whoever is an administrator then (and the members those notices say were removed).
 
-**What this doesn't cover.** Whoever runs the servers or the database can get around it: they can change the database
-directly, run `rportd` commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell
-an organization what happens through the product, not what someone with that access does.
+**What this doesn't cover.** A change of what an existing group may do (`PUT /user-groups/{name}`: its permissions and
+tunnel or command restrictions) isn't told, also when an operator widens it; it is in the audit log as
+`auth.user.group` `update`. Organization-wide sign-in settings (`PUT /organization/sign-in`), device credentials
+(`/clients-auth`) and withdrawn invitations aren't told either. A sign-in change made in several transactions (such
+as removing SSH keys without a passphrase before unlinking an identity) can come as more than one email.
+
+Whoever runs the servers or the database can get around it: they can change the database directly, run `rportd`
+commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell an organization what
+happens through the product, not what someone with that access does.
 
 ### Device limits
 

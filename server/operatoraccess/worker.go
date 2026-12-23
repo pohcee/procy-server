@@ -127,8 +127,20 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, n := range ns {
-		err := w.handle(ctx, n)
+	gathered := map[int64]bool{}
+	for i, n := range ns {
+		if gathered[n.ID] {
+			continue
+		}
+		var err error
+		if others := w.together(n, ns[i+1:]); len(others) > 0 {
+			for _, o := range others {
+				gathered[o.ID] = true
+			}
+			err = w.gather(ctx, n, others)
+		} else {
+			err = w.handle(ctx, n)
+		}
 		switch {
 		case errors.Is(err, ErrSuperseded):
 			w.o.Logger.Infof("operator access notice %d (%s in %s): %v", n.ID, n.Operator, n.Organization, err)
@@ -138,6 +150,48 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 		}
 	}
 	return len(ns), nil
+}
+
+// fresh: n is a notice of its own that nobody tried yet, not too old for its own email, and tells of something.
+func (w *Worker) fresh(n Notice) bool {
+	return n.State == StatePending && n.Tries == 0 && !n.Summary && !gainsNothing(n) && w.o.Now().Sub(n.CreatedAt) <= StaleAfter
+}
+
+// together are the notices among rest that go in one email with n: fresh ones of the same transaction.
+func (w *Worker) together(n Notice, rest []Notice) []Notice {
+	if n.TxID == 0 || !w.fresh(n) {
+		return nil
+	}
+	var out []Notice
+	for _, o := range rest {
+		if o.Organization == n.Organization && o.TxID == n.TxID && w.fresh(o) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// gather sends n and others, notices of one transaction, in one email: each gets its audit entry.
+func (w *Worker) gather(ctx context.Context, n Notice, others []Notice) error {
+	ns, err := w.o.Store.Gather(ctx, n, others)
+	if err != nil {
+		return err
+	}
+	switch len(ns) {
+	case 0:
+		return ErrSuperseded
+	case 1:
+		return w.handle(ctx, ns[0])
+	}
+	for _, m := range ns {
+		if err := w.audit(ctx, m); err != nil {
+			return w.troubled(ctx, n, "audit log", err)
+		}
+		if m.ID == n.ID {
+			n = m
+		}
+	}
+	return w.send(ctx, n, ns)
 }
 
 func (w *Worker) handle(ctx context.Context, n Notice) error {
@@ -254,6 +308,13 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 	if lostByOperator(n) {
 		request["removed"] = n.Removed
 	}
+	if n.Kind == KindAccount {
+		// what changed, never a secret
+		request["changes"] = n.Changes
+		if n.OldLogin != "" {
+			request["old_login"] = n.OldLogin
+		}
+	}
 	b, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -267,7 +328,7 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 func (w *Worker) dispatch(ctx context.Context, n Notice, ns []Notice) error {
 	var subject, body string
 	if n.Summary {
-		subject, body = MailSummary(ns, w.o.BaseURL)
+		subject, body = MailSummary(ns, w.o.BaseURL, w.stale(ns))
 	} else {
 		subject, body = Mail(n, w.o.BaseURL)
 	}
@@ -288,6 +349,16 @@ func (w *Worker) dispatch(ctx context.Context, n Notice, ns []Notice) error {
 	now := w.o.Now()
 	w.o.Logger.Infof("operator access: %s %s in %q: emailing %d administrator(s)", n.Operator, n.Kind, n.Organization, len(to))
 	return w.set(ctx, n, Update{State: StateDispatched, NotificationID: id.ID(), Tries: tries, NextTry: now.Add(CheckAfter), DispatchedAt: &now})
+}
+
+// stale: the oldest of ns is older than StaleAfter (a summary of held-up notices, not of one transaction).
+func (w *Worker) stale(ns []Notice) bool {
+	for _, m := range ns {
+		if w.o.Now().Sub(m.CreatedAt) > StaleAfter {
+			return true
+		}
+	}
+	return false
 }
 
 // failed records a failed try: tried again later when the email certainly wasn't sent (again), or failed for good

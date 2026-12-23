@@ -67,7 +67,7 @@ func (al *APIListener) addSSHKeyRoutes(secureAPI, adminOnly *mux.Router) {
 	secureAPI.HandleFunc("/me/ssh-keys"+one, al.handlePutMySSHKey).Methods(http.MethodPut)
 	secureAPI.HandleFunc("/me/ssh-keys"+one, al.handleDeleteMySSHKey).Methods(http.MethodDelete)
 	adminOnly.HandleFunc("/users/{user_id}/ssh-keys", al.handleGetUserSSHKeys).Methods(http.MethodGet)
-	adminOnly.HandleFunc("/users/{user_id}/ssh-keys"+one, al.handleDeleteUserSSHKey).Methods(http.MethodDelete)
+	adminOnly.HandleFunc("/users/{user_id}/ssh-keys"+one, al.wrapOperatorActing(al.handleDeleteUserSSHKey)).Methods(http.MethodDelete)
 }
 
 // loginSession returns the login session that req was authenticated with, nil when it was with a password or an API

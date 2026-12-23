@@ -2,8 +2,9 @@
 // system organization) gains access to the organization's data or devices: an operator's membership (joining it, or
 // accepting an invitation), more groups on it, a member who becomes an operator, any membership or invitation the
 // operator API makes (for any login), a device an operator moves out of the organization or into it, an operator's
-// download of the organization's export, and a member the operator API removes (told to that member as well, and
-// counted so that removing every administrator first doesn't leave nobody to tell).
+// download of the organization's export, a member the operator API removes (told to that member as well, and
+// counted so that removing every administrator first doesn't leave nobody to tell), and an operator's change of how
+// another member signs in (told to that member as well, a renamed administrator at the old address for 30 days).
 //
 // The database writes a Notice in the transaction that makes the change (Postgres migration 2330), so no code path
 // skips it and an operator who removes themselves again doesn't undo it. A Worker on each API node sends the notices:
@@ -41,6 +42,20 @@ const (
 	KindRemoved = "removed"
 	// KindExported: an operator downloaded the organization's export.
 	KindExported = "exported"
+	// KindAccount: an operator changed how a member signs in (Notice.Changes).
+	KindAccount = "account"
+)
+
+// Changes of a KindAccount Notice.
+const (
+	ChangeLogin               = "login"
+	ChangePassword            = "password"
+	ChangeSecondFactor        = "second_factor"
+	ChangeSecondFactorAddress = "second_factor_address"
+	ChangeSignInMethod        = "sign_in_method"
+	ChangeIdentity            = "identity"
+	ChangeToken               = "token"
+	ChangeSSHKey              = "ssh_key"
 )
 
 // States of a Notice.
@@ -89,7 +104,8 @@ type Notice struct {
 	Organization     string
 	OrganizationName string
 	// Operator is the login that gained access (an operator, or a login the operator API added or invited); for
-	// KindMoved, KindMovedIn and KindExported the operator; KindRemoved the member removed.
+	// KindMoved, KindMovedIn and KindExported the operator; KindRemoved the member removed; KindAccount the member
+	// whose sign-in changed (their login after a rename).
 	Operator string
 	Kind     string
 	// Groups are the groups the membership gained (KindJoined, KindAdded, KindInvited, KindGroups), has
@@ -104,6 +120,11 @@ type Notice struct {
 	// invitation.
 	Actor  string
 	Reason string
+	// Changes (KindAccount) are what changed, never a secret; OldLogin is the login before a rename.
+	Changes  []string
+	OldLogin string
+	// TxID is the transaction that made the notice: the notices of one transaction go out in one email.
+	TxID int64
 	// KindMoved, KindMovedIn: the device; KindMoved: the organization it went to.
 	DeviceID, DeviceName, Target, TargetName string
 	// Recipients are the logins of the organization's administrators when the change was made, apart from the
@@ -151,6 +172,10 @@ type Store interface {
 	// before before that nobody tried yet, and returns n and those, oldest first; none when n isn't so claimed any
 	// more.
 	Summarize(ctx context.Context, n Notice, before time.Time) ([]Notice, error)
+	// Gather makes the claimed untried pending notice n the one email of those of others (notices of its
+	// transaction, as claimed) that are still untried and pending, and returns n and those, oldest first: only n when
+	// none is left, none when n isn't so claimed any more.
+	Gather(ctx context.Context, n Notice, others []Notice) ([]Notice, error)
 }
 
 // Answer is what the operator API (and rportd org add-admin) tells the operator about the notice its change made.

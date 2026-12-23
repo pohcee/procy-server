@@ -237,9 +237,17 @@ on. **Whenever an operator gains access to your organization's data or devices, 
   administrator left with an email login, the emails go to the administrators an operator removed or demoted in the
   last 30 days;
 - when an operator who is a member adds, invites or changes members on the website or with your organization's API
-  tokens, as with the operator tools. An operator leaving your organization isn't emailed about.
+  tokens, as with the operator tools. An operator leaving your organization isn't emailed about;
+- when an operator who is a member changes how one of your members signs in: renames their login, sets a new
+  password, second factor or sign-in method, removes their second factor, unlinks their Google or Microsoft sign-in,
+  makes or revokes a service account's API token, or deletes their SSH key. That member gets the email too (a renamed
+  one at the old and the new address), which says what changed but never the password, token or key. For 30 days
+  after an operator renames an administrator, the emails also go to the address they had before.
 
-Every administrator the organization had before, apart from the person added, gets an email: who, when, with which
+A change of what a group may do isn't emailed, also when an operator makes it; it is in the audit log.
+
+Every administrator the organization had before, apart from the person added, gets an email (one for all the
+notices of one change): who, when, with which
 groups (or which device went where), the reason the operator gave, what that lets them see, and where to review and
 remove members. The organization's audit log records it (`organization.operator_access`, or `client.move` for a move),
 and **Settings → Users** marks members as **Platform operator** or **Added by an operator** (it says

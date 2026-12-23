@@ -619,3 +619,104 @@ func TestAnOperatorTakingAdministratorsAwayIsNoticed(t *testing.T) {
 		}
 	}
 }
+
+type accountRow struct {
+	Username   string `db:"username"`
+	Changes    string `db:"changes"`
+	OldLogin   string `db:"old_login"`
+	Recipients string `db:"recipients"`
+}
+
+func (e *env) accountNotices(t *testing.T) []accountRow {
+	t.Helper()
+	var rows []accountRow
+	require.NoError(t, e.super.Select(&rows, `SELECT username, array_to_string(changes, ',') AS changes, old_login,
+		array_to_string(recipients, ',') AS recipients FROM operator_access_notices WHERE kind = 'account' ORDER BY id`))
+	return rows
+}
+
+// M2: an operator's change of how another member signs in is told to the member and the administrators, with what
+// changed and nothing secret; an ordinary administrator's, and the operator's own, tell nobody.
+func TestAnOperatorChangingASignInIsNoticed(t *testing.T) {
+	e := newEnv(t)
+	e.join(byOperator(""), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)
+	before := len(e.notices(t))
+	acme := tenant.WithID(context.Background(), "acme")
+	opInAcme := tenant.WithID(byOperator(""), "acme")
+
+	// an administrator's changes
+	require.NoError(t, e.users.Update(acme, &users.User{Password: "$2a$hash-by-alice", TotP: "SECRETA"}, "dave@example.com"))
+	require.NoError(t, e.users.Update(acme, &users.User{Username: "dave2@example.com"}, "dave@example.com"))
+	require.NoError(t, e.users.Update(acme, &users.User{Username: "dave@example.com"}, "dave2@example.com"))
+	// the operator's own
+	require.NoError(t, e.users.Update(opInAcme, &users.User{TwoFASendTo: "+100"}, "op@example.com"))
+	assert.Len(t, e.notices(t), before, "nothing to tell")
+
+	// the operator's: a second factor and where its codes go, in one transaction
+	require.NoError(t, e.users.Update(opInAcme, &users.User{TotP: "SECRETB", TwoFASendTo: "+200"}, "dave@example.com"))
+	ns := e.accountNotices(t)
+	require.Len(t, ns, 1)
+	assert.Equal(t, accountRow{Username: "dave@example.com", Changes: "second_factor,second_factor_address",
+		Recipients: "alice@example.com,carol@example.com,dave@example.com"}, ns[0])
+	var raw string
+	require.NoError(t, e.super.Get(&raw, "SELECT row_to_json(n)::text FROM operator_access_notices n WHERE kind = 'account'"))
+	assert.NotContains(t, raw, "SECRETB")
+	assert.NotContains(t, raw, "+200")
+
+	// the sign-in method
+	require.NoError(t, postgres.InTenant(opInAcme, e.app, func(tx *sqlx.Tx) error {
+		_, err := tx.Exec("UPDATE users SET sign_in = 'password' WHERE tenant_id = 'acme' AND username = 'dave@example.com'")
+		return err
+	}))
+	ns = e.accountNotices(t)
+	require.Len(t, ns, 2)
+	assert.Equal(t, "sign_in_method", ns[1].Changes)
+
+	// renamed twice and given a password in one transaction: one notice, from the first login
+	require.NoError(t, postgres.InTenant(opInAcme, e.app, func(tx *sqlx.Tx) error {
+		for _, q := range []string{
+			"UPDATE users SET username = 'd2@example.com' WHERE tenant_id = 'acme' AND username = 'dave@example.com'",
+			"UPDATE users SET username = 'd3@example.com' WHERE tenant_id = 'acme' AND username = 'd2@example.com'",
+			"SELECT rport_set_account('d3@example.com', 'x', NULL, NULL, NULL)",
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	ns = e.accountNotices(t)
+	require.Len(t, ns, 3)
+	assert.Equal(t, accountRow{Username: "d3@example.com", Changes: "login,password", OldLogin: "dave@example.com",
+		Recipients: "alice@example.com,carol@example.com,dave@example.com,d2@example.com,d3@example.com"}, ns[2])
+}
+
+// L1: the notices of one transaction are claimed together and gathered into one email to all their recipients.
+func TestStoreGathersATransactionsNotices(t *testing.T) {
+	e := newEnv(t)
+	e.add(t, "acme", "t1@example.net", "Team")
+	e.add(t, "acme", "t2@example.net", "Team")
+	e.add(t, "acme", "t3@example.net", "Team")
+	require.NoError(t, e.users.DeleteGroup(tenant.WithID(byOperator(""), "acme"), "Team"))
+	s := Store{DB: e.app}
+	claimed, err := s.Claim(context.Background(), 1, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, claimed, 3, "the transaction's other notices with the first")
+	assert.Equal(t, claimed[0].TxID, claimed[2].TxID)
+	got, err := s.Gather(context.Background(), claimed[0], claimed[1:])
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	assert.True(t, got[0].Summary)
+	assert.Equal(t, []string{"alice@example.com", "carol@example.com"}, got[0].SummaryTo)
+	for _, n := range got[1:] {
+		assert.Equal(t, operatoraccess.StateSummarized, n.State)
+	}
+	// claimed again by an out-of-date claim: nothing
+	again, err := s.Gather(context.Background(), claimed[0], claimed[1:])
+	require.NoError(t, err)
+	assert.Empty(t, again)
+	// a retry of the email sends the same
+	sum, err := s.Summarize(context.Background(), got[0], time.Now())
+	require.NoError(t, err)
+	assert.Len(t, sum, 3)
+}
