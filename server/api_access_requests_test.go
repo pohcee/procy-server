@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	clientsmigration "github.com/pohcee/procy-server/db/migration/clients"
+	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -27,6 +30,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -101,8 +105,8 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		`CREATE TABLE "group_details" ("name" TEXT, "permissions" TEXT)`,
 		`INSERT INTO "users" VALUES ('root','root',false), ('vendor','vendor',false), ('approver','approver',false)`,
 		`INSERT INTO "groups" VALUES ('root','` + users.Administrators + `'), ('vendor','vendors'), ('approver','vendors'), ('approver','site-approvers')`,
-		`INSERT INTO "group_details" VALUES ('vendors','{"commands":true,"scheduler":true,"tunnels":true}'), ('site-approvers','{}'),
-			('` + users.Administrators + `','{"commands":true,"scheduler":true,"tunnels":true}')`,
+		`INSERT INTO "group_details" VALUES ('vendors','{"commands":true,"scheduler":true,"tunnels":true,"vault":true}'), ('site-approvers','{}'),
+			('` + users.Administrators + `','{"commands":true,"scheduler":true,"tunnels":true,"vault":true}')`,
 	} {
 		_, err := udb.Exec(q)
 		require.NoError(t, err, q)
@@ -375,4 +379,63 @@ func TestAttributesCantLeaveApprovalGroup(t *testing.T) {
 
 	w = f.do(t, "root", http.MethodPut, "/clients/c2/attributes", `{"tags":["line-1"]}`)
 	assert.NotEqual(t, http.StatusForbidden, w.Code, "administrators may: %s", w.Body.String())
+}
+
+// Values kept in the vault for a device that needs approval are the device's: someone who isn't an administrator
+// needs an approval of the whole device to see or change them.
+func TestVaultValuesOfGatedDevices(t *testing.T) {
+	f := newAccessFixture(t)
+	factory := vault.NewStatefulDbProviderFactory(func() (vault.DbProvider, error) {
+		vdb, err := sqlite.New(filepath.Join(t.TempDir(), "vault.db"), vaultsmigration.FS, sqlite.DataSourceOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return vault.NewSqliteProvider(vdb, testLog), nil
+	}, &vault.NotInitDbProvider{})
+	f.al.vaultManager = vault.NewManagerWithKeyProvider(factory, &vault.Aes256PassManager{}, staticVaultKeys{}, testLog)
+	t.Cleanup(func() { _ = f.al.vaultManager.Close() })
+	root, err := f.users.GetByUsername(f.ctx, "root")
+	require.NoError(t, err)
+	store := func(clientID string) string {
+		id, err := f.al.vaultManager.Store(f.ctx, 0, &vault.InputValue{ClientID: clientID, Key: "k-" + clientID, Value: "v", Type: vault.SecretType}, root)
+		require.NoError(t, err)
+		return strconv.FormatInt(id.ID, 10)
+	}
+	c1, c2, shared := store("c1"), store("c2"), store("")
+
+	list := func(user string) string {
+		w := f.do(t, user, http.MethodGet, "/vault", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	assert.Contains(t, list("vendor"), `"client_id":"c1"`, "off: as before")
+	f.turnOn(t)
+
+	body := list("vendor")
+	assert.NotContains(t, body, `"client_id":"c1"`)
+	assert.Contains(t, body, `"client_id":"c2"`)
+	assert.Contains(t, list("root"), `"client_id":"c1"`)
+	for _, id := range []string{c2, shared} {
+		assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/vault/"+id, "").Code, id)
+	}
+	w := f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, accessrequests.ErrCodeRequired, accessErrCode(t, w))
+	w = f.do(t, "vendor", http.MethodPut, "/vault/"+c1, `{"client_id":"c2","key":"k","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "not by moving it to another device: %s", w.Body.String())
+	w = f.do(t, "vendor", http.MethodPut, "/vault/"+c2, `{"client_id":"c1","key":"k","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, "nor onto the device: %s", w.Body.String())
+	w = f.do(t, "vendor", http.MethodPost, "/vault", `{"client_id":"c1","key":"k2","value":"x","type":"secret"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	w = f.do(t, "vendor", http.MethodDelete, "/vault/"+c1, "")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, "/vault/"+c1, "").Code)
+
+	// a service only isn't enough
+	svc := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":3389}}`)
+	f.approve(t, svc)
+	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "").Code)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"y","minutes":30}`))
+	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/vault/"+c1, "").Code)
+	assert.Contains(t, list("vendor"), `"client_id":"c1"`)
 }

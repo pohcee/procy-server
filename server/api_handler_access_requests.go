@@ -24,6 +24,7 @@ import (
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/routes"
+	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/refs"
 )
@@ -530,4 +531,86 @@ func (al *APIListener) handleEndAccessRequest(w http.ResponseWriter, req *http.R
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// vaultDevice returns the device a vault value is kept for, or one with just its ID when it's gone: client groups
+// that match on the ID still hold it.
+func (al *APIListener) vaultDevice(ctx context.Context, clientID string) (*clientdata.Client, error) {
+	client, err := al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		client = &clientdata.Client{ID: clientID}
+	}
+	return client, nil
+}
+
+// vaultDeviceAllowed refuses a value kept in the vault for a device that needs an approved access request to someone
+// who isn't an administrator without an approval of the whole device: the values are the device's (its passwords).
+func (al *APIListener) vaultDeviceAllowed(ctx context.Context, user *users.User, clientID string) error {
+	if al.accessRequests == nil || clientID == "" || user.IsAdmin() {
+		return nil
+	}
+	client, err := al.vaultDevice(ctx, clientID)
+	if err != nil {
+		return err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	if err != nil {
+		return err
+	}
+	if refused[clientID] {
+		return accessrequests.Refusal(fmt.Sprintf("The device %s needs an approved access request of the whole device for its values in the vault.", client.GetName()))
+	}
+	return nil
+}
+
+// vaultValuesAllowed leaves out of items the values of devices vaultDeviceAllowed refuses.
+func (al *APIListener) vaultValuesAllowed(ctx context.Context, items []vault.ValueKey) ([]vault.ValueKey, error) {
+	if al.accessRequests == nil {
+		return items, nil
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if user.IsAdmin() {
+		return items, nil
+	}
+	var list []*clientdata.Client
+	seen := map[string]bool{}
+	for _, it := range items {
+		if it.ClientID == "" || seen[it.ClientID] {
+			continue
+		}
+		seen[it.ClientID] = true
+		c, err := al.vaultDevice(ctx, it.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	if len(list) == 0 {
+		return items, nil
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, list, groups)
+	if err != nil {
+		return nil, err
+	}
+	out := items[:0]
+	for _, it := range items {
+		if !refused[it.ClientID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
 }

@@ -275,6 +275,46 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 	return until, nil
 }
 
+// Refused returns the IDs of the devices of list that user can't use as a whole now: those that need an approval
+// they don't have, and, when the policies can't be read (PolicyReader), those that may. It records no use. For lists,
+// such as the vault's values of devices; it reads the policies and the approvals once.
+func (s *Manager) Refused(ctx context.Context, user clients.User, list []*clientdata.Client, groups []*cgroups.ClientGroup) (map[string]bool, error) {
+	out := map[string]bool{}
+	if user.IsAdmin() {
+		return out, nil
+	}
+	policies, perr := s.policies(ctx)
+	if perr == nil && len(policies) == 0 {
+		return out, nil
+	}
+	var (
+		grants []Grant
+		loaded bool
+	)
+	for _, client := range list {
+		req, err := needing(policies, perr, client, groups)
+		if err != nil {
+			out[client.GetID()] = true
+			continue
+		}
+		if len(req) == 0 {
+			continue
+		}
+		if !loaded {
+			if username := usernameOf(user); username != "" {
+				if grants, err = s.o.Store.Running(ctx, username, ""); err != nil {
+					return nil, err
+				}
+			}
+			loaded = true
+		}
+		if _, ok := best(grants, client.GetID(), nil); !ok {
+			out[client.GetID()] = true
+		}
+	}
+	return out, nil
+}
+
 // firstUse records the first use of g in the audit log.
 func (s *Manager) firstUse(ctx context.Context, g Grant) {
 	if g.FirstUsedAt != nil {
