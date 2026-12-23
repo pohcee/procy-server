@@ -42,17 +42,21 @@ connects, before it opens a public port and every minute, so a device that enter
 of those checks is held too.
 
 The device's credential (its client authentication ID) holds too. Someone with root on a held device could start the
-client under a new client ID with the same credentials, as a device that matches nothing. A client ID that signs in with
-the credential of a device held in a group, first seen after that device became a member, is held in the group as well,
-from its first check, and can be released like the others. This only works when each device has a credential of its own:
-when a credential was already used by other devices that aren't held, Procy can't tell the devices apart and doesn't hold
-every new device of that credential. Give each device in a group that needs approval its own credential (see
-[client authentication](/docs/self-hosting/client-authentication/)); the client group editor reminds you when you turn
-approval on.
+client under a new client ID with the same credentials, as a device that matches nothing, and a device reinstalled under
+a new client ID signs in the same way. A device added later with the credential of a device in this group is held until
+an administrator releases it: every client ID that first signs in with that credential after the device became a
+member, from its first check. A credential that other devices already used when the device joined holds nobody: Procy
+can't tell those devices apart. Give each device in a group that needs approval its own credential. **Add device** on
+the website does that: it makes a new credential for each device. A credential is shared when you install with an
+existing one (**Install** on a credential in Client access), use the single `auth =` of the server configuration (see
+[client authentication](/docs/self-hosting/client-authentication/)), or install many devices from a script with one
+credential. The client group editor reminds you when you turn approval on. Several devices held through one credential
+can be released together in the client group editor.
 
 Every minute the server looks for devices that no longer match a group they're held in, or that are held by a credential.
 It records each one in the audit log (`client.access_request` `hold`, at most 10 entries a day per device and group, for a
-device that keeps flipping) and emails the administrators about it, at most once a day per device and group. Administrators see such devices in
+device that keeps flipping) and emails the administrators about it: one email per check listing the devices, and each
+device and group at most once a day. Administrators see such devices in
 the client group editor and on the device page ("no longer matches the group, still needs approval"), with **Release**:
 after that the device needs approval under the group only while it matches it. Releasing is recorded as `release`. A
 device that matches the group again needs no release.

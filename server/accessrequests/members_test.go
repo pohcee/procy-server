@@ -242,5 +242,13 @@ func TestMailHeld(t *testing.T) {
 	assert.Contains(t, body, "- Printer, client group site")
 	assert.Contains(t, body, "- gone, client group site", "a device without a name by its ID")
 	assert.NotContains(t, body, "c2", "already mailed today")
+
+	// several held through one credential in a sweep: one mail lists them
+	h.mail.sent = nil
+	h.m.MailHeld(ctxA, []ar.HeldChange{{Member: ar.Member{GroupID: "site", ClientID: "n1", ViaAuth: true}, Mail: true},
+		{Member: ar.Member{GroupID: "site", ClientID: "n2", ViaAuth: true}, Mail: true}}, nil)
+	require.Len(t, h.mail.sent, 1)
+	assert.Contains(t, h.mail.sent[0].body, "- n1, client group site")
+	assert.Contains(t, h.mail.sent[0].body, "- n2, client group site")
 	assert.NotContains(t, h.mail.sent[0].subject, "\n")
 }

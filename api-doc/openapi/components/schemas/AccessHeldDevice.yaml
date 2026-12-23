@@ -24,3 +24,6 @@ properties:
     description: |-
       Held because it signs in with the credential (client authentication ID) of a device held in the group: a client
       ID first seen after that device became a member.
+  client_auth_id:
+    type: string
+    description: The credential (client authentication ID) the device signed in with when it was held.
