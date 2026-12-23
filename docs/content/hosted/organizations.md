@@ -195,7 +195,8 @@ The device's access rules (the user groups allowed to reach it) are cleared, bec
 organization's groups. Set them again in the target. Device groups in the old organization no longer include it.
 Its saved [credentials](/docs/remote-access/terminal/#credentials) and remembered SSH host keys are deleted. Add the
 credentials again in the target.
-Both organizations' audit logs record the move.
+Both organizations' audit logs record the move. When a platform operator moves the device, the entry in the
+organization it goes to doesn't say which organization it came from.
 
 The move is refused when:
 

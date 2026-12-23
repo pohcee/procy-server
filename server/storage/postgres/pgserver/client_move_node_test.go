@@ -345,7 +345,11 @@ func TestNodeOperatorMoveClient(t *testing.T) {
 		rows := moveAudits(t, d, tid)
 		require.Len(t, rows, 1, tid)
 		assert.Equal(t, "op", rows[0].Username)
-		assert.JSONEq(t, `{"from": "a", "to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`, rows[0].Request)
+		want := `{"from": "a", "to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`
+		if tid == "x" { // the target isn't told which organization it came from
+			want = `{"to": "x", "client_auth_id": "mv01-auth", "stored_tunnels": 0}`
+		}
+		assert.JSONEq(t, want, rows[0].Request, tid)
 	}
 }
 
