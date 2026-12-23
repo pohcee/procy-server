@@ -483,10 +483,10 @@ func TestMoveAndDoorMembers(t *testing.T) {
 		VALUES ('a', 'g1', 'mv12', 'entry', 1), ('a', 'g1', 'mv14', 'exit', 1)`)
 
 	for _, member := range []string{"mv12", "mv14"} {
-		_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: member, From: "a", To: "b", Operator: true})
+		_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: member, From: "a", To: "b", Operator: true, By: chserver.MoveActor{Username: "op"}})
 		assert.ErrorIs(t, err, chserver.ErrMoveHasDoors, member)
 	}
-	_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: "mv15", From: "a", To: "b", Operator: true})
+	_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: "mv15", From: "a", To: "b", Operator: true, By: chserver.MoveActor{Username: "op"}})
 	require.NoError(t, err)
 	var entry, exit string
 	var members int
