@@ -119,6 +119,11 @@ type Service struct {
 	limits  map[doorKey]*rateLimiter
 	replies map[clientKey]map[string]sharedoors.Status // the last put_doors reply of each entry client
 	entries map[doorKey]map[string]struct{}            // the entry clients each door was last synced to
+	retries map[retryKey]*retry                        // the LAN connections whose attempts may come again
+	offline map[clientKey]time.Time                    // the exits found offline, and when
+	// retryKeep is how long the attempts of a LAN connection are taken as one after the last; offlineFor how long an
+	// exit found offline is answered as offline without looking again
+	retryKeep, offlineFor time.Duration
 	synced  map[clientKey]struct{}                     // the entry clients the timer syncs
 	names   map[clientKey]clientNameRead               // what ServiceOptions.StoredName answered
 	unknown map[clientKey]*rateLimiter                 // the doors a client asked for that aren't its own
@@ -226,6 +231,11 @@ func NewService(o ServiceOptions) (*Service, error) {
 		limits:  map[doorKey]*rateLimiter{},
 		replies: map[clientKey]map[string]sharedoors.Status{},
 		entries: map[doorKey]map[string]struct{}{},
+		retries: map[retryKey]*retry{},
+		offline: map[clientKey]time.Time{},
+
+		retryKeep:  o.Limits.SetupTimeout + 5*time.Second,
+		offlineFor: time.Second,
 		synced:  map[clientKey]struct{}{},
 		locks:   map[clientKey]*clientLock{},
 
@@ -432,6 +442,12 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	door := d.Via(entry.GetID(), exitID)
 	d = &door
 	act := s.activity(ctx, tid, d)
+	// the attempts of one LAN connection (an entry that does failover): the first counts against the rate, and the
+	// connection is recorded once, by its last attempt
+	var rt *retry
+	if req.V >= sharedoors.VersionFailover && req.ConnID != "" && len(req.ConnID) <= sharedoors.MaxConnID {
+		rt = s.attempt(retryKey{tid, d.ID, entry.GetID(), req.ConnID})
+	}
 	ip := net.IP(source.AsSlice())
 	dk := doorKey{tid, d.ID}
 	if !sourceAllowed(d.Sources, source) {
@@ -454,7 +470,10 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	ended := make(chan struct{})
 	var endOnce sync.Once
 	c.end = func() { endOnce.Do(func() { close(ended) }) }
-	if code := s.reserve(dk, c); code != "" {
+	if code := s.reserve(dk, c, rt == nil || rt.first); code != "" {
+		if rt != nil && rt.first { // not counted: the next attempt is a first one again
+			s.forgetRetry(rt)
+		}
 		act.Deny(ip, "door limit: "+code)
 		_ = ch.Reject(ssh.ResourceShortage, CodeLimit)
 		return
@@ -467,6 +486,9 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 	}
 
 	key := newConnectionID()
+	if rt != nil {
+		key = rt.key
+	}
 	setup, cancel := context.WithTimeout(ctx, s.opts.Limits.SetupTimeout)
 	defer cancel()
 	go func() { // a change that ends the connection during the setup ends the setup
@@ -476,15 +498,13 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		case <-setup.Done():
 		}
 	}()
-	opening, opened := context.WithTimeout(setup, ExitOpenTimeout)
-	exit, err := s.opts.Opener.OpenExit(opening, *d, source, sharedoors.ExitOpen{
+	exit, err := s.openExit(setup, tid, *d, source, sharedoors.ExitOpen{
 		V: sharedoors.Version, DoorID: d.ID, EntryName: entry.GetName(), ConnectionID: key,
 	})
-	opened()
 	if err != nil {
 		code := exitCode(err)
 		s.log.Debugf("tunnel between devices %s: the exit client %s: %v", d.ID, d.ExitClientID, err)
-		act.OpenKey(ip, req.SourcePort, key).Fail(code)
+		s.failed(rt, act, ip, req.SourcePort, key, code)
 		_ = ch.Reject(ssh.ConnectionFailed, code)
 		return
 	}
@@ -494,7 +514,10 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		s.log.Debugf("tunnel between devices %s: accepting the entry's channel failed: %v", d.ID, err)
 		return
 	}
-	rec := act.OpenKey(ip, req.SourcePort, key)
+	var rec *tunnelactivity.Conn
+	if rt == nil {
+		rec = act.OpenKey(ip, req.SourcePort, key)
+	}
 	res := newEntryResult()
 	go res.serve(reqs)
 
@@ -522,8 +545,16 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		r.close()
 		<-relayDone
 		bytes.Close()
-		rec.Fail(code)
+		if rt == nil {
+			rec.Fail(code)
+		} else {
+			s.failed(rt, act, ip, req.SourcePort, key, code)
+		}
 		return
+	}
+	if rt != nil {
+		s.forgetRetry(rt)
+		rec = act.OpenKey(ip, req.SourcePort, key)
 	}
 	select {
 	case <-relayDone:
@@ -592,14 +623,16 @@ func (s *ServiceOptions) transferAllow(tid tenant.ID) error {
 }
 
 // reserve takes a slot of the door for c: "" or what limits it.
-func (s *Service) reserve(dk doorKey, c *doorConn) string {
+func (s *Service) reserve(dk doorKey, c *doorConn, counted bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.open[dk]) >= s.opts.Limits.MaxConnections {
 		return "max_connections"
 	}
-	if code := s.allowNewLocked(dk); code != "" {
-		return code
+	if counted { // not another attempt of a LAN connection whose first one was counted
+		if code := s.allowNewLocked(dk); code != "" {
+			return code
+		}
 	}
 	if s.open[dk] == nil {
 		s.open[dk] = map[*doorConn]struct{}{}

@@ -1,7 +1,11 @@
 package doors
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/tunnelactivity"
 	chshare "github.com/pohcee/procy-server/share"
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 )
@@ -176,4 +181,75 @@ func TestGroupStatus(t *testing.T) {
 	}
 	// the devices reported no [doors]: nothing goes through
 	assert.Equal(t, StatusEntryNotConfigured, got.Status)
+}
+
+// countingOpener counts the opens that reach the opener (in a cluster, each costs a lookup of the exit's node).
+type countingOpener struct {
+	ExitOpener
+	n atomic.Int32
+}
+
+func (o *countingOpener) OpenExit(ctx context.Context, d Door, source netip.Addr, req sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+	o.n.Add(1)
+	return o.ExitOpener.OpenExit(ctx, d, source, req)
+}
+
+// The attempts of one LAN connection (the same conn_id) count once against the door's rate, make one row of activity,
+// and an exit that is offline is looked up at most once a second, however many attempts ask for it (#41 M1).
+func TestRetriesOfOneConnection(t *testing.T) {
+	var opener *countingOpener
+	h := newHarness(t, func(o *ServiceOptions) {
+		o.Limits.NewPerSecond, o.Limits.Burst = 1, 2
+		opener = &countingOpener{ExitOpener: &LocalOpener{Clients: o.Clients}}
+		o.Opener = opener
+	})
+	h.svc.retryKeep = 300 * time.Millisecond
+	g := h.group("d1")
+	h.clients.remove(testTenant, g.exits[0].id)
+	open := func(connID string) string {
+		t.Helper()
+		data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+			SourcePort: 40000, ExitID: g.exits[0].id, ConnID: connID})
+		_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+		var refused *ssh.OpenChannelError
+		require.ErrorAs(t, err, &refused)
+		return refused.Message
+	}
+	for range 6 {
+		assert.Equal(t, CodeExitOffline, open("lan-1"))
+	}
+	assert.Equal(t, int32(1), opener.n.Load(), "the offline exit was looked up once")
+	assert.Equal(t, CodeExitOffline, open("lan-2"), "a new LAN connection takes the rest of the burst")
+	assert.Equal(t, CodeLimit, open("lan-3"))
+
+	failed := func() int {
+		n := 0
+		for _, r := range h.rowsNow() {
+			if r.Status == tunnelactivity.StatusFailed {
+				n++
+			}
+		}
+		return n
+	}
+	require.Eventually(t, func() bool { return failed() == 2 }, 3*time.Second, 50*time.Millisecond, "one row per LAN connection")
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, 2, failed())
+}
+
+// The attempts of one LAN connection stop being retries: after the setup time, or after too many.
+func TestRetriesAreBounded(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 1 })
+	g := h.group("d1")
+	h.clients.remove(testTenant, g.exits[0].id)
+	h.svc.offlineFor = 0
+	codes := map[string]int{}
+	for range maxRetries + 2 {
+		data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+			SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+		_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+		var refused *ssh.OpenChannelError
+		require.ErrorAs(t, err, &refused)
+		codes[refused.Message]++
+	}
+	assert.Equal(t, map[string]int{CodeExitOffline: maxRetries, CodeLimit: 2}, codes)
 }

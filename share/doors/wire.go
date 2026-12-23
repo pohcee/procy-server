@@ -40,7 +40,13 @@ type EntryOpen struct {
 	// ExitID (VersionFailover) is the exit device this attempt asks for, one of the Definition's Exits. The entry pins
 	// that exit's key from its own config: another device can't complete the session.
 	ExitID string `json:"exit_id,omitempty"`
+	// ConnID (VersionFailover) names the LAN connection: the same for every attempt of one, at most 64 characters. The
+	// server counts its attempts once against the door's rate and records them as one connection.
+	ConnID string `json:"conn_id,omitempty"`
 }
+
+// MaxConnID is the longest EntryOpen.ConnID.
+const MaxConnID = 64
 
 // ExitOpen is the data of a ChannelExit channel, for the exit's log only; it never names an address.
 type ExitOpen struct {

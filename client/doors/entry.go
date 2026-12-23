@@ -2,6 +2,8 @@ package doors
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -80,11 +82,12 @@ type activeDoor struct {
 	exits   []candidate // in the server's order; at least one
 }
 
-// exitHealth is what the entry learned of one exit of a door: it failed `fails` times in a row and is tried after
-// the others until `until`.
+// exitHealth is what the entry learned of one exit of a door: it failed `fails` times in a row, the first at `since`
+// and the last at `last`, and is tried after the others until `until`.
 type exitHealth struct {
-	fails int
-	until time.Time
+	fails       int
+	since, last time.Time
+	until       time.Time
 }
 
 // listener is one door's address on the entry. It belongs to the current connection to the server; while that is
@@ -110,6 +113,7 @@ type listener struct {
 
 // entryConn is one LAN connection through a door.
 type entryConn struct {
+	id   string // EntryOpen.ConnID: the same for all its attempts
 	lan  net.Conn
 	src  netip.Addr
 	done chan struct{} // closed by end
@@ -334,7 +338,7 @@ func (l *listener) handle(lan net.Conn) {
 		return
 	}
 	src := ap.Addr().Unmap().WithZone("")
-	ec := &entryConn{lan: lan, src: src, done: make(chan struct{})}
+	ec := &entryConn{id: newConnID(), lan: lan, src: src, done: make(chan struct{})}
 	l.mu.Lock()
 	door := l.door
 	switch {
@@ -420,6 +424,7 @@ func (l *listener) connect(ctx context.Context, ec *entryConn, src netip.Addr, p
 			if len(door.exits) > 1 {
 				budget = min(budget, l.m.t.attempt)
 			}
+			started := l.m.now()
 			l.waiting(x, ec, true)
 			inner, code := l.attempt(ctx, conn, failover, door, x, ec, src, port, budget)
 			l.waiting(x, ec, false)
@@ -434,11 +439,13 @@ func (l *listener) connect(ctx context.Context, ec *entryConn, src netip.Addr, p
 			if code == codeEnded || ctx.Err() != nil {
 				return nil, candidate{}, false
 			}
-			l.failed(x, code)
+			l.failed(x, code, started)
 			if !doors.Retryable(code) {
 				return nil, candidate{}, false
 			}
-			again = again || passing(code)
+			// tried again only while the outage is young: an exit down for longer than the reconnect grace gets one
+			// try per connection, as before failover
+			again = again || (passing(code) && l.young(x))
 		}
 		if !again {
 			return nil, candidate{}, false
@@ -452,6 +459,13 @@ func (l *listener) connect(ctx context.Context, ec *entryConn, src netip.Addr, p
 		}
 		wait = min(2*wait, l.m.t.roundMax)
 	}
+}
+
+// newConnID is a random EntryOpen.ConnID.
+func newConnID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func deadline(ctx context.Context) time.Time {
@@ -507,29 +521,42 @@ func (l *listener) waiting(x candidate, ec *entryConn, on bool) {
 	}
 }
 
-// failed lets x cool down after a failure that is its own (not the door's).
-func (l *listener) failed(x candidate, code string) {
+// failed lets x cool down after a failure that is its own (not the door's), of an attempt that started at started.
+// Attempts that were under way when an earlier failure was noted count with it, once.
+func (l *listener) failed(x candidate, code string, started time.Time) {
 	if !doors.Retryable(code) {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := l.m.now()
 	h := l.health[x.key]
 	if h == nil {
-		h = &exitHealth{}
+		h = &exitHealth{since: now}
 		l.health[x.key] = h
+	} else if started.Before(h.last) {
+		return
 	}
+	h.last = now
 	h.fails++
 	cool := l.m.t.coolFirst
 	for i := 1; i < h.fails && cool < l.m.t.coolMax; i++ {
 		cool *= 2
 	}
 	cool = min(cool, l.m.t.coolMax)
-	h.until = l.m.now().Add(cool)
+	h.until = now.Add(cool)
 	if len(l.door.exits) > 1 {
 		l.m.log.Infof("Tunnel between devices %s: the exit %s failed (%s); the other exits are tried first for %s",
 			l.door.ID, x.label(), code, cool)
 	}
+}
+
+// young reports whether x is working, or failing for less than the reconnect grace.
+func (l *listener) young(x candidate) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := l.health[x.key]
+	return h == nil || l.m.now().Sub(h.since) < l.m.grace
 }
 
 func (l *listener) succeeded(x candidate) {
@@ -551,7 +578,7 @@ func (l *listener) attempt(ctx context.Context, conn Conn, failover bool, door a
 	defer cancel()
 	open := doors.EntryOpen{V: doors.Version, DoorID: door.ID, SourceIP: src.String(), SourcePort: port}
 	if failover && x.id != "" {
-		open.V, open.ExitID = doors.VersionFailover, x.id
+		open.V, open.ExitID, open.ConnID = doors.VersionFailover, x.id, ec.id
 	}
 	data, _ := json.Marshal(open)
 	ch, code := openWithin(ctx, conn, data)

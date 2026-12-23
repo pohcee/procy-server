@@ -354,6 +354,63 @@ func TestRetryRoundsWhileExitReconnects(t *testing.T) {
 	assert.Less(t, time.Since(t0), 2*time.Second)
 }
 
+// The attempts of one LAN connection share a conn_id; another connection has another.
+func TestAttemptsShareTheConnID(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.start(t, e.conn, doors.VersionFailover)
+	e.a.offline.Store(true)
+	assert.Equal(t, []byte("one"), lanEcho(t, e.listen, []byte("one")))
+	assert.Equal(t, []byte("two"), lanEcho(t, e.listen, []byte("two")))
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	require.Len(t, e.conn.opened, 3) // A, B; then B (A cools down)
+	assert.NotEmpty(t, e.conn.opened[0].ConnID)
+	assert.LessOrEqual(t, len(e.conn.opened[0].ConnID), doors.MaxConnID)
+	assert.Equal(t, e.conn.opened[0].ConnID, e.conn.opened[1].ConnID)
+	assert.NotEqual(t, e.conn.opened[0].ConnID, e.conn.opened[2].ConnID)
+}
+
+// An outage longer than the reconnect grace isn't waited for: each connection tries each exit once and closes, as
+// before failover. With reconnect_grace = 0 that is so from the start (#41 M1).
+func TestLongOutageNotWaitedFor(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.grace = 300 * time.Millisecond
+	e.start(t, e.conn, doors.VersionFailover)
+	e.a.offline.Store(true)
+	e.b.offline.Store(true)
+	t0 := time.Now()
+	assert.True(t, lanClosed(t, e.listen))
+	assert.GreaterOrEqual(t, time.Since(t0), 250*time.Millisecond, "a young outage is waited for")
+
+	time.Sleep(100 * time.Millisecond) // now older than the grace
+	e.conn.reset()
+	t0 = time.Now()
+	assert.True(t, lanClosed(t, e.listen))
+	assert.Less(t, time.Since(t0), 150*time.Millisecond)
+	assert.Len(t, e.conn.exitIDs(), 2, "each exit once")
+
+	// a success ends the outage: the next one is young again
+	e.b.offline.Store(false)
+	assert.Equal(t, []byte("ok"), lanEcho(t, e.listen, []byte("ok")))
+	e.b.offline.Store(true)
+	e.conn.reset()
+	t0 = time.Now()
+	assert.True(t, lanClosed(t, e.listen))
+	assert.GreaterOrEqual(t, time.Since(t0), 250*time.Millisecond)
+}
+
+func TestNoGraceNoWait(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.grace = 0
+	e.start(t, e.conn, doors.VersionFailover)
+	e.a.offline.Store(true)
+	e.b.offline.Store(true)
+	t0 := time.Now()
+	assert.True(t, lanClosed(t, e.listen))
+	assert.Less(t, time.Since(t0), 150*time.Millisecond)
+	assert.Len(t, e.conn.exitIDs(), 2)
+}
+
 // Only the exits whose keys the entry's own config has are used, whatever the server lists.
 func TestOnlyConfiguredExits(t *testing.T) {
 	e := newFailoverEnv(t)
@@ -611,4 +668,29 @@ func TestSharedAddressListensBeforeItIsHere(t *testing.T) {
 			assert.Contains(t, r.Doors[0].Detail, "assign requested address")
 		}
 	}
+}
+
+// Attempts under way when an exit's failure was noted fail with it: they count once, and don't make its cooldown
+// longer (#41 L2).
+func TestFailuresInFlightCountOnce(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.start(t, e.conn, doors.VersionFailover)
+	e.m.mu.Lock()
+	l := e.m.listeners[e.listen]
+	e.m.mu.Unlock()
+	require.NotNil(t, l)
+	x := l.def().exits[0]
+	started := e.m.now()
+	time.Sleep(time.Millisecond)
+	l.failed(x, doors.RejectExitOffline, started)
+	l.failed(x, doors.RejectExitOffline, started)
+	l.failed(x, doors.RejectExitOffline, started)
+	l.mu.Lock()
+	assert.Equal(t, 1, l.health[x.key].fails)
+	l.mu.Unlock()
+	time.Sleep(time.Millisecond)
+	l.failed(x, doors.RejectExitOffline, e.m.now())
+	l.mu.Lock()
+	assert.Equal(t, 2, l.health[x.key].fails, "an attempt that began after it")
+	l.mu.Unlock()
 }
