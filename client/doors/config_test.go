@@ -35,7 +35,7 @@ func TestDoorsConfigLoads(t *testing.T) {
     exit_key = '`+keyA+`'
     sources = ['192.0.2.31', '192.0.2.0/28']
   [[doors.exit]]
-    target = '127.0.0.1:104'
+    target = '127.0.0.1:515'
     entry_keys = ['`+keyB+`', '`+keyC+`']
 `), 0o600))
 	conf, err := cli.DecodeConfig(path, nil, false)
@@ -44,7 +44,7 @@ func TestDoorsConfigLoads(t *testing.T) {
 		Enabled: true,
 		Entry: []clientconfig.DoorEntry{{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: keyA,
 			Sources: []string{"192.0.2.31", "192.0.2.0/28"}}},
-		Exit: []clientconfig.DoorExit{{Target: "127.0.0.1:104", EntryKeys: []string{keyB, keyC}}},
+		Exit: []clientconfig.DoorExit{{Target: "127.0.0.1:515", EntryKeys: []string{keyB, keyC}}},
 	}, conf.Doors)
 	assert.NoError(t, conf.Doors.Validate())
 }
@@ -52,7 +52,7 @@ func TestDoorsConfigLoads(t *testing.T) {
 // Without enabled in the file, the lines turn tunnels between devices on; enabled in the file keeps its meaning.
 func TestDoorsEnabledByTheLines(t *testing.T) {
 	entry := "[[doors.entry]]\n  listen = '192.0.2.20:11112'\n  target = '127.0.0.1:11112'\n  exit_key = '" + keyA + "'\n"
-	exit := "[[doors.exit]]\n  target = '127.0.0.1:104'\n  entry_keys = ['" + keyB + "']\n"
+	exit := "[[doors.exit]]\n  target = '127.0.0.1:515'\n  entry_keys = ['" + keyB + "']\n"
 	for name, tc := range map[string]struct {
 		conf string
 		want bool
@@ -133,9 +133,9 @@ func validDoors() clientconfig.DoorsConfig {
 		Enabled: true,
 		Entry: []clientconfig.DoorEntry{
 			{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: keyA},
-			{Listen: "[::1]:104", Target: "pacs.example:104", ExitKey: keyB, Sources: []string{"::1"}},
+			{Listen: "[::1]:515", Target: "printer.example:515", ExitKey: keyB, Sources: []string{"::1"}},
 		},
-		Exit: []clientconfig.DoorExit{{Target: "127.0.0.1:104", EntryKeys: []string{keyC}}},
+		Exit: []clientconfig.DoorExit{{Target: "127.0.0.1:515", EntryKeys: []string{keyC}}},
 	}
 }
 
@@ -144,15 +144,15 @@ func TestDoorsConfigInvalid(t *testing.T) {
 		change func(c *clientconfig.DoorsConfig)
 		want   string
 	}{
-		"bad listen":  {func(c *clientconfig.DoorsConfig) { c.Entry[1].Listen = "::1:104" }, "doors.entry[1].listen: "},
-		"name listen": {func(c *clientconfig.DoorsConfig) { c.Entry[1].Listen = "pacs.example:104" }, "doors.entry[1].listen: "},
-		"bad target":  {func(c *clientconfig.DoorsConfig) { c.Entry[1].Target = "pacs.example" }, "doors.entry[1].target: "},
+		"bad listen":  {func(c *clientconfig.DoorsConfig) { c.Entry[1].Listen = "::1:515" }, "doors.entry[1].listen: "},
+		"name listen": {func(c *clientconfig.DoorsConfig) { c.Entry[1].Listen = "printer.example:515" }, "doors.entry[1].listen: "},
+		"bad target":  {func(c *clientconfig.DoorsConfig) { c.Entry[1].Target = "printer.example" }, "doors.entry[1].target: "},
 		"bad key":     {func(c *clientconfig.DoorsConfig) { c.Entry[1].ExitKey = "SHA256:abc" }, "doors.entry[1].exit_key: "},
 		"no key":      {func(c *clientconfig.DoorsConfig) { c.Entry[0].ExitKey = "" }, "doors.entry[0].exit_key: "},
 		"bad source":  {func(c *clientconfig.DoorsConfig) { c.Entry[1].Sources = []string{"host.example"} }, "doors.entry[1].sources: "},
 		"any source": {func(c *clientconfig.DoorsConfig) { c.Entry[1].Sources = []string{"192.0.2.1", "0.0.0.0/0"} },
 			"doors.entry[1].sources: "},
-		"same listen": {func(c *clientconfig.DoorsConfig) { c.Entry[0].Listen = "[0:0:0:0:0:0:0:1]:104" },
+		"same listen": {func(c *clientconfig.DoorsConfig) { c.Entry[0].Listen = "[0:0:0:0:0:0:0:1]:515" },
 			"doors.entry[1].listen: "},
 		"no entry keys":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = nil }, "doors.exit[0].entry_keys: "},
 		"bad entry key":   {func(c *clientconfig.DoorsConfig) { c.Exit[0].EntryKeys = []string{keyA, "x"} }, "doors.exit[0].entry_keys: "},
@@ -175,7 +175,7 @@ func TestDoorsConfigValid(t *testing.T) {
 	// the same target twice, with other listen addresses and keys
 	c.Entry = append(c.Entry, clientconfig.DoorEntry{Listen: "192.0.2.21:11112", Target: "127.0.0.1:11112", ExitKey: keyC})
 	// two exit entries with one target: the keys of both may use it
-	c.Exit = append(c.Exit, clientconfig.DoorExit{Target: "[::ffff:127.0.0.1]:104", EntryKeys: []string{keyA}})
+	c.Exit = append(c.Exit, clientconfig.DoorExit{Target: "[::ffff:127.0.0.1]:515", EntryKeys: []string{keyA}})
 	assert.NoError(t, c.Validate())
 	assert.NoError(t, clientconfig.DoorsConfig{}.Validate())
 }

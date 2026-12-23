@@ -47,13 +47,13 @@ computer allows: connect out, accept connections, be managed. See
 ### Tunnels between devices
 
 The Tunnels page now has two kinds of tunnel: **To a device**, as before, and **Between devices**. A tunnel between
-devices lets programs on one site reach a service at another, for example a modality sending studies to a PACS, through
+devices lets programs on one site reach a service at another, for example terminals in a warehouse reaching their ERP server, through
 the Procy clients on both sides. Procy servers relay this traffic encrypted and don't see its contents. Nothing opens
 on the internet, and both devices' configs must agree.
 
 Tunnels between devices are on by default with client 0.34.0 or newer, as soon as a device's config has a tunnel's
 lines. See [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) and the
-[DICOM example](/docs/remote-access/dicom-tunnel/).
+[worked example](/docs/remote-access/tcp-tunnel/).
 
 ### One `procy` program
 

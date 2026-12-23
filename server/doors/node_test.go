@@ -351,14 +351,14 @@ func TestStoredName(t *testing.T) {
 	h := newHarness(t, func(o *ServiceOptions) {
 		o.StoredName = func(_ context.Context, id string) string {
 			reads++
-			if id == "pacs" {
-				return "pacs-gateway"
+			if id == "erp" {
+				return "erp-gateway"
 			}
 			return ""
 		}
 	})
-	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
-	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
+	assert.Equal(t, "erp-gateway", h.svc.clientName(tenantCtx(), "erp"))
+	assert.Equal(t, "erp-gateway", h.svc.clientName(tenantCtx(), "erp"))
 	assert.Equal(t, "unknown", h.svc.clientName(tenantCtx(), "unknown"))
 	assert.Equal(t, 2, reads)
 }

@@ -27,7 +27,7 @@ import (
 	"github.com/pohcee/procy-server/bdd/helpers"
 )
 
-const marker = "PATIENT^MARKER"
+const marker = "INVOICE-MARKER"
 
 // site is a pair (rportd and a client that has no door) with an entry and an exit client of this tree.
 type site struct {
@@ -113,7 +113,7 @@ func startSiteWith(t *testing.T, o siteOptions) *site {
 func (s *site) createDoor() door {
 	var d door
 	require.Equal(s.T, http.StatusCreated, s.PostJSON("/doors", map[string]any{
-		"name": "ct to pacs", "entry_client_id": s.entry.ID, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
+		"name": "warehouse to erp", "entry_client_id": s.entry.ID, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
 		"exit_client_id": s.exit.ID, "target": s.target,
 	}, &d))
 	return d
@@ -154,7 +154,7 @@ func (s *site) waitListening(within time.Duration) {
 }
 
 func payload(n int) []byte {
-	b := bytes.Repeat([]byte("dicom "), n/6+1)[:n]
+	b := bytes.Repeat([]byte("order "), n/6+1)[:n]
 	for i := 0; i+len(marker) < n; i += 64 << 10 {
 		copy(b[i:], marker)
 	}
@@ -226,7 +226,7 @@ func TestDoorEndToEnd(t *testing.T) {
 	})
 	t.Run("turned off, the entry stops listening", func(t *testing.T) {
 		require.Equal(t, http.StatusOK, s.Do(http.MethodPut, "/doors/"+d.ID, jsonBody(map[string]any{
-			"name": "ct to pacs", "entry_client_id": s.entry.ID, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
+			"name": "warehouse to erp", "entry_client_id": s.entry.ID, "listen": s.listen, "sources": []string{"127.0.0.0/8"},
 			"exit_client_id": s.exit.ID, "target": s.target, "enabled": false,
 		}), "application/json", nil))
 		s.WaitFor("the entry to stop listening", 5*time.Second, func() bool {

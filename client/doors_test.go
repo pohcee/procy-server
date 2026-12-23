@@ -205,7 +205,7 @@ func entryDoorsConfig(t *testing.T) (clientconfig.DoorsConfig, doors.Definition)
 	require.NoError(t, l.Close())
 	cfg := clientconfig.DoorsConfig{Enabled: true, Entry: []clientconfig.DoorEntry{
 		{Listen: listen, Target: "127.0.0.1:11112", ExitKey: doorsTestKeyA}}}
-	return cfg, doors.Definition{ID: "d1", Name: "pacs", Listen: listen, Target: "127.0.0.1:11112",
+	return cfg, doors.Definition{ID: "d1", Name: "erp", Listen: listen, Target: "127.0.0.1:11112",
 		Sources: []string{"127.0.0.1"}}
 }
 
@@ -279,7 +279,7 @@ func exitClient(t *testing.T, target string, entryKey session.Key, tunnelAllowed
 
 func exitOpenData(t *testing.T) []byte {
 	t.Helper()
-	b, err := json.Marshal(doors.ExitOpen{V: doors.Version, DoorID: "d1", EntryName: "ct-gateway", ConnectionID: "c1"})
+	b, err := json.Marshal(doors.ExitOpen{V: doors.Version, DoorID: "d1", EntryName: "warehouse-gateway", ConnectionID: "c1"})
 	require.NoError(t, err)
 	return b
 }

@@ -28,7 +28,7 @@ func TestDeniedGroup(t *testing.T) {
 	w := &memWriter{}
 	r := New(Options{NodeID: "n1", Writer: w})
 	door := r.Tunnel(Target{TenantID: "t1", ClientID: "entry", TunnelID: "d1", Protocol: ProtocolDoor,
-		Remote: "127.0.0.1:104 via pacs", Encryption: EncryptionDevice})
+		Remote: "127.0.0.1:515 via erp", Encryption: EncryptionDevice})
 	minute := time.Date(2026, 12, 20, 10, 4, 0, 0, time.UTC)
 	door.Denied(net.ParseIP("192.0.2.9"), minute, 50, "source not allowed")
 	door.Denied(net.ParseIP("192.0.2.9"), minute, 0, "ignored: no attempts")

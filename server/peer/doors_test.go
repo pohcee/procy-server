@@ -105,7 +105,7 @@ func opener(srv *Server, auth *Auth) *DoorOpener {
 var (
 	testDoor = doors.Door{TenantID: "acme", ID: "d1", EntryClientID: "entry", ExitClientID: "exit", Enabled: true}
 	lanIP    = netip.MustParseAddr("192.0.2.31")
-	exitOpen = sharedoors.ExitOpen{V: 1, DoorID: "d1", EntryName: "ct", ConnectionID: "door-1"}
+	exitOpen = sharedoors.ExitOpen{V: 1, DoorID: "d1", EntryName: "warehouse", ConnectionID: "door-1"}
 )
 
 // forDoorCallers runs fn with a node over mutual TLS, called by a device process, and one with the development secret.
@@ -172,7 +172,7 @@ func TestOnlyDoorTakesDeviceProcesses(t *testing.T) {
 }
 
 func TestDoorStream(t *testing.T) {
-	const marker = "PATIENT^MARKER"
+	const marker = "INVOICE-MARKER"
 	forDoorCallers(t, func(t *testing.T, deviceAuth, callerAuth *Auth) {
 		logFile := filepath.Join(t.TempDir(), "peer.log")
 		f, err := os.Create(logFile)
