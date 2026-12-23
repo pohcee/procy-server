@@ -48,6 +48,23 @@ type Store interface {
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)
 
+	// Gating returns the policies, and the groups with a policy each of clientIDs is a member of (Gating.Held; nil
+	// clientIDs: every client), in one read.
+	Gating(ctx context.Context, clientIDs []string) (Gating, error)
+	// NoteMembers records that each client (key) matches the groups (value); only groups with a policy are kept, and
+	// a membership already recorded is left as it is.
+	NoteMembers(ctx context.Context, matching map[string][]string) error
+	// DeviceGating is NoteMembers for one client, then Gating for it: what a device process does at a device's
+	// connect and before a public port (GatingSource).
+	DeviceGating(ctx context.Context, clientID string, matching []string) (Gating, error)
+	// Members returns every membership of the organization.
+	Members(ctx context.Context) ([]Member, error)
+	// SetLeft records that the client no longer matches the group (left) or matches it again, and reports whether
+	// that changed anything.
+	SetLeft(ctx context.Context, clientID, groupID string, left bool) (bool, error)
+	// DeleteMember forgets a membership (an administrator released the device), and reports whether there was one.
+	DeleteMember(ctx context.Context, clientID, groupID string) (bool, error)
+
 	// Sweep expires the pending requests older than pendingFor, and claims the approvals that ended (by time or
 	// early) and whose end wasn't recorded yet: it sets ended_at and end_reason of those that ran out. Each request
 	// is returned once, on one node.

@@ -110,9 +110,10 @@ type Repositories struct {
 	// AccessRequests keeps the client groups that need an approved access request, and the requests (clients.db,
 	// under the same rule as Credentials, or Postgres). nil: no access requests; every device is used as before.
 	AccessRequests accessrequests.Store
-	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_policies) to refuse public
-	// ports to devices that need approved access requests. nil with AccessRequests nil: none refused.
-	AccessPolicies accessrequests.PolicySource
+	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_gating, which also records
+	// the groups a device matches) to refuse public ports to devices that need approved access requests. nil with
+	// AccessRequests nil: none refused.
+	AccessPolicies accessrequests.GatingSource
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

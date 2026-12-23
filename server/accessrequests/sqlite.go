@@ -86,7 +86,143 @@ func (s *SQLiteStore) DeletePolicy(ctx context.Context, groupID string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM access_request_policies WHERE tenant_id = ? AND group_id = ?`, tid, groupID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM access_request_policies WHERE tenant_id = ? AND group_id = ?`, tid, groupID)
+	if err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM access_request_members WHERE tenant_id = ? AND group_id = ?`, tid, groupID); err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, tx.Commit()
+}
+
+// Gating implements Store.
+func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return Gating{}, err
+	}
+	// one statement: each policy, with the members asked for (none: a row with an empty client)
+	var rows []struct {
+		Policy
+		ClientID sql.NullString `db:"client_id"`
+	}
+	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, m.client_id
+		FROM access_request_policies p LEFT JOIN access_request_members m
+		ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id`
+	args := []any{}
+	switch {
+	case clientIDs == nil:
+	case len(clientIDs) == 0:
+		q += ` AND 0`
+	default:
+		q += ` AND m.client_id IN (?` + strings.Repeat(", ?", len(clientIDs)-1) + `)`
+		for _, id := range clientIDs {
+			args = append(args, id)
+		}
+	}
+	q += ` WHERE p.tenant_id = ? ORDER BY p.group_id, m.client_id`
+	if err := s.db.SelectContext(ctx, &rows, q, append(args, tid)...); err != nil {
+		return Gating{}, fmt.Errorf("access requests: %w", err)
+	}
+	g := Gating{Policies: []Policy{}, Held: map[string][]string{}}
+	var members []Member
+	for _, r := range rows {
+		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
+			p := r.Policy
+			p.UpdatedAt = p.UpdatedAt.UTC()
+			g.Policies = append(g.Policies, p)
+		}
+		if r.ClientID.Valid {
+			members = append(members, Member{GroupID: r.GroupID, ClientID: r.ClientID.String})
+		}
+	}
+	g.Held = HeldFrom(members)
+	return g, nil
+}
+
+// NoteMembers implements Store.
+func (s *SQLiteStore) NoteMembers(ctx context.Context, matching map[string][]string) error {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.clock()
+	for clientID, groups := range matching {
+		for _, g := range groups {
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
+				SELECT tenant_id, group_id, ?, ? FROM access_request_policies WHERE tenant_id = ? AND group_id = ?
+				ON CONFLICT (tenant_id, group_id, client_id) DO NOTHING`, clientID, now, tid, g); err != nil {
+				return fmt.Errorf("access requests: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// DeviceGating implements Store.
+func (s *SQLiteStore) DeviceGating(ctx context.Context, clientID string, matching []string) (Gating, error) {
+	if err := s.NoteMembers(ctx, map[string][]string{clientID: matching}); err != nil {
+		return Gating{}, err
+	}
+	return s.Gating(ctx, []string{clientID})
+}
+
+// Members implements Store.
+func (s *SQLiteStore) Members(ctx context.Context) ([]Member, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list := []Member{}
+	if err := s.db.SelectContext(ctx, &list, `SELECT group_id, client_id, since, left_at FROM access_request_members
+		WHERE tenant_id = ? ORDER BY group_id, client_id`, tid); err != nil {
+		return nil, fmt.Errorf("access requests: %w", err)
+	}
+	for i := range list {
+		list[i].Since = list[i].Since.UTC()
+		if list[i].LeftAt != nil {
+			t := list[i].LeftAt.UTC()
+			list[i].LeftAt = &t
+		}
+	}
+	return list, nil
+}
+
+// SetLeft implements Store.
+func (s *SQLiteStore) SetLeft(ctx context.Context, clientID, groupID string, left bool) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	q := `UPDATE access_request_members SET left_at = ? WHERE tenant_id = ? AND group_id = ? AND client_id = ? AND left_at IS NULL`
+	args := []any{s.clock(), tid, groupID, clientID}
+	if !left {
+		q = `UPDATE access_request_members SET left_at = NULL WHERE tenant_id = ? AND group_id = ? AND client_id = ? AND left_at IS NOT NULL`
+		args = args[1:]
+	}
+	res, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return false, fmt.Errorf("access requests: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// DeleteMember implements Store.
+func (s *SQLiteStore) DeleteMember(ctx context.Context, clientID, groupID string) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM access_request_members WHERE tenant_id = ? AND group_id = ? AND client_id = ?`,
+		tid, groupID, clientID)
 	if err != nil {
 		return false, fmt.Errorf("access requests: %w", err)
 	}

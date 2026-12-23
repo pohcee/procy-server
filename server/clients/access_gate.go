@@ -53,6 +53,12 @@ type PortGuard func(client *clientdata.Client) error
 // SetPortGuard sets the guard of every public port this process starts; nil: none.
 func (s *ClientServiceProvider) SetPortGuard(g PortGuard) { s.portGuard = g }
 
+// SetConnectNoter sets what is told of each device that connected, in the organization of ctx, after it was saved;
+// nil: nothing. It runs on its own goroutine.
+func (s *ClientServiceProvider) SetConnectNoter(n func(ctx context.Context, client *clientdata.Client)) {
+	s.connectNoter = n
+}
+
 // ErrCodeAccessRequestUnknown is the API error code of a public port refused because whether its device needs
 // approved access requests can't be known now; a device's connect skips such a tunnel and tries it again later.
 const ErrCodeAccessRequestUnknown = "access_request_unknown"

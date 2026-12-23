@@ -19,7 +19,8 @@ import (
 	"github.com/pohcee/procy-server/server/repotest"
 )
 
-// flakyStore fails to read the policies while fail is set, and counts the reads.
+// flakyStore fails to read the policies (and Gating, which reads them in the same statement) while fail is set, and
+// counts the reads.
 type flakyStore struct {
 	ar.Store
 	mu                    sync.Mutex
@@ -36,6 +37,20 @@ func (f *flakyStore) Policies(ctx context.Context) ([]ar.Policy, error) {
 		return nil, errors.New("database away")
 	}
 	return f.Store.Policies(ctx)
+}
+
+func (f *flakyStore) Gating(ctx context.Context, clientIDs []string) (ar.Gating, error) {
+	if _, err := f.Policies(ctx); err != nil {
+		return ar.Gating{}, err
+	}
+	return f.Store.Gating(ctx, clientIDs)
+}
+
+func (f *flakyStore) DeviceGating(ctx context.Context, clientID string, matching []string) (ar.Gating, error) {
+	if _, err := f.Policies(ctx); err != nil {
+		return ar.Gating{}, err
+	}
+	return f.Store.DeviceGating(ctx, clientID, matching)
 }
 
 func (f *flakyStore) Running(ctx context.Context, username, clientID string) ([]ar.Grant, error) {

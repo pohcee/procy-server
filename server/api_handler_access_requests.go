@@ -151,8 +151,8 @@ func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error)
 // the audit log (client.tunnel delete, reason access_requests).
 func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context) ([]closedPublicTunnel, error) {
 	closed := []closedPublicTunnel{}
-	policies, err := al.accessRequests.Policies(ctx)
-	if err != nil || len(policies) == 0 || al.dispatcher == nil {
+	gating, err := al.accessRequests.GatingAll(ctx)
+	if err != nil || len(gating.Policies) == 0 || al.dispatcher == nil {
 		return closed, err
 	}
 	groups, err := al.clientGroupProvider.GetAll(ctx)
@@ -160,7 +160,7 @@ func (al *APIListener) closeRefusedPublicTunnels(ctx context.Context) ([]closedP
 		return closed, err
 	}
 	for _, c := range al.clientService.GetAll(ctx) {
-		if !c.IsConnected() || !accessrequests.Requires(policies, c, groups) {
+		if !c.IsConnected() || !accessrequests.Requires(gating, c, groups) {
 			continue
 		}
 		for _, t := range c.GetTunnels() {

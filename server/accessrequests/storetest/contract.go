@@ -273,6 +273,75 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, ar.EndExpired, got.EndReason)
 	})
 
+	t.Run("Members", func(t *testing.T) {
+		s := newRepos(t).Store
+		_, err := s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+		require.NoError(t, err)
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "lab", UpdatedBy: "admin"})
+		require.NoError(t, err)
+		_, err = s.SetPolicy(b, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+		require.NoError(t, err)
+
+		// only groups with a policy are kept; noting again changes nothing
+		require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site", "office"}, "c2": {"site", "lab"}}))
+		require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+		g, err := s.Gating(a, []string{"c1", "c3"})
+		require.NoError(t, err)
+		assert.Len(t, g.Policies, 2)
+		assert.Equal(t, map[string][]string{"c1": {"site"}}, g.Held, "the clients asked, those held")
+		all, err := s.Gating(a, nil)
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c1": {"site"}, "c2": {"lab", "site"}}, all.Held, "nil: every client")
+		gb, err := s.Gating(b, nil)
+		require.NoError(t, err)
+		assert.Empty(t, gb.Held, "not another organization's")
+		none, err := s.Gating(a, []string{})
+		require.NoError(t, err)
+		assert.Empty(t, none.Held)
+		assert.Len(t, none.Policies, 2, "the policies, also for no client")
+
+		dg, err := s.DeviceGating(a, "c3", []string{"lab", "nope"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c3": {"lab"}}, dg.Held, "a device notes what it matches, and reads it back")
+		assert.Len(t, dg.Policies, 2)
+
+		members, err := s.Members(a)
+		require.NoError(t, err)
+		assert.Len(t, members, 4)
+		changed, err := s.SetLeft(a, "c1", "site", true)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		changed, err = s.SetLeft(a, "c1", "site", true)
+		require.NoError(t, err)
+		assert.False(t, changed, "once")
+		members, err = s.Members(a)
+		require.NoError(t, err)
+		for _, m := range members {
+			assert.Equal(t, m.ClientID == "c1", m.LeftAt != nil, m)
+			assert.False(t, m.Since.IsZero())
+		}
+		changed, err = s.SetLeft(a, "c1", "site", false)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		changed, err = s.SetLeft(b, "c1", "site", true)
+		require.NoError(t, err)
+		assert.False(t, changed, "not another organization's")
+
+		found, err := s.DeleteMember(a, "c1", "site")
+		require.NoError(t, err)
+		assert.True(t, found)
+		found, err = s.DeleteMember(a, "c1", "site")
+		require.NoError(t, err)
+		assert.False(t, found)
+
+		// turning the setting off forgets its members
+		_, err = s.DeletePolicy(a, "lab")
+		require.NoError(t, err)
+		all, err = s.Gating(a, nil)
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"c2": {"site"}}, all.Held)
+	})
+
 	t.Run("MarkUsedOnce", func(t *testing.T) {
 		s := newRepos(t).Store
 		r := create(t, s, a, "c1", "vendor")

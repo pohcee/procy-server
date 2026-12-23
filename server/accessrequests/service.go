@@ -98,11 +98,22 @@ func New(o Options) *Manager {
 	if o.LinkBase == nil {
 		o.LinkBase = func(context.Context) string { return "" }
 	}
-	return &Manager{o: o, reader: NewPolicyReader(o.Store, o.Log)}
+	return &Manager{o: o, reader: NewPolicyReader(o.Log)}
 }
 
-// policies are the organization's policies for deciding a use: fresh, or the last known (PolicyReader).
-func (s *Manager) policies(ctx context.Context) ([]Policy, error) { return s.reader.Read(ctx) }
+// gating is what decides the use of the devices clientIDs (nil: of every device): fresh, or the last known
+// (PolicyReader). One read.
+func (s *Manager) gating(ctx context.Context, clientIDs []string) (Gating, error) {
+	return s.reader.Read(ctx, clientIDs, func() (Gating, error) { return s.o.Store.Gating(ctx, clientIDs) })
+}
+
+func idsOf(list []*clientdata.Client) []string {
+	out := make([]string, 0, len(list))
+	for _, c := range list {
+		out = append(out, c.GetID())
+	}
+	return out
+}
 
 // Policies returns the organization's client groups that need an approved request.
 func (s *Manager) Policies(ctx context.Context) ([]Policy, error) { return s.o.Store.Policies(ctx) }
@@ -164,19 +175,31 @@ func IsRefusal(err error) bool {
 	return errors.As(err, &ae) && ae.ErrCode == ErrCodeRequired
 }
 
-// requiring returns the policies that apply to client: those of the groups it is in.
-func requiring(policies []Policy, client *clientdata.Client, groups []*cgroups.ClientGroup) []Policy {
-	if len(policies) == 0 {
+// requiring returns the policies that apply to client: those of the groups it is in, and of those it is a member of
+// (it matched them once: Gating).
+func requiring(g Gating, client *clientdata.Client, groups []*cgroups.ClientGroup) []Policy {
+	if len(g.Policies) == 0 {
 		return nil
 	}
-	byID := make(map[string]Policy, len(policies))
-	for _, p := range policies {
-		byID[p.GroupID] = p
+	byID := make(map[string]*cgroups.ClientGroup, len(groups))
+	for _, grp := range groups {
+		byID[grp.ID] = grp
 	}
 	var out []Policy
-	for _, g := range groups {
-		if p, ok := byID[g.ID]; ok && inGroup(client, g) {
+	for _, p := range g.Policies {
+		if grp := byID[p.GroupID]; (grp != nil && inGroup(client, grp)) || g.heldIn(client.GetID(), p.GroupID) {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// matching returns the IDs of the groups client is in (inGroup).
+func matching(client *clientdata.Client, groups []*cgroups.ClientGroup) []string {
+	var out []string
+	for _, g := range groups {
+		if inGroup(client, g) {
+			out = append(out, g.ID)
 		}
 	}
 	return out
@@ -229,8 +252,8 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 	if user.IsAdmin() {
 		return time.Time{}, nil
 	}
-	policies, perr := s.policies(ctx)
-	if perr == nil && len(policies) == 0 {
+	gating, perr := s.gating(ctx, idsOf(list))
+	if perr == nil && len(gating.Policies) == 0 {
 		return time.Time{}, nil // as before access requests
 	}
 	var service *Service
@@ -243,7 +266,7 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 		loaded bool
 	)
 	for _, client := range list {
-		req, err := needing(policies, perr, client, groups)
+		req, err := needing(gating, perr, client, groups)
 		if err != nil {
 			return time.Time{}, err
 		}
@@ -284,8 +307,8 @@ func (s *Manager) Refused(ctx context.Context, user clients.User, list []*client
 	if user.IsAdmin() {
 		return out, nil
 	}
-	policies, perr := s.policies(ctx)
-	if perr == nil && len(policies) == 0 {
+	gating, perr := s.gating(ctx, idsOf(list))
+	if perr == nil && len(gating.Policies) == 0 {
 		return out, nil
 	}
 	var (
@@ -293,7 +316,7 @@ func (s *Manager) Refused(ctx context.Context, user clients.User, list []*client
 		loaded bool
 	)
 	for _, client := range list {
-		req, err := needing(policies, perr, client, groups)
+		req, err := needing(gating, perr, client, groups)
 		if err != nil {
 			out[client.GetID()] = true
 			continue
@@ -377,11 +400,11 @@ var _ Approvals = (*Manager)(nil)
 
 // Required implements Approvals.
 func (s *Manager) Required(ctx context.Context, clientID string) (bool, error) {
-	client, groups, policies, err := s.device(ctx, clientID)
+	client, groups, gating, err := s.device(ctx, clientID)
 	if err != nil {
 		return false, err
 	}
-	return len(requiring(policies, client, groups)) > 0, nil
+	return len(requiring(gating, client, groups)) > 0, nil
 }
 
 // ApprovedUntil implements Approvals.
@@ -401,11 +424,13 @@ func (s *Manager) CheckAttributes(ctx context.Context, user clients.User, client
 	if user.IsAdmin() {
 		return nil
 	}
-	policies, perr := s.policies(ctx)
-	if perr == nil && len(policies) == 0 {
+	gating, perr := s.gating(ctx, []string{client.GetID()})
+	if perr == nil && len(gating.Policies) == 0 {
 		return nil
 	}
-	now, err := needing(policies, perr, client, groups)
+	// by what the device matches now and would match after, not by its memberships: those stay anyway
+	matched := Gating{Policies: gating.Policies}
+	now, err := needing(matched, perr, client, groups)
 	if err != nil {
 		return err
 	}
@@ -414,7 +439,7 @@ func (s *Manager) CheckAttributes(ctx context.Context, user clients.User, client
 	}
 	after := client.WithAttributes(attributes)
 	kept := make(map[string]bool)
-	for _, p := range requiring(policies, after, groups) {
+	for _, p := range requiring(matched, after, groups) {
 		kept[p.GroupID] = true
 	}
 	for _, p := range now {
@@ -425,24 +450,24 @@ func (s *Manager) CheckAttributes(ctx context.Context, user clients.User, client
 	return nil
 }
 
-// device returns a device of the organization, its groups and the organization's policies.
-func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Client, []*cgroups.ClientGroup, []Policy, error) {
+// device returns a device of the organization, its groups and what decides its use.
+func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Client, []*cgroups.ClientGroup, Gating, error) {
 	client, err := s.o.Clients.GetByID(ctx, clientID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, Gating{}, err
 	}
 	if client == nil {
-		return nil, nil, nil, notFoundDevice()
+		return nil, nil, Gating{}, notFoundDevice()
 	}
 	groups, err := s.o.Groups.GetAll(ctx)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, Gating{}, err
 	}
-	policies, err := s.policies(ctx)
+	gating, err := s.gating(ctx, []string{clientID})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, Gating{}, err
 	}
-	return client, groups, policies, nil
+	return client, groups, gating, nil
 }
 
 func notFoundDevice() error {
@@ -455,11 +480,11 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if by.User.IsAdmin() {
 		return nil, badRequest("Administrators have access without a request.")
 	}
-	client, groups, policies, err := s.device(ctx, a.ClientID)
+	client, groups, gating, err := s.device(ctx, a.ClientID)
 	if err != nil {
 		return nil, err
 	}
-	req := requiring(policies, client, groups)
+	req := requiring(gating, client, groups)
 	if len(req) == 0 {
 		return nil, badRequest("This device doesn't need an access request.")
 	}
@@ -530,7 +555,7 @@ type viewer struct {
 	ctx      context.Context
 	user     *users.User
 	groups   []*cgroups.ClientGroup
-	policies []Policy
+	gating   Gating
 	clients  map[string]*clientdata.Client
 }
 
@@ -539,11 +564,11 @@ func (s *Manager) viewer(ctx context.Context, u *users.User) (*viewer, error) {
 	if err != nil {
 		return nil, err
 	}
-	policies, err := s.policies(ctx)
+	gating, err := s.gating(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &viewer{s: s, ctx: ctx, user: u, groups: groups, policies: policies, clients: map[string]*clientdata.Client{}}, nil
+	return &viewer{s: s, ctx: ctx, user: u, groups: groups, gating: gating, clients: map[string]*clientdata.Client{}}, nil
 }
 
 func (v *viewer) client(id string) (*clientdata.Client, error) {
@@ -568,7 +593,7 @@ func (v *viewer) approver(clientID string) (bool, error) {
 	if err != nil || c == nil {
 		return false, err
 	}
-	return mayApprove(v.user, requiring(v.policies, c, v.groups)), nil
+	return mayApprove(v.user, requiring(v.gating, c, v.groups)), nil
 }
 
 // view returns r as the user sees it, and false if they may not see it.
@@ -704,7 +729,7 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 		}
 		limit := r.Minutes
 		if c != nil {
-			limit = min(limit, maxOf(requiring(v.policies, c, v.groups)))
+			limit = min(limit, maxOf(requiring(v.gating, c, v.groups)))
 		}
 		if minutes < MinMinutes || minutes > limit {
 			return nil, badRequest(fmt.Sprintf("Approve for %d minutes to %s.", MinMinutes, FormatMinutes(limit)))
@@ -876,8 +901,8 @@ type DeviceStatus struct {
 // running approval and pending request.
 func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientdata.Client) ([]DeviceStatus, error) {
 	out := []DeviceStatus{}
-	policies, err := s.o.Store.Policies(ctx)
-	if err != nil || len(policies) == 0 {
+	gating, err := s.o.Store.Gating(ctx, idsOf(visible))
+	if err != nil || len(gating.Policies) == 0 {
 		return out, err
 	}
 	groups, err := s.o.Groups.GetAll(ctx)
@@ -896,7 +921,7 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		}
 	}
 	for _, c := range visible {
-		req := requiring(policies, c, groups)
+		req := requiring(gating, c, groups)
 		if len(req) == 0 {
 			continue
 		}

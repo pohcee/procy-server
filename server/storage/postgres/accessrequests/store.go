@@ -86,6 +86,117 @@ func (s *Store) DeletePolicy(ctx context.Context, groupID string) (bool, error) 
 	return n > 0, wrap(err)
 }
 
+// Gating implements ar.Store: one statement, each policy with the members asked for.
+func (s *Store) Gating(ctx context.Context, clientIDs []string) (ar.Gating, error) {
+	var rows []struct {
+		ar.Policy
+		ClientID sql.NullString `db:"client_id"`
+	}
+	all := clientIDs == nil
+	if clientIDs == nil {
+		clientIDs = []string{}
+	}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &rows, `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
+			m.client_id FROM access_request_policies p LEFT JOIN access_request_members m
+			ON m.tenant_id = p.tenant_id AND m.group_id = p.group_id AND ($1 OR m.client_id = ANY ($2))
+			ORDER BY p.group_id, m.client_id`, all, clientIDs)
+	})
+	if err != nil {
+		return ar.Gating{}, wrap(err)
+	}
+	g := ar.Gating{Policies: []ar.Policy{}}
+	var members []ar.Member
+	for _, r := range rows {
+		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
+			p := r.Policy
+			p.UpdatedAt = p.UpdatedAt.UTC()
+			g.Policies = append(g.Policies, p)
+		}
+		if r.ClientID.Valid {
+			members = append(members, ar.Member{GroupID: r.GroupID, ClientID: r.ClientID.String})
+		}
+	}
+	g.Held = ar.HeldFrom(members)
+	return g, nil
+}
+
+// NoteMembers implements ar.Store.
+func (s *Store) NoteMembers(ctx context.Context, matching map[string][]string) error {
+	var clients, groups []string
+	for c, gs := range matching {
+		for _, g := range gs {
+			clients, groups = append(clients, c), append(groups, g)
+		}
+	}
+	if len(clients) == 0 {
+		return nil
+	}
+	return wrap(postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since)
+			SELECT p.tenant_id, p.group_id, m.client_id, `+now+` FROM unnest($2::text[], $3::text[]) AS m (client_id, group_id)
+			JOIN access_request_policies p ON p.group_id = m.group_id
+			ON CONFLICT DO NOTHING`, s.ms(), clients, groups)
+		return err
+	}))
+}
+
+// DeviceGating implements ar.Store.
+func (s *Store) DeviceGating(ctx context.Context, clientID string, matching []string) (ar.Gating, error) {
+	if err := s.NoteMembers(ctx, map[string][]string{clientID: matching}); err != nil {
+		return ar.Gating{}, err
+	}
+	return s.Gating(ctx, []string{clientID})
+}
+
+// Members implements ar.Store.
+func (s *Store) Members(ctx context.Context) ([]ar.Member, error) {
+	list := []ar.Member{}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &list, `SELECT group_id, client_id, since, left_at FROM access_request_members
+			ORDER BY group_id, client_id`)
+	})
+	for i := range list {
+		list[i].Since = list[i].Since.UTC()
+		if list[i].LeftAt != nil {
+			t := list[i].LeftAt.UTC()
+			list[i].LeftAt = &t
+		}
+	}
+	return list, wrap(err)
+}
+
+// SetLeft implements ar.Store.
+func (s *Store) SetLeft(ctx context.Context, clientID, groupID string, left bool) (bool, error) {
+	var n int64
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		q := `UPDATE access_request_members SET left_at = ` + now + ` WHERE client_id = $2 AND group_id = $3 AND left_at IS NULL`
+		if !left {
+			q = `UPDATE access_request_members SET left_at = NULL WHERE $1::bigint IS NOT NULL AND client_id = $2 AND group_id = $3
+				AND left_at IS NOT NULL`
+		}
+		res, err := tx.ExecContext(ctx, q, s.ms(), clientID, groupID)
+		if err == nil {
+			n, err = res.RowsAffected()
+		}
+		return err
+	})
+	return n > 0, wrap(err)
+}
+
+// DeleteMember implements ar.Store.
+func (s *Store) DeleteMember(ctx context.Context, clientID, groupID string) (bool, error) {
+	var n int64
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM access_request_members WHERE client_id = $1 AND group_id = $2`, clientID, groupID)
+		if err == nil {
+			n, err = res.RowsAffected()
+		}
+		return err
+	})
+	return n > 0, wrap(err)
+}
+
 // Create implements ar.Store.
 func (s *Store) Create(ctx context.Context, r *ar.Request) error {
 	host, port := ar.ServiceColumns(r)

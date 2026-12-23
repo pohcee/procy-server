@@ -12,47 +12,72 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 )
 
-// PolicySource lists the policies of the organization of ctx: the Store, or in a device process a reader through
-// device_access_policies (only GroupID is needed).
-type PolicySource interface {
-	Policies(ctx context.Context) ([]Policy, error)
+// GatingSource is what a public port guard reads, in the process that holds the device: the Store, or in a device
+// process the device's role through device_access_gating. Reading also records the device's memberships of the groups
+// it matches (Store.DeviceGating).
+type GatingSource interface {
+	DeviceGating(ctx context.Context, clientID string, matching []string) (Gating, error)
 }
 
 // PortGuard refuses public port tunnels to devices that need approved access requests, whoever opens them,
 // administrators and the device's own configuration included: a public port is guarded only by its ACL and can't
-// check an approval.
+// check an approval. At a device's connect (Note) and before each public port it records which groups that need
+// approval the device matches, so that one it enters and leaves again is still held (Gating).
 type PortGuard struct {
-	Policies *PolicyReader
-	Groups   GroupLister
+	Source GatingSource
+	Reader *PolicyReader
+	Groups GroupLister
 }
 
-// NewPortGuard guards with the policies of source (PolicyReader: the last known when they can't be read).
-func NewPortGuard(source PolicySource, groups GroupLister, log *logger.Logger) *PortGuard {
-	return &PortGuard{Policies: NewPolicyReader(source, log), Groups: groups}
+// NewPortGuard guards with source (PolicyReader: the last known when it can't be read).
+func NewPortGuard(source GatingSource, groups GroupLister, log *logger.Logger) *PortGuard {
+	return &PortGuard{Source: source, Reader: NewPolicyReader(log), Groups: groups}
 }
 
 // Refuse is a Refusal when client needs approved access requests; when that can't be known (PolicyReader), an
 // APIError with clients.ErrCodeAccessRequestUnknown, after which a device's connect skips the tunnel and tries it
 // again later; nil otherwise.
 func (g *PortGuard) Refuse(client *clientdata.Client) error {
-	ctx := client.GetContext()
-	if ctx == nil {
-		ctx = context.Background()
+	return g.RefuseIn(contextOf(client), client)
+}
+
+func contextOf(client *clientdata.Client) context.Context {
+	if ctx := client.GetContext(); ctx != nil {
+		return ctx
 	}
-	return g.RefuseIn(ctx, client)
+	return context.Background()
+}
+
+// Note records the groups that need approval client matches (at its connect), in the organization of the client's
+// context. Failures are logged.
+func (g *PortGuard) Note(client *clientdata.Client) { g.NoteIn(contextOf(client), client) }
+
+// NoteIn is Note in the organization of ctx.
+func (g *PortGuard) NoteIn(ctx context.Context, client *clientdata.Client) {
+	if _, err := g.need(ctx, client); err != nil && g.Reader.Log != nil {
+		g.Reader.Log.Errorf("access requests: recording the groups of %s: %v", client.GetID(), err)
+	}
+}
+
+// need records client's memberships and returns the policies it needs approval under.
+func (g *PortGuard) need(ctx context.Context, client *clientdata.Client) ([]Policy, error) {
+	groups, gerr := g.Groups.GetAll(ctx)
+	match := matching(client, groups)
+	gating, perr := g.Reader.Read(ctx, []string{client.GetID()}, func() (Gating, error) {
+		return g.Source.DeviceGating(ctx, client.GetID(), match)
+	})
+	if perr == nil && len(gating.Policies) == 0 {
+		return nil, nil
+	}
+	if gerr != nil {
+		return nil, gerr
+	}
+	return needing(gating, perr, client, groups)
 }
 
 // RefuseIn is Refuse in the organization of ctx.
 func (g *PortGuard) RefuseIn(ctx context.Context, client *clientdata.Client) error {
-	policies, perr := g.Policies.Read(ctx)
-	if perr == nil && len(policies) == 0 {
-		return nil
-	}
-	groups, err := g.Groups.GetAll(ctx)
-	if err != nil {
-		return unknownRefusal(client, err)
-	}
-	req, err := needing(policies, perr, client, groups)
+	req, err := g.need(ctx, client)
 	if err != nil {
 		return unknownRefusal(client, err)
 	}
@@ -76,7 +101,7 @@ var _ clients.PortGuard = (&PortGuard{}).Refuse
 
 // PortGuard is the PortGuard of the manager's policies and groups.
 func (s *Manager) PortGuard() *PortGuard {
-	return &PortGuard{Policies: s.reader, Groups: s.o.Groups}
+	return &PortGuard{Source: s.o.Store, Reader: s.reader, Groups: s.o.Groups}
 }
 
 // RefusePublicPort is PortGuard.RefuseIn for the device clientID; nil when there is no such device (the caller
@@ -89,7 +114,7 @@ func (s *Manager) RefusePublicPort(ctx context.Context, clientID string) error {
 	return s.PortGuard().RefuseIn(ctx, c)
 }
 
-// Requires reports whether client, in groups, needs approved access requests under policies.
-func Requires(policies []Policy, client *clientdata.Client, groups []*cgroups.ClientGroup) bool {
-	return len(requiring(policies, client, groups)) > 0
+// Requires reports whether client, in groups, needs approved access requests under g.
+func Requires(g Gating, client *clientdata.Client, groups []*cgroups.ClientGroup) bool {
+	return len(requiring(g, client, groups)) > 0
 }

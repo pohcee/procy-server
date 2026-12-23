@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -233,4 +234,43 @@ func plural(n int, unit string) string {
 		return "1 " + unit
 	}
 	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// Gating is what decides whether devices need approval: the organization's policies, and the groups with a policy
+// each device is a member of (client ID → group IDs, sorted). A device is a member of a group once it has matched it;
+// it stays one, also after what it reports no longer matches, until an administrator releases it or the policy is
+// turned off.
+type Gating struct {
+	Policies []Policy
+	Held     map[string][]string
+}
+
+// Member is a device's membership of a group that needs approval.
+type Member struct {
+	GroupID  string     `json:"group_id" db:"group_id"`
+	ClientID string     `json:"client_id" db:"client_id"`
+	Since    time.Time  `json:"since" db:"since"`
+	LeftAt   *time.Time `json:"left_at" db:"left_at"` // when the server saw it no longer match; nil while it does
+}
+
+// heldIn reports whether g holds clientID in groupID.
+func (g Gating) heldIn(clientID, groupID string) bool {
+	for _, id := range g.Held[clientID] {
+		if id == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+// HeldFrom builds Gating.Held from memberships.
+func HeldFrom(members []Member) map[string][]string {
+	out := map[string][]string{}
+	for _, m := range members {
+		out[m.ClientID] = append(out[m.ClientID], m.GroupID)
+	}
+	for _, ids := range out {
+		sort.Strings(ids)
+	}
+	return out
 }
