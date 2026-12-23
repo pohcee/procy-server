@@ -130,3 +130,12 @@ func (s *Manager) EndForAgent(ctx context.Context, requester, id string) error {
 	s.audit(ctx, Event{Action: action, Username: requester, Request: *updated})
 	return nil
 }
+
+// AgentRunning returns the agent requester's approvals that run now on the device, in one query (agentaccess checks
+// them at every call, and every few seconds while a call runs).
+func (s *Manager) AgentRunning(ctx context.Context, requester, clientID string) ([]Request, error) {
+	if !IsAgentRequester(requester) {
+		return nil, nil
+	}
+	return s.o.Store.List(ctx, Filter{RequestedBy: requester, ClientID: clientID, States: []string{StateApproved}, Running: true})
+}

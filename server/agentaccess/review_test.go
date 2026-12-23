@@ -316,7 +316,7 @@ func TestApproversSeeTheBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, d.Body, "cleared once decided and run")
 
-	res = call(strings.Repeat("x", aa.MaxApprovedBody+1))
+	res = call(strings.Repeat("x", aa.MaxApprovedCall+1))
 	assert.Equal(t, "invalid", res.Structured["status"], res.Text)
 	assert.Contains(t, res.Text, "16 KB")
 }

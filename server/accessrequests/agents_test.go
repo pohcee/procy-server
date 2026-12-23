@@ -75,3 +75,32 @@ func TestAnAgentLikeLoginIsStillAMember(t *testing.T) {
 	_, err := h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
 	assert.Equal(t, 409, status(err), "no access through their groups any more")
 }
+
+// AgentRunning returns only the agent's approvals that run now on the device, in one query.
+func TestAgentRunning(t *testing.T) {
+	h := newHarness(t, true)
+	ask := func(client string) string {
+		r, err := h.m.AskForAgent(ctxA, "agent:ops/a1", "", ar.Ask{ClientID: client, Reason: "x", Minutes: 15})
+		require.NoError(t, err)
+		return r.ID
+	}
+	running, pending, ended, other := ask("c3"), ask("c3"), ask("c3"), ask("c1")
+	h.approve(ctxA, t, admin, running, 0)
+	h.approve(ctxA, t, admin, ended, 0)
+	h.approve(ctxA, t, admin, other, 0)
+	require.NoError(t, h.m.EndForAgent(ctxA, "agent:ops/a1", ended))
+	got, err := h.m.AgentRunning(ctxA, "agent:ops/a1", "c3")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, running, got[0].ID)
+	assert.NotEqual(t, pending, got[0].ID)
+	got, err = h.m.AgentRunning(ctxA, "agent:other/a2", "c3")
+	require.NoError(t, err)
+	assert.Empty(t, got, "another agent's")
+	got, err = h.m.AgentRunning(ctxB, "agent:ops/a1", "c3")
+	require.NoError(t, err)
+	assert.Empty(t, got, "another organization's")
+	got, err = h.m.AgentRunning(ctxA, "vendor@example.com", "c3")
+	require.NoError(t, err)
+	assert.Empty(t, got, "only agents")
+}

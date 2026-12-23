@@ -95,10 +95,12 @@ CREATE TABLE agent_requests (
     tool_id TEXT NOT NULL DEFAULT '',
     call_id TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
+    args TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL DEFAULT '',
     body_bytes INTEGER NOT NULL DEFAULT 0,
     content_type TEXT NOT NULL DEFAULT '',
     hidden TEXT NOT NULL DEFAULT '',
+    cleared BOOLEAN NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL,
     PRIMARY KEY (tenant_id, request_id),
     CHECK (purpose IN ('call', 'window'))

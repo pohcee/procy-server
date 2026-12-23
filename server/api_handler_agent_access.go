@@ -11,9 +11,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/routes"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -89,8 +91,9 @@ func (a agentAccessAudit) Record(ctx context.Context, e agentaccess.AuditEvent) 
 	entry.Save()
 }
 
-// addAgentAccessRoutes adds the MCP endpoint to apiRouter (it takes agent tokens, no session) behind the guards of the
-// routes that run things (systemGuard, a read-only organization, the transfer limit), and the administrators' routes.
+// addAgentAccessRoutes adds the MCP endpoint to apiRouter (it takes agent tokens, no session), with the guards of the
+// routes that run things (systemGuard, a read-only organization, the transfer limit) after its token check, and the
+// administrators' routes.
 func (al *APIListener) addAgentAccessRoutes(apiRouter, secureAPI, adminOnly *mux.Router, systemGuard mux.MiddlewareFunc) {
 	if al.agentAccess == nil {
 		return
@@ -101,7 +104,9 @@ func (al *APIListener) addAgentAccessRoutes(apiRouter, secureAPI, adminOnly *mux
 		RemoteIP: chshare.RemoteIP,
 		Log:      al.Fork("mcp"),
 	}
-	apiRouter.Handle(strings.TrimPrefix(routes.AgentMCPRoute, routes.AllRoutesPrefix), systemGuard(al.billingReadOnly(al.transferGuard(mcp))))
+	// the guards answer only once the agent's token is checked: a caller without one learns nothing of the organization
+	mcp.Guard = func(next http.Handler) http.Handler { return systemGuard(al.billingReadOnly(al.transferGuard(next))) }
+	apiRouter.Handle(strings.TrimPrefix(routes.AgentMCPRoute, routes.AllRoutesPrefix), mcp)
 	// what an approver is shown of an agent's request: anyone who may see the request
 	secureAPI.HandleFunc("/agent-access/requests/{"+paramAgentRequest+"}", al.handleGetAgentRequest).Methods(http.MethodGet)
 	const agent = "/agent-access/agents/{" + paramAgentID + "}"
@@ -605,4 +610,34 @@ func (al *APIListener) handleGetAgentRequest(w http.ResponseWriter, req *http.Re
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(d))
+}
+
+// checkAgentApproval refuses (409) approving an agent's request unless detailsHash is that of its details as they
+// are: the person was shown them (agentaccess.CheckApproval). A person's request isn't checked.
+func (al *APIListener) checkAgentApproval(ctx context.Context, u *users.User, id, detailsHash string) error {
+	if al.accessRequests == nil {
+		return nil
+	}
+	v, err := al.accessRequests.Get(ctx, u, id)
+	if err != nil || !accessrequests.IsAgentRequester(v.RequestedBy) {
+		return nil // Decide answers
+	}
+	if al.agentAccess == nil {
+		return errors2.APIError{Message: agentaccess.ErrDetailsMissing.Error() + ".", HTTPStatus: http.StatusConflict}
+	}
+	err = al.agentAccess.CheckApproval(ctx, id, detailsHash)
+	switch {
+	case errors.Is(err, agentaccess.ErrDetailsNotShown), errors.Is(err, agentaccess.ErrDetailsChanged),
+		errors.Is(err, agentaccess.ErrDetailsMissing):
+		msg := err.Error()
+		return errors2.APIError{Message: strings.ToUpper(msg[:1]) + msg[1:] + ".", HTTPStatus: http.StatusConflict}
+	}
+	return err
+}
+
+// agentRequestDenied forgets the details of an agent's request once it is denied.
+func (al *APIListener) agentRequestDenied(ctx context.Context, v *accessrequests.View) {
+	if al.agentAccess != nil && v != nil && accessrequests.IsAgentRequester(v.RequestedBy) {
+		al.agentAccess.ClearRequestDetails(ctx, v.ID)
+	}
 }

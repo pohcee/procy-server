@@ -72,7 +72,10 @@ type MCPHandler struct {
 	AllowedOrigin func(r *http.Request, origin string) bool
 	// RemoteIP is the caller's address (default: of the connection).
 	RemoteIP func(r *http.Request) string
-	Log      *logger.Logger
+	// Guard wraps what serves an authenticated agent's request (for example: refused while the organization is
+	// read-only). It runs only after the token is checked, so a caller without one learns nothing of the organization.
+	Guard func(http.Handler) http.Handler
+	Log   *logger.Logger
 }
 
 type rpcRequest struct {
@@ -143,7 +146,15 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusInternalServerError, nil, codeInternal, "Internal error.", nil)
 		return
 	}
+	if h.Guard != nil {
+		h.Guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(w, r, p) })).ServeHTTP(w, r)
+		return
+	}
+	h.serve(w, r, p)
+}
 
+// serve answers an authenticated agent's request.
+func (h *MCPHandler) serve(w http.ResponseWriter, r *http.Request, p *Principal) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxMCPBody+1))
 	if err != nil {
 		writeRPCError(w, http.StatusBadRequest, nil, codeParse, "The request couldn't be read.", nil)
@@ -320,7 +331,7 @@ func (h *MCPHandler) eraOf(r *http.Request, req *rpcRequest) (era, int, *rpcErro
 
 func unsupported(requested string) *rpcError {
 	return &rpcError{Code: codeUnsupported, Message: "Unsupported protocol version",
-		Data: map[string]any{"supported": append(slices.Clone(modernVersions), legacyVersions...), "requested": requested}}
+		Data: map[string]any{"supported": append(slices.Clone(modernVersions), legacyVersions...), "requested": agentText(requested)}}
 }
 
 func mismatch(msg string) *rpcError {
@@ -392,7 +403,7 @@ func (h *MCPHandler) handle(r *http.Request, p *Principal, e era, req *rpcReques
 			return nil, rerr
 		}
 	default:
-		return nil, &rpcError{Code: codeMethodNotFound, Message: "Method not found: " + cut(req.Method, 100)}
+		return nil, &rpcError{Code: codeMethodNotFound, Message: "Method not found: " + agentText(req.Method)}
 	}
 	if e.modern {
 		res["resultType"] = "complete"
@@ -413,10 +424,10 @@ func (h *MCPHandler) call(ctx context.Context, r *http.Request, p *Principal, re
 	}
 	res, err := h.Service.Call(ctx, p, params.Name, params.Arguments, CallMeta{RemoteIP: h.remoteIP(r)})
 	if errors.Is(err, ErrUnknownTool) {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + cut(Clean(params.Name), 128)}
+		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + agentText(params.Name)}
 	}
 	if err != nil {
-		h.log().Errorf("mcp: calling %s: %v", params.Name, err)
+		h.log().Errorf("mcp: calling %s: %v", agentText(params.Name), err)
 		return nil, &rpcError{Code: codeInternal, Message: "Internal error."}
 	}
 	return ToolResult(res), nil

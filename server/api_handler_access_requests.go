@@ -606,6 +606,8 @@ func (al *APIListener) handlePostAccessRequest(w http.ResponseWriter, req *http.
 type accessDecisionInput struct {
 	Minutes int    `json:"minutes"`
 	Comment string `json:"comment"`
+	// DetailsHash: the details of an agent's request the page showed (agentaccess.RequestDetails)
+	DetailsHash string `json:"details_hash"`
 }
 
 func (al *APIListener) handleDecideAccessRequest(approve bool) http.HandlerFunc {
@@ -622,11 +624,21 @@ func (al *APIListener) handleDecideAccessRequest(approve bool) http.HandlerFunc 
 			al.jsonError(w, err)
 			return
 		}
-		v, err := al.accessRequests.Decide(req.Context(), a, mux.Vars(req)[paramAccessRequestID],
+		id := mux.Vars(req)[paramAccessRequestID]
+		if approve {
+			if err := al.checkAgentApproval(req.Context(), a.User, id, in.DetailsHash); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+		}
+		v, err := al.accessRequests.Decide(req.Context(), a, id,
 			accessrequests.Decision{Approve: approve, Minutes: in.Minutes, Comment: in.Comment})
 		if err != nil {
 			al.jsonError(w, err)
 			return
+		}
+		if !approve {
+			al.agentRequestDenied(req.Context(), v)
 		}
 		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
 	}

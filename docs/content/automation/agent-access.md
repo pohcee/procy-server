@@ -95,12 +95,19 @@ Each tool says which calls need a person's approval:
 - **Writes**, the default for HTTP tools: methods other than `GET` and `HEAD`.
 - **Never**: only for scripts and requests that can't harm anything.
 
-The approver sees the agent, the tool, what would run, and the arguments. A value of a sensitive parameter is shown as
-hidden, chosen by the agent. For an HTTP request with a body, the request in Procy shows the exact body, with control
-and invisible formatting characters written out (`<U+202E>`), so an approver reads what would be sent; the email only
-says there is a body. A body of a call that needs approval is text of at most 16 KB, or the call is refused: Procy never
-asks a person to approve what it can't show whole. Procy forgets the body once the call has run or been refused, or
-after a day.
+The request in Procy shows the approver the agent, the tool, what would run, and every argument whole: for a script,
+each parameter's value; for an HTTP request, the method, the whole path and the exact body. Control and invisible
+formatting characters are written out (`<U+202E>`), a `<U+` that the agent sent is written `<U+003C>U+` so it can't pass
+for one, and characters outside ASCII are marked, so an approver reads what would be sent. The only values not shown are
+those of sensitive parameters: the approver sees that the agent chose one, and how many characters it has. The email
+shortens long values, says so, and points to the request in Procy.
+
+A call that needs approval sends at most 16 KB in all (its arguments, path and body, as the approver is shown them), or
+it is refused with the reason: apart from sensitive values, Procy never asks a person to approve what it can't show
+whole. An agent's request can only be approved on its page, below its details: the list of requests offers **Review**
+for it, not **Approve**, and the server refuses an approval that doesn't come with the details the page showed (an older
+page is told to reload). Procy forgets the details once the call has run, or the request was denied, cancelled or
+expired (within a minute or so), and at the latest after a day.
 
 A call that needs approval doesn't run. Procy files an [access request](/docs/remote-access/access-requests/) that names
 the agent, the tool and the arguments (sensitive ones hidden), and answers the agent that the call waits for approval,
@@ -177,7 +184,7 @@ earlier `2025-03-26` to `2025-11-25`.
 - Unpublish a tool, or change it: calls of it that run are stopped.
 
 An agent may send 300 requests a minute, counted on every node, refused ones included; past that the endpoint answers
-`429` until the next minute. A failed sign-in (a wrong token) isn't counted against an address: agent tokens hold a
+`429` until the next minute (each node remembers that, so it doesn't count those requests). A failed sign-in (a wrong token) isn't counted against an address: agent tokens hold a
 256-bit secret that can't be guessed, and blocking an address would lock out every agent behind it.
 
 A script that already started on a device keeps running there until it ends or reaches its time limit: Procy stops
@@ -187,8 +194,10 @@ waiting for it and records the call as cancelled, but can't stop it on the devic
 
 Every call is in the audit log (application `agent.tool`) with the agent (`agent:<name>/<id>`), the tool and its version,
 the device, the arguments (sensitive ones as `[redacted]`, long ones cut; for HTTP, the method, the path and a hash of the
-body), and the outcome. A refusal is recorded once; the same refusal again is counted, and the count recorded about a
-minute later. Changes to agents, tokens, tools and the switch are recorded with the administrator who made them. What an
+body), and the outcome. A refusal is recorded once; the same kind of refusal again, of the same tool on the same device,
+is counted, whatever the agent sent, and the count recorded about a minute later. Text an agent chose (a name, a value)
+is cut to 64 characters wherever Procy repeats it, in its answers, the server log and the audit log. A read-only
+organization, or one past its transfer limit, refuses agents too, but only once their token is checked. Changes to agents, tokens, tools and the switch are recorded with the administrator who made them. What an
 agent got back is kept for a day, so that `procy_call_status` can answer it, and then forgotten; the calls themselves are
 kept for 90 days (the audit log keeps its own record). Library versions that a tool runs are kept when old versions are
 pruned.

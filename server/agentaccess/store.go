@@ -80,8 +80,8 @@ type Store interface {
 	Request(ctx context.Context, requestID string) (*AgentRequest, error)
 	// Requests returns the requests of f created within RequestsLookBack, newest first (at most 100).
 	Requests(ctx context.Context, f RequestFilter) ([]AgentRequest, error)
-	// ClearRequestBody forgets the body shown to the approver.
-	ClearRequestBody(ctx context.Context, requestID string) error
+	// ClearRequestDetails forgets the arguments and body shown to the approver, and marks the request cleared.
+	ClearRequestDetails(ctx context.Context, requestID string) error
 	// CountRequest counts one request of the agent in this minute and returns the count, on every node.
 	CountRequest(ctx context.Context, agentID string) (int, error)
 }

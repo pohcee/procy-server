@@ -99,10 +99,12 @@ CREATE TABLE agent_requests (
     tool_id      text        NOT NULL DEFAULT '',
     call_id      text        NOT NULL DEFAULT '',
     summary      text        NOT NULL DEFAULT '',
+    args         text        NOT NULL DEFAULT '',
     body         text        NOT NULL DEFAULT '',
     body_bytes   integer     NOT NULL DEFAULT 0,
     content_type text        NOT NULL DEFAULT '',
     hidden       text        NOT NULL DEFAULT '',
+    cleared      boolean     NOT NULL DEFAULT false,
     created_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, request_id)
 );

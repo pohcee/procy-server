@@ -312,8 +312,12 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, s.BeginCall(a, w, *x))
 		add := func(ctx context.Context, id, purpose, client, toolID, callID, body string) {
 			t.Helper()
-			require.NoError(t, s.AddRequest(ctx, &aa.AgentRequest{RequestID: id, AgentID: x.ID, Purpose: purpose, ClientID: client,
-				ToolID: toolID, CallID: callID, Summary: "s", Body: body, BodyBytes: len(body), HiddenText: "token,key"}))
+			rec := &aa.AgentRequest{RequestID: id, AgentID: x.ID, Purpose: purpose, ClientID: client,
+				ToolID: toolID, CallID: callID, Summary: "s", Body: body, BodyBytes: len(body), HiddenText: "token,key"}
+			if purpose == aa.PurposeCall {
+				rec.SetArgs([]aa.RequestArg{{Name: "service", Value: "nginx", Characters: 5}, {Name: "token", Hidden: true, Characters: 9}})
+			}
+			require.NoError(t, s.AddRequest(ctx, rec))
 		}
 		add(a, "r-call", aa.PurposeCall, "c1", "t1", w.ID, "the body")
 		add(a, "r-win", aa.PurposeWindow, "c1", "", "", "")
@@ -323,6 +327,8 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		got, err := s.Request(a, "r-call")
 		require.NoError(t, err)
 		assert.Equal(t, "the body", got.Body)
+		assert.Equal(t, []aa.RequestArg{{Name: "service", Value: "nginx", Characters: 5}, {Name: "token", Hidden: true, Characters: 9}}, got.Args())
+		assert.False(t, got.Cleared)
 		assert.Equal(t, []string{"token", "key"}, got.Hidden())
 		assert.False(t, got.CreatedAt.IsZero())
 		_, err = s.Request(b, "r-call")
@@ -335,6 +341,9 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		list, err = s.Requests(a, aa.RequestFilter{ToolID: "t1", Purpose: aa.PurposeCall})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
+		list, err = s.Requests(a, aa.RequestFilter{Holding: true})
+		require.NoError(t, err)
+		assert.Len(t, list, 3, "not cleared yet")
 
 		// the body goes once the call doesn't wait
 		_, err = s.SweepCalls(a)
@@ -346,10 +355,20 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		got, _ = s.Request(a, "r-call")
 		assert.Empty(t, got.Body)
+		assert.Empty(t, got.Args())
+		assert.True(t, got.Cleared)
 		add(a, "r-2", aa.PurposeCall, "c1", "t1", "", "another")
-		require.NoError(t, s.ClearRequestBody(a, "r-2"))
+		require.NoError(t, s.ClearRequestDetails(a, "r-2"))
+		require.NoError(t, s.ClearRequestDetails(b, "r-win"), "another organization's: nothing")
 		got, _ = s.Request(a, "r-2")
 		assert.Empty(t, got.Body)
+		assert.Empty(t, got.Args())
+		assert.True(t, got.Cleared)
+		got, _ = s.Request(a, "r-win")
+		assert.False(t, got.Cleared)
+		list, err = s.Requests(a, aa.RequestFilter{Holding: true})
+		require.NoError(t, err)
+		assert.Len(t, list, 2, "r-win and r-c2")
 
 		r.Advance(aa.RequestsLookBack + time.Second)
 		list, err = s.Requests(a, aa.RequestFilter{AgentID: x.ID})

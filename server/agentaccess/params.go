@@ -109,7 +109,7 @@ func CheckArgs(params []Param, shell Shell, in map[string]json.RawMessage) (Args
 	out := Args{}
 	for name := range in {
 		if !slices.ContainsFunc(params, func(p Param) bool { return p.Name == name }) {
-			return nil, invalid("unknown parameter %q", name)
+			return nil, invalid("unknown parameter %q", agentText(name))
 		}
 	}
 	for i := range params {

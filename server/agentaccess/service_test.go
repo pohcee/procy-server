@@ -186,15 +186,16 @@ func (f *fakeApprovals) Required(_ context.Context, clientID string) (bool, erro
 	return f.required[clientID], nil
 }
 
-func (f *fakeApprovals) ApprovedUntil(_ context.Context, t ar.Target) (time.Time, bool, error) {
+func (f *fakeApprovals) AgentRunning(_ context.Context, requester, clientID string) ([]ar.Request, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	var out []ar.Request
 	for _, r := range f.requests {
-		if r.RequestedBy == t.Username && r.ClientID == t.ClientID && r.Running(time.Now()) && r.Covers(t.Service) {
-			return *r.EndsAt, true, nil
+		if r.RequestedBy == requester && r.ClientID == clientID && r.Running(time.Now()) {
+			out = append(out, *r)
 		}
 	}
-	return time.Time{}, false, nil
+	return out, nil
 }
 
 func (f *fakeApprovals) AskForAgent(_ context.Context, requester, _ string, a ar.Ask) (*ar.Request, error) {

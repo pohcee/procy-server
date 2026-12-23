@@ -246,4 +246,27 @@ func TestReadOnlyOrganizationRunsNoAgentTools(t *testing.T) {
 	f.al.initRouter()
 	code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": "/api/x"}})
 	assert.Equal(t, http.StatusForbidden, code, out)
+	code, out = f.mcp(t, token[:len(token)-2]+"zz", "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": "/api/x"}})
+	assert.Equal(t, http.StatusUnauthorized, code, "without a valid token, nothing about the organization: %v", out)
+}
+
+// R2: approving an agent's request needs the hash of the details the page showed; a person's request doesn't.
+func TestApprovingAnAgentRequestNeedsItsDetails(t *testing.T) {
+	f := newAgentFixture(t)
+	token, _ := agentWithTool(t, f)
+	code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": "/api/items", "method": "POST", "body": "{}"}})
+	require.Equal(t, http.StatusOK, code, out)
+	id := out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
+	var d agentaccess.RequestDetails
+	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/requests/"+id, ""), http.StatusOK, &d)
+	require.NotEmpty(t, d.DetailsHash)
+
+	for name, body := range map[string]string{"no hash (an older page)": "", "another hash": `{"details_hash":"` + strings.Repeat("0", 64) + `"}`} {
+		w := f.do(t, "root", http.MethodPost, "/access-requests/"+id+"/approve", body)
+		assert.Equal(t, http.StatusConflict, w.Code, name)
+		assert.Contains(t, w.Body.String(), "details", name)
+	}
+	w := f.do(t, "root", http.MethodPost, "/access-requests/"+id+"/approve", `{"details_hash":"`+d.DetailsHash+`"}`)
+	assert.NotEqual(t, http.StatusConflict, w.Code, "the details were shown: on to the decision (which needs a sign-in on the website)")
+	assert.NotContains(t, w.Body.String(), "details", w.Body.String())
 }
