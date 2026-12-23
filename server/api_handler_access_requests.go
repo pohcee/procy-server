@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -28,6 +29,7 @@ import (
 	"github.com/pohcee/procy-server/server/vault"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/refs"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // Access requests (pohcee/procy#46): time-limited access that an organization's approvers grant, for the devices of
@@ -88,7 +90,60 @@ type devicesUngranted interface {
 func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	err := al.accessRequests.Sweep(ctx)
 	_, cerr := al.closeRefusedPublicTunnels(ctx)
-	return errors.Join(err, cerr)
+	msg, uerr := al.accessRequestsUnsafe(ctx)
+	if msg != "" {
+		al.warnAccessRequestsUnsafe(ctx, msg)
+	}
+	return errors.Join(err, cerr, uerr)
+}
+
+// accessRequestsUnsafeEvery is how often the same warning of accessRequestsUnsafe is logged for an organization.
+const accessRequestsUnsafeEvery = time.Hour
+
+// accessRequestsWarned is when each organization was last warned of (tenant.ID → time.Time).
+var accessRequestsWarned sync.Map
+
+func (al *APIListener) warnAccessRequestsUnsafe(ctx context.Context, msg string) {
+	tid, _ := tenant.FromContext(ctx)
+	now := time.Now()
+	if last, ok := accessRequestsWarned.Load(tid); ok && now.Sub(last.(time.Time)) < accessRequestsUnsafeEvery {
+		return
+	}
+	accessRequestsWarned.Store(tid, now)
+	al.Errorf("ACCESS REQUESTS ARE NOT ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
+}
+
+// accessRequestsUnsafe tells, when the organization of ctx has the setting on, whether something that was checked
+// when it was turned on isn't so any more: a node of an earlier release runs (it doesn't check approvals), or the
+// device role may not read the setting (its device processes don't refuse public ports). "" when all is well.
+func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error) {
+	nc, gc := al.accessRequestsVersionCheck, al.accessRequestsGrantCheck
+	if nc == nil && gc == nil {
+		return "", nil
+	}
+	policies, err := al.accessRequests.Policies(ctx)
+	if err != nil || len(policies) == 0 {
+		return "", err
+	}
+	if nc != nil {
+		updating, err := nc.NodesUpdating(ctx, chshare.BuildVersion)
+		if err != nil {
+			return "", err
+		}
+		if updating {
+			return "a server of an earlier release runs, which doesn't check access requests: update it", nil
+		}
+	}
+	if gc != nil {
+		ungranted, err := gc.DevicesUngranted(ctx)
+		if err != nil {
+			return "", err
+		}
+		if ungranted {
+			return "the device processes may not read the setting, so they don't refuse public ports: grant it with rportd migrate --grant-device-to ROLE", nil
+		}
+	}
+	return "", nil
 }
 
 // closeRefusedPublicTunnels closes, through the dispatcher (on whichever node holds each device), the public port

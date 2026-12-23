@@ -542,3 +542,39 @@ func mustUser(t *testing.T, f *accessFixture, name string) *users.User {
 	require.NoError(t, err)
 	return u
 }
+
+type fakeNodes struct{ updating bool }
+
+func (n fakeNodes) NodesUpdating(context.Context, string) (bool, error) { return n.updating, nil }
+
+type fakeGrants struct{ ungranted bool }
+
+func (g fakeGrants) DevicesUngranted(context.Context) (bool, error) { return g.ungranted, nil }
+
+// What was checked when the setting was turned on is checked again each sweep: a node of an earlier release that
+// joined later, or a device role that lost the grant, is reported loudly.
+func TestAccessRequestsUnsafeIsRechecked(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.accessRequestsVersionCheck = fakeNodes{}
+	f.al.accessRequestsGrantCheck = fakeGrants{}
+	f.turnOn(t)
+	msg, err := f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, msg)
+
+	f.al.accessRequestsVersionCheck = fakeNodes{updating: true}
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, msg, "earlier release")
+
+	f.al.accessRequestsVersionCheck = fakeNodes{}
+	f.al.accessRequestsGrantCheck = fakeGrants{ungranted: true}
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, msg, "grant")
+
+	require.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/access-requests/policies/site", "").Code)
+	msg, err = f.al.accessRequestsUnsafe(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, msg, "no setting on: nothing to warn about")
+}
