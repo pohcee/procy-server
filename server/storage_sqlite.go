@@ -413,7 +413,7 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
-	if err := st.openRecordings(config, set.recordings, &r, open); err != nil {
+	if err := st.openRecordings(set.recordings, &r, open); err != nil {
 		return nil, nil, err
 	}
 
@@ -489,7 +489,7 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 
 // openRecordings opens recordings.db (f) with open into r's recordings, unless r has a store. Also when recording is
 // disabled: the settings say which organizations require recording, and so get no terminals here.
-func (s *sqliteStorage) openRecordings(config *chconfig.Config, f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
+func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
 	if r.Recordings != nil {
 		return nil
 	}

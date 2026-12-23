@@ -182,7 +182,7 @@ func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte,
 	var events []byte
 	for len(blocks) > 0 {
 		n, k := binary.Uvarint(blocks)
-		if k <= 0 || n > uint64(len(blocks)-k) {
+		if k <= 0 || n > unsigned(len(blocks)-k) {
 			return nil, errBadChunk
 		}
 		block := blocks[k : k+int(n)] //nolint:gosec // n is at most len(blocks)
