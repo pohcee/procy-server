@@ -1,0 +1,32 @@
+get:
+  tags:
+    - Access Requests
+  summary: List the tunnels between devices into devices that need approval
+  description: |-
+    Administrators only. Tunnels between devices keep working on devices that need approval; whoever reaches a
+    tunnel's entry reaches the service behind the device without a request.
+  operationId: AccessDoorsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/AccessDoorInto.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
