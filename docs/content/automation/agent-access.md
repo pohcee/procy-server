@@ -94,7 +94,8 @@ once: the approval ends after that call. Another call, or the same tool with oth
 agent can ask the built-in tool `procy_call_status` whether its call was decided.
 
 On a device in a client group that needs approved access requests, an agent also needs an approval before calls that need
-none of their own: it asks for one hour on the device (or the service), and its calls run until the approval ends.
+none of their own: it asks for an hour on the device (or the service), or the group's longest approval if that is shorter,
+and its calls run until the approval ends.
 
 Who approves is set by the client groups' access request settings; on devices without them, administrators decide. Only
 a person signed in to the web UI can approve.
@@ -178,4 +179,6 @@ the output of a device. Procy limits what it can do; it can't make it do the rig
 - **Secrets inside other encodings.** Procy removes a vault value from answers in the encodings it knows (plain, URL,
   Base64, JSON); a service that returns it transformed some other way, or as part of a larger encoded value, could still
   show it.
+- **Device names reach the agent.** A tool lists its devices by name (letters, digits, spaces and `. _ : ( ) -` only), so
+  whoever names a device can put words in front of the agent.
 - **Parameters are visible on the device**, in the job history and to anyone who can read the device's processes.

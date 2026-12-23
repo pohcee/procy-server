@@ -23,8 +23,9 @@ func TestAgentRequests(t *testing.T) {
 	assert.Contains(t, h.mail.to(), "admin@example.com")
 	r2, err := h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c3", Reason: "another call", Minutes: 15})
 	require.NoError(t, err, "one request per call: no check for an earlier pending one")
-	_, err = h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 600})
-	assert.Equal(t, 400, status(err), "the device's longest approval holds")
+	long, err := h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 600})
+	require.NoError(t, err)
+	assert.Equal(t, 120, long.Minutes, "the device's longest approval holds")
 
 	_, err = h.m.AgentRequest(ctxA, "agent:other", r.ID)
 	assert.ErrorIs(t, err, ar.ErrNotFound, "another agent's")

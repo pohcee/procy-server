@@ -21,6 +21,7 @@ func IsAgentRequester(name string) bool { return strings.HasPrefix(name, AgentPr
 
 // AskForAgent files a request of the agent requester (AgentPrefix + name) for a device or a service on it, and emails
 // the approvers. Unlike Ask, the device needn't be in a group that needs approval: then only administrators decide.
+// A longer time than the device's longest approval is cut to it.
 // There is no check for an earlier pending request: agentaccess binds each request to one call.
 func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a Ask) (*Request, error) {
 	if !IsAgentRequester(requester) {
@@ -34,6 +35,10 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 	limit := DefaultMaxMinutes
 	if len(req) > 0 {
 		limit = maxOf(req)
+	}
+	if a.Minutes > limit {
+		// agentaccess asks for a fixed time; the device's longest approval holds
+		a.Minutes = limit
 	}
 	if err := a.Validate(limit); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
