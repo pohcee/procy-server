@@ -552,9 +552,11 @@ func (s *doorSite) tryOpen() bool {
 	}
 }
 
-// An exit device that is reinstalled (a new key, which the entry's config names too) on another node than the
-// entry's: connections work again within seconds, not after the minutes the entry's node keeps the key it read. A key
-// the entry's config doesn't name is never used (#41 M-b).
+// An exit device that is reinstalled on another node than the entry's, with a new key that the entry's config names
+// alone (the old one already taken out of it): until then the entry says the door isn't configured and never attempts,
+// so no wrong_key comes. Connections work within seconds of the exit's return, on device processes (which can't tell
+// the other nodes) and on nodes with every role, not after the minutes the entry's node keeps the key it read. A key
+// the entry's config doesn't name is never used (#41 M-b, M-3).
 func TestExitReinstalledInCluster(t *testing.T) {
 	for _, role := range []string{"device", "all"} {
 		t.Run(role, func(t *testing.T) {
@@ -563,20 +565,22 @@ func TestExitReinstalledInCluster(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(reinstalled, "scripts"), 0o700))
 			key, err := chclient.LoadDeviceKey(reinstalled)
 			require.NoError(t, err)
-			s.entry.Entry[0].ExitKeys = []string{s.entry.Entry[0].ExitKey, key.Fingerprint()}
+			s.entry.Entry[0].ExitKey = key.Fingerprint() // only the new key
 			s.apiNode(doorsOn)
 			listenA := s.deviceNode("dev-a", role, doorsOn)
 			listenB := s.deviceNode("dev-b", role, doorsOn)
 			s.client(doorEntry, listenA, s.entry)
 			stopExit := s.client(doorExit, listenB, s.exit)
 			id := s.create()
-			s.waitStatus(id, "listening", 5*time.Second)
-			require.True(t, s.tryOpen())
+			s.waitStatus(id, "entry_not_configured", 10*time.Second)
+			assert.False(t, s.tryOpen())
 
 			stopExit()
 			s.data[doorExit] = reinstalled
 			stopExit = s.client(doorExit, listenB, s.exit)
+			back := time.Now()
 			s.eventually("a connection through the reinstalled exit", 25*time.Second, s.tryOpen)
+			t.Logf("%s: connections work %s after the exit connected again", role, time.Since(back).Round(100*time.Millisecond))
 
 			// a key that no entry's config names: never used
 			stranger := t.TempDir()

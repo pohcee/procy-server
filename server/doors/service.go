@@ -1013,6 +1013,18 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	}
 	s.mu.Lock()
 	s.replies[ck] = states
+	// A door with exits that the entry says isn't configured: its config may name only a key the exit got since
+	// (reinstalled, connected to another node), and an entry that doesn't attempt gets no wrong_key. The exits' keys
+	// are read again, at the waits of a door without keys (noKeyAgain doubling up to SyncEvery).
+	for _, d := range put.Doors {
+		if len(d.Exits) == 0 || states[d.ID].State != sharedoors.StateNotConfigured {
+			continue
+		}
+		noKey = true
+		for _, x := range d.Exits {
+			delete(s.names, clientKey{tid, x.ID})
+		}
+	}
 	s.mu.Unlock()
 }
 

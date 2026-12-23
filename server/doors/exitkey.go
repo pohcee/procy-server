@@ -17,7 +17,10 @@ import (
 //     exit's doors when the exit's key isn't the one it saw last: they read the exits' keys again and sync the entries;
 //   - a node that sends an entry a door without any exit's key (a device process can't be told) reads the keys again
 //     and sends the door again after noKeyAgain, then less often, up to SyncEvery;
-//   - an attempt that failed with wrong_key makes the entry's node read that exit's key again and sync the entry.
+//   - an attempt that failed with wrong_key makes the entry's node read that exit's key again and sync the entry;
+//   - an entry that answers a door with exits not_configured (its config may name only a key the exit got since, and
+//     then it never attempts) makes its node read the exits' keys again, at the waits of a door without keys: after
+//     noKeyAgain, doubling up to SyncEvery while it stays so.
 // None of this lets a key through that the entry's config doesn't name: the entry checks every key against its own.
 
 // noKeyAgain is the first wait before an entry that got a door without any exit's key gets it again; it doubles up

@@ -3,12 +3,14 @@ package doors
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/session"
 )
 
@@ -146,4 +148,62 @@ func TestWrongKeyReadsTheKeyAgain(t *testing.T) {
 	h.svc.keyFailed(tenantCtx(), "entry", "exit", session.CodeWrongKey)
 	require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]string{fresh}, lastExits(entry, "d1")) },
 		3*time.Second, 20*time.Millisecond)
+}
+
+// notConfiguredUnless is an entry's answer to put_doors when its config names only the key want for the exits: a door
+// without that key is not_configured (the entry never attempts, so wrong_key can't happen).
+func notConfiguredUnless(want string) func(sharedoors.Put) sharedoors.PutReply {
+	return func(p sharedoors.Put) sharedoors.PutReply {
+		r := sharedoors.PutReply{}
+		for _, d := range p.Doors {
+			st := sharedoors.Status{ID: d.ID, State: sharedoors.StateNotConfigured, Detail: "no exit key of the config"}
+			for _, x := range d.Exits {
+				if x.Key == want {
+					st = sharedoors.Status{ID: d.ID, State: sharedoors.StateListening}
+				}
+			}
+			r.Doors = append(r.Doors, st)
+		}
+		return r
+	}
+}
+
+// A device process (no Store: it can't tell the other nodes) whose entry's config names only the exit's new key: the
+// entry answers not_configured and never attempts, so no wrong_key comes. The node reads the exit's key again and
+// sends the door again within seconds; a door that stays not_configured is read again ever less often, up to
+// SyncEvery (#41 M-3).
+func TestNotConfiguredReadsTheKeysAgain(t *testing.T) {
+	db := &storedKeys{keys: map[string]string{}}
+	reads := atomic.Int32{}
+	h := newHarness(t, func(o *ServiceOptions) {
+		o.StoredClient = func(ctx context.Context, id string) (string, string) {
+			reads.Add(1)
+			return db.read(ctx, id)
+		}
+	})
+	h.svc.noKeyAgain = 50 * time.Millisecond
+	old, fresh := newKey(t).Fingerprint(), newKey(t).Fingerprint()
+	db.set("exit", old)
+	entry := h.connect(testTenant, "entry", takesFailover)
+	entry.mu.Lock()
+	entry.putReply = notConfiguredUnless(fresh)
+	entry.mu.Unlock()
+	h.store.put(Door{TenantID: testTenant, ID: "d1", Name: "d1", EntryClientID: "entry", Listen: "192.0.2.20:5432",
+		Sources: []string{"192.0.2.0/24"}, ExitClientID: "exit", Target: "127.0.0.1:5432", Enabled: true})
+	h.svc.Sync(tenantCtx(), "entry")
+	assert.Equal(t, []string{old}, lastExits(entry, "d1"))
+
+	db.set("exit", fresh) // reinstalled, connected to another node
+	require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]string{fresh}, lastExits(entry, "d1")) },
+		3*time.Second, 20*time.Millisecond)
+
+	// a door that stays not_configured: the reads back off
+	entry.mu.Lock()
+	entry.putReply = notConfiguredUnless("a key no exit has")
+	entry.mu.Unlock()
+	h.svc.Sync(tenantCtx(), "entry")
+	reads.Store(0)
+	time.Sleep(1600 * time.Millisecond)
+	// 50 ms doubling: about 5 reads in 1.6 s (100, 200, 400, 800 ms), not the 30 of a read every 50 ms
+	assert.LessOrEqual(t, reads.Load(), int32(8), "backed off")
 }
