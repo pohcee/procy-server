@@ -124,6 +124,12 @@ them a device process starts, serves no tunnels between devices and says so once
 older release, or have them turned off, these tunnels don't work for the devices connected to those nodes. Everything else
 does.
 
+[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's rights on
+`device_access_policies(text)` and `device_access_gating(text, text, text[])`, which the same `rportd migrate` command
+grants: device processes read through them which devices need approval, to refuse public ports to them, and record which
+client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
+requests on.
+
 From 0.36, a tunnel between devices can have [several entry and exit devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
 `rportd migrate` adds the table `door_members` and two functions for device processes, `device_door_members` and
 `device_member_entry_doors`, and grants them with `--grant-device-to`. They are optional: without them a device process
@@ -145,12 +151,6 @@ REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entr
 ```
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
-
-[Access requests](/docs/remote-access/access-requests/) need every node on the new release, and the device role's rights on
-`device_access_policies(text)` and `device_access_gating(text, text, text[])`, which the same `rportd migrate` command
-grants: device processes read through them which devices need approval, to refuse public ports to them, and record which
-client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
-requests on.
 
 ### Going back to a release before access requests
 
