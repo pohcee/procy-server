@@ -72,6 +72,8 @@ type Capabilities struct {
 	// Drives: folders of clients as drives on the computers of users (kinds sftp and smb of the same websocket, and
 	// /api/v1/drives). Reported only when true.
 	Drives bool `json:"drives,omitempty"`
+	// SessionRecording: terminals in the browser can be recorded (/api/v1/recordings). Reported only when true.
+	SessionRecording bool `json:"session_recording,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

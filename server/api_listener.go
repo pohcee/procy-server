@@ -45,6 +45,7 @@ import (
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/remotedesktop"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/signup"
@@ -240,6 +241,11 @@ type APIListener struct {
 	knownHosts knownhosts.Store
 	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
 	preferences preferences.Store
+	// recordings records browser terminals and replays them; nil without Repositories.Recordings or remoteSessions:
+	// nothing is recorded, no routes
+	recordings *recordings.Service
+	// views remembers recent replays, so that one viewing is one audit entry
+	views *recentViews
 	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
 	sshKeys *sshkeys.Service
 	pairing *pairing.Service
@@ -405,6 +411,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initCredentials(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
+	a.initRecordings(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err

@@ -300,7 +300,11 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	if err != nil {
 		return nil, err
 	}
-	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault}
+	record, err := b.recordMode(ctx, o.Kind) // before anybody signs in for a session that can't start
+	if err != nil {
+		return nil, err
+	}
+	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault, Record: record}
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}

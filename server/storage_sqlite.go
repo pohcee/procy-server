@@ -28,6 +28,7 @@ import (
 	jobsmigration "github.com/pohcee/procy-server/db/migration/jobs"
 	librarymigration "github.com/pohcee/procy-server/db/migration/library"
 	monitoringmigration "github.com/pohcee/procy-server/db/migration/monitoring"
+	recordingsmigration "github.com/pohcee/procy-server/db/migration/recordings"
 	tunnelactivitymigration "github.com/pohcee/procy-server/db/migration/tunnel_activity"
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
@@ -52,6 +53,7 @@ import (
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
 	"github.com/pohcee/procy-server/server/publicports"
+	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/server/vault"
@@ -72,7 +74,7 @@ type sqliteFile struct {
 // sqliteFileSet is every SQLite database rportd may keep in its data directory.
 type sqliteFileSet struct {
 	clients, jobs, clientGroups, monitoring, notifications, library, apiToken, apiSessions, auditLog, vault sqliteFile
-	tunnelActivity                                                                                          sqliteFile
+	tunnelActivity, recordings                                                                              sqliteFile
 }
 
 func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
@@ -88,6 +90,10 @@ func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 	clientsOpts := opts
 	clientsOpts.MaxOpenConnections = DefaultMaxClientDBConnections
 
+	// recordings.NewSQLiteStore needs one connection
+	recordingsOpts := opts
+	recordingsOpts.MaxOpenConnections = 1
+
 	return sqliteFileSet{
 		clients:        sqliteFile{path: filepath.Join(dir, "clients.db"), migrations: clientsmigration.FS, opts: clientsOpts},
 		jobs:           file("jobs.db", jobsmigration.FS),
@@ -99,6 +105,7 @@ func newSQLiteFileSet(config *chconfig.Config) sqliteFileSet {
 		apiSessions:    file("api_sessions.db", apisessionsmigration.FS),
 		auditLog:       file(auditLogDBName, auditlogmigration.FS),
 		tunnelActivity: file("tunnel_activity.db", tunnelactivitymigration.FS),
+		recordings:     sqliteFile{path: filepath.Join(dir, "recordings.db"), migrations: recordingsmigration.FS, opts: recordingsOpts},
 		vault:          sqliteFile{path: config.GetVaultDBPath(), migrations: vaultsmigration.FS, opts: vault.DataSourceOptions},
 	}
 }
@@ -117,6 +124,9 @@ func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	}
 	if config.Server.TunnelActivity {
 		files = append(files, set.tunnelActivity)
+	}
+	if !config.Recordings.Disabled {
+		files = append(files, set.recordings)
 	}
 	vaultExists, err := fileExists(set.vault.path)
 	if err != nil {
@@ -402,6 +412,15 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 				return nil, nil, fmt.Errorf("failed init api users service: %w", err)
 			}
 		}
+	}
+
+	if r.Recordings == nil && !config.Recordings.Disabled {
+		db, err := open(set.recordings)
+		if err != nil {
+			return nil, nil, err
+		}
+		r.Recordings = recordings.NewSQLiteStore(db)
+		st.shutdown = append(st.shutdown, db.Close)
 	}
 
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
