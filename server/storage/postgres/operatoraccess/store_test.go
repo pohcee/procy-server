@@ -829,3 +829,12 @@ func TestPushedOutAdministratorWithAnIndependentOneLeft(t *testing.T) {
 	got := p.addAdmin(t, "alias3@evil.example")
 	assert.Subset(t, got, []string{"alice@example.com", "carol@example.com"})
 }
+
+// An account an operator renamed never counts as independent, however long ago: its address may be the operator's.
+func TestPushedOutAdministratorsLongAfterARename(t *testing.T) {
+	p := newPushOuts(t)
+	p.rename(t, "alice@example.com", "a1@evil.example")
+	mustExec(t, p.e.super, "UPDATE operator_access_notices SET created_at = now() - interval '31 days'")
+	p.remove(t, "carol@example.com")
+	assert.Contains(t, p.addAdmin(t, "alias@evil.example"), "carol@example.com")
+}

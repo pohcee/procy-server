@@ -195,8 +195,8 @@ $$;
 -- rport_operator_access_admins: whom a notice of p_tenant goes to: its administrators other than p_except and the
 -- operator of the transaction (rport.access_by); and, while no independent administrator is left, the
 -- administrators an operator pushed out in the last 30 days (rport_operator_access_outs). An independent
--- administrator is a current one (not p_except, whom the change is about) with an email login who is no operator, whom no operator added or renamed in those
--- 30 days, and who was an administrator already at the first of those push-outs (its notice went to them). With one
+-- administrator is a current one (not p_except, whom the change is about) with an email login who is no operator, whom
+-- no operator ever added or renamed (the address may be the operator's), and who was an administrator already at the first of those push-outs (its notice went to them). With one
 -- left, the pushed-out don't hear of what follows (an organization may ask an operator to remove a former employee);
 -- the notice of their own removal, demotion or rename still goes to them. Row-level security limits user_groups to
 -- the transaction's tenant, so the caller sets it to p_tenant.
@@ -222,7 +222,7 @@ BEGIN
                   AND g.username = ANY (v_first_to)
                   AND NOT EXISTS (SELECT 1 FROM operator_access_notices r
                                    WHERE r.tenant_id = p_tenant AND r.kind = 'account' AND r.old_login <> ''
-                                     AND r.username = g.username AND r.created_at > now() - interval '30 days')) THEN
+                                     AND r.username = g.username)) THEN
         RETURN a;
     END IF;
     RETURN a || coalesce((SELECT array_agg(DISTINCT o.login ORDER BY o.login) FROM rport_operator_access_outs(p_tenant) o

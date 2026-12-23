@@ -243,8 +243,8 @@ on. **Whenever an operator gains access to your organization's data or devices, 
 
 **If an operator pushes your administrators out.** Administrators an operator removed, demoted or renamed in the last
 30 days (a renamed one at the address they had first) keep getting these emails while you have no **independent
-administrator** left: a current administrator with an email login who isn't an operator, whom no operator added or
-renamed in those 30 days, and who was already an administrator when the first of them was pushed out. While you have
+administrator** left: a current administrator with an email login who isn't an operator, whom no operator ever added or
+renamed, and who was already an administrator when the first of them was pushed out. While you have
 one, the administrators who were pushed out only get the email about their own removal, demotion or rename, not what
 follows, so you can ask an operator to remove a former employee.
 

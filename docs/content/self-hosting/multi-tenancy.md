@@ -204,7 +204,7 @@ An operator could remove, demote or rename the administrators before doing somet
 would object hears of it. So the administrators an operator removed, took **Administrators** from, or renamed in the
 last 30 days (a renamed one at the address they had before the first rename; one demoted and then renamed counts too)
 keep getting the organization's notices while no **independent administrator** is left. An independent administrator
-is a current administrator with an email login who is no operator, whom no operator added or renamed in those 30 days,
+is a current administrator with an email login who is no operator, whom no operator ever added or renamed,
 and who was already an administrator when the first of those administrators was pushed out.
 
 While an independent administrator is left, the ones pushed out don't hear of what follows: an organization may ask an
