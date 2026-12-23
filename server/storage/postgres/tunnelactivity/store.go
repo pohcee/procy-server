@@ -178,6 +178,26 @@ func (s *Store) List(ctx context.Context, f ta.Filter) ([]ta.Entry, int64, error
 	return out, total, nil
 }
 
+// TunnelCounts counts the connections of the context's tenant's tunnel tunnelID (a door's ID) that started at or
+// after since.
+func (s *Store) TunnelCounts(ctx context.Context, tunnelID string, since time.Time) (ta.Counts, error) {
+	var c ta.Counts
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return c, err
+	}
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &c, `SELECT
+				count(*) FILTER (WHERE status = 'allowed') AS connections,
+				coalesce(sum(attempts) FILTER (WHERE status = 'denied'), 0) AS denied,
+				count(*) FILTER (WHERE status = 'failed') AS failed,
+				coalesce(sum(bytes_to_device + bytes_to_user), 0)::bigint AS bytes
+			FROM tunnel_connections WHERE tenant_id = $1 AND tunnel_id = $2 AND started_at >= $3`,
+			string(tid), tunnelID, since)
+	})
+	return c, err
+}
+
 // Summary implements tunnelactivity.Reader: the connections that started since since, the connections active now
 // (whenever they started) and the activity per node.
 func (s *Store) Summary(ctx context.Context, since time.Time) (ta.Summary, error) {

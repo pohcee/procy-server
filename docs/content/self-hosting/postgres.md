@@ -130,6 +130,94 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.36
+
+0.36 adds [failover for tunnels between devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices),
+[approvals of a recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only) and
+[agent access](/docs/automation/agent-access/). `rportd migrate` adds their tables, the column `kind` of access requests
+and the setting `recorded_terminal_only` of client groups. A device process gets two new functions,
+`device_door_members` and `device_member_entry_doors`, granted with `--grant-device-to`. They are optional: without them
+a device process serves each tunnel through its first entry and exit device only, and says so once in its log. The order:
+
+1. Run `rportd migrate --grant-device-to ROLE` with the new release.
+2. Update every node, the bootstrap node first. Don't restart a node of the older release in between: once the
+   functions are granted, its device process refuses to start until it is updated.
+3. Only then give a tunnel a second entry or exit device, require recorded terminals for a client group, or turn agent
+   access on. A node of 0.35 serves only a tunnel's first entry and exit device, doesn't know the setting of a client
+   group (it lets an approval of the device through there) and has no agent access.
+
+When a platform operator changes an organization's agents, their tokens or the tools published to them, its
+administrators are told by email, as for a service account's API token.
+
+### Going back from 0.36 to 0.35
+
+Do these steps in this order:
+
+1. Before the first node goes back, run this as the owner of the schema (the role that runs `rportd migrate`), for all
+   organizations at once. 0.35 lets an approval of the device through on every device and has no AI agents, so it ends
+   the running approvals of the device in organizations where a client group requires recorded terminals only (those
+   approvals counted as a recorded terminal), turns that setting off, ends the agents' approvals, cancels their requests
+   and turns agent access off. Approvals of a recorded terminal are kept and let nothing through in 0.35. The agents,
+   their tokens and tools stay for going forward again. The tables enforce row-level security on their owner too, so
+   the transaction lifts that for its own statements, and puts it back:
+
+   ```sql
+   -- Going back from 0.36 to 0.35: run as the owner of the schema
+   BEGIN;
+   ALTER TABLE access_requests NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_requests NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_settings NO FORCE ROW LEVEL SECURITY;
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.35', end_reason = 'revoked'
+    WHERE kind = 'device' AND state = 'approved' AND ended_at IS NULL AND ends_at > now()
+      AND tenant_id IN (SELECT tenant_id FROM access_request_policies WHERE recorded_terminal_only);
+   UPDATE access_request_policies SET recorded_terminal_only = false WHERE recorded_terminal_only;
+   UPDATE access_requests r SET ended_at = now(), ended_by = 'going back to 0.35', end_reason = 'revoked'
+    WHERE r.state = 'approved' AND r.ended_at IS NULL AND r.ends_at > now()
+      AND (r.requested_by LIKE 'agent:%/%'
+           OR EXISTS (SELECT 1 FROM agent_requests a WHERE a.tenant_id = r.tenant_id AND a.request_id = r.id));
+   UPDATE access_requests r SET state = 'cancelled'
+    WHERE r.state = 'pending'
+      AND (r.requested_by LIKE 'agent:%/%'
+           OR EXISTS (SELECT 1 FROM agent_requests a WHERE a.tenant_id = r.tenant_id AND a.request_id = r.id));
+   UPDATE agent_settings SET enabled = false, updated_at = now(), updated_by = 'going back to 0.35' WHERE enabled;
+   ALTER TABLE access_requests FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_requests FORCE ROW LEVEL SECURITY;
+   ALTER TABLE agent_settings FORCE ROW LEVEL SECURITY;
+   COMMIT;
+   ```
+
+   Don't turn agent access or the setting on again before the nodes run 0.35.
+
+2. Take away the device role's rights on the functions that came with failover, as the owner of the functions or a
+   superuser, before the first node goes back. A device process of 0.35 refuses to start while its role may run them. Put
+   the name of your device role in place of `procy_device`:
+
+   ```sql
+   REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
+   ```
+
+   From then on, the device processes of 0.36 that still run serve only the first entry device of each tunnel between
+   devices, so go on with the next step at once.
+
+3. Install 0.35 on each node, one right after another.
+
+The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. On each node, with
+0.36 still installed, also take the SQLite files in its data directory back (it changes nothing in Postgres):
+
+```shell
+rportd migrate -c /etc/rport/rportd.conf --back-to 0.35
+```
+
+Where a node runs separate API and device processes, use the configuration file of the device process: its data
+directory has the files.
+
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36, and set again what you turned
+off.
+
+On SQLite, see [going back from 0.36 to 0.35](/docs/self-hosting/quick-start/#going-back-from-036-to-035).
+
 ### Going back from 0.35 to 0.34
 
 Do these steps in this order:
@@ -185,6 +273,8 @@ the name of your device role in place of `procy_device`:
 REVOKE EXECUTE ON FUNCTION device_entry_doors(text, text), device_door(text, text), device_client_node(text, text)
   FROM procy_device;
 ```
+
+Coming from 0.36 or later, take the rights of [going back to 0.35](#going-back-from-036-to-035) away too.
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.33.
 

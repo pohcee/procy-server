@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -27,6 +28,7 @@ type Repository struct {
 	db        *sqlx.DB
 	converter *query.SQLConverter
 	sinks     map[notifications.Target]chan notifications.NotificationDetails
+	closeOnce sync.Once
 
 	L *logger.Logger
 }
@@ -259,10 +261,13 @@ func (r *Repository) NotificationStream(target notifications.Target) chan notifi
 	return r.sinks[target]
 }
 
+// Close ends the notification streams. A server that stops may close it more than once.
 func (r *Repository) Close() error {
-	for _, ch := range r.sinks {
-		close(ch)
-	}
+	r.closeOnce.Do(func() {
+		for _, ch := range r.sinks {
+			close(ch)
+		}
+	})
 	return nil
 }
 

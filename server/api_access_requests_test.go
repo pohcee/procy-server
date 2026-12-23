@@ -373,7 +373,7 @@ func TestAccessPolicyViewForMembers(t *testing.T) {
 	f.turnOn(t)
 	w := f.do(t, "vendor", http.MethodGet, "/access-requests/policies", "")
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120}]}`, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120,"recorded_terminal_only":false}]}`, w.Body.String())
 	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"approver_group":"site-approvers"`)
@@ -472,6 +472,12 @@ func TestDoorsIntoGatedDevices(t *testing.T) {
 	for _, d := range []*doors.Door{
 		{ID: "d1", Name: "into c1", EntryClientID: "c2", Listen: "127.0.0.1:3389", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c1", Target: "127.0.0.1:3389", Enabled: true},
 		{ID: "d2", Name: "into c2", EntryClientID: "c1", Listen: "127.0.0.1:22", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2", Target: "127.0.0.1:22", Enabled: true},
+		// failover: c1 is a further exit, which leads into it as much as a first one
+		{ID: "d3", Name: "into c1 after c2", EntryClientID: "c3", Listen: "127.0.0.1:5432", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2",
+			ExitClientIDs: []string{"c2", "c1"}, Target: "127.0.0.1:5432", Enabled: true},
+		// a further entry on c1 leads out of it, not into it
+		{ID: "d4", Name: "from c2 or c1", EntryClientID: "c2", EntryClientIDs: []string{"c2", "c1"}, Listen: "127.0.0.1:8080",
+			Sources: []string{"127.0.0.1/32"}, ExitClientID: "c3", Target: "127.0.0.1:8080", Enabled: true},
 	} {
 		require.NoError(t, store.Insert(f.ctx, d))
 	}
@@ -481,11 +487,13 @@ func TestDoorsIntoGatedDevices(t *testing.T) {
 
 	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]`)
+	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1","exit_client_ids":["c1"]},`+
+		`{"id":"d3","name":"into c1 after c2","exit_client_id":"c1","exit_client_ids":["c1"]}]`)
 
 	w = f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]}`, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1","exit_client_ids":["c1"]},`+
+		`{"id":"d3","name":"into c1 after c2","exit_client_id":"c1","exit_client_ids":["c1"]}]}`, w.Body.String())
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/doors", "").Code)
 }
 
@@ -876,4 +884,38 @@ func TestAccessRequestsCapability(t *testing.T) {
 	assert.True(t, f.al.statusCapabilities().AccessRequests)
 	f.al.accessRequests = nil
 	assert.False(t, f.al.statusCapabilities().AccessRequests)
+}
+
+// A UI or API client of 0.35 sends a policy without recorded_terminal_only: the stored value stays, and the answer
+// and the audit log show the value in effect (M1).
+func TestAPolicyOfAnOlderClientKeepsRecordedTerminalsOnly(t *testing.T) {
+	f := newAccessFixture(t)
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site",
+		`{"approver_group":"site-approvers","max_minutes":120,"recorded_terminal_only":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"site-approvers","max_minutes":60}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out struct {
+		Data struct {
+			Policy accessrequests.Policy `json:"policy"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	assert.True(t, out.Data.Policy.RecordedTerminalOnly, "the answer: the value in effect")
+	assert.Equal(t, 60, out.Data.Policy.MaxMinutes)
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	assert.Contains(t, w.Body.String(), `"recorded_terminal_only":true`, "kept")
+	var audited bool
+	for _, e := range f.audit.entries {
+		if e.ID == "policy:site" {
+			audited = strings.Contains(e.Request, `"recorded_terminal_only":true`)
+		}
+	}
+	assert.True(t, audited, "the audit log: the value in effect")
+
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60,"recorded_terminal_only":false}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	assert.Contains(t, w.Body.String(), `"recorded_terminal_only":false`, "turned off when given")
 }

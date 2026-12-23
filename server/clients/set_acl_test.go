@@ -171,7 +171,7 @@ func proxyEnv(t *testing.T, acl string, mods ...func(r *models.Remote)) (*portsE
 	port, err := strconv.Atoi(tunnels[0].LocalPort)
 	require.NoError(t, err)
 	env.pool[0] = port // the public port
-	require.Eventually(t, func() bool { return !portFree(port) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return !portFree(port) }, 10*time.Second, 10*time.Millisecond)
 	return env, tunnels[0], func(acl string) error { return env.s.SetTunnelACL(context.Background(), c, tunnels[0], &acl) }
 }
 

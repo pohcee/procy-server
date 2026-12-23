@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ipAddresses "github.com/pohcee/procy-server/client/ip_addresses"
@@ -78,6 +79,7 @@ type Client struct {
 	watchdog           *Watchdog
 	deviceKey          session.Key          // zero when it can't be used: then ConnectVersion is 0
 	doors              *clientdoors.Manager // nil without [doors] enabled
+	healthStop         func()               // ends the doors' health file and waits until it is removed
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
 
@@ -88,6 +90,36 @@ type sshClientConnection struct {
 	Connection ssh.Conn
 	Channels   <-chan ssh.NewChannel
 	Requests   <-chan *ssh.Request
+	// LastRead is when bytes last arrived from the server (nil: unknown).
+	LastRead func() time.Time
+}
+
+// readTimeConn is a net.Conn that notes when bytes last arrived: a sign of life of the server even when its answer to
+// a ping waits behind other data on a slow link.
+type readTimeConn struct {
+	net.Conn
+	last atomic.Int64 // nanoseconds since readTimeBase, on the monotonic clock; 0: nothing yet
+}
+
+// readTimeBase is what readTimeConn counts from: a time with a monotonic reading, so the times it gives have one too.
+var readTimeBase = time.Now()
+
+func (c *readTimeConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+func (c *readTimeConn) touch() { c.last.Store(max(int64(time.Since(readTimeBase)), 1)) }
+
+func (c *readTimeConn) lastRead() time.Time {
+	d := c.last.Load()
+	if d == 0 {
+		return time.Time{}
+	}
+	return readTimeBase.Add(time.Duration(d))
 }
 
 // NewClient creates a new client instance
@@ -157,6 +189,7 @@ func (c *Client) Run(ctx context.Context) (err error) {
 	}
 
 	err = c.Wait(ctx)
+	c.stopHealth()
 
 	if err != nil {
 		return err
@@ -185,6 +218,25 @@ func (c *Client) Start(ctx context.Context) error {
 
 	//connection loop
 	go c.connectionLoop(ctx, true)
+
+	if c.doors != nil {
+		// for a local health check, such as keepalived's (rport --doors-health)
+		hctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		c.mu.Lock()
+		c.healthStop = func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+			}
+		}
+		c.mu.Unlock()
+		go func() {
+			defer close(done)
+			c.doors.RunHealth(hctx, c.configHolder.Client.DataDir)
+		}()
+	}
 
 	c.updates.Start(ctx)
 
@@ -285,6 +337,9 @@ func (c *Client) connectionLoop(ctx context.Context, withInitialSendRequestDelay
 			}
 		}
 
+		if c.doors != nil && sshClientConn.LastRead != nil {
+			c.doors.Watch(sshClientConn.Connection, sshClientConn.LastRead)
+		}
 		go c.handleSSHRequests(ctx, sshClientConn)
 		go c.connectStreams(sshClientConn.Channels)
 
@@ -501,7 +556,8 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 		return nil, ConnectionErrorHints(server, c.Logger, err)
 	}
 
-	conn := chshare.NewWebSocketConn(wsConn)
+	conn := &readTimeConn{Conn: chshare.NewWebSocketConn(wsConn)}
+	conn.touch()
 
 	// perform SSH handshake on net.Conn
 	c.Debugf("Handshaking...")
@@ -526,6 +582,7 @@ func (c *Client) connect(server string) (*sshClientConnection, error) {
 		Connection: sshClientConn,
 		Requests:   reqs,
 		Channels:   chans,
+		LastRead:   conn.lastRead,
 	}, nil
 }
 
@@ -849,8 +906,20 @@ func (c *Client) Wait(ctx context.Context) (err error) {
 // Close manually stops the client
 func (c *Client) Close() error {
 	c.stopRunning()
+	c.stopHealth()
 	c.watchdog.Close()
 	return c.CloseConnection()
+}
+
+// stopHealth removes the doors' health file, so a health check fails at once instead of passing until the file is too
+// old: the process may end before the goroutine that writes it would remove it.
+func (c *Client) stopHealth() {
+	c.mu.RLock()
+	stop := c.healthStop
+	c.mu.RUnlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (c *Client) CloseConnection() error {

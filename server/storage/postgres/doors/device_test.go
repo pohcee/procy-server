@@ -237,8 +237,9 @@ func TestDeviceRoleReadsOnlyTheFunctions(t *testing.T) {
 	var may []string
 	require.NoError(t, d.Device.Select(&may, `SELECT p.oid::regprocedure::text FROM pg_proc p
 		WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND has_function_privilege(p.oid, 'EXECUTE')
-			AND (p.prosrc ~ '\mdoors\M' OR p.proname = 'device_client_node') ORDER BY 1`))
-	assert.Equal(t, []string{"device_client_node(text,text)", "device_door(text,text)", "device_entry_doors(text,text)"}, may)
+			AND (p.prosrc ~ '\m(doors|door_members)\M' OR p.proname = 'device_client_node') ORDER BY p.oid::regprocedure::text COLLATE "C"`))
+	assert.Equal(t, []string{"device_client_node(text,text)", "device_door(text,text)", "device_door_members(text,text[])",
+		"device_entry_doors(text,text)", "device_member_entry_doors(text,text)"}, may)
 
 	tx := d.Device.MustBegin()
 	defer func() { _ = tx.Rollback() }()

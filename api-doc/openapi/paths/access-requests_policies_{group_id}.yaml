@@ -31,6 +31,13 @@ put:
               minimum: 5
               maximum: 10080
               description: The longest approval; 0 for 240.
+            recorded_terminal_only:
+              type: boolean
+              description: |-
+                Approvals of the group's devices allow a recorded terminal in the browser only: a request is of a recorded
+                terminal, and a running approval of the device counts as one. A device in several groups needs it if one
+                of them requires it. Administrators keep their access. Left out (as by a client of 0.35), a policy
+                that exists keeps its value and a new one is off; the answer's `policy` shows the value in effect.
   responses:
     '200':
       description: Successful Operation
@@ -59,7 +66,7 @@ put:
                           type: integer
                   doors_into_devices:
                     description: |-
-                      Tunnels between devices whose exit is a device that needs approval: they keep working, review them.
+                      Tunnels between devices with an exit device, first or further, that needs approval: they keep working, review them.
                     type: array
                     items:
                       $ref: ../components/schemas/AccessDoorInto.yaml

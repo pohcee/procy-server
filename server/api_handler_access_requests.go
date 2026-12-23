@@ -96,13 +96,14 @@ type devicesUngranted interface {
 func (al *APIListener) sweepAccessRequests(ctx context.Context) error {
 	err := al.accessRequests.Sweep(ctx)
 	merr := al.reconcileAccessMembers(ctx)
+	_, nerr := al.accessRequests.NarrowRequired(ctx) // after the memberships: devices that joined such a group
 	_, gerr := al.accessRequests.EndGone(ctx)
 	_, cerr := al.closeRefusedPublicTunnels(ctx, nil)
 	msg, uerr := al.accessRequestsUnsafe(ctx)
 	if msg != "" {
 		al.warnAccessRequestsUnsafe(ctx, msg)
 	}
-	return errors.Join(err, merr, gerr, cerr, uerr)
+	return errors.Join(err, merr, nerr, gerr, cerr, uerr)
 }
 
 // Audit log actions of the memberships that make gating stick (accessrequests/members.go).
@@ -171,7 +172,7 @@ func (al *APIListener) warnAccessRequestsUnsafe(ctx context.Context, msg string)
 		return
 	}
 	accessRequestsWarned.Store(tid, now)
-	al.Errorf("ACCESS REQUESTS ARE NOT ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
+	al.Errorf("ACCESS REQUESTS MAY NOT BE ENFORCED EVERYWHERE in organization %q: %s", tid, msg)
 }
 
 // accessRequestsUnsafe tells, when the organization of ctx has the setting on, whether something that was checked
@@ -192,7 +193,7 @@ func (al *APIListener) accessRequestsUnsafe(ctx context.Context) (string, error)
 			return "", err
 		}
 		if updating {
-			return "a server of an earlier release runs, which doesn't check access requests: update it", nil
+			return "a server of an earlier release runs, which may not check them as this release does: update it", nil
 		}
 	}
 	if gc != nil {
@@ -323,6 +324,7 @@ type accessRequestAudit struct{ al *APIListener }
 // accessRequestEntry is what the audit log keeps of a request.
 type accessRequestEntry struct {
 	RequestedBy string                  `json:"requested_by"`
+	Kind        string                  `json:"kind"`
 	Service     *accessrequests.Service `json:"service"`
 	Reason      string                  `json:"reason"`
 	Minutes     int                     `json:"minutes"`
@@ -337,7 +339,7 @@ type accessRequestEntry struct {
 func (a accessRequestAudit) Record(ctx context.Context, e accessrequests.Event) {
 	r := e.Request
 	entry := a.al.auditLog.Entry(ApplicationClientAccessRequest, e.Action).WithContext(ctx).WithID(r.ID).WithClientID(r.ClientID).
-		WithRequest(accessRequestEntry{RequestedBy: r.RequestedBy, Service: r.Service, Reason: r.Reason, Minutes: r.Minutes,
+		WithRequest(accessRequestEntry{RequestedBy: r.RequestedBy, Kind: r.Kind, Service: r.Service, Reason: r.Reason, Minutes: r.Minutes,
 			State: r.State, DecidedBy: r.DecidedBy, Comment: r.Comment, EndsAt: r.EndsAt, EndedAt: r.EndedAt, EndReason: r.EndReason})
 	if entry == nil {
 		return
@@ -450,8 +452,9 @@ func (al *APIListener) actor(req *http.Request) (accessrequests.Actor, error) {
 // publicPolicy is a policy as members who aren't administrators see it: which groups, and for how long at most;
 // not who decides or who set it.
 type publicPolicy struct {
-	GroupID    string `json:"group_id"`
-	MaxMinutes int    `json:"max_minutes"`
+	GroupID              string `json:"group_id"`
+	MaxMinutes           int    `json:"max_minutes"`
+	RecordedTerminalOnly bool   `json:"recorded_terminal_only"`
 }
 
 func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.Request) {
@@ -471,7 +474,7 @@ func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.
 	}
 	out := make([]publicPolicy, 0, len(list))
 	for _, p := range list {
-		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes})
+		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes, RecordedTerminalOnly: p.RecordedTerminalOnly})
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
@@ -487,6 +490,8 @@ type closedPublicTunnel struct {
 type accessPolicyInput struct {
 	ApproverGroup string `json:"approver_group"`
 	MaxMinutes    int    `json:"max_minutes"`
+	// RecordedTerminalOnly left out (a client of 0.35) keeps the stored value, off for a new policy
+	RecordedTerminalOnly *bool `json:"recorded_terminal_only"`
 }
 
 func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Request) {
@@ -532,7 +537,7 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 		}
 		if updating {
 			al.jsonErrorResponseWithErrCode(w, http.StatusConflict, accessrequests.ErrCodeNodesUpdating,
-				"Some servers of this installation still run an earlier release, which doesn't check access requests. Try again when all are updated.")
+				"Some servers of this installation still run an earlier release, which may not check access requests as this one does. Try again when all are updated.")
 			return
 		}
 	}
@@ -552,7 +557,8 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	// the tunnels open before: the devices' nodes may close those of the group's devices before this process does
 	before := al.openPublicTunnels(ctx)
 	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
-		MaxMinutes: in.MaxMinutes, UpdatedBy: user.Username})
+		MaxMinutes: in.MaxMinutes, RecordedTerminalOnly: in.RecordedTerminalOnly != nil && *in.RecordedTerminalOnly,
+		KeepRecorded: in.RecordedTerminalOnly == nil, UpdatedBy: user.Username})
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -562,6 +568,11 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	// the devices that match now are held from now on (the sweep would within a minute)
 	if err := al.accessRequests.NoteMatching(ctx, al.clientService.GetAll(ctx), groups); err != nil {
 		al.Errorf("access requests: recording the devices of the group: %v", err)
+	}
+	// the requests of the device that wait or run on the group's devices become of a recorded terminal, in the data
+	// (the sweep would within a minute)
+	if _, err := al.accessRequests.NarrowRequired(ctx); err != nil {
+		al.Errorf("access requests: narrowing to recorded terminals: %v", err)
 	}
 
 	// public ports to the group's devices are closed now (the sweep would within a minute)
@@ -575,6 +586,28 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"policy": p, "closed_public_tunnels": closed,
 		"doors_into_devices": into}))
+}
+
+// kindsReady answers 409 ERR_CODE_NODES_UPDATING, and returns false, while a node of an earlier release runs: it
+// would read an approval of another kind than the device as nothing (the storage keeps it so), but it also ignores a
+// policy that requires recorded terminals only. So nothing but device approvals is asked for, approved or required
+// until every node runs this release.
+func (al *APIListener) kindsReady(w http.ResponseWriter, req *http.Request) bool {
+	nc := al.accessRequestsVersionCheck
+	if nc == nil {
+		return true
+	}
+	updating, err := nc.NodesUpdating(req.Context(), chshare.BuildVersion)
+	if err != nil {
+		al.jsonError(w, err)
+		return false
+	}
+	if updating {
+		al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
+			"Some servers of this installation still run an earlier release, which doesn't know approvals of a recorded terminal. Try again when all are updated.")
+		return false
+	}
+	return true
 }
 
 // heldDevice is a device held in a group that needs approval after it stopped matching it.
@@ -642,16 +675,19 @@ func (al *APIListener) handleReleaseAccessHeld(w http.ResponseWriter, req *http.
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// doorInto is a door (a tunnel between devices) whose exit is a device that needs an approved access request: the
-// door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the device
-// without a request.
+// doorInto is a door (a tunnel between devices) with an exit that is a device that needs an approved access request:
+// the door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the
+// device without a request. With failover a door has several exits; any of them counts, the first or a further one.
 type doorInto struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// ExitClientID is the first of ExitClientIDs, for clients that know one exit only.
 	ExitClientID string `json:"exit_client_id"`
+	// ExitClientIDs are the exits of the door that need approval, in the door's order.
+	ExitClientIDs []string `json:"exit_client_ids"`
 }
 
-// doorsIntoGatedDevices lists the doors whose exit device needs an approved access request.
+// doorsIntoGatedDevices lists the doors with an exit device, first or further, that needs an approved access request.
 func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, error) {
 	out := []doorInto{}
 	if al.doors == nil || al.accessRequests == nil {
@@ -663,16 +699,22 @@ func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, e
 	}
 	required := map[string]bool{}
 	for _, d := range list {
-		need, seen := required[d.ExitClientID]
-		if !seen {
-			need, err = al.accessRequests.Required(ctx, d.ExitClientID)
-			if err != nil && !isNotFound(err) {
-				return out, err
+		var gated []string
+		for _, exit := range d.Exits() {
+			need, seen := required[exit]
+			if !seen {
+				need, err = al.accessRequests.Required(ctx, exit)
+				if err != nil && !isNotFound(err) {
+					return out, err
+				}
+				required[exit] = need
 			}
-			required[d.ExitClientID] = need
+			if need {
+				gated = append(gated, exit)
+			}
 		}
-		if need {
-			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: d.ExitClientID})
+		if len(gated) > 0 {
+			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: gated[0], ExitClientIDs: gated})
 		}
 	}
 	return out, nil
@@ -777,6 +819,9 @@ func (al *APIListener) handlePostAccessRequest(w http.ResponseWriter, req *http.
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "There is no such device, or you don't have access to it.")
 		return
 	}
+	if in.Kind != "" && in.Kind != accessrequests.KindDevice && !al.kindsReady(w, req) {
+		return
+	}
 	r, err := al.accessRequests.Ask(ctx, a, in)
 	if err != nil {
 		al.jsonError(w, err)
@@ -793,6 +838,10 @@ func (al *APIListener) handlePostAccessRequest(w http.ResponseWriter, req *http.
 type accessDecisionInput struct {
 	Minutes int    `json:"minutes"`
 	Comment string `json:"comment"`
+	// Kind narrows the approval of a device request to a recorded terminal ("": as asked).
+	Kind string `json:"kind"`
+	// DetailsHash: the details of an agent's request the page showed (agentaccess.RequestDetails)
+	DetailsHash string `json:"details_hash"`
 }
 
 func (al *APIListener) handleDecideAccessRequest(approve bool) http.HandlerFunc {
@@ -809,11 +858,24 @@ func (al *APIListener) handleDecideAccessRequest(approve bool) http.HandlerFunc 
 			al.jsonError(w, err)
 			return
 		}
-		v, err := al.accessRequests.Decide(req.Context(), a, mux.Vars(req)[paramAccessRequestID],
-			accessrequests.Decision{Approve: approve, Minutes: in.Minutes, Comment: in.Comment})
+		if approve && in.Kind != "" && in.Kind != accessrequests.KindDevice && !al.kindsReady(w, req) {
+			return
+		}
+		id := mux.Vars(req)[paramAccessRequestID]
+		if approve {
+			if err := al.checkAgentApproval(req.Context(), a.User, id, in.DetailsHash); err != nil {
+				al.jsonError(w, err)
+				return
+			}
+		}
+		v, err := al.accessRequests.Decide(req.Context(), a, id,
+			accessrequests.Decision{Approve: approve, Minutes: in.Minutes, Comment: in.Comment, Kind: in.Kind})
 		if err != nil {
 			al.jsonError(w, err)
 			return
+		}
+		if !approve {
+			al.agentRequestDenied(req.Context(), v)
 		}
 		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
 	}

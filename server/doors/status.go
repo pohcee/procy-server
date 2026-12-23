@@ -193,11 +193,21 @@ func entryMismatch(d Door, entry, exit ClientView) string {
 	if !sameAddress(e.Target, d.Target) {
 		return fmt.Sprintf("target: the entry device's config has %s for listen %s, which differs from the tunnel's %s", e.Target, d.Listen, d.Target)
 	}
-	if exit.DeviceKey != "" && e.ExitKey != exit.DeviceKey {
+	if exit.DeviceKey != "" && !entryUsesKey(entry, e, exit.DeviceKey) {
 		return fmt.Sprintf("exit_key: the entry device's config has %s, but the key of the exit device %s is %s",
 			e.ExitKey, exit.Name, exit.DeviceKey)
 	}
 	return ""
+}
+
+// entryUsesKey reports whether the entry device, with its [[doors.entry]] e, pins key for the door's exit: one that
+// does failover takes it from any of its keys (exit_key, exit_keys), as the server sends the door's exits; one that
+// doesn't uses exit_key only.
+func entryUsesKey(entry ClientView, e clientconfig.DoorEntry, key string) bool {
+	if entry.DoorsVersion >= sharedoors.VersionFailover {
+		return slices.Contains(e.Keys(), key)
+	}
+	return e.ExitKey == key
 }
 
 // narrowerSources says that the entry's own config lets fewer machines in than d does; "" when it doesn't. The entry

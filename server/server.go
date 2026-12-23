@@ -688,6 +688,10 @@ func (s *Server) Run(ctx context.Context) error {
 			go runPeriodic(ctx, s.cluster, s.Logger.Fork("access requests"), "access-requests-sweep",
 				taskFunc(s.apiListener.sweepAccessRequests), s.accessRequestsSweepEvery)
 		}
+		if s.apiListener.agentAccess != nil {
+			go runPeriodic(ctx, s.cluster, s.Logger.Fork("agent access"), "agent-access-sweep",
+				taskFunc(s.apiListener.sweepAgentAccess), agentAccessSweepEvery)
+		}
 
 		s.runClusterNotificationsCleanup(ctx)
 		go followBuiltins(ctx, s.repos.Library, s.libraryLog, s.cluster, s.builtinsSynced)

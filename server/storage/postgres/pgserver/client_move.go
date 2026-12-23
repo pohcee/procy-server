@@ -223,8 +223,9 @@ func (m *ClientMover) readSource(ctx context.Context, tx *sqlx.Tx, mv chserver.C
 	}
 	// its doors name a second device, which stays; a new one waits for the lock on the client's row (foreign key)
 	var doors []string
-	if err := tx.SelectContext(ctx, &doors, `SELECT name FROM doors
-		WHERE tenant_id = $1 AND (entry_client_id = $2 OR exit_client_id = $2) ORDER BY name, id`, src, id); err != nil {
+	if err := tx.SelectContext(ctx, &doors, `SELECT d.name FROM doors d
+		WHERE d.tenant_id = $1 AND (d.entry_client_id = $2 OR d.exit_client_id = $2 OR EXISTS (SELECT 1 FROM door_members m
+			WHERE m.tenant_id = d.tenant_id AND m.door_id = d.id AND m.client_id = $2)) ORDER BY d.name, d.id`, src, id); err != nil {
 		return nil, fmt.Errorf("move client: read its tunnels between devices: %w", err)
 	}
 	if len(doors) > 0 {

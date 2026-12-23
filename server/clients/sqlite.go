@@ -28,6 +28,20 @@ type ClientStore interface {
 	Close() error
 }
 
+// PurgeKeeper is a ClientStore that keeps some disconnected clients from the purge of those disconnected longer than
+// keep_disconnected_clients: the entry and exit devices of tunnels between devices, which go only when deleted.
+// KeptIDs are those of the tenant of ctx. GetAll lists them, and DeleteObsolete leaves them.
+type PurgeKeeper interface {
+	KeptIDs(ctx context.Context) ([]string, error)
+}
+
+// DoorMemberSQL is true for a row of clients that a door names as an entry or exit device (SQLite and Postgres). Three
+// EXISTS, not one with an OR: each is a semi-join the planner can hash or look up by index; an OR in one scans the
+// doors for every device (#41 M-2).
+const DoorMemberSQL = `(EXISTS (SELECT 1 FROM doors kd WHERE kd.tenant_id = clients.tenant_id AND kd.entry_client_id = clients.id)
+	OR EXISTS (SELECT 1 FROM doors kx WHERE kx.tenant_id = clients.tenant_id AND kx.exit_client_id = clients.id)
+	OR EXISTS (SELECT 1 FROM door_members km WHERE km.tenant_id = clients.tenant_id AND km.client_id = clients.id))`
+
 // SqliteProvider stores clients. Every method is scoped to the tenant carried by its context
 // and fails with tenant.ErrMissing when there is none.
 type SqliteProvider struct {
@@ -59,7 +73,7 @@ func (p *SqliteProvider) GetAll(ctx context.Context, l *logger.Logger) ([]*clien
 	err = p.db.SelectContext(
 		ctx,
 		&res,
-		"SELECT * FROM clients WHERE tenant_id = ? AND (disconnected_at IS NULL OR DATETIME(disconnected_at) >= DATETIME(?) OR ?)",
+		"SELECT * FROM clients WHERE tenant_id = ? AND (disconnected_at IS NULL OR DATETIME(disconnected_at) >= DATETIME(?) OR ? OR "+DoorMemberSQL+")",
 		tid,
 		p.keepDisconnectedClientsStart(),
 		p.keepDisconnectedClients == nil,
@@ -119,7 +133,7 @@ func (p *SqliteProvider) DeleteObsolete(ctx context.Context, l *logger.Logger) e
 
 		_, err = p.db.ExecContext(
 			ctx,
-			"DELETE FROM clients WHERE tenant_id = ? AND disconnected_at IS NOT NULL AND DATETIME(disconnected_at) < DATETIME(?) AND ?",
+			"DELETE FROM clients WHERE tenant_id = ? AND disconnected_at IS NOT NULL AND DATETIME(disconnected_at) < DATETIME(?) AND ? AND NOT "+DoorMemberSQL,
 			tid,
 			p.keepDisconnectedClientsStart(),
 			p.keepDisconnectedClients != nil,
@@ -129,6 +143,17 @@ func (p *SqliteProvider) DeleteObsolete(ctx context.Context, l *logger.Logger) e
 	}, "delete obsolete", l)
 
 	return err
+}
+
+// KeptIDs implements PurgeKeeper.
+func (p *SqliteProvider) KeptIDs(ctx context.Context) ([]string, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	err = p.db.SelectContext(ctx, &ids, "SELECT id FROM clients WHERE tenant_id = ? AND "+DoorMemberSQL, tid)
+	return ids, err
 }
 
 func (p *SqliteProvider) Delete(ctx context.Context, id string, l *logger.Logger) error {

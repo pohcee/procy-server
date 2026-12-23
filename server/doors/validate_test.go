@@ -81,3 +81,62 @@ func TestDoorValidateRefuses(t *testing.T) {
 	d.Name = strings.Repeat("ü", 100) // characters, not bytes
 	assert.NoError(t, d.Validate())
 }
+
+func TestDoorValidateMembers(t *testing.T) {
+	d := validDoor()
+	d.EntryClientID, d.ExitClientID = "app", "db"
+	require.NoError(t, d.Validate())
+	assert.Equal(t, []string{"app"}, d.EntryClientIDs)
+	assert.Equal(t, []string{"db"}, d.ExitClientIDs)
+	assert.False(t, d.Grouped())
+
+	d = validDoor()
+	d.EntryClientID, d.ExitClientID = "", ""
+	d.EntryClientIDs, d.ExitClientIDs = []string{"app-1", "app-2"}, []string{"db-1", "db-2", "db-3"}
+	require.NoError(t, d.Validate())
+	assert.Equal(t, "app-1", d.EntryClientID, "without the first, the list decides")
+	assert.Equal(t, "db-1", d.ExitClientID)
+
+	moved := d
+	moved.ExitClientID = "db-3"
+	require.NoError(t, moved.Validate())
+	assert.Equal(t, []string{"db-3"}, moved.ExitClientIDs, "a changed first device makes the list stale")
+	assert.True(t, d.Grouped())
+	assert.True(t, d.IsEntry("app-2"))
+	assert.True(t, d.IsExit("db-3"))
+	assert.False(t, d.IsExit("app-2"))
+	assert.Equal(t, []Member{{DoorID: d.ID, ClientID: "app-2", Role: RoleEntry, Position: 1},
+		{DoorID: d.ID, ClientID: "db-2", Role: RoleExit, Position: 1},
+		{DoorID: d.ID, ClientID: "db-3", Role: RoleExit, Position: 2}}, d.Extras())
+
+	for name, tc := range map[string]struct {
+		entries, exits []string
+		want           string
+	}{
+		"twice":         {[]string{"x", "a", "a"}, []string{"b"}, "entry_client_ids: the device a is listed twice"},
+		"empty":         {[]string{"a"}, []string{"b", ""}, "exit_client_ids: a device ID is empty"},
+		"both roles":    {[]string{"a", "b"}, []string{"c", "b"}, "exit_client_ids: the device b can't be an entry and an exit"},
+		"too many":      {[]string{"a"}, []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, "exit_client_ids: at most 8"},
+		"first is both": {[]string{"a"}, []string{"a"}, "exit_client_id: the exit device must be another"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := validDoor()
+			d.EntryClientID, d.ExitClientID = "", ""
+			d.EntryClientIDs, d.ExitClientIDs = tc.entries, tc.exits
+			assert.ErrorContains(t, d.Validate(), tc.want)
+		})
+	}
+}
+
+// A door read without its lists (a process from before them) still names its devices.
+func TestDoorMembersWithoutLists(t *testing.T) {
+	d := validDoor()
+	d.EntryClientID, d.ExitClientID = "app", "db"
+	assert.Equal(t, []string{"app"}, d.Entries())
+	assert.Equal(t, []string{"db"}, d.Exits())
+	list := []Door{d}
+	WithMembers(list, []Member{{DoorID: "", ClientID: "db-3", Role: RoleExit, Position: 2},
+		{DoorID: "", ClientID: "db-2", Role: RoleExit, Position: 1}, {DoorID: "other", ClientID: "x", Role: RoleEntry, Position: 1}})
+	assert.Equal(t, []string{"db", "db-2", "db-3"}, list[0].ExitClientIDs)
+	assert.Equal(t, []string{"app"}, list[0].EntryClientIDs)
+}

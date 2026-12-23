@@ -157,10 +157,12 @@ func (extLibrary) ListLive(context.Context) ([]library.Entry, error)            
 func (extLibrary) Versions(context.Context, string) ([]library.Version, error)           { return nil, nil }
 func (extLibrary) Version(context.Context, string, int) (*library.Version, error)        { return nil, nil }
 func (extLibrary) SetDeleted(context.Context, string, *time.Time, string) error          { return nil }
-func (extLibrary) Prune(context.Context, int, time.Time) (int64, error)                  { return 0, nil }
-func (extLibrary) Meta(context.Context, string) (string, bool, error)                    { return "", false, nil }
-func (extLibrary) ByBuiltinKey(context.Context, string) (*library.Entry, error)          { return nil, nil }
-func (extLibrary) Close() error                                                          { return nil }
+func (extLibrary) Prune(context.Context, int, time.Time, ...library.Pin) (int64, error) {
+	return 0, nil
+}
+func (extLibrary) Meta(context.Context, string) (string, bool, error)           { return "", false, nil }
+func (extLibrary) ByBuiltinKey(context.Context, string) (*library.Entry, error) { return nil, nil }
+func (extLibrary) Close() error                                                 { return nil }
 
 type extAPITokens struct{}
 

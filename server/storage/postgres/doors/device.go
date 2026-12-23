@@ -3,6 +3,7 @@ package doors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,8 @@ type DeviceStore struct {
 	now    func() time.Time
 	loaded func() // tests: runs between reading from the database and keeping it
 
-	warned atomic.Bool
+	warned        atomic.Bool
+	membersWarned atomic.Bool
 
 	mu      sync.Mutex
 	doors   map[key]kept
@@ -119,6 +121,9 @@ func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query str
 	if err != nil {
 		return nil, err
 	}
+	if list, err = s.withMembers(ctx, tid, list, id, keepEmpty); err != nil {
+		return nil, err
+	}
 	if s.loaded != nil {
 		s.loaded()
 	}
@@ -131,6 +136,50 @@ func (s *DeviceStore) read(ctx context.Context, from map[key]kept, id, query str
 		from[k] = kept{doors: clone(list), at: began}
 	}
 	return list, nil
+}
+
+// withMembers adds the members of list's doors, and for an entry client's list (entries) the doors of which entryID
+// is an entry after the first. Without the grant of DoorMembersDeviceFunctions, each door has its first entry and
+// exit only, and that is logged once.
+func (s *DeviceStore) withMembers(ctx context.Context, tid tenant.ID, list []doors.Door, entryID string, entries bool) ([]doors.Door, error) {
+	if entries {
+		more, err := selectDoors(ctx, s.db, tid, "SELECT "+columns+" FROM device_member_entry_doors($1, $2)", string(tid), entryID)
+		if notGranted(err) {
+			s.warnMembersNotGranted()
+			doors.WithMembers(list, nil)
+			return list, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range more {
+			if !slices.ContainsFunc(list, func(x doors.Door) bool { return x.ID == d.ID }) {
+				list = append(list, d)
+			}
+		}
+	}
+	if len(list) == 0 {
+		return list, nil
+	}
+	var ms []doors.Member
+	err := s.db.SelectContext(ctx, &ms, `SELECT door_id, client_id, role, position FROM device_door_members($1, $2)`,
+		string(tid), doorIDs(list))
+	if notGranted(err) {
+		s.warnMembersNotGranted()
+		ms = nil
+	} else if err != nil {
+		return nil, fmt.Errorf("doors: %w", err)
+	}
+	doors.WithMembers(list, ms)
+	return list, nil
+}
+
+func (s *DeviceStore) warnMembersNotGranted() {
+	if s.membersWarned.CompareAndSwap(false, true) {
+		s.log.Infof("warning: this node serves each tunnel between devices with its first entry and exit device only: its " +
+			"database role may not read the others yet. Grant them with \"rportd migrate --grant-device-to ROLE\" of this " +
+			"release, then update every node (the upgrade notes of the Postgres docs)")
+	}
 }
 
 // Forget implements doors.Forgetter. It drops the lists of all entry clients of tid: the door may have moved to one
@@ -164,11 +213,13 @@ func (s *DeviceStore) sweep(now time.Time) {
 
 func (v kept) expired(now time.Time) bool { return now.Sub(v.at) >= keepFor }
 
-// clone copies the doors and their sources: callers may change what they get.
+// clone copies the doors, their sources and their devices: callers may change what they get.
 func clone(list []doors.Door) []doors.Door {
 	out := slices.Clone(list)
 	for i := range out {
 		out[i].Sources = slices.Clone(out[i].Sources)
+		out[i].EntryClientIDs = slices.Clone(out[i].EntryClientIDs)
+		out[i].ExitClientIDs = slices.Clone(out[i].ExitClientIDs)
 	}
 	return out
 }

@@ -230,6 +230,22 @@ func TestSummary(t *testing.T) {
 	assert.Empty(t, s.ByNode)
 }
 
+func TestTunnelCounts(t *testing.T) {
+	d := setup(t)
+	s := pgta.New(d.App)
+	got, err := s.TunnelCounts(ctxA(), "1", ago(24*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, ta.Counts{Connections: 3, Failed: 1, Bytes: 120}, got, "neither older ones nor another tenant's tunnel 1")
+	got, err = s.TunnelCounts(ctxA(), "2", ago(24*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, ta.Counts{Denied: 7, Bytes: 30}, got)
+	got, err = s.TunnelCounts(ctxA(), "none", ago(24*time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, got)
+	_, err = s.TunnelCounts(context.Background(), "1", ago(24*time.Hour))
+	assert.Error(t, err)
+}
+
 func TestNoTenant(t *testing.T) {
 	d := setup(t)
 	_, _, err := pgta.New(d.App).List(context.Background(), ta.Filter{})

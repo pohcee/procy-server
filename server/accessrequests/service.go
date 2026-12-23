@@ -32,6 +32,9 @@ const (
 	ActionUse     = "use"
 	ActionEnd     = "end"
 	ActionExpire  = "expire"
+	// ActionNarrow: the server rewrote a request of the device to a recorded terminal only, as a group of the
+	// device requires (NarrowRequired).
+	ActionNarrow = "narrow"
 )
 
 // Event is one entry for the audit log.
@@ -83,8 +86,9 @@ type Options struct {
 
 // Manager decides access requests. It is the clients.AccessGate of the server.
 type Manager struct {
-	o      Options
-	reader *PolicyReader // the policies, with the last known of each organization
+	o          Options
+	reader     *PolicyReader // the policies, with the last known of each organization
+	agentFiled func(ctx context.Context, id string) (bool, error)
 
 	goneMu sync.Mutex
 	gone   map[tenant.ID]map[string]time.Time // EndGone: devices seen gone, since when
@@ -286,7 +290,7 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 		return time.Time{}, nil // as before access requests
 	}
 	var service *Service
-	if use.Kind == clients.UseService {
+	if use.Kind == clients.UseService || use.Kind == clients.UseRecordedTerminal {
 		service = &Service{Host: use.Host, Port: use.Port}
 	}
 	var (
@@ -316,9 +320,9 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 			}
 			loaded = true
 		}
-		g, ok := best(grants, client.GetID(), service)
+		g, ok := best(grants, client.GetID(), service, use.Kind, req)
 		if !ok {
-			return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
+			return time.Time{}, Refusal(refusalFor(client.GetName(), grants, client.GetID(), req))
 		}
 		s.firstUse(ctx, g)
 		if end := s.o.Now().Add(g.Remaining); until.IsZero() || end.Before(until) {
@@ -361,7 +365,7 @@ func (s *Manager) Refused(ctx context.Context, user clients.User, list []*client
 			}
 			loaded = true
 		}
-		if _, ok := best(grants, client.GetID(), nil); !ok {
+		if _, ok := best(grants, client.GetID(), nil, clients.UseDevice, req); !ok {
 			out[client.GetID()] = true
 		}
 	}
@@ -380,30 +384,53 @@ func (s *Manager) firstUse(ctx context.Context, g Grant) {
 	}
 }
 
-// best is the running approval among grants for clientID that covers service (nil: the whole device) and lasts
-// longest.
-func best(grants []Grant, clientID string, service *Service) (Grant, bool) {
+// best is the running approval among grants for clientID that lets way through (Allows, by its kind on a device that
+// policies apply to: EffectiveKind), covers service (nil: the whole device) and lasts longest.
+func best(grants []Grant, clientID string, service *Service, way clients.UseKind, policies []Policy) (Grant, bool) {
 	var out Grant
 	found := false
 	for _, g := range grants {
-		if g.ClientID == clientID && g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > out.Remaining) {
+		if g.ClientID == clientID && Allows(EffectiveKind(g.Kind, policies), way) && g.Covers(service) && g.Remaining > 0 &&
+			(!found || g.Remaining > out.Remaining) {
 			out, found = g, true
 		}
 	}
 	return out, found
 }
 
-// running returns the running approval of username for clientID that covers service (nil: the whole device), the
-// one that lasts longest.
-func (s *Manager) running(ctx context.Context, username, clientID string, service *Service) (Grant, bool, error) {
+// refusalFor is the message of a refused use of the device name: one that a running approval of a recorded terminal
+// doesn't allow says so.
+func refusalFor(name string, grants []Grant, clientID string, policies []Policy) string {
+	for _, g := range grants {
+		if g.ClientID == clientID && g.Remaining > 0 && EffectiveKind(g.Kind, policies) == KindRecordedTerminal {
+			return fmt.Sprintf("Your approval for the device %s is for a recorded terminal in the browser only: nothing else can be used with it.", name)
+		}
+	}
+	return fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", name)
+}
+
+// running returns the running approval of username for clientID that lets way through and covers service (nil: the
+// whole device), the one that lasts longest. The device's policies are read when there is an approval: one of them may
+// require recorded terminals only (EffectiveKind).
+func (s *Manager) running(ctx context.Context, username, clientID string, service *Service, way clients.UseKind) (Grant, bool, error) {
 	if username == "" {
 		return Grant{}, false, nil
 	}
 	grants, err := s.o.Store.Running(ctx, username, clientID)
-	if err != nil {
+	if err != nil || len(grants) == 0 {
 		return Grant{}, false, err
 	}
-	g, ok := best(grants, clientID, service)
+	var policies []Policy
+	client, groups, gating, err := s.device(ctx, clientID)
+	var ae apierrors.APIError
+	switch {
+	case err == nil:
+		policies = requiring(gating, client, groups)
+	case errors.As(err, &ae) && ae.HTTPStatus == http.StatusNotFound: // a device that is gone needs no policy
+	default:
+		return Grant{}, false, err
+	}
+	g, ok := best(grants, clientID, service, way, policies)
 	return g, ok, nil
 }
 
@@ -436,13 +463,25 @@ func (s *Manager) Required(ctx context.Context, clientID string) (bool, error) {
 	return len(requiring(gating, client, groups)) > 0, nil
 }
 
-// ApprovedUntil implements Approvals.
+// ApprovedUntil implements Approvals: an approval of the device, or of the service, that lets through what device or
+// service access does (clients.UseDevice, clients.UseService). An approval of a recorded terminal never counts.
 func (s *Manager) ApprovedUntil(ctx context.Context, t Target) (time.Time, bool, error) {
-	g, ok, err := s.running(ctx, t.Username, t.ClientID, t.Service)
+	way := clients.UseDevice
+	if t.Service != nil {
+		way = clients.UseService
+	}
+	g, ok, err := s.running(ctx, t.Username, t.ClientID, t.Service, way)
 	if err != nil || !ok {
 		return time.Time{}, false, err
 	}
 	return s.o.Now().Add(g.Remaining), true, nil
+}
+
+// RecordedTerminal returns the running approval of username that lets them open a recorded terminal to service on the
+// device clientID (clients.UseRecordedTerminal), the one that lasts longest: for the recording, which keeps its ID.
+// The access check itself is the gate's (AllowAll); this only names the approval it relied on.
+func (s *Manager) RecordedTerminal(ctx context.Context, username, clientID string, service Service) (Grant, bool, error) {
+	return s.running(ctx, username, clientID, &service, clients.UseRecordedTerminal)
 }
 
 // CheckAttributes refuses a change of a device's tags and labels by someone who isn't an administrator when the
@@ -517,6 +556,14 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if len(req) == 0 {
 		return nil, badRequest("This device doesn't need an access request.")
 	}
+	switch {
+	case RecordedOnly(req) && a.Kind == "":
+		a.Kind = KindRecordedTerminal
+	case RecordedOnly(req) && a.Kind == KindDevice:
+		return nil, badRequest("This device allows approvals of a recorded terminal in the browser only.")
+	case a.Kind == "":
+		a.Kind = KindDevice
+	}
 	if err := a.Validate(maxOf(req)); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
 	}
@@ -535,7 +582,7 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 			continue
 		}
 		pending++
-		if p.ClientID == a.ClientID && sameScope(p.Service, a.Service) {
+		if p.ClientID == a.ClientID && p.Kind == a.Kind && sameScope(p.Service, a.Service) {
 			return nil, conflict("You have asked for this already; the request waits for a decision.")
 		}
 	}
@@ -545,7 +592,7 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if today >= MaxPerDay {
 		return nil, tooMany(fmt.Sprintf("You have asked %d times in the last 24 hours, the most there can be.", today))
 	}
-	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: by.name(), Service: a.Service,
+	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: by.name(), Kind: a.Kind, Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes}
 	if err := s.o.Store.Create(ctx, r); err != nil {
 		return nil, err
@@ -576,6 +623,8 @@ type View struct {
 	Running    bool   `json:"active"`
 	CanDecide  bool   `json:"can_decide"`
 	CanEnd     bool   `json:"can_end"`
+	// FromAgent: an AI agent's request (Manager.FromAgent), decided only with its details shown
+	FromAgent bool `json:"from_agent"`
 }
 
 // viewer answers, for one person, what they may see and do with requests; it reads the devices and groups once.
@@ -641,6 +690,9 @@ func (v *viewer) view(r Request) (View, bool, error) {
 	}
 	out.CanDecide = approver && !own && r.State == StatePending
 	out.CanEnd = out.Running || (own && r.State == StatePending)
+	if out.FromAgent, err = v.s.FromAgent(v.ctx, &r); err != nil {
+		return View{}, false, err
+	}
 	return out, true, nil
 }
 
@@ -709,6 +761,8 @@ type Decision struct {
 	Approve bool
 	Minutes int    // 0: as asked
 	Comment string `json:"comment"`
+	// Kind "" approves what was asked; KindRecordedTerminal narrows a device request to it. Never wider.
+	Kind string `json:"kind"`
 }
 
 // Decide approves or denies a pending request. Only a signed-in approver who isn't the requester may.
@@ -763,12 +817,19 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 		if minutes < MinMinutes || minutes > limit {
 			return nil, badRequest(fmt.Sprintf("Approve for %d minutes to %s.", MinMinutes, FormatMinutes(limit)))
 		}
+		var kind string
+		if kind, err = approvedKind(r, d.Kind, c, v); err != nil {
+			return nil, err
+		}
 		if ok, err := s.stillMember(ctx, r.RequestedBy, c, v.groups); err != nil {
 			return nil, err
 		} else if !ok {
 			return nil, conflict("The requester isn't a member any more, or has no access to the device through their groups.")
 		}
-		updated, err = s.o.Store.Approve(ctx, id, by.name(), minutes, d.Comment, PendingFor)
+		updated, err = s.o.Store.Approve(ctx, id, by.name(), minutes, d.Comment, PendingFor, kind)
+		if errors.Is(err, ErrWider) {
+			return nil, badRequest("An approval can't be for more than was asked.")
+		}
 	} else {
 		updated, err = s.o.Store.Deny(ctx, id, by.name(), d.Comment)
 	}
@@ -784,6 +845,24 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 	return &view, err
 }
 
+// approvedKind is the kind an approval of r is stored with ("": as asked): asked narrows a device request to a recorded
+// terminal, never wider, and a device whose policies require recorded terminals only gets one whatever was asked.
+func approvedKind(r *Request, asked string, c *clientdata.Client, v *viewer) (string, error) {
+	if asked != "" && !KnownKind(asked) {
+		return "", badRequest(fmt.Sprintf("Approve as %q or %q.", KindDevice, KindRecordedTerminal))
+	}
+	if asked != "" && !narrower(r.Kind, asked) {
+		return "", badRequest("An approval can't be for more than was asked: a recorded terminal can't become the device.")
+	}
+	if c != nil && r.Kind == KindDevice && RecordedOnly(requiring(v.gating, c, v.groups)) {
+		return KindRecordedTerminal, nil
+	}
+	if asked == r.Kind {
+		return "", nil
+	}
+	return asked, nil
+}
+
 // stillMember reports whether username is still a user of the organization with access to client through their
 // groups (true when the users can't be listed: the gate checks the groups at every use anyway).
 func (s *Manager) stillMember(ctx context.Context, username string, client *clientdata.Client, groups []*cgroups.ClientGroup) (bool, error) {
@@ -796,10 +875,12 @@ func (s *Manager) stillMember(ctx context.Context, username string, client *clie
 	}
 	for _, u := range all {
 		if u.Username == username {
+			// a person, also one whose login starts with AgentPrefix (made before it was reserved)
 			return client.HasAccessViaUserGroups(u.Groups) || client.UserGroupHasAccessViaClientGroup(u.Groups, groups), nil
 		}
 	}
-	return false, nil
+	// an agent isn't a member: agentaccess checks the agent at each use
+	return IsAgentRequester(username), nil
 }
 
 // End ends a request early: the requester cancels it while it waits, or ends their approval; an approver denies it
@@ -964,6 +1045,39 @@ func (s *Manager) Sweep(ctx context.Context) error {
 	return nil
 }
 
+// NarrowRequired rewrites, in the store, the requests of the device that wait or run for devices held in a group
+// that requires recorded terminals, to approvals of a recorded terminal only, and records each in the audit log. Call
+// it after the memberships are noted (NoteMatching): when such a policy is set, and in the sweep, for devices that
+// joined such a group since. Reading a request still narrows it as the policies say (EffectiveKind); this keeps it so
+// in the data, for nodes of release 1 (which read it as nothing) and after the policy is turned off.
+func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
+	g, err := s.o.Store.Gating(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	recorded := map[string]bool{}
+	for _, p := range g.Policies {
+		if p.RecordedTerminalOnly {
+			recorded[p.GroupID] = true
+		}
+	}
+	if len(recorded) == 0 {
+		return nil, nil
+	}
+	var ids []string
+	for clientID, groups := range g.Held {
+		if slices.ContainsFunc(groups, func(id string) bool { return recorded[id] }) {
+			ids = append(ids, clientID)
+		}
+	}
+	slices.Sort(ids)
+	narrowed, err := s.o.Store.NarrowToRecorded(ctx, ids)
+	for _, r := range narrowed {
+		s.audit(ctx, Event{Action: ActionNarrow, Request: r})
+	}
+	return narrowed, err
+}
+
 func (s *Manager) audit(ctx context.Context, e Event) {
 	if s.o.Audit != nil {
 		s.o.Audit.Record(ctx, e)
@@ -972,14 +1086,18 @@ func (s *Manager) audit(ctx context.Context, e Event) {
 
 // DeviceStatus is a device the user sees that needs an approved request, with their running approval.
 type DeviceStatus struct {
-	ClientID         string     `json:"client_id"`
-	ClientName       string     `json:"client_name"`
-	MaxMinutes       int        `json:"max_minutes"`
-	ApprovedUntil    *time.Time `json:"approved_until"`
-	Scope            string     `json:"scope"` // "device", "service", or "" without an approval
-	Service          *Service   `json:"service"`
-	RequestID        string     `json:"request_id"`
-	PendingRequestID string     `json:"pending_request_id"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	MaxMinutes int    `json:"max_minutes"`
+	// RecordedTerminalOnly: approvals for the device are of a recorded terminal in the browser only.
+	RecordedTerminalOnly bool       `json:"recorded_terminal_only"`
+	ApprovedUntil        *time.Time `json:"approved_until"`
+	// Scope is "device", "service", "recorded_terminal" (Service may name its SSH server), or "" without an
+	// approval this release knows.
+	Scope            string   `json:"scope"`
+	Service          *Service `json:"service"`
+	RequestID        string   `json:"request_id"`
+	PendingRequestID string   `json:"pending_request_id"`
 }
 
 // Devices returns, of the devices the user sees (visible), those that need an approved request, with their
@@ -1010,24 +1128,20 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		if len(req) == 0 {
 			continue
 		}
-		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req)}
+		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req), RecordedTerminalOnly: RecordedOnly(req)}
 		if !u.IsAdmin() {
+			rank := 0
 			for _, g := range running {
 				if g.ClientID != c.GetID() {
 					continue
 				}
 				until := now.Add(g.Remaining)
-				// the whole device before a service, then the longest
-				better := d.ApprovedUntil == nil || (g.Service == nil && d.Service != nil) ||
-					((g.Service == nil) == (d.Service == nil) && until.After(*d.ApprovedUntil))
-				if better {
+				// the whole device, then a service, then a recorded terminal; then the longest
+				r := scopeRank(EffectiveKind(g.Kind, req), g.Service)
+				if r > 0 && (r > rank || r == rank && until.After(*d.ApprovedUntil)) {
+					rank = r
 					d.ApprovedUntil, d.RequestID, d.Service = &until, g.ID, g.Service
-				}
-			}
-			if d.ApprovedUntil != nil {
-				d.Scope = "device"
-				if d.Service != nil {
-					d.Scope = "service"
+					d.Scope = scopeName(EffectiveKind(g.Kind, req), g.Service)
 				}
 			}
 			for _, r := range mine {
@@ -1040,6 +1154,30 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// scopeRank orders what approvals let through, widest first (higher); 0 for a kind this release doesn't know.
+func scopeRank(kind string, service *Service) int {
+	switch {
+	case kind == KindDevice && service == nil:
+		return 3
+	case kind == KindDevice:
+		return 2
+	case kind == KindRecordedTerminal:
+		return 1
+	}
+	return 0
+}
+
+// scopeName is DeviceStatus.Scope of an approval.
+func scopeName(kind string, service *Service) string {
+	switch {
+	case kind == KindRecordedTerminal:
+		return KindRecordedTerminal
+	case service != nil:
+		return "service"
+	}
+	return "device"
 }
 
 // emailOf returns the address to email u at, or "".
@@ -1059,7 +1197,12 @@ func describe(r *Request, client *clientdata.Client) string {
 	if client != nil {
 		name = client.GetName()
 	}
-	if r.Service != nil {
+	switch {
+	case r.Kind == KindRecordedTerminal && r.Service != nil:
+		return fmt.Sprintf("a recorded terminal in the browser (only) to %s on %s", r.Service, name)
+	case r.Kind == KindRecordedTerminal:
+		return "a recorded terminal in the browser (only) on " + name
+	case r.Service != nil:
 		return fmt.Sprintf("the service %s on %s", r.Service, name)
 	}
 	return "the device " + name

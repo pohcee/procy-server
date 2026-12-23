@@ -7,6 +7,9 @@ properties:
     type: string
   max_minutes:
     type: integer
+  recorded_terminal_only:
+    type: boolean
+    description: Approvals of the group's devices allow a recorded terminal in the browser only
   updated_at:
     type: string
     format: date-time

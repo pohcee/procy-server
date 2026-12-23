@@ -82,6 +82,7 @@ func (r *ClientRepository) reloadTenant(ctx context.Context, tid tenant.ID, stor
 	for id, c := range stored {
 		r.reconcile(tid, id, nil, c)
 	}
+	r.readKept(ctx, tid)
 	return nil
 }
 

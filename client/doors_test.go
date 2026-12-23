@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	clientdoors "github.com/pohcee/procy-server/client/doors"
 	"github.com/pohcee/procy-server/client/system"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/clientconfig"
@@ -70,7 +71,7 @@ func TestDoorsVersionReported(t *testing.T) {
 	c, _ := doorsClient(t, t.TempDir(), testDoorsConfig(true))
 	req, err := c.connectionRequest(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, 1, req.DoorsVersion)
+	assert.Equal(t, doors.VersionFailover, req.DoorsVersion)
 
 	c, _ = doorsClient(t, t.TempDir(), testDoorsConfig(false))
 	req, err = c.connectionRequest(context.Background())
@@ -385,4 +386,35 @@ func doorThroughALPN(t *testing.T, d *doorsSSH, key session.Key, target, alpn st
 	defer cancel()
 	return session.Dial(ctx, ch, session.DialOptions{Key: key, PeerKey: d.clientUp.deviceKey.Fingerprint(),
 		ALPN: alpn, Hello: session.Hello{Target: target}})
+}
+
+// On a stop, Run removes the health file before it returns, so a health check fails at once instead of passing until the
+// file is too old (the process may end before a goroutine would remove it).
+func TestRunRemovesTheHealthFile(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := doorsClient(t, dir, testDoorsConfig(true))
+	c.configHolder.Client.Server = "127.0.0.1:1"
+	c.configHolder.Connection.MaxRetryCount = -1 // keeps trying until the stop
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	path := filepath.Join(dir, clientdoors.HealthFile)
+	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+	_, err := os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// As an OS service the client is stopped by Close, without its context ending: the health file must go too.
+func TestCloseRemovesTheHealthFile(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := doorsClient(t, dir, testDoorsConfig(true))
+	c.configHolder.Client.Server = "127.0.0.1:1"
+	require.NoError(t, c.Start(context.Background()))
+	path := filepath.Join(dir, clientdoors.HealthFile)
+	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, c.Close())
+	_, err := os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }

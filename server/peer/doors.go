@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -135,7 +136,7 @@ func (o *DoorOpener) OpenExit(ctx context.Context, d doors.Door, source netip.Ad
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	opening := context.AfterFunc(ctx, cancel)
 	s, err := o.client.openDoor(callCtx, loc, doors.PeerOpen{Tenant: d.TenantID, DoorID: d.ID,
-		EntryClientID: d.EntryClientID, ConnectionID: req.ConnectionID, SourceIP: source.Unmap().String()})
+		EntryClientID: d.EntryClientID, ExitClientID: d.ExitClientID, ConnectionID: req.ConnectionID, SourceIP: source.Unmap().String()})
 	if !opening() { // ctx ended
 		cancel()
 		return nil, fmt.Errorf("%w: %v", doors.ErrExitOffline, ctx.Err())
@@ -245,11 +246,15 @@ func (d *DoorsCluster) EntryStates(ctx context.Context, list []doors.Door) map[s
 	defer cancel()
 	byEntry := map[string][]string{}
 	entries := []string{}
+	first := map[string]string{} // each door's first entry
 	for _, door := range list {
-		if byEntry[door.EntryClientID] == nil {
-			entries = append(entries, door.EntryClientID)
+		first[door.ID] = door.EntryClientID
+		for _, entry := range door.Entries() {
+			if byEntry[entry] == nil {
+				entries = append(entries, entry)
+			}
+			byEntry[entry] = append(byEntry[entry], door.ID)
 		}
-		byEntry[door.EntryClientID] = append(byEntry[door.EntryClientID], door.ID)
 	}
 	where, err := d.registry.LocateAll(ctx, entries)
 	if err != nil {
@@ -259,7 +264,11 @@ func (d *DoorsCluster) EntryStates(ctx context.Context, list []doors.Door) map[s
 	asks := map[Location][]string{}
 	for _, entry := range entries {
 		if loc, ok := where[entry]; ok && loc.NodeID != d.nodeID {
-			asks[loc] = append(asks[loc], byEntry[entry]...)
+			for _, id := range byEntry[entry] {
+				if !slices.Contains(asks[loc], id) { // a door once to each node, also with several entries there
+					asks[loc] = append(asks[loc], id)
+				}
+			}
 		}
 	}
 	var mu sync.Mutex
@@ -281,7 +290,7 @@ func (d *DoorsCluster) EntryStates(ctx context.Context, list []doors.Door) map[s
 				defer mu.Unlock()
 				for _, id := range ask { // only what this node was asked
 					if st, ok := resp.States[id]; ok {
-						out[id] = st
+						out[id] = mergeStates(out[id], st, first[id])
 					}
 				}
 			}()
@@ -306,4 +315,19 @@ func (c *Client) doorsCall(ctx context.Context, loc *Location, path string, req,
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, maxCallBody)).Decode(out)
+}
+
+// mergeStates adds st, one node's answer for a door whose first entry is first, to what other nodes answered (have).
+func mergeStates(have, st doors.EntryState, first string) doors.EntryState {
+	if have.Entries == nil {
+		have.Entries = map[string]doors.EntryReply{}
+	}
+	for entry, r := range st.ByEntry(first) {
+		have.Entries[entry] = r
+	}
+	if have.Reply == nil {
+		have.Reply = st.Reply
+	}
+	have.Open += st.Open
+	return have
 }

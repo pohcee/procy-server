@@ -13,8 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/api/session"
 	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -128,4 +130,19 @@ func TestResolverDatabaseErrorIsError(t *testing.T) {
 	req.SetBasicAuth("alice", "x")
 	_, err := r.Resolve(req)
 	assert.Error(t, err)
+}
+
+// An AI agent's token names its organization, for the MCP endpoint only; the endpoint checks the token.
+func TestResolverAgentToken(t *testing.T) {
+	r := newResolver(t)
+	for tid, want := range map[tenant.ID]tenant.ID{"a": "a", "s": Unresolved, "zzz": Unresolved} {
+		tok, _, _, err := agentaccess.NewToken(tid)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, routes.AgentMCPRoute, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		assert.Equal(t, want, resolve(t, r, req), tid)
+		other := httptest.NewRequest(http.MethodGet, "/api/v1/clients", nil)
+		other.Header.Set("Authorization", "Bearer "+tok)
+		assert.Equal(t, Unresolved, resolve(t, r, other), "%s: not on other routes", tid)
+	}
 }

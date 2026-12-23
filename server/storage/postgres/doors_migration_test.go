@@ -56,7 +56,7 @@ func unknownTo032(t *testing.T, device *sqlx.DB) []string {
 	require.NoError(t, device.Select(&extra, `SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 		WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prorettype <> 'trigger'::regtype
 			AND has_function_privilege(current_user, p.oid, 'EXECUTE')
-			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid) ORDER BY 1`, functionsOf032()))
+			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid) ORDER BY p.oid::regprocedure::text COLLATE "C"`, functionsOf032()))
 	return extra
 }
 
@@ -117,8 +117,13 @@ func TestDoorsMigrationsOnADatabaseOf032(t *testing.T) {
 	may, err = postgres.DeviceMayServeDoors(ctx, d.Device)
 	require.NoError(t, err)
 	assert.True(t, may)
-	assert.Equal(t, []string{"device_access_gating(text,text,text[])", "device_access_policies(text)", "device_client_node(text,text)", "device_door(text,text)", "device_entry_doors(text,text)"},
+	assert.Equal(t, []string{"device_access_gating(text,text,text[])", "device_access_policies(text)", "device_client_node(text,text)",
+		"device_door(text,text)", "device_door_members(text,text[])", "device_entry_doors(text,text)",
+		"device_member_entry_doors(text,text)"},
 		unknownTo032(t, d.Device), "going back to 0.32 needs the documented REVOKEs")
+	// docs/content/self-hosting/postgres.md, "Going back from 0.36 to 0.35", after going back from failover
+	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text)
+		FROM `+pgtest.DeviceRole)
 	// docs/content/self-hosting/postgres.md, "Going back to a release before access requests"
 	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_access_policies(text) FROM `+pgtest.DeviceRole)
 	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM `+pgtest.DeviceRole)

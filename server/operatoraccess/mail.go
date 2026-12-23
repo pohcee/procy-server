@@ -100,6 +100,12 @@ func Mail(n Notice, base string) (subject, body string) {
 		lead = fmt.Sprintf("the platform operator %s removed %s (%s) from your organization %s.", byOperator(n), operator, groups, org)
 	case KindAccount:
 		subject = fmt.Sprintf("A platform operator changed how %s signs in to %q", operator, name)
+		if agent, id, ok := agentOf(n); ok {
+			subject = fmt.Sprintf("A platform operator changed the AI agent %q in %q", agent, name)
+			lead = fmt.Sprintf("the platform operator %s changed the AI agent %q (id %s) of your organization %s:\n%s.",
+				byOperator(n), agent, id, org, changeList(n))
+			break
+		}
 		if n.OldLogin != "" {
 			lead = fmt.Sprintf("the platform operator %s renamed the login %s, a member of your organization %s, to %s,\n"+
 				"and so changed how they sign in: %s.", byOperator(n), who(n.OldLogin), org, operator, changeList(n))
@@ -130,6 +136,11 @@ func Mail(n Notice, base string) (subject, body string) {
 		if n.OldLogin != "" {
 			fmt.Fprintf(&b, "Was:     %s\n", oneLine(n.OldLogin))
 		}
+		if _, _, ok := agentOf(n); ok {
+			fmt.Fprintf(&b, "By:      %s\n", byOperator(n))
+			fmt.Fprintf(&b, "Changed: %s\n", changeList(n))
+			break
+		}
 		fmt.Fprintf(&b, "By:      %s\n", byOperator(n))
 		fmt.Fprintf(&b, "Changed: %s\n", changeList(n))
 		if len(n.Groups) > 0 {
@@ -159,6 +170,12 @@ func Mail(n Notice, base string) (subject, body string) {
 	case KindRemoved:
 		b.WriteString("\nWhat this means: they can no longer sign in to the organization or reach its devices.\n")
 	case KindAccount:
+		if _, _, ok := agentOf(n); ok {
+			b.WriteString("\nWhat this means: whoever has one of the agent's tokens can use the tools published to it, on the\n" +
+				"devices they name, while agent access is on; what it had before may no longer work. This email holds no\n" +
+				"token.\n")
+			break
+		}
 		b.WriteString("\nWhat this means: whoever has what the operator set can sign in, or use the API, as this member,\n" +
 			"with their access; what they had before may no longer work. This email holds no password or token.\n")
 	case KindExported:
@@ -264,6 +281,10 @@ func summaryLine(n Notice) string {
 	case KindExported:
 		s = fmt.Sprintf("the platform operator %s downloaded the organization's export", operator)
 	case KindAccount:
+		if agent, _, ok := agentOf(n); ok {
+			s = fmt.Sprintf("the platform operator %s changed the AI agent %q: %s", byOperator(n), agent, changeList(n))
+			break
+		}
 		if n.OldLogin != "" {
 			s = fmt.Sprintf("the platform operator %s renamed %s to %s (%s)", byOperator(n), who(n.OldLogin), operator, changeList(n))
 			break
@@ -334,6 +355,9 @@ func undo(n Notice) string {
 	case KindMovedIn, KindExported, KindRemoved:
 		return ""
 	case KindAccount:
+		if _, _, ok := agentOf(n); ok {
+			return "check the agent under Settings, AI agents,"
+		}
 		return "check their sign-in under Settings, Users,"
 	}
 	return "remove them"
@@ -400,6 +424,25 @@ var changeWords = map[string]string{
 	ChangeIdentity:            "linked sign-in identity (Google, Microsoft or another provider)",
 	ChangeToken:               "API token",
 	ChangeSSHKey:              "SSH key",
+	ChangeAgent:               "the agent itself (made, deleted, renamed, turned on or off, or its limits)",
+	ChangeAgentToken:          "AI agent token",
+	ChangeAgentTool:           "tools published to it",
+	ChangeAgentAccess:         "AI agent access of the organization turned on or off",
+}
+
+// agentOf is the name and id of the AI agent a KindAccount notice is about (its Operator is the agent's requester
+// name, "agent:<name>/<id>", and its changes are an agent's only); ok is false for a member's.
+func agentOf(n Notice) (name, id string, ok bool) {
+	if n.Kind != KindAccount || len(n.Changes) == 0 || !strings.HasPrefix(n.Operator, "agent:") {
+		return "", "", false
+	}
+	for _, c := range n.Changes {
+		if !agentChange(c) {
+			return "", "", false
+		}
+	}
+	name, id, _ = strings.Cut(strings.TrimPrefix(n.Operator, "agent:"), "/")
+	return oneLine(name), oneLine(id), true
 }
 
 func changeList(n Notice) string {

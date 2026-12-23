@@ -464,6 +464,7 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 			ready.Recording = RecordRequired
 		}
 	}
+	ready.RecordedOnly = s.info.RecordedOnly
 	if ready.Drive = s.driveFrame(); ready.Drive != nil {
 		ready.ResumeToken = ""
 	}
@@ -713,6 +714,7 @@ func (s *session) keepAuthorized() {
 	}
 	s.mu.Lock()
 	_, timed := s.backend.(TargetAuthorizer)
+	timed = timed || s.info.RecordedOnly
 	s.mu.Unlock()
 	if timed && !check() { // to learn when the access ends
 		return
@@ -764,6 +766,12 @@ func (s *session) authorize(b Backend) (time.Time, error) {
 func authorizeTarget(ctx context.Context, b Backend, info Info) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, authorizeTimeout)
 	defer cancel()
+	if info.RecordedOnly {
+		if r, ok := b.(RecordedAuthorizer); ok {
+			return r.AuthorizeRecorded(ctx, info.ClientID, info.Target)
+		}
+		return time.Time{}, errRecordedOnly("this server can't check it.")
+	}
 	if t, ok := b.(TargetAuthorizer); ok {
 		return t.AuthorizeTarget(ctx, info.ClientID, info.Target)
 	}

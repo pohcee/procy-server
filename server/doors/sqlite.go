@@ -82,7 +82,45 @@ func (s *SQLiteStore) selectDoors(ctx context.Context, where string, args ...any
 		}
 		out = append(out, d)
 	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	ids := make([]any, 0, len(out)+1)
+	ids = append(ids, out[0].TenantID)
+	marks := make([]string, 0, len(out))
+	for _, d := range out {
+		ids = append(ids, d.ID)
+		marks = append(marks, "?")
+	}
+	var ms []Member
+	if err := s.db.SelectContext(ctx, &ms, `SELECT door_id, client_id, role, position FROM door_members
+		WHERE tenant_id = ? AND door_id IN (`+strings.Join(marks, ", ")+`)`, ids...); err != nil {
+		return nil, err
+	}
+	WithMembers(out, ms)
 	return out, nil
+}
+
+// sqliteOfClient is where a door has the client $2 (a numbered parameter) as a device; sqliteEntryOf as an entry.
+const (
+	sqliteOfClient = `(entry_client_id = ?2 OR exit_client_id = ?2 OR EXISTS (SELECT 1 FROM door_members m
+		WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.client_id = ?2))`
+	sqliteEntryOf = `(entry_client_id = ?2 OR EXISTS (SELECT 1 FROM door_members m
+		WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.client_id = ?2 AND m.role = 'entry'))`
+)
+
+// writeMembers stores d's extras in place of what d's members were.
+func writeMembers(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *Door) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM door_members WHERE tenant_id = ? AND door_id = ?", tid, d.ID); err != nil {
+		return err
+	}
+	for _, m := range d.Extras() {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO door_members (tenant_id, door_id, client_id, role, position)
+			VALUES (?, ?, ?, ?, ?)`, tid, d.ID, m.ClientID, m.Role, m.Position); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQLiteStore) List(ctx context.Context) ([]Door, error) {
@@ -98,7 +136,7 @@ func (s *SQLiteStore) ListByClient(ctx context.Context, clientID string) ([]Door
 	if err != nil {
 		return nil, err
 	}
-	return s.selectDoors(ctx, "tenant_id = ?1 AND (entry_client_id = ?2 OR exit_client_id = ?2)", tid, clientID)
+	return s.selectDoors(ctx, "tenant_id = ?1 AND "+sqliteOfClient, tid, clientID)
 }
 
 // EntryDoors is the doors whose entry is entryClientID.
@@ -107,7 +145,7 @@ func (s *SQLiteStore) EntryDoors(ctx context.Context, entryClientID string) ([]D
 	if err != nil {
 		return nil, err
 	}
-	return s.selectDoors(ctx, "tenant_id = ? AND entry_client_id = ?", tid, entryClientID)
+	return s.selectDoors(ctx, "tenant_id = ?1 AND "+sqliteEntryOf, tid, entryClientID)
 }
 
 func (s *SQLiteStore) Get(ctx context.Context, id string) (*Door, error) {
@@ -127,24 +165,24 @@ func (s *SQLiteStore) Door(ctx context.Context, id string) (*Door, error) {
 	return s.Get(ctx, id)
 }
 
-// checkEntry refuses a door whose entry client already has the most doors, or a door on d's listen address; d's
-// own row doesn't count.
+// checkEntry refuses a door one of whose entry clients already has the most doors, or a door on d's listen address;
+// d's own row doesn't count.
 func (s *SQLiteStore) checkEntry(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *Door) error {
-	var taken bool
-	if err := tx.GetContext(ctx, &taken, `SELECT EXISTS (SELECT 1 FROM doors
-		WHERE tenant_id = ? AND entry_client_id = ? AND listen = ? AND id <> ?)`, tid, d.EntryClientID, d.Listen, d.ID); err != nil {
-		return err
-	}
-	if taken {
-		return ErrListenTaken
-	}
-	var n int
-	if err := tx.GetContext(ctx, &n, `SELECT count(*) FROM doors WHERE tenant_id = ? AND entry_client_id = ? AND id <> ?`,
-		tid, d.EntryClientID, d.ID); err != nil {
-		return err
-	}
-	if n >= s.maxPerClient {
-		return ErrTooMany
+	for _, entry := range d.Entries() {
+		var has struct {
+			Taken bool `db:"taken"`
+			Doors int  `db:"doors"`
+		}
+		if err := tx.GetContext(ctx, &has, `SELECT coalesce(max(listen = ?3), 0) AS taken, count(*) AS doors FROM doors
+			WHERE tenant_id = ?1 AND `+sqliteEntryOf+` AND id <> ?4`, tid, entry, d.Listen, d.ID); err != nil {
+			return err
+		}
+		if has.Taken {
+			return ErrListenTaken
+		}
+		if has.Doors >= s.maxPerClient {
+			return ErrTooMany
+		}
 	}
 	return nil
 }
@@ -181,7 +219,10 @@ func (s *SQLiteStore) Insert(ctx context.Context, d *Door) error {
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (`+sqliteColumns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
 			:updated_at, :updated_by)`, r)
-		return uniqueViolation(err)
+		if err != nil {
+			return uniqueViolation(err)
+		}
+		return writeMembers(ctx, tx, tid, &in)
 	})
 	if err != nil {
 		return err
@@ -225,8 +266,10 @@ func (s *SQLiteStore) Update(ctx context.Context, d *Door) (bool, error) {
 			return uniqueViolation(err)
 		}
 		n, err := res.RowsAffected()
-		found = n > 0
-		return err
+		if found = n > 0; err != nil || !found {
+			return err
+		}
+		return writeMembers(ctx, tx, tid, &in)
 	})
 	if err != nil {
 		return false, err

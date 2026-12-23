@@ -365,7 +365,7 @@ func (s *Store) SetDeleted(ctx context.Context, id string, at *time.Time, by str
 
 // Prune deletes old versions and returns how many were removed. A version goes when it is not among the newest
 // `keep` (if keep > 0) or is older than olderThan (if non-zero). The active version and version 1 stay.
-func (s *Store) Prune(ctx context.Context, keep int, olderThan time.Time) (int64, error) {
+func (s *Store) Prune(ctx context.Context, keep int, olderThan time.Time, pinned ...library.Pin) (int64, error) {
 	var removed int64
 	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		if keep <= 0 && olderThan.IsZero() {
@@ -381,10 +381,15 @@ func (s *Store) Prune(ctx context.Context, keep int, olderThan time.Time) (int64
 			args = append(args, olderThan.UTC())
 			conds = append(conds, "v.created_at < $"+strconv.Itoa(len(args)))
 		}
+		keepPinned := ""
+		for _, p := range pinned {
+			args = append(args, p.EntryID, p.Version)
+			keepPinned += " AND NOT (v.entry_id = $" + strconv.Itoa(len(args)-1) + " AND v.version = $" + strconv.Itoa(len(args)) + ")"
+		}
 		res, err := tx.ExecContext(ctx,
 			"DELETE FROM library_entry_versions v WHERE v.tenant_id = $1 AND v.version > 1"+
 				" AND v.version <> (SELECT e.active_version FROM library_entries e WHERE e.tenant_id = v.tenant_id AND e.id = v.entry_id)"+
-				" AND ("+strings.Join(conds, " OR ")+")", args...)
+				" AND ("+strings.Join(conds, " OR ")+")"+keepPinned, args...)
 		if err != nil {
 			return err
 		}

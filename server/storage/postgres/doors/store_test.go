@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/doors/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
@@ -26,7 +27,25 @@ func TestMain(m *testing.M) { pgtest.Main(m) }
 func TestStore(t *testing.T) {
 	storetest.Contract(t, func(t *testing.T) storetest.Repos {
 		d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
-		return storetest.Repos{Clients: pgclients.New(d.App, nil), Doors: NewStore(d.App, storetest.MaxPerClient)}
+		return storetest.Repos{Clients: pgclients.New(d.App, nil), Doors: NewStore(d.App, storetest.MaxPerClient),
+			// as DeleteObsolete: one statement of the application role, in the tenant's transaction
+			DeleteClients: func(ctx context.Context, ids []string) error {
+				tid, err := postgres.TenantOf(ctx)
+				if err != nil {
+					return err
+				}
+				return postgres.InTenantID(ctx, d.App, tid, func(tx *sqlx.Tx) error {
+					_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = ANY($2)", string(tid), ids)
+					return err
+				})
+			},
+			KeepClients: func(keep time.Duration) clients.ClientStore { return pgclients.New(d.App, &keep) },
+			// as rport_signup_delete_tenant: everything of the tenant cascades from its row
+			DeleteTenant: func(tid tenant.ID) error {
+				_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = $1", string(tid))
+				return err
+			},
+		}
 	})
 }
 
@@ -179,4 +198,47 @@ func TestTimesAreUTC(t *testing.T) {
 	assert.Equal(t, time.UTC, got.CreatedAt.Location())
 	assert.WithinDuration(t, door.CreatedAt, got.CreatedAt, time.Millisecond)
 	assert.Equal(t, time.UTC, got.UpdatedAt.Location())
+}
+
+// The first and a further exit of a door deleted at the same time, in either order: the second delete waits for the
+// first transaction and may then fail on the foreign key (the first exit's delete made the further one first, or the
+// further one went while it did); it is tried once more, which deletes the door with its last exit (#41 L-1).
+func TestFirstAndFurtherMemberDeletedTogether(t *testing.T) {
+	for _, held := range []string{"c2", "c3"} {
+		t.Run("held "+held, func(t *testing.T) {
+			d, s := newDB(t)
+			door := storetest.NewDoor("d", "c1", "c2", 1000)
+			door.ExitClientIDs = []string{"c2", "c3"}
+			require.NoError(t, s.Insert(ctxA, door))
+			other := map[string]string{"c2": "c3", "c3": "c2"}[held]
+
+			first, err := d.Owner.Beginx()
+			require.NoError(t, err)
+			defer first.Rollback() //nolint:errcheck
+			_, err = first.Exec("DELETE FROM clients WHERE tenant_id = 'a' AND id = $1", held)
+			require.NoError(t, err)
+
+			done := make(chan error, 1)
+			go func() { done <- pgclients.New(d.App, nil).Delete(ctxA, other, nil) }()
+			select {
+			case err := <-done:
+				t.Logf("the delete didn't wait for the other: %v", err)
+			case <-time.After(500 * time.Millisecond):
+			}
+			require.NoError(t, first.Commit())
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the delete didn't end")
+			}
+			var n int
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM clients WHERE tenant_id = 'a' AND id IN ('c2', 'c3')"))
+			assert.Zero(t, n, "both deleted")
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM doors WHERE tenant_id = 'a'"))
+			assert.Zero(t, n, "and the door with its last exit")
+			require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM door_members WHERE tenant_id = 'a'"))
+			assert.Zero(t, n)
+		})
+	}
 }

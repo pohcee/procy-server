@@ -197,6 +197,12 @@ func GenerateNotification() notifications.NotificationDetails {
 	return details
 }
 
+// A device process that stopped closed it twice and panicked.
+func (suite *RepositoryTestSuite) TestCloseTwice() {
+	suite.NoError(suite.repository.Close())
+	suite.NoError(suite.repository.Close())
+}
+
 func TestRepositoryTestSuite(t *testing.T) {
 	suite.Run(t, new(RepositoryTestSuite))
 }

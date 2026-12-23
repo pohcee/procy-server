@@ -59,6 +59,24 @@ const (
 	ChangeSSHKey              = "ssh_key"
 )
 
+// Changes of a KindAccount Notice about an AI agent (agent access): its Operator is the agent's requester name
+// ("agent:<name>/<id>"), and it goes to the administrators only. Migration 2300 of Postgres writes them.
+const (
+	// ChangeAgent: the agent was made or deleted, renamed, turned on or off, or its limits changed.
+	ChangeAgent = "agent"
+	// ChangeAgentToken: a token of the agent was made or revoked.
+	ChangeAgentToken = "agent_token"
+	// ChangeAgentTool: a tool was published to the agent, changed or withdrawn.
+	ChangeAgentTool = "agent_tool"
+	// ChangeAgentAccess: agent access was turned on or off in the organization.
+	ChangeAgentAccess = "agent_access"
+)
+
+// agentChange reports whether c is a change of an AI agent.
+func agentChange(c string) bool {
+	return c == ChangeAgent || c == ChangeAgentToken || c == ChangeAgentTool || c == ChangeAgentAccess
+}
+
 // States of a Notice.
 const (
 	// StatePending: the email waits for its (next) try.

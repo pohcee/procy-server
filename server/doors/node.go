@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"sync"
 
 	sharedoors "github.com/pohcee/procy-server/share/doors"
@@ -33,8 +34,11 @@ type PeerOpen struct {
 	Tenant        tenant.ID `json:"tenant"`
 	DoorID        string    `json:"door_id"`
 	EntryClientID string    `json:"entry_client_id"`
-	ConnectionID  string    `json:"connection_id"`
-	SourceIP      string    `json:"source_ip"`
+	// ExitClientID is the exit the entry chose; "": the door's first exit (a node before failover between exits
+	// sends none, and one receiving it ignores it: it opens the first exit).
+	ExitClientID string `json:"exit_client_id,omitempty"`
+	ConnectionID string `json:"connection_id"`
+	SourceIP     string `json:"source_ip"`
 }
 
 // maxConnectionID is the most characters of a connection ID another node may give.
@@ -108,12 +112,18 @@ func (s *Service) OpenForPeer(ctx context.Context, o PeerOpen) (io.ReadWriteClos
 	if d == nil || (d.TenantID != "" && d.TenantID != o.Tenant) {
 		d = &Door{}
 	}
-	c := &doorConn{entryID: o.EntryClientID, exitID: d.ExitClientID, listen: d.Listen, target: d.Target, source: source}
-	if !c.allowedBy(d) {
-		s.log.Infof("tunnel between devices %s: refused for another node: it doesn't allow entry client %s with source %s",
-			o.DoorID, o.EntryClientID, source)
-		return nil, fmt.Errorf("%w: no such tunnel, it is off, or it doesn't allow this entry and source", ErrRefused)
+	exitID := o.ExitClientID
+	if exitID == "" {
+		exitID = d.ExitClientID
 	}
+	c := &doorConn{entryID: o.EntryClientID, exitID: exitID, listen: d.Listen, target: d.Target, source: source}
+	if !c.allowedBy(d) {
+		s.log.Infof("tunnel between devices %s: refused for another node: it doesn't allow entry client %s, exit client %s and source %s",
+			o.DoorID, o.EntryClientID, exitID, source)
+		return nil, fmt.Errorf("%w: no such tunnel, it is off, or it doesn't allow this entry, exit and source", ErrRefused)
+	}
+	via := d.Via(o.EntryClientID, exitID)
+	d = &via
 	d.TenantID = o.Tenant
 
 	ctx, cancel := context.WithTimeout(ctx, s.opts.Limits.SetupTimeout)
@@ -201,10 +211,14 @@ func (s *Service) StatesHere(ctx context.Context, ids []string) map[string]Entry
 	out := map[string]EntryState{}
 	live := map[string]bool{}
 	for _, id := range ids {
+		var entries []string
 		s.mu.Lock()
-		entry, ok := s.entries[doorKey{tid, id}]
+		for e := range s.entries[doorKey{tid, id}] {
+			entries = append(entries, e)
+		}
 		s.mu.Unlock()
-		if !ok { // not synced yet, or off
+		slices.Sort(entries)
+		if len(entries) == 0 { // not synced yet, or off
 			d, err := s.opts.Devices.Door(ctx, id)
 			if err != nil {
 				s.log.Errorf("tunnel between devices %s: reading it failed: %v", id, err)
@@ -216,16 +230,28 @@ func (s *Service) StatesHere(ctx context.Context, ids []string) map[string]Entry
 			if d == nil || (d.TenantID != "" && d.TenantID != tid) {
 				continue
 			}
-			entry = d.EntryClientID
+			entries = d.Entries()
 		}
-		here, asked := live[entry]
-		if !asked {
-			here = liveHere(ctx, s.opts.Clients, entry)
-			live[entry] = here
-		}
-		if here {
+		var st *EntryState
+		for _, entry := range entries {
+			here, asked := live[entry]
+			if !asked {
+				here = liveHere(ctx, s.opts.Clients, entry)
+				live[entry] = here
+			}
+			if !here {
+				continue
+			}
 			d := Door{TenantID: tid, ID: id, EntryClientID: entry}
-			out[id] = EntryState{Reply: s.Reply(d), Open: s.Open(d)}
+			r := EntryReply{Reply: s.Reply(d), Open: s.openOf(d, entry)}
+			if st == nil {
+				// Reply and Open for an API process before failover, which reads only those
+				st = &EntryState{Reply: r.Reply, Open: s.Open(d), Entries: map[string]EntryReply{}}
+			}
+			st.Entries[entry] = r
+		}
+		if st != nil {
+			out[id] = *st
 		}
 	}
 	return out

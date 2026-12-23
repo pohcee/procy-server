@@ -66,6 +66,15 @@ post:
                 port:
                   type: integer
                   example: 3389
+            kind:
+              type: string
+              enum: [device, recorded_terminal]
+              description: |-
+                What the approval allows. `device` (the default): the device, or with `service` that service. `recorded_terminal`:
+                only a terminal in the browser to the device (or with `service`, that SSH server), always recorded, without
+                files, commands, scripts, schedules, uploads, tunnels, `procy connect`, drives, desktops or vault values. A
+                group that requires recorded terminals makes the default `recorded_terminal` and refuses `device`. Refused
+                with 409 ERR_CODE_NODES_UPDATING while a server of the installation runs an earlier release.
             reason:
               type: string
               maxLength: 500
@@ -102,7 +111,9 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: A request for this is already pending
+      description: >-
+        A request for this is already pending, or (ERR_CODE_NODES_UPDATING) a recorded terminal is asked for while a
+        server of the installation runs an earlier release
       content:
         application/json:
           schema:

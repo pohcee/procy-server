@@ -59,3 +59,24 @@ func TestRelease034(t *testing.T) {
 	_, known := versions["recordings"]
 	assert.False(t, known)
 }
+
+// 0.35 (release 1 of the bridge) knew every set, recordings too, at these versions: what release/bridge-1 leaves
+func TestRelease035(t *testing.T) {
+	versions, err := Release("0.35")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]uint{"clients": 12, "jobs": 4, "client_groups": 3, "monitoring": 5, "notifications": 2,
+		"library": 6, "api_token": 4, "api_sessions": 7, "vaults": 2, "auditlog": 2, "tunnel_activity": 5, "recordings": 1}, versions)
+	assert.Equal(t, []string{"0.34", "0.35"}, Releases())
+}
+
+// a set an earlier release doesn't open is kept at the version of the first later release that opens it: going back
+// to 0.34 and then forward to 0.35 must leave recordings at a version 0.35 knows
+func TestKeptFor(t *testing.T) {
+	v, ok := KeptFor("0.34", "recordings")
+	assert.True(t, ok)
+	assert.Equal(t, uint(1), v)
+	_, ok = KeptFor("0.35", "recordings")
+	assert.False(t, ok, "0.35 opens it")
+	_, ok = KeptFor("0.34", "no such set")
+	assert.False(t, ok)
+}

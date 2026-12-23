@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,7 +80,7 @@ func selectDoors(ctx context.Context, q sqlx.QueryerContext, tid tenant.ID, quer
 	return out, nil
 }
 
-// list returns the doors of the tenant of ctx for which where holds; $1 is the tenant.
+// list returns the doors of the tenant of ctx for which where holds, with their members; $1 is the tenant.
 func (s *store) list(ctx context.Context, where string, args ...any) (out []doors.Door, err error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
@@ -87,7 +89,16 @@ func (s *store) list(ctx context.Context, where string, args ...any) (out []door
 	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		out, err = selectDoors(ctx, tx, tid, "SELECT "+columns+" FROM doors WHERE tenant_id = $1"+where+` ORDER BY name COLLATE "C", id`,
 			append([]any{string(tid)}, args...)...)
-		return err
+		if err != nil || len(out) == 0 {
+			return err
+		}
+		var ms []doors.Member
+		if err := tx.SelectContext(ctx, &ms, `SELECT door_id, client_id, role, position FROM door_members
+			WHERE tenant_id = $1 AND door_id = ANY ($2)`, string(tid), doorIDs(out)); err != nil {
+			return fmt.Errorf("doors: %w", err)
+		}
+		doors.WithMembers(out, ms)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -98,7 +109,35 @@ func (s *store) list(ctx context.Context, where string, args ...any) (out []door
 func (s *store) List(ctx context.Context) ([]doors.Door, error) { return s.list(ctx, "") }
 
 func (s *store) ListByClient(ctx context.Context, clientID string) ([]doors.Door, error) {
-	return s.list(ctx, " AND (entry_client_id = $2 OR exit_client_id = $2)", clientID)
+	return s.list(ctx, ` AND (entry_client_id = $2 OR exit_client_id = $2 OR EXISTS (SELECT 1 FROM door_members m
+		WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.client_id = $2))`, clientID)
+}
+
+// doorIDs are the IDs of list.
+func doorIDs(list []doors.Door) []string {
+	out := make([]string, 0, len(list))
+	for _, d := range list {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
+// entryOf is where a door has the client $2 as an entry.
+const entryOf = `(entry_client_id = $2 OR EXISTS (SELECT 1 FROM door_members m
+	WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.client_id = $2 AND m.role = 'entry'))`
+
+// writeMembers stores d's extras in place of what d's members were.
+func writeMembers(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *doors.Door) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM door_members WHERE tenant_id = $1 AND door_id = $2", string(tid), d.ID); err != nil {
+		return fmt.Errorf("doors: %w", err)
+	}
+	for _, m := range d.Extras() {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO door_members (tenant_id, door_id, client_id, role, position)
+			VALUES ($1, $2, $3, $4, $5)`, string(tid), d.ID, m.ClientID, m.Role, m.Position); err != nil {
+			return fmt.Errorf("doors: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *store) Get(ctx context.Context, id string) (*doors.Door, error) {
@@ -113,10 +152,15 @@ func (s *store) Get(ctx context.Context, id string) (*doors.Door, error) {
 // time, so that its limit holds. The rows are locked in the order of their ids, so that two doors crossing each other
 // don't wait for one another.
 func lockDevices(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *doors.Door) error {
-	devices := [][2]string{{"entry_client_id", d.EntryClientID}, {"exit_client_id", d.ExitClientID}}
-	if d.ExitClientID < d.EntryClientID {
-		devices[0], devices[1] = devices[1], devices[0]
+	var devices [][2]string
+	for _, id := range d.Entries() {
+		devices = append(devices, [2]string{"entry_client_ids", id})
 	}
+	for _, id := range d.Exits() {
+		devices = append(devices, [2]string{"exit_client_ids", id})
+	}
+	devices[0][0], devices[len(d.Entries())][0] = "entry_client_id", "exit_client_id"
+	slices.SortFunc(devices, func(a, b [2]string) int { return strings.Compare(a[1], b[1]) })
 	for _, v := range devices {
 		ok, err := postgres.LockClient(ctx, tx, tid, v[1])
 		if err != nil {
@@ -130,22 +174,24 @@ func lockDevices(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *doors.Door)
 	return nil
 }
 
-// checkEntry refuses a door whose entry client already has a door on d's listen address, or the most doors; d's own
-// row doesn't count. The entry client's row is locked.
+// checkEntry refuses a door one of whose entry clients already has a door on d's listen address, or the most doors;
+// d's own row doesn't count. The entry clients' rows are locked.
 func (s *store) checkEntry(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, d *doors.Door) error {
-	var has struct {
-		Taken bool `db:"taken"`
-		Doors int  `db:"doors"`
-	}
-	if err := tx.GetContext(ctx, &has, `SELECT coalesce(bool_or(listen = $3), false) AS taken, count(*) AS doors FROM doors
-		WHERE tenant_id = $1 AND entry_client_id = $2 AND id <> $4`, string(tid), d.EntryClientID, d.Listen, d.ID); err != nil {
-		return fmt.Errorf("doors: %w", err)
-	}
-	if has.Taken {
-		return doors.ErrListenTaken
-	}
-	if has.Doors >= s.maxPerClient {
-		return doors.ErrTooMany
+	for _, entry := range d.Entries() {
+		var has struct {
+			Taken bool `db:"taken"`
+			Doors int  `db:"doors"`
+		}
+		if err := tx.GetContext(ctx, &has, `SELECT coalesce(bool_or(listen = $3), false) AS taken, count(*) AS doors FROM doors
+			WHERE tenant_id = $1 AND `+entryOf+` AND id <> $4`, string(tid), entry, d.Listen, d.ID); err != nil {
+			return fmt.Errorf("doors: %w", err)
+		}
+		if has.Taken {
+			return doors.ErrListenTaken
+		}
+		if has.Doors >= s.maxPerClient {
+			return doors.ErrTooMany
+		}
 	}
 	return nil
 }
@@ -189,7 +235,10 @@ func (s *store) Insert(ctx context.Context, d *doors.Door) error {
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO doors (tenant_id, `+columns+`) VALUES (:tenant_id, :id, :name,
 			:entry_client_id, :listen, :sources, :exit_client_id, :target, :enabled, :created_at, :created_by,
 			:updated_at, :updated_by)`, r)
-		return writeError(err)
+		if err != nil {
+			return writeError(err)
+		}
+		return writeMembers(ctx, tx, tid, &in)
 	})
 	if err != nil {
 		return err
@@ -234,8 +283,10 @@ func (s *store) Update(ctx context.Context, d *doors.Door) (found bool, err erro
 			return writeError(err)
 		}
 		n, err := res.RowsAffected()
-		found = n > 0
-		return err
+		if found = n > 0; err != nil || !found {
+			return err
+		}
+		return writeMembers(ctx, tx, tid, &in)
 	})
 	if err != nil {
 		return false, err

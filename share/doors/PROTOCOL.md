@@ -194,7 +194,134 @@ further 500), for at most 2 s in all. Without an answer the status is `error` wi
 the entry device"; nothing is guessed.
 
 **Moving a device** to another organization is refused (409, `device_has_doors`) while a door names it as entry or
-exit. Deleting a device deletes its doors.
+exit, also as a further one (section 7). Deleting a device deletes the doors whose first entry or exit it is, and takes
+it out of the others.
+
+## 7. Failover: several entries and exits (version 2)
+
+A door may have up to 8 entry devices and up to 8 exit devices, in order. Their first are the door's
+`entry_client_id` and `exit_client_id` as before; the others are stored apart (`door_members`, SQLite `clients.db`
+migration 014, Postgres 2280), so that a process from before reads a working door with its first entry and exit. A
+device is never an entry and an exit of the same door. Deleting a device that is the first entry (exit) of a door with
+others of that role moves the next one up (a trigger on `clients`, in the same migrations); the last entry or exit of a
+door still takes the door with it.
+
+**What it promises.** New connections keep working while at least one entry and one exit work. Connections that are
+open through a device that fails end; the application connects again, and its new connection takes a device that
+works. Bytes are never sent twice: an entry reads nothing from the LAN connection until an exit has accepted it
+(`procy-door-result` ok), so a connection that moves to another exit has sent nothing yet.
+
+**Keys.** Each device's own config still names every key it accepts; the server can narrow but never add one. An entry
+for several exits lists them all:
+
+```toml
+[[doors.entry]]
+  listen   = '192.0.2.20:5432'
+  target   = '127.0.0.1:5432'
+  exit_key = 'SHA256:…'             # the first exit: a client before version 2 uses only this one
+  exit_keys = ['SHA256:…']          # the others, at most 8 keys in all
+  shared_address = true             # optional: the address moves between entries (keepalived, a cluster)
+```
+
+Each exit lists the keys of all the door's entries in `entry_keys`.
+
+**Versions.** `ConnectionRequest.DoorsVersion` and `Capabilities.DoorsVersion` are 2 (`doors.VersionFailover`) for a
+client and a server that do failover. A server of version 2 sends a `Definition` the list `exits` (`id`, `name`, `key`:
+the exit's device-key fingerprint as it reported it) whenever it knows the key of at least one exit, also when the door
+has one, and `max_connections`. An entry of version 2 tries only the exits that are both in the server's list and in its
+own config (by key), in the server's order, and opens `procy-door` with `v` 2, `exit_id` and `conn_id`. It never falls
+back to a key of its config that the list doesn't name (it may be that of an exit that was removed): without `exits`
+the door is `not_configured` on it until the server knows an exit's key. Only with a server of version 1 does an entry
+use the first key of its config, as before. The server
+accepts `v` 1 (the first exit) and 2; an `exit_id` that isn't an exit of the door is rejected (`exit_unknown`,
+`Prohibited`) before anything is sent to any exit. `ExitOpen` stays version 1: an exit doesn't know or care that it is
+one of several. A version-1 entry of a door with several exits uses its first exit only; its status says so.
+
+**When the entry moves on** (client/doors): the server's rejections `exit_offline`, `exit_needs_update`,
+`exit_not_ready`, `exit_refused` and `exit_unknown`, and the exit's `unreachable`, `not_configured`, `wrong_key`,
+`bad_hello`, `setup_failed`, or no answer within 12 s for one exit (when there is another), all move to the next exit.
+`bad_request`, `not_allowed`, `limit` and `transfer_limit` are about the door and are never retried. An exit that
+failed is tried last for 5 s, doubling to 60 s, and is reset by a success; one that has left an attempt unanswered for
+3 s is tried last by new connections until it answers. Attempts that were under way when an exit's failure was noted
+count with it, once. When all failed and one of the failures may pass (`exit_offline`, `setup_failed`, no answer), the
+entry tries again after 0.5 s, doubling to 4 s, within the setup time (30 s), but only while the outage is young: an
+exit that has failed for longer than `reconnect_grace` (from its first failure in a row) gets one try per connection,
+and the connection is then closed at once, as before failover; with `reconnect_grace = 0` that is so from the start.
+
+**The attempts of one LAN connection** carry the same `conn_id` (random, at most 64 characters). The server counts
+only the first against the door's rate (`new_per_second`) and records the connection once: one that works is recorded
+as it goes on; a failure is written when no other attempt follows within 6 s (the entry's longest pause between
+rounds, 4 s, and a margin) when one of the connection's failures was one the entry waits out (`exit_offline`,
+`setup_failed`, `no_result`), else within 2 s (the entry tries its other exits at once, or gives up), and at most the
+setup time and 5 s after the last attempt started. An attempt is a retry only when the conn_id's last attempt
+failed and none of its attempts is under way, and only after the door's source and transfer checks; any other attempt
+with the same conn_id (in parallel, or after one that worked) counts as a connection of its own. At most 12 rounds over
+the door's exits count as one connection (the entry makes about 10 in its setup time); later attempts are new
+connections. The server keeps the retries of at most 256 LAN connections per entry device; beyond that, attempts are
+ordinary connections. The 256 are shared by the entry device's doors: one busy door can take them all, and the
+retries of its other doors then count as new connections against their rates. A failure waits in the server's memory
+for those 2 to 6 s before it is written: if the server stops meanwhile, it is not recorded.
+
+**An exit's first or new key** (a device that connects for the first time, or was reinstalled) reaches the entries
+within seconds: a node keeps a key it read from the database for 5 min (`SyncEvery`), so four things read it again.
+The node the exit connects to, when it can list the doors (not a device process), tells every node about each door of
+the exit when the key isn't the one it saw there last (four doors at a time at most, as after a restart every key is new to it);
+each reads the door's exits again and syncs its entries. A node
+that sends an entry a door without any exit's key reads the keys again after 10 s, doubling up to 5 min, while that
+lasts. An attempt that fails with `wrong_key` makes the entry's node read that exit's key again and sync the entry, at
+most every 10 s. An entry that answers a door with exits `not_configured` (its config may name only the exit's new key,
+and then it never attempts) makes its node read the exits' keys again, at the same waits as a door without keys: on a
+device process, an entry whose door has been so for long gets a reinstalled exit's key only after the wait it reached,
+up to 5 min. Pinning is unchanged: the entry uses only keys that its own config names. An exit found offline is
+answered as `exit_offline` for 1 s without looking again (in a cluster each look is a query). The server bounds the opening of an exit's channel to 10 s
+(`doors.ExitOpenTimeout`), also through another node.
+
+**Waiting connections are bounded.** An entry lets at most `max_connections` (the server's, else 100) LAN connections
+of a door wait for an exit, in setup or held while it reconnects; another one is closed at once and counted in
+`door_denials` with `reason` `busy` (sent only to a server of version 2, which records it as such).
+
+**A connection that died without anyone noticing.** The client pings the server every 5 s. Any bytes that arrive from
+the server count as a sign of life, not only the answer, which a busy, slow link delays behind other data. A device that
+is the entry of a door with several exits, or of one with `shared_address`, ends its connection when nothing at all
+arrived for 15 s after a ping, and connects again (to any node); any other device keeps the client's own keepalive
+timing (`keep_alive`, `keep_alive_timeout`), as before failover. For the
+reconnect, an entry keeps its listeners for `[doors] reconnect_grace` (30 s; 0 turns it off): it accepts new LAN
+connections and holds them until the server sends its doors again, then serves them. A connection that the grace
+runs out on is closed without a byte having been read.
+
+**Local health** (for keepalived and other local tools): the client writes `<data_dir>/doors-health.json` every
+2 s while it runs (and removes it when it stops), and `rport --doors-health` exits 0 when the file is fresh (at most
+10 s old, either way, so that a clock set back doesn't make an old file look new), the client is connected to the
+server and something arrived from it within 15 s, and every entry with `shared_address` listens or waits for its address
+(or, without any, every entry listens); 1 otherwise, with the reason on stderr. For 10 s after its connection to the
+server closed (not when the client closed it because nothing arrived), held entries pass too: when the server restarts
+every entry loses it at once, and the address shouldn't move to whichever is back first. The check reads only a regular
+file, not a link, of at most 64 KiB. It reads `data_dir` from the config that `-c` names. `shared_address = true` lets an entry listen on an address that
+isn't on the machine yet (Linux: `IP_FREEBIND`; elsewhere it tries to bind every 2 s).
+
+**Peers.** `PeerOpen` has `exit_client_id` (omitted for the first exit). A node from before ignores it and opens the
+door's first exit; the entry's pinned key then refuses it (`wrong_key`) and the entry tries the next. The state answer
+(`/peer/v1/doors/state`) has `entries`: the last reply and open connections of each entry client connected to that
+node, next to `reply` and `open` as before; the API asks the node of every entry and merges the answers.
+
+**Status.** The API's door has `entry_client_ids`, `exit_client_ids` and `devices`, one state per device (`client_id`,
+`role`, `name`, `fingerprint`, `status`, `detail`, `config`, `open`). An entry's status is one of the entry statuses
+(listening when it works); an exit's is `ready` or one of the exit statuses. The door is `listening` when every device
+works, `degraded` when at least one entry and one exit work and another device doesn't (the detail names each), and
+otherwise the first problem in the usual order. A PUT without `entry_client_ids` (`exit_client_ids`) whose
+`entry_client_id` (`exit_client_id`) is unchanged keeps the others, so that an older client of the API doesn't drop
+them.
+
+**Postgres.** Device processes read the members through `device_door_members(text, text[])` and
+`device_member_entry_doors(text, text)` (2281), granted by `migrate.GrantDevice` with the other device functions
+(`postgres.DoorMembersDeviceFunctions`). They are optional: a device process without the grant serves every door with
+its first entry and exit, and logs once that it lacks them. Rollout and rollback are those of
+docs/content/self-hosting/postgres.md: `rportd migrate --grant-device-to ROLE` (2280, 2281 and the grant), then update
+every node, the bootstrap node first; give a door a second entry or exit only when all nodes run the new release. A
+device process of the release before that starts while the grant is given refuses to start (an unknown SECURITY
+DEFINER function), so don't restart old nodes between the migration and their update. Rollback: revoke the two
+functions, then run the older release; the table stays and is ignored, and the doors keep their first entry and
+exit.
 
 ## Claim
 

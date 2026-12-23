@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/clients"
@@ -57,7 +58,7 @@ func (s *Store) GetAll(ctx context.Context, l *logger.Logger) ([]*clientdata.Cli
 	q := "SELECT id, client_auth_id, disconnected_at, details FROM client_records AS clients WHERE tenant_id = $1"
 	args := []any{string(tid)}
 	if s.keepDisconnectedClients != nil {
-		q += " AND (disconnected_at IS NULL OR disconnected_at >= $2 OR " + liveSession + ")"
+		q += " AND (disconnected_at IS NULL OR disconnected_at >= $2 OR " + liveSession + " OR " + clients.DoorMemberSQL + ")"
 		args = append(args, s.cutoff())
 	}
 	var rows []row
@@ -81,7 +82,7 @@ func (s *Store) GetAll(ctx context.Context, l *logger.Logger) ([]*clientdata.Cli
 }
 
 // Get returns the client with the id, or nil when there is none. Like GetAll, it leaves out a client disconnected
-// for longer than keepDisconnectedClients.
+// for longer than keepDisconnectedClients, unless it has a live session or a door names it (#41).
 func (s *Store) Get(ctx context.Context, id string, l *logger.Logger) (*clientdata.Client, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
@@ -90,7 +91,7 @@ func (s *Store) Get(ctx context.Context, id string, l *logger.Logger) (*clientda
 	q := "SELECT id, client_auth_id, disconnected_at, details FROM client_records AS clients WHERE tenant_id = $1 AND id = $2"
 	args := []any{string(tid), id}
 	if s.keepDisconnectedClients != nil {
-		q += " AND (disconnected_at IS NULL OR disconnected_at >= $3)"
+		q += " AND (disconnected_at IS NULL OR disconnected_at >= $3 OR " + liveSession + " OR " + clients.DoorMemberSQL + ")"
 		args = append(args, s.cutoff())
 	}
 	var rows []row
@@ -213,7 +214,8 @@ func (s *Store) DeleteObsolete(ctx context.Context, _ *logger.Logger) error {
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		// obsolete as the API sees the client (client_records) and without a live session, both rows of it
 		var ids []string
-		if err := tx.SelectContext(ctx, &ids, "SELECT id FROM client_records AS clients WHERE tenant_id = $1 AND disconnected_at IS NOT NULL AND disconnected_at < $2 AND NOT "+liveSession,
+		if err := tx.SelectContext(ctx, &ids, "SELECT id FROM client_records AS clients WHERE tenant_id = $1 AND disconnected_at IS NOT NULL AND disconnected_at < $2 AND NOT "+liveSession+
+			" AND NOT "+clients.DoorMemberSQL,
 			string(tid), cutoff); err != nil {
 			return err
 		}
@@ -226,18 +228,45 @@ func (s *Store) DeleteObsolete(ctx context.Context, _ *logger.Logger) error {
 	})
 }
 
+// KeptIDs implements clients.PurgeKeeper: the devices of the tenant's doors.
+func (s *Store) KeptIDs(ctx context.Context) ([]string, error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &ids, "SELECT id FROM clients WHERE tenant_id = $1 AND "+clients.DoorMemberSQL, string(tid))
+	})
+	return ids, err
+}
+
 func (s *Store) Delete(ctx context.Context, id string, _ *logger.Logger) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return err
 	}
-	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2", string(tid), id); err != nil {
+	del := func() error {
+		return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM client_state WHERE tenant_id = $1 AND client_id = $2", string(tid), id); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = $2", string(tid), id)
 			return err
-		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = $2", string(tid), id)
-		return err
-	})
+		})
+	}
+	err = del()
+	if isForeignKeyViolation(err) {
+		// the first entry or exit of a door, deleted while another transaction deleted the device that would move up
+		// in its place (migration 2280): that one is gone now, and the door goes with its last one or the next moves up
+		err = del()
+	}
+	return err
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 // Close does nothing: the database is shared and closed by its owner.

@@ -253,6 +253,21 @@ func Recordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		got, count = ids(recordings.Filter{Limit: 1, Offset: 1})
 		assert.Equal(t, []string{"r2"}, got)
 		assert.Equal(t, 3, count, "the count ignores paging")
+
+		approved := newRecording("r4", "c1", "sam", recT0.Add(3*time.Hour))
+		approved.AccessRequestID = "ar-1"
+		require.NoError(t, s.Create(a, approved))
+		got, count = ids(recordings.Filter{AccessRequestID: "ar-1"})
+		assert.Equal(t, []string{"r4"}, got, "the recordings of one approval")
+		assert.Equal(t, 1, count)
+		one, err := s.Get(a, "r4")
+		require.NoError(t, err)
+		assert.Equal(t, "ar-1", one.AccessRequestID)
+		one, err = s.Get(a, "r1")
+		require.NoError(t, err)
+		assert.Empty(t, one.AccessRequestID)
+		got, _ = ids(recordings.Filter{AccessRequestID: "ar-2"})
+		assert.Empty(t, got)
 	})
 
 	t.Run("interrupt and expire", func(t *testing.T) {

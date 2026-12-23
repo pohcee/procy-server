@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/pohcee/procy-server/share/doors"
@@ -137,6 +138,10 @@ type DoorsConfig struct {
 	Enabled bool        `json:"enabled" mapstructure:"enabled"`
 	Entry   []DoorEntry `json:"entry" mapstructure:"entry"`
 	Exit    []DoorExit  `json:"exit" mapstructure:"exit"`
+	// ReconnectGrace is reconnect_grace: how long an entry keeps its addresses after its connection to the server
+	// ended, holding new connections until it is connected again. nil: DefaultReconnectGrace; 0: it stops listening
+	// at once, as before 0.36. Not reported.
+	ReconnectGrace *time.Duration `json:"-" mapstructure:"reconnect_grace"`
 	// Error is why the client can't use its [doors]: it runs without doors and reports this. Never read from a file.
 	Error string `json:"error,omitempty" mapstructure:"-"`
 }
@@ -147,12 +152,54 @@ func (c *DoorsConfig) EnableByLines() {
 	c.Enabled = len(c.Entry) > 0 || len(c.Exit) > 0
 }
 
-// DoorEntry is a door on which this client listens and whose connections it sends to the exit with ExitKey.
+// DefaultReconnectGrace is DoorsConfig.ReconnectGrace when the file doesn't set it.
+const DefaultReconnectGrace = 30 * time.Second
+
+// MaxDoorKeys is the most exit keys of one [[doors.entry]] (exit_key and exit_keys together).
+const MaxDoorKeys = 8
+
+// DoorEntry is a door on which this client listens and whose connections it sends to one of the exits whose keys it
+// names: ExitKey, then ExitKeys (Keys).
 type DoorEntry struct {
-	Listen  string   `json:"listen" mapstructure:"listen"`             // host:port on this client
-	Target  string   `json:"target" mapstructure:"target"`             // host:port behind the exit
-	ExitKey string   `json:"exit_key" mapstructure:"exit_key"`         // SHA256:… of the exit's device key
-	Sources []string `json:"sources,omitempty" mapstructure:"sources"` // addresses or CIDRs; optional
+	Listen  string `json:"listen" mapstructure:"listen"`     // host:port on this client
+	Target  string `json:"target" mapstructure:"target"`     // host:port behind the exit
+	ExitKey string `json:"exit_key" mapstructure:"exit_key"` // SHA256:… of the exit's device key
+	// ExitKeys are the keys of further exits (from 0.36). A file may have exit_keys without exit_key:
+	// NormalizeKeys then makes the first one ExitKey, which is what a server before 0.36 compares.
+	ExitKeys []string `json:"exit_keys,omitempty" mapstructure:"exit_keys"`
+	// SharedAddress is shared_address: Listen moves between entry devices (keepalived). The client listens on it also
+	// while this machine doesn't hold it (IP_FREEBIND on Linux; elsewhere it tries again every 2 s).
+	SharedAddress bool     `json:"shared_address,omitempty" mapstructure:"shared_address"`
+	Sources       []string `json:"sources,omitempty" mapstructure:"sources"` // addresses or CIDRs; optional
+}
+
+// Keys are the exits' keys in the order of the file, ExitKey first, each once.
+func (e DoorEntry) Keys() []string {
+	var out []string
+	for _, k := range append([]string{e.ExitKey}, e.ExitKeys...) {
+		if k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// NormalizeKeys sets ExitKey to the first of exit_keys when the file has only those, so that the configuration
+// reported to a server before 0.36 names a key it can compare.
+func (c *DoorsConfig) NormalizeKeys() {
+	for i, e := range c.Entry {
+		if e.ExitKey == "" && len(e.ExitKeys) > 0 {
+			c.Entry[i].ExitKey = e.ExitKeys[0]
+		}
+	}
+}
+
+// Grace is ReconnectGrace, DefaultReconnectGrace when unset.
+func (c DoorsConfig) Grace() time.Duration {
+	if c.ReconnectGrace == nil {
+		return DefaultReconnectGrace
+	}
+	return *c.ReconnectGrace
 }
 
 // DoorExit is a target this client connects to for the entries with one of EntryKeys.
@@ -202,14 +249,31 @@ func (c DoorsConfig) Validate() error {
 		if _, err := doors.ParseAddress(e.Target); err != nil {
 			return at("target", err)
 		}
-		if _, err := session.ParseFingerprint(e.ExitKey); err != nil {
-			return at("exit_key", fmt.Errorf("%w; print it on the exit with rport --print-device-key", err))
+		keys := e.Keys()
+		if len(keys) == 0 {
+			return at("exit_key", errors.New("an exit key is needed (exit_key, or exit_keys for several exits); print it "+
+				"on the exit with rport --print-device-key"))
+		}
+		if len(keys) > MaxDoorKeys {
+			return at("exit_keys", fmt.Errorf("at most %d keys", MaxDoorKeys))
+		}
+		field := "exit_key"
+		for _, k := range keys {
+			if k != e.ExitKey {
+				field = "exit_keys"
+			}
+			if _, err := session.ParseFingerprint(k); err != nil {
+				return at(field, fmt.Errorf("%w; print it on the exit with rport --print-device-key", err))
+			}
 		}
 		if e.Sources != nil {
 			if _, err := doors.ParseSources(e.Sources); err != nil {
 				return at("sources", err)
 			}
 		}
+	}
+	if c.ReconnectGrace != nil && (*c.ReconnectGrace < 0 || *c.ReconnectGrace > 5*time.Minute) {
+		return errors.New("doors.reconnect_grace: from 0 to 5m")
 	}
 	for i, e := range c.Exit {
 		at := func(field string, err error) error { return fmt.Errorf("doors.exit[%d].%s: %w", i, field, err) }

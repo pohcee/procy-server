@@ -45,8 +45,8 @@ func wrap(err error) error {
 func (s *Store) Policies(ctx context.Context) (list []ar.Policy, err error) {
 	list = []ar.Policy{}
 	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, updated_at, updated_by
-			FROM access_request_policies ORDER BY group_id`)
+		return tx.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only,
+			updated_at, updated_by FROM access_request_policies ORDER BY group_id`)
 	})
 	for i := range list {
 		list[i].UpdatedAt = list[i].UpdatedAt.UTC()
@@ -59,16 +59,26 @@ func (s *Store) SetPolicy(ctx context.Context, p ar.Policy) (ar.Policy, error) {
 	if err := p.Validate(); err != nil {
 		return ar.Policy{}, err
 	}
+	if p.KeepRecorded {
+		p.RecordedTerminalOnly = false // a new policy
+	}
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.GetContext(ctx, &p.UpdatedAt, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group,
-			max_minutes, updated_at, updated_by) VALUES (current_setting('rport.tenant_id'), $2, $3, $4, `+now+`, $5)
+		// KeepRecorded: a stored policy keeps its value, decided in the one statement
+		return tx.QueryRowxContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group,
+			max_minutes, recorded_terminal_only, updated_at, updated_by)
+			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $6, `+now+`, $5)
 			ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
-			max_minutes = excluded.max_minutes, updated_at = excluded.updated_at, updated_by = excluded.updated_by
-			RETURNING updated_at`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedBy)
+			max_minutes = excluded.max_minutes,
+			recorded_terminal_only = CASE WHEN $7 THEN access_request_policies.recorded_terminal_only
+			                              ELSE excluded.recorded_terminal_only END,
+			updated_at = excluded.updated_at, updated_by = excluded.updated_by
+			RETURNING updated_at, recorded_terminal_only`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedBy,
+			p.RecordedTerminalOnly, p.KeepRecorded).Scan(&p.UpdatedAt, &p.RecordedTerminalOnly)
 	})
 	if err != nil {
 		return ar.Policy{}, wrap(err)
 	}
+	p.KeepRecorded = false
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	return p, nil
 }
@@ -106,7 +116,7 @@ func gatingSQL(all bool) string {
 	if all {
 		p = "true"
 	}
-	return `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, h.client_id
+	return `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.updated_at, p.updated_by, h.client_id
 		FROM access_request_policies p
 		LEFT JOIN public.rport_access_held(current_setting('rport.tenant_id'), ` + p + `, $1) h ON h.group_id = p.group_id
 		ORDER BY p.group_id, h.client_id`
@@ -284,17 +294,20 @@ func (s *Store) DeviceExists(ctx context.Context, clientID string) (bool, error)
 
 // Create implements ar.Store.
 func (s *Store) Create(ctx context.Context, r *ar.Request) error {
-	host, port := ar.ServiceColumns(r)
+	c := ar.ServiceColumns(r)
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
 		return tx.GetContext(ctx, &r.CreatedAt, `INSERT INTO access_requests (tenant_id, id, client_id, requested_by,
-			service_host, service_port, reason, minutes, asked_minutes, state, created_at)
-			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $5, $6, $7, $8, $8, 'pending', `+now+`) RETURNING created_at`,
-			s.ms(), r.ID, r.ClientID, r.RequestedBy, host, port, r.Reason, r.Minutes)
+			service_host, service_port, kind, kind_service_host, kind_service_port, reason, minutes, asked_minutes, state,
+			created_at)
+			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $5, $6, $9, $10, $11, $7, $8, $8, 'pending', `+now+`)
+			RETURNING created_at`,
+			s.ms(), r.ID, r.ClientID, r.RequestedBy, c.ServiceHost, c.ServicePort, r.Reason, r.Minutes, c.Kind, c.KindHost,
+			c.KindPort)
 	})
 	if err != nil {
 		return wrap(err)
 	}
-	r.CreatedAt, r.State, r.AskedMinutes = r.CreatedAt.UTC(), ar.StatePending, r.Minutes
+	r.CreatedAt, r.State, r.Kind, r.AskedMinutes = r.CreatedAt.UTC(), ar.StatePending, c.Kind, r.Minutes
 	return nil
 }
 
@@ -379,12 +392,30 @@ func (s *Store) change(ctx context.Context, id, set, cond string, args ...any) (
 }
 
 // Approve implements ar.Store.
-func (s *Store) Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration) (*ar.Request, error) {
-	return s.change(ctx, id,
-		`state = 'approved', decided_by = $3, decided_at = `+now+`, comment = $4, starts_at = `+now+`,
-		 ends_at = `+now+` + make_interval(mins => $5::int), minutes = $5::int`,
-		`state = 'pending' AND requested_by <> $3 AND created_at + $6::bigint * interval '1 millisecond' > `+now,
-		by, comment, minutes, pendingFor.Milliseconds())
+func (s *Store) Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration, kind string) (*ar.Request, error) {
+	set := `state = 'approved', decided_by = $3, decided_at = ` + now + `, comment = $4, starts_at = ` + now + `,
+		 ends_at = ` + now + ` + make_interval(mins => $5::int), minutes = $5::int`
+	cond := `state = 'pending' AND requested_by <> $3 AND created_at + $6::bigint * interval '1 millisecond' > ` + now
+	args := []any{by, comment, minutes, pendingFor.Milliseconds()}
+	if kind != "" {
+		// the kind asked for, or a device request narrowed to kind: never wider (ar.ErrWider)
+		cur, err := s.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case cur.Kind == kind:
+			cond += ` AND kind = $7`
+			args = append(args, kind)
+		case cur.Kind == ar.KindDevice && kind == ar.KindRecordedTerminal:
+			set += `, ` + ar.NarrowSQL("$7")
+			cond += ` AND kind = 'device'`
+			args = append(args, kind)
+		default:
+			return nil, ar.ErrWider
+		}
+	}
+	return s.change(ctx, id, set, cond, args...)
 }
 
 // Deny implements ar.Store.
@@ -426,6 +457,25 @@ func (s *Store) Running(ctx context.Context, username, clientID string) ([]ar.Gr
 		out = append(out, ar.Grant{Request: row.Request(), Remaining: time.Duration(row.RemainingMS) * time.Millisecond})
 	}
 	return out, nil
+}
+
+// NarrowToRecorded implements ar.Store. One update: a node that approves a request meanwhile either comes first
+// (and its approval is narrowed) or after (and it approves the narrowed request).
+func (s *Store) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]ar.Request, error) {
+	if len(clientIDs) == 0 {
+		return []ar.Request{}, nil
+	}
+	rows := []ar.RequestRow{}
+	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &rows, `UPDATE access_requests SET `+ar.NarrowSQL("$3")+`
+			WHERE kind = 'device' AND client_id = ANY($2::text[])
+			AND (state = 'pending' OR (state = 'approved' AND ended_at IS NULL AND ends_at > `+now+`))
+			RETURNING `+ar.RequestColumns, s.ms(), clientIDs, ar.KindRecordedTerminal)
+	})
+	if err != nil {
+		return nil, wrap(err)
+	}
+	return ar.Rows(rows), nil
 }
 
 // MarkUsed implements ar.Store.

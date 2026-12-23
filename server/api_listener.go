@@ -21,6 +21,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
 	"github.com/pohcee/procy-server/server/cgroups"
@@ -195,6 +196,8 @@ type APIListener struct {
 	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
 	// nil: no routes, no gate
 	accessRequests *accessrequests.Manager
+	// agentAccess runs AI agents' calls of published tools (Repositories.AgentAccess); nil: none.
+	agentAccess *agentaccess.Service
 	// accessRequestsNow is the access requests' clock (nil: time.Now); tests move it
 	accessRequestsNow func() time.Time
 	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
@@ -433,6 +436,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initCredentials(repos)
 	a.initOperatorAccess(o.OperatorAccess, config)
 	a.initAccessRequests(repos)
+	a.initAgentAccess(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)

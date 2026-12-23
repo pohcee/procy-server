@@ -179,7 +179,7 @@ func TestDoorRefused(t *testing.T) {
 			return p.entry.openRaw([]byte("127.0.0.1:22"), exitKey, target, false)
 		},
 		"another version": func() (*entryConn, error) {
-			b, _ := json.Marshal(sharedoors.EntryOpen{V: 2, DoorID: "d1", SourceIP: "192.0.2.31"})
+			b, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover + 1, DoorID: "d1", SourceIP: "192.0.2.31"})
 			return p.entry.openRaw(b, exitKey, target, false)
 		},
 	} {
@@ -335,6 +335,8 @@ func TestDoorLimits(t *testing.T) {
 	t.Run("default is 100", func(t *testing.T) {
 		h := newHarness(t)
 		p := h.pair("d1")
+		// synced: else the 100 opens at once are reads of a door the entry wasn't given, which have a smaller burst
+		h.svc.Sync(tenantCtx(), p.entry.id)
 		var wg sync.WaitGroup
 		errs := make(chan error, 100)
 		conns := make(chan *entryConn, 100)
@@ -457,8 +459,10 @@ func TestSyncOnConnectChangeAndTimer(t *testing.T) {
 	require.Equal(t, 1, p.entry.putCount())
 	p.entry.mu.Lock()
 	assert.Equal(t, sharedoors.Put{Doors: []sharedoors.Definition{{ID: "d1", Name: "door d1", Listen: p.door.Listen,
-		Target: p.echo.addr, Sources: []string{"192.0.2.0/24"}, ExitName: p.exit.id + "-name"}}}, p.entry.puts[0],
-		"only enabled doors, and never a key")
+		Target: p.echo.addr, Sources: []string{"192.0.2.0/24"}, ExitName: p.exit.id + "-name",
+		Exits:          []sharedoors.Exit{{ID: p.exit.id, Name: p.exit.id + "-name", Key: p.exit.key.Fingerprint()}},
+		MaxConnections: 100}}}, p.entry.puts[0],
+		"only enabled doors; the exit's key only as it reported it, which the entry checks against its own config")
 	p.entry.mu.Unlock()
 	assert.Equal(t, &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}, h.svc.Reply(p.door))
 	assert.Equal(t, 0, p.exit.putCount(), "the exit isn't the entry of any door")
@@ -600,6 +604,10 @@ func TestServiceStatus(t *testing.T) {
 	assert.Equal(t, 1, got.Open)
 	want := ComputeStatus(p.door, ClientViewOf(p.entry.client), ClientViewOf(p.exit.client),
 		&sharedoors.Status{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}, 1)
+	require.Len(t, got.Devices, 2, "one state for each device")
+	assert.Equal(t, want.Status, got.Devices[0].Status)
+	assert.Equal(t, 1, got.Devices[0].Open)
+	got.Devices = nil
 	assert.Equal(t, want, got)
 }
 
@@ -748,4 +756,17 @@ func TestClientGoneWaitsForSync(t *testing.T) {
 	<-goneDone
 	locks, entries, synced, replies := h.svc.held()
 	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{locks, entries, synced, replies})
+}
+
+// Connections the entry refused because too many waited for an exit are recorded with that reason.
+func TestBusyDenials(t *testing.T) {
+	h := newHarness(t)
+	p := h.pair("d1")
+	minute := time.Now().UTC().Truncate(time.Minute)
+	h.svc.HandleDenials(p.entry.client, sharedoors.Denials{Items: []sharedoors.Denial{
+		{DoorID: "d1", SourceIP: "198.51.100.7", Minute: minute, Attempts: 4, Reason: sharedoors.DenialBusy}}})
+	rows := h.rowsNow()
+	require.Len(t, rows, 1)
+	assert.Equal(t, 4, rows[0].Attempts)
+	assert.Contains(t, rows[0].Reason, "too many connections waiting")
 }
