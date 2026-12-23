@@ -171,7 +171,8 @@ func newCredentialsAPI(t *testing.T, change ...func(*chconfig.Config)) *credenti
 		require.NoError(t, repos.Clients.Save(ctx, c))
 		all = append(all, c)
 	}
-	service := clients.NewClientService(nil, nil, clients.NewClientRepository(all, nil, l), l, nil)
+	// the clients are stored too: deleting one runs what the database does then (a door's next device moves up)
+	service := clients.NewClientService(nil, nil, clients.NewClientRepositoryWithDB(all, nil, repos.Clients, l), l, nil)
 	a := &credentialsAPI{t: t, repos: repos, users: u, log: logFile}
 	a.al = newListenerOn(t, config, repos, service, &recordingDispatcher{})
 	return a

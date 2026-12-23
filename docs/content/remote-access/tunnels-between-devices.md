@@ -337,8 +337,10 @@ entry device. The status names the difference when `sources` is the narrower lis
   Delete those tunnels first.
 * **Changing an address or the target:** change it in Procy and on the devices, then restart the clients.
 
-Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes its
-tunnels between devices.
+Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes the
+tunnels between devices of which it is the only entry device or the only exit device. From a tunnel that has others of
+its role, it is only removed; when it was the first, the next one takes its place. The dialog lists both before you
+confirm, and the audit log has each change.
 
 ## Failover: several entry or exit devices
 

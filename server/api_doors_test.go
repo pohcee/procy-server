@@ -475,6 +475,48 @@ func TestDeletingADeviceTellsItsDoors(t *testing.T) {
 	assert.ElementsMatch(t, []string{asEntry.ID, asExit.ID}, a.service.calls()[told:])
 }
 
+// Deleting a door's first entry or exit while it has others of that role: the next one moves up, and the audit log
+// says so; deleting its last one of a role deletes the door, also in the audit log (#41 M4).
+func TestDeletingAFirstDeviceMovesTheNextUp(t *testing.T) {
+	a := newDoorsAPI(t)
+	in := newDoorInput("group", "", "")
+	delete(in, "entry_client_id")
+	delete(in, "exit_client_id")
+	in["entry_client_ids"] = []string{"c1", "c3"}
+	in["exit_client_ids"] = []string{"c2"}
+	d := a.create("root", in)
+	before := len(a.doorAudit())
+
+	deleteDevice := func(id string) {
+		t.Helper()
+		c, err := a.al.clientService.GetByID(storageTestCtx(), id)
+		require.NoError(t, err)
+		c.SetDisconnectedNow()
+		a.ok(http.StatusNoContent, "root", http.MethodDelete, "/clients/"+id, nil)
+	}
+	deleteDevice("c1")
+	var got doorAnswer
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/doors/"+d.ID, nil), &got))
+	assert.Equal(t, "c3", got.EntryClientID)
+	assert.Equal(t, []string{"c3"}, got.EntryClientIDs)
+	audit := a.doorAudit()[before:]
+	require.Len(t, audit, 1)
+	assert.Equal(t, auditlog.ActionUpdate, audit[0].Action)
+	assert.Equal(t, d.ID, audit[0].ID)
+	var values struct{ Old, New *doors.Door }
+	require.NoError(t, json.Unmarshal([]byte(audit[0].Request), &values))
+	require.NotNil(t, values.Old)
+	require.NotNil(t, values.New)
+	assert.Equal(t, []string{"c1", "c3"}, values.Old.EntryClientIDs)
+	assert.Equal(t, []string{"c3"}, values.New.EntryClientIDs)
+
+	deleteDevice("c2") // the only exit
+	a.ok(http.StatusNotFound, "root", http.MethodGet, "/doors/"+d.ID, nil)
+	audit = a.doorAudit()[before:]
+	require.Len(t, audit, 2)
+	assert.Equal(t, auditlog.ActionDelete, audit[1].Action)
+}
+
 func TestDoorsAPIDocClaim(t *testing.T) {
 	b, err := os.ReadFile("../api-doc/openapi/components/schemas/Door.yaml")
 	require.NoError(t, err)

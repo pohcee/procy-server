@@ -278,16 +278,46 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.ErrorIs(t, s.Insert(a, taken), doors.ErrListenTaken)
 		require.NoError(t, s.Insert(a, NewDoor("c4 elsewhere", "c4", "c3", 105)))
 
-		// a deleted device leaves the group; the door goes with its first entry or exit
+		// a deleted device leaves the group; when it was the first of its role, the next one moves up; the door goes
+		// with the last entry or exit
 		require.NoError(t, r.Clients.Delete(a, "c4", quiet))
 		again, err = s.Get(a, d.ID)
 		require.NoError(t, err)
 		require.NotNil(t, again)
 		assert.Equal(t, []string{"c1"}, again.EntryClientIDs)
-		require.NoError(t, r.Clients.Delete(a, "c5", quiet))
+		require.NoError(t, r.Clients.Delete(a, "c5", quiet)) // the first exit
+		again, err = s.Get(a, d.ID)
+		require.NoError(t, err)
+		require.NotNil(t, again, "the next exit moved up")
+		assert.Equal(t, "c2", again.ExitClientID)
+		assert.Equal(t, []string{"c2"}, again.ExitClientIDs)
+		assert.Equal(t, []string{"c1"}, again.EntryClientIDs)
+		list, err = s.ListByClient(a, "c2")
+		require.NoError(t, err)
+		assert.Contains(t, ids(t, list), "group")
+		// still another organization's device of the same id changes nothing here
+		require.NoError(t, r.Clients.Delete(b, "c2", quiet))
+		again, err = s.Get(a, d.ID)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		require.NoError(t, r.Clients.Delete(a, "c2", quiet)) // the last exit
 		again, err = s.Get(a, d.ID)
 		require.NoError(t, err)
 		assert.Nil(t, again)
+		require.NoError(t, r.Clients.Save(a, repotest.StoreClient("c2", nil)))
+
+		// several extras: the one of the lowest position moves up, the others keep their order
+		g := NewDoor("three", "c1", "c3", 107)
+		g.EntryClientIDs = []string{"c1", "c5", "c2"}
+		require.NoError(t, r.Clients.Save(a, repotest.StoreClient("c5", nil)))
+		require.NoError(t, s.Insert(a, g))
+		require.NoError(t, r.Clients.Delete(a, "c1", quiet))
+		again, err = s.Get(a, g.ID)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		assert.Equal(t, "c5", again.EntryClientID)
+		assert.Equal(t, []string{"c5", "c2"}, again.EntryClientIDs)
+		require.NoError(t, r.Clients.Save(a, repotest.StoreClient("c1", nil)))
 
 		// deleting a door deletes its members: the same id again has only its own
 		d2 := NewDoor("again", "c1", "c2", 106)

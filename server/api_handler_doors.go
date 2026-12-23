@@ -461,9 +461,9 @@ func (al *APIListener) doorChanged(ctx context.Context, id string) {
 	al.doors.changes.add(al.doors.service, tid, id)
 }
 
-// doorsOfClient are the IDs of the doors with a device that is about to be deleted: its doors go with it, and the nodes
-// must be told after that (doorChanged).
-func (al *APIListener) doorsOfClient(ctx context.Context, clientID string) ([]string, error) {
+// doorsOfClient are the doors with a device that is about to be deleted, as they are before: the database deletes them
+// or takes the device out of them, and the nodes must be told after that (clientDeleted).
+func (al *APIListener) doorsOfClient(ctx context.Context, clientID string) ([]doors.Door, error) {
 	if al.doors == nil {
 		return nil, nil
 	}
@@ -471,11 +471,25 @@ func (al *APIListener) doorsOfClient(ctx context.Context, clientID string) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("reading the device's tunnels to other devices: %w", err)
 	}
-	ids := make([]string, 0, len(list))
-	for _, d := range list {
-		ids = append(ids, d.ID)
+	return list, nil
+}
+
+// clientDeleted tells the service of each door of a device that was deleted (before: the doors as they were) and
+// writes what happened to each in the audit log: the database deleted the door with its last entry or exit, or took
+// the device out of it (the next device of its role moved up when it was the first).
+func (al *APIListener) clientDeleted(req *http.Request, before []doors.Door) {
+	for _, old := range before {
+		al.doorChanged(req.Context(), old.ID)
+		now, err := al.doors.store.Get(req.Context(), old.ID)
+		switch {
+		case err != nil:
+			al.Errorf("tunnel between devices %s: reading it after its device was deleted: %v", old.ID, err)
+		case now == nil:
+			al.auditDoor(req, auditlog.ActionDelete, old.ID, old.EntryClientID, doorAuditValues{Old: &old})
+		default:
+			al.auditDoor(req, auditlog.ActionUpdate, old.ID, now.EntryClientID, doorAuditValues{Old: &old, New: now})
+		}
 	}
-	return ids, nil
 }
 
 // doorStatuses is the status of each door of list, in order.

@@ -23,3 +23,27 @@ CREATE TRIGGER doors_delete_members AFTER DELETE ON doors
 BEGIN
     DELETE FROM door_members WHERE tenant_id = OLD.tenant_id AND door_id = OLD.id;
 END;
+
+-- A device that is deleted while it is the first entry (exit) of a door that has others of that role: the next one
+-- moves up, so that the door stays and clients_delete_doors leaves it alone. The last entry or exit still takes the
+-- door with it.
+CREATE TRIGGER clients_promote_door_members BEFORE DELETE ON clients
+BEGIN
+    UPDATE doors SET entry_client_id = (
+            SELECT m.client_id FROM door_members m
+            WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.role = 'entry'
+            ORDER BY m.position LIMIT 1)
+        WHERE tenant_id = OLD.tenant_id AND entry_client_id = OLD.id AND EXISTS (
+            SELECT 1 FROM door_members m WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.role = 'entry');
+    UPDATE doors SET exit_client_id = (
+            SELECT m.client_id FROM door_members m
+            WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.role = 'exit'
+            ORDER BY m.position LIMIT 1)
+        WHERE tenant_id = OLD.tenant_id AND exit_client_id = OLD.id AND EXISTS (
+            SELECT 1 FROM door_members m WHERE m.tenant_id = doors.tenant_id AND m.door_id = doors.id AND m.role = 'exit');
+    -- the one that moved up is no longer an extra
+    DELETE FROM door_members WHERE tenant_id = OLD.tenant_id AND EXISTS (
+        SELECT 1 FROM doors d WHERE d.tenant_id = door_members.tenant_id AND d.id = door_members.door_id
+            AND ((door_members.role = 'entry' AND d.entry_client_id = door_members.client_id)
+                OR (door_members.role = 'exit' AND d.exit_client_id = door_members.client_id)));
+END;
