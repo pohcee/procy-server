@@ -1,0 +1,54 @@
+package accessrequests_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	ar "github.com/pohcee/procy-server/server/accessrequests"
+)
+
+// An agent's requests (agentaccess): asked on any device, decided like a person's, ended after its one call.
+func TestAgentRequests(t *testing.T) {
+	h := newHarness(t, true)
+	_, err := h.m.AskForAgent(ctxA, "vendor@example.com", "", ar.Ask{ClientID: "c3", Reason: "x", Minutes: 15})
+	assert.Equal(t, 400, status(err), "only agents")
+
+	// c3 needs no approval: administrators decide
+	r, err := h.m.AskForAgent(ctxA, "agent:ops", "192.0.2.1", ar.Ask{ClientID: "c3", Reason: "run restart once", Minutes: 15})
+	require.NoError(t, err)
+	assert.Equal(t, ar.StatePending, r.State)
+	assert.Contains(t, h.mail.to(), "admin@example.com")
+	r2, err := h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c3", Reason: "another call", Minutes: 15})
+	require.NoError(t, err, "one request per call: no check for an earlier pending one")
+	_, err = h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 600})
+	assert.Equal(t, 400, status(err), "the device's longest approval holds")
+
+	_, err = h.m.AgentRequest(ctxA, "agent:other", r.ID)
+	assert.ErrorIs(t, err, ar.ErrNotFound, "another agent's")
+	_, err = h.m.AgentRequest(ctxB, "agent:ops", r.ID)
+	assert.ErrorIs(t, err, ar.ErrNotFound, "another organization's")
+
+	h.approve(ctxA, t, admin, r.ID, 0)
+	got, err := h.m.AgentRequest(ctxA, "agent:ops", r.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Running(time.Now()), "an agent isn't a member, and its approval still counts")
+	until, ok, err := h.m.ApprovedUntil(ctxA, ar.Target{Username: "agent:ops", ClientID: "c3"})
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.False(t, until.IsZero())
+
+	require.NoError(t, h.m.EndForAgent(ctxA, "agent:ops", r.ID))
+	got, err = h.m.AgentRequest(ctxA, "agent:ops", r.ID)
+	require.NoError(t, err)
+	assert.False(t, got.Running(time.Now()))
+	require.NoError(t, h.m.EndForAgent(ctxA, "agent:ops", r.ID), "ending twice is no error")
+
+	require.NoError(t, h.m.EndForAgent(ctxA, "agent:ops", r2.ID))
+	got, err = h.m.AgentRequest(ctxA, "agent:ops", r2.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ar.StateCancelled, got.State, "a pending one is canceled")
+	assert.ErrorIs(t, h.m.EndForAgent(ctxA, "agent:other", r2.ID), ar.ErrNotFound)
+}
