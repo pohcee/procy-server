@@ -12,7 +12,7 @@ func TestCheckPathAllowsUnderPrefix(t *testing.T) {
 	for raw, want := range map[string]string{
 		"/api/v1/":                  "/api/v1/",
 		"/api/v1":                   "/api/v1",
-		"/api/v1/patients?limit=10": "/api/v1/patients?limit=10",
+		"/api/v1/items?limit=10": "/api/v1/items?limit=10",
 		"/api/v1/a%20b":             "/api/v1/a%20b",
 		"/status":                   "/status",
 		"/status/":                  "/status/",

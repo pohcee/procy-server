@@ -287,9 +287,9 @@ func TestApproversSeeTheBody(t *testing.T) {
 	f.device.addr = srv.Listener.Addr().String()
 	ops, _ := f.agent(f.a, "ops")
 	f.httpTool(f.a, "api", aa.HTTPSpec{Host: "127.0.0.1", Port: 8080, Methods: []string{"GET", "POST"}, PathPrefixes: []string{"/api/"}}, ops.Agent.ID)
-	body := "{\"amount\":1}\x1b[31m\u202eevil\nnext"
+	body := "{\"count\":1}\x1b[31m\u202eevil\nnext"
 	call := func(b string) *aa.Result {
-		res, err := f.svc.Call(f.a, ops, "api", args("path", "/api/pay", "method", "POST", "body", b), aa.CallMeta{})
+		res, err := f.svc.Call(f.a, ops, "api", args("path", "/api/items", "method", "POST", "body", b), aa.CallMeta{})
 		require.NoError(t, err)
 		return res
 	}
@@ -300,11 +300,11 @@ func TestApproversSeeTheBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, aa.PurposeCall, d.Purpose)
 	assert.Equal(t, "api", d.Tool)
-	assert.Equal(t, "{\"amount\":1}<U+001B>[31m<U+202E>evil\nnext", d.Body)
-	assert.NotContains(t, f.approval.asked[0].Reason, "amount", "not in the email")
+	assert.Equal(t, "{\"count\":1}<U+001B>[31m<U+202E>evil\nnext", d.Body)
+	assert.NotContains(t, f.approval.asked[0].Reason, "count", "not in the email")
 	for _, e := range f.audit.all() {
 		b, _ := json.Marshal(e)
-		assert.NotContains(t, string(b), "amount", "not in the audit log")
+		assert.NotContains(t, string(b), "count", "not in the audit log")
 	}
 	_, err = f.svc.RequestDetails(f.b, id)
 	assert.ErrorIs(t, err, aa.ErrNotFound, "another organization's")

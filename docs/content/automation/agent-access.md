@@ -16,7 +16,7 @@ It is off until an administrator turns it on, and nothing is available to an age
 
 - An **agent** is an AI agent's own identity, with its own tokens and limits. It is not a user: it has no password, no
   rights of a user, and it can't sign in to the web UI or use the API. In access requests and job histories it appears as
-  `agent:<name>` (no login may start with `agent:`).
+  `agent:<name>/<id>` (no login may start with `agent:`).
 - A **tool** is one thing an agent may do, on devices you pick one by one:
   - a **script** from the library, at the version you pick, with **parameters** you declare (type, length, pattern, allowed
     values), or
@@ -61,10 +61,18 @@ Procy checks each value against its declaration before anything runs, and refuse
 code: line breaks and control characters everywhere, characters outside ASCII for PowerShell, and for `cmd` anything but
 letters, digits, spaces and `_ . , : @ + = / \ -`. A script whose interpreter Procy can't quote for (for example Python)
 can be published only without parameters. Still, write scripts that use the variables as data: quote them, and don't
-pass them to `eval`, `Invoke-Expression` or another shell.
+pass them to `eval`, `Invoke-Expression` or another shell. Quoting doesn't stop a value from being read as an option
+or a path by the command that gets it: a value that starts with `-` (`--force`) is an option to most commands, and `..`
+or `\` (allowed for `cmd`) can leave a folder. Give parameters a pattern that refuses what the script doesn't expect, such
+as `[a-z0-9][a-z0-9-]*`, and put `--` before values on command lines that accept it.
 
-Never use parameters for secrets: an agent sends them, and a device keeps the script it ran, values included, in its job
-history. Mark a parameter **sensitive** to keep its value out of the audit log and Procy's activity list.
+The tool editor says when the chosen version runs as root (or as an administrator): an agent's call then can do
+anything the script does with those rights.
+
+Never use parameters for secrets: an agent sends them, and the script Procy sends to the device sets them at its top, so
+the value is in the job's command, which the server keeps in the device's job history (members who may run commands
+can read it) and the device shows in its process list while it runs. Mark a parameter **sensitive** to keep its value
+out of the audit log, Procy's activity list and what approvers are shown; the job history still has it.
 
 ## Publish HTTP requests
 
@@ -87,6 +95,13 @@ Each tool says which calls need a person's approval:
 - **Writes**, the default for HTTP tools: methods other than `GET` and `HEAD`.
 - **Never**: only for scripts and requests that can't harm anything.
 
+The approver sees the agent, the tool, what would run, and the arguments. A value of a sensitive parameter is shown as
+hidden, chosen by the agent. For an HTTP request with a body, the request in Procy shows the exact body, with control
+and invisible formatting characters written out (`<U+202E>`), so an approver reads what would be sent; the email only
+says there is a body. A body of a call that needs approval is text of at most 16 KB, or the call is refused: Procy never
+asks a person to approve what it can't show whole. Procy forgets the body once the call has run or been refused, or
+after a day.
+
 A call that needs approval doesn't run. Procy files an [access request](/docs/remote-access/access-requests/) that names
 the agent, the tool and the arguments (sensitive ones hidden), and answers the agent that the call waits for approval,
 with a `call_id`. Once a person approves, the agent calls the tool again with exactly the same arguments, and it runs
@@ -95,14 +110,18 @@ agent can ask the built-in tool `procy_call_status` whether its call was decided
 
 On a device in a client group that needs approved access requests, an agent also needs an approval before calls that need
 none of their own: it asks for an hour on the device (or the service), or the group's longest approval if that is shorter,
-and its calls run until the approval ends.
+and its calls run until the approval ends. Only such a request for time counts: an approval for one call lets that call
+run once and nothing else, even while it lasts. Editing or deleting a tool ends the approvals of its calls and cancels
+those waiting.
 
 Who approves is set by the client groups' access request settings; on devices without them, administrators decide. Only
 a person signed in to the web UI can approve.
 
 An agent's approvals end, and its waiting requests are cancelled, when the agent is disabled or deleted, when its last
-token is deleted, and when agent access is turned off. An agent can have at most 10 requests waiting and make 100 a
-day; past that, the calls that need an approval are refused, with the reason, for a while.
+token is deleted, and when agent access is turned off; a request the agent was filing meanwhile is cancelled too. An agent
+asks as `agent:<name>/<id>`, so an agent made later with the same name has none of an old one's approvals. An agent can
+have at most 10 requests waiting and make 100 a day; past that, the calls that need an approval are refused, with the
+reason, for a while.
 
 ## Connect an agent
 
@@ -157,15 +176,22 @@ earlier `2025-03-26` to `2025-11-25`.
 - Disable or delete an agent, or delete its token: the same, for that agent.
 - Unpublish a tool, or change it: calls of it that run are stopped.
 
+An agent may send 300 requests a minute, counted on every node, refused ones included; past that the endpoint answers
+`429` until the next minute. A failed sign-in (a wrong token) isn't counted against an address: agent tokens hold a
+256-bit secret that can't be guessed, and blocking an address would lock out every agent behind it.
+
 A script that already started on a device keeps running there until it ends or reaches its time limit: Procy stops
 waiting for it and records the call as cancelled, but can't stop it on the device.
 
 ## What is recorded
 
-Every call is in the audit log (application `agent.tool`) with the agent (`agent:<name>`), the tool and its version, the
-device, the arguments (sensitive ones as `[redacted]`, long ones cut; for HTTP, the method, the path and a hash of the
-body), and the outcome. Changes to agents, tokens, tools and the switch are recorded with the administrator who made them.
-What an agent got back is kept for a day, so that `procy_call_status` can answer it, and then forgotten.
+Every call is in the audit log (application `agent.tool`) with the agent (`agent:<name>/<id>`), the tool and its version,
+the device, the arguments (sensitive ones as `[redacted]`, long ones cut; for HTTP, the method, the path and a hash of the
+body), and the outcome. A refusal is recorded once; the same refusal again is counted, and the count recorded about a
+minute later. Changes to agents, tokens, tools and the switch are recorded with the administrator who made them. What an
+agent got back is kept for a day, so that `procy_call_status` can answer it, and then forgotten; the calls themselves are
+kept for 90 days (the audit log keeps its own record). Library versions that a tool runs are kept when old versions are
+pruned.
 
 ## The risk that remains
 
@@ -177,12 +203,14 @@ the output of a device. Procy limits what it can do; it can't make it do the rig
 - **Tools are as safe as you make them.** A script that runs what it is given, or a service endpoint that changes things
   through `GET`, gives that power to the agent. Publish narrow tools, keep **Every call** approval for anything that
   changes a device, and give agents the fewest devices that work.
-- **Approvals show what runs, not what it means.** Read the arguments before you approve.
+- **Approvals show what runs, not what it means.** Read the arguments, and the body, before you approve.
 - **Tokens are keys.** Anyone with an agent's token is that agent. Give tokens an expiry, keep them in the client's secret
   store, and delete them when you are done.
 - **Secrets inside other encodings.** Procy removes a vault value from answers in the encodings it knows (plain, URL,
   Base64, JSON); a service that returns it transformed some other way, or as part of a larger encoded value, could still
   show it.
-- **Device names reach the agent.** A tool lists its devices by name (letters, digits, spaces and `. _ : ( ) -` only), so
-  whoever names a device can put words in front of the agent.
-- **Parameters are visible on the device**, in the job history and to anyone who can read the device's processes.
+- **Device names reach the agent.** A tool lists its devices by name (letters, digits, spaces and `. _ : -` only; two
+  devices of the same name get their ids in parentheses), so whoever names a device can put words in front of the agent.
+  A call names a device by an exact label that one device has, or it is refused.
+- **Parameters are visible on the device and in the job history**, sensitive ones included, to anyone who can read the
+  device's processes or who may run commands in Procy.

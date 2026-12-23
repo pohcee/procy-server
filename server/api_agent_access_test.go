@@ -197,17 +197,17 @@ func agentWithTool(t *testing.T, f *accessFixture) (string, agentaccess.Tool) {
 func TestAgentRequestDetailsAndToolEdits(t *testing.T) {
 	f := newAgentFixture(t)
 	token, tl := agentWithTool(t, f)
-	path := "/api/pay"
+	path := "/api/items"
 	post := func(body string) map[string]any {
 		code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": path, "method": "POST", "body": body}})
 		require.Equal(t, http.StatusOK, code, out)
 		return out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)
 	}
-	id := post("{\"amount\":5}\u202e")["access_request_id"].(string)
+	id := post("{\"count\":5}\u202e")["access_request_id"].(string)
 
 	var d agentaccess.RequestDetails
 	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/requests/"+id, ""), http.StatusOK, &d)
-	assert.Equal(t, "{\"amount\":5}<U+202E>", d.Body)
+	assert.Equal(t, "{\"count\":5}<U+202E>", d.Body)
 	assert.Equal(t, "api", d.Tool)
 	assert.Equal(t, "ops", d.Agent)
 	assert.Equal(t, http.StatusNotFound, f.do(t, "vendor", http.MethodGet, "/agent-access/requests/"+id, "").Code, "only who may see the request")
@@ -220,7 +220,7 @@ func TestAgentRequestDetailsAndToolEdits(t *testing.T) {
 	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
 	assert.Equal(t, accessrequests.StateCancelled, view.State)
 
-	path = "/api/v2/pay"
+	path = "/api/v2/items"
 	id = post("{}")["access_request_id"].(string)
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
 	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
