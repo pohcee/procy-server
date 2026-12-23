@@ -582,3 +582,40 @@ func TestAnInvitationIsTheOperatorsOnlyByItsTransaction(t *testing.T) {
 	assert.Equal(t, "joined", ns[0].Kind)
 	assert.Equal(t, "member:operator:op@example.com", ns[0].InvitedBy, "not mistaken for the operator API")
 }
+
+// P4: Administrators an operator takes away count like a removal (the member is told, and is told later while
+// nobody else is left); an operator leaving tells nobody.
+func TestAnOperatorTakingAdministratorsAwayIsNoticed(t *testing.T) {
+	e := newEnv(t)
+	e.join(byOperator(""), t, "beta", "op@example.com", "operator:op@example.com", users.Administrators)
+	require.NoError(t, e.users.Update(tenant.WithID(byOperator(""), "beta"), &users.User{Groups: []string{"Viewers"}}, "bob@example.com"))
+	ns := e.notices(t)
+	require.Len(t, ns, 2)
+	assert.Equal(t, row{Tenant: "beta", Username: "bob@example.com", Kind: "groups", Groups: "Viewers", Actor: "op@example.com",
+		Recipients: "bob@example.com", State: "pending"}, ns[1], "the operator who did it isn't told; bob is")
+	var removed string
+	require.NoError(t, e.super.Get(&removed, "SELECT array_to_string(removed, ',') FROM operator_access_notices WHERE username = 'bob@example.com'"))
+	assert.Equal(t, "Administrators", removed)
+
+	// the operator leaves: nothing to tell
+	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "beta"), "op@example.com"))
+	assert.Len(t, e.notices(t), 2)
+
+	// nobody left with an address: bob, demoted by the operator, is told
+	require.NoError(t, e.users.Add(tenant.WithID(byOperator(""), "beta"), &users.User{Username: "new@example.net", Groups: []string{users.Administrators}}))
+	ns = e.notices(t)
+	require.Len(t, ns, 3)
+	assert.Equal(t, "bob@example.com", ns[2].Recipients)
+
+	// the demotion can't be closed as gaining nothing
+	s := Store{DB: e.app}
+	claimed, err := s.Claim(context.Background(), 10, time.Minute)
+	require.NoError(t, err)
+	for _, n := range claimed {
+		if n.Operator == "bob@example.com" {
+			assert.Equal(t, []string{"Administrators"}, n.Removed)
+			err := s.Set(context.Background(), n.ID, operatoraccess.Update{Claim: n.Claim, State: operatoraccess.StateNoChange, NextTry: time.Now()})
+			assert.ErrorContains(t, err, "invalid state change from pending to no_change")
+		}
+	}
+}

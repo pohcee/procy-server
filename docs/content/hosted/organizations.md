@@ -232,14 +232,17 @@ on. **Whenever an operator gains access to your organization's data or devices, 
   yet;
 - when an operator moves one of your devices to another organization, moves a device into your organization (the
   email names the device, not where it came from), or downloads your organization's export;
-- when an operator removes one of your administrators: the removed administrator gets the email too. While your
-  organization has no administrator left with an email login, the emails go to the administrators an operator removed
-  in the last 30 days.
+- when an operator removes one of your administrators or takes **Administrators** away from one, also on the website
+  as a member of your organization: that administrator gets the email too. While your organization has no
+  administrator left with an email login, the emails go to the administrators an operator removed or demoted in the
+  last 30 days;
+- when an operator who is a member adds, invites or changes members on the website or with your organization's API
+  tokens, as with the operator tools. An operator leaving your organization isn't emailed about.
 
 Every administrator the organization had before, apart from the person added, gets an email: who, when, with which
 groups (or which device went where), the reason the operator gave, what that lets them see, and where to review and
 remove members. The organization's audit log records it (`organization.operator_access`, or `client.move` for a move),
-and **Settings → Users** marks members as **Platform operator** or **Added by a platform operator** (it says
+and **Settings → Users** marks members as **Platform operator** or **Added by an operator** (it says
 administrators were emailed only when a notice went to some).
 
 It still happens if the operator leaves again right away, and operators can't turn it off. If you didn't expect it,

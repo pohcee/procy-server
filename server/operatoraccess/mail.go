@@ -13,6 +13,20 @@ const (
 	AuditsPath = "/audits"
 )
 
+// who is a login as an email names it: as it is when it is an email address, else quoted ("the platform operator
+// "operator"").
+func who(login string) string {
+	if isEmail(login) {
+		return oneLine(login)
+	}
+	return fmt.Sprintf("%q", oneLine(login))
+}
+
+// lostByOperator: n (KindGroups) tells of groups an operator took away.
+func lostByOperator(n Notice) bool {
+	return n.Kind == KindGroups && len(n.Removed) > 0 && n.Actor != ""
+}
+
 func isEmail(login string) bool {
 	a, err := netmail.ParseAddress(login)
 	return err == nil && a.Address == login && a.Name == ""
@@ -31,18 +45,28 @@ func oneLine(s string) string {
 // Mail is the email to the administrators about n; base is the web UI's address ("" leaves the links out).
 func Mail(n Notice, base string) (subject, body string) {
 	name := orgName(n)
-	operator := oneLine(n.Operator)
+	operator := who(n.Operator)
 	actor := oneLine(n.Actor)
 	org := fmt.Sprintf("%q (id %s)", name, n.Organization)
 	groups := groupList(n)
+	lost := oneLine(strings.Join(n.Removed, ", "))
 
 	var lead string
 	switch n.Kind {
 	case KindGroups:
 		subject = fmt.Sprintf("A platform operator has more access to %q", name)
-		if rport := rportOperator(n); rport != "" && rport != n.Operator {
-			lead = fmt.Sprintf("the platform operator %s added %s, a member of your organization %s, to: %s.", rport, operator, org, groups)
-		} else {
+		switch rport := rportOperator(n); {
+		case lostByOperator(n):
+			subject = fmt.Sprintf("A platform operator changed the groups of %s in %q", operator, name)
+			gained := "no other group"
+			if len(n.Groups) > 0 {
+				gained = groups
+			}
+			lead = fmt.Sprintf("the platform operator %s changed the groups of %s, a member of your organization %s:\n"+
+				"now also in: %s; no longer in: %s.", byOperator(n), operator, org, gained, lost)
+		case rport != "" && rport != oneLine(n.Operator):
+			lead = fmt.Sprintf("the platform operator %s added %s, a member of your organization %s, to: %s.", who(rport), operator, org, groups)
+		default:
 			lead = fmt.Sprintf("the platform operator %s, a member of your organization %s, was added to: %s.", operator, org, groups)
 		}
 	case KindOperator:
@@ -80,7 +104,7 @@ func Mail(n Notice, base string) (subject, body string) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hello,\n\n%s\n\n", lead)
-	fmt.Fprintf(&b, "Who:     %s\n", operator)
+	fmt.Fprintf(&b, "Who:     %s\n", oneLine(n.Operator))
 	if !n.CreatedAt.IsZero() {
 		fmt.Fprintf(&b, "When:    %s\n", n.CreatedAt.UTC().Format("2006-01-02 15:04 MST"))
 	}
@@ -95,6 +119,9 @@ func Mail(n Notice, base string) (subject, body string) {
 	case KindExported:
 	default:
 		fmt.Fprintf(&b, "Role:    %s\n", groups)
+		if lostByOperator(n) {
+			fmt.Fprintf(&b, "Lost:    %s\n", lost)
+		}
 		if added := addedBy(n); added != "" {
 			fmt.Fprintf(&b, "Added:   %s\n", added)
 		}
@@ -114,6 +141,10 @@ func Mail(n Notice, base string) (subject, body string) {
 		b.WriteString("\nWhat this means: they can no longer sign in to the organization or reach its devices.\n")
 	case KindExported:
 	default:
+		if lostByOperator(n) && len(n.Groups) == 0 {
+			b.WriteString("\nWhat this means: they keep only what their other groups allow in the organization.\n")
+			break
+		}
 		b.WriteString("\nWhat this lets them see: ")
 		switch {
 		case hasAdministrators(n.Groups):
@@ -146,7 +177,7 @@ func Mail(n Notice, base string) (subject, body string) {
 func MailSummary(ns []Notice, base string) (subject, body string) {
 	var items []string
 	for _, n := range ns {
-		if n.Kind == KindGroups && len(n.Groups) == 0 {
+		if gainsNothing(n) {
 			continue
 		}
 		items = append(items, fmt.Sprintf("- %s: %s", n.CreatedAt.UTC().Format("2006-01-02 15:04 MST"), summaryLine(n)))
@@ -178,11 +209,18 @@ func MailSummary(ns []Notice, base string) (subject, body string) {
 }
 
 func summaryLine(n Notice) string {
-	operator := oneLine(n.Operator)
+	operator := who(n.Operator)
 	groups := groupList(n)
 	var s string
 	switch n.Kind {
 	case KindGroups:
+		if lostByOperator(n) {
+			s = fmt.Sprintf("the platform operator %s took %s from %s", byOperator(n), oneLine(strings.Join(n.Removed, ", ")), operator)
+			if len(n.Groups) > 0 {
+				s += fmt.Sprintf(" and added %s", groups)
+			}
+			break
+		}
 		s = fmt.Sprintf("the platform operator %s was added to %s", operator, groups)
 	case KindOperator:
 		s = fmt.Sprintf("the member %s became a platform operator (%s)", operator, groups)
@@ -249,7 +287,7 @@ func rportOperator(n Notice) string {
 
 func byOperator(n Notice) string {
 	if o := rportOperator(n); o != "" {
-		return o
+		return who(o)
 	}
 	return "(unknown)"
 }
@@ -294,12 +332,12 @@ func links(b *strings.Builder, name, base string) {
 
 // footer ends the email; removed: it tells of a removal, which its member gets too.
 func footer(b *strings.Builder, name string, removed bool) {
-	were := "or a platform operator removed you as one recently"
+	were := "or a platform operator recently removed you or took Administrators from you"
 	if removed {
 		were = "or were until this change"
 	}
 	fmt.Fprintf(b, ".\n\nYou get this email because you are an administrator of %q, %s. It is sent whenever\n"+
-		"a platform operator gains access to the organization or removes one of its members;\n"+
+		"a platform operator gains access to the organization, or removes or demotes one of its members;\n"+
 		"operators can't turn it off.\n", name, were)
 }
 
@@ -311,7 +349,7 @@ func addedBy(n Notice) string {
 	case by == "operator:"+n.Operator:
 		return "by themselves"
 	case strings.HasPrefix(by, "operator:"):
-		return "by the platform operator " + strings.TrimPrefix(by, "operator:")
+		return "by the platform operator " + who(strings.TrimPrefix(by, "operator:"))
 	case strings.HasPrefix(by, "signup:"):
 		return "through a signup"
 	case strings.HasPrefix(by, "member:"):
