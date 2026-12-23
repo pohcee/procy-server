@@ -17,7 +17,8 @@ ALTER TABLE signups DROP CONSTRAINT signups_method_check;
 ALTER TABLE signups ADD CONSTRAINT signups_method_check CHECK (method IN ('email', 'google', 'microsoft', 'oidc'));
 
 -- rport_oidc_resolve with the identity's group (see migration 1700 for the outcomes). The pin is refused
--- ('mismatch') when the account has another identity of the same issuer or of the same group. The four-argument
+-- ('mismatch') when the account has another identity of the same issuer or of the same group, and a pinned
+-- identity confirms the account's email only when p_linkable. The four-argument
 -- form stays for nodes of the previous release.
 CREATE FUNCTION rport_oidc_resolve(p_issuer text, p_subject text, p_email text, p_linkable boolean, p_group text,
     OUT login text, OUT outcome text)
@@ -31,7 +32,9 @@ BEGIN
     IF FOUND THEN
         UPDATE account_identities i SET last_login_at = now(), email = p_email
             WHERE i.issuer = p_issuer AND i.subject = p_subject;
-        IF lower(login) = lower(p_email) THEN
+        -- only an email the provider vouches for confirms the account's (a Microsoft tenant that didn't verify the
+        -- domain doesn't)
+        IF p_linkable AND lower(login) = lower(p_email) THEN
             UPDATE accounts a SET email_verified_at = coalesce(a.email_verified_at, now()) WHERE a.username = login;
         END IF;
         outcome := 'pinned';
