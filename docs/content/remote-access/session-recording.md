@@ -64,7 +64,7 @@ as long as the server's audit log is on (on a self-hosted server, `enable_audit_
 
 When an organization switches to **Required**, terminals that are already open stay unrecorded. The settings show how
 many are open, and an administrator can end them. In a cluster the count covers the node that answers; ending them ends
-them on every node within about 10 seconds.
+them on every node within about 10 seconds, or within a minute when recording was made required just before.
 
 ## Replaying
 
