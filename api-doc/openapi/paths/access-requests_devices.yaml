@@ -29,7 +29,13 @@ get:
                       nullable: true
                     scope:
                       type: string
-                      enum: [device, service, '']
+                      enum: [device, service, recorded_terminal, '']
+                      description: >-
+                        What the running approval allows; `recorded_terminal`: a recorded terminal in the browser only
+                        (to `service` if set). The widest one counts, unless the device requires recorded terminals.
+                    recorded_terminal_only:
+                      type: boolean
+                      description: A group of the device requires recorded terminals only.
                     service:
                       type: object
                       nullable: true

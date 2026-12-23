@@ -17,6 +17,12 @@ properties:
         type: string
       port:
         type: integer
+  kind:
+    type: string
+    description: |-
+      What the approval allows: `device` (the device, or `service`) or `recorded_terminal` (a recorded terminal in the
+      browser only). A kind a client doesn't know allows nothing.
+    enum: [device, recorded_terminal]
   reason:
     type: string
   minutes:

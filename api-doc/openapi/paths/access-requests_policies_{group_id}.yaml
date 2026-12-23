@@ -31,6 +31,12 @@ put:
               minimum: 5
               maximum: 10080
               description: The longest approval; 0 for 240.
+            recorded_terminal_only:
+              type: boolean
+              description: |-
+                Approvals of the group's devices allow a recorded terminal in the browser only: a request is of a recorded
+                terminal, and a running approval of the device counts as one. A device in several groups needs it if one
+                of them requires it. Administrators keep their access.
   responses:
     '200':
       description: Successful Operation

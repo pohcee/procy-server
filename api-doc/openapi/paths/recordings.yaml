@@ -5,6 +5,7 @@ get:
   operationId: RecordingsList
   parameters:
     - {name: client_id, in: query, schema: {type: string}}
+    - {name: access_request_id, in: query, schema: {type: string}, description: The approval of a recorded terminal they ran under}
     - {name: username, in: query, schema: {type: string}, description: Who used the terminal}
     - {name: since, in: query, schema: {type: string, format: date-time}, description: Started at or after (RFC 3339)}
     - {name: until, in: query, schema: {type: string, format: date-time}, description: Started before (RFC 3339)}

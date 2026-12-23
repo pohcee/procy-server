@@ -161,6 +161,11 @@ get:
                           Folders of a client, and shared drives that it reaches, as drives on a computer
                           (`/ws/remote-sessions` with `kind` `sftp` or `smb`, and `/clients/{client_id}/drives`). Present
                           only when true.
+                      recorded_terminal_access:
+                        type: boolean
+                        description: >-
+                          Access requests may be for a recorded terminal only (`kind` `recorded_terminal`), and groups may
+                          require it (`recorded_terminal_only`). Present only when true.
                       library:
                         type: boolean
                         description: The script and command library

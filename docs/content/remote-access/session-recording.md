@@ -17,6 +17,7 @@ done on a device.
 | Session | Recorded |
 | --- | --- |
 | Terminal in the browser | Yes, when the organization turns recording on |
+| Terminal in the browser on an approval of a [recorded terminal](/docs/remote-access/access-requests/#recorded-terminal-only) | Always, also with recording **Off**: no recording, no session |
 | Commands and scripts run on devices, the library, schedules | No |
 | The terminal's file panel (uploads, downloads) | No: the audit log lists each file |
 | [Drives](/docs/remote-access/drives/) | No |
@@ -75,6 +76,9 @@ and how large. Open one to replay it: play, pause, 1× to 8×, skip long pauses,
 * **Who may replay:** administrators, all recordings. Members of a group with the `recordings` permission, the
   recordings of the devices they can access now; recordings of devices that were deleted, only administrators. It is
   separate from every other permission: being able to open terminals doesn't let anyone watch them.
+* **Recordings of an approval:** a terminal opened on an approval of a recorded terminal keeps the approval's ID. The
+  request's page links to its recordings, for those who may replay them (the requester only with the `recordings`
+  permission).
 * **Who may delete:** administrators. A recording that is still running can't be deleted.
 * **Audit log:** every replay (one entry per person and recording within 30 minutes), every deletion, the deletions by
   retention, and the start of each recording. These are written only while the server's audit log is on; on a

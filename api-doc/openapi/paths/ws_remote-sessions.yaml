@@ -37,10 +37,12 @@ get:
         in another way.
       * `host_key_changed` (`old_fingerprint`, `new_fingerprint`, `can_accept`)
       * `ready` (`session_id`, `resume_token`, `username`, `credential_id`, `credential_label`, `key_id`,
-        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`). After a resume, the output from
+        `key_name`, `notice`, `resumed`, `offset`, `end`, `truncated`, `files_token`, `recording`, `recorded_only`). After a resume, the output from
         `offset` to `end` was printed before. Answer it with `token_received`. `files_token` is for
         `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it. A desktop has none.
-        With `key_id`, API tokens and basic authentication can't use the files.
+        With `key_id`, API tokens and basic authentication can't use the files. `recorded_only`: the terminal runs on an
+        approval of a recorded terminal: it is recorded as required, has no `files_token`, `add_key` fails, and it ends
+        with the approval (`exit` `access_ended`) or when its recording stops.
       * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`, for desktops also `desktop_taken`, `connection_lost`; `code`)
