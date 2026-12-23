@@ -2,6 +2,7 @@ package agentaccess_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,4 +69,49 @@ func TestAWindowApprovedBeforeRecordedTerminalsOnlyLetsNothingRun(t *testing.T) 
 	assert.True(t, res.IsError, res.Text)
 	assert.Contains(t, res.Text, "recorded terminal in the browser only")
 	assert.Equal(t, 1, f.device.jobCount(), "nothing more ran")
+}
+
+// A call that needed a person's approval stops when its own approval ends while it runs, or no longer lets the agent
+// in (L2).
+func TestAnApprovedCallStopsWhenItsApprovalEnds(t *testing.T) {
+	for name, end := range map[string]func(f *fixture, id string){
+		"ended":                  func(f *fixture, id string) { f.approval.end(id) },
+		"recorded terminal only": func(f *fixture, _ string) { f.approval.setRecordedOnly("lin1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.device.finish = nil // the script never ends
+			ops, _ := f.agent(f.a, "ops")
+			f.script(f.a, "restart", aa.ApprovalAlways, serviceParam(), ops.Agent.ID)
+			id := approveRestart(t, f, ops)
+			done := make(chan *aa.Result, 1)
+			go func() {
+				res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx"), aa.CallMeta{})
+				assert.NoError(t, err)
+				done <- res
+			}()
+			require.Eventually(t, func() bool { return f.device.jobCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+			end(f, id)
+			select {
+			case res := <-done:
+				assert.Equal(t, aa.CallCancelled, res.Structured["status"], res.Text)
+				assert.Contains(t, res.Text, "approval")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the call kept running")
+			}
+		})
+	}
+}
+
+// A call that ends on its own is never reported as stopped, though its approval ends right after it (L2).
+func TestAnApprovedCallThatFinishesIsNotStopped(t *testing.T) {
+	f := newFixture(t)
+	ops, _ := f.agent(f.a, "ops")
+	f.script(f.a, "restart", aa.ApprovalAlways, serviceParam(), ops.Agent.ID)
+	for i := range 20 {
+		approveRestart(t, f, ops)
+		res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx"), aa.CallMeta{})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%d: %s", i, res.Text)
+	}
 }

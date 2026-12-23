@@ -299,6 +299,13 @@ func (f *fakeApprovals) end(id string) {
 	f.requests[id].EndedAt = &now
 }
 
+// setRecordedOnly puts the device in a group that allows approvals of a recorded terminal only.
+func (f *fakeApprovals) setRecordedOnly(clientID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordedOnly[clientID] = true
+}
+
 func (f *fakeApprovals) get(id string) ar.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -1135,9 +1135,12 @@ func (s *Service) run(ctx context.Context, p *Principal, pc *prepared, c *Call, 
 	default:
 		res, o, state = s.runHTTP(runCtx, p, pc, meta)
 	}
+	// why it stopped, as it was when the work ended: a stop the watch makes after that (the approval of the call ends
+	// with it) doesn't turn a finished call into a stopped one
+	cause := context.Cause(runCtx)
 	close(done)
 	<-watched
-	if cause := context.Cause(runCtx); ctx.Err() == nil && cause != nil && !errors.Is(cause, context.Canceled) {
+	if ctx.Err() == nil && cause != nil && !errors.Is(cause, context.Canceled) {
 		state, o.Error = CallCancelled, stopReason(cause)
 		res = toolError(CallCancelled, "Stopped: "+o.Error+".")
 		if pc.tool.Kind == KindScript {
@@ -1198,6 +1201,16 @@ func (s *Service) watch(ctx context.Context, cancel context.CancelCauseFunc, don
 				return
 			}
 			s.o.Log.Errorf("call %s: checking it is still allowed: %v", c.ID, err)
+		}
+		if s.o.Approvals != nil && pc.tool.NeedsApproval(pc.method) && c.RequestID != "" {
+			// the call's own approval: still running, and still letting the agent in (not, by a group's setting, one
+			// of a recorded terminal). The call's end ends it, but only after the call is done (run), and a stop
+			// after that isn't counted.
+			ok, err := s.lets(check, p.Agent.Requester(), pc.dev.client.GetID(), pc.service, c.RequestID)
+			if err == nil && !ok {
+				cancel(errApprovalEnded)
+				return
+			}
 		}
 		if s.o.Approvals != nil && !pc.tool.NeedsApproval(pc.method) {
 			if req, err := s.o.Approvals.Required(check, pc.dev.client.GetID()); err == nil && req {
