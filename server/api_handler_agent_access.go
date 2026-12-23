@@ -62,6 +62,10 @@ func (al *APIListener) initAgentAccess(repos *Repositories) {
 		o.Approvals = al.accessRequests
 	}
 	al.agentAccess = agentaccess.New(o)
+	if al.accessRequests != nil {
+		// a request agent access filed is an agent's, whatever logins exist
+		al.accessRequests.SetAgentFiled(al.agentAccess.Filed)
+	}
 	if al.libraryManager != nil {
 		// pruning keeps the versions agents' tools run
 		al.libraryManager.SetPinned(al.agentAccess.PinnedVersions)
@@ -613,14 +617,18 @@ func (al *APIListener) handleGetAgentRequest(w http.ResponseWriter, req *http.Re
 }
 
 // checkAgentApproval refuses (409) approving an agent's request unless detailsHash is that of its details as they
-// are: the person was shown them (agentaccess.CheckApproval). A person's request isn't checked.
+// are: the person was shown them (agentaccess.CheckApproval). A person's request isn't checked
+// (accessrequests.Manager.FromAgent tells them apart). It fails closed: a request it can't read is refused.
 func (al *APIListener) checkAgentApproval(ctx context.Context, u *users.User, id, detailsHash string) error {
 	if al.accessRequests == nil {
 		return nil
 	}
 	v, err := al.accessRequests.Get(ctx, u, id)
-	if err != nil || !accessrequests.IsAgentRequester(v.RequestedBy) {
-		return nil // Decide answers
+	if err != nil {
+		return err
+	}
+	if !v.FromAgent {
+		return nil
 	}
 	if al.agentAccess == nil {
 		return errors2.APIError{Message: agentaccess.ErrDetailsMissing.Error() + ".", HTTPStatus: http.StatusConflict}
@@ -637,7 +645,7 @@ func (al *APIListener) checkAgentApproval(ctx context.Context, u *users.User, id
 
 // agentRequestDenied forgets the details of an agent's request once it is denied.
 func (al *APIListener) agentRequestDenied(ctx context.Context, v *accessrequests.View) {
-	if al.agentAccess != nil && v != nil && accessrequests.IsAgentRequester(v.RequestedBy) {
+	if al.agentAccess != nil && v != nil && v.FromAgent {
 		al.agentAccess.ClearRequestDetails(ctx, v.ID)
 	}
 }

@@ -1623,6 +1623,15 @@ func (s *Service) RequestDetails(ctx context.Context, requestID string) (*Reques
 	return d, nil
 }
 
+// Filed reports whether agent access filed the access request requestID (it keeps a record of each).
+func (s *Service) Filed(ctx context.Context, requestID string) (bool, error) {
+	_, err := s.o.Store.Request(ctx, requestID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // CheckApproval checks that a person approving the agent's request requestID was shown its details as they are:
 // hash is the DetailsHash of RequestDetails, which the page that showed them sends. ErrDetailsNotShown for none (an
 // older page), ErrDetailsChanged for another, ErrDetailsMissing when there are none to approve.

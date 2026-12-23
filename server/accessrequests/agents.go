@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,6 +22,50 @@ const AgentPrefix = "agent:"
 
 // IsAgentRequester reports whether name is an agent's requester name.
 func IsAgentRequester(name string) bool { return strings.HasPrefix(name, AgentPrefix) }
+
+// agentFormRE is the full form of an agent's requester name: AgentPrefix + its name + "/" + its id (a UUID).
+var agentFormRE = regexp.MustCompile(`^agent:[a-z0-9][a-z0-9-]{0,39}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// IsAgentForm reports whether name has the full form of an agent's requester name.
+func IsAgentForm(name string) bool { return agentFormRE.MatchString(name) }
+
+// SetAgentFiled sets how to tell that agent access filed a request (it keeps a record of each). Set it once, before
+// requests are served.
+func (s *Manager) SetAgentFiled(filed func(ctx context.Context, id string) (bool, error)) {
+	s.agentFiled = filed
+}
+
+// FromAgent reports whether r is an AI agent's request, which is decided only with its details shown: agent access
+// filed it, or its requester has an agent's full form (IsAgentForm) and no person has that login. A person whose login
+// starts with AgentPrefix (made before it was reserved) is a person; a request agent access filed is an agent's
+// whatever logins exist. An error when it can't be told.
+func (s *Manager) FromAgent(ctx context.Context, r *Request) (bool, error) {
+	if !IsAgentRequester(r.RequestedBy) {
+		return false, nil
+	}
+	if s.agentFiled != nil {
+		filed, err := s.agentFiled(ctx, r.ID)
+		if err != nil || filed {
+			return filed, err
+		}
+	}
+	if !IsAgentForm(r.RequestedBy) {
+		return false, nil
+	}
+	if s.o.Users == nil {
+		return true, nil
+	}
+	all, err := s.o.Users.GetAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, u := range all {
+		if u.Username == r.RequestedBy {
+			return false, nil
+		}
+	}
+	return true, nil
+}
 
 // AskForAgent files a request of the agent requester (AgentPrefix + name) for a device or a service on it, and emails
 // the approvers. Unlike Ask, the device needn't be in a group that needs approval: then only administrators decide.

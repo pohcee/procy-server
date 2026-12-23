@@ -270,3 +270,35 @@ func TestApprovingAnAgentRequestNeedsItsDetails(t *testing.T) {
 	assert.NotEqual(t, http.StatusConflict, w.Code, "the details were shown: on to the decision (which needs a sign-in on the website)")
 	assert.NotContains(t, w.Body.String(), "details", w.Body.String())
 }
+
+// A person whose login starts with agent: (from before it was reserved) is a person: their request is decided without
+// an agent's details, and the view says so; a real agent's request is marked as one.
+func TestAPersonWithAnAgentLikeLoginIsAPerson(t *testing.T) {
+	f := newAgentFixture(t)
+	token, _ := agentWithTool(t, f)
+	f.turnOn(t)
+	for _, login := range []string{"agent:legacy", "agent:old/0b8f5a4e-3c1d-4e7a-9a52-6f1b2c3d4e5f"} {
+		_, err := f.udb.Exec(`INSERT INTO "users" VALUES (?, ?, false)`, login, login)
+		require.NoError(t, err)
+		_, err = f.udb.Exec(`INSERT INTO "groups" VALUES (?, 'vendors')`, login)
+		require.NoError(t, err)
+		// a login with a colon can't sign in with a password (basic auth): the person asks as they would on the website
+		person, err := f.users.GetByUsername(f.ctx, login)
+		require.NoError(t, err)
+		r, err := f.al.accessRequests.Ask(f.ctx, accessrequests.Actor{User: person, SignedIn: true},
+			accessrequests.Ask{ClientID: "c1", Reason: "x", Minutes: 30})
+		require.NoError(t, err)
+		var view accessrequests.View
+		f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+r.ID, ""), http.StatusOK, &view)
+		assert.False(t, view.FromAgent, login)
+		w := f.do(t, "root", http.MethodPost, "/access-requests/"+r.ID+"/approve", "")
+		assert.NotEqual(t, http.StatusConflict, w.Code, "no agent's details asked of a person: %s", w.Body.String())
+	}
+
+	code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": "/api/items", "method": "POST", "body": "{}"}})
+	require.Equal(t, http.StatusOK, code, out)
+	id := out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
+	var view accessrequests.View
+	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
+	assert.True(t, view.FromAgent)
+}

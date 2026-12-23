@@ -1,8 +1,12 @@
 package accessrequests_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,4 +107,49 @@ func TestAgentRunning(t *testing.T) {
 	got, err = h.m.AgentRunning(ctxA, "vendor@example.com", "c3")
 	require.NoError(t, err)
 	assert.Empty(t, got, "only agents")
+}
+
+// FromAgent: a request is an agent's when agent access filed it, or when its requester has an agent's full form
+// (agent:<name>/<uuid>) and no person has that login. A person whose login starts with agent: from before it was
+// reserved is a person; a real agent's request stays an agent's whatever logins exist.
+func TestFromAgent(t *testing.T) {
+	h := newHarness(t, true)
+	const agentID = "0b8f5a4e-3c1d-4e7a-9a52-6f1b2c3d4e5f"
+	legacy := &users.User{Username: "agent:legacy", Groups: []string{"vendors"}}
+	legacyFull := &users.User{Username: "agent:old/" + agentID, Groups: []string{"vendors"}}
+	filed := map[string]bool{}
+	m := ar.New(ar.Options{Store: h.store.Store, Clients: h.clients, Groups: fakeGroups{group("site", "c1", "c2")},
+		Users: fakeUsers{admin, legacy, legacyFull}, Now: time.Now})
+	m.SetAgentFiled(func(_ context.Context, id string) (bool, error) { return filed[id], nil })
+	create := func(by string) *ar.Request {
+		r := &ar.Request{ID: uuid.NewString(), ClientID: "c3", RequestedBy: by, Reason: "x", Minutes: 15}
+		require.NoError(t, h.store.Create(ctxA, r))
+		return r
+	}
+	for name, tc := range map[string]struct {
+		by    string
+		filed bool
+		want  bool
+	}{
+		"a person":                           {"vendor@example.com", false, false},
+		"an agent":                           {"agent:ops/" + uuid.NewString(), false, true},
+		"a person with an old agent: login":  {"agent:legacy", false, false},
+		"a person with an agent's full form": {"agent:old/" + agentID, false, false},
+		"not the full form":                  {"agent:ops/not-a-uuid", false, false},
+		"an agent's filed request, whatever logins exist": {"agent:old/" + agentID, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := create(tc.by)
+			filed[r.ID] = tc.filed
+			got, err := m.FromAgent(ctxA, r)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			v, err := m.Get(ctxA, admin, r.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, v.FromAgent, "the view says so")
+		})
+	}
+	m.SetAgentFiled(func(context.Context, string) (bool, error) { return false, errors.New("the database is gone") })
+	_, err := m.FromAgent(ctxA, create("agent:ops/"+uuid.NewString()))
+	assert.Error(t, err, "fails closed")
 }

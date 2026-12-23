@@ -81,8 +81,9 @@ type Options struct {
 
 // Manager decides access requests. It is the clients.AccessGate of the server.
 type Manager struct {
-	o      Options
-	reader *PolicyReader // the policies, with the last known of each organization
+	o          Options
+	reader     *PolicyReader // the policies, with the last known of each organization
+	agentFiled func(ctx context.Context, id string) (bool, error)
 }
 
 var _ clients.AccessGate = (*Manager)(nil)
@@ -522,6 +523,8 @@ type View struct {
 	Running    bool   `json:"active"`
 	CanDecide  bool   `json:"can_decide"`
 	CanEnd     bool   `json:"can_end"`
+	// FromAgent: an AI agent's request (Manager.FromAgent), decided only with its details shown
+	FromAgent bool `json:"from_agent"`
 }
 
 // viewer answers, for one person, what they may see and do with requests; it reads the devices and groups once.
@@ -587,6 +590,9 @@ func (v *viewer) view(r Request) (View, bool, error) {
 	}
 	out.CanDecide = approver && !own && r.State == StatePending
 	out.CanEnd = out.Running || (own && r.State == StatePending)
+	if out.FromAgent, err = v.s.FromAgent(v.ctx, &r); err != nil {
+		return View{}, false, err
+	}
 	return out, true, nil
 }
 
