@@ -194,6 +194,19 @@ func since(now, t time.Time) time.Duration {
 
 // readHealthFile reads path, a regular file and not a link, of at most maxHealthFile bytes.
 func readHealthFile(path string) ([]byte, error) {
+	b, err := readHealthFileOnce(path)
+	if errors.Is(err, errHealthFileChanged) { // the client replaced it meanwhile, as it does every healthEvery
+		b, err = readHealthFileOnce(path)
+	}
+	return b, err
+}
+
+var errHealthFileChanged = errors.New("changed while it was opened")
+
+// healthFileOpening runs between the look at the health file and its opening (tests).
+var healthFileOpening = func() {}
+
+func readHealthFileOnce(path string) ([]byte, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -201,6 +214,7 @@ func readHealthFile(path string) ([]byte, error) {
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s isn't a regular file", path)
 	}
+	healthFileOpening()
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -211,7 +225,7 @@ func readHealthFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !os.SameFile(before, after) {
-		return nil, fmt.Errorf("%s changed while it was opened", path)
+		return nil, fmt.Errorf("%s %w", path, errHealthFileChanged)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxHealthFile+1))
 	if err != nil {
