@@ -239,3 +239,21 @@ func TestMicrosoftOneTenant(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, id.Linkable)
 }
+
+// The account's sign-in name and name are kept to show which account asks (never to decide anything), cleaned of
+// control characters and cut.
+func TestMicrosoftAccountShown(t *testing.T) {
+	fake := oidcfake.NewMicrosoft(t, "client-1", "secret-1")
+	p := microsoftFor(fake)
+	id, err := signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com",
+		Extra: map[string]any{"acct": 0, "preferred_username": "ann@contoso.example", "name": "Ann\u202e Lee\n"}})
+	require.NoError(t, err)
+	assert.Equal(t, "ann@contoso.example", id.Account)
+	assert.Equal(t, "Ann Lee", id.DisplayName)
+
+	id, err = signInMicrosoft(t, fake, p, oidcfake.User{TenantID: tenantA, ObjectID: objAnn, Email: "ann@example.com",
+		Extra: map[string]any{"acct": 1, "name": string(make([]byte, 500))}})
+	require.NoError(t, err)
+	assert.Equal(t, "ann@example.com", id.Account, "without preferred_username, the email")
+	assert.LessOrEqual(t, len([]rune(id.DisplayName)), 201)
+}

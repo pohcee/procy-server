@@ -352,8 +352,9 @@ func (al *APIListener) signInDetailsOf(ctx context.Context, usernames []string) 
 	return out, nil
 }
 
-// sessionAuthProvider is the sign-in provider of the request's OIDC session: its id, the first provider's for a
-// session of an earlier release; "" for a password session (or without [oidc]).
+// sessionAuthProvider is the sign-in provider of the request's OIDC session: its id, the legacy provider's for a
+// session of an earlier release ("" when there is none: such a session is refused); "" for a password session (or
+// without [oidc]).
 func (al *APIListener) sessionAuthProvider(req *http.Request) string {
 	tok, ok := bearer.GetBearerToken(req)
 	if !ok || al.oidcLogin == nil {
@@ -366,7 +367,7 @@ func (al *APIListener) sessionAuthProvider(req *http.Request) string {
 	if tc.AppClaims.IDP != "" {
 		return tc.AppClaims.IDP
 	}
-	return al.oidcLogin.firstID()
+	return al.oidcLogin.legacyID()
 }
 
 // sessionAuthMethod is how the request's session signed in: "oidc" or "password".

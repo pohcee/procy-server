@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -42,6 +43,11 @@ var (
 	// ErrOtherProvider: the account the email matches signs in through another provider already: a second one is
 	// linked from a session of the account (Connect), never by email.
 	ErrOtherProvider = errors.New("oidc: the account is linked to another provider")
+	// ErrConfirmFirst: the account the email matches has identities only of providers no longer configured; its
+	// address must be confirmed by an emailed code (Identity.Confirmed) before the email links it.
+	ErrConfirmFirst = errors.New("oidc: the address must be confirmed first")
+	// ErrLimited: too many confirmations were started (ConfirmationLimits).
+	ErrLimited = errors.New("oidc: too many confirmations")
 	// ErrWrongCode: the confirmation code is wrong; attempts remain.
 	ErrWrongCode = errors.New("oidc: wrong confirmation code")
 )
@@ -97,17 +103,21 @@ type Resolution struct {
 // its email, waiting for the code mailed to the address. The token (held by the web UI) and the code are stored as
 // hashes only; BindingHash ties it to the browser that started the sign-in.
 type Confirmation struct {
-	TokenHash   string     `db:"token_hash"`
-	CodeHash    string     `db:"code_hash"`
-	BindingHash string     `db:"binding_hash"`
-	Provider    string     `db:"provider"`
-	Issuer      string     `db:"issuer"`
-	Subject     string     `db:"subject"`
-	Email       string     `db:"email"`
-	Group       string     `db:"issuer_group"`
-	TenantID    string     `db:"idp_tenant"`
-	ReturnTo    string     `db:"return_to"`
-	IP          string     `db:"ip"`
+	TokenHash   string `db:"token_hash"`
+	CodeHash    string `db:"code_hash"`
+	BindingHash string `db:"binding_hash"`
+	Provider    string `db:"provider"`
+	Issuer      string `db:"issuer"`
+	Subject     string `db:"subject"`
+	Email       string `db:"email"`
+	Group       string `db:"issuer_group"`
+	TenantID    string `db:"idp_tenant"`
+	ReturnTo    string `db:"return_to"`
+	IP          string `db:"ip"`
+	// Account and DisplayName: the provider account's sign-in name (or address) and display name, as the provider
+	// sent them: what the code page and the email show of the account asking.
+	Account     string     `db:"account"`
+	DisplayName string     `db:"display_name"`
 	Attempts    int        `db:"attempts"`
 	CreatedAt   time.Time  `db:"created_at"`
 	ExpiresAt   time.Time  `db:"expires_at"`
@@ -117,15 +127,35 @@ type Confirmation struct {
 // Identity returns the identity c confirms the email of (Linkable: the address is the person's).
 func (c Confirmation) Identity() Identity {
 	return Identity{Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: true, Linkable: true, Provider: c.Provider,
-		Group: c.Group, TenantID: c.TenantID, Confirmed: true}
+		Group: c.Group, TenantID: c.TenantID, Account: c.Account, DisplayName: c.DisplayName, Confirmed: true}
 }
 
 // ConfirmationCode returns the hash a code is stored as: with the token, so equal codes never hash alike.
 func ConfirmationCode(token, code string) string { return Hash(token + "\x00" + code) }
 
-// ConfirmationCounts are the confirmations started within ConfirmationWindow, for the rate limits.
-type ConfirmationCounts struct {
+// ConfirmationLimits are the most confirmations started since Since: per address, per provider identity, per client
+// address (ConfirmationIP).
+type ConfirmationLimits struct {
+	Since               time.Time
 	Email, Identity, IP int
+}
+
+// ConfirmationIP is the key a client address counts under for the limits: an IPv6 address by its /64 (one
+// subscriber's network), an IPv4 address as it is.
+func ConfirmationIP(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // Identity is a verified sign-in at the provider.
@@ -147,6 +177,9 @@ type Identity struct {
 	Group string
 	// TenantID is Microsoft's tid ("" for other providers).
 	TenantID string
+	// Account and DisplayName: the account's sign-in name (preferred_username, else the email) and name claim, to
+	// show which account is asking; never used to decide anything.
+	Account, DisplayName string
 	// DomainVerified is Microsoft's xms_edov: the tenant verified the domain of Email.
 	DomainVerified bool
 	// Confirmed: the provider didn't vouch for Email, a code mailed to it confirmed it (Confirmation.Identity).
@@ -215,6 +248,9 @@ type Ticket struct {
 	IDEmail   string `db:"id_email"`
 	IDGroup   string `db:"id_group"`
 	IDTenant  string `db:"id_tenant"`
+	// IDAccount and IDName: the provider account's sign-in name (or address) and display name, to show it.
+	IDAccount string `db:"id_account"`
+	IDName    string `db:"id_name"`
 }
 
 // PinnedIdentity is a provider identity pinned to an account.
@@ -247,21 +283,30 @@ type Store interface {
 	// equals the email in ASCII lower case (NormalizeEmail), which it pins id to when pin is true
 	// (ErrNotLinkable, ErrUnknownAccount, ErrAmbiguous, ErrMismatch otherwise). An account has at most one identity
 	// per issuer and per group (id.Group; "" is the issuer), and an email links an account only while it has no
-	// identity of another group (ErrOtherProvider, with the Resolution's Username set).
-	Resolve(ctx context.Context, id Identity, pin bool) (Resolution, error)
+	// identity of another group (ErrOtherProvider, with the Resolution's Username set). Only identities of groups
+	// (configured providers) count for that; nil counts all. An account whose identities are all of other groups
+	// is linked by the email only when id.Confirmed (else ErrConfirmFirst, with the Username set): removing a
+	// provider never lets a provider vouching more weakly take its accounts by email.
+	Resolve(ctx context.Context, id Identity, pin bool, groups []string) (Resolution, error)
 	// Link pins id to username whatever its email (a connection from a session of the account): ErrMismatch when
 	// id is pinned to another account or username has another identity of id's group. Linking an identity pinned
 	// to username already is no error.
 	Link(ctx context.Context, username string, id Identity) error
-	// SaveConfirmation stores a pending confirmation (and may delete those used or expired a day ago).
-	SaveConfirmation(ctx context.Context, c Confirmation) error
-	// CountConfirmations counts the confirmations started since: of email (normalized), of the identity (issuer,
-	// subject), and from ip.
-	CountConfirmations(ctx context.Context, since time.Time, email, issuer, subject, ip string) (ConfirmationCounts, error)
+	// ReserveConfirmation stores the pending confirmation c unless, among those started since l.Since, l.Email have
+	// c's address (when it has one), l.Identity c's identity, or l.IP c.IP (ErrLimited). The count and the insert
+	// are one step for every node: parallel requests never pass a limit. It may delete confirmations used or
+	// expired a day ago.
+	ReserveConfirmation(ctx context.Context, c Confirmation, l ConfirmationLimits) error
+	// GetConfirmation returns the confirmation tokenHash for the browser bindingHash while it can be used:
+	// ErrNotFound when there is none, another browser asks, or it expired or was used.
+	GetConfirmation(ctx context.Context, tokenHash, bindingHash string, now time.Time) (*Confirmation, error)
 	// SetConfirmationEmail sets the address of a confirmation the provider sent none for (typed by the person) and
 	// the hash of the code mailed to it, once, and returns the confirmation: ErrNotFound when there is none, another
-	// browser asks, it has an address already, or it expired or was used.
-	SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash string, now time.Time) (*Confirmation, error)
+	// browser asks, it has an address already, or it expired or was used. Like ReserveConfirmation, in one step,
+	// ErrLimited when l.Email others have the address, l.Identity others its identity, or l.IP others come from ip
+	// (the address of the request typing it).
+	SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash, ip string, now time.Time,
+		l ConfirmationLimits) (*Confirmation, error)
 	// TryConfirmation checks the code of the confirmation tokenHash (codeHash: ConfirmationCode) from the browser
 	// bindingHash: the confirmation, used, when it is right; ErrWrongCode with the attempts left when it isn't;
 	// ErrExpired when it expired, was used, or has no attempts left; ErrNotFound when there is none or another

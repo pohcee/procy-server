@@ -3,6 +3,8 @@ package oidcfake
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -300,14 +302,15 @@ func providersContract(ctx context.Context, t *testing.T, s oidc.Store, addAccou
 	gg := func(sub, email string) oidc.Identity {
 		return oidc.Identity{Issuer: google, Subject: sub, Email: email, EmailVerified: true, Linkable: true, Group: google}
 	}
+	groups := []string{google, msGroup}
 
 	// erin signs in with Google: linked by email
-	r, err := s.Resolve(ctx, gg("g-erin", "erin@example.com"), true)
+	r, err := s.Resolve(ctx, gg("g-erin", "erin@example.com"), true, groups)
 	require.NoError(t, err)
 	assert.Equal(t, oidc.Resolution{Username: "erin@example.com", Linked: true}, r)
 
 	// a second provider is never linked by email: erin connects it from a session
-	r, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "Erin@example.com"), true)
+	r, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "Erin@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrOtherProvider)
 	assert.Equal(t, "erin@example.com", r.Username, "named for the refusal")
 	ids, err := s.Identities(ctx, "erin@example.com")
@@ -323,29 +326,29 @@ func providersContract(ctx context.Context, t *testing.T, s oidc.Store, addAccou
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{google, msGroup}, linked["erin@example.com"], "each group once")
 	assert.Empty(t, linked["frank@example.com"])
-	r, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "erin.renamed@example.com"), true)
+	r, err = s.Resolve(ctx, ms(tenantA, "oid-erin", "erin.renamed@example.com"), true, groups)
 	require.NoError(t, err)
 	assert.Equal(t, oidc.Resolution{Username: "erin@example.com", Pinned: true}, r, "the pinned identity, whatever its email now")
 
 	// one identity per group: another tenant's account with erin's email, by email or by a connection
-	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true)
+	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrMismatch)
 	assert.ErrorIs(t, s.Link(ctx, "erin@example.com", ms(tenantB, "oid-erin-elsewhere", "erin@example.com")), oidc.ErrMismatch)
 	// an identity pinned to erin can't be connected to frank
 	assert.ErrorIs(t, s.Link(ctx, "frank@example.com", ms(tenantA, "oid-erin", "frank@example.com")), oidc.ErrMismatch)
 	// the same object id in another tenant is another person
-	r, err = s.Resolve(ctx, ms(tenantB, "oid-erin", "frank@example.com"), true)
+	r, err = s.Resolve(ctx, ms(tenantB, "oid-erin", "frank@example.com"), true, groups)
 	require.NoError(t, err, "frank's first sign-in")
 	assert.Equal(t, "frank@example.com", r.Username)
 
 	// without pin nothing is pinned, so a sign-in refused afterwards leaves no link
-	r, err = s.Resolve(ctx, ms(tenantA, "oid-george", "george@example.com"), false)
+	r, err = s.Resolve(ctx, ms(tenantA, "oid-george", "george@example.com"), false, groups)
 	require.NoError(t, err)
 	assert.Equal(t, oidc.Resolution{Username: "george@example.com"}, r)
 	ids, err = s.Identities(ctx, "george@example.com")
 	require.NoError(t, err)
 	assert.Empty(t, ids)
-	r, err = s.Resolve(ctx, ms(tenantA, "oid-george", "george@example.com"), true)
+	r, err = s.Resolve(ctx, ms(tenantA, "oid-george", "george@example.com"), true, groups)
 	require.NoError(t, err)
 	assert.True(t, r.Linked)
 
@@ -357,60 +360,130 @@ func providersContract(ctx context.Context, t *testing.T, s oidc.Store, addAccou
 	assert.Equal(t, google, ids[0].Group)
 	assert.Equal(t, "erin@example.com", ids[0].Email)
 	assert.False(t, ids[0].LinkedAt.IsZero())
-	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true)
+	_, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrOtherProvider)
 	// another identity of the issuer erin uses can't link the account either
-	_, err = s.Resolve(ctx, gg("g-impostor", "erin@example.com"), true)
+	_, err = s.Resolve(ctx, gg("g-impostor", "erin@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrMismatch)
 	// with no identity left, the email links again
 	require.NoError(t, s.Unlink(ctx, "erin@example.com", ""))
-	r, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true)
+	r, err = s.Resolve(ctx, ms(tenantB, "oid-erin-elsewhere", "erin@example.com"), true, groups)
 	require.NoError(t, err)
 	assert.True(t, r.Linked)
 
 	// frank has Microsoft: Google can't take his account by email
-	r, err = s.Resolve(ctx, gg("g-frank", "frank@example.com"), true)
+	r, err = s.Resolve(ctx, gg("g-frank", "frank@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrOtherProvider)
 	assert.Equal(t, "frank@example.com", r.Username)
 
 	// emails compare in ASCII lower case; look-alike letters match nothing
-	_, err = s.Resolve(ctx, gg("g-kelvin", "\u212Aelvin@example.com"), true)
+	_, err = s.Resolve(ctx, gg("g-kelvin", "\u212Aelvin@example.com"), true, groups)
 	assert.ErrorIs(t, err, oidc.ErrUnknownAccount, "the Kelvin sign is not K")
-	r, err = s.Resolve(ctx, gg("g-kelvin", "KELVIN@Example.COM"), true)
+	r, err = s.Resolve(ctx, gg("g-kelvin", "KELVIN@Example.COM"), true, groups)
 	require.NoError(t, err)
 	assert.Equal(t, "kelvin@example.com", r.Username)
 
 	// not linkable: only a pinned identity signs in
-	_, err = s.Resolve(ctx, oidc.Identity{Issuer: google, Subject: "g-unvouched", Email: "george@example.com", Group: google}, true)
+	_, err = s.Resolve(ctx, oidc.Identity{Issuer: google, Subject: "g-unvouched", Email: "george@example.com", Group: google}, true, groups)
 	assert.ErrorIs(t, err, oidc.ErrNotLinkable)
 
 	ids, err = s.Identities(ctx, "nobody@example.com")
 	require.NoError(t, err)
 	assert.Empty(t, ids)
+
+	// pins of a provider no longer configured don't count as "another provider", but the address must be confirmed
+	// by an emailed code before the email links the account
+	addAccount(t, "hana@example.com")
+	oldProvider := oidc.Identity{Issuer: "https://old-idp.example", Subject: "h-1", Email: "hana@example.com", EmailVerified: true, Linkable: true,
+		Group: "https://old-idp.example"}
+	_, err = s.Resolve(ctx, oldProvider, true, []string{"https://old-idp.example"})
+	require.NoError(t, err)
+	newProvider := oidc.Identity{Issuer: "https://new-idp.example", Subject: "h-2", Email: "hana@example.com", EmailVerified: true, Linkable: true,
+		Group: "https://new-idp.example"}
+	_, err = s.Resolve(ctx, newProvider, true, []string{"https://old-idp.example", "https://new-idp.example"})
+	assert.ErrorIs(t, err, oidc.ErrOtherProvider, "both configured: connect from the profile")
+	r, err = s.Resolve(ctx, newProvider, true, []string{"https://new-idp.example"})
+	assert.ErrorIs(t, err, oidc.ErrConfirmFirst, "the old provider was replaced: the address is confirmed first")
+	assert.Equal(t, "hana@example.com", r.Username)
+	ids, err = s.Identities(ctx, "hana@example.com")
+	require.NoError(t, err)
+	assert.Len(t, ids, 1, "nothing pinned")
+	confirmed := newProvider
+	confirmed.Confirmed = true
+	r, err = s.Resolve(ctx, confirmed, false, []string{"https://new-idp.example"})
+	require.NoError(t, err)
+	assert.Equal(t, oidc.Resolution{Username: "hana@example.com"}, r)
+	r, err = s.Resolve(ctx, confirmed, true, []string{"https://new-idp.example"})
+	require.NoError(t, err)
+	assert.Equal(t, oidc.Resolution{Username: "hana@example.com", Linked: true}, r)
+	r, err = s.Resolve(ctx, newProvider, true, []string{"https://new-idp.example"})
+	require.NoError(t, err)
+	assert.True(t, r.Pinned, "pinned now: no code next time")
 }
 
 // confirmationsContract: codes confirming an address the provider didn't vouch for.
 func confirmationsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	now := time.Now()
-	save := func(token, code, binding, email, subject, ip string) {
-		t.Helper()
+	limits := oidc.ConfirmationLimits{Since: now.Add(-time.Minute), Email: 2, Identity: 3, IP: 3}
+	conf := func(token, code, binding, email, subject, ip string) oidc.Confirmation {
 		c := oidc.Confirmation{TokenHash: oidc.Hash(token), BindingHash: oidc.Hash(binding), Provider: "microsoft",
 			Issuer: "https://iss.example", Subject: subject, Email: email, Group: "microsoft", TenantID: "t", ReturnTo: "/x", IP: ip,
-			CreatedAt: now, ExpiresAt: now.Add(oidc.ConfirmationTTL)}
+			Account: "acct-" + subject, DisplayName: "Name " + subject, CreatedAt: now, ExpiresAt: now.Add(oidc.ConfirmationTTL)}
 		if code != "" {
 			c.CodeHash = oidc.ConfirmationCode(token, code)
 		}
-		require.NoError(t, s.SaveConfirmation(ctx, c))
+		return c
+	}
+	unlimited := oidc.ConfirmationLimits{Since: now.Add(-time.Minute), Email: 1000, Identity: 1000, IP: 1000}
+	save := func(token, code, binding, email, subject, ip string) {
+		t.Helper()
+		require.NoError(t, s.ReserveConfirmation(ctx, conf(token, code, binding, email, subject, ip), unlimited))
 	}
 	save("tok-1", "123456", "browser-1", "ann@example.com", "oid-ann", "192.0.2.1")
 	save("tok-2", "654321", "browser-2", "ann@example.com", "oid-other", "192.0.2.1")
 	save("tok-3", "111111", "browser-3", "bob@example.com", "oid-ann", "192.0.2.2")
-	c, err := s.CountConfirmations(ctx, now.Add(-time.Minute), "ann@example.com", "https://iss.example", "oid-ann", "192.0.2.1")
+	// the limits: per address, per identity, per client address
+	assert.ErrorIs(t, s.ReserveConfirmation(ctx, conf("tok-x1", "1", "b", "ann@example.com", "oid-new", "192.0.2.9"), limits), oidc.ErrLimited,
+		"two for ann already")
+	assert.ErrorIs(t, s.ReserveConfirmation(ctx, conf("tok-x2", "1", "b", "x@example.com", "oid-ann", "192.0.2.9"), oidc.ConfirmationLimits{
+		Since: limits.Since, Email: 9, Identity: 2, IP: 9}), oidc.ErrLimited, "two for the identity")
+	assert.ErrorIs(t, s.ReserveConfirmation(ctx, conf("tok-x3", "1", "b", "y@example.com", "oid-y", "192.0.2.1"), oidc.ConfirmationLimits{
+		Since: limits.Since, Email: 9, Identity: 9, IP: 2}), oidc.ErrLimited, "two from the client address")
+	require.NoError(t, s.ReserveConfirmation(ctx, conf("tok-x4", "1", "b", "ann@example.com", "oid-z", "192.0.2.9"), oidc.ConfirmationLimits{
+		Since: now.Add(time.Minute), Email: 2, Identity: 2, IP: 2}), "outside the window")
+	_, err := s.GetConfirmation(ctx, oidc.Hash("tok-x1"), oidc.Hash("b"), now)
+	assert.ErrorIs(t, err, oidc.ErrNotFound, "a refused one isn't stored")
+
+	// in parallel too: never more than the limit (a count and its insert are one step)
+	var wg sync.WaitGroup
+	var stored atomic.Int32
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c := conf(fmt.Sprintf("tok-p%d", i), "1", "b", "par@example.com", fmt.Sprintf("oid-p%d", i), fmt.Sprintf("198.51.100.%d", i))
+			err := s.ReserveConfirmation(ctx, c, oidc.ConfirmationLimits{Since: limits.Since, Email: 5, Identity: 5, IP: 5})
+			if err == nil {
+				stored.Add(1)
+			} else {
+				assert.ErrorIs(t, err, oidc.ErrLimited)
+			}
+		}(i)
+	}
+	wg.Wait()
+	assert.EqualValues(t, 5, stored.Load(), "12 at once, 5 stored")
+
+	// what the code page shows comes from here
+	shown, err := s.GetConfirmation(ctx, oidc.Hash("tok-1"), oidc.Hash("browser-1"), now)
 	require.NoError(t, err)
-	assert.Equal(t, oidc.ConfirmationCounts{Email: 2, Identity: 2, IP: 2}, c)
-	c, err = s.CountConfirmations(ctx, now.Add(time.Minute), "ann@example.com", "https://iss.example", "oid-ann", "192.0.2.1")
-	require.NoError(t, err)
-	assert.Equal(t, oidc.ConfirmationCounts{}, c, "outside the window")
+	assert.Equal(t, "acct-oid-ann", shown.Account)
+	assert.Equal(t, "Name oid-ann", shown.DisplayName)
+	assert.Equal(t, "t", shown.TenantID)
+	assert.Equal(t, "ann@example.com", shown.Email)
+	_, err = s.GetConfirmation(ctx, oidc.Hash("tok-1"), oidc.Hash("browser-2"), now)
+	assert.ErrorIs(t, err, oidc.ErrNotFound, "another browser")
+	_, err = s.GetConfirmation(ctx, oidc.Hash("tok-1"), oidc.Hash("browser-1"), now.Add(oidc.ConfirmationTTL+time.Second))
+	assert.ErrorIs(t, err, oidc.ErrNotFound, "expired")
 
 	try := func(token, binding, code string) (*oidc.Confirmation, int, error) {
 		return s.TryConfirmation(ctx, oidc.Hash(token), oidc.Hash(binding), oidc.ConfirmationCode(token, code), now)
@@ -458,7 +531,7 @@ func confirmationsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	_, _, err = try("tok-5", "browser-5", "")
 	assert.ErrorIs(t, err, oidc.ErrNotFound, "no code yet")
 	setEmail := func(token, binding, email, code string, at time.Time) (*oidc.Confirmation, error) {
-		return s.SetConfirmationEmail(ctx, oidc.Hash(token), oidc.Hash(binding), email, oidc.ConfirmationCode(token, code), at)
+		return s.SetConfirmationEmail(ctx, oidc.Hash(token), oidc.Hash(binding), email, oidc.ConfirmationCode(token, code), "192.0.2.4", at, unlimited)
 	}
 	save("tok-6", "", "browser-6", "", "oid-late", "192.0.2.4")
 	_, err = setEmail("tok-6", "browser-6", "late@example.com", "555555", now.Add(oidc.ConfirmationTTL+time.Second))
@@ -474,9 +547,21 @@ func confirmationsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	assert.ErrorIs(t, err, oidc.ErrNotFound, "once")
 	_, err = setEmail("tok-4", "browser-4", "eve@example.com", "444444", now)
 	assert.ErrorIs(t, err, oidc.ErrNotFound, "never over the provider's email")
-	c, err = s.CountConfirmations(ctx, now.Add(-time.Minute), "dee@example.com", "", "", "")
-	require.NoError(t, err)
-	assert.Equal(t, 1, c.Email, "a typed address counts too")
+	// the typed address counts for its limit, and the identity and client address count too
+	save("tok-7", "", "browser-7", "", "oid-fay", "192.0.2.5")
+	_, err = s.SetConfirmationEmail(ctx, oidc.Hash("tok-7"), oidc.Hash("browser-7"), "dee@example.com", oidc.ConfirmationCode("tok-7", "1"),
+		"192.0.2.5", now, oidc.ConfirmationLimits{Since: limits.Since, Email: 1, Identity: 9, IP: 9})
+	assert.ErrorIs(t, err, oidc.ErrLimited, "dee had one already")
+	save("tok-8", "", "browser-8", "", "oid-fay", "192.0.2.6")
+	_, err = s.SetConfirmationEmail(ctx, oidc.Hash("tok-8"), oidc.Hash("browser-8"), "gil@example.com", oidc.ConfirmationCode("tok-8", "1"),
+		"192.0.2.6", now, oidc.ConfirmationLimits{Since: limits.Since, Email: 9, Identity: 1, IP: 9})
+	assert.ErrorIs(t, err, oidc.ErrLimited, "the identity has another confirmation (tok-7)")
+	_, err = s.SetConfirmationEmail(ctx, oidc.Hash("tok-8"), oidc.Hash("browser-8"), "gil@example.com", oidc.ConfirmationCode("tok-8", "1"),
+		"192.0.2.5", now, oidc.ConfirmationLimits{Since: limits.Since, Email: 9, Identity: 9, IP: 1})
+	assert.ErrorIs(t, err, oidc.ErrLimited, "the typing browser's address had one (tok-7)")
+	_, err = s.SetConfirmationEmail(ctx, oidc.Hash("tok-8"), oidc.Hash("browser-8"), "gil@example.com", oidc.ConfirmationCode("tok-8", "1"),
+		"192.0.2.6", now, oidc.ConfirmationLimits{Since: limits.Since, Email: 1, Identity: 2, IP: 1})
+	require.NoError(t, err, "its own confirmation doesn't count against it")
 	got, _, err = try("tok-5", "browser-5", "333333")
 	require.NoError(t, err)
 	assert.Equal(t, "dee@example.com", got.Email)
@@ -487,7 +572,7 @@ func connectTicketsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 	now := time.Now()
 	tk := oidc.Ticket{CodeHash: oidc.Hash("connect-1"), Username: "ann@example.com", BindingHash: "b", ExpiresAt: now.Add(oidc.ConnectTTL),
 		Provider: "microsoft", Purpose: oidc.PurposeConnect, SessionID: 42, ReturnTo: "/profile", IDIssuer: "https://iss.example",
-		IDSubject: "oid", IDEmail: "a@b.example", IDGroup: "microsoft", IDTenant: "t"}
+		IDSubject: "oid", IDEmail: "a@b.example", IDGroup: "microsoft", IDTenant: "t", IDAccount: "ann@tenant.example", IDName: "Ann"}
 	require.NoError(t, s.SaveTicket(ctx, tk))
 	got, err := s.GetTicket(ctx, tk.CodeHash, now)
 	require.NoError(t, err)
@@ -506,6 +591,6 @@ func connectTicketsContract(ctx context.Context, t *testing.T, s oidc.Store) {
 
 // resolve is Resolve with pinning, for the cases that only need the login.
 func resolve(ctx context.Context, s oidc.Store, id oidc.Identity) (string, error) {
-	r, err := s.Resolve(ctx, id, true)
+	r, err := s.Resolve(ctx, id, true, nil)
 	return r.Username, err
 }

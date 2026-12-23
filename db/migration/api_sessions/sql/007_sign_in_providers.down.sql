@@ -1,4 +1,6 @@
 DROP TABLE oidc_confirmations;
+ALTER TABLE oidc_tickets DROP COLUMN id_name;
+ALTER TABLE oidc_tickets DROP COLUMN id_account;
 ALTER TABLE oidc_tickets DROP COLUMN id_tenant;
 ALTER TABLE oidc_tickets DROP COLUMN id_group;
 ALTER TABLE oidc_tickets DROP COLUMN id_email;

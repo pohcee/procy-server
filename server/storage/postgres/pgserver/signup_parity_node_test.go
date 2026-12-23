@@ -61,11 +61,20 @@ var mailedCode = regexp.MustCompile(`Your code: ([0-9]+)`)
 // browserPost sends a JSON POST to h with the browser b's cookies.
 func (h *nodeFixture) browserPost(t *testing.T, b *oidcfake.Browser, path string, body any) (int, map[string]any) {
 	t.Helper()
+	return h.browserPostAs(t, b, path, "", body)
+}
+
+// browserPostAs is browserPost with the session token.
+func (h *nodeFixture) browserPostAs(t *testing.T, b *oidcfake.Browser, path, token string, body any) (int, map[string]any) {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
 	req, err := http.NewRequest(http.MethodPost, h.base+path, bytes.NewReader(raw))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := b.Client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -268,4 +277,69 @@ func TestNodeSignupAfterAdminConsent(t *testing.T) {
 	frag, coded, _ := h.through(t, sink, "/oidc/signup?provider=microsoft&organization="+url.QueryEscape("Ida's Org"), "ida@corp.example")
 	assert.True(t, coded)
 	assert.Equal(t, "completed", frag.Get("status"), frag)
+}
+
+// One organization with people of both providers, both ways round: signed up with Microsoft then a Google member
+// added, and signed up with Google then a Microsoft member added; each newcomer signs in with their own provider,
+// and an account of another organization, invited, accepts and signs in to the organization with its provider.
+func TestNodeOneOrganizationBothProviders(t *testing.T) {
+	h, sink, google, microsoft, _ := startParityNode(t, "")
+	byProvider := map[string]signupVariant{"google": signupVariants[0], "microsoft": signupVariants[1]}
+	for i, dir := range [][2]string{{"microsoft", "google"}, {"google", "microsoft"}} {
+		owner, member := byProvider[dir[0]], byProvider[dir[1]]
+		t.Run(dir[0]+" then "+dir[1], func(t *testing.T) {
+			n := 50000 * (i + 1)
+			ownerEmail := "owner@" + dir[0] + "-first.example"
+			org := "Both " + dir[0] + " first"
+			owner.signInAs(google, microsoft, oid(n), ownerEmail)
+			frag, _, _ := h.through(t, sink, "/oidc/signup?provider="+owner.provider+"&organization="+url.QueryEscape(org), ownerEmail)
+			require.Equal(t, "completed", frag.Get("status"), frag)
+			orgID := frag.Get("organization")
+			frag, _, b := h.through(t, sink, "/oidc/login?provider="+owner.provider, ownerEmail)
+			tok := h.sessionOf(t, b, frag)
+			assert.Equal(t, owner.provider, h.me(t, tok)["auth_provider"])
+
+			// a new member who signs in with the other provider
+			newcomer := "new@" + dir[0] + "-first.example"
+			code, out := h.do(t, http.MethodPost, "/users", tok, map[string]any{"username": newcomer, "sign_in": "oidc", "groups": []string{"Viewers"}})
+			require.Equal(t, http.StatusCreated, code, out["_raw"])
+			member.signInAs(google, microsoft, oid(n+1), newcomer)
+			frag, _, b = h.through(t, sink, "/oidc/login?provider="+member.provider, newcomer)
+			mt := h.sessionOf(t, b, frag)
+			me := h.me(t, mt)
+			assert.Equal(t, newcomer, me["username"])
+			assert.Equal(t, member.provider, me["auth_provider"])
+
+			// an account of another organization (signed up with the other provider) is invited and accepts
+			guest := "guest@" + dir[1] + "-elsewhere.example"
+			member.signInAs(google, microsoft, oid(n+2), guest)
+			frag, _, _ = h.through(t, sink, "/oidc/signup?provider="+member.provider+"&organization="+url.QueryEscape("Elsewhere "+dir[1]), guest)
+			require.Equal(t, "completed", frag.Get("status"), frag)
+			code, out = h.do(t, http.MethodPost, "/organization/members", tok, map[string]any{"username": guest, "groups": []string{"Viewers"}})
+			require.Equal(t, http.StatusCreated, code, out["_raw"])
+			frag, _, b = h.through(t, sink, "/oidc/login?provider="+member.provider, guest)
+			gt := h.sessionOf(t, b, frag)
+			code, out = h.do(t, http.MethodPost, "/me/invitations/"+orgID, gt, nil)
+			require.Equal(t, http.StatusOK, code, out["_raw"])
+			frag, _, b = h.through(t, sink, "/oidc/login?provider="+member.provider, guest)
+			code, data := h.oidcToken(t, b, frag.Get("code"), orgID)
+			require.Equal(t, http.StatusOK, code, data)
+			in := data["token"].(string)
+			me = h.me(t, in)
+			assert.Equal(t, guest, me["username"])
+			assert.Equal(t, member.provider, me["auth_provider"])
+
+			// the organization lists both providers
+			code, out = h.do(t, http.MethodGet, "/users", tok, nil)
+			require.Equal(t, http.StatusOK, code, out["_raw"])
+			providers := map[string]any{}
+			for _, u := range out["data"].([]any) {
+				m := u.(map[string]any)
+				providers[m["username"].(string)] = m["oidc_providers"]
+			}
+			assert.Equal(t, []any{owner.provider}, providers[ownerEmail])
+			assert.Equal(t, []any{member.provider}, providers[newcomer])
+			assert.Equal(t, []any{member.provider}, providers[guest])
+		})
+	}
 }

@@ -1,0 +1,34 @@
+post:
+  tags:
+    - Profile & Info
+  summary: The provider account a finished connection would connect
+  description: >-
+    With `[oidc]` enabled only. From the website session and the browser that started the connection (its cookie),
+    with the `connect` code of the fragment. The web UI shows the account and asks before it calls
+    `POST /me/oidc-connect/finish`; it never connects by itself.
+  operationId: MeOIDCConnectPendingPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+  responses:
+    '200':
+      description: The provider account
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/OIDCAccountInfo.yaml
+    '403':
+      description: '`connect_mismatch` (another session, account or browser) or `reauth_required` (not a website session)'
+    '404':
+      description: '`unknown_provider`, or OIDC sign-in is not enabled'
+    '410':
+      description: '`connect_expired`'

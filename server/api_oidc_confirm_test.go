@@ -14,8 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/oidc/oidcfake"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // testMailer records the emails of OIDC sign-in (oidcMailOverride).
@@ -98,21 +101,26 @@ func tokenOf(t *testing.T, base string, b *oidcfake.Browser, frag url.Values) st
 	return dataOf(out)["token"].(string)
 }
 
-// connect connects provider to the account of the session token (Connect in the profile) and returns the answer of
-// the finish.
+// connect connects provider to the account of the session token (Connect in the profile) from one browser: the start,
+// the provider, the review of the pending connection, the finish. It returns the answer of the finish.
 func (f *providersFixture) connect(t *testing.T, token, provider string) (int, map[string]any) {
 	t.Helper()
-	code, out := oidcCall(t, http.MethodPost, f.base+"/api/v1/me/oidc-connect", token, map[string]string{"provider": provider, "return_to": "/profile"})
+	b := oidcfake.NewBrowser(t)
+	code, out := oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect", token,
+		map[string]string{"provider": provider, "return_to": "/profile"})
 	if code != http.StatusOK {
 		return code, out
 	}
 	start := dataOf(out)["url"].(string)
 	require.True(t, strings.HasPrefix(start, "/api/v1/oidc/login?connect="), start)
-	frag := oidcfake.NewBrowser(t).SignIn(t, f.base+start)
+	frag := b.SignIn(t, f.base+start)
 	require.NotEmpty(t, frag.Get("connect"), frag)
 	assert.Equal(t, provider, frag.Get("provider"))
 	assert.Equal(t, "/profile", frag.Get("return_to"))
-	return oidcCall(t, http.MethodPost, f.base+"/api/v1/me/oidc-connect/finish", token, map[string]string{"code": frag.Get("connect")})
+	code, out = oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/pending", token, map[string]string{"code": frag.Get("connect")})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Equal(t, provider, dataOf(out)["provider"])
+	return oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/finish", token, map[string]string{"code": frag.Get("connect")})
 }
 
 func msMember(tid, oid, email string) oidcfake.User {
@@ -268,14 +276,17 @@ func TestConnectAnotherProvider(t *testing.T) {
 	assert.Equal(t, "other_provider", frag.Get("error"), frag)
 	assert.Contains(t, frag.Get("error_description"), "Sign in with Google, then connect Microsoft in your profile")
 
-	// another session (or account) can't finish a connection
-	code, out := oidcCall(t, http.MethodPost, f.base+"/api/v1/me/oidc-connect", gs, map[string]string{"provider": "microsoft"})
+	// another session (or account) can't finish a connection, nor review it
+	b := oidcfake.NewBrowser(t)
+	code, out := oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect", gs, map[string]string{"provider": "microsoft"})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	cfrag := oidcfake.NewBrowser(t).SignIn(t, f.base+dataOf(out)["url"].(string))
+	cfrag := b.SignIn(t, f.base+dataOf(out)["url"].(string))
 	other := f.session(t, "google")
-	code, out = oidcCall(t, http.MethodPost, f.base+"/api/v1/me/oidc-connect/finish", other, map[string]string{"code": cfrag.Get("connect")})
-	assert.Equal(t, http.StatusForbidden, code, out["_raw"])
-	assert.Contains(t, out["_raw"], "connect_mismatch")
+	for _, step := range []string{"pending", "finish"} {
+		code, out = oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/"+step, other, map[string]string{"code": cfrag.Get("connect")})
+		assert.Equal(t, http.StatusForbidden, code, out["_raw"])
+		assert.Contains(t, out["_raw"], "connect_mismatch")
+	}
 	code, out = oidcCall(t, http.MethodPost, f.base+"/api/v1/oidc/token", "", map[string]string{"code": cfrag.Get("connect")})
 	assert.Equal(t, http.StatusUnauthorized, code, "a connection's code signs nobody in: %s", out["_raw"])
 
@@ -337,4 +348,201 @@ func TestLaterFormsAndRemovedProviders(t *testing.T) {
 	code, _ = oidcCall(t, http.MethodGet, f.base+"/api/v1/me", ms, nil)
 	assert.Equal(t, http.StatusUnauthorized, code)
 	f.me(t, gs)
+}
+
+// A connection is bound to the browser that started it: its start URL works in no other browser, and the session
+// can't review or finish it from another one. Nothing is connected without the finish (the web UI's click).
+func TestConnectIsBoundToTheBrowser(t *testing.T) {
+	f := startProvidersServer(t, "")
+	useTestMailer(t)
+	f.google.SignInAs(oidcfake.User{Subject: "g-ann", Email: oidcTestUser, EmailVerified: true})
+	gs := f.session(t, "google")
+	f.microsoft.SignInAs(oidcfake.User{TenantID: contosoTenant, ObjectID: annOID, Email: "ann.work@contoso.example",
+		Extra: map[string]any{"acct": 0, "preferred_username": "ann.work@contoso.example", "name": "Ann Work"}})
+
+	// the attacker's start URL, opened in the victim's browser: refused, nothing happens
+	b := oidcfake.NewBrowser(t)
+	code, out := oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect", gs, map[string]string{"provider": "microsoft"})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	start := f.base + dataOf(out)["url"].(string)
+	victim := oidcfake.NewBrowser(t)
+	loc := victim.Redirect(t, start)
+	assert.Contains(t, loc, "error=invalid_state", "no provider without the cookie")
+
+	// the right browser goes on; another browser of the same session can't review or finish
+	frag := b.SignIn(t, start)
+	require.NotEmpty(t, frag.Get("connect"), frag)
+	for _, step := range []string{"pending", "finish"} {
+		code, out = oidcCallWith(t, victim.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/"+step, gs, map[string]string{"code": frag.Get("connect")})
+		assert.Equal(t, http.StatusForbidden, code, out["_raw"])
+		assert.Contains(t, out["_raw"], "connect_mismatch")
+	}
+	// the review shows the provider account from the server
+	code, out = oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/pending", gs, map[string]string{"code": frag.Get("connect")})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	d := dataOf(out)
+	assert.Equal(t, "Microsoft", d["provider_label"])
+	assert.Equal(t, "ann.work@contoso.example", d["account"])
+	assert.Equal(t, "Ann Work", d["display_name"])
+	assert.Equal(t, contosoTenant, d["tenant"])
+	assert.Equal(t, []string{"google"}, f.linked(t, gs), "nothing connected before the finish")
+	code, out = oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/me/oidc-connect/finish", gs, map[string]string{"code": frag.Get("connect")})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.ElementsMatch(t, []string{"google", "microsoft"}, f.linked(t, gs))
+}
+
+// Only a session signed in on the website connects a provider: not one of procy login, nor one from before the
+// upgrade (no web claim).
+func TestConnectNeedsAWebSession(t *testing.T) {
+	f := startProvidersServer(t, "")
+	f.google.SignInAs(oidcfake.User{Subject: "g-ann", Email: oidcTestUser, EmailVerified: true})
+	gs := f.session(t, "google")
+	parsed, err := bearer.ParseToken(gs, f.srv.config.API.JWTSecret)
+	require.NoError(t, err)
+	assert.True(t, parsed.AppClaims.Web, "a website sign-in")
+
+	cli := f.cliToken(t, gs)
+	parsed, err = bearer.ParseToken(cli, f.srv.config.API.JWTSecret)
+	require.NoError(t, err)
+	assert.False(t, parsed.AppClaims.Web, "procy login")
+	for _, step := range []string{"", "/pending", "/finish"} {
+		code, out := oidcCall(t, http.MethodPost, f.base+"/api/v1/me/oidc-connect"+step, cli, map[string]string{"provider": "microsoft", "code": "l.x"})
+		assert.Equal(t, http.StatusForbidden, code, out["_raw"])
+		assert.Contains(t, out["_raw"], "reauth_required")
+		assert.Contains(t, out["_raw"], "Sign in again on the website")
+	}
+}
+
+// The code page and the email say, from what the provider sent (never from the URL), which provider account asks to
+// sign in as which address, and that the code lets that account in; the email adds the request's time, address and
+// browser.
+func TestEmailCodeNamesTheAccountAsking(t *testing.T) {
+	f := startProvidersServer(t, "")
+	mail := useTestMailer(t)
+	f.microsoft.SignInAs(oidcfake.User{TenantID: contosoTenant, ObjectID: "00000000-0000-0000-0000-0000000000e1", Email: oidcTestUser,
+		Extra: map[string]any{"acct": 1, "preferred_username": "mallory_contoso#EXT#@contoso.example", "name": "Ann (really)"}})
+	frag, b := f.signIn(t, "microsoft")
+	token := frag.Get("confirm")
+	require.NotEmpty(t, token, frag)
+
+	info := func(c *http.Client, token string) (int, map[string]any) {
+		return oidcCallWith(t, c, http.MethodPost, f.base+"/api/v1/oidc/confirm/info", "", map[string]string{"token": token})
+	}
+	code, out := info(b.Client, token)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	d := dataOf(out)
+	assert.Equal(t, "microsoft", d["provider"])
+	assert.Equal(t, "Microsoft", d["provider_label"])
+	assert.Equal(t, "microsoft", d["provider_type"])
+	assert.Equal(t, "mallory_contoso#EXT#@contoso.example", d["account"])
+	assert.Equal(t, "Ann (really)", d["display_name"])
+	assert.Equal(t, contosoTenant, d["tenant"])
+	assert.Equal(t, oidcTestUser, d["email"])
+	assert.NotContains(t, d, "needs_email")
+	code, out = info(oidcfake.NewBrowser(t).Client, token)
+	assert.Equal(t, http.StatusGone, code, "another browser learns nothing: %s", out["_raw"])
+
+	m := mail.last(t, oidcTestUser, "Your code:")
+	for _, want := range []string{
+		"the Microsoft account mallory_contoso#EXT#@contoso.example (Ann (really)), Microsoft Entra tenant " + contosoTenant,
+		"Entering the code lets that Microsoft account sign in to",
+		"as you, the owner of " + oidcTestUser,
+		"from 127.0.0.1, browser: Go-http-client",
+		time.Now().UTC().Format("2006-01-02"),
+	} {
+		assert.Contains(t, m.body, want)
+	}
+}
+
+// The limits hold for requests in parallel: 12 sign-ins at once for one address mail no more than its limit.
+func TestEmailCodeLimitsInParallel(t *testing.T) {
+	f := startProvidersServer(t, "")
+	mail := useTestMailer(t)
+	f.microsoft.SignInAs(msMember(contosoTenant, annOID, "par@example.com"))
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f.signIn(t, "microsoft")
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, confirmLimitEmail, mail.count())
+}
+
+// Identities pinned to an account by a provider no longer configured (here a generic provider replaced by another)
+// don't lock the account out; but the email links it through the new provider only after an emailed code, and the
+// link is mailed and audited.
+func TestReplacedProviderNeedsTheCode(t *testing.T) {
+	f := startProvidersServer(t, "")
+	mail := useTestMailer(t)
+	f.google.SignInAs(oidcfake.User{Subject: "g-ann", Email: oidcTestUser, EmailVerified: true})
+	f.session(t, "google")
+
+	okta := oidcfake.New(t, "okta-client", "okta-secret")
+	al := f.srv.apiListener
+	al.oidcLogin.providers = []*oidc.Provider{oidc.NewProvider(chconfig.OIDCProvider{ID: "okta", Type: chconfig.OIDCTypeGeneric, Issuer: okta.URL,
+		ClientID: okta.ClientID, ClientSecret: okta.ClientSecret, ButtonLabel: "Sign in with Okta", Operators: ptrTrue()},
+		f.base+"/api/v1/oidc/callback", nil), al.oidcLogin.providers[1]}
+	al.policyCache.forget()
+	okta.SignInAs(oidcfake.User{Subject: "o-ann", Email: oidcTestUser, EmailVerified: true})
+
+	frag, b := f.signIn(t, "okta")
+	require.NotEmpty(t, frag.Get("confirm"), "not other_provider, not a sign-in: a code: %v", frag)
+	status, frag, out := confirm(t, f.base, b, frag.Get("confirm"), mail.code(t, oidcTestUser))
+	require.Equal(t, http.StatusOK, status, out["_raw"])
+	ok := tokenOf(t, f.base, b, frag)
+	assert.Equal(t, "okta", f.me(t, ok)["auth_provider"])
+	mail.last(t, oidcTestUser, "was connected to your account")
+
+	frag, b = f.signIn(t, "okta")
+	tokenOf(t, f.base, b, frag)
+}
+
+func ptrTrue() *bool { v := true; return &v }
+
+// The legacy provider is fixed (legacy = true here), not the first of the list: reordering gives no other provider
+// the forms earlier releases accept; sessions naming no provider (of earlier releases) are the legacy provider's and
+// end with it; without a legacy provider they end, and every session has the later form.
+func TestLegacyProviderIsFixed(t *testing.T) {
+	f := startProvidersServer(t, "")
+	al := f.srv.apiListener
+	google, microsoft := al.oidcLogin.providers[0], al.oidcLogin.providers[1]
+	al.oidcLogin.providers = []*oidc.Provider{microsoft, google}
+	f.google.SignInAs(oidcfake.User{Subject: "g-ann", Email: oidcTestUser, EmailVerified: true})
+	gs := f.session(t, "google")
+	f.microsoft.SignInAs(msMember(contosoTenant, annOID, "ann.work@contoso.example"))
+	code, out := f.connect(t, gs, "microsoft")
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	frag, b := f.signIn(t, "microsoft")
+	assert.True(t, strings.HasPrefix(frag.Get("code"), "l."), "Microsoft first in the list: still the later form: %v", frag)
+	ms := tokenOf(t, f.base, b, frag)
+	alg := func(tok string) string {
+		parsed, _, err := jwt.NewParser().ParseUnverified(tok, &jwt.MapClaims{})
+		require.NoError(t, err)
+		return parsed.Method.Alg()
+	}
+	assert.Equal(t, "HS384", alg(ms))
+	assert.Equal(t, "HS256", alg(gs))
+
+	// a session of an earlier release: OIDC, no provider
+	old, err := bearer.CreateAuthToken(bearer.WithAuthMethod(tenant.WithID(context.Background(), tenant.Default), bearer.AuthMethodOIDC),
+		al.apiSessions, f.srv.config.API.JWTSecret, time.Hour, oidcTestUser, bearer.ScopesAllExcluding2FaCheck, "old", "127.0.0.1")
+	require.NoError(t, err)
+	assert.Equal(t, "google", f.me(t, old)["auth_provider"], "the legacy provider's")
+	assert.Equal(t, "google", al.cliProvider(""), "and so are CLI approvals naming none")
+
+	// the legacy provider removed: its sessions and those naming none end; nothing else becomes legacy
+	al.oidcLogin.providers = []*oidc.Provider{microsoft}
+	al.policyCache.forget()
+	for _, tok := range []string{old, gs} {
+		code, _ = oidcCall(t, http.MethodGet, f.base+"/api/v1/me", tok, nil)
+		assert.Equal(t, http.StatusUnauthorized, code)
+	}
+	f.me(t, ms)
+	assert.Equal(t, "", al.cliProvider(""))
+	frag, b = f.signIn(t, "microsoft")
+	assert.True(t, strings.HasPrefix(frag.Get("code"), "l."), frag)
+	assert.Equal(t, "HS384", alg(tokenOf(t, f.base, b, frag)))
 }

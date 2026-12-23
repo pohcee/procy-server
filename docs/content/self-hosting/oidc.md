@@ -44,10 +44,17 @@ this server, either because the provider vouches for the address or because a co
   (`account_mismatch`), also the same person's account in another Microsoft tenant and also after a code. A login has
   at most one pin per provider, so one Google and one Microsoft account. The organization's sign-in policy is checked
   before anything is pinned, so a refused sign-in links nothing.
-* **An address links a login only while it has no pin of another provider.** Someone who signs in with Google and
-  then tries Microsoft gets `other_provider` ("Sign in with Google, then connect Microsoft in your profile"), shown
-  only once the address is vouched for or confirmed. They connect it from their profile
+* **An address links a login only while it has no pin of another configured provider.** Someone who signs in with
+  Google and then tries Microsoft gets `other_provider` ("Sign in with Google, then connect Microsoft in your
+  profile"), shown only once the address is vouched for or confirmed. They connect it from their profile
   ([below](#connect-another-provider)); the addresses need not match.
+* **Pins of a provider no longer configured don't lock anyone out, and don't open the account either.** When a
+  login's only pins are of providers removed from `[oidc]` (for example one generic provider replaced by another
+  issuer), a sign-in through a configured provider links it by the address only after a **code mailed to the
+  address**, whichever provider it is and whatever it vouches for; the new link is mailed to the account and audited.
+  Without `[smtp]` such a sign-in is refused (`email_confirmation_unavailable`); the person signs in with their
+  password, or an administrator removes the old pins. Briefly removing a provider therefore never lets another one
+  take its accounts by email alone.
 * An administrator removes a pin on the **Users** page (`DELETE /api/v1/users/{user}/oidc-identity?provider=<id>`;
   without `provider` every pin) when someone changes accounts; `GET /api/v1/users/{user}/oidc-identities` lists them,
   and members see their own at `GET /api/v1/me/oidc-identities`. Renaming a login removes the pins too. Every new
@@ -66,9 +73,16 @@ or a generic provider without `email_verified`: instead of refusing, the server 
 page asks for it. A Microsoft account that sends no address first asks for the person's work address (`POST
 /api/v1/oidc/confirm/email`); a typed address is never trusted before its code comes back.
 
+* **The mailbox is what proves the address.** Entering the code lets the provider account that asked sign in as the
+  owner of the address, so the page (`POST /api/v1/oidc/confirm/info`, from the server's data, never from the URL) and
+  the email both name that account (its sign-in name and display name as the provider sent them, and for Microsoft its
+  tenant id) and say so plainly. The email also gives the time, client address and browser of the request. Someone
+  who gets a code they didn't ask for ignores it: nothing changes without the code.
 * The code has 6 digits, works for 10 minutes and 5 attempts, once, and only in the browser that started the sign-in
   (`POST /api/v1/oidc/confirm`, with the sign-in's cookie). It is stored as a hash.
-* At most 5 codes an hour per address and per provider account, and 20 per client address.
+* At most 5 codes an hour per address and per provider account, and 20 per client address (an IPv6 address counts
+  by its /64), also for a typed address. Each count and its new code are one step under a database lock, so parallel
+  requests on any number of nodes never pass a limit.
 * The page and the email are the same whether or not the address has a login; only after the right code does the
   sign-in say "There is no account for …".
 * The email names the server and the provider account that asked (for Microsoft, its tenant id), and says never to
@@ -84,12 +98,22 @@ page asks for it. A Microsoft account that sends no address first asks for the p
 ## Connect another provider
 
 A member who signs in with one provider connects another on their **Profile** (**Connect Microsoft**). It works only
-from a session that signed in within the last 15 minutes (`reauth_required` otherwise; sign in again), and only for
-that session: `POST /api/v1/me/oidc-connect {provider}` returns the address the browser goes to, the provider signs
-the person in, and `POST /api/v1/me/oidc-connect/finish {code}` from the same session pins that account. A connection
-started by another session or account is refused (`connect_mismatch`), so a link someone else sends can't attach
-their account to yours. The provider account's address need not be the login's. The account gets an email about it,
-and the audit log an entry (`connected`).
+from a session signed in **on the website** (password, 2FA or single sign-on; not a `procy login` session, nor one
+from before this release) within the last 15 minutes (`reauth_required` otherwise; sign in again), and only for that
+session **and browser**:
+
+1. `POST /api/v1/me/oidc-connect {provider}` sets a cookie binding the connection to this browser and returns the
+   address the browser goes to (`GET /api/v1/oidc/login?connect=…`, good once for 2 minutes and only with the
+   cookie: in any other browser it does nothing).
+2. The provider signs the person in and sends the browser back to the web UI with a connection code.
+3. The web UI shows the provider account from the server (`POST /api/v1/me/oidc-connect/pending {code}`) and asks
+   **Connect?**; it never connects by itself.
+4. On the click, `POST /api/v1/me/oidc-connect/finish {code}` pins that account.
+
+A connection started by another session, account or browser is refused (`connect_mismatch`), so a link someone else
+sends can't attach their account to yours. The provider account's address need not be the login's. The account gets
+an email about it, and the audit log an entry (`connected`). The access log (`access_log_file`) leaves out the
+one-time values of these addresses (`connect`, the provider's `code` and `state`).
 
 ## Who may sign in how
 
@@ -98,7 +122,7 @@ On a standalone server (SQLite) every user may use both a password and single si
 `[oidc]`), or **both** (the default). The setting never names a provider:
 
 * **Platform operators** (members of `_system`) sign in with single sign-on only, and only through the providers with
-  `operators = true` (by default the first provider; see [below](#configure-the-server)); another provider gets
+  `operators = true` (set on every provider of the list; see [below](#configure-the-server)); another provider gets
   `operator_provider`. A password login is refused even when the account has a password, and
   `rportd org add-admin _system <email>` creates operators without one.
 * **An organization can require single sign-on.** Its administrators turn it on with the **Require … sign-in**
@@ -234,8 +258,13 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   elsewhere) and everyone when the `acct` claim is missing need `xms_edov` or a code.
 * **`operators`** must be set on every `[[oidc.providers]]` entry, and be true for at least one, or the server
   doesn't start. The start-up log lists the providers operators may use. The older single-provider form allows
-  operators, as before. Sessions of an earlier release, which don't record their provider, count as the first
-  provider.
+  operators, as before.
+* **The legacy provider** is the one earlier releases, which had a single provider, used: their sessions, pending
+  sign-ins and `procy login` approvals don't record a provider and count as its, and its sessions and sign-in codes
+  keep the forms those releases accept. It is fixed, never the first of the list by position: the provider of the
+  single-provider form, else the one with `legacy = true` (at most one), else the `google` type provider. Mark your
+  former provider `legacy = true` when it isn't Google. Without a legacy provider, sessions naming none end and
+  every session has the newer form. Reordering the list changes nothing.
 * There may be one `microsoft` provider; a generic provider can't use Google's issuer.
 
 The older single-provider form still works and is the same as one provider (id `google` when `issuer` is Google's or
@@ -253,8 +282,8 @@ unset, else id `oidc` of type generic):
 ```
 
 To add Microsoft to it, move `issuer`, `client_id`, `client_secret_file`, `allowed_domains` and `button_label` into
-a first `[[oidc.providers]]` with `id = "google"` (or `id = "oidc"`, `type = "generic"` for another issuer), so
-existing pins and sessions keep their provider. Mixing both forms is an error.
+a `[[oidc.providers]]` with `id = "google"` (or `id = "oidc"`, `type = "generic"` and `legacy = true` for another
+issuer), so existing pins and sessions keep their provider. Mixing both forms is an error.
 
 The server reads the secret files at start-up and refuses to start when one is missing or empty. A provider's
 discovery document and keys are fetched on its first sign-in, so the server starts even when a provider can't be
@@ -270,26 +299,35 @@ To add a provider, first upgrade every node to a release that knows `[[oidc.prov
 then change the configuration: an earlier node can't read the new form. While nodes of both releases run, the earlier
 ones refuse what only the newer ones should take:
 
-* a session of any provider but the first is signed with HS384, and earlier nodes accept HS256 only: they answer 401,
-  and the web UI signs in again on whichever node it reaches;
+* a session of any provider but the legacy one is signed with HS384, and earlier nodes accept HS256 only: they answer
+  401, and the web UI signs in again on whichever node it reaches;
 * its sign-in code is looked up in a form earlier nodes don't find, so they can't turn it into a session of their one
   provider;
 * a pending sign-in of another provider that comes back to an earlier node fails its checks (the wrong provider
   redeems the code).
 
-Sessions of the first provider, password sessions and API tokens work on every node. To roll back:
+* over https the sign-in cookie is now `__Host-procy_oidc` (set by this host only, path `/`), where earlier releases
+  used `procy_oidc`. A sign-in of the legacy provider started on an earlier node still finishes on a newer one
+  (which accepts the old cookie for that, and only for that: never for a code or a connection); one started on a
+  newer node and finished on an earlier one fails with "started in another browser", and the person signs in again.
+  The old cookie can be dropped in the release after this one, once every node runs this one.
 
-1. Put the single-provider configuration (or a list with the first provider only) back on every node and restart
+Sessions of the legacy provider, password sessions and API tokens work on every node. **Upgrade notes:** pins of a
+provider you remove no longer block other providers; such accounts link by email only after an emailed code (see
+[How accounts are matched](#how-accounts-are-matched)). To roll back:
+
+1. Put the single-provider configuration (or a list with the legacy provider only) back on every node and restart
    them: the sessions of the other providers end at their next request.
 2. Install the earlier release. It refuses any session of another provider that is left (HS384); those people sign in
-   again with the first provider or their password.
+   again with the legacy provider or their password.
 3. Pins, codes and connections stay in the database for the next upgrade; the earlier release ignores them.
 
 ## How a sign-in works
 
-1. The button sends the browser to `GET /api/v1/oidc/login?provider=<id>` (without `provider`: the first one). The
+1. The button sends the browser to `GET /api/v1/oidc/login?provider=<id>` (without `provider`: the legacy one). The
    server stores a pending sign-in (provider, random state, nonce and PKCE verifier; valid for 10 minutes, used once),
-   sets a cookie that binds it to this browser, and redirects to the provider.
+   sets a cookie that binds it to this browser (over https `__Host-procy_oidc`, which no other host, not even a
+   sibling subdomain, can set or shadow; a request with two such cookies is refused), and redirects to the provider.
 2. The provider sends the browser back to `GET /api/v1/oidc/callback`. The server checks the cookie, redeems the code
    with the PKCE verifier of the provider the sign-in started with (never one the request names), and verifies the ID
    token: signature, issuer (for Microsoft, the issuer of the token's own tenant), audience (the client ID), expiry

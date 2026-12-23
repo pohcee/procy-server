@@ -56,7 +56,7 @@ func startProvidersServer(t *testing.T, tenant string) *providersFixture {
 	}
 	cfg.OIDC.Providers = []chconfig.OIDCProvider{
 		{ID: "google", Type: chconfig.OIDCTypeGeneric, Issuer: google.URL, ClientID: google.ClientID, ClientSecret: google.ClientSecret,
-			ButtonLabel: "Sign in with Google", Operators: &yes},
+			ButtonLabel: "Sign in with Google", Operators: &yes, Legacy: true},
 		{ID: "microsoft", Type: chconfig.OIDCTypeMicrosoft, Issuer: issuer, ClientID: microsoft.ClientID, ClientSecret: microsoft.ClientSecret,
 			ButtonLabel: chconfig.DefaultMicrosoftButtonLabel, Operators: &no, Tenant: tenant},
 	}
@@ -283,4 +283,15 @@ func TestSignInProvidersOneTenant(t *testing.T) {
 	member := oidcfake.User{TenantID: contosoTenant, ObjectID: annOID, Email: oidcTestUser, Extra: map[string]any{"acct": 0}}
 	f.microsoft.SignInAs(member)
 	assert.Equal(t, "microsoft", f.me(t, f.session(t, "microsoft"))["auth_provider"])
+}
+
+// cliToken signs in with procy login, approved by the session token, and returns the CLI's token.
+func (f *providersFixture) cliToken(t *testing.T, token string) string {
+	t.Helper()
+	st := startCLILogin(t, f.base, "build box")
+	code, out := oidcCall(t, http.MethodPost, f.base+"/api/v1/cli-login/"+st.UserCode+"/approve", token, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	code, ec, data := pollCLI(t, f.base, st.DeviceCode, 0)
+	require.Equal(t, http.StatusOK, code, ec)
+	return data["token"].(string)
 }

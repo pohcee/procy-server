@@ -64,3 +64,19 @@ func TestBearerTokenWithoutTenantOnlyDefault(t *testing.T) {
 	assert.True(t, validateIn(defaultCtx(), t, store, token))
 	assert.False(t, validateIn(tenantCtx("a"), t, store, token))
 }
+
+// A session made by signing in on the website says so; one made by procy login doesn't.
+func TestCreateAuthTokenWeb(t *testing.T) {
+	store := &memSessions{}
+	for _, web := range []bool{true, false} {
+		ctx := tenantCtx("a")
+		if web {
+			ctx = WithWeb(ctx)
+		}
+		token, err := CreateAuthToken(ctx, store, testSecret, time.Hour, "alice", nil, "test", "127.0.0.1")
+		require.NoError(t, err)
+		tokCtx, err := ParseToken(token, testSecret)
+		require.NoError(t, err)
+		assert.Equal(t, web, tokCtx.AppClaims.Web)
+	}
+}

@@ -21,10 +21,13 @@ ALTER TABLE oidc_tickets ADD COLUMN id_subject TEXT NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_email TEXT NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_group TEXT NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_tenant TEXT NOT NULL DEFAULT '';
+ALTER TABLE oidc_tickets ADD COLUMN id_account TEXT NOT NULL DEFAULT '';
+ALTER TABLE oidc_tickets ADD COLUMN id_name TEXT NOT NULL DEFAULT '';
 
 -- oidc_confirmations: an address a provider didn't vouch for, confirmed by a code mailed to it before it links an
 -- account. By the SHA-256 of the token the web UI holds; the code is kept as a hash with the token. Kept a day
--- after use for the rate limits.
+-- after use for the rate limits (ip: an IPv6 address by its /64). account and display_name: the provider
+-- account's sign-in name and name, shown on the code page and in the email.
 CREATE TABLE oidc_confirmations (
     token_hash   TEXT PRIMARY KEY,
     code_hash    TEXT NOT NULL,
@@ -37,6 +40,8 @@ CREATE TABLE oidc_confirmations (
     idp_tenant   TEXT NOT NULL DEFAULT '',
     return_to    TEXT NOT NULL DEFAULT '',
     ip           TEXT NOT NULL DEFAULT '',
+    account      TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
     attempts     INTEGER NOT NULL DEFAULT 0,
     created_at   DATETIME NOT NULL,
     expires_at   DATETIME NOT NULL,

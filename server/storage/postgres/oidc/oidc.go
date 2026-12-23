@@ -66,9 +66,10 @@ func (s *Store) TakeLogin(ctx context.Context, stateHash string, now time.Time) 
 // SaveTicket implements oidc.Store.
 func (s *Store) SaveTicket(ctx context.Context, t oidc.Ticket) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_tickets (code_hash, username, binding_hash, expires_at, provider, purpose, session_id,
-		return_to, id_issuer, id_subject, id_email, id_group, id_tenant) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		return_to, id_issuer, id_subject, id_email, id_group, id_tenant, id_account, id_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		t.CodeHash, t.Username, t.BindingHash, t.ExpiresAt, t.Provider, t.Purpose, t.SessionID, t.ReturnTo, t.IDIssuer, t.IDSubject, t.IDEmail,
-		t.IDGroup, t.IDTenant)
+		t.IDGroup, t.IDTenant, t.IDAccount, t.IDName)
 	if err != nil {
 		return fmt.Errorf("oidc: save sign-in code: %w", err)
 	}
@@ -82,7 +83,7 @@ func (s *Store) GetTicket(ctx context.Context, codeHash string, now time.Time) (
 		UsedAt *time.Time `db:"used_at"`
 	}
 	err := s.db.GetContext(ctx, &row, `SELECT code_hash, username, binding_hash, expires_at, provider, purpose, session_id, return_to,
-		id_issuer, id_subject, id_email, id_group, id_tenant, used_at FROM oidc_tickets WHERE code_hash = $1`, codeHash)
+		id_issuer, id_subject, id_email, id_group, id_tenant, id_account, id_name, used_at FROM oidc_tickets WHERE code_hash = $1`, codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, oidc.ErrNotFound
 	}
@@ -109,13 +110,17 @@ func (s *Store) UseTicket(ctx context.Context, codeHash string, now time.Time) e
 }
 
 // Resolve implements oidc.Store (rport_oidc_resolve).
-func (s *Store) Resolve(ctx context.Context, id oidc.Identity, pin bool) (oidc.Resolution, error) {
+func (s *Store) Resolve(ctx context.Context, id oidc.Identity, pin bool, groups []string) (oidc.Resolution, error) {
 	var out struct {
 		Login   sql.NullString `db:"login"`
 		Outcome string         `db:"outcome"`
 	}
-	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5, $6)",
-		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group, pin); err != nil {
+	var g any // NULL: every group counts
+	if groups != nil {
+		g = groups
+	}
+	if err := s.db.GetContext(ctx, &out, "SELECT login, outcome FROM rport_oidc_resolve($1, $2, $3, $4, $5, $6, $7, $8)",
+		id.Issuer, id.Subject, id.Email, id.Linkable, id.Group, pin, g, id.Confirmed); err != nil {
 		return oidc.Resolution{}, fmt.Errorf("oidc: resolve identity: %w", err)
 	}
 	switch out.Outcome {
@@ -127,6 +132,8 @@ func (s *Store) Resolve(ctx context.Context, id oidc.Identity, pin bool) (oidc.R
 		return oidc.Resolution{Username: out.Login.String}, nil
 	case "other_provider":
 		return oidc.Resolution{Username: out.Login.String}, oidc.ErrOtherProvider
+	case "confirm":
+		return oidc.Resolution{Username: out.Login.String}, oidc.ErrConfirmFirst
 	case "ambiguous":
 		return oidc.Resolution{}, oidc.ErrAmbiguous
 	case "mismatch":
@@ -153,30 +160,70 @@ func (s *Store) Link(ctx context.Context, username string, id oidc.Identity) err
 	return oidc.ErrUnknownAccount
 }
 
-// SaveConfirmation implements oidc.Store.
-func (s *Store) SaveConfirmation(ctx context.Context, c oidc.Confirmation) error {
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM oidc_confirmations WHERE expires_at < now() - interval '1 day'"); err != nil {
-		return fmt.Errorf("oidc: %w", err)
+const confirmationColumns = `token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
+	return_to, ip, account, display_name, attempts, created_at, expires_at, used_at`
+
+// confirmationsLock is the advisory lock (transaction level) every count of confirmations with its insert or update
+// holds, so that requests on several nodes never pass a limit together.
+const confirmationsLock = 0x70726f6379 // "procy"
+
+// confirmationsLimited reports whether a limit of l is reached by the confirmations other than tokenHash ("" for
+// all) of email (when not ""), of the identity and from ip. The caller holds confirmationsLock.
+func confirmationsLimited(ctx context.Context, tx *sqlx.Tx, tokenHash, email, issuer, subject, ip string, l oidc.ConfirmationLimits) (bool, error) {
+	var c struct {
+		Email    int `db:"email"`
+		Identity int `db:"identity"`
+		IP       int `db:"ip"`
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oidc_confirmations (token_hash, code_hash, binding_hash, provider, issuer, subject, email,
-		issuer_group, idp_tenant, return_to, ip, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		c.TokenHash, c.CodeHash, c.BindingHash, c.Provider, c.Issuer, c.Subject, c.Email, c.Group, c.TenantID, c.ReturnTo, c.IP, c.CreatedAt,
-		c.ExpiresAt)
+	err := tx.GetContext(ctx, &c, `SELECT
+			(SELECT count(*) FROM oidc_confirmations WHERE $2 <> '' AND email = $2 AND created_at >= $1 AND token_hash <> $6) AS email,
+			(SELECT count(*) FROM oidc_confirmations WHERE issuer = $3 AND subject = $4 AND created_at >= $1 AND token_hash <> $6) AS identity,
+			(SELECT count(*) FROM oidc_confirmations WHERE ip = $5 AND created_at >= $1 AND token_hash <> $6) AS ip`,
+		l.Since, email, issuer, subject, ip, tokenHash)
 	if err != nil {
-		return fmt.Errorf("oidc: save confirmation: %w", err)
+		return false, fmt.Errorf("oidc: confirmations: %w", err)
 	}
-	return nil
+	return email != "" && c.Email >= l.Email || c.Identity >= l.Identity || c.IP >= l.IP, nil
 }
 
-// CountConfirmations implements oidc.Store.
-func (s *Store) CountConfirmations(ctx context.Context, since time.Time, email, issuer, subject, ip string) (oidc.ConfirmationCounts, error) {
-	var c oidc.ConfirmationCounts
-	err := s.db.GetContext(ctx, &c, `SELECT
-			(SELECT count(*) FROM oidc_confirmations WHERE email = $2 AND created_at >= $1) AS email,
-			(SELECT count(*) FROM oidc_confirmations WHERE issuer = $3 AND subject = $4 AND created_at >= $1) AS identity,
-			(SELECT count(*) FROM oidc_confirmations WHERE ip = $5 AND created_at >= $1) AS ip`, since, email, issuer, subject, ip)
+// ReserveConfirmation implements oidc.Store.
+func (s *Store) ReserveConfirmation(ctx context.Context, c oidc.Confirmation, l oidc.ConfirmationLimits) error {
+	return inTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", confirmationsLock); err != nil {
+			return fmt.Errorf("oidc: lock confirmations: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM oidc_confirmations WHERE expires_at < now() - interval '1 day'"); err != nil {
+			return fmt.Errorf("oidc: %w", err)
+		}
+		limited, err := confirmationsLimited(ctx, tx, "", c.Email, c.Issuer, c.Subject, c.IP, l)
+		if err != nil {
+			return err
+		}
+		if limited {
+			return oidc.ErrLimited
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO oidc_confirmations (token_hash, code_hash, binding_hash, provider, issuer, subject, email,
+			issuer_group, idp_tenant, return_to, ip, account, display_name, created_at, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			c.TokenHash, c.CodeHash, c.BindingHash, c.Provider, c.Issuer, c.Subject, c.Email, c.Group, c.TenantID, c.ReturnTo, c.IP,
+			c.Account, c.DisplayName, c.CreatedAt, c.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("oidc: save confirmation: %w", err)
+		}
+		return nil
+	})
+}
+
+// GetConfirmation implements oidc.Store.
+func (s *Store) GetConfirmation(ctx context.Context, tokenHash, bindingHash string, now time.Time) (*oidc.Confirmation, error) {
+	c := &oidc.Confirmation{}
+	err := s.db.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = $1", tokenHash)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 ||
+		c.UsedAt != nil || !c.ExpiresAt.After(now) || c.Attempts >= oidc.ConfirmationAttempts) {
+		return nil, oidc.ErrNotFound
+	}
 	if err != nil {
-		return oidc.ConfirmationCounts{}, fmt.Errorf("oidc: confirmations: %w", err)
+		return nil, fmt.Errorf("oidc: confirmation: %w", err)
 	}
 	return c, nil
 }
@@ -189,8 +236,7 @@ func (s *Store) TryConfirmation(ctx context.Context, tokenHash, bindingHash, cod
 	)
 	err := inTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		c := &oidc.Confirmation{}
-		err := tx.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
-			return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = $1 FOR UPDATE`, tokenHash)
+		err := tx.GetContext(ctx, c, "SELECT "+confirmationColumns+" FROM oidc_confirmations WHERE token_hash = $1 FOR UPDATE", tokenHash)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
 			// another browser: as if there were none, and no attempt counted
 			return oidc.ErrNotFound
@@ -229,17 +275,27 @@ func (s *Store) TryConfirmation(ctx context.Context, tokenHash, bindingHash, cod
 }
 
 // SetConfirmationEmail implements oidc.Store.
-func (s *Store) SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash string, now time.Time) (*oidc.Confirmation, error) {
+func (s *Store) SetConfirmationEmail(ctx context.Context, tokenHash, bindingHash, email, codeHash, ip string, now time.Time,
+	l oidc.ConfirmationLimits) (*oidc.Confirmation, error) {
 	c := &oidc.Confirmation{}
 	err := inTx(ctx, s.db, func(tx *sqlx.Tx) error {
-		err := tx.GetContext(ctx, c, `SELECT token_hash, code_hash, binding_hash, provider, issuer, subject, email, issuer_group, idp_tenant,
-			return_to, ip, attempts, created_at, expires_at, used_at FROM oidc_confirmations WHERE token_hash = $1 AND email = '' AND code_hash = ''
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", confirmationsLock); err != nil {
+			return fmt.Errorf("oidc: lock confirmations: %w", err)
+		}
+		err := tx.GetContext(ctx, c, "SELECT "+confirmationColumns+` FROM oidc_confirmations WHERE token_hash = $1 AND email = '' AND code_hash = ''
 			AND used_at IS NULL AND expires_at > $2 FOR UPDATE`, tokenHash, now)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(c.BindingHash), []byte(bindingHash)) != 1 {
 			return oidc.ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("oidc: confirmation: %w", err)
+		}
+		limited, err := confirmationsLimited(ctx, tx, tokenHash, email, c.Issuer, c.Subject, ip, l)
+		if err != nil {
+			return err
+		}
+		if limited {
+			return oidc.ErrLimited
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE oidc_confirmations SET email = $2, code_hash = $3 WHERE token_hash = $1", tokenHash, email,
 			codeHash); err != nil {

@@ -37,6 +37,7 @@ func twoProviders(t *testing.T, google, microsoft *oidcfake.Server) string {
   client_id = %q
   client_secret_file = %q
   operators = true
+  legacy = true
 [[oidc.providers]]
   id = "microsoft"
   type = "microsoft"
@@ -393,18 +394,20 @@ func TestNodeSignupWithMicrosoft(t *testing.T) {
 // user.
 func (h *nodeFixture) connect(t *testing.T, tok, provider string) {
 	t.Helper()
-	code, out := h.do(t, http.MethodPost, "/me/oidc-connect", tok, map[string]string{"provider": provider})
+	b := oidcfake.NewBrowser(t)
+	code, out := h.browserPostAs(t, b, "/me/oidc-connect", tok, map[string]string{"provider": provider})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	start, err := url.Parse(out["data"].(map[string]any)["url"].(string))
 	require.NoError(t, err)
 	base, err := url.Parse(h.base)
 	require.NoError(t, err)
-	b := oidcfake.NewBrowser(t)
 	cb, err := url.Parse(b.Authorize(t, b.Start(t, base.Scheme+"://"+base.Host+start.RequestURI())))
 	require.NoError(t, err)
 	cb.Host = base.Host
 	_, frag := b.Callback(t, cb.String())
 	require.NotEmpty(t, frag.Get("connect"), frag)
-	code, out = h.do(t, http.MethodPost, "/me/oidc-connect/finish", tok, map[string]string{"code": frag.Get("connect")})
+	code, out = h.browserPostAs(t, b, "/me/oidc-connect/pending", tok, map[string]string{"code": frag.Get("connect")})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	code, out = h.browserPostAs(t, b, "/me/oidc-connect/finish", tok, map[string]string{"code": frag.Get("connect")})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 }

@@ -221,3 +221,43 @@ func TestOIDCProviderDomainAllowed(t *testing.T) {
 	assert.True(t, o.DomainAllowed("a@example.com", ""))
 	assert.False(t, o.DomainAllowed("nodomain", ""))
 }
+
+// The legacy provider (the one sessions and CLI approvals of earlier releases went through) is fixed: the provider
+// of the single-provider form, the one marked legacy, else Google's; never the first of the list by position.
+func TestOIDCLegacyProvider(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(secret, []byte("s3cret\n"), 0600))
+	head := `[oidc]
+enabled = true
+redirect_url = "https://procy.example.com/api/v1/oidc/callback"
+`
+	google := "[[oidc.providers]]\nid = \"google\"\ntype = \"google\"\nclient_id = \"g\"\noperators = true\nclient_secret_file = \"" + secret + "\"\n"
+	microsoft := "[[oidc.providers]]\nid = \"microsoft\"\ntype = \"microsoft\"\nclient_id = \"m\"\noperators = false\nclient_secret_file = \"" + secret + "\"\n"
+	okta := "[[oidc.providers]]\nid = \"okta\"\ntype = \"generic\"\nissuer = \"https://okta.example.com\"\nclient_id = \"o\"\noperators = true\nclient_secret_file = \"" + secret + "\"\n"
+
+	legacyOf := func(toml string) string {
+		t.Helper()
+		c := loadOIDC(t, toml)
+		require.NoError(t, c.parseAndValidateOIDC())
+		p, ok := c.OIDC.LegacyProvider()
+		if !ok {
+			return ""
+		}
+		return p.ID
+	}
+	assert.Equal(t, "google", legacyOf(head+google+microsoft))
+	assert.Equal(t, "google", legacyOf(head+microsoft+google), "not the first: reordering changes nothing")
+	assert.Equal(t, "", legacyOf(head+microsoft+okta), "none: sessions without a provider end")
+	assert.Equal(t, "okta", legacyOf(head+microsoft+okta+"legacy = true\n"))
+	assert.Equal(t, "okta", legacyOf(head+google+microsoft+okta+"legacy = true\n"), "marked wins over Google")
+	assert.Equal(t, "oidc", legacyOf(`[oidc]
+enabled = true
+issuer = "https://idp.example.com"
+client_id = "cid"
+client_secret_file = "`+secret+`"
+redirect_url = "https://procy.example.com/api/v1/oidc/callback"
+`), "the single-provider form")
+
+	c := loadOIDC(t, head+google+"legacy = true\n"+microsoft+"legacy = true\n")
+	assert.ErrorContains(t, c.parseAndValidateOIDC(), "legacy")
+}

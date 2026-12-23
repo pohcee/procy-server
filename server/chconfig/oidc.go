@@ -97,9 +97,12 @@ type OIDCProvider struct {
 	// true; the single-provider form allows them.
 	Operators *bool `mapstructure:"operators"`
 	// Tenant (microsoft only) is the id (a GUID) of the one Microsoft Entra tenant that may sign in: a server of one
-	// company. Its members' emails then match accounts without xms_edov (the server's owner trusts the tenant);
-	// its guests still need xms_edov. The default issuer becomes the tenant's authority.
+	// company. Its members' emails of allowed_domains then count as vouched for without xms_edov (the server's
+	// owner trusts the tenant); a guest's email never does. The default issuer becomes the tenant's authority.
 	Tenant string `mapstructure:"tenant"`
+	// Legacy marks the provider that the single-provider [oidc] of earlier releases was: their sessions and CLI
+	// approvals name no provider and count as this one's. Default: Google's provider. At most one.
+	Legacy bool `mapstructure:"legacy"`
 
 	// ClientSecret is read from ClientSecretFile by the validation.
 	ClientSecret string `mapstructure:"-"`
@@ -187,6 +190,30 @@ func (o OIDCConfig) Provider(id string) (OIDCProvider, bool) {
 	}
 	for _, p := range l {
 		if p.ID == id {
+			return p, true
+		}
+	}
+	return OIDCProvider{}, false
+}
+
+// LegacyProvider returns the provider that sessions, sign-ins and CLI approvals naming none (made by earlier
+// releases, which had one provider) belong to: the provider of the single-provider form, else the one with
+// legacy = true, else the Google provider. Never chosen by position, so that reordering the list changes nothing;
+// false when there is none (those sessions end).
+func (o OIDCConfig) LegacyProvider() (OIDCProvider, bool) {
+	l := o.List()
+	if len(o.Providers) == 0 || o.usesLegacyKeys() {
+		if len(l) == 1 {
+			return l[0], true
+		}
+	}
+	for _, p := range l {
+		if p.Legacy {
+			return p, true
+		}
+	}
+	for _, p := range l {
+		if p.Type == OIDCTypeGoogle {
 			return p, true
 		}
 	}
@@ -356,7 +383,7 @@ func (c *Config) parseAndValidateOIDC() error {
 		p.Operators = &yes
 		o.Providers = []OIDCProvider{p}
 	}
-	ids, issuers := map[string]bool{}, map[string]bool{}
+	ids, issuers, legacies := map[string]bool{}, map[string]bool{}, 0
 	operators := false
 	microsoft := 0
 	for i := range o.Providers {
@@ -407,6 +434,12 @@ func (c *Config) parseAndValidateOIDC() error {
 			return fmt.Errorf("%s: set operators = true or false: whether platform operators may sign in through it", where)
 		}
 		operators = operators || *p.Operators
+		if p.Legacy {
+			legacies++
+		}
+	}
+	if legacies > 1 {
+		return errors.New("[[oidc.providers]]: legacy = true is for one provider only (the one of earlier releases' single-provider [oidc])")
 	}
 	if !operators {
 		return errors.New("[[oidc.providers]]: no provider has operators = true, so platform operators could never sign in")

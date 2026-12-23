@@ -52,7 +52,7 @@ func TestProviderExchange(t *testing.T) {
 	id, err := p.Exchange(context.Background(), code, verifier, "nonce-1")
 	require.NoError(t, err)
 	assert.Equal(t, oidc.Identity{Issuer: fake.URL, Subject: "sub-1", Email: "Alice@Example.com", EmailVerified: true,
-		HostedDomain: "example.com", Linkable: true, Provider: "oidc", Group: fake.URL}, *id)
+		HostedDomain: "example.com", Linkable: true, Provider: "oidc", Group: fake.URL, Account: "Alice@Example.com"}, *id)
 
 	// a code is redeemed once
 	_, err = p.Exchange(context.Background(), code, verifier, "nonce-1")

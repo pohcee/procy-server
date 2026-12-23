@@ -32,3 +32,12 @@ func TestNormalizeEmail(t *testing.T) {
 		assert.False(t, ok, "%q", in)
 	}
 }
+
+// The limits count an IPv6 client by its /64.
+func TestConfirmationIP(t *testing.T) {
+	assert.Equal(t, "192.0.2.7", oidc.ConfirmationIP("192.0.2.7"))
+	assert.Equal(t, "192.0.2.7", oidc.ConfirmationIP("::ffff:192.0.2.7"))
+	assert.Equal(t, "2001:db8:1:2::/64", oidc.ConfirmationIP("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+	assert.Equal(t, oidc.ConfirmationIP("2001:db8:1:2::1"), oidc.ConfirmationIP("2001:db8:1:2:ffff::9"))
+	assert.Equal(t, "not-an-ip", oidc.ConfirmationIP("not-an-ip"))
+}

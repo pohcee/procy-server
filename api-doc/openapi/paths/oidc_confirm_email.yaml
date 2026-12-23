@@ -6,7 +6,8 @@ post:
     Public; with `[oidc]` and `[smtp]` enabled only. After `GET /oidc/callback` redirected with `#confirm=<token>&needs_email=1`
     (a Microsoft account without an `email` claim), the person types an address; it is never trusted before the
     emailed code is entered with `POST /oidc/confirm`. Allowed once per confirmation, in the same browser. The
-    provider's `allowed_domains` and the rate limits of `POST /oidc/confirm` apply.
+    provider's `allowed_domains` and the rate limits of `POST /oidc/confirm` apply (the address, the identity and this
+    request's IP address, in one step with the new code).
   operationId: OIDCConfirmEmailPost
   security: []
   requestBody:

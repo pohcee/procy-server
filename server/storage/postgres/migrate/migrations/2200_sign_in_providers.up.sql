@@ -30,10 +30,12 @@ ALTER TABLE signups ADD COLUMN email_confirmed boolean NOT NULL DEFAULT false;
 -- has no identity of another group ('other_provider', naming the login: the person connects the provider from a
 -- session), and never one with another identity of the same issuer or group ('mismatch'). Without p_pin, an
 -- identity the email would link is only reported ('linkable'), so the caller can check the sign-in policy before
--- anything is pinned. A pinned identity confirms the account's email only when p_linkable. The four-argument form
--- stays for nodes of the previous release.
+-- anything is pinned. A pinned identity confirms the account's email only when p_linkable. Only identities of the
+-- groups of p_groups (the providers configured now; NULL: all) count as another provider: an account whose
+-- identities are all of providers no longer configured is linked by the email only when p_confirmed (an emailed
+-- code confirmed the address), else 'confirm'. The four-argument form stays for nodes of the previous release.
 CREATE FUNCTION rport_oidc_resolve(p_issuer text, p_subject text, p_email text, p_linkable boolean, p_group text,
-    p_pin boolean, OUT login text, OUT outcome text)
+    p_pin boolean, p_groups text[], p_confirmed boolean, OUT login text, OUT outcome text)
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     n integer;
@@ -88,8 +90,13 @@ BEGIN
         outcome := 'mismatch';
         RETURN;
     END IF;
-    IF EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login) THEN
+    IF EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login
+            AND (p_groups IS NULL OR coalesce(nullif(i.issuer_group, ''), i.issuer) = ANY (p_groups))) THEN
         outcome := 'other_provider';
+        RETURN;
+    END IF;
+    IF NOT coalesce(p_confirmed, false) AND EXISTS (SELECT 1 FROM account_identities i WHERE i.username = login) THEN
+        outcome := 'confirm';
         RETURN;
     END IF;
     IF NOT p_pin THEN
@@ -146,7 +153,7 @@ BEGIN
 END
 $$;
 
-REVOKE EXECUTE ON FUNCTION rport_oidc_resolve(text, text, text, boolean, text, boolean) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_oidc_resolve(text, text, text, boolean, text, boolean, text[], boolean) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_oidc_link(text, text, text, text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_oidc_unlink_group(text, text) FROM PUBLIC;
 
@@ -164,13 +171,17 @@ ALTER TABLE oidc_tickets ADD COLUMN id_subject text NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_email text NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_group text NOT NULL DEFAULT '';
 ALTER TABLE oidc_tickets ADD COLUMN id_tenant text NOT NULL DEFAULT '';
+ALTER TABLE oidc_tickets ADD COLUMN id_account text NOT NULL DEFAULT '';
+ALTER TABLE oidc_tickets ADD COLUMN id_name text NOT NULL DEFAULT '';
 
 -- oidc_confirmations: an address a provider didn't vouch for (or a work address the person typed because the
 -- provider sent none), confirmed by a code mailed to it before it links or signs up an account. By the SHA-256 of
 -- the token the web UI holds; the code is kept as a hash with the token. Like oidc_logins it comes before any
 -- organization (the sign-in has none yet): not tenant data, no row-level security; the application role reads and
 -- writes it, the device role can't. idp_tenant is the provider's tenant (Microsoft's tid), not an organization.
--- Kept a day after it expires, for the rate limits.
+-- Kept a day after it expires, for the rate limits (ip: an IPv6 address by its /64; a count and its insert run
+-- under a transaction-level advisory lock, so parallel requests on several nodes never pass a limit). account and
+-- display_name: the provider account's sign-in name and name, shown on the code page and in the email.
 CREATE TABLE oidc_confirmations (
     token_hash   text        PRIMARY KEY,
     code_hash    text        NOT NULL,
@@ -183,6 +194,8 @@ CREATE TABLE oidc_confirmations (
     idp_tenant   text        NOT NULL DEFAULT '',
     return_to    text        NOT NULL DEFAULT '',
     ip           text        NOT NULL DEFAULT '',
+    account      text        NOT NULL DEFAULT '',
+    display_name text        NOT NULL DEFAULT '',
     attempts     integer     NOT NULL DEFAULT 0,
     created_at   timestamptz NOT NULL,
     expires_at   timestamptz NOT NULL,

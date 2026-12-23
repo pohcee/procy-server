@@ -107,3 +107,14 @@ func TestLaterFormIsRefusedByEarlierServers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "HS256", parsed.JwtToken.Method.Alg(), "everything else as before")
 }
+
+// The later form keeps the Web claim.
+func TestLaterFormKeepsWeb(t *testing.T) {
+	store := &memSessions{}
+	token, err := CreateAuthToken(WithWeb(WithLaterForm(defaultCtx())), store, testSecret, time.Hour, "alice", nil, "test", "127.0.0.1")
+	require.NoError(t, err)
+	parsed, err := ParseToken(token, testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "HS384", parsed.JwtToken.Method.Alg())
+	assert.True(t, parsed.AppClaims.Web)
+}

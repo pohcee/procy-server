@@ -38,7 +38,7 @@ func TestResolveVerifiesEmailAndUnpinsOnRename(t *testing.T) {
 	s := pgoidc.New(d.App)
 	addUser(t, d, tenantA, "erin@example.com")
 
-	r, err := s.Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "erin", Email: "ERIN@example.com", EmailVerified: true, Linkable: true}, true)
+	r, err := s.Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "erin", Email: "ERIN@example.com", EmailVerified: true, Linkable: true}, true, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "erin@example.com", r.Username)
 	var verified bool
@@ -61,7 +61,7 @@ func TestAmbiguousEmail(t *testing.T) {
 	ctx := tenant.WithID(context.Background(), tenantA)
 	addUser(t, d, tenantA, "Frank@example.com")
 	addUser(t, d, tenantA, "frank@example.com")
-	_, err := pgoidc.New(d.App).Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "f", Email: "frank@example.com", EmailVerified: true, Linkable: true}, true)
+	_, err := pgoidc.New(d.App).Resolve(ctx, oidc.Identity{Issuer: "i", Subject: "f", Email: "frank@example.com", EmailVerified: true, Linkable: true}, true, nil)
 	assert.ErrorIs(t, err, oidc.ErrAmbiguous)
 }
 
@@ -110,7 +110,7 @@ func TestConfirmationsAndLinkAreOutOfDeviceReach(t *testing.T) {
 	assert.Error(t, err)
 	_, err = d.Device.Exec("SELECT rport_oidc_link('hal@example.com', 'i', 's', 'e', 'g')")
 	assert.Error(t, err)
-	_, err = d.Device.Exec("SELECT * FROM rport_oidc_resolve('i', 's', 'hal@example.com', true, 'g', true)")
+	_, err = d.Device.Exec("SELECT * FROM rport_oidc_resolve('i', 's', 'hal@example.com', true, 'g', true, NULL, false)")
 	assert.Error(t, err)
 	// the application role links through the function only
 	_, err = d.App.Exec("SELECT count(*) FROM oidc_confirmations")

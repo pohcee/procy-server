@@ -376,10 +376,10 @@ func (al *APIListener) handleCLILoginToken(w http.ResponseWriter, req *http.Requ
 }
 
 // cliProvider is the provider of a CLI sign-in approved by an OIDC session: "" (approved by an earlier release) is
-// the first provider.
+// the legacy provider ("" when there is none: such a sign-in is refused).
 func (al *APIListener) cliProvider(id string) string {
 	if id == "" && al.oidcLogin != nil {
-		return al.oidcLogin.firstID()
+		return al.oidcLogin.legacyID()
 	}
 	return id
 }

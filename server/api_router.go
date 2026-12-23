@@ -234,6 +234,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-connect", al.handlePostMeOIDCConnect).Methods(http.MethodPost)
+		secureAPI.HandleFunc("/me/oidc-connect/pending", al.handlePostMeOIDCConnectPending).Methods(http.MethodPost)
 		secureAPI.HandleFunc("/me/oidc-connect/finish", al.handlePostMeOIDCConnectFinish).Methods(http.MethodPost)
 	}
 	if al.signInPolicies != nil {
@@ -319,6 +320,7 @@ func (al *APIListener) initRouter() {
 		// confirming an address the provider doesn't vouch for (api_handler_oidc_confirm.go)
 		api.HandleFunc(oidcRoutePrefix+"/confirm", al.handleOIDCConfirm).Methods(http.MethodPost)
 		api.HandleFunc(oidcRoutePrefix+"/confirm/email", al.handleOIDCConfirmEmail).Methods(http.MethodPost)
+		api.HandleFunc(oidcRoutePrefix+"/confirm/info", al.handleOIDCConfirmInfo).Methods(http.MethodPost)
 	}
 	if al.cliLogin != nil {
 		api.HandleFunc(cliLoginRoute, al.handleCLILoginStart).Methods(http.MethodPost)
@@ -417,7 +419,9 @@ func (al *APIListener) initRouter() {
 		r.Use(func(next http.Handler) http.Handler { return requestlog.WrapWith(next, *al.requestLogOptions) })
 	}
 	if al.accessLogFile != nil {
-		r.Use(func(next http.Handler) http.Handler { return handlers.CombinedLoggingHandler(al.accessLogFile, next) })
+		r.Use(func(next http.Handler) http.Handler {
+			return redactForAccessLog(handlers.CombinedLoggingHandler(al.accessLogFile, next))
+		})
 	}
 
 	if len(al.config.API.CORS) > 0 {

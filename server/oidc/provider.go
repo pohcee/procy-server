@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -189,6 +190,23 @@ type idClaims struct {
 	Acct json.RawMessage `json:"acct"`
 	// IDP is who authenticated the user when not the issuer (guests); absent or the issuer for members.
 	IDP string `json:"idp"`
+	// PreferredUsername and Name are shown to say which account asks; never used to decide anything.
+	PreferredUsername string `json:"preferred_username"`
+	Name              string `json:"name"`
+}
+
+// shownText makes s fit to be shown: control and formatting characters out, at most 200 characters.
+func shownText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return strings.TrimSpace(s)
 }
 
 // member reports whether the claims show a member (not a guest) of the token's tenant: acct is 0, and idp, if
@@ -242,6 +260,11 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (
 		HostedDomain:  c.HostedDomain,
 		Provider:      p.cfg.ID,
 		Group:         p.cfg.IssuerGroup(),
+		Account:       shownText(c.PreferredUsername),
+		DisplayName:   shownText(c.Name),
+	}
+	if id.Account == "" {
+		id.Account = shownText(id.Email)
 	}
 	switch p.cfg.Type {
 	case chconfig.OIDCTypeMicrosoft:
