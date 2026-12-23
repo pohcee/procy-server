@@ -1,6 +1,7 @@
 package clients
 
 import (
+	"context"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // guardOn refuses the clients named in ids, as accessrequests.PortGuard refuses devices that need approval.
@@ -109,4 +111,21 @@ func TestPortGuardRefusalNotRetried(t *testing.T) {
 	n := calls.Load()
 	time.Sleep(100 * time.Millisecond)
 	assert.Equal(t, n, calls.Load())
+}
+
+// Each device that connects is told to the connect noter, in its organization, as it reported itself.
+func TestConnectNoter(t *testing.T) {
+	env := newPortsEnv(t, publicports.Open, 1)
+	noted := make(chan string, 1)
+	env.s.SetConnectNoter(func(ctx context.Context, c *clientdata.Client) {
+		tid, _ := tenant.FromContext(ctx)
+		noted <- string(tid) + "/" + c.GetID() + "/" + c.GetName()
+	})
+	startOwn(t, env, "c1", "0.9.14", nil)
+	select {
+	case got := <-noted:
+		assert.Equal(t, string(portsOrg)+"/c1/c1", got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("not told")
+	}
 }

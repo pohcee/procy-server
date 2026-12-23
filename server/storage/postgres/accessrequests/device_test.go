@@ -51,3 +51,57 @@ func TestDevicePolicies(t *testing.T) {
 	assert.True(t, ungranted)
 	assert.NoError(t, postgres.CheckDeviceRole(context.Background(), d.Device), "not required")
 }
+
+// A device process records, through device_access_gating, which groups that need approval a device matches; it may add
+// memberships, of its tenant's policies only, and never end one. The API process sees them.
+func TestDeviceGating(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
+	s := New(d.App)
+	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
+	for _, ctx := range []context.Context{a, b} {
+		_, err := s.SetPolicy(ctx, ar.Policy{GroupID: "site", MaxMinutes: 60, UpdatedBy: "admin"})
+		require.NoError(t, err)
+	}
+	dev := &DevicePolicies{DB: d.Device}
+
+	g, err := dev.DeviceGating(a, "c1", []string{"site", "office"})
+	require.NoError(t, err)
+	assert.Equal(t, []ar.Policy{{GroupID: "site"}}, g.Policies)
+	assert.Equal(t, map[string][]string{"c1": {"site"}}, g.Held, "office has no policy")
+
+	// what it reports later matches no group: still held, on any node
+	g, err = dev.DeviceGating(a, "c1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"site"}, g.Held["c1"])
+	api, err := s.Gating(a, []string{"c1"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"site"}, api.Held["c1"])
+	members, err := s.Members(b)
+	require.NoError(t, err)
+	assert.Empty(t, members, "not in another tenant")
+
+	// the device role reads and writes no table itself
+	_, err = d.Device.Exec("DELETE FROM access_request_members")
+	assert.Error(t, err)
+	_, err = d.Device.Exec("INSERT INTO access_request_members (tenant_id, group_id, client_id) VALUES ('x', 'site', 'c2')")
+	assert.Error(t, err)
+
+	// a released device that reports a match again is a member again
+	found, err := s.DeleteMember(a, "c1", "site")
+	require.NoError(t, err)
+	assert.True(t, found)
+	g, err = dev.DeviceGating(a, "c1", nil)
+	require.NoError(t, err)
+	assert.Empty(t, g.Held["c1"])
+
+	// before the grant: no memberships recorded, the policies still read
+	_, err = d.Owner.Exec("REVOKE EXECUTE ON FUNCTION device_access_gating(text, text, text[]) FROM " + pgtest.DeviceRole)
+	require.NoError(t, err)
+	g, err = dev.DeviceGating(a, "c3", []string{"site"})
+	require.NoError(t, err)
+	assert.Equal(t, []ar.Policy{{GroupID: "site"}}, g.Policies)
+	assert.Empty(t, g.Held)
+	ungranted, err := s.DevicesUngranted(context.Background())
+	require.NoError(t, err)
+	assert.True(t, ungranted)
+}
