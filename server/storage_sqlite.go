@@ -546,7 +546,7 @@ func (s *sqliteStorage) openRecordings(f sqliteFile, r *Repositories, open func(
 // recordingsNeverUsed is true if the recordings.db at path is empty, or a database that never got its settings table:
 // its creation failed before any organization could choose a mode. One that can't be read is not.
 func recordingsNeverUsed(path string) bool {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec // G703: the recordings.db in the data directory of the config
 	if err != nil {
 		return false
 	}
