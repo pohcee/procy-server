@@ -19,7 +19,9 @@ type Terminal struct {
 	Recorded bool
 }
 
-func (s *session) terminal() bool { return s.info.Kind == KindSSH && s.drive == nil && s.desktop == nil }
+func (s *session) terminal() bool {
+	return s.info.Kind == KindSSH && s.drive == nil && s.desktop == nil
+}
 
 // Terminals returns the open terminal sessions of an organization on this server, oldest first; of all organizations
 // for "".
