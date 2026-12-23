@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // MaxPerClient is the most doors per entry client the stores under test must allow (the default of [doors]).
@@ -24,6 +25,11 @@ const MaxPerClient = 50
 type Repos struct {
 	Clients clients.ClientStore
 	Doors   doors.Store
+	// DeleteClients deletes the devices ids of the tenant of ctx in one statement, as the purge of devices offline
+	// too long does (clients.ClientStore DeleteObsolete).
+	DeleteClients func(ctx context.Context, ids []string) error
+	// DeleteTenant deletes an organization and everything of it at once, as its deletion does.
+	DeleteTenant func(tid tenant.ID) error
 }
 
 var t0 = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
@@ -345,5 +351,84 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		g2 := NewDoor("group 2", "c1", "c2", 3001)
 		g2.EntryClientIDs = []string{"c1", "c5"}
 		assert.ErrorIs(t, s.Insert(a, g2), doors.ErrTooMany)
+	})
+
+	// several devices deleted in one statement: each row's promotion must see the rows deleted before it (#41 H-1)
+	t.Run("several devices deleted at once", func(t *testing.T) {
+		for _, tc := range []struct {
+			name             string
+			entries, exits   []string
+			deleted          []string
+			wantEntry, wantX []string // nil: the door is gone
+		}{
+			{"both entries", []string{"c1", "c2"}, []string{"c3", "c4"}, []string{"c1", "c2"}, nil, nil},
+			{"both entries, the other way", []string{"c2", "c1"}, []string{"c3", "c4"}, []string{"c1", "c2"}, nil, nil},
+			{"both exits", []string{"c1", "c2"}, []string{"c4", "c3"}, []string{"c3", "c4"}, nil, nil},
+			{"each first", []string{"c1", "c2"}, []string{"c3", "c4"}, []string{"c1", "c3"}, []string{"c2"}, []string{"c4"}},
+			{"each first, ordered back", []string{"c4", "c3"}, []string{"c2", "c1"}, []string{"c4", "c2"}, []string{"c3"}, []string{"c1"}},
+			{"each second", []string{"c1", "c2"}, []string{"c3", "c4"}, []string{"c2", "c4"}, []string{"c1"}, []string{"c3"}},
+			{"first entry and both exits", []string{"c1", "c2"}, []string{"c3", "c4"}, []string{"c4", "c1", "c3"}, nil, nil},
+			{"three entries, two go", []string{"c1", "c2", "c5"}, []string{"c3", "c4"}, []string{"c2", "c1"}, []string{"c5"}, []string{"c3", "c4"}},
+			{"an unrelated device", []string{"c1", "c2"}, []string{"c3", "c4"}, []string{"c5"}, []string{"c1", "c2"}, []string{"c3", "c4"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := setup(t)
+				if r.DeleteClients == nil {
+					t.Skip("the store under test can't delete several devices at once")
+				}
+				d := NewDoor("group", tc.entries[0], tc.exits[0], 104)
+				d.EntryClientIDs, d.ExitClientIDs = tc.entries, tc.exits
+				require.NoError(t, r.Doors.Insert(a, d))
+				other := NewDoor("group", tc.entries[0], tc.exits[0], 104) // the same in the other organization
+				other.EntryClientIDs, other.ExitClientIDs = tc.entries, tc.exits
+				require.NoError(t, r.Doors.Insert(b, other))
+
+				require.NoError(t, r.DeleteClients(a, tc.deleted))
+				got, err := r.Doors.Get(a, d.ID)
+				require.NoError(t, err)
+				if tc.wantEntry == nil {
+					assert.Nil(t, got, "the door went with its last entry or exit")
+				} else {
+					require.NotNil(t, got)
+					assert.Equal(t, tc.wantEntry, got.EntryClientIDs)
+					assert.Equal(t, tc.wantX, got.ExitClientIDs)
+					assert.Equal(t, tc.wantEntry[0], got.EntryClientID)
+					assert.Equal(t, tc.wantX[0], got.ExitClientID)
+				}
+				kept, err := r.Doors.Get(b, other.ID)
+				require.NoError(t, err)
+				require.NotNil(t, kept, "the other organization's door")
+				assert.Equal(t, tc.entries, kept.EntryClientIDs)
+				assert.Equal(t, tc.exits, kept.ExitClientIDs)
+			})
+		}
+	})
+
+	// an organization deleted with doors of two entries and two exits, in several orders (#41 H-1)
+	t.Run("organization deleted", func(t *testing.T) {
+		for _, order := range [][2][]string{
+			{{"c1", "c2"}, {"c3", "c4"}},
+			{{"c4", "c3"}, {"c2", "c1"}},
+			{{"c2", "c4"}, {"c1", "c3"}},
+		} {
+			t.Run(fmt.Sprint(order), func(t *testing.T) {
+				r := setup(t)
+				if r.DeleteTenant == nil {
+					t.Skip("the store under test can't delete an organization")
+				}
+				for _, ctx := range []context.Context{a, b} {
+					d := NewDoor("group", order[0][0], order[1][0], 104)
+					d.EntryClientIDs, d.ExitClientIDs = order[0], order[1]
+					require.NoError(t, r.Doors.Insert(ctx, d))
+					d2 := NewDoor("reversed", order[1][1], order[0][1], 105)
+					d2.EntryClientIDs, d2.ExitClientIDs = []string{order[1][1], order[1][0]}, []string{order[0][1], order[0][0]}
+					require.NoError(t, r.Doors.Insert(ctx, d2))
+				}
+				require.NoError(t, r.DeleteTenant(repotest.TenantA))
+				list, err := r.Doors.List(b)
+				require.NoError(t, err)
+				assert.Equal(t, []string{"group", "reversed"}, ids(t, list), "the other organization keeps its doors")
+			})
+		}
 	})
 }

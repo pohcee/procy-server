@@ -26,7 +26,24 @@ func TestMain(m *testing.M) { pgtest.Main(m) }
 func TestStore(t *testing.T) {
 	storetest.Contract(t, func(t *testing.T) storetest.Repos {
 		d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
-		return storetest.Repos{Clients: pgclients.New(d.App, nil), Doors: NewStore(d.App, storetest.MaxPerClient)}
+		return storetest.Repos{Clients: pgclients.New(d.App, nil), Doors: NewStore(d.App, storetest.MaxPerClient),
+			// as DeleteObsolete: one statement of the application role, in the tenant's transaction
+			DeleteClients: func(ctx context.Context, ids []string) error {
+				tid, err := postgres.TenantOf(ctx)
+				if err != nil {
+					return err
+				}
+				return postgres.InTenantID(ctx, d.App, tid, func(tx *sqlx.Tx) error {
+					_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = ANY($2)", string(tid), ids)
+					return err
+				})
+			},
+			// as rport_signup_delete_tenant: everything of the tenant cascades from its row
+			DeleteTenant: func(tid tenant.ID) error {
+				_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = $1", string(tid))
+				return err
+			},
+		}
 	})
 }
 
