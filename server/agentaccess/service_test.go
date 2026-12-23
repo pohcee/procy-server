@@ -394,13 +394,12 @@ func (f *fixture) script(ctx context.Context, name, approval string, params []aa
 	return t
 }
 
-func (f *fixture) httpTool(ctx context.Context, name string, spec aa.HTTPSpec, agents ...string) *aa.Tool {
+func (f *fixture) httpTool(ctx context.Context, name string, spec aa.HTTPSpec, agents ...string) {
 	f.t.Helper()
 	t := &aa.Tool{ID: "t-" + name, Name: name, Kind: aa.KindHTTP, Enabled: true, ClientIDs: []string{"lin1"},
 		AgentIDs: agents, HTTP: &spec}
 	require.NoError(f.t, t.Validate())
 	require.NoError(f.t, f.store.CreateTool(ctx, t))
-	return t
 }
 
 func args(kv ...any) map[string]json.RawMessage {

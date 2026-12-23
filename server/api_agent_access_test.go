@@ -213,7 +213,7 @@ func TestAgentRequestDetailsAndToolEdits(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, f.do(t, "vendor", http.MethodGet, "/agent-access/requests/"+id, "").Code, "only who may see the request")
 	assert.Equal(t, http.StatusNotFound, f.do(t, "root", http.MethodGet, "/agent-access/requests/nope", "").Code)
 
-	// the tool changes: the request for its call is cancelled
+	// the tool changes: the request for its call ends
 	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodPut, "/agent-access/tools/"+tl.ID, `{"name":"api","kind":"http","client_ids":["c2"],`+
 		`"agent_ids":`+mustJSON(tl.AgentIDs)+`,"http":{"port":8080,"methods":["GET","POST"],"path_prefixes":["/api/v2/"]}}`).Code)
 	var view accessrequests.View

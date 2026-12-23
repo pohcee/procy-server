@@ -145,7 +145,7 @@ func TestEditingOrDeletingAToolEndsItsCallRequests(t *testing.T) {
 	require.NoError(t, f.svc.EndToolRequests(f.a, tl.ID))
 	got := f.approval.get(approved)
 	assert.False(t, got.Running(time.Now()), "the approved call's approval ended")
-	assert.Equal(t, ar.StateCancelled, f.approval.get(pending).State, "the pending one is cancelled")
+	assert.Equal(t, ar.StateCancelled, f.approval.get(pending).State, "the pending one ends too")
 	assert.Equal(t, ar.StatePending, f.approval.get(window).State, "a window isn't the tool's")
 }
 
@@ -275,7 +275,7 @@ func TestACallInFlightLeavesNoRequest(t *testing.T) {
 	assert.NotEqual(t, "waiting_for_approval", res.Structured["status"], res.Text)
 	require.Equal(t, 1, f.approval.askedCount())
 	for id := range f.approval.requests {
-		assert.NotEqual(t, ar.StatePending, f.approval.get(id).State, "the request filed meanwhile is cancelled")
+		assert.NotEqual(t, ar.StatePending, f.approval.get(id).State, "the request filed meanwhile ends")
 	}
 }
 
@@ -430,6 +430,7 @@ func TestVaultValueRedactedWhateverThePrefix(t *testing.T) {
 	const secret = "vault-Secret-0123456789"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimPrefix(r.Header.Get("X-Key"), "key=")
+		//nolint:gosec // G705: a test service that echoes on purpose
 		_, _ = w.Write([]byte("got " + strings.ToUpper(v) + " and " + v))
 	}))
 	defer srv.Close()

@@ -833,7 +833,7 @@ func (s *Service) ask(ctx context.Context, p *Principal, pc *prepared, meta Call
 	undo := func(why string) {
 		bg := context.WithoutCancel(ctx)
 		if err := s.o.Approvals.EndForAgent(bg, requester, req.ID); err != nil {
-			s.o.Log.Errorf("cancelling access request %s: %v", req.ID, err)
+			s.o.Log.Errorf("ending access request %s: %v", req.ID, err)
 		}
 		_ = s.o.Store.FinishCall(bg, c.ID, CallRefused, Outcome{Error: why}, "")
 	}
