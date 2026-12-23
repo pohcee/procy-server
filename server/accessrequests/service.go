@@ -88,6 +88,26 @@ type Manager struct {
 
 	goneMu sync.Mutex
 	gone   map[tenant.ID]map[string]time.Time // EndGone: devices seen gone, since when
+
+	policyMu      sync.Mutex
+	policyChanged []func(tenant.ID)
+}
+
+// OnPolicyChange has f told of each change of an organization's policies made through this manager.
+func (s *Manager) OnPolicyChange(f func(tenant.ID)) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	s.policyChanged = append(s.policyChanged, f)
+}
+
+func (s *Manager) changedPolicy(ctx context.Context) {
+	tid, _ := tenant.FromContext(ctx)
+	s.policyMu.Lock()
+	fs := slices.Clone(s.policyChanged)
+	s.policyMu.Unlock()
+	for _, f := range fs {
+		f(tid)
+	}
 }
 
 var _ clients.AccessGate = (*Manager)(nil)
@@ -128,12 +148,16 @@ func (s *Manager) SetPolicy(ctx context.Context, p Policy) (Policy, error) {
 	if err := p.Validate(); err != nil {
 		return Policy{}, badRequest(capitalize(err.Error()) + ".")
 	}
-	return s.o.Store.SetPolicy(ctx, p)
+	out, err := s.o.Store.SetPolicy(ctx, p)
+	s.changedPolicy(ctx)
+	return out, err
 }
 
 // DeletePolicy turns the setting off for a client group, and reports whether it was on.
 func (s *Manager) DeletePolicy(ctx context.Context, groupID string) (bool, error) {
-	return s.o.Store.DeletePolicy(ctx, groupID)
+	was, err := s.o.Store.DeletePolicy(ctx, groupID)
+	s.changedPolicy(ctx)
+	return was, err
 }
 
 // Actor is the person who does something, as the API knows them.

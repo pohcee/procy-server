@@ -54,7 +54,7 @@ type PortGuard func(client *clientdata.Client) error
 func (s *ClientServiceProvider) SetPortGuard(g PortGuard) { s.portGuard = g }
 
 // SetConnectNoter sets what is told of each device that connected, in the organization of ctx, after it was saved;
-// nil: nothing. It runs on its own goroutine.
+// nil: nothing. It must return at once (accessrequests.Noter queues): it is called on the connect's path.
 func (s *ClientServiceProvider) SetConnectNoter(n func(ctx context.Context, client *clientdata.Client)) {
 	s.connectNoter = n
 }

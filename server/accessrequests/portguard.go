@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/cgroups"
@@ -54,17 +55,46 @@ func (g *PortGuard) Note(client *clientdata.Client) { g.NoteIn(contextOf(client)
 
 // NoteIn is Note in the organization of ctx. A device in no client group costs one read of the groups.
 func (g *PortGuard) NoteIn(ctx context.Context, client *clientdata.Client) {
+	g.noteConnect(ctx, []*clientdata.Client{client}, true)
+}
+
+// noteConnect records the memberships of a device in the groups that need approval any of states (what it reported
+// at its connects, oldest first) matches. With some (the organization is known to have a policy), a device in no
+// client group costs one read of the groups; without, the policies are read for it too. It returns whether the
+// organization has a policy, and whether that was read now.
+func (g *PortGuard) noteConnect(ctx context.Context, states []*clientdata.Client, some bool) (bool, bool) {
+	client := states[len(states)-1]
 	groups, err := g.Groups.GetAll(ctx)
-	if err == nil {
-		match := matching(client, groups)
-		if len(match) == 0 {
-			return // nothing to record
-		}
-		_, err = g.Reader.Read(ctx, []string{client.GetID()}, func() (Gating, error) {
-			return g.Source.DeviceGating(ctx, client.GetID(), match)
-		})
+	if err != nil {
+		g.logNote(client, err)
+		return false, false
 	}
-	if err != nil && g.Reader.Log != nil {
+	var match []string
+	for _, st := range states {
+		for _, id := range matching(st, groups) {
+			if !slices.Contains(match, id) {
+				match = append(match, id)
+			}
+		}
+	}
+	if len(match) == 0 && some {
+		return true, false // nothing to record
+	}
+	var fresh bool
+	gating, err := g.Reader.Read(ctx, []string{client.GetID()}, func() (Gating, error) {
+		gt, err := g.Source.DeviceGating(ctx, client.GetID(), match)
+		fresh = err == nil
+		return gt, err
+	})
+	if err != nil {
+		g.logNote(client, err)
+		return false, false
+	}
+	return len(gating.Policies) > 0, fresh
+}
+
+func (g *PortGuard) logNote(client *clientdata.Client, err error) {
+	if g.Reader.Log != nil {
 		g.Reader.Log.Errorf("access requests: recording the groups of %s: %v", client.GetID(), err)
 	}
 }

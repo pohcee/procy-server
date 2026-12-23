@@ -41,8 +41,18 @@ for a device that is deleted and comes back with the same client ID. The server 
 connects, before it opens a public port and every minute, so a device that enters a group and leaves it again between two
 of those checks is held too.
 
-Every minute the server looks for devices that no longer match a group they're held in. It records each one once in the
-audit log (`client.access_request` `hold`) and emails the administrators once about it. Administrators see such devices in
+The device's credential (its client authentication ID) holds too. Someone with root on a held device could start the
+client under a new client ID with the same credentials, as a device that matches nothing. A client ID that signs in with
+the credential of a device held in a group, first seen after that device became a member, is held in the group as well,
+from its first check, and can be released like the others. This only works when each device has a credential of its own:
+when a credential was already used by other devices that aren't held, Procy can't tell the devices apart and doesn't hold
+every new device of that credential. Give each device in a group that needs approval its own credential (see
+[client authentication](/docs/self-hosting/client-authentication/)); the client group editor reminds you when you turn
+approval on.
+
+Every minute the server looks for devices that no longer match a group they're held in, or that are held by a credential.
+It records each one in the audit log (`client.access_request` `hold`, at most 10 entries a day per device and group, for a
+device that keeps flipping) and emails the administrators about it, at most once a day per device and group. Administrators see such devices in
 the client group editor and on the device page ("no longer matches the group, still needs approval"), with **Release**:
 after that the device needs approval under the group only while it matches it. Releasing is recorded as `release`. A
 device that matches the group again needs no release.
@@ -57,8 +67,8 @@ change by the device:
 - **turning the setting off, or deleting the group**: every device leaves it. Turning it on again starts with the devices
   that match then.
 
-Anything else that makes a device stop matching, such as a new name, hostname, address or tags in its own configuration,
-counts as a change by the device.
+Both edits record the devices they release in the audit log as `release`. Anything else that makes a device stop
+matching, such as a new name, hostname, address or tags in its own configuration, counts as a change by the device.
 
 Through Procy itself, someone who isn't an administrator can't change a device's tags or labels so that it leaves a group
 that needs approval: the server refuses the change. The device's ACL, its client authentication, client groups and moving a
@@ -70,7 +80,14 @@ organization: the client group editor warns about that.
 
 On a server with several nodes, update every node, and grant the device role its new right with `rportd migrate
 --grant-device-to` (see [Postgres](/docs/self-hosting/postgres/#upgrades)), before turning the setting on: until then the
-server refuses to save it, because a node that can't read it wouldn't check it.
+server refuses to save it, because a node that can't read it wouldn't check it. The server learns that the last node
+updated within about a minute; nodes of an earlier release neither check approvals nor record what devices match.
+
+Device processes serve the devices of every organization, so the device role's right takes the organization as an
+argument: it reads which client groups of an organization need approval and whether a device is held, and records that
+a device matches such a group. It never reads requests or approvals, ends a membership or releases a device. A device
+process taken over could at most make devices of another organization need approval, until an administrator releases
+them.
 
 ## What needs an approval
 
@@ -84,7 +101,7 @@ each of these:
 - the values kept in the vault for the device (its passwords): a person who isn't an administrator sees, changes or adds
   them only with an approval of the whole device. Values for no device, and those of other devices, are as before. While
   any client group of the organization needs approval, the values kept for a device that no longer exists are for
-  administrators only.
+  administrators only, if the device was held in a group or had a request; those of other devices are as before.
 
 People still see the device in their list and its details, so they can ask for access. Nothing else changes for them: an
 approval only opens what their usual rights and client group access already allow; it never adds rights.
@@ -146,7 +163,8 @@ An approval ends:
 - **when the user is deleted or renamed, or the device is deleted or moved to another organization**: their requests are
   cancelled and approvals ended, so that a new user of the same name, or a device with the same ID, starts with none. The
   server also checks every minute for requests and approvals of devices that no longer exist, for example deleted while
-  a node was down, and ends them.
+  a node was down, and ends them: only when the database says the device doesn't exist, on two checks at least a minute
+  apart. A check that fails ends nothing.
 
 If the server can't check an approval at its end time (the database doesn't answer), the session or connection ends: it
 isn't kept open on a check that can't tell.
@@ -161,6 +179,11 @@ Each check reads the group settings of the organization. If the database doesn't
 - with none read yet, a device in no client group can't need approval and is allowed; for a device in a group, the check
   fails as any failed check does: sessions retry it, a request is answered `503` (`access_request_unknown`), and a public
   tunnel the device's own configuration asks for is skipped and tried again every 30 seconds.
+
+A node that has read nothing yet doesn't know the devices held in a group they no longer match either: while its
+database doesn't answer, such a device, in no client group now, is allowed there. A node reads the settings at its first
+check, so this is only a node that started while its database was away, and then only for a person who could still sign
+in to it.
 
 Every minute the server also checks again what it checked when the setting was turned on (every node on this release, the
 device role granted), and logs a loud error for each organization with the setting on while it isn't so.

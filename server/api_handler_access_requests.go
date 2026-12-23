@@ -529,6 +529,7 @@ type heldDevice struct {
 	ClientName string     `json:"client_name"` // "": the device no longer exists
 	Since      time.Time  `json:"since"`
 	LeftAt     *time.Time `json:"left_at"`
+	ViaAuth    bool       `json:"via_auth"` // held by the credential of a device held in the group
 }
 
 func (al *APIListener) handleGetAccessHeld(w http.ResponseWriter, req *http.Request) {
@@ -545,7 +546,7 @@ func (al *APIListener) handleGetAccessHeld(w http.ResponseWriter, req *http.Requ
 			al.jsonError(w, err)
 			return
 		}
-		h := heldDevice{GroupID: m.GroupID, ClientID: m.ClientID, Since: m.Since, LeftAt: m.LeftAt}
+		h := heldDevice{GroupID: m.GroupID, ClientID: m.ClientID, Since: m.Since, LeftAt: m.LeftAt, ViaAuth: m.ViaAuth}
 		if c != nil {
 			h.ClientName = c.GetName()
 		}

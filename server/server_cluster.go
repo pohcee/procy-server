@@ -110,6 +110,9 @@ func (s *Server) watchCluster() {
 	if s.publicPortsWatcher != nil {
 		s.cluster.Watch(s.publicPortsWatcher)
 	}
+	if s.accessNoter != nil {
+		s.cluster.Watch(s.accessNoter)
+	}
 }
 
 // ordered returns changes with each (tenant, entity, key) once (the watcher re-reads the database, so the last of

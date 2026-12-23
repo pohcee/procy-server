@@ -484,7 +484,7 @@ func (s *ClientServiceProvider) StartClient(
 	}
 	s.recheckPortsAfterSave(ctx, client, clog)
 	if s.connectNoter != nil {
-		go s.connectNoter(context.WithoutCancel(ctx), client)
+		s.connectNoter(context.WithoutCancel(ctx), client) // returns at once
 	}
 	if len(skip.retry) > 0 {
 		go s.retryGuarded(client, skip.retry, clog)

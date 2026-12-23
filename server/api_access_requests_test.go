@@ -711,6 +711,7 @@ func TestHeldByCredential(t *testing.T) {
 	assert.Equal(t, 1, holds, "recorded once")
 	got := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
 	assert.Contains(t, got.Body.String(), `"client_id":"c1-new"`)
+	assert.Contains(t, got.Body.String(), `"via_auth":true`)
 	w := f.do(t, "root", http.MethodPost, "/access-requests/held/site/c1-new/release", "")
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	assert.Equal(t, http.StatusOK, f.do(t, "vendor", http.MethodGet, "/clients/c1-new/stored-tunnels", "").Code, "released")

@@ -80,6 +80,20 @@ func TestDeviceGating(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, members, "not in another tenant")
 
+	// a new client ID with the member's credential, through the device role too
+	for _, c := range [][2]string{{"c1", "box"}, {"c1-new", "box"}} {
+		_, err = d.Owner.Exec(`UPDATE clients SET client_auth_id = $3 WHERE tenant_id = $1 AND id = $2`, string(repotest.TenantA), c[0], c[1])
+		require.NoError(t, err)
+		_, err = d.Owner.Exec(`INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES ($1, $2, $3, '{}') ON CONFLICT DO NOTHING`,
+			string(repotest.TenantA), c[0], c[1])
+		require.NoError(t, err)
+	}
+	_, err = d.Owner.Exec(`UPDATE access_request_members SET client_auth_id = 'box' WHERE client_id = 'c1'`)
+	require.NoError(t, err)
+	g, err = dev.DeviceGating(a, "c1-new", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"site"}, g.Held["c1-new"], "held by the credential")
+
 	// the device role reads and writes no table itself
 	_, err = d.Device.Exec("DELETE FROM access_request_members")
 	assert.Error(t, err)
