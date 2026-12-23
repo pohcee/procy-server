@@ -236,6 +236,68 @@ func TestRetriesOfOneConnection(t *testing.T) {
 	assert.Equal(t, 2, failed())
 }
 
+type refusingOpener struct{}
+
+func (refusingOpener) OpenExit(context.Context, Door, netip.Addr, sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+	return nil, ErrExitNotReady
+}
+
+// A failure that the entry doesn't wait out (only exit_offline, a failed setup and no answer are) is recorded soon: the
+// entry tries its other exits at once, or closes the LAN connection, so no attempt follows later (#41 M1).
+func TestFailureWithoutRetryRecordedSoon(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) { o.Opener = refusingOpener{} })
+	h.svc.retryKeep = time.Hour
+	h.svc.retryQuiet = 200 * time.Millisecond
+	g := h.group("d1")
+	data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+		SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+	_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+	var refused *ssh.OpenChannelError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, CodeExitNotReady, refused.Message)
+	require.Eventually(t, func() bool {
+		for _, r := range h.rowsNow() {
+			if r.Status == tunnelactivity.StatusFailed {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 50*time.Millisecond)
+}
+
+type sequenceOpener struct {
+	errs []error
+	n    atomic.Int32
+}
+
+func (o *sequenceOpener) OpenExit(context.Context, Door, netip.Addr, sharedoors.ExitOpen) (io.ReadWriteCloser, error) {
+	return nil, o.errs[min(int(o.n.Add(1))-1, len(o.errs)-1)]
+}
+
+// Once a failure of the LAN connection was one the entry waits out, its next round may come after a pause: a later
+// failure of another kind doesn't record it soon (no second row, no second count against the rate).
+func TestFailureAfterAWaitedOutOneWaits(t *testing.T) {
+	h := newHarness(t, func(o *ServiceOptions) {
+		o.Opener = &sequenceOpener{errs: []error{ErrExitOffline, ErrExitNotReady}}
+	})
+	h.svc.retryKeep = time.Hour
+	h.svc.retryQuiet = 100 * time.Millisecond
+	h.svc.offlineFor = 0
+	g := h.group("d1")
+	for _, want := range []string{CodeExitOffline, CodeExitNotReady} {
+		data, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover, DoorID: g.door.ID, SourceIP: "192.0.2.31",
+			SourcePort: 40000, ExitID: g.exits[0].id, ConnID: "lan-1"})
+		_, err := g.entries[0].openRaw(data, g.exits[0].key.Fingerprint(), g.echo.addr, true)
+		var refused *ssh.OpenChannelError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, want, refused.Message)
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, r := range h.rowsNow() {
+		assert.NotEqual(t, tunnelactivity.StatusFailed, r.Status)
+	}
+}
+
 // The attempts of one LAN connection stop being retries: after the setup time, or after too many.
 func TestRetriesAreBounded(t *testing.T) {
 	h := newHarness(t, func(o *ServiceOptions) { o.Limits.NewPerSecond, o.Limits.Burst = 1, 1 })

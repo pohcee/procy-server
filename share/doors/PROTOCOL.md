@@ -250,7 +250,9 @@ and the connection is then closed at once, as before failover; with `reconnect_g
 
 **The attempts of one LAN connection** carry the same `conn_id` (random, at most 64 characters). The server counts
 only the first against the door's rate (`new_per_second`) and records the connection once: a failed attempt is written
-when no other follows within the setup time and 5 s, and one that works is recorded as it goes on. At most 32 attempts
+when no other follows within the setup time and 5 s, and one that works is recorded as it goes on. When none of the
+connection's failures was one the entry waits out (`exit_offline`, `setup_failed`, `no_result`), the entry tries its
+other exits at once or gives up, so the failure is written when no attempt follows within 2 s. At most 32 attempts
 count as one; a later one is a new connection. An exit found offline is answered as `exit_offline` for 1 s without
 looking again (in a cluster each look is a query). The server bounds the opening of an exit's channel to 10 s
 (`doors.ExitOpenTimeout`), also through another node.

@@ -26,9 +26,12 @@ type retryKey struct {
 
 // retry is what the server keeps of a LAN connection's attempts until retryKeep after the last one.
 type retry struct {
+	k     retryKey
 	key   string // the connection's key in the activity, the same for all its attempts
 	tries int
 	first bool // this attempt is its first: it counts against the door's rate
+	// waited: one of its failures was one the entry waits out, so it may try again after a pause
+	waited bool
 	// the last failure, recorded when no attempt follows within retryKeep
 	failure func()
 	timer   *time.Timer
@@ -49,18 +52,33 @@ func (s *Service) attempt(k retryKey) *retry {
 	}
 	r.tries++
 	r.first = r.tries == 1
+	r.k = k
+	s.keepRetryLocked(r, s.retryKeep)
+	return r
+}
+
+// keepRetryLocked takes further attempts of r as its retries for keep from now; with s.mu held.
+func (s *Service) keepRetryLocked(r *retry, keep time.Duration) {
 	if r.timer != nil {
 		r.timer.Stop()
 	}
-	keep := s.retryKeep
 	r.timer = time.AfterFunc(keep, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.retries[k] == r {
-			s.dropRetryLocked(k, r, true)
+		if s.retries[r.k] == r {
+			s.dropRetryLocked(r.k, r, true)
 		}
 	})
-	return r
+}
+
+// waitedOut is whether the entry tries again later after a failure with code (client/doors passing): a failure of
+// another kind makes it try its other exits at once, or close the LAN connection.
+func waitedOut(code string) bool {
+	switch code {
+	case CodeExitOffline, sharedoors.CodeSetupFailed, CodeNoResult:
+		return true
+	}
+	return false
 }
 
 // dropRetryLocked forgets r, recording its last failure when record is set; with s.mu held.
@@ -75,7 +93,8 @@ func (s *Service) dropRetryLocked(k retryKey, r *retry, record bool) {
 	r.failure = nil
 }
 
-// failed records a failed attempt: at once without a retry, else when no other attempt follows.
+// failed records a failed attempt: at once without a retry, else when no other attempt follows (within retryQuiet
+// when the entry doesn't wait this failure out).
 func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port int, key, code string) {
 	rec := func() { act.OpenKey(ip, port, key).Fail(code) }
 	if r == nil {
@@ -85,6 +104,10 @@ func (s *Service) failed(r *retry, act *tunnelactivity.Tunnel, ip net.IP, port i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r.failure = rec
+	r.waited = r.waited || waitedOut(code)
+	if !r.waited && s.retries[r.k] == r {
+		s.keepRetryLocked(r, min(s.retryQuiet, s.retryKeep))
+	}
 }
 
 // forgetRetry ends r without recording its failures: the attempt worked (the connection is recorded as it goes on), or
