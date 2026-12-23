@@ -537,13 +537,11 @@ func (al *APIListener) doorClient(ctx context.Context, id string) *clientdata.Cl
 	return c
 }
 
-// tunnelCounter is a tunnel activity store that counts one tunnel's connections itself (SQLite).
+// tunnelCounter is a tunnel activity store that counts one tunnel's connections in the database: reading
+// them page by page took a minute for a tunnel with 10,000 connections a day.
 type tunnelCounter interface {
 	TunnelCounts(ctx context.Context, tunnelID string, since time.Time) (tunnelactivity.Counts, error)
 }
-
-// doorTodayPages bounds the activity read for one door's counts.
-const doorTodayPages = 20
 
 func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 	var t doorToday
@@ -551,40 +549,14 @@ func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 		return t
 	}
 	now := time.Now().UTC()
-	if counter, ok := al.tunnelActivity.(tunnelCounter); ok {
-		c, err := counter.TunnelCounts(ctx, d.ID, now.Truncate(24*time.Hour))
-		if err != nil {
-			al.Errorf("tunnel between devices %s: today's activity: %v", d.ID, err)
-			return t
-		}
-		return doorToday(c)
+	counter, ok := al.tunnelActivity.(tunnelCounter)
+	if !ok {
+		return t
 	}
-	// a store without counts (Postgres, phase 3b): add up the day's pages
-	f := tunnelactivity.Filter{TunnelID: d.ID, Since: now.Truncate(24 * time.Hour), Limit: 500}
-	if len(d.Entries()) == 1 { // each entry records its own connections
-		f.ClientID = d.EntryClientID
+	c, err := counter.TunnelCounts(ctx, d.ID, now.Truncate(24*time.Hour))
+	if err != nil {
+		al.Errorf("tunnel between devices %s: today's activity: %v", d.ID, err)
+		return t
 	}
-	for range doorTodayPages {
-		page, total, err := al.tunnelActivity.List(ctx, f)
-		if err != nil {
-			al.Errorf("tunnel between devices %s: today's activity: %v", d.ID, err)
-			return t
-		}
-		for _, c := range page {
-			switch c.Status {
-			case tunnelactivity.StatusAllowed:
-				t.Connections++
-			case tunnelactivity.StatusDenied:
-				t.Denied += int64(max(c.Attempts, 1))
-			case tunnelactivity.StatusFailed:
-				t.Failed++
-			}
-			t.Bytes += c.BytesToDevice + c.BytesToUser
-		}
-		f.Offset += len(page)
-		if len(page) == 0 || int64(f.Offset) >= total {
-			break
-		}
-	}
-	return t
+	return doorToday(c)
 }

@@ -729,7 +729,7 @@ func (s *Service) prepareScript(ctx context.Context, p *Principal, pc *prepared,
 			shown = cut(text, maxSummaryValue)
 			pc.shortened = pc.shortened || shown != text
 		}
-		parts = append(parts, prm.Name+"="+shown)
+		parts = append(parts, prm.Name+"="+Visible(shown))
 	}
 	pc.summary = fmt.Sprintf("library script %q version %d", Label(entry.Name), spec.Version)
 	if impl.IsSudo {
@@ -832,7 +832,7 @@ func (s *Service) prepareHTTP(pc *prepared, args map[string]json.RawMessage) err
 	pc.fingerprint = fingerprint(pc, map[string]any{"method": method, "uri": uri, "body": bodyHash, "type": req.ContentType})
 	shownPath := cut(uri, 2*maxSummaryValue)
 	pc.shortened = shownPath != uri
-	pc.summary = fmt.Sprintf("%s %s to %s", method, shownPath, pc.service.String())
+	pc.summary = fmt.Sprintf("%s %s to %s", method, Visible(shownPath), pc.service.String())
 	if len(req.Body) > 0 {
 		pc.summary += fmt.Sprintf(" with a %d-byte body (sha256 %s)", len(req.Body), bodyHash[:16])
 	}

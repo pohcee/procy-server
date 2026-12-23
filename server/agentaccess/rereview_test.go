@@ -48,7 +48,7 @@ func TestApproversSeeEveryArgumentWhole(t *testing.T) {
 	f.script(f.a, "restart", aa.ApprovalAlways, longParams(5), ops.Agent.ID)
 	note := strings.Repeat("a", 280) + "<U+202E>\u202eend"
 	res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx", "token", "s3cret-value",
-		"note0", note), aa.CallMeta{})
+		"note0", note, "note1", "left\u202eright"), aa.CallMeta{})
 	require.NoError(t, err)
 	require.Equal(t, "waiting_for_approval", res.Structured["status"], res.Text)
 	d, err := f.svc.RequestDetails(f.a, res.Structured["access_request_id"].(string))
@@ -67,6 +67,8 @@ func TestApproversSeeEveryArgumentWhole(t *testing.T) {
 
 	reason := f.approval.asked[0].Reason
 	assert.Contains(t, reason, "shortened")
+	assert.Contains(t, reason, "note1=left<U+202E>right", "the sentence can't be turned around")
+	assert.NotContains(t, reason, "\u202e")
 	assert.Contains(t, reason, "Open the request in Procy")
 
 	// more than 16 KB in all: refused, with the reason
