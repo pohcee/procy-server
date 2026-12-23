@@ -159,7 +159,7 @@ func TestNodeOIDCOperatorsAndPolicies(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/organization/sign-in", olga, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	assert.Equal(t, map[string]any{"require_oidc": true, "oidc_enabled": true}, out["data"])
+	assert.Equal(t, map[string]any{"require_oidc": true, "oidc_enabled": true, "providers": []any{"single sign-on"}}, out["data"])
 
 	// b's administrator manages the members' sign-in
 	bob := h.login(t, "bob")
@@ -185,7 +185,7 @@ func TestNodeOIDCOperatorsAndPolicies(t *testing.T) {
 	assert.Equal(t, "oidc", byName["pat@example.com"]["sign_in"])
 	assert.Equal(t, true, byName["pat@example.com"]["oidc_linked"])
 	assert.Equal(t, "password", byName["quinn@example.com"]["sign_in"])
-	assert.Equal(t, true, byName["quinn@example.com"]["oidc_linked"], "a verified sign-in pins even where it is refused")
+	assert.Equal(t, false, byName["quinn@example.com"]["oidc_linked"], "the policy is checked before anything is pinned")
 	assert.Equal(t, false, byName["bob"]["oidc_linked"])
 	assert.Equal(t, "both", byName["bob"]["sign_in"])
 	code, out = h.do(t, http.MethodPut, "/users/quinn@example.com", bob, map[string]any{"sign_in": "both"})

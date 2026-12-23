@@ -158,7 +158,10 @@ func afterRequest(ctx context.Context) (context.Context, context.CancelFunc) {
 // fromSession returns ctx for a session that is made of the login session of req.
 func (al *APIListener) fromSession(ctx context.Context, req *http.Request) context.Context {
 	if s := al.loginSession(req); s != nil {
-		return bearer.WithSignedInAt(ctx, s.SignedInAt)
+		ctx = bearer.WithSignedInAt(ctx, s.SignedInAt)
+		if s.Web {
+			ctx = bearer.WithWeb(ctx)
+		}
 	}
 	return ctx
 }
@@ -486,7 +489,11 @@ func (al *APIListener) addSSHKeyIn(ctx, here context.Context, username string, s
 	if err != nil {
 		return nil, err
 	}
-	if session.IsOIDC() && !policy.OIDCAllowed() || !session.IsOIDC() && !policy.PasswordAllowed() {
+	provider := session.IDP
+	if session.IsOIDC() && provider == "" && al.oidcLogin != nil {
+		provider = al.oidcLogin.legacyID()
+	}
+	if session.IsOIDC() && !al.oidcAllowedVia(policy, provider) || !session.IsOIDC() && !policy.PasswordAllowed() {
 		return nil, errors2.APIError{HTTPStatus: http.StatusForbidden, Message: "the organization requires another way to sign in"}
 	}
 	u, err := al.userService.GetByUsername(ctx, username)

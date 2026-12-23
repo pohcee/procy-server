@@ -9,7 +9,7 @@ aliases:
 
 Keep a self-hosted server's data in Postgres instead of SQLite, and run several servers (*nodes*) on one shared
 database. This is what [procy.sh](https://procy.sh) runs on. You need it for
-[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [Google-only sign-in
+[organizations](/docs/self-hosting/multi-tenancy/), self-service signup, [single sign-on
 policies](/docs/self-hosting/oidc/), [usage and billing](/docs/self-hosting/payment-provider/) and clustering. A
 single server for one team doesn't need any of it: without a `[storage]` section the server keeps using its SQLite
 files.
@@ -422,7 +422,7 @@ These need Postgres and have their own pages:
   organizations, device limits and self-service signup.
 * [Usage, plans and payments](/docs/self-hosting/payment-provider/): metering, billing plans, transfer limits and
   Stripe.
-* [Sign in with Google](/docs/self-hosting/oidc/): required for platform operators.
+* [Sign in with Google or Microsoft](/docs/self-hosting/oidc/): required for platform operators.
 
 ## Developing
 

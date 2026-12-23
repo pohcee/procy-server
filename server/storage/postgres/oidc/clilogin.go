@@ -16,7 +16,7 @@ import (
 // CLI sign-ins (migration 1950): not tenant data until approved, on the application connection without a tenant.
 
 const cliColumns = `device_code_hash, user_code_hash, client_name, ip, user_agent, created_at, expires_at, poll_interval,
-	last_poll_at, approved_by, coalesce(tenant_id, '') AS tenant_id, auth_method, denied, used, approved_session, approver_signed_in_at`
+	last_poll_at, approved_by, coalesce(tenant_id, '') AS tenant_id, auth_method, auth_provider, denied, used, approved_session, approver_signed_in_at`
 
 // SaveCLILogin implements oidc.Store. It deletes CLI sign-ins expired for longer than oidc.CLILoginGrace.
 func (s *Store) SaveCLILogin(ctx context.Context, l oidc.CLILogin) error {
@@ -56,9 +56,9 @@ func (s *Store) CLILoginByUserCode(ctx context.Context, userCodeHash string) (*o
 // DecideCLILogin implements oidc.Store.
 func (s *Store) DecideCLILogin(ctx context.Context, userCodeHash string, d oidc.CLIDecision, now time.Time) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE cli_logins SET approved_by = $2, tenant_id = NULLIF($3, ''), auth_method = $4, denied = $5,
-			approved_session = $7, approver_signed_in_at = $8
+			approved_session = $7, approver_signed_in_at = $8, auth_provider = $9
 		WHERE user_code_hash = $1 AND approved_by = '' AND NOT denied AND expires_at > $6`,
-		userCodeHash, d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, now, d.SessionID, d.SignedInAt)
+		userCodeHash, d.ApprovedBy, d.TenantID, d.AuthMethod, d.Denied, now, d.SessionID, d.SignedInAt, d.AuthProvider)
 	if err != nil {
 		return fmt.Errorf("oidc: decide CLI sign-in: %w", err)
 	}

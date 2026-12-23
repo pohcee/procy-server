@@ -1,0 +1,20 @@
+type: object
+description: A provider account pinned to a login (its first sign-in through that provider). At most one per provider.
+properties:
+  provider:
+    type: string
+    description: The id of the provider; a provider removed from `[oidc]` keeps its issuer here
+    example: microsoft
+  provider_label:
+    type: string
+    description: The provider's short name for display
+    example: Microsoft
+  email:
+    type: string
+    description: The email the provider sent at the last sign-in
+  linked_at:
+    type: string
+    format: date-time
+  last_login_at:
+    type: string
+    format: date-time

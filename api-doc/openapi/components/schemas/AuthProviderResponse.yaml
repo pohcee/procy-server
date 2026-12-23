@@ -24,8 +24,9 @@ properties:
   oidc:
     type: object
     description: >-
-      Set only when OpenID Connect sign-in (`[oidc]`, "Sign in with Google") is enabled: what the login page shows.
-      No secrets.
+      Set only when OpenID Connect sign-in (`[oidc]`: Google, Microsoft or another provider) is enabled: what the
+      login page shows. No secrets. `button_label` and `login_url` describe the first provider (for earlier web UIs);
+      `providers` lists them all.
     properties:
       enabled:
         type: boolean
@@ -34,8 +35,13 @@ properties:
         example: Sign in with Google
       login_url:
         type: string
-        description: Where the browser goes to start a sign-in (GET /oidc/login)
+        description: Where the browser goes to start a sign-in with the first provider (GET /oidc/login)
         example: /api/v1/oidc/login
+      providers:
+        type: array
+        description: The providers, in the order of the buttons
+        items:
+          $ref: ./OIDCProviderInfo.yaml
   analytics:
     type: object
     description: >-

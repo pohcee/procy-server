@@ -111,8 +111,13 @@ func TestOIDCStandaloneHappyPath(t *testing.T) {
 	// the login page learns about the button; no secrets
 	code, out := oidcCall(t, http.MethodGet, f.base+"/api/v1/auth/provider", "", nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])
-	assert.Equal(t, map[string]any{"enabled": true, "button_label": "Sign in with Google", "login_url": "/api/v1/oidc/login"},
-		out["data"].(map[string]any)["oidc"])
+	// the fields of earlier releases describe the first provider; providers lists them all
+	info := out["data"].(map[string]any)["oidc"].(map[string]any)
+	assert.Equal(t, true, info["enabled"])
+	assert.Equal(t, "Sign in with Google", info["button_label"])
+	assert.Equal(t, "/api/v1/oidc/login", info["login_url"])
+	assert.Equal(t, []any{map[string]any{"id": "oidc", "type": "generic", "button_label": "Sign in with Google",
+		"login_url": "/api/v1/oidc/login?provider=oidc"}}, info["providers"])
 	assert.NotContains(t, out["_raw"], "procy-secret")
 
 	b := oidcfake.NewBrowser(t)
@@ -177,7 +182,8 @@ func TestOIDCStandaloneRefusals(t *testing.T) {
 	t.Run("unverified email", func(t *testing.T) {
 		u := ann
 		u.EmailVerified = false
-		assert.Equal(t, "email_unverified", signIn(t, u).Get("error"))
+		// a generic provider's unverified address would be confirmed by a code; this server can't send one
+		assert.Equal(t, "email_confirmation_unavailable", signIn(t, u).Get("error"))
 	})
 	t.Run("domain not allowed", func(t *testing.T) {
 		assert.Equal(t, "domain_not_allowed", signIn(t, oidcfake.User{Subject: "x", Email: "ann@other.com", EmailVerified: true}).Get("error"),
@@ -253,11 +259,11 @@ func TestOIDCStandaloneUnlinkOnDelete(t *testing.T) {
 	require.NotEmpty(t, oidcfake.NewBrowser(t).SignIn(t, f.startURL("")).Get("code"))
 	linked, err := f.srv.apiListener.oidcLogin.store.Linked(ctx, []string{oidcTestUser})
 	require.NoError(t, err)
-	require.True(t, linked[oidcTestUser])
+	require.NotEmpty(t, linked[oidcTestUser])
 	f.srv.apiListener.unlinkStandalone(ctx, oidcTestUser)
 	linked, err = f.srv.apiListener.oidcLogin.store.Linked(ctx, []string{oidcTestUser})
 	require.NoError(t, err)
-	assert.False(t, linked[oidcTestUser])
+	assert.Empty(t, linked[oidcTestUser])
 }
 
 func TestSafeReturnTo(t *testing.T) {

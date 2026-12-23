@@ -60,8 +60,8 @@ clean copy. Keep the UI and the server on matching releases: a new UI may call A
 The UI asks the server what it supports (`GET /api/v1/status`) and shows only those pages. A standalone server on
 SQLite shows devices, tunnels, commands, scripts, schedules, the library, the vault, users and the audit log. A server
 on [Postgres](/docs/self-hosting/postgres/) can also show organizations, members and invitations, usage, billing and
-the operator console, depending on what you turn on. With [Sign in with Google](/docs/self-hosting/oidc/) the login
-page shows a Google button next to the password form.
+the operator console, depending on what you turn on. With [Sign in with Google or Microsoft](/docs/self-hosting/oidc/) the login
+page shows a button per provider next to the password form.
 
 ## Analytics (off by default)
 

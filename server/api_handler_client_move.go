@@ -77,8 +77,9 @@ func (al *APIListener) handleMoveClient(w http.ResponseWriter, req *http.Request
 				return
 			}
 			if sessionAuthMethod(req, al.config.API.JWTSecret) == bearer.AuthMethodOIDC {
-				if !policy.OIDCAllowed() {
-					al.jsonErrorResponseWithTitle(w, http.StatusForbidden, fmt.Sprintf("you can't use Google sign-in in %q: sign in with your password", in.Organization))
+				if provider := al.sessionAuthProvider(req); !al.oidcAllowedVia(policy, provider) {
+					al.jsonErrorResponseWithTitle(w, http.StatusForbidden, fmt.Sprintf("you can't use %s sign-in in %q: %s",
+						al.oidcLogin.name(provider), in.Organization, al.otherSignIn(policy)))
 					return
 				}
 			} else if !policy.PasswordAllowed() {

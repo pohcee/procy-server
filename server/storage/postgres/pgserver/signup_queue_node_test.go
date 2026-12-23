@@ -166,7 +166,8 @@ func TestSignupWithGoogle(t *testing.T) {
 	assert.Equal(t, "Kim's Lab", frag.Get("organization_name"))
 	assert.Equal(t, "kim@gmail.com", frag.Get("email"))
 	sink.lastAbout(t, "kim@gmail.com", "waiting for approval")
-	assert.Contains(t, sink.last(t, "ops@example.com").body, "Google sign-in")
+	// the fake is a generic provider: a real Google issuer says "Google sign-in" and stores the method "google"
+	assert.Contains(t, sink.last(t, "ops@example.com").body, "Proven by:    single sign-on")
 
 	// nothing exists yet: Google sign-in finds no account
 	frag, _ = h.oidcSignInBrowser(t, h)
@@ -174,12 +175,12 @@ func TestSignupWithGoogle(t *testing.T) {
 
 	row := queueRows(t, h, op, "awaiting_approval")["kim@gmail.com"]
 	require.NotNil(t, row)
-	assert.Equal(t, "google", row["method"])
+	assert.Equal(t, "oidc", row["method"])
 	assert.Equal(t, true, row["free_mail"])
 	code, out = h.do(t, http.MethodPost, "/operator/signups/"+row["id"].(string)+"/approve", op, nil)
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	org := data(t, out)["organization"].(string)
-	assert.Contains(t, sink.lastAbout(t, "kim@gmail.com", "is ready").body, "Sign in with Google")
+	assert.Contains(t, sink.lastAbout(t, "kim@gmail.com", "is ready").body, "Sign in with your single sign-on")
 
 	kim := h.oidcLogin(t, fake, "google-kim", "kim@gmail.com")
 	code, out = h.do(t, http.MethodGet, "/me", kim, nil)
@@ -192,10 +193,13 @@ func TestSignupWithGoogle(t *testing.T) {
 	_, frag = googleSignup(t, h, "Another")
 	assert.Equal(t, "account_exists", frag.Get("error"), frag)
 
-	// (an address Google doesn't manage is refused like at sign-in: oidc.LinkableEmail, Google's issuer only)
+	// an address the (generic) provider didn't verify is confirmed by a code within the signup (Google's own issuer
+	// refuses it, like at sign-in)
 	fake.SignInAs(oidcfake.User{Subject: "google-mo", Email: "mo@gmail.com", EmailVerified: false})
 	_, frag = googleSignup(t, h, "Mo")
-	assert.Equal(t, "email_unverified", frag.Get("error"), frag)
+	assert.NotEmpty(t, frag.Get("confirm"), frag)
+	assert.Equal(t, "mo@gmail.com", frag.Get("email"))
+	sink.lastAbout(t, "mo@gmail.com", "Your code:")
 
 	// a bad name never reaches the provider
 	b := oidcfake.NewBrowser(t)

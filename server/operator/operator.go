@@ -119,7 +119,7 @@ type Member struct {
 	SignIn string `json:"sign_in"`
 	// HasPassword: the account has a password (an OIDC-only login has none).
 	HasPassword bool `json:"has_password"`
-	// OIDCLinked: an OIDC identity (Google) is pinned to the account.
+	// OIDCLinked: an OIDC identity (of any provider) is pinned to the account.
 	OIDCLinked bool `json:"oidc_linked"`
 	// TwoFA: the account has a TOTP secret, or the server sends 2FA codes to every login.
 	TwoFA bool `json:"two_fa"`

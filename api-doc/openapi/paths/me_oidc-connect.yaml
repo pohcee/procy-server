@@ -1,0 +1,39 @@
+post:
+  tags:
+    - Profile & Info
+  summary: Start connecting another sign-in provider to the current login
+  description: >-
+    With `[oidc]` enabled only. Needs a session signed in on the website (a password or provider sign-in there, or an
+    organization switch of such a session; not `procy login`, an API token, nor a session from before this release:
+    the `web` claim) in the last 15 minutes. The provider's email need not match the login. Sets a cookie binding
+    the connection to this browser (`procy_oidc_connect`, `__Host-procy_oidc_connect` over https; kept per browser,
+    so a second connection or a sign-in in another tab doesn't break this one) and
+    answers with a URL that only this browser can open (once, within 2 minutes); it goes to the provider, whose
+    callback redirects to `<ui_url>/auth/oidc#connect=<code>&provider=…`. The web UI shows the account
+    (`POST /me/oidc-connect/pending`) and, on a click, finishes with `POST /me/oidc-connect/finish` from the same
+    session and browser. Automatic linking by email happens only for accounts
+    without an identity of another provider; otherwise this is how a second provider is added. Every new link is
+    audited and emailed to the account.
+  operationId: MeOIDCConnectPost
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [provider]
+          properties:
+            provider:
+              type: string
+              example: microsoft
+            return_to:
+              type: string
+              description: A path of the web UI to return to
+  responses:
+    '200':
+      description: '`data.url` is the URL to open'
+    '403':
+      description: '`reauth_required`: an API token, not a website session, or the last sign-in is too old'
+    '404':
+      description: '`unknown_provider`, or OIDC sign-in is not enabled'
+    '409':
+      description: '`already_linked`: the login has an account of this provider'

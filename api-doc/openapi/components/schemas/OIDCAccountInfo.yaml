@@ -1,0 +1,12 @@
+type: object
+description: A provider account as the provider sent it (shown on a code page or before connecting it)
+properties:
+  provider: {type: string, description: The provider id}
+  provider_label: {type: string, example: Microsoft}
+  provider_type: {type: string, enum: [google, microsoft, generic]}
+  account: {type: string, description: 'The sign-in name (Microsoft preferred_username) or address; may be empty'}
+  display_name: {type: string, description: The name claim; may be empty}
+  tenant: {type: string, description: The Microsoft tenant id; empty for other providers}
+  email: {type: string, description: 'Code page: the address the code went to; connection: the account''s email'}
+  needs_email: {type: boolean, description: 'Code page only: the person must type an address first'}
+  expires_at: {type: string, format: date-time, description: Code page only}

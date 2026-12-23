@@ -3,7 +3,10 @@ package chserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -28,6 +31,28 @@ const auditApplicationSignIn = "auth.signin"
 type orgSignIn struct {
 	RequireOIDC bool `json:"require_oidc"`
 	OIDCEnabled bool `json:"oidc_enabled"`
+	// Providers are the names of the sign-in providers ("Google", "Microsoft"), for "Require Google or Microsoft
+	// sign-in".
+	Providers []string `json:"providers"`
+}
+
+// oidcProviderNames returns the short names of the configured providers (none without [oidc]).
+func (al *APIListener) oidcProviderNames() []string {
+	out := []string{}
+	if al.oidcLogin != nil {
+		for _, p := range al.oidcLogin.providers {
+			out = append(out, p.Config().Name())
+		}
+	}
+	return out
+}
+
+// oidcNames is "Google", "Google or Microsoft", or "single sign-on" without [oidc].
+func (al *APIListener) oidcNames() string {
+	if al.oidcLogin == nil {
+		return "single sign-on"
+	}
+	return al.oidcLogin.names(nil)
 }
 
 func (al *APIListener) inSystemTenant(ctx context.Context) bool {
@@ -43,7 +68,7 @@ func (al *APIListener) handleGetOrganizationSignIn(w http.ResponseWriter, req *h
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(orgSignIn{RequireOIDC: require || al.inSystemTenant(req.Context()),
-		OIDCEnabled: al.oidcLogin != nil}))
+		OIDCEnabled: al.oidcLogin != nil, Providers: al.oidcProviderNames()}))
 }
 
 // handlePutOrganizationSignIn handles PUT /organization/sign-in {"require_oidc": bool}. Requiring OIDC needs [oidc]
@@ -66,7 +91,8 @@ func (al *APIListener) handlePutOrganizationSignIn(w http.ResponseWriter, req *h
 	}
 	if in.RequireOIDC && sessionAuthMethod(req, al.config.API.JWTSecret) != bearer.AuthMethodOIDC {
 		// or the administrator locks themselves (and maybe everyone) out
-		al.jsonErrorResponseWithTitle(w, http.StatusConflict, "sign in with Google before requiring Google sign-in for the organization")
+		al.jsonErrorResponseWithTitle(w, http.StatusConflict, "sign in with "+al.oidcNames()+" before requiring "+al.oidcNames()+
+			" sign-in for the organization")
 		return
 	}
 	if err := al.signInPolicies.SetRequireOIDC(req.Context(), in.RequireOIDC); err != nil {
@@ -75,7 +101,8 @@ func (al *APIListener) handlePutOrganizationSignIn(w http.ResponseWriter, req *h
 	}
 	al.policyCache.forget()
 	al.auditLog.Entry(auditApplicationSignIn, auditlog.ActionUpdate).WithHTTPRequest(req).WithRequest(in).Save()
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(orgSignIn{RequireOIDC: in.RequireOIDC, OIDCEnabled: al.oidcLogin != nil}))
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(orgSignIn{RequireOIDC: in.RequireOIDC, OIDCEnabled: al.oidcLogin != nil,
+		Providers: al.oidcProviderNames()}))
 }
 
 // checkMethod validates the sign-in method m for username in the tenant of ctx: OIDC only needs [oidc] enabled,
@@ -145,8 +172,8 @@ func (al *APIListener) handlePutMeSignIn(w http.ResponseWriter, req *http.Reques
 			al.jsonError(w, err)
 			return
 		}
-		if !linked[user.Username] {
-			al.jsonErrorResponseWithTitle(w, http.StatusConflict, "sign in with Google once before turning password sign-in off")
+		if len(linked[user.Username]) == 0 {
+			al.jsonErrorResponseWithTitle(w, http.StatusConflict, "sign in with "+al.oidcNames()+" once before turning password sign-in off")
 			return
 		}
 	}
@@ -159,10 +186,21 @@ func (al *APIListener) handlePutMeSignIn(w http.ResponseWriter, req *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleDeleteUserOIDCIdentity handles DELETE /users/{user_id}/oidc-identity: unpins the identity of a member's
-// account (its next OIDC sign-in pins again). Refused for an account shared with other organizations.
+// handleDeleteUserOIDCIdentity handles DELETE /users/{user_id}/oidc-identity[?provider=…]: unpins the identities
+// of a member's account, of one provider or all (its next OIDC sign-in pins again). Refused for an account shared
+// with other organizations.
 func (al *APIListener) handleDeleteUserOIDCIdentity(w http.ResponseWriter, req *http.Request) {
 	username := mux.Vars(req)[routes.ParamUserID]
+	group := ""
+	providerID := req.URL.Query().Get("provider")
+	if providerID != "" {
+		p, ok := al.oidcLogin.provider(providerID)
+		if !ok {
+			al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, fmt.Sprintf("no sign-in provider %q", providerID))
+			return
+		}
+		group = p.Config().IssuerGroup()
+	}
 	user, err := al.userService.GetByUsername(req.Context(), username)
 	if err != nil {
 		al.jsonError(w, err)
@@ -182,7 +220,7 @@ func (al *APIListener) handleDeleteUserOIDCIdentity(w http.ResponseWriter, req *
 			return
 		}
 	}
-	err = al.oidcLogin.store.Unlink(req.Context(), username)
+	err = al.oidcLogin.store.Unlink(req.Context(), username, group)
 	if errors.Is(err, oidc.ErrNoSuchUser) {
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
 		return
@@ -191,14 +229,83 @@ func (al *APIListener) handleDeleteUserOIDCIdentity(w http.ResponseWriter, req *
 		al.jsonError(w, err)
 		return
 	}
-	al.auditLog.Entry(auditApplicationOIDC, auditlog.ActionDelete).WithHTTPRequest(req).WithID(username).Save()
+	e := al.auditLog.Entry(auditApplicationOIDC, auditlog.ActionDelete).WithHTTPRequest(req).WithID(username)
+	if providerID != "" {
+		e = e.WithRequest(map[string]string{"provider": providerID})
+	}
+	e.Save()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// oidcIdentityInfo is an identity pinned to an account, as GET …/oidc-identities shows it.
+type oidcIdentityInfo struct {
+	// Provider is the id of the provider ("" when it is no longer configured), ProviderLabel its name.
+	Provider      string     `json:"provider"`
+	ProviderLabel string     `json:"provider_label"`
+	Email         string     `json:"email"`
+	LinkedAt      time.Time  `json:"linked_at"`
+	LastLoginAt   *time.Time `json:"last_login_at"`
+}
+
+func (al *APIListener) oidcIdentities(ctx context.Context, username string) ([]oidcIdentityInfo, error) {
+	ids, err := al.oidcLogin.store.Identities(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	out := []oidcIdentityInfo{}
+	for _, id := range ids {
+		info := oidcIdentityInfo{ProviderLabel: "A provider no longer offered (" + id.Group + ")", Email: id.Email, LinkedAt: id.LinkedAt,
+			LastLoginAt: id.LastLoginAt}
+		if p, ok := al.oidcLogin.providerOfGroup(id.Group); ok {
+			info.Provider, info.ProviderLabel = p.ID(), p.Config().Name()
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// handleGetUserOIDCIdentities handles GET /users/{user_id}/oidc-identities: the identities pinned to a member's
+// account (administrators).
+func (al *APIListener) handleGetUserOIDCIdentities(w http.ResponseWriter, req *http.Request) {
+	username := mux.Vars(req)[routes.ParamUserID]
+	user, err := al.userService.GetByUsername(req.Context(), username)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if user == nil {
+		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "user not found")
+		return
+	}
+	out, err := al.oidcIdentities(req.Context(), user.Username)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+// handleGetMeOIDCIdentities handles GET /me/oidc-identities: the identities pinned to the caller's account.
+func (al *APIListener) handleGetMeOIDCIdentities(w http.ResponseWriter, req *http.Request) {
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out, err := al.oidcIdentities(req.Context(), user.Username)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
 
 // signInDetails are the sign-in fields of a user in GET /users and GET /me; nil fields are left out.
 type signInDetails struct {
 	SignIn     *oidc.Method
 	OIDCLinked *bool
+	// OIDCProviders are the ids of the configured providers linked (with several providers only)
+	OIDCProviders []string
 }
 
 // signInDetailsOf returns the sign-in fields of usernames in the tenant of ctx.
@@ -211,7 +318,7 @@ func (al *APIListener) signInDetailsOf(ctx context.Context, usernames []string) 
 			return nil, err
 		}
 	}
-	var linked map[string]bool
+	var linked map[string][]string
 	if al.oidcLogin != nil {
 		var err error
 		if linked, err = al.oidcLogin.store.Linked(ctx, usernames); err != nil {
@@ -228,12 +335,39 @@ func (al *APIListener) signInDetailsOf(ctx context.Context, usernames []string) 
 			d.SignIn = &m
 		}
 		if linked != nil {
-			l := linked[u]
+			l := len(linked[u]) > 0
 			d.OIDCLinked = &l
+			if len(al.oidcLogin.providers) > 1 {
+				// in the order of the buttons
+				d.OIDCProviders = []string{}
+				for _, p := range al.oidcLogin.providers {
+					if slices.Contains(linked[u], p.Config().IssuerGroup()) {
+						d.OIDCProviders = append(d.OIDCProviders, p.ID())
+					}
+				}
+			}
 		}
 		out[u] = d
 	}
 	return out, nil
+}
+
+// sessionAuthProvider is the sign-in provider of the request's OIDC session: its id, the legacy provider's for a
+// session of an earlier release ("" when there is none: such a session is refused); "" for a password session (or
+// without [oidc]).
+func (al *APIListener) sessionAuthProvider(req *http.Request) string {
+	tok, ok := bearer.GetBearerToken(req)
+	if !ok || al.oidcLogin == nil {
+		return ""
+	}
+	tc, err := bearer.ParseToken(tok, al.config.API.JWTSecret)
+	if err != nil || !tc.AppClaims.IsOIDC() {
+		return ""
+	}
+	if tc.AppClaims.IDP != "" {
+		return tc.AppClaims.IDP
+	}
+	return al.oidcLogin.legacyID()
 }
 
 // sessionAuthMethod is how the request's session signed in: "oidc" or "password".
