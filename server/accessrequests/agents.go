@@ -12,8 +12,9 @@ import (
 
 // Requests of AI agents (agent access, server/agentaccess). An agent isn't a member of the organization: it asks
 // through agentaccess for one call of a risky tool, or for a time to use read-only tools on a device that needs
-// approved access requests. Its requester name is AgentPrefix + its name, which no login may start with
-// (users.ValidateLogin), so its approvals never apply to a person.
+// approved access requests. Its requester name is AgentPrefix + its name + "/" + its id, which no new login may
+// start with (users.ValidateLogin), so its approvals never apply to a person; stillMember checks a person whose
+// older login starts with it as a person. agentaccess records what each request is for (one call or a window).
 
 // AgentPrefix starts the requester name of an agent.
 const AgentPrefix = "agent:"

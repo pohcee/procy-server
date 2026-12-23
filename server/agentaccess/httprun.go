@@ -50,8 +50,8 @@ const MinSecretLength = 6
 
 // DoHTTP sends req to the service of spec through dial, with the headers set (from the vault; their values are
 // secrets that never appear in the result or the error). It follows no redirect, uses no proxy, keeps no connection.
-func DoHTTP(ctx context.Context, dial Dialer, spec *HTTPSpec, req HTTPRequest, headers http.Header) (*HTTPResult, error) {
-	secrets := secretsOf(headers)
+func DoHTTP(ctx context.Context, dial Dialer, spec *HTTPSpec, req HTTPRequest, headers http.Header, values ...string) (*HTTPResult, error) {
+	secrets := append(secretsOf(headers), values...)
 	res, err := doHTTP(ctx, dial, spec, req, headers, secrets)
 	if err != nil {
 		return nil, errors.New(Scrub(err.Error(), secrets))
@@ -216,7 +216,8 @@ func Clean(s string) string {
 	}, s)
 }
 
-// Scrub replaces every secret, and its common encodings, in s with [redacted].
+// Scrub replaces every secret, and its common encodings, in s with [redacted], in any letter case. Pass the vault
+// values themselves as well as the headers made of them.
 func Scrub(s string, secrets []string) string {
 	for _, secret := range secrets {
 		bases := []string{secret}
@@ -229,11 +230,12 @@ func Scrub(s string, secrets []string) string {
 				base64.StdEncoding.EncodeToString([]byte(base)), base64.RawStdEncoding.EncodeToString([]byte(base)),
 				base64.URLEncoding.EncodeToString([]byte(base)), base64.RawURLEncoding.EncodeToString([]byte(base))}
 			if j, err := json.Marshal(base); err == nil {
-				forms = append(forms, strings.Trim(string(j), `"`))
+				js := strings.Trim(string(j), `"`)
+				forms = append(forms, js, strings.ReplaceAll(js, "/", `\/`)) // some encoders escape "/"
 			}
 			for _, f := range forms {
 				if len(f) >= MinSecretLength {
-					s = strings.ReplaceAll(s, f, "[redacted]")
+					s = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(f)).ReplaceAllLiteralString(s, "[redacted]")
 				}
 			}
 		}

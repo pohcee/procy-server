@@ -296,6 +296,89 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		assert.Empty(t, got.Result, "results are forgotten after a day")
 		assert.Equal(t, aa.CallDone, got.State)
+
+		r.Advance(aa.CallsKeptFor)
+		_, err = s.SweepCalls(a)
+		require.NoError(t, err)
+		_, err = s.Call(a, done.ID)
+		assert.ErrorIs(t, err, aa.ErrNotFound, "calls are kept for CallsKeptFor")
+	})
+
+	t.Run("Requests", func(t *testing.T) {
+		r := newRepos(t)
+		s := r.Store
+		x := agent(a, t, s, "ops")
+		w := call(x, "t1", aa.CallWaiting)
+		require.NoError(t, s.BeginCall(a, w, *x))
+		add := func(ctx context.Context, id, purpose, client, toolID, callID, body string) {
+			t.Helper()
+			require.NoError(t, s.AddRequest(ctx, &aa.AgentRequest{RequestID: id, AgentID: x.ID, Purpose: purpose, ClientID: client,
+				ToolID: toolID, CallID: callID, Summary: "s", Body: body, BodyBytes: len(body), HiddenText: "token,key"}))
+		}
+		add(a, "r-call", aa.PurposeCall, "c1", "t1", w.ID, "the body")
+		add(a, "r-win", aa.PurposeWindow, "c1", "", "", "")
+		add(a, "r-c2", aa.PurposeWindow, "c2", "", "", "")
+		add(b, "r-b", aa.PurposeWindow, "c1", "", "", "")
+
+		got, err := s.Request(a, "r-call")
+		require.NoError(t, err)
+		assert.Equal(t, "the body", got.Body)
+		assert.Equal(t, []string{"token", "key"}, got.Hidden())
+		assert.False(t, got.CreatedAt.IsZero())
+		_, err = s.Request(b, "r-call")
+		assert.ErrorIs(t, err, aa.ErrNotFound, "another organization's")
+
+		list, err := s.Requests(a, aa.RequestFilter{AgentID: x.ID, ClientID: "c1", Purpose: aa.PurposeWindow})
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		assert.Equal(t, "r-win", list[0].RequestID)
+		list, err = s.Requests(a, aa.RequestFilter{ToolID: "t1", Purpose: aa.PurposeCall})
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+
+		// the body goes once the call doesn't wait
+		_, err = s.SweepCalls(a)
+		require.NoError(t, err)
+		got, _ = s.Request(a, "r-call")
+		assert.Equal(t, "the body", got.Body, "the call waits")
+		require.NoError(t, s.FinishCall(a, w.ID, aa.CallDone, aa.Outcome{}, ""))
+		_, err = s.SweepCalls(a)
+		require.NoError(t, err)
+		got, _ = s.Request(a, "r-call")
+		assert.Empty(t, got.Body)
+		add(a, "r-2", aa.PurposeCall, "c1", "t1", "", "another")
+		require.NoError(t, s.ClearRequestBody(a, "r-2"))
+		got, _ = s.Request(a, "r-2")
+		assert.Empty(t, got.Body)
+
+		r.Advance(aa.RequestsLookBack + time.Second)
+		list, err = s.Requests(a, aa.RequestFilter{AgentID: x.ID})
+		require.NoError(t, err)
+		assert.Empty(t, list, "older than RequestsLookBack")
+		r.Advance(aa.CallsKeptFor)
+		_, err = s.SweepCalls(a)
+		require.NoError(t, err)
+		_, err = s.Request(a, "r-win")
+		assert.ErrorIs(t, err, aa.ErrNotFound)
+		_, err = s.Request(b, "r-b")
+		assert.NoError(t, err, "another organization's sweep")
+	})
+
+	t.Run("CountRequest", func(t *testing.T) {
+		r := newRepos(t)
+		s := r.Store
+		for i := 1; i <= 3; i++ {
+			n, err := s.CountRequest(a, "ag")
+			require.NoError(t, err)
+			assert.Equal(t, i, n)
+		}
+		n, err := s.CountRequest(b, "ag")
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "per organization")
+		r.Advance(time.Minute)
+		n, err = s.CountRequest(a, "ag")
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "a minute at a time")
 	})
 
 	t.Run("ListCalls", func(t *testing.T) {

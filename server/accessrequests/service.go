@@ -733,8 +733,7 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 // stillMember reports whether username is still a user of the organization with access to client through their
 // groups (true when the users can't be listed: the gate checks the groups at every use anyway).
 func (s *Manager) stillMember(ctx context.Context, username string, client *clientdata.Client, groups []*cgroups.ClientGroup) (bool, error) {
-	if s.o.Users == nil || client == nil || IsAgentRequester(username) {
-		// an agent isn't a member: agentaccess checks the agent at each use
+	if s.o.Users == nil || client == nil {
 		return true, nil
 	}
 	all, err := s.o.Users.GetAll(ctx)
@@ -743,10 +742,12 @@ func (s *Manager) stillMember(ctx context.Context, username string, client *clie
 	}
 	for _, u := range all {
 		if u.Username == username {
+			// a person, also one whose login starts with AgentPrefix (made before it was reserved)
 			return client.HasAccessViaUserGroups(u.Groups) || client.UserGroupHasAccessViaClientGroup(u.Groups, groups), nil
 		}
 	}
-	return false, nil
+	// an agent isn't a member: agentaccess checks the agent at each use
+	return IsAgentRequester(username), nil
 }
 
 // End ends a request early: the requester cancels it while it waits, or ends their approval; an approver denies it

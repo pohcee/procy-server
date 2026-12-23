@@ -229,6 +229,15 @@ func TestMCPAuth(t *testing.T) {
 	res, out := c.modern("tools/list", nil, nil)
 	assert.Equal(t, 403, res.StatusCode)
 	assert.Contains(t, out["error"].(map[string]any)["message"], "turned off")
+
+	// past the agent's budget: 429
+	f.on(f.a, true)
+	for range aa.RequestsPerMinute {
+		_, _ = f.svc.Authenticate(f.a, raw)
+	}
+	res, _ = c.modern("tools/list", nil, nil)
+	assert.Equal(t, 429, res.StatusCode)
+	assert.Equal(t, "60", res.Header.Get("Retry-After"))
 }
 
 func TestMCPSSEKeepsAliveAndCancels(t *testing.T) {

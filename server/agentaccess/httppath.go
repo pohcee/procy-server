@@ -8,11 +8,17 @@ import (
 // MaxPathLength is the longest path, query included, an agent may send.
 const MaxPathLength = 2048
 
-// cleanSegments checks a decoded path: absolute, no empty, "." or ".." segments, no "\" or "%" (a second decoding by
+// cleanSegments checks a decoded path: ASCII, absolute, no empty, "." or ".." segments, no "\" or "%" (a second decoding by
 // the service would see what we didn't), no control characters.
 func cleanSegments(p string) bool {
 	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\%") || hasControl(p) || strings.ContainsRune(p, 0) {
 		return false
+	}
+	// ASCII only: overlong or invalid UTF-8 and lookalikes (a fullwidth full stop) could mean ".." to a service
+	for i := 0; i < len(p); i++ {
+		if p[i] >= 0x7f {
+			return false
+		}
 	}
 	segs := strings.Split(p[1:], "/")
 	for i, s := range segs {

@@ -86,3 +86,36 @@ SELECT rport_enable_rls('agent_calls');
 CREATE INDEX agent_calls_agent ON agent_calls (tenant_id, agent_id, created_at);
 CREATE INDEX agent_calls_state ON agent_calls (tenant_id, state);
 CREATE INDEX agent_calls_fingerprint ON agent_calls (tenant_id, agent_id, fingerprint, state);
+
+-- The access requests agents filed (purpose: one call, or a window on a device) and, until decided, what the approver
+-- is shown of a call (an HTTP body).
+CREATE TABLE agent_requests (
+    tenant_id    text        NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    request_id   text        NOT NULL,
+    agent_id     text        NOT NULL,
+    purpose      text        NOT NULL CHECK (purpose IN ('call', 'window')),
+    client_id    text        NOT NULL,
+    scope        text        NOT NULL DEFAULT '',
+    tool_id      text        NOT NULL DEFAULT '',
+    call_id      text        NOT NULL DEFAULT '',
+    summary      text        NOT NULL DEFAULT '',
+    body         text        NOT NULL DEFAULT '',
+    body_bytes   integer     NOT NULL DEFAULT 0,
+    content_type text        NOT NULL DEFAULT '',
+    hidden       text        NOT NULL DEFAULT '',
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, request_id)
+);
+SELECT rport_enable_rls('agent_requests');
+CREATE INDEX agent_requests_agent ON agent_requests (tenant_id, agent_id, client_id, purpose, created_at);
+CREATE INDEX agent_requests_tool ON agent_requests (tenant_id, tool_id, purpose, created_at);
+
+-- Requests an agent sent, a minute at a time.
+CREATE TABLE agent_request_counts (
+    tenant_id text        NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    agent_id  text        NOT NULL,
+    minute    timestamptz NOT NULL,
+    n         integer     NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id, agent_id, minute)
+);
+SELECT rport_enable_rls('agent_request_counts');

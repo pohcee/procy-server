@@ -35,6 +35,7 @@ import (
 type fakeDevices struct {
 	mu      sync.Mutex
 	devices map[tenant.ID]map[string]*clientdata.Client
+	lookups int
 }
 
 func (f *fakeDevices) GetByID(ctx context.Context, id string) (*clientdata.Client, error) {
@@ -44,6 +45,7 @@ func (f *fakeDevices) GetByID(ctx context.Context, id string) (*clientdata.Clien
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lookups++
 	return f.devices[tid][id], nil
 }
 
@@ -64,12 +66,16 @@ type fakeDevice struct {
 	finish func(j *models.Job) // nil: the job never ends
 	addr   string
 	stream []dispatch.StreamRequest
+	runErr error
 }
 
 func (f *fakeDevice) RunJob(_ context.Context, _ string, job *models.Job) (*comm.RunCmdResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ran = append(f.ran, *job)
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
 	return &comm.RunCmdResponse{Pid: 42, StartedAt: time.Now()}, nil
 }
 
@@ -167,6 +173,8 @@ type fakeApprovals struct {
 	required map[string]bool
 	requests map[string]*ar.Request
 	askErr   error
+	failEnd  bool
+	onAsk    func()
 	asked    []ar.Ask
 	ended    []string
 	n        int
@@ -198,6 +206,9 @@ func (f *fakeApprovals) AskForAgent(_ context.Context, requester, _ string, a ar
 	if f.askErr != nil {
 		return nil, f.askErr
 	}
+	if f.onAsk != nil {
+		f.onAsk()
+	}
 	f.n++
 	r := &ar.Request{ID: fmt.Sprintf("req-%d", f.n), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes, State: ar.StatePending, CreatedAt: time.Now()}
@@ -221,11 +232,17 @@ func (f *fakeApprovals) AgentRequest(_ context.Context, requester, id string) (*
 func (f *fakeApprovals) EndForAgent(_ context.Context, requester, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failEnd {
+		return errors.New("the database is gone")
+	}
 	r, ok := f.requests[id]
 	if !ok || r.RequestedBy != requester {
 		return ar.ErrNotFound
 	}
 	now := time.Now()
+	if r.State == ar.StatePending {
+		r.State = ar.StateCancelled
+	}
 	r.EndedAt = &now
 	f.ended = append(f.ended, id)
 	return nil
@@ -262,6 +279,20 @@ func (f *fakeApprovals) decide(id, state, comment string) {
 		ends := now.Add(time.Duration(r.Minutes) * time.Minute)
 		r.StartsAt, r.EndsAt = &now, &ends
 	}
+}
+
+// end ends a request as an approver would.
+func (f *fakeApprovals) end(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	f.requests[id].EndedAt = &now
+}
+
+func (f *fakeApprovals) get(id string) ar.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *f.requests[id]
 }
 
 func (f *fakeApprovals) askedCount() int {
@@ -481,7 +512,7 @@ func TestScriptRunsPinnedVersionWithQuotedParams(t *testing.T) {
 	assert.Contains(t, res.Text, "untrusted data")
 
 	job := f.device.lastJob(t)
-	assert.Equal(t, "agent:ops", job.CreatedBy)
+	assert.Equal(t, "agent:ops/ag-ops", job.CreatedBy)
 	assert.Equal(t, "lin1", job.ClientID)
 	assert.Contains(t, job.Command, "PROCY_PARAM_SERVICE='nginx'")
 	assert.Contains(t, job.Command, "echo v1", "the pinned version, not the entry's current one")
@@ -501,7 +532,7 @@ func TestScriptRunsPinnedVersionWithQuotedParams(t *testing.T) {
 	require.NotEmpty(t, f.audit.all())
 	last := f.audit.all()[len(f.audit.all())-1]
 	assert.Equal(t, aa.ActionCall, last.Action)
-	assert.Equal(t, "agent:ops", last.Username)
+	assert.Equal(t, "agent:ops/ag-ops", last.Username)
 	assert.Equal(t, "lin1", last.ClientID)
 	assert.Equal(t, "192.0.2.1", last.RemoteIP)
 
@@ -786,7 +817,7 @@ func TestHTTPTool(t *testing.T) {
 	assert.NotContains(t, res.Text, secret, "the vault value never reaches the agent")
 	assert.Equal(t, 200, res.Structured["http_status"])
 	f.device.mu.Lock()
-	assert.Equal(t, "agent:ops", f.device.stream[0].Person)
+	assert.Equal(t, "agent:ops/ag-ops", f.device.stream[0].Person)
 	assert.Equal(t, 8080, f.device.stream[0].Port)
 	f.device.mu.Unlock()
 

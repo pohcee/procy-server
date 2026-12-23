@@ -32,8 +32,9 @@ type Repository interface {
 	// SetDeleted marks an entry deleted at the given time, or undeletes it when at is nil.
 	SetDeleted(ctx context.Context, id string, at *time.Time, by string) error
 	// Prune deletes old versions and returns how many were removed. A version goes when it is not among the newest
-	// `keep` (if keep > 0) or is older than olderThan (if non-zero). The active version and version 1 stay.
-	Prune(ctx context.Context, keep int, olderThan time.Time) (int64, error)
+	// `keep` (if keep > 0) or is older than olderThan (if non-zero). The active version, version 1 and the pinned
+	// versions stay.
+	Prune(ctx context.Context, keep int, olderThan time.Time, pinned ...Pin) (int64, error)
 	// Meta reads a library metadata value.
 	Meta(ctx context.Context, key string) (string, bool, error)
 	// ByBuiltinKey returns the entry (deleted or not) created for a built-in key, or nil.

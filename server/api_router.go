@@ -206,7 +206,7 @@ func (al *APIListener) initRouter() {
 	adminOnly := secureAPI.NewRoute().Subrouter()
 	adminOnly.Use(al.wrapAdminAccessMiddleware)
 	al.addAccessRequestRoutes(secureAPI, adminOnly)
-	al.addAgentAccessRoutes(api, adminOnly)
+	al.addAgentAccessRoutes(api, secureAPI, adminOnly, systemGuard)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)

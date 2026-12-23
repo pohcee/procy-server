@@ -281,7 +281,9 @@ func WithPreamble(code, preamble string) string {
 	if preamble == "" {
 		return code
 	}
-	if strings.HasPrefix(code, "#!") {
+	if trimmed := strings.TrimLeft(code, " \t\r\n"); strings.HasPrefix(trimmed, "#!") {
+		// as ShellOf reads it: the #! line first, where the device honors it
+		code = trimmed
 		first, rest, found := strings.Cut(code, "\n")
 		if !found {
 			return first + "\n" + preamble

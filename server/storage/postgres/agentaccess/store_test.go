@@ -46,8 +46,11 @@ func TestRowSecurity(t *testing.T) {
 	require.NoError(t, tl.Validate())
 	require.NoError(t, s.CreateTool(a, tl))
 	require.NoError(t, s.BeginCall(a, &aa.Call{ID: "c1", AgentID: "ag1", ToolID: "t1", State: aa.CallRunning}, *ag))
+	require.NoError(t, s.AddRequest(a, &aa.AgentRequest{RequestID: "r1", AgentID: "ag1", Purpose: aa.PurposeCall, ClientID: "c"}))
+	_, err = s.CountRequest(a, "ag1")
+	require.NoError(t, err)
 
-	for _, table := range []string{"agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls"} {
+	for _, table := range []string{"agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls", "agent_requests", "agent_request_counts"} {
 		var n int
 		require.NoError(t, d.App.GetContext(context.Background(), &n, "SELECT count(*) FROM "+table), table)
 		assert.Zero(t, n, "%s: no rows without a tenant", table)

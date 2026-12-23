@@ -479,9 +479,11 @@ func (s *Store) SweepCalls(ctx context.Context) ([]aa.Call, error) {
 			RETURNING `+callSelect, s.ms(), aa.WaitingFor.Milliseconds(), aa.StaleFailAfter.Milliseconds()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE agent_calls SET result = '' WHERE result <> ''
-			AND created_at <= `+now+` - $2::bigint * interval '1 millisecond'`, s.ms(), aa.ResultsFor.Milliseconds())
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_calls SET result = '' WHERE result <> ''
+			AND created_at <= `+now+` - $2::bigint * interval '1 millisecond'`, s.ms(), aa.ResultsFor.Milliseconds()); err != nil {
+			return err
+		}
+		return s.sweepRequests(ctx, tx)
 	})
 	if err != nil {
 		return nil, err

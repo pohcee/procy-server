@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,9 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/agentaccess"
+	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/billing/billingtest"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // newAgentFixture is the access requests fixture with agent access on SQLite.
@@ -131,7 +135,7 @@ func TestAgentAccessEndToEnd(t *testing.T) {
 	reqID := res["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
 	var view accessrequests.View
 	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+reqID, ""), http.StatusOK, &view)
-	assert.Equal(t, "agent:ops", view.RequestedBy)
+	assert.Equal(t, "agent:ops/"+ag.ID, view.RequestedBy, "the agent's name, and its id")
 	assert.Equal(t, agentaccess.WindowApprovalMinutes, view.Minutes)
 	f.approve(t, reqID)
 	code, out = f.mcp(t, tok.Token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"device": "Random Rport Client (c1)", "path": "/status/x"}})
@@ -171,4 +175,75 @@ func TestAgentAccessEndToEnd(t *testing.T) {
 	assert.Equal(t, accessrequests.StateCancelled, view.State, "the agent's pending request ends with its last token")
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/agents/"+ag.ID, "").Code)
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
+}
+
+// agentWithTool sets up agent access with an agent and a published HTTP tool on c2 that may POST (which needs
+// approval), and returns the agent's token and the tool.
+func agentWithTool(t *testing.T, f *accessFixture) (string, agentaccess.Tool) {
+	t.Helper()
+	var set agentaccess.Settings
+	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":true}`), http.StatusOK, &set)
+	var ag agentaccess.Agent
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents", `{"name":"ops"}`), http.StatusCreated, &ag)
+	var tok agentaccess.Token
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents/"+ag.ID+"/tokens", `{}`), http.StatusCreated, &tok)
+	var tl agentaccess.Tool
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/tools", `{"name":"api","kind":"http","client_ids":["c2"],"agent_ids":["`+
+		ag.ID+`"],"http":{"port":8080,"methods":["GET","POST"],"path_prefixes":["/api/"]}}`), http.StatusCreated, &tl)
+	return tok.Token, tl
+}
+
+// The approver sees the agent's call, with the exact body; editing the tool ends its calls' requests.
+func TestAgentRequestDetailsAndToolEdits(t *testing.T) {
+	f := newAgentFixture(t)
+	token, tl := agentWithTool(t, f)
+	path := "/api/pay"
+	post := func(body string) map[string]any {
+		code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": path, "method": "POST", "body": body}})
+		require.Equal(t, http.StatusOK, code, out)
+		return out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)
+	}
+	id := post("{\"amount\":5}\u202e")["access_request_id"].(string)
+
+	var d agentaccess.RequestDetails
+	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/requests/"+id, ""), http.StatusOK, &d)
+	assert.Equal(t, "{\"amount\":5}<U+202E>", d.Body)
+	assert.Equal(t, "api", d.Tool)
+	assert.Equal(t, "ops", d.Agent)
+	assert.Equal(t, http.StatusNotFound, f.do(t, "vendor", http.MethodGet, "/agent-access/requests/"+id, "").Code, "only who may see the request")
+	assert.Equal(t, http.StatusNotFound, f.do(t, "root", http.MethodGet, "/agent-access/requests/nope", "").Code)
+
+	// the tool changes: the request for its call is cancelled
+	assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodPut, "/agent-access/tools/"+tl.ID, `{"name":"api","kind":"http","client_ids":["c2"],`+
+		`"agent_ids":`+mustJSON(tl.AgentIDs)+`,"http":{"port":8080,"methods":["GET","POST"],"path_prefixes":["/api/v2/"]}}`).Code)
+	var view accessrequests.View
+	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
+	assert.Equal(t, accessrequests.StateCancelled, view.State)
+
+	path = "/api/v2/pay"
+	id = post("{}")["access_request_id"].(string)
+	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
+	f.data(t, f.do(t, "root", http.MethodGet, "/access-requests/"+id, ""), http.StatusOK, &view)
+	assert.Equal(t, accessrequests.StateCancelled, view.State, "and when it is deleted")
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// A read-only organization (payment overdue) can't run an agent's tools.
+func TestReadOnlyOrganizationRunsNoAgentTools(t *testing.T) {
+	f := newAgentFixture(t)
+	token, _ := agentWithTool(t, f)
+	store := billingtest.NewMemStore()
+	failed := time.Now().AddDate(0, 0, -20)
+	store.Accts[string(tenant.Default)] = billing.ProviderAccount{Organization: string(tenant.Default), Provider: "stripe", CustomerID: "cus_1",
+		Dunning: billing.Dunning{State: billing.DunningReadOnly, FailedAt: &failed}}
+	svc, err := billing.NewService(billing.Options{Provider: stripeProviderForTests(t), Store: store, Plans: onePlan{}})
+	require.NoError(t, err)
+	f.al.billing = &BillingAPI{Provider: svc}
+	f.al.initRouter()
+	code, out := f.mcp(t, token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"path": "/api/x"}})
+	assert.Equal(t, http.StatusForbidden, code, out)
 }

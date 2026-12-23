@@ -119,8 +119,9 @@ type Agent struct {
 	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
 }
 
-// Requester is the name of the agent in access requests and job histories.
-func (a *Agent) Requester() string { return RequesterPrefix + a.Name }
+// Requester is the name of the agent in access requests and job histories: its name, which people know it by, and its
+// id, so that an agent made later with the same name inherits nothing.
+func (a *Agent) Requester() string { return RequesterPrefix + a.Name + "/" + a.ID }
 
 // Validate checks a and fills in the default limits.
 func (a *Agent) Validate() error {

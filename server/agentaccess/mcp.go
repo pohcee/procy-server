@@ -133,6 +133,11 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrOff):
 		writeRPCError(w, http.StatusForbidden, nil, codeInvalidRequest, "Agent access is turned off for this organization.", nil)
 		return
+	case errors.Is(err, ErrBusy):
+		w.Header().Set("Retry-After", "60")
+		writeRPCError(w, http.StatusTooManyRequests, nil, codeInvalidRequest,
+			fmt.Sprintf("This agent sent more than %d requests this minute. Wait a minute and try again.", RequestsPerMinute), nil)
+		return
 	case err != nil:
 		h.log().Errorf("mcp: authenticating: %v", err)
 		writeRPCError(w, http.StatusInternalServerError, nil, codeInternal, "Internal error.", nil)

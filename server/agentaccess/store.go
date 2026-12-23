@@ -69,6 +69,19 @@ type Store interface {
 	Call(ctx context.Context, id string) (*Call, error)
 	ListCalls(ctx context.Context, f CallFilter) ([]Call, error)
 	// SweepCalls expires calls that waited longer than WaitingFor, fails running ones whose node is gone for
-	// StaleFailAfter, and forgets results older than ResultsFor. It returns the calls it expired or failed.
+	// StaleFailAfter, forgets results older than ResultsFor, clears the bodies of requests whose call doesn't wait
+	// any more or that are older than WaitingFor, deletes calls and requests older than CallsKeptFor, and old
+	// request counts. It returns the calls it expired or failed.
 	SweepCalls(ctx context.Context) ([]Call, error)
+
+	// AddRequest records an access request an agent filed; it sets CreatedAt.
+	AddRequest(ctx context.Context, r *AgentRequest) error
+	// Request returns ErrNotFound for none.
+	Request(ctx context.Context, requestID string) (*AgentRequest, error)
+	// Requests returns the requests of f created within RequestsLookBack, newest first (at most 100).
+	Requests(ctx context.Context, f RequestFilter) ([]AgentRequest, error)
+	// ClearRequestBody forgets the body shown to the approver.
+	ClearRequestBody(ctx context.Context, requestID string) error
+	// CountRequest counts one request of the agent in this minute and returns the count, on every node.
+	CountRequest(ctx context.Context, agentID string) (int, error)
 }

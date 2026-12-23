@@ -38,10 +38,20 @@ type ListOptions struct {
 
 // Manager implements the library rules on top of a Repository.
 type Manager struct {
-	store Repository
-	now   func() time.Time
-	refs  ReferenceChecker
+	store  Repository
+	now    func() time.Time
+	refs   ReferenceChecker
+	pinned func(ctx context.Context) ([]Pin, error)
 }
+
+// Pin is a version something else runs by its number (an agent's tool): pruning keeps it.
+type Pin struct {
+	EntryID string
+	Version int
+}
+
+// SetPinned sets what finds the pinned versions of the organization of ctx (agent access).
+func (m *Manager) SetPinned(fn func(ctx context.Context) ([]Pin, error)) { m.pinned = fn }
 
 // Reference identifies something (a schedule) that uses an entry.
 type Reference struct {
@@ -359,7 +369,15 @@ func (m *Manager) Prune(ctx context.Context, keep, days int) (int64, error) {
 	if days > 0 {
 		olderThan = m.now().AddDate(0, 0, -days)
 	}
-	return m.store.Prune(ctx, keep, olderThan)
+	var pins []Pin
+	if m.pinned != nil {
+		p, err := m.pinned(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("library: finding the pinned versions: %w", err)
+		}
+		pins = p
+	}
+	return m.store.Prune(ctx, keep, olderThan, pins...)
 }
 
 // Close closes the underlying database.

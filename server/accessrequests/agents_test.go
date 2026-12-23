@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	ar "github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/api/users"
 )
 
 // An agent's requests (agentaccess): asked on any device, decided like a person's, ended after its one call.
@@ -61,4 +62,16 @@ func TestAgentRequests(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ar.StateCancelled, got.State, "a pending one is canceled")
 	assert.ErrorIs(t, h.m.EndForAgent(ctxA, "agent:other", r2.ID), ar.ErrNotFound)
+}
+
+// A person whose login starts with the agents' prefix (made before it was reserved) is still checked like a person.
+func TestAnAgentLikeLoginIsStillAMember(t *testing.T) {
+	h := newHarness(t, true)
+	legacy := &users.User{Username: "agent:legacy", Groups: []string{"vendors"}}
+	r := h.ask(ctxA, t, legacy, "c1", nil, 30)
+	moved := &users.User{Username: "agent:legacy", Groups: []string{"others"}}
+	h.m = ar.New(ar.Options{Store: h.store.Store, Clients: h.clients, Groups: fakeGroups{group("site", "c1", "c2")},
+		Users: fakeUsers{admin, moved}, Now: time.Now})
+	_, err := h.m.Decide(ctxA, signedIn(admin), r.ID, ar.Decision{Approve: true})
+	assert.Equal(t, 409, status(err), "no access through their groups any more")
 }

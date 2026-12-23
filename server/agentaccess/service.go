@@ -14,7 +14,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -61,7 +63,6 @@ type Vault interface {
 // Approvals is what agent access asks of access requests (*accessrequests.Manager).
 type Approvals interface {
 	Required(ctx context.Context, clientID string) (bool, error)
-	ApprovedUntil(ctx context.Context, t ar.Target) (time.Time, bool, error)
 	AskForAgent(ctx context.Context, requester, remoteIP string, a ar.Ask) (*ar.Request, error)
 	AgentRequest(ctx context.Context, requester, id string) (*ar.Request, error)
 	EndForAgent(ctx context.Context, requester, id string) error
@@ -123,6 +124,9 @@ type Options struct {
 // Service runs agents' calls.
 type Service struct {
 	o Options
+
+	mu       sync.Mutex
+	refusals map[string]*refusal // repeated refusals, by organization, agent, tool and answer
 }
 
 // New returns a Service.
@@ -142,7 +146,7 @@ func New(o Options) *Service {
 	if o.LibraryVars == nil {
 		o.LibraryVars = func() map[string]string { return nil }
 	}
-	return &Service{o: o}
+	return &Service{o: o, refusals: map[string]*refusal{}}
 }
 
 // Store returns the service's store.
@@ -156,6 +160,8 @@ var (
 	ErrOff = errors.New("agent access is turned off for this organization")
 	// ErrUnknownTool: no tool of that name is published to the agent.
 	ErrUnknownTool = errors.New("unknown tool")
+	// ErrBusy: the agent sent more than RequestsPerMinute this minute (429).
+	ErrBusy = errors.New("too many requests from this agent")
 
 	errApprovalEnded = errors.New("the approval ended")
 )
@@ -198,6 +204,14 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (*Principal, err
 	}
 	if !set.Enabled {
 		return nil, ErrOff
+	}
+	// every request counts, refused ones too, on every node
+	n, err := s.o.Store.CountRequest(ctx, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n > RequestsPerMinute {
+		return nil, ErrBusy
 	}
 	if err := s.o.Store.TouchToken(ctx, tok.ID); err != nil {
 		s.o.Log.Debugf("recording the use of a token: %v", err)
@@ -254,10 +268,11 @@ type device struct {
 	client *clientdata.Client
 }
 
-var labelRE = regexp.MustCompile(`[^A-Za-z0-9 ._:()-]+`)
+var labelRE = regexp.MustCompile(`[^A-Za-z0-9 ._:-]+`)
 
 // Label is how an agent sees a device name: a device names itself, so only plain characters, so that a name
-// can't carry instructions or markup.
+// can't carry instructions or markup. Parentheses are left out: only devicesOf adds them, to tell apart devices of
+// the same name, so that no device can name itself like another's label.
 func Label(name string) string {
 	name = strings.Join(strings.Fields(labelRE.ReplaceAllString(name, " ")), " ")
 	if len(name) > 64 {
@@ -266,12 +281,29 @@ func Label(name string) string {
 	return name
 }
 
-// devicesOf returns the existing devices of t, labeled uniquely within the tool, sorted.
-func (s *Service) devicesOf(ctx context.Context, t *Tool) ([]device, error) {
+// deviceCache looks each device up once (a listing reads many tools on the same devices).
+type deviceCache map[string]*clientdata.Client
+
+func (s *Service) lookup(ctx context.Context, cache deviceCache, id string) (*clientdata.Client, error) {
+	if c, ok := cache[id]; ok {
+		return c, nil
+	}
+	c, err := s.o.Devices.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	cache[id] = c
+	return c, nil
+}
+
+// devicesOf returns the existing devices of t, labeled within the tool, sorted. A label is the device's name, with
+// its id in parentheses when another device has the same name; a call names a device by an exact label that only one
+// device has.
+func (s *Service) devicesOf(ctx context.Context, cache deviceCache, t *Tool) ([]device, error) {
 	var out []device
 	count := map[string]int{}
 	for _, id := range t.ClientIDs {
-		c, err := s.o.Devices.GetByID(ctx, id)
+		c, err := s.lookup(ctx, cache, id)
 		if err != nil {
 			return nil, err
 		}
@@ -302,11 +334,12 @@ func (s *Service) publishedTools(ctx context.Context, p *Principal) ([]Tool, map
 	}
 	var out []Tool
 	devs := map[string][]device{}
+	cache := deviceCache{}
 	for _, t := range all {
 		if !t.PublishedTo(p.Agent.ID) {
 			continue
 		}
-		d, err := s.devicesOf(ctx, &t)
+		d, err := s.devicesOf(ctx, cache, &t)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -339,7 +372,7 @@ func (s *Service) ListTools(ctx context.Context, p *Principal) ([]map[string]any
 
 // ToolDefinition is what agents see of t (its devices as they are now).
 func (s *Service) ToolDefinition(ctx context.Context, t *Tool) (map[string]any, error) {
-	d, err := s.devicesOf(ctx, t)
+	d, err := s.devicesOf(ctx, deviceCache{}, t)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +415,9 @@ type prepared struct {
 	job         *models.Job // script
 	params      map[string]any
 	fingerprint string
-	summary     string // what runs, for people (no sensitive values)
+	summary     string   // what runs, for people (no sensitive values)
+	hidden      []string // the sensitive parameters, not shown to people
+	purpose     string   // of the access request it files: PurposeCall or PurposeWindow
 }
 
 // Call runs the tool name with args for the agent p, or files the approval it needs. ErrUnknownTool when no such
@@ -402,7 +437,7 @@ func (s *Service) Call(ctx context.Context, p *Principal, name string, args map[
 	t := tools[idx]
 	pc, res := s.prepare(ctx, p, &t, devs[t.ID], args)
 	if res != nil {
-		s.audit(ctx, AuditEvent{Application: ApplicationTool, Action: ActionRefused, Username: p.Agent.Requester(),
+		s.refused(ctx, p, AuditEvent{Application: ApplicationTool, Action: ActionRefused, Username: p.Agent.Requester(),
 			RemoteIP: meta.RemoteIP, ID: t.Name, Request: map[string]any{"tool": t.Name, "tool_version": t.Version},
 			Response: map[string]any{"error": res.Text}})
 		return res, nil
@@ -437,8 +472,8 @@ func (s *Service) limitAnswer(ctx context.Context, p *Principal, pc *prepared, m
 	if !errors.Is(err, ErrLimit) {
 		return nil, err
 	}
-	s.audit(ctx, AuditEvent{Application: ApplicationTool, Action: ActionRefused, Username: p.Agent.Requester(),
-		RemoteIP: meta.RemoteIP, ClientID: pc.dev.client.GetID(), ID: pc.tool.Name, Request: s.recorded(pc),
+	s.refused(ctx, p, AuditEvent{Application: ApplicationTool, Action: ActionRefused, Username: p.Agent.Requester(),
+		RemoteIP: meta.RemoteIP, ClientID: pc.dev.client.GetID(), ID: pc.tool.Name, Request: map[string]any{"tool": pc.tool.Name},
 		Response: map[string]any{"error": "limit"}})
 	return toolError("limit", fmt.Sprintf("Not run: this agent may make %d calls a minute and run %d at once. Wait a little and try again.",
 		p.Agent.RatePerMinute, p.Agent.MaxConcurrent)), nil
@@ -469,11 +504,20 @@ func (s *Service) prepare(ctx context.Context, p *Principal, t *Tool, devs []dev
 		if !hasDev || json.Unmarshal(rawDev, &label) != nil {
 			return nil, toolError("invalid", "Not run: say on which device: \"device\" is one of "+quoted(labels(devs))+".")
 		}
-		i := slices.IndexFunc(devs, func(d device) bool { return d.label == label })
-		if i < 0 {
-			return nil, toolError("invalid", "Not run: \"device\" is one of "+quoted(labels(devs))+".")
+		var found []device
+		for _, d := range devs {
+			if d.label == label {
+				found = append(found, d)
+			}
 		}
-		pc.dev = devs[i]
+		switch len(found) {
+		case 0:
+			return nil, toolError("invalid", "Not run: \"device\" is one of "+quoted(labels(devs))+".")
+		case 1:
+			pc.dev = found[0]
+		default:
+			return nil, toolError("invalid", "Not run: more than one device has that label; an administrator must rename one.")
+		}
 	}
 	c := pc.dev.client
 	switch {
@@ -531,6 +575,9 @@ func (s *Service) prepareScript(ctx context.Context, p *Principal, pc *prepared,
 	if !ok {
 		return invalid("the script has no version for the operating system of this device")
 	}
+	if trimmed := strings.TrimLeft(impl.Code, " \t\r\n"); strings.HasPrefix(trimmed, "#!") {
+		impl.Code = trimmed // the device honors #! only at the start
+	}
 	shell := ShellOf(osKernel, impl.Interpreter, impl.Code)
 	if err := CheckScript(shell, impl.Code, spec.Params); err != nil {
 		return err
@@ -563,7 +610,13 @@ func (s *Service) prepareScript(ctx context.Context, p *Principal, pc *prepared,
 	pc.fingerprint = fingerprint(pc, canon)
 	var parts []string
 	for _, prm := range spec.Params {
-		if v, ok := pc.params[prm.Name]; ok {
+		v, ok := pc.params[prm.Name]
+		switch {
+		case !ok:
+		case prm.Sensitive:
+			parts = append(parts, prm.Name+"=(hidden; the agent chose this value)")
+			pc.hidden = append(pc.hidden, prm.Name)
+		default:
 			parts = append(parts, fmt.Sprintf("%s=%v", prm.Name, v))
 		}
 	}
@@ -637,6 +690,10 @@ func (s *Service) prepareHTTP(pc *prepared, args map[string]json.RawMessage) err
 		if len(body) > MaxRequestBody {
 			return invalid("the body is at most %d bytes", MaxRequestBody)
 		}
+		if pc.tool.NeedsApproval(method) && (len(body) > MaxApprovedBody || !utf8.ValidString(body)) {
+			// the approver sees the whole body, or the call doesn't run
+			return invalid("a request that needs a person's approval has a body of at most 16 KB of text, which the approver sees in full")
+		}
 		req.Body = []byte(body)
 		req.ContentType = strings.TrimSpace(contentType)
 		if req.ContentType == "" {
@@ -689,6 +746,10 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 	if errors.Is(err, ErrNotFound) {
 		reason := fmt.Sprintf("AI agent %q asks to run its tool %q once: %s. Approving runs exactly this call, once.",
 			p.Agent.Name, pc.tool.Name, pc.summary)
+		if len(pc.httpReq.Body) > 0 {
+			reason += " Open the request in Procy to read the body before deciding."
+		}
+		pc.purpose = PurposeCall
 		return s.ask(ctx, p, pc, meta, reason, CallApprovalMinutes)
 	}
 	if err != nil {
@@ -715,10 +776,13 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 			return s.limitAnswer(ctx, p, pc, meta, err)
 		}
 		defer func() {
-			// the approval was for this call: end it, so that nothing else rides on it
-			if err := s.o.Approvals.EndForAgent(context.WithoutCancel(ctx), requester, w.RequestID); err != nil {
+			// the approval was for this call: end it (only a window lets other calls run, so one left by a failure
+			// lets nothing else run), and forget the body shown to the approver
+			bg := context.WithoutCancel(ctx)
+			if err := s.o.Approvals.EndForAgent(bg, requester, w.RequestID); err != nil {
 				s.o.Log.Errorf("ending access request %s: %v", w.RequestID, err)
 			}
+			s.clearBody(bg, w.RequestID)
 		}()
 		return s.run(ctx, p, pc, c, meta)
 	}
@@ -728,6 +792,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 	}
 	o := Outcome{Error: "approval " + why}
 	_ = s.o.Store.FinishCall(ctx, w.ID, CallDenied, o, "")
+	s.clearBody(ctx, w.RequestID)
 	s.audit(ctx, AuditEvent{Application: ApplicationTool, Action: ActionCall, Username: requester, RemoteIP: meta.RemoteIP,
 		ClientID: pc.dev.client.GetID(), ID: w.ID, Request: s.recorded(pc), Response: map[string]any{"state": CallDenied, "error": o.Error}})
 	msg := "Not run: the approval " + why + "."
@@ -749,7 +814,8 @@ func (s *Service) ask(ctx context.Context, p *Principal, pc *prepared, meta Call
 	if r := []rune(reason); len(r) > ar.MaxReason {
 		reason = string(r[:ar.MaxReason-1]) + "…"
 	}
-	req, err := s.o.Approvals.AskForAgent(ctx, p.Agent.Requester(), meta.RemoteIP, ar.Ask{ClientID: pc.dev.client.GetID(),
+	requester := p.Agent.Requester()
+	req, err := s.o.Approvals.AskForAgent(ctx, requester, meta.RemoteIP, ar.Ask{ClientID: pc.dev.client.GetID(),
 		Service: pc.service, Reason: reason, Minutes: minutes})
 	if err != nil {
 		_ = s.o.Store.FinishCall(ctx, c.ID, CallRefused, Outcome{Error: "the approval couldn't be requested"}, "")
@@ -758,7 +824,39 @@ func (s *Service) ask(ctx context.Context, p *Principal, pc *prepared, meta Call
 		}
 		return nil, err
 	}
+	// undo ends the request just filed: nothing may wait for an approval that can't be used
+	undo := func(why string) {
+		bg := context.WithoutCancel(ctx)
+		if err := s.o.Approvals.EndForAgent(bg, requester, req.ID); err != nil {
+			s.o.Log.Errorf("cancelling access request %s: %v", req.ID, err)
+		}
+		_ = s.o.Store.FinishCall(bg, c.ID, CallRefused, Outcome{Error: why}, "")
+	}
+	scope := ""
+	if pc.service != nil {
+		scope = pc.service.String()
+	}
+	rec := &AgentRequest{RequestID: req.ID, AgentID: p.Agent.ID, Purpose: pc.purpose, ClientID: pc.dev.client.GetID(),
+		Scope: scope, CallID: c.ID, Summary: pc.summary, HiddenText: strings.Join(pc.hidden, ",")}
+	if pc.purpose == PurposeCall {
+		rec.ToolID = pc.tool.ID
+		rec.BodyBytes, rec.ContentType = len(pc.httpReq.Body), pc.httpReq.ContentType
+		rec.Body = Visible(string(pc.httpReq.Body))
+	}
+	if err := s.o.Store.AddRequest(ctx, rec); err != nil {
+		undo("the request couldn't be recorded")
+		return nil, err
+	}
 	if err := s.o.Store.SetCallRequest(ctx, c.ID, req.ID); err != nil {
+		undo("the request couldn't be recorded")
+		return nil, err
+	}
+	// the agent may have been stopped while it asked: then its request goes
+	if err := s.stillAllowed(ctx, p, &pc.tool, pc.dev.client.GetID()); err != nil {
+		undo("stopped while asking")
+		if errors.Is(err, ErrOff) || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrUnknownTool) {
+			return toolError("refused", "Not run: "+stopReason(err)+"."), nil
+		}
 		return nil, err
 	}
 	c.RequestID = req.ID
@@ -790,7 +888,9 @@ func (s *Service) windowApproval(ctx context.Context, p *Principal, pc *prepared
 	}
 	windowPC := *pc
 	windowPC.fingerprint = "window:" + pc.dev.client.GetID() + ":" + scope
-	until, ok, err := s.o.Approvals.ApprovedUntil(ctx, ar.Target{Username: requester, ClientID: pc.dev.client.GetID(), Service: pc.service})
+	windowPC.purpose = PurposeWindow
+	windowPC.hidden = nil
+	ok, err := s.windowGranted(ctx, p, pc.dev.client.GetID(), pc.service)
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +898,7 @@ func (s *Service) windowApproval(ctx context.Context, p *Principal, pc *prepared
 	if werr != nil && !errors.Is(werr, ErrNotFound) {
 		return nil, werr
 	}
-	if ok && until.After(time.Now()) {
+	if ok {
 		if werr == nil {
 			// the window was approved: its waiting row is done
 			_ = s.o.Store.FinishCall(ctx, w.ID, CallDone, Outcome{}, "")
@@ -815,6 +915,39 @@ func (s *Service) windowApproval(ctx context.Context, p *Principal, pc *prepared
 	reason := fmt.Sprintf("AI agent %q asks to use its tools that need no approval of their own on this %s for %d minutes "+
 		"(now %q: %s). This device needs approved access requests.", p.Agent.Name, scope, WindowApprovalMinutes, pc.tool.Name, pc.summary)
 	return s.ask(ctx, p, &windowPC, meta, reason, WindowApprovalMinutes)
+}
+
+// windowGranted reports whether the agent has a running approval of a window on the device that covers service (nil:
+// the whole device). Only requests agent access filed as windows count, never an approval for one call.
+func (s *Service) windowGranted(ctx context.Context, p *Principal, clientID string, service *ar.Service) (bool, error) {
+	reqs, err := s.o.Store.Requests(ctx, RequestFilter{AgentID: p.Agent.ID, ClientID: clientID, Purpose: PurposeWindow})
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	for _, r := range reqs {
+		req, err := s.o.Approvals.AgentRequest(ctx, p.Agent.Requester(), r.RequestID)
+		if errors.Is(err, ar.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if req.ClientID == clientID && req.Running(now) && req.Covers(service) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// clearBody forgets the body shown to the approver of a request.
+func (s *Service) clearBody(ctx context.Context, requestID string) {
+	if requestID == "" {
+		return
+	}
+	if err := s.o.Store.ClearRequestBody(context.WithoutCancel(ctx), requestID); err != nil {
+		s.o.Log.Errorf("access request %s: clearing the body: %v", requestID, err)
+	}
 }
 
 // run runs a call that is stored as running, watching that it stays allowed.
@@ -903,7 +1036,7 @@ func (s *Service) watch(ctx context.Context, cancel context.CancelCauseFunc, don
 		}
 		if s.o.Approvals != nil && !pc.tool.NeedsApproval(pc.method) {
 			if req, err := s.o.Approvals.Required(check, pc.dev.client.GetID()); err == nil && req {
-				_, ok, err := s.o.Approvals.ApprovedUntil(check, ar.Target{Username: p.Agent.Requester(), ClientID: pc.dev.client.GetID(), Service: pc.service})
+				ok, err := s.windowGranted(check, p, pc.dev.client.GetID(), pc.service)
 				if err == nil && !ok {
 					cancel(errApprovalEnded)
 					return
@@ -923,8 +1056,8 @@ func (s *Service) runScript(ctx context.Context, pc *prepared) (*Result, Outcome
 	job := *pc.job
 	resp, err := s.o.Dispatcher.RunJob(ctx, job.ClientID, &job)
 	if err != nil {
-		msg := shortErr(err)
-		return toolError("failed", "The script couldn't be started on the device: "+msg), Outcome{Error: msg}, CallFailed
+		// the device's words stay out of the answer (Outcome keeps them for administrators)
+		return toolError("failed", "The script couldn't be started on the device."), Outcome{Error: shortErr(err)}, CallFailed
 	}
 	pid := resp.Pid
 	job.PID, job.StartedAt, job.Status = &pid, resp.StartedAt, models.JobStatusRunning
@@ -991,7 +1124,7 @@ func cutBytes(s string, n int) (string, bool) {
 
 func (s *Service) runHTTP(ctx context.Context, p *Principal, pc *prepared, meta CallMeta) (*Result, Outcome, string) {
 	spec := pc.tool.HTTP
-	headers, err := s.secretHeaders(ctx, spec)
+	headers, values, err := s.secretHeaders(ctx, spec)
 	if err != nil {
 		return toolError("failed", "Not run: "+err.Error()+"."), Outcome{Error: err.Error()}, CallFailed
 	}
@@ -1004,10 +1137,13 @@ func (s *Service) runHTTP(ctx context.Context, p *Principal, pc *prepared, meta 
 		return s.o.Dispatcher.OpenStream(ctx, clientID, dispatch.StreamRequest{Host: spec.Host, Port: spec.Port,
 			Scheme: scheme, SourceIP: meta.RemoteIP, Person: p.Agent.Requester()})
 	}
-	res, err := DoHTTP(ctx, dial, spec, pc.httpReq, headers)
+	res, err := DoHTTP(ctx, dial, spec, pc.httpReq, headers, values...)
 	if err != nil {
+		// an error can quote the service: framed as its output is
 		msg := shortErr(err)
-		return toolError("failed", "The request failed: "+msg), Outcome{Error: msg}, CallFailed
+		r := toolError("failed", "The request failed. "+frame("the request's error", msg, false))
+		r.Untrusted = true
+		return r, Outcome{Error: msg}, CallFailed
 	}
 	o := Outcome{HTTPStatus: res.Status, Bytes: res.Bytes, Truncated: res.Truncated}
 	var b strings.Builder
@@ -1045,14 +1181,16 @@ func (u secretUser) GetGroups() []string {
 
 func (secretUser) GetUsername() string { return "agent-access" }
 
-func (s *Service) secretHeaders(ctx context.Context, spec *HTTPSpec) (http.Header, error) {
+// secretHeaders returns the headers of spec's vault values, and the values (redacted from what comes back).
+func (s *Service) secretHeaders(ctx context.Context, spec *HTTPSpec) (http.Header, []string, error) {
 	h := http.Header{}
 	if len(spec.SecretHeaders) == 0 {
-		return h, nil
+		return h, nil, nil
 	}
 	if s.o.Vault == nil {
-		return nil, errors.New("the vault isn't available on this server")
+		return nil, nil, errors.New("the vault isn't available on this server")
 	}
+	var values []string
 	for _, sh := range spec.SecretHeaders {
 		v, found, err := s.o.Vault.GetOne(ctx, sh.VaultID, secretUser{group: sh.RequiredGroup})
 		if err != nil || !found || v.RequiredGroup != sh.RequiredGroup {
@@ -1060,15 +1198,16 @@ func (s *Service) secretHeaders(ctx context.Context, spec *HTTPSpec) (http.Heade
 				s.o.Log.Debugf("vault value %d: %v", sh.VaultID, err)
 			}
 			// never the vault's error text: it could hold the value
-			return nil, fmt.Errorf("the vault value of header %s can't be read (the vault may be locked, or the value "+
+			return nil, nil, fmt.Errorf("the vault value of header %s can't be read (the vault may be locked, or the value "+
 				"changed); an administrator must check the tool", sh.Name)
 		}
 		if len(v.Value) < MinSecretLength || strings.ContainsAny(v.Value, "\r\n\x00") {
-			return nil, fmt.Errorf("the vault value of header %s is too short or has line breaks", sh.Name)
+			return nil, nil, fmt.Errorf("the vault value of header %s is too short or has line breaks", sh.Name)
 		}
 		h.Set(sh.Name, sh.Prefix+v.Value)
+		values = append(values, v.Value)
 	}
-	return h, nil
+	return h, values, nil
 }
 
 // frame marks output of a device or service as data for the model, between two random boundaries it can't forge.
@@ -1127,7 +1266,9 @@ func (s *Service) callStatus(ctx context.Context, p *Principal, args map[string]
 	default:
 		out.Text = fmt.Sprintf("The call ended: %s.", c.State)
 		if c.Outcome.Error != "" {
-			out.Text += " " + c.Outcome.Error + "."
+			// it can be the device's words
+			out.Text += "\n" + frame("the call's error", c.Outcome.Error, false)
+			out.Untrusted = true
 		}
 		if c.Result != "" {
 			out.Text += "\n" + c.Result
@@ -1172,8 +1313,135 @@ func (s *Service) EndAllApprovals(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Sweep expires waiting calls, fails those whose node stopped and forgets old results, in the organization of ctx.
+// refusal counts the refusals like the first, recorded, since it.
+type refusal struct {
+	tenant tenant.ID
+	first  AuditEvent
+	since  time.Time
+	n      int
+}
+
+// refused records a refusal in the audit log, once: the same refusal again (same agent, tool and answer) is counted,
+// and the count recorded by the next Sweep. An agent can't fill the audit log by repeating a refused call.
+func (s *Service) refused(ctx context.Context, p *Principal, e AuditEvent) {
+	tid, _ := tenant.FromContext(ctx)
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", tid, p.Agent.ID, e.ID, e.Response)
+	s.mu.Lock()
+	r, seen := s.refusals[key]
+	if seen {
+		r.n++
+	} else {
+		s.refusals[key] = &refusal{tenant: tid, first: e, since: time.Now()}
+	}
+	s.mu.Unlock()
+	if !seen {
+		s.audit(ctx, e)
+	}
+}
+
+// flushRefusals records the counts of repeated refusals of ctx's organization, and forgets them.
+func (s *Service) flushRefusals(ctx context.Context) {
+	tid, _ := tenant.FromContext(ctx)
+	var out []AuditEvent
+	s.mu.Lock()
+	for k, r := range s.refusals {
+		if r.tenant != tid {
+			continue
+		}
+		delete(s.refusals, k)
+		if r.n == 0 {
+			continue
+		}
+		e := r.first
+		resp := map[string]any{"repeated": r.n, "since": r.since.UTC()}
+		if m, ok := e.Response.(map[string]any); ok {
+			for k, v := range m {
+				resp[k] = v
+			}
+		}
+		e.Response = resp
+		out = append(out, e)
+	}
+	s.mu.Unlock()
+	for _, e := range out {
+		s.audit(ctx, e)
+	}
+}
+
+// EndToolRequests ends the approvals for single calls of the tool, and cancels those waiting, when the tool is
+// edited or deleted: what was approved isn't what the tool does now. Windows aren't a tool's.
+func (s *Service) EndToolRequests(ctx context.Context, toolID string) error {
+	if s.o.Approvals == nil {
+		return nil
+	}
+	reqs, err := s.o.Store.Requests(ctx, RequestFilter{ToolID: toolID, Purpose: PurposeCall})
+	if err != nil {
+		return err
+	}
+	bg := context.WithoutCancel(ctx)
+	var errs []error
+	for _, r := range reqs {
+		a, err := s.o.Store.Agent(ctx, r.AgentID)
+		if errors.Is(err, ErrNotFound) {
+			continue // its approvals ended with it
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.o.Approvals.EndForAgent(bg, a.Requester(), r.RequestID); err != nil && !errors.Is(err, ar.ErrNotFound) {
+			errs = append(errs, err)
+		}
+		s.clearBody(bg, r.RequestID)
+	}
+	return errors.Join(errs...)
+}
+
+// PinnedVersions returns the library versions the organization's script tools run (library pruning keeps them).
+func (s *Service) PinnedVersions(ctx context.Context) ([]library.Pin, error) {
+	tools, err := s.o.Store.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []library.Pin
+	for _, t := range tools {
+		if t.Kind == KindScript && t.Script != nil {
+			out = append(out, library.Pin{EntryID: t.Script.EntryID, Version: t.Script.Version})
+		}
+	}
+	return out, nil
+}
+
+// RequestDetails returns what an approver is shown of an agent's request: the call, with the exact body of an HTTP
+// request (control and formatting characters made visible) until it is decided and run. ErrNotFound for a request
+// no agent filed. The caller checks that the person may see the request.
+func (s *Service) RequestDetails(ctx context.Context, requestID string) (*RequestDetails, error) {
+	r, err := s.o.Store.Request(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	d := &RequestDetails{RequestID: r.RequestID, Purpose: r.Purpose, Summary: r.Summary, Hidden: r.Hidden(),
+		Body: r.Body, BodyBytes: r.BodyBytes, BodyCleared: r.BodyBytes > 0 && r.Body == "", ContentType: r.ContentType}
+	if a, err := s.o.Store.Agent(ctx, r.AgentID); err == nil {
+		d.Agent = a.Name
+	}
+	if r.ToolID != "" {
+		if t, err := s.o.Store.Tool(ctx, r.ToolID); err == nil {
+			d.Tool = t.Name
+		}
+	}
+	if r.CallID != "" {
+		if c, err := s.o.Store.Call(ctx, r.CallID); err == nil && r.Purpose == PurposeCall {
+			d.Params = c.Params
+		}
+	}
+	return d, nil
+}
+
+// Sweep expires waiting calls, fails those whose node stopped and forgets old results, in the organization of ctx,
+// and records the counts of repeated refusals.
 func (s *Service) Sweep(ctx context.Context) error {
+	s.flushRefusals(ctx)
 	calls, err := s.o.Store.SweepCalls(ctx)
 	for _, c := range calls {
 		s.audit(ctx, AuditEvent{Application: ApplicationTool, Action: ActionCall, ClientID: c.ClientID, ID: c.ID,

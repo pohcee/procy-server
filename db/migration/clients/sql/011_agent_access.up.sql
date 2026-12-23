@@ -82,3 +82,35 @@ CREATE TABLE agent_calls (
 CREATE INDEX agent_calls_agent ON agent_calls (tenant_id, agent_id, created_at);
 CREATE INDEX agent_calls_state ON agent_calls (tenant_id, state);
 CREATE INDEX agent_calls_fingerprint ON agent_calls (tenant_id, agent_id, fingerprint, state);
+
+-- The access requests agents filed (purpose: one call, or a window on a device) and, until decided, what the approver
+-- is shown of a call (an HTTP body).
+CREATE TABLE agent_requests (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    request_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    tool_id TEXT NOT NULL DEFAULT '',
+    call_id TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    body_bytes INTEGER NOT NULL DEFAULT 0,
+    content_type TEXT NOT NULL DEFAULT '',
+    hidden TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (tenant_id, request_id),
+    CHECK (purpose IN ('call', 'window'))
+);
+CREATE INDEX agent_requests_agent ON agent_requests (tenant_id, agent_id, client_id, purpose, created_at);
+CREATE INDEX agent_requests_tool ON agent_requests (tenant_id, tool_id, purpose, created_at);
+
+-- Requests an agent sent, a minute at a time.
+CREATE TABLE agent_request_counts (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    agent_id TEXT NOT NULL,
+    minute DATETIME NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id, agent_id, minute)
+);

@@ -650,5 +650,8 @@ func (s *SQLiteStore) SweepCalls(ctx context.Context) ([]Call, error) {
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE agent_calls SET result = '' WHERE tenant_id = ? AND result <> '' AND created_at <= ?`,
 		tid, now.Add(-ResultsFor))
-	return out, wrapErr(err)
+	if err != nil {
+		return out, wrapErr(err)
+	}
+	return out, s.sweepRequests(ctx, tid)
 }

@@ -30,6 +30,7 @@ const (
 	paramAgentID      = "agent_id"
 	paramAgentTokenID = "token_id"
 	paramAgentToolID  = "tool_id"
+	paramAgentRequest = "request_id"
 )
 
 // initAgentAccess makes the agent access service on repos; without a store there is none.
@@ -59,6 +60,10 @@ func (al *APIListener) initAgentAccess(repos *Repositories) {
 		o.Approvals = al.accessRequests
 	}
 	al.agentAccess = agentaccess.New(o)
+	if al.libraryManager != nil {
+		// pruning keeps the versions agents' tools run
+		al.libraryManager.SetPinned(al.agentAccess.PinnedVersions)
+	}
 }
 
 // sweepAgentAccess expires waiting calls and forgets old results (agentaccess.Service.Sweep).
@@ -84,16 +89,21 @@ func (a agentAccessAudit) Record(ctx context.Context, e agentaccess.AuditEvent) 
 	entry.Save()
 }
 
-func (al *APIListener) addAgentAccessRoutes(apiRouter, adminOnly *mux.Router) {
+// addAgentAccessRoutes adds the MCP endpoint to apiRouter (it takes agent tokens, no session) behind the guards of the
+// routes that run things (systemGuard, a read-only organization, the transfer limit), and the administrators' routes.
+func (al *APIListener) addAgentAccessRoutes(apiRouter, secureAPI, adminOnly *mux.Router, systemGuard mux.MiddlewareFunc) {
 	if al.agentAccess == nil {
 		return
 	}
-	apiRouter.Handle(strings.TrimPrefix(routes.AgentMCPRoute, routes.AllRoutesPrefix), &agentaccess.MCPHandler{
+	mcp := &agentaccess.MCPHandler{
 		Service:  al.agentAccess,
 		Version:  chshare.BuildVersion,
 		RemoteIP: chshare.RemoteIP,
 		Log:      al.Fork("mcp"),
-	})
+	}
+	apiRouter.Handle(strings.TrimPrefix(routes.AgentMCPRoute, routes.AllRoutesPrefix), systemGuard(al.billingReadOnly(al.transferGuard(mcp))))
+	// what an approver is shown of an agent's request: anyone who may see the request
+	secureAPI.HandleFunc("/agent-access/requests/{"+paramAgentRequest+"}", al.handleGetAgentRequest).Methods(http.MethodGet)
 	const agent = "/agent-access/agents/{" + paramAgentID + "}"
 	const tool = "/agent-access/tools/{" + paramAgentToolID + "}"
 	adminOnly.HandleFunc("/agent-access/settings", al.handleGetAgentSettings).Methods(http.MethodGet)
@@ -297,7 +307,15 @@ func (al *APIListener) handleDeleteAgent(w http.ResponseWriter, req *http.Reques
 		al.agentAccessError(w, err)
 		return
 	}
-	// first, and refused if it fails: an agent made later with the same name mustn't find this one's approvals
+	// disabled first, so that no call starts or files a request meanwhile, then its approvals end (refused if that
+	// fails), then it goes
+	if a.Enabled {
+		a.Enabled = false
+		if err := al.agentAccess.Store().UpdateAgent(ctx, a); err != nil {
+			al.agentAccessError(w, err)
+			return
+		}
+	}
 	if err := al.agentAccess.EndApprovals(ctx, a); err != nil {
 		al.jsonError(w, err)
 		return
@@ -478,8 +496,16 @@ func (al *APIListener) handlePutAgentTool(w http.ResponseWriter, req *http.Reque
 		al.agentAccessError(w, err)
 		return
 	}
+	al.endToolRequests(ctx, t.ID)
 	al.adminAudit(req, agentaccess.ApplicationTool, "update", t.ID, t)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(t))
+}
+
+// endToolRequests ends the requests for single calls of an edited or deleted tool.
+func (al *APIListener) endToolRequests(ctx context.Context, toolID string) {
+	if err := al.agentAccess.EndToolRequests(ctx, toolID); err != nil {
+		al.Errorf("agent access: ending the requests of tool %s: %v", toolID, err)
+	}
 }
 
 func (al *APIListener) handleDeleteAgentTool(w http.ResponseWriter, req *http.Request) {
@@ -488,6 +514,7 @@ func (al *APIListener) handleDeleteAgentTool(w http.ResponseWriter, req *http.Re
 		al.agentAccessError(w, err)
 		return
 	}
+	al.endToolRequests(req.Context(), id)
 	al.adminAudit(req, agentaccess.ApplicationTool, "delete", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -552,4 +579,30 @@ func (al *APIListener) handleListAgentCalls(w http.ResponseWriter, req *http.Req
 		}
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+}
+
+// handleGetAgentRequest returns what an approver is shown of an agent's request (agentaccess.RequestDetails), to a
+// person who may see the request in access requests.
+func (al *APIListener) handleGetAgentRequest(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	id := mux.Vars(req)[paramAgentRequest]
+	if al.accessRequests == nil {
+		al.agentAccessError(w, agentaccess.ErrNotFound)
+		return
+	}
+	u, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if _, err := al.accessRequests.Get(ctx, u, id); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	d, err := al.agentAccess.RequestDetails(ctx, id)
+	if err != nil {
+		al.agentAccessError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(d))
 }
