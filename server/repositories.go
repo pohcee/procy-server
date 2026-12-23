@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -110,6 +111,9 @@ type Repositories struct {
 	// AccessRequests keeps the client groups that need an approved access request, and the requests (clients.db,
 	// under the same rule as Credentials, or Postgres). nil: no access requests; every device is used as before.
 	AccessRequests accessrequests.Store
+	// AgentAccess keeps AI agents, their tokens, the tools published to them and their calls (clients.db or
+	// Postgres). nil: no agent access.
+	AgentAccess agentaccess.Store
 	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_policies) to refuse public
 	// ports to devices that need approved access requests. nil with AccessRequests nil: none refused.
 	AccessPolicies accessrequests.PolicySource

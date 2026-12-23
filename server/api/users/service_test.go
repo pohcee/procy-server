@@ -180,6 +180,14 @@ func TestValidate(t *testing.T) {
 		},
 		{
 			user: &User{
+				Username: "Agent:ops",
+				Password: "123",
+			},
+			expectedError: `usernames starting with "agent:" are reserved for AI agents`,
+			name:          "an AI agent's requester name",
+		},
+		{
+			user: &User{
 				Username: "user123",
 			},
 			expectedError:    "nothing to change",

@@ -41,6 +41,8 @@ var vueHistoryPaths = []string{
 	"connect",
 	// access requests, and one of them (/access-requests/<id>, the link in the approvers' email)
 	"access-requests",
+	// AI agents and their tools (/agent-access?tab=...)
+	"agent-access",
 }
 
 func (al *APIListener) initRouter() {
@@ -204,6 +206,7 @@ func (al *APIListener) initRouter() {
 	adminOnly := secureAPI.NewRoute().Subrouter()
 	adminOnly.Use(al.wrapAdminAccessMiddleware)
 	al.addAccessRequestRoutes(secureAPI, adminOnly)
+	al.addAgentAccessRoutes(api, adminOnly)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)

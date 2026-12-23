@@ -20,6 +20,7 @@ import (
 	"github.com/jpillora/requestlog"
 
 	"github.com/pohcee/procy-server/server/accessrequests"
+	"github.com/pohcee/procy-server/server/agentaccess"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
@@ -186,6 +187,8 @@ type APIListener struct {
 	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
 	// nil: no routes, no gate
 	accessRequests *accessrequests.Manager
+	// agentAccess runs AI agents' calls of published tools (Repositories.AgentAccess); nil: none.
+	agentAccess *agentaccess.Service
 	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
 	// approvals; nil: one node
 	accessRequestsVersionCheck publicports.NodesChecker
@@ -413,6 +416,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	}
 	a.initCredentials(repos)
 	a.initAccessRequests(repos)
+	a.initAgentAccess(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)

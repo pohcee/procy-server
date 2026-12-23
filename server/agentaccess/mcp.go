@@ -70,7 +70,9 @@ type MCPHandler struct {
 	Version string
 	// AllowedOrigin reports whether a browser Origin may use the endpoint (default: only the server's own host).
 	AllowedOrigin func(r *http.Request, origin string) bool
-	Log           *logger.Logger
+	// RemoteIP is the caller's address (default: of the connection).
+	RemoteIP func(r *http.Request) string
+	Log      *logger.Logger
 }
 
 type rpcRequest struct {
@@ -404,7 +406,7 @@ func (h *MCPHandler) call(ctx context.Context, r *http.Request, p *Principal, re
 	if params.Arguments == nil {
 		params.Arguments = map[string]json.RawMessage{}
 	}
-	res, err := h.Service.Call(ctx, p, params.Name, params.Arguments, CallMeta{RemoteIP: remoteIP(r)})
+	res, err := h.Service.Call(ctx, p, params.Name, params.Arguments, CallMeta{RemoteIP: h.remoteIP(r)})
 	if errors.Is(err, ErrUnknownTool) {
 		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + cut(Clean(params.Name), 128)}
 	}
@@ -482,7 +484,10 @@ func (h *MCPHandler) serveSSE(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 }
 
-func remoteIP(r *http.Request) string {
+func (h *MCPHandler) remoteIP(r *http.Request) string {
+	if h.RemoteIP != nil {
+		return h.RemoteIP(r)
+	}
 	host := r.RemoteAddr
 	if i := strings.LastIndexByte(host, ':'); i > 0 {
 		host = host[:i]

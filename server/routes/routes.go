@@ -46,3 +46,6 @@ const (
 	SessionFileUploadRouteName   = "session-file-upload"
 	SessionFileDownloadRouteName = "session-file-download"
 )
+
+// AgentMCPRoute is the MCP endpoint of AI agents (agent access, server/agentaccess).
+const AgentMCPRoute = AllRoutesPrefix + "/mcp"

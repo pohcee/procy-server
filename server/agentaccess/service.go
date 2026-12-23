@@ -335,6 +335,15 @@ func (s *Service) ListTools(ctx context.Context, p *Principal) ([]map[string]any
 	return out, nil
 }
 
+// ToolDefinition is what agents see of t (its devices as they are now).
+func (s *Service) ToolDefinition(ctx context.Context, t *Tool) (map[string]any, error) {
+	d, err := s.devicesOf(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return Definition(t, labels(d)), nil
+}
+
 func labels(d []device) []string {
 	out := make([]string, len(d))
 	for i := range d {
