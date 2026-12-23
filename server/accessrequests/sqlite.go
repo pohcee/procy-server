@@ -108,11 +108,33 @@ func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, e
 	if err != nil {
 		return Gating{}, err
 	}
-	// one statement: each policy, with the clients asked for that it holds (none: a row with an empty client)
 	var rows []struct {
 		Policy
 		ClientID sql.NullString `db:"client_id"`
 	}
+	q, args := gatingSQLite(tid, clientIDs)
+	if err := s.db.SelectContext(ctx, &rows, q, args...); err != nil {
+		return Gating{}, fmt.Errorf("access requests: %w", err)
+	}
+	g := Gating{Policies: []Policy{}, Held: map[string][]string{}}
+	var members []Member
+	for _, r := range rows {
+		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
+			p := r.Policy
+			p.UpdatedAt = p.UpdatedAt.UTC()
+			g.Policies = append(g.Policies, p)
+		}
+		if r.ClientID.Valid {
+			members = append(members, Member{GroupID: r.GroupID, ClientID: r.ClientID.String})
+		}
+	}
+	g.Held = HeldFrom(members)
+	return g, nil
+}
+
+// gatingSQLite is the statement of Gating, and its arguments: each policy, with the clients asked for that it holds
+// (none: a row with an empty client).
+func gatingSQLite(tid string, clientIDs []string) (string, []any) {
 	in := func(col string) (string, []any) {
 		switch {
 		case clientIDs == nil:
@@ -132,23 +154,7 @@ func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, e
 		FROM access_request_policies p LEFT JOIN (` + heldSQLite(own, byAuth) + `) h ON h.group_id = p.group_id
 		WHERE p.tenant_id = ? ORDER BY p.group_id, h.client_id`
 	args := append(append(append([]any{tid}, ownArgs...), tid), authArgs...)
-	if err := s.db.SelectContext(ctx, &rows, q, append(args, tid)...); err != nil {
-		return Gating{}, fmt.Errorf("access requests: %w", err)
-	}
-	g := Gating{Policies: []Policy{}, Held: map[string][]string{}}
-	var members []Member
-	for _, r := range rows {
-		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
-			p := r.Policy
-			p.UpdatedAt = p.UpdatedAt.UTC()
-			g.Policies = append(g.Policies, p)
-		}
-		if r.ClientID.Valid {
-			members = append(members, Member{GroupID: r.GroupID, ClientID: r.ClientID.String})
-		}
-	}
-	g.Held = HeldFrom(members)
-	return g, nil
+	return q, append(args, tid)
 }
 
 // heldSQLite selects (group_id, client_id) of the clients held: by their own membership, and by the credential of
@@ -165,6 +171,25 @@ const byAuthSQLite = `SELECT s.group_id, c.id FROM clients c JOIN access_request
 		AND NOT EXISTS (SELECT 1 FROM access_request_members x WHERE x.tenant_id = c.tenant_id AND x.group_id = s.group_id
 			AND x.client_id = c.id)`
 
+// noteSQLite records a membership (arguments: client, now, client, client, tenant, group): with the client's stored
+// credential, and whether another client that isn't held in any group (by its own membership or through the
+// credential) already uses it; a released one is a membership again.
+const noteSQLite = `INSERT INTO access_request_members (tenant_id, group_id, client_id, since,
+					client_auth_id, auth_shared)
+				SELECT p.tenant_id, p.group_id, ?, ?, coalesce(c.client_auth_id, ''),
+					coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM clients o WHERE o.tenant_id = p.tenant_id
+						AND o.client_auth_id = c.client_auth_id AND o.id <> ?
+						AND NOT EXISTS (SELECT 1 FROM access_request_members x
+							WHERE x.tenant_id = p.tenant_id AND x.client_id = o.id AND NOT x.released)
+						AND NOT EXISTS (SELECT 1 FROM access_request_members x
+							WHERE x.tenant_id = p.tenant_id AND x.client_auth_id = o.client_auth_id AND x.client_id <> o.id
+							AND NOT x.auth_shared AND NOT x.released))
+				FROM access_request_policies p LEFT JOIN clients c ON c.tenant_id = p.tenant_id AND c.id = ?
+				WHERE p.tenant_id = ? AND p.group_id = ?
+				ON CONFLICT (tenant_id, group_id, client_id) DO UPDATE SET released = 0, left_at = NULL, via_auth = 0,
+					since = excluded.since, client_auth_id = excluded.client_auth_id, auth_shared = excluded.auth_shared
+				WHERE access_request_members.released`
+
 // NoteMembers implements Store.
 func (s *SQLiteStore) NoteMembers(ctx context.Context, matching map[string][]string) error {
 	tid, err := tenantOf(ctx)
@@ -174,17 +199,7 @@ func (s *SQLiteStore) NoteMembers(ctx context.Context, matching map[string][]str
 	now := s.clock()
 	for clientID, groups := range matching {
 		for _, g := range groups {
-			if _, err := s.db.ExecContext(ctx, `INSERT INTO access_request_members (tenant_id, group_id, client_id, since,
-					client_auth_id, auth_shared)
-				SELECT p.tenant_id, p.group_id, ?, ?, coalesce(c.client_auth_id, ''),
-					coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM clients o WHERE o.tenant_id = p.tenant_id
-						AND o.client_auth_id = c.client_auth_id AND o.id <> ? AND NOT EXISTS (SELECT 1 FROM access_request_members x
-							WHERE x.tenant_id = p.tenant_id AND x.group_id = p.group_id AND x.client_id = o.id AND NOT x.released))
-				FROM access_request_policies p LEFT JOIN clients c ON c.tenant_id = p.tenant_id AND c.id = ?
-				WHERE p.tenant_id = ? AND p.group_id = ?
-				ON CONFLICT (tenant_id, group_id, client_id) DO UPDATE SET released = 0, left_at = NULL, via_auth = 0,
-					since = excluded.since, client_auth_id = excluded.client_auth_id, auth_shared = excluded.auth_shared
-				WHERE access_request_members.released`, clientID, now, clientID, clientID, tid, g); err != nil {
+			if _, err := s.db.ExecContext(ctx, noteSQLite, clientID, now, clientID, clientID, tid, g); err != nil {
 				return fmt.Errorf("access requests: %w", err)
 			}
 		}

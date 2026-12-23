@@ -460,6 +460,36 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Empty(t, held)
 	})
 
+	// A client ID held through the credential, in any group, doesn't make that credential shared in another group.
+	t.Run("CredentialInTwoGroups", func(t *testing.T) {
+		for _, materialized := range []bool{false, true} {
+			r := newRepos(t)
+			s := r.Store
+			for _, g := range []string{"site", "lab"} {
+				_, err := s.SetPolicy(a, ar.Policy{GroupID: g, UpdatedBy: "admin"})
+				require.NoError(t, err)
+			}
+			r.AddClient(a, "c1", "box")
+			require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+			r.AddClient(a, "c1-new", "box") // held in site through the credential
+			if materialized {
+				_, err := s.HoldByAuth(a)
+				require.NoError(t, err)
+			}
+			require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"lab"}}))
+			members, err := s.Members(a)
+			require.NoError(t, err)
+			for _, m := range members {
+				if m.ClientID == "c1" {
+					assert.False(t, m.AuthShared, "%s, materialized %v", m.GroupID, materialized)
+				}
+			}
+			g, err := s.Gating(a, []string{"c1-new"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"lab", "site"}, g.Held["c1-new"], "materialized %v", materialized)
+		}
+	})
+
 	t.Run("DeviceExists", func(t *testing.T) {
 		r := newRepos(t)
 		r.AddClient(a, "c1", "x")

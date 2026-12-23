@@ -19,7 +19,8 @@ import (
 //
 // A member's credential (client auth ID) holds too: a new client ID that signs in with it is held in the same group
 // (the same machine could start the client under a new ID), unless the credential was already shared, when the
-// device became a member, with another device that isn't held in the group: then the devices can't be told apart,
+// device became a member, with another device that isn't held in any group (by a membership of its own or through
+// the credential): then the devices can't be told apart,
 // and a credential per device is the remedy. Store.Gating applies it in the same read as the rest, so it holds from
 // the device's first check; the sweep records such a device as a member of its own (HoldByAuth) to tell the
 // administrators and to be released.

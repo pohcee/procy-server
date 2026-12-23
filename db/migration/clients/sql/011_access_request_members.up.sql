@@ -23,3 +23,5 @@ CREATE TABLE access_request_members (
 );
 CREATE INDEX access_request_members_client ON access_request_members (tenant_id, client_id);
 CREATE INDEX access_request_members_auth ON access_request_members (tenant_id, client_auth_id);
+-- the devices of a credential, when a membership begins
+CREATE INDEX IF NOT EXISTS clients_by_auth_id ON clients (tenant_id, client_auth_id);

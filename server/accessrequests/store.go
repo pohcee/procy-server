@@ -55,7 +55,8 @@ type Store interface {
 	Gating(ctx context.Context, clientIDs []string) (Gating, error)
 	// NoteMembers records that each client (key) matches the groups (value); only groups with a policy are kept, a
 	// membership already recorded is left as it is, and a released one is a membership again. A new membership keeps
-	// the client's stored credential, and whether another client that isn't held in the group uses it too.
+	// the client's stored credential, and whether another client that isn't held in any group (by a membership of its
+	// own or through the credential) uses it too.
 	NoteMembers(ctx context.Context, matching map[string][]string) error
 	// DeviceGating is NoteMembers for one client, then Gating for it: what a device process does at a device's
 	// connect and before a public port (GatingSource).

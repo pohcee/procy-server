@@ -94,6 +94,36 @@ func TestDeviceGating(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"site"}, g.Held["c1-new"], "held by the credential")
 
+	// the helpers have the invoker's rights: the device role can't use them itself
+	_, err = d.Device.Exec(`SELECT * FROM rport_access_held($1, true, '{}')`, string(repotest.TenantA))
+	assert.ErrorContains(t, err, "permission denied")
+	_, err = d.Device.Exec(`SELECT rport_access_note($1, 'c9', '{site}', now())`, string(repotest.TenantA))
+	assert.ErrorContains(t, err, "permission denied")
+	// nor can its search_path send device_access_gating, or the helpers it calls, to tables of its own
+	tx, err := d.Device.Beginx()
+	require.NoError(t, err)
+	for _, q := range []string{
+		`CREATE TEMP TABLE access_request_members (tenant_id text, group_id text, client_id text, since timestamptz,
+			left_at timestamptz, client_auth_id text, auth_shared boolean, via_auth boolean, released boolean)`,
+		`INSERT INTO pg_temp.access_request_members VALUES ('` + string(repotest.TenantA) + `', 'site', 'c7', now(), NULL, '', false, false, false)`,
+		`CREATE TEMP TABLE access_request_policies (tenant_id text, group_id text)`,
+		`INSERT INTO pg_temp.access_request_policies VALUES ('` + string(repotest.TenantA) + `', 'fake')`,
+		`SET LOCAL search_path = pg_temp, public`,
+	} {
+		_, err = tx.Exec(q)
+		require.NoError(t, err, q)
+	}
+	var hostile []struct {
+		GroupID string `db:"group_id"`
+		Held    bool   `db:"held"`
+	}
+	require.NoError(t, tx.Select(&hostile, `SELECT group_id, held FROM public.device_access_gating($1, 'c7', '{}')`, string(repotest.TenantA)))
+	assert.Equal(t, []struct {
+		GroupID string `db:"group_id"`
+		Held    bool   `db:"held"`
+	}{{GroupID: "site"}}, hostile, "the real tables")
+	require.NoError(t, tx.Rollback())
+
 	// the device role reads and writes no table itself
 	_, err = d.Device.Exec("DELETE FROM access_request_members")
 	assert.Error(t, err)

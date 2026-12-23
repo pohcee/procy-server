@@ -98,6 +98,20 @@ func (s *Store) Gating(ctx context.Context, clientIDs []string) (ar.Gating, erro
 	return g, wrap(err)
 }
 
+// gatingSQL is the statement of gating, with its one argument the client IDs. all is written into it, not an
+// argument, so that the plan of a few devices (rport_access_held inlined) reads only their rows, also as a generic
+// plan.
+func gatingSQL(all bool) string {
+	p := "false"
+	if all {
+		p = "true"
+	}
+	return `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by, h.client_id
+		FROM access_request_policies p
+		LEFT JOIN public.rport_access_held(current_setting('rport.tenant_id'), ` + p + `, $1) h ON h.group_id = p.group_id
+		ORDER BY p.group_id, h.client_id`
+}
+
 func gating(ctx context.Context, tx *sqlx.Tx, clientIDs []string) (ar.Gating, error) {
 	var rows []struct {
 		ar.Policy
@@ -107,10 +121,7 @@ func gating(ctx context.Context, tx *sqlx.Tx, clientIDs []string) (ar.Gating, er
 	if clientIDs == nil {
 		clientIDs = []string{}
 	}
-	if err := tx.SelectContext(ctx, &rows, `SELECT p.group_id, p.approver_group, p.max_minutes, p.updated_at, p.updated_by,
-			h.client_id FROM access_request_policies p
-			LEFT JOIN rport_access_held(current_setting('rport.tenant_id'), $1, $2) h ON h.group_id = p.group_id
-			ORDER BY p.group_id, h.client_id`, all, clientIDs); err != nil {
+	if err := tx.SelectContext(ctx, &rows, gatingSQL(all), clientIDs); err != nil {
 		return ar.Gating{}, err
 	}
 	g := ar.Gating{Policies: []ar.Policy{}}
