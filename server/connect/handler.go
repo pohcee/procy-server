@@ -302,6 +302,15 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 		}
 	}
 	arm()
+	// ended tells whether the approval the access relied on at the last check that passed has ended
+	ended := func() bool {
+		d, ok := b.(Deadliner)
+		if !ok {
+			return false
+		}
+		t := d.AccessEnds()
+		return !t.IsZero() && !time.Now().Before(t)
+	}
 	failed := 0 // rechecks that failed in a row
 	// again checks again; it returns why the connection ended, or "" while it goes on
 	again := func() string {
@@ -318,6 +327,12 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 			failed = 0
 			arm()
 			return ""
+		}
+		if ended() {
+			// past the end of the approval: a check that can't tell whether another one runs doesn't keep it open
+			c.o.Log.Errorf("connection %s: checking again after its approval ended failed: %v", c.req.Session.ConnectionID, err)
+			c.end(CodeAccessLost)
+			return "recheck: approval ended"
 		}
 		failed++
 		c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)

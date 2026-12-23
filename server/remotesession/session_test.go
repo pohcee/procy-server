@@ -497,6 +497,22 @@ func TestApprovalEndsTheSessionOnTime(t *testing.T) {
 	})
 }
 
+// Past the end time of the approval it relies on, a check that fails ends the session: no retries.
+func TestApprovalEndedAndCheckFails(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		ends := time.Now().Add(20 * time.Second)
+		s.backend.setEnds(ends)
+		p := s.connect(timedBackend{s.backend})
+		go p.readLoop()
+		p.send(openFrame())
+		p.expect("ready")
+		time.Sleep(5 * time.Second) // the first check has passed
+		s.backend.setAuthorize(ErrCheckFailed)
+		p.expectExit(ReasonAccessEnded)
+		assert.WithinDuration(t, ends, time.Now(), time.Second, "at the end time, not after the retries")
+	})
+}
+
 func TestLostAccessEndsTheSession(t *testing.T) {
 	run(t, Options{}, func(s *setup) {
 		p, _ := s.open()
