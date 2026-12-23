@@ -127,8 +127,12 @@ does.
 From 0.36, a tunnel between devices can have [several entry and exit devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
 `rportd migrate` adds the table `door_members` and two functions for device processes, `device_door_members` and
 `device_member_entry_doors`, and grants them with `--grant-device-to`. They are optional: without them a device process
-serves each tunnel through its first entry and exit device only, and says so once in its log. Update every node before
-you give a tunnel a second entry or exit device: an older node serves only the first ones.
+serves each tunnel through its first entry and exit device only, and says so once in its log. The order:
+
+1. Run `rportd migrate --grant-device-to ROLE` with the new release.
+2. Update every node, the bootstrap node first. Don't restart a node of the older release in between: once the
+   functions are granted, its device process refuses to start until it is updated.
+3. Only then give a tunnel a second entry or exit device: an older node serves only the first ones.
 
 ### Going back from 0.36 to 0.35
 

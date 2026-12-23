@@ -363,12 +363,20 @@ device leaves a connection unanswered for more than 3 seconds, new connections t
 
 Measured in a test: when the first exit device stops, or its target refuses, new connections don't notice. When its
 target or its connection to Procy goes silent, the connections that already wait for it take about 10 seconds longer,
-and new ones go to the next exit device after 3 seconds. No connection failed in either case. When all
-fail, the entry device tries again for up to 30 seconds before it closes the LAN machine's connection.
+and new ones go to the next exit device after 3 seconds. No connection failed in either case.
+
+When all fail, a new connection waits while the outage is young: the entry device tries again for up to 30 seconds. An
+exit device that has been down for longer than `reconnect_grace` (30 seconds) gets one try per connection, and the
+connection is then closed at once, as without failover. At most as many connections of a tunnel as its limit of open
+connections (100) wait at a time; more are refused at once, and the activity shows them as refused.
+
+To take an exit device out of a tunnel, remove it in Procy. The entry devices stop using it at once, even while their
+config still has its key; take the key out there later.
 
 In the examples below, an older application on the LAN reaches a database on port 5432 through two exit devices at
-the database's site. Each exit device needs the target and the keys of **all** entry devices. Each entry device lists all exit devices'
-keys: `exit_key` for the first, `exit_keys` for the others. The lines Procy shows for each device have them.
+the database's site. Each exit device needs the target and the keys of **all** entry devices. Each entry device lists
+all exit devices' keys: `exit_key` for the first, `exit_keys` for the others. The lines Procy shows for each device
+have them.
 
 ```toml
 [[doors.entry]]
@@ -389,7 +397,8 @@ rport --doors-health -c /etc/rport/rport.conf
 ```
 
 It exits with 0 when the client runs, is connected to Procy, and listens on its tunnels' addresses, and with 1 and the
-reason otherwise. With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as
+reason otherwise. For 10 seconds after its connection to Procy closed, it still exits with 0 while the client keeps the
+addresses: when Procy restarts, every entry device loses it at once, and the address shouldn't move. With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as
 it moves to the device, and only those entries count for the check:
 
 ```toml
@@ -441,8 +450,8 @@ root and nobody else can change it, as the installer leaves it.
 How this behaves, as measured in a test with this configuration:
 
 * The device that holds the address and stops working loses its priority, and the other one takes the address: new
-  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off, and about
-  20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
+  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off,
+  and about 20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
 * When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
   the device that has it fails. Open connections aren't cut a second time.
 * When both devices lose Procy at once, for example while Procy restarts, both lose priority, and the address goes to
@@ -465,8 +474,11 @@ Nothing on Windows needs SSH for this. Choose one of these:
 
 A client keeps its tunnels' addresses for 30 seconds after it loses its connection to Procy. It accepts new
 connections meanwhile and serves them as soon as it is connected again; connections open at that moment end. Set
-`reconnect_grace` under `[doors]` (`0s` to `5m`; `0s` stops listening at once, as before). A connection to Procy that
-stops answering without closing is noticed within 15 seconds.
+`reconnect_grace` under `[doors]` (`0s` to `5m`; `0s` stops listening at once, as before).
+
+On an entry device of a tunnel with several exit devices or a shared address, a connection to Procy from which nothing
+arrives for 15 seconds is closed, and the client connects again. Any data counts, so a busy, slow link isn't cut. Other
+devices keep the client's own `keep_alive` timing.
 
 ## Limits
 
