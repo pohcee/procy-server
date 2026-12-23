@@ -335,6 +335,8 @@ func TestDoorLimits(t *testing.T) {
 	t.Run("default is 100", func(t *testing.T) {
 		h := newHarness(t)
 		p := h.pair("d1")
+		// synced: else the 100 opens at once are reads of a door the entry wasn't given, which have a smaller burst
+		h.svc.Sync(tenantCtx(), p.entry.id)
 		var wg sync.WaitGroup
 		errs := make(chan error, 100)
 		conns := make(chan *entryConn, 100)
