@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jpillora/requestlog"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/auditlog"
 	servercaps "github.com/pohcee/procy-server/server/capabilities"
@@ -59,6 +60,7 @@ import (
 	"github.com/pohcee/procy-server/server/billing"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/pairing"
+	"github.com/pohcee/procy-server/server/publicports"
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	"github.com/pohcee/procy-server/server/api"
@@ -188,6 +190,15 @@ type APIListener struct {
 	usage metering.Reader
 	// tunnelActivity reads the organization's tunnel connections (Repositories.TunnelActivity); nil: no routes
 	tunnelActivity tunnelactivity.Reader
+	// accessRequests decides access requests, and is the client service's access gate (Repositories.AccessRequests);
+	// nil: no routes, no gate
+	accessRequests *accessrequests.Manager
+	// accessRequestsNow is the access requests' clock (nil: time.Now); tests move it
+	accessRequestsNow func() time.Time
+	// accessRequestsVersionCheck tells whether a node of an earlier release runs (cluster), which wouldn't check
+	// approvals; nil: one node
+	accessRequestsVersionCheck publicports.NodesChecker
+	accessRequestsGrantCheck   devicesUngranted
 	// publicPorts is the organization's public ports setting (Repositories.PublicPorts); nil: no routes, no check
 	publicPorts *publicPortsAPI
 	// signupAPI serves the signup routes; nil without APIListenerOptions.Signup
@@ -418,6 +429,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	}
 	a.initCredentials(repos)
 	a.initOperatorAccess(o.OperatorAccess, config)
+	a.initAccessRequests(repos)
 	a.initDoors(ctx, repos, o.Doors)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)

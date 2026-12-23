@@ -11,6 +11,7 @@ import (
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	extperm "github.com/pohcee/procy-server/plus/capabilities/extendedpermission"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
@@ -155,6 +156,8 @@ func (al *APIListener) handleChangeUser(w http.ResponseWriter, req *http.Request
 	}
 	if userIDExists && user.Username != "" && user.Username != userID {
 		al.unlinkStandalone(req.Context(), userID)
+		// renamed: a new user of the old name mustn't have their approvals
+		al.endAccessRequestsFor(req.Context(), accessrequests.Filter{RequestedBy: userID})
 	}
 	if method != "" {
 		name := userID
@@ -249,6 +252,8 @@ func (al *APIListener) handleDeleteUser(w http.ResponseWriter, req *http.Request
 	}
 
 	al.unlinkStandalone(req.Context(), userID)
+	// a new user of the same name mustn't have their approvals
+	al.endAccessRequestsFor(req.Context(), accessrequests.Filter{RequestedBy: userID})
 
 	// A deleted user must not keep access through existing sessions or API tokens.
 	if err := al.revokeUserAccess(req.Context(), userID); err != nil {

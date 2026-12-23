@@ -13,11 +13,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/bearer"
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/credentials"
@@ -241,43 +243,83 @@ func (b *remoteSessionBackend) may(ctx context.Context, u *users.User, permissio
 	return false, nil
 }
 
-// access returns the user if they may open terminals on the client.
-func (b *remoteSessionBackend) access(ctx context.Context, clientID string) (context.Context, *users.User, error) {
+// accessFor returns the user if they may use the client so, and when an approved access request that this relies
+// on ends (zero: none).
+func (b *remoteSessionBackend) accessFor(ctx context.Context, clientID string, use clients.Use) (context.Context, *users.User, time.Time, error) {
 	ctx, u, err := b.user(ctx)
 	if err != nil {
-		return ctx, nil, refusal(err)
+		return ctx, nil, time.Time{}, refusal(err)
 	}
 	if err := b.al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
-		return ctx, nil, refusal(err)
+		return ctx, nil, time.Time{}, refusal(err)
 	}
 	groups, err := b.al.clientGroupProvider.GetAll(ctx)
 	if err != nil {
-		return ctx, nil, checkFailed(err)
+		return ctx, nil, time.Time{}, checkFailed(err)
 	}
-	return ctx, u, refusal(b.al.clientService.CheckClientAccess(ctx, clientID, u, groups))
+	until, err := b.al.clientService.CheckClientAccessFor(ctx, clientID, u, groups, use)
+	return ctx, u, until, refusal(err)
+}
+
+// accessError is the websocket's answer to a refused access check.
+func accessError(err error) error {
+	if errors.Is(err, remotesession.ErrCheckFailed) {
+		return err
+	}
+	if accessrequests.IsRefusal(err) {
+		return &remotesession.Error{Code: remotesession.CodeAccessRequestRequired, Message: refusalMessage(err)}
+	}
+	return &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "There is no such device, or you don't have access to it."}
+}
+
+// refusalMessage is the message of an API refusal.
+func refusalMessage(err error) string {
+	var ae errors2.APIError
+	if errors.As(err, &ae) && ae.Message != "" {
+		return ae.Message
+	}
+	return err.Error()
+}
+
+// serviceUse is a connection to t, for the access check.
+func serviceUse(t remotesession.Target) clients.Use {
+	return clients.Use{Kind: clients.UseService, Host: t.Host, Port: t.Port}
 }
 
 func (b *remoteSessionBackend) Authorize(ctx context.Context, clientID string) error {
+	_, err := b.authorizeUse(ctx, clientID, clients.Use{Kind: clients.UseDevice})
+	return err
+}
+
+// AuthorizeTarget implements remotesession.TargetAuthorizer: an approved access request may be for one service only,
+// and ends at a set time.
+func (b *remoteSessionBackend) AuthorizeTarget(ctx context.Context, clientID string, t remotesession.Target) (time.Time, error) {
+	return b.authorizeUse(ctx, clientID, serviceUse(t))
+}
+
+func (b *remoteSessionBackend) authorizeUse(ctx context.Context, clientID string, use clients.Use) (time.Time, error) {
 	if err := b.recheck(ctx); err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if _, _, err := b.access(ctx, clientID); err != nil {
-		return err
+	_, _, until, err := b.accessFor(ctx, clientID, use)
+	if accessrequests.IsRefusal(err) {
+		return time.Time{}, accessError(err) // ends the session with access_ended
+	}
+	if err != nil {
+		return time.Time{}, err
 	}
 	if b.drive.Load() && b.al.billing != nil && b.al.billing.Enforcer != nil {
-		return b.al.billing.Enforcer.Allow(b.owner.Tenant) // as transferGuard
+		return until, b.al.billing.Enforcer.Allow(b.owner.Tenant) // as transferGuard
 	}
-	return nil
+	return until, nil
 }
 
 func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open) (*remotesession.Plan, error) {
 	b.drive.Store(isDrive(o.Kind))
-	ctx, u, err := b.access(ctx, o.ClientID)
+	asked := targetOf(o.Kind, o.Host, o.Port)
+	ctx, u, _, err := b.accessFor(ctx, o.ClientID, serviceUse(asked))
 	if err != nil {
-		if errors.Is(err, remotesession.ErrCheckFailed) {
-			return nil, err
-		}
-		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "There is no such device, or you don't have access to it."}
+		return nil, accessError(err)
 	}
 	if err := b.al.checkUnrestrictedTunnels(ctx, u); err != nil {
 		return nil, err
@@ -304,7 +346,17 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	if err != nil {
 		return nil, err
 	}
+	// an approval of one service lets its holder sign in, and keep nothing for the device: no password, and no host
+	// key, also not one seen the first time (everyone would trust it after)
+	mayKeep, err := b.al.mayKeepForDevice(ctx, u, o.ClientID)
+	if err != nil {
+		return nil, checkFailed(err)
+	}
+	mayVault = mayVault && mayKeep
 	p := &remotesession.Plan{CanSave: mayVault, CanAcceptHostKey: mayVault, Record: record}
+	if !mayKeep {
+		p.NoNewHostKey = "An approval of one service can't trust it: ask an administrator to connect to the device once first, or ask for access to the whole device."
+	}
 	switch {
 	case o.CredentialID != 0 && o.KeyID != 0:
 		return nil, &remotesession.Error{Code: remotesession.CodeBadRequest, Message: "Choose either a saved credential or an SSH key."}
@@ -326,6 +378,11 @@ func (b *remoteSessionBackend) Prepare(ctx context.Context, o remotesession.Open
 	}
 	if err != nil {
 		return nil, err
+	}
+	if p.Target != asked { // a saved credential's own address: an approval for one service must cover it too
+		if _, _, _, err := b.accessFor(ctx, o.ClientID, serviceUse(p.Target)); err != nil {
+			return nil, accessError(err)
+		}
 	}
 	if o.Kind == remotesession.KindRDP {
 		p.RequireNLA = requireNLA(o.Security, client, p.Target)
@@ -702,6 +759,9 @@ func (b *remoteSessionBackend) Save(ctx context.Context, clientID, kind string, 
 	ctx, u, err := b.user(ctx)
 	if err != nil {
 		return err
+	}
+	if ok, err := b.al.mayKeepForDevice(ctx, u, clientID); err != nil || !ok {
+		return errors.Join(err, errors.New("an approval of one service doesn't let you save a password for the device"))
 	}
 	list, err := b.al.credentials.List(ctx, clientID, u)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 
 	rportplus "github.com/pohcee/procy-server/plus"
 	alertingcap "github.com/pohcee/procy-server/plus/capabilities/alerting"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/acme"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -137,6 +138,9 @@ type Server struct {
 	publicPorts *publicports.ProcessEnforcer
 	// publicPortsWatcher applies the setting's changes of every node (a cluster); nil standalone
 	publicPortsWatcher *publicports.Watcher
+	// accessNoter records the memberships of devices at their connect, off the connect's path; nil without access
+	// requests
+	accessNoter *accessrequests.Noter
 }
 
 type ServerOpts struct {
@@ -502,6 +506,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		portsMax = publicports.Open // config validation sets it; a Config built in code may leave it empty
 	}
 	s.setupPublicPorts(repos.PublicPorts, portsMax)
+	s.setupPortGuard(repos)
 
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
@@ -668,6 +673,11 @@ func (s *Server) Run(ctx context.Context) error {
 			s.Infof("Task to prune old library versions will run with interval %v", pruneLibraryVersionsInterval)
 		}
 
+		if s.apiListener.accessRequests != nil {
+			go runPeriodic(ctx, s.cluster, s.Logger.Fork("access requests"), "access-requests-sweep",
+				taskFunc(s.apiListener.sweepAccessRequests), accessRequestsSweepEvery)
+		}
+
 		s.runClusterNotificationsCleanup(ctx)
 		go followBuiltins(ctx, s.repos.Library, s.libraryLog, s.cluster, s.builtinsSynced)
 
@@ -702,6 +712,35 @@ func (s *Server) Run(ctx context.Context) error {
 	time.Sleep(500 * time.Millisecond)
 
 	return err
+}
+
+// setupPortGuard refuses every public port this process starts to a device that needs approved access requests
+// (accessrequests.PortGuard), reading the policies from repos.AccessRequests, or in a device process
+// repos.AccessPolicies, and records at each connect which of those groups the device matches.
+func (s *Server) setupPortGuard(repos *Repositories) {
+	p, ok := s.clientService.(*clients.ClientServiceProvider)
+	if !ok || repos.ClientGroups == nil {
+		return
+	}
+	var src accessrequests.GatingSource
+	switch {
+	case repos.AccessRequests != nil:
+		src = repos.AccessRequests
+	case repos.AccessPolicies != nil:
+		src = repos.AccessPolicies
+	default:
+		return
+	}
+	guard := accessrequests.NewPortGuard(src, repos.ClientGroups, s.Logger.Fork("access-requests"))
+	p.SetPortGuard(guard.Refuse)
+	// a device's memberships of groups that need approval are recorded at its connect, as it reported itself, by a
+	// few workers; the organizations without a policy cost nothing until one is turned on (here, or on any node
+	// through the change feed: watchCluster)
+	s.accessNoter = accessrequests.NewNoter(guard, 0, 0)
+	p.SetConnectNoter(s.accessNoter.Note)
+	if s.apiListener != nil && s.apiListener.accessRequests != nil {
+		s.apiListener.accessRequests.OnPolicyChange(s.accessNoter.PolicyChanged)
+	}
 }
 
 // setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store
@@ -850,6 +889,9 @@ func (s *Server) Close() error {
 		wg.Go(s.peer.Close)
 	}
 	wg.Go(s.apiListener.Close)
+	if s.accessNoter != nil {
+		s.accessNoter.Stop()
+	}
 	if s.config.CaddyEnabled() {
 		wg.Go(s.caddyServer.Close)
 	}

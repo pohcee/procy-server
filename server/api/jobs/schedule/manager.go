@@ -78,6 +78,12 @@ type RunClaimer interface {
 	ClaimRun(ctx context.Context, scheduleID string, fire time.Time) (bool, error)
 }
 
+// RunGuard is asked before each run of a schedule; an error refuses the run, which is recorded as failed.
+type RunGuard func(ctx context.Context, s *Schedule) error
+
+// SetRunGuard sets the guard of every run; nil: none.
+func (m *Manager) SetRunGuard(g RunGuard) { m.guard = g }
+
 type Manager struct {
 	*logger.Logger
 	jobRunner JobRunner
@@ -87,6 +93,9 @@ type Manager struct {
 	saver     MultiJobSaver
 	// claimer, when set, must grant a run before it starts (several nodes run the same schedules)
 	claimer RunClaimer
+	// guard, when set, may refuse a run when it is due (access requests: devices that its creator may not use
+	// unattended)
+	guard RunGuard
 
 	runRemoteCmdTimeoutSec int
 }
@@ -449,6 +458,13 @@ func (m *Manager) run(ctx context.Context, id string) {
 		}
 	}
 
+	if m.guard != nil {
+		if err := m.guard(ctx, schedule); err != nil {
+			m.recordFailure(ctx, schedule, entry, err)
+			return
+		}
+	}
+
 	if !schedule.Details.Overlaps {
 		timeoutSec := schedule.Details.TimeoutSec
 		if entry != nil {
@@ -511,7 +527,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 // recordFailure logs a library run that could not start and saves it as a
 // multi-job carrying the error, so it shows in the schedule's run history.
 func (m *Manager) recordFailure(ctx context.Context, schedule *Schedule, entry *library.Entry, runErr error) {
-	m.Errorf("Error running library schedule %s (entry %s): %v", schedule.ID, schedule.Details.LibraryEntryID, runErr)
+	m.Errorf("Error running schedule %s (library entry %q): %v", schedule.ID, schedule.Details.LibraryEntryID, runErr)
 	if m.saver == nil {
 		return
 	}

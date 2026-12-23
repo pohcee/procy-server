@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -137,4 +138,32 @@ func TestReloadFollowsStore(t *testing.T) {
 	p.schedule = nil
 	require.NoError(t, m.Reload(ctxFor(tenant.Default), "s1"))
 	assert.Equal(t, 0, entries(), "deleted elsewhere: removed")
+}
+
+// A run that the guard refuses doesn't start, and is recorded as failed (access requests).
+func TestRunGuardRefuses(t *testing.T) {
+	s := &Schedule{
+		Base:    Base{ID: "s1", Type: TypeCommand, Schedule: "* * * * *", CreatedBy: "bob"},
+		Details: Details{ClientIDs: []string{"c1"}, Command: "/bin/true", Overlaps: true},
+	}
+	runner := &fakeRunner{}
+	saver := &fakeSaver{}
+	m := NewManager(ctxFor(tenant.Default), runner, &fakeProvider{schedule: s}, logger.NewLogger("t", logger.LogOutput{}, logger.LogLevelError), 30)
+	defer m.Stop()
+	m.SetLibrary(fakeEntries{}, saver)
+	refuse := true
+	m.SetRunGuard(func(_ context.Context, got *Schedule) error {
+		assert.Equal(t, "bob", got.CreatedBy)
+		if refuse {
+			return errors.New("needs an approved access request")
+		}
+		return nil
+	})
+	m.run(ctxFor(tenant.Default), "s1")
+	assert.Zero(t, runner.typed)
+	require.Len(t, saver.saved, 1)
+	assert.Contains(t, saver.saved[0].Error, "approved access request")
+	refuse = false
+	m.run(ctxFor(tenant.Default), "s1")
+	assert.Equal(t, 1, runner.typed)
 }

@@ -197,6 +197,12 @@ func TestCLILoginWithPasswordSession(t *testing.T) {
 	require.NotEmpty(t, token)
 	assert.Equal(t, oidcTestUser, data["username"])
 	assert.Equal(t, "default", data["organization"])
+	// a website session says so; a procy login one doesn't, so it can't decide access requests
+	for tok, web := range map[string]bool{session: true, token: false} {
+		parsed, err := bearer.ParseToken(tok, s.config.API.JWTSecret)
+		require.NoError(t, err)
+		assert.Equal(t, web, parsed.AppClaims.Web)
+	}
 	exp, err := time.Parse(time.RFC3339, data["expires_at"].(string))
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now().Add(30*24*time.Hour), exp, time.Minute, "30 days by default")
@@ -339,6 +345,9 @@ func TestCLILoginWithOIDCSession(t *testing.T) {
 	code, out := oidcCallWith(t, b.Client, http.MethodPost, f.base+"/api/v1/oidc/token", "", map[string]string{"code": frag.Get("code")})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	session := dataOf(out)["token"].(string)
+	parsed, err := bearer.ParseToken(session, f.srv.config.API.JWTSecret)
+	require.NoError(t, err)
+	assert.True(t, parsed.AppClaims.Web, "signed in on the website")
 
 	st := startCLILogin(t, f.base, "build box")
 	assert.Equal(t, "https://ui.example.com/cli-login", st.URI, "[oidc] ui_url")

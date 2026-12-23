@@ -244,7 +244,7 @@ func (al *APIListener) legacyDevices(ctx context.Context, clientID string, user 
 		switch {
 		case client == nil:
 			d.Skip = credentials.SkipDeviceNotFound
-		case al.clientService.CheckClientsAccess([]*clientdata.Client{client}, user, groups) != nil:
+		case al.clientService.CheckClientsAccess(ctx, []*clientdata.Client{client}, user, groups) != nil:
 			d.Skip = credentials.SkipNotReadable
 		default:
 			d.Name = client.GetName()

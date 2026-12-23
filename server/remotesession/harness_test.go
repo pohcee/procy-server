@@ -563,6 +563,8 @@ type fakeBackend struct {
 
 	emu       sync.Mutex
 	authorize error
+	ends      time.Time // of an approved access request; zero: none
+	targets   []Target  // that AuthorizeTarget was asked about
 	trust     error
 	saveErr   error
 	credErr   error // of CheckCredential
@@ -709,6 +711,32 @@ func (b *fakeBackend) setAuthorize(err error) {
 	b.emu.Lock()
 	defer b.emu.Unlock()
 	b.authorize = err
+}
+
+// timedBackend is a TargetAuthorizer: access that ends at ends.
+type timedBackend struct{ *fakeBackend }
+
+func (t timedBackend) AuthorizeTarget(ctx context.Context, id string, target Target) (time.Time, error) {
+	return t.authorizeTarget(ctx, id, target)
+}
+
+func (b *fakeBackend) authorizeTarget(_ context.Context, _ string, t Target) (time.Time, error) {
+	b.emu.Lock()
+	defer b.emu.Unlock()
+	b.targets = append(b.targets, t)
+	if b.authorize != nil {
+		return time.Time{}, b.authorize
+	}
+	if !b.ends.IsZero() && !time.Now().Before(b.ends) {
+		return time.Time{}, &Error{Code: CodeAccessRequestRequired, Message: "the approval ended"}
+	}
+	return b.ends, nil
+}
+
+func (b *fakeBackend) setEnds(t time.Time) {
+	b.emu.Lock()
+	defer b.emu.Unlock()
+	b.ends = t
 }
 
 func (b *fakeBackend) Authorize(context.Context, string) error {

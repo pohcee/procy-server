@@ -667,44 +667,85 @@ func (s *session) keepTime() {
 	}
 }
 
-// keepAuthorized ends the session of a user who has lost access.
+// keepAuthorized ends the session of a user who has lost access, also at the end time of an approval that the access
+// relies on (TargetAuthorizer).
 func (s *session) keepAuthorized() {
 	ticker := time.NewTicker(s.m.o.AuthorizeEvery)
 	defer ticker.Stop()
-	failed := 0
-	for {
-		select {
-		case <-ticker.C:
-		case <-s.done:
-			return
+	deadline := time.NewTimer(time.Hour)
+	deadline.Stop()
+	defer deadline.Stop()
+	arm := func(until time.Time) {
+		deadline.Stop()
+		if !until.IsZero() {
+			deadline.Reset(max(time.Until(until), 0))
 		}
+	}
+	failed := 0
+	var ends time.Time // of the approval the access relied on at the last check that passed; zero: none
+	check := func() bool {
 		s.mu.Lock()
 		b, generation := s.backend, s.generation
 		s.mu.Unlock()
-		err := s.authorize(b)
+		until, err := s.authorize(b)
 		s.mu.Lock()
 		same := s.generation == generation
 		s.mu.Unlock()
 		switch {
 		case err == nil:
 			failed = 0
+			ends = until
+			arm(until)
 		case !same: // resumed with another sign-in meanwhile, which counts from now on
+		case isCheckFailure(err) && !ends.IsZero() && !time.Now().Before(ends):
+			// the approval has ended: a check that can't tell whether another one runs doesn't keep the session
+			s.m.log.Errorf("session %s: checking access after its approval ended: %v", s.info.SessionID, err)
+			s.end(ReasonAccessEnded, nil)
+			return false
 		case isCheckFailure(err) && failed+1 < authorizeRetries:
 			failed++
 			s.m.log.Errorf("session %s: checking access: %v", s.info.SessionID, err)
 		default:
-			s.end(ReasonAccessLost, nil)
+			s.end(lostReason(err), nil)
+			return false
+		}
+		return true
+	}
+	s.mu.Lock()
+	_, timed := s.backend.(TargetAuthorizer)
+	s.mu.Unlock()
+	if timed && !check() { // to learn when the access ends
+		return
+	}
+	for {
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+		case <-s.done:
+			return
+		}
+		if !check() {
 			return
 		}
 	}
 }
 
+// lostReason is why a session ends whose access check failed with err: ReasonAccessEnded when its approved access
+// request ended, else ReasonAccessLost.
+func lostReason(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Code == CodeAccessRequestRequired {
+		return ReasonAccessEnded
+	}
+	return ReasonAccessLost
+}
+
 // authorize also asks about the saved credential of a drive, which may stay open for weeks. A terminal or desktop is
-// rather something that its user sits at.
-func (s *session) authorize(b Backend) error {
-	err := authorize(s.ctx, b, s.info.ClientID)
+// rather something that its user sits at. It returns when the access ends (zero: no set end).
+func (s *session) authorize(b Backend) (time.Time, error) {
+	until, err := authorizeTarget(s.ctx, b, s.info)
 	if err != nil || s.drive == nil || s.info.CredentialID == 0 {
-		return err
+		return until, err
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, authorizeTimeout)
 	defer cancel()
@@ -714,15 +755,19 @@ func (s *session) authorize(b Backend) error {
 		Typed: true, // a new password doesn't matter to a connection that is there
 	})
 	if err != nil && !errors.As(err, &changed) {
-		return fmt.Errorf("%w: %w", ErrCheckFailed, err)
+		return until, fmt.Errorf("%w: %w", ErrCheckFailed, err)
 	}
-	return err
+	return until, err
 }
 
-func authorize(ctx context.Context, b Backend, clientID string) error {
+// authorizeTarget asks b about the session info: for its target, when b is a TargetAuthorizer.
+func authorizeTarget(ctx context.Context, b Backend, info Info) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, authorizeTimeout)
 	defer cancel()
-	return b.Authorize(ctx, clientID)
+	if t, ok := b.(TargetAuthorizer); ok {
+		return t.AuthorizeTarget(ctx, info.ClientID, info.Target)
+	}
+	return time.Time{}, b.Authorize(ctx, info.ClientID)
 }
 
 func isCheckFailure(err error) bool {

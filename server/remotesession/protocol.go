@@ -38,6 +38,9 @@ const (
 	CodeDeviceRefuses = "device_refuses"
 	// CodeRecordingUnavailable: the organization requires terminal sessions to be recorded, and this one can't be.
 	CodeRecordingUnavailable = "recording_unavailable"
+	// CodeAccessRequestRequired: the device needs an approved access request, and the person has none running for
+	// this (accessrequests.ErrCodeRequired).
+	CodeAccessRequestRequired = "access_request_required"
 )
 
 // Why a session ended, or why a websocket lost it (ReasonTakenOver, which never ends a session).
@@ -46,6 +49,7 @@ const (
 	ReasonDisconnected   = "disconnected"
 	ReasonIdle           = "idle"
 	ReasonAccessLost     = "access_lost"
+	ReasonAccessEnded    = "access_ended" // the approved access request it ran under ended (CodeAccessRequestRequired)
 	ReasonDeviceOffline  = "device_offline"
 	ReasonServerStopping = "server_stopping"
 	ReasonTakenOver      = "taken_over"

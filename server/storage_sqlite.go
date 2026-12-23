@@ -32,6 +32,7 @@ import (
 	tunnelactivitymigration "github.com/pohcee/procy-server/db/migration/tunnel_activity"
 	vaultsmigration "github.com/pohcee/procy-server/db/migration/vaults"
 	"github.com/pohcee/procy-server/db/sqlite"
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -443,6 +444,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.Doors == nil && config.Doors.Enabled {
 		r.Doors = doors.NewSQLiteStore(db, config.Doors.MaxPerClient, l)
+	}
+	if r.AccessRequests == nil {
+		r.AccessRequests = accessrequests.NewSQLiteStore(db)
 	}
 }
 

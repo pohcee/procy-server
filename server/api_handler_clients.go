@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/auditlog"
@@ -96,6 +97,7 @@ func (al *APIListener) handleDeleteClient(w http.ResponseWriter, req *http.Reque
 	for _, id := range doorIDs {
 		al.doorChanged(req.Context(), id)
 	}
+	al.endAccessRequestsFor(req.Context(), accessrequests.Filter{ClientID: clientID})
 
 	al.auditLog.Entry(auditlog.ApplicationClient, auditlog.ActionDelete).
 		WithHTTPRequest(req).

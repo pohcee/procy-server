@@ -1,0 +1,65 @@
+type: object
+properties:
+  id:
+    type: string
+  client_id:
+    type: string
+  client_name:
+    type: string
+  requested_by:
+    type: string
+  service:
+    type: object
+    nullable: true
+    description: null for the whole device
+    properties:
+      host:
+        type: string
+      port:
+        type: integer
+  reason:
+    type: string
+  minutes:
+    type: integer
+  state:
+    type: string
+    enum: [pending, approved, denied, cancelled, expired]
+  created_at:
+    type: string
+    format: date-time
+  decided_by:
+    type: string
+  decided_at:
+    type: string
+    format: date-time
+    nullable: true
+  comment:
+    type: string
+  starts_at:
+    type: string
+    format: date-time
+    nullable: true
+  ends_at:
+    type: string
+    format: date-time
+    nullable: true
+  ended_at:
+    type: string
+    format: date-time
+    nullable: true
+  ended_by:
+    type: string
+  end_reason:
+    type: string
+    enum: ['', expired, revoked, ended]
+  first_used_at:
+    type: string
+    format: date-time
+    nullable: true
+  active:
+    type: boolean
+    description: Approved and running now.
+  can_decide:
+    type: boolean
+  can_end:
+    type: boolean

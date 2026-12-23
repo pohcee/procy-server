@@ -7,6 +7,7 @@ import (
 
 	chserver "github.com/pohcee/procy-server/server"
 	"github.com/pohcee/procy-server/server/chconfig"
+	pgaccessrequests "github.com/pohcee/procy-server/server/storage/postgres/accessrequests"
 	"github.com/pohcee/procy-server/server/storage/postgres/apitokens"
 	pgauditlog "github.com/pohcee/procy-server/server/storage/postgres/auditlog"
 	"github.com/pohcee/procy-server/server/storage/postgres/clientauth"
@@ -58,6 +59,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		Preferences:    remoteaccess.NewPreferences(db),
 		SSHKeys:        remoteaccess.NewSSHKeys(db),
 		Drives:         remoteaccess.NewDrives(db),
+		AccessRequests: pgaccessrequests.New(db),
 	}
 	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {

@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
@@ -113,6 +114,13 @@ type Repositories struct {
 	// RecordingModes is a copy of each organization's mode next to recordings.db, for when that can't be read. nil
 	// with Postgres.
 	RecordingModes recordings.ModeMirror
+	// AccessRequests keeps the client groups that need an approved access request, and the requests (clients.db,
+	// under the same rule as Credentials, or Postgres). nil: no access requests; every device is used as before.
+	AccessRequests accessrequests.Store
+	// AccessPolicies is read where AccessRequests is nil (a device process: device_access_gating, which also records
+	// the groups a device matches) to refuse public ports to devices that need approved access requests. nil with
+	// AccessRequests nil: none refused.
+	AccessPolicies accessrequests.GatingSource
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
 }

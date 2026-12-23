@@ -50,7 +50,7 @@ func (al *APIListener) handleCommandsExecutionWS(
 		uiConnTS.WriteError("Could not get client groups", err)
 		return
 	}
-	err = al.clientService.CheckClientsAccess(inboundMsg.OrderedClients, curUser, clientGroups)
+	err = al.clientService.CheckClientsAccess(ctx, inboundMsg.OrderedClients, curUser, clientGroups)
 	if err != nil {
 		uiConnTS.WriteError(err.Error(), nil)
 		return

@@ -64,6 +64,13 @@ var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_p
 // required: until they are granted, the device process starts and serves no door.
 var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_door(text, text)", "device_client_node(text, text)"}
 
+// AccessRequestsDeviceFunctions are the functions through which a device process reads which client groups need
+// approved access requests, to refuse public port tunnels to their devices (migration 2210), and record which devices
+// matched them (migration 2211). Granted by
+// migrate.GrantDevice, allowed by CheckDeviceRole, never required: until they are granted, the device process finds no
+// such group, and the API refuses to turn the setting on (pgaccessrequests.Store.DevicesUngranted).
+var AccessRequestsDeviceFunctions = []string{"device_access_policies(text)", "device_access_gating(text, text, text[])"}
+
 // DeviceMayServeDoors reports whether the role db connects as may execute DoorsDeviceFunctions (false too when the
 // database hasn't the functions yet).
 func DeviceMayServeDoors(ctx context.Context, db *sqlx.DB) (bool, error) {
@@ -181,6 +188,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, PortUseDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, PublicPortsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, AccessRequestsDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

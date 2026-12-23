@@ -97,7 +97,11 @@ type Plan struct {
 	Explicit         bool
 	CanSave          bool
 	CanAcceptHostKey bool
-	RequireNLA       bool // of a sign-in that the person types
+	// NoNewHostKey, when set, is why the person may not trust a host key (or certificate) that isn't remembered yet,
+	// nor accept a changed one: it would be kept for everyone (an approval of one service only). The session stops
+	// with it before anything is sent.
+	NoNewHostKey string
+	RequireNLA   bool // of a sign-in that the person types
 	// Record is RecordOn or RecordRequired for a terminal that is to be recorded; "" for none.
 	Record string
 }
@@ -201,6 +205,13 @@ type Backend interface {
 	Ended(s Info, reason string)
 	// Changed is told of everything that was changed on a drive, some at a time, before Ended.
 	Changed(s Info, changes []drives.Change)
+}
+
+// TargetAuthorizer is a Backend that authorizes a session for its target (an approved access request may be for one
+// service on a device), and says when that access ends (zero: no set end). Sessions ask it instead of Authorize, and
+// are checked again at that end.
+type TargetAuthorizer interface {
+	AuthorizeTarget(ctx context.Context, clientID string, t Target) (time.Time, error)
 }
 
 // Options of a Manager. A value that is zero or less means the default.
@@ -428,7 +439,7 @@ func (m *Manager) resume(k *socket, b Backend, f clientFrame) {
 func (m *Manager) resumeSession(k *socket, b Backend, f clientFrame, s *session) {
 	defer s.returned()
 	failed := errResumeFailed()
-	if err := authorize(k.ctx, b, s.info.ClientID); err != nil && !isCheckFailure(err) {
+	if _, err := authorizeTarget(k.ctx, b, s.info); err != nil && !isCheckFailure(err) {
 		k.fail(failed)
 		return
 	}

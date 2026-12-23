@@ -70,7 +70,12 @@ type ClientService interface {
 
 	SetACL(ctx context.Context, clientID string, allowedUserGroups []string) error
 	CheckClientAccess(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error
-	CheckClientsAccess(clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup) error
+	CheckClientsAccess(ctx context.Context, clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup) error
+	// CheckClientAccessFor is CheckClientAccess for one kind of use, and returns when an approval it relies on ends.
+	CheckClientAccessFor(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+	CheckClientsAccessFor(ctx context.Context, clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+	// CheckClientVisible checks only the user's groups, not the AccessGate: for reading a device's details.
+	CheckClientVisible(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error
 
 	SetUpdatesStatus(ctx context.Context, clientID string, updatesStatus *models.UpdatesStatus) error
 	SetLastHeartbeat(ctx context.Context, clientID string, heartbeat time.Time) error
@@ -101,6 +106,14 @@ type ClientServiceProvider struct {
 	alertingService     alertingcap.Service
 
 	licensecap licensecap.CapabilityEx
+
+	// gate is asked after the user's groups gave access (access requests); nil: none
+	gate AccessGate
+	// portGuard refuses public ports to devices that need approved access requests (nil: none)
+	portGuard PortGuard
+	// connectNoter is told of each device that connected, as it reported itself (access requests record the groups it
+	// matched); nil: none
+	connectNoter func(ctx context.Context, client *clientdata.Client)
 
 	// meter counts the tunnels' bytes (usage metering); nil: off
 	meter *metering.Meter
@@ -451,9 +464,10 @@ func (s *ClientServiceProvider) StartClient(
 
 	s.UpdateClientStatus(ctx)
 
+	skip := &skipped{}
 	if !client.IsPaused() {
 		// a remote the organization's public ports or the device refuse is skipped: the connect never fails for it
-		_, err = s.startClientTunnels(client, req.Remotes, clog, connectOpenedBy(ownRemotes), true)
+		_, err = s.startClientTunnels(client, req.Remotes, clog, connectOpenedBy(ownRemotes), skip)
 
 		if err != nil {
 			return nil, err
@@ -469,6 +483,12 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, err
 	}
 	s.recheckPortsAfterSave(ctx, client, clog)
+	if s.connectNoter != nil {
+		s.connectNoter(context.WithoutCancel(ctx), client) // returns at once
+	}
+	if len(skip.retry) > 0 {
+		go s.retryGuarded(client, skip.retry, clog)
+	}
 
 	// TODO: (rs): should we keep this?
 	totalClients := repo.GetAllActiveClients(ctx)
@@ -545,7 +565,7 @@ loop2:
 func (s *ClientServiceProvider) StartClientTunnels(ctx context.Context, client *clientdata.Client, remotes []*models.Remote) ([]*clienttunnel.Tunnel, error) {
 	s.logger.Debugf("starting client tunnels: %s", client.GetID())
 
-	newTunnels, err := s.startClientTunnels(client, remotes, s.log(), func(int) string { return portuse.OpenedByAPI }, false)
+	newTunnels, err := s.startClientTunnels(client, remotes, s.log(), func(int) string { return portuse.OpenedByAPI }, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -569,10 +589,67 @@ func connectOpenedBy(own int) func(i int) string {
 	}
 }
 
+// skipped collects, at a client's connect, the remotes that were skipped because whether their device needs approved
+// access requests couldn't be known (ErrCodeAccessRequestUnknown): they are tried again later (retryGuarded).
+type skipped struct {
+	retry []retryRemote
+}
+
+type retryRemote struct {
+	remote   *models.Remote
+	openedBy string
+}
+
+// guardRetryEvery is how often retryGuarded tries again (tests shorten it).
+var guardRetryEvery = 30 * time.Second
+
+// retryGuarded tries the remotes of client again, every guardRetryEvery while the client stays connected, until
+// each is started or refused for good.
+func (s *ClientServiceProvider) retryGuarded(client *clientdata.Client, pending []retryRemote, clog *logger.Logger) {
+	ticker := time.NewTicker(guardRetryEvery)
+	defer ticker.Stop()
+	var done <-chan struct{}
+	if ctx := client.GetContext(); ctx != nil {
+		done = ctx.Done()
+	}
+	for len(pending) > 0 {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+		}
+		if !client.IsConnected() {
+			return
+		}
+		remotes := make([]*models.Remote, 0, len(pending))
+		for _, p := range pending {
+			r := *p.remote
+			if r.LocalPortRandom { // a port is picked again
+				r.LocalHost, r.LocalPort, r.LocalPortRandom = "", "", false
+			}
+			remotes = append(remotes, &r)
+		}
+		by := pending
+		skip := &skipped{}
+		started, err := s.startClientTunnels(client, remotes, clog, func(i int) string { return by[i].openedBy }, skip)
+		if err != nil {
+			clog.Errorf("client %s: tunnels not started again: %v", client.GetID(), err)
+			return
+		}
+		pending = skip.retry
+		if len(started) > 0 {
+			if err := s.repo.Save(client.GetContext(), client); err != nil {
+				clog.Errorf("client %s: saving the tunnels started again: %v", client.GetID(), err)
+			}
+		}
+	}
+}
+
 // startClientTunnels starts a tunnel to each of remotes; openedBy(i) says who opened the i-th (portuse.OpenedBy*).
 // A remote that the organization's public ports or the device refuse (refusal) is returned as its error, or, with
-// skipRefused (a client's connect), skipped and logged, and the others are started.
-func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger, openedBy func(i int) string, skipRefused bool) ([]*clienttunnel.Tunnel, error) {
+// skip (a client's connect), skipped and logged, and the others are started; skip collects those to try again.
+func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, remotes []*models.Remote, clog *logger.Logger, openedBy func(i int) string, skip *skipped) ([]*clienttunnel.Tunnel, error) {
+	skipRefused := skip != nil
 	err := s.portDistributor.Refresh()
 	if err != nil {
 		return nil, err
@@ -623,6 +700,9 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 			clog.Debugf("failed starting tunnel: %s: %v", remote, err)
 			if isRefusal(err) && skipRefused {
 				s.skipRefused(client, remote, clog, openedBy(i), err)
+				if hasErrCode(err, ErrCodeAccessRequestUnknown) {
+					skip.retry = append(skip.retry, retryRemote{remote: remote, openedBy: openedBy(i)})
+				}
 				continue
 			}
 			if isRefusal(err) || hasCode(err) {
@@ -639,12 +719,20 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 	return tunnels, nil
 }
 
-// isRefusal says whether err is the refusal of a tunnel by the organization's public ports or by the device
-// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER).
+// isRefusal says whether err is the refusal of a tunnel by the organization's public ports, by the device
+// (clienttunnel.ErrDeviceRefuses, or an API error ERR_CODE_DEVICE_REFUSES_SERVER) or by the PortGuard (a device that
+// needs approved access requests).
 func isRefusal(err error) bool {
 	var ae apiErrors.APIError
 	return portsRefusal(err) != "" || errors.Is(err, clienttunnel.ErrDeviceRefuses) ||
-		(errors.As(err, &ae) && ae.ErrCode == publicports.ErrCodeDeviceRefusesServer)
+		(errors.As(err, &ae) && (ae.ErrCode == publicports.ErrCodeDeviceRefusesServer || ae.ErrCode == ErrCodeAccessRequestRequired ||
+			ae.ErrCode == ErrCodeAccessRequestUnknown))
+}
+
+// hasErrCode says whether err is an API error with code.
+func hasErrCode(err error, code string) bool {
+	var ae apiErrors.APIError
+	return errors.As(err, &ae) && ae.ErrCode == code
 }
 
 // hasCode says whether err is an API error with a code (answered as it is, not as "unable to start tunnel").
@@ -816,20 +904,51 @@ func (s *ClientServiceProvider) SetLastHeartbeat(ctx context.Context, clientID s
 	return nil
 }
 
-// CheckClientAccess returns nil if a given user has an access to a given client.
-// Otherwise, APIError with 403 is returned.
+// CheckClientAccess returns nil if a given user may use a given client: through their groups, and through the
+// AccessGate for anything on the device. Otherwise, APIError with 403 is returned.
 func (s *ClientServiceProvider) CheckClientAccess(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error {
+	_, err := s.CheckClientAccessFor(ctx, clientID, user, groups, Use{Kind: UseDevice})
+	return err
+}
+
+// CheckClientAccessFor implements ClientService.
+func (s *ClientServiceProvider) CheckClientAccessFor(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error) {
+	existing, err := s.getExistingClientByID(ctx, clientID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.CheckClientsAccessFor(ctx, []*clientdata.Client{existing}, user, groups, use)
+}
+
+// CheckClientVisible implements ClientService.
+func (s *ClientServiceProvider) CheckClientVisible(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error {
 	existing, err := s.getExistingClientByID(ctx, clientID)
 	if err != nil {
 		return err
 	}
-
-	return s.CheckClientsAccess([]*clientdata.Client{existing}, user, groups)
+	return checkGroupsAccess([]*clientdata.Client{existing}, user, groups)
 }
 
-// CheckClientsAccess returns nil if a given user has an access to all of the given
+// CheckClientsAccess returns nil if a given user may use all of the given clients (as CheckClientAccess).
 // Otherwise, APIError with 403 is returned.
-func (s *ClientServiceProvider) CheckClientsAccess(clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
+func (s *ClientServiceProvider) CheckClientsAccess(ctx context.Context, clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
+	_, err := s.CheckClientsAccessFor(ctx, clients, user, clientGroups, Use{Kind: UseDevice})
+	return err
+}
+
+// CheckClientsAccessFor checks the user's groups, then the gate, and returns the earliest end of an approval relied on.
+func (s *ClientServiceProvider) CheckClientsAccessFor(ctx context.Context, clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup, use Use) (time.Time, error) {
+	if err := checkGroupsAccess(clients, user, clientGroups); err != nil {
+		return time.Time{}, err
+	}
+	if s.gate == nil || user.IsAdmin() {
+		return time.Time{}, nil
+	}
+	return s.gate.AllowAll(ctx, user, clients, clientGroups, use)
+}
+
+// checkGroupsAccess returns nil if a given user has access to all of the given clients through their groups.
+func checkGroupsAccess(clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
 	if user.IsAdmin() {
 		return nil
 	}
@@ -1067,6 +1186,11 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 	if err := s.checkPorts(client, remote); err != nil {
 		return nil, err
+	}
+	if s.portGuard != nil {
+		if err := s.portGuard(client); err != nil {
+			return nil, err
+		}
 	}
 	if s.afterPortsCheck != nil {
 		s.afterPortsCheck()

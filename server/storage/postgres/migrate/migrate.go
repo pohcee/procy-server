@@ -303,6 +303,7 @@ func GrantDevice(ctx context.Context, db *sqlx.DB, role string) error {
 	fns = append(fns, postgres.PortUseDeviceFunctions...)
 	fns = append(fns, postgres.PublicPortsDeviceFunctions...)
 	fns = append(fns, postgres.DoorsDeviceFunctions...)
+	fns = append(fns, postgres.AccessRequestsDeviceFunctions...)
 	for _, f := range append(fns, postgres.BillingDeviceFunctions...) {
 		stmts = append(stmts, "GRANT EXECUTE ON FUNCTION "+f+" TO "+q)
 	}

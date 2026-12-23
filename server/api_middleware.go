@@ -115,6 +115,19 @@ func (al *APIListener) wrapWithAuthMiddleware(isBearerOnly bool) mux.MiddlewareF
 	}
 }
 
+// isClientDetailsRead: r is GET /clients/{client_id} itself, the device's details.
+func isClientDetailsRead(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	route := mux.CurrentRoute(r)
+	if route == nil {
+		return false
+	}
+	tpl, err := route.GetPathTemplate()
+	return err == nil && strings.HasSuffix(tpl, "/clients/{"+routes.ParamClientID+"}")
+}
+
 func (al *APIListener) wrapClientAccessMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if al.insecureForTests {
@@ -140,7 +153,12 @@ func (al *APIListener) wrapClientAccessMiddleware(next http.Handler) http.Handle
 			al.jsonError(w, err)
 			return
 		}
-		err = al.clientService.CheckClientAccess(r.Context(), clientID, curUser, clientGroups)
+		if isClientDetailsRead(r) {
+			// reading what a device is needs no approved access request: the person sees what they ask for
+			err = al.clientService.CheckClientVisible(r.Context(), clientID, curUser, clientGroups)
+		} else {
+			err = al.clientService.CheckClientAccess(r.Context(), clientID, curUser, clientGroups)
+		}
 		if err != nil {
 			al.jsonError(w, err)
 			return
