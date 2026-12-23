@@ -95,9 +95,9 @@ func TestDeviceStoreMembers(t *testing.T) {
 		require.NotNil(t, got, "the door still works")
 		assert.Equal(t, []string{"c1"}, got.Entries(), "with its first entry")
 		s.Forget(repotest.TenantA, door.ID)
-		list, err := s.EntryDoors(ctxA, "c3")
+		after, err := s.EntryDoors(ctxA, "c3")
 		require.NoError(t, err)
-		assert.Empty(t, list)
+		assert.Empty(t, after)
 	}
 	out, err := os.ReadFile(logFile.Name())
 	require.NoError(t, err)

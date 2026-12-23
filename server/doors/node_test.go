@@ -270,8 +270,8 @@ func TestStatesHere(t *testing.T) {
 	c, err := p.open("192.0.2.31")
 	require.NoError(t, err)
 	defer c.conn.Close()
-	listening := &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}
-	assert.Equal(t, map[string]EntryState{"d1": {Reply: listening, Open: 1, Entries: map[string]EntryReply{p.entry.id: {Reply: listening, Open: 1}}}},
+	ready := &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}
+	assert.Equal(t, map[string]EntryState{"d1": {Reply: ready, Open: 1, Entries: map[string]EntryReply{p.entry.id: {Reply: ready, Open: 1}}}},
 		h.svc.StatesHere(tenantCtx(), ids))
 	assert.Empty(t, h.svc.StatesHere(tenant.WithID(context.Background(), "t2"), ids), "another organization")
 }

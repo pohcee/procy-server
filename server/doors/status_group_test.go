@@ -168,9 +168,5 @@ func setView(v DoorViews, id string, f func(*ClientView)) {
 }
 
 func splitLines(s string) []string {
-	var out []string
-	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
-		out = append(out, l)
-	}
-	return out
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }

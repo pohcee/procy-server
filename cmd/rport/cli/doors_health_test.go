@@ -31,7 +31,7 @@ func TestDoorsHealthFlag(t *testing.T) {
 	b, err := json.Marshal(clientdoors.Health{WrittenAt: now, Connected: true, ServerAnsweredAt: now,
 		Entries: []clientdoors.EntryHealth{{Listen: "192.0.2.20:104", Shared: true, State: "listening"}}})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, clientdoors.HealthFile), b, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, clientdoors.HealthFile), b, 0o600))
 	require.NoError(t, DoorsHealth(conf, pFlags, &out))
 	assert.Equal(t, "ok\n", out.String())
 }
