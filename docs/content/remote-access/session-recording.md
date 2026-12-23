@@ -82,7 +82,9 @@ and how large. Open one to replay it: play, pause, 1× to 8×, skip long pauses,
 When a recording ends, the server seals it: who, which device and account, when, how it ended, how many chunks and
 bytes, and a hash chained over its chunks, encrypted with the recording's own key. The replay shows **Sealed** when the
 recording still matches its seal, and **Incomplete or changed** when it doesn't, for example when a row or a chunk was
-changed or removed in the database. A recording whose server stopped before its end has no seal.
+changed or removed in the database. A recording whose server stopped before its end has no seal, and shows **Not
+sealed**. So does one whose seal was removed in the database: a session that ended normally, with a recording that
+isn't sealed, deserves a look.
 
 The seal shows changes made through the database. It doesn't stop somebody who controls the server: with the vault key,
 they can change a recording and seal it again. Copy recordings that must hold as evidence to storage that the server's
