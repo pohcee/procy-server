@@ -210,14 +210,39 @@ func TestNotConfiguredReadsTheKeysAgain(t *testing.T) {
 	assert.LessOrEqual(t, reads.Load(), int32(8), "backed off")
 }
 
+// stuckCluster is a fakeCluster whose Changed of door stuck waits for release, and that counts the calls under way.
+type stuckCluster struct {
+	fakeCluster
+	stuck   string
+	release chan struct{}
+	now     atomic.Int32
+	most    atomic.Int32
+}
+
+func (c *stuckCluster) Changed(ctx context.Context, id string) {
+	n := c.now.Add(1)
+	defer c.now.Add(-1)
+	for {
+		m := c.most.Load()
+		if n <= m || c.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	c.fakeCluster.Changed(ctx, id)
+	if id == c.stuck {
+		<-c.release
+	}
+	time.Sleep(5 * time.Millisecond)
+}
+
 // A node with every role that restarts sees each exit's key for the first time: it tells the nodes about the exits'
-// doors one door at a time, each door once however many of its exits connect while it waits, not with a goroutine
-// per door (#41 L-2).
-func TestExitKeysToldOneAtATime(t *testing.T) {
-	cluster := &fakeCluster{block: make(chan struct{})}
+// doors with a few workers (tellWorkers), each door once however many of its exits connect while it waits, not with
+// a goroutine per door; a door whose nodes don't answer holds up only its worker (#41 L-2).
+func TestExitKeysToldByFewWorkers(t *testing.T) {
+	cluster := &stuckCluster{stuck: "d0", release: make(chan struct{})}
 	h := newHarness(t, func(o *ServiceOptions) { o.Cluster = cluster })
 	h.svc.opts.Store = h.store
-	const n = 20
+	const n = 40
 	for i := range n {
 		h.store.put(Door{TenantID: testTenant, ID: fmt.Sprintf("d%d", i), Name: "d", EntryClientID: "entry",
 			Listen: fmt.Sprintf("192.0.2.20:%d", 5000+i), Sources: []string{"192.0.2.0/24"}, ExitClientID: fmt.Sprintf("x%d", i),
@@ -228,24 +253,25 @@ func TestExitKeysToldOneAtATime(t *testing.T) {
 		h.svc.exitConnected(ctx, &clientdata.Client{ID: fmt.Sprintf("x%d", i), DeviceKey: fmt.Sprintf("SHA256:k%d", i)})
 	}
 	h.svc.exitConnected(ctx, &clientdata.Client{ID: "shared", DeviceKey: "SHA256:shared"})
-	time.Sleep(200 * time.Millisecond)
-	cluster.mu.Lock()
-	assert.Len(t, cluster.changed, 1, "one at a time")
-	cluster.mu.Unlock()
-	close(cluster.block)
-	require.Eventually(t, func() bool {
+	told := func() map[string]int {
 		cluster.mu.Lock()
 		defer cluster.mu.Unlock()
-		return len(cluster.changed) >= n
-	}, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
-	cluster.mu.Lock()
-	defer cluster.mu.Unlock()
-	seen := map[string]int{}
-	for _, c := range cluster.changed {
-		seen[c]++
+		seen := map[string]int{}
+		for _, c := range cluster.changed {
+			seen[c]++
+		}
+		return seen
 	}
-	assert.Len(t, seen, n, "every door")
-	// once each, the one being told when the shared exit connected aside: its news came after
-	assert.LessOrEqual(t, len(cluster.changed), n+1)
+	// d0 doesn't answer: the others are told meanwhile
+	require.Eventually(t, func() bool { return len(told()) == n }, 5*time.Second, 10*time.Millisecond)
+	assert.LessOrEqual(t, cluster.most.Load(), int32(tellWorkers), "at most tellWorkers at once")
+	assert.Greater(t, cluster.most.Load(), int32(1), "more than one")
+	close(cluster.release)
+	time.Sleep(100 * time.Millisecond)
+	total := 0
+	for _, k := range told() {
+		total += k
+	}
+	// once each, those being told when the shared exit connected aside: their news came after
+	assert.LessOrEqual(t, total, n+tellWorkers)
 }

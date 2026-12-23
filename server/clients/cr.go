@@ -30,6 +30,8 @@ type ClientRepository struct {
 	// keptMaxAge (a process that doesn't purge doesn't hear of a new tunnel between devices otherwise).
 	kept   map[tenant.ID]map[string]bool
 	keptAt map[tenant.ID]time.Time
+	// keptReading: the tenants whose kept clients a request is reading again (obsolete); the others use the copy
+	keptReading map[tenant.ID]bool
 
 	keepDisconnectedClients *time.Duration
 
@@ -469,38 +471,56 @@ func (r *ClientRepository) log() (l *logger.Logger) {
 // keptMaxAge is how old the kept clients of a tenant may be before a client that would be obsolete reads them again.
 var keptMaxAge = 30 * time.Second
 
+// keptReadTimeout bounds a read of the kept clients: the last list stays when it runs out.
+var keptReadTimeout = 5 * time.Second
+
 // obsolete is whether c of tid is disconnected longer than keep_disconnected_clients and not kept by the store. It
 // must be called without r.mu held.
 func (r *ClientRepository) obsolete(tid tenant.ID, c *clientdata.Client) bool {
 	if !c.Obsolete(r.GetKeepDisconnectedClients()) {
 		return false
 	}
-	r.mu.RLock()
+	r.mu.Lock()
 	kept, old := r.kept[tid][c.GetID()], time.Since(r.keptAt[tid]) >= keptMaxAge
-	r.mu.RUnlock()
-	if kept || !old {
+	if kept || !old || r.keptReading[tid] {
+		// kept, read lately, or being read by another request: the copy answers
+		r.mu.Unlock()
 		return !kept
 	}
+	if r.keptReading == nil {
+		r.keptReading = map[tenant.ID]bool{}
+	}
+	r.keptReading[tid] = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.keptReading, tid)
+		r.mu.Unlock()
+	}()
 	r.readKept(context.Background(), tid)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return !r.kept[tid][c.GetID()]
 }
 
-// readKept reads which clients of tid the store keeps from the purge (PurgeKeeper); on an error it keeps what it had.
+// readKept reads which clients of tid the store keeps from the purge (PurgeKeeper), within keptReadTimeout; on an
+// error it keeps what it had.
 func (r *ClientRepository) readKept(ctx context.Context, tid tenant.ID) {
 	k, ok := r.getStore().(PurgeKeeper)
 	if !ok || r.GetKeepDisconnectedClients() == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, keptReadTimeout)
+	defer cancel()
 	ids, err := k.KeptIDs(tenant.WithID(ctx, tid))
 	if err != nil {
 		r.log().Errorf("reading the devices of tunnels between devices of tenant %q failed: %v", tid, err)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.keptAt != nil {
-			r.keptAt[tid] = time.Now() // not again on every client until keptMaxAge
+		if r.keptAt == nil {
+			r.kept, r.keptAt = map[tenant.ID]map[string]bool{}, map[tenant.ID]time.Time{}
 		}
+		r.keptAt[tid] = time.Now() // not again on every client until keptMaxAge
 		return
 	}
 	kept := make(map[string]bool, len(ids))
