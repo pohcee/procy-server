@@ -86,6 +86,9 @@ type Capabilities struct {
 	// AgentAccess: AI agents can be given tools (/api/v1/agent-access, the MCP endpoint /api/v1/mcp). Reported only
 	// when true.
 	AgentAccess bool `json:"agent_access,omitempty"`
+	// DoorMembers: a tunnel between devices takes several entry and exit devices (entry_client_ids, exit_client_ids
+	// in /doors). Reported only when true: an older server refuses those fields.
+	DoorMembers bool `json:"door_members,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.

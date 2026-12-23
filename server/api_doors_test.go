@@ -592,3 +592,10 @@ func TestDoorsAPIGroups(t *testing.T) {
 		assert.Contains(t, body, tc.has, name)
 	}
 }
+
+// The status says that tunnels take several entry and exit devices only where the doors API does, so the UI sends the
+// lists only to such a server (a server of 0.35 refuses unknown fields).
+func TestDoorMembersCapability(t *testing.T) {
+	assert.True(t, newDoorsAPI(t).al.statusCapabilities().DoorMembers)
+	assert.False(t, newStatusTestListener(&chconfig.Config{}, nil).statusCapabilities().DoorMembers)
+}

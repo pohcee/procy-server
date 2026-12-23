@@ -181,6 +181,11 @@ get:
                         description: >-
                           AI agents can be given tools (`/agent-access`, the MCP endpoint `/mcp`). Present only when
                           true.
+                      door_members:
+                        type: boolean
+                        description: >-
+                          A tunnel between devices takes several entry and exit devices (`entry_client_ids`,
+                          `exit_client_ids` in `/doors`). Present only when true.
                       library:
                         type: boolean
                         description: The script and command library
