@@ -311,7 +311,9 @@ reached. `redirect_url` and the issuers must be `https` (plain `http` only for `
 
 In a [cluster](/docs/self-hosting/postgres/#run-several-nodes), give every API process the same `[oidc]` settings. A
 sign-in may start on one node and come back to another: pending sign-ins and codes are kept in the database. Removing
-a provider from `[oidc]` ends its sessions at their next request.
+a provider from `[oidc]` stops its sessions from their next request on: they are refused while the provider isn't
+configured. If you configure it again with the same ID before they expire, they work again. To end them for good, delete
+the sessions of the people concerned (`DELETE /api/v1/users/{user_id}/sessions`).
 
 ### Upgrading and rolling back a cluster
 

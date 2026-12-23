@@ -63,3 +63,13 @@ func TestSMTPValidateGreetsWithTheSenderDomain(t *testing.T) {
 	require.NoError(t, c.Validate())
 	require.Equal(t, "procy.sh", <-names)
 }
+
+func TestSMTPValidateReplyTo(t *testing.T) {
+	addr, names := fakeRelay(t)
+	c := &SMTPConfig{Server: addr, SenderEmail: "procy@example.com", ReplyTo: "support"}
+	require.ErrorContains(t, c.Validate(), "smtp.reply_to")
+
+	c.ReplyTo = "support@example.com"
+	require.NoError(t, c.Validate())
+	require.Equal(t, "example.com", <-names, "the greeting stays the sender's domain")
+}

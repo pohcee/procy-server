@@ -100,6 +100,11 @@ func (rm rMailer) send(ctx context.Context, to []string, subject string, content
 	if err := m.To(to...); err != nil {
 		return fmt.Errorf("failed to set To address: %s", err)
 	}
+	if rm.config.ReplyTo != "" {
+		if err := m.ReplyTo(rm.config.ReplyTo); err != nil {
+			return fmt.Errorf("failed to set Reply-To address: %s", err)
+		}
+	}
 
 	m.Subject(subject)
 	m.SetBodyString(mail.ContentType(contentType), body)
@@ -196,6 +201,7 @@ type Config struct {
 	Port         int
 	Domain       string
 	From         string
+	ReplyTo      string // "": answers go to From
 	TLS          bool
 	AuthType     AuthType
 	AuthUserPass AuthUserPass
@@ -244,6 +250,7 @@ func ConfigFromSMTPConfig(config chconfig.SMTPConfig) (Config, error) {
 		Port:     port,
 		Domain:   emailSplit[1],
 		From:     config.SenderEmail,
+		ReplyTo:  config.ReplyTo,
 		TLS:      config.Secure,
 		AuthType: AuthTypeUserPass,
 		AuthUserPass: AuthUserPass{
