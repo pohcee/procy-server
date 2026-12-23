@@ -74,7 +74,19 @@ func startNodeOnDSN(t *testing.T, d *pgtest.DB, s nodeSettings, dsn string) {
 
 // openTunnel opens a tunnel without an IP list through h to an echo server, and a connection through it that
 // carries bytes.
+//
+// It returns once h lists the tunnel: one opened on another node reaches h's list a moment later, and what h does
+// with the tunnels it knows (the impact of a setting, the tunnels it lists as closed) would otherwise miss it.
 func openTunnel(t *testing.T, h *nodeFixture, token string) (id string, port string, conn net.Conn) {
+	t.Helper()
+	id, port, conn = openTunnelNoWait(t, h, token)
+	require.Eventually(t, func() bool { return tunnelCount(t, h, token) >= 1 }, 15*time.Second, 50*time.Millisecond,
+		"the node lists the tunnel")
+	return id, port, conn
+}
+
+// openTunnelNoWait is openTunnel that returns as soon as the tunnel carries data, whether h lists it yet or not.
+func openTunnelNoWait(t *testing.T, h *nodeFixture, token string) (id string, port string, conn net.Conn) {
 	t.Helper()
 	code, out := h.do(t, http.MethodPut, "/clients/"+peerClientID+"/tunnels?remote="+echoServer(t)+"&scheme=other", token, nil)
 	require.Equal(t, http.StatusOK, code, out["_raw"])

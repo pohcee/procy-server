@@ -33,11 +33,11 @@ func TestAccessRequestsCloseTunnelsOnAnotherNode(t *testing.T) {
 					dsn = d.DeviceURL
 				}
 				a, token := portsCluster(t, d, role, dsn)
-				id, port, conn := openTunnel(t, a, token)
-				if wait {
-					require.Eventually(t, func() bool { return tunnelCount(t, a, token) == 1 }, 15*time.Second, 50*time.Millisecond,
-						"the API node lists the tunnel")
+				open := openTunnel // returns once the API node lists the tunnel
+				if !wait {
+					open = openTunnelNoWait
 				}
+				id, port, conn := open(t, a, token)
 
 				code, out := a.do(t, http.MethodPost, "/client-groups", token, map[string]any{"id": "site",
 					"params": map[string]any{"client_id": []string{peerClientID}}})
