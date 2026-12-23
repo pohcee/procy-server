@@ -59,12 +59,61 @@ func roundTrip(c net.Conn, wait time.Duration) error {
 
 var errMismatch = fmt.Errorf("mismatch")
 
+// transfer sends n bytes through one connection to addr while it reads them back, and checks them, within wait.
+func transfer(addr string, n int, wait time.Duration) error {
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(wait))
+	data := make([]byte, n)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	sent := make(chan error, 1)
+	go func() {
+		for off := 0; off < n; off += 32 << 10 {
+			if _, err := c.Write(data[off:min(off+32<<10, n)]); err != nil {
+				sent <- err
+				return
+			}
+		}
+		sent <- nil
+	}()
+	got := make([]byte, n)
+	if _, err := io.ReadFull(c, got); err != nil {
+		return err
+	}
+	if err := <-sent; err != nil {
+		return err
+	}
+	if !bytes.Equal(got, data) {
+		return errMismatch
+	}
+	return nil
+}
+
 func main() {
 	addr := flag.String("addr", "", "host:port")
 	every := flag.Duration("every", 200*time.Millisecond, "")
 	long := flag.Int("long", 4, "long-lived connections")
 	wait := flag.Duration("wait", 40*time.Second, "how long one new connection may take")
+	bulk := flag.Int("bulk", 0, "send this many bytes through one connection, read them back, report and exit")
 	flag.Parse()
+	if *bulk > 0 {
+		start := time.Now()
+		err := transfer(*addr, *bulk, *wait)
+		e := event{T: start, Kind: "bulk", OK: err == nil, MS: time.Since(start).Milliseconds()}
+		if err != nil {
+			e.Error = err.Error()
+		}
+		emit(e)
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 
 	for i := 1; i <= *long; i++ {
 		go func() {

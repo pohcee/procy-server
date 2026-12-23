@@ -11,7 +11,8 @@
 //	go test -tags docker_e2e -v -timeout 40m ./bdd/doors_failover/
 //
 // FAILOVER_RESULTS, when set, is a file that gets the measurements as JSON.
-// FAILOVER_ONLY runs only the scenarios whose name has one of its comma-separated parts; FAILOVER_LOGS, when set, logs the entries' logs after each.
+// FAILOVER_ONLY runs only the scenarios whose name has one of its comma-separated parts; FAILOVER_LOGS, when set, logs
+// the entries' logs after each. FAILOVER_RPORT_SRC builds the devices' client from another checkout (to compare).
 package doorsfailover_test
 
 import (
@@ -137,7 +138,11 @@ func setup(t *testing.T) *env {
 
 	bin := t.TempDir()
 	rportd := build(t, root, "cmd/rportd", bin, true)
-	rport := build(t, root, "cmd/rport", bin, false)
+	clientRoot := root
+	if src := os.Getenv("FAILOVER_RPORT_SRC"); src != "" { // the devices' client from another checkout: before and after
+		clientRoot = src
+	}
+	rport := build(t, clientRoot, "cmd/rport", bin, false)
 	probe := build(t, root, "bdd/doors_failover/probe", bin, false)
 
 	// a free /24 of 172.30.x
@@ -506,6 +511,36 @@ func TestFailover(t *testing.T) {
 		e.exec(holder, fmt.Sprintf("iptables -D INPUT -s %s -j DROP && iptables -D OUTPUT -d %s -j DROP", e.ip("srv"), e.ip("srv")))
 	})
 	run("restart rportd", func() { e.docker("restart", "-t", "0", e.name("srv")) }, func() {})
+
+	// a busy, slow link: everything rportd sends goes through a 512 kbit/s queue of up to 3000 packets, so the answer
+	// to a ping waits behind the data for many seconds; one long transfer through the tunnel must still get through,
+	// without the entry's connection being cut
+	if only == "" || slices.ContainsFunc(strings.Split(only, ","), func(o string) bool { return strings.Contains("slow link", o) }) {
+		holder := e.vipHolder()
+		cuts := func() int {
+			out, _ := docker("exec", e.name(holder), "sh", "-c", "grep -c 'nothing arrived from the server' /var/lib/rport/rport.log || true")
+			n := 0
+			_, _ = fmt.Sscan(strings.TrimSpace(out), &n)
+			return n
+		}
+		before := cuts()
+		e.exec("srv", "tc qdisc add dev eth0 root netem rate 512kbit limit 3000")
+		out, err := docker("exec", e.name("lan"), "/usr/local/bin/probe", "-addr", fmt.Sprintf("%s:%d", e.vip(), doorPort),
+			"-bulk", "2000000", "-wait", "240s")
+		e.exec("srv", "tc qdisc del dev eth0 root")
+		var ev struct {
+			OK    bool   `json:"ok"`
+			MS    int64  `json:"ms"`
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(strings.TrimSpace(out)), &ev)
+		cut := cuts() - before
+		t.Logf("%-40s transfer of 2 MB each way ok %v in %.1fs (%s) cuts of the entry's connection %d", "busy slow link ("+holder+")",
+			ev.OK, float64(ev.MS)/1000, ev.Error, cut)
+		results = append(results, Measurement{Scenario: "busy slow link", New: 1, Failed: map[bool]int{true: 0, false: 1}[ev.OK && err == nil],
+			SlowestMS: ev.MS, Dropped: cut})
+		e.waitHealthy()
+	}
 
 	if path := os.Getenv("FAILOVER_RESULTS"); path != "" {
 		b, _ := json.MarshalIndent(results, "", "  ")
