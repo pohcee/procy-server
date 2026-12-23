@@ -16,7 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 )
 
-// Tunnels between devices come along with both their devices; a door of a device that isn't there is left out, and a second run
+// Tunnels between devices come along with all their devices; a door of a device that isn't there is left out, and a second run
 // changes nothing.
 func TestImportDoors(t *testing.T) {
 	pg := pgtest.New(t)
@@ -26,8 +26,9 @@ func TestImportDoors(t *testing.T) {
 		ExitClientID: "c2", Target: "127.0.0.1:11112", CreatedAt: at, CreatedBy: "alice", UpdatedAt: at, UpdatedBy: "bob"}
 	gone := door
 	gone.ExitClientID, gone.Listen = "gone", "192.0.2.20:11113"
+	door.ExitClientIDs = []string{"c2", "c3"} // failover: a second exit
 	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
-		for _, id := range []string{"c1", "c2"} {
+		for _, id := range []string{"c1", "c2", "c3"} {
 			require.NoError(t, clients.NewSQLiteStore(db, nil).Save(ctxDefault, repotest.StoreClient(id, &at)))
 		}
 		store := doors.NewSQLiteStore(db, 50, testLog)

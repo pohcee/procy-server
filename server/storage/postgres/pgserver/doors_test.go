@@ -340,7 +340,8 @@ func TestDoorAcrossNodes(t *testing.T) {
 			s.enable(id, true)
 			s.eventually("the entry listens again", 5*time.Second, s.listens)
 
-			// the exit goes away: no other way is tried
+			// the exit goes away: no other way is tried; the entry tries the exit again for its setup time (30 s), in
+			// case it comes back, and then ends the LAN machine's connection
 			stopExit()
 			s.waitStatus(id, "exit_offline", 20*time.Second)
 			lanEnds(t, s.listen)
@@ -370,7 +371,7 @@ func lanEnds(t *testing.T, addr string) {
 	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	require.NoError(t, err)
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(40 * time.Second))
 	_, _ = c.Write([]byte("hello"))
 	b, err := io.ReadAll(c)
 	assert.Empty(t, b)

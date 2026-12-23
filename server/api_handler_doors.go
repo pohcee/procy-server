@@ -140,6 +140,11 @@ type doorInput struct {
 	ExitClientID  string   `json:"exit_client_id"`
 	Target        string   `json:"target"`
 	Enabled       *bool    `json:"enabled"` // default true
+	// EntryClientIDs and ExitClientIDs are all the entry and exit devices, in order; their first is
+	// entry_client_id and exit_client_id, which may then be left out. Left out of a PUT whose entry_client_id
+	// (exit_client_id) is unchanged, the door keeps its others: a client of the API before them doesn't drop them.
+	EntryClientIDs []string `json:"entry_client_ids"`
+	ExitClientIDs  []string `json:"exit_client_ids"`
 }
 
 // doorToday counts the door's connections since midnight UTC, from the tunnel activity.
@@ -163,6 +168,8 @@ type doorView struct {
 	ExitConfig       string    `json:"exit_config"`
 	OpenConnections  int       `json:"open_connections"`
 	Today            doorToday `json:"today"`
+	// Devices is the state of each of its devices: the entries, then the exits, in order.
+	Devices []doors.DeviceStatus `json:"devices"`
 }
 
 // doorAuditValues are the values of a change in the audit log.
@@ -183,9 +190,17 @@ func doorError(err error) error {
 
 var errDoorNotFound = errors2.APIError{Message: "tunnel not found", HTTPStatus: http.StatusNotFound}
 
-// canSee reports whether user may see d: an administrator, or a user who can access both its devices.
+// canSee reports whether user may see d: an administrator, or a user who can access all its devices.
 func canSee(user *users.User, d doors.Door, check func(string) bool) bool {
-	return user.IsAdmin() || (check(d.EntryClientID) && check(d.ExitClientID))
+	if user.IsAdmin() {
+		return true
+	}
+	for _, id := range append(d.Entries(), d.Exits()...) {
+		if !check(id) {
+			return false
+		}
+	}
+	return true
 }
 
 // accessCheck returns whether user can access a device, remembering the answers.
@@ -274,28 +289,72 @@ func (al *APIListener) handleGetDoor(w http.ResponseWriter, req *http.Request) {
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(al.doorView(req.Context(), *d)))
 }
 
-// doorFromInput reads the request's door and checks it: both devices must be of the organization.
-func (al *APIListener) doorFromInput(req *http.Request) (*doors.Door, error) {
+// doorFromInput reads the request's door and checks it: all its devices must be of the organization. old is the
+// door a PUT changes; nil for a POST.
+func (al *APIListener) doorFromInput(req *http.Request, old *doors.Door) (*doors.Door, error) {
 	var in doorInput
 	if err := parseRequestBody(req.Body, &in); err != nil {
 		return nil, err
 	}
+	entries, err := doorMembersInput("entry", in.EntryClientID, in.EntryClientIDs)
+	if err != nil {
+		return nil, err
+	}
+	exits, err := doorMembersInput("exit", in.ExitClientID, in.ExitClientIDs)
+	if err != nil {
+		return nil, err
+	}
+	if old != nil && entries == nil && in.EntryClientID == old.EntryClientID {
+		entries = old.Entries()
+	}
+	if old != nil && exits == nil && in.ExitClientID == old.ExitClientID {
+		exits = old.Exits()
+	}
 	d := &doors.Door{Name: in.Name, EntryClientID: in.EntryClientID, Listen: in.Listen, Sources: in.Sources,
-		ExitClientID: in.ExitClientID, Target: in.Target, Enabled: in.Enabled == nil || *in.Enabled}
+		ExitClientID: in.ExitClientID, Target: in.Target, Enabled: in.Enabled == nil || *in.Enabled,
+		EntryClientIDs: entries, ExitClientIDs: exits}
+	if len(entries) > 0 {
+		d.EntryClientID = entries[0]
+	}
+	if len(exits) > 0 {
+		d.ExitClientID = exits[0]
+	}
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	for field, id := range map[string]string{"entry_client_id": d.EntryClientID, "exit_client_id": d.ExitClientID} {
-		c, err := al.clientService.GetByID(req.Context(), id)
-		if err != nil {
-			return nil, err
+	check := func(field string, ids []string) error {
+		for _, id := range ids {
+			c, err := al.clientService.GetByID(req.Context(), id)
+			if err != nil {
+				return err
+			}
+			if c == nil {
+				return errors2.APIError{Message: field + ": no device " + id + " in this organization", HTTPStatus: http.StatusBadRequest,
+					ErrCode: "invalid_door"}
+			}
 		}
-		if c == nil {
-			return nil, errors2.APIError{Message: field + ": no device " + id + " in this organization", HTTPStatus: http.StatusBadRequest,
-				ErrCode: "invalid_door"}
-		}
+		return nil
+	}
+	if err := check("entry_client_ids", d.Entries()); err != nil {
+		return nil, err
+	}
+	if err := check("exit_client_ids", d.Exits()); err != nil {
+		return nil, err
 	}
 	return d, nil
+}
+
+// doorMembersInput is the list of one role as the input gives it (nil: not given); its single field, when given too,
+// must be its first.
+func doorMembersInput(role, first string, all []string) ([]string, error) {
+	if len(all) == 0 {
+		return nil, nil
+	}
+	if first != "" && first != all[0] {
+		return nil, errors2.APIError{Message: fmt.Sprintf("%s_client_id: it must be the first of %s_client_ids", role, role),
+			HTTPStatus: http.StatusBadRequest, ErrCode: "invalid_door"}
+	}
+	return all, nil
 }
 
 func (al *APIListener) handlePostDoor(w http.ResponseWriter, req *http.Request) {
@@ -305,7 +364,7 @@ func (al *APIListener) handlePostDoor(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
-	d, err := al.doorFromInput(req)
+	d, err := al.doorFromInput(req, nil)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -333,7 +392,7 @@ func (al *APIListener) handlePutDoor(w http.ResponseWriter, req *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
-	d, err := al.doorFromInput(req)
+	d, err := al.doorFromInput(req, old)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -426,8 +485,11 @@ func (al *APIListener) doorStatuses(ctx context.Context, list []doors.Door) []do
 	}
 	out := make([]doors.StatusView, 0, len(list))
 	for _, d := range list {
-		out = append(out, doors.ComputeStatus(d, doors.ClientViewOf(al.doorClient(ctx, d.EntryClientID)),
-			doors.ClientViewOf(al.doorClient(ctx, d.ExitClientID)), nil, 0))
+		views := doors.DoorViews{}
+		for _, id := range append(d.Entries(), d.Exits()...) {
+			views[id] = doors.ClientViewOf(al.doorClient(ctx, id))
+		}
+		out = append(out, doors.ComputeDoorStatus(d, views, nil))
 	}
 	return out
 }
@@ -441,7 +503,11 @@ func (al *APIListener) doorViewWith(ctx context.Context, d doors.Door, s doors.S
 	entry := al.doorClient(ctx, d.EntryClientID)
 	exit := al.doorClient(ctx, d.ExitClientID)
 	v := doorView{Door: d, Status: s.Status, StatusDetail: s.Detail, EntryConfig: s.EntryConfig, ExitConfig: s.ExitConfig,
-		OpenConnections: s.Open, Today: al.doorToday(ctx, d)}
+		OpenConnections: s.Open, Today: al.doorToday(ctx, d), Devices: s.Devices}
+	if v.Devices == nil {
+		v.Devices = []doors.DeviceStatus{}
+	}
+	v.EntryClientIDs, v.ExitClientIDs = d.Entries(), d.Exits()
 	ev, xv := doors.ClientViewOf(entry), doors.ClientViewOf(exit)
 	v.EntryName, v.EntryFingerprint = ev.Name, ev.DeviceKey
 	v.ExitName, v.ExitFingerprint = xv.Name, xv.DeviceKey
@@ -480,7 +546,10 @@ func (al *APIListener) doorToday(ctx context.Context, d doors.Door) doorToday {
 		return doorToday(c)
 	}
 	// a store without counts (Postgres, phase 3b): add up the day's pages
-	f := tunnelactivity.Filter{ClientID: d.EntryClientID, TunnelID: d.ID, Since: now.Truncate(24 * time.Hour), Limit: 500}
+	f := tunnelactivity.Filter{TunnelID: d.ID, Since: now.Truncate(24 * time.Hour), Limit: 500}
+	if len(d.Entries()) == 1 { // each entry records its own connections
+		f.ClientID = d.EntryClientID
+	}
 	for range doorTodayPages {
 		page, total, err := al.tunnelActivity.List(ctx, f)
 		if err != nil {

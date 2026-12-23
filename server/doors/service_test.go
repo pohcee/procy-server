@@ -179,7 +179,7 @@ func TestDoorRefused(t *testing.T) {
 			return p.entry.openRaw([]byte("127.0.0.1:22"), exitKey, target, false)
 		},
 		"another version": func() (*entryConn, error) {
-			b, _ := json.Marshal(sharedoors.EntryOpen{V: 2, DoorID: "d1", SourceIP: "192.0.2.31"})
+			b, _ := json.Marshal(sharedoors.EntryOpen{V: sharedoors.VersionFailover + 1, DoorID: "d1", SourceIP: "192.0.2.31"})
 			return p.entry.openRaw(b, exitKey, target, false)
 		},
 	} {
@@ -600,6 +600,10 @@ func TestServiceStatus(t *testing.T) {
 	assert.Equal(t, 1, got.Open)
 	want := ComputeStatus(p.door, ClientViewOf(p.entry.client), ClientViewOf(p.exit.client),
 		&sharedoors.Status{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}, 1)
+	require.Len(t, got.Devices, 2, "one state for each device")
+	assert.Equal(t, want.Status, got.Devices[0].Status)
+	assert.Equal(t, 1, got.Devices[0].Open)
+	got.Devices = nil
 	assert.Equal(t, want, got)
 }
 

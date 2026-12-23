@@ -56,5 +56,37 @@ func (im *importer) writeDoors(w *writer) error {
 	if taken > 0 {
 		im.rep.warnf("tunnels between devices: %d whose address on the entry device another one of the target has, not imported", taken)
 	}
+	return im.writeDoorMembers(w)
+}
+
+var doorMemberCols = []col{c("door_id", kText), c("client_id", kText), c("role", kText), c("position", kInt)}
+
+// writeDoorMembers copies the further entry and exit devices of the doors (failover), of those doors and devices the
+// target has. A clients.db from before them has none.
+func (im *importer) writeDoorMembers(w *writer) error {
+	d := im.dbs[fileClients]
+	if ok, err := hasTable(d.db, "door_members"); err != nil || !ok {
+		return err
+	}
+	left := 0
+	err := readRows(d, "door_members", doorMemberCols, "door_id, role, position", func(vals []any) error {
+		ok, err := w.exists(`SELECT 1 FROM doors x JOIN clients c USING (tenant_id) WHERE x.tenant_id = $1 AND x.id = $2 AND c.id = $3`,
+			vals[0], vals[1])
+		if err != nil {
+			return err
+		}
+		if !ok {
+			left++
+			return nil
+		}
+		_, err = w.insertOne("door_members", names(doorMemberCols), vals)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if left > 0 {
+		im.rep.warnf("tunnels between devices: %d further entry or exit devices of tunnels or devices that weren't imported, left out", left)
+	}
 	return nil
 }

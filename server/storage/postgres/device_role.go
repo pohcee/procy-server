@@ -64,6 +64,12 @@ var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_p
 // required: until they are granted, the device process starts and serves no door.
 var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_door(text, text)", "device_client_node(text, text)"}
 
+// DoorMembersDeviceFunctions are the functions through which a device process with [doors] on reads the entry and exit
+// devices of a door after the first of each (migration 2281, failover). Granted by migrate.GrantDevice, allowed by
+// CheckDeviceRole, never required: until they are granted, the device process serves each door with its first entry
+// and exit only.
+var DoorMembersDeviceFunctions = []string{"device_door_members(text, text[])", "device_member_entry_doors(text, text)"}
+
 // DeviceMayServeDoors reports whether the role db connects as may execute DoorsDeviceFunctions (false too when the
 // database hasn't the functions yet).
 func DeviceMayServeDoors(ctx context.Context, db *sqlx.DB) (bool, error) {
@@ -181,6 +187,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, PortUseDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, PublicPortsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, DoorMembersDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

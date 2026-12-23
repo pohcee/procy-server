@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,10 +194,10 @@ func TestTunnelActivityGrantIsOptional(t *testing.T) {
 	// GrantDevice gives too), still passes its check
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
 	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "port use isn't required either")
-	for _, f := range append(append([]string(nil), postgres.PublicPortsDeviceFunctions...), postgres.DoorsDeviceFunctions...) {
+	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions) {
 		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
 	}
-	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "nor the public ports setting and doors")
+	assert.NoError(t, postgres.CheckDeviceRole(ctx, d.Device), "nor the public ports setting, doors and their members")
 	var known []string
 	known = append(append(append(known, postgres.DeviceFunctions...), postgres.MeteringDeviceFunctions...), postgres.BillingDeviceFunctions...)
 	var extra []string

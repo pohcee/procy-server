@@ -31,6 +31,9 @@ var (
 	// that is reconnecting); it doubles up to roundMax, within the setup time.
 	roundFirst = 500 * time.Millisecond
 	roundMax   = 4 * time.Second
+	// slowAfter: an exit that hasn't answered an attempt for this long is tried after the others by new connections
+	// (a target or a connection that went silent), until it answers or fails.
+	slowAfter = 3 * time.Second
 	// rebindEvery is how often a shared address that isn't on this machine yet is tried again (where IP_FREEBIND
 	// isn't available).
 	rebindEvery = 2 * time.Second
@@ -38,12 +41,12 @@ var (
 
 // timings are the failover's and the health check's timings as a manager uses them.
 type timings struct {
-	attempt, coolFirst, coolMax, roundFirst, roundMax, rebind, ping, pingTimeout time.Duration
+	attempt, coolFirst, coolMax, roundFirst, roundMax, rebind, ping, pingTimeout, slow time.Duration
 }
 
 func currentTimings() timings {
 	return timings{attempt: attemptTimeout, coolFirst: coolFirst, coolMax: coolMax, roundFirst: roundFirst,
-		roundMax: roundMax, rebind: rebindEvery, ping: pingEvery, pingTimeout: pingTimeout}
+		roundMax: roundMax, rebind: rebindEvery, ping: pingEvery, pingTimeout: pingTimeout, slow: slowAfter}
 }
 
 // Codes of an attempt that only the entry knows.
@@ -100,7 +103,8 @@ type listener struct {
 	held     *time.Timer   // ends the hold
 	door     activeDoor
 	conns    map[*entryConn]struct{}
-	health   map[string]*exitHealth // by exit key
+	health   map[string]*exitHealth              // by exit key
+	pending  map[string]map[*entryConn]time.Time // the attempts waiting for an answer, by exit key, since when
 	stopped  bool
 }
 
@@ -142,7 +146,8 @@ func (c *entryConn) end() {
 // listen opens ec's address for door on conn.
 func (m *Manager) listen(conn Conn, failover bool, ec entryConf, door activeDoor) (*listener, error) {
 	l := &listener{m: m, conf: ec, stopCh: make(chan struct{}), conn: conn, failover: failover,
-		bound: make(chan struct{}), door: door, conns: map[*entryConn]struct{}{}, health: map[string]*exitHealth{}}
+		bound: make(chan struct{}), door: door, conns: map[*entryConn]struct{}{}, health: map[string]*exitHealth{},
+		pending: map[string]map[*entryConn]time.Time{}}
 	close(l.bound)
 	ln, err := listenTCP(ec)
 	if err != nil {
@@ -415,7 +420,9 @@ func (l *listener) connect(ctx context.Context, ec *entryConn, src netip.Addr, p
 			if len(door.exits) > 1 {
 				budget = min(budget, l.m.t.attempt)
 			}
+			l.waiting(x, ec, true)
 			inner, code := l.attempt(ctx, conn, failover, door, x, ec, src, port, budget)
+			l.waiting(x, ec, false)
 			if code == "" {
 				l.succeeded(x)
 				return inner, x, true
@@ -471,11 +478,33 @@ func (l *listener) order(exits []candidate) []candidate {
 		if h := l.health[x.key]; h != nil && now.Before(h.until) {
 			cooling[x.key] = true
 		}
+		for _, since := range l.pending[x.key] {
+			if now.Sub(since) >= l.m.t.slow {
+				cooling[x.key] = true
+			}
+		}
 	}
 	l.mu.Unlock()
 	out := append([]candidate(nil), exits...)
 	sort.SliceStable(out, func(i, j int) bool { return !cooling[out[i].key] && cooling[out[j].key] })
 	return out
+}
+
+// waiting notes that ec's attempt through x waits for an answer (on), or no longer does.
+func (l *listener) waiting(x candidate, ec *entryConn, on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if on {
+		if l.pending[x.key] == nil {
+			l.pending[x.key] = map[*entryConn]time.Time{}
+		}
+		l.pending[x.key][ec] = l.m.now()
+		return
+	}
+	delete(l.pending[x.key], ec)
+	if len(l.pending[x.key]) == 0 {
+		delete(l.pending, x.key)
+	}
 }
 
 // failed lets x cool down after a failure that is its own (not the door's).

@@ -73,7 +73,7 @@ func (m *memStore) ListByClient(ctx context.Context, clientID string) ([]Door, e
 	all, err := m.List(ctx)
 	var out []Door
 	for _, d := range all {
-		if d.EntryClientID == clientID || d.ExitClientID == clientID {
+		if d.HasDevice(clientID) {
 			out = append(out, d)
 		}
 	}

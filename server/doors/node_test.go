@@ -265,12 +265,13 @@ func TestStatesHere(t *testing.T) {
 	elsewhere := p.door
 	elsewhere.ID, elsewhere.EntryClientID = "elsewhere", "not-here"
 	h.store.put(elsewhere)
-	assert.Equal(t, map[string]EntryState{"d1": {}}, h.svc.StatesHere(tenantCtx(), ids), "not synced yet")
+	assert.Equal(t, map[string]EntryState{"d1": {Entries: map[string]EntryReply{p.entry.id: {}}}}, h.svc.StatesHere(tenantCtx(), ids), "not synced yet")
 	h.svc.Sync(tenantCtx(), p.entry.id)
 	c, err := p.open("192.0.2.31")
 	require.NoError(t, err)
 	defer c.conn.Close()
-	assert.Equal(t, map[string]EntryState{"d1": {Reply: &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}, Open: 1}},
+	listening := &sharedoors.Status{ID: "d1", State: sharedoors.StateListening}
+	assert.Equal(t, map[string]EntryState{"d1": {Reply: listening, Open: 1, Entries: map[string]EntryReply{p.entry.id: {Reply: listening, Open: 1}}}},
 		h.svc.StatesHere(tenantCtx(), ids))
 	assert.Empty(t, h.svc.StatesHere(tenant.WithID(context.Background(), "t2"), ids), "another organization")
 }
@@ -345,21 +346,23 @@ func TestTimerCatchesMissedChange(t *testing.T) {
 	assert.True(t, ended(c.conn, time.Second))
 }
 
-// The entry's and the exit's name come from the stored record where the client isn't connected, read once.
+// The entry's and the exit's name and key come from the stored record where the client isn't connected, read once.
 func TestStoredName(t *testing.T) {
 	reads := 0
 	h := newHarness(t, func(o *ServiceOptions) {
-		o.StoredName = func(_ context.Context, id string) string {
+		o.StoredClient = func(_ context.Context, id string) (string, string) {
 			reads++
 			if id == "pacs" {
-				return "pacs-gateway"
+				return "pacs-gateway", "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 			}
-			return ""
+			return "", ""
 		}
 	})
 	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
 	assert.Equal(t, "pacs-gateway", h.svc.clientName(tenantCtx(), "pacs"))
+	assert.Equal(t, "SHA256:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", h.svc.clientKeyOf(tenantCtx(), "pacs"))
 	assert.Equal(t, "unknown", h.svc.clientName(tenantCtx(), "unknown"))
+	assert.Equal(t, "", h.svc.clientKeyOf(tenantCtx(), "unknown"))
 	assert.Equal(t, 2, reads)
 }
 

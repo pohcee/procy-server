@@ -314,7 +314,9 @@ func (m *Manager) putOneLocked(conn Conn, d doors.Definition, keep map[string]bo
 // candidates are the exits of d that ec may use: with a server that does failover, those of d.Exits whose key is in
 // ec's own config, in the server's order; with one that doesn't, the one exit it reaches, pinned to ec's first key.
 func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, error) {
-	if !m.failover {
+	if !m.failover || len(d.Exits) == 0 {
+		// a server before failover, or a door with one exit (or none whose key Procy knows yet): the door's first
+		// exit, pinned to the first key of the config, as before
 		return []candidate{{name: d.ExitName, key: ec.keys[0]}}, nil
 	}
 	var out []candidate
@@ -324,9 +326,6 @@ func (m *Manager) candidates(ec entryConf, d doors.Definition) ([]candidate, err
 		}
 	}
 	if len(out) == 0 {
-		if len(d.Exits) == 0 {
-			return nil, errors.New("Procy doesn't know the key of any exit device of this tunnel yet")
-		}
 		names := make([]string, 0, len(d.Exits))
 		for _, x := range d.Exits {
 			names = append(names, fmt.Sprintf("%s (%s)", x.Name, x.Key))

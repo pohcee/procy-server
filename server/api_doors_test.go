@@ -483,3 +483,70 @@ func TestDoorsAPIDocClaim(t *testing.T) {
 	assert.Contains(t, doc, "The hop from the LAN machine to the entry device, and the hop from the exit device to the target, are not encrypted by Procy.")
 	assert.NotContains(t, strings.ToLower(doc), "can't read your data")
 }
+
+// A door with several entries and exits: given as lists, kept by a PUT without them (an older client of the API),
+// checked device by device, and seen only by users who can access all its devices.
+func TestDoorsAPIGroups(t *testing.T) {
+	a := newDoorsAPI(t)
+	in := newDoorInput("failover", "", "")
+	delete(in, "entry_client_id")
+	delete(in, "exit_client_id")
+	in["entry_client_ids"] = []string{"c1", "c3"}
+	in["exit_client_ids"] = []string{"c2", "private"}
+	d := a.create("root", in)
+	assert.Equal(t, "c1", d.EntryClientID, "the first of each list")
+	assert.Equal(t, "c2", d.ExitClientID)
+	assert.Equal(t, []string{"c1", "c3"}, d.EntryClientIDs)
+	assert.Equal(t, []string{"c2", "private"}, d.ExitClientIDs)
+
+	var got struct {
+		doorAnswer
+		Devices []doors.DeviceStatus `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/doors/"+d.ID, nil), &got))
+	assert.Equal(t, []string{"c1", "c3"}, got.EntryClientIDs)
+
+	// a PUT without the lists, as before them: the door keeps its other devices
+	change := newDoorInput("failover, renamed", "c1", "c2")
+	var changed doorAnswer
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/doors/"+d.ID, change), &changed))
+	assert.Equal(t, []string{"c1", "c3"}, changed.EntryClientIDs)
+	assert.Equal(t, []string{"c2", "private"}, changed.ExitClientIDs)
+	// … unless it names another first device: then that one only
+	change = newDoorInput("failover", "c1", "private")
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/doors/"+d.ID, change), &changed))
+	assert.Equal(t, []string{"c1", "c3"}, changed.EntryClientIDs)
+	assert.Equal(t, []string{"private"}, changed.ExitClientIDs)
+
+	// users see it only with access to every device: "private" isn't theirs
+	in["exit_client_ids"] = []string{"c2", "private"}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/doors/"+d.ID, in), &changed))
+	assert.Empty(t, a.list("tunnels", ""))
+	in["exit_client_ids"] = []string{"c2"}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/doors/"+d.ID, in), &changed))
+	assert.Len(t, a.list("tunnels", ""), 1)
+
+	for name, tc := range map[string]struct {
+		change func(in map[string]any)
+		has    string
+	}{
+		"unknown device in a list": {func(in map[string]any) { in["exit_client_ids"] = []string{"c2", "nope"} }, "exit_client_ids"},
+		"single isn't the first":   {func(in map[string]any) { in["entry_client_id"] = "c3" }, "entry_client_id"},
+		"a device in both roles":   {func(in map[string]any) { in["exit_client_ids"] = []string{"c2", "c3"} }, ""},
+		"a device twice":           {func(in map[string]any) { in["entry_client_ids"] = []string{"c1", "c1"} }, "twice"},
+		"more than doors.MaxDevices": {func(in map[string]any) {
+			in["entry_client_ids"] = []string{"c1", "a", "b", "c", "d", "e", "f", "g", "h"}
+		}, "at most"},
+	} {
+		in := newDoorInput("g", "", "")
+		in["listen"] = "192.0.2.20:104"
+		delete(in, "entry_client_id")
+		delete(in, "exit_client_id")
+		in["entry_client_ids"] = []string{"c1", "c3"}
+		in["exit_client_ids"] = []string{"c2"}
+		tc.change(in)
+		code, body := a.do("root", http.MethodPost, "/doors", in)
+		assert.Equal(t, http.StatusBadRequest, code, "%s: %s", name, body)
+		assert.Contains(t, body, tc.has, name)
+	}
+}

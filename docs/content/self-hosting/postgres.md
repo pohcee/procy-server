@@ -124,6 +124,24 @@ them a device process starts, serves no tunnels between devices and says so once
 older release, or have them turned off, these tunnels don't work for the devices connected to those nodes. Everything else
 does.
 
+From 0.36, a tunnel between devices can have [several entry and exit devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
+`rportd migrate` adds the table `door_members` and two functions for device processes, `device_door_members` and
+`device_member_entry_doors`, and grants them with `--grant-device-to`. They are optional: without them a device process
+serves each tunnel through its first entry and exit device only, and says so once in its log. Update every node before
+you give a tunnel a second entry or exit device: an older node serves only the first ones.
+
+### Going back from 0.36 to 0.35
+
+The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. A device process of
+0.35 refuses to start while its database role may run the two new functions. Before the first node goes back, take those
+rights away (put the name of your device role in place of `procy_device`):
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
+```
+
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
+
 ### Going back from 0.34 to 0.33
 
 0.33 has tunnels between devices off unless `rportd.conf` says otherwise. If you use them, set `enabled = true` in `[doors]`
@@ -143,6 +161,8 @@ the name of your device role in place of `procy_device`:
 REVOKE EXECUTE ON FUNCTION device_entry_doors(text, text), device_door(text, text), device_client_node(text, text)
   FROM procy_device;
 ```
+
+Coming from 0.36 or later, take the rights of [going back to 0.35](#going-back-from-036-to-035) away too.
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.33.
 

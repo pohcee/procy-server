@@ -76,7 +76,7 @@ func runMain(*cobra.Command, []string) {
 			log.Fatal(err)
 		}
 		if err := cli.DoorsHealth(cfgPath, pFlags, os.Stdout); err != nil {
-			fmt.Println(err)
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return

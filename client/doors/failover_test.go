@@ -27,13 +27,13 @@ import (
 // shortTimings makes the failover's timings short for one test.
 func shortTimings(t *testing.T) {
 	t.Helper()
-	old := []time.Duration{attemptTimeout, coolFirst, coolMax, roundFirst, roundMax, pingEvery, pingTimeout}
+	old := []time.Duration{attemptTimeout, coolFirst, coolMax, roundFirst, roundMax, pingEvery, pingTimeout, slowAfter}
 	attemptTimeout, coolFirst, coolMax, roundFirst, roundMax = 400*time.Millisecond, 300*time.Millisecond, time.Second,
 		50*time.Millisecond, 200*time.Millisecond
-	pingEvery, pingTimeout = 20*time.Millisecond, 150*time.Millisecond
+	pingEvery, pingTimeout, slowAfter = 20*time.Millisecond, 150*time.Millisecond, 100*time.Millisecond
 	t.Cleanup(func() {
-		attemptTimeout, coolFirst, coolMax, roundFirst, roundMax, pingEvery, pingTimeout = old[0], old[1], old[2], old[3],
-			old[4], old[5], old[6]
+		attemptTimeout, coolFirst, coolMax, roundFirst, roundMax, pingEvery, pingTimeout, slowAfter = old[0], old[1], old[2],
+			old[3], old[4], old[5], old[6], old[7]
 	})
 }
 
@@ -275,15 +275,34 @@ func TestFailoverSilentExitNeverTwice(t *testing.T) {
 	assert.Equal(t, []string{"exit-b"}, e.conn.exitIDs())
 }
 
+// While a connection waits for an exit that doesn't answer, new connections don't wait for it too: once it has been
+// silent for slowAfter, they try the other exits first.
+func TestSlowExitTriedLast(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.a.silent.Store(true)
+	e.start(t, e.conn, doors.VersionFailover)
+	first := make(chan []byte)
+	go func() { first <- lanEcho(t, e.listen, []byte("first")) }()
+	require.Eventually(t, func() bool { return e.a.opened.Load() == 1 }, time.Second, 5*time.Millisecond)
+	time.Sleep(slowAfter + 50*time.Millisecond)
+
+	t0 := time.Now()
+	assert.Equal(t, []byte("second"), lanEcho(t, e.listen, []byte("second")))
+	assert.Less(t, time.Since(t0), attemptTimeout/2, "it didn't wait for A")
+	assert.Equal(t, int32(1), e.a.opened.Load(), "A wasn't asked again while it doesn't answer")
+	assert.Equal(t, []byte("first"), <-first, "the first one went on to B after its attempt's time")
+}
+
 // The exit answers after its target accepted, but the entry gave up before: the target saw a connection without
 // data, and the bytes went to the other exit.
 func TestFailoverLateAnswerCarriesNothing(t *testing.T) {
 	e := newFailoverEnv(t)
 	e.a.exit.hold = make(chan struct{})
 	e.start(t, e.conn, doors.VersionFailover)
+	late := attemptTimeout + 100*time.Millisecond // read here: the goroutine may outlive the test's timings
 	go func() {
 		<-e.a.exit.checked
-		time.Sleep(attemptTimeout + 100*time.Millisecond)
+		time.Sleep(late)
 		close(e.a.exit.hold)
 	}()
 	msg := []byte("only once")
@@ -380,6 +399,24 @@ func TestServerWithoutFailover(t *testing.T) {
 	assert.Equal(t, doors.EntryOpen{V: doors.Version, DoorID: "d1", SourceIP: "127.0.0.1",
 		SourcePort: e.conn.opened[0].SourcePort}, e.conn.opened[0])
 	e.conn.mu.Unlock()
+}
+
+// A server with failover sends no list of exits for a door with one exit: the client opens it as before, version 1,
+// pinned to the first key of its config.
+func TestOneExitWithFailoverServer(t *testing.T) {
+	e := newFailoverEnv(t)
+	e.m.Connected(e.conn, doors.VersionFailover)
+	d := e.def()
+	d.Exits = nil
+	r, err := e.m.PutOn(e.conn, doors.Put{Doors: []doors.Definition{d}})
+	require.NoError(t, err)
+	require.Equal(t, doors.StateListening, r.Doors[0].State, r.Doors[0].Detail)
+	assert.Equal(t, []byte("one"), lanEcho(t, e.listen, []byte("one")))
+	e.conn.mu.Lock()
+	assert.Equal(t, doors.Version, e.conn.opened[0].V)
+	assert.Empty(t, e.conn.opened[0].ExitID)
+	e.conn.mu.Unlock()
+	assert.Equal(t, "one", e.a.target.got.String())
 }
 
 // While the connection to the server is gone, the address stays: a connection made meanwhile waits, nothing read,

@@ -1,0 +1,176 @@
+package doors
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/share/clientconfig"
+	sharedoors "github.com/pohcee/procy-server/share/doors"
+)
+
+const (
+	entry2Key = "SHA256:FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+	exit2Key  = "SHA256:YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY"
+)
+
+// groupViews are two entries and two exits, each configured for all of the other side, as it should be.
+func groupViews() (Door, DoorViews) {
+	d := statusDoor()
+	d.EntryClientIDs = []string{"ct", "ct2"}
+	d.ExitClientIDs = []string{"pacs", "pacs2"}
+	entryConf := func() *clientconfig.DoorsConfig {
+		return &clientconfig.DoorsConfig{Enabled: true, Entry: []clientconfig.DoorEntry{
+			{Listen: "192.0.2.20:11112", Target: "127.0.0.1:11112", ExitKey: exitKey, ExitKeys: []string{exit2Key}},
+		}}
+	}
+	exitConf := func() *clientconfig.DoorsConfig {
+		return &clientconfig.DoorsConfig{Enabled: true, Exit: []clientconfig.DoorExit{
+			{Target: "127.0.0.1:11112", EntryKeys: []string{entryKey, entry2Key}},
+		}}
+	}
+	v := DoorViews{
+		"ct":    {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entryKey, Name: "gw-a", Version: "0.40.0", Config: entryConf()},
+		"ct2":   {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: entry2Key, Name: "gw-b", Version: "0.40.0", Config: entryConf()},
+		"pacs":  {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: exitKey, Name: "dc-a", Version: "0.40.0", Config: exitConf()},
+		"pacs2": {Online: true, DoorsVersion: sharedoors.VersionFailover, DeviceKey: exit2Key, Name: "dc-b", Version: "0.40.0", Config: exitConf()},
+	}
+	return d, v
+}
+
+func bothListening() map[string]EntryReply {
+	return map[string]EntryReply{"ct": {Reply: listening, Open: 2}, "ct2": {Reply: listening, Open: 1}}
+}
+
+func TestGroupListening(t *testing.T) {
+	d, v := groupViews()
+	s := ComputeDoorStatus(d, v, bothListening())
+	assert.Equal(t, StatusListening, s.Status, s.Detail)
+	assert.Equal(t, 3, s.Open)
+	require.Len(t, s.Devices, 4)
+	want := []struct{ id, role, status string }{
+		{"ct", RoleEntry, StatusListening}, {"ct2", RoleEntry, StatusListening},
+		{"pacs", RoleExit, StatusReady}, {"pacs2", RoleExit, StatusReady},
+	}
+	for i, w := range want {
+		assert.Equal(t, w.id, s.Devices[i].ClientID)
+		assert.Equal(t, w.role, s.Devices[i].Role)
+		assert.Equal(t, w.status, s.Devices[i].Status, s.Devices[i].Detail)
+	}
+	assert.Equal(t, 2, s.Devices[0].Open)
+	assert.Equal(t, s.Devices[0].Config, s.EntryConfig)
+	assert.Equal(t, s.Devices[2].Config, s.ExitConfig)
+}
+
+func TestGroupDegraded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(d *Door, v DoorViews, r map[string]EntryReply)
+		device string
+		status string
+	}{
+		"an exit offline": {func(_ *Door, v DoorViews, _ map[string]EntryReply) {
+			setView(v, "pacs", func(c *ClientView) { c.Online = false })
+		},
+			"pacs", StatusExitOffline},
+		"an entry offline": {func(_ *Door, v DoorViews, _ map[string]EntryReply) {
+			setView(v, "ct2", func(c *ClientView) { c.Online = false })
+		},
+			"ct2", StatusEntryOffline},
+		"an entry without failover": {func(_ *Door, v DoorViews, _ map[string]EntryReply) {
+			setView(v, "ct", func(c *ClientView) { c.DoorsVersion = 1 })
+		}, "ct", StatusEntryNeedsUpdate},
+		"an entry lacks an exit's key": {func(_ *Door, v DoorViews, _ map[string]EntryReply) {
+			setView(v, "ct2", func(c *ClientView) { c.Config.Entry[0].ExitKeys = nil })
+		}, "ct2", StatusEntryNotConfigured},
+		"an exit lacks an entry's key": {func(_ *Door, v DoorViews, _ map[string]EntryReply) {
+			setView(v, "pacs2", func(c *ClientView) { c.Config.Exit[0].EntryKeys = []string{entryKey} })
+		}, "pacs2", StatusExitNotConfigured},
+		"an entry's address in use": {func(_ *Door, _ DoorViews, r map[string]EntryReply) {
+			r["ct"] = EntryReply{Reply: &sharedoors.Status{ID: "d1", State: sharedoors.StateAddressInUse, Detail: "in use"}}
+		}, "ct", StatusAddressInUse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, v := groupViews()
+			r := bothListening()
+			tc.change(&d, v, r)
+			s := ComputeDoorStatus(d, v, r)
+			assert.Equal(t, StatusDegraded, s.Status)
+			for _, ds := range s.Devices {
+				if ds.ClientID == tc.device {
+					assert.Equal(t, tc.status, ds.Status)
+					assert.NotEmpty(t, ds.Detail)
+					assert.Contains(t, s.Detail, ds.Detail)
+				}
+			}
+		})
+	}
+}
+
+func TestGroupDown(t *testing.T) {
+	d, v := groupViews()
+	setView(v, "pacs", func(c *ClientView) { c.Online = false })
+	setView(v, "pacs2", func(c *ClientView) { c.Online = false })
+	s := ComputeDoorStatus(d, v, bothListening())
+	assert.Equal(t, StatusExitOffline, s.Status, "no exit: nothing goes through")
+
+	d, v = groupViews()
+	s = ComputeDoorStatus(d, v, map[string]EntryReply{})
+	assert.Equal(t, StatusError, s.Status, "no entry answered")
+
+	d, v = groupViews()
+	d.Enabled = false
+	assert.Equal(t, StatusDisabled, ComputeDoorStatus(d, v, bothListening()).Status)
+}
+
+// A door with one entry and one exit has the status it always had, and its two devices.
+func TestSingleDoorStatusUnchanged(t *testing.T) {
+	entry, exit := views()
+	d := statusDoor()
+	s := ComputeDoorStatus(d, DoorViews{"ct": entry, "pacs": exit}, map[string]EntryReply{"ct": {Reply: listening, Open: 2}})
+	devices := s.Devices
+	s.Devices = nil
+	assert.Equal(t, ComputeStatus(d, entry, exit, listening, 2), s)
+	require.Len(t, devices, 2)
+	assert.Equal(t, StatusListening, devices[0].Status)
+	assert.Equal(t, StatusReady, devices[1].Status)
+}
+
+func TestGroupConfigLines(t *testing.T) {
+	d, v := groupViews()
+	s := ComputeDoorStatus(d, v, bothListening())
+	assert.Equal(t, "[[doors.entry]]\n"+
+		"  # tunnel CT to PACS, to the exit devices dc-a, dc-b, tried in this order\n"+
+		"  listen = '192.0.2.20:11112'\n"+
+		"  target = '127.0.0.1:11112'\n"+
+		"  exit_key = '"+exitKey+"'\n"+
+		"  exit_keys = ['"+exit2Key+"']\n"+
+		"  sources = ['192.0.2.0/28']\n", s.Devices[0].Config)
+	assert.Equal(t, "[[doors.exit]]\n"+
+		"  # tunnel CT to PACS, from the entry devices gw-a, gw-b\n"+
+		"  target = '127.0.0.1:11112'\n"+
+		"  entry_keys = ['"+entryKey+"', '"+entry2Key+"']\n", s.Devices[2].Config)
+
+	// an unknown key: comments only
+	setView(v, "pacs2", func(c *ClientView) { c.DeviceKey = "" })
+	s = ComputeDoorStatus(d, v, bothListening())
+	for _, line := range splitLines(s.Devices[0].Config) {
+		assert.Equal(t, "#", line[:1], line)
+	}
+	assert.Contains(t, s.Devices[0].Config, "rport --print-device-key on dc-b")
+}
+
+func setView(v DoorViews, id string, f func(*ClientView)) {
+	c := v[id]
+	f(&c)
+	v[id] = c
+}
+
+func splitLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+		out = append(out, l)
+	}
+	return out
+}

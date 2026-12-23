@@ -37,15 +37,15 @@ func NewDoor(name, entry, exit string, port int) *doors.Door {
 		CreatedAt: t0, UpdatedAt: t0, CreatedBy: "root", UpdatedBy: "root"}
 }
 
-// Contract checks the store of newRepos, made with MaxPerClient. The devices c1, c2 and c3 exist in TenantA and
-// TenantB of each.
+// Contract checks the store of newRepos, made with MaxPerClient. The devices c1 to c5 exist in TenantA and TenantB
+// of each.
 func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
 	setup := func(t *testing.T) Repos {
 		t.Helper()
 		r := newRepos(t)
 		for _, ctx := range []context.Context{a, b} {
-			for _, id := range []string{"c1", "c2", "c3"} {
+			for _, id := range []string{"c1", "c2", "c3", "c4", "c5"} {
 				require.NoError(t, r.Clients.Save(ctx, repotest.StoreClient(id, nil)))
 			}
 		}
@@ -230,5 +230,90 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		list, err = s.List(a)
 		require.NoError(t, err)
 		assert.Empty(t, list)
+	})
+
+	t.Run("several entries and exits", func(t *testing.T) {
+		r := setup(t)
+		s := r.Doors
+		d := NewDoor("group", "c1", "c2", 104)
+		d.EntryClientIDs, d.ExitClientIDs = []string{"c1", "c4"}, []string{"c2", "c3"}
+		require.NoError(t, s.Insert(a, d))
+		got, err := s.Get(a, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1", "c4"}, got.EntryClientIDs)
+		assert.Equal(t, []string{"c2", "c3"}, got.ExitClientIDs)
+		for _, c := range []string{"c1", "c2", "c3", "c4"} {
+			list, err := s.ListByClient(a, c)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"group"}, ids(t, list), c)
+			assert.Equal(t, []string{"c2", "c3"}, list[0].ExitClientIDs)
+		}
+		list, err := s.ListByClient(a, "c5")
+		require.NoError(t, err)
+		assert.Empty(t, list)
+		list, err = s.ListByClient(b, "c4")
+		require.NoError(t, err)
+		assert.Empty(t, list, "another organization's device of the same id")
+
+		// the order is kept, and a change replaces the members
+		got.ExitClientIDs = []string{"c5", "c2"}
+		got.ExitClientID = ""
+		found, err := s.Update(a, got)
+		require.NoError(t, err)
+		require.True(t, found)
+		again, err := s.Get(a, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "c5", again.ExitClientID)
+		assert.Equal(t, []string{"c5", "c2"}, again.ExitClientIDs)
+		assert.Equal(t, []string{"c1", "c4"}, again.EntryClientIDs)
+		list, err = s.List(a)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c5", "c2"}, list[0].ExitClientIDs)
+
+		// a second entry has the address too, and counts the door
+		taken := NewDoor("taken on c4", "c4", "c3", 104)
+		assert.ErrorIs(t, s.Insert(a, taken), doors.ErrListenTaken)
+		taken.EntryClientIDs = []string{"c3", "c4"}
+		taken.EntryClientID, taken.ExitClientID, taken.ExitClientIDs = "", "c2", nil
+		assert.ErrorIs(t, s.Insert(a, taken), doors.ErrListenTaken)
+		require.NoError(t, s.Insert(a, NewDoor("c4 elsewhere", "c4", "c3", 105)))
+
+		// a deleted device leaves the group; the door goes with its first entry or exit
+		require.NoError(t, r.Clients.Delete(a, "c4", quiet))
+		again, err = s.Get(a, d.ID)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		assert.Equal(t, []string{"c1"}, again.EntryClientIDs)
+		require.NoError(t, r.Clients.Delete(a, "c5", quiet))
+		again, err = s.Get(a, d.ID)
+		require.NoError(t, err)
+		assert.Nil(t, again)
+
+		// deleting a door deletes its members: the same id again has only its own
+		d2 := NewDoor("again", "c1", "c2", 106)
+		d2.ExitClientIDs = []string{"c2", "c3"}
+		require.NoError(t, s.Insert(a, d2))
+		found, err = s.Delete(a, d2.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		d3 := NewDoor("same id", "c1", "c2", 106)
+		d3.ID = d2.ID
+		require.NoError(t, s.Insert(a, d3))
+		again, err = s.Get(a, d2.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c2"}, again.ExitClientIDs)
+	})
+
+	t.Run("an extra entry counts against its limit", func(t *testing.T) {
+		s := setup(t).Doors
+		for i := range MaxPerClient - 1 {
+			require.NoError(t, s.Insert(a, NewDoor(fmt.Sprint("d", i), "c5", "c2", 1000+i)))
+		}
+		g := NewDoor("group", "c1", "c2", 3000)
+		g.EntryClientIDs = []string{"c1", "c5"}
+		require.NoError(t, s.Insert(a, g))
+		g2 := NewDoor("group 2", "c1", "c2", 3001)
+		g2.EntryClientIDs = []string{"c1", "c5"}
+		assert.ErrorIs(t, s.Insert(a, g2), doors.ErrTooMany)
 	})
 }

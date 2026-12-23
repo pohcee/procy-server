@@ -117,9 +117,12 @@ func TestDoorsMigrationsOnADatabaseOf032(t *testing.T) {
 	may, err = postgres.DeviceMayServeDoors(ctx, d.Device)
 	require.NoError(t, err)
 	assert.True(t, may)
-	assert.Equal(t, []string{"device_client_node(text,text)", "device_door(text,text)", "device_entry_doors(text,text)"},
+	assert.Equal(t, []string{"device_client_node(text,text)", "device_door(text,text)", "device_door_members(text,text[])",
+		"device_entry_doors(text,text)", "device_member_entry_doors(text,text)"},
 		unknownTo032(t, d.Device), "going back to 0.32 needs the documented REVOKE")
-	// docs/content/self-hosting/postgres.md, "Going back from 0.33 to 0.32"
+	// docs/content/self-hosting/postgres.md, "Going back from 0.33 to 0.32", after going back from failover
+	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text)
+		FROM `+pgtest.DeviceRole)
 	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_entry_doors(text, text), device_door(text, text),
 		device_client_node(text, text) FROM `+pgtest.DeviceRole)
 	assert.Empty(t, unknownTo032(t, d.Device))
