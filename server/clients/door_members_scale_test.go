@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,9 +17,10 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 )
 
-// The devices that tunnels between devices name are found by index on SQLite too: with 50,000 devices and 2,000 doors
-// with two exits each, reading the kept devices, loading the devices and the purge each take a fraction of a second
-// (#41 M-2).
+// The devices that tunnels between devices name are found by index on SQLite too (#41 M-2; one EXISTS with an OR scanned
+// the doors for every device): no query of the store or statement of the purge's triggers scans doors or door_members,
+// whose cost would grow with devices times doors. With 50,000 devices and 2,000 doors with two exits each the time is
+// only logged, with a generous limit as a safety net: shared test machines are slow, the more so under -race.
 func TestSQLiteDoorMembersAtScale(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds 50,000 devices")
@@ -58,13 +60,25 @@ func TestSQLiteDoorMembersAtScale(t *testing.T) {
 	}
 	log := logger.NewLogger("test", logger.LogOutput{}, logger.LogLevelError)
 
+	for what, q := range map[string]string{
+		"kept devices":        "SELECT id FROM clients WHERE tenant_id = ? AND " + clients.DoorMemberSQL,
+		"loading the devices": "SELECT * FROM clients WHERE tenant_id = ? AND (disconnected_at IS NULL OR DATETIME(disconnected_at) >= DATETIME(?) OR ? OR " + clients.DoorMemberSQL + ")",
+		"the purge":           "DELETE FROM clients WHERE tenant_id = ? AND disconnected_at IS NOT NULL AND DATETIME(disconnected_at) < DATETIME(?) AND ? AND NOT " + clients.DoorMemberSQL,
+		// the statements of the triggers on a deleted device (clients 014), for each device
+		"promotion trigger, entry": "SELECT 1 FROM doors WHERE tenant_id = ? AND entry_client_id = ?",
+		"promotion trigger, exit":  "SELECT 1 FROM doors WHERE tenant_id = ? AND exit_client_id = ?",
+		"members trigger":          "DELETE FROM door_members WHERE tenant_id = ? AND client_id = ?",
+	} {
+		assertNoDoorScan(t, db, what, q)
+	}
+
 	timed := func(what string, f func()) {
 		t.Helper()
 		start := time.Now()
 		f()
 		took := time.Since(start)
 		t.Logf("%s: %s", what, took)
-		assert.Less(t, took, 3*time.Second, what)
+		assert.Less(t, took, 60*time.Second, what)
 	}
 	timed("kept devices", func() {
 		ids, err := s.KeptIDs(ctx)
@@ -82,4 +96,38 @@ func TestSQLiteDoorMembersAtScale(t *testing.T) {
 	var n int
 	require.NoError(t, db.Get(&n, "SELECT count(*) FROM clients"))
 	assert.Equal(t, devices+1-2000, n, "the purge deleted the devices in no door, offline long")
+}
+
+// assertNoDoorScan fails unless SQLite's plan for q reads doors and door_members (by any alias) only by an index on the
+// device's id.
+func assertNoDoorScan(t *testing.T, db *sqlx.DB, what, q string) {
+	t.Helper()
+	args := make([]any, strings.Count(q, "?"))
+	for i := range args {
+		args[i] = "x"
+	}
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+q, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	t.Logf("%s: %s", what, strings.Join(plan, "; "))
+	for _, d := range plan {
+		f := strings.Fields(d)
+		if len(f) < 2 || (f[0] != "SCAN" && f[0] != "SEARCH") {
+			continue
+		}
+		switch f[1] {
+		case "doors", "door_members", "kd", "kx", "km":
+			// a search by the tenant alone reads all of its doors for each device too
+			assert.True(t, f[0] == "SEARCH" && strings.Contains(d, "client_id=?"), "%s: %s reads more than the device's rows: %s",
+				what, f[1], d)
+		}
+	}
 }
