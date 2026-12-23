@@ -10,6 +10,24 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### AI agents, within limits you set
+
+An AI agent, such as Claude or an assistant in your editor, can do a few chosen things on your devices and nothing else.
+An administrator publishes scripts and web requests to it, on devices picked one by one. Risky calls wait for a person's
+approval, every call is in the audit log, and one switch stops all agents. It is off until an administrator turns it on.
+See [AI agents](/docs/automation/agent-access/).
+
+### Tunnels between devices can fail over
+
+A tunnel can have several entry and exit devices. When one fails, new connections go through another; connections that
+were open through it end, and the application has to connect again. It needs client 0.36.0 or later on the tunnel's
+devices. See [Failover](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
+
+### Approvals for a recorded terminal only
+
+For a client group that needs approval, administrators can allow nothing but a recorded terminal in the browser: no
+recording, no session. See [Recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only).
+
 ### Access requests: time-limited, approved access
 
 Administrators can require approval for the devices of a client group. People who aren't administrators then ask for
