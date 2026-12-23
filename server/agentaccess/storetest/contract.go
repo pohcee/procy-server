@@ -50,6 +50,13 @@ func tool(t *testing.T, s aa.Store, ctx context.Context, name string, agents ...
 	return tl
 }
 
+// sameID creates in ctx's organization an agent with x's id.
+func sameID(t *testing.T, s aa.Store, ctx context.Context, x *aa.Agent) {
+	t.Helper()
+	y := *x
+	require.NoError(t, s.CreateAgent(ctx, &y))
+}
+
 func call(a *aa.Agent, toolID, state string) *aa.Call {
 	return &aa.Call{ID: id("c"), AgentID: a.ID, ToolID: toolID, ToolVersion: 1, ClientID: "c1", Fingerprint: "fp",
 		State: state, Params: map[string]any{"x": "y"}}
@@ -135,7 +142,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 	t.Run("TokenNeedsItsAgent", func(t *testing.T) {
 		s := newRepos(t).Store
 		x := agent(t, s, a, "ops")
-		require.NoError(t, s.CreateToken(b, &aa.Token{ID: "tok000000001", AgentID: x.ID, Hash: "h", CreatedBy: "admin"}))
+		assert.ErrorIs(t, s.CreateToken(b, &aa.Token{ID: "tok000000001", AgentID: x.ID, Hash: "h", CreatedBy: "admin"}), aa.ErrNotFound)
 		_, err := s.Token(b, "tok000000001")
 		assert.ErrorIs(t, err, aa.ErrNotFound, "no token for another organization's agent")
 		require.NoError(t, s.CreateToken(a, &aa.Token{ID: "tok000000002", AgentID: x.ID, Hash: "h", CreatedBy: "admin"}))
@@ -184,7 +191,10 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, s.BeginCall(a, call(x, "t", aa.CallWaiting), *x), "a waiting call doesn't run")
 		require.NoError(t, s.FinishCall(a, c1.ID, aa.CallDone, aa.Outcome{HTTPStatus: 200}, "ok"))
 		require.NoError(t, s.BeginCall(a, call(x, "t", aa.CallRunning), *x))
+		// a call needs its agent in the organization
+		assert.ErrorIs(t, s.BeginCall(b, call(x, "t", aa.CallRunning), *x), aa.ErrNotFound)
 		// another organization's agent of the same id has its own count
+		sameID(t, s, b, x)
 		require.NoError(t, s.BeginCall(b, call(x, "t", aa.CallRunning), *x))
 		// calls whose node stopped saying it's alive stop counting
 		r.Advance(aa.RunningStale + time.Second)
@@ -296,6 +306,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, s.BeginCall(a, call(x, "t1", aa.CallRunning), *x))
 		require.NoError(t, s.BeginCall(a, call(x, "t2", aa.CallWaiting), *x))
 		require.NoError(t, s.BeginCall(a, call(y, "t1", aa.CallRunning), *y))
+		sameID(t, s, b, x)
 		require.NoError(t, s.BeginCall(b, call(x, "t1", aa.CallRunning), *x))
 		all, err := s.ListCalls(a, aa.CallFilter{})
 		require.NoError(t, err)

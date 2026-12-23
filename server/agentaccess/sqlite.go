@@ -225,10 +225,10 @@ func (s *SQLiteStore) CreateToken(ctx context.Context, t *Token) error {
 		return err
 	}
 	t.CreatedAt = s.clock()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO agent_tokens (tenant_id, id, agent_id, name, hash, created_at, created_by, expires_at)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO agent_tokens (tenant_id, id, agent_id, name, hash, created_at, created_by, expires_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE tenant_id = ? AND id = ?)`,
 		tid, t.ID, t.AgentID, t.Name, t.Hash, t.CreatedAt, t.CreatedBy, utcPtr(t.ExpiresAt), tid, t.AgentID)
-	return wrapErr(err)
+	return affected(res, err)
 }
 
 // DeleteToken implements Store.
@@ -462,6 +462,13 @@ func (s *SQLiteStore) BeginCall(ctx context.Context, c *Call, a Agent) error {
 }
 
 func (s *SQLiteStore) checkLimits(ctx context.Context, tid string, a Agent, now time.Time, running, rate bool) error {
+	var exists int
+	if err := s.db.GetContext(ctx, &exists, `SELECT count(*) FROM agents WHERE tenant_id = ? AND id = ?`, tid, a.ID); err != nil {
+		return wrapErr(err)
+	}
+	if exists == 0 {
+		return ErrNotFound
+	}
 	if running {
 		var n int
 		if err := s.db.GetContext(ctx, &n, `SELECT count(*) FROM agent_calls WHERE tenant_id = ? AND agent_id = ? AND state = 'running'
