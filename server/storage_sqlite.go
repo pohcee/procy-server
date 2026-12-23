@@ -126,8 +126,11 @@ func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	if config.Server.TunnelActivity {
 		files = append(files, set.tunnelActivity)
 	}
-	// also when recording is disabled here: an organization that requires it gets no terminals then
-	files = append(files, set.recordings)
+	// also when recording is disabled here: an organization that requires it gets no terminals then. Not on a device
+	// process, which runs no terminals (see openRecordings)
+	if !deviceProcess(config) {
+		files = append(files, set.recordings)
+	}
 	vaultExists, err := fileExists(set.vault.path)
 	if err != nil {
 		return nil, err
@@ -420,7 +423,9 @@ func openSQLiteRepositories(ctx context.Context, config *chconfig.Config, given 
 		}
 	}
 
-	st.openRecordings(set.recordings, &r, open, l)
+	if !deviceProcess(config) {
+		st.openRecordings(set.recordings, &r, open, l)
+	}
 
 	// on an error the deferred closeAll closes what was opened; callers use nothing else
 	err = st.openTunnelActivity(config, set.tunnelActivity, &r, open)
@@ -493,6 +498,13 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 		mode = m
 	}
 	return store.Init(ctx, tenant.Default, mode)
+}
+
+// deviceProcess reports whether config is that of a device process ([storage] role = "device"). It has no browser
+// terminals, so it records nothing: it opens no recordings.db (nor its copy of the modes); the api processes of the
+// cluster record the terminals, in Postgres.
+func deviceProcess(config *chconfig.Config) bool {
+	return config.Storage.Role == chconfig.StorageRoleDevice
 }
 
 // recordingModesFile is the copy of each organization's recording mode next to recordings.db.

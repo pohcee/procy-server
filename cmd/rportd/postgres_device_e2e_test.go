@@ -204,6 +204,9 @@ func TestPostgresDeviceProcessEndToEnd(t *testing.T) {
 	outboxFiles, err = filepath.Glob(filepath.Join(root, "device-data", pgserver.OutboxFile))
 	require.NoError(t, err)
 	assert.Len(t, outboxFiles, 1)
+	// the device process runs no browser terminals and records nothing: no recordings.db, no copy of the modes
+	assert.NoFileExists(t, filepath.Join(root, "device-data", "recordings.db"))
+	assert.NoFileExists(t, filepath.Join(root, "device-data", "recording-modes.json"))
 
 	// stopping the device process: the client's disconnection reaches the database after the restart at the latest
 	for _, c := range dev.clients {
@@ -218,4 +221,5 @@ func TestPostgresDeviceProcessEndToEnd(t *testing.T) {
 	}, 30*time.Second, 200*time.Millisecond, "disconnection shipped:\n%s", devLog.String())
 	stopDevice()
 	assert.NotContains(t, strings.ToLower(devLog.String()), "permission denied", devLog.String())
+	assert.NotContains(t, strings.ToLower(devLog.String()), "recording", "no recordings work on a device process")
 }

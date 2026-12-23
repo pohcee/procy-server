@@ -869,3 +869,11 @@ func TestAccessRequestsNodesUpdatingCode(t *testing.T) {
 		})
 	}
 }
+
+// The status says that access requests are here, so that the UI doesn't probe for them (a 404 in the console).
+func TestAccessRequestsCapability(t *testing.T) {
+	f := newAccessFixture(t)
+	assert.True(t, f.al.statusCapabilities().AccessRequests)
+	f.al.accessRequests = nil
+	assert.False(t, f.al.statusCapabilities().AccessRequests)
+}

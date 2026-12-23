@@ -41,6 +41,8 @@ var vueHistoryPaths = []string{
 	"connect",
 	// access requests, and one of them (/access-requests/<id>, the link in the approvers' email)
 	"access-requests",
+	// terminal recordings, and the replay of one (/recordings/<id>)
+	"recordings",
 }
 
 func (al *APIListener) initRouter() {
@@ -417,7 +419,7 @@ func (al *APIListener) initRouter() {
 	docRoot := al.config.API.DocRoot
 	if docRoot != "" {
 		// Start a http file server with proper Vue.js HTML5 history mode (aka rewrite to /) for the following paths
-		r.PathPrefix("/").Handler(middleware.Rewrite404ForVueJs(http.FileServer(http.Dir(docRoot)), vueHistoryPaths))
+		r.PathPrefix("/").Handler(middleware.Rewrite404ForVueJs(middleware.KeepContentEncoding(http.FileServer(http.Dir(docRoot))), vueHistoryPaths))
 	}
 
 	if al.requestLogOptions != nil {

@@ -412,3 +412,21 @@ func TestRecordingsInAReadOnlyDataDirectory(t *testing.T) {
 	assert.Equal(t, recordings.Off, mode)
 	assert.NoFileExists(t, filepath.Join(dir, "recordings.db"))
 }
+
+// A device process ([storage] role = "device") runs no browser terminals, so it records nothing: it neither creates
+// recordings.db nor the copy of the modes, not at startup and not with rportd migrate.
+func TestDeviceProcessHasNoRecordings(t *testing.T) {
+	config := storageTestConfig(t)
+	config.Storage.Role = chconfig.StorageRoleDevice
+	dir := config.Server.DataDir
+
+	require.NoError(t, MigrateSQLite(config, testLog))
+	repos, err := openTestRepositories(t, config, nil, false)
+	require.NoError(t, err)
+
+	assert.Nil(t, repos.Recordings)
+	assert.Nil(t, repos.RecordingModes)
+	assert.NoFileExists(t, filepath.Join(dir, "recordings.db"))
+	assert.NoFileExists(t, filepath.Join(dir, recordingModesFile))
+	assert.FileExists(t, filepath.Join(dir, "clients.db"), "the rest is as before")
+}
