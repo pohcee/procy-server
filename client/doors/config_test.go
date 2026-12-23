@@ -1,11 +1,13 @@
 package doors_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,8 +203,87 @@ func TestDoorsConfigMistakeKeepsTheClient(t *testing.T) {
 
 func TestReported(t *testing.T) {
 	c := validDoors()
-	assert.Equal(t, 1, doors.Reported(c, 1))
+	assert.Equal(t, 2, doors.Reported(c, 1), "failover")
 	assert.Equal(t, 0, doors.Reported(c, 0), "no device key")
 	c.Enabled = false
 	assert.Equal(t, 0, doors.Reported(c, 1))
+}
+
+// Several exits: exit_keys, alone or after exit_key; the first is reported as exit_key, for a server before 0.36.
+func TestDoorsConfigExitKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rport.conf")
+	require.NoError(t, os.WriteFile(path, []byte(`
+[client]
+  server = 'https://procy.example'
+[doors]
+  reconnect_grace = '10s'
+  [[doors.entry]]
+    listen  = '192.0.2.20:5432'
+    target  = '10.8.0.9:5432'
+    exit_keys = ['`+keyA+`', '`+keyB+`']
+    shared_address = true
+  [[doors.entry]]
+    listen  = '192.0.2.20:2575'
+    target  = '10.8.0.9:2575'
+    exit_key = '`+keyC+`'
+    exit_keys = ['`+keyA+`', '`+keyC+`']
+`), 0o600))
+	conf, err := cli.DecodeConfig(path, nil, false)
+	require.NoError(t, err)
+	require.NoError(t, conf.Doors.Validate())
+	assert.True(t, conf.Doors.Enabled)
+	e := conf.Doors.Entry
+	assert.Equal(t, keyA, e[0].ExitKey)
+	assert.Equal(t, []string{keyA, keyB}, e[0].Keys())
+	assert.True(t, e[0].SharedAddress)
+	assert.Equal(t, []string{keyC, keyA}, e[1].Keys())
+	assert.False(t, e[1].SharedAddress)
+	assert.Equal(t, 10*time.Second, conf.Doors.Grace())
+
+	b, err := json.Marshal(conf.Doors)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"exit_key":"`+keyA+`","exit_keys":["`+keyA+`","`+keyB+`"],"shared_address":true`)
+	assert.NotContains(t, string(b), "reconnect_grace", "the server has no use for it")
+}
+
+func TestDoorsConfigGrace(t *testing.T) {
+	c := validDoors()
+	assert.Equal(t, clientconfig.DefaultReconnectGrace, c.Grace())
+	zero, tooLong, negative := time.Duration(0), 6*time.Minute, -time.Second
+	c.ReconnectGrace = &zero
+	assert.Equal(t, time.Duration(0), c.Grace())
+	assert.NoError(t, c.Validate())
+	for _, d := range []*time.Duration{&tooLong, &negative} {
+		c.ReconnectGrace = d
+		assert.ErrorContains(t, c.Validate(), "doors.reconnect_grace")
+	}
+}
+
+func TestDoorsConfigExitKeysInvalid(t *testing.T) {
+	for name, tc := range map[string]struct {
+		entry clientconfig.DoorEntry
+		want  string
+	}{
+		"no key":   {clientconfig.DoorEntry{}, "doors.entry[0].exit_key: an exit key is needed"},
+		"bad list": {clientconfig.DoorEntry{ExitKeys: []string{keyA, "SHA256:nope"}}, "doors.entry[0].exit_keys: "},
+		"bad one":  {clientconfig.DoorEntry{ExitKey: "nope", ExitKeys: []string{keyA}}, "doors.entry[0].exit_key: "},
+		"too many": {clientconfig.DoorEntry{ExitKeys: nineKeys()}, "doors.entry[0].exit_keys: at most 8 keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := tc.entry
+			e.Listen, e.Target = "192.0.2.20:104", "127.0.0.1:104"
+			c := clientconfig.DoorsConfig{Enabled: true, Entry: []clientconfig.DoorEntry{e}}
+			assert.ErrorContains(t, c.Validate(), tc.want)
+		})
+	}
+}
+
+func nineKeys() []string {
+	out := make([]string, 9)
+	for i := range out {
+		b := make([]byte, 32)
+		b[0] = byte(i + 1)
+		out[i] = "SHA256:" + base64.RawStdEncoding.EncodeToString(b)
+	}
+	return out
 }

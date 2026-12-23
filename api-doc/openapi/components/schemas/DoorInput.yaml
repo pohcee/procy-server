@@ -4,10 +4,8 @@ description: >-
   device's key, and a tunnel is used only when both configs have it.
 required:
   - name
-  - entry_client_id
   - listen
   - sources
-  - exit_client_id
   - target
 properties:
   name:
@@ -16,7 +14,8 @@ properties:
     maxLength: 100
   entry_client_id:
     type: string
-    description: The device the LAN machines connect to
+    description: >-
+      The device the LAN machines connect to; required unless `entry_client_ids` is given, and then its first
   listen:
     type: string
     description: >-
@@ -35,7 +34,25 @@ properties:
       - 192.0.2.0/28
   exit_client_id:
     type: string
-    description: The device that connects to the target; not the entry device
+    description: >-
+      The device that connects to the target; not an entry device. Required unless `exit_client_ids` is given, and then
+      its first
+  entry_client_ids:
+    type: array
+    maxItems: 8
+    items:
+      type: string
+    description: >-
+      All entry devices, for failover; left out of a PUT whose `entry_client_id` is unchanged, the tunnel keeps its
+      other entry devices
+  exit_client_ids:
+    type: array
+    maxItems: 8
+    items:
+      type: string
+    description: >-
+      All exit devices, in the order in which the entries try them; left out of a PUT whose `exit_client_id` is
+      unchanged, the tunnel keeps its other exit devices
   target:
     type: string
     description: >-

@@ -200,7 +200,8 @@ func TestDoorDenialsRequest(t *testing.T) {
 	assert.Equal(t, 3, doors.denials[0].Items[0].Attempts)
 }
 
-// put_capabilities carries DoorsVersion 1 only with [doors] enabled.
+// put_capabilities carries DoorsVersion only with [doors] enabled: VersionFailover, which clients of version 1 take too
+// (they check >= 1).
 func TestCapabilitiesDoors(t *testing.T) {
 	caps := &models.Capabilities{MonitoringVersion: 1}
 
@@ -214,7 +215,8 @@ func TestCapabilitiesDoors(t *testing.T) {
 	require.NoError(t, err)
 	var got models.Capabilities
 	require.NoError(t, json.Unmarshal(b, &got))
-	assert.Equal(t, sharedoors.Version, got.DoorsVersion)
+	assert.Equal(t, sharedoors.VersionFailover, got.DoorsVersion)
+	assert.GreaterOrEqual(t, got.DoorsVersion, sharedoors.Version)
 	assert.Equal(t, 1, got.MonitoringVersion)
 	assert.Equal(t, 0, caps.DoorsVersion, "the shared capabilities are not changed")
 }

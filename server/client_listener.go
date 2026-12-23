@@ -1181,7 +1181,7 @@ func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
 		caps = *cl.server.capabilities
 	}
 	if cl.server.doors != nil {
-		caps.DoorsVersion = sharedoors.Version
+		caps.DoorsVersion = sharedoors.VersionFailover
 	}
 	return json.Marshal(caps)
 }

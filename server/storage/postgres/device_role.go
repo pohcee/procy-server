@@ -64,6 +64,12 @@ var PublicPortsDeviceFunctions = []string{"device_public_ports(text)", "ingest_p
 // required: until they are granted, the device process starts and serves no door.
 var DoorsDeviceFunctions = []string{"device_entry_doors(text, text)", "device_door(text, text)", "device_client_node(text, text)"}
 
+// DoorMembersDeviceFunctions are the functions through which a device process with [doors] on reads the entry and exit
+// devices of a door after the first of each (migration 2281, failover). Granted by migrate.GrantDevice, allowed by
+// CheckDeviceRole, never required: until they are granted, the device process serves each door with its first entry
+// and exit only.
+var DoorMembersDeviceFunctions = []string{"device_door_members(text, text[])", "device_member_entry_doors(text, text)"}
+
 // AccessRequestsDeviceFunctions are the functions through which a device process reads which client groups need
 // approved access requests, to refuse public port tunnels to their devices (migration 2210), and record which devices
 // matched them (migration 2211). Granted by
@@ -188,6 +194,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, PortUseDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, PublicPortsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, DoorMembersDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, AccessRequestsDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text

@@ -136,15 +136,16 @@ func (d deviceTenants) Tenants(ctx context.Context) ([]tenant.ID, error) {
 	return out, nil
 }
 
-// storedClientName reads a client's name from its stored record: a device process knows only the clients that connected
+// storedClient reads a client's name and key from its stored record: a device process knows only the clients that connected
 // to it, and a door's other device may be on another node.
-func storedClientName(store *device.Clients, log *logger.Logger) func(ctx context.Context, id string) string {
-	return func(ctx context.Context, id string) string {
+func storedClient(store *device.Clients, log *logger.Logger) func(ctx context.Context, id string) (string, string) {
+	return func(ctx context.Context, id string) (string, string) {
 		c, err := store.Get(ctx, id, log)
 		if err != nil || c == nil {
-			return ""
+			return "", ""
 		}
-		return c.GetName()
+		_, key := c.GetConnectCapability()
+		return c.GetName(), key
 	}
 }
 
@@ -209,7 +210,7 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 		// the doors, through device_entry_doors and device_door; until they are granted the store finds none and says so
 		store := pgdoors.NewDeviceStore(db, log)
 		store.CheckGrant(ctx)
-		opts.Doors = &chserver.DoorsOpts{Devices: store, StoredName: storedClientName(clientStore, log)}
+		opts.Doors = &chserver.DoorsOpts{Devices: store, StoredClient: storedClient(clientStore, log)}
 	}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {

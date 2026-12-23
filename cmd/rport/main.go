@@ -70,6 +70,17 @@ func runMain(*cobra.Command, []string) {
 		}
 		return
 	}
+	if check, _ := pFlags.GetBool("doors-health"); check {
+		cfgPath, err := pFlags.GetString("config")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := cli.DoorsHealth(cfgPath, pFlags, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if printSwitches, _ := pFlags.GetBool("print-switches"); printSwitches {
 		cfgPath, err := pFlags.GetString("config")
 		if err != nil {

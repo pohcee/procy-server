@@ -2,6 +2,7 @@ package migration
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"testing"
 
@@ -15,8 +16,8 @@ import (
 )
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
-// tunnel_activity 005), access requests (clients 010-012), recorded terminal approvals (clients 013) and the approval of a
-// recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
+// tunnel_activity 005), access requests (clients 010-012), recorded terminal approvals (clients 013), door members (clients 014),
+// agent access (clients 015) and the approval of a recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -30,7 +31,9 @@ func TestStepMigrationsInOrder(t *testing.T) {
 	}
 	for _, c := range cases {
 		fsys := clients.FS
-		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests", "access_request_members", "agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls", "agent_requests", "agent_request_counts"}
+		want := []string{"public_ports", "doors", "clients_delete_doors", "access_request_policies", "access_requests",
+			"access_request_members", "door_members", "agent_settings", "agents", "agent_tokens", "agent_tools", "agent_calls",
+			"agent_requests", "agent_request_counts"}
 		check := "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') AND name = ?"
 		switch c.name {
 		case "tunnel_activity":
@@ -64,6 +67,10 @@ func TestStepMigrationsInOrder(t *testing.T) {
 				}
 				// and down again, one at a time, newest first: doors go before public ports
 				for v := c.latest - 1; v >= c.released; v-- {
+					// a number kept for a migration that isn't here yet (clients 013, recorded terminal) is skipped
+					if m, _ := fs.Glob(fsys, fmt.Sprintf("%03d_*.up.sql", v)); len(m) == 0 {
+						continue
+					}
 					require.NoError(t, sqlite.MigrateTo(db, fsys, v), "down to %d", v)
 				}
 			})

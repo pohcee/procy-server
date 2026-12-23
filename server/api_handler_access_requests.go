@@ -673,16 +673,19 @@ func (al *APIListener) handleReleaseAccessHeld(w http.ResponseWriter, req *http.
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// doorInto is a door (a tunnel between devices) whose exit is a device that needs an approved access request: the
-// door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the device
-// without a request.
+// doorInto is a door (a tunnel between devices) with an exit that is a device that needs an approved access request:
+// the door keeps working, as administrators made it, but whoever reaches its entry reaches a service through the
+// device without a request. With failover a door has several exits; any of them counts, the first or a further one.
 type doorInto struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// ExitClientID is the first of ExitClientIDs, for clients that know one exit only.
 	ExitClientID string `json:"exit_client_id"`
+	// ExitClientIDs are the exits of the door that need approval, in the door's order.
+	ExitClientIDs []string `json:"exit_client_ids"`
 }
 
-// doorsIntoGatedDevices lists the doors whose exit device needs an approved access request.
+// doorsIntoGatedDevices lists the doors with an exit device, first or further, that needs an approved access request.
 func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, error) {
 	out := []doorInto{}
 	if al.doors == nil || al.accessRequests == nil {
@@ -694,16 +697,22 @@ func (al *APIListener) doorsIntoGatedDevices(ctx context.Context) ([]doorInto, e
 	}
 	required := map[string]bool{}
 	for _, d := range list {
-		need, seen := required[d.ExitClientID]
-		if !seen {
-			need, err = al.accessRequests.Required(ctx, d.ExitClientID)
-			if err != nil && !isNotFound(err) {
-				return out, err
+		var gated []string
+		for _, exit := range d.Exits() {
+			need, seen := required[exit]
+			if !seen {
+				need, err = al.accessRequests.Required(ctx, exit)
+				if err != nil && !isNotFound(err) {
+					return out, err
+				}
+				required[exit] = need
 			}
-			required[d.ExitClientID] = need
+			if need {
+				gated = append(gated, exit)
+			}
 		}
-		if need {
-			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: d.ExitClientID})
+		if len(gated) > 0 {
+			out = append(out, doorInto{ID: d.ID, Name: d.Name, ExitClientID: gated[0], ExitClientIDs: gated})
 		}
 	}
 	return out, nil

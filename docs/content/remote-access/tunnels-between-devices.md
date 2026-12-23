@@ -260,6 +260,7 @@ The first one that applies is shown, with a detail that names the device or sett
 | Status | What to do |
 | --- | --- |
 | `listening` | Nothing. The entry device listens, and both configurations match. Procy doesn't test the target. |
+| `degraded` | A tunnel with [several devices](#failover-several-entry-or-exit-devices) works, but at least one of its devices doesn't. The detail, and the state of each device, say which. |
 | `disabled` | The tunnel is turned off in Procy. Turn it on. |
 | `entry_offline`, `exit_offline` | The device isn't connected to Procy. See [the client doesn't start](#the-client-doesnt-start). |
 | `entry_needs_update`, `exit_needs_update` | Update the client on that device to 0.33.0 or later. If the detail says the server is being updated, just wait. |
@@ -315,6 +316,7 @@ values in this table.
 | Connection closed | `exit_not_ready` | The exit device has no lines for tunnels, has them off, or can't use its key. The tunnel's status says which. |
 | Connection closed | `unreachable` | The target refused the connection or didn't answer within 10 seconds. |
 | Connection closed | `wrong_key` | `exit_key` on the entry device isn't the key of the exit device. |
+| Connection closed | `exit_unknown` | The entry device asked for an exit device that the tunnel doesn't have (any more). |
 | Connection closed | `not_configured` | The exit device has no `[[doors.exit]]` with this target and the entry device's key. |
 | Connection closed | `door limit: …` | The tunnel reached a [limit](#limits). |
 | Connection closed | `the organization's transfer limit` | The organization reached its [transfer cap](/docs/hosted/billing-and-usage/). |
@@ -335,8 +337,163 @@ entry device. The status names the difference when `sources` is the narrower lis
   Delete those tunnels first.
 * **Changing an address or the target:** change it in Procy and on the devices, then restart the clients.
 
-Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes its
-tunnels between devices.
+Changes are in the audit log as `client.door`, with the old and new values. Deleting a device from Procy deletes the
+tunnels between devices of which it is the only entry device or the only exit device. From a tunnel that has others of
+its role, it is only removed; when it was the first, the next one takes its place. The dialog lists both before you
+confirm, and the audit log has each change.
+
+With `purge_disconnected_clients` on, a device that is an entry or exit device of a tunnel is never purged for being
+offline longer than `keep_disconnected_clients`: it stays in the device list until you delete it. While it is offline
+that long, it doesn't count against an organization's device limit on a Postgres cluster, and when it connects again
+it is admitted as a new device: an organization at its device limit refuses it. Mind this for a standby exit device
+that is off for long: leave room under the limit for it, or delete devices you no longer use.
+
+## Failover: several entry or exit devices
+
+{{< hint type=important >}}
+**New connections continue, open ones drop.** When a device of a tunnel fails, the connections open through it end.
+The LAN machine's application has to connect again; its new connection goes through a device that works. Procy never
+sends a byte twice: a connection that moves to another exit device hasn't sent anything yet.
+{{< /hint >}}
+
+A tunnel can have up to 8 entry devices and up to 8 exit devices. It needs version 0.36.0 or later of the client on
+every device, and of the server if you host it yourself. An older entry device still works, but only through the
+first exit device: the tunnel's status is then `degraded` and names it.
+
+### Several exit devices
+
+The entry device tries the exit devices in the order of the tunnel. It moves to the next one when an exit device
+isn't connected, refuses, can't reach the target, or doesn't answer within 12 seconds. An exit device that failed is
+tried last for a while (from 5 seconds up to a minute), so new connections don't wait for it each time. While an exit
+device leaves a connection unanswered for more than 3 seconds, new connections try the others first.
+
+Measured in a test: when the first exit device stops, or its target refuses, new connections don't notice. When its
+target or its connection to Procy goes silent, the connections that already wait for it take about 10 seconds longer,
+and new ones go to the next exit device after 3 seconds. No connection failed in either case.
+
+When all fail, a new connection waits while the outage is young: the entry device tries again for up to 30 seconds. An
+exit device that has been down for longer than `reconnect_grace` (30 seconds) gets one try per connection, and the
+connection is then closed at once, as without failover. At most as many connections of a tunnel as its limit of open
+connections (100) wait at a time; more are refused at once, and the activity shows them as refused.
+
+To take an exit device out of a tunnel, remove it in Procy. The entry devices stop using it at once, even while their
+config still has its key; take the key out there later.
+
+In the examples below, an older application on the LAN reaches a database on port 5432 through two exit devices at
+the database's site. Each exit device needs the target and the keys of **all** entry devices. Each entry device lists
+all exit devices' keys: `exit_key` for the first, `exit_keys` for the others. The lines Procy shows for each device
+have them.
+
+```toml
+[[doors.entry]]
+  listen    = '192.0.2.20:5432'
+  target    = '127.0.0.1:5432'
+  exit_key  = 'SHA256:…'                # the first exit device
+  exit_keys = ['SHA256:…']              # the others, in order
+  sources   = ['192.0.2.0/28']
+```
+
+### Several entry devices
+
+The LAN machines connect to one address. Something at the site must move that address to an entry device that
+works. Procy doesn't move addresses; it tells the tool that does whether the entry device is ready:
+
+```shell
+rport --doors-health -c /etc/rport/rport.conf
+```
+
+It prints `ok` and exits with 0 when the client runs, is connected to Procy, and listens on its tunnels' addresses;
+otherwise it writes the reason to standard error and exits with 1. For 10 seconds after its connection to Procy
+closed, it still exits with 0 while the client keeps the addresses: when Procy restarts, every entry device loses it
+at once, and the address shouldn't move.
+
+With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as it moves to the
+device, and only those entries count for the check:
+
+```toml
+[[doors.entry]]
+  listen         = '192.0.2.20:5432'   # the shared address
+  target         = '127.0.0.1:5432'
+  exit_key       = 'SHA256:…'
+  shared_address = true
+```
+
+#### Linux: keepalived
+
+On two Linux entry devices with [keepalived](https://www.keepalived.org/), on the same network as the LAN machines,
+use the same `/etc/keepalived/keepalived.conf` on both:
+
+```text
+global_defs {
+  enable_script_security
+  script_user root
+}
+
+vrrp_script procy_tunnels {
+  script "/usr/local/bin/rport --doors-health -c /etc/rport/rport.conf"
+  interval 2
+  fall 2
+  rise 2
+  weight -50
+}
+
+vrrp_instance procy {
+  state BACKUP
+  interface eth0
+  virtual_router_id 51
+  priority 100
+  advert_int 1
+  virtual_ipaddress {
+    192.0.2.20/24
+  }
+  track_script {
+    procy_tunnels
+  }
+}
+```
+
+Use the paths, the interface and a free `virtual_router_id` of your network. `rport --doors-health` reads the client's
+data directory from the `rport.conf` that `-c` names. keepalived runs the check only if the `rport` program belongs to
+root and nobody else can change it, as the installer leaves it.
+
+How this behaves, as measured in a test with this configuration:
+
+* The device that holds the address and stops working loses its priority, and the other one takes the address: new
+  connections fail for about 6 seconds when the client stops, about 4 seconds when the whole device hangs or goes off,
+  and about 20 seconds when its connection to Procy stops answering without closing (15 seconds to notice, then the move).
+* When it works again, it doesn't take the address back: both have the same priority, so the address moves only when
+  the device that has it fails. Open connections aren't cut a second time.
+* When both devices lose Procy at once, for example while Procy restarts, the check stays good for 10 seconds, so the
+  address stays where it is. New connections wait meanwhile and then go on (up to about 8 seconds in the test, none
+  failed). If Procy is away longer, both lose priority, and the address goes to the one that is back first; connections
+  that waited at the other device fail.
+
+#### Windows
+
+Nothing on Windows needs SSH for this. Choose one of these:
+
+* **Two small Linux entry devices** (virtual machines are enough) with keepalived as above, next to the Windows
+  machines. The exit devices can be Windows.
+* **A Windows failover cluster**: add the Procy client (`rport` service) as a *Generic Service* role, with a *client
+  access point* that has the shared address. The cluster moves the address and starts the service on the other node.
+  Give both nodes the same tunnels' lines, with `shared_address = true`.
+* **An application that knows two destinations**: give each entry device its own address and tunnel, and enter both
+  addresses in the application.
+
+### Restarts and updates of Procy
+
+A client keeps its tunnels' addresses for 30 seconds after it loses its connection to Procy. It accepts new
+connections meanwhile and serves them as soon as it is connected again; connections open at that moment end. Set
+`reconnect_grace` under `[doors]` (`0s` to `5m`; `0s` stops listening at once, as before).
+
+The client reads nothing from a connection it holds, so it doesn't notice when the application gives up on it
+meanwhile: such a connection still takes one of the tunnel's places for waiting connections, and when the client is
+connected again it is set up through an exit device like the others, so the target may see a connection that ends at
+once without data.
+
+On an entry device of a tunnel with several exit devices or a shared address, a connection to Procy from which nothing
+arrives for 15 seconds is closed, and the client connects again. Any data counts, so a busy, slow link isn't cut. Other
+devices keep the client's own `keep_alive` timing.
 
 ## Limits
 
@@ -351,14 +508,15 @@ tunnels between devices.
 You can [change them](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-devices) on your own server, except the idle time.
 
 * **An open connection ends when either device loses its connection to Procy**, for example when a client restarts. On
-  hosted Procy, expect this at least once a day. The application has to connect again.
-* There is no failover to a second entry or exit device.
-* The bytes count as tunnel traffic of the entry device, once per tunnel.
+  hosted Procy, expect this at least once a day. The application has to connect again. With
+  [failover](#failover-several-entry-or-exit-devices), its new connection works at once.
+* A tunnel has at most 8 entry devices and 8 exit devices.
+* The bytes count as tunnel traffic of the entry device that took the connection, once per connection.
 
 ## API
 
 In the API, a tunnel between devices is a *door*. Administrators manage them. Users with the `tunnels` permission see those
-whose two devices they can access. The examples use an [API token](/docs/api-and-cli/api-authentication/):
+whose devices they can all access. The examples use an [API token](/docs/api-and-cli/api-authentication/):
 
 ```bash
 export PROCY=https://procy.sh/api/v1
@@ -381,6 +539,9 @@ curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' -
 * `PUT /doors/{id}` replaces the **whole** tunnel, so send every field. `"enabled": false` turns it off; without
   `enabled`, the tunnel is turned on.
 * `DELETE /doors/{id}` deletes it.
+* For [failover](#failover-several-entry-or-exit-devices), send `entry_client_ids` and `exit_client_ids` with all the
+  devices, in order, instead of `entry_client_id` and `exit_client_id`. The answer has both lists and `devices`, the
+  state and lines of each device. A `PUT` without the lists keeps the other devices, as long as the first stays.
 
 On a server that has tunnels between devices [turned off](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-devices),
 these routes answer `404`.

@@ -472,6 +472,12 @@ func TestDoorsIntoGatedDevices(t *testing.T) {
 	for _, d := range []*doors.Door{
 		{ID: "d1", Name: "into c1", EntryClientID: "c2", Listen: "127.0.0.1:3389", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c1", Target: "127.0.0.1:3389", Enabled: true},
 		{ID: "d2", Name: "into c2", EntryClientID: "c1", Listen: "127.0.0.1:22", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2", Target: "127.0.0.1:22", Enabled: true},
+		// failover: c1 is a further exit, which leads into it as much as a first one
+		{ID: "d3", Name: "into c1 after c2", EntryClientID: "c3", Listen: "127.0.0.1:5432", Sources: []string{"127.0.0.1/32"}, ExitClientID: "c2",
+			ExitClientIDs: []string{"c2", "c1"}, Target: "127.0.0.1:5432", Enabled: true},
+		// a further entry on c1 leads out of it, not into it
+		{ID: "d4", Name: "from c2 or c1", EntryClientID: "c2", EntryClientIDs: []string{"c2", "c1"}, Listen: "127.0.0.1:8080",
+			Sources: []string{"127.0.0.1/32"}, ExitClientID: "c3", Target: "127.0.0.1:8080", Enabled: true},
 	} {
 		require.NoError(t, store.Insert(f.ctx, d))
 	}
@@ -481,11 +487,13 @@ func TestDoorsIntoGatedDevices(t *testing.T) {
 
 	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"max_minutes":60}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]`)
+	assert.Contains(t, w.Body.String(), `"doors_into_devices":[{"id":"d1","name":"into c1","exit_client_id":"c1","exit_client_ids":["c1"]},`+
+		`{"id":"d3","name":"into c1 after c2","exit_client_id":"c1","exit_client_ids":["c1"]}]`)
 
 	w = f.do(t, "root", http.MethodGet, "/access-requests/doors", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1"}]}`, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"id":"d1","name":"into c1","exit_client_id":"c1","exit_client_ids":["c1"]},`+
+		`{"id":"d3","name":"into c1 after c2","exit_client_id":"c1","exit_client_ids":["c1"]}]}`, w.Body.String())
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/access-requests/doors", "").Code)
 }
 

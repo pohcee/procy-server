@@ -8,11 +8,11 @@ import (
 	"github.com/pohcee/procy-server/share/doors"
 )
 
-// Reported is ConnectionRequest.DoorsVersion: doors.Version when [doors] is enabled and the client has a device key
-// (connectVersion >= 1), else 0. The config was validated at start.
+// Reported is ConnectionRequest.DoorsVersion: doors.VersionFailover when [doors] is enabled and the client has a
+// device key (connectVersion >= 1), else 0. The config was validated at start.
 func Reported(cfg clientconfig.DoorsConfig, connectVersion int) int {
 	if cfg.Enabled && connectVersion >= 1 {
-		return doors.Version
+		return doors.VersionFailover
 	}
 	return 0
 }

@@ -25,6 +25,11 @@ type ClientRepository struct {
 	loads map[tenant.ID]chan struct{}
 	// db based store
 	clientStore ClientStore
+	// kept: by tenant, the clients that the store keeps from the purge (PurgeKeeper): never obsolete. Read at a
+	// tenant's load, its reload, each purge, and again when a client would be obsolete and keptAt is older than
+	// keptMaxAge (a process that doesn't purge doesn't hear of a new tunnel between devices otherwise).
+	kept   map[tenant.ID]map[string]bool
+	keptAt map[tenant.ID]time.Time
 
 	keepDisconnectedClients *time.Duration
 
@@ -266,8 +271,9 @@ func (r *ClientRepository) DeleteObsolete(ctx context.Context) ([]*clientdata.Cl
 		}
 	}
 
+	r.readKept(ctx, tid)
 	clientsToDelete := r.queryClients(tid, func(c *clientdata.Client) (match bool) {
-		return c.Obsolete(r.GetKeepDisconnectedClients())
+		return r.obsolete(tid, c)
 	})
 
 	for _, client := range clientsToDelete {
@@ -316,7 +322,7 @@ func (r *ClientRepository) GetByID(ctx context.Context, id string) (*clientdata.
 	}
 	client := r.getClient(ctx, tid, id)
 
-	if client != nil && client.Obsolete(r.GetKeepDisconnectedClients()) {
+	if client != nil && r.obsolete(tid, client) {
 		return nil, nil
 	}
 	return client, nil
@@ -417,8 +423,9 @@ func (r *ClientRepository) GetAllActiveClients(ctx context.Context) (matchingCli
 
 // getNonObsoleteClients returns a new client array that can be used without locks (assuming not shared)
 func (r *ClientRepository) getNonObsoleteClients(ctx context.Context) (matchingClients []*clientdata.Client) {
+	tid, _ := tenantOf(ctx)
 	matchingClients = r.queryTenantClients(ctx, func(c *clientdata.Client) (match bool) {
-		return !c.Obsolete(r.GetKeepDisconnectedClients())
+		return !r.obsolete(tid, c)
 	})
 	return matchingClients
 }
@@ -427,9 +434,10 @@ func (r *ClientRepository) getNonObsoleteClients(ctx context.Context) (matchingC
 // returns a new client array that can be used without locks (assuming not shared)
 func (r *ClientRepository) getNonObsoleteClientsByUser(ctx context.Context, user User, clientGroups []*cgroups.ClientGroup) (matchingClients []*clientdata.Client) {
 	userGroups := user.GetGroups()
+	tid, _ := tenantOf(ctx)
 
 	matchingClients = r.queryTenantClients(ctx, func(c *clientdata.Client) (match bool) {
-		if !c.Obsolete(r.GetKeepDisconnectedClients()) {
+		if !r.obsolete(tid, c) {
 			if user.IsAdmin() || c.HasAccessViaUserGroups(userGroups) || c.UserGroupHasAccessViaClientGroup(userGroups, clientGroups) {
 				return true
 			}
@@ -456,6 +464,57 @@ func (r *ClientRepository) log() (l *logger.Logger) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.logger
+}
+
+// keptMaxAge is how old the kept clients of a tenant may be before a client that would be obsolete reads them again.
+var keptMaxAge = 30 * time.Second
+
+// obsolete is whether c of tid is disconnected longer than keep_disconnected_clients and not kept by the store. It
+// must be called without r.mu held.
+func (r *ClientRepository) obsolete(tid tenant.ID, c *clientdata.Client) bool {
+	if !c.Obsolete(r.GetKeepDisconnectedClients()) {
+		return false
+	}
+	r.mu.RLock()
+	kept, old := r.kept[tid][c.GetID()], time.Since(r.keptAt[tid]) >= keptMaxAge
+	r.mu.RUnlock()
+	if kept || !old {
+		return !kept
+	}
+	r.readKept(context.Background(), tid)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return !r.kept[tid][c.GetID()]
+}
+
+// readKept reads which clients of tid the store keeps from the purge (PurgeKeeper); on an error it keeps what it had.
+func (r *ClientRepository) readKept(ctx context.Context, tid tenant.ID) {
+	k, ok := r.getStore().(PurgeKeeper)
+	if !ok || r.GetKeepDisconnectedClients() == nil {
+		return
+	}
+	ids, err := k.KeptIDs(tenant.WithID(ctx, tid))
+	if err != nil {
+		r.log().Errorf("reading the devices of tunnels between devices of tenant %q failed: %v", tid, err)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.keptAt != nil {
+			r.keptAt[tid] = time.Now() // not again on every client until keptMaxAge
+		}
+		return
+	}
+	kept := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		kept[id] = true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kept == nil {
+		r.kept = map[tenant.ID]map[string]bool{}
+		r.keptAt = map[tenant.ID]time.Time{}
+	}
+	r.kept[tid] = kept
+	r.keptAt[tid] = time.Now()
 }
 
 type ClientQueryFn func(client *clientdata.Client) (match bool)
@@ -587,6 +646,9 @@ func (r *ClientRepository) loadTenant(ctx context.Context, tid tenant.ID) error 
 		r.clientState[tid] = clients
 	}
 	r.mu.Unlock()
+	if err == nil {
+		r.readKept(context.WithoutCancel(ctx), tid)
+	}
 	close(done)
 
 	if err != nil {

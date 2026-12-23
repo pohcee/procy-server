@@ -132,7 +132,8 @@ Some things can't check an approval, so they are refused on devices that need on
 [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) that administrators set up keep working: they are a
 standing connection between two devices, not a person's use. But whoever reaches a tunnel's entry reaches the service behind
 a device that needs approval without asking. Turning the setting on lists such tunnels (`doors_into_devices`), and Procy
-warns on them and when you make a new one. Review them.
+warns on them and when you make a new one. Review them. A tunnel with [failover](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices)
+is listed when any of its exit devices needs approval, a further one too (`exit_client_ids`).
 
 Administrators keep access without a request, public tunnels aside.
 

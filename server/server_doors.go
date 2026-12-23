@@ -11,8 +11,8 @@ import (
 type DoorsOpts struct {
 	// Devices reads the doors where Repositories.Doors can't (a device process); nil: Repositories.Doors.
 	Devices doors.DeviceStore
-	// StoredName reads the name of a client that isn't connected here (doors.ServiceOptions.StoredName).
-	StoredName func(ctx context.Context, id string) string
+	// StoredClient reads the name and key of a client that isn't connected here (doors.ServiceOptions.StoredClient).
+	StoredClient func(ctx context.Context, id string) (name, key string)
 	// Cluster reaches the nodes of the entry clients (a process that serves the API); nil: none.
 	Cluster doors.Cluster
 	// Remote reaches exit clients connected to other nodes; nil: only those connected here.
@@ -30,13 +30,13 @@ func (s *Server) setupDoors(ctx context.Context, cluster *DoorsOpts) error {
 		return nil
 	}
 	o := doors.ServiceOptions{
-		Store:      s.repos.Doors,
-		Devices:    cluster.Devices,
-		StoredName: cluster.StoredName,
-		Cluster:    cluster.Cluster,
-		Clients:    s.clientService,
-		Meter:      s.meter,
-		Activity:   s.activity,
+		Store:        s.repos.Doors,
+		Devices:      cluster.Devices,
+		StoredClient: cluster.StoredClient,
+		Cluster:      cluster.Cluster,
+		Clients:      s.clientService,
+		Meter:        s.meter,
+		Activity:     s.activity,
 		Limits: doors.Limits{
 			MaxConnections: s.config.Doors.MaxConnections,
 			NewPerSecond:   s.config.Doors.NewPerSecond,

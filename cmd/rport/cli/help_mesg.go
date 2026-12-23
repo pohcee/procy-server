@@ -117,6 +117,12 @@ var ClientHelp = `
     if there is none. Use --config to read data_dir from the config file. Tunnels between devices use this key
     too: the other device of each ([doors] in the config) pins this fingerprint, so print it on the device itself.
 
+    --doors-health, Checks that this device's tunnels between devices can take connections now, for a local health
+    check such as keepalived's vrrp_script. Exits 0 when they can, 1 with the reason when they can't: the client
+    doesn't run or hangs, isn't connected, the server stopped answering, or an entry doesn't listen (only those with
+    shared_address count, if any have it). It reads {data_dir}/doors-health.json, which the running client writes every
+    2 seconds; use --config to read data_dir from the config file.
+
     --print-switches, Prints what this device accepts and whether it can be managed, as JSON, and exits. Use --config to
     read the config file. It doesn't connect, changes nothing, and never prints a password. The running client writes
     the same to {data_dir}/switches.json when it starts.

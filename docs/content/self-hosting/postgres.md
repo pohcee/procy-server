@@ -130,6 +130,28 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+From 0.36, a tunnel between devices can have [several entry and exit devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
+`rportd migrate` adds the table `door_members` and two functions for device processes, `device_door_members` and
+`device_member_entry_doors`, and grants them with `--grant-device-to`. They are optional: without them a device process
+serves each tunnel through its first entry and exit device only, and says so once in its log. The order:
+
+1. Run `rportd migrate --grant-device-to ROLE` with the new release.
+2. Update every node, the bootstrap node first. Don't restart a node of the older release in between: once the
+   functions are granted, its device process refuses to start until it is updated.
+3. Only then give a tunnel a second entry or exit device: an older node serves only the first ones.
+
+### Going back from 0.36 to 0.35
+
+The tunnels keep their first entry and exit device; the others are kept in `door_members` and ignored. A device process of
+0.35 refuses to start while its database role may run the two new functions. Before the first node goes back, take those
+rights away (put the name of your device role in place of `procy_device`):
+
+```sql
+REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text) FROM procy_device;
+```
+
+To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.36.
+
 ### Going back from 0.35 to 0.34
 
 Do these steps in this order:
@@ -185,6 +207,8 @@ the name of your device role in place of `procy_device`:
 REVOKE EXECUTE ON FUNCTION device_entry_doors(text, text), device_door(text, text), device_client_node(text, text)
   FROM procy_device;
 ```
+
+Coming from 0.36 or later, take the rights of [going back to 0.35](#going-back-from-036-to-035) away too.
 
 To go forward, run `rportd migrate` with `--grant-device-to` again before you start 0.33.
 

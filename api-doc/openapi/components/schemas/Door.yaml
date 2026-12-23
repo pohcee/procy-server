@@ -14,6 +14,7 @@ properties:
     type: string
   entry_client_id:
     type: string
+    description: The first entry device
   listen:
     type: string
     example: 192.0.2.20:11112
@@ -25,6 +26,17 @@ properties:
       - 192.0.2.0/28
   exit_client_id:
     type: string
+    description: The first exit device
+  entry_client_ids:
+    type: array
+    items:
+      type: string
+    description: All entry devices, the first first (failover, up to 8)
+  exit_client_ids:
+    type: array
+    items:
+      type: string
+    description: All exit devices, in the order in which entries try them (up to 8)
   target:
     type: string
     example: 127.0.0.1:11112
@@ -45,7 +57,8 @@ properties:
     description: >-
       The first that applies: the tunnel is off, a device isn't connected, runs an rport that is too old, has the
       lines but can't read its device.key, or its config lacks the tunnel; the entry's address is in use; another
-      error; or the entry listens.
+      error; or the entry listens. A tunnel with several entry or exit devices is `degraded` when it works through some
+      of them while another has a problem (`devices` says which).
     enum:
       - disabled
       - entry_offline
@@ -59,6 +72,7 @@ properties:
       - address_in_use
       - error
       - listening
+      - degraded
   status_detail:
     type: string
     description: Which setting, key or address differs, or what went wrong; "" when listening
@@ -84,6 +98,32 @@ properties:
     example: "[[doors.exit]]\n  # tunnel Warehouse to ERP, from the entry device warehouse-gateway\n  target = '127.0.0.1:11112'\n  entry_keys = ['SHA256:…']\n"
   open_connections:
     type: integer
+  devices:
+    type: array
+    description: The state of each device of the tunnel, its entries then its exits, in order
+    items:
+      type: object
+      properties:
+        client_id:
+          type: string
+        role:
+          type: string
+          enum: [entry, exit]
+        name:
+          type: string
+        fingerprint:
+          type: string
+        status:
+          type: string
+          description: An entry status (`listening` when it works) or an exit status (`ready` when it works)
+        detail:
+          type: string
+        config:
+          type: string
+          description: The lines for this device's rport.conf
+        open:
+          type: integer
+          description: The open connections this entry device took
   today:
     type: object
     description: The tunnel's connections since midnight UTC, from the tunnel activity

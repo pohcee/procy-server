@@ -198,7 +198,7 @@ func TestEntrySources(t *testing.T) {
 		require.Eventually(t, func() bool {
 			e.m.mu.Lock()
 			defer e.m.mu.Unlock()
-			return len(e.m.denials) == 1 && e.m.denials[denialKey{"d1", "127.0.0.1", minute}] == 50
+			return len(e.m.denials) == 1 && e.m.denials[denialKey{"d1", "127.0.0.1", minute, ""}] == 50
 		}, 5*time.Second, 10*time.Millisecond)
 		e.m.sendDenials(e.conn)
 		e.conn.mu.Lock()
@@ -217,6 +217,28 @@ func TestEntrySources(t *testing.T) {
 		assert.True(t, lanClosed(t, e.listen))
 		assert.Equal(t, 0, e.conn.openedCount())
 	})
+}
+
+// Connections refused because too many wait are sent with their reason, to a server that knows it (failover); an
+// older one would record them as refused sources.
+func TestBusyDenialsOnlyToFailoverServers(t *testing.T) {
+	for _, v := range []int{doors.Version, doors.VersionFailover} {
+		e := newEntryEnv(t)
+		e.m.Connected(e.conn, v)
+		e.m.denyBecause("d1", netipAddr(t, 1), doors.DenialBusy)
+		e.m.sendDenials(e.conn)
+		e.conn.mu.Lock()
+		if v == doors.Version {
+			assert.Empty(t, e.conn.requests)
+		} else {
+			require.Len(t, e.conn.requests, 1)
+			var d doors.Denials
+			require.NoError(t, json.Unmarshal(e.conn.requests[0].payload, &d))
+			require.Len(t, d.Items, 1)
+			assert.Equal(t, doors.DenialBusy, d.Items[0].Reason)
+		}
+		e.conn.mu.Unlock()
+	}
 }
 
 func TestDenialsCapped(t *testing.T) {
@@ -329,8 +351,10 @@ func TestPutSourcesOnly(t *testing.T) {
 	nc.Close()
 }
 
+// With reconnect_grace = 0, as before 0.36, the entry stops listening as soon as its connection ends.
 func TestDisconnectedStopsListening(t *testing.T) {
 	e := newEntryEnv(t)
+	e.m.grace = 0
 	e.start(t)
 	old := e.conn
 	e.m.Disconnected(old)

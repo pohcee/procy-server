@@ -191,7 +191,7 @@ func TestDoorStream(t *testing.T) {
 		require.NoError(t, err)
 		cancel() // the end of the setup isn't the stream's
 		defer s.Close()
-		assert.Equal(t, []doors.PeerOpen{{Tenant: "acme", DoorID: "d1", EntryClientID: "entry", ConnectionID: "door-1", SourceIP: "192.0.2.31"}}, node.opens)
+		assert.Equal(t, []doors.PeerOpen{{Tenant: "acme", DoorID: "d1", EntryClientID: "entry", ExitClientID: "exit", ConnectionID: "door-1", SourceIP: "192.0.2.31"}}, node.opens)
 		exit := <-ends
 
 		big := bytes.Repeat([]byte(marker+" "), 70_000) // 1 MiB each way at once

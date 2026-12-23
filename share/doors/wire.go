@@ -6,8 +6,13 @@ package doors
 import "time"
 
 const (
-	// Version is ConnectionRequest.DoorsVersion and Capabilities.DoorsVersion of a side that has doors.
+	// Version is ConnectionRequest.DoorsVersion and Capabilities.DoorsVersion of a side that has doors, and the
+	// version of ExitOpen and of a one-exit EntryOpen. Never changes: released clients check it.
 	Version = 1
+	// VersionFailover (2) is ConnectionRequest.DoorsVersion and Capabilities.DoorsVersion of a side that also does
+	// failover (several entry and exit devices per door, PROTOCOL.md section 7), and the version of an EntryOpen that
+	// names its exit (ExitID). Each side uses it only when the other said it.
+	VersionFailover = 2
 
 	ChannelEntry   = "procy-door"        // SSH channel, entry client → server; data EntryOpen
 	ChannelExit    = "procy-door-exit"   // SSH channel, server → exit client; data ExitOpen
@@ -28,11 +33,20 @@ type Address struct {
 
 // EntryOpen is the data of a ChannelEntry channel. It names the door, never an address.
 type EntryOpen struct {
-	V          int    `json:"v"` // Version
+	V          int    `json:"v"` // Version, or VersionFailover with ExitID
 	DoorID     string `json:"door_id"`
 	SourceIP   string `json:"source_ip"`
 	SourcePort int    `json:"source_port"`
+	// ExitID (VersionFailover) is the exit device this attempt asks for, one of the Definition's Exits. The entry pins
+	// that exit's key from its own config: another device can't complete the session.
+	ExitID string `json:"exit_id,omitempty"`
+	// ConnID (VersionFailover) names the LAN connection: the same for every attempt of one, at most 64 characters. The
+	// server counts its attempts once against the door's rate and records them as one connection.
+	ConnID string `json:"conn_id,omitempty"`
 }
+
+// MaxConnID is the longest EntryOpen.ConnID.
+const MaxConnID = 64
 
 // ExitOpen is the data of a ChannelExit channel, for the exit's log only; it never names an address.
 type ExitOpen struct {
@@ -51,6 +65,23 @@ type Definition struct {
 	Target   string   `json:"target"` // normalized; compared with the config, never dialed
 	Sources  []string `json:"sources"`
 	ExitName string   `json:"exit_name"` // for the log
+	// Exits (from a server with VersionFailover) are the door's exit devices in the order in which the entry tries
+	// them, with the key each one reported. The entry uses only those whose key is in its own config; the list can
+	// narrow and order what the config allows, never add to it.
+	Exits []Exit `json:"exits,omitempty"`
+	// MaxConnections (from a server with VersionFailover) is the door's most open connections. The entry lets at most
+	// as many wait for an exit (in setup, or held while it reconnects); 0: DefaultMaxConnections.
+	MaxConnections int `json:"max_connections,omitempty"`
+}
+
+// DefaultMaxConnections is Definition.MaxConnections when the server doesn't say.
+const DefaultMaxConnections = 100
+
+// Exit is one exit device of a door, as the server sends it to an entry.
+type Exit struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Key  string `json:"key"` // SHA256:… as the device reported it
 }
 
 // Put is the payload of PutRequestType: the full list of the entry's doors, every time.
@@ -85,7 +116,12 @@ type Denial struct {
 	SourceIP string    `json:"source_ip"`
 	Minute   time.Time `json:"minute"`
 	Attempts int       `json:"attempts"`
+	// Reason (to a server with VersionFailover only) is why: "" a source that isn't allowed, DenialBusy.
+	Reason string `json:"reason,omitempty"`
 }
+
+// DenialBusy: too many connections of the door were waiting for an exit already (Definition.MaxConnections).
+const DenialBusy = "busy"
 
 // MaxDenials is the most items of one Denials message; the rest are dropped and counted in a last item with
 // SourceIP "".

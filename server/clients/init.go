@@ -64,6 +64,14 @@ type keepConnectionState struct{ ClientStore }
 
 func (keepConnectionState) keepsConnectionStateOnLoad() {}
 
+// KeptIDs forwards PurgeKeeper; none when the store doesn't keep any.
+func (s keepConnectionState) KeptIDs(ctx context.Context) ([]string, error) {
+	if k, ok := s.ClientStore.(PurgeKeeper); ok {
+		return k.KeptIDs(ctx)
+	}
+	return nil, nil
+}
+
 type keepConnectionStateGetter struct {
 	keepConnectionState
 	getter ClientGetter

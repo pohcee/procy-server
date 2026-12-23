@@ -50,6 +50,8 @@ type doorSite struct {
 	exit   clientconfig.DoorsConfig
 	// the clients' data directories: the keys in them
 	data map[string]string
+	// server is extra [server] settings of every node
+	server string
 }
 
 func newDoorSite(t *testing.T) *doorSite {
@@ -83,6 +85,9 @@ func (s *doorSite) log(name string) string { return filepath.Join(s.dir, name+".
 func (s *doorSite) node(n nodeSettings) *nodeFixture {
 	if n.logFile == "" {
 		n.logFile = s.log(n.nodeID)
+	}
+	if n.server == "" {
+		n.server = s.server
 	}
 	return startNodeOn(s.t, s.db, n)
 }
@@ -340,7 +345,8 @@ func TestDoorAcrossNodes(t *testing.T) {
 			s.enable(id, true)
 			s.eventually("the entry listens again", 5*time.Second, s.listens)
 
-			// the exit goes away: no other way is tried
+			// the exit goes away: no other way is tried; the entry tries the exit again for its setup time (30 s), in
+			// case it comes back, and then ends the LAN machine's connection
 			stopExit()
 			s.waitStatus(id, "exit_offline", 20*time.Second)
 			lanEnds(t, s.listen)
@@ -370,7 +376,7 @@ func lanEnds(t *testing.T, addr string) {
 	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	require.NoError(t, err)
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(40 * time.Second))
 	_, _ = c.Write([]byte("hello"))
 	b, err := io.ReadAll(c)
 	assert.Empty(t, b)
@@ -516,4 +522,111 @@ func TestMoveRefusedByDoors(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, code, out["_raw"])
 	code, out = h.do(t, http.MethodPost, "/clients/mv01/move", tok, map[string]string{"organization": "b"})
 	assert.Equal(t, http.StatusOK, code, out["_raw"])
+}
+
+// tryOpen is whether a connection through the door reaches the target within a few seconds.
+func (s *doorSite) tryOpen() bool {
+	c, err := net.DialTimeout("tcp", s.listen, time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	name := []byte(fmt.Sprintf("%-32d", time.Now().UnixNano()))
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(name); err != nil {
+		return false
+	}
+	_ = s.target.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+	for {
+		a, err := s.target.Accept()
+		if err != nil {
+			return false
+		}
+		_ = a.SetDeadline(time.Now().Add(2 * time.Second))
+		got := make([]byte, len(name))
+		_, err = io.ReadFull(a, got)
+		a.Close()
+		if err == nil && bytes.Equal(got, name) {
+			return true
+		}
+	}
+}
+
+// An exit device that is reinstalled on another node than the entry's, with a new key that the entry's config names
+// alone (the old one already taken out of it): until then the entry says the door isn't configured and never attempts,
+// so no wrong_key comes. Connections work within seconds of the exit's return, on device processes (which can't tell
+// the other nodes) and on nodes with every role, not after the minutes the entry's node keeps the key it read. A key
+// the entry's config doesn't name is never used (#41 M-b, M-3).
+func TestExitReinstalledInCluster(t *testing.T) {
+	for _, role := range []string{"device", "all"} {
+		t.Run(role, func(t *testing.T) {
+			s := newDoorSite(t)
+			reinstalled := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(reinstalled, "scripts"), 0o700))
+			key, err := chclient.LoadDeviceKey(reinstalled)
+			require.NoError(t, err)
+			s.entry.Entry[0].ExitKey = key.Fingerprint() // only the new key
+			s.apiNode(doorsOn)
+			listenA := s.deviceNode("dev-a", role, doorsOn)
+			listenB := s.deviceNode("dev-b", role, doorsOn)
+			s.client(doorEntry, listenA, s.entry)
+			stopExit := s.client(doorExit, listenB, s.exit)
+			id := s.create()
+			s.waitStatus(id, "entry_not_configured", 10*time.Second)
+			assert.False(t, s.tryOpen())
+
+			stopExit()
+			s.data[doorExit] = reinstalled
+			stopExit = s.client(doorExit, listenB, s.exit)
+			back := time.Now()
+			s.eventually("a connection through the reinstalled exit", 25*time.Second, s.tryOpen)
+			t.Logf("%s: connections work %s after the exit connected again", role, time.Since(back).Round(100*time.Millisecond))
+
+			// a key that no entry's config names: never used
+			stranger := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(stranger, "scripts"), 0o700))
+			s.data[doorExit] = stranger
+			stopExit()
+			s.client(doorExit, listenB, s.exit)
+			time.Sleep(12 * time.Second)
+			assert.False(t, s.tryOpen(), "the entry's config pins the other keys")
+		})
+	}
+}
+
+// A device of a tunnel between devices, offline longer than keep_disconnected_clients, stays in the API process after it
+// re-reads the device for a change made elsewhere (a device process, another API process or psql): it can be read,
+// listed and deleted, as the database keeps it (#41 M-1).
+func TestKeptDoorMemberAfterRefresh(t *testing.T) {
+	s := newDoorSite(t)
+	s.server = `  purge_disconnected_clients = true
+  keep_disconnected_clients = "2s"
+  purge_disconnected_clients_interval = "1s"`
+	s.apiNode(doorsOn)
+	listen := s.deviceNode("dev-a", "device", doorsOn)
+	s.client(doorEntry, listen, s.entry)
+	stopExit := s.client(doorExit, listen, s.exit)
+	id := s.create()
+	s.waitStatus(id, "listening", 5*time.Second)
+
+	stopExit()
+	s.eventually("the exit is disconnected", 20*time.Second, func() bool { return s.clientState(doorExit) == "disconnected" })
+	time.Sleep(4 * time.Second) // longer than keep_disconnected_clients, and a purge or more
+	require.Equal(t, "disconnected", s.clientState(doorExit), "kept before the change")
+
+	// a change made elsewhere: the change feed makes the API process read the device again
+	mustExec(t, s.db.Owner, "UPDATE clients SET details = details WHERE tenant_id = $1 AND id = $2", string(tenant.Default), doorExit)
+	time.Sleep(3 * time.Second)
+	assert.Equal(t, "disconnected", s.clientState(doorExit), "GET after the change")
+	code, out := s.api.do(t, http.MethodGet, "/clients", s.token, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Contains(t, fmt.Sprint(out["data"]), doorExit, "listed after the change")
+
+	code, out = s.api.do(t, http.MethodDelete, "/clients/"+doorExit, s.token, nil)
+	assert.Equal(t, http.StatusNoContent, code, out["_raw"])
+	var n int
+	require.NoError(t, s.db.Owner.Get(&n, "SELECT count(*) FROM clients WHERE id = $1", doorExit))
+	assert.Zero(t, n, "deleted")
+	code, _ = s.api.do(t, http.MethodGet, "/doors/"+id, s.token, nil)
+	assert.Equal(t, http.StatusNotFound, code, "with its only exit, the tunnel")
 }

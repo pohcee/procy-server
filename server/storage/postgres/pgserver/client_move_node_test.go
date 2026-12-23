@@ -467,3 +467,36 @@ func TestMoveWaitsForANewDoor(t *testing.T) {
 	})
 	assert.ErrorIs(t, <-moved, chserver.ErrMoveHasDoors)
 }
+
+// A device that is a further entry or exit of a tunnel between devices isn't moved; a device that is in no tunnel moves
+// while the organization has tunnels with further devices, which keep their devices (#41 H-1).
+func TestMoveAndDoorMembers(t *testing.T) {
+	d, _ := moveFixture(t)
+	ctx := context.Background()
+	for _, id := range []string{"mv11", "mv12", "mv13", "mv14", "mv15"} {
+		addMovableClient(t, d, "a", id, nil)
+	}
+	mustExec(t, d.Owner, `INSERT INTO doors (tenant_id, id, name, entry_client_id, listen, exit_client_id, target,
+			created_at, created_by, updated_at, updated_by)
+		VALUES ('a', 'g1', 'group', 'mv11', '192.0.2.20:5432', 'mv13', '127.0.0.1:5432', now(), 'alice', now(), 'alice')`)
+	mustExec(t, d.Owner, `INSERT INTO door_members (tenant_id, door_id, client_id, role, position)
+		VALUES ('a', 'g1', 'mv12', 'entry', 1), ('a', 'g1', 'mv14', 'exit', 1)`)
+
+	for _, member := range []string{"mv12", "mv14"} {
+		_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: member, From: "a", To: "b", Operator: true, By: chserver.MoveActor{Username: "op"}})
+		assert.ErrorIs(t, err, chserver.ErrMoveHasDoors, member)
+	}
+	_, err := NewClientMover(d.App, nil).MoveClient(ctx, chserver.ClientMove{ClientID: "mv15", From: "a", To: "b", Operator: true, By: chserver.MoveActor{Username: "op"}})
+	require.NoError(t, err)
+	var entry, exit string
+	var members int
+	inTenant(t, d, "a", func(tx *sqlx.Tx) error {
+		if err := tx.QueryRow("SELECT entry_client_id, exit_client_id FROM doors WHERE id = 'g1'").Scan(&entry, &exit); err != nil {
+			return err
+		}
+		return tx.Get(&members, "SELECT count(*) FROM door_members WHERE door_id = 'g1'")
+	})
+	assert.Equal(t, "mv11", entry)
+	assert.Equal(t, "mv13", exit)
+	assert.Equal(t, 2, members)
+}
