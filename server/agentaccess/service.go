@@ -118,6 +118,8 @@ type Options struct {
 	RecheckEvery time.Duration
 	// JobPollEvery is how often a script's result is looked for (default 500 ms).
 	JobPollEvery time.Duration
+	// RefusalWindow is how long the same refusal again is counted, not recorded (default 1 minute).
+	RefusalWindow time.Duration
 	Log          *logger.Logger
 }
 
@@ -136,6 +138,9 @@ func New(o Options) *Service {
 	}
 	if o.JobPollEvery == 0 {
 		o.JobPollEvery = 500 * time.Millisecond
+	}
+	if o.RefusalWindow == 0 {
+		o.RefusalWindow = time.Minute
 	}
 	if o.DefaultScriptTimeout == 0 {
 		o.DefaultScriptTimeout = time.Minute
@@ -1321,37 +1326,47 @@ type refusal struct {
 	n      int
 }
 
-// refused records a refusal in the audit log, once: the same refusal again (same agent, tool and answer) is counted,
-// and the count recorded by the next Sweep. An agent can't fill the audit log by repeating a refused call.
+// refused records a refusal in the audit log, once: the same refusal again (same agent, tool and answer) within
+// Options.RefusalWindow is counted, and the count recorded when the window has passed (at the next refusal on this node, or
+// its organization's sweep). An agent can't fill the audit log by repeating a refused call.
 func (s *Service) refused(ctx context.Context, p *Principal, e AuditEvent) {
 	tid, _ := tenant.FromContext(ctx)
 	key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", tid, p.Agent.ID, e.ID, e.Response)
+	now := time.Now()
 	s.mu.Lock()
+	// windows that passed, of any organization: their counts are recorded, and the map stays small
+	due := s.takeRefusals(func(r *refusal) bool { return now.Sub(r.since) >= s.o.RefusalWindow })
 	r, seen := s.refusals[key]
 	if seen {
 		r.n++
 	} else {
-		s.refusals[key] = &refusal{tenant: tid, first: e, since: time.Now()}
+		s.refusals[key] = &refusal{tenant: tid, first: e, since: now}
 	}
 	s.mu.Unlock()
+	s.recordCounts(due)
 	if !seen {
 		s.audit(ctx, e)
 	}
 }
 
-// flushRefusals records the counts of repeated refusals of ctx's organization, and forgets them.
-func (s *Service) flushRefusals(ctx context.Context) {
-	tid, _ := tenant.FromContext(ctx)
-	var out []AuditEvent
-	s.mu.Lock()
+// takeRefusals removes the refusals for which take is true and returns those repeated; s.mu is held.
+func (s *Service) takeRefusals(take func(*refusal) bool) []*refusal {
+	var out []*refusal
 	for k, r := range s.refusals {
-		if r.tenant != tid {
+		if !take(r) {
 			continue
 		}
 		delete(s.refusals, k)
-		if r.n == 0 {
-			continue
+		if r.n > 0 {
+			out = append(out, r)
 		}
+	}
+	return out
+}
+
+// recordCounts records how often each refusal was repeated, in its organization.
+func (s *Service) recordCounts(rs []*refusal) {
+	for _, r := range rs {
 		e := r.first
 		resp := map[string]any{"repeated": r.n, "since": r.since.UTC()}
 		if m, ok := e.Response.(map[string]any); ok {
@@ -1360,12 +1375,17 @@ func (s *Service) flushRefusals(ctx context.Context) {
 			}
 		}
 		e.Response = resp
-		out = append(out, e)
+		s.audit(tenant.WithID(context.Background(), r.tenant), e)
 	}
+}
+
+// flushRefusals records the counts of repeated refusals of ctx's organization, and forgets them.
+func (s *Service) flushRefusals(ctx context.Context) {
+	tid, _ := tenant.FromContext(ctx)
+	s.mu.Lock()
+	due := s.takeRefusals(func(r *refusal) bool { return r.tenant == tid })
 	s.mu.Unlock()
-	for _, e := range out {
-		s.audit(ctx, e)
-	}
+	s.recordCounts(due)
 }
 
 // EndToolRequests ends the approvals for single calls of the tool, and cancels those waiting, when the tool is

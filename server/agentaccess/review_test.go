@@ -380,6 +380,34 @@ func TestRepeatedRefusalsAreCollapsed(t *testing.T) {
 	assert.Equal(t, 4, got[1].Response.(map[string]any)["repeated"])
 }
 
+// M3: on a node whose sweep runs elsewhere (a cluster), the count is recorded at the next refusal after the window.
+func TestRefusalCountsWithoutTheSweep(t *testing.T) {
+	f := newFixture(t)
+	f.svc = aa.New(aa.Options{Store: f.store, Devices: f.devices, Dispatcher: f.device, Jobs: f.device, Library: f.lib,
+		Audit: f.audit, RefusalWindow: 20 * time.Millisecond})
+	ops, _ := f.agent(f.a, "ops")
+	f.script(f.a, "status", aa.ApprovalNever, nil, ops.Agent.ID)
+	for range 3 {
+		_, err := f.svc.Call(f.a, ops, "status", args("device", "nope"), aa.CallMeta{})
+		require.NoError(t, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	_, err := f.svc.Call(f.a, ops, "status", args("device", "nope"), aa.CallMeta{})
+	require.NoError(t, err)
+	var counts []any
+	n := 0
+	for _, e := range f.audit.all() {
+		if e.Action == aa.ActionRefused {
+			n++
+			if m, ok := e.Response.(map[string]any); ok && m["repeated"] != nil {
+				counts = append(counts, m["repeated"])
+			}
+		}
+	}
+	assert.Equal(t, 3, n, "the first, the count of the 2 after it, and the next first")
+	assert.Equal(t, []any{2}, counts)
+}
+
 // M3: tools/list looks each device up once.
 func TestListingLooksDevicesUpOnce(t *testing.T) {
 	f := newFixture(t)
