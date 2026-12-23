@@ -114,7 +114,8 @@ addresses or tags, or audit request and response bodies.
 ### Device limits
 
 An organization's device limit is the most devices it may have (unlimited when not set). It counts the devices that
-are connected or were connected within `keep_disconnected_clients`, as the device list shows them, across all nodes.
+are connected or were connected within `keep_disconnected_clients`, across all nodes. The device list shows these,
+and also the entry and exit devices of tunnels between devices that have been offline longer, which aren't counted.
 A device the organization already has always reconnects; a new one is refused once the limit is reached. The device
 logs `connection refused: the organization's limit of 10 clients is reached` and retries after its
 `max_retry_interval`, but not sooner than a minute. With [billing plans](/docs/self-hosting/payment-provider/) the

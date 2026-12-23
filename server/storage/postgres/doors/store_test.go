@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/doors/storetest"
 	"github.com/pohcee/procy-server/server/repotest"
@@ -38,6 +39,7 @@ func TestStore(t *testing.T) {
 					return err
 				})
 			},
+			KeepClients: func(keep time.Duration) clients.ClientStore { return pgclients.New(d.App, &keep) },
 			// as rport_signup_delete_tenant: everything of the tenant cascades from its row
 			DeleteTenant: func(tid tenant.ID) error {
 				_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = $1", string(tid))

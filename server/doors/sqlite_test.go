@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -37,6 +38,7 @@ func newRepos(t *testing.T) storetest.Repos {
 			_, err = db.Exec(q, args...)
 			return err
 		},
+		KeepClients: func(keep time.Duration) clients.ClientStore { return clients.NewSQLiteStore(db, &keep) },
 		// standalone has no organizations to delete; all devices of one at once are the same statement
 		DeleteTenant: func(tid tenant.ID) error {
 			_, err := db.Exec("DELETE FROM clients WHERE tenant_id = ?", string(tid))

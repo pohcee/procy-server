@@ -30,6 +30,8 @@ type Repos struct {
 	DeleteClients func(ctx context.Context, ids []string) error
 	// DeleteTenant deletes an organization and everything of it at once, as its deletion does.
 	DeleteTenant func(tid tenant.ID) error
+	// KeepClients is a client store on the same storage that purges devices disconnected longer than keep.
+	KeepClients func(keep time.Duration) clients.ClientStore
 }
 
 var t0 = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
@@ -430,5 +432,58 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 				assert.Equal(t, []string{"group", "reversed"}, ids(t, list), "the other organization keeps its doors")
 			})
 		}
+	})
+
+	// the purge of devices offline too long leaves the devices of doors alone: they go only by a deliberate delete
+	// (#41 M-c)
+	t.Run("devices of doors aren't purged", func(t *testing.T) {
+		r := setup(t)
+		if r.KeepClients == nil {
+			t.Skip("the store under test has no purge")
+		}
+		keep := time.Hour
+		purging := r.KeepClients(keep)
+		old := time.Now().UTC().Add(-keep - time.Hour).Truncate(time.Second)
+		for _, ctx := range []context.Context{a, b} {
+			for _, id := range []string{"c1", "c2", "c3", "c4", "c5"} {
+				require.NoError(t, r.Clients.Save(ctx, repotest.StoreClient(id, &old)))
+			}
+		}
+		d := NewDoor("group", "c1", "c2", 104)
+		d.ExitClientIDs = []string{"c2", "c3"}
+		require.NoError(t, r.Doors.Insert(a, d))
+		d4 := NewDoor("by c4", "c4", "c2", 105)
+		require.NoError(t, r.Doors.Insert(b, d4))
+
+		listed := func(ctx context.Context) []string {
+			all, err := purging.GetAll(ctx, quiet)
+			require.NoError(t, err)
+			out := []string{}
+			for _, c := range all {
+				out = append(out, c.GetID())
+			}
+			return out
+		}
+		assert.ElementsMatch(t, []string{"c1", "c2", "c3"}, listed(a), "the members of a door are listed")
+		require.NoError(t, purging.DeleteObsolete(a, quiet))
+		require.NoError(t, purging.DeleteObsolete(b, quiet))
+		assert.ElementsMatch(t, []string{"c1", "c2", "c3"}, listed(a))
+		assert.ElementsMatch(t, []string{"c2", "c4"}, listed(b))
+		got, err := r.Doors.Get(a, d.ID)
+		require.NoError(t, err)
+		require.NotNil(t, got, "the door stays")
+		assert.Equal(t, []string{"c2", "c3"}, got.ExitClientIDs)
+		if k, ok := purging.(clients.PurgeKeeper); assert.True(t, ok, "the store says which devices it keeps") {
+			kept, err := k.KeptIDs(a)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"c1", "c2", "c3"}, kept)
+		}
+
+		// once the door is gone, the next purge takes them
+		found, err := r.Doors.Delete(a, d.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NoError(t, purging.DeleteObsolete(a, quiet))
+		assert.Empty(t, listed(a))
 	})
 }

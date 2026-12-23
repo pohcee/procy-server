@@ -57,7 +57,7 @@ func (s *Store) GetAll(ctx context.Context, l *logger.Logger) ([]*clientdata.Cli
 	q := "SELECT id, client_auth_id, disconnected_at, details FROM client_records AS clients WHERE tenant_id = $1"
 	args := []any{string(tid)}
 	if s.keepDisconnectedClients != nil {
-		q += " AND (disconnected_at IS NULL OR disconnected_at >= $2 OR " + liveSession + ")"
+		q += " AND (disconnected_at IS NULL OR disconnected_at >= $2 OR " + liveSession + " OR " + clients.DoorMemberSQL + ")"
 		args = append(args, s.cutoff())
 	}
 	var rows []row
@@ -213,7 +213,8 @@ func (s *Store) DeleteObsolete(ctx context.Context, _ *logger.Logger) error {
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
 		// obsolete as the API sees the client (client_records) and without a live session, both rows of it
 		var ids []string
-		if err := tx.SelectContext(ctx, &ids, "SELECT id FROM client_records AS clients WHERE tenant_id = $1 AND disconnected_at IS NOT NULL AND disconnected_at < $2 AND NOT "+liveSession,
+		if err := tx.SelectContext(ctx, &ids, "SELECT id FROM client_records AS clients WHERE tenant_id = $1 AND disconnected_at IS NOT NULL AND disconnected_at < $2 AND NOT "+liveSession+
+			" AND NOT "+clients.DoorMemberSQL,
 			string(tid), cutoff); err != nil {
 			return err
 		}
@@ -224,6 +225,19 @@ func (s *Store) DeleteObsolete(ctx context.Context, _ *logger.Logger) error {
 		}
 		return nil
 	})
+}
+
+// KeptIDs implements clients.PurgeKeeper: the devices of the tenant's doors.
+func (s *Store) KeptIDs(ctx context.Context) ([]string, error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	err = postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		return tx.SelectContext(ctx, &ids, "SELECT id FROM clients WHERE tenant_id = $1 AND "+clients.DoorMemberSQL, string(tid))
+	})
+	return ids, err
 }
 
 func (s *Store) Delete(ctx context.Context, id string, _ *logger.Logger) error {

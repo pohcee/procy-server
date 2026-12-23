@@ -342,6 +342,11 @@ tunnels between devices of which it is the only entry device or the only exit de
 its role, it is only removed; when it was the first, the next one takes its place. The dialog lists both before you
 confirm, and the audit log has each change.
 
+With `purge_disconnected_clients` on, a device that is an entry or exit device of a tunnel is never purged for being
+offline longer than `keep_disconnected_clients`: it stays in the device list until you delete it. While it is offline
+that long, it doesn't count against an organization's device limit on a Postgres cluster; it counts again once it
+connects.
+
 ## Failover: several entry or exit devices
 
 {{< hint type=important >}}
