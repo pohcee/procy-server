@@ -889,6 +889,12 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		return nil, err
 	}
 	now := s.o.Now()
+	var running []Grant // of every device, read once
+	if !u.IsAdmin() {
+		if running, err = s.o.Store.Running(ctx, u.Username, ""); err != nil {
+			return nil, err
+		}
+	}
 	for _, c := range visible {
 		req := requiring(policies, c, groups)
 		if len(req) == 0 {
@@ -896,11 +902,10 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		}
 		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req)}
 		if !u.IsAdmin() {
-			grants, err := s.o.Store.Running(ctx, u.Username, c.GetID())
-			if err != nil {
-				return nil, err
-			}
-			for _, g := range grants {
+			for _, g := range running {
+				if g.ClientID != c.GetID() {
+					continue
+				}
 				until := now.Add(g.Remaining)
 				// the whole device before a service, then the longest
 				better := d.ApprovedUntil == nil || (g.Service == nil && d.Service != nil) ||

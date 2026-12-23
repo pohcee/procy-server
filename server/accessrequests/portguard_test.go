@@ -168,3 +168,21 @@ func TestOneReadForManyDevices(t *testing.T) {
 		}
 	}
 }
+
+// The device list reads a person's running approvals once, not once per device.
+func TestDevicesReadsApprovalsOnce(t *testing.T) {
+	h := newHarness(t, true)
+	f := &flakyStore{Store: h.store.Store}
+	h.store.Store = f
+	m := h.manager(func() time.Time { return h.now })
+	r := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, approver, r.ID, 30)
+	_, r0 := f.counts()
+	list, err := m.Devices(ctxA, vendor, []*clientdata.Client{h.clients["c1"], h.clients["c2"], h.clients["c3"]})
+	require.NoError(t, err)
+	_, r1 := f.counts()
+	assert.Equal(t, 1, r1-r0)
+	require.Len(t, list, 2)
+	assert.Equal(t, "device", list[0].Scope)
+	assert.Equal(t, "", list[1].Scope)
+}
