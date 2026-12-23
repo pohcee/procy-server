@@ -130,6 +130,7 @@ type Service struct {
 	synced                                        map[clientKey]struct{}       // the entry clients the timer syncs
 	names                                         map[clientKey]clientNameRead // what ServiceOptions.StoredName answered
 	unknown                                       map[clientKey]*rateLimiter   // the doors a client asked for that aren't its own
+	keys                                          exitKeys                     // exitkey.go
 
 	// one sync of a client at a time: a client's lock is kept only while it is held or waited for
 	locksMu sync.Mutex
@@ -139,6 +140,8 @@ type Service struct {
 	tick, recheckTick <-chan time.Time
 	// readAgain is the variable of this name (tests: shorter)
 	readAgain []time.Duration
+	// noKeyAgain is the variable of this name (tests: shorter)
+	noKeyAgain time.Duration
 }
 
 type doorKey struct {
@@ -245,7 +248,8 @@ func NewService(o ServiceOptions) (*Service, error) {
 		synced:     map[clientKey]struct{}{},
 		locks:      map[clientKey]*clientLock{},
 
-		readAgain: readAgain,
+		readAgain:  readAgain,
+		noKeyAgain: noKeyAgain,
 	}, nil
 }
 
@@ -386,7 +390,7 @@ func (s *Service) stored(ctx context.Context, id string) clientNameRead {
 	s.mu.Lock()
 	n, ok := s.names[ck]
 	s.mu.Unlock()
-	if !ok || time.Since(n.at) > SyncEvery {
+	if !ok || time.Since(n.at) > SyncEvery || (n.key == "" && time.Since(n.at) > s.noKeyAgain) {
 		n = clientNameRead{at: time.Now()}
 		n.name, n.key = s.opts.StoredClient(ctx, id)
 		s.mu.Lock()
@@ -561,6 +565,7 @@ func (s *Service) HandleEntryChannel(entry *clientdata.Client, ch ssh.NewChannel
 		r.close()
 		<-relayDone
 		bytes.Close()
+		s.keyFailed(ctx, entry.GetID(), d.ExitClientID, code)
 		if rt == nil {
 			rec.Fail(code)
 		} else {
@@ -940,12 +945,15 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		s.forget(ck)
 		return
 	}
+	s.exitConnected(ctx, client)
 	list, err := s.opts.Devices.EntryDoors(ctx, clientID)
 	if err != nil {
 		s.log.Errorf("tunnels between devices of client %s: reading them failed: %v", clientID, err)
 		return
 	}
 	put := sharedoors.Put{Doors: []sharedoors.Definition{}}
+	noKey := false
+	defer func() { s.keyLater(ctx, ck, noKey) }()
 	for _, d := range list {
 		if !d.Enabled {
 			continue
@@ -962,6 +970,8 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		// these, and never a key of its config that none of the door's exits has (one that was removed, say)
 		if exits := s.exitsOf(ctx, d); len(exits) > 0 {
 			def.Exits = exits
+		} else {
+			noKey = true
 		}
 		put.Doors = append(put.Doors, def)
 	}
@@ -1045,6 +1055,10 @@ func (s *Service) forget(ck clientKey) {
 	delete(s.synced, ck)
 	delete(s.replies, ck)
 	delete(s.unknown, ck)
+	s.keys.mu.Lock()
+	delete(s.keys.wait, ck)
+	delete(s.keys.last, ck)
+	s.keys.mu.Unlock()
 	for dk, ids := range s.entries {
 		if dk.tid == ck.tid {
 			delete(ids, ck.id)
@@ -1177,6 +1191,11 @@ func (s *Service) recheck(ctx context.Context, doorID string) (map[string]struct
 	entries := map[string]struct{}{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if d != nil { // read the exits' names and keys again: a change may be a device's new key (exitkey.go)
+		for _, id := range d.Exits() {
+			delete(s.names, clientKey{tid, id})
+		}
+	}
 	for prev := range s.entries[dk] {
 		entries[prev] = struct{}{}
 	}

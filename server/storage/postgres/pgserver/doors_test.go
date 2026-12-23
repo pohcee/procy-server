@@ -518,3 +518,69 @@ func TestMoveRefusedByDoors(t *testing.T) {
 	code, out = h.do(t, http.MethodPost, "/clients/mv01/move", tok, map[string]string{"organization": "b"})
 	assert.Equal(t, http.StatusOK, code, out["_raw"])
 }
+
+// tryOpen is whether a connection through the door reaches the target within a few seconds.
+func (s *doorSite) tryOpen() bool {
+	c, err := net.DialTimeout("tcp", s.listen, time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	name := []byte(fmt.Sprintf("%-32d", time.Now().UnixNano()))
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(name); err != nil {
+		return false
+	}
+	_ = s.target.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+	for {
+		a, err := s.target.Accept()
+		if err != nil {
+			return false
+		}
+		_ = a.SetDeadline(time.Now().Add(2 * time.Second))
+		got := make([]byte, len(name))
+		_, err = io.ReadFull(a, got)
+		a.Close()
+		if err == nil && bytes.Equal(got, name) {
+			return true
+		}
+	}
+}
+
+// An exit device that is reinstalled (a new key, which the entry's config names too) on another node than the
+// entry's: connections work again within seconds, not after the minutes the entry's node keeps the key it read. A key
+// the entry's config doesn't name is never used (#41 M-b).
+func TestExitReinstalledInCluster(t *testing.T) {
+	for _, role := range []string{"device", "all"} {
+		t.Run(role, func(t *testing.T) {
+			s := newDoorSite(t)
+			reinstalled := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(reinstalled, "scripts"), 0o700))
+			key, err := chclient.LoadDeviceKey(reinstalled)
+			require.NoError(t, err)
+			s.entry.Entry[0].ExitKeys = []string{s.entry.Entry[0].ExitKey, key.Fingerprint()}
+			s.apiNode(doorsOn)
+			listenA := s.deviceNode("dev-a", role, doorsOn)
+			listenB := s.deviceNode("dev-b", role, doorsOn)
+			s.client(doorEntry, listenA, s.entry)
+			stopExit := s.client(doorExit, listenB, s.exit)
+			id := s.create()
+			s.waitStatus(id, "listening", 5*time.Second)
+			require.True(t, s.tryOpen())
+
+			stopExit()
+			s.data[doorExit] = reinstalled
+			stopExit = s.client(doorExit, listenB, s.exit)
+			s.eventually("a connection through the reinstalled exit", 25*time.Second, s.tryOpen)
+
+			// a key that no entry's config names: never used
+			stranger := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(stranger, "scripts"), 0o700))
+			s.data[doorExit] = stranger
+			stopExit()
+			s.client(doorExit, listenB, s.exit)
+			time.Sleep(12 * time.Second)
+			assert.False(t, s.tryOpen(), "the entry's config pins the other keys")
+		})
+	}
+}
