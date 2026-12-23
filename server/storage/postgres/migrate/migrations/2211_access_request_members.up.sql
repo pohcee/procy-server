@@ -26,11 +26,16 @@ SELECT rport_enable_rls('access_request_members');
 CREATE INDEX access_request_members_client ON access_request_members (tenant_id, client_id);
 CREATE INDEX access_request_members_auth ON access_request_members (tenant_id, client_auth_id);
 CREATE INDEX IF NOT EXISTS clients_by_auth_id ON clients (tenant_id, client_auth_id);
+CREATE INDEX IF NOT EXISTS client_state_by_auth_id ON client_state (tenant_id, client_auth_id);
 
 -- Turning a policy on or off is in the change feed: every node drops what it remembers of the organization having
 -- none (accessrequests.NoPolicies), so that its devices' connects record memberships again.
 SELECT rport_track_changes('access_request_policies', 'access_request_policies', 'tenant_id');
 
+-- A device is stored as reported by a device process (client_state), as a clients row, or both: as in the view
+-- client_records (migration 1100), the reported state's credential wins. These functions read the credential from
+-- either, without the documents (details), so that a device connected through a device process counts too.
+--
 -- rport_access_note and rport_access_held have the invoker's rights (row-level security and the caller's privileges
 -- apply; the device role has no rights on these tables, so only device_access_gating, as the schema owner, can use
 -- them for it) and no SET search_path, so that the planner inlines rport_access_held into the statement that calls it
@@ -45,14 +50,19 @@ CREATE FUNCTION rport_access_note(p_tenant text, p_client text, p_matching text[
     RETURNS void LANGUAGE sql VOLATILE AS $$
     INSERT INTO public.access_request_members AS m (tenant_id, group_id, client_id, since, client_auth_id, auth_shared)
     SELECT p.tenant_id, p.group_id, p_client, p_now, coalesce(c.client_auth_id, ''),
-        coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM public.clients o
+        coalesce(c.client_auth_id, '') <> '' AND EXISTS (SELECT 1 FROM (SELECT cs.tenant_id, cs.client_id AS id, cs.client_auth_id FROM public.client_state cs
+                UNION ALL SELECT k.tenant_id, k.id, k.client_auth_id FROM public.clients k WHERE NOT EXISTS
+                    (SELECT 1 FROM public.client_state ks WHERE ks.tenant_id = k.tenant_id AND ks.client_id = k.id OFFSET 0)) o
             WHERE o.tenant_id = p.tenant_id AND o.client_auth_id = c.client_auth_id AND o.id <> p_client
             AND NOT EXISTS (SELECT 1 FROM public.access_request_members x
                 WHERE x.tenant_id = p.tenant_id AND x.client_id = o.id AND NOT x.released)
             AND NOT EXISTS (SELECT 1 FROM public.access_request_members x
                 WHERE x.tenant_id = p.tenant_id AND x.client_auth_id = o.client_auth_id AND x.client_id <> o.id
                 AND NOT x.auth_shared AND NOT x.released))
-    FROM public.access_request_policies p LEFT JOIN public.clients c ON c.tenant_id = p.tenant_id AND c.id = p_client
+    FROM public.access_request_policies p LEFT JOIN (SELECT cs.tenant_id, cs.client_id AS id, cs.client_auth_id FROM public.client_state cs
+            UNION ALL SELECT k.tenant_id, k.id, k.client_auth_id FROM public.clients k WHERE NOT EXISTS
+                (SELECT 1 FROM public.client_state ks WHERE ks.tenant_id = k.tenant_id AND ks.client_id = k.id OFFSET 0)) c
+        ON c.tenant_id = p.tenant_id AND c.id = p_client
     WHERE p.tenant_id = p_tenant AND p.group_id = ANY (coalesce(p_matching, '{}'))
     ON CONFLICT (tenant_id, group_id, client_id) DO UPDATE SET released = false, left_at = NULL, via_auth = false,
         since = excluded.since, client_auth_id = excluded.client_auth_id, auth_shared = excluded.auth_shared
@@ -67,7 +77,10 @@ CREATE FUNCTION rport_access_held(p_tenant text, p_all boolean, p_clients text[]
     SELECT m.group_id, m.client_id FROM public.access_request_members m
         WHERE m.tenant_id = p_tenant AND NOT m.released AND (p_all OR m.client_id = ANY (p_clients))
     UNION
-    SELECT s.group_id, c.id FROM public.clients c JOIN public.access_request_members s
+    SELECT s.group_id, c.id FROM (SELECT cs.tenant_id, cs.client_id AS id, cs.client_auth_id FROM public.client_state cs
+            UNION ALL SELECT k.tenant_id, k.id, k.client_auth_id FROM public.clients k WHERE NOT EXISTS
+                (SELECT 1 FROM public.client_state ks WHERE ks.tenant_id = k.tenant_id AND ks.client_id = k.id OFFSET 0)) c
+        JOIN public.access_request_members s
         ON s.tenant_id = c.tenant_id AND s.client_auth_id = c.client_auth_id
         WHERE c.tenant_id = p_tenant AND (p_all OR c.id = ANY (p_clients)) AND c.client_auth_id <> ''
         AND NOT s.auth_shared AND NOT s.released AND s.client_id <> c.id

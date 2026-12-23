@@ -14,7 +14,7 @@ import (
 )
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
-// tunnel_activity 005) and access requests (clients 010, 011) apply in that order, on a new file and on one a released server left (clients 007,
+// tunnel_activity 005) and access requests (clients 010-012) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -22,7 +22,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 11},
+		{name: "clients", released: 7, latest: 12},
 		{name: "tunnel_activity", released: 1, latest: 5},
 	}
 	for _, c := range cases {

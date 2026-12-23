@@ -57,6 +57,10 @@ const SystemName = "(procy-server)"
 // ErrCodeRequired is the API error code of a use that needs an approved request.
 const ErrCodeRequired = clients.ErrCodeAccessRequestRequired
 
+// ErrCodeNodesUpdating is the API error code (409) of turning the setting on while it couldn't be enforced
+// everywhere: a server of an earlier release runs, or the device processes may not read the setting yet.
+const ErrCodeNodesUpdating = "ERR_CODE_NODES_UPDATING"
+
 var (
 	// ErrNotFound: no such request, or not one of this organization.
 	ErrNotFound = errors.New("there is no such access request")
@@ -120,23 +124,26 @@ func normalHost(h string) string {
 
 // Request is one person's request for access to a device, or a service on it.
 type Request struct {
-	ID          string     `json:"id"`
-	ClientID    string     `json:"client_id"`
-	RequestedBy string     `json:"requested_by"`
-	Service     *Service   `json:"service"` // nil: the whole device
-	Reason      string     `json:"reason"`
-	Minutes     int        `json:"minutes"`
-	State       string     `json:"state"`
-	CreatedAt   time.Time  `json:"created_at"`
-	DecidedBy   string     `json:"decided_by"`
-	DecidedAt   *time.Time `json:"decided_at"`
-	Comment     string     `json:"comment"`
-	StartsAt    *time.Time `json:"starts_at"`
-	EndsAt      *time.Time `json:"ends_at"`
-	EndedAt     *time.Time `json:"ended_at"`
-	EndedBy     string     `json:"ended_by"`
-	EndReason   string     `json:"end_reason"`
-	FirstUsedAt *time.Time `json:"first_used_at"`
+	ID          string   `json:"id"`
+	ClientID    string   `json:"client_id"`
+	RequestedBy string   `json:"requested_by"`
+	Service     *Service `json:"service"` // nil: the whole device
+	Reason      string   `json:"reason"`
+	// Minutes is how long the request asked for, and, once approved, how long the approver gave.
+	Minutes int `json:"minutes"`
+	// AskedMinutes is how long the request asked for, also after an approver gave less (Minutes).
+	AskedMinutes int        `json:"asked_minutes"`
+	State        string     `json:"state"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DecidedBy    string     `json:"decided_by"`
+	DecidedAt    *time.Time `json:"decided_at"`
+	Comment      string     `json:"comment"`
+	StartsAt     *time.Time `json:"starts_at"`
+	EndsAt       *time.Time `json:"ends_at"`
+	EndedAt      *time.Time `json:"ended_at"`
+	EndedBy      string     `json:"ended_by"`
+	EndReason    string     `json:"end_reason"`
+	FirstUsedAt  *time.Time `json:"first_used_at"`
 }
 
 // Running reports whether the approval runs at now (by the clock of now).

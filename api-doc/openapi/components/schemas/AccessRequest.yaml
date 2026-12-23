@@ -21,6 +21,10 @@ properties:
     type: string
   minutes:
     type: integer
+    description: How long the request asked for; once approved, how long the approver gave (up to what was asked).
+  asked_minutes:
+    type: integer
+    description: How long the request asked for, also after an approver gave less.
   state:
     type: string
     enum: [pending, approved, denied, cancelled, expired]
