@@ -88,13 +88,13 @@ func (s *Service) exitConnected(ctx context.Context, client *clientdata.Client) 
 	}
 	if !s.keys.told && len(s.keys.tell) > 0 {
 		s.keys.told = true
-		go s.tellExitDoors()
+		go s.tellExitDoors(context.WithoutCancel(ctx))
 	}
 }
 
 // tellExitDoors tells the nodes about the doors of exitConnected, one at a time: after a restart every exit's key is
 // new to this node, and its doors would otherwise each start a goroutine and a round of peer calls at once.
-func (s *Service) tellExitDoors() {
+func (s *Service) tellExitDoors(ctx context.Context) {
 	for {
 		s.keys.mu.Lock()
 		if len(s.keys.tell) == 0 {
@@ -106,7 +106,7 @@ func (s *Service) tellExitDoors() {
 		s.keys.tell = s.keys.tell[1:]
 		delete(s.keys.telling, dk)
 		s.keys.mu.Unlock()
-		s.Changed(tenant.WithID(context.Background(), dk.tid), dk.id)
+		s.Changed(tenant.WithID(ctx, dk.tid), dk.id)
 	}
 }
 
