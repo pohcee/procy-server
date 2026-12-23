@@ -50,7 +50,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 }
 
 // endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.
-const endUnrecordedEvery = 10 * time.Second
+var endUnrecordedEvery = 10 * time.Second
 
 // endUnrecordedTerminals ends, on this server, the terminals that an administrator ended on any server for not being
 // recorded (POST /recordings/unrecorded/end), until ctx ends.

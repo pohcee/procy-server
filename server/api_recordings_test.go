@@ -298,3 +298,24 @@ func TestEndUnrecordedTerminals(t *testing.T) {
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/unrecorded", nil), &open))
 	assert.Zero(t, open.Count)
 }
+
+// A node ends its unrecorded terminals that an administrator ended through another node.
+func TestEndUnrecordedTerminalsOfOtherNodes(t *testing.T) {
+	every := endUnrecordedEvery
+	endUnrecordedEvery = 50 * time.Millisecond
+	t.Cleanup(func() { endUnrecordedEvery = every })
+	a := newRecordingAPI(t)
+	target := newSSHTarget(t, map[string]string{"deploy": "s3cret-pw"})
+	a.device.addr = target.addr
+	a.create("vault", "c1", password("deploy", "s3cret-pw"))
+	p, _ := a.dial("tunnels", "")
+	p.send(openC1())
+	p.next("", "ready")
+	p.next("ready> ")
+
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "required", "retention_days": 90})
+	_, err := a.al.recordings.EndUnrecorded(storageTestCtx()) // as another node does it: only the setting changes here
+	require.NoError(t, err)
+	exit := p.next("", "exit")
+	assert.Equal(t, remotesession.ReasonRecordingRequired, exit["reason"])
+}
