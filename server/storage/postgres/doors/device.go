@@ -177,8 +177,8 @@ func (s *DeviceStore) withMembers(ctx context.Context, tid tenant.ID, list []doo
 func (s *DeviceStore) warnMembersNotGranted() {
 	if s.membersWarned.CompareAndSwap(false, true) {
 		s.log.Infof("warning: this node serves each tunnel between devices with its first entry and exit device only: its " +
-			"database role may not read the others yet. Run \"rportd migrate --grant-device-to ROLE\" once every node runs " +
-			"this release")
+			"database role may not read the others yet. Grant them with \"rportd migrate --grant-device-to ROLE\" of this " +
+			"release, then update every node (the upgrade notes of the Postgres docs)")
 	}
 }
 

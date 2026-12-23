@@ -401,9 +401,10 @@ works. Procy doesn't move addresses; it tells the tool that does whether the ent
 rport --doors-health -c /etc/rport/rport.conf
 ```
 
-It exits with 0 when the client runs, is connected to Procy, and listens on its tunnels' addresses, and with 1 and the
-reason otherwise. For 10 seconds after its connection to Procy closed, it still exits with 0 while the client keeps the
-addresses: when Procy restarts, every entry device loses it at once, and the address shouldn't move.
+It prints `ok` and exits with 0 when the client runs, is connected to Procy, and listens on its tunnels' addresses;
+otherwise it writes the reason to standard error and exits with 1. For 10 seconds after its connection to Procy
+closed, it still exits with 0 while the client keeps the addresses: when Procy restarts, every entry device loses it
+at once, and the address shouldn't move.
 
 With `shared_address = true` in a `[[doors.entry]]`, the client listens on that address as soon as it moves to the
 device, and only those entries count for the check:
@@ -483,6 +484,11 @@ Nothing on Windows needs SSH for this. Choose one of these:
 A client keeps its tunnels' addresses for 30 seconds after it loses its connection to Procy. It accepts new
 connections meanwhile and serves them as soon as it is connected again; connections open at that moment end. Set
 `reconnect_grace` under `[doors]` (`0s` to `5m`; `0s` stops listening at once, as before).
+
+The client reads nothing from a connection it holds, so it doesn't notice when the application gives up on it
+meanwhile: such a connection still takes one of the tunnel's places for waiting connections, and when the client is
+connected again it is set up through an exit device like the others, so the target may see a connection that ends at
+once without data.
 
 On an entry device of a tunnel with several exit devices or a shared address, a connection to Procy from which nothing
 arrives for 15 seconds is closed, and the client connects again. Any data counts, so a busy, slow link isn't cut. Other
