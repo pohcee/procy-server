@@ -215,7 +215,8 @@ func TestAskApproveUseEnd(t *testing.T) {
 	assert.ElementsMatch(t, []string{"admin@example.com", "approver@example.com"}, h.mail.to())
 	for _, m := range h.mail.sent {
 		assert.Contains(t, m.body, "https://procy.example/access-requests/"+r.ID)
-		assert.Contains(t, m.body, "fix the printer")
+		assert.NotContains(t, m.body, "fix the printer", "the reason stays out of the email")
+		assert.NotContains(t, m.subject, "fix the printer")
 		assert.Contains(t, m.body, "sign in")
 		assert.NotContains(t, strings.ToLower(m.body), "token")
 	}
@@ -481,5 +482,80 @@ func TestSubjectIsOneLine(t *testing.T) {
 	for _, m := range h.mail.sent {
 		assert.NotContains(t, m.subject, "\n")
 		assert.NotContains(t, m.subject, "\r")
+	}
+}
+
+// A device in several groups that need approval: an approver must be one of every group's approvers; a group
+// without an approver group leaves the decision to administrators. Only those who can decide are emailed.
+func TestEveryGroupsApprover(t *testing.T) {
+	both := &users.User{Username: "both@example.com", Groups: []string{"site-approvers", "lab-approvers"}}
+	run := func(t *testing.T, labApprovers string) (*harness, *ar.Manager, string) {
+		h := newHarness(t, true)
+		_, err := h.store.Store.SetPolicy(ctxA, ar.Policy{GroupID: "lab", ApproverGroup: labApprovers, MaxMinutes: 60, UpdatedBy: "admin"})
+		require.NoError(t, err)
+		lab := group("lab", "c1")
+		m := ar.New(ar.Options{Store: h.store.Store, Clients: h.clients,
+			Groups: fakeGroups{group("site", "c1", "c2"), group("office", "c3"), lab},
+			Users:  fakeUsers{admin, vendor, approver, both}, Notify: h.mail, Audit: h.audit,
+			Now: func() time.Time { return h.now }})
+		r, err := m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c1", Reason: "fix", Minutes: 30})
+		require.NoError(t, err)
+		return h, m, r.ID
+	}
+	t.Run("two approver groups", func(t *testing.T) {
+		h, m, id := run(t, "lab-approvers")
+		assert.ElementsMatch(t, []string{"admin@example.com", "both@example.com"}, h.mail.to(), "only who can decide")
+		_, err := m.Decide(ctxA, signedIn(approver), id, ar.Decision{Approve: true})
+		assert.Equal(t, 404, status(err), "an approver of one group only")
+		_, err = m.Decide(ctxA, signedIn(both), id, ar.Decision{Approve: true})
+		assert.NoError(t, err)
+	})
+	t.Run("a group without approvers", func(t *testing.T) {
+		h, m, id := run(t, "")
+		assert.ElementsMatch(t, []string{"admin@example.com"}, h.mail.to())
+		_, err := m.Decide(ctxA, signedIn(both), id, ar.Decision{Approve: true})
+		assert.Equal(t, 404, status(err))
+		_, err = m.Decide(ctxA, signedIn(admin), id, ar.Decision{Approve: true})
+		assert.NoError(t, err, "administrators always")
+	})
+}
+
+// One person can't flood the approvers.
+func TestRequestLimits(t *testing.T) {
+	h := newHarness(t, true)
+	for i := 0; i < ar.MaxPending; i++ {
+		h.ask(ctxA, t, vendor, "c1", &ar.Service{Host: "127.0.0.1", Port: 1000 + i}, 30)
+	}
+	_, err := h.m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c2", Reason: "x", Minutes: 30})
+	assert.Equal(t, 429, status(err), "too many waiting")
+	_, err = h.m.Ask(ctxA, ar.Actor{User: member}, ar.Ask{ClientID: "c2", Reason: "x", Minutes: 30})
+	assert.NoError(t, err, "somebody else may")
+
+	// a day's worth, even when taken back each time
+	h2 := newHarness(t, true)
+	for i := 0; i < ar.MaxPerDay; i++ {
+		r := h2.ask(ctxA, t, vendor, "c1", nil, 30)
+		_, err := h2.m.End(ctxA, ar.Actor{User: vendor}, r.ID)
+		require.NoError(t, err)
+	}
+	_, err = h2.m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c1", Reason: "x", Minutes: 30})
+	assert.Equal(t, 429, status(err))
+	h2.advance(25 * time.Hour)
+	_, err = h2.m.Ask(ctxA, ar.Actor{User: vendor}, ar.Ask{ClientID: "c1", Reason: "x", Minutes: 30})
+	assert.NoError(t, err, "a day later")
+}
+
+// A group that matches on the connection state still requires approval while its device is offline.
+func TestConnectionStateDoesntUngate(t *testing.T) {
+	h := newHarness(t, true)
+	gone := time.Now()
+	offline := repotest.StoreClient("c1", &gone)
+	connected := cgroups.ParamValues{"connected"}
+	ids := cgroups.ParamValues{"c1"}
+	byState := &cgroups.ClientGroup{ID: "site", Params: &cgroups.ClientParams{ClientID: &ids, ConnectionState: &connected}}
+	onlyState := &cgroups.ClientGroup{ID: "site", Params: &cgroups.ClientParams{ConnectionState: &connected}}
+	for _, g := range []*cgroups.ClientGroup{byState, onlyState} {
+		_, err := h.m.Allow(ctxA, vendor, offline, []*cgroups.ClientGroup{g}, device)
+		requireRefused(t, err)
 	}
 }

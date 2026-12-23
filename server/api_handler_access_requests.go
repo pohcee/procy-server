@@ -3,8 +3,10 @@ package chserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -172,7 +174,7 @@ func (a accessRequestAudit) Record(ctx context.Context, e accessrequests.Event) 
 	}
 	entry.Username, entry.RemoteIP = e.Username, e.RemoteIP
 	if entry.Username == "" { // the server: an approval that ran out, a request nobody decided
-		entry.Username = r.RequestedBy
+		entry.Username = accessrequests.SystemName
 	}
 	entry.Save()
 }
@@ -270,13 +272,33 @@ func (al *APIListener) actor(req *http.Request) (accessrequests.Actor, error) {
 	return a, nil
 }
 
+// publicPolicy is a policy as members who aren't administrators see it: which groups, and for how long at most;
+// not who decides or who set it.
+type publicPolicy struct {
+	GroupID    string `json:"group_id"`
+	MaxMinutes int    `json:"max_minutes"`
+}
+
 func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.Request) {
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	list, err := al.accessRequests.Policies(req.Context())
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+	if user.IsAdmin() {
+		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(list))
+		return
+	}
+	out := make([]publicPolicy, 0, len(list))
+	for _, p := range list {
+		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes})
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
 
 // closedPublicTunnel is a public port tunnel closed because its device needs approved access requests.
@@ -319,6 +341,12 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	if group == nil {
 		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, "There is no such client group.")
 		return
+	}
+	if g := strings.TrimSpace(in.ApproverGroup); g != "" {
+		if err := al.userService.ExistGroups(ctx, []string{g}); err != nil {
+			al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, fmt.Sprintf("There is no user group %q.", g))
+			return
+		}
 	}
 	if nc := al.accessRequestsVersionCheck; nc != nil {
 		// a node of an earlier release wouldn't check approvals

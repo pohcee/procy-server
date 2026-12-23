@@ -139,6 +139,10 @@ func forbidden(msg string) error {
 	return apierrors.APIError{HTTPStatus: http.StatusForbidden, Message: msg}
 }
 
+func tooMany(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusTooManyRequests, Message: msg}
+}
+
 func conflict(msg string) error {
 	return apierrors.APIError{HTTPStatus: http.StatusConflict, Message: msg}
 }
@@ -185,17 +189,22 @@ func maxOf(policies []Policy) int {
 	return m
 }
 
-// mayApprove reports whether u may decide requests for a device that policies apply to.
+// mayApprove reports whether u may decide requests for a device that policies apply to: administrators always;
+// anybody else only as a member of the approver group of every one of them (a policy without an approver group is
+// for administrators only, and so is a device that needs no approval any more).
 func mayApprove(u *users.User, policies []Policy) bool {
 	if u.IsAdmin() {
 		return true
 	}
+	if len(policies) == 0 {
+		return false
+	}
 	for _, p := range policies {
-		if p.ApproverGroup != "" && slices.Contains(u.Groups, p.ApproverGroup) {
-			return true
+		if p.ApproverGroup == "" || !slices.Contains(u.Groups, p.ApproverGroup) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func usernameOf(u clients.User) string {
@@ -383,14 +392,30 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if err := a.Validate(maxOf(req)); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
 	}
-	pending, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), ClientID: a.ClientID, States: []string{StatePending}})
+	// the person's recent requests: at most MaxPerDay a day, MaxPending waiting at once, one per device and service
+	recent, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), Limit: MaxPerDay + 1})
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range pending {
-		if s.o.Now().Before(p.CreatedAt.Add(PendingFor)) && sameScope(p.Service, a.Service) {
+	now := s.o.Now()
+	pending, today := 0, 0
+	for _, p := range recent {
+		if now.Sub(p.CreatedAt) < 24*time.Hour {
+			today++
+		}
+		if p.State != StatePending || !now.Before(p.CreatedAt.Add(PendingFor)) {
+			continue
+		}
+		pending++
+		if p.ClientID == a.ClientID && sameScope(p.Service, a.Service) {
 			return nil, conflict("You have asked for this already; the request waits for a decision.")
 		}
+	}
+	if pending >= MaxPending {
+		return nil, tooMany(fmt.Sprintf("You have %d requests waiting for a decision. Wait for them, or take some back.", pending))
+	}
+	if today >= MaxPerDay {
+		return nil, tooMany(fmt.Sprintf("You have asked %d times in the last 24 hours, the most there can be.", today))
 	}
 	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: by.name(), Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes}
@@ -842,9 +867,10 @@ func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientd
 		return
 	}
 	subject := oneLine(fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client)))
-	body := fmt.Sprintf("%s asks for access to %s for %s.\n\nReason: %s\n\n"+
-		"To approve or deny it, open %s and sign in. Nobody can decide it by replying to this email or by opening the link alone.\n"+
-		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), r.Reason, s.link(ctx, r))
+	// the reason stays out of the email (it may say more than an inbox should keep); the request shows it
+	body := fmt.Sprintf("%s asks for access to %s for %s.\n\n"+
+		"To see why, and to approve or deny it, open %s and sign in to Procy in the browser. Nobody can decide it by replying to this email or by opening the link alone.\n"+
+		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), s.link(ctx, r))
 	for _, u := range all {
 		if u.Username == r.RequestedBy || !mayApprove(u, policies) {
 			continue

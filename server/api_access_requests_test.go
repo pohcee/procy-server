@@ -327,3 +327,27 @@ func TestUploadsUseTheGate(t *testing.T) {
 	err = f.al.uploads.Access().CheckClientsAccess(f.ctx, []*clientdata.Client{c1}, vendor, groups)
 	assert.True(t, accessrequests.IsRefusal(err), "%v", err)
 }
+
+func TestAccessPolicyApproverGroupMustExist(t *testing.T) {
+	f := newAccessFixture(t)
+	w := f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"no-such-group","max_minutes":60}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"a\u0007b","max_minutes":60}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	w = f.do(t, "root", http.MethodPut, "/access-requests/policies/site", `{"approver_group":"","max_minutes":60}`)
+	assert.Equal(t, http.StatusOK, w.Code, "none: administrators only: %s", w.Body.String())
+	f.turnOn(t)
+}
+
+// Only administrators see who decides and who set the setting.
+func TestAccessPolicyViewForMembers(t *testing.T) {
+	f := newAccessFixture(t)
+	f.turnOn(t)
+	w := f.do(t, "vendor", http.MethodGet, "/access-requests/policies", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120}]}`, w.Body.String())
+	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"approver_group":"site-approvers"`)
+	assert.Contains(t, w.Body.String(), `"updated_by":"root"`)
+}

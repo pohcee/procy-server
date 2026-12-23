@@ -22,8 +22,8 @@ import (
 // flakyStore fails to read the policies while fail is set, and counts the reads.
 type flakyStore struct {
 	ar.Store
-	mu                     sync.Mutex
-	fail                   bool
+	mu                    sync.Mutex
+	fail                  bool
 	policyReads, runReads int
 }
 
