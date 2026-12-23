@@ -17,8 +17,9 @@ jobs:
           sudo chmod +x /usr/bin/caddy
           /usr/bin/caddy version
 
+      # server alone takes about 10 minutes under -race here: more than go test's default timeout allows
       - name: Test
-        run: go test -race -v ./...
+        run: go test -race -timeout 30m -v ./...
 
       - name: Test our copy of go-smb2
         working-directory: third_party/go-smb2

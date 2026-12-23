@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	smtpmock "github.com/mocktools/go-smtp-mock/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,16 +18,8 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
 )
 
-func startSMTP(t *testing.T) *smtpmock.Server {
-	t.Helper()
-	s := smtpmock.New(smtpmock.ConfigurationAttr{MultipleMessageReceiving: true})
-	require.NoError(t, s.Start())
-	t.Cleanup(func() { _ = s.Stop() })
-	return s
-}
-
-func smtpSettings(s *smtpmock.Server) string {
-	return fmt.Sprintf("[smtp]\n  server = \"127.0.0.1:%d\"\n  sender_email = \"procy@example.com\"\n", s.PortNumber())
+func smtpSettings(s *smtpSink) string {
+	return fmt.Sprintf("[smtp]\n  server = \"127.0.0.1:%d\"\n  sender_email = \"procy@example.com\"\n", s.port())
 }
 
 // unfolded is a message's text with its quoted-printable lines and folded headers joined.
@@ -37,13 +28,10 @@ func unfolded(msg string) string {
 }
 
 // mails are the messages s received by their To header (the addresses, sorted, joined by ","), unfolded.
-func mails(s *smtpmock.Server) map[string]string {
+func mails(s *smtpSink) map[string]string {
 	out := map[string]string{}
-	for _, m := range s.Messages() {
-		if !m.Msg() {
-			continue
-		}
-		text := unfolded(m.MsgRequest())
+	for _, m := range s.messages() {
+		text := unfolded(m)
 		var to []string
 		for _, line := range strings.Split(text, "\n") {
 			if rest, ok := strings.CutPrefix(line, "To: "); ok {
@@ -165,10 +153,8 @@ func TestNodeOperatorAddingAnyLoginEmailsTheAdministrators(t *testing.T) {
 	var got []string
 	require.Eventually(t, func() bool {
 		got = got[:0]
-		for _, m := range mail.Messages() {
-			if m.Msg() {
-				got = append(got, unfolded(m.MsgRequest()))
-			}
+		for _, m := range mail.messages() {
+			got = append(got, unfolded(m))
 		}
 		return len(got) == 3
 	}, 15*time.Second, 50*time.Millisecond)
@@ -255,10 +241,10 @@ func TestNodeOperatorNoticesSurviveARestartAndAreSentOnce(t *testing.T) {
 
 	startNodeOn(t, d, nodeSettings{extra: smtpSettings(mail), nodeID: "node-1"})
 	startNodeOn(t, d, nodeSettings{extra: smtpSettings(mail), nodeID: "node-2"})
-	require.Eventually(t, func() bool { return len(mail.Messages()) >= 2 }, 15*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { return len(mail.messages()) >= 2 }, 15*time.Second, 50*time.Millisecond)
 	time.Sleep(2 * time.Second)
 	got := mails(mail)
-	assert.Len(t, mail.Messages(), 2, "once each")
+	assert.Len(t, mail.messages(), 2, "once each")
 	assert.Contains(t, got["admin@acme.example.com"], `"acme"`)
 	assert.Contains(t, got["admin@beta.example.com"], `"beta"`)
 	var states []string
@@ -328,7 +314,7 @@ func TestNodeOperatorRemovingAnAdministratorEmailsThem(t *testing.T) {
 	require.NoError(t, err)
 
 	startNodeOn(t, d, nodeSettings{extra: smtpSettings(mail)})
-	require.Eventually(t, func() bool { return len(mail.Messages()) >= 4 }, 15*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { return len(mail.messages()) >= 4 }, 15*time.Second, 50*time.Millisecond)
 	time.Sleep(time.Second)
 	got := mails(mail)
 	require.Len(t, got, 1, "every email went to the same two: %v", got)
@@ -341,5 +327,5 @@ func TestNodeOperatorRemovingAnAdministratorEmailsThem(t *testing.T) {
 	} {
 		assert.Contains(t, text, want)
 	}
-	assert.Len(t, mail.Messages(), 4)
+	assert.Len(t, mail.messages(), 4)
 }
