@@ -143,6 +143,8 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 				return 0, errEnded // not shown: it isn't recorded
 			}
 		}
+	} else if s.recordRequired {
+		return 0, errEnded // the recording stopped: nothing more is shown
 	}
 	for len(p) > 0 {
 		n, k, err := s.keep(p, traffic, from)
@@ -338,9 +340,18 @@ func (s *session) sendSize(current size) {
 					s.recordingFailed(err)
 				}
 			}
+			// at most one size per resizeGap: the sizes a page sends meanwhile make one
+			select {
+			case <-time.After(resizeGap):
+			case <-s.done:
+				return
+			}
 		}
 	}
 }
+
+// resizeGap is the least time between two sizes that a session passes on.
+const resizeGap = 50 * time.Millisecond
 
 // opens is true if token may resume the session.
 func (s *session) opens(token tokenHash) bool {

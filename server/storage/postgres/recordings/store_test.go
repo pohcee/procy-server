@@ -29,10 +29,10 @@ func TestRowLevelSecurity(t *testing.T) {
 	now := time.Now().UTC()
 	require.NoError(t, s.Create(a, rec.Recording{ID: "r1", ClientID: "c", Username: "u", Kind: "ssh", StartedAt: now,
 		SeenAt: now, DataKey: "k"}))
-	require.NoError(t, s.Append(a, "r1", rec.Chunk{Seq: 0, Data: []byte("x")}, rec.Limits{}, now))
+	require.NoError(t, s.Append(a, "r1", rec.Chunk{Seq: 0, Data: []byte("x")}, rec.Limits{}))
 	require.NoError(t, s.PutSetting(a, rec.Setting{Mode: rec.On, RetentionDays: 3, UpdatedAt: now}))
 
-	for _, table := range []string{"session_recordings", "session_recording_chunks", "recording_settings"} {
+	for _, table := range []string{"session_recordings", "session_recording_chunks", "recording_settings", "recording_usage"} {
 		tx := d.App.MustBegin()
 		tx.MustExec("SELECT set_config('rport.tenant_id', 'b', true)")
 		var n int

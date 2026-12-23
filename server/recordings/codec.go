@@ -16,15 +16,29 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// Sizes of chunks.
+// Sizes of chunks. Events are compressed in blocks of at most BlockBytes; a chunk holds compressed blocks up to
+// ChunkBytes, and at most MaxChunkOutput of events: output that compresses very well makes few chunks, and none of them
+// is too large to replay.
 const (
-	// ChunkBytes is the most events, encoded, that one chunk holds before it is compressed.
+	// BlockBytes is the most events, encoded, that one block holds before it is compressed.
+	BlockBytes = 64 << 10
+	// ChunkBytes is the most compressed blocks that one chunk holds, unless a single block is larger.
 	ChunkBytes = 64 << 10
+	// MaxChunkOutput is the most events, encoded, that one chunk holds.
+	MaxChunkOutput = 4 << 20
+	// MaxChunkEvents is the most events that one chunk holds.
+	MaxChunkEvents = 16 << 10
+	// blockEvents is the most events that one block holds.
+	blockEvents = 1 << 10
 	// maxEvent is what an event adds to its bytes at most: its kind and two varints.
 	maxEvent = 1 + 2*binary.MaxVarintLen64
-	// maxSealed is the most that a chunk takes stored: deflate adds 5 bytes per 64 KiB block that it can't compress,
-	// and GCM its nonce and tag.
-	maxSealed = ChunkBytes + maxEvent + 64 + 12 + 16
+	// maxBlock is the most that a block takes compressed, with its length: deflate adds 5 bytes per 64 KiB block that
+	// it can't compress.
+	maxBlock = BlockBytes + maxEvent + 64 + binary.MaxVarintLen64
+	// TagBytes is the size of the authentication tag that ends a sealed chunk.
+	TagBytes = 16
+	// maxSealed is the most that a chunk takes stored: its blocks, and GCM's nonce and tag.
+	maxSealed = max(ChunkBytes, maxBlock) + 12 + TagBytes
 )
 
 // Event is what a recording holds: output (Output not nil), or a new terminal size.
@@ -108,24 +122,20 @@ func newDataKey() []byte {
 	return key
 }
 
-// Compressors are shared, because each takes some hundred kilobytes: a recorder needs one only while it stores a chunk.
+// Compressors are shared, because each takes some hundred kilobytes: a recorder needs one only while it compresses a
+// block.
 var compressors = sync.Pool{New: func() any {
 	w, _ := flate.NewWriter(nil, flate.BestSpeed) // the level is valid
 	return w
 }}
 
-// additionalData binds a sealed chunk to its place: it can't be moved to another organization, recording or position.
-func additionalData(tid tenant.ID, id string, seq int) []byte {
-	return []byte("procy recording\x00" + string(tid) + "\x00" + id + "\x00" + strconv.Itoa(seq))
-}
-
-// seal compresses and encrypts a chunk's events.
-func seal(key []byte, tid tenant.ID, id string, seq int, plain []byte) ([]byte, error) {
+// appendBlock compresses events and appends them to blocks, with their length.
+func appendBlock(blocks, events []byte) ([]byte, error) {
 	var compressed bytes.Buffer
-	compressed.Grow(len(plain)/4 + 64)
+	compressed.Grow(len(events)/4 + 64)
 	w := compressors.Get().(*flate.Writer)
 	w.Reset(&compressed)
-	_, err := w.Write(plain)
+	_, err := w.Write(events)
 	if err == nil {
 		err = w.Close()
 	}
@@ -134,16 +144,28 @@ func seal(key []byte, tid tenant.ID, id string, seq int, plain []byte) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	blocks = binary.AppendUvarint(blocks, unsigned(compressed.Len()))
+	return append(blocks, compressed.Bytes()...), nil
+}
+
+// additionalData binds a sealed chunk to its place: it can't be moved to another organization, recording or position.
+func additionalData(tid tenant.ID, id string, seq int) []byte {
+	return []byte("procy recording\x00" + string(tid) + "\x00" + id + "\x00" + strconv.Itoa(seq))
+}
+
+// seal encrypts a chunk's blocks (see appendBlock).
+func seal(key []byte, tid tenant.ID, id string, seq int, blocks []byte) ([]byte, error) {
 	aead, err := newAEAD(key)
 	if err != nil {
 		return nil, err
 	}
 	nonce := make([]byte, aead.NonceSize())
 	_, _ = rand.Read(nonce)
-	return aead.Seal(nonce, nonce, compressed.Bytes(), additionalData(tid, id, seq)), nil
+	return aead.Seal(nonce, nonce, blocks, additionalData(tid, id, seq)), nil
 }
 
-// open reverses seal. A chunk that was changed, moved or sealed with another key is refused.
+// open reverses seal and appendBlock: it returns a chunk's events. A chunk that was changed, moved or sealed with
+// another key is refused, and so is one that holds more than a chunk may.
 func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte, error) {
 	aead, err := newAEAD(key)
 	if err != nil {
@@ -153,18 +175,28 @@ func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte,
 		return nil, errBadChunk
 	}
 	nonce, data := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	compressed, err := aead.Open(nil, nonce, data, additionalData(tid, id, seq))
+	blocks, err := aead.Open(nil, nonce, data, additionalData(tid, id, seq))
 	if err != nil {
 		return nil, errBadChunk
 	}
-	r := flate.NewReader(bytes.NewReader(compressed))
-	defer r.Close()
-	// A chunk holds at most ChunkBytes and one event; anything longer isn't one of ours.
-	plain, err := io.ReadAll(io.LimitReader(r, ChunkBytes+maxEvent+1))
-	if err != nil || len(plain) > ChunkBytes+maxEvent {
-		return nil, errBadChunk
+	var events []byte
+	for len(blocks) > 0 {
+		n, k := binary.Uvarint(blocks)
+		if k <= 0 || n > uint64(len(blocks)-k) {
+			return nil, errBadChunk
+		}
+		block := blocks[k : k+int(n)] //nolint:gosec // n is at most len(blocks)
+		blocks = blocks[k+int(n):]    //nolint:gosec // as above
+		r := flate.NewReader(bytes.NewReader(block))
+		// A block holds at most BlockBytes and one event; anything longer isn't one of ours.
+		plain, err := io.ReadAll(io.LimitReader(r, BlockBytes+maxEvent+1))
+		_ = r.Close()
+		if err != nil || len(plain) > BlockBytes+maxEvent || len(events)+len(plain) > MaxChunkOutput+BlockBytes+maxEvent {
+			return nil, errBadChunk
+		}
+		events = append(events, plain...)
 	}
-	return plain, nil
+	return events, nil
 }
 
 var errBadChunk = errors.New("recordings: a chunk can't be decrypted: it was changed, or belongs elsewhere")

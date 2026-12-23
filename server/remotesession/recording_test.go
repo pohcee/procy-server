@@ -256,3 +256,48 @@ func TestStoppingServerClosesRecordings(t *testing.T) {
 		assert.Equal(t, []string{ReasonServerStopping}, closed)
 	})
 }
+
+func TestResizeFloodMakesFewSizes(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		rec := recordWith(s, RecordOn)
+		p, _ := s.open()
+		for i := range 2000 {
+			p.send(map[string]any{"type": "resize", "cols": 50 + i%100, "rows": 20})
+		}
+		p.send(map[string]any{"type": "resize", "cols": 132, "rows": 43})
+		time.Sleep(time.Second)
+		p.typed("exit 0\r")
+		p.expectExit(ReasonExited)
+		time.Sleep(time.Second)
+		_, sizes, _ := rec.got()
+		assert.Less(t, len(sizes), 50, "at most one size per resizeGap")
+		assert.Equal(t, size{132, 43}, sizes[len(sizes)-1], "the last one counts")
+	})
+}
+
+func TestEndUnrecordedTerminals(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		p, _ := s.open() // not recorded
+		terminals := s.m.Terminals(testOwner.Tenant)
+		require.Len(t, terminals, 1)
+		assert.False(t, terminals[0].Recorded)
+		assert.Empty(t, s.m.Terminals("other"))
+		assert.Zero(t, s.m.EndUnrecorded(testOwner.Tenant, terminals[0].StartedAt), "only those that started before")
+		assert.Zero(t, s.m.EndUnrecorded("other", time.Now().Add(time.Hour)), "only the organization's")
+		assert.Equal(t, 1, s.m.EndUnrecorded(testOwner.Tenant, time.Now().Add(time.Second)))
+		p.expectExit(ReasonRecordingRequired)
+	})
+}
+
+func TestRecordedTerminalIsntEndedAsUnrecorded(t *testing.T) {
+	run(t, Options{}, func(s *setup) {
+		recordWith(s, RecordRequired)
+		p, _ := s.open()
+		terminals := s.m.Terminals(testOwner.Tenant)
+		require.Len(t, terminals, 1)
+		assert.True(t, terminals[0].Recorded)
+		assert.Zero(t, s.m.EndUnrecorded(testOwner.Tenant, time.Now().Add(time.Second)))
+		p.typed("exit 0\r")
+		p.expectExit(ReasonExited)
+	})
+}

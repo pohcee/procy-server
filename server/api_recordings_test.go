@@ -20,12 +20,15 @@ import (
 	"github.com/pohcee/procy-server/share/query"
 )
 
-// newRecordingAPI is a terminal API with a user "viewer" who may replay recordings.
+// newRecordingAPI is a terminal API with a user "viewer" who may replay recordings of the devices they can access
+// (c1 to c3, through the group commands), and "blind", who may replay recordings but access no device.
 func newRecordingAPI(t *testing.T, change ...func(*chconfig.Config)) *terminalAPI {
 	a := newTerminalAPI(t, change...)
 	a.users.mu.Lock()
-	a.users.groups["viewer"] = []string{"viewer"}
+	a.users.groups["viewer"] = []string{"viewer", "commands"}
 	a.users.permissions["viewer"] = []string{users.PermissionRecordings}
+	a.users.groups["blind"] = []string{"blind"}
+	a.users.permissions["blind"] = []string{users.PermissionRecordings}
 	a.users.mu.Unlock()
 	return a
 }
@@ -101,12 +104,26 @@ func TestRecordedTerminal(t *testing.T) {
 		return len(list) == 1 && list[0].State == recordings.StateComplete
 	}, 10*time.Second, 20*time.Millisecond)
 	r := list[0]
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "blind", http.MethodGet, "/recordings", nil), &list))
+	assert.Empty(t, list, "only of devices one can access")
+	for _, path := range []string{"", "/events", "/index"} {
+		code, _ = a.do("blind", http.MethodGet, "/recordings/"+r.ID+path, nil)
+		assert.Equal(t, http.StatusNotFound, code, path)
+	}
 	assert.Equal(t, "tunnels", r.Username)
 	assert.Equal(t, "deploy", r.Login)
 	assert.Equal(t, "name of c1", r.ClientName)
 	assert.Equal(t, ready["session_id"], r.SessionID)
 	assert.True(t, r.Required)
 	assert.Equal(t, "exited", r.EndReason)
+	var one recordings.Recording
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings/"+r.ID, nil), &one))
+	assert.Equal(t, recordings.IntegrityVerified, one.Integrity)
+	var index struct {
+		Chunks []recordings.ChunkTime `json:"chunks"`
+	}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings/"+r.ID+"/index", nil), &index))
+	assert.Len(t, index.Chunks, one.Chunks)
 	code, body := a.do("viewer", http.MethodGet, "/recordings?since=yesterday", nil)
 	assert.Equal(t, http.StatusBadRequest, code, body)
 
@@ -190,8 +207,94 @@ func TestTerminalWithoutRecordingIsUnchanged(t *testing.T) {
 
 func TestRecordingsDisabled(t *testing.T) {
 	a := newRecordingAPI(t, func(c *chconfig.Config) { c.Recordings.Disabled = true })
-	code, _ := a.do("root", http.MethodGet, "/recordings/settings", nil)
-	assert.Equal(t, http.StatusNotFound, code)
-	assert.Empty(t, a.plan("tunnels", remotesession.Open{}).Record)
 	assert.False(t, a.al.statusCapabilities().SessionRecording)
+	var st recordingSettings
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+	assert.False(t, st.ServerRecords)
+	assert.Empty(t, a.plan("tunnels", remotesession.Open{}).Record, "off: as before")
+
+	// an organization that requires recording gets no terminal from a server that doesn't record
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "required", "retention_days": 30})
+	_, err := a.prepare("tunnels", remotesession.Open{})
+	requireCode(t, remotesession.CodeRecordingUnavailable, err)
+	assert.Contains(t, err.Error(), "doesn't record")
+}
+
+func TestRecordingSettingChanges(t *testing.T) {
+	a := newRecordingAPI(t, func(c *chconfig.Config) { c.Recordings.MinRetentionDays = 30 })
+	code, _ := a.do("root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "on", "retention_days": 7})
+	assert.Equal(t, http.StatusBadRequest, code, "under the server's minimum")
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "on", "retention_days": 90})
+
+	code, body := a.do("root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "on", "retention_days": 30})
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Contains(t, body, "confirmation_required")
+	var st recordingSettings
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings",
+		map[string]any{"mode": "on", "retention_days": 30, "confirm": true}), &st))
+	assert.Equal(t, 30, st.RetentionDays)
+	assert.Equal(t, 90, st.EffectiveRetentionDays, "kept as before for 7 days")
+	require.NotNil(t, st.RetentionShortenedUntil)
+	assert.Equal(t, 30, st.MinRetentionDays)
+	assert.Equal(t, "unlocked", st.Vault)
+
+	code, body = a.do("root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "off", "retention_days": 30})
+	assert.Equal(t, http.StatusConflict, code, "turning recording off")
+	assert.Contains(t, body, "confirmation_required")
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "off", "retention_days": 30, "confirm": true})
+
+	entries := a.recordingAudit()
+	require.Len(t, entries, 3)
+	assert.Contains(t, entries[1].Response, `"retention_shortened":true`)
+	assert.Contains(t, entries[2].Response, `"recording_turned_off":true`)
+
+	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/vault-admin/sesame", nil)
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+	assert.Equal(t, "locked", st.Vault)
+}
+
+// An organization that saved its Administrators group before the permission recordings existed: its administrators
+// replay all the same.
+func TestAdministratorsReplayWithAnOlderGroup(t *testing.T) {
+	a := newRecordingAPI(t)
+	a.users.mu.Lock()
+	a.users.saved = map[string][]string{users.Administrators: {users.PermissionTunnels, users.PermissionVault}}
+	a.users.mu.Unlock()
+	a.ok(http.StatusOK, "root", http.MethodGet, "/recordings", nil)
+	code, _ := a.do("tunnels", http.MethodGet, "/recordings", nil)
+	assert.Equal(t, http.StatusForbidden, code)
+}
+
+func TestEndUnrecordedTerminals(t *testing.T) {
+	a := newRecordingAPI(t)
+	target := newSSHTarget(t, map[string]string{"deploy": "s3cret-pw"})
+	a.device.addr = target.addr
+	a.create("vault", "c1", password("deploy", "s3cret-pw"))
+	p, _ := a.dial("tunnels", "")
+	p.send(openC1())
+	p.next("", "ready")
+	p.next("ready> ")
+
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings", map[string]any{"mode": "required", "retention_days": 90})
+	var open struct {
+		Count    int                  `json:"count"`
+		Sessions []unrecordedTerminal `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/unrecorded", nil), &open))
+	assert.Equal(t, 1, open.Count)
+	require.Len(t, open.Sessions, 1)
+	assert.Equal(t, "tunnels", open.Sessions[0].Username)
+	assert.Equal(t, "name of c1", open.Sessions[0].ClientName)
+	code, _ := a.do("tunnels", http.MethodGet, "/recordings/unrecorded", nil)
+	assert.Equal(t, http.StatusForbidden, code, "administrators only")
+
+	var ended struct {
+		Ended int `json:"ended"`
+	}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPost, "/recordings/unrecorded/end", nil), &ended))
+	assert.Equal(t, 1, ended.Ended)
+	exit := p.next("", "exit")
+	assert.Equal(t, remotesession.ReasonRecordingRequired, exit["reason"])
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/unrecorded", nil), &open))
+	assert.Zero(t, open.Count)
 }

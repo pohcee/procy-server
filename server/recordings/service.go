@@ -20,14 +20,20 @@ import (
 const (
 	DefaultMaxSessionBytes      = 50 << 20
 	DefaultMaxOrganizationBytes = 1 << 30
+	DefaultMaxSessionOutput     = 1 << 30
 	DefaultMaxRetentionDays     = 3650
 	DefaultRetentionDays        = 90
 	// SweepEvery is how often the sweeper looks for interrupted and expired recordings.
 	SweepEvery = time.Hour
 )
 
-// pageChunks is how many chunks one page of events holds at most: about a megabyte of output.
-const pageChunks = 16
+// A page of events holds at least one chunk, and more while it holds at most pageOutput of output and pageEvents
+// events.
+const (
+	pageChunks = 16
+	pageOutput = MaxChunkOutput
+	pageEvents = 20000
+)
 
 // Vault is what the service needs of the vault (*vault.Manager). Both fail when it is locked or not set up.
 type Vault interface {
@@ -41,8 +47,12 @@ type Options struct {
 	Limits               Limits
 	MaxRetentionDays     int
 	DefaultRetentionDays int
-	Log                  *logger.Logger
-	Now                  func() time.Time
+	// MinRetentionDays is the shortest retention an organization may choose; zero: one day.
+	MinRetentionDays int
+	// Disabled: this server records nothing. Organizations that require recording get no terminals here.
+	Disabled bool
+	Log      *logger.Logger
+	Now      func() time.Time
 	// Expired is told how many recordings of the organization of ctx the sweeper deleted; nil: nobody.
 	Expired func(ctx context.Context, n int)
 }
@@ -63,13 +73,17 @@ func NewService(store Store, v Vault, o Options) *Service {
 	if o.Limits.Organization <= 0 {
 		o.Limits.Organization = DefaultMaxOrganizationBytes
 	}
+	if o.Limits.SessionOutput <= 0 {
+		o.Limits.SessionOutput = DefaultMaxSessionOutput
+	}
 	if o.MaxRetentionDays <= 0 {
 		o.MaxRetentionDays = DefaultMaxRetentionDays
 	}
 	if o.DefaultRetentionDays <= 0 {
 		o.DefaultRetentionDays = DefaultRetentionDays
 	}
-	o.DefaultRetentionDays = min(o.DefaultRetentionDays, o.MaxRetentionDays)
+	o.MinRetentionDays = min(max(o.MinRetentionDays, 1), o.MaxRetentionDays)
+	o.DefaultRetentionDays = min(max(o.DefaultRetentionDays, o.MinRetentionDays), o.MaxRetentionDays)
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -88,6 +102,15 @@ func (s *Service) Limits() Limits { return s.o.Limits }
 // MaxRetentionDays is the longest retention an organization may choose.
 func (s *Service) MaxRetentionDays() int { return s.o.MaxRetentionDays }
 
+// MinRetentionDays is the shortest retention an organization may choose.
+func (s *Service) MinRetentionDays() int { return s.o.MinRetentionDays }
+
+// Disabled is true if this server records nothing.
+func (s *Service) Disabled() bool { return s.o.Disabled }
+
+// Now is the service's clock.
+func (s *Service) Now() time.Time { return s.o.Now() }
+
 // Setting returns the organization's setting, or the default one: off.
 func (s *Service) Setting(ctx context.Context) (Setting, error) {
 	st, found, err := s.store.Setting(ctx)
@@ -97,28 +120,89 @@ func (s *Service) Setting(ctx context.Context) (Setting, error) {
 	if !found {
 		return Setting{Mode: Off, RetentionDays: s.o.DefaultRetentionDays}, nil
 	}
-	st.RetentionDays = min(st.RetentionDays, s.o.MaxRetentionDays) // the server's maximum may have been lowered
+	// the server's limits may have changed
+	st.RetentionDays = min(max(st.RetentionDays, s.o.MinRetentionDays), s.o.MaxRetentionDays)
+	st.PreviousRetentionDays = min(st.PreviousRetentionDays, s.o.MaxRetentionDays)
 	return st, nil
+}
+
+// ErrConfirmationRequired is returned for a change of the setting that turns recording off or shortens the
+// retention, unless it is confirmed.
+var ErrConfirmationRequired = errors2.APIError{
+	ErrCode:    "confirmation_required",
+	HTTPStatus: http.StatusConflict,
+	Message: "this change turns recording off or shortens how long recordings are kept: confirm it " +
+		"(a shortened retention deletes nothing for 7 days)",
+}
+
+// Change says what a new setting changed.
+type Change struct {
+	TurnedOff bool `json:"turned_off,omitempty"`
+	// Shortened: recordings are kept less long. Nothing that the retention before kept is deleted until DeletesFrom.
+	Shortened   bool      `json:"retention_shortened,omitempty"`
+	DeletesFrom time.Time `json:"deletes_from,omitempty"`
 }
 
 func badRequest(format string, args ...any) error {
 	return errors2.APIError{Message: fmt.Sprintf(format, args...), HTTPStatus: http.StatusBadRequest}
 }
 
-// PutSetting changes the organization's setting.
-func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int, by string) (Setting, error) {
+// PutSetting changes the organization's setting. A change that turns recording off or shortens the retention must
+// be confirmed; a shortened retention deletes nothing that the one before kept for ShorteningGrace.
+func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int, by string, confirmed bool) (Setting, Change, error) {
 	m, err := ParseMode(mode)
 	if err != nil {
-		return Setting{}, badRequest("%v", err)
+		return Setting{}, Change{}, badRequest("%v", err)
 	}
-	if retentionDays < 1 || retentionDays > s.o.MaxRetentionDays {
-		return Setting{}, badRequest("retention_days must be from 1 to %d", s.o.MaxRetentionDays)
+	if retentionDays < s.o.MinRetentionDays || retentionDays > s.o.MaxRetentionDays {
+		return Setting{}, Change{}, badRequest("retention_days must be from %d to %d", s.o.MinRetentionDays, s.o.MaxRetentionDays)
 	}
-	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: s.o.Now().UTC().Truncate(time.Millisecond), UpdatedBy: by}
+	_, chosen, err := s.store.Setting(ctx)
+	if err != nil {
+		return Setting{}, Change{}, err
+	}
+	before, err := s.Setting(ctx)
+	if err != nil {
+		return Setting{}, Change{}, err
+	}
+	now := s.o.Now().UTC().Truncate(time.Millisecond)
+	kept, _ := before.EffectiveRetentionDays(now)
+	// the first choice of an organization, which has never recorded, changes nothing that exists
+	change := Change{TurnedOff: before.Mode != Off && m == Off, Shortened: chosen && retentionDays < before.RetentionDays}
+	if (change.TurnedOff || change.Shortened) && !confirmed {
+		return Setting{}, Change{}, ErrConfirmationRequired
+	}
+	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: now, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore}
+	switch {
+	case change.Shortened:
+		st.PreviousRetentionDays, st.RetentionChangedAt = kept, now
+		change.DeletesFrom = now.Add(ShorteningGrace)
+	case retentionDays < kept: // longer than the setting, shorter than the grace of an earlier shortening keeps
+		st.PreviousRetentionDays, st.RetentionChangedAt = kept, before.RetentionChangedAt
+	}
 	if err := s.store.PutSetting(ctx, st); err != nil {
-		return Setting{}, err
+		return Setting{}, Change{}, err
 	}
-	return st, nil
+	return st, change, nil
+}
+
+// EndUnrecorded marks the organization's terminals that aren't recorded and are open now to be ended, on every
+// server (see Setting.EndUnrecordedBefore). It returns the time it set.
+func (s *Service) EndUnrecorded(ctx context.Context) (time.Time, error) {
+	_, chosen, err := s.store.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	st, err := s.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !chosen || st.Mode != Required {
+		return time.Time{}, errors2.APIError{HTTPStatus: http.StatusConflict,
+			Message: "the organization doesn't require recording: no terminal is ended for not being recorded"}
+	}
+	st.EndUnrecordedBefore = s.o.Now().UTC().Truncate(time.Millisecond)
+	return st.EndUnrecordedBefore, s.store.PutSetting(ctx, st)
 }
 
 // Unavailable is returned when a session that must be recorded can't be. Message is for the person.
@@ -134,6 +218,11 @@ func errVaultLocked() *Unavailable {
 func errFull() *Unavailable {
 	return &Unavailable{"This organization records terminal sessions, and its recordings have used all the storage " +
 		"they may. An administrator must delete recordings or shorten how long they are kept."}
+}
+
+func errDisabled() *Unavailable {
+	return &Unavailable{"This organization records terminal sessions, and this server doesn't record them. " +
+		"Ask the server's administrator."}
 }
 
 func errCannotRecord() *Unavailable {
@@ -157,6 +246,9 @@ func (s *Service) Check(ctx context.Context) (Mode, error) {
 }
 
 func (s *Service) canStart(ctx context.Context) error {
+	if s.o.Disabled {
+		return errDisabled()
+	}
 	if s.vault.IsLocked(ctx) {
 		return errVaultLocked()
 	}
@@ -165,7 +257,7 @@ func (s *Service) canStart(ctx context.Context) error {
 		s.log.Errorf("reading what recordings use: %v", err)
 		return errCannotRecord()
 	}
-	if used+maxSealed > s.o.Limits.Organization { // not even one more chunk would fit
+	if used+maxSealed+ChunkOverhead > s.o.Limits.Organization { // not even one more chunk would fit
 		return errFull()
 	}
 	return nil
@@ -214,7 +306,7 @@ func (s *Service) Start(ctx context.Context, st Start) (*Recorder, error) {
 		return nil, err
 	}
 	r := &Recorder{
-		s: s, ctx: tenant.WithID(context.Background(), tid), tid: tid, rec: rec, key: key, start: now, stored: now,
+		s: s, ctx: tenant.WithID(context.Background(), tid), tid: tid, rec: rec, key: key, start: now, stored: now, lastResize: -1,
 		stop: make(chan struct{}), loopDone: make(chan struct{}), failed: make(chan struct{}),
 	}
 	if st.Cols > 0 && st.Rows > 0 {
@@ -232,6 +324,47 @@ func newID() string {
 
 // Get returns a recording.
 func (s *Service) Get(ctx context.Context, id string) (Recording, error) { return s.store.Get(ctx, id) }
+
+// Verify returns a recording with its Integrity: whether it matches its seal. It needs the vault.
+func (s *Service) Verify(ctx context.Context, id string) (Recording, error) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return Recording{}, err
+	}
+	rec, err := s.store.Get(ctx, id)
+	if err != nil {
+		return Recording{}, err
+	}
+	if rec.Seal == nil {
+		rec.Integrity = IntegrityUnsealed
+		return rec, nil
+	}
+	if s.vault.IsLocked(ctx) {
+		return Recording{}, ErrVaultLocked
+	}
+	key, err := s.vault.Decrypt(ctx, rec.DataKey)
+	if err != nil {
+		rec.Integrity = IntegrityChanged // the key itself was changed, or belongs elsewhere
+		return rec, nil
+	}
+	tags, err := s.store.Tags(ctx, id)
+	if err != nil {
+		return Recording{}, err
+	}
+	rec.Integrity = IntegrityChanged
+	if verifyRecording(key, tid, rec, tags) {
+		rec.Integrity = IntegrityVerified
+	}
+	return rec, nil
+}
+
+// Times returns where each chunk of a recording starts, for seeking.
+func (s *Service) Times(ctx context.Context, id string) ([]ChunkTime, error) {
+	if _, err := s.store.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.store.Times(ctx, id)
+}
 
 // List returns recordings, newest first, and how many fit f.
 func (s *Service) List(ctx context.Context, f Filter) ([]Recording, int, error) {
@@ -307,8 +440,11 @@ func (s *Service) Events(ctx context.Context, id string, from int) (Page, error)
 	if err != nil {
 		return Page{}, err
 	}
-	next := from
+	next, output := from, 0
 	for _, c := range chunks {
+		if next > from && (output+c.OutputBytes > pageOutput || len(page.Events) >= pageEvents-MaxChunkEvents) {
+			break
+		}
 		if c.Seq != next {
 			return Page{}, fmt.Errorf("recording %s: chunk %d is missing", id, next)
 		}
@@ -321,6 +457,7 @@ func (s *Service) Events(ctx context.Context, id string, from int) (Page, error)
 			return Page{}, fmt.Errorf("recording %s, chunk %d: %w", id, c.Seq, err)
 		}
 		page.Events = append(page.Events, events...)
+		output += c.OutputBytes
 		next++
 	}
 	page.Next = &next
@@ -339,7 +476,7 @@ func (s *Service) Sweep(ctx context.Context) (deleted int, err error) {
 	var errs []error
 	for _, tid := range tenants {
 		tctx := tenant.WithID(ctx, tid)
-		if _, err := s.store.Interrupt(tctx, now.Add(-StaleAfter)); err != nil {
+		if _, err := s.store.Interrupt(tctx, StaleAfter); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 			continue
 		}
@@ -348,7 +485,8 @@ func (s *Service) Sweep(ctx context.Context) (deleted int, err error) {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 			continue
 		}
-		n, err := s.store.Expire(tctx, now.Add(-time.Duration(st.RetentionDays)*24*time.Hour))
+		days, _ := st.EffectiveRetentionDays(now)
+		n, err := s.store.Expire(tctx, now.Add(-time.Duration(days)*24*time.Hour))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 			continue

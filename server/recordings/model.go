@@ -62,6 +62,25 @@ type Setting struct {
 	RetentionDays int       `json:"retention_days" db:"retention_days"`
 	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
 	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
+	// After a shortening of the retention, recordings are kept PreviousRetentionDays until RetentionChangedAt plus
+	// ShorteningGrace. Zero values: no shortening.
+	PreviousRetentionDays int       `json:"-" db:"previous_retention_days"`
+	RetentionChangedAt    time.Time `json:"-" db:"retention_changed_at"`
+	// EndUnrecordedBefore: terminals that aren't recorded and started before then are ended. Zero: none.
+	EndUnrecordedBefore time.Time `json:"-" db:"end_unrecorded_before"`
+}
+
+// ShorteningGrace is how long a shortened retention deletes nothing that the retention before kept.
+const ShorteningGrace = 7 * 24 * time.Hour
+
+// EffectiveRetentionDays is how many days recordings are kept at now, and until when that holds if it is more than
+// RetentionDays (zero otherwise).
+func (s Setting) EffectiveRetentionDays(now time.Time) (int, time.Time) {
+	until := s.RetentionChangedAt.Add(ShorteningGrace)
+	if s.PreviousRetentionDays > s.RetentionDays && !s.RetentionChangedAt.IsZero() && now.Before(until) {
+		return s.PreviousRetentionDays, until
+	}
+	return s.RetentionDays, time.Time{}
 }
 
 // Recording is one recorded terminal session. DataKey is its own key, encrypted with the vault key.
@@ -88,7 +107,21 @@ type Recording struct {
 	Chunks      int        `json:"chunks" db:"chunks"`
 	DurationMs  int64      `json:"duration_ms" db:"duration_ms"`
 	DataKey     string     `json:"-" db:"data_key"`
+	// Seal is set when the recording ended: what it was, sealed with its key (see seal.go).
+	Seal []byte `json:"-" db:"seal"`
+	// Integrity is set by Service.Get: IntegrityVerified, IntegrityChanged or IntegrityUnsealed.
+	Integrity string `json:"integrity,omitempty" db:"-"`
 }
+
+// Integrity of a recording (Recording.Integrity).
+const (
+	// IntegrityVerified: the seal matches the recording and its chunks.
+	IntegrityVerified = "verified"
+	// IntegrityChanged: the recording is incomplete, or was changed since it was sealed.
+	IntegrityChanged = "changed"
+	// IntegrityUnsealed: the recording has no seal: it is still being recorded, or its server stopped first.
+	IntegrityUnsealed = "unsealed"
+)
 
 // Chunk is a stored part of a recording: Data is sealed (see seal).
 type Chunk struct {
@@ -98,20 +131,39 @@ type Chunk struct {
 	Data        []byte `db:"data"`
 }
 
-// Limits are on stored bytes. Zero means no limit.
+// ChunkOverhead is what each chunk counts toward the limits in addition to its data: the cost of a row.
+const ChunkOverhead = 512
+
+// Limits are on stored bytes (each chunk's data plus ChunkOverhead), and on the output of one session. Zero means no
+// limit.
 type Limits struct {
-	Session      int64
-	Organization int64
+	Session       int64
+	Organization  int64
+	SessionOutput int64
+}
+
+// ChunkTag is the authentication tag of a stored chunk (the last bytes of its data).
+type ChunkTag struct {
+	Seq int    `db:"seq"`
+	Tag []byte `db:"tag"`
+}
+
+// ChunkTime is where a chunk starts.
+type ChunkTime struct {
+	Seq  int   `json:"seq" db:"seq"`
+	AtMs int64 `json:"t" db:"at_ms"`
 }
 
 // Filter selects recordings. Zero fields don't filter. Limit is at most MaxListLimit.
 type Filter struct {
-	ClientID string
-	Username string
-	Since    time.Time
-	Until    time.Time
-	Limit    int
-	Offset   int
+	// ClientIDs, if not nil, are the only devices whose recordings are selected (none if empty).
+	ClientIDs []string
+	ClientID  string
+	Username  string
+	Since     time.Time
+	Until     time.Time
+	Limit     int
+	Offset    int
 }
 
 // MaxListLimit is the most recordings that one List returns.
@@ -140,27 +192,33 @@ type Store interface {
 	// Create stores a new recording.
 	Create(ctx context.Context, r Recording) error
 	// Append stores the next chunk of a recording that is being recorded (or interrupted, which it is again then), adds
-	// it to its totals and sets its seen_at. It returns ErrSessionFull or ErrOrganizationFull, and stores nothing, if
-	// the chunk would exceed limits; ErrEnded if the recording is over or gone.
-	Append(ctx context.Context, id string, c Chunk, limits Limits, now time.Time) error
-	// Touch sets seen_at of a recording that is being recorded.
-	Touch(ctx context.Context, id string, now time.Time) error
-	// Finish ends a recording that is being recorded or interrupted.
-	Finish(ctx context.Context, id, state, reason string, endedAt time.Time, durationMs int64) error
+	// it to its totals and to the organization's usage, and sets its seen_at by the database's clock. It returns
+	// ErrSessionFull or ErrOrganizationFull, and stores nothing, if the chunk (its data plus ChunkOverhead) would exceed
+	// the limits on stored bytes; ErrEnded if the recording is over or gone.
+	Append(ctx context.Context, id string, c Chunk, limits Limits) error
+	// Touch sets seen_at of a recording that is being recorded, by the database's clock.
+	Touch(ctx context.Context, id string) error
+	// Finish ends a recording that is being recorded or interrupted, with its seal.
+	Finish(ctx context.Context, id, state, reason string, endedAt time.Time, durationMs int64, seal []byte) error
 	// Get returns ErrNotFound for a recording that doesn't exist in the tenant.
 	Get(ctx context.Context, id string) (Recording, error)
 	// List returns recordings newest first, and how many fit the filter.
 	List(ctx context.Context, f Filter) ([]Recording, int, error)
 	// Chunks returns the chunks from seq from on, in order, at most limit of them.
 	Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error)
+	// Tags returns the last TagBytes of every chunk's data, in order.
+	Tags(ctx context.Context, id string) ([]ChunkTag, error)
+	// Times returns where every chunk starts, in order.
+	Times(ctx context.Context, id string) ([]ChunkTime, error)
 	// Delete deletes a recording that has ended, with its chunks. It returns ErrNotFound or ErrInProgress.
 	Delete(ctx context.Context, id string) error
-	// Used is the stored bytes of all recordings of the organization.
+	// Used is the stored bytes of all recordings of the organization (with ChunkOverhead per chunk).
 	Used(ctx context.Context) (int64, error)
 	// Expire deletes the recordings that ended before then, and returns how many.
 	Expire(ctx context.Context, before time.Time) (int, error)
-	// Interrupt marks the recordings being recorded whose seen_at is before then as interrupted, ended at their seen_at.
-	Interrupt(ctx context.Context, before time.Time) (int, error)
+	// Interrupt marks the recordings being recorded whose seen_at is more than staleAfter ago by the database's clock
+	// as interrupted, ended at their seen_at.
+	Interrupt(ctx context.Context, staleAfter time.Duration) (int, error)
 	// Tenants returns the organizations that may have recordings or settings.
 	Tenants(ctx context.Context) ([]tenant.ID, error)
 }

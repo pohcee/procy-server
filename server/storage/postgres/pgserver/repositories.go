@@ -59,9 +59,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		SSHKeys:        remoteaccess.NewSSHKeys(db),
 		Drives:         remoteaccess.NewDrives(db),
 	}
-	if !cfg.Recordings.Disabled {
-		r.Recordings = pgrecordings.New(db)
-	}
+	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {
 		r.Doors = pgdoors.NewStore(db, cfg.Doors.MaxPerClient)
 	}

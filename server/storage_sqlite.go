@@ -125,9 +125,8 @@ func sqliteDatabases(config *chconfig.Config) ([]sqliteFile, error) {
 	if config.Server.TunnelActivity {
 		files = append(files, set.tunnelActivity)
 	}
-	if !config.Recordings.Disabled {
-		files = append(files, set.recordings)
-	}
+	// also when recording is disabled here: an organization that requires it gets no terminals then
+	files = append(files, set.recordings)
 	vaultExists, err := fileExists(set.vault.path)
 	if err != nil {
 		return nil, err
@@ -488,9 +487,10 @@ func openSQLitePublicPorts(ctx context.Context, config *chconfig.Config, db *sql
 	return store.Init(ctx, tenant.Default, mode)
 }
 
-// openRecordings opens recordings.db (f) with open into r's recordings, unless they are disabled or r has a store.
+// openRecordings opens recordings.db (f) with open into r's recordings, unless r has a store. Also when recording is
+// disabled: the settings say which organizations require recording, and so get no terminals here.
 func (s *sqliteStorage) openRecordings(config *chconfig.Config, f sqliteFile, r *Repositories, open func(sqliteFile) (*sqlx.DB, error)) error {
-	if r.Recordings != nil || config.Recordings.Disabled {
+	if r.Recordings != nil {
 		return nil
 	}
 	db, err := open(f)

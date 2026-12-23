@@ -6,7 +6,18 @@ CREATE TABLE recording_settings (
     mode           TEXT    NOT NULL CHECK (mode IN ('off', 'on', 'required')),
     retention_days INTEGER NOT NULL CHECK (retention_days > 0),
     updated_at     INTEGER NOT NULL,
-    updated_by     TEXT    NOT NULL DEFAULT ''
+    updated_by     TEXT    NOT NULL DEFAULT '',
+    -- after a shortening: recordings are kept as long as before (previous_retention_days) for 7 days from then
+    previous_retention_days INTEGER NOT NULL DEFAULT 0,
+    retention_changed_at    INTEGER NOT NULL DEFAULT 0,
+    -- terminals that aren't recorded and started before then are ended, on every server
+    end_unrecorded_before   INTEGER NOT NULL DEFAULT 0
+);
+
+-- What the recordings of an organization store, counted as each chunk is added and each recording deleted.
+CREATE TABLE recording_usage (
+    tenant_id    TEXT    NOT NULL PRIMARY KEY,
+    stored_bytes INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE session_recordings (
@@ -33,6 +44,7 @@ CREATE TABLE session_recordings (
     chunks       INTEGER NOT NULL DEFAULT 0,
     duration_ms  INTEGER NOT NULL DEFAULT 0,
     data_key     TEXT    NOT NULL CHECK (data_key <> ''),
+    seal         BLOB    NULL, -- of a finished recording: what it was, sealed with data_key
     PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX session_recordings_started ON session_recordings (tenant_id, started_at DESC);

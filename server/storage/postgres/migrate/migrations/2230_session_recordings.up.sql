@@ -10,9 +10,22 @@ CREATE TABLE recording_settings (
     mode           text        NOT NULL CHECK (mode IN ('off', 'on', 'required')),
     retention_days integer     NOT NULL CHECK (retention_days > 0),
     updated_at     timestamptz NOT NULL DEFAULT now(),
-    updated_by     text        NOT NULL DEFAULT '' CHECK (length(updated_by) <= 255)
+    updated_by     text        NOT NULL DEFAULT '' CHECK (length(updated_by) <= 255),
+    -- after a shortening: recordings are kept as long as before (previous_retention_days) for 7 days from then
+    previous_retention_days integer     NOT NULL DEFAULT 0,
+    retention_changed_at    timestamptz NULL,
+    -- terminals that aren't recorded and started before then are ended, on every node
+    end_unrecorded_before   timestamptz NULL
 );
 SELECT rport_enable_rls('recording_settings');
+
+-- What the recordings of an organization store, counted as each chunk is added and each recording deleted: one row
+-- per organization instead of a sum over its recordings.
+CREATE TABLE recording_usage (
+    tenant_id    text   PRIMARY KEY REFERENCES tenants (id) ON DELETE CASCADE,
+    stored_bytes bigint NOT NULL DEFAULT 0
+);
+SELECT rport_enable_rls('recording_usage');
 
 CREATE TABLE session_recordings (
     tenant_id    text        NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
@@ -38,6 +51,7 @@ CREATE TABLE session_recordings (
     chunks       integer     NOT NULL DEFAULT 0,
     duration_ms  bigint      NOT NULL DEFAULT 0,
     data_key     text        NOT NULL CHECK (data_key <> ''),
+    seal         bytea       NULL, -- of a finished recording: what it was, sealed with data_key
     PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX session_recordings_started ON session_recordings (tenant_id, started_at DESC);

@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -74,7 +75,7 @@ func (s *faultyStore) set(fail error, hang bool) {
 	s.fail, s.hang = fail, hang
 }
 
-func (s *faultyStore) Append(ctx context.Context, id string, c recordings.Chunk, l recordings.Limits, now time.Time) error {
+func (s *faultyStore) Append(ctx context.Context, id string, c recordings.Chunk, l recordings.Limits) error {
 	s.mu.Lock()
 	fail, hang := s.fail, s.hang
 	s.mu.Unlock()
@@ -85,11 +86,12 @@ func (s *faultyStore) Append(ctx context.Context, id string, c recordings.Chunk,
 	if fail != nil {
 		return fail
 	}
-	return s.Store.Append(ctx, id, c, l, now)
+	return s.Store.Append(ctx, id, c, l)
 }
 
 type env struct {
 	t     *testing.T
+	db    *sqlx.DB
 	path  string
 	store *faultyStore
 	vault *fakeVault
@@ -100,7 +102,7 @@ type env struct {
 func newEnv(t *testing.T, o recordings.Options) *env {
 	dir := t.TempDir()
 	db := openDBAt(t, filepath.Join(dir, "recordings.db"))
-	e := &env{t: t, path: filepath.Join(dir, "recordings.db"), store: &faultyStore{Store: recordings.NewSQLiteStore(db)},
+	e := &env{t: t, db: db, path: filepath.Join(dir, "recordings.db"), store: &faultyStore{Store: recordings.NewSQLiteStore(db)},
 		vault: &fakeVault{}, ctx: repotest.Ctx(repotest.TenantA)}
 	e.svc = recordings.NewService(e.store, e.vault, o)
 	return e
@@ -201,7 +203,7 @@ func TestLargeFastOutputIsKeptWhole(t *testing.T) {
 	rec, err := e.svc.Get(e.ctx, r.ID())
 	require.NoError(t, err)
 	assert.EqualValues(t, len(sent), rec.OutputBytes)
-	assert.Greater(t, rec.Chunks, len(sent)/recordings.ChunkBytes, "in chunks of at most ChunkBytes")
+	assert.Greater(t, rec.Chunks, 1, "in chunks")
 	got := output(e.replay(r.ID()))
 	assert.True(t, bytes.Equal(sent, got), "every byte, in order: %d of %d", len(got), len(sent))
 }
@@ -298,7 +300,7 @@ func TestInterruptedAndRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var expired []int
 		e := newEnv(t, recordings.Options{Expired: func(_ context.Context, n int) { expired = append(expired, n) }})
-		_, err := e.svc.PutSetting(e.ctx, "on", 2, "jason")
+		_, _, err := e.svc.PutSetting(e.ctx, "on", 2, "jason", false)
 		require.NoError(t, err)
 		lost := e.start(false)
 		require.NoError(t, lost.Output([]byte("before the crash")))
@@ -346,12 +348,15 @@ func TestLimits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, recordings.StateTruncated, rec.State)
 	assert.LessOrEqual(t, rec.StoredBytes, int64(2*recordings.ChunkBytes))
+	used, err := e.svc.Used(e.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, rec.StoredBytes, used)
 
 	r2 := e.start(false)
 	require.ErrorIs(t, r2.Output(noise), recordings.ErrOrganizationFull)
 	r2.Close("exited")
 
-	_, err = e.svc.PutSetting(e.ctx, "required", 30, "jason")
+	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "jason", false)
 	require.NoError(t, err)
 	_, err = e.svc.Check(e.ctx)
 	var unavailable *recordings.Unavailable
@@ -373,7 +378,7 @@ func TestCheck(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, recordings.Off, mode, "off by default")
 
-	_, err = e.svc.PutSetting(e.ctx, "on", 30, "jason")
+	_, _, err = e.svc.PutSetting(e.ctx, "on", 30, "jason", false)
 	require.NoError(t, err)
 	e.vault.lock(true)
 	mode, err = e.svc.Check(e.ctx)
@@ -384,7 +389,7 @@ func TestCheck(t *testing.T) {
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Message, "vault is locked")
 
-	_, err = e.svc.PutSetting(e.ctx, "required", 30, "jason")
+	_, _, err = e.svc.PutSetting(e.ctx, "required", 30, "jason", false)
 	require.NoError(t, err)
 	mode, err = e.svc.Check(e.ctx)
 	assert.Equal(t, recordings.Required, mode)
@@ -394,7 +399,7 @@ func TestCheck(t *testing.T) {
 		mode string
 		days int
 	}{{"always", 30}, {"on", 0}, {"on", recordings.DefaultMaxRetentionDays + 1}} {
-		_, err = e.svc.PutSetting(e.ctx, bad.mode, bad.days, "jason")
+		_, _, err = e.svc.PutSetting(e.ctx, bad.mode, bad.days, "jason", true)
 		assert.Error(t, err, bad)
 	}
 }
@@ -404,7 +409,9 @@ func TestFailures(t *testing.T) {
 		e := newEnv(t, recordings.Options{})
 		r := e.start(true)
 		e.store.set(errors.New("disk full"), false)
-		err := r.Output(make([]byte, 2*recordings.ChunkBytes))
+		noise := make([]byte, 3*recordings.ChunkBytes) // doesn't compress: makes chunks
+		_, _ = rand.Read(noise)
+		err := r.Output(noise)
 		if err == nil { // the second chunk may still be under way
 			<-r.Failed()
 			err = r.Err()

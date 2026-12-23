@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -34,12 +35,28 @@ func (s *Store) inTenant(ctx context.Context, fn func(tx *sqlx.Tx, tid tenant.ID
 
 func (s *Store) Setting(ctx context.Context) (st rec.Setting, found bool, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		err := tx.GetContext(ctx, &st, "SELECT mode, retention_days, updated_at, updated_by FROM recording_settings WHERE tenant_id = $1", string(tid))
+		var row struct {
+			rec.Setting
+			RetentionChangedAt  sql.NullTime `db:"retention_changed_at"`
+			EndUnrecordedBefore sql.NullTime `db:"end_unrecorded_before"`
+		}
+		err := tx.GetContext(ctx, &row, `SELECT mode, retention_days, updated_at, updated_by, previous_retention_days,
+			retention_changed_at, end_unrecorded_before FROM recording_settings WHERE tenant_id = $1`, string(tid))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		found = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		found, st = true, row.Setting
+		st.UpdatedAt = st.UpdatedAt.UTC()
+		if row.RetentionChangedAt.Valid {
+			st.RetentionChangedAt = row.RetentionChangedAt.Time.UTC()
+		}
+		if row.EndUnrecordedBefore.Valid {
+			st.EndUnrecordedBefore = row.EndUnrecordedBefore.Time.UTC()
+		}
+		return nil
 	})
 	return st, found, err
 }
@@ -49,28 +66,33 @@ func (s *Store) PutSetting(ctx context.Context, st rec.Setting) error {
 		return err
 	}
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id) DO UPDATE SET mode = excluded.mode,
-			retention_days = excluded.retention_days, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-			string(tid), string(st.Mode), st.RetentionDays, st.UpdatedAt, st.UpdatedBy)
+		orNull := func(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
+		_, err := tx.ExecContext(ctx, `INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by,
+			previous_retention_days, retention_changed_at, end_unrecorded_before) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (tenant_id) DO UPDATE
+			SET mode = excluded.mode, retention_days = excluded.retention_days, updated_at = excluded.updated_at,
+			updated_by = excluded.updated_by, previous_retention_days = excluded.previous_retention_days,
+			retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before`,
+			string(tid), string(st.Mode), st.RetentionDays, st.UpdatedAt, st.UpdatedBy, st.PreviousRetentionDays,
+			orNull(st.RetentionChangedAt), orNull(st.EndUnrecordedBefore))
 		return err
 	})
 }
 
 const columns = `id, session_id, client_id, client_name, username, login, kind, host, port, cols, rows, started_at,
-	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key`
+	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal`
 
 func (s *Store) Create(ctx context.Context, r rec.Recording) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+columns+`)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $15, $16, $17, 0, 0, 0, 0, $18)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, now(), $14, $15, $16, 0, 0, 0, 0, $17, NULL)`,
 			string(tid), r.ID, r.SessionID, r.ClientID, r.ClientName, r.Username, r.Login, r.Kind, r.Host, r.Port, r.Cols,
-			r.Rows, r.StartedAt, r.SeenAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey)
+			r.Rows, r.StartedAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey)
 		return err
 	})
 }
 
-func (s *Store) Append(ctx context.Context, id string, c rec.Chunk, limits rec.Limits, now time.Time) error {
+func (s *Store) Append(ctx context.Context, id string, c rec.Chunk, limits rec.Limits) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		var r struct {
 			State  string `db:"state"`
@@ -91,47 +113,51 @@ func (s *Store) Append(ctx context.Context, id string, c rec.Chunk, limits rec.L
 		if c.Seq != r.Chunks {
 			return fmt.Errorf("recordings: chunk %d of %s, %d expected", c.Seq, id, r.Chunks)
 		}
-		size := int64(len(c.Data))
+		size := int64(len(c.Data)) + rec.ChunkOverhead
+		organization := int64(math.MaxInt64)
 		if limits.Organization > 0 {
-			// one organization's chunks are stored one at a time, also from several nodes, so the sum holds
-			if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext('session_recordings ' || $1))", string(tid)); err != nil {
-				return err
-			}
-			var used int64
-			if err := tx.GetContext(ctx, &used, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = $1", string(tid)); err != nil {
-				return err
-			}
-			if used+size > limits.Organization {
-				return rec.ErrOrganizationFull
-			}
+			organization = limits.Organization
 		}
-		if limits.Session > 0 && r.Stored+size > limits.Session {
-			return rec.ErrSessionFull
+		if size > organization {
+			return rec.ErrOrganizationFull
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO session_recording_chunks (tenant_id, recording_id, seq, at_ms, output_bytes, data)
 			VALUES ($1, $2, $3, $4, $5, $6)`, string(tid), id, c.Seq, c.AtMs, c.OutputBytes, c.Data); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE session_recordings SET chunks = chunks + 1, stored_bytes = stored_bytes + $1,
-			output_bytes = output_bytes + $2, seen_at = $3, state = 'recording', ended_at = NULL WHERE tenant_id = $4 AND id = $5`,
-			size, c.OutputBytes, now, string(tid), id)
+		if _, err := tx.ExecContext(ctx, `UPDATE session_recordings SET chunks = chunks + 1, stored_bytes = stored_bytes + $1,
+			output_bytes = output_bytes + $2, seen_at = now(), state = 'recording', ended_at = NULL WHERE tenant_id = $3 AND id = $4`,
+			size, c.OutputBytes, string(tid), id); err != nil {
+			return err
+		}
+		// Last, as it holds the organization's row until the commit: one counter instead of a sum over its recordings.
+		var used int64
+		err = tx.GetContext(ctx, &used, `INSERT INTO recording_usage (tenant_id, stored_bytes) VALUES ($1, $2)
+			ON CONFLICT (tenant_id) DO UPDATE SET stored_bytes = recording_usage.stored_bytes + excluded.stored_bytes
+			WHERE recording_usage.stored_bytes + excluded.stored_bytes <= $3 RETURNING stored_bytes`, string(tid), size, organization)
+		if errors.Is(err, sql.ErrNoRows) {
+			return rec.ErrOrganizationFull // and nothing is stored
+		}
+		if err == nil && limits.Session > 0 && r.Stored+size > limits.Session {
+			return rec.ErrSessionFull // as above
+		}
 		return err
 	})
 }
 
-func (s *Store) Touch(ctx context.Context, id string, now time.Time) error {
+func (s *Store) Touch(ctx context.Context, id string) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		_, err := tx.ExecContext(ctx, `UPDATE session_recordings SET seen_at = $1, state = 'recording', ended_at = NULL
-			WHERE tenant_id = $2 AND id = $3 AND state IN ('recording', 'interrupted')`, now, string(tid), id)
+		_, err := tx.ExecContext(ctx, `UPDATE session_recordings SET seen_at = now(), state = 'recording', ended_at = NULL
+			WHERE tenant_id = $1 AND id = $2 AND state IN ('recording', 'interrupted')`, string(tid), id)
 		return err
 	})
 }
 
-func (s *Store) Finish(ctx context.Context, id, state, reason string, endedAt time.Time, durationMs int64) error {
+func (s *Store) Finish(ctx context.Context, id, state, reason string, endedAt time.Time, durationMs int64, seal []byte) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		_, err := tx.ExecContext(ctx, `UPDATE session_recordings SET state = $1, end_reason = $2, ended_at = $3, seen_at = $3,
-			duration_ms = $4 WHERE tenant_id = $5 AND id = $6 AND state IN ('recording', 'interrupted')`,
-			state, reason, endedAt, durationMs, string(tid), id)
+		_, err := tx.ExecContext(ctx, `UPDATE session_recordings SET state = $1, end_reason = $2, ended_at = $3, seen_at = now(),
+			duration_ms = $4, seal = $5 WHERE tenant_id = $6 AND id = $7 AND state IN ('recording', 'interrupted')`,
+			state, reason, endedAt, durationMs, seal, string(tid), id)
 		return err
 	})
 }
@@ -163,6 +189,9 @@ func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, c
 		add := func(cond string, v any) {
 			args = append(args, v)
 			where = append(where, fmt.Sprintf(cond, len(args)))
+		}
+		if f.ClientIDs != nil {
+			add("client_id = ANY($%d)", f.ClientIDs)
 		}
 		if f.ClientID != "" {
 			add("client_id = $%d", f.ClientID)
@@ -202,6 +231,38 @@ func (s *Store) Chunks(ctx context.Context, id string, from, limit int) (res []r
 	return res, err
 }
 
+func (s *Store) Tags(ctx context.Context, id string) (res []rec.ChunkTag, err error) {
+	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		// data is stored EXTERNAL (uncompressed): the substring reads its end only
+		return tx.SelectContext(ctx, &res, `SELECT seq, substring(data FROM greatest(octet_length(data) - $3 + 1, 1)) AS tag
+			FROM session_recording_chunks WHERE tenant_id = $1 AND recording_id = $2 ORDER BY seq`, string(tid), id, rec.TagBytes)
+	})
+	return res, err
+}
+
+func (s *Store) Times(ctx context.Context, id string) (res []rec.ChunkTime, err error) {
+	res = []rec.ChunkTime{}
+	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
+		return tx.SelectContext(ctx, &res, `SELECT seq, at_ms FROM session_recording_chunks
+			WHERE tenant_id = $1 AND recording_id = $2 ORDER BY seq`, string(tid), id)
+	})
+	return res, err
+}
+
+// uncount takes deleted recordings' bytes off their organization's usage.
+func uncount(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, stored []int64) error {
+	var sum int64
+	for _, n := range stored {
+		sum += n
+	}
+	if sum == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE recording_usage SET stored_bytes = greatest(stored_bytes - $2, 0)
+		WHERE tenant_id = $1`, string(tid), sum)
+	return err
+}
+
 func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		var state string
@@ -216,37 +277,41 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 			return rec.ErrInProgress
 		}
 		// the chunks go with it (ON DELETE CASCADE)
-		_, err = tx.ExecContext(ctx, "DELETE FROM session_recordings WHERE tenant_id = $1 AND id = $2", string(tid), id)
-		return err
+		var stored []int64
+		if err := tx.SelectContext(ctx, &stored, "DELETE FROM session_recordings WHERE tenant_id = $1 AND id = $2 RETURNING stored_bytes",
+			string(tid), id); err != nil {
+			return err
+		}
+		return uncount(ctx, tx, tid, stored)
 	})
 }
 
 func (s *Store) Used(ctx context.Context) (used int64, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		return tx.GetContext(ctx, &used, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = $1", string(tid))
+		return tx.GetContext(ctx, &used, "SELECT coalesce(sum(stored_bytes), 0) FROM recording_usage WHERE tenant_id = $1", string(tid))
 	})
 	return used, err
 }
 
 func (s *Store) Expire(ctx context.Context, before time.Time) (n int, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM session_recordings WHERE tenant_id = $1 AND state <> 'recording'
-			AND ended_at IS NOT NULL AND ended_at < $2`, string(tid), before)
-		if err != nil {
+		var stored []int64
+		if err := tx.SelectContext(ctx, &stored, `DELETE FROM session_recordings WHERE tenant_id = $1 AND state <> 'recording'
+			AND ended_at IS NOT NULL AND ended_at < $2 RETURNING stored_bytes`, string(tid), before); err != nil {
 			return err
 		}
-		affected, err := res.RowsAffected()
-		n = int(affected)
-		return err
+		n = len(stored)
+		return uncount(ctx, tx, tid, stored)
 	})
 	return n, err
 }
 
-func (s *Store) Interrupt(ctx context.Context, before time.Time) (n int, err error) {
+func (s *Store) Interrupt(ctx context.Context, staleAfter time.Duration) (n int, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		res, err := tx.ExecContext(ctx, `UPDATE session_recordings SET state = 'interrupted', ended_at = seen_at,
-			duration_ms = (extract(epoch FROM seen_at - started_at) * 1000)::bigint
-			WHERE tenant_id = $1 AND state = 'recording' AND seen_at < $2`, string(tid), before)
+			duration_ms = floor(extract(epoch FROM seen_at - started_at) * 1000)::bigint
+			WHERE tenant_id = $1 AND state = 'recording' AND seen_at < now() - make_interval(secs => $2)`,
+			string(tid), staleAfter.Seconds())
 		if err != nil {
 			return err
 		}

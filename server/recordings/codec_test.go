@@ -46,8 +46,12 @@ func TestDecodeEventsRefusesGarbage(t *testing.T) {
 
 func TestSealOpen(t *testing.T) {
 	key := newDataKey()
-	plain := bytes.Repeat([]byte("secret output line\r\n"), 1000)
-	sealed, err := seal(key, "a", "rec1", 3, plain)
+	plain := bytes.Repeat([]byte("secret output line\r\n"), 4000)
+	blocks, err := appendBlock(nil, plain[:BlockBytes/2])
+	require.NoError(t, err)
+	blocks, err = appendBlock(blocks, plain[BlockBytes/2:])
+	require.NoError(t, err)
+	sealed, err := seal(key, "a", "rec1", 3, blocks)
 	require.NoError(t, err)
 	assert.False(t, bytes.Contains(sealed, []byte("secret")), "nothing in clear")
 	assert.Less(t, len(sealed), len(plain)/10, "compressed")
@@ -76,12 +80,36 @@ func TestSealOpen(t *testing.T) {
 
 func TestSealRandomDataStaysBounded(t *testing.T) {
 	key := newDataKey()
-	plain := make([]byte, ChunkBytes)
+	plain := make([]byte, BlockBytes+maxEvent)
 	_, _ = rand.Read(plain)
-	sealed, err := seal(key, "a", "r", 0, plain)
+	blocks, err := appendBlock(nil, plain)
+	require.NoError(t, err)
+	sealed, err := seal(key, "a", "r", 0, blocks)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(sealed), maxSealed, "incompressible data grows by a few bytes only")
 	got, err := open(key, "a", "r", 0, sealed)
 	require.NoError(t, err)
 	assert.Equal(t, plain, got)
+}
+
+func TestOpenRefusesTooMuch(t *testing.T) {
+	key := newDataKey()
+	zeros := make([]byte, BlockBytes)
+	var blocks []byte
+	for range MaxChunkOutput/BlockBytes + 2 {
+		var err error
+		blocks, err = appendBlock(blocks, zeros)
+		require.NoError(t, err)
+	}
+	sealed, err := seal(key, "a", "r", 0, blocks)
+	require.NoError(t, err)
+	_, err = open(key, "a", "r", 0, sealed)
+	assert.Error(t, err, "more output than a chunk holds")
+
+	big, err := appendBlock(nil, make([]byte, 2*BlockBytes))
+	require.NoError(t, err)
+	sealed, err = seal(key, "a", "r", 0, big)
+	require.NoError(t, err)
+	_, err = open(key, "a", "r", 0, sealed)
+	assert.Error(t, err, "a block larger than a block may be")
 }

@@ -16,20 +16,25 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotesession"
+	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// initRecordings sets al.recordings if browser terminals run here and their recordings can be stored, and starts the
-// sweeper, which ends with ctx.
+// initRecordings sets al.recordings if browser terminals run here and the settings of recordings can be read, and starts
+// the sweeper and the ender of terminals that aren't recorded, which end with ctx. With [recordings] disabled, the
+// service records nothing, and refuses the terminals of organizations that require recording.
 func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) {
-	if al.remoteSessions == nil || repos.Recordings == nil || al.config.Recordings.Disabled {
+	if al.remoteSessions == nil || repos.Recordings == nil {
 		return
 	}
 	c := al.config.Recordings
 	al.recordings = recordings.NewService(repos.Recordings, al.vaultManager, recordings.Options{
-		Limits:               recordings.Limits{Session: int64(c.MaxSessionMB) << 20, Organization: int64(c.MaxOrganizationMB) << 20},
+		Limits: recordings.Limits{Session: int64(c.MaxSessionMB) << 20, Organization: int64(c.MaxOrganizationMB) << 20,
+			SessionOutput: int64(c.MaxSessionOutputMB) << 20},
 		MaxRetentionDays:     c.MaxRetentionDays,
 		DefaultRetentionDays: c.DefaultRetentionDays,
+		MinRetentionDays:     c.MinRetentionDays,
+		Disabled:             c.Disabled,
 		Log:                  al.Logger,
 		Expired: func(ctx context.Context, n int) {
 			e := al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDelete).WithContext(ctx)
@@ -41,6 +46,39 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 	})
 	al.views = &recentViews{seen: map[viewKey]time.Time{}}
 	go al.recordings.Run(ctx)
+	go al.endUnrecordedTerminals(ctx)
+}
+
+// endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.
+const endUnrecordedEvery = 10 * time.Second
+
+// endUnrecordedTerminals ends, on this server, the terminals that an administrator ended on any server for not being
+// recorded (POST /recordings/unrecorded/end), until ctx ends.
+func (al *APIListener) endUnrecordedTerminals(ctx context.Context) {
+	ticker := time.NewTicker(endUnrecordedEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		seen := map[tenant.ID]bool{}
+		for _, t := range al.remoteSessions.Terminals("") {
+			if t.Recorded || seen[t.Owner.Tenant] {
+				continue
+			}
+			seen[t.Owner.Tenant] = true
+			st, err := al.recordings.Setting(tenant.WithID(ctx, t.Owner.Tenant))
+			if err != nil {
+				al.Errorf("reading the recording setting of %s: %v", t.Owner.Tenant, err)
+				continue
+			}
+			if !st.EndUnrecordedBefore.IsZero() {
+				al.remoteSessions.EndUnrecorded(t.Owner.Tenant, st.EndUnrecordedBefore)
+			}
+		}
+	}
 }
 
 // addRecordingRoutes adds the routes of recordings, if this server records.
@@ -50,21 +88,54 @@ func (al *APIListener) addRecordingRoutes(secureAPI, adminOnly *mux.Router) {
 	}
 	secureAPI.HandleFunc("/recordings/settings", al.handleGetRecordingSettings).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/recordings/settings", al.handlePutRecordingSettings).Methods(http.MethodPut)
-	view := al.permissionsMiddleware(users.PermissionRecordings)
+	adminOnly.HandleFunc("/recordings/unrecorded", al.handleListUnrecorded).Methods(http.MethodGet)
+	adminOnly.HandleFunc("/recordings/unrecorded/end", al.handleEndUnrecorded).Methods(http.MethodPost)
+	view := al.recordingsViewers
 	secureAPI.Handle("/recordings", view(http.HandlerFunc(al.handleListRecordings))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}", view(http.HandlerFunc(al.handleGetRecording))).Methods(http.MethodGet)
+	secureAPI.Handle("/recordings/{id}/index", view(http.HandlerFunc(al.handleGetRecordingIndex))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/events", view(http.HandlerFunc(al.handleGetRecordingEvents))).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/recordings/{id}", al.handleDeleteRecording).Methods(http.MethodDelete)
+}
+
+// recordingsViewers lets administrators and members of a group with the permission recordings through. Administrators
+// pass also when their group was saved before the permission existed, as they could add it to their group anyway.
+func (al *APIListener) recordingsViewers(next http.Handler) http.Handler {
+	withPermission := al.permissionsMiddleware(users.PermissionRecordings)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if user, err := al.getUserModelForAuth(req.Context()); err == nil && user.IsAdmin() {
+			next.ServeHTTP(w, req)
+			return
+		}
+		withPermission.ServeHTTP(w, req)
+	})
 }
 
 // recordingSettings is what GET and PUT /recordings/settings return.
 type recordingSettings struct {
 	recordings.Setting
-	MaxRetentionDays     int   `json:"max_retention_days"`
-	MaxSessionBytes      int64 `json:"max_session_bytes"`
-	MaxOrganizationBytes int64 `json:"max_organization_bytes"`
-	UsedBytes            int64 `json:"used_bytes"`
+	// EffectiveRetentionDays is how long recordings are kept now: more than RetentionDays until
+	// RetentionShortenedUntil after a shortening.
+	EffectiveRetentionDays  int        `json:"effective_retention_days"`
+	RetentionShortenedUntil *time.Time `json:"retention_shortened_until"`
+	MinRetentionDays        int        `json:"min_retention_days"`
+	MaxRetentionDays        int        `json:"max_retention_days"`
+	MaxSessionBytes         int64      `json:"max_session_bytes"`
+	MaxSessionOutputBytes   int64      `json:"max_session_output_bytes"`
+	MaxOrganizationBytes    int64      `json:"max_organization_bytes"`
+	UsedBytes               int64      `json:"used_bytes"`
+	// Vault is "unlocked", "locked" or "not_set_up": recordings are made and replayed only while it is unlocked.
+	Vault string `json:"vault"`
+	// ServerRecords is false on a server where recording is disabled: it refuses terminals that must be recorded.
+	ServerRecords bool `json:"server_records"`
 }
+
+// Vault states of recordingSettings.
+const (
+	vaultUnlocked = "unlocked"
+	vaultLocked   = "locked"
+	vaultNotSetUp = "not_set_up"
+)
 
 func (al *APIListener) recordingSettings(ctx context.Context, st recordings.Setting) (recordingSettings, error) {
 	used, err := al.recordings.Used(ctx)
@@ -72,8 +143,32 @@ func (al *APIListener) recordingSettings(ctx context.Context, st recordings.Sett
 		return recordingSettings{}, err
 	}
 	l := al.recordings.Limits()
-	return recordingSettings{Setting: st, MaxRetentionDays: al.recordings.MaxRetentionDays(), MaxSessionBytes: l.Session,
-		MaxOrganizationBytes: l.Organization, UsedBytes: used}, nil
+	out := recordingSettings{Setting: st, MinRetentionDays: al.recordings.MinRetentionDays(),
+		MaxRetentionDays: al.recordings.MaxRetentionDays(), MaxSessionBytes: l.Session, MaxSessionOutputBytes: l.SessionOutput,
+		MaxOrganizationBytes: l.Organization, UsedBytes: used, Vault: al.vaultState(ctx), ServerRecords: !al.recordings.Disabled()}
+	days, until := st.EffectiveRetentionDays(al.recordings.Now())
+	out.EffectiveRetentionDays = days
+	if !until.IsZero() {
+		out.RetentionShortenedUntil = &until
+	}
+	return out, nil
+}
+
+// vaultState says whether the vault of ctx's organization can encrypt recordings.
+func (al *APIListener) vaultState(ctx context.Context) string {
+	if al.vaultManager == nil {
+		return vaultNotSetUp
+	}
+	st, err := al.vaultManager.Status(ctx)
+	switch {
+	case err != nil:
+		return vaultLocked
+	case st.InitStatus != vault.DbStatusInit:
+		return vaultNotSetUp
+	case st.LockStatus != vault.StatusUnlocked:
+		return vaultLocked
+	}
+	return vaultUnlocked
 }
 
 var errRecordingsSystemTenant = errors2.APIError{Message: "the platform operators have no terminal sessions to record",
@@ -107,6 +202,8 @@ func (al *APIListener) handlePutRecordingSettings(w http.ResponseWriter, req *ht
 	var in struct {
 		Mode          string `json:"mode"`
 		RetentionDays int    `json:"retention_days"`
+		// Confirm is needed to turn recording off or to shorten the retention.
+		Confirm bool `json:"confirm"`
 	}
 	if err := parseRequestBody(req.Body, &in); err != nil {
 		al.jsonError(w, err)
@@ -122,15 +219,23 @@ func (al *APIListener) handlePutRecordingSettings(w http.ResponseWriter, req *ht
 		al.jsonError(w, err)
 		return
 	}
-	st, err := al.recordings.PutSetting(ctx, in.Mode, in.RetentionDays, user.Username)
+	st, change, err := al.recordings.PutSetting(ctx, in.Mode, in.RetentionDays, user.Username, in.Confirm)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
+	response := map[string]any{"mode_before": before.Mode, "retention_days_before": before.RetentionDays}
+	if change.TurnedOff {
+		response["recording_turned_off"] = true
+	}
+	if change.Shortened {
+		response["retention_shortened"] = true
+		response["deletes_from"] = change.DeletesFrom
+	}
 	al.auditLog.Entry(auditlog.ApplicationOrganizationRecordings, auditlog.ActionUpdate).
 		WithHTTPRequest(req).
 		WithRequest(in).
-		WithResponse(map[string]any{"mode_before": before.Mode, "retention_days_before": before.RetentionDays}).
+		WithResponse(response).
 		Save()
 	out, err := al.recordingSettings(ctx, st)
 	if err != nil {
@@ -168,6 +273,14 @@ func (al *APIListener) handleListRecordings(w http.ResponseWriter, req *http.Req
 			*into = n
 		}
 	}
+	all, devices, err := al.recordingDevices(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !all {
+		f.ClientIDs = devices
+	}
 	list, count, err := al.recordings.List(req.Context(), f)
 	if err != nil {
 		al.jsonError(w, err)
@@ -176,14 +289,88 @@ func (al *APIListener) handleListRecordings(w http.ResponseWriter, req *http.Req
 	al.writeJSONResponse(w, http.StatusOK, &api.SuccessPayload{Data: list, Meta: api.NewMeta(count)})
 }
 
-// handleGetRecording handles GET /recordings/{id}.
+// recordingDevices returns true if the user of ctx may see the recordings of every device (administrators, also of
+// devices that are gone), or else the devices whose recordings they may see: those they can access now.
+func (al *APIListener) recordingDevices(ctx context.Context) (all bool, devices []string, err error) {
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		return false, nil, err
+	}
+	if user.IsAdmin() {
+		return true, nil, nil
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return false, nil, err
+	}
+	devices = []string{}
+	for _, c := range al.clientService.GetUserClients(ctx, groups, user) {
+		devices = append(devices, c.GetID())
+	}
+	return false, devices, nil
+}
+
+// viewableRecording returns the recording id if the user of ctx may see it: administrators all, others those of
+// devices they can access now. Any other is not found.
+func (al *APIListener) viewableRecording(ctx context.Context, id string, verify bool) (recordings.Recording, error) {
+	get := al.recordings.Get
+	if verify {
+		get = al.recordings.Verify
+	}
+	rec, err := get(ctx, id)
+	if errors.Is(err, recordings.ErrVaultLocked) {
+		rec, err = al.recordings.Get(ctx, id) // without its integrity
+	}
+	if err != nil {
+		return recordings.Recording{}, err
+	}
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		return recordings.Recording{}, err
+	}
+	if user.IsAdmin() {
+		return rec, nil
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return recordings.Recording{}, err
+	}
+	err = al.clientService.CheckClientAccess(ctx, rec.ClientID, user, groups)
+	var refused errors2.APIError
+	switch {
+	case err == nil:
+		return rec, nil
+	case errors.As(err, &refused) && refused.HTTPStatus < 500:
+		return recordings.Recording{}, recordings.ErrNotFound
+	}
+	return recordings.Recording{}, err
+}
+
+// handleGetRecording handles GET /recordings/{id}, with whether it matches its seal.
 func (al *APIListener) handleGetRecording(w http.ResponseWriter, req *http.Request) {
-	r, err := al.recordings.Get(req.Context(), mux.Vars(req)["id"])
+	r, err := al.viewableRecording(req.Context(), mux.Vars(req)["id"], true)
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(r))
+}
+
+// handleGetRecordingIndex handles GET /recordings/{id}/index: where each chunk starts, to seek. No output: not a
+// viewing.
+func (al *APIListener) handleGetRecordingIndex(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	id := mux.Vars(req)["id"]
+	if _, err := al.viewableRecording(ctx, id, false); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	times, err := al.recordings.Times(ctx, id)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"chunks": times}))
 }
 
 // handleGetRecordingEvents handles GET /recordings/{id}/events?from=. It is the replay: a viewing goes in the audit log.
@@ -204,7 +391,7 @@ func (al *APIListener) handleGetRecordingEvents(w http.ResponseWriter, req *http
 		al.jsonError(w, err)
 		return
 	}
-	rec, err := al.recordings.Get(ctx, id)
+	rec, err := al.viewableRecording(ctx, id, false)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -252,6 +439,63 @@ func (al *APIListener) handleDeleteRecording(w http.ResponseWriter, req *http.Re
 		WithRequest(map[string]any{"session_user": rec.Username, "login": rec.Login, "started_at": rec.StartedAt}).
 		Save()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unrecordedTerminal is an open terminal that isn't recorded (GET /recordings/unrecorded).
+type unrecordedTerminal struct {
+	SessionID  string    `json:"session_id"`
+	ClientID   string    `json:"client_id"`
+	ClientName string    `json:"client_name"`
+	Username   string    `json:"username"`
+	StartedAt  time.Time `json:"started_at"`
+}
+
+// handleListUnrecorded handles GET /recordings/unrecorded (administrators): the organization's open terminals that
+// aren't recorded, on this server. Other nodes of a cluster have their own.
+func (al *APIListener) handleListUnrecorded(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	list := []unrecordedTerminal{}
+	for _, t := range al.remoteSessions.Terminals(tid) {
+		if t.Recorded {
+			continue
+		}
+		name := ""
+		if client, err := al.activeClient(ctx, t.ClientID); err == nil && client != nil {
+			name = client.GetName()
+		}
+		list = append(list, unrecordedTerminal{SessionID: t.SessionID, ClientID: t.ClientID, ClientName: name,
+			Username: t.Owner.Username, StartedAt: t.StartedAt})
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{
+		"count": len(list), "sessions": list, "this_server_only": al.config.Storage.IsPostgres()}))
+}
+
+// handleEndUnrecorded handles POST /recordings/unrecorded/end (administrators, organizations that require recording):
+// it ends the open terminals that aren't recorded, here at once and on the other nodes of a cluster within
+// endUnrecordedEvery.
+func (al *APIListener) handleEndUnrecorded(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	before, err := al.recordings.EndUnrecorded(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	n := al.remoteSessions.EndUnrecorded(tid, before)
+	al.auditLog.Entry(auditlog.ApplicationOrganizationRecordings, auditlog.ActionDelete).
+		WithHTTPRequest(req).
+		WithResponse(map[string]any{"ended_unrecorded_terminals": n, "started_before": before}).
+		Save()
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"ended": n}))
 }
 
 // viewWindow: requests of one user for one recording within it are one viewing.

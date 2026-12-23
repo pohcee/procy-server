@@ -85,7 +85,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.SSHKeys = al.sshKeys != nil
 	c.SessionFiles = al.remoteSessions != nil
 	c.Drives = al.remoteSessions != nil && !al.config.Drives.Disabled
-	c.SessionRecording = al.recordings != nil
+	c.SessionRecording = al.recordings != nil && !al.recordings.Disabled()
 	if al.capabilitiesOverride != nil {
 		c = al.capabilitiesOverride(c)
 	}
