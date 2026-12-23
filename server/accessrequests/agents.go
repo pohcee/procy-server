@@ -3,7 +3,9 @@ package accessrequests
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -43,6 +45,9 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 	if err := a.Validate(limit); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
 	}
+	if err := s.agentLimits(ctx, requester); err != nil {
+		return nil, err
+	}
 	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: requester, Service: a.Service,
 		Reason: a.Reason, Minutes: a.Minutes}
 	if err := s.o.Store.Create(ctx, r); err != nil {
@@ -51,6 +56,38 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 	s.audit(ctx, Event{Action: ActionCreate, Username: requester, RemoteIP: remoteIP, Request: *r})
 	s.mailApprovers(ctx, r, client, req)
 	return r, nil
+}
+
+// An agent's requests are limited like a person's, with more a day: each risky call of an agent is a request of its
+// own. Agent access limits its calls too (a rate a minute).
+const (
+	MaxAgentPending = MaxPending
+	MaxAgentPerDay  = 100
+)
+
+// agentLimits refuses (429) a request of the agent requester past MaxAgentPending waiting or MaxAgentPerDay a day.
+func (s *Manager) agentLimits(ctx context.Context, requester string) error {
+	recent, err := s.o.Store.List(ctx, Filter{RequestedBy: requester, Limit: MaxAgentPerDay + 1})
+	if err != nil {
+		return err
+	}
+	now := s.o.Now()
+	pending, today := 0, 0
+	for _, p := range recent {
+		if now.Sub(p.CreatedAt) < 24*time.Hour {
+			today++
+		}
+		if p.State == StatePending && now.Before(p.CreatedAt.Add(PendingFor)) {
+			pending++
+		}
+	}
+	if pending >= MaxAgentPending {
+		return tooMany(fmt.Sprintf("This agent has %d requests waiting for a decision: wait until they are decided.", pending))
+	}
+	if today >= MaxAgentPerDay {
+		return tooMany(fmt.Sprintf("This agent asked %d times in the last 24 hours, the most there can be.", today))
+	}
+	return nil
 }
 
 // AgentRequest returns a request of the agent requester, ErrNotFound for none (or another's).

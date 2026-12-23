@@ -155,12 +155,20 @@ func TestAgentAccessEndToEnd(t *testing.T) {
 	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":false}`), http.StatusOK, &set)
 	code, _ = f.mcp(t, tok.Token, "tools/list", nil)
 	assert.Equal(t, http.StatusForbidden, code)
+	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+reqID, ""), http.StatusOK, &view)
+	assert.False(t, view.Running, "turning agent access off ends the agents' approvals")
 	f.data(t, f.do(t, "root", http.MethodPut, "/agent-access/settings", `{"enabled":true}`), http.StatusOK, &set)
 
-	// deleting the token, or the agent, ends its access
+	// deleting the last token, or the agent, ends its access and its approvals
+	code, out = f.mcp(t, tok.Token, "tools/call", map[string]any{"name": "api", "arguments": map[string]any{"device": "Random Rport Client (c1)", "path": "/status/x"}})
+	require.Equal(t, http.StatusOK, code, out)
+	pending := out["result"].(map[string]any)["_meta"].(map[string]any)["sh.procy/call"].(map[string]any)["access_request_id"].(string)
+	assert.NotEqual(t, reqID, pending)
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/agents/"+ag.ID+"/tokens/"+tok.ID, "").Code)
 	code, _ = f.mcp(t, tok.Token, "tools/list", nil)
 	assert.Equal(t, http.StatusUnauthorized, code)
+	f.data(t, f.do(t, "approver", http.MethodGet, "/access-requests/"+pending, ""), http.StatusOK, &view)
+	assert.Equal(t, accessrequests.StateCancelled, view.State, "the agent's pending request is cancelled with its last token")
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/agents/"+ag.ID, "").Code)
 	assert.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/agent-access/tools/"+tl.ID, "").Code)
 }

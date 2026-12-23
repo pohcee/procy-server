@@ -64,6 +64,7 @@ type Approvals interface {
 	AskForAgent(ctx context.Context, requester, remoteIP string, a ar.Ask) (*ar.Request, error)
 	AgentRequest(ctx context.Context, requester, id string) (*ar.Request, error)
 	EndForAgent(ctx context.Context, requester, id string) error
+	EndFor(ctx context.Context, f ar.Filter) (int, error)
 }
 
 var _ Approvals = (*ar.Manager)(nil)
@@ -1139,6 +1140,29 @@ func (s *Service) audit(ctx context.Context, e AuditEvent) {
 	if s.o.Audit != nil {
 		s.o.Audit.Record(context.WithoutCancel(ctx), e)
 	}
+}
+
+// EndApprovals ends the agent's running approvals and cancels its pending requests, for an agent that was disabled,
+// deleted or lost its last token, or for every agent when agent access is turned off.
+func (s *Service) EndApprovals(ctx context.Context, a *Agent) error {
+	if s.o.Approvals == nil {
+		return nil
+	}
+	_, err := s.o.Approvals.EndFor(context.WithoutCancel(ctx), ar.Filter{RequestedBy: a.Requester()})
+	return err
+}
+
+// EndAllApprovals is EndApprovals for every agent of the organization.
+func (s *Service) EndAllApprovals(ctx context.Context) error {
+	agents, err := s.o.Store.Agents(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range agents {
+		errs = append(errs, s.EndApprovals(ctx, &agents[i]))
+	}
+	return errors.Join(errs...)
 }
 
 // Sweep expires waiting calls, fails those whose node stopped and forgets old results, in the organization of ctx.

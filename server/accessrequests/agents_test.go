@@ -27,6 +27,15 @@ func TestAgentRequests(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 120, long.Minutes, "the device's longest approval holds")
 
+	for i := 3; i < ar.MaxAgentPending; i++ {
+		_, err := h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c3", Reason: "more", Minutes: 15})
+		require.NoError(t, err)
+	}
+	_, err = h.m.AskForAgent(ctxA, "agent:ops", "", ar.Ask{ClientID: "c3", Reason: "one too many", Minutes: 15})
+	assert.Equal(t, 429, status(err), "at most MaxAgentPending wait")
+	_, err = h.m.AskForAgent(ctxA, "agent:other", "", ar.Ask{ClientID: "c3", Reason: "another agent", Minutes: 15})
+	require.NoError(t, err, "per agent")
+
 	_, err = h.m.AgentRequest(ctxA, "agent:other", r.ID)
 	assert.ErrorIs(t, err, ar.ErrNotFound, "another agent's")
 	_, err = h.m.AgentRequest(ctxB, "agent:ops", r.ID)

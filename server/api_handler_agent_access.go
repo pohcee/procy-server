@@ -166,6 +166,12 @@ func (al *APIListener) handlePutAgentSettings(w http.ResponseWriter, req *http.R
 		al.agentAccessError(w, err)
 		return
 	}
+	if !in.Enabled {
+		// stopped: no approval waits or runs for an agent
+		if err := al.agentAccess.EndAllApprovals(req.Context()); err != nil {
+			al.Errorf("agent access: ending the agents' approvals: %v", err)
+		}
+	}
 	al.adminAudit(req, agentaccess.ApplicationAgentSettings, "update", "", in)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(s))
 }
@@ -269,16 +275,33 @@ func (al *APIListener) handlePutAgent(w http.ResponseWriter, req *http.Request) 
 		al.agentAccessError(w, err)
 		return
 	}
+	if !a.Enabled {
+		al.endAgentApprovals(ctx, a)
+	}
 	al.adminAudit(req, agentaccess.ApplicationAgent, "update", a.ID, a)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(a))
 }
 
+// endAgentApprovals ends the approvals of an agent that was disabled, deleted or lost its last token.
+func (al *APIListener) endAgentApprovals(ctx context.Context, a *agentaccess.Agent) {
+	if err := al.agentAccess.EndApprovals(ctx, a); err != nil {
+		al.Errorf("agent access: ending the approvals of agent %s: %v", a.Name, err)
+	}
+}
+
 func (al *APIListener) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
 	id := mux.Vars(req)[paramAgentID]
-	if err := al.agentAccess.Store().DeleteAgent(req.Context(), id); err != nil {
+	a, err := al.agentAccess.Store().Agent(ctx, id)
+	if err != nil {
 		al.agentAccessError(w, err)
 		return
 	}
+	if err := al.agentAccess.Store().DeleteAgent(ctx, id); err != nil {
+		al.agentAccessError(w, err)
+		return
+	}
+	al.endAgentApprovals(ctx, a)
 	al.adminAudit(req, agentaccess.ApplicationAgent, "delete", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -343,10 +366,16 @@ func (al *APIListener) handlePostAgentToken(w http.ResponseWriter, req *http.Req
 }
 
 func (al *APIListener) handleDeleteAgentToken(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
 	v := mux.Vars(req)
-	if err := al.agentAccess.Store().DeleteToken(req.Context(), v[paramAgentID], v[paramAgentTokenID]); err != nil {
+	if err := al.agentAccess.Store().DeleteToken(ctx, v[paramAgentID], v[paramAgentTokenID]); err != nil {
 		al.agentAccessError(w, err)
 		return
+	}
+	if left, err := al.agentAccess.Store().Tokens(ctx, v[paramAgentID]); err == nil && len(left) == 0 {
+		if a, err := al.agentAccess.Store().Agent(ctx, v[paramAgentID]); err == nil {
+			al.endAgentApprovals(ctx, a)
+		}
 	}
 	al.adminAudit(req, agentaccess.ApplicationAgentToken, "delete", v[paramAgentTokenID], map[string]any{"agent_id": v[paramAgentID]})
 	w.WriteHeader(http.StatusNoContent)

@@ -226,6 +226,27 @@ func (f *fakeApprovals) EndForAgent(_ context.Context, requester, id string) err
 	return nil
 }
 
+func (f *fakeApprovals) EndFor(_ context.Context, filter ar.Filter) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	now := time.Now()
+	for _, r := range f.requests {
+		if r.RequestedBy != filter.RequestedBy {
+			continue
+		}
+		switch {
+		case r.State == ar.StatePending:
+			r.State = ar.StateCancelled
+			n++
+		case r.Running(now):
+			r.EndedAt = &now
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeApprovals) decide(id, state, comment string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
