@@ -87,6 +87,7 @@ func newRequest(client, by string, service *ar.Service) *ar.Request {
 
 // Contract checks the store of newRepos.
 func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
+	contractKinds(t, newRepos)
 	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
 	create := func(t *testing.T, s ar.Store, ctx context.Context, client, by string) *ar.Request {
 		t.Helper()
@@ -611,63 +612,6 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		}
 	})
 
-	// A group that requires recorded terminals narrows, in the data, the approvals of its devices wherever they are
-	// stored, also of a new client ID held by the credential (Manager.NarrowRequired, as the sweep runs it).
-	t.Run("NarrowRequiredWhereverStored", func(t *testing.T) {
-		for _, placement := range Placements {
-			t.Run(placement, func(t *testing.T) {
-				r := newRepos(t)
-				s := r.Store
-				if !r.Place(a, placement, "c1", "box") {
-					t.Skip("the store keeps devices as clients only")
-				}
-				r.Place(a, placement, "free", "own")
-				_, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
-				require.NoError(t, err)
-				require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
-				r.Place(a, placement, "c1-new", "box") // after: held by the credential
-				ids := map[string]string{}
-				for _, c := range []string{"c1", "c1-new", "free"} {
-					req := newRequest(c, "sam", nil)
-					require.NoError(t, s.Create(a, req))
-					_, err := s.Approve(a, req.ID, "admin", 60, "", ar.PendingFor, "")
-					require.NoError(t, err)
-					ids[c] = req.ID
-				}
-
-				narrowed, err := ar.New(ar.Options{Store: s}).NarrowRequired(a)
-				require.NoError(t, err)
-				got := []string{}
-				for _, n := range narrowed {
-					got = append(got, n.ClientID)
-				}
-				assert.ElementsMatch(t, []string{"c1", "c1-new"}, got)
-				for c, kind := range map[string]string{"c1": ar.KindRecordedTerminal, "c1-new": ar.KindRecordedTerminal, "free": ar.KindDevice} {
-					req, err := s.Get(a, ids[c])
-					require.NoError(t, err)
-					assert.Equal(t, kind, req.Kind, c)
-				}
-				if old := r.ReleaseOne; old != nil {
-					scopes, err := old.Running(a, "sam")
-					require.NoError(t, err)
-					covering := 0
-					for _, sc := range scopes {
-						if sc.Covers(nil) {
-							covering++
-						}
-					}
-					assert.Equal(t, 1, covering, "release 1 reads only the free device's approval as the device")
-				}
-				// the policy turned off: nothing is widened
-				_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
-				require.NoError(t, err)
-				req, err := s.Get(a, ids["c1"])
-				require.NoError(t, err)
-				assert.Equal(t, ar.KindRecordedTerminal, req.Kind)
-			})
-		}
-	})
-
 	// The sweep ends nothing of a device that exists wherever it is stored, also with a cache that doesn't have it
 	// (Manager.EndGone reads only the store), and ends the requests of one deleted from everywhere.
 	t.Run("EndGoneWhereverStored", func(t *testing.T) {
@@ -727,6 +671,33 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Error(t, err, "no organization")
 	})
 
+	t.Run("MarkUsedOnce", func(t *testing.T) {
+		s := newRepos(t).Store
+		r := create(t, s, a, "c1", "vendor")
+		first, err := s.MarkUsed(a, r.ID)
+		require.NoError(t, err)
+		assert.True(t, first)
+		first, err = s.MarkUsed(a, r.ID)
+		require.NoError(t, err)
+		assert.False(t, first)
+		first, err = s.MarkUsed(b, r.ID)
+		require.NoError(t, err)
+		assert.False(t, first, "not another organization's")
+	})
+}
+
+func ids(list []ar.Request) []string {
+	out := []string{}
+	for _, r := range list {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+// contractKinds checks the kinds of requests: approvals of a recorded terminal, what release 1 reads of them, and
+// narrowing in the data.
+func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
+	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
 	t.Run("Kinds", func(t *testing.T) {
 		s := newRepos(t).Store
 		rec := newRequest("c1", "sam", &ar.Service{Host: "10.0.0.7", Port: 22})
@@ -907,25 +878,60 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		}
 	})
 
-	t.Run("MarkUsedOnce", func(t *testing.T) {
-		s := newRepos(t).Store
-		r := create(t, s, a, "c1", "vendor")
-		first, err := s.MarkUsed(a, r.ID)
-		require.NoError(t, err)
-		assert.True(t, first)
-		first, err = s.MarkUsed(a, r.ID)
-		require.NoError(t, err)
-		assert.False(t, first)
-		first, err = s.MarkUsed(b, r.ID)
-		require.NoError(t, err)
-		assert.False(t, first, "not another organization's")
-	})
-}
+	// A group that requires recorded terminals narrows, in the data, the approvals of its devices wherever they are
+	// stored, also of a new client ID held by the credential (Manager.NarrowRequired, as the sweep runs it).
+	t.Run("NarrowRequiredWhereverStored", func(t *testing.T) {
+		for _, placement := range Placements {
+			t.Run(placement, func(t *testing.T) {
+				r := newRepos(t)
+				s := r.Store
+				if !r.Place(a, placement, "c1", "box") {
+					t.Skip("the store keeps devices as clients only")
+				}
+				r.Place(a, placement, "free", "own")
+				_, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
+				require.NoError(t, err)
+				require.NoError(t, s.NoteMembers(a, map[string][]string{"c1": {"site"}}))
+				r.Place(a, placement, "c1-new", "box") // after: held by the credential
+				ids := map[string]string{}
+				for _, c := range []string{"c1", "c1-new", "free"} {
+					req := newRequest(c, "sam", nil)
+					require.NoError(t, s.Create(a, req))
+					_, err := s.Approve(a, req.ID, "admin", 60, "", ar.PendingFor, "")
+					require.NoError(t, err)
+					ids[c] = req.ID
+				}
 
-func ids(list []ar.Request) []string {
-	out := []string{}
-	for _, r := range list {
-		out = append(out, r.ID)
-	}
-	return out
+				narrowed, err := ar.New(ar.Options{Store: s}).NarrowRequired(a)
+				require.NoError(t, err)
+				got := []string{}
+				for _, n := range narrowed {
+					got = append(got, n.ClientID)
+				}
+				assert.ElementsMatch(t, []string{"c1", "c1-new"}, got)
+				for c, kind := range map[string]string{"c1": ar.KindRecordedTerminal, "c1-new": ar.KindRecordedTerminal, "free": ar.KindDevice} {
+					req, err := s.Get(a, ids[c])
+					require.NoError(t, err)
+					assert.Equal(t, kind, req.Kind, c)
+				}
+				if old := r.ReleaseOne; old != nil {
+					scopes, err := old.Running(a, "sam")
+					require.NoError(t, err)
+					covering := 0
+					for _, sc := range scopes {
+						if sc.Covers(nil) {
+							covering++
+						}
+					}
+					assert.Equal(t, 1, covering, "release 1 reads only the free device's approval as the device")
+				}
+				// the policy turned off: nothing is widened
+				_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", UpdatedBy: "admin"})
+				require.NoError(t, err)
+				req, err := s.Get(a, ids["c1"])
+				require.NoError(t, err)
+				assert.Equal(t, ar.KindRecordedTerminal, req.Kind)
+			})
+		}
+	})
 }
