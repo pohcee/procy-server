@@ -282,3 +282,24 @@ func TestMailAccount(t *testing.T) {
 	_, sum := MailSummary([]Notice{n}, "", false)
 	assert.Contains(t, sum, "changed how new@example.net signs in: password, API token")
 }
+
+// An operator's change of an AI agent is told like a service account's token, naming the agent.
+func TestMailAgent(t *testing.T) {
+	n := Notice{Organization: "acme", OrganizationName: "Acme", Operator: "agent:ops/0b8f5a4e-3c1d-4e7a-9a52-6f1b2c3d4e5f",
+		Kind: KindAccount, Changes: []string{ChangeAgentToken, ChangeAgentTool}, Actor: "op@example.com"}
+	subject, body := Mail(n, "")
+	assert.Equal(t, `A platform operator changed the AI agent "ops" in "Acme"`, subject)
+	text := strings.Join(strings.Fields(body), " ")
+	for _, want := range []string{`changed the AI agent "ops" (id 0b8f5a4e-3c1d-4e7a-9a52-6f1b2c3d4e5f) of your organization`,
+		"Changed: AI agent token, tools published to it", "This email holds no token", "check the agent under Settings, AI agents"} {
+		assert.Contains(t, text, want)
+	}
+	assert.NotContains(t, text, "a member of your organization")
+	_, sum := MailSummary([]Notice{n}, "", false)
+	assert.Contains(t, sum, `the platform operator op@example.com changed the AI agent "ops": AI agent token, tools published to it`)
+
+	// a person whose login starts with agent: (made before it was reserved) is a member
+	n.Operator, n.Changes = "agent:legacy", []string{ChangeToken}
+	_, body = Mail(n, "")
+	assert.Contains(t, strings.Join(strings.Fields(body), " "), `changed how "agent:legacy", a member of your organization`)
+}

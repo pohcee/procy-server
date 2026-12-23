@@ -3,6 +3,7 @@ package chserver
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -345,4 +346,66 @@ func TestAgentsAndRecordedTerminalsOnly(t *testing.T) {
 	until, ok, err := f.al.accessRequests.ApprovedUntil(f.ctx, accessrequests.Target{Username: view.RequestedBy, ClientID: "c1"})
 	require.NoError(t, err)
 	assert.False(t, ok, "nor any other feature: %v", until)
+}
+
+// Agents and tunnels: an agent reaches a device only through a tool an administrator published for named devices (a
+// script, or HTTP to one service on the device), never a tunnel, so none of its exits can be opened or named to it.
+// A tool can't be of another kind, nor name a device that isn't one, and an agent's list is its tools only.
+func TestAgentsHaveNoTunnels(t *testing.T) {
+	f := newAgentFixture(t)
+	token, _ := agentWithTool(t, f)
+	for _, kind := range []string{"tunnel", "door", "port"} {
+		assert.Equal(t, http.StatusBadRequest, f.do(t, "root", http.MethodPost, "/agent-access/tools",
+			`{"name":"x","kind":"`+kind+`","client_ids":["c2"],"http":{"port":80,"path_prefixes":["/"]}}`).Code, kind)
+	}
+	code, out := f.mcp(t, token, "tools/list", nil)
+	require.Equal(t, http.StatusOK, code, out)
+	var names []string
+	for _, tl := range out["result"].(map[string]any)["tools"].([]any) {
+		names = append(names, tl.(map[string]any)["name"].(string))
+	}
+	assert.ElementsMatch(t, []string{"api", agentaccess.CallStatusTool}, names)
+	for _, method := range []string{"resources/list", "prompts/list"} {
+		_, out = f.mcp(t, token, method, nil)
+		if res, ok := out["result"].(map[string]any); ok {
+			for _, v := range res {
+				assert.Empty(t, v, method)
+			}
+		}
+	}
+}
+
+// The administrators' changes of agents, their tokens and tools count as a platform operator's when an operator makes
+// them (wrapOperatorActing), so they are told like a service account's token; when it can't be told whether the user
+// is an operator, the change isn't made. Reading changes nothing and isn't held back.
+func TestAgentChangesAreToldOfAnActingOperator(t *testing.T) {
+	f := newAgentFixture(t)
+	var ag agentaccess.Agent
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents", `{"name":"ops"}`), http.StatusCreated, &ag)
+	var tl agentaccess.Tool
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/tools", `{"name":"api","kind":"http","client_ids":["c2"],"agent_ids":["`+
+		ag.ID+`"],"http":{"port":8080,"path_prefixes":["/"]}}`), http.StatusCreated, &tl)
+	var tok agentaccess.Token
+	f.data(t, f.do(t, "root", http.MethodPost, "/agent-access/agents/"+ag.ID+"/tokens", `{}`), http.StatusCreated, &tok)
+
+	f.al.operatorAccess = &operatorAccess{backend: marksBackend{err: errors.New("db down")}}
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPut, "/agent-access/settings", `{"enabled":true}`},
+		{http.MethodPost, "/agent-access/agents", `{"name":"other"}`},
+		{http.MethodPut, "/agent-access/agents/" + ag.ID, `{"name":"ops","enabled":false}`},
+		{http.MethodDelete, "/agent-access/agents/" + ag.ID, ``},
+		{http.MethodPost, "/agent-access/agents/" + ag.ID + "/tokens", `{}`},
+		{http.MethodDelete, "/agent-access/agents/" + ag.ID + "/tokens/" + tok.ID, ``},
+		{http.MethodPost, "/agent-access/tools", `{"name":"x","kind":"http","client_ids":["c2"],"http":{"port":80,"path_prefixes":["/"]}}`},
+		{http.MethodPut, "/agent-access/tools/" + tl.ID, `{"name":"api","kind":"http","client_ids":["c2"],"http":{"port":80,"path_prefixes":["/"]}}`},
+		{http.MethodDelete, "/agent-access/tools/" + tl.ID, ``},
+	} {
+		assert.Equal(t, http.StatusInternalServerError, f.do(t, "root", c.method, c.path, c.body).Code, c.method+" "+c.path)
+	}
+	for _, path := range []string{"/agent-access/settings", "/agent-access/agents", "/agent-access/agents/" + ag.ID + "/tokens", "/agent-access/tools"} {
+		assert.Equal(t, http.StatusOK, f.do(t, "root", http.MethodGet, path, "").Code, path)
+	}
+	var toks []map[string]any
+	f.data(t, f.do(t, "root", http.MethodGet, "/agent-access/agents/"+ag.ID+"/tokens", ""), http.StatusOK, &toks)
+	assert.Len(t, toks, 1, "nothing changed")
 }
