@@ -618,9 +618,9 @@ func TestHeldDevices(t *testing.T) {
 	c2.SetAttributes(models.Attributes{Tags: []string{"office"}}) // what the device reports at its next connect
 	assert.Equal(t, http.StatusForbidden, f.do(t, "vendor", http.MethodGet, "/clients/c2/stored-tunnels", "").Code, "held")
 	held := func() string {
-		w := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		return w.Body.String()
+		got := f.do(t, "root", http.MethodGet, "/access-requests/held", "")
+		require.Equal(t, http.StatusOK, got.Code, got.Body.String())
+		return got.Body.String()
 	}
 	assert.JSONEq(t, `{"data":[]}`, held(), "not marked before the sweep")
 	require.NoError(t, f.al.sweepAccessRequests(f.ctx))

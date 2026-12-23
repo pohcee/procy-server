@@ -551,12 +551,12 @@ type View struct {
 
 // viewer answers, for one person, what they may see and do with requests; it reads the devices and groups once.
 type viewer struct {
-	s        *Manager
-	ctx      context.Context
-	user     *users.User
-	groups   []*cgroups.ClientGroup
-	gating   Gating
-	clients  map[string]*clientdata.Client
+	s       *Manager
+	ctx     context.Context
+	user    *users.User
+	groups  []*cgroups.ClientGroup
+	gating  Gating
+	clients map[string]*clientdata.Client
 }
 
 func (s *Manager) viewer(ctx context.Context, u *users.User) (*viewer, error) {
