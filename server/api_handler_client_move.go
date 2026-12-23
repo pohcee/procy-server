@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/bearer"
 	"github.com/pohcee/procy-server/server/operator"
@@ -156,6 +157,9 @@ func (al *APIListener) afterClientMove(ctx context.Context, moved *MovedClient) 
 	if err := repo.Refresh(dst, moved.ClientID); err != nil {
 		al.Errorf("moved client %q: %v", moved.ClientID, err)
 	}
+	// approvals belong to the organization the device was in when they were given
+	al.endAccessRequestsFor(src, accessrequests.Filter{ClientID: moved.ClientID})
+	al.endAccessRequestsFor(dst, accessrequests.Filter{ClientID: moved.ClientID})
 	mover := al.clientMover
 	time.AfterFunc(moveRecheckDelay, func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

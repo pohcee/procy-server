@@ -31,6 +31,7 @@ const (
 	EndExpired = "expired" // its time was up
 	EndRevoked = "revoked" // an approver ended it
 	EndEnded   = "ended"   // the requester ended it
+	EndRemoved = "removed" // the requester left the organization, or the device was deleted or moved to another
 )
 
 // Limits.

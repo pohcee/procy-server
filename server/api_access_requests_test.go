@@ -22,6 +22,7 @@ import (
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/server/accessrequests"
 	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
@@ -498,4 +499,46 @@ func TestDecideOnlySignedInOnTheWebsite(t *testing.T) {
 			assert.Equal(t, tc.want, a.SignedIn)
 		})
 	}
+}
+
+// Deleting a user ends their requests and approvals; deleting a device ends those for it.
+func TestEndedWithUserOrDevice(t *testing.T) {
+	f := newAccessFixture(t)
+	f.al.apiSessions = newEmptyAPISessionCache(t)
+	f.al.tokenManager = authorization.NewManager(CommonAPITokenTestDb(t, "x", "prefixtkn", "n", authorization.APITokenReadWrite,
+		"mynicefi-xedl-enth-long-livedpasswor"))
+	f.turnOn(t)
+	id := f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
+	f.approve(t, id)
+	state := func(id string) (string, bool) {
+		r, err := f.al.accessRequests.Get(f.ctx, mustUser(t, f, "root"), id)
+		require.NoError(t, err)
+		return r.State, r.Running
+	}
+
+	w := f.do(t, "root", http.MethodDelete, "/users/vendor", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	_, running := state(id)
+	assert.False(t, running, "ended with the user")
+
+	_, err := f.udb.Exec(`INSERT INTO "users" VALUES ('vendor','vendor',false)`)
+	require.NoError(t, err)
+	_, err = f.udb.Exec(`INSERT INTO "groups" VALUES ('vendor','vendors')`)
+	require.NoError(t, err)
+	id = f.ask(t, `{"client_id":"c1","reason":"x","minutes":30}`)
+	c1, err := f.al.clientService.GetByID(f.ctx, "c1")
+	require.NoError(t, err)
+	past := time.Now().Add(-10 * time.Minute)
+	c1.SetDisconnectedAt(&past)
+	w = f.do(t, "root", http.MethodDelete, "/clients/c1", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	st, _ := state(id)
+	assert.Equal(t, accessrequests.StateCancelled, st, "cancelled with the device")
+}
+
+func mustUser(t *testing.T, f *accessFixture, name string) *users.User {
+	t.Helper()
+	u, err := f.users.GetByUsername(f.ctx, name)
+	require.NoError(t, err)
+	return u
 }

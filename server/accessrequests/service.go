@@ -796,6 +796,46 @@ func (s *Manager) End(ctx context.Context, by Actor, id string) (*View, error) {
 	return &view, err
 }
 
+// EndFor ends the running approvals and cancels the pending requests that f selects (RequestedBy or ClientID) in
+// the organization of ctx, as the server: when the person leaves the organization, or the device is deleted or moves
+// to another. Approvals are tied to the username and the device ID, which a new user or device could have again. It
+// returns how many it ended or cancelled.
+func (s *Manager) EndFor(ctx context.Context, f Filter) (int, error) {
+	if f.RequestedBy == "" && f.ClientID == "" {
+		return 0, errors.New("access requests: ending for nobody")
+	}
+	n := 0
+	for _, state := range []string{StatePending, StateApproved} {
+		list, err := s.o.Store.List(ctx, Filter{RequestedBy: f.RequestedBy, ClientID: f.ClientID, States: []string{state},
+			Running: state == StateApproved, Limit: DefaultListLimit})
+		if err != nil {
+			return n, err
+		}
+		for _, r := range list {
+			var (
+				updated *Request
+				action  string
+			)
+			if state == StatePending {
+				action = ActionCancel
+				updated, err = s.o.Store.Cancel(ctx, r.ID, SystemName)
+			} else {
+				action = ActionEnd
+				updated, err = s.o.Store.End(ctx, r.ID, SystemName, EndRemoved)
+			}
+			if errors.Is(err, ErrConflict) {
+				continue // decided or ended meanwhile
+			}
+			if err != nil {
+				return n, err
+			}
+			s.audit(ctx, Event{Action: action, Request: *updated})
+			n++
+		}
+	}
+	return n, nil
+}
+
 // Sweep records in the audit log the approvals that ran out, and expires the requests that waited too long, for
 // the organization of ctx. Approvals ended early were recorded when they were ended, so only the end by time is.
 func (s *Manager) Sweep(ctx context.Context) error {

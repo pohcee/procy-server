@@ -559,3 +559,42 @@ func TestConnectionStateDoesntUngate(t *testing.T) {
 		requireRefused(t, err)
 	}
 }
+
+// A person who leaves the organization, and a device that is deleted or moves to another, take their requests and
+// approvals with them: a new user of the same name, or a new device with the ID, starts with none.
+func TestEndFor(t *testing.T) {
+	h := newHarness(t, true)
+	pending := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	_, err := h.m.Decide(ctxA, signedIn(admin), pending.ID, ar.Decision{})
+	require.NoError(t, err)
+	running := h.ask(ctxA, t, vendor, "c1", nil, 30)
+	h.approve(ctxA, t, admin, running.ID, 0)
+	waiting := h.ask(ctxA, t, vendor, "c2", nil, 30)
+	other := h.ask(ctxA, t, member, "c1", nil, 30)
+	inB := h.ask(ctxB, t, vendor, "c1", nil, 30)
+
+	n, err := h.m.EndFor(ctxA, ar.Filter{RequestedBy: vendor.Username})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	_, err = h.allow(ctxA, vendor, "c1", device)
+	requireRefused(t, err)
+	for id, want := range map[string]string{running.ID: ar.StateApproved, waiting.ID: ar.StateCancelled, other.ID: ar.StatePending} {
+		v, err := h.m.Get(ctxA, admin, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, v.State, id)
+		if id == running.ID {
+			assert.False(t, v.Running)
+			assert.Equal(t, ar.EndRemoved, v.EndReason)
+		}
+	}
+	v, err := h.m.Get(ctxB, admin, inB.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ar.StatePending, v.State, "not in another organization")
+
+	n, err = h.m.EndFor(ctxA, ar.Filter{ClientID: "c1"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the other person's request")
+	last := h.audit.events[len(h.audit.events)-1]
+	assert.Equal(t, ar.ActionCancel, last.Action)
+	assert.Empty(t, last.Username, "the server did it")
+}

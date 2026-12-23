@@ -672,3 +672,14 @@ func (al *APIListener) vaultValuesAllowed(ctx context.Context, items []vault.Val
 	}
 	return out, nil
 }
+
+// endAccessRequestsFor ends the approvals and cancels the requests f selects (accessrequests.Manager.EndFor): a user
+// who was deleted, or a device that was deleted or moved. A failure is logged; what it was for is done.
+func (al *APIListener) endAccessRequestsFor(ctx context.Context, f accessrequests.Filter) {
+	if al.accessRequests == nil {
+		return
+	}
+	if _, err := al.accessRequests.EndFor(ctx, f); err != nil {
+		al.Errorf("access requests: ending those of %+v: %v", f, err)
+	}
+}
