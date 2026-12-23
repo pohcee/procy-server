@@ -46,7 +46,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 	})
 	al.views = &recentViews{seen: map[viewKey]time.Time{}}
 	go al.recordings.Run(ctx)
-	go al.endUnrecordedTerminals(ctx)
+	go al.endUnrecordedTerminals(ctx, endUnrecordedEvery)
 }
 
 // endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.
@@ -54,8 +54,8 @@ var endUnrecordedEvery = 10 * time.Second
 
 // endUnrecordedTerminals ends, on this server, the terminals that an administrator ended on any server for not being
 // recorded (POST /recordings/unrecorded/end), until ctx ends.
-func (al *APIListener) endUnrecordedTerminals(ctx context.Context) {
-	ticker := time.NewTicker(endUnrecordedEvery)
+func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
