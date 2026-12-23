@@ -70,7 +70,12 @@ type ClientService interface {
 
 	SetACL(ctx context.Context, clientID string, allowedUserGroups []string) error
 	CheckClientAccess(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error
-	CheckClientsAccess(clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup) error
+	CheckClientsAccess(ctx context.Context, clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup) error
+	// CheckClientAccessFor is CheckClientAccess for one kind of use, and returns when an approval it relies on ends.
+	CheckClientAccessFor(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+	CheckClientsAccessFor(ctx context.Context, clients []*clientdata.Client, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+	// CheckClientVisible checks only the user's groups, not the AccessGate: for reading a device's details.
+	CheckClientVisible(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error
 
 	SetUpdatesStatus(ctx context.Context, clientID string, updatesStatus *models.UpdatesStatus) error
 	SetLastHeartbeat(ctx context.Context, clientID string, heartbeat time.Time) error
@@ -101,6 +106,9 @@ type ClientServiceProvider struct {
 	alertingService     alertingcap.Service
 
 	licensecap licensecap.CapabilityEx
+
+	// gate is asked after the user's groups gave access (access requests); nil: none
+	gate AccessGate
 
 	// meter counts the tunnels' bytes (usage metering); nil: off
 	meter *metering.Meter
@@ -816,20 +824,61 @@ func (s *ClientServiceProvider) SetLastHeartbeat(ctx context.Context, clientID s
 	return nil
 }
 
-// CheckClientAccess returns nil if a given user has an access to a given client.
-// Otherwise, APIError with 403 is returned.
+// CheckClientAccess returns nil if a given user may use a given client: through their groups, and through the
+// AccessGate for anything on the device. Otherwise, APIError with 403 is returned.
 func (s *ClientServiceProvider) CheckClientAccess(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error {
+	_, err := s.CheckClientAccessFor(ctx, clientID, user, groups, Use{Kind: UseDevice})
+	return err
+}
+
+// CheckClientAccessFor implements ClientService.
+func (s *ClientServiceProvider) CheckClientAccessFor(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup, use Use) (time.Time, error) {
+	existing, err := s.getExistingClientByID(ctx, clientID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.CheckClientsAccessFor(ctx, []*clientdata.Client{existing}, user, groups, use)
+}
+
+// CheckClientVisible implements ClientService.
+func (s *ClientServiceProvider) CheckClientVisible(ctx context.Context, clientID string, user User, groups []*cgroups.ClientGroup) error {
 	existing, err := s.getExistingClientByID(ctx, clientID)
 	if err != nil {
 		return err
 	}
-
-	return s.CheckClientsAccess([]*clientdata.Client{existing}, user, groups)
+	return checkGroupsAccess([]*clientdata.Client{existing}, user, groups)
 }
 
-// CheckClientsAccess returns nil if a given user has an access to all of the given
+// CheckClientsAccess returns nil if a given user may use all of the given clients (as CheckClientAccess).
 // Otherwise, APIError with 403 is returned.
-func (s *ClientServiceProvider) CheckClientsAccess(clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
+func (s *ClientServiceProvider) CheckClientsAccess(ctx context.Context, clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
+	_, err := s.CheckClientsAccessFor(ctx, clients, user, clientGroups, Use{Kind: UseDevice})
+	return err
+}
+
+// CheckClientsAccessFor checks the user's groups, then the gate, and returns the earliest end of an approval relied on.
+func (s *ClientServiceProvider) CheckClientsAccessFor(ctx context.Context, clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup, use Use) (time.Time, error) {
+	if err := checkGroupsAccess(clients, user, clientGroups); err != nil {
+		return time.Time{}, err
+	}
+	var until time.Time
+	if s.gate == nil || user.IsAdmin() {
+		return until, nil
+	}
+	for _, c := range clients {
+		end, err := s.gate.Allow(ctx, user, c, clientGroups, use)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if !end.IsZero() && (until.IsZero() || end.Before(until)) {
+			until = end
+		}
+	}
+	return until, nil
+}
+
+// checkGroupsAccess returns nil if a given user has access to all of the given clients through their groups.
+func checkGroupsAccess(clients []*clientdata.Client, user User, clientGroups []*cgroups.ClientGroup) error {
 	if user.IsAdmin() {
 		return nil
 	}

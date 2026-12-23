@@ -1,0 +1,42 @@
+package clients
+
+import (
+	"context"
+	"time"
+
+	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+)
+
+// UseKind is what a person does with a device, for the AccessGate.
+type UseKind int
+
+const (
+	// UseDevice is anything on the device: commands, scripts, files, its settings. It needs access to the whole
+	// device.
+	UseDevice UseKind = iota
+	// UseService is a connection to Use.Host:Use.Port as the device dials it: a terminal, desktop or drive in the
+	// browser, procy connect. Access to the device or to that service is enough.
+	UseService
+	// UseSchedule is a schedule, which runs later on its own.
+	UseSchedule
+	// UsePublicPort is a public port tunnel to the device.
+	UsePublicPort
+)
+
+// Use is one use of a device.
+type Use struct {
+	Kind UseKind
+	Host string
+	Port int
+}
+
+// AccessGate decides, after the user's groups gave them access, whether a device may be used now
+// (accessrequests.Gate). It is asked for users who aren't administrators only. It returns when an approval that the
+// answer relies on ends (zero: none), or an error: a refusal is an APIError with HTTP status 403.
+type AccessGate interface {
+	Allow(ctx context.Context, user User, client *clientdata.Client, groups []*cgroups.ClientGroup, use Use) (time.Time, error)
+}
+
+// SetAccessGate sets the gate of every access check; nil: none (as before access requests).
+func (s *ClientServiceProvider) SetAccessGate(g AccessGate) { s.gate = g }

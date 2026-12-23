@@ -1,0 +1,199 @@
+// Package accessrequests is time-limited access that an organization's approvers grant (pohcee/procy#46).
+//
+// An administrator turns it on for a client group (a Policy). For a device in such a group, a person who isn't an
+// administrator may use the device only while an approval of their Request runs: for the whole device, or for one
+// service on it (host:port as the device dials it). The Manager decides requests, and is asked by every
+// access check of the server (clients.AccessGate).
+package accessrequests
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+)
+
+// States of a request. An approved request is running while it hasn't ended and its end time hasn't come.
+const (
+	StatePending   = "pending"
+	StateApproved  = "approved"
+	StateDenied    = "denied"
+	StateCancelled = "cancelled"
+	StateExpired   = "expired"
+)
+
+// Why an approval ended.
+const (
+	EndExpired = "expired" // its time was up
+	EndRevoked = "revoked" // an approver ended it
+	EndEnded   = "ended"   // the requester ended it
+)
+
+// Limits.
+const (
+	MinMinutes        = 5
+	MaxMinutes        = 7 * 24 * 60
+	DefaultMaxMinutes = 4 * 60
+	MaxReason         = 500
+	MaxComment        = 500
+	// PendingFor is how long a request waits for a decision.
+	PendingFor = 24 * time.Hour
+)
+
+// ErrCodeRequired is the API error code of a use that needs an approved request.
+const ErrCodeRequired = "access_request_required"
+
+var (
+	// ErrNotFound: no such request, or not one of this organization.
+	ErrNotFound = errors.New("there is no such access request")
+	// ErrConflict: the request isn't in a state that allows the change (decided, ended, expired meanwhile).
+	ErrConflict = errors.New("the access request was changed meanwhile")
+)
+
+// Policy is the setting of one client group: its devices need an approved request.
+type Policy struct {
+	GroupID string `json:"group_id" db:"group_id"`
+	// ApproverGroup is a user group whose members may approve besides the administrators; "" for none.
+	ApproverGroup string    `json:"approver_group" db:"approver_group"`
+	MaxMinutes    int       `json:"max_minutes" db:"max_minutes"`
+	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
+	UpdatedBy     string    `json:"updated_by" db:"updated_by"`
+}
+
+// Validate checks p and fills in the default maximum.
+func (p *Policy) Validate() error {
+	if strings.TrimSpace(p.GroupID) == "" {
+		return errors.New("the client group is missing")
+	}
+	if p.MaxMinutes == 0 {
+		p.MaxMinutes = DefaultMaxMinutes
+	}
+	if p.MaxMinutes < MinMinutes || p.MaxMinutes > MaxMinutes {
+		return fmt.Errorf("the longest approval must be between %d minutes and %d days", MinMinutes, MaxMinutes/(24*60))
+	}
+	p.ApproverGroup = strings.TrimSpace(p.ApproverGroup)
+	return nil
+}
+
+// Service is one service on a device: host:port as the device dials it.
+type Service struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+func (s Service) String() string { return net.JoinHostPort(s.Host, fmt.Sprint(s.Port)) }
+
+// Matches reports whether a connection to host:port is this service. The loopback names count as one host.
+func (s Service) Matches(host string, port int) bool {
+	return port == s.Port && sameHost(s.Host, host)
+}
+
+func sameHost(a, b string) bool {
+	return normalHost(a) == normalHost(b)
+}
+
+func normalHost(h string) string {
+	h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]"))
+	switch h {
+	case "", "localhost", "127.0.0.1", "::1":
+		return "localhost"
+	}
+	return h
+}
+
+// Request is one person's request for access to a device, or a service on it.
+type Request struct {
+	ID          string     `json:"id"`
+	ClientID    string     `json:"client_id"`
+	RequestedBy string     `json:"requested_by"`
+	Service     *Service   `json:"service"` // nil: the whole device
+	Reason      string     `json:"reason"`
+	Minutes     int        `json:"minutes"`
+	State       string     `json:"state"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DecidedBy   string     `json:"decided_by"`
+	DecidedAt   *time.Time `json:"decided_at"`
+	Comment     string     `json:"comment"`
+	StartsAt    *time.Time `json:"starts_at"`
+	EndsAt      *time.Time `json:"ends_at"`
+	EndedAt     *time.Time `json:"ended_at"`
+	EndedBy     string     `json:"ended_by"`
+	EndReason   string     `json:"end_reason"`
+	FirstUsedAt *time.Time `json:"first_used_at"`
+}
+
+// Running reports whether the approval runs at now (by the clock of now).
+func (r *Request) Running(now time.Time) bool {
+	return r.State == StateApproved && r.EndedAt == nil && r.EndsAt != nil && now.Before(*r.EndsAt)
+}
+
+// Covers reports whether the approval is for use, by its scope.
+func (r *Request) Covers(service *Service) bool {
+	if r.Service == nil {
+		return true // the whole device
+	}
+	return service != nil && r.Service.Matches(service.Host, service.Port)
+}
+
+// Grant is a running approval, with what is left of it by the store's clock.
+type Grant struct {
+	Request
+	Remaining time.Duration
+}
+
+// Ask is what a person asks for.
+type Ask struct {
+	ClientID string   `json:"client_id"`
+	Service  *Service `json:"service"`
+	Reason   string   `json:"reason"`
+	Minutes  int      `json:"minutes"`
+}
+
+// Validate checks a, against the longest approval max.
+func (a *Ask) Validate(maxMinutes int) error {
+	a.Reason = strings.TrimSpace(a.Reason)
+	switch {
+	case a.ClientID == "":
+		return errors.New("the device is missing")
+	case a.Reason == "":
+		return errors.New("say why you need access")
+	case len([]rune(a.Reason)) > MaxReason:
+		return fmt.Errorf("the reason is longer than %d characters", MaxReason)
+	case a.Minutes < MinMinutes:
+		return fmt.Errorf("ask for at least %d minutes", MinMinutes)
+	case a.Minutes > maxMinutes:
+		return fmt.Errorf("an approval for this device lasts at most %s", FormatMinutes(maxMinutes))
+	}
+	if a.Service != nil {
+		a.Service.Host = strings.TrimSpace(a.Service.Host)
+		if a.Service.Host == "" {
+			a.Service.Host = "127.0.0.1"
+		}
+		if a.Service.Port < 1 || a.Service.Port > 65535 {
+			return errors.New("the port of the service must be between 1 and 65535")
+		}
+		if strings.ContainsAny(a.Service.Host, " /\t\n") || len(a.Service.Host) > 253 {
+			return errors.New("the host of the service isn't valid")
+		}
+	}
+	return nil
+}
+
+// FormatMinutes writes a duration of minutes for people: "4 hours", "1 day 2 hours", "90 minutes".
+func FormatMinutes(m int) string {
+	switch {
+	case m%(24*60) == 0:
+		return plural(m/(24*60), "day")
+	case m%60 == 0:
+		return plural(m/60, "hour")
+	}
+	return plural(m, "minute")
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}

@@ -11,6 +11,7 @@ import (
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/jobs/schedule"
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 )
 
@@ -49,7 +50,8 @@ func (al *APIListener) prepareHandleSchedules(req *http.Request) (schedule.Sched
 	if err != nil {
 		return scheduleInput, username, orderedClients, err
 	}
-	err = al.clientService.CheckClientsAccess(orderedClients, curUser, clientGroups)
+	// a schedule runs later on its own, so never on a device that needs an approved access request
+	_, err = al.clientService.CheckClientsAccessFor(ctx, orderedClients, curUser, clientGroups, clients.Use{Kind: clients.UseSchedule})
 	if err != nil {
 		return scheduleInput, username, orderedClients, err
 	}

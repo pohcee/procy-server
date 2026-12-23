@@ -351,7 +351,7 @@ func (al *APIListener) handlePostMultiClientCommand(w http.ResponseWriter, req *
 		al.jsonError(w, err)
 		return
 	}
-	err = al.clientService.CheckClientsAccess(reqBody.OrderedClients, curUser, clientGroups)
+	err = al.clientService.CheckClientsAccess(ctx, reqBody.OrderedClients, curUser, clientGroups)
 	if err != nil {
 		al.jsonError(w, err)
 		return

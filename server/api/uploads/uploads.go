@@ -47,11 +47,19 @@ type Options struct {
 	AuditLog   *auditlog.AuditLog
 	Targets    targeting.Resolver
 	Groups     GroupLister
+	// Access checks the user's access to the devices (clients.ClientServiceProvider, with access requests); nil:
+	// only the user's groups.
+	Access AccessChecker
 	// CurrentUser returns the user of the request (an errors.APIError when there is none).
 	CurrentUser func(ctx context.Context) (*users.User, error)
 	Respond     *api.Responder
 	Upgrader    *websocket.Upgrader
 	Logger      *logger.Logger
+}
+
+// AccessChecker checks a user's access to devices.
+type AccessChecker interface {
+	CheckClientsAccess(ctx context.Context, clients []*clientdata.Client, user clients.User, groups []*cgroups.ClientGroup) error
 }
 
 // Handler serves the upload routes.
@@ -62,6 +70,7 @@ type Handler struct {
 	auditLog    *auditlog.AuditLog
 	targets     targeting.Resolver
 	groups      GroupLister
+	access      AccessChecker
 	currentUser func(ctx context.Context) (*users.User, error)
 	respond     *api.Responder
 	upgrader    *websocket.Upgrader
@@ -79,6 +88,7 @@ func New(o Options) *Handler {
 		auditLog:    o.AuditLog,
 		targets:     o.Targets,
 		groups:      o.Groups,
+		access:      o.Access,
 		currentUser: o.CurrentUser,
 		respond:     o.Respond,
 		upgrader:    o.Upgrader,
@@ -160,13 +170,16 @@ func (h *Handler) HandleFileUploads(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	cr := clients.ClientServiceProvider{}
+	var cr AccessChecker = &clients.ClientServiceProvider{}
+	if h.access != nil {
+		cr = h.access
+	}
 	clientGroups, err := h.groups.GetAll(req.Context())
 	if err != nil {
 		h.respond.Error(w, err)
 		return
 	}
-	if err := cr.CheckClientsAccess(uploadRequest.Clients, curUser, clientGroups); err != nil {
+	if err := cr.CheckClientsAccess(req.Context(), uploadRequest.Clients, curUser, clientGroups); err != nil {
 		h.respond.ErrorWithDetail(w, http.StatusForbidden, "ACCESS_CONTROL_VIOLATION", "upload forbidden", err.Error())
 		return
 	}

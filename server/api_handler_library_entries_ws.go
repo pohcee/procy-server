@@ -60,7 +60,7 @@ func (al *APIListener) handleLibraryEntriesWS(w http.ResponseWriter, req *http.R
 		uiConnTS.WriteError("Could not get client groups", err)
 		return
 	}
-	if err := al.clientService.CheckClientsAccess(orderedClients, curUser, clientGroups); err != nil {
+	if err := al.clientService.CheckClientsAccess(ctx, orderedClients, curUser, clientGroups); err != nil {
 		uiConnTS.WriteError(err.Error(), nil)
 		return
 	}

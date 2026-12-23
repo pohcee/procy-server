@@ -59,6 +59,7 @@ func (al *APIListener) initRouter() {
 		AuditLog:    al.auditLog,
 		Targets:     al.targets(),
 		Groups:      al.clientGroupProvider,
+		Access:      al.clientService,
 		CurrentUser: al.getUserModelForAuth,
 		Respond:     al.responder(),
 		Upgrader:    &apiUpgrader,

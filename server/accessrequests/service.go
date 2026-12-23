@@ -1,0 +1,804 @@
+package accessrequests
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/logger"
+)
+
+// Audit log actions of the application "client.access_request".
+const (
+	ActionCreate  = "create"
+	ActionApprove = "approve"
+	ActionDeny    = "deny"
+	ActionCancel  = "cancel"
+	ActionUse     = "use"
+	ActionEnd     = "end"
+	ActionExpire  = "expire"
+)
+
+// Event is one entry for the audit log.
+type Event struct {
+	Action   string
+	Username string // who did it; "" for the server (an approval that ran out)
+	RemoteIP string
+	Request  Request
+}
+
+// Auditor records events in the audit log.
+type Auditor interface {
+	Record(ctx context.Context, e Event)
+}
+
+// Notifier sends an email.
+type Notifier interface {
+	Mail(ctx context.Context, to, subject, body string) error
+}
+
+// UserLister lists the users of the organization of ctx, with their groups.
+type UserLister interface {
+	GetAll(ctx context.Context) ([]*users.User, error)
+}
+
+// ClientLookup finds a device of the organization of ctx; nil, nil for none.
+type ClientLookup interface {
+	GetByID(ctx context.Context, id string) (*clientdata.Client, error)
+}
+
+// GroupLister lists the client groups of the organization of ctx.
+type GroupLister interface {
+	GetAll(ctx context.Context) ([]*cgroups.ClientGroup, error)
+}
+
+// Options of a Manager. Store, Clients and Groups are required.
+type Options struct {
+	Store   Store
+	Clients ClientLookup
+	Groups  GroupLister
+	Users   UserLister // nil: nobody is emailed
+	Notify  Notifier   // nil: nobody is emailed
+	Audit   Auditor    // nil: nothing recorded
+	// LinkBase is the address of the web UI for the links in emails ("" leaves the link out).
+	LinkBase func(ctx context.Context) string
+	Now      func() time.Time
+	Log      *logger.Logger
+}
+
+// Manager decides access requests. It is the clients.AccessGate of the server.
+type Manager struct {
+	o Options
+}
+
+var _ clients.AccessGate = (*Manager)(nil)
+
+// New returns a Manager.
+func New(o Options) *Manager {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = logger.NewLogger("access-requests", logger.LogOutput{}, logger.LogLevelError)
+	}
+	if o.LinkBase == nil {
+		o.LinkBase = func(context.Context) string { return "" }
+	}
+	return &Manager{o: o}
+}
+
+// Actor is the person who does something, as the API knows them.
+type Actor struct {
+	User     *users.User
+	RemoteIP string
+	// SignedIn: the request carries the token of a sign-in session, not an API token or a password.
+	SignedIn bool
+}
+
+func (a Actor) name() string { return a.User.Username }
+
+// errors the API answers with
+
+func badRequest(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusBadRequest, Message: msg}
+}
+
+func forbidden(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusForbidden, Message: msg}
+}
+
+func conflict(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusConflict, Message: msg}
+}
+
+func notFound() error {
+	return apierrors.APIError{HTTPStatus: http.StatusNotFound, Message: ErrNotFound.Error()}
+}
+
+// Refusal is the error of a use that needs an approved request.
+func Refusal(msg string) error {
+	return apierrors.APIError{HTTPStatus: http.StatusForbidden, ErrCode: ErrCodeRequired, Message: msg}
+}
+
+// IsRefusal reports whether err is a Refusal.
+func IsRefusal(err error) bool {
+	var ae apierrors.APIError
+	return errors.As(err, &ae) && ae.ErrCode == ErrCodeRequired
+}
+
+// requiring returns the policies that apply to client: those of the groups it is in.
+func requiring(policies []Policy, client *clientdata.Client, groups []*cgroups.ClientGroup) []Policy {
+	if len(policies) == 0 {
+		return nil
+	}
+	byID := make(map[string]Policy, len(policies))
+	for _, p := range policies {
+		byID[p.GroupID] = p
+	}
+	var out []Policy
+	for _, g := range groups {
+		if p, ok := byID[g.ID]; ok && client.BelongsTo(g) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// maxOf is the shortest maximum of policies.
+func maxOf(policies []Policy) int {
+	m := MaxMinutes
+	for _, p := range policies {
+		m = min(m, p.MaxMinutes)
+	}
+	return m
+}
+
+// mayApprove reports whether u may decide requests for a device that policies apply to.
+func mayApprove(u *users.User, policies []Policy) bool {
+	if u.IsAdmin() {
+		return true
+	}
+	for _, p := range policies {
+		if p.ApproverGroup != "" && slices.Contains(u.Groups, p.ApproverGroup) {
+			return true
+		}
+	}
+	return false
+}
+
+func usernameOf(u clients.User) string {
+	if n, ok := u.(interface{ GetUsername() string }); ok {
+		return n.GetUsername()
+	}
+	return ""
+}
+
+// Allow implements clients.AccessGate: the check of every use of a device by a person who isn't an administrator
+// and has access through their groups.
+func (s *Manager) Allow(ctx context.Context, user clients.User, client *clientdata.Client, groups []*cgroups.ClientGroup, use clients.Use) (time.Time, error) {
+	if user.IsAdmin() {
+		return time.Time{}, nil
+	}
+	policies, err := s.o.Store.Policies(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	req := requiring(policies, client, groups)
+	if len(req) == 0 {
+		return time.Time{}, nil // as before access requests
+	}
+	switch use.Kind {
+	case clients.UseSchedule:
+		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can schedule jobs on it.", client.GetName()))
+	case clients.UsePublicPort:
+		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request, so only administrators can open public ports to it. Use procy forward or the browser.", client.GetName()))
+	}
+	var service *Service
+	if use.Kind == clients.UseService {
+		service = &Service{Host: use.Host, Port: use.Port}
+	}
+	g, ok, err := s.running(ctx, usernameOf(user), client.GetID(), service)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !ok {
+		return time.Time{}, Refusal(fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", client.GetName()))
+	}
+	if g.FirstUsedAt == nil {
+		if first, err := s.o.Store.MarkUsed(ctx, g.ID); err != nil {
+			s.o.Log.Errorf("access request %s: recording its first use: %v", g.ID, err)
+		} else if first {
+			s.audit(ctx, Event{Action: ActionUse, Username: g.RequestedBy, Request: g.Request})
+		}
+	}
+	return s.o.Now().Add(g.Remaining), nil
+}
+
+// running returns the running approval of username for clientID that covers service (nil: the whole device), the
+// one that lasts longest.
+func (s *Manager) running(ctx context.Context, username, clientID string, service *Service) (Grant, bool, error) {
+	if username == "" {
+		return Grant{}, false, nil
+	}
+	grants, err := s.o.Store.Running(ctx, username, clientID)
+	if err != nil {
+		return Grant{}, false, err
+	}
+	var best Grant
+	found := false
+	for _, g := range grants {
+		if g.Covers(service) && g.Remaining > 0 && (!found || g.Remaining > best.Remaining) {
+			best, found = g, true
+		}
+	}
+	return best, found, nil
+}
+
+// Target is what an approval is asked about (Approvals).
+type Target struct {
+	Username string
+	ClientID string
+	Service  *Service // nil: the whole device
+}
+
+// Approvals is what other features ask about approvals (agent access).
+type Approvals interface {
+	// Required reports whether the device needs an approved request for a person who isn't an administrator.
+	Required(ctx context.Context, clientID string) (bool, error)
+	// ApprovedUntil reports whether t has a running approval now, and until when by this node's clock (set from
+	// what the store's clock says is left), so that a caller can arm a timer.
+	ApprovedUntil(ctx context.Context, t Target) (time.Time, bool, error)
+	// Ask files a request as the API does, for the user named, and emails the approvers.
+	Ask(ctx context.Context, by Actor, a Ask) (*Request, error)
+}
+
+var _ Approvals = (*Manager)(nil)
+
+// Required implements Approvals.
+func (s *Manager) Required(ctx context.Context, clientID string) (bool, error) {
+	client, groups, policies, err := s.device(ctx, clientID)
+	if err != nil {
+		return false, err
+	}
+	return len(requiring(policies, client, groups)) > 0, nil
+}
+
+// ApprovedUntil implements Approvals.
+func (s *Manager) ApprovedUntil(ctx context.Context, t Target) (time.Time, bool, error) {
+	g, ok, err := s.running(ctx, t.Username, t.ClientID, t.Service)
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	return s.o.Now().Add(g.Remaining), true, nil
+}
+
+// device returns a device of the organization, its groups and the organization's policies.
+func (s *Manager) device(ctx context.Context, clientID string) (*clientdata.Client, []*cgroups.ClientGroup, []Policy, error) {
+	client, err := s.o.Clients.GetByID(ctx, clientID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if client == nil {
+		return nil, nil, nil, notFoundDevice()
+	}
+	groups, err := s.o.Groups.GetAll(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	policies, err := s.o.Store.Policies(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return client, groups, policies, nil
+}
+
+func notFoundDevice() error {
+	return apierrors.APIError{HTTPStatus: http.StatusNotFound, Message: "There is no such device, or you don't have access to it."}
+}
+
+// Ask implements Approvals: a person asks for access. The caller has checked that they have access to the device
+// through their groups.
+func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
+	if by.User.IsAdmin() {
+		return nil, badRequest("Administrators have access without a request.")
+	}
+	client, groups, policies, err := s.device(ctx, a.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	req := requiring(policies, client, groups)
+	if len(req) == 0 {
+		return nil, badRequest("This device doesn't need an access request.")
+	}
+	if err := a.Validate(maxOf(req)); err != nil {
+		return nil, badRequest(capitalize(err.Error()) + ".")
+	}
+	pending, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), ClientID: a.ClientID, States: []string{StatePending}})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pending {
+		if s.o.Now().Before(p.CreatedAt.Add(PendingFor)) && sameScope(p.Service, a.Service) {
+			return nil, conflict("You have asked for this already; the request waits for a decision.")
+		}
+	}
+	r := &Request{ID: uuid.NewString(), ClientID: a.ClientID, RequestedBy: by.name(), Service: a.Service,
+		Reason: a.Reason, Minutes: a.Minutes}
+	if err := s.o.Store.Create(ctx, r); err != nil {
+		return nil, err
+	}
+	s.audit(ctx, Event{Action: ActionCreate, Username: by.name(), RemoteIP: by.RemoteIP, Request: *r})
+	s.mailApprovers(ctx, r, client, req)
+	return r, nil
+}
+
+func sameScope(a, b *Service) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Matches(b.Host, b.Port)
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// View is a request as one person sees it.
+type View struct {
+	Request
+	ClientName string `json:"client_name"`
+	Running    bool   `json:"active"`
+	CanDecide  bool   `json:"can_decide"`
+	CanEnd     bool   `json:"can_end"`
+}
+
+// viewer answers, for one person, what they may see and do with requests; it reads the devices and groups once.
+type viewer struct {
+	s        *Manager
+	ctx      context.Context
+	user     *users.User
+	groups   []*cgroups.ClientGroup
+	policies []Policy
+	clients  map[string]*clientdata.Client
+}
+
+func (s *Manager) viewer(ctx context.Context, u *users.User) (*viewer, error) {
+	groups, err := s.o.Groups.GetAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := s.o.Store.Policies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &viewer{s: s, ctx: ctx, user: u, groups: groups, policies: policies, clients: map[string]*clientdata.Client{}}, nil
+}
+
+func (v *viewer) client(id string) (*clientdata.Client, error) {
+	if c, ok := v.clients[id]; ok {
+		return c, nil
+	}
+	c, err := v.s.o.Clients.GetByID(v.ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	v.clients[id] = c
+	return c, nil
+}
+
+// approver reports whether the user may decide requests for the device clientID (now: a device that left every group
+// with the setting can't be decided by an approver group any more, only by administrators).
+func (v *viewer) approver(clientID string) (bool, error) {
+	if v.user.IsAdmin() {
+		return true, nil
+	}
+	c, err := v.client(clientID)
+	if err != nil || c == nil {
+		return false, err
+	}
+	return mayApprove(v.user, requiring(v.policies, c, v.groups)), nil
+}
+
+// view returns r as the user sees it, and false if they may not see it.
+func (v *viewer) view(r Request) (View, bool, error) {
+	own := r.RequestedBy == v.user.Username
+	approver, err := v.approver(r.ClientID)
+	if err != nil {
+		return View{}, false, err
+	}
+	if !own && !approver {
+		return View{}, false, nil
+	}
+	out := View{Request: r, Running: r.Running(v.s.o.Now())}
+	if c, err := v.client(r.ClientID); err == nil && c != nil {
+		out.ClientName = c.GetName()
+	}
+	out.CanDecide = approver && !own && r.State == StatePending
+	out.CanEnd = out.Running || (own && r.State == StatePending)
+	return out, true, nil
+}
+
+// List returns the requests the user may see: their own, and those they may decide. state is "pending", "active",
+// or "" for all.
+func (s *Manager) List(ctx context.Context, u *users.User, state string) ([]View, error) {
+	f := Filter{}
+	switch state {
+	case "", "all":
+	case StatePending:
+		f.States = []string{StatePending}
+	case "active":
+		f.Running = true
+	default:
+		return nil, badRequest("state is pending, active or all")
+	}
+	list, err := s.o.Store.List(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.viewer(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	out := []View{}
+	for _, r := range list {
+		if state == StatePending && !s.o.Now().Before(r.CreatedAt.Add(PendingFor)) {
+			continue // expired, until the sweep says so
+		}
+		view, ok, err := v.view(r)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, view)
+		}
+	}
+	return out, nil
+}
+
+// Get returns one request, if the user may see it.
+func (s *Manager) Get(ctx context.Context, u *users.User, id string) (*View, error) {
+	r, err := s.o.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, notFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.viewer(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	view, ok, err := v.view(*r)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, notFound()
+	}
+	return &view, nil
+}
+
+// Decision is an approver's answer.
+type Decision struct {
+	Approve bool
+	Minutes int    // 0: as asked
+	Comment string `json:"comment"`
+}
+
+// Decide approves or denies a pending request. Only a signed-in approver who isn't the requester may.
+func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (*View, error) {
+	if !by.SignedIn {
+		return nil, forbidden("Deciding an access request needs a signed-in session in the web interface, not an API token.")
+	}
+	d.Comment = strings.TrimSpace(d.Comment)
+	if len([]rune(d.Comment)) > MaxComment {
+		return nil, badRequest(fmt.Sprintf("The comment is longer than %d characters.", MaxComment))
+	}
+	r, err := s.o.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, notFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.viewer(ctx, by.User)
+	if err != nil {
+		return nil, err
+	}
+	approver, err := v.approver(r.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case r.RequestedBy == by.name():
+		if approver {
+			return nil, forbidden("Nobody can decide their own access request.")
+		}
+		return nil, notFound()
+	case !approver:
+		return nil, notFound()
+	}
+	var updated *Request
+	action := ActionDeny
+	if d.Approve {
+		action = ActionApprove
+		minutes := d.Minutes
+		if minutes == 0 {
+			minutes = r.Minutes
+		}
+		c, err := v.client(r.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		limit := r.Minutes
+		if c != nil {
+			limit = min(limit, maxOf(requiring(v.policies, c, v.groups)))
+		}
+		if minutes < MinMinutes || minutes > limit {
+			return nil, badRequest(fmt.Sprintf("Approve for %d minutes to %s.", MinMinutes, FormatMinutes(limit)))
+		}
+		updated, err = s.o.Store.Approve(ctx, id, by.name(), minutes, d.Comment, PendingFor)
+	} else {
+		updated, err = s.o.Store.Deny(ctx, id, by.name(), d.Comment)
+	}
+	if errors.Is(err, ErrConflict) {
+		return nil, conflict("The request isn't waiting for a decision any more.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.audit(ctx, Event{Action: action, Username: by.name(), RemoteIP: by.RemoteIP, Request: *updated})
+	s.mailRequester(ctx, updated, v)
+	view, _, err := v.view(*updated)
+	return &view, err
+}
+
+// End ends a request early: the requester cancels it while it waits, or ends their approval; an approver denies it
+// while it waits, or revokes the approval.
+func (s *Manager) End(ctx context.Context, by Actor, id string) (*View, error) {
+	r, err := s.o.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, notFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.viewer(ctx, by.User)
+	if err != nil {
+		return nil, err
+	}
+	own := r.RequestedBy == by.name()
+	approver, err := v.approver(r.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if !own && !approver {
+		return nil, notFound()
+	}
+	var updated *Request
+	var action string
+	switch {
+	case r.State == StatePending && own:
+		action = ActionCancel
+		updated, err = s.o.Store.Cancel(ctx, id, by.name())
+	case r.State == StatePending:
+		return s.Decide(ctx, by, id, Decision{})
+	case own:
+		action = ActionEnd
+		updated, err = s.o.Store.End(ctx, id, by.name(), EndEnded)
+	default:
+		action = ActionEnd
+		updated, err = s.o.Store.End(ctx, id, by.name(), EndRevoked)
+	}
+	if errors.Is(err, ErrConflict) {
+		return nil, conflict("The request has ended already.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.audit(ctx, Event{Action: action, Username: by.name(), RemoteIP: by.RemoteIP, Request: *updated})
+	view, _, err := v.view(*updated)
+	return &view, err
+}
+
+// Sweep records in the audit log the approvals that ran out, and expires the requests that waited too long, for
+// the organization of ctx. Approvals ended early were recorded when they were ended, so only the end by time is.
+func (s *Manager) Sweep(ctx context.Context) error {
+	expired, ended, err := s.o.Store.Sweep(ctx, PendingFor)
+	if err != nil {
+		return err
+	}
+	for _, r := range expired {
+		s.audit(ctx, Event{Action: ActionExpire, Request: r})
+	}
+	for _, r := range ended {
+		if r.EndReason == EndExpired {
+			s.audit(ctx, Event{Action: ActionEnd, Request: r})
+		}
+	}
+	return nil
+}
+
+func (s *Manager) audit(ctx context.Context, e Event) {
+	if s.o.Audit != nil {
+		s.o.Audit.Record(ctx, e)
+	}
+}
+
+// DeviceStatus is a device the user sees that needs an approved request, with their running approval.
+type DeviceStatus struct {
+	ClientID         string     `json:"client_id"`
+	ClientName       string     `json:"client_name"`
+	MaxMinutes       int        `json:"max_minutes"`
+	ApprovedUntil    *time.Time `json:"approved_until"`
+	Scope            string     `json:"scope"` // "device", "service", or "" without an approval
+	Service          *Service   `json:"service"`
+	RequestID        string     `json:"request_id"`
+	PendingRequestID string     `json:"pending_request_id"`
+}
+
+// Devices returns, of the devices the user sees (visible), those that need an approved request, with their
+// running approval and pending request.
+func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientdata.Client) ([]DeviceStatus, error) {
+	out := []DeviceStatus{}
+	policies, err := s.o.Store.Policies(ctx)
+	if err != nil || len(policies) == 0 {
+		return out, err
+	}
+	groups, err := s.o.Groups.GetAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mine, err := s.o.Store.List(ctx, Filter{RequestedBy: u.Username, States: []string{StatePending, StateApproved}})
+	if err != nil {
+		return nil, err
+	}
+	now := s.o.Now()
+	for _, c := range visible {
+		req := requiring(policies, c, groups)
+		if len(req) == 0 {
+			continue
+		}
+		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req)}
+		if !u.IsAdmin() {
+			grants, err := s.o.Store.Running(ctx, u.Username, c.GetID())
+			if err != nil {
+				return nil, err
+			}
+			for _, g := range grants {
+				until := now.Add(g.Remaining)
+				// the whole device before a service, then the longest
+				better := d.ApprovedUntil == nil || (g.Service == nil && d.Service != nil) ||
+					((g.Service == nil) == (d.Service == nil) && until.After(*d.ApprovedUntil))
+				if better {
+					d.ApprovedUntil, d.RequestID, d.Service = &until, g.ID, g.Service
+				}
+			}
+			if d.ApprovedUntil != nil {
+				d.Scope = "device"
+				if d.Service != nil {
+					d.Scope = "service"
+				}
+			}
+			for _, r := range mine {
+				if r.ClientID == c.GetID() && r.State == StatePending && now.Before(r.CreatedAt.Add(PendingFor)) {
+					d.PendingRequestID = r.ID
+					break
+				}
+			}
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// emailOf returns the address to email u at, or "".
+func emailOf(u *users.User) string {
+	for _, a := range []string{u.Username, u.TwoFASendTo} {
+		if strings.Contains(a, "@") {
+			if parsed, err := mail.ParseAddress(a); err == nil && parsed.Address == a {
+				return a
+			}
+		}
+	}
+	return ""
+}
+
+func describe(r *Request, client *clientdata.Client) string {
+	name := r.ClientID
+	if client != nil {
+		name = client.GetName()
+	}
+	if r.Service != nil {
+		return fmt.Sprintf("the service %s on %s", r.Service, name)
+	}
+	return "the device " + name
+}
+
+func (s *Manager) link(ctx context.Context, r *Request) string {
+	base := strings.TrimRight(s.o.LinkBase(ctx), "/")
+	if base == "" {
+		return "the Access requests page of Procy's web interface"
+	}
+	return base + "/access-requests/" + r.ID
+}
+
+// mailApprovers emails everyone who may decide r, except the requester. The email has no secret: the link only
+// opens the request, which needs a sign-in to decide.
+func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientdata.Client, policies []Policy) {
+	if s.o.Notify == nil || s.o.Users == nil {
+		return
+	}
+	all, err := s.o.Users.GetAll(ctx)
+	if err != nil {
+		s.o.Log.Errorf("access request %s: listing the approvers: %v", r.ID, err)
+		return
+	}
+	subject := fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client))
+	body := fmt.Sprintf("%s asks for access to %s for %s.\n\nReason: %s\n\n"+
+		"To approve or deny it, open %s and sign in. Nobody can decide it by replying to this email or by opening the link alone.\n"+
+		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), r.Reason, s.link(ctx, r))
+	for _, u := range all {
+		if u.Username == r.RequestedBy || !mayApprove(u, policies) {
+			continue
+		}
+		if to := emailOf(u); to != "" {
+			if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, subject, body); err != nil {
+				s.o.Log.Errorf("access request %s: emailing an approver: %v", r.ID, err)
+			}
+		}
+	}
+}
+
+// mailRequester tells the requester of a decision.
+func (s *Manager) mailRequester(ctx context.Context, r *Request, v *viewer) {
+	if s.o.Notify == nil || s.o.Users == nil {
+		return
+	}
+	all, err := s.o.Users.GetAll(ctx)
+	if err != nil {
+		s.o.Log.Errorf("access request %s: finding the requester: %v", r.ID, err)
+		return
+	}
+	to := ""
+	for _, u := range all {
+		if u.Username == r.RequestedBy {
+			to = emailOf(u)
+		}
+	}
+	if to == "" {
+		return
+	}
+	client, _ := v.client(r.ClientID)
+	var subject, body string
+	if r.State == StateApproved {
+		subject = "Access request approved: " + describe(r, client)
+		body = fmt.Sprintf("%s approved your access to %s until %s (%s). Open sessions end then.\n",
+			r.DecidedBy, describe(r, client), r.EndsAt.UTC().Format("2006-01-02 15:04 UTC"), FormatMinutes(r.Minutes))
+	} else {
+		subject = "Access request denied: " + describe(r, client)
+		body = fmt.Sprintf("%s denied your access to %s.\n", r.DecidedBy, describe(r, client))
+	}
+	if r.Comment != "" {
+		body += "\nComment: " + r.Comment + "\n"
+	}
+	body += "\nDetails: " + s.link(ctx, r) + "\n"
+	if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, subject, body); err != nil {
+		s.o.Log.Errorf("access request %s: emailing the requester: %v", r.ID, err)
+	}
+}
