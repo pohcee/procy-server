@@ -578,3 +578,24 @@ func TestAccessRequestsUnsafeIsRechecked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, msg, "no setting on: nothing to warn about")
 }
+
+// An approval of one service lets its holder sign in to it, not keep a password or a host key for the device.
+func TestServiceApprovalSavesNothing(t *testing.T) {
+	f := newAccessFixture(t)
+	vendor := mustUser(t, f, "vendor")
+	ok, err := f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.True(t, ok, "off: as before")
+	f.turnOn(t)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"x","minutes":30,"service":{"host":"127.0.0.1","port":3389}}`))
+	ok, err = f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	ok, err = f.al.mayKeepForDevice(f.ctx, mustUser(t, f, "root"), "c1")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	f.approve(t, f.ask(t, `{"client_id":"c1","reason":"y","minutes":30}`))
+	ok, err = f.al.mayKeepForDevice(f.ctx, vendor, "c1")
+	require.NoError(t, err)
+	assert.True(t, ok, "the whole device")
+}

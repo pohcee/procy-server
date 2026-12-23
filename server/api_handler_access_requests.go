@@ -738,3 +738,24 @@ func (al *APIListener) endAccessRequestsFor(ctx context.Context, f accessrequest
 		al.Errorf("access requests: ending those of %+v: %v", f, err)
 	}
 }
+
+// mayKeepForDevice tells whether user may keep something for the device in the vault from a remote session (a
+// password, a host key): not on an approval of one service only, which lets them sign in to it and no more.
+func (al *APIListener) mayKeepForDevice(ctx context.Context, user *users.User, clientID string) (bool, error) {
+	if al.accessRequests == nil || user.IsAdmin() {
+		return true, nil
+	}
+	client, err := al.vaultDevice(ctx, clientID)
+	if err != nil {
+		return false, err
+	}
+	groups, err := al.clientGroupProvider.GetAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	refused, err := al.accessRequests.Refused(ctx, user, []*clientdata.Client{client}, groups)
+	if err != nil {
+		return false, err
+	}
+	return !refused[clientID], nil
+}
