@@ -218,8 +218,8 @@ func TestDoorsConfigExitKeys(t *testing.T) {
 [doors]
   reconnect_grace = '10s'
   [[doors.entry]]
-    listen  = '192.0.2.20:11112'
-    target  = '10.8.0.9:11112'
+    listen  = '192.0.2.20:5432'
+    target  = '10.8.0.9:5432'
     exit_keys = ['`+keyA+`', '`+keyB+`']
     shared_address = true
   [[doors.entry]]

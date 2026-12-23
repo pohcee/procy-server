@@ -42,7 +42,7 @@ const (
 	image         = "procy-e2e-failover:1"
 	adminPassword = "e2e-admin-password" //nolint:gosec // a test server's password
 	clientAuth    = "e2e:e2e-client-password"
-	doorPort      = 11112
+	doorPort      = 5432
 	target        = "127.0.0.1:7000"
 	window        = 60 * time.Second
 )

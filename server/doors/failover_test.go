@@ -31,7 +31,7 @@ func (h *harness) group(id string) *group {
 	for _, n := range []string{"-exit1", "-exit2"} {
 		g.exits = append(g.exits, h.connect(testTenant, id+n, takesFailover))
 	}
-	g.door = Door{TenantID: testTenant, ID: id, Name: "door " + id, Listen: "192.0.2.20:11112", Target: g.echo.addr,
+	g.door = Door{TenantID: testTenant, ID: id, Name: "door " + id, Listen: "192.0.2.20:5432", Target: g.echo.addr,
 		Sources: []string{"192.0.2.0/24"}, Enabled: true,
 		EntryClientID: g.entries[0].id, EntryClientIDs: []string{g.entries[0].id, g.entries[1].id},
 		ExitClientID: g.exits[0].id, ExitClientIDs: []string{g.exits[0].id, g.exits[1].id}}

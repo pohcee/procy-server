@@ -364,13 +364,14 @@ target or its connection to Procy goes silent, the connections that already wait
 and new ones go to the next exit device after 3 seconds. No connection failed in either case. When all
 fail, the entry device tries again for up to 30 seconds before it closes the LAN machine's connection.
 
-Each exit device needs the target and the keys of **all** entry devices. Each entry device lists all exit devices'
+In the examples below, an older application on the LAN reaches a database on port 5432 through two exit devices at
+the database's site. Each exit device needs the target and the keys of **all** entry devices. Each entry device lists all exit devices'
 keys: `exit_key` for the first, `exit_keys` for the others. The lines Procy shows for each device have them.
 
 ```toml
 [[doors.entry]]
-  listen    = '192.0.2.20:11112'
-  target    = '127.0.0.1:11112'
+  listen    = '192.0.2.20:5432'
+  target    = '127.0.0.1:5432'
   exit_key  = 'SHA256:…'                # the first exit device
   exit_keys = ['SHA256:…']              # the others, in order
   sources   = ['192.0.2.0/28']
@@ -391,8 +392,8 @@ it moves to the device, and only those entries count for the check:
 
 ```toml
 [[doors.entry]]
-  listen         = '192.0.2.20:11112'   # the shared address
-  target         = '127.0.0.1:11112'
+  listen         = '192.0.2.20:5432'   # the shared address
+  target         = '127.0.0.1:5432'
   exit_key       = 'SHA256:…'
   shared_address = true
 ```

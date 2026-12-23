@@ -214,8 +214,8 @@ for several exits lists them all:
 
 ```toml
 [[doors.entry]]
-  listen   = '192.0.2.20:11112'
-  target   = '127.0.0.1:11112'
+  listen   = '192.0.2.20:5432'
+  target   = '127.0.0.1:5432'
   exit_key = 'SHA256:…'             # the first exit: a client before version 2 uses only this one
   exit_keys = ['SHA256:…']          # the others, at most 8 keys in all
   shared_address = true             # optional: the address moves between entries (keepalived, a cluster)

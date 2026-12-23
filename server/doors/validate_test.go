@@ -84,29 +84,30 @@ func TestDoorValidateRefuses(t *testing.T) {
 
 func TestDoorValidateMembers(t *testing.T) {
 	d := validDoor()
+	d.EntryClientID, d.ExitClientID = "app", "db"
 	require.NoError(t, d.Validate())
-	assert.Equal(t, []string{"ct"}, d.EntryClientIDs)
-	assert.Equal(t, []string{"pacs"}, d.ExitClientIDs)
+	assert.Equal(t, []string{"app"}, d.EntryClientIDs)
+	assert.Equal(t, []string{"db"}, d.ExitClientIDs)
 	assert.False(t, d.Grouped())
 
 	d = validDoor()
 	d.EntryClientID, d.ExitClientID = "", ""
-	d.EntryClientIDs, d.ExitClientIDs = []string{"ct-1", "ct-2"}, []string{"pacs-1", "pacs-2", "pacs-3"}
+	d.EntryClientIDs, d.ExitClientIDs = []string{"app-1", "app-2"}, []string{"db-1", "db-2", "db-3"}
 	require.NoError(t, d.Validate())
-	assert.Equal(t, "ct-1", d.EntryClientID, "without the first, the list decides")
-	assert.Equal(t, "pacs-1", d.ExitClientID)
+	assert.Equal(t, "app-1", d.EntryClientID, "without the first, the list decides")
+	assert.Equal(t, "db-1", d.ExitClientID)
 
 	moved := d
-	moved.ExitClientID = "pacs-3"
+	moved.ExitClientID = "db-3"
 	require.NoError(t, moved.Validate())
-	assert.Equal(t, []string{"pacs-3"}, moved.ExitClientIDs, "a changed first device makes the list stale")
+	assert.Equal(t, []string{"db-3"}, moved.ExitClientIDs, "a changed first device makes the list stale")
 	assert.True(t, d.Grouped())
-	assert.True(t, d.IsEntry("ct-2"))
-	assert.True(t, d.IsExit("pacs-3"))
-	assert.False(t, d.IsExit("ct-2"))
-	assert.Equal(t, []Member{{DoorID: d.ID, ClientID: "ct-2", Role: RoleEntry, Position: 1},
-		{DoorID: d.ID, ClientID: "pacs-2", Role: RoleExit, Position: 1},
-		{DoorID: d.ID, ClientID: "pacs-3", Role: RoleExit, Position: 2}}, d.Extras())
+	assert.True(t, d.IsEntry("app-2"))
+	assert.True(t, d.IsExit("db-3"))
+	assert.False(t, d.IsExit("app-2"))
+	assert.Equal(t, []Member{{DoorID: d.ID, ClientID: "app-2", Role: RoleEntry, Position: 1},
+		{DoorID: d.ID, ClientID: "db-2", Role: RoleExit, Position: 1},
+		{DoorID: d.ID, ClientID: "db-3", Role: RoleExit, Position: 2}}, d.Extras())
 
 	for name, tc := range map[string]struct {
 		entries, exits []string
@@ -130,11 +131,12 @@ func TestDoorValidateMembers(t *testing.T) {
 // A door read without its lists (a process from before them) still names its devices.
 func TestDoorMembersWithoutLists(t *testing.T) {
 	d := validDoor()
-	assert.Equal(t, []string{"ct"}, d.Entries())
-	assert.Equal(t, []string{"pacs"}, d.Exits())
+	d.EntryClientID, d.ExitClientID = "app", "db"
+	assert.Equal(t, []string{"app"}, d.Entries())
+	assert.Equal(t, []string{"db"}, d.Exits())
 	list := []Door{d}
-	WithMembers(list, []Member{{DoorID: "", ClientID: "pacs-3", Role: RoleExit, Position: 2},
-		{DoorID: "", ClientID: "pacs-2", Role: RoleExit, Position: 1}, {DoorID: "other", ClientID: "x", Role: RoleEntry, Position: 1}})
-	assert.Equal(t, []string{"pacs", "pacs-2", "pacs-3"}, list[0].ExitClientIDs)
-	assert.Equal(t, []string{"ct"}, list[0].EntryClientIDs)
+	WithMembers(list, []Member{{DoorID: "", ClientID: "db-3", Role: RoleExit, Position: 2},
+		{DoorID: "", ClientID: "db-2", Role: RoleExit, Position: 1}, {DoorID: "other", ClientID: "x", Role: RoleEntry, Position: 1}})
+	assert.Equal(t, []string{"db", "db-2", "db-3"}, list[0].ExitClientIDs)
+	assert.Equal(t, []string{"app"}, list[0].EntryClientIDs)
 }

@@ -166,7 +166,7 @@ func newFailoverEnv(t *testing.T) *failoverEnv {
 	shortTimings(t)
 	e := &failoverEnv{listen: freeAddr(t, "127.0.0.1"), entryKey: newKey(t)}
 	// both exits dial "the" target: each its own echo target, to see where the bytes went
-	e.target = "127.0.0.1:11112"
+	e.target = "127.0.0.1:5432"
 	mk := func(id string) *routedExit {
 		x := &routedExit{id: id, key: newKey(t), target: newEchoTarget(t)}
 		x.exit = newFakeExit(x.key, x.target.addr, e.entryKey.Fingerprint())
@@ -181,7 +181,7 @@ func newFailoverEnv(t *testing.T) *failoverEnv {
 }
 
 func (e *failoverEnv) def() doors.Definition {
-	return doors.Definition{ID: "d1", Name: "pacs", Listen: e.listen, Target: e.target, Sources: []string{"127.0.0.1"},
+	return doors.Definition{ID: "d1", Name: "database", Listen: e.listen, Target: e.target, Sources: []string{"127.0.0.1"},
 		ExitName: "a", Exits: []doors.Exit{{ID: "exit-a", Name: "a", Key: e.a.key.Fingerprint()},
 			{ID: "exit-b", Name: "b", Key: e.b.key.Fingerprint()}}}
 }
@@ -254,7 +254,7 @@ func TestFailoverSilentExitNeverTwice(t *testing.T) {
 	e.a.silent.Store(true)
 	e.start(t, e.conn, doors.VersionFailover)
 
-	msg := bytes.Repeat([]byte("PATIENT^MARKER "), 64<<10/15)
+	msg := bytes.Repeat([]byte("INVOICE-MARKER "), 64<<10/15)
 	t0 := time.Now()
 	got := lanEcho(t, e.listen, msg)
 	took := time.Since(t0)
