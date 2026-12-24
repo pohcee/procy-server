@@ -74,6 +74,13 @@ func settled(t testing.TB, w *world) {
 	t.Helper()
 	h := w.dev.holder
 	waitFor(t, func() bool { k, m := h.Used(); return k == 0 && m == 0 })
+	waitFor(t, func() bool { w.dev.mu.Lock(); defer w.dev.mu.Unlock(); return w.dev.finished == len(w.dev.opened) })
+	w.dev.mu.Lock()
+	bad := w.dev.bad
+	w.dev.mu.Unlock()
+	if len(bad) > 0 {
+		t.Fatalf("%q", bad)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.purgeAtLocked(time.Now().Add(h.o.Hold + time.Second))
@@ -133,9 +140,20 @@ func TestRandomCuts(t *testing.T) {
 			}
 			if g2.n != n || g2.sum != want1 {
 				time.Sleep(time.Second)
+				all := []got{g2}
+				for len(res) > 0 {
+					all = append(all, <-res)
+				}
 				w.dev.mu.Lock()
-				t.Fatalf("run %d: target got %d bytes (%v), wrong=%v; person %+v; device %q", run, g2.n, g2.err,
-					g2.sum != want1, s.Stats(), w.dev.log)
+				for _, g := range all {
+					t.Logf("run %d: the target got %d bytes from %s (dialed by this device: %v), err %v, first bytes %q",
+						run, g.n, g.remote, w.dev.dialed[g.remote], g.err, g.head)
+				}
+				t.Fatalf("run %d: target got %d bytes (%v), wrong=%v; person %+v; device %q; device dialed from %v",
+					run, g2.n, g2.err, g2.sum != want1, s.Stats(), w.dev.log, w.dev.dialed)
+			}
+			if !w.dev.dialed[g2.remote] {
+				t.Fatalf("run %d: the target's connection from %s isn't the device's", run, g2.remote)
 			}
 			settled(t, w)
 			w.dev.mu.Lock()
@@ -144,7 +162,11 @@ func TestRandomCuts(t *testing.T) {
 			closedAnswers += w.dev.refusedCount(CodeResumeClosed)
 			w.dev.mu.Lock()
 			strays += w.dev.strays
+			bad := w.dev.bad
 			w.dev.mu.Unlock()
+			if len(bad) > 0 {
+				t.Fatalf("run %d: %q", run, bad)
+			}
 			cuts += w.relay.Cuts()
 			resent += s.Stats().Resent
 			w.close()

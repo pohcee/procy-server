@@ -60,17 +60,33 @@ func seededSum(seed uint64, n int64) [32]byte {
 }
 
 type got struct {
-	n   int64
-	sum [32]byte
-	err error
+	n      int64
+	sum    [32]byte
+	err    error
+	remote string // who connected to the target
+	head   []byte // the first bytes it got
+}
+
+// headWriter keeps the first bytes written.
+type headWriter struct{ b []byte }
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	if room := 96 - len(w.b); room > 0 {
+		w.b = append(w.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
 }
 
 // startTarget is the service on the device's side: it sends n bytes of seed 2 and hashes what it gets. With
 // answerAfterEOF it first reads to EOF (a half-close) and only then sends.
 func startTarget(t testing.TB, n int64, answerAfterEOF bool) (string, <-chan got) {
 	// Another address than relays and devices (127.0.0.1): a late dial to a closed relay or device of an earlier run
-	// can't reach a target that reused its port.
-	l, err := net.Listen("tcp", "127.0.0.2:0")
+	// can't reach a target that reused its port. RESUME_TARGET_IP=127.0.0.1 is the rig as it was.
+	ip := os.Getenv("RESUME_TARGET_IP")
+	if ip == "" {
+		ip = "127.0.0.2"
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +109,15 @@ func startTarget(t testing.TB, n int64, answerAfterEOF bool) (string, <-chan got
 					wg.Add(1)
 					go func() { defer wg.Done(); send() }()
 				}
-				k, err := io.Copy(h, c)
+				hw := &headWriter{}
+				k, err := io.Copy(io.MultiWriter(h, hw), c)
 				if answerAfterEOF && err == nil {
 					send()
 				}
 				wg.Wait()
 				var s [32]byte
 				copy(s[:], h.Sum(nil))
-				out <- got{k, s, err}
+				out <- got{k, s, err, c.RemoteAddr().String(), hw.b}
 			}()
 		}
 	}()
@@ -308,6 +325,9 @@ type testDevice struct {
 	log      []string         // what happened to each new connection, for failures
 	opened   map[string]bool  // connection ids that came as "new"
 	strays   int              // attachments for connections this device never had (a late dial of an earlier run)
+	dialed   map[string]bool  // local addresses of the device's connections to the target
+	bad      []string         // clean ends where the bytes written to the target aren't what the stream received
+	finished int              // new connections whose handling is over
 }
 
 func newTestDevice(t testing.TB, personFP, target string, o HolderOptions) *testDevice {
@@ -316,7 +336,7 @@ func newTestDevice(t testing.TB, personFP, target string, o HolderOptions) *test
 		t.Fatal(err)
 	}
 	d := &testDevice{t: t, key: rigKey(t), personFP: personFP, target: target, holder: NewHolder(o), l: l,
-		refused: map[string]int{}, ended: map[string]error{}, opened: map[string]bool{}}
+		refused: map[string]int{}, ended: map[string]error{}, opened: map[string]bool{}, dialed: map[string]bool{}}
 	d.wg.Add(1)
 	go d.serve()
 	return d
@@ -353,7 +373,13 @@ func (d *testDevice) options(id string) AcceptOptions {
 		},
 		Dial: func(ctx context.Context, target string) (net.Conn, error) {
 			var dl net.Dialer
-			return dl.DialContext(ctx, "tcp", target)
+			c, err := dl.DialContext(ctx, "tcp", target)
+			if err == nil {
+				d.mu.Lock()
+				d.dialed[c.LocalAddr().String()] = true
+				d.mu.Unlock()
+			}
+			return c, err
 		},
 	}
 }
@@ -396,6 +422,11 @@ func (d *testDevice) handle(raw net.Conn) {
 		d.mu.Unlock()
 		return
 	}
+	defer func() {
+		d.mu.Lock()
+		d.finished++
+		d.mu.Unlock()
+	}()
 	inner, up, err := Accept(ctx, rw, d.options(id))
 	if err != nil {
 		d.mu.Lock()
@@ -408,6 +439,11 @@ func (d *testDevice) handle(raw net.Conn) {
 		<-s.Done()
 		d.mu.Lock()
 		d.ended[id] = s.Err()
+		// A clean end needs the device's application (Relay) to have read EOF after every received byte; all of
+		// them must have been written to the target.
+		if st := s.Stats(); s.Err() == nil && uint64(toTarget) != st.Received { // #nosec G115
+			d.bad = append(d.bad, fmt.Sprintf("%s: clean end, received %d, written to the target %d", id, st.Received, toTarget))
+		}
 		d.log = append(d.log, fmt.Sprintf("%s: relayed %d to the target, %d back; ended %v; %+v", id, toTarget,
 			fromTarget, s.Err(), s.Stats()))
 		d.mu.Unlock()
@@ -591,7 +627,7 @@ func transfer(c Conn, n int64, sendFirst bool) (got, error) {
 	if werr != nil {
 		return got{}, werr
 	}
-	return got{k, s, err}, err
+	return got{n: k, sum: s, err: err}, err
 }
 
 func cutter(r *relay, every time.Duration, personOnlyShare float64, stop <-chan struct{}, rng *rand.Rand) {
