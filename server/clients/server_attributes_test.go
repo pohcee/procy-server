@@ -138,3 +138,32 @@ func TestConnectReadsStoredTagsWhereNoChangesAreSeen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"staging"}, client.GetTags())
 }
+
+// A device process that still caches a device deleted on an api process (the store has no record any more) treats it as
+// new when it connects again: it takes the tags and labels it reports, not those of the deleted record.
+func TestConnectAfterDeleteElsewhereAdoptsReportedTags(t *testing.T) {
+	store := readingStore{newMemStore()}
+	repo := NewClientRepositoryWithDB(nil, nil, store, testLog)
+	cs := &ClientServiceProvider{repo: repo, portDistributor: ports.NewPortDistributor(mapset.NewSet()), logger: testLog}
+	conn := func() *test.ConnMock {
+		c := test.NewConnMock()
+		c.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
+		return c
+	}
+	c1 := conn()
+	client, err := cs.StartClient(defaultCtx, "auth", "web-01", c1, "", false,
+		&chshare.ConnectionRequest{Name: "web-01", Version: "0.9.12", Tags: []string{"old"}, Labels: map[string]string{"site": "a"}}, testLog)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old"}, client.GetTags())
+	_, err = cs.ConnectionEnded(defaultCtx, client, c1)
+	require.NoError(t, err)
+
+	// deleted on another process: the store has no record, this cache still holds it
+	store.remove(tenant.Default, "web-01")
+
+	client, err = cs.StartClient(defaultCtx, "auth", "web-01", conn(), "", false,
+		&chshare.ConnectionRequest{Name: "web-01", Version: "0.9.12", Tags: []string{"changed"}, Labels: map[string]string{"site": "b"}}, testLog)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"changed"}, client.GetTags())
+	assert.Equal(t, map[string]string{"site": "b"}, client.GetLabels())
+}

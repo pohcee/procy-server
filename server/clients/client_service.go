@@ -480,17 +480,25 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, fmt.Errorf("client auth ID is already in use: %q", clientAuthID)
 	}
 
-	var stored *models.Attributes
+	var (
+		stored *models.Attributes
+		absent bool // the store has no record of the client: it is new to the server (or was deleted)
+	)
 	if client == nil || repo.readsAttributesAtConnect() {
 		// a process that doesn't cache every stored client (a device process) may know this one only in the store,
-		// and one that sees no changes may have cached it before an administrator changed its tags
-		stored = repo.storedAttributes(ctx, clientID, clog)
+		// and one that sees no changes may have cached it before an administrator changed its tags, or deleted it
+		stored, absent = repo.storedAttributes(ctx, clientID, clog)
 	}
 
 	client = clientdata.NewClientFromConnRequest(ctx, client, clientAuthID, clientID, req, clientHost, connectedHost, sshConn, clog)
-	if stored != nil {
+	switch {
+	case stored != nil:
 		// tags and labels are kept by the server: a device with a stored record keeps them
 		client.SetAttributes(*stored)
+	case absent && repo.readsAttributesAtConnect():
+		// a device deleted meanwhile that this process still caches is new again: it takes what it reports, not the
+		// tags of the deleted record
+		client.SetAttributes(models.Attributes{Tags: req.Tags, Labels: req.Labels})
 	}
 
 	client.SetConnected()
