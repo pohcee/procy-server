@@ -312,6 +312,9 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 	if lostByOperator(n) {
 		request["removed"] = n.Removed
 	}
+	if forOperators(n) && groupOnly(n) {
+		request["changes"] = n.Changes
+	}
 	if n.Kind == KindAccount {
 		// what changed, never a secret
 		request["changes"] = n.Changes

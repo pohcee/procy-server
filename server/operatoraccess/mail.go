@@ -42,8 +42,11 @@ func oneLine(s string) string {
 	}, s)
 }
 
-// Mail is the email to the administrators about n; base is the web UI's address ("" leaves the links out).
+// Mail is the email to the administrators about n (to the operators about a notice of SystemOrganization); base is the web UI's address ("" leaves the links out).
 func Mail(n Notice, base string) (subject, body string) {
+	if forOperators(n) {
+		return operatorsMail(n, base)
+	}
 	name := orgName(n)
 	operator := who(n.Operator)
 	actor := oneLine(n.Actor)
@@ -214,6 +217,10 @@ func Mail(n Notice, base string) (subject, body string) {
 // MailSummary is the one email about ns, notices of one organization, oldest first: of one transaction, or (stale)
 // those older than StaleAfter when they are first handled. Notices that gained nothing (a group rewrite) are left out.
 func MailSummary(ns []Notice, base string, stale bool) (subject, body string) {
+	if len(ns) > 0 && forOperators(ns[0]) {
+		// a summary is of one organization's notices
+		return operatorsSummary(ns, base, stale)
+	}
 	var items []string
 	for _, n := range ns {
 		if gainsNothing(n) {
