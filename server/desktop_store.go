@@ -35,7 +35,7 @@ func (d *desktopStore) setProblem(err error) {
 const desktopStoreCheckTimeout = 3 * time.Minute
 
 // initDesktopStore opens the store of desktop recordings if remote desktops run here and one is configured, and checks
-// in the background that it can be written, read and deleted. Nothing records desktops yet.
+// in the background that it can be written, read and deleted. Desktops are recorded only once it passed.
 func (al *APIListener) initDesktopStore(ctx context.Context) {
 	c := al.config.Recordings
 	if al.guacd == nil || c.DesktopStore == chconfig.DesktopStoreNone || c.DesktopStore == "" {
@@ -52,6 +52,7 @@ func (al *APIListener) initDesktopStore(ctx context.Context) {
 		al.Errorf("DESKTOP RECORDINGS CAN'T BE STORED in %s: %v. Desktops can't be recorded on this server.", where, err)
 		return
 	}
+	al.initDesktopRecordings()
 	cluster := al.config.Storage.IsPostgres()
 	if cluster && c.DesktopStore == chconfig.DesktopStoreDirectory {
 		al.Infof("desktop recordings are kept in %s: every node must use this same shared directory", where)

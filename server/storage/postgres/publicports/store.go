@@ -129,6 +129,16 @@ func (s *PostgresStore) NodesUpdating(ctx context.Context, version string) (bool
 	return ungranted > 0, nil
 }
 
+// LiveAPINodes returns the ids of the nodes that heartbeat now and run the API in the same process (role "all"):
+// desktop recordings check that they share one store. A process of role "api" alone doesn't heartbeat, so it can't
+// be listed.
+func (s *PostgresStore) LiveAPINodes(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := s.db.SelectContext(ctx, &ids, `SELECT node_id FROM nodes WHERE heartbeat_at > now() - rport_node_live_for()
+		AND 'all' = ANY(roles) ORDER BY 1`)
+	return ids, err
+}
+
 // DeviceStore reads the settings in a device process (storage role "device") through device_public_ports. While
 // its role may not execute it (granted by migrate.GrantDevice), every organization reads as having no row, so open,
 // as with the previous release; the API refuses to lower a mode meanwhile (NodesUpdating). Writes are refused.

@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/recordings"
+	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/server/remotesession"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -38,6 +39,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 		Mirror:               repos.RecordingModes,
 		Log:                  al.Logger,
 		Meter:                al.meter,
+		Desktop:              desktopOptions(c),
 		Expired: func(ctx context.Context, n int) {
 			e := al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDelete).WithContext(ctx)
 			if e != nil {
@@ -116,6 +118,7 @@ func (al *APIListener) addRecordingRoutes(secureAPI, adminOnly *mux.Router) {
 	secureAPI.Handle("/recordings/{id}", view(http.HandlerFunc(al.handleGetRecording))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/index", view(http.HandlerFunc(al.handleGetRecordingIndex))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/events", view(http.HandlerFunc(al.handleGetRecordingEvents))).Methods(http.MethodGet)
+	secureAPI.Handle("/recordings/{id}/pictures", view(http.HandlerFunc(al.handleGetRecordingPictures))).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/recordings/{id}", al.handleDeleteRecording).Methods(http.MethodDelete)
 }
 
@@ -159,6 +162,8 @@ type recordingSettings struct {
 	// every minute). Recording works; if the database were lost now, an older copy would decide which terminals are
 	// refused. Empty when the copy is up to date, or there is none (Postgres).
 	ModeCopyProblem string `json:"mode_copy_problem,omitempty"`
+	// Desktop is the recording of remote desktops; its presence tells that the server can record them.
+	Desktop *desktopRecordingSettings `json:"desktop"`
 }
 
 // Vault states of recordingSettings.
@@ -187,6 +192,7 @@ func (al *APIListener) recordingSettings(ctx context.Context, st recordings.Sett
 		out.Problem = "the server can't open the recordings database: nothing is recorded or replayed until an " +
 			"administrator of the server restores it (see the server's log)"
 	}
+	out.Desktop = al.desktopSettings(ctx, st)
 	days, until := st.EffectiveRetentionDays(al.recordings.Now())
 	out.EffectiveRetentionDays = days
 	if !until.IsZero() {
@@ -249,6 +255,8 @@ func (al *APIListener) handlePutRecordingSettings(w http.ResponseWriter, req *ht
 	var in struct {
 		Mode          string `json:"mode"`
 		RetentionDays int    `json:"retention_days"`
+		// DesktopMode nil leaves the desktops' mode as it is: a page that doesn't know it changes nothing there.
+		DesktopMode *string `json:"desktop_mode,omitempty"`
 		// Confirm is needed to turn recording off or to shorten the retention.
 		Confirm bool `json:"confirm"`
 	}
@@ -266,14 +274,24 @@ func (al *APIListener) handlePutRecordingSettings(w http.ResponseWriter, req *ht
 		al.jsonError(w, err)
 		return
 	}
-	st, change, err := al.recordings.PutSetting(ctx, in.Mode, in.RetentionDays, user.Username, in.Confirm)
+	st, change, err := al.recordings.PutSettings(ctx, recordings.SettingChange{Mode: in.Mode, RetentionDays: in.RetentionDays,
+		DesktopMode: in.DesktopMode, By: user.Username, Confirmed: in.Confirm, CanRecordDesktops: func() error {
+			if _, why := al.desktopUnavailable(ctx); why != "" {
+				return errors.New(why)
+			}
+			return nil
+		}})
 	if err != nil {
 		al.jsonError(w, err)
 		return
 	}
-	response := map[string]any{"mode_before": before.Mode, "retention_days_before": before.RetentionDays}
+	response := map[string]any{"mode_before": before.Mode, "retention_days_before": before.RetentionDays,
+		"desktop_mode_before": before.Desktop()}
 	if change.TurnedOff {
 		response["recording_turned_off"] = true
+	}
+	if change.DesktopTurnedOff {
+		response["desktop_recording_turned_off"] = true
 	}
 	if change.Shortened {
 		response["retention_shortened"] = true
@@ -299,8 +317,13 @@ func badRecordingQuery(name string) error {
 // handleListRecordings handles GET /recordings?client_id=&username=&since=&until=&limit=&offset=.
 func (al *APIListener) handleListRecordings(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
+	kinds, err := kindsOf(q.Get("kind"))
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
 	f := recordings.Filter{ClientID: q.Get("client_id"), Username: q.Get("username"),
-		AccessRequestID: q.Get("access_request_id")}
+		AccessRequestID: q.Get("access_request_id"), Kinds: kinds}
 	for name, into := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
 		if v := q.Get(name); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
@@ -409,8 +432,18 @@ func (al *APIListener) handleGetRecording(w http.ResponseWriter, req *http.Reque
 func (al *APIListener) handleGetRecordingIndex(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	id := mux.Vars(req)["id"]
-	if _, err := al.viewableRecording(ctx, id, false); err != nil {
+	rec, err := al.viewableRecording(ctx, id, false)
+	if err != nil {
 		al.jsonError(w, err)
+		return
+	}
+	if rec.IsDesktop() {
+		parts, err := al.recordings.DesktopParts(ctx, id)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"parts": parts}))
 		return
 	}
 	times, err := al.recordings.Times(ctx, id)
@@ -476,6 +509,10 @@ func (al *APIListener) handleDeleteRecording(w http.ResponseWriter, req *http.Re
 	if err == nil {
 		err = al.recordings.Delete(ctx, id)
 	}
+	status := http.StatusNoContent
+	if errors.Is(err, recordings.ErrDeleting) {
+		err, status = nil, http.StatusAccepted
+	}
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -484,9 +521,10 @@ func (al *APIListener) handleDeleteRecording(w http.ResponseWriter, req *http.Re
 		WithHTTPRequest(req).
 		WithID(id).
 		WithClientID(rec.ClientID).
-		WithRequest(map[string]any{"session_user": rec.Username, "login": rec.Login, "started_at": rec.StartedAt}).
+		WithRequest(map[string]any{"session_user": rec.Username, "login": rec.Login, "started_at": rec.StartedAt,
+			"kind": rec.Kind}).
 		Save()
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(status)
 }
 
 // unrecordedTerminal is an open terminal that isn't recorded (GET /recordings/unrecorded).
@@ -586,10 +624,14 @@ func (v *recentViews) saw(k viewKey) {
 // recordMode returns how a new terminal of the organization of ctx is recorded (remotesession.Plan.Record). It refuses
 // a session that must be recorded and can't be.
 func (b *remoteSessionBackend) recordMode(ctx context.Context, kind string) (string, error) {
-	if b.al.recordings == nil || kind != remotesession.KindSSH {
+	if b.al.recordings == nil || kind != remotesession.KindSSH && kind != remotesession.KindRDP {
 		return "", nil
 	}
-	mode, err := b.al.recordings.Check(ctx)
+	check := b.al.recordings.Check
+	if kind == remotesession.KindRDP {
+		check = b.al.recordings.CheckDesktop
+	}
+	mode, err := check(ctx)
 	var unavailable *recordings.Unavailable
 	if errors.As(err, &unavailable) {
 		return "", &remotesession.Error{Code: remotesession.CodeRecordingUnavailable, Message: unavailable.Message}
@@ -615,11 +657,25 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 	if client, err := b.al.activeClient(ctx, s.ClientID); err == nil && client != nil {
 		name = client.GetName()
 	}
-	r, err := b.al.recordings.Start(ctx, recordings.Start{
+	start := recordings.Start{
 		SessionID: s.SessionID, ClientID: s.ClientID, ClientName: name, Username: b.owner.Username, Login: s.Username,
 		Kind: s.Kind, Host: s.Target.Host, Port: s.Target.Port, Cols: cols, Rows: rows, Required: required,
 		AccessRequestID: s.AccessRequestID,
-	})
+	}
+	var out remotesession.Recorder
+	var id string
+	var err error
+	if s.Kind == remotesession.KindRDP {
+		var r *recordings.DesktopRecorder
+		if r, err = b.al.recordings.StartDesktop(ctx, start); err == nil {
+			out, id = desktopSessionRecorder{r}, r.ID()
+		}
+	} else {
+		var r *recordings.Recorder
+		if r, err = b.al.recordings.Start(ctx, start); err == nil {
+			out, id = sessionRecorder{r}, r.ID()
+		}
+	}
 	var unavailable *recordings.Unavailable
 	if errors.As(err, &unavailable) {
 		return nil, &remotesession.Error{Code: remotesession.CodeRecordingUnavailable, Message: unavailable.Message}
@@ -627,10 +683,30 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 	if err != nil {
 		return nil, err
 	}
-	b.audit(auditlog.ApplicationClientRecording, auditlog.ActionStart, s.ClientID).WithID(r.ID()).
-		WithRequest(map[string]any{"session_id": s.SessionID, "required": required, "access_request_id": s.AccessRequestID}).Save()
-	return sessionRecorder{r}, nil
+	b.audit(auditlog.ApplicationClientRecording, auditlog.ActionStart, s.ClientID).WithID(id).
+		WithRequest(map[string]any{"session_id": s.SessionID, "required": required, "access_request_id": s.AccessRequestID,
+			"kind": recordingKind(s.Kind)}).Save()
+	return out, nil
 }
+
+// recordingKind is the kind of the recording of a session's kind.
+func recordingKind(kind string) string {
+	if kind == remotesession.KindRDP {
+		return recordings.KindDesktop
+	}
+	return kind
+}
+
+// desktopSessionRecorder makes the errors of a desktop recorder fit for the person at the desktop.
+type desktopSessionRecorder struct{ r *recordings.DesktopRecorder }
+
+func (s desktopSessionRecorder) Output(p []byte) error       { return personal(s.r.Output(p)) }
+func (s desktopSessionRecorder) Resize(cols, rows int) error { return personal(s.r.Resize(cols, rows)) }
+func (s desktopSessionRecorder) Failed() <-chan struct{}     { return s.r.Failed() }
+func (s desktopSessionRecorder) Err() error                  { return personal(s.r.Err()) }
+func (s desktopSessionRecorder) Close(reason string)         { s.r.Close(reason) }
+func (s desktopSessionRecorder) Reset() error                { return personal(s.r.Reset()) }
+func (s desktopSessionRecorder) MovePointer(x, y int)        { s.r.MovePointer(x, y) }
 
 // sessionRecorder makes the errors of a recorder fit for the person in the terminal.
 type sessionRecorder struct{ r *recordings.Recorder }
@@ -656,6 +732,8 @@ func personal(err error) error {
 		return sentence("The organization's recordings have used all the storage they may.")
 	case errors.Is(err, recordings.ErrEnded):
 		return sentence("The recording has ended.")
+	case errors.Is(err, canvas.ErrUnsupported), errors.Is(err, canvas.ErrInvalid), errors.Is(err, canvas.ErrLimit):
+		return sentence("The desktop shows something that can't be recorded.")
 	}
 	return sentence("The recording could not be stored.")
 }

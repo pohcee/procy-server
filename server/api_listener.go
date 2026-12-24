@@ -971,6 +971,8 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 	}
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
+	// the blobs of desktop recordings are found from their rows: they go first
+	o.Signup.SetBeforeDelete(al.deleteOrganizationDesktops)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil
 }
 

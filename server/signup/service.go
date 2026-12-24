@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -56,6 +57,14 @@ type Options struct {
 type Service struct {
 	o   Options
 	now func() time.Time
+	// beforeDelete: what must go before an organization's rows (SetBeforeDelete).
+	beforeDelete atomic.Pointer[func(ctx context.Context, tid tenant.ID) error]
+}
+
+// SetBeforeDelete sets what runs just before a deleted organization's rows go: data kept outside the database, like
+// the blobs of desktop recordings, that the rows find. An error stops the deletion; the next upkeep takes it up again.
+func (s *Service) SetBeforeDelete(f func(ctx context.Context, tid tenant.ID) error) {
+	s.beforeDelete.Store(&f)
 }
 
 // New returns the signup service.
@@ -644,6 +653,11 @@ func (s *Service) runDeletion(ctx context.Context, org string, by operator.Actor
 	}
 	if s.o.Shredder != nil {
 		if err := s.o.Shredder.Shred(ctx, tenant.ID(org)); err != nil {
+			return err
+		}
+	}
+	if f := s.beforeDelete.Load(); f != nil && *f != nil {
+		if err := (*f)(ctx, tenant.ID(org)); err != nil {
 			return err
 		}
 	}
