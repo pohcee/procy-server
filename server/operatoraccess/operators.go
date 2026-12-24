@@ -46,7 +46,7 @@ func changedBy(n Notice) string {
 	case strings.HasPrefix(actor, cliPrefix):
 		return fmt.Sprintf("the server's command line (system user %q)", strings.TrimPrefix(actor, cliPrefix))
 	case actor == "":
-		return "an operator the server didn't record (a server of an older version made the change)"
+		return "someone the server didn't record (a server of an older version, or a change made in the database directly)"
 	}
 	return who(actor)
 }

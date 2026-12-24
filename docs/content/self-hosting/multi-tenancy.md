@@ -253,7 +253,7 @@ happens through the product, not what someone with that access does.
 Every platform operator is emailed when an operator is added, invited or removed, whichever way it happens: **Add
 operator** and **Remove operator** in the console, the operator API (`POST /api/v1/operator/organizations/_system/admins`,
 `DELETE /api/v1/operator/organizations/_system/admins/{username}`), the user API inside `_system`, accepting an
-invitation, and `rportd org add-admin` / `remove-admin _system`. Giving a member of `_system` the **Administrators**
+invitation, and the command line (`rportd org add-admin` / `remove-admin _system`, `rportd user --tenant _system`). Giving a member of `_system` the **Administrators**
 group, or taking it, counts too: only administrators of `_system` are operators. Nothing turns it off.
 
 * **Who is emailed:** every operator except the one who made the change; the operator removed as well. A change from

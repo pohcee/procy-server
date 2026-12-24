@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os/user"
 
 	"github.com/jmoiron/sqlx"
 
@@ -93,6 +94,10 @@ func newPostgresUserService(cfg *chconfig.Config, tid tenant.ID) (UserService, e
 		return nil, fmt.Errorf("tenant %q is %s; users can be managed only in active tenants", tid, status)
 	}
 	ctx = tenant.WithID(ctx, tid)
+	if tid == systemTenant {
+		// the operators are emailed of operators added or removed here, as made by the command line
+		ctx = postgres.WithOperatorAccess(ctx, cliName(), "")
+	}
 	svc := users.NewAPIServiceFromConfig(ctx, pgusers.New(db), cfg)
 	// who gives a password knows it, and a name that is used again must not come with the access of the one before
 	svc.Guard = sshkeys.NewService(remoteaccess.NewSSHKeys(db), nil, sshkeys.Events{
@@ -101,6 +106,18 @@ func newPostgresUserService(cfg *chconfig.Config, tid tenant.ID) (UserService, e
 		},
 	})
 	return &userServiceImpl{ctx: ctx, apiUserService: svc}, nil
+}
+
+// systemTenant is the platform operators' tenant.
+const systemTenant tenant.ID = "_system"
+
+// cliName is who a change of the command line is by: "cli:" and the operating system user (as rportd org).
+func cliName() string {
+	name := "unknown"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	return "cli:" + name
 }
 
 // endAccess is sshkeys.Events.EndAccess. The nodes learn of it from the database.
