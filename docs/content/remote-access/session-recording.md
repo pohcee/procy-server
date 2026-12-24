@@ -203,6 +203,34 @@ Self-hosted servers can change the limits in `rportd.conf`:
   #min_retention_days = 1
 ```
 
+### Where desktop recordings are kept
+
+Server 0.37.0 and later (not released yet). Recordings of remote desktops are not kept in the database: an hour can
+take hundreds of MB. Each part is encrypted with the recording's own key before it is written, so whoever can read the
+store sees only encrypted files.
+
+```toml
+[recordings]
+  ## "directory", "gcs" or "none".
+  #desktop_store = "directory"
+  ## For "directory": an absolute path.
+  #desktop_directory = "/var/lib/rport/desktop-recordings"
+  ## For "gcs": the bucket.
+  #desktop_bucket = "<bucket>"
+```
+
+* **A directory** is the default on a standalone server: `desktop-recordings` in the data directory. Files and
+  directories are created readable by the server's user only.
+* **A cluster** (`[storage] backend = "postgres"`) keeps no desktop recordings unless a store is set. With
+  `"directory"`, set `desktop_directory`, and give every node the same shared directory at that path, for example an
+  NFS mount. Each node leaves a mark there when it starts, so that a node that doesn't share the directory can be found.
+* **A Google Cloud Storage bucket** (`"gcs"`): the server uses the machine's own service account, and stores no key.
+  The account needs `storage.objects.create`, `get`, `list` and `delete` on the bucket, for example the role Storage
+  Object User. Keep the bucket private.
+
+At start the server writes, reads and deletes a test file in the store. If that fails, it logs an error that says
+what failed, and desktops can't be recorded on that server until it is fixed and the server restarted.
+
 In a cluster, update every node before turning recording on: nodes of an older version don't record, and don't refuse
 terminals that must be recorded. A terminal stays on the node that opened it; with the load balancer's session
 affinity, a dropped connection comes back to it (see [the terminal](/docs/remote-access/terminal/)).

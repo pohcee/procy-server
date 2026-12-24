@@ -270,6 +270,8 @@ type APIListener struct {
 	recordings *recordings.Service
 	// views remembers recent replays, so that one viewing is one audit entry
 	views *recentViews
+	// desktopStore keeps the pictures of desktop recordings; nil without remote desktops or a store
+	desktopStore *desktopStore
 	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
 	sshKeys *sshkeys.Service
 	pairing *pairing.Service

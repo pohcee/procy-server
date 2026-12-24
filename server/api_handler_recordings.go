@@ -60,6 +60,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 	}
 	go al.recordings.Run(ctx)
 	go al.endUnrecordedTerminals(ctx, endUnrecordedEvery)
+	al.initDesktopStore(ctx)
 }
 
 // endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.

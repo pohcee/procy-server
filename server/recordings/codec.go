@@ -155,18 +155,22 @@ func additionalData(tid tenant.ID, id string, seq int) []byte {
 
 // seal encrypts a chunk's blocks (see appendBlock).
 func seal(key []byte, tid tenant.ID, id string, seq int, blocks []byte) ([]byte, error) {
+	return sealWith(key, additionalData(tid, id, seq), blocks)
+}
+
+// sealWith encrypts plain with key, bound to ad: nonce, ciphertext, tag.
+func sealWith(key, ad, plain []byte) ([]byte, error) {
 	aead, err := newAEAD(key)
 	if err != nil {
 		return nil, err
 	}
 	nonce := make([]byte, aead.NonceSize())
 	_, _ = rand.Read(nonce)
-	return aead.Seal(nonce, nonce, blocks, additionalData(tid, id, seq)), nil
+	return aead.Seal(nonce, nonce, plain, ad), nil
 }
 
-// open reverses seal and appendBlock: it returns a chunk's events. A chunk that was changed, moved or sealed with
-// another key is refused, and so is one that holds more than a chunk may.
-func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte, error) {
+// openWith reverses sealWith; anything changed, moved (other ad) or sealed with another key is errBadChunk.
+func openWith(key, ad, sealed []byte) ([]byte, error) {
 	aead, err := newAEAD(key)
 	if err != nil {
 		return nil, err
@@ -174,10 +178,19 @@ func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte,
 	if len(sealed) < aead.NonceSize()+aead.Overhead() {
 		return nil, errBadChunk
 	}
-	nonce, data := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	blocks, err := aead.Open(nil, nonce, data, additionalData(tid, id, seq))
+	plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], ad)
 	if err != nil {
 		return nil, errBadChunk
+	}
+	return plain, nil
+}
+
+// open reverses seal and appendBlock: it returns a chunk's events. A chunk that was changed, moved or sealed with
+// another key is refused, and so is one that holds more than a chunk may.
+func open(key []byte, tid tenant.ID, id string, seq int, sealed []byte) ([]byte, error) {
+	blocks, err := openWith(key, additionalData(tid, id, seq), sealed)
+	if err != nil {
+		return nil, err
 	}
 	var events []byte
 	for len(blocks) > 0 {
