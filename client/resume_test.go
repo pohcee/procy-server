@@ -74,17 +74,12 @@ func withFakeHolder(c *Client, f *fakeHolder) {
 	c.resume.kick = make(chan struct{}, 1)
 	c.resume.active = map[string]*session.Stream{}
 	c.resume.streams = f
+	c.resume.t = shortTimings
 }
 
-func shortResumeTimings(t *testing.T) {
-	t.Helper()
-	held, ping, timeout, check, wait := heldEvery, resumePingEvery, resumePingTimeout, resumeCheckEvery, holdingMaxWait
-	heldEvery, resumePingEvery, resumePingTimeout, resumeCheckEvery = time.Hour, 50*time.Millisecond, 400*time.Millisecond,
-		10*time.Millisecond
-	t.Cleanup(func() {
-		heldEvery, resumePingEvery, resumePingTimeout, resumeCheckEvery, holdingMaxWait = held, ping, timeout, check, wait
-	})
-}
+// shortTimings are the timings of resuming in tests.
+var shortTimings = resumeTimings{held: time.Hour, ping: 50 * time.Millisecond, pingTimeout: 400 * time.Millisecond,
+	check: 10 * time.Millisecond, maxWait: 5 * time.Second, heldTimeout: 5 * time.Second}
 
 func decodeConfig(t *testing.T, toml string) *clientconfig.Config {
 	t.Helper()
@@ -260,7 +255,6 @@ func (h *heldServer) count() int {
 }
 
 func TestHeldReportedAfterConnectAndDropped(t *testing.T) {
-	shortResumeTimings(t)
 	since := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	f := &fakeHolder{
 		held: []session.HeldStream{{ConnectionID: "c1", Person: "jason", PersonKey: "SHA256:k", Target: "127.0.0.1:22",
@@ -289,16 +283,15 @@ func TestHeldReportedAfterConnectAndDropped(t *testing.T) {
 	srv.mu.Unlock()
 }
 
-// An old server answers false: everything stays held, and is reported again every heldEvery.
+// An old server answers false: everything stays held, and is reported again every 15 s.
 func TestHeldOldServerKeeps(t *testing.T) {
-	shortResumeTimings(t)
-	heldEvery = 50 * time.Millisecond
 	f := &fakeHolder{
 		held:    []session.HeldStream{{ConnectionID: "c1", Person: "jason", PersonKey: "SHA256:k", Target: "t:1"}},
 		streams: map[string][2]string{"c1": {"SHA256:k", "t:1"}},
 	}
 	c := newDeviceSSH(t, true).client
 	withFakeHolder(c, f)
+	c.resume.t.held = 50 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go c.heldLoop(ctx)
@@ -311,11 +304,10 @@ func TestHeldOldServerKeeps(t *testing.T) {
 
 // Nothing is sent while nothing is held.
 func TestHeldNothingHeld(t *testing.T) {
-	shortResumeTimings(t)
-	heldEvery = 20 * time.Millisecond
 	f := &fakeHolder{}
 	c := newDeviceSSH(t, true).client
 	withFakeHolder(c, f)
+	c.resume.t.held = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go c.heldLoop(ctx)
@@ -423,8 +415,8 @@ func (f *fakeConn) isClosed() bool {
 }
 
 func TestLivenessClosesASilentConnection(t *testing.T) {
-	shortResumeTimings(t)
 	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
 	conn := newFakeConn(false)
 	start := time.Now()
 	done := make(chan struct{})
@@ -438,14 +430,14 @@ func TestLivenessClosesASilentConnection(t *testing.T) {
 		t.Fatal("the silent connection wasn't closed")
 	}
 	assert.True(t, conn.isClosed())
-	assert.GreaterOrEqual(t, time.Since(start), resumePingTimeout)
+	assert.GreaterOrEqual(t, time.Since(start), shortTimings.pingTimeout)
 	assert.Equal(t, int32(1), conn.pings.Load(), "one ping at a time")
 }
 
 // Any bytes from the server count as life, also when a ping's answer waits behind them.
 func TestLivenessBytesCount(t *testing.T) {
-	shortResumeTimings(t)
 	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
 	conn := newFakeConn(false)
 	defer conn.Close()
 	var attached atomic.Int32
@@ -455,7 +447,7 @@ func TestLivenessBytesCount(t *testing.T) {
 		c.watchLiveness(conn, time.Now, make(chan struct{}), func() int { return int(attached.Load()) })
 		close(done)
 	}()
-	time.Sleep(3 * resumePingTimeout)
+	time.Sleep(3 * shortTimings.pingTimeout)
 	assert.False(t, conn.isClosed())
 	attached.Store(0)
 	select {
@@ -466,8 +458,8 @@ func TestLivenessBytesCount(t *testing.T) {
 }
 
 func TestLivenessAnsweredPings(t *testing.T) {
-	shortResumeTimings(t)
 	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
 	conn := newFakeConn(true)
 	var attached atomic.Int32
 	attached.Store(1)
@@ -477,10 +469,10 @@ func TestLivenessAnsweredPings(t *testing.T) {
 		c.watchLiveness(conn, nil, gone, func() int { return int(attached.Load()) })
 		close(done)
 	}()
-	time.Sleep(3 * resumePingTimeout)
+	time.Sleep(3 * shortTimings.pingTimeout)
 	assert.False(t, conn.isClosed())
 	pings := conn.pings.Load()
-	// every resumePingEvery: about 24 in 1.2 s
+	// every shortTimings.ping: about 24 in 1.2 s
 	assert.GreaterOrEqual(t, pings, int32(10))
 	assert.LessOrEqual(t, pings, int32(30))
 	close(gone)
@@ -493,8 +485,8 @@ func TestLivenessAnsweredPings(t *testing.T) {
 
 // Without attached resumable streams nothing is sent: no load beyond the keepalive of before.
 func TestLivenessIdle(t *testing.T) {
-	shortResumeTimings(t)
 	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
 	conn := newFakeConn(true)
 	done := make(chan struct{})
 	go func() {
@@ -511,7 +503,6 @@ func TestLivenessIdle(t *testing.T) {
 
 // The watch starts only for a server that routes attachments, and only while a stream is attached.
 func TestLivenessStartsOnlyWhenAttached(t *testing.T) {
-	shortResumeTimings(t)
 	c := newDeviceSSH(t, true).client
 	f := &fakeHolder{}
 	withFakeHolder(c, f)
@@ -534,7 +525,6 @@ func TestLivenessStartsOnlyWhenAttached(t *testing.T) {
 }
 
 func TestHoldingWait(t *testing.T) {
-	shortResumeTimings(t)
 	c, _ := newRefusingClient(t, &clientconfig.Config{})
 	f := &fakeHolder{}
 	withFakeHolder(c, f)
@@ -544,8 +534,8 @@ func TestHoldingWait(t *testing.T) {
 	f.held = []session.HeldStream{{ConnectionID: "c1"}}
 	for range 100 {
 		d := c.holdingWait(10 * time.Minute)
-		assert.GreaterOrEqual(t, d, holdingMaxWait/2)
-		assert.LessOrEqual(t, d, holdingMaxWait)
+		assert.GreaterOrEqual(t, d, shortTimings.maxWait/2)
+		assert.LessOrEqual(t, d, shortTimings.maxWait)
 	}
 	assert.Equal(t, time.Second, c.holdingWait(time.Second))
 
@@ -553,11 +543,11 @@ func TestHoldingWait(t *testing.T) {
 	c.configHolder.Connection.MaxRetryInterval = 10 * time.Minute
 	b := c.newConnectionBackoff()
 	for range 20 {
-		assert.LessOrEqual(t, c.retryDelay(b, assert.AnError), holdingMaxWait)
+		assert.LessOrEqual(t, c.retryDelay(b, assert.AnError), shortTimings.maxWait)
 	}
 	// a refusal for the organization waits as before
 	d := c.retryDelay(b, errorString(organizationRefusal+" is suspended"))
-	assert.Greater(t, d, holdingMaxWait)
+	assert.Greater(t, d, shortTimings.maxWait)
 }
 
 type errorString string

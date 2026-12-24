@@ -18,22 +18,24 @@ import (
 // names, watches its connection to the server closely while a resumable connection is attached, and connects again
 // quickly while it holds some.
 
-// Timings of resuming; tests shorten them.
-var (
-	// heldEvery is how often the held streams are reported to the server.
-	heldEvery = 15 * time.Second
-	// resumePingEvery is how often the server is pinged while a resumable stream is attached.
-	resumePingEvery = 5 * time.Second
-	// resumePingTimeout is how long nothing may arrive from the server while a resumable stream is attached before
-	// the connection is taken as dead and closed (the client connects again).
-	resumePingTimeout = 15 * time.Second
-	// resumeCheckEvery is how often the liveness is checked between pings.
-	resumeCheckEvery = time.Second
-	// holdingMaxWait is the most the client waits before it connects again while it holds streams.
-	holdingMaxWait = 5 * time.Second
-	// heldRequestTimeout bounds the server's answer to a held request.
-	heldRequestTimeout = 30 * time.Second
-)
+// resumeTimings are the timings of resuming; tests shorten them.
+type resumeTimings struct {
+	held        time.Duration // how often the held streams are reported to the server
+	ping        time.Duration // how often the server is pinged while a resumable stream is attached
+	pingTimeout time.Duration // nothing from the server for this long while one is attached: connect again
+	check       time.Duration // how often the liveness is checked between pings
+	maxWait     time.Duration // the most the client waits before it connects again while it holds streams
+	heldTimeout time.Duration // bounds the server's answer to a held request
+}
+
+var defaultResumeTimings = resumeTimings{
+	held:        15 * time.Second,
+	ping:        5 * time.Second,
+	pingTimeout: 15 * time.Second,
+	check:       time.Second,
+	maxWait:     5 * time.Second,
+	heldTimeout: 30 * time.Second,
+}
 
 // resumeHolder is what the client asks of the session.Holder (a fake in tests).
 type resumeHolder interface {
@@ -49,6 +51,7 @@ type resume struct {
 	streams resumeHolder    // the holder; nil when resuming is off
 
 	kick chan struct{} // reports the held streams at once
+	t    resumeTimings
 
 	mu       sync.Mutex
 	conn     ssh.Conn                   // the connection whose server said ResumeVersion >= 1; nil: none
@@ -64,6 +67,7 @@ type resume struct {
 func (c *Client) setupResume() {
 	c.resume.kick = make(chan struct{}, 1)
 	c.resume.active = map[string]*session.Stream{}
+	c.resume.t = defaultResumeTimings
 	s, problems := c.configHolder.Connections.ResumeSettings()
 	for _, p := range problems {
 		c.Errorf("Resumable connections: %s", p)
@@ -101,15 +105,17 @@ func (c *Client) resumeConnected(sc *sshClientConnection, resumeVersion int) {
 	}
 	r := &c.resume
 	r.mu.Lock()
+	if r.conn != nil && (r.conn != sc.Connection || resumeVersion < session.ResumeVersion) {
+		// the newest capabilities count
+		close(r.gone)
+		r.conn, r.lastRead, r.gone, r.watching = nil, nil, nil, false
+	}
 	if resumeVersion < session.ResumeVersion {
-		if r.conn == sc.Connection {
-			r.conn, r.lastRead = nil, nil
-		}
 		r.mu.Unlock()
 		return
 	}
-	if r.conn != sc.Connection {
-		r.conn, r.lastRead, r.gone, r.watching = sc.Connection, sc.LastRead, make(chan struct{}), false
+	if r.conn == nil {
+		r.conn, r.lastRead, r.gone = sc.Connection, sc.LastRead, make(chan struct{})
 	}
 	r.mu.Unlock()
 	c.kickHeld() // what was held while the client was away
@@ -183,13 +189,14 @@ func (c *Client) holdingStreams() bool {
 	return c.resume.streams != nil && len(c.resume.streams.Held()) > 0
 }
 
-// holdingWait is how long to wait before connecting again: d, but at most holdingMaxWait (with jitter) while the
-// client holds streams, so that they can be continued within their hold time.
+// holdingWait is how long to wait before connecting again: d, but at most 5 s (with jitter) while the client holds
+// streams, so that they can be continued within their hold time.
 func (c *Client) holdingWait(d time.Duration) time.Duration {
-	if d <= holdingMaxWait || !c.holdingStreams() {
+	maxWait := c.resume.t.maxWait
+	if d <= maxWait || !c.holdingStreams() {
 		return d
 	}
-	half := holdingMaxWait / 2
+	half := maxWait / 2
 	return half + time.Duration(rand.Int63n(int64(half)+1)) //nolint:gosec // jitter
 }
 
@@ -201,9 +208,9 @@ func (c *Client) kickHeld() {
 	}
 }
 
-// heldLoop reports the held streams every heldEvery, and at once after a kick, until ctx ends.
+// heldLoop reports the held streams every 15 s, and at once after a kick, until ctx ends.
 func (c *Client) heldLoop(ctx context.Context) {
-	t := time.NewTicker(heldEvery)
+	t := time.NewTicker(c.resume.t.held)
 	defer t.Stop()
 	for {
 		select {
@@ -220,7 +227,7 @@ func (c *Client) heldLoop(ctx context.Context) {
 // doesn't answer, or answers false, drops nothing: the streams end at their hold time at the latest.
 func (c *Client) reportHeld(ctx context.Context) {
 	conn := c.resumeServer()
-	if conn == nil {
+	if conn == nil || c.resume.streams == nil {
 		return
 	}
 	held := c.resume.streams.Held()
@@ -235,7 +242,7 @@ func (c *Client) reportHeld(ctx context.Context) {
 		c.Errorf("Resumable connections: %v", err)
 		return
 	}
-	ok, reply, err := comm.SendRequestWithTimeout(ctx, conn, session.HeldRequest, true, payload, heldRequestTimeout, c.Logger)
+	ok, reply, err := comm.SendRequestWithTimeout(ctx, conn, session.HeldRequest, true, payload, c.resume.t.heldTimeout, c.Logger)
 	if err != nil || !ok {
 		c.Debugf("Resumable connections: the server didn't check the %d held: %v", len(held), err)
 		return
@@ -307,11 +314,12 @@ func (c *Client) watchResumeLiveness() {
 	}()
 }
 
-// watchLiveness pings conn every resumePingEvery while attached() > 0, and closes it when nothing arrived from the
-// server for resumePingTimeout: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone
+// watchLiveness pings conn every 5 s while attached() > 0, and closes it when nothing arrived from the server for
+// 15 s: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone
 // is closed, or it closed conn.
 func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gone <-chan struct{}, attached func() int) {
-	t := time.NewTicker(resumeCheckEvery)
+	timing := c.resume.t
+	t := time.NewTicker(timing.check)
 	defer t.Stop()
 	since := time.Now()
 	var mu sync.Mutex
@@ -325,7 +333,7 @@ func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gon
 		now := time.Now()
 		mu.Lock()
 		if !pinging && !now.Before(nextPing) {
-			pinging, nextPing = true, now.Add(resumePingEvery)
+			pinging, nextPing = true, now.Add(timing.ping)
 			go func() {
 				_, _, err := conn.SendRequest(comm.RequestTypePing, true, nil)
 				mu.Lock()
@@ -343,9 +351,9 @@ func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gon
 				heard = r
 			}
 		}
-		if now.Sub(heard) >= resumePingTimeout {
+		if now.Sub(heard) >= timing.pingTimeout {
 			c.Errorf("Nothing arrived from the server for %s while a resumable connection is open; connecting again",
-				resumePingTimeout)
+				timing.pingTimeout)
 			_ = conn.Close()
 			return
 		}
