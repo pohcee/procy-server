@@ -68,7 +68,9 @@ type got struct {
 // startTarget is the service on the device's side: it sends n bytes of seed 2 and hashes what it gets. With
 // answerAfterEOF it first reads to EOF (a half-close) and only then sends.
 func startTarget(t testing.TB, n int64, answerAfterEOF bool) (string, <-chan got) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	// Another address than relays and devices (127.0.0.1): a late dial to a closed relay or device of an earlier run
+	// can't reach a target that reused its port.
+	l, err := net.Listen("tcp", "127.0.0.2:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +305,9 @@ type testDevice struct {
 	attaches int
 	refused  map[string]int
 	ended    map[string]error // connection id → the stream's end
+	log      []string         // what happened to each new connection, for failures
+	opened   map[string]bool  // connection ids that came as "new"
+	strays   int              // attachments for connections this device never had (a late dial of an earlier run)
 }
 
 func newTestDevice(t testing.TB, personFP, target string, o HolderOptions) *testDevice {
@@ -311,7 +316,7 @@ func newTestDevice(t testing.TB, personFP, target string, o HolderOptions) *test
 		t.Fatal(err)
 	}
 	d := &testDevice{t: t, key: rigKey(t), personFP: personFP, target: target, holder: NewHolder(o), l: l,
-		refused: map[string]int{}, ended: map[string]error{}}
+		refused: map[string]int{}, ended: map[string]error{}, opened: map[string]bool{}}
 	d.wg.Add(1)
 	go d.serve()
 	return d
@@ -372,6 +377,13 @@ func (d *testDevice) handle(raw net.Conn) {
 	rw := hide{&lineConn{Conn: raw, br: br}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	d.mu.Lock()
+	if kind == "new" {
+		d.opened[id] = true
+	} else if !d.opened[id] {
+		d.strays++
+	}
+	d.mu.Unlock()
 	if kind == "attach" {
 		err := AcceptAttach(ctx, rw, d.options(id), id)
 		d.mu.Lock()
@@ -386,13 +398,18 @@ func (d *testDevice) handle(raw net.Conn) {
 	}
 	inner, up, err := Accept(ctx, rw, d.options(id))
 	if err != nil {
+		d.mu.Lock()
+		d.log = append(d.log, fmt.Sprintf("%s: Accept: %v", id, err))
+		d.mu.Unlock()
 		return
 	}
-	Relay(inner, up.(*net.TCPConn))
+	toTarget, fromTarget := Relay(inner, up.(*net.TCPConn))
 	if s, ok := inner.(*Stream); ok {
 		<-s.Done()
 		d.mu.Lock()
 		d.ended[id] = s.Err()
+		d.log = append(d.log, fmt.Sprintf("%s: relayed %d to the target, %d back; ended %v; %+v", id, toTarget,
+			fromTarget, s.Err(), s.Stats()))
 		d.mu.Unlock()
 	}
 }
