@@ -243,7 +243,8 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		kind := membership.KindOf(&membership.Invited{NewAccount: a.NewAccount, Password: a.Password, Pending: a.Pending})
 		a.Notified = h.notify(r.Context(), membership.Notice{Organization: a.Organization, Login: a.Username, Kind: kind, Administrator: true})
 	}
-	if a.AccessNotice != nil && h.wakeNotices != nil {
+	if (a.AccessNotice != nil || a.Organization == string(SystemTenant)) && h.wakeNotices != nil {
+		// the organization's administrators, or the other operators, are emailed
 		h.wakeNotices()
 	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
@@ -263,6 +264,10 @@ func (h *Handler) removeOperator(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	if h.wakeNotices != nil {
+		// the other operators and the one removed are emailed
+		h.wakeNotices()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

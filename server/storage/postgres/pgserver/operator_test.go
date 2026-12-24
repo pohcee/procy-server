@@ -484,3 +484,53 @@ func TestOperatorJoinTellsTheAdministrators(t *testing.T) {
 	assert.Equal(t, 1, a.AccessNotice.Recipients)
 	assert.Contains(t, a.AccessNotice.Message, "[smtp]")
 }
+
+// The operator API adding, inviting and removing operators tells the other operators (migration 2440), not the one
+// who did it.
+func TestOperatorAPITellsTheOtherOperators(t *testing.T) {
+	d := pgtest.New(t)
+	ctx := context.Background()
+	o := NewOperator(d.App, &chconfig.Config{API: chconfig.APIConfig{PasswordMinLength: 14}, OIDC: chconfig.OIDCConfig{Enabled: true}})
+	_, err := o.Create(ctx, ops, operator.NewOrganization{ID: "acme"})
+	require.NoError(t, err)
+	a := operator.Actor{Username: "a@example.com", RemoteIP: "192.0.2.1"}
+	for _, login := range []string{"a@example.com", "b@example.com"} {
+		_, err = o.AddAdmin(ctx, ops, string(operator.SystemTenant), operator.NewAdmin{Username: login})
+		require.NoError(t, err)
+	}
+	_, err = o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "d@example.com"})
+	require.NoError(t, err)
+	_, err = d.Owner.Exec("DELETE FROM operator_access_notices")
+	require.NoError(t, err)
+
+	_, err = o.AddAdmin(ctx, a, string(operator.SystemTenant), operator.NewAdmin{Username: "c@example.com", Reason: "on call"})
+	require.NoError(t, err)
+	require.NoError(t, o.RemoveAdmin(ctx, a, string(operator.SystemTenant), "b@example.com", false))
+	invited, err := o.AddAdmin(ctx, a, string(operator.SystemTenant), operator.NewAdmin{Username: "d@example.com"})
+	require.NoError(t, err)
+	assert.True(t, invited.Pending)
+	// revoking it tells nobody
+	require.NoError(t, o.RevokeInvitation(ctx, a, string(operator.SystemTenant), "d@example.com"))
+
+	var got []struct {
+		Username   string `db:"username"`
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Reason     string `db:"reason"`
+		Recipients string `db:"recipients"`
+	}
+	require.NoError(t, d.Owner.Select(&got, `SELECT username, kind, actor, reason, array_to_string(recipients, ',') AS recipients
+		FROM operator_access_notices WHERE tenant_id = '_system' ORDER BY id`))
+	type n = struct {
+		Username   string `db:"username"`
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Reason     string `db:"reason"`
+		Recipients string `db:"recipients"`
+	}
+	assert.Equal(t, []n{
+		{Username: "c@example.com", Kind: "added", Actor: "a@example.com", Reason: "on call", Recipients: "b@example.com"},
+		{Username: "b@example.com", Kind: "removed", Actor: "a@example.com", Recipients: "c@example.com,b@example.com"},
+		{Username: "d@example.com", Kind: "invited", Actor: "a@example.com", Recipients: "c@example.com"},
+	}, got)
+}
