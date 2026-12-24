@@ -490,7 +490,7 @@ BEGIN
 END
 $$;
 
--- As 1800, with out as rport_operator_usage_days, a day (today) and the period each never below 0.
+-- As 1800, with out as rport_operator_usage_days: each day never below 0, the period their sum.
 CREATE OR REPLACE FUNCTION rport_operator_nodes(p_from date, p_to date)
     RETURNS TABLE (node_id text, region text, peer_address text, version text, roles text[], started_at timestamptz,
                    heartbeat_at timestamptz, age_seconds double precision, n_online bigint, n_orgs bigint,
@@ -520,13 +520,14 @@ BEGIN
         FROM client_connection_events e WHERE e.node_id = n.node_id AND e.at > now() - interval '24 hours'
     ) ev
     CROSS JOIN LATERAL (
-        SELECT sum(u.value) FILTER (WHERE u.day = p_to - 1 AND u.metric IN ('tunnel_bytes_to_device', 'upload_bytes_to_devices')) AS tin,
-               greatest(coalesce(sum(u.value) FILTER (WHERE u.day = p_to - 1 AND u.metric IN ('tunnel_bytes_to_user', 'api_bytes_out')), 0)
-                        - coalesce(sum(u.value) FILTER (WHERE u.day = p_to - 1 AND u.metric = 'stream_bytes_to_user'), 0), 0) AS tout,
-               sum(u.value) FILTER (WHERE u.metric IN ('tunnel_bytes_to_device', 'upload_bytes_to_devices')) AS pin,
-               greatest(coalesce(sum(u.value) FILTER (WHERE u.metric IN ('tunnel_bytes_to_user', 'api_bytes_out')), 0)
-                        - coalesce(sum(u.value) FILTER (WHERE u.metric = 'stream_bytes_to_user'), 0), 0) AS pout
-        FROM usage_node_daily u WHERE u.node_id = n.node_id AND u.day >= p_from AND u.day < p_to
+        SELECT sum(x.din) FILTER (WHERE x.day = p_to - 1) AS tin, sum(x.dout) FILTER (WHERE x.day = p_to - 1) AS tout,
+               sum(x.din) AS pin, sum(x.dout) AS pout
+        FROM (SELECT u.day,
+                     sum(u.value) FILTER (WHERE u.metric IN ('tunnel_bytes_to_device', 'upload_bytes_to_devices')) AS din,
+                     greatest(coalesce(sum(u.value) FILTER (WHERE u.metric IN ('tunnel_bytes_to_user', 'api_bytes_out')), 0)
+                              - coalesce(sum(u.value) FILTER (WHERE u.metric = 'stream_bytes_to_user'), 0), 0) AS dout
+              FROM usage_node_daily u WHERE u.node_id = n.node_id AND u.day >= p_from AND u.day < p_to
+              GROUP BY u.day) x
     ) tr
     ORDER BY n.node_id;
     PERFORM set_config('rport.cross_tenant_read', coalesce(prev, ''), true);

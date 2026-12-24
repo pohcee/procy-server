@@ -323,3 +323,14 @@ func TestIngestCountsTransferPerNode(t *testing.T) {
 	require.NoError(t, d.Owner.Get(&n, "SELECT count(*) FROM usage_node_daily"))
 	assert.Equal(t, 2, n, "days past 25 months are pruned")
 }
+
+// stream_bytes_to_user is kept per node too (migration 2440), for the transfer out of the operators' server view.
+func TestIngestKeepsStreamBytesPerNode(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA)
+	h := thisHour()
+	require.NoError(t, Writer{DB: d.App}.WriteUsage(ctx, []metering.Record{rec(repotest.TenantA, "k1",
+		metering.Delta{Hour: h, Metric: metering.StreamBytesToUser, Value: 300})}))
+	var v int64
+	require.NoError(t, d.Owner.Get(&v, "SELECT value FROM usage_node_daily WHERE node_id = 'n1' AND metric = 'stream_bytes_to_user'"))
+	assert.EqualValues(t, 300, v)
+}
