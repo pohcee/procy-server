@@ -27,7 +27,7 @@ only.
 
 ## Give a user group access to one device
 
-1. Open the device. On its **Inventory** tab, find the **Access** card.
+1. Open the device. On its **Overview** tab, find the **Access** card.
 2. Choose **Give access** and pick one or more user groups.
 3. Save.
 

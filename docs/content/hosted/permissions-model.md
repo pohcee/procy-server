@@ -48,7 +48,7 @@ two ways to give it, and they add up.
 
 ### Per device
 
-Open the device and choose **Give access** on its **Access** card (Inventory tab). Members of the user groups on the
+Open the device and choose **Give access** on its **Access** card (Overview tab). Members of the user groups on the
 device's list can reach the device. Through the API, send the whole list to `POST /api/v1/clients/{client_id}/acl`:
 
 ```json
