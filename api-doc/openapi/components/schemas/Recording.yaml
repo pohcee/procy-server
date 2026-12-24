@@ -63,11 +63,15 @@ properties:
     type: string
     enum: [recording, complete, truncated, failed, interrupted]
     description: >-
-      `truncated`: a size limit was reached; `failed`: it couldn't be stored; `interrupted`: its server stopped without
-      closing it (at most the last 5 seconds of a terminal, the last 10 seconds of a desktop are missing). In those
-      three what came after is missing.
+      `truncated`: a size limit was reached; `failed`: it couldn't be stored, or a desktop's recording couldn't keep up
+      with the desktop; `interrupted`: its server stopped without closing it (at most the last 5 seconds of a terminal
+      are missing; of a desktop the last 10 seconds and what was still being drawn, more while its store was slow). In
+      those three what came after is missing.
   end_reason:
     type: string
+    description: >-
+      Why its session ended, as the session's end. `recording_behind`: a desktop's recording ended because it couldn't
+      keep up with the desktop (its store or drawing was too slow).
   required:
     type: boolean
   output_bytes:

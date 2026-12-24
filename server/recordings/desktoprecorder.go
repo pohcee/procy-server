@@ -16,9 +16,11 @@ import (
 // How the parts of a desktop recording are cut. A part is stored when it holds PartBytes, when its first frame is
 // PartEvery old, and before a whole picture, so that jumping in a replay starts at the beginning of a part. One part
 // is stored at a time, and one more waits in memory; when both are under way, drawing waits, and so does the desktop
-// (canvas.Follower: at most MaxWait, then the recording ends). A server that stops without closing its recordings
-// loses what is not stored: the part that fills, the one that waits and the one being stored, each PartEvery at most,
-// and what the canvas has queued, MaxBehind and MaxWait at most (canvas.FollowerOptions): at most the last 40 seconds.
+// (canvas.Follower: at most MaxWait, then the recording ends). A store that doesn't take a part within writeTimeout
+// ends the recording. A server that stops without closing its recordings loses what is not stored: with a store that
+// answers at once, the part that fills (PartEvery at most) and what the canvas has queued (MaxBehind and MaxWait at
+// most, canvas.FollowerOptions); with a slow one also the part that waits and the one being stored, each of which may
+// wait writeTimeout: about a minute and a half at the very most.
 //
 // What a bucket costs in writes: at most one object every PartEvery while the screen changes (360 an hour), more only
 // while more than PartBytes change in PartEvery (scrolling without a pause, about 1.2 GB an hour, makes about 600),
