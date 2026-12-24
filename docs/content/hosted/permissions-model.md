@@ -9,14 +9,15 @@ aliases:
 
 This page explains who can do what in Procy. It applies to hosted Procy and to self-hosted servers. A user needs two
 things to work on a device: a **permission** for the function (for example tunnels) from one of their user groups, and
-**access to the device**, given per device or through a client group. Administrators need neither.
+**access to the device**, given per device or through a device group. Administrators need neither. See
+[Who can reach a device](/docs/devices/who-can-reach-a-device/) for the whole picture.
 
 ![The permissions model: administrators can do everything; other users need a function permission from one of their user groups and access to the client, per client or per client group](/docs/images/procy-permissions.svg)
 
 ## Administrators
 
 Members of the **Administrators** user group can do everything, on every device. Only administrators manage users,
-user groups, client access, client groups, billing, usage and the organization settings.
+user groups, device credentials, device groups, billing, usage and the organization settings.
 
 ## Function permissions
 
@@ -47,30 +48,33 @@ two ways to give it, and they add up.
 
 ### Per device
 
-Open the device and set **Allowed user groups** on its Inventory tab. Members of those groups can reach the device.
-Through the API, send the whole list to `POST /api/v1/clients/{client_id}/acl`:
+Open the device and choose **Give access** on its **Access** card (Inventory tab). Members of the user groups on the
+device's list can reach the device. Through the API, send the whole list to `POST /api/v1/clients/{client_id}/acl`:
 
 ```json
 { "allowed_user_groups": ["Operators", "Support"] }
 ```
 
-### Per client group
+### Per device group {#per-client-group}
 
-A [client group](/docs/devices/client-groups/) is a named set of devices, chosen by ID or by rules such as tags or the
-operating system. Give user groups access to the client group, and its members can reach every device in it,
+A [device group](/docs/devices/client-groups/) (a client group in the API) is a named set of devices, chosen one by
+one or by rules such as tags or the operating system. Give user groups access to the device group, and its members can
+reach every device in it,
 including devices that join the group later. This is usually the easier way to manage access for many devices.
 
-Set the allowed user groups when you create or edit a client group under **Settings → Client groups**, or in the
-`allowed_user_groups` field of the `/client-groups` API.
+Set the allowed user groups when you create or edit a device group under **Settings → Device groups**, from the user
+group under **Settings → User groups**, or in the `allowed_user_groups` field of the `/client-groups` API.
 
-A device with no allowed user groups, and in no client group that allows any, can be reached by administrators only.
+An empty list means **administrators only**, on a device and on a device group. A device with nobody on its own list,
+and in no device group that allows a user group, can be reached by administrators only. The device's **Access** card
+shows who can reach it and why.
 
 ## Example
 
 You want your support team to open remote desktop sessions on customer workstations, but not run commands.
 
 1. Create a user group `Support` with only the `tunnels` permission.
-2. Create a client group `workstations` for the devices tagged `workstation`, and allow `Support` on it.
+2. Create a device group `workstations` for the devices tagged `workstation`, and allow `Support` on it.
 3. Add the support people to `Support`.
 
 They can now open tunnels to the workstations, and nothing else.

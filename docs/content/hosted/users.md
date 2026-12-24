@@ -21,8 +21,10 @@ Administrators manage users under **Settings**:
   on a self-hosted server with one organization, with **Add user**. The actions menu of each user has **Edit**,
   **Manage sessions** (see and end their sign-ins), **Ways to sign in** (the Google or Microsoft accounts linked to
   the user, which you can unlink) and **Remove from organization** or **Delete**.
-- **User groups** lists the groups and the permissions each one grants. A user gets every permission of every group
-  they're in. See the [permissions model](/docs/hosted/permissions-model/).
+- **User groups** lists the groups, the permissions each one grants and how many devices each one reaches. A user gets
+  every permission of every group they're in. See the [permissions model](/docs/hosted/permissions-model/). Open a group
+  to see and change its **members** and the **device groups** it is allowed on, and to see the devices that list it on
+  their own list. See [Who can reach a device](/docs/devices/who-can-reach-a-device/#the-user-groups-side).
 
 Each user manages their own password, two-factor authentication and sign-in method under **Settings → Profile**.
 
@@ -104,6 +106,40 @@ curl -s -u admin@example.com:$TOKEN -X PUT https://procy.sh/api/v1/user-groups/O
   -H 'Content-Type: application/json' \
   --data-raw '{ "permissions": { "commands": true, "tunnels": true, "monitoring": true } }'
 ```
+
+### Set a group's members
+
+Send the whole list of the group's members in this organization. People left out leave the group:
+
+```shell
+curl -s -u admin@example.com:$TOKEN -X PUT https://procy.sh/api/v1/user-groups/support/members \
+  -H 'Content-Type: application/json' \
+  --data-raw '{ "users": ["alice@example.com", "bob@example.com"] }'
+```
+
+The same rules apply as when you change a user's groups: an organization keeps at least one administrator, and where
+users can't be changed (a single static user), the server refuses.
+
+### Set the device groups a group is allowed on
+
+```shell
+curl -s -u admin@example.com:$TOKEN -X PUT https://procy.sh/api/v1/user-groups/support/client-groups \
+  -H 'Content-Type: application/json' \
+  --data-raw '{ "client_groups": ["ci-runners", "web-servers"] }'
+```
+
+This sets exactly which [device groups](/docs/devices/client-groups/) allow the user group: it is added to those listed
+and removed from the others. `GET /api/v1/user-groups/support/access` shows its members, its device groups, the devices
+that list it and how many devices it reaches.
+
+### Delete a group
+
+```shell
+curl -s -u admin@example.com:$TOKEN -X DELETE https://procy.sh/api/v1/user-groups/support
+```
+
+This also removes the group from every device group and every device's own list, and records each removal in the audit
+log. A group made later with the same name starts with no access.
 
 ## Self-hosted: where users are stored
 
