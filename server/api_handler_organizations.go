@@ -311,6 +311,8 @@ func (al *APIListener) handleAcceptInvitation(w http.ResponseWriter, req *http.R
 		al.jsonError(w, err)
 		return
 	}
+	// an operator's invitation accepted tells the organization's administrators, or the other operators
+	al.wakeOperatorAccess()
 	org, _ := tenant.FromContext(target)
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(membership.Organization{ID: string(org)}))
 }

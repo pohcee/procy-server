@@ -410,3 +410,23 @@ func TestActivityPaging(t *testing.T) {
 	assert.Nil(t, raw["next"])
 	assert.True(t, strings.HasPrefix(encodeCursor(entries[0]), "1"))
 }
+
+// A website terminal's or desktop's bytes come from the device and go on to the browser: counted once in Out.
+func TestOverviewCountsBrowserStreamsOnce(t *testing.T) {
+	withNow(t, t0)
+	svc := &fakeService{orgs: []OrganizationDetail{
+		{Organization: Organization{ID: "a", Name: "A", Status: StatusActive}},
+		{Organization: Organization{ID: "b", Name: "B", Status: StatusActive}},
+	}}
+	usage := &fakeUsage{rows: []metering.TenantRow{
+		{Tenant: "a", Metric: "tunnel_bytes_to_user", Value: 300}, {Tenant: "a", Metric: "api_bytes_out", Value: 260},
+		{Tenant: "a", Metric: "stream_bytes_to_user", Value: 250},
+		// never below 0
+		{Tenant: "b", Metric: "stream_bytes_to_user", Value: 50},
+	}}
+	r := newConsoleRouter(Options{Service: svc, Usage: usage})
+	var out struct{ Data Overview }
+	require.Equal(t, http.StatusOK, getJSON(t, r, "/operator/overview", &out))
+	require.NotNil(t, out.Data.Transfer)
+	assert.Equal(t, Transfer{Out: 310}, out.Data.Transfer.Last24h)
+}

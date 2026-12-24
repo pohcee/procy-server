@@ -176,6 +176,34 @@ func TestUserAddPostgres(t *testing.T) {
 	assert.ErrorContains(t, err, `tenant "nope"`)
 }
 
+// rportd user in the operators' tenant counts as the command line: every operator is emailed (migration 2440).
+func TestUserCommandsTellTheOperators(t *testing.T) {
+	d := pgtest.New(t)
+	writePostgresConfig(t, d.AppURL)
+	require.NoError(t, loadCommandConfig(memLog()))
+	pw := fixedPassword("correct horse battery staple")
+	svc, err := usercli.NewUserService(cfg, "_system")
+	require.NoError(t, err)
+	require.NoError(t, usercli.CreateUser(svc, pw, "ops1@example.com", []string{"Administrators"}, ""))
+	require.NoError(t, usercli.CreateUser(svc, pw, "ops2@example.com", []string{"Administrators"}, ""))
+	require.NoError(t, usercli.DeleteUser(svc, "ops1@example.com"))
+
+	var got []struct {
+		Username   string `db:"username"`
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Recipients string `db:"recipients"`
+	}
+	require.NoError(t, d.Owner.Select(&got, `SELECT username, kind, actor, array_to_string(recipients, ',') AS recipients
+		FROM operator_access_notices WHERE tenant_id = '_system' ORDER BY id`))
+	require.Len(t, got, 2)
+	assert.Equal(t, "ops2@example.com", got[0].Username)
+	assert.Regexp(t, `^cli:`, got[0].Actor)
+	assert.Equal(t, "ops1@example.com", got[0].Recipients)
+	assert.Equal(t, "removed", got[1].Kind)
+	assert.Equal(t, "ops2@example.com,ops1@example.com", got[1].Recipients)
+}
+
 // A CLI that fetches its session while the command ends the sign-ins of a user doesn't keep it.
 func TestUserDeletePostgresEndsSignIns(t *testing.T) {
 	d := pgtest.New(t)

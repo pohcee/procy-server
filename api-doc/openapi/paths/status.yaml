@@ -194,6 +194,12 @@ get:
                         description: >-
                           The operator API is available to the requesting user (a platform operator on a Postgres
                           server). Present only when true.
+                      operator_change_emails:
+                        type: boolean
+                        description: >-
+                          The other platform operators, and one removed, are emailed when an operator is added,
+                          invited or removed, whichever way (a Postgres server with `[smtp]`). Present only with
+                          `operator`, and only when true.
                       organizations:
                         type: boolean
                         description: >-

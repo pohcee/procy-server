@@ -12,6 +12,9 @@
 // an entry in the organization's audit log, and an email to the administrators the organization had before the
 // change (apart from the login) through the server's notifications ([smtp]), at least once. The email never holds up
 // the change. Operators can't turn it off. Standalone servers have no operators and none of this.
+//
+// The operators themselves are told the same way when an operator is added, invited or removed (notices of
+// SystemOrganization, migration 2440): every other operator, and the operator removed.
 package operatoraccess
 
 import (
@@ -271,7 +274,8 @@ type Backend interface {
 	// returns the administrators who are told. The export is handed out only after it.
 	Exported(ctx context.Context, org, by, reason string) ([]string, error)
 	// ActingOperator returns ctx made to carry an operator API change by username when username is a platform
-	// operator acting in an organization (the tenant of ctx), so its membership changes there are told; else ctx.
+	// operator acting in an organization (the tenant of ctx), so its membership changes there are told, or a change
+	// in the system tenant (the operators are told of operators added or removed, by whom); else ctx.
 	ActingOperator(ctx context.Context, username string) (context.Context, error)
 }
 

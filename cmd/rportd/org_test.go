@@ -209,6 +209,34 @@ func TestOrgAdminsWithOIDC(t *testing.T) {
 	assert.ErrorIs(t, err, operator.ErrNotFound)
 }
 
+// The command line adding or removing an operator tells every operator (migration 2440): it is no operator itself.
+func TestOrgCommandLineTellsTheOperators(t *testing.T) {
+	d := pgtest.New(t)
+	writePostgresConfig(t, d.AppURL)
+	for _, login := range []string{"ops1@example.com", "ops2@example.com"} {
+		_, err := org(t, runOrgAddAdmin, string(operator.SystemTenant), login)
+		require.NoError(t, err)
+	}
+	_, err := org(t, runOrgRemoveAdmin, string(operator.SystemTenant), "ops2@example.com")
+	require.NoError(t, err)
+
+	var got []struct {
+		Username   string `db:"username"`
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Recipients string `db:"recipients"`
+	}
+	require.NoError(t, d.Owner.Select(&got, `SELECT username, kind, actor, array_to_string(recipients, ',') AS recipients
+		FROM operator_access_notices WHERE tenant_id = '_system' ORDER BY id`))
+	require.Len(t, got, 2, "the first operator had nobody to tell")
+	assert.Equal(t, "ops2@example.com", got[0].Username)
+	assert.Equal(t, "added", got[0].Kind)
+	assert.Regexp(t, `^cli:`, got[0].Actor)
+	assert.Equal(t, "ops1@example.com", got[0].Recipients)
+	assert.Equal(t, "removed", got[1].Kind)
+	assert.Equal(t, "ops1@example.com,ops2@example.com", got[1].Recipients, "and the operator removed")
+}
+
 func setBool(t *testing.T, flag *bool, value bool) {
 	t.Helper()
 	prev := *flag

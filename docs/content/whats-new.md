@@ -10,6 +10,16 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Operators are told of new operators
+
+When a platform operator is added, invited or removed, on the website, through the API or on the server's command
+line, every other operator gets an email: who did it, whom, when and how to undo it. The operator removed is told too.
+It can't be turned off. See [the operators are told of new
+operators](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
+
+The operator overview's **Out** and the traffic of each server now count terminals, desktops and drives on the
+website once instead of twice. Figures from before the upgrade stay as they were.
+
 ### Google and Microsoft, side by side
 
 Everything you can do with a Google account you can do with a Microsoft work or school account: sign up, sign in, accept

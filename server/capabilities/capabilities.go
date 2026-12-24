@@ -43,6 +43,9 @@ type Capabilities struct {
 	// /operator/organizations/_system/members, GET /operator/invitations?organization=_system with resend and
 	// revoke, and DELETE /operator/organizations/_system/admins/{username}. Reported only with Operator.
 	OperatorMembers bool `json:"operator_members,omitempty"`
+	// OperatorChangeEmails: the other platform operators (and one removed) are emailed when an operator is added,
+	// invited or removed, whichever way (this server has [smtp]). Reported only with Operator, and only when true.
+	OperatorChangeEmails bool `json:"operator_change_emails,omitempty"`
 	// Organizations: a login may belong to several organizations (Postgres): /api/v1/me/organizations,
 	// /api/v1/me/organization (switch) and /api/v1/me/invitations exist, and administrators invite members with
 	// POST /api/v1/organization/members.
