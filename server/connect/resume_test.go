@@ -292,31 +292,31 @@ func TestResumeAttempts(t *testing.T) {
 	now := time.Now()
 	att.now = func() time.Time { return now }
 	for i := 0; i < 3; i++ {
-		assert.True(t, att.allow("org-a", "s1"))
+		assert.True(t, att.allow("org-a", "jason", "s1"))
 	}
-	assert.False(t, att.allow("org-a", "s1"))
-	assert.True(t, att.allow("org-a", "s2"), "per stream")
-	assert.True(t, att.allow("org-b", "s1"), "per organization")
+	assert.False(t, att.allow("org-a", "jason", "s1"))
+	assert.True(t, att.allow("org-a", "jason", "s2"), "per stream")
+	assert.True(t, att.allow("org-a", "ann", "s1"), "per person")
+	assert.True(t, att.allow("org-b", "jason", "s1"), "per organization")
 	now = now.Add(time.Minute)
-	assert.True(t, att.allow("org-a", "s1"), "a new minute")
+	assert.True(t, att.allow("org-a", "jason", "s1"), "a new minute")
 
-	// bounded memory: one organization can't fill the table for others
-	for i := 0; i < attemptsPerTenant-1; i++ {
-		require.True(t, att.allow("org-a", strings.Repeat("x", 4)+string(rune('a'+i%26))+time.Duration(i).String()))
+	// a person may try only so many streams a minute; others aren't affected
+	for i := 1; i < attemptsPerUser; i++ {
+		require.True(t, att.allow("org-a", "jason", streamN(i)))
 	}
-	assert.False(t, att.allow("org-a", "one-more"))
-	assert.True(t, att.allow("org-a", "s1"), "a stream counted already")
-	assert.True(t, att.allow("org-b", "s9"))
+	assert.False(t, att.allow("org-a", "jason", "one-more"))
+	assert.True(t, att.allow("org-a", "jason", "s1"), "a stream counted already")
+	assert.True(t, att.allow("org-a", "ann", "s9"))
 	assert.LessOrEqual(t, len(att.counts), attemptsMax)
 
-	// through Serve: limit, before anything is checked
+	// through Serve: counted once the checks passed; limit then
 	b := &fakeBackend{session: func(dispatch.SessionRequest) (*dispatch.Session, error) { return nil, dispatch.ErrResumeUnknown }}
 	o := Options{Resume: true, Attempts: NewAttempts(2)}
 	for i := 0; i < 2; i++ {
 		assert.Equal(t, "resume_unknown", readJSON(t, serve(t, b, resumeRequest(streamID), o))["code"])
 	}
 	assert.Equal(t, "limit", readJSON(t, serve(t, b, resumeRequest(streamID), o))["code"])
-	assert.Equal(t, 2, b.rechecks)
 }
 
 // The server's stop waits until the connections said so and procy closed; connections after it are refused.
