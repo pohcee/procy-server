@@ -509,11 +509,11 @@ func TestClientRecordsServerAttributes(t *testing.T) {
 	assert.JSONEq(t, `{"name":"fresher","tags":["first"],"labels":{"site":"first"},"allowed_user_groups":[]}`, details["state-only"])
 }
 
-// Migration 2470: a clients row under a reported state takes the state's tags and labels, so that what each device
+// Migration 2490: a clients row under a reported state takes the state's tags and labels, so that what each device
 // shows doesn't change.
 func TestServerAttributesMigrationKeepsWhatDevicesShow(t *testing.T) {
 	d := pgtest.NewEmpty(t)
-	migrateBefore(t, d, 2470)
+	migrateBefore(t, d, 2490)
 	exec(t, d.Owner, "INSERT INTO tenants (id) VALUES ('a')")
 	exec(t, d.Owner, "INSERT INTO clients_auth (tenant_id, id, password) VALUES ('a', 'auth-a', $1)", fakeHash)
 	exec(t, d.Owner, `INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES
