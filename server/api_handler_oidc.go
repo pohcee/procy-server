@@ -955,8 +955,8 @@ func (al *APIListener) oidcResolveFailed(w http.ResponseWriter, req *http.Reques
 	case errors.Is(err, oidc.ErrOtherProvider):
 		// shown only once the address is vouched for or confirmed: it says the account exists
 		way := al.signInWays(req.Context(), r.Username)
-		al.oidcFail(w, req, oidcErrOtherProvider, "The account "+r.Username+" signs in with "+way+". Sign in with "+way+", then connect "+name+
-			" in your profile.", who, "the account has an identity of another provider")
+		al.oidcFail(w, req, oidcErrOtherProvider, "The account "+r.Username+" signs in with "+way+". Sign in with "+way+", then add your "+name+
+			" account under Ways to sign in in your profile.", who, "the account has an identity of another provider")
 	case errors.Is(err, oidc.ErrUnknownAccount):
 		al.oidcFail(w, req, oidcErrUnknownAccount, "There is no account for "+id.Email+". Ask your administrator to add you, or sign up.", who, "no account")
 	case errors.Is(err, oidc.ErrAmbiguous):

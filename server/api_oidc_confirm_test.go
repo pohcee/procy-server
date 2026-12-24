@@ -274,7 +274,7 @@ func TestConnectAnotherProvider(t *testing.T) {
 	f.microsoft.SignInAs(annAtMicrosoft(contosoTenant))
 	frag, _ := f.signIn(t, "microsoft")
 	assert.Equal(t, "other_provider", frag.Get("error"), frag)
-	assert.Contains(t, frag.Get("error_description"), "Sign in with Google, then connect Microsoft in your profile")
+	assert.Contains(t, frag.Get("error_description"), "Sign in with Google, then add your Microsoft account under Ways to sign in in your profile")
 
 	// another session (or account) can't finish a connection, nor review it
 	b := oidcfake.NewBrowser(t)

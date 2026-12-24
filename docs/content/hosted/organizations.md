@@ -80,7 +80,8 @@ which are linked, for example **Google linked** or **Google and Microsoft linked
 
 One login can have one Google and one Microsoft account: both are ways to sign in as the same user, and either one
 works. A member adds the other one under **Settings → Profile → Ways to sign in**. Procy shows which account it
-would add and to which login before anything is linked.
+would add and to which login before anything is linked, and asks to confirm when the account's address isn't the
+login. An account that already signs in as another user can't be added.
 
 Each member chooses how they sign in under **Settings → Profile → How you sign in**: **Password and single
 sign-on**, **Password only** or **Single sign-on only**. "Single sign-on only" is available once a Google or
