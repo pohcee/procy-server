@@ -22,7 +22,7 @@ tunnels between devices and one `procy` program for every system. See [What's ne
 
 ## Choose your path
 
-**Hosted Procy.** We run the server for you at [procy.sh](https://procy.sh). Sign up with Google, get a free trial,
+**Hosted Procy.** We run the server for you at [procy.sh](https://procy.sh). Sign up with Google or Microsoft, get a free trial,
 invite your team and add devices in a few minutes.
 {{< button relref="/hosted/getting-started" >}}Get started on procy.sh{{< /button >}}
 
@@ -42,7 +42,7 @@ top.
 | [Tunnels and remote access](/docs/remote-access/) | SSH, RDP, VNC and web tunnels, on demand or permanent, and the browser proxies. |
 | [Commands and automation](/docs/automation/) | Commands, scripts and the script library, schedules, sending files and the vault. |
 | [API and CLI](/docs/api-and-cli/) | API tokens and authentication, the REST API and the `procy` command line. |
-| [Self-hosting](/docs/self-hosting/) | Installing, securing and scaling your own server: HTTPS, Postgres, sign-in with Google, 2FA. |
+| [Self-hosting](/docs/self-hosting/) | Installing, securing and scaling your own server: HTTPS, Postgres, sign-in with Google or Microsoft, 2FA. |
 
 The REST API is described in the [API reference](/docs/api/).
 

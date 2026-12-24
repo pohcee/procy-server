@@ -6,7 +6,7 @@ slug: user-authentication
 {{< toc >}}
 
 **Self-hosted only.** This page covers where a self-hosted `rportd` keeps its users and passwords, two-factor sign-in,
-and handing authentication to a reverse proxy. On hosted Procy, people sign in with Google and members are managed
+and handing authentication to a reverse proxy. On hosted Procy, people sign in with Google or Microsoft and members are managed
 under [organizations](/docs/hosted/organizations/). For API tokens and calling the API, see
 [API tokens and authentication](/docs/api-and-cli/api-authentication/).
 

@@ -8,8 +8,8 @@ aliases:
 {{< toc >}}
 
 Let users of a self-hosted server sign in with Google, Microsoft (work and school accounts of Microsoft Entra ID), or
-another OpenID Connect provider instead of, or next to, a password. On [procy.sh](https://procy.sh) Google sign-in is
-already on. With `[oidc]` enabled, the login page shows one button per provider, such as **Sign in with Google** and
+another OpenID Connect provider instead of, or next to, a password. On [procy.sh](https://procy.sh) Google and Microsoft
+sign-in are already on. With `[oidc]` enabled, the login page shows one button per provider, such as **Sign in with Google** and
 **Sign in with Microsoft**, next to the password form. The server never sees a Google or Microsoft password: the
 provider signs the user in, and the server verifies the ID token it gets back.
 

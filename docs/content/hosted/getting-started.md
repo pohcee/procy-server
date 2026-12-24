@@ -17,17 +17,24 @@ Hosted Procy is in preview. Features and plans may change.
 
 1. Open [procy.sh](https://procy.sh) and choose **Start free trial**.
 2. Enter your **Organization name**. This is usually your company or team.
-3. Choose **Continue with Google**. Google confirms your email address, so no confirmation link is sent. This works
-   with Gmail and Google Workspace addresses.
+3. Choose **Continue with Google** or **Continue with Microsoft**. The provider confirms your email address, so
+   usually no confirmation is sent. Google works with Gmail and Google Workspace addresses, Microsoft with work or
+   school accounts.
 
 You become the organization's first administrator. Every organization starts with a free trial, and no payment
 method is needed to start. See [Billing and usage](/docs/hosted/billing-and-usage/) for what happens when the trial
 ends.
 
 {{< hint type=note >}}
-Signup on procy.sh is Google-only for now, and new organizations
-[require Google sign-in](/docs/hosted/organizations/#require-google-sign-in): nobody in them has a Procy password.
-Sign-in with Microsoft accounts is planned.
+New organizations [require single sign-on](/docs/hosted/organizations/#require-single-sign-on): members sign in
+with Google or Microsoft, and nobody in them has a Procy password.
+
+With Microsoft:
+
+- Personal Microsoft accounts (such as outlook.com or hotmail.com addresses) can't be used.
+- Your organization's Microsoft administrator may have to approve Procy first. The page then shows a link to send
+  them.
+- If Microsoft doesn't vouch for your address, Procy emails you a code to confirm it.
 {{< /hint >}}
 
 ## 2. Wait for the review
