@@ -132,7 +132,7 @@ requests on.
 
 ### Upgrading to 0.38
 
-0.38 (not released yet) can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
+0.38 can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
 `rportd migrate` adds the tables `desktop_recording_parts` and `desktop_stores` (the store each node sees) and columns
 to the recording tables; no new function and no new right for the device role. The recordings' pictures are kept
 outside the database, in the [store](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept) set by
@@ -434,7 +434,7 @@ Give every node:
 * the same `[server] url`, the public device addresses that pairing hands out;
 * the same `purge_disconnected_clients` and `keep_disconnected_clients` (device limits are counted with them);
 * the same time zone (`TZ`): schedules fire at the cron time of the node's zone;
-* the same store of desktop recordings (server 0.38.0 and later, not released yet): the same `[recordings]
+* the same store of desktop recordings (server 0.38.0 and later): the same `[recordings]
   desktop_bucket`, or a `desktop_directory` that is one shared directory for all nodes (see
   [where desktop recordings are kept](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept));
 * its **own** `[cluster] node_id`. Two nodes with the same id would both claim the same clients.

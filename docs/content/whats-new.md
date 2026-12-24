@@ -10,6 +10,15 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Recordings of remote desktops
+
+An organization can record the remote desktops opened on the website and replay them there, as it can terminals: off,
+when possible, or required. A recording holds pictures of the screen, about once a second, and the pointer; keys as
+typed, the clipboard and sound aren't recorded. The person sees that the desktop is recorded. Recordings are encrypted
+with the organization's own key and deleted after the time you set. It is off until an administrator turns it on, and
+your devices need no update. Connections with `procy rdp`, tunnels and VNC aren't recorded. See
+[Recording remote desktops](/docs/remote-access/session-recording/#remote-desktops).
+
 ### Approvals for a recorded remote desktop
 
 An approval can now be for a recorded remote desktop on the website, or for both a recorded terminal and a recorded
@@ -29,6 +38,12 @@ operators](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-opera
 
 The operator overview's **Out** and the traffic of each server now count terminals, desktops and drives on the
 website once instead of twice. Figures from before the upgrade stay as they were.
+
+### Operators see what each organization costs
+
+The operator overview estimates each organization's monthly cost from its traffic and storage, recordings included,
+with the prices you set, and exports it as a CSV file. See [Cost estimates for
+operators](/docs/self-hosting/payment-provider/#cost-estimates-for-operators).
 
 ### Google and Microsoft, side by side
 

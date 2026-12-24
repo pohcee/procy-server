@@ -85,7 +85,8 @@ of what changed, at most once a second by default.
 * The person is told before anything of the desktop is shown ("This remote desktop is recorded."), and the desktop's bar
   shows **Recorded** while the recording runs.
 * **Required**: a desktop that can't be recorded doesn't open. One whose recording fails, or reaches its size limit,
-  ends at once, and nothing more of it is shown. What it showed in the seconds before, not stored yet, can be missing.
+  ends at once, and nothing more of it is shown. What it showed just before,
+  not stored yet, can be missing: usually some seconds, and more than half a minute if the store is slow.
 * **When the recording can't keep up** with the desktop (the store is slow, or the desktop draws more than the server
   can follow): a desktop that must be recorded is slowed down to what the recording can follow, and ends as above only
   when the recording makes no progress for 5 seconds. Another one never waits: its recording ends, the person is told
@@ -275,7 +276,7 @@ Self-hosted servers can change the limits in `rportd.conf`:
 
 ### Where desktop recordings are kept
 
-Server 0.38.0 and later (not released yet). Recordings of remote desktops are not kept in the database: an hour can
+Server 0.38.0 and later. Recordings of remote desktops are not kept in the database: an hour can
 take hundreds of MB. Each part is encrypted with the recording's own key before it is written, so whoever can read the
 store sees only encrypted files.
 
