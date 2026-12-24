@@ -11,7 +11,7 @@
 
 -- rport_admin_attributes returns the tags and labels of a stored client document, only the keys it has (a key with
 -- null, no tags, is kept), '{}' when it has neither or the document can't be read as a jsonb object.
-CREATE FUNCTION rport_admin_attributes(doc text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
+CREATE OR REPLACE FUNCTION rport_admin_attributes(doc text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE v jsonb; res jsonb := '{}'::jsonb;
 BEGIN
     IF doc IS NULL THEN
@@ -37,7 +37,7 @@ $$;
 
 -- what each device shows now stays: a clients row under a reported state takes the state's tags and labels (the
 -- owner bypasses row-level security for the update only; a row whose document isn't a jsonb object is left alone)
-CREATE FUNCTION pg_temp.rport_object_or_null(doc text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
+CREATE OR REPLACE FUNCTION pg_temp.rport_object_or_null(doc text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
     IF jsonb_typeof(doc::jsonb) = 'object' THEN
         RETURN doc::jsonb;
@@ -56,6 +56,8 @@ WHERE s.tenant_id = c.tenant_id AND s.client_id = c.id AND pg_temp.rport_object_
   AND rport_admin_attributes(s.details::text) <> '{}'::jsonb;
 ALTER TABLE clients FORCE ROW LEVEL SECURITY;
 ALTER TABLE client_state FORCE ROW LEVEL SECURITY;
+-- a temporary function lives as long as the connection, which the pool reuses
+DROP FUNCTION pg_temp.rport_object_or_null(text);
 
 CREATE OR REPLACE VIEW client_records WITH (security_invoker = true) AS
 SELECT c.tenant_id,
