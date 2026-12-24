@@ -561,14 +561,15 @@ type fakeBackend struct {
 	recordErr   error         // of Record
 	recordCalls int           // calls of Record
 
-	emu       sync.Mutex
-	authorize error
-	ends      time.Time // of an approved access request; zero: none
-	targets   []Target  // that AuthorizeTarget was asked about
-	trust     error
-	saveErr   error
-	credErr   error // of CheckCredential
-	checked   []SignIn
+	emu           sync.Mutex
+	authorize     error
+	ends          time.Time // of an approved access request; zero: none
+	targets       []Target  // that AuthorizeTarget was asked about
+	recordedKinds []string  // that AuthorizeRecorded was asked about
+	trust         error
+	saveErr       error
+	credErr       error // of CheckCredential
+	checked       []SignIn
 }
 
 func (b *fakeBackend) Owner() Owner { return b.owner }

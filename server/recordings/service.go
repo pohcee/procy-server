@@ -84,8 +84,8 @@ type Service struct {
 }
 
 type cachedMode struct {
-	mode Mode
-	read time.Time
+	mode, desktop Mode
+	read          time.Time
 }
 
 // NewService returns a service that keeps recordings in store, their keys encrypted with v.
@@ -408,7 +408,7 @@ func (s *Service) PutSettings(ctx context.Context, c SettingChange) (Setting, Ch
 		at = floor.Add(time.Millisecond)
 	}
 	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: at, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore,
-		DesktopMode: desktop}
+		EndUnrecordedDesktopsBefore: before.EndUnrecordedDesktopsBefore, DesktopMode: desktop}
 	switch {
 	case change.Shortened:
 		st.PreviousRetentionDays, st.RetentionChangedAt = kept, now
@@ -446,6 +446,52 @@ func (s *Service) EndUnrecorded(ctx context.Context) (time.Time, error) {
 	return st.EndUnrecordedBefore, s.store.PutSetting(ctx, st)
 }
 
+// EndUnrecordedDesktops is EndUnrecorded for the organization's desktops, in an organization that requires them to be
+// recorded.
+func (s *Service) EndUnrecordedDesktops(ctx context.Context) (time.Time, error) {
+	_, chosen, err := s.store.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	st, err := s.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !chosen || st.Desktop() != Required {
+		return time.Time{}, errors2.APIError{HTTPStatus: http.StatusConflict,
+			Message: "the organization doesn't require remote desktops to be recorded: no desktop is ended for not being recorded"}
+	}
+	st.EndUnrecordedDesktopsBefore = s.o.Now().UTC().Truncate(time.Millisecond)
+	s.forgetCtx(ctx)
+	return st.EndUnrecordedDesktopsBefore, s.store.PutSetting(ctx, st)
+}
+
+// EndUnrecordedDesktopsBefore is EndUnrecordedBefore for desktops (Setting.EndUnrecordedDesktopsBefore).
+func (s *Service) EndUnrecordedDesktopsBefore(ctx context.Context) (time.Time, error) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	now := s.o.Now()
+	s.modesMu.Lock()
+	c, ok := s.modes[tid]
+	s.modesMu.Unlock()
+	if ok && c.desktop != Required && now.Sub(c.read) < ModeCacheFor && now.Sub(c.read) >= 0 {
+		return time.Time{}, nil
+	}
+	st, err := s.Setting(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	s.modesMu.Lock()
+	s.modes[tid] = cachedMode{mode: st.Mode, desktop: st.Desktop(), read: now}
+	s.modesMu.Unlock()
+	if st.Desktop() != Required {
+		return time.Time{}, nil
+	}
+	return st.EndUnrecordedDesktopsBefore, nil
+}
+
 func laterOf(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b
@@ -476,7 +522,7 @@ func (s *Service) EndUnrecordedBefore(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	s.modesMu.Lock()
-	s.modes[tid] = cachedMode{mode: st.Mode, read: now}
+	s.modes[tid] = cachedMode{mode: st.Mode, desktop: st.Desktop(), read: now}
 	s.modesMu.Unlock()
 	if st.Mode != Required {
 		return time.Time{}, nil

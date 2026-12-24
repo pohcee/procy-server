@@ -39,9 +39,11 @@ func (s *Store) Setting(ctx context.Context) (st rec.Setting, found bool, err er
 			rec.Setting
 			RetentionChangedAt  sql.NullTime `db:"retention_changed_at"`
 			EndUnrecordedBefore sql.NullTime `db:"end_unrecorded_before"`
+			EndDesktopsBefore   sql.NullTime `db:"end_unrecorded_desktops_before"`
 		}
 		err := tx.GetContext(ctx, &row, `SELECT mode, retention_days, updated_at, updated_by, previous_retention_days,
-			retention_changed_at, end_unrecorded_before, desktop_mode FROM recording_settings WHERE tenant_id = $1`, string(tid))
+			retention_changed_at, end_unrecorded_before, end_unrecorded_desktops_before, desktop_mode
+			FROM recording_settings WHERE tenant_id = $1`, string(tid))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -56,6 +58,9 @@ func (s *Store) Setting(ctx context.Context) (st rec.Setting, found bool, err er
 		if row.EndUnrecordedBefore.Valid {
 			st.EndUnrecordedBefore = row.EndUnrecordedBefore.Time.UTC()
 		}
+		if row.EndDesktopsBefore.Valid {
+			st.EndUnrecordedDesktopsBefore = row.EndDesktopsBefore.Time.UTC()
+		}
 		return nil
 	})
 	return st, found, err
@@ -68,15 +73,16 @@ func (s *Store) PutSetting(ctx context.Context, st rec.Setting) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		orNull := func(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
 		_, err := tx.ExecContext(ctx, `INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by,
-			previous_retention_days, retention_changed_at, end_unrecorded_before, desktop_mode)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			previous_retention_days, retention_changed_at, end_unrecorded_before, desktop_mode, end_unrecorded_desktops_before)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (tenant_id) DO UPDATE
 			SET mode = excluded.mode, retention_days = excluded.retention_days, updated_at = excluded.updated_at,
 			updated_by = excluded.updated_by, previous_retention_days = excluded.previous_retention_days,
 			retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before,
-			desktop_mode = excluded.desktop_mode`,
+			desktop_mode = excluded.desktop_mode, end_unrecorded_desktops_before = excluded.end_unrecorded_desktops_before`,
 			string(tid), string(st.Mode), st.RetentionDays, st.UpdatedAt, st.UpdatedBy, st.PreviousRetentionDays,
-			orNull(st.RetentionChangedAt), orNull(st.EndUnrecordedBefore), string(st.Desktop()))
+			orNull(st.RetentionChangedAt), orNull(st.EndUnrecordedBefore), string(st.Desktop()),
+			orNull(st.EndUnrecordedDesktopsBefore))
 		return err
 	})
 }

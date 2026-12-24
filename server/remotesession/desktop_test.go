@@ -929,3 +929,32 @@ func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
 	assert.Empty(t, s.backend.started)
 	require.Eventually(t, func() bool { return s.guacd.Desktops() == 0 }, 5*time.Second, time.Millisecond, "the machine is left")
 }
+
+// Unrecorded desktops are listed apart from terminals, and ended apart: ending terminals leaves them.
+func TestEndUnrecordedDesktops(t *testing.T) {
+	s := newDesktops(t, Options{})
+	p, _ := s.open() // not recorded
+	desktops := s.m.Desktops(testOwner.Tenant)
+	require.Len(t, desktops, 1)
+	assert.False(t, desktops[0].Recorded)
+	assert.Equal(t, KindRDP, desktops[0].Kind)
+	assert.Empty(t, s.m.Terminals(testOwner.Tenant), "not a terminal")
+	assert.Empty(t, s.m.Desktops("other"))
+	assert.Zero(t, s.m.EndUnrecorded(testOwner.Tenant, time.Now().Add(time.Hour)), "ending terminals leaves desktops")
+	assert.Zero(t, s.m.EndUnrecordedDesktops(testOwner.Tenant, desktops[0].StartedAt), "only those that started before")
+	assert.Zero(t, s.m.EndUnrecordedDesktops("other", time.Now().Add(time.Hour)), "only the organization's")
+	assert.Equal(t, 1, s.m.EndUnrecordedDesktops(testOwner.Tenant, time.Now().Add(time.Second)))
+	p.expectExit(ReasonRecordingRequired)
+}
+
+// A recorded desktop isn't ended as unrecorded.
+func TestRecordedDesktopIsntEndedAsUnrecorded(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	s.backend.recorder = newFakeRecorder()
+	s.open()
+	desktops := s.m.Desktops(testOwner.Tenant)
+	require.Len(t, desktops, 1)
+	assert.True(t, desktops[0].Recorded)
+	assert.Zero(t, s.m.EndUnrecordedDesktops(testOwner.Tenant, time.Now().Add(time.Hour)))
+}

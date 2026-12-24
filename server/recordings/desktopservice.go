@@ -106,7 +106,10 @@ func (s *Service) DesktopEvery() time.Duration { return s.o.Desktop.Every }
 func (s *Service) DesktopUsed(ctx context.Context) (int64, error) { return s.store.DesktopUsed(ctx) }
 
 // Why a desktop must be recorded, and the messages of Unavailable for it.
-const whyDesktops = "This organization records remote desktops"
+const (
+	whyDesktops        = "This organization records remote desktops"
+	whyDesktopApproval = "Your approval is for a recorded remote desktop only"
+)
 
 // CheckDesktop returns how a new desktop of the organization is recorded. For Required it returns an *Unavailable if
 // recording can't start now, so that nobody signs in for nothing.
@@ -123,6 +126,12 @@ func (s *Service) CheckDesktop(ctx context.Context) (Mode, error) {
 		return st.Desktop(), nil
 	}
 	return Required, s.canStartDesktop(ctx, whyDesktops)
+}
+
+// CheckDesktopApproval returns an *Unavailable if a recording that an approval of a recorded desktop requires can't
+// start now, whatever the organization's mode, so that nobody signs in for nothing.
+func (s *Service) CheckDesktopApproval(ctx context.Context) error {
+	return s.canStartDesktop(ctx, whyDesktopApproval)
 }
 
 func (s *Service) canStartDesktop(ctx context.Context, why string) error {
@@ -156,6 +165,9 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 		return nil, err
 	}
 	why := whyDesktops
+	if st.AccessRequestID != "" {
+		why = whyDesktopApproval
+	}
 	if err := s.canStartDesktop(ctx, why); err != nil {
 		return nil, err
 	}

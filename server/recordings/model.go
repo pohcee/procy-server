@@ -69,6 +69,9 @@ type Setting struct {
 	RetentionChangedAt    time.Time `json:"-" db:"retention_changed_at"`
 	// EndUnrecordedBefore: terminals that aren't recorded and started before then are ended. Zero: none.
 	EndUnrecordedBefore time.Time `json:"-" db:"end_unrecorded_before"`
+	// EndUnrecordedDesktopsBefore is EndUnrecordedBefore for desktops. A standalone server doesn't keep it: it ends
+	// them at once, and has no other server to tell.
+	EndUnrecordedDesktopsBefore time.Time `json:"-" db:"end_unrecorded_desktops_before"`
 	// DesktopMode is the recording of remote desktops, apart from terminals; "" is Off.
 	DesktopMode Mode `json:"-" db:"desktop_mode"`
 }
