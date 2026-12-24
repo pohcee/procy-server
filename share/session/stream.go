@@ -92,7 +92,7 @@ type Stream struct {
 	ackTimer *time.Timer
 	peerFin  bool
 	readEOF  bool
-	// peerEnded: the device ended the stream cleanly (its TLS close_notify after a clean state, or resume_closed).
+	// peerEnded: the device ended the stream cleanly (its END frame, or resume_closed).
 	peerEnded bool
 
 	att       *attachment
@@ -422,7 +422,7 @@ func (s *Stream) cleanLocked() bool { return s.finAcked && s.peerFin && s.readEO
 
 // checkDoneLocked ends the stream cleanly once it is clean; on the person's side also the device must have ended
 // it, so that the person's last ACK can't be lost without a new attachment. The device's writer sends its last ACK
-// and close_notify, then closes the attachment.
+// and END, then closes the attachment.
 func (s *Stream) checkDoneLocked() {
 	if !s.ended && s.cleanLocked() && (!s.person || s.peerEnded) {
 		s.ended = true
@@ -542,16 +542,6 @@ func (s *Stream) ackLocked(off, limit uint64) error {
 
 // --- the attachment's goroutines ---
 
-// closeNotify ends an attachment after a clean end: TLS close_notify, then the transport, bounded by abortWait.
-func closeNotify(a *attachment) {
-	if tc, ok := a.rw.(*tlsConn); ok {
-		t := time.AfterFunc(abortWait, a.close)
-		_ = tc.Conn.CloseWrite()
-		t.Stop()
-	}
-	a.close()
-}
-
 // outPool holds the writers' buffers, so that an idle attachment holds none.
 var outPool = sync.Pool{New: func() any { b := make([]byte, 0, writeBatch+maxPayload+ackLen+finLen); return &b }}
 
@@ -567,14 +557,19 @@ func (s *Stream) writer(a *attachment) {
 			if s.ackDue || s.next < end || (s.wclosed && !s.finSent && s.next == end && !s.ended) {
 				break
 			}
-			if s.ended { // a clean end: the last ACK went out; close_notify tells the person
+			if s.ended { // a clean end: the last ACK went out; END tells the person (from the device)
 				s.att = nil
 				close(s.detached)
 				s.dropped = time.Now()
 				s.cond.Broadcast()
 				s.mu.Unlock()
-				closeNotify(a)
-				s.runOnEnd()
+				s.runOnEnd() // the end marker first: END may wait on a dead transport
+				if !s.person {
+					t := time.AfterFunc(abortWait, a.close)
+					_, _ = a.rw.Write([]byte{frameEnd})
+					t.Stop()
+				}
+				a.close()
 				return
 			}
 			s.cond.Wait()
@@ -635,12 +630,6 @@ func (s *Stream) reader(a *attachment) {
 			}
 			continue
 		}
-		if err == io.EOF && s.person && s.cleanLocked() {
-			// The device's close_notify after a clean end: it has everything (io.EOF only comes with close_notify;
-			// a cut is io.ErrUnexpectedEOF).
-			s.peerEnded = true
-			s.checkDoneLocked()
-		}
 		if err == nil && s.ended {
 			err = errEnded // a clean end: nothing more may come
 		}
@@ -691,6 +680,12 @@ func (s *Stream) takeLocked(f frame) error {
 		s.cond.Broadcast()
 	case frameAbort:
 		return ErrAborted
+	case frameEnd:
+		if !s.person || !s.cleanLocked() {
+			return fmt.Errorf("%w: END before the stream is done", ErrProtocol)
+		}
+		s.peerEnded = true
+		s.checkDoneLocked()
 	}
 	return nil
 }

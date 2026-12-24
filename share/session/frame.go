@@ -17,6 +17,7 @@ const (
 	frameAck   = 0x02 // uint64 offset read by the application (FIN counted), uint64 limit the sender may send to
 	frameFin   = 0x03 // uint64 offset: this direction ends here; the FIN takes one offset
 	frameAbort = 0x04 // none: the stream ends now by intent
+	frameEnd   = 0x05 // none, device → person only: the device ended the stream cleanly (it has everything)
 
 	maxPayload = 16384 - 3 // a DATA frame fits one TLS record
 	ackLen     = 1 + 8 + 8
@@ -84,7 +85,7 @@ func (fr *frameReader) next() (frame, error) {
 			return frame{}, err
 		}
 		return frame{typ: t, off: binary.BigEndian.Uint64(fr.hdr[:8])}, nil
-	case frameAbort:
+	case frameAbort, frameEnd:
 		return frame{typ: t}, nil
 	}
 	return frame{}, fmt.Errorf("%w: frame type %#x", ErrProtocol, t)

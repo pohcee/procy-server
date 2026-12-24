@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// maxHoldSeconds bounds the hold a device may announce (a day).
+const maxHoldSeconds = 86400
+
 // dialTimeout bounds the device's dial of the target.
 var dialTimeout = 10 * time.Second
 
@@ -110,7 +113,7 @@ func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, err
 		}
 		return nil, setupFailed(ctx, raw, &Refused{Code: a.Code, Message: a.Message})
 	}
-	if a.Resume != nil && (hello.Resume == nil || a.Resume.ID == "" || len(a.Resume.ID) > maxIDLen || a.Resume.Hold < 0) {
+	if a.Resume != nil && (hello.Resume == nil || a.Resume.ID == "" || len(a.Resume.ID) > maxIDLen || a.Resume.Hold < 0 || a.Resume.Hold > maxHoldSeconds) {
 		unreserve()
 		return nil, setupFailed(ctx, raw, errors.New("the device's answer has a resume that wasn't offered or can't be used"))
 	}
