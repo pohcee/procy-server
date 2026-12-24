@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotesession"
 )
@@ -325,4 +327,108 @@ func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
 	assert.Equal(t, remotesession.CodeRecordingUnavailable, f["code"])
 	assert.Contains(t, f["message"], "remote desktops")
 	assert.Empty(t, p.out, "nothing of the desktop was shown")
+}
+
+// TestRecordedDesktopWithGuacd records a real desktop through a real guacd, through the server's websocket, and checks
+// the replay. It runs only with RPORT_TEST_GUACD (host:port of guacd 1.6, on this machine's network) and RPORT_TEST_RDP
+// (host:port of an RDP server without NLA whose account desk has the password Desk-Pass-1).
+func TestRecordedDesktopWithGuacd(t *testing.T) {
+	guacd, rdp := os.Getenv("RPORT_TEST_GUACD"), os.Getenv("RPORT_TEST_RDP")
+	if guacd == "" || rdp == "" {
+		t.Skip("RPORT_TEST_GUACD and RPORT_TEST_RDP are not set")
+	}
+	dir := filepath.Join(t.TempDir(), "desktops")
+	a := newTerminalAPI(t, func(c *chconfig.Config) {
+		c.RemoteDesktop = chconfig.RemoteDesktopConfig{GuacdAddress: guacd, BridgeAddress: "127.0.0.1"}
+		c.Recordings.DesktopStore, c.Recordings.DesktopDirectory = chconfig.DesktopStoreDirectory, dir
+	})
+	a.device.addr = rdp
+	a.setOS("c1", "linux")
+	a.users.mu.Lock()
+	a.users.groups["viewer"] = []string{"viewer", "commands"}
+	a.users.permissions["viewer"] = []string{users.PermissionRecordings}
+	a.users.mu.Unlock()
+	var st struct {
+		Desktop desktopRecordingSettings `json:"desktop"`
+	}
+	require.Eventually(t, func() bool {
+		require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+		return st.Desktop.CanTurnOn
+	}, 30*time.Second, 20*time.Millisecond)
+	a.ok(http.StatusOK, "root", http.MethodPut, "/recordings/settings",
+		map[string]any{"mode": "off", "retention_days": 30, "desktop_mode": "required"})
+	a.create("vault", "c1", credentials.Input{Type: credentials.TypeRDP, Username: "desk", Label: "Desk",
+		SecretKind: credentials.SecretPassword, Password: "Desk-Pass-1", Settings: credentials.Settings{Security: "tls"}})
+
+	p, _ := a.dial("tunnels", "")
+	p.send(openDesktop())
+	ready := p.next("", "ready")
+	require.Equal(t, remotesession.RecordRequired, ready["recording"])
+	// use it for 25 s: the pointer in circles, now and then a click on the desktop
+	start := time.Now()
+	for i := 0; time.Since(start) < 25*time.Second; i++ {
+		x, y := 512+int(300*math.Cos(float64(i)/10)), 384+int(250*math.Sin(float64(i)/10))
+		mask := 0
+		if i%50 == 0 {
+			mask = 1
+		}
+		p.typed(fmt.Sprintf("5.mouse,%d.%d,%d.%d,1.%d;", len(fmt.Sprint(x)), x, len(fmt.Sprint(y)), y, mask))
+		time.Sleep(50 * time.Millisecond)
+	}
+	p.send(map[string]any{"type": "disconnect"})
+	p.next("", "exit")
+
+	var list []recordings.Recording
+	require.Eventually(t, func() bool {
+		require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings?kind=desktop", nil), &list))
+		return len(list) == 1 && list[0].State != recordings.StateRecording
+	}, 20*time.Second, 50*time.Millisecond)
+	r := list[0]
+	var one map[string]any
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings/"+r.ID, nil), &one))
+	t.Logf("recording: %v parts, %v bytes stored, integrity %v, state %v", one["parts"], one["stored_bytes"], one["integrity"], one["state"])
+	assert.Equal(t, recordings.StateComplete, r.State)
+	assert.Equal(t, recordings.IntegrityVerified, one["integrity"])
+	assert.GreaterOrEqual(t, one["parts"], float64(2))
+
+	var all []recordings.Picture
+	for from := 0; ; {
+		var page picturesPage
+		require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "viewer", http.MethodGet,
+			fmt.Sprintf("/recordings/%s/pictures?from=%d", r.ID, from), nil), &page))
+		assert.Empty(t, page.Gaps)
+		all = append(all, page.Events...)
+		if page.Done {
+			break
+		}
+		from = page.Next
+	}
+	kinds := map[string]int{}
+	var last recordings.Picture
+	for _, ev := range all {
+		kinds[ev.K]++
+		if ev.K == "screen" {
+			last = ev
+		}
+	}
+	t.Logf("events: %v", kinds)
+	require.Positive(t, kinds["screen"])
+	assert.Positive(t, kinds["place"], "the pointer moved")
+	img, err := jpeg.Decode(bytes.NewReader(last.Img))
+	require.NoError(t, err)
+	assert.Equal(t, last.W, img.Bounds().Dx())
+	assert.Equal(t, last.H, img.Bounds().Dy())
+	// a desktop, not an empty screen: more than one color
+	colors := map[[3]uint32]bool{}
+	for y := 0; y < last.H; y += 16 {
+		for x := 0; x < last.W; x += 16 {
+			r, g, b, _ := img.At(x, y).RGBA()
+			colors[[3]uint32{r >> 12, g >> 12, b >> 12}] = true
+		}
+	}
+	t.Logf("last whole picture %dx%d, %d colors sampled", last.W, last.H, len(colors))
+	assert.Greater(t, len(colors), 2)
+	if out := os.Getenv("RPORT_TEST_PICTURE"); out != "" {
+		require.NoError(t, os.WriteFile(out, last.Img, 0o600)) //nolint:gosec // G703: where the person running it asked
+	}
 }
