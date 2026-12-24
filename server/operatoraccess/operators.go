@@ -3,6 +3,7 @@ package operatoraccess
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // SystemOrganization is the platform operators' own tenant. Its notices (Postgres migration 2440) tell the operators
@@ -67,6 +68,40 @@ func inviter(n Notice) string {
 	return ""
 }
 
+// sentence starts s with a capital where it begins with words of ours; an actor's address stays as it is.
+func sentence(s string) string {
+	for _, own := range []string{"the server's command line", "someone the server"} {
+		if strings.HasPrefix(s, own) {
+			return strings.ToUpper(s[:1]) + s[1:]
+		}
+	}
+	return s
+}
+
+// wrapWidth is the width of the emails' lines.
+const wrapWidth = 100
+
+// wrap breaks s, one paragraph, into lines of at most wrapWidth characters; a longer word keeps its own line.
+func wrap(s string) string {
+	var b strings.Builder
+	n := 0
+	for i, w := range strings.Fields(s) {
+		l := utf8.RuneCountInString(w)
+		switch {
+		case i == 0:
+		case n+1+l > wrapWidth:
+			b.WriteByte('\n')
+			n = 0
+		default:
+			b.WriteByte(' ')
+			n++
+		}
+		b.WriteString(w)
+		n += l
+	}
+	return b.String()
+}
+
 // operatorsMail is the email to the operators about n, a notice of SystemOrganization.
 func operatorsMail(n Notice, base string) (subject, body string) {
 	operator := who(n.Operator)
@@ -75,13 +110,13 @@ func operatorsMail(n Notice, base string) (subject, body string) {
 	switch n.Kind {
 	case KindInvited:
 		subject = fmt.Sprintf("%s was invited to become a platform operator", oneLine(n.Operator))
-		lead = fmt.Sprintf("%s invited %s to become a platform operator of this service.\nThey become one when they accept.", by, operator)
+		lead = fmt.Sprintf("%s invited %s to become a platform operator of this service. They become one when they accept.", by, operator)
 		means = "when they accept, " + operatorPowers
 		undo = "revoke the invitation"
 	case KindRemoved:
 		subject = fmt.Sprintf("%s is no longer a platform operator", oneLine(n.Operator))
 		if groupOnly(n) {
-			lead = fmt.Sprintf("%s took the Administrators group from %s, who stays a member of the platform operators'\n"+
+			lead = fmt.Sprintf("%s took the Administrators group from %s, who stays a member of the platform operators' "+
 				"organization but is no longer a platform operator.", by, operator)
 			means = "they can no longer use the operator console or the operator API."
 			undo = "give them the Administrators group again (the user API of the platform operators' organization),\n" +
@@ -101,7 +136,7 @@ func operatorsMail(n Notice, base string) (subject, body string) {
 				lead = fmt.Sprintf("%s accepted the invitation of %s to become a platform operator of this service.", operator, i)
 			}
 		case groupOnly(n):
-			lead = fmt.Sprintf("%s gave %s, a member of the platform operators' organization, the Administrators group:\n"+
+			lead = fmt.Sprintf("%s gave %s, a member of the platform operators' organization, the Administrators group: "+
 				"they are now a platform operator of this service.", by, operator)
 		default:
 			lead = fmt.Sprintf("%s added %s as a platform operator of this service.", by, operator)
@@ -111,7 +146,7 @@ func operatorsMail(n Notice, base string) (subject, body string) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Hello,\n\n%s\n\n", lead)
+	fmt.Fprintf(&b, "Hello,\n\n%s\n\n", wrap(sentence(lead)))
 	fmt.Fprintf(&b, "Who:     %s\n", oneLine(n.Operator))
 	if accepted(n) {
 		b.WriteString("By:      themselves, accepting the invitation\n")
@@ -124,7 +159,7 @@ func operatorsMail(n Notice, base string) (subject, body string) {
 	if r := oneLine(n.Reason); r != "" {
 		fmt.Fprintf(&b, "Reason:  %q\n", r)
 	}
-	fmt.Fprintf(&b, "\nWhat this means: %s\n\n", means)
+	fmt.Fprintf(&b, "\n%s\n\n", wrap("What this means: "+means))
 	operatorsLinks(&b, orgName(n), base, "To undo it, "+undo+" on the Operators page")
 	if contact := oneLine(n.Actor); isEmail(contact) && contact != oneLine(n.Operator) {
 		fmt.Fprintf(&b, "\nIf you didn't expect this, ask %s about it.\n", contact)
@@ -149,10 +184,10 @@ func operatorsSummary(ns []Notice, base string, stale bool) (subject, body strin
 	subject = "Platform operators added or removed: " + changes
 	var b strings.Builder
 	if stale {
-		fmt.Fprintf(&b, "Hello,\n\nthe platform operators of this service changed. These changes were made more than %d days ago,\n"+
+		fmt.Fprintf(&b, "Hello,\n\nThe platform operators of this service changed. These changes were made more than %d days ago,\n"+
 			"but the server couldn't tell you then. Each is in the operators' audit log.\n\n", int(StaleAfter.Hours()/24))
 	} else {
-		b.WriteString("Hello,\n\nthe platform operators of this service changed, at once. Each change is in the operators' audit log.\n\n")
+		b.WriteString("Hello,\n\nThe platform operators of this service changed, at once. Each change is in the operators' audit log.\n\n")
 	}
 	for _, it := range items {
 		b.WriteString(it)
@@ -194,10 +229,10 @@ func operatorsLine(n Notice) string {
 // operatorsLinks points to the Operators page; sentence says what to do there.
 func operatorsLinks(b *strings.Builder, name, base, sentence string) {
 	if base == "" {
-		fmt.Fprintf(b, "%s of the web UI. The operators' audit log records who did what.\n", sentence)
+		fmt.Fprintf(b, "%s\n", wrap(sentence+" of the web UI. The operators' audit log records who did what."))
 		return
 	}
-	fmt.Fprintf(b, "%s:\n%s%s\n\n", sentence, base, OperatorsPath)
+	fmt.Fprintf(b, "%s:\n%s%s\n\n", wrap(sentence), base, OperatorsPath)
 	fmt.Fprintf(b, "If you belong to organizations too, choose %q first.\nThe operators' audit log records who did what.\n", name)
 }
 
@@ -206,6 +241,6 @@ func operatorsFooter(b *strings.Builder, removed bool) {
 	if removed {
 		because += ", or were until this change"
 	}
-	fmt.Fprintf(b, "\nYou get this email because %s.\nEvery other operator gets it whenever an operator is added, "+
-		"invited or removed, on the website,\nthrough the API or on the server's command line; operators can't turn it off.\n", because)
+	fmt.Fprintf(b, "\n%s\n", wrap("You get this email because "+because+". Every other operator gets it whenever an operator is "+
+		"added, invited or removed, on the website, through the API or on the server's command line; operators can't turn it off."))
 }

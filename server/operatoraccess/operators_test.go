@@ -1,6 +1,7 @@
 package operatoraccess
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -43,14 +44,14 @@ func TestOperatorsMailWords(t *testing.T) {
 		name:    "added on the command line",
 		n:       operatorsNotice(KindAdded, "new@example.com", "cli:root"),
 		subject: "new@example.com is now a platform operator",
-		want: []string{`the server's command line (system user "root") added new@example.com`,
+		want: []string{"Hello,\n\nThe server's command line", `command line (system user "root") added new@example.com`,
 			`By:      the server's command line (system user "root")`},
 		not: []string{"ask "},
 	}, {
 		name:    "added by an older server",
 		n:       operatorsNotice(KindAdded, "new@example.com", ""),
 		subject: "new@example.com is now a platform operator",
-		want:    []string{"someone the server didn't record (an older server version, or a change in the database itself) added new@example.com"},
+		want:    []string{"Hello,\n\nSomeone the server", "(an older server version, or a change in the database itself) added new@example.com"},
 	}, {
 		name:    "an invitation accepted",
 		n:       accepted,
@@ -73,7 +74,7 @@ func TestOperatorsMailWords(t *testing.T) {
 		name:    "removed",
 		n:       operatorsNotice(KindRemoved, "old@example.com", "lead@example.com"),
 		subject: "old@example.com is no longer a platform operator",
-		want: []string{"lead@example.com removed old@example.com as a platform operator", "their sessions and API\ntokens there end",
+		want: []string{"lead@example.com removed old@example.com as a platform operator", "their sessions and API tokens there end",
 			"To undo it, add them again with Add operator on the Operators page:", "or were until this change"},
 	}, {
 		name:    "Administrators taken",
@@ -85,7 +86,14 @@ func TestOperatorsMailWords(t *testing.T) {
 			subject, body := Mail(tc.n, "https://ui.example.com")
 			assert.Equal(t, tc.subject, subject)
 			for _, w := range tc.want {
+				if !strings.Contains(w, "\n") { // a sentence may be broken anywhere
+					assert.Contains(t, strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(w), " "))
+					continue
+				}
 				assert.Contains(t, body, w)
+			}
+			for _, line := range strings.Split(body, "\n") {
+				assert.LessOrEqual(t, len(line), 105)
 			}
 			for _, w := range tc.not {
 				assert.NotContains(t, body, w)
