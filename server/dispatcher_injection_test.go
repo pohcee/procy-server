@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"context"
+	"github.com/pohcee/procy-server/share/session"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,10 @@ func (d *recordingDispatcher) OpenSession(context.Context, string, dispatch.Sess
 }
 func (d *recordingDispatcher) RefreshUpdatesStatus(context.Context, string) error { return nil }
 func (d *recordingDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
+	return nil
+}
+
+func (d *recordingDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
 	return nil
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 var (
@@ -60,7 +61,16 @@ type Dispatcher interface {
 	// req.EndToEnd, a plain stream as OpenStream, with Session.Reason saying why. The caller must close the session.
 	// Errors: those of OpenStream, and ErrDeviceOld. ErrStreamUnsupported: the node holding the client can't open
 	// sessions; the caller may use OpenStream unless req.EndToEnd.
+	//
+	// With req.ResumeOf it opens an attachment of a resumable stream (share/session ChannelRequest.ResumeOf), only
+	// ever encrypted to the device: ErrResumeUnknown when the device, or the process holding it, can't continue
+	// streams, or the device holds no such one; ErrStreamUnsupported when the node holding the client is too old.
 	OpenSession(ctx context.Context, clientID string, req SessionRequest) (*Session, error)
+	// DropHeld asks the device to end streams it holds detached (share/session DropRequest), at once instead of at
+	// the end of their hold time. Nothing is sent to a device that doesn't hold streams. With person, only streams
+	// that the process holding the device opened a session of for that person are dropped; with "", all of drops.
+	// A node too old for it ignores it.
+	DropHeld(ctx context.Context, clientID, person string, drops []session.Drop) error
 	// UpdateAttributes sends new tags and labels to the client.
 	UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error
 }

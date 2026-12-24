@@ -357,7 +357,8 @@ func (d *Dispatcher) OpenStream(ctx context.Context, clientID string, req dispat
 }
 
 // OpenSession opens the session on the node holding the client, as OpenStream. A node without sessions answers
-// ErrStreamUnsupported.
+// ErrStreamUnsupported; an attachment (req.ResumeOf) goes on pathResume, which a node before resuming doesn't have
+// (ErrStreamUnsupported too).
 func (d *Dispatcher) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
 	var sess *dispatch.Session
 	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
@@ -365,7 +366,17 @@ func (d *Dispatcher) OpenSession(ctx context.Context, clientID string, req dispa
 			sess, err = local.OpenSession(ctx, clientID, req)
 			return err
 		}
-		sess, err = d.client.openSession(ctx, loc, sessionRequest{target: targetOf(ctx, clientID), Session: req})
+		sr := sessionRequest{target: targetOf(ctx, clientID), Session: req}
+		if req.ResumeOf != "" {
+			sess, err = d.client.openSessionAt(ctx, loc, pathResume, sr)
+		} else {
+			sess, err = d.client.openSession(ctx, loc, sr)
+		}
+		if err == nil && sess.Resume {
+			// the device's result comes inside the stream's time: asked for with a call of its own
+			sess.SetResumeResult(d.client.resumeResult(context.WithoutCancel(ctx), loc,
+				resultRequest{target: sr.target, ConnectionID: req.ConnectionID}))
+		}
 		return err
 	})
 	if err != nil {
@@ -408,8 +419,12 @@ func (c *Client) sessionsSupported(ctx context.Context, loc *Location) (bool, er
 }
 
 func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequest) (*dispatch.Session, error) {
+	return c.openSessionAt(ctx, loc, pathSession, req)
+}
+
+func (c *Client) openSessionAt(ctx context.Context, loc *Location, path string, req sessionRequest) (*dispatch.Session, error) {
 	// a device session says itself whether its target was reached; a plain one is a stream
-	s, h, err := c.openStreamAt(ctx, loc, pathSession, headerStream, req, req.Session.PersonKey != "")
+	s, h, err := c.openStreamAt(ctx, loc, path, headerStream, req, req.Session.PersonKey != "")
 	if err != nil {
 		return nil, err
 	}
@@ -430,22 +445,37 @@ func (c *Client) openSession(ctx context.Context, loc *Location, req sessionRequ
 
 // handleSession serves a pathSession call as handleStream, with the session in the answer's headerSession.
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	s.serveSession(w, r, false)
+}
+
+// serveSession serves a pathSession call, or a pathResume call (attach), whose request must then be an attachment.
+// A resumable session's device result can be asked for (pathConnectResult) while the call lasts.
+func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, attach bool) {
 	var req sessionRequest
-	s.serveStream(w, r, headerStream, &req, func() (context.Context, error) { return req.ctx(r.Context()) },
-		func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
-			sess, err := s.o.Local.OpenSession(ctx, req.ClientID, req.Session)
-			if err != nil {
-				return nil, false, err
-			}
-			if _, ok := sess.ReadWriteCloser.(interface{ CloseWrite() error }); !ok || sess.Encrypted {
-				sess.HalfClose = false // only a plain session's end is passed on (PROTOCOL.md, section 6)
-			}
-			h, err := json.Marshal(sess)
-			if err != nil {
-				sess.Close()
-				return nil, false, err
-			}
-			w.Header().Set(headerSession, string(h))
-			return sess.ReadWriteCloser, sess.HalfClose, nil
-		})
+	s.serveStream(w, r, headerStream, &req, func() (context.Context, error) {
+		if attach != (req.Session.ResumeOf != "") {
+			// an attachment only on pathResume, never read as a new connection
+			return nil, errors.New("resume_of belongs on the resume path, and only there")
+		}
+		return req.ctx(r.Context())
+	}, func(ctx context.Context) (io.ReadWriteCloser, bool, error) {
+		sess, err := s.o.Local.OpenSession(ctx, req.ClientID, req.Session)
+		if err != nil {
+			return nil, false, err
+		}
+		if _, ok := sess.ReadWriteCloser.(interface{ CloseWrite() error }); !ok || sess.Encrypted {
+			sess.HalfClose = false // only a plain session's end is passed on (PROTOCOL.md, section 6)
+		}
+		h, err := json.Marshal(sess)
+		if err != nil {
+			sess.Close()
+			return nil, false, err
+		}
+		if sess.Resume {
+			remove := s.results.add(resultKey{req.Tenant, req.ClientID, req.Session.ConnectionID}, sess)
+			context.AfterFunc(ctx, remove)
+		}
+		w.Header().Set(headerSession, string(h))
+		return sess.ReadWriteCloser, sess.HalfClose, nil
+	})
 }

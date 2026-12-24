@@ -103,12 +103,16 @@ func (d *Local) OpenSession(ctx context.Context, clientID string, req SessionReq
 	if err := d.allowTransfer(ctx); err != nil {
 		return nil, err
 	}
+	req.Resumable = d.resume
 	s, err := d.clients.OpenSession(ctx, client, req)
 	switch {
 	case errors.Is(err, clienttunnel.ErrDeviceGone):
 		return nil, fmt.Errorf("%w: %w", ErrClientNotConnected, err)
 	case errors.Is(err, clienttunnel.ErrBadPersonKey):
 		return nil, badStream(err.Error())
+	case err != nil:
+		return nil, err
 	}
-	return s, err
+	d.remember(ctx, clientID, req, s)
+	return s, nil
 }
