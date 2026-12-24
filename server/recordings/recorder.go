@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -68,6 +69,8 @@ type Recorder struct {
 	stored                   time.Time     // the last chunk or touch
 	closed                   bool
 	closeOnce                sync.Once
+	// metered counts the time recorded until it stops: it fails or is closed
+	metered *metering.Span
 
 	// What is stored, for the seal: written by the chunk under way, read after it (see waitLocked).
 	chain        []byte
@@ -112,6 +115,7 @@ func (r *Recorder) fail(err error) {
 		return
 	}
 	r.err, r.state = err, state
+	r.metered.End()
 	close(r.failed)
 	if state == StateFailed {
 		r.s.log.Errorf("recording %s: %v", r.rec.ID, err)
@@ -372,6 +376,7 @@ func (r *Recorder) loop() {
 // few seconds, also if the database doesn't answer: the recording is then found interrupted later, without a seal.
 func (r *Recorder) Close(reason string) {
 	r.closeOnce.Do(func() {
+		r.metered.End()
 		close(r.stop)
 		ctx, cancel := context.WithTimeout(r.ctx, closeTimeout)
 		defer cancel()

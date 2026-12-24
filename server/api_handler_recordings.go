@@ -37,6 +37,7 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 		Disabled:             c.Disabled,
 		Mirror:               repos.RecordingModes,
 		Log:                  al.Logger,
+		Meter:                al.meter,
 		Expired: func(ctx context.Context, n int) {
 			e := al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDelete).WithContext(ctx)
 			if e != nil {

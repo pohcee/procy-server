@@ -13,6 +13,7 @@ import (
 	"time"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -58,6 +59,8 @@ type Options struct {
 	Now    func() time.Time
 	// Expired is told how many recordings of the organization of ctx the sweeper deleted; nil: nobody.
 	Expired func(ctx context.Context, n int)
+	// Meter counts the time recorded (usage metering); nil: off.
+	Meter *metering.Meter
 	// Restored is told that the organization of ctx got its mode back from the mirror (from what the store said;
 	// "" when it had no setting); nil: nobody.
 	Restored func(ctx context.Context, from, to Mode)
@@ -575,6 +578,7 @@ func (s *Service) Start(ctx context.Context, st Start) (*Recorder, error) {
 		_ = r.Resize(st.Cols, st.Rows)
 		r.resizedAt = time.Time{} // the first size the page sends, fitting its window, is recorded at once
 	}
+	r.metered = s.o.Meter.Recording(tid, st.Kind)
 	go r.loop()
 	return r, nil
 }

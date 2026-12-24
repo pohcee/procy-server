@@ -25,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/library"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
@@ -111,6 +112,8 @@ type Options struct {
 	Vault      Vault
 	Approvals  Approvals // nil: no access requests; calls that need approval are refused
 	Audit      Auditor
+	// Meter counts the calls that run (usage metering); nil: off.
+	Meter *metering.Meter
 	// LibraryVars fills the placeholders of built-in entries.
 	LibraryVars func() map[string]string
 	// DefaultScriptTimeout is used for an implementation without a timeout (default 1 minute).
@@ -1117,6 +1120,7 @@ func (s *Service) ClearRequestDetails(ctx context.Context, requestID string) {
 
 // run runs a call that is stored as running, watching that it stays allowed.
 func (s *Service) run(ctx context.Context, p *Principal, pc *prepared, c *Call, meta CallMeta) (*Result, error) {
+	s.o.Meter.AgentCall(p.Tenant)
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	done := make(chan struct{})

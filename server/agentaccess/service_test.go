@@ -23,6 +23,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/library"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/comm"
@@ -911,4 +912,42 @@ func TestSwitchStopsCallsOnEveryNode(t *testing.T) {
 			t.Fatal("a call kept running")
 		}
 	}
+}
+
+type usageWriter struct {
+	mu   sync.Mutex
+	recs []metering.Record
+}
+
+func (w *usageWriter) WriteUsage(_ context.Context, recs []metering.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.recs = append(w.recs, recs...)
+	return nil
+}
+
+// A call that runs counts for the agent's organization; one refused before it runs doesn't.
+func TestCallsThatRunAreMetered(t *testing.T) {
+	f := newFixture(t)
+	w := &usageWriter{}
+	meter := metering.New(metering.Options{Node: "n", Writer: w})
+	f.svc = aa.New(aa.Options{Store: f.store, Devices: f.devices, Dispatcher: f.device, Jobs: f.device, Library: f.lib,
+		Vault: f.vault, Approvals: f.approval, Audit: f.audit, Meter: meter, RecheckEvery: 20 * time.Millisecond,
+		JobPollEvery: 5 * time.Millisecond})
+	ops, _ := f.agent(f.a, "ops")
+	f.script(f.a, "restart", aa.ApprovalNever, serviceParam(), ops.Agent.ID)
+	res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx"), aa.CallMeta{})
+	require.NoError(t, err)
+	require.False(t, res.IsError, res.Text)
+	res, err = f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "x; reboot"), aa.CallMeta{})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	require.NoError(t, meter.Close())
+	got := map[string]int64{}
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			got[string(r.Tenant)+"/"+string(d.Metric)] += d.Value
+		}
+	}
+	assert.Equal(t, map[string]int64{"a/agent_calls": 1}, got)
 }

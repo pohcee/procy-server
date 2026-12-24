@@ -72,6 +72,8 @@ func (al *APIListener) initRemoteSessions(ctx context.Context, repos *Repositori
 		MaxDrivesPerUser: al.config.Drives.MaxPerUser,
 
 		MaxDrivesPerTenant: al.config.Drives.MaxPerOrganization,
+
+		Meter: al.meter,
 	})
 	al.shareDrives(ctx, repos.Drives)
 	context.AfterFunc(ctx, al.remoteSessions.Close)

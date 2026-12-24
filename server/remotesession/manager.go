@@ -17,6 +17,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/server/drives"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -254,6 +255,9 @@ type Options struct {
 	MaxDrivesPerUser int
 	// MaxDrivesPerTenant is how many one organization may have; 0: all.
 	MaxDrivesPerTenant int
+
+	// Meter counts how long desktops are open (usage metering); nil: off.
+	Meter *metering.Meter
 }
 
 // Manager holds all sessions of this process.
@@ -424,10 +428,15 @@ func (f *flow) start() {
 		return
 	}
 
+	var open *metering.Span
+	if s.desktop != nil {
+		open = m.o.Meter.Desktop(owner.Tenant)
+	}
 	m.work.Add(1)
 	defer s.run(s.size, func() {
 		defer m.work.Done()
 		defer leave()
+		open.End()
 		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
 	})
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,

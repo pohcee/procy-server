@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotedesktop/rdtest"
 	"github.com/pohcee/procy-server/share/logger"
@@ -827,4 +829,45 @@ func TestDesktopAsksAfterThreeSavedRefusals(t *testing.T) {
 	assert.Equal(t, AskRefused, p.expect("auth_required")["reason"])
 	p.send(map[string]any{"type": "auth", "username": "bob", "password": "Right-1"})
 	p.expect("ready")
+}
+
+type meterWriter struct {
+	mu   sync.Mutex
+	recs []metering.Record
+}
+
+func (w *meterWriter) WriteUsage(_ context.Context, recs []metering.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.recs = append(w.recs, recs...)
+	return nil
+}
+
+// The time a desktop is open counts for its organization, recorded or not.
+func TestDesktopTimeIsMetered(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	w := &meterWriter{}
+	meter := metering.New(metering.Options{Node: "n", Writer: w, Now: clock})
+	s := newDesktops(t, Options{Meter: meter})
+	p, _ := s.open()
+	mu.Lock()
+	now = now.Add(90 * time.Second)
+	mu.Unlock()
+	p.send(map[string]any{"type": "disconnect"})
+	p.expectExit(ReasonDisconnected)
+	require.Eventually(t, func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		return s.m.openDesktops == 0
+	}, 5*time.Second, time.Millisecond)
+	require.NoError(t, meter.Close())
+	got := map[string]int64{}
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			got[string(r.Tenant)+"/"+string(d.Metric)] += d.Value
+		}
+	}
+	assert.Equal(t, map[string]int64{"acme/desktop_seconds": 90}, got)
 }

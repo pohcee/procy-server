@@ -86,7 +86,7 @@ func upkeepTenant(ctx context.Context, db *sqlx.DB, tid tenant.ID, r Retention) 
 			{`INSERT INTO usage_hourly AS u (tenant_id, hour, metric, value)
 				SELECT $1, date_trunc('day', now(), 'UTC'), m.metric, coalesce(r.n, 0)
 				FROM (VALUES ('recording_terminal_bytes', false), ('recording_desktop_bytes', true)) AS m (metric, desktop)
-				LEFT JOIN (SELECT kind = '`+metering.RecordingKindDesktop+`' AS desktop, sum(stored_bytes) AS n
+				LEFT JOIN (SELECT kind = '` + metering.RecordingKindDesktop + `' AS desktop, sum(stored_bytes) AS n
 					FROM session_recordings WHERE tenant_id = $1 GROUP BY 1) r USING (desktop)
 				WHERE coalesce(r.n, 0) > 0
 				ON CONFLICT (tenant_id, hour, metric) DO UPDATE SET value = greatest(u.value, EXCLUDED.value)`, nil},
