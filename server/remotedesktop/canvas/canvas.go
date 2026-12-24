@@ -175,10 +175,7 @@ func (c *Canvas) instruction(el [][]byte) error {
 		return c.shade(args)
 
 	// Streams that are not pictures: their data is dropped, and they may not take the place of an image.
-	case "audio", "clipboard", "file", "pipe", "argv", "video":
-		if opcode == "video" { // played into a layer
-			return fmt.Errorf("%w (%s)", ErrUnsupported, opcode)
-		}
+	case "audio", "clipboard", "file", "pipe", "argv":
 		return c.otherStream(args, 0)
 	case "body":
 		return c.otherStream(args, 1)
@@ -190,7 +187,7 @@ func (c *Canvas) instruction(el [][]byte) error {
 		return nil
 	}
 	// Drawing that guacd's RDP support doesn't do (paths, lines, transforms, raster operations, the old image
-	// instructions, nested instructions), and whatever else could draw.
+	// instructions, nested instructions, video played into a layer), and whatever else could draw.
 	return fmt.Errorf("%w (%.32q)", ErrUnsupported, el[0])
 }
 
