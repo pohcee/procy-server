@@ -18,33 +18,71 @@ type desktopStore struct {
 	// problem is why the store can't be used; nil: it passed its check, or the check is still running.
 	problem error
 	checked bool
-	// Of a cluster, by the last check that the live nodes keep their desktop recordings here (checkShared): those that
-	// don't, or why it failed. shareChecked is false before the first.
-	unshared     []string
-	live         int
+	// id is the store's ID (blobstore.ID), once it passed its check in a cluster.
+	id string
+	// Of a cluster, by the last check that answered (checkShared): the live nodes that publish another store's ID, and
+	// whether this node records desktops. A check that fails changes neither: a database that doesn't answer for a while
+	// doesn't turn recording off.
+	others       []string
+	refuse       bool
 	shareErr     error
 	shareChecked bool
 	sharedAt     time.Time
 }
 
-// shareCheckEvery is how often a node of a cluster checks that the live nodes keep desktop recordings in its store:
-// a node added later may not. GET /recordings/settings and new desktops go by the last answer.
+// shareCheckEvery is how often a node of a cluster publishes its store's ID and compares it with the other nodes': a
+// node added later may not share the store. GET /recordings/settings and new desktops go by the last answer.
 var shareCheckEvery = time.Minute
 
-// Unshared returns the live nodes that keep their recordings somewhere else, by the last check, and whether there was
-// one lately.
+// storesFresh is how long a published ID counts: a node that stopped publishing (stopped, or replaced by a release or
+// a configuration that records no desktops) counts for nothing after it.
+func storesFresh() time.Duration { return 3 * shareCheckEvery }
+
+// desktopStoreIDs publishes and lists the IDs of the stores the nodes of a cluster (Postgres) see.
+type desktopStoreIDs interface {
+	PublishDesktopStore(ctx context.Context, node, id string) error
+	DesktopStores(ctx context.Context, fresh time.Duration) (map[string]string, error)
+}
+
+// Unshared returns the live nodes that keep their recordings in another store, by the last check that answered, and
+// whether it answered lately. err is why the last check failed, if it did.
 func (d *desktopStore) Unshared() ([]string, error, bool) { //nolint:revive // the error is a value asked for
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.unshared, d.shareErr, d.shareChecked && time.Since(d.sharedAt) < 2*shareCheckEvery
+	return d.others, d.shareErr, d.shareChecked && time.Since(d.sharedAt) < 2*shareCheckEvery
 }
 
-// alone is true if this node shares its store with half of the live nodes or fewer: it is the one that keeps its
-// recordings elsewhere, or that can't be told.
+// alone is true if the last check that answered found that the nodes with this node's store aren't the ones that
+// record: this node's store isn't the one most nodes see.
 func (d *desktopStore) alone() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.shareChecked && d.shareErr == nil && len(d.unshared) > 0 && 2*len(d.unshared) >= d.live
+	return d.refuse
+}
+
+// judgeStores decides whether node self, which sees the store own, records desktops, from the IDs the live nodes
+// published (by node): the nodes with the ID most of them see record, and of a tie those with the smallest ID, so that
+// exactly one side records. It also returns the nodes that see another store than own.
+func judgeStores(self, own string, published map[string]string) (bool, []string) {
+	count := map[string]int{own: 1}
+	var others []string
+	for n, id := range published {
+		if n == self {
+			continue
+		}
+		count[id]++
+		if id != own {
+			others = append(others, n)
+		}
+	}
+	slices.Sort(others)
+	best := own
+	for id, c := range count {
+		if c > count[best] || c == count[best] && id < best {
+			best = id
+		}
+	}
+	return best == own, others
 }
 
 // Problem returns why the store can't be used, and false while it is being checked.
@@ -91,7 +129,12 @@ func (al *APIListener) initDesktopStore(ctx context.Context) {
 		defer cancel()
 		err := blobstore.Check(cctx, s)
 		if err == nil && cluster {
-			err = blobstore.Announce(cctx, s, al.config.Cluster.NodeID, time.Now())
+			var id string
+			if id, err = blobstore.ID(cctx, s); err == nil {
+				al.desktopStore.mu.Lock()
+				al.desktopStore.id = id
+				al.desktopStore.mu.Unlock()
+			}
 		}
 		al.desktopStore.setProblem(err)
 		switch {
@@ -107,27 +150,29 @@ func (al *APIListener) initDesktopStore(ctx context.Context) {
 	}()
 }
 
-// checkSharedEvery checks, until ctx ends, that the live nodes of the cluster keep desktop recordings in this node's
-// store, and logs a change.
+// checkSharedEvery publishes, until ctx ends, the ID of this node's store, compares it with what the live nodes of
+// the cluster publish, and logs a change.
 func (al *APIListener) checkSharedEvery(ctx context.Context, where string) {
 	t := time.NewTicker(shareCheckEvery)
 	defer t.Stop()
+	d := al.desktopStore
 	for {
-		before, _, _ := al.desktopStore.Unshared()
+		before, _, _ := d.Unshared()
+		refused := d.alone()
 		al.checkShared(ctx)
-		after, err, _ := al.desktopStore.Unshared()
+		after, err, _ := d.Unshared()
+		refuse := d.alone()
 		switch {
 		case err != nil && ctx.Err() == nil:
-			al.Errorf("checking that the servers share the store of desktop recordings: %v", err)
-		case len(after) > 0 && !slices.Equal(before, after):
-			what := "Desktops are recorded here, and not on those."
-			if al.desktopStore.alone() {
-				what = "DESKTOPS ARE NOT RECORDED ON THIS SERVER until it is fixed, and those whose recording is " +
-					"required are not opened here."
-			}
-			al.Errorf("These servers don't keep desktop recordings in %s, as this one does: %s. %s", where,
-				strings.Join(after, ", "), what)
-		case len(after) == 0 && len(before) > 0:
+			al.Errorf("comparing the store of desktop recordings with the other servers' (the last answer stands): %v", err)
+		case refuse && (!refused || !slices.Equal(before, after)):
+			al.Errorf("DESKTOPS ARE NOT RECORDED ON THIS SERVER, and those whose recording is required are not opened "+
+				"here: it keeps desktop recordings in %s, and more of the servers keep them in another store, or as many "+
+				"and the choice falls on theirs: %s. Make this server use their store.", where, strings.Join(after, ", "))
+		case len(after) > 0 && (refused || !slices.Equal(before, after)):
+			al.Errorf("These servers keep desktop recordings in another store than %s, as this one does: %s. They don't "+
+				"record desktops until that is fixed; this one does.", where, strings.Join(after, ", "))
+		case len(after) == 0 && (len(before) > 0 || refused):
 			al.Infof("the servers share the store of desktop recordings in %s again", where)
 		}
 		select {
@@ -138,19 +183,32 @@ func (al *APIListener) checkSharedEvery(ctx context.Context, where string) {
 	}
 }
 
-// checkShared checks once that the live nodes keep desktop recordings in this node's store.
+// checkShared publishes once the ID of this node's store and compares it with the live nodes'. A failure keeps the
+// last answer.
 func (al *APIListener) checkShared(ctx context.Context) {
-	lister, ok := al.accessRequestsVersionCheck.(liveAPINodes)
-	if !ok {
+	ids, ok := al.accessRequestsVersionCheck.(desktopStoreIDs)
+	d := al.desktopStore
+	if !ok || d == nil {
 		return
 	}
-	nodes, err := lister.LiveAPINodes(ctx)
-	var unshared []string
-	if err == nil {
-		unshared, err = blobstore.Unshared(ctx, al.desktopStore.store, nodes)
+	d.mu.Lock()
+	own := d.id
+	d.mu.Unlock()
+	if own == "" {
+		return
 	}
-	d := al.desktopStore
+	self := al.config.Cluster.NodeID
+	err := ids.PublishDesktopStore(ctx, self, own)
+	var published map[string]string
+	if err == nil {
+		published, err = ids.DesktopStores(ctx, storesFresh())
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.unshared, d.live, d.shareErr, d.shareChecked, d.sharedAt = unshared, len(nodes), err, true, time.Now()
+	d.shareErr = err
+	if err != nil {
+		return
+	}
+	records, others := judgeStores(self, own, published)
+	d.others, d.refuse, d.shareChecked, d.sharedAt = others, !records, true, time.Now()
 }

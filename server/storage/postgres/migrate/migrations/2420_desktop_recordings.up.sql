@@ -49,3 +49,12 @@ CREATE TABLE desktop_recording_parts (
     FOREIGN KEY (tenant_id, recording_id) REFERENCES session_recordings (tenant_id, id) ON DELETE CASCADE
 );
 SELECT rport_enable_rls('desktop_recording_parts');
+
+-- The ID of the store of desktop recordings that each node sees (blobstore.ID), so that a node whose store isn't the
+-- others' stops recording. Not tenant-scoped, like nodes; written by api processes once a minute. A node that writes
+-- nothing (0.37, no store, or its store failed its check) counts for nothing; 0.37 ignores the table.
+CREATE TABLE desktop_stores (
+    node_id  text PRIMARY KEY CHECK (node_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'),
+    store_id text        NOT NULL CHECK (store_id ~ '^[0-9a-f]{32}$'),
+    seen_at  timestamptz NOT NULL DEFAULT now()
+);

@@ -3,6 +3,7 @@ package publicports
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -208,4 +209,27 @@ func TestOlderVersion(t *testing.T) {
 	} {
 		assert.Equal(t, c.older, olderVersion(c.v, c.mine), "%q vs %q", c.v, c.mine)
 	}
+}
+
+// The api role publishes the store each node sees; only live nodes that published lately are listed.
+func TestDesktopStores(t *testing.T) {
+	d := pgtest.New(t)
+	s := NewPostgresStore(d.App)
+	ctx := context.Background()
+	const a, b = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+	_, err := d.Owner.Exec(`INSERT INTO nodes (node_id, heartbeat_at) VALUES ('n1', now()), ('n2', now()),
+		('old', now()), ('gone', now() - interval '1 day')`)
+	require.NoError(t, err)
+	require.NoError(t, s.PublishDesktopStore(ctx, "n1", a))
+	require.NoError(t, s.PublishDesktopStore(ctx, "n2", a))
+	require.NoError(t, s.PublishDesktopStore(ctx, "n2", b)) // replaced by one that mounted something else
+	require.NoError(t, s.PublishDesktopStore(ctx, "gone", a))
+	require.NoError(t, s.PublishDesktopStore(ctx, "old", a))
+	_, err = d.Owner.Exec("UPDATE desktop_stores SET seen_at = now() - interval '10 minutes' WHERE node_id = 'old'")
+	require.NoError(t, err)
+
+	got, err := s.DesktopStores(ctx, 3*time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"n1": a, "n2": b}, got, "not the node that isn't live, nor one that stopped publishing")
+	assert.Error(t, s.PublishDesktopStore(ctx, "n1", "junk"))
 }

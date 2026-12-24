@@ -87,10 +87,11 @@ of what changed, at most once a second by default.
 * **Required**: a desktop that can't be recorded doesn't open. One whose recording fails, or reaches its size limit,
   ends at once, and nothing more of it is shown. What it showed in the seconds before, not stored yet, can be missing.
 * **When the recording can't keep up** with the desktop (the store is slow, or the desktop draws more than the server
-  can follow): a desktop that must be recorded waits for it, 5 seconds at most, and then ends as above. Another one
-  never waits: its recording ends, the person is told that the rest isn't recorded, and the recording is kept as
-  **failed** with the end reason `recording_behind`. A store that doesn't take a part within 30 seconds ends the
-  recording in the same way. Both are in the audit log (a `failed` entry of the recording).
+  can follow): a desktop that must be recorded is slowed down to what the recording can follow, and ends as above only
+  when the recording makes no progress for 5 seconds. Another one never waits: its recording ends, the person is told
+  that the rest isn't recorded, and the recording is kept as **failed** with the end reason `recording_behind`. A store
+  that doesn't take a part within 30 seconds ends the recording in the same way. Both are in the audit log (a `failed`
+  entry of the recording).
 * **Memory:** a server records only as many desktops at once as `desktop_memory_mb` allows (below). A desktop that
   doesn't fit isn't recorded, or doesn't open if it must be recorded; the person is told to try again later.
 * A desktop whose connection drops and comes back, also in another tab, goes on in the same recording.
@@ -100,11 +101,12 @@ of what changed, at most once a second by default.
 **What is recorded:** pictures of the screen, and where the pointer is. **What is not:** keys typed, the clipboard (both
 ways), sound, files and drives, printing. What was typed shows only when the desktop shows it, as with a terminal.
 
-**What can be missing:** something that is shown for less than a second (or less than the time between two pictures)
-may not be in the recording. Pictures are stored in parts, every 10 seconds. A server that stops without closing a
+**What can be missing:** something that is shown for less than a second (or less than the time between two pictures) may
+not be in the recording. Pictures are stored in parts, every 10 seconds. A server that stops without closing a
 recording, such as on a crash, loses what it hadn't stored: with a store that answers at once, the last 10 seconds at
-most and what was still being drawn (8 seconds at most). With a slow store, parts wait for the one before them, and up
-to about a minute and a half can be lost.
+most and what was still being drawn: 8 seconds at most, and for a desktop that must be recorded, which is slowed down
+instead, about what the server draws in a second and a half (some 2 seconds measured under heavy load). With a slow
+store, parts wait for the one before them, and up to about a minute and a half can be lost.
 
 Turning desktop recording on needs a server that can record desktops: remote desktops on, recording not disabled, a
 [store for desktop recordings](#where-desktop-recordings-are-kept) that passed its check and, in a cluster, every node
@@ -290,7 +292,8 @@ store sees only encrypted files.
   directories are created readable by the server's user only.
 * **A cluster** (`[storage] backend = "postgres"`) keeps no desktop recordings unless a store is set. With
   `"directory"`, set `desktop_directory`, and give every node the same shared directory at that path, for example an
-  NFS mount. Each node leaves a mark there when it starts, so that a node that doesn't share the directory can be found.
+  NFS mount. The store holds a random ID (the file `store-id`), made by the first node that looks for it, so that a
+  node that doesn't share the directory can be found.
 * **A Google Cloud Storage bucket** (`"gcs"`): the server uses the machine's own service account, and stores no key.
   The account needs `storage.objects.create`, `get`, `list` and `delete` on the bucket, for example the role Storage
   Object User. Keep the bucket private.
@@ -307,16 +310,20 @@ what failed, and desktops can't be recorded on that server until it is fixed and
 
 Recording a desktop takes memory while it runs: up to about 100 MiB for 1920x1080 and 315 MiB for 3840x2160, most
 of it only while a picture as large as the screen arrives. Measured, a desktop of 1920x1080 held about 40 MiB, three
-about 105 MiB, and one of 4096x2160 about 140 MiB. The server keeps the most for each desktop it records, and records
-no more than fit in `desktop_memory_mb`: a server with 2 GB of memory records five desktops of 1920x1080 at once by
+about 105 MiB, and one of 4096x2160 about 140 MiB. The server keeps the most for each desktop it records, gives it back
+when the recording ends (also one that fails while its desktop stays open), and records no more than fit in
+`desktop_memory_mb`: a server with 2 GB of memory records five desktops of 1920x1080 at once by
 default. A screen larger than 4096x2160 (more than the website asks for) isn't recorded.
 
-Every minute, each node of a cluster checks that the other live nodes leave their mark in its store. A node that
-shares its store with half of them or fewer, such as one added later with a directory of its own, logs which nodes it
-doesn't share it with, records no desktops and opens none that must be recorded, until it is fixed.
+Every minute, each node of a cluster writes the ID of its store in the database and compares it with the IDs the
+other live nodes wrote. A node that writes none (just started, its store failed its check, no store, or 0.37) counts
+for nothing. When the IDs differ, such as with a node added later with a directory of its own, the nodes that see the
+store most nodes see keep recording; of a tie, the choice falls on one store the same way on every node. The others
+log which nodes they differ from, record no desktops and open none that must be recorded, until it is fixed. If the
+database doesn't answer, a node keeps its last answer.
 
 In a cluster, update every node before turning recording on: nodes of an older version don't record, and don't refuse
 terminals or desktops that must be recorded. The setting of desktops can't be turned on while a node runs an earlier
-release, or while a node with the role `all` doesn't share the store. A node that runs only the API process leaves no
-mark, so it can't be checked: give it the same store. A terminal stays on the node that opened it; with the load balancer's session
+release, or while a node sees another store. A node that runs only the API process isn't listed among the live
+nodes, so it can't be compared: give it the same store. A terminal stays on the node that opened it; with the load balancer's session
 affinity, a dropped connection comes back to it (see [the terminal](/docs/remote-access/terminal/)).

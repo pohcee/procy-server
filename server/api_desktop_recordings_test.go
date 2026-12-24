@@ -5,15 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"io/fs"
+	"maps"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -449,58 +451,140 @@ func TestRecordedDesktopWithGuacd(t *testing.T) {
 	}
 }
 
-// clusterNodes are the live nodes of a cluster, for the check that they share the store of desktop recordings.
-type clusterNodes struct{ live []string }
-
-func (n clusterNodes) NodesUpdating(context.Context, string) (bool, error) { return false, nil }
-func (n clusterNodes) LiveAPINodes(context.Context) ([]string, error)      { return n.live, nil }
-func (n clusterNodes) DevicesUngranted(context.Context) (bool, error)      { return false, nil }
-
-// listCounter counts the listings of a store.
-type listCounter struct {
-	blobstore.Store
-	lists atomic.Int64
+// clusterStores is what the live nodes of a cluster publish about their stores of desktop recordings.
+type clusterStores struct {
+	mu        sync.Mutex
+	published map[string]string
+	err       error
+	reads     int
 }
 
-func (l *listCounter) List(ctx context.Context, prefix string, f func(blobstore.Info) error) error {
-	l.lists.Add(1)
-	return l.Store.List(ctx, prefix, f)
+func (c *clusterStores) NodesUpdating(context.Context, string) (bool, error) { return false, nil }
+func (c *clusterStores) DevicesUngranted(context.Context) (bool, error)      { return false, nil }
+
+func (c *clusterStores) PublishDesktopStore(_ context.Context, node, id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.published[node] = id
+	return nil
 }
 
-// A node whose store the other live nodes don't share records no desktops, and opens none whose recording is
-// required; the settings say so, from a check that is not made at each request.
+func (c *clusterStores) DesktopStores(context.Context, time.Duration) (map[string]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads++
+	if c.err != nil {
+		return nil, c.err
+	}
+	return maps.Clone(c.published), nil
+}
+
+// set makes node publish id; "" makes it publish nothing (not live, no store, or an earlier release).
+func (c *clusterStores) set(node, id string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id == "" {
+		delete(c.published, node)
+	} else {
+		c.published[node] = id
+	}
+	c.err = err
+}
+
+// A node of a cluster of two refuses desktop recordings only when the other publishes another store and the choice
+// falls on that one: not when the other publishes nothing (just started, its store failed its check, no store, an
+// earlier release, or replaced). The settings warn when stores differ, from a check that is not made at each request.
 func TestDesktopStoreNotShared(t *testing.T) {
 	a := newRecordedDesktopAPI(t)
 	ctx := context.Background()
-	counter := &listCounter{Store: a.al.desktopStore.store}
-	a.al.desktopStore.store = counter
-	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-a", time.Now()))
-	a.al.accessRequestsVersionCheck = clusterNodes{live: []string{"node-a", "node-b", "node-c"}}
+	own, err := blobstore.ID(ctx, a.al.desktopStore.store)
+	require.NoError(t, err)
+	a.al.desktopStore.mu.Lock()
+	a.al.desktopStore.id = own
+	a.al.desktopStore.mu.Unlock()
+	a.al.config.Cluster.NodeID = "node-a"
+	cluster := &clusterStores{published: map[string]string{}}
+	a.al.accessRequestsVersionCheck = cluster
 
-	var st struct {
-		Desktop desktopRecordingSettings `json:"desktop"`
-	}
-	for range 5 {
+	settings := func() desktopRecordingSettings {
+		var st struct {
+			Desktop desktopRecordingSettings `json:"desktop"`
+		}
 		require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+		return st.Desktop
 	}
-	assert.Equal(t, desktopStoreNotShared, st.Desktop.Unavailable)
-	assert.Contains(t, st.Desktop.UnavailableMessage, "node-b, node-c")
-	assert.EqualValues(t, 1, counter.lists.Load(), "listed once")
+	records := func(what string) {
+		t.Helper()
+		p, _ := a.dial("tunnels", "")
+		p.send(openDesktop())
+		p.next("", "ready")
+		assert.False(t, a.al.desktopStore.alone(), what)
+	}
+	refuses := func(what string) {
+		t.Helper()
+		p, _ := a.dial("tunnels", "")
+		p.send(openDesktop())
+		f := p.next("", "error")
+		assert.Equal(t, remotesession.CodeRecordingUnavailable, f["code"], what)
+		assert.Empty(t, p.out, "nothing of the desktop was shown")
+	}
 
-	p, _ := a.dial("tunnels", "")
-	p.send(openDesktop())
-	f := p.next("", "error")
-	assert.Equal(t, remotesession.CodeRecordingUnavailable, f["code"])
-	assert.Empty(t, p.out, "nothing of the desktop was shown")
+	// the other node publishes nothing: just started, its store failing, none, 0.37, or gone
+	for range 5 {
+		st := settings()
+		assert.Empty(t, st.Unavailable, st.UnavailableMessage)
+	}
+	assert.Equal(t, 1, cluster.reads, "compared once, then from the last answer")
+	records("the other publishes nothing")
 
-	// the others join this store
-	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-b", time.Now()))
-	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-c", time.Now()))
+	// the other really keeps them elsewhere: exactly one of the two records, and both warn
+	smaller, larger := strings.Repeat("0", 32), strings.Repeat("f", 32)
+	for _, other := range []string{smaller, larger} {
+		cluster.set("node-b", other, nil)
+		a.al.checkShared(ctx)
+		published, _ := cluster.DesktopStores(ctx, 0)
+		bRecords, bOthers := judgeStores("node-b", other, published)
+		assert.Equal(t, []string{"node-a"}, bOthers)
+		assert.NotEqual(t, bRecords, !a.al.desktopStore.alone(), "exactly one side records")
+		st := settings()
+		assert.Equal(t, desktopStoreNotShared, st.Unavailable)
+		assert.Contains(t, st.UnavailableMessage, "node-b")
+		if other == smaller {
+			refuses("the tie falls on the other's store")
+		} else {
+			records("the tie falls on this one's store")
+		}
+	}
+
+	// the database doesn't answer: the last answer stands, both ways
+	cluster.set("node-b", smaller, nil)
 	a.al.checkShared(ctx)
-	st.Desktop = desktopRecordingSettings{}
-	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
-	assert.Empty(t, st.Desktop.Unavailable, st.Desktop.UnavailableMessage)
-	p, _ = a.dial("tunnels", "")
-	p.send(openDesktop())
-	p.next("", "ready")
+	cluster.set("node-b", smaller, errors.New("the database is gone"))
+	a.al.checkShared(ctx)
+	refuses("still, after a failed check")
+	cluster.set("node-b", "", nil)
+	a.al.checkShared(ctx)
+	cluster.set("node-b", "", errors.New("the database is gone"))
+	a.al.checkShared(ctx)
+	records("still, after a failed check")
+
+	// node-b replaced by node-c, which sees this store; node-b is no longer live
+	cluster.set("node-b", "", nil)
+	cluster.set("node-c", own, nil)
+	a.al.checkShared(ctx)
+	assert.Empty(t, settings().Unavailable)
+	records("the replacement shares the store")
+
+	// two against one: the one refuses, the two record
+	cluster.set("node-c", "", nil)
+	cluster.set("node-b", smaller, nil)
+	cluster.set("node-d", smaller, nil)
+	a.al.checkShared(ctx)
+	refuses("most nodes see another store")
+	published, _ := cluster.DesktopStores(ctx, 0)
+	bRecords, _ := judgeStores("node-b", smaller, published)
+	assert.True(t, bRecords)
 }

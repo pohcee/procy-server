@@ -19,7 +19,7 @@ import (
 // (canvas.Follower: at most MaxWait, then the recording ends). A store that doesn't take a part within writeTimeout
 // ends the recording. A server that stops without closing its recordings loses what is not stored: with a store that
 // answers at once, the part that fills (PartEvery at most) and what the canvas has queued (MaxBehind and MaxWait at
-// most, canvas.FollowerOptions); with a slow one also the part that waits and the one being stored, each of which may
+// most, canvas.FollowerOptions; for a required one, which holds back instead, about what it draws in MaxBehind/2); with a slow one also the part that waits and the one being stored, each of which may
 // wait writeTimeout: about a minute and a half at the very most.
 //
 // What a bucket costs in writes: at most one object every PartEvery while the screen changes (360 an hour), more only
@@ -32,8 +32,9 @@ const (
 	// desktopCloseTimeout bounds how long Close waits for the canvas to draw what is queued and the last parts to be
 	// stored. They go on after it, and the recording is sealed when they are done.
 	desktopCloseTimeout = 10 * time.Second
-	// desktopMaxWait is how long the desktop may be held up by a required recording that can't keep up
-	// (canvas.FollowerOptions.MaxWait); one that isn't required never holds it up noticeably.
+	// desktopMaxWait is how long the desktop may be held up by a required recording whose drawing or store makes no
+	// progress (canvas.FollowerOptions.MaxWait, with HoldBack: overload that leaves progress slows the desktop down);
+	// one that isn't required never holds it up noticeably, and ends when it would.
 	desktopMaxWait         = 5 * time.Second
 	desktopMaxWaitOptional = 20 * time.Millisecond
 )
@@ -83,6 +84,7 @@ type DesktopRecorder struct {
 	stored    time.Time // the last part or touch
 	closeOnce sync.Once
 	metered   *metering.Span
+	givenBack atomic.Bool // what the follower took, but for the parts' memory
 
 	// What is stored, for the seal: written by the storer, read after it ended.
 	chain       []byte
@@ -128,15 +130,28 @@ func (r *DesktopRecorder) fail(err error) {
 		state = StateTruncated
 	}
 	r.failMu.Lock()
-	defer r.failMu.Unlock()
 	if r.err != nil {
+		r.failMu.Unlock()
 		return
 	}
 	r.err, r.state = err, state
 	r.metered.End()
 	close(r.failed)
+	r.failMu.Unlock()
 	if state == StateFailed {
 		r.s.log.Errorf("recording %s: %v", r.rec.ID, err)
+	}
+	// the session may go on for hours unrecorded: let another desktop have the memory now
+	r.f.Abort(err)
+	go r.giveFollowerBack()
+}
+
+// giveFollowerBack gives back what the follower took, once it has ended, but for the parts' memory: they may still be
+// stored (finish gives that back). Once only, whichever of a failure and Close comes first.
+func (r *DesktopRecorder) giveFollowerBack() {
+	<-r.f.Over()
+	if r.givenBack.CompareAndSwap(false, true) {
+		r.s.memory.Give(r.f.Reserved() - desktopPartsMemory)
 	}
 }
 
@@ -331,9 +346,9 @@ func (r *DesktopRecorder) loop() {
 func (r *DesktopRecorder) Close(reason string) {
 	r.closeOnce.Do(func() {
 		r.metered.End()
-		r.s.closing.Add(1)
+		r.s.closeStarts()
 		go func() {
-			defer r.s.closing.Done()
+			defer r.s.closeEnds()
 			defer close(r.done)
 			r.finish(reason)
 		}()
@@ -377,7 +392,8 @@ func (r *DesktopRecorder) finish(reason string) {
 	if err != nil {
 		r.s.log.Errorf("recording %s: sealing it: %v", r.rec.ID, err)
 	}
-	r.s.memory.Give(r.f.Reserved())
+	r.giveFollowerBack()
+	r.s.memory.Give(desktopPartsMemory)
 	ctx, cancel := context.WithTimeout(r.ctx, writeTimeout)
 	defer cancel()
 	if err := r.s.store.FinishDesktop(ctx, r.rec.ID, rec.State, reason, ended, rec.DurationMs, sealed); err != nil {

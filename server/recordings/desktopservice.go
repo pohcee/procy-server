@@ -240,7 +240,7 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 		wait = desktopMaxWaitOptional
 	}
 	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write, MaxWait: wait,
-		Budget: s.memory, Reserved: reserved, Overhead: desktopPartsMemory})
+		HoldBack: st.Required, Budget: s.memory, Reserved: reserved, Overhead: desktopPartsMemory})
 	started = true
 	r.metered = s.o.Meter.Recording(tid, KindDesktop)
 	go r.loop()
@@ -254,16 +254,39 @@ func (s *Service) DesktopMemory() (used, limit int64) { return s.memory.Used(), 
 // WaitDesktops waits until the desktop recordings that were closed are stored and sealed, or ctx ends: for a server
 // that stops, after its sessions were closed.
 func (s *Service) WaitDesktops(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() {
-		s.closing.Wait()
-		close(done)
-	}()
+	s.closingMu.Lock()
+	done := s.closed
+	if s.closing == 0 {
+		done = nil
+	}
+	s.closingMu.Unlock()
+	if done == nil {
+		return nil
+	}
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// closeStarts counts a desktop recording that is closed and not sealed yet; closeEnds, one that is sealed.
+func (s *Service) closeStarts() {
+	s.closingMu.Lock()
+	defer s.closingMu.Unlock()
+	if s.closing == 0 {
+		s.closed = make(chan struct{})
+	}
+	s.closing++
+}
+
+func (s *Service) closeEnds() {
+	s.closingMu.Lock()
+	defer s.closingMu.Unlock()
+	s.closing--
+	if s.closing == 0 {
+		close(s.closed)
 	}
 }
 

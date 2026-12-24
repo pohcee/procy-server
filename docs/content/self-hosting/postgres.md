@@ -133,11 +133,12 @@ requests on.
 ### Upgrading to 0.38
 
 0.38 (not released yet) can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
-`rportd migrate` adds the table `desktop_recording_parts` and columns to the recording tables; no new function and
-no new right for the device role. The recordings' pictures are kept outside the database, in the
-[store](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept) set by `[recordings] desktop_store`,
-which every node must share. Update every node before an administrator turns desktop recording on: the server refuses
-to turn it on while a node of an earlier release is running, or while a node doesn't share the store.
+`rportd migrate` adds the tables `desktop_recording_parts` and `desktop_stores` (the store each node sees) and columns
+to the recording tables; no new function and no new right for the device role. The recordings' pictures are kept
+outside the database, in the [store](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept) set by
+`[recordings] desktop_store`, which every node must share. Update every node before an administrator turns desktop
+recording on: the server refuses to turn it on while a node of an earlier release is running, or while a node sees
+another store.
 
 Nodes of 0.37 beside 0.38 are harmless to desktop recordings: they list them as recordings without output, replay
 nothing of them, count nothing of them in the terminals' limits, and their retention deletes their rows (0.38 deletes
@@ -193,7 +194,7 @@ requests, also those a node of 0.37 makes, within a minute.
 
 3. Install 0.37 on each node, and start them. Never start a 0.37 node on a 0.38 database before the SQL above has
    run: 0.37 reads a group of recorded desktops only as one of recorded terminals only, and would let terminals
-   through there. Nothing else in Postgres needs to change: 0.37 ignores the new columns and table, keeps
+   through there. Nothing else in Postgres needs to change: 0.37 ignores the new columns and tables, keeps
    the desktop setting as it is when an administrator changes the terminals' one, and shows desktop recordings as
    recordings without output. Its retention deletes their rows when they are due.
 4. The pictures stay in the store. 0.37 doesn't read or delete them. To delete them, delete `desktop/` in the store
