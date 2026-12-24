@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -62,6 +63,9 @@ type Backend interface {
 	Recheck(ctx context.Context) error
 	OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
 	OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
+	// DropHeld asks the device to end held streams (dispatch.Dispatcher.DropHeld): person "" always, else only
+	// those this server opened for person.
+	DropHeld(ctx context.Context, clientID, person string, drops []session.Drop) error
 }
 
 // Deadliner is a Backend whose access may end at a set time (an approved access request): AccessEnds says when, as
@@ -76,7 +80,8 @@ type Request struct {
 	Username   string
 	ClientID   string
 	ClientName string
-	Session    dispatch.SessionRequest // ConnectionID is made by Serve
+	// Session's ConnectionID is made by Serve; with ResumeOf it is an attachment of that stream (/ws/resume).
+	Session dispatch.SessionRequest
 	// RefusesServer: the device said at connect that it refuses connections made by the server ([connections]
 	// accept_from_server = false), so the connection is only ever encrypted to the device.
 	RefusesServer bool
@@ -89,8 +94,16 @@ type Options struct {
 	CloseWait                        time.Duration   // bounds the wait for procy's close after ours
 	Limits                           *Limits         // nil: none
 	Stopping                         <-chan struct{} // closed when the server stops: connections end with server_stopping
-	Log                              *logger.Logger
+	// Stopper, instead of Stopping, also lets the server wait for the connections to say so.
+	Stopper *Stopper
+	// Resume: this process serves /ws/resume ([connect] resume), so answers may say resume.
+	Resume   bool
+	Attempts *Attempts // bounds attempts per stream (nil: none)
+	Log      *logger.Logger
 }
+
+// dropWait bounds asking the device to drop a held stream.
+const dropWait = 10 * time.Second
 
 // Serve runs one connection on ws until it ends, and closes ws.
 func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Options) {
@@ -112,11 +125,36 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	if o.Log == nil {
 		o.Log = logger.NewLogger("connect", logger.LogOutput{}, logger.LogLevelError)
 	}
+	if o.Stopping == nil {
+		o.Stopping = o.Stopper.stopping()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := &conn{ws: ws, o: o, req: req, gone: make(chan error, 1)}
+	leave, entered := o.Stopper.enter()
+	if entered {
+		defer leave() // after the hang-up below: the server waits for it
+	}
 	defer c.hangUp()
+	if !entered {
+		c.refuse(&Refusal{Code: CodeServerStopping})
+		return
+	}
 
+	resumeOf := req.Session.ResumeOf
+	if resumeOf != "" {
+		switch {
+		case !o.Resume:
+			c.refuse(dispatch.ErrResumeUnknown)
+			return
+		case !clienttunnel.ValidConnectionID(resumeOf) || req.Session.PersonKey == "":
+			c.refuse(&Refusal{Code: CodeBadRequest, Message: "resume_of must be a connection's id, and key is required"})
+			return
+		case !o.Attempts.allow(req.Tenant, resumeOf):
+			c.refuse(&Refusal{Code: CodeLimit, Message: "Too many attempts to continue this connection. Try again in a minute."})
+			return
+		}
+	}
 	release, ok := o.Limits.acquire(req.Tenant, req.Username)
 	if !ok {
 		c.refuse(&Refusal{Code: CodeLimit})
@@ -127,6 +165,9 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 	req.Session.ConnectionID = newConnectionID()
 	if err := b.Recheck(ctx); err != nil {
 		c.refuse(err)
+		if resumeOf != "" {
+			c.dropRefused(ctx, b, resumeOf, err)
+		}
 		return
 	}
 	s, err := open(ctx, b, req)
@@ -140,18 +181,56 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 		mode = ModeDevice
 	}
 	_, canCloseWrite := s.ReadWriteCloser.(interface{ CloseWrite() error })
-	if err := c.writeJSON(answer{
+	a := answer{
 		Type: "answer", V: Version, OK: true, Mode: mode, ClientID: req.ClientID, ClientName: req.ClientName,
 		User: req.Username, DeviceKey: s.DeviceKey, Reason: s.Reason, ConnectionID: req.Session.ConnectionID,
-		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite,
-	}); err != nil {
+		HalfClose: mode == ModeServer && s.HalfClose && canCloseWrite, ResumeOf: resumeOf,
+	}
+	if mode == ModeDevice && o.Resume && s.Resume {
+		a.Resume = ResumeVersion
+		c.stream, c.result = req.Session.ConnectionID, s.ResumeResult()
+		if resumeOf != "" {
+			c.stream = resumeOf
+		}
+	}
+	if err := c.writeJSON(a); err != nil {
 		return
 	}
 	target := net.JoinHostPort(req.Session.Host, strconv.Itoa(req.Session.Port))
-	o.Log.Infof("connection %s: %s to %s %s (%s), mode %s %s", req.Session.ConnectionID, req.Username, req.ClientID, target,
-		req.Session.Scheme, mode, s.Reason)
+	of := ""
+	if resumeOf != "" {
+		of = ", continues " + resumeOf
+	}
+	o.Log.Infof("connection %s: %s to %s %s (%s), mode %s %s%s", req.Session.ConnectionID, req.Username, req.ClientID, target,
+		req.Session.Scheme, mode, s.Reason, of)
 	end := c.relay(ctx, b, s)
 	o.Log.Infof("connection %s ended: %s", req.Session.ConnectionID, end)
+}
+
+// dropRefused asks the device to drop the held stream when the checks of an attempt to continue it refused the
+// person for good. Only the streams the server opened for this person are dropped: anyone else's attempt leaves
+// them to the held check.
+func (c *conn) dropRefused(ctx context.Context, b Backend, stream string, err error) {
+	var r *Refusal
+	if !errors.As(err, &r) {
+		return
+	}
+	switch r.Code {
+	case CodeUnauthorized, CodeForbidden, CodeNoAccess, CodeRestrictedTunnels, CodeDevicePaused, CodeTransferLimit,
+		CodeDeviceRefuses:
+	default:
+		return
+	}
+	c.drop(ctx, b, c.req.Username, stream, endCode(r.Code))
+}
+
+// drop asks the device to end the held stream with code.
+func (c *conn) drop(ctx context.Context, b Backend, person, stream, code string) {
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dropWait)
+	defer cancel()
+	if err := b.DropHeld(dctx, c.req.ClientID, person, []session.Drop{{ConnectionID: stream, Code: code}}); err != nil {
+		c.o.Log.Debugf("connection %s: dropping the held stream %s: %v", c.req.Session.ConnectionID, stream, err)
+	}
 }
 
 // open opens the session: plain on a node too old for sessions (unless end to end), never plain with end to end or
@@ -175,6 +254,16 @@ func open(ctx context.Context, b Backend, req Request) (*dispatch.Session, error
 
 func openSession(ctx context.Context, b Backend, req Request) (*dispatch.Session, error) {
 	s, err := b.OpenSession(ctx, req.ClientID, req.Session)
+	if req.Session.ResumeOf != "" { // an attachment: only ever to the device itself, never a new connection
+		switch {
+		case err != nil:
+			return nil, err // a node before resuming: node_updating
+		case !s.Encrypted || !s.Resume:
+			_ = s.Close()
+			return nil, dispatch.ErrResumeUnknown
+		}
+		return s, nil
+	}
 	switch {
 	case errors.Is(err, dispatch.ErrStreamUnsupported) && !req.Session.EndToEnd:
 		st, err := b.OpenStream(ctx, req.ClientID, req.Session.StreamRequest)
@@ -207,6 +296,38 @@ type conn struct {
 
 	closeSent bool          // by the goroutine of Serve
 	reading   chan struct{} // closed when the relay's reading of the websocket ended; nil before the relay
+
+	// a connection that may be resumable: its stream (the first connection's id), and the device's result
+	stream    string
+	result    <-chan bool // nil once read
+	resumable bool        // the device made it resumable
+}
+
+// isResumable: the device said that the connection is resumable (as of now).
+func (c *conn) isResumable() bool {
+	if c.result != nil {
+		select {
+		case r, ok := <-c.result:
+			c.resumable, c.result = ok && r, nil
+		default:
+		}
+	}
+	return c.resumable
+}
+
+// pause tells procy that the stream goes on elsewhere, and closes.
+func (c *conn) pause(code string) {
+	_ = c.writeJSON(control{Type: "pause", Code: code, Message: messages[code]})
+	c.closeNormal()
+}
+
+// stop ends the connection as the server stops: a resumable one is paused.
+func (c *conn) stop() {
+	if c.isResumable() {
+		c.pause(CodeServerStopping)
+		return
+	}
+	c.end(CodeServerStopping)
 }
 
 func (c *conn) write(kind int, b []byte) error {
@@ -268,7 +389,11 @@ func (c *conn) refuse(err error) {
 
 // end sends an end and closes.
 func (c *conn) end(code string) {
-	_ = c.writeJSON(control{Type: "end", Code: code, Message: messages[code]})
+	c.endWith(code, messages[code])
+}
+
+func (c *conn) endWith(code, message string) {
+	_ = c.writeJSON(control{Type: "end", Code: code, Message: message})
 	c.closeNormal()
 }
 
@@ -321,6 +446,13 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 		if errors.As(err, &r) {
 			code := endCode(r.Code)
 			c.end(code)
+			if c.stream != "" { // the device holds the stream no longer either
+				person := c.req.Username // until the device said the stream is this connection's, only theirs
+				if c.isResumable() {
+					person = ""
+				}
+				c.drop(ctx, b, person, c.stream, code)
+			}
 			return "recheck: " + code
 		}
 		if err == nil {
@@ -356,11 +488,14 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 		case err := <-fromDevice:
 			if err != nil {
 				code, _ := refusalOf(err)
-				switch {
-				case errors.Is(err, dispatch.ErrClientNotConnected):
-					code = CodeDeviceGone
-				case code == CodeServerError:
-					code = CodeDeviceGone // the stream through the device broke
+				if errors.Is(err, dispatch.ErrClientNotConnected) || code == CodeServerError {
+					// the stream through the device broke: the device may be reconnecting
+					if c.isResumable() {
+						c.pause(CodeDeviceReconnecting)
+						return "device: " + err.Error() + " (paused)"
+					}
+					c.endWith(CodeDeviceOffline, msgDeviceBroke)
+					return "device: " + err.Error()
 				}
 				c.end(code)
 				return "device: " + err.Error()
@@ -379,11 +514,13 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 			return "websocket: " + err.Error()
 		case <-ping.C:
 			_ = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout))
+		case r, ok := <-c.result:
+			c.resumable, c.result = ok && r, nil
 		case <-c.o.Stopping:
-			c.end(CodeServerStopping)
+			c.stop()
 			return CodeServerStopping
 		case <-ctx.Done():
-			c.end(CodeServerStopping)
+			c.stop()
 			return "context: " + ctx.Err().Error()
 		}
 		if personDone && deviceDone {

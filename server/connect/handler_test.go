@@ -21,6 +21,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // fakeBackend opens sessions as told, and refuses rechecks with recheckErr.
@@ -33,6 +34,25 @@ type fakeBackend struct {
 	streams    int // OpenStream calls
 	sessionReq dispatch.SessionRequest
 	device     *fakeDevice
+	drops      []droppedHeld
+}
+
+type droppedHeld struct {
+	clientID, person string
+	drops            []session.Drop
+}
+
+func (b *fakeBackend) DropHeld(_ context.Context, clientID, person string, drops []session.Drop) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.drops = append(b.drops, droppedHeld{clientID, person, drops})
+	return nil
+}
+
+func (b *fakeBackend) dropped() []droppedHeld {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]droppedHeld(nil), b.drops...)
 }
 
 func (b *fakeBackend) Recheck(context.Context) error {
@@ -278,7 +298,7 @@ func TestRecheckEnds(t *testing.T) {
 		&Refusal{Code: CodeNoAccess}:          "access_lost",
 		&Refusal{Code: CodeRestrictedTunnels}: "access_lost",
 		&Refusal{Code: CodeTransferLimit}:     "transfer_limit",
-		&Refusal{Code: CodeDeviceOffline}:     "device_gone",
+		&Refusal{Code: CodeDeviceOffline}:     "device_offline",
 	} {
 		b := &fakeBackend{}
 		b.session = deviceSession(b, true)
