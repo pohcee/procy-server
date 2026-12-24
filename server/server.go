@@ -360,13 +360,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			p.SetTunnelRates(s.enforcer)
 		}
 	}
-	local := dispatch.NewLocal(s.clientService, s.fileGrants, s.Logger.Fork("dispatch"))
-	local.SetMeter(s.meter)
-	local.SetResume(config.Connect.Resume && !config.Connect.Disabled)
-	if s.enforcer != nil {
-		local.SetTransferGuard(s.enforcer)
-	}
-	s.localDispatcher = local
+	s.localDispatcher = s.newLocalDispatcher()
 	s.dispatcher = opts.Dispatcher
 	if s.dispatcher == nil {
 		s.dispatcher = s.localDispatcher
@@ -607,6 +601,17 @@ func initPrivateKey(seed string) (ssh.Signer, error) {
 // jobs, API sessions, measurements, notifications and library versions, the purge of disconnected clients and the
 // sync of the built-in library entries. A device process ([storage] role = "device") runs none of it: it holds no
 // lease and has no access to what these tasks change; the api processes of the cluster run them.
+// newLocalDispatcher is the dispatcher of the clients connected to this process.
+func (s *Server) newLocalDispatcher() *dispatch.Local {
+	local := dispatch.NewLocal(s.clientService, s.fileGrants, s.Logger.Fork("dispatch"))
+	local.SetMeter(s.meter)
+	local.SetResume(s.config.Connect.Resume && !s.config.Connect.Disabled)
+	if s.enforcer != nil {
+		local.SetTransferGuard(s.enforcer)
+	}
+	return local
+}
+
 // heldChecker checks the streams this process's devices hold: given (a device process), else the API's own checks
 // when this process serves the API.
 func (s *Server) heldChecker(given dispatch.HeldChecker) dispatch.HeldChecker {

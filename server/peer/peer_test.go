@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"github.com/pohcee/procy-server/share/session"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pohcee/procy-server/share/session"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"

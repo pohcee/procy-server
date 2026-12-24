@@ -214,13 +214,13 @@ func (c *Client) resumeResult(ctx context.Context, loc *Location, req resultRequ
 	out := make(chan bool, 1)
 	go func() {
 		defer close(out)
-		ctx, cancel := context.WithTimeout(ctx, resultWait+streamAnswerTimeout)
+		rctx, cancel := context.WithTimeout(ctx, resultWait+streamAnswerTimeout)
 		defer cancel()
 		b, err := json.Marshal(req)
 		if err != nil {
 			return
 		}
-		resp, err := c.post(ctx, loc, pathConnectResult, bytes.NewReader(b), nil)
+		resp, err := c.post(rctx, loc, pathConnectResult, bytes.NewReader(b), nil)
 		if err != nil {
 			return
 		}

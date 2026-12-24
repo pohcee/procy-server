@@ -38,8 +38,8 @@ import (
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
-	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/security"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/ws"
 )
@@ -877,10 +877,7 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				cl.doorDenials(client, r.Payload)
 			}
 		default:
-			clientLog.Debugf("Unknown request: %s", r.Type)
-			if r.WantReply {
-				_ = r.Reply(false, nil)
-			}
+			unknownRequest(clientLog, r)
 		}
 	}
 

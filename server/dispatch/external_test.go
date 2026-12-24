@@ -2,8 +2,9 @@ package dispatch_test
 
 import (
 	"context"
-	"github.com/pohcee/procy-server/share/session"
 	"io"
+
+	"github.com/pohcee/procy-server/share/session"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"

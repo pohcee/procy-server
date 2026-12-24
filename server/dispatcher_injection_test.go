@@ -2,7 +2,6 @@ package chserver
 
 import (
 	"context"
-	"github.com/pohcee/procy-server/share/session"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pohcee/procy-server/share/session"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

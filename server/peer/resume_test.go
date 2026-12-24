@@ -191,7 +191,7 @@ type fakeHeldChecker struct {
 	drops   []session.Drop
 }
 
-func (f *fakeHeldChecker) CheckHeld(ctx context.Context, clientID string, held []session.HeldStream) ([]session.Drop, error) {
+func (f *fakeHeldChecker) CheckHeld(ctx context.Context, clientID string, _ []session.HeldStream) ([]session.Drop, error) {
 	tid, _ := tenant.FromContext(ctx)
 	f.mu.Lock()
 	defer f.mu.Unlock()

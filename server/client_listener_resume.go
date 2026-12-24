@@ -131,3 +131,11 @@ func heldJSON(v any) []byte {
 }
 
 var _ dispatch.HeldChecker = (*APIListener)(nil)
+
+// unknownRequest refuses a request the server doesn't know, so that a client waiting for the answer goes on.
+func unknownRequest(log *logger.DynamicLogger, r *ssh.Request) {
+	log.Debugf("Unknown request: %s", r.Type)
+	if r.WantReply {
+		_ = r.Reply(false, nil)
+	}
+}
