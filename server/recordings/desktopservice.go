@@ -280,6 +280,9 @@ const (
 	GapMissing  = "missing"
 	GapChanged  = "changed"
 	GapAfterGap = "after_gap"
+	// GapUnreadable: the part is as the server stored it (its tag is right), but it isn't a valid recording: a fault
+	// of the server that wrote it, not a change.
+	GapUnreadable = "unreadable"
 )
 
 // PicturesPageBytes is about the most image data a page holds (before base64), so that the page stays near 4 MB. A
@@ -345,7 +348,9 @@ func (s *Service) Pictures(ctx context.Context, id string, from int, at int64) (
 			switch {
 			case errors.Is(err, ErrBlobMissing):
 				reason = GapMissing
-			case errors.Is(err, ErrBlobChanged), errors.Is(err, canvas.ErrFormat):
+			case errors.Is(err, ErrBlobChanged):
+			case errors.Is(err, canvas.ErrFormat):
+				reason = GapUnreadable
 			default:
 				return PicturesPage{}, err // the store doesn't answer: nothing is named that may be there
 			}

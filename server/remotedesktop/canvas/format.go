@@ -42,7 +42,13 @@ const (
 	magic     = "PDR"
 	maxBody   = 16 << 20
 	maxNumber = 1 << 16
+	// MaxScreen is the most width and height of a screen; MaxPointerSide of the pointer's picture.
+	MaxScreen      = 4096
+	MaxPointerSide = 512
 )
+
+// clampNumber keeps a number that the person or the remote machine chose within what the format can hold.
+func clampNumber(v int) int { return max(0, min(v, maxNumber)) }
 
 // Kind is the kind of an event.
 type Kind byte
@@ -223,7 +229,7 @@ func (d *Decoder) screen(e *Event, body []byte) error {
 	if err != nil {
 		return err
 	}
-	if e.Width < 1 || e.Height < 1 || e.Width > 4096 || e.Height > 4096 {
+	if e.Width < 1 || e.Height < 1 || e.Width > MaxScreen || e.Height > MaxScreen {
 		return fmt.Errorf("%w: a screen of %d×%d", ErrFormat, e.Width, e.Height)
 	}
 	if err := d.checkJPEG(rest, e.Width, e.Height); err != nil {
@@ -265,7 +271,7 @@ func (d *Decoder) pointer(e *Event, body []byte) error {
 		return fmt.Errorf("%w: a pointer", ErrFormat)
 	}
 	e.Width, e.Height = config.Width, config.Height
-	if e.Width < 1 || e.Height < 1 || e.Width > 512 || e.Height > 512 || e.X >= e.Width || e.Y >= e.Height {
+	if e.Width < 1 || e.Height < 1 || e.Width > MaxPointerSide || e.Height > MaxPointerSide || e.X >= e.Width || e.Y >= e.Height {
 		return fmt.Errorf("%w: a pointer of %d×%d", ErrFormat, e.Width, e.Height)
 	}
 	if d.Images {

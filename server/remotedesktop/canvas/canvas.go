@@ -482,6 +482,8 @@ func (c *Canvas) mouse(args [][]byte) error {
 // MovePointer sets where the pointer is. guacd tells where it is only to those who don't move it: the person's own
 // movements are known from what the browser sends.
 func (c *Canvas) MovePointer(x, y int) {
+	// far outside any screen is as good as the edge of the format
+	x, y = max(-1, min(x, maxNumber)), max(-1, min(y, maxNumber))
 	if c.pointer.x != x || c.pointer.y != y {
 		c.pointer.x, c.pointer.y = x, y
 		c.pointer.moved++

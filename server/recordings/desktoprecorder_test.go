@@ -591,3 +591,65 @@ func TestDeletingADesktopRecording(t *testing.T) {
 		assert.Equal(t, files, n)
 	})
 }
+
+// The person moves the pointer anywhere they like, also far outside the screen: the recording stays readable.
+func TestDesktopPointerFarAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		g := &guac{}
+		require.NoError(t, r.Output(g.ins("size", 0, 320, 200).fill(0, 0, 320, 200, red).image(0, 0, noise(320, 80, 1)).sync().take()))
+		for i, at := range [][2]int{{100000, 5}, {-5, 7}, {1 << 40, -(1 << 40)}, {65536, 65537}, {3, 4}} {
+			time.Sleep(time.Second)
+			r.MovePointer(at[0], at[1])
+			require.NoError(t, r.Output(g.fill(10, 10, 16, 16, color.RGBA{uint8(i * 40), 0, 0, 255}).sync().take()))
+		}
+		// the remote machine's own mouse instruction too
+		time.Sleep(time.Second)
+		require.NoError(t, r.Output(g.ins("mouse", 999999999, -999999999, 0, 1).fill(10, 10, 16, 16, blue).sync().take()))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		r.Close("closed")
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity)
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		var places [][2]int
+		for _, ev := range events {
+			if ev.K == "place" {
+				places = append(places, [2]int{ev.X, ev.Y})
+			}
+		}
+		assert.Contains(t, places, [2]int{3, 4})
+		for _, p := range places {
+			assert.LessOrEqual(t, p[0], 1<<16)
+			assert.LessOrEqual(t, p[1], 1<<16)
+		}
+	})
+}
+
+// A part that is as stored, but not a valid recording (a fault of the server that wrote it), is named unreadable.
+func TestDesktopPartUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, false)
+		draw(t, r, red, 2)
+		time.Sleep(recordings.PartEvery)
+		synctest.Wait()
+		rec, err := e.svc.Get(e.ctx, r.ID())
+		require.NoError(t, err)
+		require.Equal(t, 1, rec.Blobs)
+		key, err := e.vault.Decrypt(e.ctx, rec.DataKey)
+		require.NoError(t, err)
+		// the next part, written as the recorder would, of bytes that aren't the format
+		bad := append([]byte("PDR\x01"), 4, 0x88, 0x01, 2, 0xff, 0xff, 0xff, 0xff, 0x0f, 0)
+		_, err = e.svc.Blobs().WritePart(e.ctx, key, r.ID(), recordings.Part{Seq: 1, AtMs: 3000, EndMs: 3000}, bad, recordings.Limits{})
+		require.NoError(t, err)
+		r.Close("closed") // its own last part fails: the count moved on
+		_, gaps := e.pictures(e.ctx, r.ID())
+		require.NotEmpty(t, gaps)
+		assert.Equal(t, recordings.GapUnreadable, gaps[0].Reason)
+		assert.Equal(t, 1, gaps[0].FromPart)
+	})
+}

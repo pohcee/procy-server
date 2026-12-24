@@ -2,6 +2,7 @@ package canvas
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -66,6 +67,9 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 		return dst, nil
 	}
 	size := pic.Rect.Size()
+	if size.X > MaxScreen || size.Y > MaxScreen {
+		return dst, fmt.Errorf("%w: a screen of %d×%d", ErrLimit, size.X, size.Y)
+	}
 	whole := e.prev == nil || e.prev.Rect.Size() != size
 	e.runs = e.runs[:0]
 	if !whole && !changes.Empty() {
@@ -100,7 +104,7 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 	p := c.Pointer()
 	if !e.pointed || p.Shape != e.shape {
 		ev := Event{Kind: KindPointer, At: at}
-		if p.Image != nil {
+		if p.Image != nil && p.Image.Rect.Dx() <= MaxPointerSide && p.Image.Rect.Dy() <= MaxPointerSide {
 			ev.X = max(0, min(p.HotX, p.Image.Rect.Dx()-1))
 			ev.Y = max(0, min(p.HotY, p.Image.Rect.Dy()-1))
 			e.buf.Reset()
@@ -112,7 +116,7 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 		dst = AppendEvent(dst, ev)
 	}
 	if !e.pointed || p.Moved != e.moved {
-		dst = AppendEvent(dst, Event{Kind: KindPlace, At: at, X: max(0, p.X), Y: max(0, p.Y)})
+		dst = AppendEvent(dst, Event{Kind: KindPlace, At: at, X: clampNumber(p.X), Y: clampNumber(p.Y)})
 	}
 	e.shape, e.moved, e.pointed = p.Shape, p.Moved, true
 	return dst, nil
@@ -152,9 +156,18 @@ func (e *Encoder) compare(pic *image.RGBA, r image.Rectangle) int {
 	return count
 }
 
+// jpeg encodes img, at a lower quality if it wouldn't fit an event (noise on a large screen).
 func (e *Encoder) jpeg(img image.Image) error {
-	e.buf.Reset()
-	return jpeg.Encode(&e.buf, img, &jpeg.Options{Quality: e.o.Quality})
+	for _, q := range []int{e.o.Quality, 20, 5} {
+		e.buf.Reset()
+		if err := jpeg.Encode(&e.buf, img, &jpeg.Options{Quality: min(q, e.o.Quality)}); err != nil {
+			return err
+		}
+		if e.buf.Len() <= maxBody-64 {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: a picture of %d bytes", ErrLimit, e.buf.Len())
 }
 
 // keep copies r of pic, whose origin may not be 0, to prev.
