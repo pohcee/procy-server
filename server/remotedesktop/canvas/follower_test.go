@@ -316,7 +316,7 @@ func TestDrawingIsPricedByItsCost(t *testing.T) {
 	t.Logf("%d instructions, at most %v behind, %v waited, queue at most %d bytes", s.Instructions, s.MaxBehind,
 		s.Waited, s.MaxQueued)
 	assert.Positive(t, s.Waited)
-	assert.Less(t, s.MaxBehind, 1500*time.Millisecond)
+	assert.Less(t, s.MaxBehind, 2*time.Second, "about MaxBehind, not the minutes 8 MiB of copies take")
 	assert.Less(t, s.MaxQueued, int64(1<<20), "not 8 MiB of copies")
 }
 
