@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Emails in your language
+
+Procy's emails to you and your organization now come in English, German, French, Spanish, Brazilian Portuguese,
+Japanese or Italian: signup, sign-in and two-factor codes, invitations, access requests, billing and deletion notices,
+and the notices of what a platform operator changed. Each member gets the language of their profile; administrators
+set the organization's language for everyone else, and a signup in another language starts with it. See [languages
+of the emails](/docs/self-hosting/multi-tenancy/#languages-of-the-emails).
+
 ### Recordings of remote desktops
 
 An organization can record the remote desktops opened on the website and replay them there, as it can terminals: off,

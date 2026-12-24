@@ -3,7 +3,7 @@ get:
     - Signup
   summary: Signup settings for the signup page
   description: >-
-    Public. Whether signup is on, the captcha provider and its site key, whether signups need the approval of an operator, the password length and the trial days.
+    Public. Whether signup is on, the captcha provider and its site key, whether signups need the approval of an operator, the password length, the trial days and whether the server takes the signup's language.
   operationId: SignupConfigGet
   responses:
     '200':
@@ -31,6 +31,7 @@ get:
                     description: Every provider of `[oidc]`, in the order of the buttons ([oidc] on)
                     items:
                       $ref: ../components/schemas/OIDCProviderInfo.yaml
+                  languages: {type: boolean, description: 'The server takes `language` in POST /signup and `?language=` in GET /oidc/signup (earlier servers refuse an unknown field: send `language` only when this is true)'}
     '403':
       description: Signup by email is off (`[signup] oidc_only`); sign up with single sign-on (a provider of `[oidc]`) instead
       content:
@@ -69,6 +70,13 @@ post:
             captcha:
               type: string
               description: The response token of the captcha widget, when the server uses one
+            language:
+              type: string
+              description: >-
+                The language of the signup's emails (`en`, `de`, `fr`, `es`, `pt-BR`, `ja`, `it`), and the new
+                organization's default language. One the server doesn't speak is ignored; without one, the browser's
+                Accept-Language. Only when GET /signup says `languages`.
+              example: de
   responses:
     '202':
       description: The email was sent (or a notice, for an existing account)

@@ -134,6 +134,8 @@ paths:
     $ref: paths/organization_members.yaml
   /organization/sign-in:
     $ref: paths/organization_sign-in.yaml
+  /organization/language:
+    $ref: paths/organization_language.yaml
   /organization/public-ports:
     $ref: paths/organization_public-ports.yaml
   /organization/public-ports/impact:

@@ -329,6 +329,24 @@ members of its Administrators group.
 
 `GET /api/v1/status` reports `capabilities.organizations: true` on Postgres servers.
 
+### Languages of the emails
+
+The emails to customers are in English, German, French, Spanish, Brazilian Portuguese, Japanese or Italian: signup
+and email confirmation, sign-in codes, two-factor codes, invitations, access requests, billing notices, deletion
+notices and the notices of what a platform operator changed in an organization.
+
+* **A member** gets them in the language chosen in their profile (`language` in their preferences: `de`, `pt-BR`,
+  ...; `auto` or none: the organization's).
+* **The organization's language** is the language of the members who chose none and of addresses that are no
+  member's, such as the billing address. Administrators set it (API: `GET`/`PUT /api/v1/organization/language`,
+  `{"language": "de"}`, `""` for English; audited as `organization.language`). A signup in another language makes it
+  the new organization's language. Without one, English.
+* **A signup** is in the language of the signup page (or the browser's), also through Google or Microsoft.
+* Emails with several recipients go out once per language.
+
+The emails to platform operators, the audit log, the server's logs and API errors stay in English. A server without
+Postgres has no organization language: members who chose none get English.
+
 ## Self-service signup
 
 With `[signup]` on, visitors create their own organization and become its first administrator. Off by default;

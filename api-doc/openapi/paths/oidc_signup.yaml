@@ -31,6 +31,15 @@ get:
       description: The name of the new organization (1 to 100 characters)
       schema:
         type: string
+    - name: language
+      in: query
+      description: >-
+        The language of the signup's emails and the new organization's default language (as `language` of
+        `POST /signup`), kept in a short-lived cookie through the provider's sign-in; without one, the browser's
+        Accept-Language. Earlier servers ignore it.
+      schema:
+        type: string
+        example: de
   responses:
     '302':
       description: To the provider (or to the web UI's signup page with an error)

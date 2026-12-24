@@ -1,0 +1,53 @@
+get:
+  tags:
+    - Users
+  summary: The organization's default language (administrators; Postgres servers only)
+  description: >-
+    The language of the emails the server sends to members who chose none (`language` in their preferences, "auto" or
+    absent) and to addresses that are no member's, such as the billing address. "" is English.
+  operationId: OrganizationLanguageGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/OrganizationLanguage.yaml
+    '404':
+      description: Not available (standalone)
+put:
+  tags:
+    - Users
+  summary: Set the organization's default language (administrators; Postgres servers only)
+  description: >-
+    One of the languages the server speaks (`en`, `de`, `fr`, `es`, `pt-BR`, `ja`, `it`; case and a region are
+    ignored, `de-AT` is `de`, any `pt` is `pt-BR`), or "" for English. Audited as `organization.language` `update`.
+    The platform operators' organization stays English.
+  operationId: OrganizationLanguagePut
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/OrganizationLanguage.yaml
+  responses:
+    '200':
+      description: Changed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/OrganizationLanguage.yaml
+    '400':
+      description: A language the server doesn't speak (or a language other than English for the platform operators)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Not available (standalone)
