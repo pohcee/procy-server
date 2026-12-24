@@ -871,3 +871,61 @@ func TestDesktopTimeIsMetered(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int64{"acme/desktop_seconds": 90}, got)
 }
+
+func TestRecordedDesktopSession(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	rec := newFakeRecorder()
+	s.backend.recorder = rec
+	p, ready := s.open()
+	assert.Equal(t, RecordRequired, ready["recording"])
+	assert.Equal(t, DesktopRecordedNotice, ready["notice"])
+	_, sizes, _ := rec.got()
+	assert.Equal(t, []size{{1920, 1080}}, sizes, "the size of the screen, before anything is shown")
+
+	p.typed("5.mouse,2.10,2.20,1.0;")
+	s.typed("mouse", "10", "20", "0")
+	require.Eventually(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.pointer) == 1 && rec.pointer[0] == size{10, 20}
+	}, 5*time.Second, time.Millisecond)
+	s.guacd.Send("rect", "0", "1", "2", "3", "4")
+	p.expectOutput("4.rect,1.0,1.1,1.2,1.3,1.4;")
+	output, _, _ := rec.got()
+	assert.Contains(t, string(output), "4.rect,1.0,1.1,1.2,1.3,1.4;", "recorded before it was shown")
+
+	// the websocket comes back: the same recording, with a new screen
+	p.drop()
+	p = s.resume(ready, map[string]any{"width": 1000, "height": 700})
+	p.expect("ready")
+	p.expectOutput("4.size,1.0,4.1000,3.700;")
+	rec.mu.Lock()
+	assert.Equal(t, 1, rec.resets)
+	rec.mu.Unlock()
+	assert.Equal(t, 1, s.backend.recordCalls, "one recording")
+
+	// the recording fails: what couldn't be recorded isn't shown
+	rec.mu.Lock()
+	rec.failAt = len(rec.output) + 5
+	rec.mu.Unlock()
+	s.guacd.Send("rect", "0", "9", "9", "9", "9")
+	p.expectExit(ReasonRecordingFailed)
+	assert.NotContains(t, string(p.allOutput()), "4.rect,1.0,1.9,1.9,1.9,1.9;")
+	_, _, closed := rec.got()
+	assert.Equal(t, []string{ReasonRecordingFailed}, closed)
+}
+
+func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	s.backend.recorder = newFakeRecorder()
+	s.backend.recordErr = &Error{CodeRecordingUnavailable, "The store of recordings can't be written."}
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	f := p.expectError(CodeRecordingUnavailable)
+	assert.Equal(t, "The store of recordings can't be written.", f["message"])
+	assert.Empty(t, p.allOutput(), "nothing of the desktop was shown")
+	assert.Empty(t, s.backend.started)
+	require.Eventually(t, func() bool { return s.guacd.Desktops() == 0 }, 5*time.Second, time.Millisecond, "the machine is left")
+}

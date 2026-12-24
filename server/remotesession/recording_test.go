@@ -28,6 +28,21 @@ type fakeRecorder struct {
 	err      error
 	failed   chan struct{}
 	failOnce sync.Once
+	resets   int
+	pointer  []size // where the person moved the pointer, as x and y
+}
+
+func (r *fakeRecorder) Reset() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resets++
+	return r.err
+}
+
+func (r *fakeRecorder) MovePointer(x, y int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pointer = append(r.pointer, size{x, y})
 }
 
 func newFakeRecorder() *fakeRecorder { return &fakeRecorder{failed: make(chan struct{})} }

@@ -28,11 +28,11 @@ type desktopAPI struct {
 }
 
 // newDesktopAPI: every address is a machine that accepts the password Desk-Pass-1. c1 runs Windows, c2 Linux.
-func newDesktopAPI(t *testing.T) *desktopAPI {
+func newDesktopAPI(t *testing.T, change ...func(*chconfig.Config)) *desktopAPI {
 	guacd, machine := rdtest.NewGuacd(t), rdtest.NewMachine(t, "Desk-Pass-1")
-	a := newTerminalAPI(t, func(c *chconfig.Config) {
+	a := newTerminalAPI(t, append([]func(*chconfig.Config){func(c *chconfig.Config) {
 		c.RemoteDesktop = chconfig.RemoteDesktopConfig{GuacdAddress: guacd.Address(), BridgeAddress: "127.0.0.1"}
-	})
+	}}, change...)...)
 	a.device.addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(machine.Port()))
 	a.setOS("c1", "windows")
 	a.setOS("c2", "linux")
