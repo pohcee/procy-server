@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -386,7 +387,11 @@ func TestAStoreThatDoesntAnswer(t *testing.T) {
 		f.Close()
 		t.Logf("MaxWait %v, holding back %v: the longest Output %v, ended after %v: %v", wait, i == 2, worst, ended, err)
 		require.ErrorIs(t, err, ErrBehind)
-		assert.Less(t, worst, wait+200*time.Millisecond)
+		most := wait + 200*time.Millisecond
+		if i == 2 { // from the last progress, the first picture, which a slow machine draws while Output waits
+			most += wait
+		}
+		assert.Less(t, worst, most)
 		assert.Less(t, ended, 1300*time.Millisecond+wait+time.Second, "the first frame, MaxBehind and MaxWait")
 	}
 }
@@ -466,4 +471,25 @@ func TestSteadyOverloadHoldsBack(t *testing.T) {
 		assert.Less(t, stats[i].MaxBehind, 3*time.Second, "MaxBehind")
 		assert.Less(t, worst[i], time.Second)
 	}
+}
+
+// A recording that holds back ends MaxWait after its last progress, not MaxWait after it was noticed.
+func TestHoldBackEndsMaxWaitAfterTheLastProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{}, 1)
+		gate <- struct{}{} // another holds the gate: nothing is drawn
+		f := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, MaxBehind: time.Second, MaxWait: 5 * time.Second,
+			HoldBack: true})
+		require.NoError(t, f.Output([]byte("4.size,1.0,2.64,2.64;4.sync,1.1;")))
+		time.Sleep(2 * time.Second)
+		go func() { // progress while Output waits
+			time.Sleep(time.Second)
+			f.progressAt.Store(time.Now().UnixNano())
+		}()
+		began := time.Now()
+		assert.ErrorIs(t, f.Output([]byte("4.sync,1.2;")), ErrBehind)
+		assert.Equal(t, 6*time.Second, time.Since(began))
+		<-gate
+		f.Close()
+	})
 }

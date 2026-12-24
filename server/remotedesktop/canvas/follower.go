@@ -104,7 +104,7 @@ type Follower struct {
 	drawing            atomic.Int64  // the time of the next record of the batch being drawn; -1 if none
 	perKiB             atomic.Int64  // nanoseconds that drawing a KiB of the queue has taken lately
 	left               atomic.Int64  // bytes of the batch not drawn yet
-	progress           atomic.Int64  // counts batches taken and slices drawn (HoldBack)
+	progressAt         atomic.Int64  // when a slice or a batch was last drawn, in Unix nanoseconds (HoldBack)
 	sliceAt            atomic.Int64  // when the slice being drawn started, in Unix nanoseconds; 0 if none is
 	sliceDrawn         atomic.Int64  // bytes of the queue it has drawn
 	paused             time.Duration // waiting for the gate and for Write, on the follower's goroutine
@@ -261,12 +261,11 @@ func (f *Follower) waitLocked(n int) {
 		f.space.Broadcast()
 	})
 	defer t.Stop()
-	progress := f.progress.Load()
 	for f.err == nil && !f.closing && f.fullLocked(n) {
 		if timeout {
-			if p := f.progress.Load(); f.o.HoldBack && p != progress {
-				progress, timeout = p, false
-				t.Reset(f.o.MaxWait)
+			if left := f.o.MaxWait - time.Since(time.Unix(0, f.progressAt.Load())); f.o.HoldBack && left > 0 {
+				timeout = false
+				t.Reset(left)
 				continue
 			}
 			f.failedLocked(ErrBehind)
@@ -446,7 +445,7 @@ func (f *Follower) loop(fr *frames) {
 		f.mu.Lock()
 		f.drawing.Store(-1)
 		f.left.Store(0)
-		f.progress.Add(1)
+		f.progressAt.Store(time.Now().UnixNano())
 		f.space.Broadcast()
 		f.mu.Unlock()
 		if m := f.pointerMoves.Load(); m != moves && err == nil {
@@ -545,7 +544,7 @@ func (f *Follower) apply(fr *frames, batch []byte, taken time.Time, paused time.
 // that waits for it. The gate's channel hands it on in the order they came.
 func (f *Follower) yield(at time.Duration) error {
 	f.drawing.Store(int64(at))
-	f.progress.Add(1)
+	f.progressAt.Store(time.Now().UnixNano())
 	err := f.noteBehind(at)
 	f.mu.Lock()
 	f.space.Broadcast()
