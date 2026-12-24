@@ -161,7 +161,7 @@ func TestOperatorRoutesOnlyForSystemAdmins(t *testing.T) {
 		{http.MethodPost, "/operator/organizations/x/activate", ""},
 		{http.MethodPut, "/operator/organizations/x/device-limit", `{"device_limit":1}`},
 		{http.MethodPost, "/operator/organizations/x/admins", `{"username":"u"}`},
-		{http.MethodDelete, "/operator/organizations/x/admins/u", ""},
+		{http.MethodDelete, "/operator/organizations/_system/admins/u", ""},
 		{http.MethodGet, "/operator/organizations/x/members", ""},
 		{http.MethodPut, "/operator/organizations/x/sign-in", `{"require_oidc":false}`},
 	}
@@ -231,6 +231,11 @@ func TestOperatorRemoveAdmin(t *testing.T) {
 	assert.Equal(t, []string{"remove _system bob@example.com"}, svc.calls)
 	assert.False(t, svc.force, "never the last administrator through the API")
 	assert.Equal(t, "op", svc.by.Username, "audited as the operator")
+
+	svc.calls = nil
+	code, _ = do(t, r, http.MethodDelete, "/operator/organizations/acme/admins/bob@example.com", "")
+	assert.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, code, "only operators, not an organization's administrators")
+	assert.Empty(t, svc.calls)
 
 	for err, want := range map[error]int{
 		fmt.Errorf("%q is the only administrator: %w", "bob", ErrLastAdmin): http.StatusConflict,

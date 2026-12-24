@@ -87,7 +87,7 @@ func (h *Handler) Mount(r *mux.Router) {
 	r.HandleFunc("/organizations/{id}/activate", h.setStatus(StatusActive)).Methods(http.MethodPost)
 	r.HandleFunc("/organizations/{id}/device-limit", h.setDeviceLimit).Methods(http.MethodPut)
 	r.HandleFunc("/organizations/{id}/admins", h.addAdmin).Methods(http.MethodPost)
-	r.HandleFunc("/organizations/{id}/admins/{username}", h.removeAdmin).Methods(http.MethodDelete)
+	r.HandleFunc("/organizations/"+string(SystemTenant)+"/admins/{username}", h.removeOperator).Methods(http.MethodDelete)
 	r.HandleFunc("/organizations/{id}/members", h.members).Methods(http.MethodGet)
 	r.HandleFunc("/organizations/{id}/sign-in", h.setSignIn).Methods(http.MethodPut)
 	h.mountConsole(r)
@@ -246,18 +246,15 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
 }
 
-// removeAdmin handles DELETE /organizations/{id}/admins/{username}: never the last administrator (409; only
-// "rportd org remove-admin --force" removes that one). For the system tenant it removes an operator.
-func (h *Handler) removeAdmin(w http.ResponseWriter, r *http.Request) {
-	v := mux.Vars(r)
-	err := h.svc.RemoveAdmin(r.Context(), actor(r), v["id"], v["username"], false)
+// removeOperator handles DELETE /organizations/_system/admins/{username}: it removes a platform operator, never the
+// last one (409; only "rportd org remove-admin --force" does). There is no such route for other organizations: their
+// administrators are theirs to remove, or the command line's.
+func (h *Handler) removeOperator(w http.ResponseWriter, r *http.Request) {
+	username := mux.Vars(r)["username"]
+	err := h.svc.RemoveAdmin(r.Context(), actor(r), string(SystemTenant), username, false)
 	if errors.Is(err, ErrLastAdmin) {
 		// the service's message names the command line's --force, which the API doesn't offer
-		msg := fmt.Sprintf("%s is the only administrator of the organization: add another one first", v["username"])
-		if tenant.ID(v["id"]) == SystemTenant {
-			msg = fmt.Sprintf("%s is the only platform operator: add another one first", v["username"])
-		}
-		h.respond.ErrorWithTitle(w, http.StatusConflict, msg)
+		h.respond.ErrorWithTitle(w, http.StatusConflict, username+" is the only platform operator: add another one first")
 		return
 	}
 	if err != nil {
