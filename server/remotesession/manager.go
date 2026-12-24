@@ -103,7 +103,7 @@ type Plan struct {
 	// with it before anything is sent.
 	NoNewHostKey string
 	RequireNLA   bool // of a sign-in that the person types
-	// Record is RecordOn or RecordRequired for a terminal that is to be recorded; "" for none.
+	// Record is RecordOn or RecordRequired for a terminal or desktop that is to be recorded; "" for none.
 	Record string
 	// RecordedOnly: the person may use this terminal only because of an approval of a recorded terminal
 	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, and is checked
@@ -112,7 +112,7 @@ type Plan struct {
 	AccessRequestID string
 }
 
-// How a terminal is recorded (Plan.Record).
+// How a terminal or desktop is recorded (Plan.Record).
 const (
 	// RecordOn records when possible: without a recording, the session goes on and the person is told.
 	RecordOn = "on"
@@ -131,6 +131,19 @@ type Recorder interface {
 	// Close stores what is left; reason is why the session ended. It returns within a few seconds.
 	Close(reason string)
 }
+
+// DesktopRecorder is the Recorder of a desktop (Backend.Record of a KindRDP session). Resize is not used: the size of
+// the screen is in the output.
+type DesktopRecorder interface {
+	Recorder
+	// Reset starts a new screen within the same recording: the desktop connected again, and starts empty.
+	Reset() error
+	// MovePointer records where the person moved the pointer, which guacd doesn't send back. It never waits.
+	MovePointer(x, y int)
+}
+
+// DesktopRecordedNotice tells the person in a recorded desktop, also on pages that only show the notice.
+const DesktopRecordedNotice = "This remote desktop is recorded."
 
 // HostKey is what a machine proves its identity with: the host key of an SSH server, or the certificate
 // of an RDP server.
@@ -204,8 +217,9 @@ type Backend interface {
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
-	// Record starts the recording of a terminal whose plan asks for one, before its shell starts. An *Error is shown to
-	// the person; for RecordRequired any error stops the session.
+	// Record starts the recording of a terminal whose plan asks for one, before its shell starts, or of a desktop
+	// (s.Kind KindRDP, cols and rows its size in pixels, a DesktopRecorder), before its first picture is shown. An
+	// *Error is shown to the person; for RecordRequired any error stops the session.
 	Record(ctx context.Context, s Info, cols, rows int, required bool) (Recorder, error)
 	// Started and Ended are called once each, in this order, and only for sessions with a shell. Ended
 	// is called on the Backend of the last websocket. A session that nobody resumed ends with

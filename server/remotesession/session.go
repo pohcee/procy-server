@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -136,6 +137,9 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	total := len(p)
+	if from != nil && !s.current(from) {
+		return 0, errEnded // another link took its place: nothing of it is recorded either
+	}
 	if s.recording.Load() {
 		if err := s.recorder.Output(p); err != nil {
 			s.recordingFailed(err)
@@ -164,6 +168,13 @@ func (s *session) output(p []byte, traffic bool, from *link) (int, error) {
 		}
 	}
 	return total, nil
+}
+
+// current is true if l is the desktop's link.
+func (s *session) current(l *link) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.desktop.link == l
 }
 
 // keep puts as much of p into the ring as there is room for, and returns the socket to wake for it.
@@ -463,6 +474,9 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 		if s.recordRequired {
 			ready.Recording = RecordRequired
 		}
+		if s.desktop != nil && !strings.Contains(ready.Notice, DesktopRecordedNotice) {
+			ready.Notice = strings.TrimSpace(DesktopRecordedNotice + " " + ready.Notice)
+		}
 	}
 	ready.RecordedOnly = s.info.RecordedOnly
 	if ready.Drive = s.driveFrame(); ready.Drive != nil {
@@ -592,6 +606,9 @@ func (s *session) run(current size, finished func()) {
 		work(s.sendInput)
 		work(s.keepTime)
 		work(s.runDesktop)
+		if s.recorder != nil {
+			work(s.watchRecording)
+		}
 	default:
 		work(s.sendInput)
 		work(s.keepTime)

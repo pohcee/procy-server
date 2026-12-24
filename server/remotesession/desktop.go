@@ -192,6 +192,12 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 	case !unlink():
 		return nil, context.Canceled
 	}
+	// before anything of the desktop is shown: a desktop that must be recorded and can't be doesn't open
+	w, h := remotedesktop.FitSize(f.open.Desktop.Width, f.open.Desktop.Height)
+	if err := f.record(s, size{cols: w, rows: h}); err != nil {
+		l.cancel()
+		return nil, err
+	}
 	s.desktop.first, s.desktop.link = l, l
 	f.made, opened = s, true
 	return s, nil
@@ -283,6 +289,12 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 		cancel()
 		l.cancel()
 		return errResumeFailed()
+	}
+	// the same recording goes on, with the new link's empty screen; the old link's output has ended
+	if dr, ok := s.recorder.(DesktopRecorder); ok && s.recording.Load() {
+		if err := dr.Reset(); err != nil {
+			s.recordingFailed(err)
+		}
 	}
 	go s.contained(func() { s.showDesktop(l) })
 	return nil
@@ -400,6 +412,11 @@ func (s *session) desktopInput(k *socket, p []byte) (allowed []byte, human bool)
 	if err != nil {
 		k.fail(errNotUnderstood())
 		return nil, false
+	}
+	if x, y, moved := l.d.Pointer(); moved && s.recording.Load() {
+		if dr, ok := s.recorder.(DesktopRecorder); ok {
+			dr.MovePointer(x, y)
+		}
 	}
 	return allowed, human
 }
