@@ -243,9 +243,9 @@ from `recordings.db`, and so is the desktop setting; recordings of terminals sta
 
 Approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only) or of both
 end, and their requests are cancelled. A client group that allowed recorded desktops, or both, allows recorded terminals
-only, the narrowest setting 0.37 knows; in an organization with a group of recorded desktops only, the running approvals
-of the device and of a recorded terminal end too, so that none allows a terminal where only a desktop was allowed.
-People ask again.
+only, the narrowest setting 0.37 knows; in an organization with a group of recorded desktops only, the approvals of the
+device and of a recorded terminal end too, and their requests are cancelled, so that none allows a terminal where only a
+desktop was allowed. People ask again.
 
 ### Going back from 0.36 to 0.35
 

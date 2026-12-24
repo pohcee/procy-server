@@ -169,21 +169,23 @@ func ownedDatabase(t *testing.T) (*pgtest.DB, *sqlx.DB) {
 	return d, ownerDB
 }
 
-// The SQL of the docs for going back to 0.36 does, for every organization at once and as the schema owner, what the
-// SQLite migration clients 016 does going back: what 0.36 doesn't know ends, and nothing that runs allows more there.
-func TestGoingBackTo036AsTheDocsSay(t *testing.T) {
+// The SQL of the docs for going back to 0.37 does, for every organization at once and as the schema owner, what the
+// SQLite migration clients 016 does going back: what 0.37 doesn't know ends, and nothing that runs or waits allows more
+// there.
+func TestGoingBackTo037AsTheDocsSay(t *testing.T) {
 	d, ownerDB := ownedDatabase(t)
 	for _, q := range []string{
-		`INSERT INTO tenants (id, name) VALUES ('desk', 'Desk'), ('both', 'Both'), ('plain', 'Plain')`,
+		`INSERT INTO tenants (id, name) VALUES ('desk', 'Desk'), ('both', 'Both'), ('plain', 'Plain'), ('mix', 'Mix')`,
 		`INSERT INTO access_request_policies (tenant_id, group_id, max_minutes, updated_by, recorded_terminal_only, recorded_kind)
 			VALUES ('desk', 'site', 60, 'admin', true, 'recorded_desktop'), ('both', 'site', 60, 'admin', true, 'recorded_session'),
-			('plain', 'site', 60, 'admin', false, '')`,
+			('plain', 'site', 60, 'admin', false, ''), ('mix', 'a', 60, 'admin', true, 'recorded_desktop'),
+			('mix', 'b', 60, 'admin', true, '')`,
 	} {
 		_, err := d.Owner.Exec(q)
 		require.NoError(t, err, q)
 	}
 	want := map[string]string{}
-	for _, org := range []string{"desk", "both", "plain"} {
+	for _, org := range []string{"desk", "both", "plain", "mix"} {
 		for _, kind := range []string{"device", "recorded_terminal", "recorded_desktop", "recorded_session"} {
 			for _, state := range []string{"approved", "pending"} {
 				id := org + "/" + kind + "/" + state
@@ -198,10 +200,9 @@ func TestGoingBackTo036AsTheDocsSay(t *testing.T) {
 				require.NoError(t, err, id)
 				want[id] = state
 				switch {
-				case kind == "recorded_desktop" || kind == "recorded_session":
+				case kind == "recorded_desktop" || kind == "recorded_session",
+					org == "desk" || org == "mix": // 0.37 would read it as of a terminal
 					want[id] = map[string]string{"approved": "ended", "pending": "cancelled"}[state] //nolint:misspell // the state's name
-				case org == "desk" && state == "approved":
-					want[id] = "ended" // 0.36 would read it as of a terminal
 				}
 			}
 		}
@@ -223,9 +224,9 @@ func TestGoingBackTo036AsTheDocsSay(t *testing.T) {
 	assert.Equal(t, want, got)
 	var n int
 	require.NoError(t, d.Owner.Get(&n, `SELECT count(*) FROM access_request_policies WHERE recorded_kind <> ''`))
-	assert.Zero(t, n, "groups read as 0.36 reads them")
+	assert.Zero(t, n, "groups read as 0.37 reads them")
 	require.NoError(t, d.Owner.Get(&n, `SELECT count(*) FROM access_request_policies WHERE recorded_terminal_only`))
-	assert.Equal(t, 2, n, "recorded terminals only, the narrowest 0.36 knows")
+	assert.Equal(t, 4, n, "recorded terminals only, the narrowest 0.37 knows")
 	require.NoError(t, d.Owner.Get(&n, `SELECT count(*) FROM pg_class WHERE relname IN ('access_requests',
 		'access_request_policies') AND relforcerowsecurity`))
 	assert.Equal(t, 2, n, "row-level security is forced again")

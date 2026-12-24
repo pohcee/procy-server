@@ -201,8 +201,9 @@ A client group allows **recorded terminals**, **recorded remote desktops** or **
 setting). Then a request for its devices is of that kind, or of a part of it. An approval of the device counts as one
 of that kind, and requests of the device that wait or run are rewritten to it, as for recorded terminals. A device in
 several groups gets what all of them allow: a group of recorded terminals and one of recorded desktops allow nothing
-together, and the device page says so. Groups that required recorded terminals before this release keep requiring
-recorded terminals.
+together, and the device page says so. Where a device's groups allow no recorded terminal, approvals of a recorded
+terminal for it end, and their requests are cancelled. Groups that required recorded terminals before this release
+keep requiring recorded terminals.
 
 Recorded desktops and sessions can be chosen only where they can work now: the server opens remote desktops, records
 them (desktop recording isn't turned off in its configuration), has a working place to keep them that every node

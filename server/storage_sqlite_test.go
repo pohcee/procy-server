@@ -597,9 +597,9 @@ func TestMigrateSQLiteBackEndsWhatWouldWiden(t *testing.T) {
 	}
 }
 
-// Going back to 0.36 ends the approvals of the new kinds, cancels their requests, and ends the running approvals that
-// 0.36 would read as of a terminal where the next release allowed a desktop only.
-func TestMigrateSQLiteBackTo036EndsRecordedDesktops(t *testing.T) {
+// Going back to 0.37 ends the approvals of the new kinds, cancels their requests, and ends the approvals (and cancels
+// the requests) that 0.37 would read as of a terminal where this release allowed a desktop only.
+func TestMigrateSQLiteBackTo037EndsRecordedDesktops(t *testing.T) {
 	config := storageTestConfig(t)
 	require.NoError(t, MigrateSQLite(config, testLog))
 	path := filepath.Join(config.Server.DataDir, "clients.db")
@@ -633,7 +633,7 @@ func TestMigrateSQLiteBackTo036EndsRecordedDesktops(t *testing.T) {
 	}
 	require.NoError(t, db.Close())
 
-	require.NoError(t, MigrateSQLiteBack(config, "0.36", testLog))
+	require.NoError(t, MigrateSQLiteBack(config, "0.37", testLog))
 
 	db, err = sqlite.Open(path, sqlite.DataSourceOptions{})
 	require.NoError(t, err)
@@ -660,7 +660,7 @@ func TestMigrateSQLiteBackTo036EndsRecordedDesktops(t *testing.T) {
 			case kind == "recorded_desktop" || kind == "recorded_session":
 				running, pending = "ended", accessrequests.StateCancelled
 			case tenant == "default": // an organization with a group of recorded desktops only
-				running = "ended"
+				running, pending = "ended", accessrequests.StateCancelled
 			}
 			want[tenant+"/"+kind+"/approved"], want[tenant+"/"+kind+"/pending"] = running, pending
 		}
@@ -668,7 +668,7 @@ func TestMigrateSQLiteBackTo036EndsRecordedDesktops(t *testing.T) {
 	assert.Equal(t, want, got)
 	var on int
 	require.NoError(t, db.Get(&on, `SELECT count(*) FROM access_request_policies WHERE recorded_terminal_only`))
-	assert.Equal(t, 2, on, "groups of recorded desktops or both require recorded terminals in 0.36")
+	assert.Equal(t, 2, on, "groups of recorded desktops or both require recorded terminals in 0.37")
 	_, err = db.Exec(`SELECT recorded_kind FROM access_request_policies`)
 	assert.Error(t, err, "the column is gone")
 }
