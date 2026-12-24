@@ -30,8 +30,8 @@ type resumeTimings struct {
 
 var defaultResumeTimings = resumeTimings{
 	held:        15 * time.Second,
-	ping:        5 * time.Second,
-	pingTimeout: 15 * time.Second,
+	ping:        10 * time.Second,
+	pingTimeout: 20 * time.Second,
 	check:       time.Second,
 	maxWait:     5 * time.Second,
 	heldTimeout: 30 * time.Second,
@@ -58,7 +58,7 @@ type resume struct {
 	conn     ssh.Conn                   // the connection whose server said ResumeVersion >= 1; nil: none
 	lastRead func() time.Time           // when bytes last arrived on conn (nil: unknown)
 	gone     chan struct{}              // closed when conn ended
-	watching bool                       // a liveness watch runs for conn
+	watching ssh.Conn                   // the connection a liveness watch runs for; nil: none
 	active   map[string]*session.Stream // resumable streams by their first connection's id
 	// upstream is the address each resumable stream's target connection is connected to, by the stream's first
 	// connection's id; noted at the dial, before the person can attach again.
@@ -113,7 +113,7 @@ func (c *Client) resumeConnected(sc *sshClientConnection, resumeVersion int) {
 	if r.conn != nil && (r.conn != sc.Connection || resumeVersion < session.ResumeVersion) {
 		// the newest capabilities count
 		close(r.gone)
-		r.conn, r.lastRead, r.gone, r.watching = nil, nil, nil, false
+		r.conn, r.lastRead, r.gone = nil, nil, nil
 	}
 	if resumeVersion < session.ResumeVersion {
 		r.mu.Unlock()
@@ -301,9 +301,10 @@ func (c *Client) watchResumeLiveness() {
 	r := &c.resume
 	r.mu.Lock()
 	conn, lastRead, gone := r.conn, r.lastRead, r.gone
-	start := conn != nil && !r.watching
+	// one watch per connection; a watch of an earlier connection ends with it (gone)
+	start := conn != nil && r.watching != conn
 	if start {
-		r.watching = true
+		r.watching = conn
 	}
 	r.mu.Unlock()
 	if !start {
@@ -312,16 +313,16 @@ func (c *Client) watchResumeLiveness() {
 	go func() {
 		c.watchLiveness(conn, lastRead, gone, c.resumeAttached)
 		r.mu.Lock()
-		if r.conn == conn {
-			r.watching = false
+		if r.watching == conn {
+			r.watching = nil
 		}
 		r.mu.Unlock()
 		c.watchResumeLiveness() // a stream attached as the watch ended
 	}()
 }
 
-// watchLiveness pings conn every 5 s while attached() > 0, and closes it when nothing arrived from the server for
-// 15 s: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone
+// watchLiveness pings conn every 10 s while attached() > 0, and closes it when nothing arrived from the server for
+// 20 s: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone
 // is closed, or it closed conn.
 func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gone <-chan struct{}, attached func() int) {
 	timing := c.resume.t

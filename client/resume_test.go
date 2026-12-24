@@ -567,7 +567,7 @@ func TestLivenessStartsOnlyWhenAttached(t *testing.T) {
 	c.resume.mu.Lock()
 	watching := c.resume.watching
 	c.resume.mu.Unlock()
-	assert.False(t, watching)
+	assert.Nil(t, watching)
 }
 
 func TestHoldingWait(t *testing.T) {
