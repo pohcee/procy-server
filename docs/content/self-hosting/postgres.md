@@ -130,6 +130,31 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.37
+
+0.37 (not released yet) can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
+`rportd migrate` adds the table `desktop_recording_parts` and columns to the recording tables; no new function and
+no new right for the device role. The recordings' pictures are kept outside the database, in the
+[store](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept) set by `[recordings] desktop_store`,
+which every node must share. Update every node before an administrator turns desktop recording on: the server refuses
+to turn it on while a node of an earlier release is running, or while a node doesn't share the store.
+
+Nodes of 0.36 beside 0.37 are harmless to desktop recordings: they list them as recordings without output, replay
+nothing of them, count nothing of them in the terminals' limits, and their retention deletes their rows (0.37 deletes
+the files that are left a day later). But they open desktops unrecorded, also where desktops must be recorded: that is
+why the setting waits for every node.
+
+### Going back from 0.37 to 0.36
+
+1. Before the first node goes back, turn desktop recording **Off** in every organization that has it on, or tell their
+   administrators: 0.36 doesn't record desktops, and opens them unrecorded whatever the setting says.
+2. Install 0.36 on each node. Nothing in Postgres needs to change: 0.36 ignores the new columns and table, keeps the
+   desktop setting as it is when an administrator changes the terminals' one, and shows desktop recordings as
+   recordings without output. Its retention deletes their rows when they are due.
+3. The pictures stay in the store. 0.36 doesn't read or delete them. To delete them, delete `desktop/` in the store
+   (the directory or the bucket); to keep them for when you go forward again, leave them. Back on 0.37, files without
+   a row are deleted a day later, the others replay as before.
+
 ### Upgrading to 0.36
 
 0.36 adds [failover for tunnels between devices](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices),

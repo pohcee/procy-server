@@ -227,6 +227,20 @@ Stop `rportd`, copy the data directory (`/var/lib/rport`) somewhere safe, instal
 It migrates its databases at startup. On Postgres, follow [the Postgres upgrades](/docs/self-hosting/postgres/#upgrades)
 instead.
 
+### Going back from 0.37 to 0.36
+
+0.36 doesn't start on databases 0.37 has migrated. With 0.37 still installed, stop the server, copy the data directory,
+and take the databases back to 0.36:
+
+```shell
+sudo -u rport rportd migrate -c /etc/rport/rportd.conf --back-to 0.36
+```
+
+Then install 0.36 and start it. [Desktop recordings](/docs/remote-access/session-recording/#remote-desktops) are gone
+from `recordings.db`, and so is the desktop setting; recordings of terminals stay. Their pictures stay in
+`desktop-recordings` in the data directory (or the `desktop_directory` you set): delete that directory to delete them.
+0.36 opens remote desktops unrecorded.
+
 ### Going back from 0.36 to 0.35
 
 0.35 doesn't start on databases 0.36 has migrated. With 0.36 still installed, stop the server, copy the data directory

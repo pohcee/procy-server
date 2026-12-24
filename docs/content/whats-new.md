@@ -51,7 +51,7 @@ administrator turns it on: **Record when possible**, or **Required** (no recordi
 session is recorded.
 
 Recordings show what was on the screen. Connections through `procy` and tunnels are encrypted to the device and can't be
-recorded. See [Recording terminal sessions](/docs/remote-access/session-recording/).
+recorded. See [Recording terminals and remote desktops](/docs/remote-access/session-recording/).
 
 ### You are told when an operator gets access
 

@@ -137,9 +137,10 @@ account with only the rights that are needed.
 
 ## Audit log
 
-The audit log records the start and end of each session, with the user, the device and the credential. What was typed or
-shown is not recorded. The connection is also listed in the [tunnel activity](/docs/remote-access/tunnel-activity/) with
-your IP address.
+The audit log records the start and end of each session, with the user, the device and the credential. What was typed is
+never recorded; what was shown is recorded only when the organization
+[records remote desktops](/docs/remote-access/session-recording/#remote-desktops). The connection is also listed in
+the [tunnel activity](/docs/remote-access/tunnel-activity/) with your IP address.
 
 ## If it doesn't work
 
