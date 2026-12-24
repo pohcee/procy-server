@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pohcee/procy-server/server/metering"
@@ -13,8 +14,11 @@ import (
 )
 
 // How the parts of a desktop recording are cut. A part is stored when it holds PartBytes, when its first frame is
-// PartEvery old, and before a whole picture, so that jumping in a replay starts at the beginning of a part. A server
-// that stops without closing its recordings loses at most PartEvery, and the queue of the canvas.
+// PartEvery old, and before a whole picture, so that jumping in a replay starts at the beginning of a part. One part
+// is stored at a time, and one more waits in memory; when both are under way, drawing waits, and so does the desktop
+// (canvas.Follower: at most MaxWait, then the recording ends). A server that stops without closing its recordings
+// loses what is not stored: the part that fills, the one that waits and the one being stored, each PartEvery at most,
+// and what the canvas has queued, MaxBehind and MaxWait at most (canvas.FollowerOptions): at most the last 40 seconds.
 //
 // What a bucket costs in writes: at most one object every PartEvery while the screen changes (360 an hour), more only
 // while more than PartBytes change in PartEvery (scrolling without a pause, about 1.2 GB an hour, makes about 600),
@@ -23,9 +27,18 @@ import (
 const (
 	PartBytes = 2 << 20
 	PartEvery = 10 * time.Second
-	// desktopCloseTimeout bounds Close: the canvas draws what is queued and the last part is stored.
+	// desktopCloseTimeout bounds how long Close waits for the canvas to draw what is queued and the last parts to be
+	// stored. They go on after it, and the recording is sealed when they are done.
 	desktopCloseTimeout = 10 * time.Second
+	// desktopMaxWait is how long the desktop may be held up by a required recording that can't keep up
+	// (canvas.FollowerOptions.MaxWait); one that isn't required never holds it up noticeably.
+	desktopMaxWait         = 5 * time.Second
+	desktopMaxWaitOptional = 20 * time.Millisecond
 )
+
+// ReasonBehind is the end reason of a desktop recording that ended because it could not keep up with the desktop: the
+// store or the drawing was too slow (canvas.ErrBehind).
+const ReasonBehind = "recording_behind"
 
 // Slowing down before the session's limit: from these parts of it on, a picture every SlowEvery or SlowerEvery at
 // most, so that a desktop that changes all the time reaches its limit later.
@@ -53,6 +66,10 @@ type DesktopRecorder struct {
 	stop     chan struct{}
 	loopDone chan struct{}
 	failed   chan struct{}
+	done     chan struct{} // closed when the recording is sealed, or failed to be
+	parts    chan desktopPart
+	storing  atomic.Int32  // parts sent to the storer and not stored yet: one being stored, one more waiting
+	stored0  chan struct{} // closed when the storer has ended
 
 	mu        sync.Mutex
 	part      []byte // the part that fills, with its header
@@ -61,12 +78,11 @@ type DesktopRecorder struct {
 	width     int       // of the screen after the frames so far
 	height    int
 	seq       int
-	writing   chan struct{} // closed when the part under way is stored; nil if none
-	stored    time.Time     // the last part or touch
+	stored    time.Time // the last part or touch
 	closeOnce sync.Once
 	metered   *metering.Span
 
-	// What is stored, for the seal: written by the part under way, read after it (see waitLocked).
+	// What is stored, for the seal: written by the storer, read after it ended.
 	chain       []byte
 	storedParts int
 	storedBytes int64
@@ -77,7 +93,16 @@ type DesktopRecorder struct {
 	state  string
 }
 
+// desktopPart is a part to store.
+type desktopPart struct {
+	meta Part
+	data []byte
+}
+
 func (r *DesktopRecorder) now() time.Time { return r.s.o.Now() }
+
+// Done is closed when the recording has ended and is sealed, or failed to be, after Close.
+func (r *DesktopRecorder) Done() <-chan struct{} { return r.done }
 
 // ID is the recording's.
 func (r *DesktopRecorder) ID() string { return r.rec.ID }
@@ -141,7 +166,7 @@ func (r *DesktopRecorder) Reset() error {
 func (r *DesktopRecorder) MovePointer(x, y int) { r.f.MovePointer(x, y) }
 
 // write takes what the canvas writes: the header, then the events of one frame at a time. It runs on the follower's
-// goroutine, and waits while the part before is being stored.
+// goroutine, and waits while two parts are being stored.
 func (r *DesktopRecorder) write(b []byte) error {
 	if canvas.IsHeader(b) {
 		return nil // each part has its own
@@ -185,43 +210,41 @@ func (r *DesktopRecorder) write(b []byte) error {
 	return nil
 }
 
-// cutLocked stores the part that fills, after the one before is stored. r.mu is held.
+// cutLocked passes the part that fills to the storer. It waits while two parts are under way, unless the recording
+// has failed: then the part is dropped. r.mu is held.
 func (r *DesktopRecorder) cutLocked() {
-	r.waitLocked()
-	if len(r.part) == 0 || r.Err() != nil {
+	if len(r.part) == 0 {
 		return
 	}
-	data, meta := r.part, r.meta
-	r.part = make([]byte, 0, min(2*len(data), PartBytes+(PartBytes>>2)))
+	p := desktopPart{r.meta, r.part}
+	r.part = make([]byte, 0, min(2*len(p.data), PartBytes+(PartBytes>>2)))
 	r.seq++
 	r.stored = r.now()
-	done := make(chan struct{})
-	r.writing = done
-	go func() {
-		defer close(done)
-		if err := r.store(meta, data); err != nil {
-			r.fail(err)
-		}
-	}()
-}
-
-func (r *DesktopRecorder) waitLocked() {
-	if r.writing != nil {
-		<-r.writing
-		r.writing = nil
-	}
-}
-
-func (r *DesktopRecorder) idleLocked() bool {
-	if r.writing == nil {
-		return true
+	r.storing.Add(1)
+	select {
+	case r.parts <- p:
+		return
+	default:
 	}
 	select {
-	case <-r.writing:
-		r.writing = nil
-		return true
-	default:
-		return false
+	case r.parts <- p:
+	case <-r.failed:
+		r.storing.Add(-1)
+	}
+}
+
+// storeParts stores the parts in order, until r.parts is closed. After the store failed, it stores no more.
+func (r *DesktopRecorder) storeParts() {
+	defer close(r.stored0)
+	failed := false
+	for p := range r.parts {
+		if !failed {
+			if err := r.store(p.meta, p.data); err != nil {
+				failed = true
+				r.fail(err)
+			}
+		}
+		r.storing.Add(-1)
 	}
 }
 
@@ -272,18 +295,24 @@ func (r *DesktopRecorder) loop() {
 		case <-r.stop:
 			return
 		}
-		r.mu.Lock()
+		if !r.mu.TryLock() {
+			continue // the follower waits to pass on a part: this is for the next tick
+		}
 		now := r.now()
+		touch := false
 		switch {
 		case r.Err() != nil:
 			r.mu.Unlock()
 			return
 		case len(r.part) > 0 && now.Sub(r.partSince) >= PartEvery:
-			if r.idleLocked() { // a part under way holds up the follower already; this one is cut by the next tick
+			if r.storing.Load() < 2 { // else the follower waits already; this one is cut by the next tick
 				r.cutLocked()
 			}
-		case r.idleLocked() && now.Sub(r.stored) >= TouchEvery:
-			r.stored = now
+		case r.storing.Load() == 0 && now.Sub(r.stored) >= TouchEvery:
+			r.stored, touch = now, true
+		}
+		r.mu.Unlock()
+		if touch { // without r.mu: the follower doesn't wait for it
 			ctx, cancel := context.WithTimeout(r.ctx, writeTimeout)
 			err := r.s.store.Touch(ctx, r.rec.ID)
 			cancel()
@@ -291,52 +320,64 @@ func (r *DesktopRecorder) loop() {
 				r.fail(err)
 			}
 		}
-		r.mu.Unlock()
 	}
 }
 
 // Close draws what is queued, stores what is left, and ends and seals the recording; reason is why its session ended.
-// It returns within desktopCloseTimeout, also if the store doesn't answer: the recording is found interrupted later.
+// It waits desktopCloseTimeout at most: what is left goes on in the background, and is waited for by
+// Service.WaitDesktops. A recording that is never sealed is found interrupted later.
 func (r *DesktopRecorder) Close(reason string) {
 	r.closeOnce.Do(func() {
 		r.metered.End()
-		ctx, cancel := context.WithTimeout(r.ctx, desktopCloseTimeout)
-		defer cancel()
-		flushed := make(chan struct{})
+		r.s.closing.Add(1)
 		go func() {
-			defer close(flushed)
-			if err := r.f.Close(); err != nil {
-				r.fail(err)
-			}
-			close(r.stop)
-			<-r.loopDone
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.cutLocked()
-			r.waitLocked()
+			defer r.s.closing.Done()
+			defer close(r.done)
+			r.finish(reason)
 		}()
+		t := time.NewTimer(desktopCloseTimeout)
+		defer t.Stop()
 		select {
-		case <-flushed:
-		case <-ctx.Done():
-			r.s.log.Errorf("recording %s: the last pictures were not stored in time", r.rec.ID)
-			return
-		}
-		rec := r.rec
-		rec.State = StateComplete
-		r.failMu.Lock()
-		if r.err != nil {
-			rec.State = r.state
-		}
-		r.failMu.Unlock()
-		ended := r.now().UTC().Truncate(time.Millisecond)
-		rec.EndReason, rec.EndedAt, rec.DurationMs = reason, &ended, ended.Sub(r.rec.StartedAt).Milliseconds()
-		rec.Blobs, rec.DesktopBytes, rec.OutputBytes = r.storedParts, r.storedBytes, r.storedPlain
-		sealed, err := sealRecording(r.key, r.tid, desktopSealed(rec), r.chain)
-		if err != nil {
-			r.s.log.Errorf("recording %s: sealing it: %v", r.rec.ID, err)
-		}
-		if err := r.s.store.FinishDesktop(ctx, r.rec.ID, rec.State, reason, ended, rec.DurationMs, sealed); err != nil {
-			r.s.log.Errorf("recording %s: ending it: %v", r.rec.ID, err)
+		case <-r.done:
+		case <-t.C:
+			r.s.log.Infof("recording %s: its last pictures are still being stored", r.rec.ID)
 		}
 	})
+}
+
+// finish is Close's work. Each part that is stored waits writeTimeout at most, and so does ending the recording.
+func (r *DesktopRecorder) finish(reason string) {
+	if err := r.f.Close(); err != nil {
+		r.fail(err)
+	}
+	close(r.stop)
+	<-r.loopDone
+	r.mu.Lock()
+	r.cutLocked()
+	r.mu.Unlock()
+	close(r.parts)
+	<-r.stored0
+
+	rec := r.rec
+	rec.State = StateComplete
+	r.failMu.Lock()
+	if r.err != nil {
+		rec.State = r.state
+		if errors.Is(r.err, canvas.ErrBehind) {
+			reason = ReasonBehind
+		}
+	}
+	r.failMu.Unlock()
+	ended := r.now().UTC().Truncate(time.Millisecond)
+	rec.EndReason, rec.EndedAt, rec.DurationMs = reason, &ended, ended.Sub(r.rec.StartedAt).Milliseconds()
+	rec.Blobs, rec.DesktopBytes, rec.OutputBytes = r.storedParts, r.storedBytes, r.storedPlain
+	sealed, err := sealRecording(r.key, r.tid, desktopSealed(rec), r.chain)
+	if err != nil {
+		r.s.log.Errorf("recording %s: sealing it: %v", r.rec.ID, err)
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, writeTimeout)
+	defer cancel()
+	if err := r.s.store.FinishDesktop(ctx, r.rec.ID, rec.State, reason, ended, rec.DurationMs, sealed); err != nil {
+		r.s.log.Errorf("recording %s: ending it: %v", r.rec.ID, err)
+	}
 }

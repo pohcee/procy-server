@@ -316,6 +316,19 @@ func TestRequiredDesktopRecordingFailsHalfway(t *testing.T) {
 	assert.Equal(t, remotesession.ReasonRecordingFailed, f["reason"])
 	r := a.finished(recordings.KindDesktop)
 	assert.Equal(t, recordings.StateFailed, r.State)
+	var failed []string
+	require.Eventually(t, func() bool {
+		failed = nil
+		for _, e := range a.recordingAudit() {
+			if e.Application == auditlog.ApplicationClientRecording && e.Action == auditlog.ActionFailed {
+				failed = append(failed, e.Response)
+			}
+		}
+		return len(failed) > 0
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Len(t, failed, 1)
+	assert.Contains(t, failed[0], `"required":true`)
+	assert.Contains(t, failed[0], `"message":"The recording could not be stored."`)
 }
 
 func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {

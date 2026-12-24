@@ -193,12 +193,34 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 	r := &DesktopRecorder{
 		s: s, ctx: tenant.WithID(context.Background(), tid), tid: tid, rec: rec, key: key, blobs: s.Blobs(),
 		limits: o.Limits, every: o.Every, stored: now,
-		stop: make(chan struct{}), loopDone: make(chan struct{}), failed: make(chan struct{}),
+		stop: make(chan struct{}), loopDone: make(chan struct{}), failed: make(chan struct{}), done: make(chan struct{}),
+		parts: make(chan desktopPart, 1), stored0: make(chan struct{}),
 	}
-	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write})
+	wait := desktopMaxWait
+	if !st.Required {
+		wait = desktopMaxWaitOptional
+	}
+	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write, MaxWait: wait})
 	r.metered = s.o.Meter.Recording(tid, KindDesktop)
 	go r.loop()
+	go r.storeParts()
 	return r, nil
+}
+
+// WaitDesktops waits until the desktop recordings that were closed are stored and sealed, or ctx ends: for a server
+// that stops, after its sessions were closed.
+func (s *Service) WaitDesktops(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.closing.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // DesktopParts returns where each part of a desktop recording starts, for seeking.

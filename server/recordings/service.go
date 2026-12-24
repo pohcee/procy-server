@@ -81,6 +81,8 @@ type Service struct {
 	modesMu sync.Mutex
 	modes   map[tenant.ID]cachedMode
 	desktop desktopBlobs
+	// closing counts desktop recordings that are closed and not sealed yet (WaitDesktops).
+	closing sync.WaitGroup
 }
 
 type cachedMode struct {
