@@ -889,7 +889,7 @@ func TestTerminalEndToEnd(t *testing.T) {
 	// the device goes away
 	stopClient()
 	c.Close()
-	assert.Equal(t, "connection_lost", p5.next("", "exit")["reason"], "it looks the same as a machine that closes the connection")
+	assert.Equal(t, "device_offline", p5.next("", "exit")["reason"], "the device's lost connection is told from a machine that closes it")
 	assert.Equal(t, "device_offline", p2.next("", "exit")["reason"])
 	p4, _ := dialPage(t, base, "admin", "")
 	p4.send(openC1())
