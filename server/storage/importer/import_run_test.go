@@ -143,6 +143,13 @@ func TestImportUnknownTenant(t *testing.T) {
 	require.EqualError(t, err, "tenant nope does not exist; create it with rportd tenant add")
 }
 
+func TestImportRefusesTheOperatorsTenant(t *testing.T) {
+	pg := pgtest.New(t)
+	_, err := Run(context.Background(), pg.App, Options{From: newDataDir(t).dir, Tenant: "_system"})
+	require.EqualError(t, err, "tenant _system is the platform operators' and can't receive an import: "+
+		"add operators with rportd org add-admin _system")
+}
+
 func TestImportOtherTenantInSource(t *testing.T) {
 	pg := pgtest.New(t)
 	d := newDataDir(t)
