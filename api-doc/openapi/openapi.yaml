@@ -158,6 +158,8 @@ paths:
     $ref: paths/me_ssh-keys.yaml
   /me/ssh-keys/{ssh_key_id}:
     $ref: paths/me_ssh-keys_{ssh_key_id}.yaml
+  /me/ssh-keys/{ssh_key_id}/sign:
+    $ref: paths/me_ssh-keys_{ssh_key_id}_sign.yaml
   /users/{user_id}/ssh-keys:
     $ref: paths/users_{user_id}_ssh-keys.yaml
   /users/{user_id}/ssh-keys/{ssh_key_id}:

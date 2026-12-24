@@ -1,0 +1,124 @@
+post:
+  tags:
+    - Profile & Info
+  summary: Sign an SSH sign-in with an SSH key
+  description: |-
+    For `procy ssh`, whose ssh-agent asks the server to sign: the private key never leaves the server. Only a key that is
+    used with procy ssh (`cli`) signs, and only what an SSH client signs to sign in with that key (RFC 4252 §7): the
+    session identifier, `SSH_MSG_USERAUTH_REQUEST`, the user name, `ssh-connection`, `publickey` (or OpenSSH's
+    `publickey-hostbound-v00@openssh.com` followed by the server's host key), TRUE, the signature algorithm and the
+    key, and nothing after it. The signature algorithm must be one of the key and match `flags`: an RSA key signs
+    `rsa-sha2-256` (flags 2), `rsa-sha2-512` (flags 4) or, for servers that know nothing else, `ssh-rsa` (flags 0);
+    other keys their own algorithm, with flags 0.
+
+    The session must be allowed to connect to the device at `host` and `port` now, as for `procy connect`: the tunnels
+    permission, access to the device (or an approved access request for that service), and a device that isn't paused.
+    A key signs at most 20 times a minute (on each server node); wrong passphrases count.
+
+    Needs a login session: API tokens and basic authentication are refused. Each signature is written to the audit
+    log, with the key's fingerprint, the device, and the user name signed in as; never what was signed, the signature or
+    the passphrase.
+  operationId: MeSSHKeySign
+  parameters:
+    - name: ssh_key_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - client_id
+            - data
+          properties:
+            client_id:
+              type: string
+              description: The device whose SSH server is signed in to
+            host:
+              type: string
+              description: The address the connection goes to from the device, 127.0.0.1 if not given
+            port:
+              type: integer
+              description: Its port, 22 if not given
+            data:
+              type: string
+              format: byte
+              description: What the SSH client asks to sign, in base64 (standard, with padding), at most 4096 bytes
+            flags:
+              type: integer
+              format: uint32
+              description: The ssh-agent sign flags (`SSH_AGENT_RSA_SHA2_256` 2, `SSH_AGENT_RSA_SHA2_512` 4), 0 if not given
+            passphrase:
+              type: string
+              description: The passphrase of a key that has one. Neither logged nor kept.
+    required: true
+  responses:
+    '200':
+      description: The signature
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  format:
+                    type: string
+                    description: The signature algorithm, as `ssh-ed25519` or `rsa-sha2-256`
+                  blob:
+                    type: string
+                    format: byte
+                    description: The signature blob, in base64
+                  rest:
+                    type: string
+                    format: byte
+                    description: Only if not empty (never for the supported keys)
+    '400':
+      description: >-
+        Invalid request; or code `not_ssh_userauth`: `data` isn't an SSH client's request to sign in with this key, or
+        `flags` don't match its algorithm; or code `passphrase_needed`: the key has a passphrase and none was given; or
+        code `wrong_passphrase`
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: >-
+        Not with your own login session, or in the system organization; code `ssh_key_not_for_cli`: the key isn't used
+        with procy ssh (`cli`); the key has no passphrase and you signed in before the way you sign in was changed; or
+        the connection would be refused, with the code of `procy connect` (`no_access` for a device that doesn't exist
+        or that you can't reach, `forbidden`, `restricted_tunnels`, `device_paused`, `device_refuses`,
+        `transfer_limit`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: You have no such key
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The vault is locked or not set up
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '429':
+      description: Code `too_many_signatures`; `Retry-After` says when to try again
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
