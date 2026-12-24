@@ -16,7 +16,7 @@ import (
 func TestClientPayloadIsASnapshot(t *testing.T) {
 	cached := &clientdata.Client{ID: "c1", Name: "one", AllowedUserGroups: []string{"a"}, Tags: []string{"t"},
 		Labels: map[string]string{"k": "v"}, IPv4: []string{"192.0.2.1"}}
-	stored := &clientdata.Client{AllowedUserGroups: []string{"a", "b"}}
+	stored := &clientdata.Client{AllowedUserGroups: []string{"a", "b"}, Tags: []string{"t"}, Labels: map[string]string{"k": "v"}}
 
 	var wg sync.WaitGroup
 	wg.Add(1)

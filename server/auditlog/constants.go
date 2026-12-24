@@ -39,13 +39,15 @@ const (
 	ApplicationAuthUserMe      = "auth.user.me"
 	ApplicationAuthUserMeToken = "auth.user.me.token" //nolint:gosec
 	// ApplicationAuthUserToken: an administrator's change of a service account's API tokens.
-	ApplicationAuthUserToken    = "auth.user.token" //nolint:gosec
-	ApplicationAuthUserTotP     = "auth.user.totp"
-	ApplicationAuthUserGroup    = "auth.user.group"
-	ApplicationAuthAPISession   = "auth.api.session"
-	ApplicationAuthAPISessions  = "auth.api.sessions"
-	ApplicationClient           = "client"
-	ApplicationClientACL        = "client.acl"
+	ApplicationAuthUserToken   = "auth.user.token" //nolint:gosec
+	ApplicationAuthUserTotP    = "auth.user.totp"
+	ApplicationAuthUserGroup   = "auth.user.group"
+	ApplicationAuthAPISession  = "auth.api.session"
+	ApplicationAuthAPISessions = "auth.api.sessions"
+	ApplicationClient          = "client"
+	ApplicationClientACL       = "client.acl"
+	// ApplicationClientAttributes: the tags and labels of a client, kept by the server, were changed
+	ApplicationClientAttributes = "client.attributes"
 	ApplicationClientAuth       = "client.auth"
 	ApplicationClientCredential = "client.credential" //nolint:gosec
 	// ApplicationClientDoor: a tunnel between two devices (server/doors)

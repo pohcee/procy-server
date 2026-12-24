@@ -112,10 +112,10 @@ func (r *ClientRepository) GetPostSaveHandlerFn() (handlerFn func(cl *clientdata
 }
 
 func (r *ClientRepository) Save(ctx context.Context, cl *clientdata.Client) error {
-	return r.save(ctx, cl, false)
+	return r.save(ctx, cl, saveReported)
 }
 
-func (r *ClientRepository) save(ctx context.Context, cl *clientdata.Client, admin bool) error {
+func (r *ClientRepository) save(ctx context.Context, cl *clientdata.Client, kind saveKind) error {
 	ts := time.Now()
 
 	tid, err := tenantOf(ctx)
@@ -131,7 +131,7 @@ func (r *ClientRepository) save(ctx context.Context, cl *clientdata.Client, admi
 
 	if store != nil {
 		// the store write is not canceled with ctx (e.g. when a disconnect is saved during shutdown)
-		err := storeSave(context.WithoutCancel(ctx), store, cl, admin)
+		err := storeSave(context.WithoutCancel(ctx), store, cl, kind)
 		if errors.Is(err, ErrClientMoved) {
 			// the client is in another tenant now: gone from this one (a connection held here closes)
 			r.removeClient(tid, cl.GetID())

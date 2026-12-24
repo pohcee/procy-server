@@ -27,6 +27,11 @@ func (s *sharedStore) SaveAdminFields(ctx context.Context, c *clientdata.Client)
 	return s.memStore.Save(ctx, c)
 }
 
+func (s *sharedStore) SaveAttributes(ctx context.Context, c *clientdata.Client) error {
+	s.calls = append(s.calls, "attributes")
+	return s.memStore.Save(ctx, c)
+}
+
 func (s *sharedStore) SaveKeepingACL(ctx context.Context, c *clientdata.Client) error {
 	s.calls = append(s.calls, "keeping-acl")
 	return s.memStore.Save(ctx, c)
@@ -40,7 +45,9 @@ func TestSaveKindsOnTheNodeHoldingConnections(t *testing.T) {
 	c := New(t).ID("c1").Logger(testLog).Build()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	assert.Equal(t, []string{"keeping-acl", "full"}, store.calls, "reported changes keep the stored ACL; an admin's ACL change is written")
+	require.NoError(t, repo.SaveAttributes(ctx, c))
+	assert.Equal(t, []string{"keeping-acl", "full", "attributes"}, store.calls,
+		"reported changes keep the stored ACL, tags and labels; an admin's ACL change is written; tags and labels are written alone")
 }
 
 func TestSaveKindsOnANodeHoldingNone(t *testing.T) {
@@ -51,7 +58,8 @@ func TestSaveKindsOnANodeHoldingNone(t *testing.T) {
 	c := New(t).ID("c1").Logger(testLog).Build()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	assert.Equal(t, []string{"admin-fields", "admin-fields"}, store.calls, "it never writes the connection state or reported fields")
+	require.NoError(t, repo.SaveAttributes(ctx, c))
+	assert.Equal(t, []string{"admin-fields", "admin-fields", "attributes"}, store.calls, "it never writes the connection state or reported fields")
 }
 
 func TestSaveKindsStandalone(t *testing.T) {
@@ -63,5 +71,6 @@ func TestSaveKindsStandalone(t *testing.T) {
 	before := store.saveCount()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	assert.Equal(t, before+2, store.saveCount())
+	require.NoError(t, repo.SaveAttributes(ctx, c))
+	assert.Equal(t, before+3, store.saveCount())
 }

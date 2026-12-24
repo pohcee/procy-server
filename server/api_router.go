@@ -152,7 +152,7 @@ func (al *APIListener) initRouter() {
 	clientDetails.Handle("/scripts", al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleExecuteScript))).Methods(http.MethodPost)
 
 	clientAttributes := clientDetails.PathPrefix("/attributes").Subrouter()
-	clientAttributes.Use(al.withActiveClient)
+	clientAttributes.Use(al.withClient) // connected or not: the server keeps tags and labels
 	clientAttributes.HandleFunc("", al.handleGetClientAttributes).Methods(http.MethodGet)
 	clientAttributes.HandleFunc("", al.handleUpdateClientAttributes).Methods(http.MethodPut)
 

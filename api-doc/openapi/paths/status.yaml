@@ -193,6 +193,13 @@ get:
                         description: >-
                           A tunnel between devices takes several entry and exit devices (`entry_client_ids`,
                           `exit_client_ids` in `/doors`). Present only when true.
+                      server_attributes:
+                        type: boolean
+                        description: >-
+                          The server keeps the tags and labels of devices: a device takes what it reports only when
+                          the server sees it first, and `GET`/`PUT /clients/{client_id}/attributes` work whether the
+                          device is online or not. Present only when true; an older server edits them on an online
+                          device only.
                       library:
                         type: boolean
                         description: The script and command library

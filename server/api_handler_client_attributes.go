@@ -3,14 +3,18 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/mux"
 
 	"github.com/pohcee/procy-server/server/api"
+	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/routes"
@@ -73,6 +77,10 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, fmt.Sprintf("failed parsing attributes: %v", err))
 		return
 	}
+	if err := validateAttributes(attributes); err != nil {
+		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// held from the check until the change is saved, so two changes can't together take a device out of a group
 	// that needs approval when each alone wouldn't
@@ -101,17 +109,17 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		}
 	}
 
-	err = al.dispatcher.UpdateAttributes(ctx, client.GetID(), attributes)
-	if err != nil {
-		if _, ok := err.(*comm.ClientError); ok {
-			al.jsonErrorResponseWithTitle(w, http.StatusConflict, err.Error())
-		} else {
-			al.jsonErrorResponseWithError(w, http.StatusInternalServerError, "Failed to execute remote command.", err)
-		}
+	// the server keeps the tags and labels: saved whether the device is connected or not
+	previous := client.GetAttributes()
+	client.SetAttributes(attributes)
+	if err := al.clientService.GetRepo().SaveAttributes(ctx, client); err != nil {
+		client.SetAttributes(previous)
+		al.jsonErrorResponseWithError(w, http.StatusInternalServerError, "Failed to save the tags and labels.", err)
 		return
 	}
-
-	client.SetAttributes(attributes)
+	al.auditLog.Entry(auditlog.ApplicationClientAttributes, auditlog.ActionUpdate).WithHTTPRequest(req).WithClient(client).
+		WithID(client.GetID()).WithRequest(map[string]any{"tags": attributes.Tags, "labels": attributes.Labels,
+		"previous": map[string]any{"tags": previous.Tags, "labels": previous.Labels}}).Save()
 	if al.accessRequests != nil {
 		// an administrator's change takes the device out of the groups it no longer matches; anyone's puts it in
 		// those it now matches (accessrequests/members.go)
@@ -137,37 +145,79 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		}
 	}
 
-	err = al.clientService.GetRepo().Save(ctx, client)
-	if err != nil {
-		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload("client attributes updated, error saving changes to local db, changes will be visible after next client connection"))
-		return
-	}
+	al.sendAttributesToDevice(ctx, client, attributes)
 
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload("ok"))
 }
 
-func (al *APIListener) withActiveClient(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+// Limits of the tags and labels of a device, generous: they only keep a request from filling the record.
+const (
+	maxAttributes      = 1000
+	maxAttributeLength = 1024
+)
 
-		vars := mux.Vars(request)
-		cid := vars[routes.ParamClientID]
+// validateAttributes refuses empty tags and label keys, and tags and labels beyond the limits.
+func validateAttributes(a models.Attributes) error {
+	if len(a.Tags) > maxAttributes || len(a.Labels) > maxAttributes {
+		return fmt.Errorf("a device has at most %d tags and %d labels", maxAttributes, maxAttributes)
+	}
+	for _, t := range a.Tags {
+		if strings.TrimSpace(t) == "" {
+			return errors.New("a tag can't be empty")
+		}
+		if len(t) > maxAttributeLength {
+			return fmt.Errorf("a tag has at most %d characters", maxAttributeLength)
+		}
+	}
+	for k, v := range a.Labels {
+		if strings.TrimSpace(k) == "" {
+			return errors.New("a label's name can't be empty")
+		}
+		if len(k) > maxAttributeLength || len(v) > maxAttributeLength {
+			return fmt.Errorf("a label's name and value have at most %d characters each", maxAttributeLength)
+		}
+	}
+	return nil
+}
+
+// sendAttributesTimeout is how long a change of tags and labels waits for the device to take them.
+var sendAttributesTimeout = 5 * time.Second
+
+// sendAttributesToDevice sends tags and labels saved on the server to the device when it is connected (and not
+// paused), best effort: the device writes them to its attributes file, so that they stay close to the server's if
+// the device is ever adopted again as new. The server's values win anyway; a failure (an old or hand-installed
+// device without an attributes file, a device gone meanwhile) is logged, never reported to the user.
+func (al *APIListener) sendAttributesToDevice(ctx context.Context, client *clientdata.Client, attributes models.Attributes) {
+	if !client.IsConnected() || client.IsPaused() {
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendAttributesTimeout)
+	defer cancel()
+	if err := al.dispatcher.UpdateAttributes(sendCtx, client.GetID(), attributes); err != nil {
+		if _, ok := err.(*comm.ClientError); ok {
+			al.Infof("client %s didn't take its new tags and labels (kept on the server): %v", client.GetID(), err)
+		} else {
+			al.Errorf("sending new tags and labels to client %s (kept on the server): %v", client.GetID(), err)
+		}
+	}
+}
+
+// withClient puts the client of the route, connected or not, in the request's context; 404 when there is none.
+func (al *APIListener) withClient(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		cid := mux.Vars(request)[routes.ParamClientID]
 		if cid == "" {
 			al.jsonErrorResponseWithTitle(writer, http.StatusBadRequest, fmt.Sprintf("Missing %q route param.", routes.ParamClientID))
 			return
 		}
 
-		client, err := al.clientService.GetActiveByID(request.Context(), cid)
+		client, err := al.clientService.GetByID(request.Context(), cid)
 		if err != nil {
-			al.jsonErrorResponseWithError(writer, http.StatusInternalServerError, fmt.Sprintf("Failed to find an active client with id=%q.", cid), err)
+			al.jsonErrorResponseWithError(writer, http.StatusInternalServerError, fmt.Sprintf("Failed to find a client with id=%q.", cid), err)
 			return
 		}
 		if client == nil {
-			al.jsonErrorResponseWithTitle(writer, http.StatusNotFound, fmt.Sprintf("Active client with id=%q not found.", cid))
-			return
-		}
-
-		if client.IsPaused() {
-			al.jsonErrorResponseWithTitle(writer, http.StatusNotFound, fmt.Sprintf("failed to execute command/script for client with id %s due to client being paused (reason = %s)", client.GetID(), client.GetPausedReason()))
+			al.jsonErrorResponseWithTitle(writer, http.StatusNotFound, fmt.Sprintf("client with id %q not found", cid))
 			return
 		}
 

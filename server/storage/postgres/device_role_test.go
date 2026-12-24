@@ -473,3 +473,65 @@ func TestDeviceRoleOfPreviousReleaseStillPasses(t *testing.T) {
 			AND p.oid <> ALL (SELECT unnest($1::text[])::regprocedure::oid)`, known))
 	assert.Empty(t, extra)
 }
+
+// Tags and labels are kept by the server: client_records takes them from the clients row when it has them (also a
+// null: no tags), and a device's later reports keep the ones of its first report.
+func TestClientRecordsServerAttributes(t *testing.T) {
+	d := pgtest.New(t, "a")
+	exec(t, d.Owner, "INSERT INTO clients_auth (tenant_id, id, password) VALUES ('a', 'auth-a', $1)", fakeHash)
+	exec(t, d.Owner, `INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES
+		('a', 'edited', 'auth-a', '{"name":"stale","tags":["ci"],"labels":{"site":"lab-1"}}'),
+		('a', 'none', 'auth-a', '{"name":"stale","tags":null,"labels":null}'),
+		('a', 'acl-only', 'auth-a', '{"name":"stale","allowed_user_groups":["ops"]}')`)
+	report := func(id, key string, at time.Time, details string) {
+		assert.Equal(t, []string{"applied"}, statuses(ingest(t, d.Device, "report_client_state", map[string]any{"tenant_id": "a",
+			"key": key, "client_id": id, "client_auth_id": "auth-a", "reported_at": at, "details": details})))
+	}
+	for _, id := range []string{"edited", "none", "acl-only", "state-only"} {
+		report(id, id+"-1", t0, `{"name":"fresh","tags":["first"],"labels":{"site":"first"}}`)
+		report(id, id+"-2", t0.Add(time.Second), `{"name":"fresher","tags":["second"],"labels":{"site":"second"}}`)
+	}
+	details := map[string]string{}
+	var rows []struct {
+		ID      string `db:"id"`
+		Details string `db:"details"`
+	}
+	require.NoError(t, postgres.InTenantID(context.Background(), d.App, "a", func(tx *sqlx.Tx) error {
+		return tx.Select(&rows, "SELECT id, details FROM client_records ORDER BY id")
+	}))
+	for _, r := range rows {
+		details[r.ID] = r.Details
+	}
+	assert.JSONEq(t, `{"name":"fresher","tags":["ci"],"labels":{"site":"lab-1"},"allowed_user_groups":[]}`, details["edited"])
+	assert.JSONEq(t, `{"name":"fresher","tags":null,"labels":null,"allowed_user_groups":[]}`, details["none"])
+	assert.JSONEq(t, `{"name":"fresher","tags":["first"],"labels":{"site":"first"},"allowed_user_groups":["ops"]}`, details["acl-only"],
+		"a clients row without tags (older rows) shows the reported ones, of the first report")
+	assert.JSONEq(t, `{"name":"fresher","tags":["first"],"labels":{"site":"first"},"allowed_user_groups":[]}`, details["state-only"])
+}
+
+// Migration 2470: a clients row under a reported state takes the state's tags and labels, so that what each device
+// shows doesn't change.
+func TestServerAttributesMigrationKeepsWhatDevicesShow(t *testing.T) {
+	d := pgtest.NewEmpty(t)
+	migrateBefore(t, d, 2470)
+	exec(t, d.Owner, "INSERT INTO tenants (id) VALUES ('a')")
+	exec(t, d.Owner, "INSERT INTO clients_auth (tenant_id, id, password) VALUES ('a', 'auth-a', $1)", fakeHash)
+	exec(t, d.Owner, `INSERT INTO clients (tenant_id, id, client_auth_id, details) VALUES
+		('a', 'both', 'auth-a', '{"name":"stale","tags":["old"],"allowed_user_groups":["ops"]}'),
+		('a', 'stored', 'auth-a', '{"name":"stored","tags":["kept"]}'),
+		('a', 'broken', 'auth-a', 'not json')`)
+	exec(t, d.Owner, `INSERT INTO client_state (tenant_id, client_id, client_auth_id, details, reported_at) VALUES
+		('a', 'both', 'auth-a', '{"name":"fresh","tags":["reported"],"labels":{"site":"lab-1"}}', now()),
+		('a', 'broken', 'auth-a', '{"name":"fresh","tags":["reported"]}', now())`)
+
+	migrateBefore(t, d, 1<<62)
+
+	stored := func(id string) string {
+		var s string
+		require.NoError(t, d.Owner.Get(&s, "SELECT details FROM clients WHERE id = $1", id))
+		return s
+	}
+	assert.JSONEq(t, `{"name":"stale","tags":["reported"],"labels":{"site":"lab-1"},"allowed_user_groups":["ops"]}`, stored("both"))
+	assert.JSONEq(t, `{"name":"stored","tags":["kept"]}`, stored("stored"))
+	assert.Equal(t, "not json", stored("broken"))
+}

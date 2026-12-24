@@ -863,8 +863,12 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Timezone = req.Timezone
 	client.IPv4 = req.IPv4
 	client.IPv6 = req.IPv6
-	client.Tags = req.Tags
-	client.Labels = req.Labels
+	if existingClient == nil {
+		// tags and labels are kept by the server: a device takes what it reports only when the server sees it
+		// first; from then on they are changed on the server (PUT /clients/{id}/attributes), whatever it reports
+		client.Tags = req.Tags
+		client.Labels = req.Labels
+	}
 	client.Version = req.Version
 	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
 	client.ConnectVersion = req.ConnectVersion
