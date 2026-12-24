@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -912,8 +913,10 @@ func TestRecordedDesktopSession(t *testing.T) {
 	s.guacd.Send("rect", "0", "9", "9", "9", "9")
 	p.expectExit(ReasonRecordingFailed)
 	assert.NotContains(t, string(p.allOutput()), "4.rect,1.0,1.9,1.9,1.9,1.9;")
-	_, _, closed := rec.got()
-	assert.Equal(t, []string{ReasonRecordingFailed}, closed)
+	require.Eventually(t, func() bool { // the page hears of the end first
+		_, _, closed := rec.got()
+		return slices.Equal([]string{ReasonRecordingFailed}, closed)
+	}, 5*time.Second, time.Millisecond)
 }
 
 func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
