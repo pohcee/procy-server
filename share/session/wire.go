@@ -81,6 +81,19 @@ func (e *Refused) Error() string {
 	return e.Code + ": " + e.Message
 }
 
+// WrongKeyError is Reattach's error when the TLS peer didn't show the device key that Dial pinned. It proves nothing
+// about the device: whoever relays the attachment channel can show any key. So the stream stays as it was (held for
+// another try) and nothing was sent. It is not a *Refused, which on a Reattach only ever comes from the device, inside
+// a TLS session with the pinned key; errors.As finds it as a *WrongKeyError, and Code is CodeWrongKey.
+type WrongKeyError struct{}
+
+func (e *WrongKeyError) Error() string {
+	return "session: the peer of this attachment doesn't have the device's key (" + CodeWrongKey + ")"
+}
+
+// Code is CodeWrongKey.
+func (e *WrongKeyError) Code() string { return CodeWrongKey }
+
 // Codes of a Refused, and of Result.
 const (
 	CodeNotAllowed  = "not_allowed" // tunnel_allowed refuses the target

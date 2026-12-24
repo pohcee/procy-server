@@ -68,6 +68,20 @@ func TestResumeBasic(t *testing.T) {
 	waitGoroutines(t, before+2)
 }
 
+// settled: the device's Holder holds no stream and no memory, and its end markers are gone once the hold time
+// passed.
+func settled(t testing.TB, w *world) {
+	t.Helper()
+	h := w.dev.holder
+	waitFor(t, func() bool { k, m := h.Used(); return k == 0 && m == 0 })
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.purgeAtLocked(time.Now().Add(h.o.Hold + time.Second))
+	if len(h.ends) != 0 || len(h.endFIFO) != 0 {
+		t.Fatalf("%d end markers outlive the hold time", len(h.ends))
+	}
+}
+
 func waitFor(t testing.TB, f func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -120,7 +134,7 @@ func TestRandomCuts(t *testing.T) {
 			if g2.n != n || g2.sum != want1 {
 				t.Fatalf("run %d: target got %d bytes, wrong=%v", run, g2.n, g2.sum != want1)
 			}
-			waitFor(t, func() bool { k, _ := w.dev.holder.Used(); return k == 0 })
+			settled(t, w)
 			w.dev.mu.Lock()
 			attaches += w.dev.attaches
 			w.dev.mu.Unlock()
@@ -160,6 +174,7 @@ func TestHalfCloseCuts(t *testing.T) {
 		if s.Err() != nil {
 			t.Fatal(s.Err())
 		}
+		settled(t, w)
 		w.close()
 	}
 }
@@ -186,6 +201,7 @@ func TestEndMarker(t *testing.T) {
 			t.Fatalf("ended with %v", s.Err())
 		}
 		viaMarker += w.dev.refusedCount(CodeResumeClosed)
+		settled(t, w)
 		w.close()
 	}
 	t.Logf("%d clean ends after a cut at the end, %d of them confirmed by the end marker", runs, viaMarker)
@@ -209,7 +225,7 @@ func TestDeliberateClose(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the target wasn't closed")
 	}
-	waitFor(t, func() bool { k, _ := w.dev.holder.Used(); return k == 0 })
+	settled(t, w)
 	t.Logf("the device closed the target %v after the person's Close", time.Since(start).Round(time.Microsecond))
 }
 
@@ -228,6 +244,7 @@ func TestTargetAbort(t *testing.T) {
 	if s.Err() != ErrAborted {
 		t.Fatalf("person: %v, want ErrAborted", s.Err())
 	}
+	settled(t, w)
 }
 
 func firstHeldID(t testing.TB, h *Holder) string {
@@ -315,5 +332,11 @@ func TestRacingAttachments(t *testing.T) {
 	if g1.n != n || g1.sum != seededSum(2, n) || g2.n != n || g2.sum != seededSum(1, n) {
 		t.Fatalf("person got %d, target got %d", g1.n, g2.n)
 	}
+	_ = s.Close()
+	waitDone(t, s, 10*time.Second)
+	if s.Err() != nil {
+		t.Fatal(s.Err())
+	}
+	settled(t, w)
 	t.Logf("%d attachments, %d cuts, %d stale attempts refused", s.Stats().Attachments, w.relay.Cuts(), stale)
 }

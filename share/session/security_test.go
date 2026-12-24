@@ -292,6 +292,16 @@ func TestReattachEOFBeforeAnswer(t *testing.T) {
 		if err == nil || errors.As(err, &r) {
 			t.Fatalf("%s: %v", when, err)
 		}
+		if when == "before TLS" { // the running attachment goes on until TLS with the device is up
+			select {
+			case <-s.Done():
+				t.Fatalf("%s: the stream ended: %v", when, s.Err())
+			case <-s.Detached():
+				t.Fatalf("%s: the running attachment was ended", when)
+			case <-time.After(50 * time.Millisecond):
+			}
+			continue
+		}
 		select {
 		case <-s.Done():
 			t.Fatalf("%s: the stream ended: %v", when, s.Err())
@@ -432,11 +442,21 @@ func TestReattachWrongDeviceKey(t *testing.T) {
 	o := w.person.dialOptions(true)
 	o.PeerKey = rigKey(t).Fingerprint()
 	err = s.Reattach(context.Background(), hide{raw}, o)
-	if !errors.As(err, &r) || r.Code != CodeWrongKey {
+	var wk *WrongKeyError
+	if !errors.As(err, &wk) || wk.Code() != CodeWrongKey || errors.As(err, &r) {
 		t.Fatalf("wrong key: %v", err)
 	}
-	waitDone(t, s, 5*time.Second)
-	if !errors.As(s.Err(), &r) || r.Code != CodeWrongKey {
-		t.Fatalf("Err %v", s.Err())
+	select {
+	case <-s.Done():
+		t.Fatalf("ended by a wrong key: %v", s.Err())
+	case <-time.After(100 * time.Millisecond):
 	}
+	// the right key still attaches, and the stream goes on
+	if err := w.person.reattachNow(context.Background(), s, connID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(io.Discard, s, 64<<10); err != nil {
+		t.Fatal(err)
+	}
+	s.Abort()
 }

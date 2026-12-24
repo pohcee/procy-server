@@ -204,9 +204,17 @@ func Accept(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions) (inner
 	if s == nil {
 		return conn, up, nil
 	}
+	s.attachMu.Lock()
 	s.mu.Lock()
+	if s.epoch > 1 || s.att != nil { // the person reattached already (this answer took long): the newer one carries it
+		s.mu.Unlock()
+		s.attachMu.Unlock()
+		_ = conn.Close()
+		return s, up, nil
+	}
 	err = s.attachLocked(conn, 0)
 	s.mu.Unlock()
+	s.attachMu.Unlock()
 	if err != nil {
 		return fail(err)
 	}

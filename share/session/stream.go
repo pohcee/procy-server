@@ -53,6 +53,11 @@ var abortWait = 5 * time.Second
 // Stream is one end of a resumable connection. It implements Conn: Read, Write, CloseWrite, and Close, which ends
 // the stream gracefully when the application has ended both directions and sends ABORT otherwise. Read and Write
 // block while the stream is detached.
+//
+// On the person's side nothing ends a detached stream by itself: the device holds it, but the person's end has no
+// timer. Whoever Dials with Resume needs a keeper that watches Detached, calls Reattach, and calls Abort in the end
+// (when it gives up, or the application is gone); without one, a detached stream keeps its memory and blocks Read
+// and Write for ever. The device's streams end by themselves when the hold expires.
 type Stream struct {
 	mu   sync.Mutex
 	cond *sync.Cond
@@ -104,7 +109,8 @@ type Stream struct {
 	ended    bool
 	err      error
 	done     chan struct{}
-	onEnd    func(s *Stream) // called once, without s.mu, when the stream ended
+	onEnd    func(s *Stream) // called once, without s.mu, when the stream ended; set before the first attachment
+	endOnce  sync.Once
 	released bool
 
 	st StreamStats
@@ -427,9 +433,6 @@ func (s *Stream) checkDoneLocked() {
 	if !s.ended && s.cleanLocked() && (!s.person || s.peerEnded) {
 		s.ended = true
 		s.endLocked()
-		if s.att == nil {
-			go s.runOnEnd()
-		}
 	}
 }
 
@@ -446,20 +449,19 @@ func (s *Stream) endLocked() {
 	}
 	close(s.done)
 	s.cond.Broadcast()
+	if s.onEnd != nil {
+		go s.runOnEnd() // every end runs onEnd, whichever path it took; callers may run it sooner
+	}
 }
 
-// runOnEnd calls onEnd once, after the stream ended.
+// runOnEnd calls onEnd once, after the stream ended; a second caller waits until it returned, so that whoever
+// runs it knows that it has run (the device's END goes out after its end marker).
 func (s *Stream) runOnEnd() {
 	s.mu.Lock()
-	f := s.onEnd
-	if !s.ended {
-		f = nil
-	} else {
-		s.onEnd = nil
-	}
+	ended := s.ended
 	s.mu.Unlock()
-	if f != nil {
-		f(s)
+	if ended && s.onEnd != nil {
+		s.endOnce.Do(func() { s.onEnd(s) })
 	}
 }
 
@@ -605,6 +607,7 @@ func (s *Stream) writer(a *attachment) {
 			s.mu.Lock()
 			s.detachLocked(a, true)
 			s.mu.Unlock()
+			s.runOnEnd() // a no-op unless the stream ended (a clean end whose last write failed)
 			return
 		}
 	}
