@@ -462,7 +462,7 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 	if err := c.PublicPorts.validate(); err != nil {
 		return err
 	}
-	if err := c.Recordings.validate(); err != nil {
+	if err := c.parseAndValidateRecordings(); err != nil {
 		return err
 	}
 	if err := c.validateDoors(mLog); err != nil {

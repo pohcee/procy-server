@@ -1,6 +1,22 @@
 package chconfig
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"github.com/pohcee/procy-server/server/recordings/blobstore"
+)
+
+// Stores of desktop recordings ([recordings] desktop_store).
+const (
+	DesktopStoreDirectory = "directory"
+	DesktopStoreGCS       = "gcs"
+	DesktopStoreNone      = "none"
+)
+
+// DefaultDesktopDirectory is where a standalone server keeps desktop recordings, under its data directory.
+const DefaultDesktopDirectory = "desktop-recordings"
 
 // RecordingsConfig is the [recordings] section: the recording of terminal sessions in the browser, which each
 // organization turns on for itself. Zero values mean the defaults of the recordings package.
@@ -20,6 +36,78 @@ type RecordingsConfig struct {
 	DefaultRetentionDays int `mapstructure:"default_retention_days"`
 	// MinRetentionDays is the shortest retention an organization may choose (default 1): what a regulation asks to keep.
 	MinRetentionDays int `mapstructure:"min_retention_days"`
+
+	// DesktopStore is where the pictures of desktop recordings are kept: DesktopStoreDirectory, DesktopStoreGCS or
+	// DesktopStoreNone. Empty: a directory under the data directory on a standalone server, none on Postgres (a
+	// cluster). Validation sets the resolved value.
+	DesktopStore string `mapstructure:"desktop_store"`
+	// DesktopDirectory is the directory of DesktopStoreDirectory, an absolute path. On Postgres every node must use
+	// the same shared directory, so it must be set; standalone, it defaults to DefaultDesktopDirectory in the data
+	// directory.
+	DesktopDirectory string `mapstructure:"desktop_directory"`
+	// DesktopBucket is the Cloud Storage bucket of DesktopStoreGCS.
+	DesktopBucket string `mapstructure:"desktop_bucket"`
+	// DesktopStoreDefault: DesktopStore was not set, and is the default.
+	DesktopStoreDefault bool `mapstructure:"-"`
+}
+
+// parseAndValidateRecordings checks [recordings] and resolves the desktop store.
+func (c *Config) parseAndValidateRecordings() error {
+	if err := c.Recordings.validate(); err != nil {
+		return err
+	}
+	return c.Recordings.resolveDesktopStore(c.Server.DataDir, c.Storage.IsPostgres())
+}
+
+// resolveDesktopStore checks the desktop store's settings and fills in the defaults.
+func (r *RecordingsConfig) resolveDesktopStore(dataDir string, postgres bool) error {
+	if r.DesktopStore == "" {
+		r.DesktopStoreDefault = true
+		r.DesktopStore = DesktopStoreNone
+		if !postgres && r.DesktopDirectory == "" && r.DesktopBucket == "" && dataDir != "" {
+			r.DesktopStore = DesktopStoreDirectory
+		}
+		if r.DesktopDirectory != "" || r.DesktopBucket != "" {
+			return errors.New(`[recordings] desktop_directory or desktop_bucket is set without desktop_store: set desktop_store = "directory" or "gcs"`)
+		}
+	}
+	switch r.DesktopStore {
+	case DesktopStoreNone:
+		if r.DesktopDirectory != "" || r.DesktopBucket != "" {
+			return errors.New(`[recordings] desktop_store is "none": remove desktop_directory and desktop_bucket`)
+		}
+	case DesktopStoreDirectory:
+		if r.DesktopBucket != "" {
+			return errors.New(`[recordings] desktop_bucket is set, but desktop_store is "directory"`)
+		}
+		if r.DesktopDirectory == "" {
+			if postgres {
+				return errors.New(`[recordings] desktop_store = "directory" needs desktop_directory with [storage] backend = "postgres": a directory that every node shares`)
+			}
+			abs, err := filepath.Abs(filepath.Join(dataDir, DefaultDesktopDirectory))
+			if err != nil {
+				return fmt.Errorf("[recordings] desktop_directory: %w", err)
+			}
+			r.DesktopDirectory = abs
+		}
+		if !filepath.IsAbs(r.DesktopDirectory) {
+			return fmt.Errorf("[recordings] desktop_directory %q must be an absolute path", r.DesktopDirectory)
+		}
+		r.DesktopDirectory = filepath.Clean(r.DesktopDirectory)
+	case DesktopStoreGCS:
+		if r.DesktopDirectory != "" {
+			return errors.New(`[recordings] desktop_directory is set, but desktop_store is "gcs"`)
+		}
+		if r.DesktopBucket == "" {
+			return errors.New(`[recordings] desktop_store = "gcs" needs desktop_bucket`)
+		}
+		if err := blobstore.ValidBucket(r.DesktopBucket); err != nil {
+			return fmt.Errorf("[recordings] desktop_bucket: %w", err)
+		}
+	default:
+		return fmt.Errorf(`[recordings] unknown desktop_store %q: "directory", "gcs" or "none"`, r.DesktopStore)
+	}
+	return nil
 }
 
 func (r *RecordingsConfig) validate() error {
