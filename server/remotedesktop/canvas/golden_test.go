@@ -80,7 +80,7 @@ func compare(t *testing.T, dir, name string, got *image.RGBA, tol tolerance) {
 	t.Helper()
 	tol.max, tol.mean = max(tol.max, 2), max(tol.mean, 0.25)
 	if out := os.Getenv("PROCY_TEST_GOLDEN_OUT"); out != "" && got != nil {
-		f, err := os.Create(filepath.Join(out, name+".png"))
+		f, err := os.Create(filepath.Join(out, name+".png")) //nolint:gosec // G703: a directory the tester chose
 		require.NoError(t, err)
 		require.NoError(t, png.Encode(f, got))
 		require.NoError(t, f.Close())

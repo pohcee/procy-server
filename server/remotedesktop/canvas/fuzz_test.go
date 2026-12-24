@@ -74,7 +74,7 @@ func FuzzDecoder(f *testing.F) {
 	rec = AppendEvent(rec, Event{Kind: KindPointer, At: time.Second, Image: pngOf(translucent(4, 4))})
 	rec = AppendEvent(rec, Event{Kind: KindPlace, At: 2 * time.Second, X: 3, Y: 4})
 	f.Add(rec)
-	f.Fuzz(func(t *testing.T, b []byte) {
+	f.Fuzz(func(_ *testing.T, b []byte) {
 		d, err := NewDecoder(bytes.NewReader(b))
 		if err != nil {
 			return

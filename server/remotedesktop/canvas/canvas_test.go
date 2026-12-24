@@ -81,7 +81,7 @@ func pngHeader(w, h uint32) []byte {
 	ihdr := binary.BigEndian.AppendUint32(nil, w)
 	ihdr = binary.BigEndian.AppendUint32(ihdr, h)
 	ihdr = append(ihdr, 8, 6, 0, 0, 0)
-	b = binary.BigEndian.AppendUint32(b, uint32(len(ihdr)))
+	b = binary.BigEndian.AppendUint32(b, 13) // the length of IHDR
 	chunk := append([]byte("IHDR"), ihdr...)
 	b = append(b, chunk...)
 	return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(chunk))

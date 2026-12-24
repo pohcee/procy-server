@@ -126,8 +126,8 @@ func (f *Follower) put(kind byte, p []byte) error {
 	}
 	at := f.now().Sub(f.start)
 	f.queue = append(f.queue, kind)
-	f.queue = binary.LittleEndian.AppendUint64(f.queue, uint64(at))
-	f.queue = binary.LittleEndian.AppendUint32(f.queue, uint32(len(p)))
+	f.queue = binary.LittleEndian.AppendUint64(f.queue, uint64(at))     //nolint:gosec // G115: not negative
+	f.queue = binary.LittleEndian.AppendUint32(f.queue, uint32(len(p))) //nolint:gosec // G115: instructions are small
 	f.queue = append(f.queue, p...)
 	f.queued += len(p) + recordHead
 	if f.queued > f.maxQueued {
@@ -270,7 +270,7 @@ func (f *Follower) loop(fr *frames) {
 func (f *Follower) apply(fr *frames, batch []byte) error {
 	for len(batch) > 0 {
 		kind := batch[0]
-		at := time.Duration(binary.LittleEndian.Uint64(batch[1:]))
+		at := time.Duration(binary.LittleEndian.Uint64(batch[1:])) //nolint:gosec // G115: written by put
 		n := int(binary.LittleEndian.Uint32(batch[9:]))
 		data := batch[recordHead : recordHead+n]
 		batch = batch[recordHead+n:]

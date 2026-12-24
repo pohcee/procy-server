@@ -138,9 +138,7 @@ func (c *Canvas) Apply(p []byte) error {
 func (c *Canvas) Synced() bool { return c.synced && len(c.pending) == 0 }
 
 // Memory is what the canvas holds now, in bytes.
-func (c *Canvas) Memory() int64 {
-	return c.used + c.pointer.l.bytes()
-}
+func (c *Canvas) Memory() int64 { return c.used }
 
 // Size is the size of the screen.
 func (c *Canvas) Size() (width, height int) { return c.root.w, c.root.h }
@@ -317,7 +315,7 @@ func (c *Canvas) take(n int64) error {
 	return nil
 }
 
-// PeakMemory is the most that the canvas has held, in bytes, besides the pointer.
+// PeakMemory is the most that the canvas has held, in bytes.
 func (c *Canvas) PeakMemory() int64 { return c.peak }
 
 // roundCanvas is the size of the browser's canvas for a layer: a multiple of 64.
@@ -404,8 +402,10 @@ func (c *Canvas) rect(args [][]byte) error {
 		if len(l.path) >= c.lim.MaxPath {
 			return fmt.Errorf("%w: a path of too many rectangles", ErrLimit)
 		}
-		dir := 1              // a rectangle of a negative width or height goes the other way round: where it overlaps one that
-		if w < 0 != (h < 0) { // doesn't, nothing is filled
+		// A rectangle of a negative width or height goes the other way round: where it overlaps one that doesn't,
+		// nothing is filled.
+		dir := int16(1)
+		if w < 0 != (h < 0) {
 			dir = -1
 		}
 		l.path = append(l.path, pathRect{image.Rect(x, y, x+w, y+h), dir})
@@ -466,23 +466,13 @@ func (c *Canvas) cursor(args [][]byte) error {
 		p.hotX, p.hotY = hotX, hotY
 		p.shape++
 		// The pointer is a layer of the browser's that is resized, and replaced where the source has something.
-		if err := c.resizePointer(sw, sh); err != nil {
+		if err := c.resize(p.l, sw, sh); err != nil {
 			return err
 		}
 		return c.copyRect(src, sx, sy, sw, sh, p.l, 0, 0, maskCopy)
 	}})
 }
 
-// resizePointer resizes the pointer's layer, which counts apart from the others.
-func (c *Canvas) resizePointer(w, h int) error {
-	l := c.pointer.l
-	before := l.bytes()
-	used := c.used
-	c.used -= before
-	err := c.resize(l, w, h)
-	c.used = used - before + l.bytes()
-	return err
-}
 
 func (c *Canvas) mouse(args [][]byte) error {
 	var x, y int
@@ -630,7 +620,7 @@ type layer struct {
 // pathRect is a rectangle of a path, and the direction it goes round in.
 type pathRect struct {
 	r   image.Rectangle
-	dir int
+	dir int16
 }
 
 func (l *layer) bytes() int64 { return int64(l.cw) * int64(l.ch) * 4 }

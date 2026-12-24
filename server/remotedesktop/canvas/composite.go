@@ -49,7 +49,7 @@ func premultiply(r, g, b, a uint8) [4]uint8 {
 // div255 is x/255, rounded, for x up to 255*255.
 func div255(x int) uint8 {
 	x += 128
-	return uint8((x + x>>8) >> 8)
+	return uint8((x + x>>8) >> 8) //nolint:gosec // G115: at most 255
 }
 
 // blend composes a source pixel with a destination pixel.
@@ -79,12 +79,12 @@ func blend(mask int, s, d []uint8) {
 		fs, fd = 255, 255-sa
 	case maskLighter:
 		for i := range 4 {
-			d[i] = uint8(min(255, int(s[i])+int(d[i])))
+			d[i] = uint8(min(255, int(s[i])+int(d[i]))) //nolint:gosec // G115: at most 255
 		}
 		return
 	}
 	for i := range 4 {
-		d[i] = uint8(min(255, int(div255(int(s[i])*fs))+int(div255(int(d[i])*fd))))
+		d[i] = uint8(min(255, int(div255(int(s[i])*fs))+int(div255(int(d[i])*fd)))) //nolint:gosec // G115: at most 255
 	}
 }
 
@@ -141,7 +141,7 @@ func fill(dst *image.RGBA, path []pathRect, col [4]uint8, mask int) image.Rectan
 			for y := r.Min.Y; y < r.Max.Y; y++ {
 				row := winding[(y-bounds.Min.Y)*bounds.Dx():]
 				for x := r.Min.X; x < r.Max.X; x++ {
-					row[x-bounds.Min.X] += int16(p.dir)
+					row[x-bounds.Min.X] += p.dir
 				}
 			}
 		}

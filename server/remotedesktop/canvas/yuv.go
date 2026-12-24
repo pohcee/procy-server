@@ -11,7 +11,7 @@ func webpClip(v int) uint8 {
 	const fix2, mask2 = 6, (256 << 6) - 1
 	switch {
 	case v&^mask2 == 0:
-		return uint8(v >> fix2)
+		return uint8(v >> fix2) //nolint:gosec // G115: within 0 and 255 here
 	case v < 0:
 		return 0
 	}

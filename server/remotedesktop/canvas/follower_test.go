@@ -165,8 +165,8 @@ func TestOutputWaitsWhenTheQueueIsFull(t *testing.T) {
 		done <- err
 	}()
 	select {
-	case <-done:
-		t.Fatal("the queue holds no more than 1000 bytes")
+	case err := <-done:
+		t.Fatal(err, "the queue holds no more than 1000 bytes")
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)

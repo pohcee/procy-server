@@ -56,7 +56,7 @@ func TestMemoryOfAHostileDesktop(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	assert.LessOrEqual(t, c.PeakMemory(), lim.MaxMemory)
-	assert.Less(t, int64(after.HeapAlloc)-int64(before.HeapAlloc), lim.MaxMemory+(8<<20))
+	assert.Less(t, after.HeapAlloc, before.HeapAlloc+(64<<20)+(8<<20)) // MaxMemory and some
 	runtime.KeepAlive(c)
 
 	// Images that are received and never end.

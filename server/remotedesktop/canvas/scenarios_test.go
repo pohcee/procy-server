@@ -93,12 +93,14 @@ func jpegOf(img image.Image, quality int) []byte {
 	return b.Bytes()
 }
 
+func b8(v int) uint8 { return clampByte(v) }
+
 // translucent has every alpha, from transparent to opaque, and colors.
 func translucent(w, h int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
 		for x := range w {
-			img.SetNRGBA(x, y, color.NRGBA{uint8(x * 255 / w), uint8(y * 255 / h), uint8(255 - x*255/w), uint8((x + y) * 255 / (w + h - 2))})
+			img.SetNRGBA(x, y, color.NRGBA{b8(x * 255 / w), b8(y * 255 / h), b8(255 - x*255/w), b8((x + y) * 255 / (w + h - 2))})
 		}
 	}
 	return img
@@ -109,7 +111,7 @@ func opaque(w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
 		for x := range w {
-			c := color.RGBA{uint8(x * 255 / w), uint8(255 - y*255/h), uint8((x * y) % 256), 255}
+			c := color.RGBA{b8(x * 255 / w), b8(255 - y*255/h), b8((x * y) % 256), 255}
 			if (x/8+y/8)%2 == 0 {
 				c.B = 255 - c.B
 			}
