@@ -143,8 +143,9 @@ func (h *Holder) forget(connectionID string, s *Stream) {
 	h.endFIFO = append(h.endFIFO, connectionID)
 }
 
-func (h *Holder) purgeLocked() {
-	now := time.Now()
+func (h *Holder) purgeLocked() { h.purgeAtLocked(time.Now()) }
+
+func (h *Holder) purgeAtLocked(now time.Time) {
 	for len(h.endFIFO) > 0 {
 		m, ok := h.ends[h.endFIFO[0]]
 		if ok && now.Before(m.until) {
@@ -186,7 +187,7 @@ func (h *Holder) Held() []HeldStream {
 	var out []HeldStream
 	for id, hs := range h.streams {
 		hs.s.mu.Lock()
-		if hs.s.att == nil && !hs.s.ended {
+		if hs.s.att == nil && !hs.s.ended && hs.s.st.Attachments > 0 && !hs.s.dropped.IsZero() { // not before the first
 			out = append(out, HeldStream{ConnectionID: id, Person: hs.person, PersonKey: hs.personKey, Target: hs.target,
 				Since: hs.s.dropped.UTC()})
 		}
@@ -409,10 +410,17 @@ func clientHandshake(ctx context.Context, raw io.ReadWriteCloser, o DialOptions,
 }
 
 // Reattach is the person's side of a new attachment over raw: TLS as Dial (o.Key, o.PeerKey, o.ALPN), the resume
-// hello, the answer. A *Refused is the device's answer and means the stream has ended (Done is closed; with
-// CodeResumeClosed it ended cleanly if both directions were done); any other error leaves it detached for another
-// try. The current attachment, if any, is ended first. raw is closed if Reattach fails. The setup is bounded by ctx
-// and 30 s.
+// hello, the answer. raw is closed if Reattach fails. The setup is bounded by ctx and 30 s.
+//
+// A *Refused is the device's answer (from inside TLS with the pinned key) and means the stream has ended: Done is
+// closed, and with CodeResumeClosed it ended cleanly if both directions were done. A *WrongKeyError means the peer
+// didn't show the pinned key; that proves nothing about the device, so the stream is left as it was and nothing was
+// sent. Any other error leaves the stream detached for another try. If the stream ends (Abort, Close) while Reattach
+// waits for the answer, Reattach returns the stream's error and sends ABORT on the new attachment.
+//
+// A current attachment keeps carrying the stream until TLS with the device is up; it is ended just before the
+// hello, because the hello says how much was received and DATA has no offset: nothing may arrive on the old
+// attachment after that.
 func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) error {
 	peer, err := ParseFingerprint(o.PeerKey)
 	if err != nil {
@@ -425,16 +433,10 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 	}
 	s.attachMu.Lock()
 	defer s.attachMu.Unlock()
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
+	if err := s.endedErr(); err != nil {
 		_ = raw.Close()
-		return errEnded
+		return err
 	}
-	s.detachLocked(s.att, true)
-	s.epoch++
-	epoch, recv := s.epoch, s.recv
-	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, attachTimeout)
 	defer cancel()
@@ -444,12 +446,23 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 	if err != nil {
 		_ = raw.Close()
 		var r *Refused
-		if errors.As(err, &r) { // a proven wrong device key: no attachment will ever be right
-			s.endRefused(r)
-			return r
+		if errors.As(err, &r) && r.Code == CodeWrongKey {
+			return &WrongKeyError{} // whoever relays the channel can show any key: try again elsewhere
 		}
 		return fmt.Errorf("session: attaching: %v", err) // the path broke: try again
 	}
+
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		_ = raw.Close()
+		return s.endedErr()
+	}
+	s.detachLocked(s.att, true)
+	s.epoch++
+	epoch, recv := s.epoch, s.recv
+	s.mu.Unlock()
+
 	if err := writeMessage(tc, Hello{Target: s.target, Resume: &ResumeHello{ID: s.id, Epoch: epoch, Received: recv}}); err != nil {
 		return setupFailed(ctx, raw, err)
 	}
@@ -473,17 +486,48 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 		return setupFailed(ctx, raw, ctx.Err())
 	}
 	s.mu.Lock()
+	if s.ended { // ended while the device answered: it has taken this attachment, so tell it there
+		s.mu.Unlock()
+		abortOn(tc, raw)
+		return s.endedErr()
+	}
 	err = s.attachLocked(&tlsConn{Conn: tc, raw: raw}, a.Resume.Received)
-	if err != nil && !s.ended {
+	if err != nil {
 		s.failLocked(err, false)
 	}
 	s.mu.Unlock()
 	if err != nil {
-		_ = raw.Close()
+		abortOn(tc, raw)
 		s.runOnEnd()
 		return &Refused{Code: CodeResumeBad, Message: err.Error()}
 	}
 	return nil
+}
+
+// endedErr is the stream's error once it ended, else nil.
+func (s *Stream) endedErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !s.ended:
+		return nil
+	case s.err != nil:
+		return s.err
+	}
+	return errEnded
+}
+
+// abortOn sends ABORT on an attachment that the stream didn't take, then reads until the peer closes (at most
+// abortWait), so that closing doesn't reset the transport and lose the ABORT.
+func abortOn(c io.ReadWriter, raw io.Closer) {
+	go func() {
+		t := time.AfterFunc(abortWait, func() { _ = raw.Close() })
+		defer t.Stop()
+		if _, err := c.Write([]byte{frameAbort}); err == nil {
+			_, _ = io.Copy(io.Discard, c)
+		}
+		_ = raw.Close()
+	}()
 }
 
 // endRefused ends the stream after the device refused an attachment. resume_closed is a clean end when both

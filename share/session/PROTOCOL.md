@@ -514,12 +514,27 @@ A refused attempt, or one that is never finished, leaves the stream exactly as i
 on; a detached stream's hold time goes on counting from the drop.
 
 Codes in the answer: `resume_unknown` (no such stream for this key, target and id: it ended, expired, or the device
-restarted), `resume_closed` (it ended cleanly, 10.5), `resume_stale`, `resume_bad`, and those of section 4. On the
-person's side every refusal in the device's answer ends the stream, and so does a proven wrong device key in the
-handshake (`*Refused` `wrong_key`); a failure before the answer (network, TLS, an
-EOF, an answer that can't be read) leaves it detached for another attempt. If the device took an attachment whose
-answer never arrived, the next attempt has a higher epoch and displaces it. The setup of an attachment is bounded by 30 s on both sides, besides the caller's
-context.
+restarted), `resume_closed` (it ended cleanly, 10.5), `resume_stale`, `resume_bad`, and those of section 4.
+
+On the person's side:
+
+- Every refusal in the device's answer ends the stream. An answer comes only from inside a TLS session with the
+  pinned device key, so it is the device's (`*Refused`).
+- A wrong device key in the TLS handshake proves nothing about the device: whoever relays the channel can show any
+  key. The stream is left as it was, nothing is sent, and `Reattach` returns a `*WrongKeyError` (code `wrong_key`,
+  not a `*Refused`). The caller may try again, through another path or later. (A first `Dial` with a wrong key
+  fails as before: there is no stream yet.)
+- A failure before the answer (network, TLS, an EOF, an answer that can't be read) leaves the stream detached for
+  another attempt. If the device took an attachment whose answer never arrived, the next attempt has a higher epoch
+  and displaces it.
+- The running attachment, if any, carries the stream until TLS with the device is up. It ends just before the
+  hello, because the hello's `received` must be final: DATA carries no offset.
+- If the stream ends on the person's side while the answer is awaited, the device may already have taken the
+  attachment: the person sends ABORT on it.
+
+The setup of an attachment is bounded by 30 s on both sides, besides the caller's context. Nothing on the person's
+side ends a detached stream by itself: the program that keeps it (the procy client) reattaches, and calls `Abort`
+when it gives up.
 
 ### 10.5 Ends
 
