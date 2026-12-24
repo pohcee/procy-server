@@ -60,6 +60,7 @@ func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capab
 	c := al.statusCapabilities()
 	c.RemoteDesktop = al.guacd != nil && al.guacd.Available(req.Context())
 	c.SSHKeys = c.SSHKeys && !al.inSystemTenant(req.Context())
+	c.SSHKeySigning = c.SSHKeySigning && c.SSHKeys
 	c.SessionRecording = c.SessionRecording && !al.inSystemTenant(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
 	c.OperatorMembers = c.Operator
@@ -85,6 +86,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.Credentials = al.credentials != nil
 	c.BrowserTerminal = al.remoteSessions != nil
 	c.SSHKeys = al.sshKeys != nil
+	c.SSHKeySigning = c.SSHKeys
 	c.SessionFiles = al.remoteSessions != nil
 	c.Drives = al.remoteSessions != nil && !al.config.Drives.Disabled
 	// also where this server doesn't record, or can't: the settings say so (server_records, problem), an administrator

@@ -483,6 +483,10 @@ func Prepare(ctx context.Context, username string, in Input) (*Prepared, error) 
 	}, username)
 	p.key.PublicKey += " " + comment + " (Procy)"
 	p.key.Name, p.key.Login, p.key.Default = in.Name, in.Login, in.Default
+	p.key.CLI = in.Generate // an imported key may be in use elsewhere: opt in
+	if in.CLI != nil {
+		p.key.CLI = *in.CLI
+	}
 	return p, nil
 }
 
@@ -659,12 +663,22 @@ func (s *Service) Get(ctx context.Context, username string, id int64) (*Key, err
 	return &r.Key, nil
 }
 
-// Update changes the name and login of a key, and makes it the default if c says so.
+// Update changes the name, login and CLI of a key, and makes it the default if c says so.
 func (s *Service) Update(ctx context.Context, username string, id int64, c Change) (*Key, error) {
 	if err := cleanNames(&c.Name, &c.Login); err != nil {
 		return nil, err
 	}
-	ok, err := s.store.Update(ctx, username, &Key{ID: id, Name: c.Name, Login: c.Login, Default: c.Default, UpdatedAt: s.now()})
+	var cli bool
+	if c.CLI != nil {
+		cli = *c.CLI
+	} else {
+		k, err := s.Get(ctx, username, id)
+		if err != nil {
+			return nil, err
+		}
+		cli = k.CLI
+	}
+	ok, err := s.store.Update(ctx, username, &Key{ID: id, Name: c.Name, Login: c.Login, Default: c.Default, CLI: cli, UpdatedAt: s.now()})
 	if err != nil {
 		return nil, err
 	}
