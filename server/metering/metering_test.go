@@ -343,3 +343,89 @@ func TestTunnelBytesStoredSnapshot(t *testing.T) {
 	assert.EqualValues(t, 3, d)
 	require.NoError(t, json.Unmarshal([]byte(`{"bytes":"garbage"}`), &v))
 }
+
+// A stream's bytes toward the user count as tunnel bytes, as before, and also as stream bytes (without a client).
+func TestStreamBytesAreMarked(t *testing.T) {
+	w := &memWriter{}
+	m := New(Options{Node: "n1", Writer: w})
+	s := m.Stream("a", "c1")
+	s.ToUser(700)
+	s.ToDevice(30)
+	tn := m.Tunnel("a", "c1")
+	tn.ToUser(100)
+	s.Close()
+	tn.Close()
+	require.NoError(t, m.Close())
+	got := w.sums()["a"]
+	assert.EqualValues(t, 800, got[TunnelBytesToUser])
+	assert.EqualValues(t, 30, got[TunnelBytesToDevice])
+	assert.EqualValues(t, 700, got[StreamBytesToUser])
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			if d.Metric == StreamBytesToUser {
+				assert.Empty(t, d.Client)
+			}
+		}
+	}
+	var nilMeter *Meter
+	assert.Nil(t, nilMeter.Stream("a", "c1"))
+}
+
+// Spans count whole seconds in the hour of each sample, the rest when they end; nothing is written per second.
+func TestSpansCountSecondsPerHour(t *testing.T) {
+	ck := &clock{t: time.Date(2026, 11, 24, 10, 59, 0, 0, time.UTC)}
+	w := &memWriter{}
+	m := New(Options{Node: "n1", Writer: w, Now: ck.now})
+	desk := m.Desktop("a")
+	term := m.Recording("a", "ssh")
+	rec := m.Recording("b", RecordingKindDesktop)
+	ck.add(30 * time.Second)
+	m.Sample(context.Background())
+	ck.add(45 * time.Second) // 11:00:15
+	m.Sample(context.Background())
+	ck.add(2500 * time.Millisecond)
+	term.End()
+	term.End() // twice changes nothing
+	ck.add(time.Minute)
+	m.Sample(context.Background())
+	m.mu.Lock()
+	assert.Len(t, m.spans, 2, "an ended span is forgotten")
+	m.mu.Unlock()
+	desk.End()
+	rec.End()
+	ck.add(time.Hour) // after the end: not counted
+	m.Sample(context.Background())
+	require.NoError(t, m.Flush(context.Background()))
+
+	h10, h11 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC), time.Date(2026, 11, 24, 11, 0, 0, 0, time.UTC)
+	byHour := map[Metric]map[time.Time]int64{}
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			if byHour[d.Metric] == nil {
+				byHour[d.Metric] = map[time.Time]int64{}
+			}
+			byHour[d.Metric][d.Hour] += d.Value
+		}
+	}
+	assert.Equal(t, map[time.Time]int64{h10: 30, h11: 108}, byHour[DesktopSeconds])
+	assert.Equal(t, map[time.Time]int64{h10: 30, h11: 48}, byHour[RecordingTerminalSeconds], "77.5 s, rounded at the end")
+	assert.Equal(t, int64(138), w.sums()["b"][RecordingDesktopSeconds])
+	assert.Zero(t, w.sums()["a"][RecordingDesktopSeconds])
+
+	var nilMeter *Meter
+	s := nilMeter.Desktop("a")
+	assert.Nil(t, s)
+	s.End()
+	nilMeter.AgentCall("a")
+}
+
+func TestAgentCallsCounted(t *testing.T) {
+	w := &memWriter{}
+	m := New(Options{Node: "n1", Writer: w})
+	m.AgentCall("a")
+	m.AgentCall("a")
+	m.AgentCall("")
+	require.NoError(t, m.Flush(context.Background()))
+	assert.EqualValues(t, 2, w.sums()["a"][AgentCalls])
+	assert.EqualValues(t, 1, w.sums()[tenant.Default][AgentCalls])
+}

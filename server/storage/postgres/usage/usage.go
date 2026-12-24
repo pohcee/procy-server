@@ -66,19 +66,26 @@ type Store struct {
 var _ metering.Reader = Store{}
 
 // Usage reads tid's usage in q: from usage_hourly for hourly periods, from usage_periods (daily rollups and the
-// recent hours) for days and months.
+// recent hours) for days and months. Each day (hour) first, so that stored bytes come out in byte-months
+// (rport_usage_is_stored_bytes): each day's highest value is its share of its month.
 func (s Store) Usage(ctx context.Context, tid tenant.ID, q metering.Query) (metering.Data, error) {
 	var d metering.Data
-	src := "usage_periods"
+	src, unit := "usage_periods", "day"
 	if q.Granularity == metering.Hour {
-		src = "usage_hourly"
+		src, unit = "usage_hourly", "hour"
 	}
 	err := postgres.InTenantID(ctx, s.DB, tid, func(tx *sqlx.Tx) error {
-		// src and the granularity are constants
-		if err := tx.SelectContext(ctx, &d.Periods, `SELECT date_trunc($2, hour, 'UTC') AS period, metric,
-				(CASE WHEN rport_usage_is_gauge(metric) THEN max(value) ELSE sum(value) END)::bigint AS value
-			FROM `+src+` WHERE tenant_id = $1 AND hour >= $3 AND hour < $4
-			GROUP BY 1, 2 ORDER BY 1, 2`, string(tid), string(q.Granularity), q.From, q.To); err != nil {
+		// src is a constant
+		if err := tx.SelectContext(ctx, &d.Periods, `WITH units AS (
+				SELECT date_trunc($5, hour, 'UTC') AS at, metric,
+					(CASE WHEN rport_usage_is_gauge(metric) THEN max(value) ELSE sum(value) END) AS value
+				FROM `+src+` WHERE tenant_id = $1 AND hour >= $3 AND hour < $4
+				GROUP BY 1, 2)
+			SELECT date_trunc($2, at, 'UTC') AS period, metric,
+				(CASE WHEN rport_usage_is_stored_bytes(metric)
+						THEN round(sum(value::numeric / rport_usage_month_days((at AT TIME ZONE 'UTC')::date)))
+					WHEN rport_usage_is_gauge(metric) THEN max(value) ELSE sum(value) END)::bigint AS value
+			FROM units GROUP BY 1, 2 ORDER BY 1, 2`, string(tid), string(q.Granularity), q.From, q.To, unit); err != nil {
 			return err
 		}
 		if err := tx.SelectContext(ctx, &d.Days, `SELECT (day::timestamp AT TIME ZONE 'UTC') AS day, count(*) AS devices

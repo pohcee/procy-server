@@ -53,14 +53,41 @@ const (
 	DevicesPeak Metric = "devices_peak"
 	// MonitoringRows (gauge): monitoring measurements stored, counted daily by the cluster upkeep.
 	MonitoringRows Metric = "monitoring_rows"
+	// StreamBytesToUser: the part of TunnelBytesToUser that streams carried to this server, which ends them (a
+	// terminal, desktop or drive on the website, procy connect, an agent's HTTP tool). Those bytes come in from the
+	// device; what the server sends on to the person is counted as APIBytesOut. Egress leaves them out.
+	StreamBytesToUser Metric = "stream_bytes_to_user"
+	// DesktopSeconds: remote desktops open on the website, recorded or not, integrated over time.
+	DesktopSeconds Metric = "desktop_seconds"
+	// RecordingTerminalSeconds, RecordingDesktopSeconds: time recorded (Meter.Recording).
+	RecordingTerminalSeconds Metric = "recording_terminal_seconds"
+	RecordingDesktopSeconds  Metric = "recording_desktop_seconds"
+	// AgentCalls: AI agents' tool calls that ran.
+	AgentCalls Metric = "agent_calls"
+	// RecordingTerminalBytes, RecordingDesktopBytes (gauges): bytes of recordings stored, taken by the cluster upkeep
+	// (the highest of the day). Reports give them as byte-months (IsStoredBytes).
+	RecordingTerminalBytes Metric = "recording_terminal_bytes"
+	RecordingDesktopBytes  Metric = "recording_desktop_bytes"
 )
+
+// RecordingKindDesktop is the kind of a recording of a remote desktop (session_recordings.kind); any other kind is
+// a terminal.
+const RecordingKindDesktop = "desktop"
 
 // Metrics are all metrics, in reporting order.
 var Metrics = []Metric{TunnelBytesToUser, TunnelBytesToDevice, UploadBytesToDevices, APIBytesOut, JobsCommand,
-	JobsScript, JobsLibrary, DeviceSeconds, DevicesPeak, MonitoringRows}
+	JobsScript, JobsLibrary, DeviceSeconds, DevicesPeak, MonitoringRows, StreamBytesToUser, DesktopSeconds,
+	RecordingTerminalSeconds, RecordingDesktopSeconds, AgentCalls, RecordingTerminalBytes, RecordingDesktopBytes}
 
 // IsGauge reports whether m keeps the highest value of its hour instead of a sum.
-func IsGauge(m Metric) bool { return m == DevicesPeak || m == MonitoringRows }
+func IsGauge(m Metric) bool {
+	return m == DevicesPeak || m == MonitoringRows || IsStoredBytes(m)
+}
+
+// IsStoredBytes reports whether m is bytes stored (a gauge taken daily). Over more than a day it is reported in
+// byte-months: the sum over the days of the day's highest value divided by the days of that day's month, so a month
+// of 10 GiB kept every day is 10 GiB-months, never the month's highest value.
+func IsStoredBytes(m Metric) bool { return m == RecordingTerminalBytes || m == RecordingDesktopBytes }
 
 // IsTransfer reports whether m counts toward "transfer" (tunnel bytes both ways and upload bytes delivered).
 func IsTransfer(m Metric) bool {
@@ -152,6 +179,7 @@ type Meter struct {
 	shipped map[bucket]int64           // the peak last flushed
 	seen    map[dayKey]map[string]bool // client ids connected that day; true once flushed
 	tunnels map[*TunnelBytes]struct{}
+	spans   map[*Span]struct{}
 	last    time.Time // last device sample
 
 	flushMu sync.Mutex // one flush at a time
@@ -178,6 +206,7 @@ func New(o Options) *Meter {
 		shipped: map[bucket]int64{},
 		seen:    map[dayKey]map[string]bool{},
 		tunnels: map[*TunnelBytes]struct{}{},
+		spans:   map[*Span]struct{}{},
 	}
 }
 
@@ -232,14 +261,96 @@ func (m *Meter) Job(ctx context.Context, job *models.Job) {
 // Tunnel returns the byte counters of a new tunnel of device client of tid, read by the Meter until the tunnel is
 // closed (TunnelBytes.Close). nil when m is nil.
 func (m *Meter) Tunnel(tid tenant.ID, client string) *TunnelBytes {
+	return m.register(&TunnelBytes{tid: orDefault(tid), client: client})
+}
+
+func (m *Meter) register(b *TunnelBytes) *TunnelBytes {
 	if m == nil {
 		return nil
 	}
-	b := &TunnelBytes{tid: orDefault(tid), client: client}
 	m.mu.Lock()
 	m.tunnels[b] = struct{}{}
 	m.mu.Unlock()
 	return b
+}
+
+// Stream returns the byte counters of a stream that ends at this server (Meter.Tunnel's, and its bytes toward the
+// user also count as StreamBytesToUser). nil when m is nil.
+func (m *Meter) Stream(tid tenant.ID, client string) *TunnelBytes {
+	return m.register(&TunnelBytes{tid: orDefault(tid), client: client, stream: true})
+}
+
+// AgentCall counts a tool call of an AI agent of tid that runs.
+func (m *Meter) AgentCall(tid tenant.ID) { m.Add(tid, "", AgentCalls, 1) }
+
+// Desktop starts counting a remote desktop of tid open on the website, until Span.End.
+func (m *Meter) Desktop(tid tenant.ID) *Span { return m.Start(tid, DesktopSeconds) }
+
+// Recording starts counting the time a recording of tid records, until Span.End: as RecordingDesktopSeconds when
+// kind is RecordingKindDesktop, as RecordingTerminalSeconds otherwise. Every recorder calls it when it starts
+// recording and ends the span when it stops.
+func (m *Meter) Recording(tid tenant.ID, kind string) *Span {
+	if kind == RecordingKindDesktop {
+		return m.Start(tid, RecordingDesktopSeconds)
+	}
+	return m.Start(tid, RecordingTerminalSeconds)
+}
+
+// Start counts the seconds from now until Span.End under metric, for tid. The Meter reads them every sample, so a
+// long one counts in each hour it lasts. nil when m is nil.
+func (m *Meter) Start(tid tenant.ID, metric Metric) *Span {
+	if m == nil {
+		return nil
+	}
+	s := &Span{m: m, tid: orDefault(tid), metric: metric, from: m.opts.Now()}
+	m.mu.Lock()
+	m.spans[s] = struct{}{}
+	m.mu.Unlock()
+	return s
+}
+
+// Span is something that lasts, counted in seconds (Meter.Start). A nil *Span does nothing.
+type Span struct {
+	m      *Meter
+	tid    tenant.ID
+	metric Metric
+	// guarded by Meter.mu
+	from  time.Time // counted up to here
+	ended time.Time
+}
+
+// End stops the counting; the last seconds are counted at the next sample. Safe to call more than once.
+func (s *Span) End() {
+	if s == nil {
+		return
+	}
+	now := s.m.opts.Now()
+	s.m.mu.Lock()
+	if s.ended.IsZero() {
+		s.ended = now
+	}
+	s.m.mu.Unlock()
+}
+
+// sampleSpansLocked counts the whole seconds of each span since the last sample, and forgets the ended ones (their
+// last part rounded to a second, in the hour they ended).
+func (m *Meter) sampleSpansLocked(now time.Time) {
+	for s := range m.spans {
+		until, ended := now, !s.ended.IsZero()
+		if ended && s.ended.Before(until) {
+			until = s.ended
+		}
+		d := until.Sub(s.from)
+		secs := int64(d / time.Second)
+		if ended {
+			secs = int64(d.Round(time.Second) / time.Second)
+			delete(m.spans, s)
+		}
+		if secs > 0 {
+			m.counts[bucket{s.tid, "", hourOf(until), s.metric}] += secs
+			s.from = s.from.Add(time.Duration(secs) * time.Second)
+		}
+	}
 }
 
 // Sample reads the tunnel counters and, when the node lists devices, samples the connected devices. Run calls it
@@ -261,6 +372,9 @@ func (m *Meter) Sample(ctx context.Context) {
 		up, down := b.toDevice.Load(), b.toUser.Load()
 		if d := down - b.seenToUser; d > 0 {
 			m.counts[bucket{b.tid, b.client, h, TunnelBytesToUser}] += d
+			if b.stream {
+				m.counts[bucket{b.tid, "", h, StreamBytesToUser}] += d
+			}
 		}
 		if d := up - b.seenToDevice; d > 0 {
 			m.counts[bucket{b.tid, b.client, h, TunnelBytesToDevice}] += d
@@ -274,6 +388,7 @@ func (m *Meter) Sample(ctx context.Context) {
 			b.drained = true
 		}
 	}
+	m.sampleSpansLocked(now)
 	if m.opts.Devices == nil {
 		return
 	}
@@ -520,6 +635,7 @@ type TunnelBytes struct {
 	closed   atomic.Bool
 	tid      tenant.ID
 	client   string
+	stream   bool // Meter.Stream
 
 	// guarded by Meter.mu
 	seenToUser, seenToDevice int64

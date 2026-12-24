@@ -98,3 +98,73 @@ func TestTenantTotals(t *testing.T) {
 	assert.EqualValues(t, 12, tt["a"].DevicesPeakDay)
 	assert.EqualValues(t, 2, tt["b"].JobsRun)
 }
+
+// Egress counts each byte that left once: a stream's bytes toward the person came in from the device and went out as
+// API bytes. Stored bytes add up as byte-months, not as the highest value.
+func TestTotalsEgressAndStorage(t *testing.T) {
+	from, to, _ := ParseMonth("2026-11", time.Time{})
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	tt := TenantTotals([]TenantRow{
+		{Tenant: "a", Metric: "tunnel_bytes_to_user", Value: 1000}, // 800 of them from streams
+		{Tenant: "a", Metric: "stream_bytes_to_user", Value: 800},
+		{Tenant: "a", Metric: "tunnel_bytes_to_device", Value: 50},
+		{Tenant: "a", Metric: "upload_bytes_to_devices", Value: 25},
+		{Tenant: "a", Metric: "api_bytes_out", Value: 900}, // the 800 as the website sent them, and 100 more
+		{Tenant: "a", Metric: "recording_terminal_bytes", Value: 3 << 30},
+		{Tenant: "a", Metric: "recording_desktop_bytes", Value: 1 << 30},
+		{Tenant: "a", Metric: "desktop_seconds", Value: 3600},
+		{Tenant: "a", Metric: "recording_desktop_seconds", Value: 1800},
+		{Tenant: "a", Metric: "recording_terminal_seconds", Value: 60},
+		{Tenant: "a", Metric: "agent_calls", Value: 4},
+	}, nil, from, to, now)
+	a := tt["a"]
+	assert.EqualValues(t, 1075, a.TransferBytes, "what organizations see as transfer doesn't change")
+	assert.EqualValues(t, 1175, a.EgressBytes, "200 tunnel bytes, 50 + 25 to devices, 900 from the website")
+	assert.EqualValues(t, 3<<30, a.RecordingTerminalByteMonths)
+	assert.EqualValues(t, 1<<30, a.RecordingDesktopByteMonths)
+	assert.EqualValues(t, 3600, a.DesktopSeconds)
+	assert.EqualValues(t, 1800, a.RecordingDesktopSeconds)
+	assert.EqualValues(t, 60, a.RecordingTerminalSeconds)
+	assert.EqualValues(t, 4, a.AgentCalls)
+
+	// byte-months of several days add up (the store gives each day's share of its month)
+	q, err := ParseQuery("2026-11-01", "2026-11-03", "day", now)
+	require.NoError(t, err)
+	d1, d2 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	r := BuildReport(q, Data{Periods: []PeriodRow{
+		{Period: d1, Metric: "recording_terminal_bytes", Value: 100},
+		{Period: d2, Metric: "recording_terminal_bytes", Value: 100},
+	}}, now)
+	assert.EqualValues(t, 200, r.Totals.RecordingTerminalByteMonths)
+	assert.EqualValues(t, 100, r.Periods[1].RecordingTerminalByteMonths)
+}
+
+func TestEstimateCost(t *testing.T) {
+	rate := func(v float64) *float64 { return &v }
+	use := Totals{EgressBytes: 10 << 30, RecordingTerminalByteMonths: 2 << 30, RecordingDesktopByteMonths: 4 << 30}
+	c := EstimateCost(use, Rates{EgressPerGiB: rate(0.12), DatabasePerGiBMonth: rate(0.17), ObjectPerGiBMonth: rate(0.02)})
+	require.NotNil(t, c.Total)
+	assert.InDelta(t, 1.2, *c.Egress, 1e-9)
+	assert.InDelta(t, 0.34, *c.Database, 1e-9)
+	assert.InDelta(t, 0.08, *c.Object, 1e-9)
+	assert.InDelta(t, 1.62, *c.Total, 1e-9)
+
+	// no rate: no cost, never a wrong 0; and no total that leaves a part out
+	c = EstimateCost(use, Rates{EgressPerGiB: rate(0.12)})
+	assert.NotNil(t, c.Egress)
+	assert.Nil(t, c.Database)
+	assert.Nil(t, c.Object)
+	assert.Nil(t, c.Total)
+
+	// nothing used costs nothing, also without a rate
+	c = EstimateCost(Totals{EgressBytes: 1 << 30}, Rates{EgressPerGiB: rate(0)})
+	require.NotNil(t, c.Total)
+	assert.Zero(t, *c.Total)
+	assert.Zero(t, *c.Database)
+	c = EstimateCost(Totals{}, Rates{})
+	require.NotNil(t, c.Total)
+	assert.Zero(t, *c.Total)
+	c = EstimateCost(Totals{EgressBytes: 1}, Rates{})
+	assert.Nil(t, c.Egress)
+	assert.Nil(t, c.Total)
+}

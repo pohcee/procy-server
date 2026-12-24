@@ -112,6 +112,20 @@ type Totals struct {
 	// DevicesPeakDay is the highest daily device count (not in hourly periods).
 	DevicesPeakDay int64 `json:"devices_peak_day"`
 	MonitoringRows int64 `json:"monitoring_rows"`
+	// StreamBytesToUser is the part of TunnelBytesToUser that ended at the server (see the metric).
+	StreamBytesToUser int64 `json:"stream_bytes_to_user"`
+	// EgressBytes is what the server sent out: transfer and API bytes, without the stream bytes that came in from
+	// devices and went on to the person as API bytes (counted once).
+	EgressBytes int64 `json:"egress_bytes"`
+	// DesktopSeconds is the time remote desktops were open on the website; the recording seconds the time recorded.
+	DesktopSeconds           int64 `json:"desktop_seconds"`
+	RecordingTerminalSeconds int64 `json:"recording_terminal_seconds"`
+	RecordingDesktopSeconds  int64 `json:"recording_desktop_seconds"`
+	AgentCalls               int64 `json:"agent_calls"`
+	// RecordingTerminalByteMonths and RecordingDesktopByteMonths are the recordings stored, in byte-months
+	// (IsStoredBytes): a GiB kept for a whole month is 2^30.
+	RecordingTerminalByteMonths int64 `json:"recording_terminal_byte_months"`
+	RecordingDesktopByteMonths  int64 `json:"recording_desktop_byte_months"`
 
 	deviceSeconds int64
 }
@@ -138,6 +152,20 @@ func (t *Totals) add(metric string, v int64) {
 		t.DevicesPeak = max(t.DevicesPeak, v)
 	case MonitoringRows:
 		t.MonitoringRows = max(t.MonitoringRows, v)
+	case StreamBytesToUser:
+		t.StreamBytesToUser += v
+	case DesktopSeconds:
+		t.DesktopSeconds += v
+	case RecordingTerminalSeconds:
+		t.RecordingTerminalSeconds += v
+	case RecordingDesktopSeconds:
+		t.RecordingDesktopSeconds += v
+	case AgentCalls:
+		t.AgentCalls += v
+	case RecordingTerminalBytes: // already byte-months (the store divides each day by the days of its month)
+		t.RecordingTerminalByteMonths += v
+	case RecordingDesktopBytes:
+		t.RecordingDesktopByteMonths += v
 	}
 	if IsTransfer(Metric(metric)) {
 		t.TransferBytes += v
@@ -155,6 +183,7 @@ func (t *Totals) addDay(devices int64) {
 
 // finish fills the device figures for a span (the part of the period that has passed).
 func (t *Totals) finish(span time.Duration, days bool) {
+	t.EgressBytes = max(0, t.TransferBytes+t.APIBytesOut-t.StreamBytesToUser)
 	t.DeviceHours = round3(float64(t.deviceSeconds) / 3600)
 	if span > 0 {
 		t.DevicesAvg = round3(float64(t.deviceSeconds) / span.Seconds())
@@ -406,3 +435,59 @@ func TenantTotals(rows []TenantRow, days []TenantDays, from, to, now time.Time) 
 	}
 	return out
 }
+
+// Rates are the operator's estimated prices in USD, for the cost estimates of the operator usage page only (nothing
+// is billed with them). nil: not set, and nothing is estimated with it.
+type Rates struct {
+	// EgressPerGiB prices EgressBytes.
+	EgressPerGiB *float64 `json:"egress_per_gib"`
+	// DatabasePerGiBMonth prices what is stored in the database: terminal recordings.
+	DatabasePerGiBMonth *float64 `json:"database_per_gib_month"`
+	// ObjectPerGiBMonth prices what is stored outside the database: desktop recordings.
+	ObjectPerGiBMonth *float64 `json:"object_per_gib_month"`
+}
+
+// Cost is an estimated cost in USD. A part is nil when it has usage but no rate; Total is then nil too, rather than
+// a sum that leaves something out.
+type Cost struct {
+	Egress   *float64 `json:"egress"`
+	Database *float64 `json:"database"`
+	Object   *float64 `json:"object"`
+	Total    *float64 `json:"total"`
+}
+
+// FixedCost is a cost per month that doesn't depend on any organization (servers, database, load balancer).
+type FixedCost struct {
+	Name       string  `json:"name"`
+	MonthlyUSD float64 `json:"monthly_usd"`
+}
+
+const gib = 1 << 30
+
+// EstimateCost prices t at r.
+func EstimateCost(t Totals, r Rates) Cost {
+	part := func(units float64, rate *float64) *float64 {
+		if units <= 0 {
+			v := 0.0
+			return &v // nothing used costs nothing, whatever the rate
+		}
+		if rate == nil {
+			return nil
+		}
+		v := roundCents(units * *rate)
+		return &v
+	}
+	c := Cost{
+		Egress:   part(float64(t.EgressBytes)/gib, r.EgressPerGiB),
+		Database: part(float64(t.RecordingTerminalByteMonths)/gib, r.DatabasePerGiBMonth),
+		Object:   part(float64(t.RecordingDesktopByteMonths)/gib, r.ObjectPerGiBMonth),
+	}
+	if c.Egress != nil && c.Database != nil && c.Object != nil {
+		v := roundCents(*c.Egress + *c.Database + *c.Object)
+		c.Total = &v
+	}
+	return c
+}
+
+// roundCents keeps a hundredth of a cent: small organizations' costs stay visible, float noise doesn't.
+func roundCents(v float64) float64 { return math.Round(v*10000) / 10000 }

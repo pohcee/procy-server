@@ -120,10 +120,14 @@ func TestLocalOpenStreamIsAccountedToTheTenant(t *testing.T) {
 		assert.Equal(t, tenant.ID("org-a"), r.Tenant)
 		for _, dl := range r.Deltas {
 			got[dl.Metric] += dl.Value
-			assert.Equal(t, "c1", dl.Client)
+			if dl.Metric != metering.StreamBytesToUser {
+				assert.Equal(t, "c1", dl.Client)
+			}
 		}
 	}
-	assert.Equal(t, map[metering.Metric]int64{metering.TunnelBytesToUser: 8, metering.TunnelBytesToDevice: 3}, got)
+	// it ends here: what it brings toward the user goes on as API bytes, so it counts as stream bytes too
+	assert.Equal(t, map[metering.Metric]int64{metering.TunnelBytesToUser: 8, metering.TunnelBytesToDevice: 3,
+		metering.StreamBytesToUser: 8}, got)
 
 	rec.Flush(context.Background(), true)
 	require.Len(t, acts.cs, 1)
