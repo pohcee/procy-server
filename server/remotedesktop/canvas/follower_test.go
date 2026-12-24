@@ -269,11 +269,11 @@ func floodEvery(f *Follower, copyAll []byte, size int, every time.Duration, stop
 // One desktop that draws without a pause holds up the drawing of another that shares the gate by a slice and a frame
 // at most, and its output not at all; also one that holds back rather than end.
 func TestADesktopDoesntHoldUpAnother(t *testing.T) {
+	if raced {
+		t.Skip("measures nothing with the race detector: the busy one's frames hold the gate for seconds")
+	}
 	for _, holdBack := range []bool{false, true} {
 		t.Run(fmt.Sprint("holding back ", holdBack), func(t *testing.T) {
-			if holdBack && raced {
-				t.Skip("measures nothing with the race detector: the busy one's frames hold the gate for seconds")
-			}
 			aDesktopDoesntHoldUpAnother(t, holdBack)
 		})
 	}
@@ -314,11 +314,11 @@ func aDesktopDoesntHoldUpAnother(t *testing.T, holdBack bool) {
 	s, b := other.Stats(), busy.Stats()
 	t.Logf("the other desktop: longest Output %v (waited %v), at most %v behind; the busy one: %v behind, waited %v, %v",
 		worst, s.Waited, s.MaxBehind, b.MaxBehind, b.Waited, err)
-	assert.Less(t, worst, slower*20*time.Millisecond, "the other desktop's output waited")
-	assert.Less(t, s.MaxBehind, slower*100*time.Millisecond, "the other desktop's recording fell behind")
+	assert.Less(t, worst, 100*time.Millisecond, "the other desktop's output waited")
+	assert.Less(t, s.MaxBehind, 500*time.Millisecond, "the other desktop's recording fell behind")
 	if holdBack {
 		assert.NoError(t, err, "held back, not ended")
-		assert.Less(t, b.MaxBehind, slower*2*time.Second, "about MaxBehind")
+		assert.Less(t, b.MaxBehind, 2*time.Second, "about MaxBehind")
 		return
 	}
 	assert.LessOrEqual(t, b.MaxBehind, 2*time.Second+500*time.Millisecond, "MaxBehind and MaxWait, and a slice")
@@ -330,6 +330,9 @@ func aDesktopDoesntHoldUpAnother(t *testing.T, holdBack bool) {
 // Drawing is priced by what it costs: output that is cheap in bytes and dear to draw waits for room, and the
 // recording stays within MaxBehind.
 func TestDrawingIsPricedByItsCost(t *testing.T) {
+	if raced {
+		t.Skip("measures nothing with the race detector: one copy may take most of MaxBehind")
+	}
 	f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: time.Second, MaxWait: time.Minute})
 	screen, copyAll := screenOf(800, 600)
 	require.NoError(t, f.Output(screen))
@@ -460,7 +463,7 @@ func TestSteadyOverloadHoldsBack(t *testing.T) {
 	}
 	for i := range stats {
 		assert.NoError(t, errs[i])
-		assert.Less(t, stats[i].MaxBehind, slower*3*time.Second, "MaxBehind")
-		assert.Less(t, worst[i], slower*time.Second)
+		assert.Less(t, stats[i].MaxBehind, 3*time.Second, "MaxBehind")
+		assert.Less(t, worst[i], time.Second)
 	}
 }

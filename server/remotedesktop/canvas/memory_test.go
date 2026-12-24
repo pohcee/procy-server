@@ -142,7 +142,7 @@ func desktopDrawing(w, h int, hostile bool) [][]byte {
 // What recording desktops takes, measured, against what they take from the budget. The numbers go in the docs of
 // [recordings] desktop_memory_mb.
 func TestMemoryOfDesktopsMeasured(t *testing.T) {
-	if testing.Short() || slower > 1 {
+	if testing.Short() || raced {
 		t.Skip("takes some hundreds of MB, and measures nothing true with the race detector")
 	}
 	for _, c := range []struct {
