@@ -153,7 +153,8 @@ func (s Store) noticesAfter(ctx context.Context, first, q string, args ...any) (
 }
 
 // OperatorsSetting, on in a claim's transaction, hands out the notices to the platform operators as well (migration
-// 2440): a node of 0.36 doesn't set it, so it leaves them to the nodes that can write their emails.
+// 2440): a node of an older release (0.37, 0.36) doesn't set it, so it leaves them to the nodes that can write their
+// emails.
 const OperatorsSetting = "rport.operator_access_operators"
 
 // Claim implements operatoraccess.Store.

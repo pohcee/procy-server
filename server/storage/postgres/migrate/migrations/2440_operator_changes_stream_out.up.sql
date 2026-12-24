@@ -8,7 +8,10 @@
 --        (changes: administrators);
 --      * invited: an invitation to the system tenant with Administrators is made (a resend, a revocation: nothing);
 --      * removed: an operator stops being one: the membership removed, or Administrators taken (changes:
---        administrators). The removed login is told too.
+--        administrators). The removed login is told too. A signup that takes over an operator's unproven account
+--        (actor "signup:take-over") turns the membership into an invitation; it never takes the last operator's;
+--      * account (changes: login): an operator's login renamed (old_login: the one before). The old and the new
+--        address are told too. Renamed back in the same transaction: nothing.
 --
 --    Whichever way the change is made (the operator API, rportd org add-admin / remove-admin, the user API in the
 --    system tenant, accepting an invitation), the triggers write the notice in its transaction. It goes to the
@@ -17,9 +20,9 @@
 --    anybody to tell (the first operator) isn't written. Taking Administrators and giving it back in one transaction
 --    (a rewrite of the groups) tells nothing.
 --
---    A node of 0.36 beside this release doesn't know these notices: rport_operator_access_claim hands them out only
---    in a transaction with rport.operator_access_operators on, which only this release sets, so the 0.36 nodes leave
---    them to the others. Its changes in the system tenant are told as well (its user API doesn't name the operator:
+--    A node of the previous release (0.37, as 0.36) beside this one doesn't know these notices:
+--    rport_operator_access_claim hands them out only in a transaction with rport.operator_access_operators on, which
+--    only this release sets, so the older nodes leave them to the others. Its changes in the system tenant are told as well (its user API doesn't name the operator:
 --    actor '').
 --
 -- 2. The operator overview's "Out" and the traffic per server counted the website's terminals and desktops twice:
@@ -27,7 +30,8 @@
 --    migration 2400 the nodes count that part as stream_bytes_to_user; it is subtracted now (never below 0), and
 --    ingest_usage keeps it per node too. Days metered before have none, and stay as they were.
 --
--- No table, grant or new SECURITY DEFINER function: the functions replaced keep their owner and grants.
+-- No table, grant or new SECURITY DEFINER function: the functions replaced keep their owner and grants. One trigger is
+-- new: user_groups_operator_renamed, as a rename reaches user_groups as an UPDATE (the foreign key's cascade).
 
 -- rport_operator_change_to: the operators (administrators of the system tenant) to tell of a change about p_login
 -- made by p_actor: all but p_login and p_actor; all but p_login when the command line made it (p_actor "cli:...").
@@ -79,6 +83,10 @@ BEGIN
         END IF;
         IF EXISTS (SELECT 1 FROM users u WHERE u.tenant_id = '_system' AND u.username = p_login) THEN
             v_changes := ARRAY['administrators'];
+        ELSIF EXISTS (SELECT 1 FROM membership_invitations i
+                       WHERE i.tenant_id = '_system' AND i.username = p_login AND i.invited_by = 'signup:take-over') THEN
+            -- rport_account_take_over: the membership became an invitation of the mailbox owner
+            v_actor := 'signup:take-over';
         END IF;
         v_to := rport_operator_change_to(p_login, v_actor);
         IF v_actor LIKE 'cli:%' OR p_login <> v_actor THEN
@@ -91,6 +99,39 @@ BEGIN
     INSERT INTO operator_access_notices (tenant_id, username, kind, groups, changes, invited_by, actor, reason, recipients)
         VALUES ('_system', p_login, CASE WHEN p_added THEN 'added' ELSE 'removed' END, ARRAY['Administrators'], v_changes,
                 v_by, v_actor, v_reason, v_to)
+        ON CONFLICT (tenant_id, username, txid, device_id, account) DO NOTHING;
+END
+$$;
+
+-- rport_operator_change_login writes the notice of the operator p_old renamed p_new (kind account, changes login):
+-- to the other operators, the first login of the transaction and the new one, but not who did it (unless the command
+-- line did). A chain of renames in one transaction is one notice; renamed back, none. The caller has set
+-- rport.tenant_id to '_system'.
+CREATE FUNCTION rport_operator_change_login(p_old text, p_new text) RETURNS void
+    LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+    v_actor text := substr(rport_operator_access_by(), 10);
+    v_from text;
+    v_to text[];
+BEGIN
+    DELETE FROM operator_access_notices n
+     WHERE n.tenant_id = '_system' AND n.username = p_old AND n.txid = txid_current() AND n.device_id = '' AND n.account
+    RETURNING n.old_login INTO v_from;
+    v_from := coalesce(nullif(v_from, ''), p_old);
+    IF v_from = p_new THEN
+        RETURN;
+    END IF;
+    v_to := rport_operator_access_union(rport_operator_change_to(p_new, v_actor), ARRAY[v_from, p_new]);
+    IF v_actor NOT LIKE 'cli:%' THEN
+        v_to := array_remove(v_to, v_actor);
+    END IF;
+    IF v_to = '{}' THEN
+        RETURN;
+    END IF;
+    INSERT INTO operator_access_notices (tenant_id, username, kind, groups, changes, old_login, original_login, actor,
+                                         reason, recipients)
+        VALUES ('_system', p_new, 'account', ARRAY['Administrators'], ARRAY['login'], v_from, v_from, v_actor,
+                left(coalesce(current_setting('rport.access_reason', true), ''), 500), v_to)
         ON CONFLICT (tenant_id, username, txid, device_id, account) DO NOTHING;
 END
 $$;
@@ -155,6 +196,26 @@ DECLARE
     v_demoted boolean;
     r record;
 BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        -- a login renamed (the foreign key's cascade), or a row changed in the database itself: only the operators
+        IF OLD.tenant_id = '_system' OR NEW.tenant_id = '_system' THEN
+            PERFORM set_config('rport.tenant_id', '_system', true);
+            IF OLD.tenant_id = NEW.tenant_id AND OLD.group_name = 'Administrators' AND NEW.group_name = 'Administrators' THEN
+                IF OLD.username <> NEW.username THEN
+                    PERFORM rport_operator_change_login(OLD.username, NEW.username);
+                END IF;
+            ELSE
+                IF OLD.tenant_id = '_system' AND OLD.group_name = 'Administrators' THEN
+                    PERFORM rport_operator_change_group(false, OLD.username);
+                END IF;
+                IF NEW.tenant_id = '_system' AND NEW.group_name = 'Administrators' THEN
+                    PERFORM rport_operator_change_group(true, NEW.username);
+                END IF;
+            END IF;
+            PERFORM set_config('rport.tenant_id', coalesce(prev, ''), true);
+        END IF;
+        RETURN NULL;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         r := NEW;
     ELSE
@@ -213,6 +274,10 @@ BEGIN
 END
 $$;
 
+CREATE TRIGGER user_groups_operator_renamed
+    AFTER UPDATE ON user_groups
+    FOR EACH ROW EXECUTE FUNCTION rport_operator_access_groups();
+
 -- As 2330, and an invitation to the system tenant with Administrators (made, or a renewal that adds the group) tells
 -- the operators. Its inviter made it: the operator of the operator API or the command line (operator_by), else the
 -- member who invited.
@@ -223,7 +288,9 @@ DECLARE
     v_to text[];
 BEGIN
     IF NEW.tenant_id = '_system' THEN
-        IF NOT NEW.groups::jsonb ? 'Administrators' OR (TG_OP = 'UPDATE' AND OLD.groups::jsonb ? 'Administrators') THEN
+        -- a take-over's invitation: the removal's notice says so (rport_operator_change_group)
+        IF NOT NEW.groups::jsonb ? 'Administrators' OR (TG_OP = 'UPDATE' AND OLD.groups::jsonb ? 'Administrators')
+           OR NEW.invited_by = 'signup:take-over' THEN
             RETURN NULL;
         END IF;
         v_actor := CASE WHEN NEW.operator_by <> '' THEN substr(NEW.operator_by, 10) ELSE NEW.invited_by END;
@@ -254,7 +321,7 @@ END
 $$;
 
 -- As 2330, but the system tenant's notices only in a transaction with rport.operator_access_operators on (this
--- release's nodes): a node of 0.36 can't write their emails.
+-- release's nodes): a node of an older release (0.37, 0.36) can't write their emails.
 CREATE OR REPLACE FUNCTION rport_operator_access_claim(p_limit integer, p_lease interval)
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
@@ -290,8 +357,8 @@ BEGIN
 END
 $$;
 
--- As 2330; a summary of the system tenant's notices goes to its operators now (rport_operator_change_to), and the
--- operators its notices removed.
+-- As 2330; a summary of the system tenant's notices goes to its operators now (rport_operator_change_to), the
+-- operators its notices removed, and both logins of an operator renamed.
 CREATE OR REPLACE FUNCTION rport_operator_access_summarize(p_id bigint, p_claim bigint, p_before timestamptz)
     RETURNS TABLE (id bigint, tenant_id text, organization_name text, username text, kind text, groups text[],
                    invited_by text, actor text, reason text, device_id text, device_name text, target text, target_name text,
@@ -330,8 +397,12 @@ BEGIN
         PERFORM set_config('rport.tenant_id', '_system', true);
         SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO v_to FROM (
             SELECT unnest(v_to) AS x
-            EXCEPT SELECT o.username FROM operator_access_notices o WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind <> 'removed'
-            UNION SELECT o.username FROM operator_access_notices o WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind = 'removed') AS r;
+            EXCEPT SELECT o.username FROM operator_access_notices o
+                    WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind NOT IN ('removed', 'account')
+            UNION SELECT o.username FROM operator_access_notices o
+                   WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind IN ('removed', 'account')
+            UNION SELECT o.old_login FROM operator_access_notices o
+                   WHERE (o.id = p_id OR o.summary_of = p_id) AND o.kind = 'account' AND o.old_login <> '') AS r;
         UPDATE operator_access_notices l SET summary_to = v_to WHERE l.id = p_id;
     END IF;
     RETURN QUERY
@@ -346,8 +417,63 @@ BEGIN
 END
 $$;
 
+-- As 1980, and the last operator's unproven account isn't taken over (false: the signup says the address has an
+-- account). The operators' rows are locked first, as the user store does, so two take-overs can't each count on the
+-- other's operator. Another operator's membership becomes an invitation as before; its notice says so.
+CREATE OR REPLACE FUNCTION rport_account_take_over(p_username text, p_password text, p_org text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    t text;
+    v_operators text[];
+BEGIN
+    PERFORM rport_signup_check();
+    PERFORM rport_operator_check(p_org);
+    PERFORM 1 FROM accounts WHERE username = p_username AND email_verified_at IS NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+    SELECT coalesce(array_agg(g.username), '{}') INTO v_operators FROM (
+        SELECT username FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'
+         ORDER BY username FOR UPDATE) AS g;
+    IF v_operators = ARRAY[p_username] THEN
+        RETURN false;
+    END IF;
+    -- sign-ins that whoever used the account approved or started, for any organization: first, so that one that becomes
+    -- a session meanwhile either fails or is deleted with the others
+    UPDATE cli_logins SET used = true WHERE approved_by = p_username AND NOT used;
+    UPDATE oidc_tickets SET used_at = now() WHERE username = p_username AND used_at IS NULL;
+    -- the other memberships become invitations
+    FOR t IN SELECT tenant_id FROM user_logins WHERE username = p_username AND tenant_id <> p_org LOOP
+        PERFORM set_config('rport.tenant_id', t, true);
+        INSERT INTO membership_invitations (tenant_id, username, groups, invited_by)
+            SELECT t, p_username, coalesce((SELECT json_agg(group_name ORDER BY group_name)::text FROM user_groups
+                                            WHERE tenant_id = t AND username = p_username), '[]'), 'signup:take-over'
+            ON CONFLICT (tenant_id, username) DO NOTHING;
+        DELETE FROM api_sessions WHERE tenant_id = t AND username = p_username;
+        DELETE FROM api_tokens WHERE tenant_id = t AND username = p_username;
+    END LOOP;
+    -- join the new organization first, so removing the other memberships doesn't remove the account
+    PERFORM set_config('rport.tenant_id', p_org, true);
+    PERFORM set_config('rport.join_account', p_username, true);
+    INSERT INTO users (tenant_id, username) VALUES (p_org, p_username);
+    INSERT INTO user_groups (tenant_id, username, group_name) VALUES (p_org, p_username, 'Administrators');
+    DELETE FROM membership_invitations WHERE tenant_id = p_org AND username = p_username;
+    PERFORM set_config('rport.join_account', '', true);
+    FOR t IN SELECT tenant_id FROM user_logins WHERE username = p_username AND tenant_id <> p_org LOOP
+        PERFORM set_config('rport.tenant_id', t, true);
+        DELETE FROM users WHERE tenant_id = t AND username = p_username;
+    END LOOP;
+    UPDATE accounts SET password = p_password, password_expired = false, totp_secret = '', two_fa_send_to = p_username,
+        email_verified_at = now()
+        WHERE username = p_username;
+    PERFORM set_config('rport.tenant_id', '_system', true);
+    RETURN true;
+END
+$$;
+
 REVOKE EXECUTE ON FUNCTION rport_operator_change_to(text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rport_operator_change_group(boolean, text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION rport_operator_change_login(text, text) FROM PUBLIC;
 
 -- 2. ingest_usage as 1800, and stream_bytes_to_user is kept per node too (usage_node_daily).
 CREATE OR REPLACE FUNCTION ingest_usage(batch jsonb) RETURNS TABLE (out_key text, out_status text)

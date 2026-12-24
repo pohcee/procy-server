@@ -35,7 +35,7 @@ func (al *APIListener) initOperatorAccess(b operatoraccess.Backend, config *chco
 	}
 	log := al.Logger.Fork("operator-access")
 	if smtpErr != nil {
-		log.Errorf("no usable [smtp]: organizations' administrators are not emailed when a platform operator joins their organization, nor the operators when an operator is added or removed (only the audit logs and member lists show it)")
+		log.Errorf("no usable [smtp]: organizations' administrators are not emailed when a platform operator joins their organization, nor the operators when an operator is added, renamed or removed (only the audit logs and member lists show it)")
 	}
 	al.operatorAccess = &operatorAccess{backend: b, mailReady: smtpErr == nil, worker: operatoraccess.NewWorker(operatoraccess.Options{
 		Store:      b,

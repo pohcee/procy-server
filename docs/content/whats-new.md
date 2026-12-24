@@ -20,9 +20,10 @@ desktop only](/docs/remote-access/access-requests/#recorded-remote-desktop-only)
 
 ### Operators are told of new operators
 
-When a platform operator is added, invited or removed, on the website, through the API or on the server's command
-line, every other operator gets an email: who did it, whom, when and how to undo it. The operator removed is told too.
-It can't be turned off. See [the operators are told of new
+When a platform operator is added, invited, renamed or removed, on the website, through the API or on the server's
+command line, every other operator gets an email: who did it, whom, when and how to undo it. The operator removed is
+told too, and a renamed one at both addresses. It can't be turned off. A signup never takes over the last operator's
+account. See [the operators are told of new
 operators](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
 
 The operator overview's **Out** and the traffic of each server now count terminals, desktops and drives on the

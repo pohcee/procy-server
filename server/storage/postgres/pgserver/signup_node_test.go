@@ -860,3 +860,50 @@ func TestNodeInviteEmailsTheLogin(t *testing.T) {
 	assert.Equal(t, false, out["data"].(map[string]any)["notified"])
 	assert.Len(t, sink.all(), n)
 }
+
+// A signup doesn't take over the unproven account of the last platform operator; another operator's it does, and the
+// operators are told that the membership is an invitation now.
+func TestSignupTakesOverNoLastOperator(t *testing.T) {
+	h, sink := startSignupNode(t, "")
+	for _, q := range []string{
+		// boss is the only operator
+		"DELETE FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'",
+		"INSERT INTO users (tenant_id, username) VALUES ('_system', 'boss@corp.example')",
+		"INSERT INTO user_groups (tenant_id, username, group_name) VALUES ('_system', 'boss@corp.example', 'Administrators')",
+	} {
+		_, err := h.db.Owner.Exec(q)
+		require.NoError(t, err)
+	}
+	signUp := func() (int, map[string]any) {
+		code, out := h.do(t, http.MethodPost, "/signup", "", signupBody("boss@corp.example", "Corp"))
+		require.Equal(t, http.StatusAccepted, code, out["_raw"])
+		return h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.last(t, "boss@corp.example").token(t), "password": signupPassword})
+	}
+	code, out := signUp()
+	assert.Equal(t, http.StatusConflict, code, out["_raw"])
+	var operators []string
+	require.NoError(t, h.db.Owner.Select(&operators, "SELECT username FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'"))
+	assert.Equal(t, []string{"boss@corp.example"}, operators, "still the operator")
+
+	for _, q := range []string{
+		"INSERT INTO user_groups (tenant_id, username, group_name) VALUES ('_system', 'op', 'Administrators')",
+		"DELETE FROM operator_access_notices",
+	} {
+		_, err := h.db.Owner.Exec(q)
+		require.NoError(t, err)
+	}
+	code, out = signUp()
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	require.NoError(t, h.db.Owner.Select(&operators, "SELECT username FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'"))
+	assert.Equal(t, []string{"op"}, operators)
+	var notice struct {
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Recipients string `db:"recipients"`
+	}
+	require.NoError(t, h.db.Owner.Get(&notice, `SELECT kind, actor, array_to_string(recipients, ',') AS recipients
+		FROM operator_access_notices WHERE tenant_id = '_system'`))
+	assert.Equal(t, "removed", notice.Kind)
+	assert.Equal(t, "signup:take-over", notice.Actor)
+	assert.Equal(t, "op,boss@corp.example", notice.Recipients)
+}

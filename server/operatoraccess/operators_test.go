@@ -24,6 +24,10 @@ func TestOperatorsMailWords(t *testing.T) {
 	given.Changes = []string{ChangeAdministrators}
 	taken := operatorsNotice(KindRemoved, "old@example.com", "lead@example.com")
 	taken.Changes = []string{ChangeAdministrators}
+	renamed := operatorsNotice(KindAccount, "new@example.com", "lead@example.com")
+	renamed.Changes, renamed.OldLogin = []string{ChangeLogin}, "old@example.com"
+	acceptedAgain := operatorsNotice(KindAdded, "old@example.com", "old@example.com")
+	acceptedAgain.InvitedBy = TakeOverActor
 	for _, tc := range []struct {
 		name    string
 		n       Notice
@@ -81,6 +85,30 @@ func TestOperatorsMailWords(t *testing.T) {
 		n:       taken,
 		subject: "old@example.com is no longer a platform operator",
 		want:    []string{"lead@example.com took the Administrators group from old@example.com", "give them the Administrators group again"},
+	}, {
+		name:    "renamed",
+		n:       renamed,
+		subject: "Platform operator old@example.com renamed to new@example.com",
+		want: []string{"lead@example.com renamed the platform operator old@example.com to new@example.com.",
+			"Who:     new@example.com", "Was:     old@example.com", "whoever has the address new@example.com",
+			"the first time they sign in with Google or Microsoft", "old@example.com no longer signs in as an operator",
+			"rename them back through the user API of the platform operators' organization, or remove them on the Operators page", "ask lead@example.com about it",
+			"or it is about your login"},
+	}, {
+		name:    "an operator's account taken over by a signup",
+		n:       operatorsNotice(KindRemoved, "old@example.com", TakeOverActor),
+		subject: "old@example.com is no longer a platform operator",
+		want: []string{"The owner of the address old@example.com signed up with it",
+			"nobody had proven to own before", "Its operator membership became an invitation",
+			"By:      a signup with the address, which took over the account",
+			"If they shouldn't be an operator, revoke the invitation on the Operators page:", "or were until this change"},
+		not: []string{"ask "},
+	}, {
+		name:    "the invitation of a take-over accepted",
+		n:       acceptedAgain,
+		subject: "old@example.com is now a platform operator",
+		want:    []string{"old@example.com accepted the invitation to become a platform operator of this service."},
+		not:     []string{"signup:take-over"},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			subject, body := Mail(tc.n, "https://ui.example.com")
@@ -111,12 +139,17 @@ func TestOperatorsMailWithoutABaseURL(t *testing.T) {
 }
 
 func TestOperatorsMailSummary(t *testing.T) {
-	ns := []Notice{operatorsNotice(KindAdded, "new@example.com", "lead@example.com"), operatorsNotice(KindRemoved, "old@example.com", "cli:root")}
+	renamed := operatorsNotice(KindAccount, "new2@example.com", "lead@example.com")
+	renamed.Changes, renamed.OldLogin = []string{ChangeLogin}, "ops@example.com"
+	ns := []Notice{operatorsNotice(KindAdded, "new@example.com", "lead@example.com"), operatorsNotice(KindRemoved, "old@example.com", "cli:root"),
+		renamed, operatorsNotice(KindRemoved, "gone@example.com", TakeOverActor)}
 	subject, body := MailSummary(ns, "https://ui.example.com", true)
-	assert.Equal(t, "Platform operators added or removed: 2 changes", subject)
+	assert.Equal(t, "Platform operators changed: 4 changes", subject)
 	for _, w := range []string{"more than 7 days ago",
 		"- 2026-12-23 14:05 UTC: lead@example.com added new@example.com as a platform operator",
 		`- 2026-12-23 14:05 UTC: the server's command line (system user "root") removed the platform operator old@example.com`,
+		"- 2026-12-23 14:05 UTC: lead@example.com renamed the platform operator ops@example.com to new2@example.com",
+		"- 2026-12-23 14:05 UTC: a signup took over the unproven account of the platform operator gone@example.com (an invitation now)",
 		"To undo any of it, use the Operators page:\nhttps://ui.example.com/users", "or were until this change"} {
 		assert.Contains(t, body, w)
 	}
@@ -148,4 +181,22 @@ func TestWorkerWithoutMailTellsNoOperator(t *testing.T) {
 	assert.Empty(t, f.disp.sent)
 	assert.Equal(t, StateNoMail, f.store.get(1).State)
 	assert.True(t, f.store.get(1).Audited, "the operators' audit log has it")
+}
+
+func TestWorkerEmailsTheOperatorsOfARename(t *testing.T) {
+	n := operatorsNotice(KindAccount, "new@example.com", "lead@example.com")
+	n.ID, n.TxID = 1, 7
+	n.Changes, n.OldLogin = []string{ChangeLogin}, "old@example.com"
+	n.Recipients = []string{"ops@example.com", "old@example.com", "new@example.com"}
+	f := newFixture(t, true, n)
+	f.run(t)
+
+	require.Len(t, f.disp.sent, 1)
+	s := f.disp.sent[0]
+	assert.Equal(t, tenant.ID(SystemOrganization), s.tenant)
+	assert.Equal(t, []string{"ops@example.com", "old@example.com", "new@example.com"}, s.data.Recipients)
+	assert.Equal(t, "Platform operator old@example.com renamed to new@example.com", s.data.Subject)
+	a := auditOf(t, f, 1)
+	assert.Equal(t, []any{ChangeLogin}, a["changes"])
+	assert.Equal(t, "old@example.com", a["old_login"])
 }

@@ -250,20 +250,34 @@ happens through the product, not what someone with that access does.
 
 ### The operators are told of new operators
 
-Every platform operator is emailed when an operator is added, invited or removed, whichever way it happens: **Add
-operator** and **Remove operator** in the console, the operator API (`POST /api/v1/operator/organizations/_system/admins`,
+Every platform operator is emailed when an operator is added, invited, renamed or removed, whichever way it happens:
+**Add operator** and **Remove operator** in the console, the operator API (`POST /api/v1/operator/organizations/_system/admins`,
 `DELETE /api/v1/operator/organizations/_system/admins/{username}`), the user API inside `_system`, accepting an
-invitation, and the command line (`rportd org add-admin` / `remove-admin _system`, `rportd user --tenant _system`). Giving a member of `_system` the **Administrators**
-group, or taking it, counts too: only administrators of `_system` are operators. Nothing turns it off.
+invitation, and the command line (`rportd org add-admin` / `remove-admin _system`, `rportd user --tenant _system`).
+Giving a member of `_system` the **Administrators** group, or taking it, counts too: only administrators of `_system`
+are operators. Nothing turns it off.
 
 * **Who is emailed:** every operator except the one who made the change; the operator removed as well. A change from
   the command line is emailed to every operator, since it is nobody's own. The first operator tells nobody.
+* **A rename** (the user API inside `_system`, `PUT /users/{id}` with a new `username`) is emailed to the other
+  operators and to both addresses, the old and the new one. The account keeps its operator powers under the new
+  login, but not its link to a Google or Microsoft account: whoever has the new address links theirs the first time
+  they sign in, and the old owner's account no longer signs in. A password of the account stays with it. Renamed and
+  renamed back in one request: nothing is emailed.
+* **A signup that takes over an operator's account.** An account that nobody has proven to own (an operator or the
+  command line made it, and its owner never signed in with Google or Microsoft or confirmed the address) can be
+  taken over by whoever signs up with its address. An operator's membership then becomes an invitation they can
+  accept, and the operators are emailed that it did. The last operator's account is never taken over: the signup is
+  told that the address has an account.
+* **Not through an import:** `rportd postgres import --tenant _system` is refused; add operators with
+  `rportd org add-admin _system`.
 * **What it says:** whom, who did it (the operator, or "the server's command line" with the system user that ran it),
-  when, the reason if one was given, what an operator can do, and how to undo it, with a link to the **Operators**
+  when, the reason if one was given, what an operator can do (a rename: the old login too), and how to undo it, with
+  a link to the **Operators**
   page (`[signup] public_url`, else `[api] base_url`). An invitation is emailed once when it is made and once when it is
   accepted; resending or revoking one isn't.
-* **Audit log:** an entry `organization.operator_access` (`add`, `invite` or `remove`) in the `_system` audit log,
-  with whom the email is for, besides the operator API's own entry.
+* **Audit log:** an entry `organization.operator_access` (`add`, `invite`, `sign_in` for a rename, or `remove`) in
+  the `_system` audit log, with whom the email is for, besides the operator API's own entry.
 
 It works like the notices to an organization's administrators: the database writes the notice in the change's
 transaction, the API nodes send it at least once through `[smtp]` (shown in the `_system` notification log), and
