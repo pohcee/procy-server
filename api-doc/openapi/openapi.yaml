@@ -318,6 +318,8 @@ paths:
     $ref: paths/clients_{client_id}_tunnels_{tunnel_id}_acl.yaml
   /clients/{client_id}/acl:
     $ref: paths/clients_{client_id}_acl.yaml
+  /clients/{client_id}/access:
+    $ref: paths/clients_{client_id}_access.yaml
   /clients/{client_id}/move:
     $ref: paths/clients_{client_id}_move.yaml
   /clients/{client_id}/updates-status:
@@ -372,8 +374,14 @@ paths:
     $ref: paths/clients-auth_{client_auth_id}_password.yaml
   /client-groups:
     $ref: paths/client-groups.yaml
+  /client-groups/preview:
+    $ref: paths/client-groups_preview.yaml
   /client-groups/{group_id}:
     $ref: paths/client-groups_{group_id}.yaml
+  /client-groups/{group_id}/clients:
+    $ref: paths/client-groups_{group_id}_clients.yaml
+  /client-groups/{group_id}/clients/{client_id}:
+    $ref: paths/client-groups_{group_id}_clients_{client_id}.yaml
   /access-requests:
     $ref: paths/access-requests.yaml
   /access-requests/devices:
@@ -414,6 +422,12 @@ paths:
     $ref: paths/user-groups.yaml
   /user-groups/{name}:
     $ref: paths/user-groups_{name}.yaml
+  /user-groups/{name}/access:
+    $ref: paths/user-groups_{name}_access.yaml
+  /user-groups/{name}/members:
+    $ref: paths/user-groups_{name}_members.yaml
+  /user-groups/{name}/client-groups:
+    $ref: paths/user-groups_{name}_client-groups.yaml
   /vault-admin:
     $ref: paths/vault-admin.yaml
   /vault:

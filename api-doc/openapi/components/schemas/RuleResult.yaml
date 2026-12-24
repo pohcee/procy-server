@@ -1,0 +1,32 @@
+type: object
+description: How one rule of a client group decided about a device.
+properties:
+  rule:
+    type: string
+    description: The `params` key of the rule.
+    example: tag
+  key:
+    type: string
+    description: The label name, for `label` rules (one result per name); empty otherwise.
+  operator:
+    type: string
+    description: '`and` or `or` for `tag` rules; empty otherwise.'
+  patterns:
+    type: array
+    items:
+      type: string
+    example: ['ci*']
+  values:
+    type: array
+    description: The device's values for the rule.
+    items:
+      type: string
+    example: ['ci', 'linux']
+  matched:
+    type: boolean
+  matched_values:
+    type: array
+    description: The device's values that matched a pattern.
+    items:
+      type: string
+    example: ['ci']

@@ -1,0 +1,75 @@
+type: object
+description: >-
+  Who can reach a device and why. Administrators get everything; anybody else gets only what concerns their own user
+  groups.
+properties:
+  client_id:
+    type: string
+  admins_only:
+    type: boolean
+    description: No user group reaches the device; only administrators do.
+  own_list:
+    type: array
+    description: The device's own allowed user groups (`POST /clients/{client_id}/acl`).
+    items:
+      type: string
+  groups:
+    type: array
+    description: >-
+      Administrators: every client group, members first, then those the device is held in. Others: the groups the
+      device is in that allow one of their user groups.
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        member:
+          type: boolean
+        held:
+          type: boolean
+          description: Access requests hold the device in the group although it no longer matches it.
+        no_rules:
+          type: boolean
+        list_group:
+          type: boolean
+          description: The group selects devices by client ID only, or has no rules; a device can be added to it by ID.
+        rules:
+          type: array
+          items:
+            $ref: RuleResult.yaml
+        allowed_user_groups:
+          type: array
+          items:
+            type: string
+        approval:
+          $ref: AccessApproval.yaml
+  user_groups:
+    type: array
+    description: >-
+      The user groups that reach the device, with every path. `approval` is what a member who isn't an administrator
+      needs: approval is decided per device, whichever path.
+    items:
+      type: object
+      properties:
+        name:
+          type: string
+        via:
+          type: array
+          items:
+            $ref: AccessVia.yaml
+        approval:
+          $ref: AccessApproval.yaml
+  you:
+    type: object
+    description: How the requesting user reaches the device.
+    properties:
+      admin:
+        type: boolean
+      via:
+        type: array
+        items:
+          $ref: AccessVia.yaml
+      approval:
+        $ref: AccessApproval.yaml

@@ -193,6 +193,13 @@ get:
                         description: >-
                           A tunnel between devices takes several entry and exit devices (`entry_client_ids`,
                           `exit_client_ids` in `/doors`). Present only when true.
+                      device_access:
+                        type: boolean
+                        description: >-
+                          Who can reach a device and why (`/clients/{client_id}/access`), the preview of client group
+                          rules (`/client-groups/preview`) and their `label` rule, adding and removing one device of a
+                          group (`/client-groups/{group_id}/clients`), and user groups' access, members and client
+                          groups (`/user-groups/{name}/access`, `/members`, `/client-groups`). Present only when true.
                       library:
                         type: boolean
                         description: The script and command library
