@@ -242,3 +242,25 @@ func TestAccountsMigrationBackfill(t *testing.T) {
 	require.NoError(t, d.Owner.Get(&token, "SELECT tenant_id FROM api_token_logins WHERE username = 'old' AND prefix = 'pfx1'"))
 	assert.Equal(t, "a", token)
 }
+
+func TestRemovePasswordOfAnAccount(t *testing.T) {
+	s, _ := newStore(t)
+	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
+	expired := true
+	require.NoError(t, s.Add(a, &users.User{Username: "carol", Password: "p1", PasswordExpired: &expired, TwoFASendTo: "a@x", Groups: []string{"Administrators"}}))
+
+	require.NoError(t, s.RemovePassword(b, "carol"), "not a member there: nothing happens")
+	u, err := s.GetByUsername(a, "carol")
+	require.NoError(t, err)
+	assert.Equal(t, "p1", u.Password)
+
+	require.NoError(t, s.RemovePassword(a, "carol"))
+	u, err = s.GetByUsername(a, "carol")
+	require.NoError(t, err)
+	assert.Empty(t, u.Password)
+	require.NotNil(t, u.PasswordExpired)
+	assert.False(t, *u.PasswordExpired)
+	assert.Equal(t, "a@x", u.TwoFASendTo, "the rest stays")
+	assert.Equal(t, []string{"Administrators"}, u.Groups)
+	require.NoError(t, s.RemovePassword(a, "nobody"))
+}

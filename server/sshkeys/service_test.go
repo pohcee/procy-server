@@ -808,3 +808,81 @@ func TestKeysEndWithTheChoiceOfTheSignIn(t *testing.T) {
 		assert.Equal(t, []string{"jane 7"}, f.ended)
 	})
 }
+
+func TestRemovePassword(t *testing.T) {
+	google := func(f *fixture, session int64) context.Context {
+		return users.AsOwner(f.ctx, users.Owner{SessionID: session})
+	}
+	remove := func(t *testing.T, f *fixture, ctx context.Context, current *users.User) {
+		t.Helper()
+		require.NoError(t, f.BeforeRemovePassword(ctx, current))
+		require.NoError(t, f.AfterRemovePassword(ctx, current))
+	}
+	reason := func(t *testing.T, f *fixture, u *users.User, session int64) string {
+		t.Helper()
+		r, err := f.PassphraseReason(f.ctx, u, as(session))
+		require.NoError(t, err)
+		return r
+	}
+
+	t.Run("one that somebody else set", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, f.AfterAdd(f.ctx, user("jane", "h"))) // an administrator set it
+		assert.Equal(t, sshkeys.PassphraseForPassword, reason(t, f, user("jane", "h"), 8))
+		assert.ErrorIs(t, f.unlocked(t, user("jane", "h"), as(8)), sshkeys.ErrPassphraseNeeded)
+
+		remove(t, f, google(f, 8), user("jane", "h"))
+		assert.Equal(t, []string{"jane 8"}, f.ended, "who set the password may be signed in")
+		assert.Empty(t, reason(t, f, user("jane", ""), 8))
+		assert.NoError(t, f.unlocked(t, user("jane", ""), as(8)))
+		// had the removal failed, the password would still be foreign
+		assert.Equal(t, sshkeys.PassphraseForPassword, reason(t, f, user("jane", "h"), 8))
+	})
+	t.Run("one that nothing is known of", func(t *testing.T) {
+		f := newFixture(t)
+		assert.Equal(t, sshkeys.PassphraseForPassword, reason(t, f, user("jane", "h"), 8))
+		remove(t, f, google(f, 8), user("jane", "h"))
+		assert.Equal(t, []string{"jane 8"}, f.ended)
+		assert.NoError(t, f.unlocked(t, user("jane", ""), as(8)))
+	})
+	t.Run("their own: keys stay", func(t *testing.T) {
+		f := newFixture(t)
+		f.add(t, "jane", "open", "")
+		f.add(t, "jane", "locked", "secret phrase")
+		remove(t, f, google(f, 8), user("jane", "old"))
+		assert.Empty(t, f.ended)
+		assert.Empty(t, f.removed)
+		assert.ElementsMatch(t, []string{"open", "locked"}, f.names(t, "jane"))
+		assert.NoError(t, f.unlocked(t, user("jane", ""), as(8)))
+	})
+	t.Run("keys of a foreign one go", func(t *testing.T) {
+		f := newFixture(t)
+		f.add(t, "jane", "open", "")
+		f.add(t, "jane", "locked", "secret phrase")
+		// an administrator resets the password; the key without a passphrase is of no use any more
+		require.NoError(t, f.BeforeUpdate(f.ctx, user("jane", "old"), &users.User{Password: "reset"}))
+		require.NoError(t, f.AfterUpdate(f.ctx, user("jane", "old"), &users.User{Password: "reset"}))
+		remove(t, f, google(f, 8), user("jane", "reset"))
+		assert.Equal(t, []string{"locked"}, f.names(t, "jane"))
+	})
+	t.Run("only by its owner signed in through OIDC", func(t *testing.T) {
+		f := newFixture(t)
+		for _, ctx := range []context.Context{
+			f.ctx,
+			users.AsOwner(f.ctx, users.Owner{WithPassword: true, SessionID: 7}),
+			users.AsOwner(f.ctx, users.Owner{}),
+		} {
+			assert.Error(t, f.BeforeRemovePassword(ctx, user("jane", "h")))
+		}
+		f.over = 8
+		assert.Error(t, f.BeforeRemovePassword(google(f, 8), user("jane", "h")))
+	})
+	t.Run("an old session", func(t *testing.T) {
+		f := newFixture(t)
+		remove(t, f, google(f, 8), user("jane", "h"))
+		old := sshkeys.Session{ID: 5, SignedInAt: 1}
+		r, err := f.PassphraseReason(f.ctx, user("jane", ""), old)
+		require.NoError(t, err)
+		assert.Equal(t, sshkeys.PassphraseForOldSession, r)
+	})
+}

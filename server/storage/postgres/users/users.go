@@ -386,6 +386,27 @@ func (s *Store) Update(ctx context.Context, usr *users.User, usernameToUpdate st
 	return nil
 }
 
+// RemovePassword takes the password of a member of the context's tenant away (users.PasswordRemover): the account
+// signs in through OIDC only, in every organization. Removing it from an unknown user does nothing.
+func (s *Store) RemovePassword(ctx context.Context, username string) error {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		// rport_set_account keeps a NULL field: '' is the empty password, which never verifies
+		if _, err := tx.ExecContext(ctx, "SELECT rport_set_account($1, '', false, NULL, NULL) FROM users WHERE tenant_id = $2 AND username = $1",
+			username, string(tid)); err != nil {
+			return grantHint(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return wrapUserError("remove the password of", username, err)
+	}
+	return nil
+}
+
 // Delete removes the user and its memberships. Deleting an unknown user is not an error.
 func (s *Store) Delete(ctx context.Context, usernameToDelete string) error {
 	tid, err := postgres.TenantOf(ctx)

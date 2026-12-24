@@ -105,8 +105,9 @@ func badRequest(format string, args ...any) error {
 // ErrPassphraseNeeded is returned for a key without a passphrase of a user as whom somebody else may be able to sign in.
 var ErrPassphraseNeeded = errors2.APIError{
 	Message: "somebody else may know the password of your account and could sign in as you, so an SSH key without " +
-		"a passphrase would not be yours alone: give the key a passphrase. You can also change your password first and " +
-		"add the key before you sign out, but that deletes the keys without a passphrase that you have",
+		"a passphrase would not be yours alone: give the key a passphrase. You can also remove your password if you sign in " +
+		"with single sign-on, or change it, and add the key before you sign out; that deletes the keys without a passphrase " +
+		"that you have",
 	HTTPStatus: http.StatusConflict,
 }
 
@@ -578,6 +579,29 @@ func (s *Service) Add(ctx context.Context, u *users.User, p *Prepared, session S
 	return &r.Key, nil
 }
 
+// Why a key without a passphrase can't be added (PassphraseReason).
+const (
+	// PassphraseForPassword: somebody else may know the password of the user.
+	PassphraseForPassword = "password"
+	// PassphraseForOldSession: the session is from before how the user signs in was changed.
+	PassphraseForOldSession = "old_session"
+)
+
+// PassphraseReason returns why a session of u can't add a key without a passphrase now, "" if it can.
+func (s *Service) PassphraseReason(ctx context.Context, u *users.User, session Session) (string, error) {
+	c, err := s.choiceOf(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	switch err := c.mayAdd(session); {
+	case errors.Is(err, ErrPassphraseNeeded):
+		return PassphraseForPassword, nil
+	case errors.Is(err, ErrOldSession):
+		return PassphraseForOldSession, nil
+	}
+	return "", nil
+}
+
 // claim returns the choice for a key without a passphrase that session adds. Before the first one, the other sessions
 // of the user end: one may be left of somebody who could sign in as them once.
 func (s *Service) claim(ctx context.Context, u *users.User, session Session) (choice, error) {
@@ -930,6 +954,62 @@ func (s *Service) AfterUpdate(ctx context.Context, current, change *users.User) 
 		}
 	}
 	return s.Check(ctx, after)
+}
+
+var _ users.PasswordRemovalGuard = (*Service)(nil)
+
+// errRemoveWithOIDC refuses the removal of a password by a session that signed in with it: whoever chose it may have.
+var errRemoveWithOIDC = errors2.APIError{
+	Message:    "sign in with single sign-on to remove your password",
+	HTTPStatus: http.StatusForbidden,
+}
+
+// withoutPassword returns what u is like without its password.
+func withoutPassword(u *users.User) *users.User {
+	after := *u
+	after.Password = ""
+	after.PasswordExpired = nil
+	return &after
+}
+
+// BeforeRemovePassword implements users.PasswordRemovalGuard. Its owner, signed in through OIDC, is the only one who
+// can sign in as the user from now on: keys without a passphrase that the session adds are theirs alone. Those of a
+// password that was the user's own stay.
+func (s *Service) BeforeRemovePassword(ctx context.Context, current *users.User) error {
+	owner, own := users.OwnerOf(ctx)
+	if !own || owner.WithPassword || owner.SessionID == 0 {
+		return errRemoveWithOIDC
+	}
+	if err := s.checkSession(ctx, owner); err != nil {
+		return err
+	}
+	now, err := s.choiceOf(ctx, current)
+	if err != nil {
+		return err
+	}
+	next := now
+	if now.state != passwordOwn || now.id == "" {
+		next = newChoice(passwordOwn).by(Session{ID: owner.SessionID, SignedInAt: owner.SignedInAt})
+	}
+	if err := s.markChange(ctx, current, now, withoutPassword(current), next); err != nil {
+		return err
+	}
+	// Again: whoever chose a password meanwhile ended this session.
+	return s.checkSession(ctx, owner)
+}
+
+// AfterRemovePassword implements users.PasswordRemovalGuard. Who set a password that wasn't the user's own may have
+// signed in with it: the other sessions end.
+func (s *Service) AfterRemovePassword(ctx context.Context, current *users.User) error {
+	ctx, cancel := finish(ctx) // the change is stored: what it needs must not depend on who waits for the answer
+	defer cancel()
+	owner, _ := users.OwnerOf(ctx)
+	if was, k, err := s.find(ctx, current); err != nil || k == knownNot || was.state != passwordOwn {
+		if err := errors.Join(err, s.events.EndSessions(ctx, current.Username, owner.SessionID)); err != nil {
+			return err
+		}
+	}
+	return s.Check(ctx, withoutPassword(current))
 }
 
 // BeforeDelete implements users.Guard.
