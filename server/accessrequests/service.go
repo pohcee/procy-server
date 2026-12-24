@@ -601,7 +601,7 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 		return nil, badRequest(fmt.Sprintf("This device allows approvals of %s only.", recordedWhat(required)))
 	}
 	if HasDesktop(a.Kind) {
-		if why := s.desktopsUnavailable(ctx); why != "" {
+		if why := s.DesktopsUnavailable(ctx); why != "" {
 			return nil, conflict(why)
 		}
 	}
@@ -640,8 +640,8 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	return r, nil
 }
 
-// desktopsUnavailable says why recorded desktops can't be chosen now, "" if they can (Options.Desktops).
-func (s *Manager) desktopsUnavailable(ctx context.Context) string {
+// DesktopsUnavailable says why recorded desktops can't be chosen now, "" if they can (Options.Desktops).
+func (s *Manager) DesktopsUnavailable(ctx context.Context) string {
 	if s.o.Desktops == nil {
 		return "This server opens no remote desktops, so it can't record them."
 	}
@@ -872,7 +872,7 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 			return nil, err
 		}
 		if HasDesktop(cmp.Or(kind, r.Kind)) {
-			if why := s.desktopsUnavailable(ctx); why != "" {
+			if why := s.DesktopsUnavailable(ctx); why != "" {
 				return nil, conflict(why)
 			}
 		}

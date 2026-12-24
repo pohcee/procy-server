@@ -67,6 +67,7 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 		LinkBase: al.webUIBase,
 		Now:      al.accessRequestsNow,
 		Log:      al.Fork("access-requests"),
+		Desktops: al.recordedDesktopsUnavailable,
 	})
 	g, ok := al.clientService.(interface{ SetAccessGate(clients.AccessGate) })
 	if !ok {
@@ -419,6 +420,7 @@ func (al *APIListener) addAccessRequestRoutes(secureAPI, adminOnly *mux.Router) 
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handlePutAccessPolicy).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/access-requests/policies/{"+routes.ParamGroupID+"}", al.handleDeleteAccessPolicy).Methods(http.MethodDelete)
 	secureAPI.HandleFunc("/access-requests/devices", al.handleGetAccessDevices).Methods(http.MethodGet)
+	secureAPI.HandleFunc("/access-requests/kinds", al.handleGetAccessKinds).Methods(http.MethodGet)
 	secureAPI.Handle("/access-requests/doors", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessDoors))).Methods(http.MethodGet)
 	secureAPI.Handle("/access-requests/held", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleGetAccessHeld))).Methods(http.MethodGet)
 	secureAPI.Handle("/access-requests/held/{"+routes.ParamGroupID+"}/{"+routes.ParamClientID+"}/release",
@@ -455,6 +457,7 @@ type publicPolicy struct {
 	GroupID              string `json:"group_id"`
 	MaxMinutes           int    `json:"max_minutes"`
 	RecordedTerminalOnly bool   `json:"recorded_terminal_only"`
+	RecordedKind         string `json:"recorded_kind"`
 }
 
 func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.Request) {
@@ -474,7 +477,8 @@ func (al *APIListener) handleGetAccessPolicies(w http.ResponseWriter, req *http.
 	}
 	out := make([]publicPolicy, 0, len(list))
 	for _, p := range list {
-		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes, RecordedTerminalOnly: p.RecordedTerminalOnly})
+		out = append(out, publicPolicy{GroupID: p.GroupID, MaxMinutes: p.MaxMinutes, RecordedTerminalOnly: p.RecordedTerminalOnly,
+			RecordedKind: p.Recorded()})
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
@@ -492,6 +496,33 @@ type accessPolicyInput struct {
 	MaxMinutes    int    `json:"max_minutes"`
 	// RecordedTerminalOnly left out (a client of 0.35) keeps the stored value, off for a new policy
 	RecordedTerminalOnly *bool `json:"recorded_terminal_only"`
+	// RecordedKind ("" none, or a recorded kind) sets both; left out (a client of 0.36), a policy that stays on keeps
+	// its kind, and one turned on is of recorded terminals
+	RecordedKind *string `json:"recorded_kind"`
+}
+
+// policyOf is the policy that in sets, with what it leaves as stored (accessrequests.Policy.KeepRecorded, KeepKind).
+func policyOf(in accessPolicyInput) (accessrequests.Policy, error) {
+	p := accessrequests.Policy{ApproverGroup: in.ApproverGroup, MaxMinutes: in.MaxMinutes}
+	switch {
+	case in.RecordedKind != nil:
+		kind := *in.RecordedKind
+		if kind != "" && !accessrequests.IsRecordedKind(kind) {
+			return p, apierrors.APIError{HTTPStatus: http.StatusBadRequest, Message: fmt.Sprintf(
+				"recorded_kind is \"\", %q, %q or %q.", accessrequests.KindRecordedTerminal, accessrequests.KindRecordedDesktop,
+				accessrequests.KindRecordedSession)}
+		}
+		if in.RecordedTerminalOnly != nil && *in.RecordedTerminalOnly != (kind != "") {
+			return p, apierrors.APIError{HTTPStatus: http.StatusBadRequest,
+				Message: "recorded_terminal_only and recorded_kind say different things: give recorded_kind alone."}
+		}
+		p.RecordedTerminalOnly, p.RecordedKind = kind != "", kind
+	case in.RecordedTerminalOnly != nil:
+		p.RecordedTerminalOnly, p.KeepKind = *in.RecordedTerminalOnly, true
+	default:
+		p.KeepRecorded = true
+	}
+	return p, nil
 }
 
 func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Request) {
@@ -554,11 +585,35 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 			return
 		}
 	}
+	asked, err := policyOf(in)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if accessrequests.HasDesktop(asked.RecordedKind) {
+		// nobody chooses recorded desktops while they can't be recorded; a group of them before keeps them
+		stored, err := al.accessRequests.Policies(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		was := ""
+		for _, sp := range stored {
+			if sp.GroupID == groupID {
+				was = sp.Recorded()
+			}
+		}
+		if was != asked.RecordedKind {
+			if why := al.accessRequests.DesktopsUnavailable(ctx); why != "" {
+				al.jsonErrorResponseWithErrCode(w, http.StatusConflict, errCodeDesktopRecordingUnavailable, why)
+				return
+			}
+		}
+	}
+	asked.GroupID, asked.UpdatedBy = groupID, user.Username
 	// the tunnels open before: the devices' nodes may close those of the group's devices before this process does
 	before := al.openPublicTunnels(ctx)
-	p, err := al.accessRequests.SetPolicy(ctx, accessrequests.Policy{GroupID: groupID, ApproverGroup: in.ApproverGroup,
-		MaxMinutes: in.MaxMinutes, RecordedTerminalOnly: in.RecordedTerminalOnly != nil && *in.RecordedTerminalOnly,
-		KeepRecorded: in.RecordedTerminalOnly == nil, UpdatedBy: user.Username})
+	p, err := al.accessRequests.SetPolicy(ctx, asked)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -569,10 +624,10 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 	if err := al.accessRequests.NoteMatching(ctx, al.clientService.GetAll(ctx), groups); err != nil {
 		al.Errorf("access requests: recording the devices of the group: %v", err)
 	}
-	// the requests of the device that wait or run on the group's devices become of a recorded terminal, in the data
+	// the requests of the device that wait or run on the group's devices become of recorded sessions, in the data
 	// (the sweep would within a minute)
 	if _, err := al.accessRequests.NarrowRequired(ctx); err != nil {
-		al.Errorf("access requests: narrowing to recorded terminals: %v", err)
+		al.Errorf("access requests: narrowing to recorded sessions: %v", err)
 	}
 
 	// public ports to the group's devices are closed now (the sweep would within a minute)
@@ -589,9 +644,9 @@ func (al *APIListener) handlePutAccessPolicy(w http.ResponseWriter, req *http.Re
 }
 
 // kindsReady answers 409 ERR_CODE_NODES_UPDATING, and returns false, while a node of an earlier release runs: it
-// would read an approval of another kind than the device as nothing (the storage keeps it so), but it also ignores a
-// policy that requires recorded terminals only. So nothing but device approvals is asked for, approved or required
-// until every node runs this release.
+// would read an approval of a kind it doesn't know as nothing (the storage keeps it so), but it also ignores or
+// misreads a policy of recorded sessions. So nothing but device approvals is asked for, approved or required until
+// every node runs this release.
 func (al *APIListener) kindsReady(w http.ResponseWriter, req *http.Request) bool {
 	nc := al.accessRequestsVersionCheck
 	if nc == nil {
@@ -604,7 +659,7 @@ func (al *APIListener) kindsReady(w http.ResponseWriter, req *http.Request) bool
 	}
 	if updating {
 		al.jsonErrorResponseWithErrCode(w, http.StatusConflict, publicports.ErrCodeNodesUpdating,
-			"Some servers of this installation still run an earlier release, which doesn't know approvals of a recorded terminal. Try again when all are updated.")
+			msgKindsUpdating)
 		return false
 	}
 	return true
@@ -838,7 +893,8 @@ func (al *APIListener) handlePostAccessRequest(w http.ResponseWriter, req *http.
 type accessDecisionInput struct {
 	Minutes int    `json:"minutes"`
 	Comment string `json:"comment"`
-	// Kind narrows the approval of a device request to a recorded terminal ("": as asked).
+	// Kind narrows the approval of a device request to a recorded kind, or of recorded sessions to a part ("": as
+	// asked).
 	Kind string `json:"kind"`
 	// DetailsHash: the details of an agent's request the page showed (agentaccess.RequestDetails)
 	DetailsHash string `json:"details_hash"`

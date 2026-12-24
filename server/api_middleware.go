@@ -157,7 +157,7 @@ func (al *APIListener) wrapClientAccessMiddleware(next http.Handler) http.Handle
 			// reading what a device is needs no approved access request: the person sees what they ask for
 			err = al.clientService.CheckClientVisible(r.Context(), clientID, curUser, clientGroups)
 		} else {
-			err = al.clientService.CheckClientAccess(r.Context(), clientID, curUser, clientGroups)
+			err = vncRefusal(r, al.clientService.CheckClientAccess(r.Context(), clientID, curUser, clientGroups))
 		}
 		if err != nil {
 			al.jsonError(w, err)
