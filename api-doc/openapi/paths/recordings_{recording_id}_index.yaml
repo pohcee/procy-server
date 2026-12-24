@@ -1,7 +1,10 @@
 get:
   tags:
     - Recordings
-  summary: Where each chunk of a recording starts, to seek. Holds no output, so it isn't a viewing.
+  summary: Where each chunk or part of a recording starts, to seek. Holds no output, so it isn't a viewing.
+  description: >-
+    For a terminal, `chunks`. For a desktop, `parts`: those with `screen` start with a whole picture, where replay can
+    start (`/pictures?at=` finds the right one itself).
   operationId: RecordingIndex
   parameters:
     - name: recording_id
@@ -22,6 +25,7 @@ get:
                 properties:
                   chunks:
                     type: array
+                    description: Of a terminal
                     items:
                       type: object
                       properties:
@@ -30,5 +34,22 @@ get:
                         t:
                           type: integer
                           description: Milliseconds from the start to the chunk's first event.
+                  parts:
+                    type: array
+                    description: Of a desktop
+                    items:
+                      type: object
+                      properties:
+                        seq:
+                          type: integer
+                        t:
+                          type: integer
+                          description: Milliseconds from the start to the part's first event.
+                        end_t:
+                          type: integer
+                          description: To its last event.
+                        screen:
+                          type: boolean
+                          description: It starts with a whole picture.
     '404':
       description: No such recording, or not of a device the user can access

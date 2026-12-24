@@ -1,0 +1,112 @@
+get:
+  tags:
+    - Recordings
+  summary: Replay a remote desktop's recording (permission `recordings`). Each viewing is in the audit log.
+  description: >-
+    Returns the pictures of a desktop recording from a part on, at most about 4 MB a page. Ask again with `from` set
+    to `next` until `done`. Every part is decrypted and checked on the server before it is sent; a part that is
+    missing from the store or was changed is not sent but named in `gaps`, and replay goes on at the next whole
+    picture after it.
+
+
+    A player draws `screen` on a cleared canvas of its size, `tiles` over it at `x`, `y`, and the pointer
+    (`pointer`, `place`) on top, each at its time `t`. Images are JPEG (`screen`, `tiles`) or PNG (`pointer`), made by
+    the server's own encoder, never as the remote machine sent them; still, decode them only as images. Something
+    shown for less than a second may be missing.
+
+
+    To jump, ask with `at` instead of `from`: the page starts at the last whole picture at or before that time (at
+    most about 5 minutes before it); the player draws what comes before `at` at once. Needs the vault unlocked.
+  operationId: RecordingPictures
+  parameters:
+    - {name: recording_id, in: path, required: true, schema: {type: string}}
+    - name: from
+      in: query
+      schema: {type: integer, minimum: 0}
+      description: The part to start at, from `next`. 0 if neither this nor `at` is given.
+    - name: at
+      in: query
+      schema: {type: integer, minimum: 0}
+      description: Milliseconds from the start, to jump to. Not with `from`.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                    description: Of the recording's format, 1. A player that doesn't know it says so.
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        t:
+                          type: integer
+                          description: Milliseconds since the start
+                        k:
+                          type: string
+                          enum: [screen, tiles, pointer, place]
+                          description: >-
+                            `screen`: the whole screen, `w`×`h`, which has this size until the next `screen`.
+                            `tiles`: a part of the screen at `x`, `y`, `w`×`h`. `pointer`: the pointer's shape, its
+                            hotspot at `x`, `y` within `img`; without `img` no pointer is shown. `place`: where the
+                            pointer's hotspot is (it may be outside the screen).
+                        x:
+                          type: integer
+                        y:
+                          type: integer
+                        w:
+                          type: integer
+                        h:
+                          type: integer
+                        img:
+                          type: string
+                          format: byte
+                          description: JPEG of `screen` and `tiles`, PNG of `pointer`
+                  next:
+                    type: integer
+                    description: The part to ask for next.
+                  done:
+                    type: boolean
+                    description: All that is stored now was given (a recording still being made gets more later).
+                  gaps:
+                    type: array
+                    description: Parts that couldn't be replayed, in this page; what they showed is missing.
+                    items:
+                      type: object
+                      properties:
+                        from_part:
+                          type: integer
+                        to_part:
+                          type: integer
+                          description: The last part skipped, the same as `from_part` for one.
+                        from_t:
+                          type: integer
+                          description: Milliseconds from the start where the gap begins
+                        to_t:
+                          type: integer
+                          description: Where replay goes on
+                        reason:
+                          type: string
+                          enum: [missing, changed, after_gap]
+                          description: >-
+                            `missing`: a part is gone from the store. `changed`: a part was changed, cut short, or
+                            belongs to another recording or organization. `after_gap`: parts after such a one, up to
+                            the next whole picture, which can't be drawn without it.
+    '404':
+      description: No such recording, or not of a device the user can access
+    '400':
+      description: Both `from` and `at`, or a negative value
+    '409':
+      description: The vault is locked, or `terminal_recording`, a terminal's recording (use `/events`)
+    '503':
+      description: >-
+        `desktop_store_unavailable`: this server can't read the store of desktop recordings now. Another server of
+        the cluster may.

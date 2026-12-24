@@ -146,6 +146,8 @@ paths:
     $ref: paths/recordings_{recording_id}.yaml
   /recordings/{recording_id}/events:
     $ref: paths/recordings_{recording_id}_events.yaml
+  /recordings/{recording_id}/pictures:
+    $ref: paths/recordings_{recording_id}_pictures.yaml
   /recordings/{recording_id}/index:
     $ref: paths/recordings_{recording_id}_index.yaml
   /recordings/unrecorded:

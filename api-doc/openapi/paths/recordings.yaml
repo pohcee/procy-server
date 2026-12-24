@@ -1,12 +1,18 @@
 get:
   tags:
     - Recordings
-  summary: Recordings of terminal sessions, newest first (permission `recordings`)
+  summary: Recordings of terminals and remote desktops, newest first (permission `recordings`)
   operationId: RecordingsList
   parameters:
+    - name: kind
+      in: query
+      schema: {type: string, enum: [ssh, desktop, all]}
+      description: >-
+        `ssh` (the default, so that a page that doesn't know desktop recordings gets only terminals), `desktop`, or
+        `all`.
     - {name: client_id, in: query, schema: {type: string}}
-    - {name: access_request_id, in: query, schema: {type: string}, description: The approval of a recorded terminal they ran under}
-    - {name: username, in: query, schema: {type: string}, description: Who used the terminal}
+    - {name: access_request_id, in: query, schema: {type: string}, description: The approval they ran under}
+    - {name: username, in: query, schema: {type: string}, description: Who used the terminal or desktop}
     - {name: since, in: query, schema: {type: string, format: date-time}, description: Started at or after (RFC 3339)}
     - {name: until, in: query, schema: {type: string, format: date-time}, description: Started before (RFC 3339)}
     - {name: limit, in: query, schema: {type: integer, maximum: 500}}

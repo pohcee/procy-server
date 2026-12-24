@@ -1,7 +1,7 @@
 get:
   tags:
     - Recordings
-  summary: Whether the organization records terminal sessions in the browser (every member)
+  summary: Whether the organization records terminals and remote desktops in the browser (every member)
   operationId: RecordingSettingsGet
   responses:
     '200':
@@ -16,7 +16,7 @@ get:
 put:
   tags:
     - Recordings
-  summary: Change the recording of terminal sessions (administrators). The change is in the audit log.
+  summary: Change the recording of terminals and remote desktops (administrators). The change is in the audit log.
   operationId: RecordingSettingsPut
   requestBody:
     required: true
@@ -33,9 +33,15 @@ put:
               type: integer
               minimum: 1
               description: From the server's minimum to its maximum.
+            desktop_mode:
+              type: string
+              enum: ['off', 'on', required]
+              description: >-
+                The recording of remote desktops. Left out: unchanged, so that a page that doesn't know it changes
+                nothing for desktops. `on` and `required` only while `desktop.can_turn_on`.
             confirm:
               type: boolean
-              description: Needed to turn recording off or to shorten the retention.
+              description: Needed to turn recording of terminals or desktops off, or to shorten the retention.
   responses:
     '200':
       description: Changed
@@ -52,5 +58,7 @@ put:
       description: Not an administrator
     '409':
       description: >-
-        `confirmation_required`: the change turns recording off or shortens the retention; send it again with
-        `confirm: true`. A shortened retention deletes nothing for 7 days.
+        `confirmation_required`: the change turns recording of terminals or desktops off, or shortens the retention;
+        send it again with `confirm: true`. A shortened retention deletes nothing for 7 days.
+        `desktop_recording_unavailable`: desktops can't be recorded now (the message says why, as
+        `desktop.unavailable_message`); nothing was changed.

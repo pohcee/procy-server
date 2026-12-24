@@ -1,7 +1,7 @@
 get:
   tags:
     - Recordings
-  summary: Replay a recording (permission `recordings`). Each viewing is in the audit log.
+  summary: Replay a terminal's recording (permission `recordings`). Each viewing is in the audit log.
   description: >-
     Returns the recorded events from chunk `from` on, about a megabyte of output at most. Ask again with `next` until
     `done`. Output (`o`) is the raw bytes the terminal received, base64: a character can be split between events.
@@ -43,4 +43,4 @@ get:
                   done:
                     type: boolean
     '409':
-      description: The vault is locked
+      description: The vault is locked, or `desktop_recording`, a desktop's recording (use `/pictures`)
