@@ -456,7 +456,9 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		if o.Billing != nil {
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
-		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
+		egress, database, object := config.MeteringRates()
+		costs := operator.NewCosts(egress, database, object, config.Metering.FixedMonthlyCosts)
+		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Costs: costs, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
 			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse,
 			WakeNotices: a.wakeOperatorAccess})
 	}

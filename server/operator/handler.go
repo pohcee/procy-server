@@ -33,6 +33,8 @@ type Options struct {
 	Service Service
 	// Usage, when set (usage metering on), serves the usage routes.
 	Usage metering.Reader
+	// Costs are the rates and fixed costs of the estimates in the usage summary ([metering]).
+	Costs Costs
 	// Billing, when set ([billing] enabled), serves the billing routes.
 	Billing billing.OperatorService
 	// Plans, with Billing, serves the plan catalog.
@@ -58,6 +60,7 @@ type Options struct {
 type Handler struct {
 	svc         Service
 	usage       metering.Reader
+	costs       Costs
 	billing     billing.OperatorService
 	plans       *billing.Plans
 	currentUser func(ctx context.Context) (*users.User, error)
@@ -73,7 +76,7 @@ type Handler struct {
 
 // NewHandler returns the operator API handler.
 func NewHandler(o Options) *Handler {
-	return &Handler{svc: o.Service, usage: o.Usage, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
+	return &Handler{svc: o.Service, usage: o.Usage, costs: o.Costs, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
 		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier, portUseReader: o.PortUse, wakeNotices: o.WakeNotices}
 }
 

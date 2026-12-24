@@ -38,12 +38,31 @@ func (h *Handler) organizationUsage(w http.ResponseWriter, r *http.Request) {
 	h.respond.JSON(w, http.StatusOK, api.NewSuccessPayload(metering.BuildReport(q, d, now())))
 }
 
+// Costs are what the operators' cost estimates are made with ([metering] settings).
+type Costs struct {
+	Rates metering.Rates
+	Fixed []metering.FixedCost
+}
+
+// NewCosts returns the costs of the rates and the fixed monthly costs by name, these sorted by name.
+func NewCosts(egress, database, object *float64, fixed map[string]float64) Costs {
+	c := Costs{Rates: metering.Rates{EgressPerGiB: egress, DatabasePerGiBMonth: database, ObjectPerGiBMonth: object},
+		Fixed: []metering.FixedCost{}}
+	for name, usd := range fixed {
+		c.Fixed = append(c.Fixed, metering.FixedCost{Name: name, MonthlyUSD: usd})
+	}
+	sort.Slice(c.Fixed, func(i, j int) bool { return c.Fixed[i].Name < c.Fixed[j].Name })
+	return c
+}
+
 // OrganizationUsage is an organization's line of the usage summary.
 type OrganizationUsage struct {
 	ID     string          `json:"id"`
 	Name   string          `json:"name"`
 	Status string          `json:"status"`
 	Totals metering.Totals `json:"totals"`
+	// Cost is estimated at the summary's rates: for the operators only, never billed or shown to the organization.
+	Cost metering.Cost `json:"cost"`
 }
 
 // UsageSummary is the usage of every organization over a range.
@@ -53,6 +72,9 @@ type UsageSummary struct {
 	// Sort is the metric the organizations are ordered by, highest first.
 	Sort          string              `json:"sort"`
 	Organizations []OrganizationUsage `json:"organizations"`
+	// Rates are those of the estimates; FixedCosts the costs per month that are not any organization's.
+	Rates      metering.Rates       `json:"rates"`
+	FixedCosts []metering.FixedCost `json:"fixed_costs"`
 }
 
 // sortKeys are the totals the summary can be sorted by.
@@ -68,6 +90,15 @@ var sortKeys = map[string]func(t metering.Totals) float64{
 	"devices_peak":            func(t metering.Totals) float64 { return float64(t.DevicesPeak) },
 	"device_hours":            func(t metering.Totals) float64 { return t.DeviceHours },
 	"monitoring_rows":         func(t metering.Totals) float64 { return float64(t.MonitoringRows) },
+	"egress_bytes":            func(t metering.Totals) float64 { return float64(t.EgressBytes) },
+	"desktop_seconds":         func(t metering.Totals) float64 { return float64(t.DesktopSeconds) },
+	"agent_calls":             func(t metering.Totals) float64 { return float64(t.AgentCalls) },
+	"recording_terminal_byte_months": func(t metering.Totals) float64 {
+		return float64(t.RecordingTerminalByteMonths)
+	},
+	"recording_desktop_byte_months": func(t metering.Totals) float64 {
+		return float64(t.RecordingDesktopByteMonths)
+	},
 }
 
 // usageSummary answers GET /operator/usage?month= or ?from&to, with &organization= to list one and &metric= to sort
@@ -112,12 +143,18 @@ func (h *Handler) usageSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	totals := metering.TenantTotals(rows, days, from, to, now())
-	out := UsageSummary{From: from, To: to, Sort: sortBy, Organizations: []OrganizationUsage{}}
+	fixed := h.costs.Fixed
+	if fixed == nil {
+		fixed = []metering.FixedCost{}
+	}
+	out := UsageSummary{From: from, To: to, Sort: sortBy, Organizations: []OrganizationUsage{}, Rates: h.costs.Rates, FixedCosts: fixed}
 	for _, o := range orgs {
 		if only != "" && o.ID != only {
 			continue
 		}
-		out.Organizations = append(out.Organizations, OrganizationUsage{ID: o.ID, Name: o.Name, Status: o.Status, Totals: totals[o.ID]})
+		t := totals[o.ID]
+		out.Organizations = append(out.Organizations, OrganizationUsage{ID: o.ID, Name: o.Name, Status: o.Status, Totals: t,
+			Cost: metering.EstimateCost(t, h.costs.Rates)})
 	}
 	if only != "" && len(out.Organizations) == 0 {
 		h.fail(w, ErrNotFound)
