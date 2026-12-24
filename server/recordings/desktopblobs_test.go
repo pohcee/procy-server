@@ -65,7 +65,9 @@ type memBlob struct {
 	at   time.Time
 }
 
-func newMemBlobs(now func() time.Time) *memBlobs { return &memBlobs{blobs: map[string]memBlob{}, now: now} }
+func newMemBlobs(now func() time.Time) *memBlobs {
+	return &memBlobs{blobs: map[string]memBlob{}, now: now}
+}
 
 func (m *memBlobs) Put(_ context.Context, name string, data []byte) error {
 	if err := blobstore.ValidName(name); err != nil {
@@ -293,7 +295,7 @@ type blobsWorld struct {
 	key   []byte
 }
 
-func newBlobsWorld(t *testing.T) *blobsWorld {
+func newBlobsWorld(_ *testing.T) *blobsWorld {
 	w := &blobsWorld{now: time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC), rows: newFakeRows(), key: newDataKey()}
 	clock := func() time.Time { return w.now }
 	w.store = newMemBlobs(clock)
@@ -425,8 +427,8 @@ func TestDesktopBlobsCantMoveBetweenOrganizations(t *testing.T) {
 		require.NoError(t, err)
 		db, err := os.ReadFile(b)
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(a, db, 0o600))
-		require.NoError(t, os.WriteFile(b, da, 0o600))
+		require.NoError(t, os.WriteFile(a, db, 0o600)) //nolint:gosec // the test's own files
+		require.NoError(t, os.WriteFile(b, da, 0o600)) //nolint:gosec // as above
 	}
 
 	// organization b can't read a's recording by its id: names are per organization
@@ -458,7 +460,7 @@ func TestDesktopBlobsCantMoveBetweenOrganizations(t *testing.T) {
 	data, err := os.ReadFile(f)
 	require.NoError(t, err)
 	for _, cut := range []int{len(data) - 1, len(data) / 2, TagBytes, 0} {
-		require.NoError(t, os.WriteFile(f, data[:cut], 0o600))
+		require.NoError(t, os.WriteFile(f, data[:cut], 0o600)) //nolint:gosec // as above
 		_, err = d.Read(ctxA, keyA, "reca", 1)
 		assert.ErrorIs(t, err, ErrBlobChanged, "cut at %d", cut)
 	}

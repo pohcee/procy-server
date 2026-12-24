@@ -147,5 +147,16 @@ func Check(ctx context.Context, s Store) error {
 	if _, err := s.Get(ctx, name); !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("a deleted blob can still be read: %v", err)
 	}
+	// what checks that stopped halfway left
+	var old []string
+	_ = s.List(ctx, checkPrefix, func(i Info) error {
+		if time.Since(i.Modified) > time.Hour {
+			old = append(old, i.Name)
+		}
+		return nil
+	})
+	for _, n := range old {
+		_ = s.Delete(ctx, n)
+	}
 	return nil
 }
