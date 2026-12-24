@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,9 +20,11 @@ import (
 
 // link is the network between a device and the server: it can go silent (no end either side sees) or slow.
 type link struct {
-	frozen atomic.Bool
-	rate   atomic.Int64 // bytes per second each way; 0: as fast as it goes
-	moved  atomic.Int64 // bytes passed on, both ways
+	pings   atomic.Int32 // pings from the server that the device got, wanting an answer
+	noReply atomic.Int32 // and wanting none
+	frozen  atomic.Bool
+	rate    atomic.Int64 // bytes per second each way; 0: as fast as it goes
+	moved   atomic.Int64 // bytes passed on, both ways
 }
 
 func (l *link) pipe(dst, src net.Conn) {
@@ -78,7 +81,16 @@ func linkedDevice(t *testing.T, handle func(ssh.NewChannel), dead func()) (*devi
 	go func() {
 		c, chans, reqs, err := ssh.NewClientConn(devSide, "", &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()}) //nolint:gosec // test
 		if err == nil {
-			go ssh.DiscardRequests(reqs) // answers the server's pings (false), as a device answers what it doesn't know
+			go func() {
+				for r := range reqs { // answers the server's pings (false), as a device answers what it doesn't know
+					if r.WantReply {
+						lk.pings.Add(1)
+						_ = r.Reply(false, nil)
+					} else {
+						lk.noReply.Add(1)
+					}
+				}
+			}()
 		}
 		connected <- client{c, chans, err}
 	}()
@@ -230,4 +242,70 @@ func TestAliveWatchReleased(t *testing.T) {
 	assert.Equal(t, 1, watched())
 	require.NoError(t, b.Close())
 	require.Eventually(t, func() bool { return watched() == 0 }, time.Second, 10*time.Millisecond)
+}
+
+// The server sends the device something every aliveEvery while it hears the device all the time (an upload from
+// the device): the device's side needs it on a slow line.
+func TestAliveSendsWhileHearing(t *testing.T) {
+	shortAlive(t, 100*time.Millisecond, 2*time.Second)
+	d, lk := linkedDevice(t, holdingDevice(session.Result{OK: true, Resume: true}, false), func() {})
+	s := resumableSession(t, d)
+	defer s.Close()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // the device talks all the time
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+				_, _, _ = d.cl.SendRequest("noise", false, nil)
+			}
+		}
+	}()
+	before := lk.pings.Load() + lk.noReply.Load()
+	time.Sleep(time.Second)
+	got := lk.pings.Load() + lk.noReply.Load() - before
+	assert.GreaterOrEqual(t, got, int32(7), "about one every aliveEvery")
+	assert.LessOrEqual(t, got, int32(12))
+}
+
+// blockedConn is a device connection whose writes block (a full send buffer) and that never ends by itself.
+type blockedConn struct {
+	ssh.Conn
+	inFlight, sent atomic.Int32
+	closed         chan struct{}
+	once           sync.Once
+}
+
+func (c *blockedConn) SendRequest(string, bool, []byte) (bool, []byte, error) {
+	c.sent.Add(1)
+	c.inFlight.Add(1)
+	defer c.inFlight.Add(-1)
+	<-c.closed
+	return false, nil, io.EOF
+}
+
+func (c *blockedConn) Wait() error { <-c.closed; return nil }
+
+func (c *blockedConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+// A blocked write holds back at most one ping that wants an answer and one that doesn't: nothing piles up. The
+// connection is still closed when nothing came for aliveDead.
+func TestAliveBlockedWritesDontPileUp(t *testing.T) {
+	shortAlive(t, 50*time.Millisecond, 600*time.Millisecond)
+	conn := &blockedConn{closed: make(chan struct{})}
+	release := keepAlive(conn)
+	defer release()
+	time.Sleep(400 * time.Millisecond)
+	assert.Equal(t, int32(2), conn.inFlight.Load(), "one of each kind on its way")
+	assert.Equal(t, int32(2), conn.sent.Load())
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a silent connection whose writes block wasn't closed")
+	}
 }

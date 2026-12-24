@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,11 @@ type lossProxy struct {
 	addr     string
 	backends []string
 	n        atomic.Int32
+	// rate, when set, slows each direction of every connection to this many bytes per second; a queue of
+	// lossQueue bytes fills before the sender's writes wait, as in a slow line's buffers
+	rate atomic.Int64
+	// up counts the bytes from the device, down those to it
+	up, down atomic.Int64
 
 	mu    sync.Mutex
 	pairs []*lossPair
@@ -40,7 +46,11 @@ type lossProxy struct {
 type lossPair struct {
 	in, out net.Conn
 	frozen  atomic.Bool
+	proxy   *lossProxy
 }
+
+// lossQueue is what a slow line holds before the sender has to wait.
+const lossQueue = 48 << 10
 
 func newLossProxy(t *testing.T, backends ...string) *lossProxy {
 	t.Helper()
@@ -63,33 +73,45 @@ func newLossProxy(t *testing.T, backends ...string) *lossProxy {
 				in.Close()
 				continue
 			}
-			pair := &lossPair{in: in, out: out}
+			pair := &lossPair{in: in, out: out, proxy: p}
 			p.mu.Lock()
 			p.pairs = append(p.pairs, pair)
 			p.mu.Unlock()
-			go pair.pipe(out, in)
-			go pair.pipe(in, out)
+			go pair.pipe(out, in, &p.up)
+			go pair.pipe(in, out, &p.down)
 		}
 	}()
 	return p
 }
 
-func (p *lossPair) pipe(dst, src net.Conn) {
-	buf := make([]byte, 32<<10)
-	for {
-		n, err := src.Read(buf)
-		for n > 0 && p.frozen.Load() {
-			time.Sleep(10 * time.Millisecond) // swallowed: neither side learns anything
-		}
-		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+func (p *lossPair) pipe(dst, src net.Conn, count *atomic.Int64) {
+	const piece = 1 << 10
+	queue := make(chan []byte, lossQueue/piece)
+	go func() {
+		defer close(queue)
+		for {
+			buf := make([]byte, piece)
+			n, err := src.Read(buf)
+			if n > 0 {
+				queue <- buf[:n]
+			}
+			if err != nil {
 				return
 			}
 		}
-		if err != nil {
-			_ = dst.Close()
+	}()
+	defer dst.Close()
+	for b := range queue {
+		for p.frozen.Load() {
+			time.Sleep(10 * time.Millisecond) // held: neither side learns anything
+		}
+		if r := p.proxy.rate.Load(); r > 0 {
+			time.Sleep(time.Duration(int64(len(b)) * int64(time.Second) / r))
+		}
+		if _, err := dst.Write(b); err != nil {
 			return
 		}
+		count.Add(int64(len(b)))
 	}
 }
 
@@ -219,11 +241,15 @@ func TestSilentDeviceConnectionPausesAndResumes(t *testing.T) {
 			echoes(t, s, "before")
 
 			proxy.freeze()
+			frozen := time.Now()
 			select {
 			case <-s.Detached():
 			case <-time.After(60 * time.Second):
 				t.Fatalf("procy's stream wasn't paused (controls %v)", raw.controls())
 			}
+			took := time.Since(frozen)
+			t.Logf("from the freeze to the pause: %s", took.Round(100*time.Millisecond))
+			assert.Less(t, took, 30*time.Second, "noticed in about 20 s")
 			controls := raw.controls()
 			require.NotEmpty(t, controls)
 			assert.True(t, strings.HasPrefix(controls[len(controls)-1], "pause device_reconnecting "), "a pause, not an end: %v", controls)
@@ -327,4 +353,140 @@ func byeServer(t *testing.T) string {
 		}
 	}()
 	return l.Addr().String()
+}
+
+// openThrough opens a resumable connection to target through a's /ws/connect, as procy does.
+func openThrough(t *testing.T, a *nodeFixture, token, target string) (*session.Stream, *resumeWS) {
+	t.Helper()
+	key, err := session.LoadOrCreateKey(t.TempDir() + "/k")
+	require.NoError(t, err)
+	var ws *websocket.Conn
+	var answer map[string]any
+	require.Eventually(t, func() bool {
+		ws, answer = personDial(t, a, token, target, key, "")
+		return ws != nil && answer["resume"] != nil
+	}, 20*time.Second, 500*time.Millisecond, "a resumable connection")
+	t.Cleanup(func() { ws.Close() })
+	raw := &resumeWS{ws: ws}
+	deviceKey, _ := answer["device_key"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	conn, err := session.Dial(ctx, raw, session.DialOptions{Key: key, PeerKey: deviceKey, ALPN: session.ALPNPerson,
+		Hello: session.Hello{Target: target}, Resume: true})
+	require.NoError(t, err)
+	s, ok := conn.(*session.Stream)
+	require.True(t, ok, "resumable")
+	t.Cleanup(s.Abort)
+	return s, raw
+}
+
+// bulkServer reads everything from each connection (sink), or sends to it without end (source).
+func bulkServer(t *testing.T, source bool) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				if source {
+					buf := make([]byte, 4<<10)
+					for {
+						if _, err := c.Write(buf); err != nil {
+							return
+						}
+					}
+				}
+				_, _ = io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	return l.Addr().String()
+}
+
+// A line of 2.5 KB/s, busy with bulk data one way for over a minute, stays up: each side sends the other something
+// every few seconds, also while its ping's answer waits behind the data and while it receives. Neither the server
+// nor the device takes it as lost: no pause, no new connection of the device.
+func TestSlowDeviceLinkStaysUp(t *testing.T) {
+	const rate, span = 2500, 65 * time.Second
+	for name, toDevice := range map[string]bool{"to the device": true, "from the device": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, admin, listens := lossCluster(t, 1)
+			proxy := newLossProxy(t, listens...)
+			connectClient(t, proxy.addr)
+			require.Eventually(t, func() bool { return clientState(t, a, admin) == "connected" }, 20*time.Second, 100*time.Millisecond)
+			s, raw := openThrough(t, a, admin, bulkServer(t, !toDevice))
+
+			proxy.rate.Store(rate)
+			up, down := proxy.up.Load(), proxy.down.Load()
+			stop := make(chan struct{})
+			go func() {
+				buf := make([]byte, 4<<10)
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					var err error
+					if toDevice {
+						_, err = s.Write(buf)
+					} else {
+						_, err = s.Read(buf)
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+			deadline := time.Now().Add(span)
+			for time.Now().Before(deadline) {
+				select {
+				case <-s.Detached():
+					t.Fatalf("paused after %s: %v", span-time.Until(deadline), raw.controls())
+				case <-s.Done():
+					t.Fatalf("ended after %s: %v", span-time.Until(deadline), s.Err())
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+			close(stop)
+			assert.Equal(t, int32(1), proxy.n.Load(), "the device didn't connect again")
+			assert.Empty(t, raw.controls(), "no pause")
+			moved := proxy.down.Load() - down
+			if !toDevice {
+				moved = proxy.up.Load() - up
+			}
+			t.Logf("%s: %d KiB of data's direction, %d B up, %d B down in %s", name, moved>>10,
+				proxy.up.Load()-up, proxy.down.Load()-down, span)
+			assert.Greater(t, moved, int64(rate)*int64(span/time.Second)*3/4, "the line was busy")
+		})
+	}
+}
+
+// The bytes each way for one idle attached resumable connection, and with none (MEASURE=1).
+func TestResumeIdleCost(t *testing.T) {
+	if os.Getenv("MEASURE") == "" {
+		t.Skip("MEASURE=1")
+	}
+	a, admin, listens := lossCluster(t, 1)
+	proxy := newLossProxy(t, listens...)
+	connectClient(t, proxy.addr)
+	require.Eventually(t, func() bool { return clientState(t, a, admin) == "connected" }, 20*time.Second, 100*time.Millisecond)
+	measure := func(what string) {
+		time.Sleep(3 * time.Second)
+		up, down := proxy.up.Load(), proxy.down.Load()
+		time.Sleep(time.Minute)
+		t.Logf("%s: %d bytes from the device, %d to it, per minute", what, proxy.up.Load()-up, proxy.down.Load()-down)
+	}
+	measure("nothing attached")
+	target, _ := closingEcho(t)
+	s, _ := openThrough(t, a, admin, target)
+	echoes(t, s, "x")
+	measure("one idle resumable connection attached")
 }

@@ -12,12 +12,16 @@ import (
 )
 
 // A device's connection can be lost without an end the server sees (a NAT or a proxy that stops passing anything).
-// While a resumable connection runs over it, the server watches it: anything received from the device counts as a sign
-// of life; when nothing came for aliveEvery it pings the device (a request every client answers), and when nothing
-// came for aliveDead it closes the connection, as if it had ended. Then the streams over it report
-// ErrDeviceConnectionLost, and procy gets a pause.
+// While a resumable connection runs over it, the server watches it: it sends the device something every aliveEvery,
+// and anything received from the device counts as a sign of life; when nothing came for aliveDead it closes the
+// connection, as if it had ended. Then the streams over it report ErrDeviceConnectionLost, and procy gets a pause.
+//
+// It sends whether or not it hears the device, and whether or not an earlier ping is answered: on a slow line with
+// bulk data from the device, the device hears nothing else (SSH adjusts windows only every 96 KiB or so), and a
+// ping's answer waits behind data. A ping that wants an answer goes when none is outstanding, else one without
+// (x/crypto/ssh serializes only those that want one); at most one of each is on its way.
 var (
-	aliveEvery = 10 * time.Second // guarded by aliveMu (tests change it)
+	aliveEvery = 5 * time.Second  // guarded by aliveMu (tests change it)
 	aliveDead  = 20 * time.Second // guarded by aliveMu
 )
 
@@ -112,8 +116,8 @@ func (w *aliveWatch) run(conn ssh.Conn, every, dead time.Duration) {
 		}
 		return t
 	}
-	var pinging atomic.Bool
-	var pinged time.Time
+	var awaiting, sending atomic.Bool
+	var sent time.Time
 	gone := connGone(conn)
 	tick := time.NewTicker(every / 4)
 	defer tick.Stop()
@@ -125,23 +129,30 @@ func (w *aliveWatch) run(conn ssh.Conn, every, dead time.Duration) {
 			return
 		case <-tick.C:
 		}
-		idle := time.Since(last())
-		switch {
-		case idle >= dead:
+		if idle := time.Since(last()); idle >= dead {
 			if dc.onDead != nil {
 				dc.onDead(idle)
 			}
 			_ = conn.Close()
 			return
-		case idle >= every && time.Since(pinged) >= every && !pinging.Load():
-			pinging.Store(true)
-			pinged = time.Now()
+		}
+		if time.Since(sent) < every {
+			continue
+		}
+		sent = time.Now()
+		switch {
+		case awaiting.CompareAndSwap(false, true):
 			go func() {
-				defer pinging.Store(false)
-				// any answer, also a refusal, is a sign of life; it waits behind the device's earlier requests' answers
+				defer awaiting.Store(false)
+				// any answer, also a refusal, is a sign of life
 				if _, _, err := conn.SendRequest(comm.RequestTypePing, true, nil); err == nil {
 					answered.touch()
 				}
+			}()
+		case sending.CompareAndSwap(false, true):
+			go func() {
+				defer sending.Store(false)
+				_, _, _ = conn.SendRequest(comm.RequestTypePing, false, nil)
 			}()
 		}
 	}
