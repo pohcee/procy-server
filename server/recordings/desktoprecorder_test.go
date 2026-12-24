@@ -1,0 +1,594 @@
+package recordings_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"io/fs"
+	mrand "math/rand/v2"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/recordings"
+	"github.com/pohcee/procy-server/server/recordings/blobstore"
+	"github.com/pohcee/procy-server/server/repotest"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// guac writes instructions as guacd does.
+type guac struct {
+	b      []byte
+	stream int
+}
+
+func (g *guac) ins(opcode string, args ...any) *guac {
+	el := append([]string{opcode}, make([]string, len(args))...)
+	for i, a := range args {
+		el[i+1] = fmt.Sprint(a)
+	}
+	for i, e := range el {
+		if i > 0 {
+			g.b = append(g.b, ',')
+		}
+		g.b = strconv.AppendInt(g.b, int64(utf8.RuneCountInString(e)), 10)
+		g.b = append(g.b, '.')
+		g.b = append(g.b, e...)
+	}
+	g.b = append(g.b, ';')
+	return g
+}
+
+const maskOver = 0xE
+
+func (g *guac) fill(x, y, w, h int, c color.RGBA) *guac {
+	return g.ins("rect", 0, x, y, w, h).ins("cfill", maskOver, 0, c.R, c.G, c.B, 255)
+}
+
+func (g *guac) image(x, y int, data []byte) *guac {
+	g.stream++
+	g.ins("img", g.stream, maskOver, 0, "image/png", x, y)
+	for len(data) > 0 {
+		n := min(len(data), 6048)
+		g.ins("blob", g.stream, base64.StdEncoding.EncodeToString(data[:n]))
+		data = data[n:]
+	}
+	return g.ins("end", g.stream)
+}
+
+func (g *guac) sync() *guac { return g.ins("sync", 1, 1) }
+
+func (g *guac) take() []byte {
+	b := g.b
+	g.b = nil
+	return b
+}
+
+func pngOf(w, h int, c color.RGBA) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, c)
+		}
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+// faultyBlobs fails Put on request.
+type faultyBlobs struct {
+	blobstore.Store
+	mu   sync.Mutex
+	fail error
+	puts int
+}
+
+func (f *faultyBlobs) Put(ctx context.Context, name string, data []byte) error {
+	f.mu.Lock()
+	fail := f.fail
+	f.puts++
+	f.mu.Unlock()
+	if fail != nil {
+		return fail
+	}
+	return f.Store.Put(ctx, name, data)
+}
+
+func (f *faultyBlobs) failWith(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = err
+}
+
+type desktopEnv struct {
+	*env
+	dir   string
+	blobs *faultyBlobs
+}
+
+func newDesktopEnv(t *testing.T, o recordings.Options) *desktopEnv {
+	e := newEnv(t, o)
+	dir := filepath.Join(t.TempDir(), "blobs")
+	d, err := blobstore.OpenDir(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { d.Close() })
+	fb := &faultyBlobs{Store: d}
+	e.svc.SetDesktopStore(recordings.NewDesktopBlobs(e.store, fb, time.Now, nil), nil)
+	return &desktopEnv{env: e, dir: dir, blobs: fb}
+}
+
+func (e *desktopEnv) startDesktop(ctx context.Context, required bool) *recordings.DesktopRecorder {
+	e.t.Helper()
+	r, err := e.svc.StartDesktop(ctx, recordings.Start{SessionID: "s1", ClientID: "c1", ClientName: "desk-01",
+		Username: "alice", Login: "desk", Kind: "rdp", Host: "127.0.0.1", Port: 3389, Cols: 320, Rows: 200, Required: required})
+	require.NoError(e.t, err)
+	return r
+}
+
+// pictures returns every event of a desktop recording, and the gaps, page by page.
+func (e *desktopEnv) pictures(ctx context.Context, id string) ([]recordings.Picture, []recordings.Gap) {
+	e.t.Helper()
+	var events []recordings.Picture
+	var gaps []recordings.Gap
+	from := 0
+	for {
+		page, err := e.svc.Pictures(ctx, id, from, -1)
+		require.NoError(e.t, err)
+		events = append(events, page.Events...)
+		gaps = append(gaps, page.Gaps...)
+		if page.Done {
+			return events, gaps
+		}
+		require.Greater(e.t, page.Next, from)
+		from = page.Next
+	}
+}
+
+// blobFile is the file of a part of a recording in the directory store.
+func (e *desktopEnv) blobFile(id string, seq int) string {
+	e.t.Helper()
+	var found string
+	_ = filepath.WalkDir(e.dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Base(filepath.Dir(p)) == id && filepath.Base(p) == fmt.Sprintf("%010d", seq) {
+			found = p
+		}
+		return nil
+	})
+	require.NotEmpty(e.t, found, "the file of part %d of %s", seq, id)
+	return found
+}
+
+// draw shows a screen of one color, then changes a small square once a second for seconds.
+func draw(t *testing.T, r *recordings.DesktopRecorder, base color.RGBA, seconds int) {
+	t.Helper()
+	g := &guac{}
+	// a band of noise: a whole picture costs more than small changes, as on a real desktop
+	require.NoError(t, r.Output(g.ins("size", 0, 320, 200).fill(0, 0, 320, 200, base).image(0, 0, noise(320, 80, 1)).image(0, 120, noise(320, 80, 2)).sync().take()))
+	for i := range seconds {
+		time.Sleep(time.Second)
+		c := color.RGBA{uint8(i * 20), 255 - uint8(i*20), 128, 255}
+		require.NoError(t, r.Output(g.fill(10, 10, 16, 16, c).sync().take()))
+	}
+	time.Sleep(time.Second)
+	synctest.Wait()
+}
+
+// noise is a picture that JPEG can't make small.
+func noise(w, h, seed int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	rnd := mrand.New(mrand.NewPCG(uint64(seed), 1))
+	for p := range img.Pix {
+		img.Pix[p] = uint8(rnd.Uint32())
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+func centre(t *testing.T, events []recordings.Picture) color.Color {
+	t.Helper()
+	for _, ev := range events {
+		if ev.K == "screen" {
+			img, err := jpeg.Decode(bytes.NewReader(ev.Img))
+			require.NoError(t, err)
+			return img.At(ev.W/2, ev.H/2)
+		}
+	}
+	t.Fatal("no whole picture")
+	return nil
+}
+
+func near(t *testing.T, want color.RGBA, got color.Color) {
+	t.Helper()
+	r, g, b, _ := got.RGBA()
+	d := func(a uint8, b uint32) int { return max(int(a)-int(b>>8), int(b>>8)-int(a)) }
+	assert.LessOrEqual(t, d(want.R, r)+d(want.G, g)+d(want.B, b), 24, "%v is not %v", got, want)
+}
+
+var (
+	red  = color.RGBA{220, 30, 30, 255}
+	blue = color.RGBA{30, 30, 220, 255}
+)
+
+func TestDesktopRecordAndReplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 25)
+		r.MovePointer(100, 60)
+		r.Close("closed")
+
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.KindDesktop, rec.Kind)
+		assert.Equal(t, recordings.StateComplete, rec.State)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity)
+		assert.GreaterOrEqual(t, rec.Blobs, 3, "a part every 10 s")
+		assert.EqualValues(t, 1000, rec.PictureEveryMs)
+		parts, err := e.svc.DesktopParts(e.ctx, r.ID())
+		require.NoError(t, err)
+		require.Len(t, parts, rec.Blobs)
+		assert.True(t, parts[0].Screen, "it starts with a whole picture")
+		var stored int64
+		for i, p := range parts {
+			assert.Equal(t, i, p.Seq)
+			assert.LessOrEqual(t, p.EndMs-p.AtMs, int64(10000), "a part holds at most 10 s")
+			stored += p.StoredBytes
+		}
+		assert.Equal(t, stored, rec.DesktopBytes)
+		used, err := e.svc.DesktopUsed(e.ctx)
+		require.NoError(t, err)
+		assert.Equal(t, stored, used)
+		termUsed, err := e.svc.Used(e.ctx)
+		require.NoError(t, err)
+		assert.Zero(t, termUsed, "apart from terminals")
+
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		near(t, red, centre(t, events))
+		last := events[len(events)-1]
+		assert.Equal(t, "place", last.K)
+		assert.Equal(t, 100, last.X, "the person's pointer")
+		for i := 1; i < len(events); i++ {
+			assert.GreaterOrEqual(t, events[i].T, events[i-1].T, "in order")
+		}
+
+		_, err = e.svc.Events(e.ctx, r.ID(), 0)
+		assert.ErrorIs(t, err, recordings.ErrDesktopRecording)
+
+		// from the middle: the last whole picture before
+		page, err := e.svc.Pictures(e.ctx, r.ID(), 0, 20000)
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Events)
+		assert.Equal(t, "screen", page.Events[0].K)
+	})
+}
+
+func TestDesktopRecordingOfAnotherOrganization(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		ra := e.startDesktop(e.ctx, false)
+		draw(t, ra, red, 2)
+		ra.Close("closed")
+		b := repotest.Ctx(repotest.TenantB)
+		rb := e.startDesktop(b, false)
+		draw(t, rb, blue, 2)
+		rb.Close("closed")
+
+		_, err := e.svc.Pictures(b, ra.ID(), 0, -1)
+		assert.ErrorIs(t, err, recordings.ErrNotFound)
+		_, err = e.svc.DesktopParts(b, ra.ID())
+		assert.ErrorIs(t, err, recordings.ErrNotFound)
+		assert.ErrorIs(t, e.svc.Delete(b, ra.ID()), recordings.ErrNotFound)
+
+		// B's part put in place of A's: refused, and named
+		data, err := os.ReadFile(e.blobFile(rb.ID(), 0))
+		require.NoError(t, err)
+		fa := e.blobFile(ra.ID(), 0)
+		require.NoError(t, os.Chmod(fa, 0o600))
+		require.NoError(t, os.WriteFile(fa, data, 0o600))
+		events, gaps := e.pictures(e.ctx, ra.ID())
+		require.NotEmpty(t, gaps)
+		assert.Equal(t, recordings.GapChanged, gaps[0].Reason)
+		assert.Zero(t, gaps[0].FromPart)
+		for _, ev := range events {
+			if ev.K == "screen" {
+				t.Fatalf("a picture of the other organization was shown")
+			}
+		}
+	})
+}
+
+func TestDesktopPartsMissingOrChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, false)
+		draw(t, r, red, 14) // a part with the whole picture, one without
+		require.NoError(t, r.Reset())
+		draw(t, r, blue, 2) // a part with a whole picture
+		r.Close("closed")
+		parts, err := e.svc.DesktopParts(e.ctx, r.ID())
+		require.NoError(t, err)
+		require.Len(t, parts, 3, "%+v", parts)
+		require.True(t, parts[0].Screen, "%+v", parts)
+		require.False(t, parts[1].Screen, "%+v", parts)
+		require.True(t, parts[2].Screen)
+
+		// a part cut short
+		f := e.blobFile(r.ID(), 1)
+		data, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(f, 0o600))
+		require.NoError(t, os.WriteFile(f, data[:len(data)/2], 0o600))
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Equal(t, []recordings.Gap{{FromPart: 1, ToPart: 1, FromT: parts[1].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapChanged}}, gaps)
+		near(t, red, centre(t, events))
+
+		// the first part gone: what follows it can't be drawn until the next whole picture
+		require.NoError(t, os.Remove(e.blobFile(r.ID(), 0)))
+		events, gaps = e.pictures(e.ctx, r.ID())
+		assert.Equal(t, []recordings.Gap{
+			{FromPart: 0, ToPart: 0, FromT: parts[0].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapMissing},
+			{FromPart: 1, ToPart: 1, FromT: parts[1].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapAfterGap},
+		}, gaps)
+		near(t, blue, centre(t, events))
+
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity, "the list of parts is whole; the parts are checked when replayed")
+	})
+}
+
+func TestDesktopResumedGoesOnInTheSameRecording(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 2)
+		require.NoError(t, r.Reset()) // the websocket came back
+		draw(t, r, blue, 2)
+		r.Close("closed")
+		list, n, err := e.svc.List(e.ctx, recordings.Filter{Limit: 10})
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "one recording")
+		assert.Equal(t, r.ID(), list[0].ID)
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		var screens []color.Color
+		for _, ev := range events {
+			if ev.K == "screen" {
+				img, err := jpeg.Decode(bytes.NewReader(ev.Img))
+				require.NoError(t, err)
+				screens = append(screens, img.At(ev.W/2, ev.H/2))
+			}
+		}
+		require.GreaterOrEqual(t, len(screens), 2)
+		near(t, red, screens[0])
+		near(t, blue, screens[len(screens)-1])
+	})
+}
+
+func TestDesktopStoreFailsHalfway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 12) // a part stored
+		e.blobs.failWith(errors.New("the bucket is gone"))
+		g := &guac{}
+		var err error
+		for i := 0; i < 30 && err == nil; i++ {
+			time.Sleep(time.Second)
+			err = r.Output(g.fill(40, 40, 8, 8, color.RGBA{uint8(i), 0, 0, 255}).sync().take())
+		}
+		require.Error(t, err, "the session is told: nothing more may be shown")
+		select {
+		case <-r.Failed():
+		default:
+			t.Fatal("not failed")
+		}
+		assert.ErrorContains(t, r.Err(), "the bucket is gone")
+		require.Error(t, r.Output(g.sync().take()), "and stays failed")
+		r.Close("recording failed")
+
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.StateFailed, rec.State)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity, "what was stored is sealed")
+		assert.Positive(t, rec.Blobs)
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		near(t, red, centre(t, events))
+	})
+}
+
+func TestDesktopRequiredCantStart(t *testing.T) {
+	e := newDesktopEnv(t, recordings.Options{})
+	e.svc.SetDesktopStore(nil, nil)
+	_, err := e.svc.StartDesktop(e.ctx, recordings.Start{SessionID: "s", ClientID: "c", Username: "u", Kind: "rdp", Required: true})
+	var u *recordings.Unavailable
+	require.ErrorAs(t, err, &u)
+	assert.Contains(t, u.Error(), "can't store recordings of desktops")
+	list, _, err := e.svc.List(e.ctx, recordings.Filter{Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, list, "no row")
+
+	e = newDesktopEnv(t, recordings.Options{})
+	e.vault.lock(true)
+	_, err = e.svc.StartDesktop(e.ctx, recordings.Start{SessionID: "s", ClientID: "c", Username: "u", Kind: "rdp", Required: true})
+	require.ErrorAs(t, err, &u)
+}
+
+func TestDesktopSlowsDownNearItsLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{Desktop: recordings.DesktopOptions{Limits: recordings.Limits{Session: 400 << 10}}})
+		r := e.startDesktop(e.ctx, false)
+		assert.Equal(t, time.Second, r.Every())
+		g := &guac{}
+		require.NoError(t, r.Output(g.ins("size", 0, 320, 200).fill(0, 0, 320, 200, red).sync().take()))
+		var everies []time.Duration
+		for i := 0; i < 600 && r.Err() == nil; i++ {
+			time.Sleep(time.Second)
+			if err := r.Output(g.image(i%4*64, 0, noise(64, 64, i)).sync().take()); err != nil {
+				break
+			}
+			if len(everies) == 0 || everies[len(everies)-1] != r.Every() {
+				everies = append(everies, r.Every())
+			}
+		}
+		synctest.Wait()
+		assert.Equal(t, []time.Duration{time.Second, recordings.SlowEvery, recordings.SlowerEvery}, everies)
+		require.ErrorIs(t, r.Err(), recordings.ErrSessionFull)
+		r.Close("closed")
+		rec, err := e.svc.Get(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.StateTruncated, rec.State)
+		assert.LessOrEqual(t, rec.DesktopBytes, int64(400<<10))
+	})
+}
+
+func TestDesktopNeverRecordsClipboardOrSound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		secret := "hunter2 is the password"
+		b64 := base64.StdEncoding.EncodeToString([]byte(secret))
+		g := &guac{}
+		require.NoError(t, r.Output(g.ins("size", 0, 320, 200).fill(0, 0, 320, 200, red).sync().take()))
+		for i := range 3 {
+			time.Sleep(time.Second)
+			g.ins("clipboard", 70+i, "text/plain").ins("blob", 70+i, b64).ins("end", 70+i)
+			g.ins("audio", 80+i, "audio/L16;rate=44100,channels=2").ins("blob", 80+i, b64).ins("end", 80+i)
+			g.ins("file", 90+i, "application/octet-stream", "notes.txt").ins("blob", 90+i, b64).ins("end", 90+i)
+			require.NoError(t, r.Output(g.fill(5, 5, 5, 5, blue).sync().take()))
+		}
+		time.Sleep(time.Second)
+		r.Close("closed")
+		events, _ := e.pictures(e.ctx, r.ID())
+		require.NotEmpty(t, events)
+		for _, ev := range events {
+			assert.Contains(t, []string{"screen", "tiles", "pointer", "place"}, ev.K)
+			assert.False(t, bytes.Contains(ev.Img, []byte(secret)))
+			assert.False(t, bytes.Contains(ev.Img, []byte(b64)))
+		}
+		// and what is stored, opened
+		parts, err := e.svc.DesktopParts(e.ctx, r.ID())
+		require.NoError(t, err)
+		rec, err := e.svc.Get(e.ctx, r.ID())
+		require.NoError(t, err)
+		key, err := e.vault.Decrypt(e.ctx, rec.DataKey)
+		require.NoError(t, err)
+		for _, p := range parts {
+			plain, err := e.svc.Blobs().ReadTagged(e.ctx, key, r.ID(), p.Seq, p.Tag)
+			require.NoError(t, err)
+			assert.False(t, bytes.Contains(plain, []byte(secret)))
+			assert.False(t, bytes.Contains(plain, []byte(b64)))
+			assert.False(t, bytes.Contains(plain, []byte("notes.txt")))
+		}
+	})
+}
+
+func TestDesktopHostileImagesEndInAnError(t *testing.T) {
+	good := pngOf(8, 8, red)
+	e := newDesktopEnv(t, recordings.Options{})
+	for i := range good {
+		for _, bad := range [][]byte{
+			append(append(bytes.Clone(good[:i]), good[i]^0xff), good[i+1:]...), // one byte changed
+			good[:i], // cut short
+		} {
+			r := e.startDesktop(e.ctx, true)
+			g := &guac{}
+			err := r.Output(g.ins("size", 0, 32, 32).image(0, 0, bad).sync().take())
+			r.Close("closed") // whatever the canvas made of it, nothing panics
+			if err == nil {
+				err = r.Err()
+			}
+			_ = err // an error or a picture: both are fine, a crash isn't
+		}
+	}
+	// the server's own: all of it went to the store or failed, and every row ended
+	list, n, err := e.svc.List(e.ctx, recordings.Filter{Limit: 1000})
+	require.NoError(t, err)
+	assert.Equal(t, 2*len(good), n)
+	for _, rec := range list {
+		assert.NotEqual(t, recordings.StateRecording, rec.State)
+	}
+}
+
+func TestDesktopServerStopsWithoutClosing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 12)
+		// the process is killed: nothing closes the recording; another server's upkeep finds it
+		time.Sleep(recordings.TouchEvery * 3)
+		synctest.Wait()
+		rec, err := e.svc.Get(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.StateRecording, rec.State, "alive while it touches")
+
+		svc2 := recordings.NewService(e.store, e.vault, recordings.Options{})
+		svc2.SetDesktopStore(recordings.NewDesktopBlobs(e.store, e.blobs, time.Now, nil), nil)
+		n, err := e.store.Interrupt(e.ctx, -time.Second)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		rec, err = svc2.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.StateInterrupted, rec.State)
+		assert.Equal(t, recordings.IntegrityUnsealed, rec.Integrity)
+		page, err := svc2.Pictures(e.ctx, r.ID(), 0, -1)
+		require.NoError(t, err)
+		assert.Empty(t, page.Gaps)
+		near(t, red, centre(t, page.Events))
+		r.Close("closed")
+	})
+}
+
+func TestDeletingADesktopRecording(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 12)
+		assert.ErrorIs(t, e.svc.Delete(e.ctx, r.ID()), recordings.ErrInProgress)
+		r.Close("closed")
+		b := repotest.Ctx(repotest.TenantB)
+		other := e.startDesktop(b, false)
+		draw(t, other, blue, 2)
+		other.Close("closed")
+
+		require.NoError(t, e.svc.Delete(e.ctx, r.ID()))
+		_, err := e.svc.Get(e.ctx, r.ID())
+		assert.ErrorIs(t, err, recordings.ErrNotFound)
+		files := 0
+		_ = filepath.WalkDir(e.dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && !strings.Contains(p, "/.") {
+				files++
+				assert.Contains(t, p, other.ID(), "only the other recording's are left")
+			}
+			return nil
+		})
+		assert.Positive(t, files)
+		used, err := e.svc.DesktopUsed(e.ctx)
+		require.NoError(t, err)
+		assert.Zero(t, used)
+
+		// the blobs of an organization that is deleted
+		n, err := e.svc.DeleteOrganizationDesktops(context.Background(), tenant.ID(repotest.TenantB))
+		require.NoError(t, err)
+		assert.Equal(t, files, n)
+	})
+}

@@ -32,6 +32,10 @@ func TestSQLiteRecordingsContract(t *testing.T) {
 	repotest.Recordings(t, func(t *testing.T) recordings.Store { return recordings.NewSQLiteStore(openDB(t)) })
 }
 
+func TestSQLiteDesktopRecordingsContract(t *testing.T) {
+	repotest.DesktopRecordings(t, func(t *testing.T) recordings.Store { return recordings.NewSQLiteStore(openDB(t)) })
+}
+
 func TestSQLiteReconcileCorrectsTheCounter(t *testing.T) {
 	db := openDB(t)
 	s := recordings.NewSQLiteStore(db)

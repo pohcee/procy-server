@@ -82,6 +82,9 @@ func (r *DesktopRecorder) now() time.Time { return r.s.o.Now() }
 // ID is the recording's.
 func (r *DesktopRecorder) ID() string { return r.rec.ID }
 
+// Every is the least time between two pictures now: longer near the session's limit.
+func (r *DesktopRecorder) Every() time.Duration { return r.f.Every() }
+
 // Failed is closed when the recording has failed; Err says why.
 func (r *DesktopRecorder) Failed() <-chan struct{} { return r.failed }
 

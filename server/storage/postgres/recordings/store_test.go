@@ -21,6 +21,10 @@ func TestStore(t *testing.T) {
 	repotest.Recordings(t, func(t *testing.T) rec.Store { return New(pgtest.New(t, repotest.TenantA, repotest.TenantB).App) })
 }
 
+func TestDesktopStore(t *testing.T) {
+	repotest.DesktopRecordings(t, func(t *testing.T) rec.Store { return New(pgtest.New(t, repotest.TenantA, repotest.TenantB).App) })
+}
+
 // Row-level security keeps one organization out of another's rows, whatever the query says.
 func TestRowLevelSecurity(t *testing.T) {
 	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
