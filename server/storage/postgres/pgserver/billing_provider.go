@@ -64,6 +64,7 @@ func BillingProvider(cfg *chconfig.Config, db *sqlx.DB, plans *billing.Plans, op
 			ReadOnly: time.Duration(cfg.Billing.ReadOnlyDays) * 24 * time.Hour,
 		},
 		ReturnURL: cfg.Billing.ReturnURL,
+		Languages: Languages(db, nil),
 		Log:       logger.NewLogger("billing-provider", cfg.Logging.LogOutput, cfg.Logging.LogLevel),
 	})
 }

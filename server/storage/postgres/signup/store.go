@@ -16,6 +16,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/signup"
 	"github.com/pohcee/procy-server/server/storage/postgres"
@@ -52,17 +53,17 @@ func (s Store) Insert(ctx context.Context, r signup.Signup) error {
 			method = signup.MethodEmail
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO signups (id, email, domain, remote_ip, org_name, password_hash, token_hash, status, created_at, expires_at,
-			verified_at, method, mx_found, idp_issuer, idp_subject, idp_group, idp_tenant, email_confirmed)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+			verified_at, method, mx_found, idp_issuer, idp_subject, idp_group, idp_tenant, email_confirmed, language)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 			r.ID, r.Email, r.Domain, r.RemoteIP, r.OrgName, r.PasswordHash, r.TokenHash, r.Status, r.CreatedAt, r.ExpiresAt, r.VerifiedAt, method, r.MXFound,
-			r.IDPIssuer, r.IDPSubject, r.IDPGroup, r.IDPTenant, r.EmailConfirmed)
+			r.IDPIssuer, r.IDPSubject, r.IDPGroup, r.IDPTenant, r.EmailConfirmed, r.Language)
 		return err
 	})
 }
 
 const signupColumns = `id, email, domain, remote_ip, org_name, password_hash, token_hash, status, created_at, expires_at,
 	verified_at, decided_at, decided_by, reason, organization_id, method, mx_found, idp_issuer, idp_subject, idp_group, idp_tenant,
-	email_confirmed`
+	email_confirmed, language`
 
 // Get implements signup.Store.
 func (s Store) Get(ctx context.Context, id string) (*signup.Signup, error) {
@@ -174,7 +175,7 @@ func (s Store) Expire(ctx context.Context, now time.Time) (n int, err error) {
 }
 
 // AdminEmails implements signup.Store: the 2FA address of each administrator, or the login, when it is an email.
-func (s Store) AdminEmails(ctx context.Context, org string) ([]string, error) {
+func (s Store) AdminEmails(ctx context.Context, org string) ([]languages.Recipient, error) {
 	var rows []struct {
 		Username string `db:"username"`
 		SendTo   string `db:"two_fa_send_to"`
@@ -189,13 +190,13 @@ func (s Store) AdminEmails(ctx context.Context, org string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []languages.Recipient
 	for _, r := range rows {
 		switch {
 		case strings.Contains(r.SendTo, "@"):
-			out = append(out, r.SendTo)
+			out = append(out, languages.Recipient{Address: r.SendTo, Login: r.Username})
 		case strings.Contains(r.Username, "@"):
-			out = append(out, r.Username)
+			out = append(out, languages.Recipient{Address: r.Username, Login: r.Username})
 		}
 	}
 	return out, nil

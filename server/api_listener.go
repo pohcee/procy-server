@@ -34,6 +34,7 @@ import (
 	"github.com/pohcee/procy-server/server/drivelist"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/knownhosts"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
@@ -142,6 +143,9 @@ type APIListenerOptions struct {
 	// SignInPolicies, when set (Postgres), stores the sign-in method of memberships and the organizations' OIDC
 	// requirement; nil: standalone, every user may use both.
 	SignInPolicies oidc.Policies
+	// OrganizationLanguages, when set (Postgres), stores the organizations' default languages and serves
+	// /organization/language; nil: none, the emails of a member who chose no language are in English.
+	OrganizationLanguages languages.Store
 	// OIDCClient, when set, is the HTTP client OIDC sign-in reaches the provider with (tests).
 	OIDCClient *http.Client
 	// LoginRecorder, when set (Postgres), records when members last signed in.
@@ -265,6 +269,10 @@ type APIListener struct {
 	knownHosts knownhosts.Store
 	// preferences stores the users' preferences (Repositories.Preferences); nil: no routes
 	preferences preferences.Store
+	// orgLanguages stores the organizations' default languages; nil: no routes
+	orgLanguages languages.Store
+	// languages finds the language of an email to a member
+	languages *languages.Resolver
 	// recordings records browser terminals and replays them; nil without Repositories.Recordings or remoteSessions:
 	// nothing is recorded, no routes
 	recordings *recordings.Service
@@ -434,8 +442,11 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		loginRecorder:          o.LoginRecorder,
 		clientMover:            o.ClientMover,
 		preferences:            repos.Preferences,
-		publicPorts:            newPublicPortsAPI(repos),
-		accessRequestsNow:      o.AccessRequestsNow,
+		orgLanguages:           o.OrganizationLanguages,
+		languages: &languages.Resolver{Preferences: repos.Preferences, Organizations: o.OrganizationLanguages,
+			Log: allog.Fork("languages")},
+		publicPorts:       newPublicPortsAPI(repos),
+		accessRequestsNow: o.AccessRequestsNow,
 	}
 	a.initCredentials(repos)
 	a.initOperatorAccess(o.OperatorAccess, config)
@@ -508,6 +519,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 			userService,
 			msgSrv,
 		)
+		a.twoFASrv.Language = a.languages.User
 		userService.DeliverySrv = msgSrv
 		a.Logger.Infof("2FA is enabled via using %s", config.API.TwoFATokenDelivery)
 	}

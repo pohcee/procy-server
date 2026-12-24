@@ -6,19 +6,20 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/share/i18n"
 )
 
 func TestApprovalMails(t *testing.T) {
-	m := readyMail("https://ui.example", "Acme", "acme-x1", MethodEmail)
+	m := readyMailIn(i18n.English, "https://ui.example", "Acme", "acme-x1", MethodEmail)
 	assert.Contains(t, m.body, "https://ui.example/auth")
 	assert.Contains(t, m.body, "the password you chose")
-	m = readyMail("https://ui.example", "Acme", "acme-x1", MethodGoogle)
+	m = readyMailIn(i18n.English, "https://ui.example", "Acme", "acme-x1", MethodGoogle)
 	assert.Contains(t, m.body, "Sign in with Google")
 	assert.NotContains(t, m.body, "password")
-	m = readyMail("https://ui.example", "Acme", "acme-x1", MethodMicrosoft)
+	m = readyMailIn(i18n.English, "https://ui.example", "Acme", "acme-x1", MethodMicrosoft)
 	assert.Contains(t, m.body, "Sign in with Microsoft")
 	assert.NotContains(t, m.body, "password")
-	assert.Contains(t, readyMail("https://ui.example", "Acme", "acme-x1", MethodOIDC).body, "single sign-on")
+	assert.Contains(t, readyMailIn(i18n.English, "https://ui.example", "Acme", "acme-x1", MethodOIDC).body, "single sign-on")
 
 	assert.NotContains(t, deniedMail("Acme", " ").body, "reason")
 	assert.Contains(t, deniedMail("Acme", "duplicate").body, "The reason given: duplicate")

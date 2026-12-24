@@ -2,7 +2,6 @@ package accessrequests
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"sort"
 	"time"
@@ -10,6 +9,7 @@ import (
 	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/i18n"
 )
 
 // Memberships make gating stick. A device that matched a client group that needs approval is a member of it, and keeps
@@ -274,36 +274,52 @@ func (s *Manager) MailHeld(ctx context.Context, left []HeldChange, names map[str
 		s.o.Log.Errorf("access requests: listing the administrators: %v", err)
 		return
 	}
+	type email struct{ subject, body string }
+	byLang := map[i18n.Lang]email{}
+	for _, u := range all {
+		if !u.IsAdmin() {
+			continue
+		}
+		to := emailOf(u)
+		if to == "" {
+			continue
+		}
+		l := s.lang(ctx, u.Username)
+		m, ok := byLang[l]
+		if !ok {
+			m.subject, m.body = heldMail(l, left, names)
+			byLang[l] = m
+		}
+		if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, m.subject, m.body); err != nil {
+			s.o.Log.Errorf("access requests: emailing an administrator: %v", err)
+		}
+	}
+}
+
+// heldMail is the email in l about the memberships left that no longer match their group.
+func heldMail(l i18n.Lang, left []HeldChange, names map[string]string) (subject, body string) {
 	lines := make([]string, 0, len(left))
 	for _, m := range left {
 		name := names[m.ClientID]
 		if name == "" {
 			name = m.ClientID
 		}
-		line := fmt.Sprintf("- %s, client group %s", name, m.GroupID)
+		line := i18n.Sprintf(l, "- %s, client group %s", name, m.GroupID)
 		if m.ViaAuth {
-			line += " (a new client ID that signs in with the credential of a device held in the group)"
+			line = i18n.Sprintf(l, "- %s, client group %s (a new client ID that signs in with the credential of a device held in the group)", name, m.GroupID)
 		}
 		lines = append(lines, line)
 	}
 	sort.Strings(lines)
-	subject := oneLine(fmt.Sprintf("Access requests: %d device(s) no longer match their client group", len(left)))
-	body := "These devices no longer match a client group that needs approved access requests, by what they report " +
-		"about themselves, or sign in with the credential of a device held in it. They still need approval under that group. If the change was meant, release them in Procy " +
-		"(Client groups, or the device's page); if not, find out who changed the device.\n\n"
-	for _, l := range lines {
-		body += l + "\n"
+	subject = oneLine(i18n.N(l, "Access requests: %d device(s) no longer match their client group",
+		"Access requests: %d device(s) no longer match their client group", len(left)))
+	body = i18n.T(l, "These devices no longer match a client group that needs approved access requests, by what they report "+
+		"about themselves, or sign in with the credential of a device held in it. They still need approval under that group. If the change was meant, release them in Procy "+
+		"(Client groups, or the device's page); if not, find out who changed the device.") + "\n\n"
+	for _, line := range lines {
+		body += line + "\n"
 	}
-	for _, u := range all {
-		if !u.IsAdmin() {
-			continue
-		}
-		if to := emailOf(u); to != "" {
-			if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, subject, body); err != nil {
-				s.o.Log.Errorf("access requests: emailing an administrator: %v", err)
-			}
-		}
-	}
+	return subject, body
 }
 
 func set(ids []string) map[string]bool {

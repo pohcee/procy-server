@@ -70,6 +70,8 @@ const (
 	ApplicationUserSSHKey = "user.ssh_key"
 	// ApplicationOrganizationPublicPorts: a change of the organization's public ports setting
 	ApplicationOrganizationPublicPorts = "organization.public_ports"
+	// ApplicationOrganizationLanguage: a change of the organization's default language (of emails)
+	ApplicationOrganizationLanguage = "organization.language"
 	// ApplicationOrganizationRecordings is the organization's setting for recording terminal sessions.
 	ApplicationOrganizationRecordings = "organization.recordings"
 	// ApplicationClientRecording is a recording of a terminal session: viewed or deleted.

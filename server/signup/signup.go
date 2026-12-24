@@ -15,7 +15,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -130,6 +132,8 @@ type Signup struct {
 	IDPTenant  string `json:"idp_tenant" db:"idp_tenant"`
 	// EmailConfirmed: the provider didn't vouch for the email, a code mailed to it confirmed it.
 	EmailConfirmed bool `json:"email_confirmed" db:"email_confirmed"`
+	// Language is the language of the signup's emails, and the default of its organization ("de"; "": English).
+	Language string `json:"language" db:"language"`
 
 	// What the operators' queue shows (List only).
 	// FreeMail: the domain is a large free mail provider (the domain checks below don't apply to it).
@@ -141,6 +145,9 @@ type Signup struct {
 	EmailDeniedBefore  int `json:"email_denied_before" db:"email_denied_before"`
 	DomainDeniedBefore int `json:"domain_denied_before" db:"domain_denied_before"`
 }
+
+// lang is the language of the signup's emails.
+func (s *Signup) lang() i18n.Lang { return i18n.Parse(s.Language).OrEnglish() }
 
 // How the email of a signup was proven.
 const (
@@ -228,8 +235,8 @@ type Store interface {
 	Transition(ctx context.Context, id, from, to string) (*Signup, error)
 	// Expire marks pending and awaiting signups whose expiry passed as expired and clears their passwords.
 	Expire(ctx context.Context, now time.Time) (int, error)
-	// AdminEmails returns the email addresses of the administrators of the organization.
-	AdminEmails(ctx context.Context, org string) ([]string, error)
+	// AdminEmails returns the email addresses of the administrators of the organization, with their logins.
+	AdminEmails(ctx context.Context, org string) ([]languages.Recipient, error)
 
 	// AddDeletion records a pending deletion (a zero DeleteAfter is the database's now); ErrConflict when one is
 	// pending or under way for the organization already.

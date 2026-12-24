@@ -3,7 +3,12 @@ package message
 import (
 	"context"
 	"time"
+
+	"github.com/pohcee/procy-server/share/i18n"
 )
+
+// TwoFATitle is the title of a two-factor code's message.
+const TwoFATitle = "🔐 RRort Two-Factor Token"
 
 type Data struct {
 	Title         string
@@ -12,6 +17,8 @@ type Data struct {
 	UserAgent     string
 	RemoteAddress string
 	TTL           time.Duration
+	// Lang is the language of an email to a person (SMTPService); "" is English. The other services get English.
+	Lang i18n.Lang
 }
 
 type Service interface {
