@@ -1,0 +1,31 @@
+get:
+  tags:
+    - Access Requests
+  summary: The kinds of approval and whether they can be chosen now
+  description: >-
+    A kind that can't be chosen now (a server of the installation runs an earlier release, or remote desktops can't be
+    recorded here) comes with the reason, for people.
+  operationId: AccessKindsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum: [device, recorded_terminal, recorded_desktop, recorded_session]
+                    available:
+                      type: boolean
+                    message:
+                      type: string
+                      description: Why it can't be chosen now; absent when it can.
+    '401':
+      description: Not signed in

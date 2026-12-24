@@ -42,7 +42,10 @@ get:
         `/remote-sessions/{session_id}/files`, and the one of an earlier `ready` ends with it. A desktop has none.
         With `key_id`, API tokens and basic authentication can't use the files. `recorded_only`: the terminal runs on an
         approval of a recorded terminal: it is recorded as required, has no `files_token`, `add_key` fails, and it ends
-        with the approval (`exit` `access_ended`) or when its recording stops.
+        with the approval (`exit` `access_ended`) or when its recording stops. A desktop with `recorded_only` runs on an
+        approval of a recorded desktop: recorded as required whatever the organization's setting, without drives or
+        printing, and it ends in the same ways. With such an approval, a desktop that can't be recorded now is refused
+        before signing in (`recording_unavailable`).
       * `key_added` (`key_id`, `ok`, `result`: `added`, `exists`, `restricted` (there with options), `no_shell`, `failed`; `message`)
       * `exit` (`reason`: `exited`, `disconnected`, `idle`, `access_lost`, `device_offline`, `server_stopping`,
         `taken_over`, `recording_failed`, for desktops also `desktop_taken`, `connection_lost`; `code`)

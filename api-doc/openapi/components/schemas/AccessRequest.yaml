@@ -20,9 +20,10 @@ properties:
   kind:
     type: string
     description: |-
-      What the approval allows: `device` (the device, or `service`) or `recorded_terminal` (a recorded terminal in the
-      browser only). A kind a client doesn't know allows nothing.
-    enum: [device, recorded_terminal]
+      What the approval allows: `device` (the device, or `service`), `recorded_terminal` (a recorded terminal in the
+      browser only), `recorded_desktop` (a recorded remote desktop on the website only) or `recorded_session` (both). A
+      kind a client doesn't know allows nothing.
+    enum: [device, recorded_terminal, recorded_desktop, recorded_session]
   reason:
     type: string
   minutes:

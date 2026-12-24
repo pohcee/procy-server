@@ -176,6 +176,13 @@ get:
                         description: >-
                           Access requests may be for a recorded terminal only (`kind` `recorded_terminal`), and groups may
                           require it (`recorded_terminal_only`). Present only when true.
+                      recorded_desktop_access:
+                        type: boolean
+                        description: >-
+                          Access requests may also be for a recorded remote desktop (`recorded_desktop`) or both
+                          (`recorded_session`), groups may allow them (`recorded_kind`), `/access-requests/kinds` says
+                          which can be chosen now, and `/recordings/unrecorded` takes `kind=all` and its `end`
+                          `desktops=true`. Present only when true.
                       agent_access:
                         type: boolean
                         description: >-

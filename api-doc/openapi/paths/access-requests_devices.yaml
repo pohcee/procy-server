@@ -29,13 +29,20 @@ get:
                       nullable: true
                     scope:
                       type: string
-                      enum: [device, service, recorded_terminal, '']
+                      enum: [device, service, recorded_session, recorded_desktop, recorded_terminal, '']
                       description: >-
                         What the running approval allows; `recorded_terminal`: a recorded terminal in the browser only
-                        (to `service` if set). The widest one counts, unless the device requires recorded terminals.
+                        (to `service` if set), `recorded_desktop` a recorded remote desktop on the website, and
+                        `recorded_session` both. The widest one counts, as far as the device's groups allow it.
                     recorded_terminal_only:
                       type: boolean
-                      description: A group of the device requires recorded terminals only.
+                      description: The groups of the device require recorded sessions only.
+                    recorded_kind:
+                      type: string
+                      enum: ['', recorded_terminal, recorded_desktop, recorded_session, none]
+                      description: >-
+                        With `recorded_terminal_only`, which recorded sessions the device's groups allow together;
+                        `none`: they allow nothing together.
                     service:
                       type: object
                       nullable: true

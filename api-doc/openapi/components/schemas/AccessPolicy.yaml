@@ -9,7 +9,13 @@ properties:
     type: integer
   recorded_terminal_only:
     type: boolean
-    description: Approvals of the group's devices allow a recorded terminal in the browser only
+    description: Approvals of the group's devices allow recorded sessions only (which ones in `recorded_kind`)
+  recorded_kind:
+    type: string
+    enum: ['', recorded_terminal, recorded_desktop, recorded_session]
+    description: |-
+      With `recorded_terminal_only`: recorded terminals, recorded remote desktops, or both (`recorded_session`). `''`
+      when the setting is off.
   updated_at:
     type: string
     format: date-time
