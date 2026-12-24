@@ -77,11 +77,11 @@ type Follower struct {
 
 	pointerX, pointerY atomic.Int64
 	pointerMoves       atomic.Int64
-	every              atomic.Int64 // nanoseconds, see SetEvery
-	holds              bool         // the gate, on the follower's goroutine
-	drawing            atomic.Int64 // the time of the next record of the batch being drawn; -1 if none
-	perKiB             atomic.Int64 // nanoseconds that drawing a KiB of the queue has taken lately
-	left               atomic.Int64 // bytes of the batch not drawn yet
+	every              atomic.Int64  // nanoseconds, see SetEvery
+	holds              bool          // the gate, on the follower's goroutine
+	drawing            atomic.Int64  // the time of the next record of the batch being drawn; -1 if none
+	perKiB             atomic.Int64  // nanoseconds that drawing a KiB of the queue has taken lately
+	left               atomic.Int64  // bytes of the batch not drawn yet
 	paused             time.Duration // waiting for the gate and for Write, on the follower's goroutine
 	priced             struct {      // what drawing took lately, on the follower's goroutine
 		took  time.Duration
