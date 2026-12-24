@@ -134,7 +134,7 @@ func TestResumableCleanEndNoAttachment(t *testing.T) {
 				<-s.Done()
 				err = s.Err()
 			}
-			_ = d.deviceEnd.Close() // the channel's close after close_notify
+			// the stream closes its attachment itself, after END (closing the channel at Done could lose END)
 			deviceDone <- err
 		}()
 		s := &dispatch.Session{ReadWriteCloser: d.serverEnd, Encrypted: true, DeviceKey: deviceKey.Fingerprint(), Resume: true}
@@ -168,7 +168,13 @@ func TestResumableCleanEndNoAttachment(t *testing.T) {
 	select {
 	case <-s.Done():
 	case <-time.After(10 * time.Second):
-		t.Fatal("the stream didn't end: procy would attach once more")
+		var dev error
+		select {
+		case dev = <-deviceDone:
+		default:
+		}
+		t.Fatalf("the stream didn't end: procy would attach once more (controls %v, stats %+v, device %v, held %v)",
+			raw.controls(), s.Stats(), dev, holder.Held())
 	}
 	assert.NoError(t, s.Err(), "a clean end, not a drop")
 	select {
