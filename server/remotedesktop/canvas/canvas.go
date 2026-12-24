@@ -470,7 +470,6 @@ func (c *Canvas) cursor(args [][]byte) error {
 	}})
 }
 
-
 func (c *Canvas) mouse(args [][]byte) error {
 	var x, y int
 	if err := ints(args[:min(len(args), 2)], &x, &y); err != nil {
