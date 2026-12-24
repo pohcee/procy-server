@@ -186,7 +186,9 @@ func OpenSession(ctx context.Context, conn ssh.Conn, dev DeviceConnect, req Sess
 		res.resume = results
 		sess.resumeResult = results
 		sess.final = &atomic.Bool{}
-		o.reason = func(deviceEOF bool) string { return attachmentReason(req.ResumeOf, !deviceEOF && res.resumed() && !sess.final.Load()) }
+		o.reason = func(deviceEOF bool) string {
+			return attachmentReason(req.ResumeOf, !deviceEOF && res.resumed() && !sess.final.Load())
+		}
 	}
 	o.outcome = res.outcome
 	o.Activity = o.Activity.WithPerson(req.Username, tunnelactivity.EncryptionDevice)
