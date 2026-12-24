@@ -13,7 +13,7 @@ import (
 // Each part starts with the format's header and holds whole frames. A part that starts with a whole picture (Screen)
 // can be replayed on its own; the others need the size of the screen before them (Width, Height).
 //
-// A desktop row keeps chunks, stored_bytes and seal at zero, so that a server of 0.36 counts nothing of it in the
+// A desktop row keeps chunks, stored_bytes and seal at zero, so that a server of 0.37 counts nothing of it in the
 // terminals' usage, replays nothing, and reads it as unsealed. Its sizes are in blobs and desktop_bytes, its seal in
 // desktop_seal.
 

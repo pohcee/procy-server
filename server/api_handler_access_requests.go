@@ -496,7 +496,7 @@ type accessPolicyInput struct {
 	MaxMinutes    int    `json:"max_minutes"`
 	// RecordedTerminalOnly left out (a client of 0.35) keeps the stored value, off for a new policy
 	RecordedTerminalOnly *bool `json:"recorded_terminal_only"`
-	// RecordedKind ("" none, or a recorded kind) sets both; left out (a client of 0.36), a policy that stays on keeps
+	// RecordedKind ("" none, or a recorded kind) sets both; left out (a client of an earlier release), a policy that stays on keeps
 	// its kind, and one turned on is of recorded terminals
 	RecordedKind *string `json:"recorded_kind"`
 }
