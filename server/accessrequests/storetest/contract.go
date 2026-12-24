@@ -962,22 +962,22 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 	// release 1 that sends neither; gone when the flag is turned off.
 	t.Run("PolicyRecordedKind", func(t *testing.T) {
 		s := newRepos(t).Store
-		recorded := func(ctx context.Context, group string) (bool, string) {
+		recorded := func(ctx context.Context) (bool, string) {
 			t.Helper()
 			policies, err := s.Policies(ctx)
 			require.NoError(t, err)
 			for _, p := range policies {
-				if p.GroupID == group {
+				if p.GroupID == "site" {
 					return p.RecordedTerminalOnly, p.RecordedKind
 				}
 			}
-			t.Fatalf("no policy %s", group)
+			t.Fatalf("no policy")
 			return false, ""
 		}
 		p, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, RecordedKind: ar.KindRecordedDesktop, UpdatedBy: "admin"})
 		require.NoError(t, err)
 		assert.Equal(t, ar.KindRecordedDesktop, p.RecordedKind)
-		on, kind := recorded(a, "site")
+		on, kind := recorded(a)
 		assert.True(t, on)
 		assert.Equal(t, ar.KindRecordedDesktop, kind)
 		g, err := s.Gating(a, nil)
@@ -989,29 +989,29 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 		p, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, KeepKind: true, MaxMinutes: 30, UpdatedBy: "old-ui"})
 		require.NoError(t, err)
 		assert.Equal(t, ar.KindRecordedDesktop, p.RecordedKind, "the value in effect")
-		_, kind = recorded(a, "site")
+		_, kind = recorded(a)
 		assert.Equal(t, ar.KindRecordedDesktop, kind)
 		// release 1's page sends neither
 		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", KeepRecorded: true, MaxMinutes: 60, UpdatedBy: "older-ui"})
 		require.NoError(t, err)
-		on, kind = recorded(a, "site")
+		on, kind = recorded(a)
 		assert.True(t, on)
 		assert.Equal(t, ar.KindRecordedDesktop, kind)
 		// turned off, then on again by release 2's page: recorded terminals, as that page says
 		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", KeepKind: true, UpdatedBy: "old-ui"})
 		require.NoError(t, err)
-		on, kind = recorded(a, "site")
+		on, kind = recorded(a)
 		assert.False(t, on)
 		assert.Equal(t, "", kind)
 		p, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, KeepKind: true, UpdatedBy: "old-ui"})
 		require.NoError(t, err)
 		assert.Equal(t, ar.KindRecordedTerminal, p.RecordedKind)
-		_, kind = recorded(a, "site")
+		_, kind = recorded(a)
 		assert.Equal(t, ar.KindRecordedTerminal, kind)
 		// both, and a new group of release 2's page
 		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, RecordedKind: ar.KindRecordedSession, UpdatedBy: "admin"})
 		require.NoError(t, err)
-		_, kind = recorded(a, "site")
+		_, kind = recorded(a)
 		assert.Equal(t, ar.KindRecordedSession, kind)
 		p, err = s.SetPolicy(a, ar.Policy{GroupID: "lab", RecordedTerminalOnly: true, KeepKind: true, UpdatedBy: "old-ui"})
 		require.NoError(t, err)

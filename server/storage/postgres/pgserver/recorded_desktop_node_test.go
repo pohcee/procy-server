@@ -85,9 +85,9 @@ func TestRecordedDesktopApprovalOnACluster(t *testing.T) {
 
 	var kinds []map[string]any
 	require.Eventually(t, func() bool {
-		code, out := h.do(t, http.MethodGet, "/access-requests/kinds", vendor, nil)
-		require.Equal(t, http.StatusOK, code, out["_raw"])
-		raw, _ := json.Marshal(out["data"])
+		status, got := h.do(t, http.MethodGet, "/access-requests/kinds", vendor, nil)
+		require.Equal(t, http.StatusOK, status, got["_raw"])
+		raw, _ := json.Marshal(got["data"])
 		require.NoError(t, json.Unmarshal(raw, &kinds))
 		return len(kinds) == 4 && kinds[2]["available"] == true
 	}, 30*time.Second, 100*time.Millisecond, "the store passes its check")
