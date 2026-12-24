@@ -388,7 +388,7 @@ type deafSSH struct {
 }
 
 // Wait: the connection lasts until the test ends it.
-func (c deafSSH) Wait() error { <-c.end; return nil }
+func (s deafSSH) Wait() error { <-s.end; return nil }
 
 type deafChannel struct {
 	ssh.Channel

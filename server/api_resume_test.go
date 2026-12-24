@@ -273,8 +273,8 @@ func TestCheckHeldSlots(t *testing.T) {
 	_, ok := h.take("org-a")
 	assert.False(t, ok, "one organization's share")
 	for i := 0; len(releases) < heldRunning; i++ {
-		r, ok := h.take(tenant.ID("org-" + strconv.Itoa(i)))
-		require.True(t, ok)
+		r, took := h.take(tenant.ID("org-" + strconv.Itoa(i)))
+		require.True(t, took)
 		releases = append(releases, r)
 	}
 	_, ok = h.take("org-z")
