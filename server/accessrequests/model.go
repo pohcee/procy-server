@@ -76,13 +76,32 @@ type Policy struct {
 	// ApproverGroup is a user group whose members may approve besides the administrators; "" for none.
 	ApproverGroup string `json:"approver_group" db:"approver_group"`
 	MaxMinutes    int    `json:"max_minutes" db:"max_minutes"`
-	// RecordedTerminalOnly: approvals for the group's devices are of recorded terminals only (KindRecordedTerminal).
-	RecordedTerminalOnly bool      `json:"recorded_terminal_only" db:"recorded_terminal_only"`
-	UpdatedAt            time.Time `json:"updated_at" db:"updated_at"`
-	// KeepRecorded (Store.SetPolicy): RecordedTerminalOnly wasn't given (a client of release 1), so a stored policy
-	// keeps its value, and a new one is off. The store decides it in its upsert and returns the value in effect.
+	// RecordedTerminalOnly: approvals for the group's devices are of recorded sessions only, of RecordedKind. The name
+	// is release 2's, which reads it as recorded terminals only and doesn't know RecordedKind.
+	RecordedTerminalOnly bool `json:"recorded_terminal_only" db:"recorded_terminal_only"`
+	// RecordedKind is the kind of recorded sessions the group allows (Recorded): KindRecordedTerminal,
+	// KindRecordedDesktop or KindRecordedSession; "" with RecordedTerminalOnly is KindRecordedTerminal (as release 2
+	// set it). The stores return it as Recorded says.
+	RecordedKind string    `json:"recorded_kind" db:"recorded_kind"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
+	// KeepRecorded (Store.SetPolicy): neither RecordedTerminalOnly nor RecordedKind was given (a client of release 1),
+	// so a stored policy keeps both, and a new one is off. KeepKind: only RecordedTerminalOnly was given (a client of
+	// release 2), so a stored policy that was on keeps its kind, and one turned on is of recorded terminals. The store
+	// decides them in its upsert and returns the values in effect.
 	KeepRecorded bool   `json:"-" db:"-"`
+	KeepKind     bool   `json:"-" db:"-"`
 	UpdatedBy    string `json:"updated_by" db:"updated_by"`
+}
+
+// Recorded is the kind of the approvals the group allows: "" when it doesn't require recorded sessions.
+func (p Policy) Recorded() string {
+	switch {
+	case !p.RecordedTerminalOnly:
+		return ""
+	case p.RecordedKind == "":
+		return KindRecordedTerminal
+	}
+	return p.RecordedKind
 }
 
 // Validate checks p and fills in the default maximum.
@@ -95,6 +114,12 @@ func (p *Policy) Validate() error {
 	}
 	if p.MaxMinutes < MinMinutes || p.MaxMinutes > MaxMinutes {
 		return fmt.Errorf("the longest approval must be between %d minutes and %d days", MinMinutes, MaxMinutes/(24*60))
+	}
+	if p.RecordedKind != "" && !IsRecordedKind(p.RecordedKind) {
+		return fmt.Errorf("the recorded kind is %q, %q or %q", KindRecordedTerminal, KindRecordedDesktop, KindRecordedSession)
+	}
+	if p.RecordedKind != "" && !p.RecordedTerminalOnly {
+		return errors.New("a recorded kind needs recorded sessions only")
 	}
 	p.ApproverGroup = strings.TrimSpace(p.ApproverGroup)
 	if len([]rune(p.ApproverGroup)) > 150 || strings.IndexFunc(p.ApproverGroup, unicode.IsControl) >= 0 {
@@ -134,9 +159,10 @@ type Request struct {
 	ID          string `json:"id"`
 	ClientID    string `json:"client_id"`
 	RequestedBy string `json:"requested_by"`
-	// Kind is KindDevice or KindRecordedTerminal; another (of a newer server) allows nothing (Allows).
+	// Kind is KindDevice or a recorded kind (KindRecordedTerminal, KindRecordedDesktop, KindRecordedSession); another
+	// (of a newer server) allows nothing (Allows).
 	Kind    string   `json:"kind"`
-	Service *Service `json:"service"` // nil: the whole device (or, for a recorded terminal, any SSH server it reaches)
+	Service *Service `json:"service"` // nil: the whole device (or, for a recorded kind, any SSH or RDP server it reaches)
 	Reason  string   `json:"reason"`
 	// Minutes is how long the request asked for, and, once approved, how long the approver gave.
 	Minutes int `json:"minutes"`
@@ -177,7 +203,7 @@ type Grant struct {
 // Ask is what a person asks for.
 type Ask struct {
 	ClientID string `json:"client_id"`
-	// Kind is KindDevice or KindRecordedTerminal; "" is KindDevice, or KindRecordedTerminal where a policy requires it.
+	// Kind is KindDevice or a recorded kind; "" is KindDevice, or the recorded kind a policy requires (RequiredKind).
 	Kind    string   `json:"kind"`
 	Service *Service `json:"service"`
 	Reason  string   `json:"reason"`
@@ -199,7 +225,7 @@ func (a *Ask) Validate(maxMinutes int) error {
 	case a.Minutes > maxMinutes:
 		return fmt.Errorf("an approval for this device lasts at most %s", FormatMinutes(maxMinutes))
 	case a.Kind != "" && !KnownKind(a.Kind):
-		return fmt.Errorf("ask for %q or %q", KindDevice, KindRecordedTerminal)
+		return fmt.Errorf("ask for %q, %q, %q or %q", KindDevice, KindRecordedTerminal, KindRecordedDesktop, KindRecordedSession)
 	}
 	if a.Service != nil {
 		a.Service.Host = strings.TrimSpace(a.Service.Host)

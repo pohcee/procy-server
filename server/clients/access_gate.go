@@ -26,6 +26,10 @@ const (
 	// this server records, required, with nothing else through it: no files, no added key. An approval of a recorded
 	// terminal only lets this through (accessrequests.Allows).
 	UseRecordedTerminal
+	// UseRecordedDesktop is a remote desktop on the website to Use.Host:Use.Port (an RDP server as the device dials it)
+	// that this server records, required, with nothing else through it. An approval of a recorded desktop only lets
+	// this through (accessrequests.Allows).
+	UseRecordedDesktop
 )
 
 // Use is one use of a device.
