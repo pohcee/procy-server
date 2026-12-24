@@ -247,8 +247,8 @@ type PicturesPage struct {
 type Picture struct {
 	T   int64  `json:"t"`
 	K   string `json:"k"`
-	X   int    `json:"x,omitempty"`
-	Y   int    `json:"y,omitempty"`
+	X   int    `json:"x"`
+	Y   int    `json:"y"`
 	W   int    `json:"w,omitempty"`
 	H   int    `json:"h,omitempty"`
 	Img []byte `json:"img,omitempty"`

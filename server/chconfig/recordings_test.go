@@ -72,3 +72,26 @@ func TestDesktopStoreSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopRateAndLimits(t *testing.T) {
+	for _, tc := range []struct {
+		r   RecordingsConfig
+		err string
+	}{
+		{r: RecordingsConfig{}},
+		{r: RecordingsConfig{DesktopRate: 2}},
+		{r: RecordingsConfig{DesktopRate: 0.1}},
+		{r: RecordingsConfig{DesktopRate: 3}, err: "desktop_rate"},
+		{r: RecordingsConfig{DesktopRate: 0.05}, err: "desktop_rate"},
+		{r: RecordingsConfig{DesktopRate: -1}, err: "desktop_rate"},
+		{r: RecordingsConfig{MaxDesktopSessionMB: -1}, err: "max_desktop_session_mb"},
+		{r: RecordingsConfig{MaxDesktopOrganizationMB: -1}, err: "max_desktop_organization_mb"},
+	} {
+		err := tc.r.validate()
+		if tc.err == "" {
+			assert.NoError(t, err)
+		} else {
+			assert.ErrorContains(t, err, tc.err)
+		}
+	}
+}

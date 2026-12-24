@@ -585,8 +585,22 @@ func TestOrganizationDeletionUpkeep(t *testing.T) {
 		Config: cfg.Signup, Store: signupStore(h), Orgs: NewOperator(h.db.App, cfg), Accounts: accounts{db: h.db.App},
 		Plans: signup.NoPlans{}, Mailer: sink, Shredder: shred,
 	})
+	// what is kept outside the database goes first; if it can't, the organization stays for the next upkeep
+	var before []tenant.ID
+	svc.SetBeforeDelete(func(_ context.Context, tid tenant.ID) error {
+		before = append(before, tid)
+		return errors.New("the bucket doesn't answer")
+	})
+	require.ErrorContains(t, svc.Upkeep(context.Background()), "the bucket doesn't answer")
+	_, err = NewOperator(h.db.App, cfg).Get(context.Background(), org1)
+	require.NoError(t, err, "not deleted yet")
+	svc.SetBeforeDelete(func(_ context.Context, tid tenant.ID) error {
+		before = append(before, tid)
+		return nil
+	})
 	require.NoError(t, svc.Upkeep(context.Background()))
-	assert.Equal(t, []tenant.ID{tenant.ID(org1)}, shred.shredded)
+	assert.Equal(t, []tenant.ID{tenant.ID(org1), tenant.ID(org1)}, before)
+	assert.Equal(t, []tenant.ID{tenant.ID(org1), tenant.ID(org1)}, shred.shredded, "shredding again does no harm")
 
 	o := NewOperator(h.db.App, cfg)
 	_, err = o.Get(context.Background(), org1)

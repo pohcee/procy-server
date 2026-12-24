@@ -441,6 +441,7 @@ func TestMigrateSQLiteBackTo(t *testing.T) {
 	}{
 		{release: "0.34", apiSessions: 6, clients: 9, rec: 1, recNote: "0.34 doesn't open recordings.db: kept at 0.35's version, which opens it next"},
 		{release: "0.35", apiSessions: 7, clients: 12, rec: 1, recNote: "0.35 opens recordings.db at its first version"},
+		{release: "0.36", apiSessions: 7, clients: 15, rec: 2, recNote: "0.36 records no desktops"},
 	} {
 		t.Run(c.release, func(t *testing.T) {
 			config := storageTestConfig(t)
@@ -474,6 +475,42 @@ func TestMigrateSQLiteBackTo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Going back to 0.36, which records no desktops, deletes their rows and keeps the terminals'. Their files stay
+// (the docs say how to delete them).
+func TestMigrateSQLiteBackDeletesDesktopRecordings(t *testing.T) {
+	config := storageTestConfig(t)
+	dir := config.Server.DataDir
+	require.NoError(t, MigrateSQLite(config, testLog))
+	db, err := sqlite.Open(filepath.Join(dir, "recordings.db"), sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	for _, q := range []string{
+		`INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by, desktop_mode)
+			VALUES ('default', 'on', 30, 0, 'admin', 'required')`,
+		`INSERT INTO session_recordings (tenant_id, id, session_id, client_id, client_name, username, login, kind, host, port,
+			cols, rows, started_at, seen_at, state, required, data_key) VALUES
+			('default', 't1', 's', 'c', 'c', 'u', 'l', 'ssh', 'h', 22, 80, 24, 0, 0, 'complete', 0, 'k'),
+			('default', 'd1', 's', 'c', 'c', 'u', 'l', 'desktop', 'h', 3389, 1280, 800, 0, 0, 'complete', 0, 'k')`,
+		`INSERT INTO desktop_recording_parts VALUES ('default', 'd1', 0, 0, 1000, 1, 0, 0, 10, 266, x'00')`,
+	} {
+		_, err := db.Exec(q)
+		require.NoError(t, err, q)
+	}
+	require.NoError(t, db.Close())
+
+	require.NoError(t, MigrateSQLiteBack(config, "0.36", testLog))
+	db, err = sqlite.Open(filepath.Join(dir, "recordings.db"), sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	defer db.Close()
+	var ids []string
+	require.NoError(t, db.Select(&ids, "SELECT id FROM session_recordings ORDER BY id"))
+	assert.Equal(t, []string{"t1"}, ids)
+	var mode string
+	require.NoError(t, db.Get(&mode, "SELECT mode FROM recording_settings"))
+	assert.Equal(t, "on", mode, "the terminals' setting stays")
+	_, err = db.Exec("SELECT 1 FROM desktop_recording_parts")
+	assert.Error(t, err, "gone")
 }
 
 func TestMigrateSQLiteBackToUnknownRelease(t *testing.T) {

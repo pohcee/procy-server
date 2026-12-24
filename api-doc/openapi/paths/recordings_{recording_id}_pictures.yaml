@@ -60,8 +60,10 @@ get:
                             pointer's hotspot is (it may be outside the screen).
                         x:
                           type: integer
+                          description: Always given, 0 included
                         y:
                           type: integer
+                          description: Always given, 0 included
                         w:
                           type: integer
                         h:
