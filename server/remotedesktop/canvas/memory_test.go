@@ -117,9 +117,9 @@ func desktopDrawing(w, h int, hostile bool) [][]byte {
 	out = append(out, s.b)
 	tile := pngOf(translucent(64, 64))
 	for i := range 200 {
-		s := (&script{}).image(maskOver, 0, "image/png", (i*64)%w, (i*64/w*64)%h, tile)
-		s.ins("copy", 0, 0, 0, w, h/2, maskOver, 0, 0, 1).ins("sync", 2+i)
-		out = append(out, s.b)
+		t := (&script{}).image(maskOver, 0, "image/png", (i*64)%w, (i*64/w*64)%h, tile)
+		t.ins("copy", 0, 0, 0, w, h/2, maskOver, 0, 0, 1).ins("sync", 2+i)
+		out = append(out, t.b)
 	}
 	if !hostile {
 		return out

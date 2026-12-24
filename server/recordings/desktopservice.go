@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/shirou/gopsutil/v3/mem"
 
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/share/tenant"
 )

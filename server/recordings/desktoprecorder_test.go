@@ -629,7 +629,7 @@ func TestDesktopPointerFarAway(t *testing.T) {
 		for i, at := range [][2]int{{100000, 5}, {-5, 7}, {1 << 40, -(1 << 40)}, {65536, 65537}, {3, 4}} {
 			time.Sleep(time.Second)
 			r.MovePointer(at[0], at[1])
-			require.NoError(t, r.Output(g.fill(10, 10, 16, 16, color.RGBA{uint8(i * 40), 0, 0, 255}).sync().take()))
+			require.NoError(t, r.Output(g.fill(10, 10, 16, 16, color.RGBA{byte(40 * i), 0, 0, 255}).sync().take())) //nolint:gosec // G115: below 256
 		}
 		// the remote machine's own mouse instruction too
 		time.Sleep(time.Second)
