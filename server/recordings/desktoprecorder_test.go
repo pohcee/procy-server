@@ -26,8 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/recordings"
-	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/server/recordings/blobstore"
+	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/server/repotest"
 )
 
