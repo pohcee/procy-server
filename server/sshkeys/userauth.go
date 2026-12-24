@@ -190,13 +190,13 @@ func (r *reader) string() []byte {
 		r.bad = true
 		return nil
 	}
-	n := binary.BigEndian.Uint32(r.rest)
-	if uint64(n) > uint64(len(r.rest)-4) {
+	rest, n := r.rest[4:], binary.BigEndian.Uint32(r.rest)
+	if int64(n) > int64(len(rest)) {
 		r.bad = true
 		return nil
 	}
-	s := r.rest[4 : 4+n]
-	r.rest = r.rest[4+n:]
+	s := rest[:n]
+	r.rest = rest[n:]
 	return s
 }
 
