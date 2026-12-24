@@ -33,8 +33,8 @@ var (
 	patternSet = []string{"web-*", "*-01", "ci*", "linux", "LINUX*", "*", "db-?", "lab-*", "*east", "10.*", "nothing"}
 )
 
-func pick(r *rand.Rand, from []string, max int) []string {
-	n := r.Intn(max + 1)
+func pick(r *rand.Rand, from []string, most int) []string {
+	n := r.Intn(most + 1)
 	out := make([]string, 0, n)
 	for i := 0; i < n; i++ {
 		out = append(out, from[r.Intn(len(from))])
