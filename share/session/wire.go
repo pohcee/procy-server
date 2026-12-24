@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"time"
 )
 
 const (
@@ -25,18 +26,47 @@ const (
 	ResultRequest = "procy-connect-result"
 	// Version is the ConnectionRequest.ConnectVersion of a client that handles all of this.
 	Version = 1
+
+	// ResumeVersion is Capabilities.ResumeVersion of a server that routes attachments, ConnectionRequest.ResumeVersion
+	// of a client that holds streams, and the "resume" of the /ws/connect answer (PROTOCOL.md, section 10).
+	ResumeVersion = 1
+	// DropRequest is the global request server → device, no reply, with Drops: end these held streams now.
+	DropRequest = "procy-connect-drop"
+	// HeldRequest is the global request device → server, want reply, with Held; the reply is Drops.
+	HeldRequest = "procy-connect-held"
+	// MaxDrops is the most entries of Drops and of Held in one request.
+	MaxDrops = 500
 )
 
 // Hello is the person's first message inside TLS.
 type Hello struct {
-	Target string `json:"target"` // host:port, as the person gave it
+	Target string       `json:"target"`           // host:port, as the person gave it
+	Resume *ResumeHello `json:"resume,omitempty"` // nil: a connection as in v0.1.0
+}
+
+// ResumeHello is the resume part of a hello: an offer on a new connection, or an attachment of a held stream.
+type ResumeHello struct {
+	Offer    bool   `json:"offer,omitempty"`    // a new connection: make it resumable
+	ID       string `json:"id,omitempty"`       // an attachment: the stream's secret
+	Epoch    uint64 `json:"epoch,omitempty"`    // an attachment: above every earlier one
+	Received uint64 `json:"received,omitempty"` // an attachment: what the person received (FIN counted)
+	Window   int    `json:"window,omitempty"`   // a new connection: the first limit the person gives the device
 }
 
 // Answer is the device's first message inside TLS.
 type Answer struct {
-	OK      bool   `json:"ok"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message,omitempty"`
+	OK      bool          `json:"ok"`
+	Code    string        `json:"code,omitempty"`
+	Message string        `json:"message,omitempty"`
+	Resume  *ResumeAnswer `json:"resume,omitempty"` // nil: a connection as in v0.1.0
+}
+
+// ResumeAnswer is the resume part of an answer.
+type ResumeAnswer struct {
+	ID       string `json:"id,omitempty"`       // a new connection: the secret
+	Hold     int    `json:"hold,omitempty"`     // a new connection: seconds the device holds the stream after a drop
+	Window   int    `json:"window,omitempty"`   // a new connection: the first limit the device gives the person
+	Received uint64 `json:"received,omitempty"` // an attachment: what the device received (FIN counted)
 }
 
 // Refused is an Answer with OK false, as an error.
@@ -57,6 +87,11 @@ const (
 	CodeUnreachable = "unreachable" // the target refused or timed out (10 s)
 	CodeWrongKey    = "wrong_key"   // the peer isn't the key that was named
 	CodeBadHello    = "bad_hello"   // the target inside TLS differs from the channel's, or can't be read
+
+	CodeResumeUnknown = "resume_unknown" // the device holds no such stream (for this key and target)
+	CodeResumeClosed  = "resume_closed"  // the stream ended cleanly; the last ACK was lost
+	CodeResumeStale   = "resume_stale"   // the epoch isn't above the last accepted one
+	CodeResumeBad     = "resume_bad"     // the offset is outside what is kept; the stream ended
 )
 
 // Conn is one end of a connection that can end one direction alone.
@@ -70,7 +105,14 @@ type DialOptions struct {
 	Key     Key    // the person's key
 	PeerKey string // the device key's fingerprint, as the server named it
 	ALPN    string // ALPNPerson
-	Hello   Hello
+	Hello   Hello  // Hello.Resume is set by Dial from Resume
+	// Resume offers resuming; only when the server's answer said resume >= 1. Dial then returns a *Stream if the
+	// device agreed.
+	Resume bool
+	// Window is the most credit given to the device ahead of what was read; 0: DefaultWindow.
+	Window int
+	// Budget bounds the memory of this process's streams; nil: one shared budget of DefaultDialMemory.
+	Budget *Budget
 }
 
 // AcceptOptions are the device's side of a session.
@@ -80,6 +122,13 @@ type AcceptOptions struct {
 	// Check gets the proven fingerprint of the peer and its hello; Dial is called only if it returns nil.
 	Check func(peerFingerprint string, h Hello) *Refused
 	Dial  func(ctx context.Context, target string) (net.Conn, error)
+
+	// Holder, when not nil, makes a connection resumable if the person offers it and the Holder's limits allow.
+	Holder *Holder
+	// ConnectionID is the stream's handle for Holder.Find, Held and Drop (ChannelRequest.ConnectionID).
+	ConnectionID string
+	// Person is ChannelRequest.Person, for Held.
+	Person string
 }
 
 // ChannelRequest is the data of a procy-connect channel (JSON in the SSH channel's extra data).
@@ -90,10 +139,41 @@ type ChannelRequest struct {
 	PersonKey    string `json:"person_key"`    // SHA256:…, vouched for by the server
 	Target       string `json:"target"`        // host:port
 	ConnectionID string `json:"connection_id"` // the activity record's key
+	// Resume: this connection may be made resumable (the server routes attachments for it).
+	Resume bool `json:"resume,omitempty"`
+	// ResumeOf: this channel is an attachment of the stream that started with this connection_id.
+	ResumeOf string `json:"resume_of,omitempty"`
 }
 
 // Result is the payload of a ResultRequest.
 type Result struct {
 	OK   bool   `json:"ok"`
 	Code string `json:"code,omitempty"`
+	// Resume: the device made this connection resumable, or continued the stream (an attachment).
+	Resume bool `json:"resume,omitempty"`
+}
+
+// Drop names a held stream to end now, and why (a connect code such as "access_lost").
+type Drop struct {
+	ConnectionID string `json:"connection_id"` // the stream's first connection
+	Code         string `json:"code"`
+}
+
+// Drops is the payload of DropRequest and the reply to HeldRequest.
+type Drops struct {
+	Drops []Drop `json:"drops"`
+}
+
+// HeldStream is a stream a device holds detached.
+type HeldStream struct {
+	ConnectionID string    `json:"connection_id"` // the stream's first connection
+	Person       string    `json:"person"`
+	PersonKey    string    `json:"person_key"`
+	Target       string    `json:"target"`
+	Since        time.Time `json:"since"` // when its attachment ended
+}
+
+// Held is the payload of HeldRequest.
+type Held struct {
+	Held []HeldStream `json:"held"`
 }
