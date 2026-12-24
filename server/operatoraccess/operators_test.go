@@ -50,7 +50,7 @@ func TestOperatorsMailWords(t *testing.T) {
 		name:    "added by an older server",
 		n:       operatorsNotice(KindAdded, "new@example.com", ""),
 		subject: "new@example.com is now a platform operator",
-		want:    []string{"someone the server didn't record (a server of an older version, or a change made in the database directly) added new@example.com"},
+		want:    []string{"someone the server didn't record (an older server version, or a change in the database itself) added new@example.com"},
 	}, {
 		name:    "an invitation accepted",
 		n:       accepted,

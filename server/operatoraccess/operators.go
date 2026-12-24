@@ -23,8 +23,8 @@ const OperatorsPath = UsersPath
 const cliPrefix = "cli:"
 
 // operatorPowers is what an operator may do.
-const operatorPowers = "they manage every organization on this server: they can create, suspend and change\n" +
-	"organizations, add administrators to any of them, and see their members, devices and activity."
+const operatorPowers = "they manage every organization on this server:\nthey can create, suspend and change " +
+	"organizations, add administrators to any of them, and see their\nmembers, devices and activity."
 
 func forOperators(n Notice) bool { return n.Organization == SystemOrganization }
 
@@ -46,7 +46,7 @@ func changedBy(n Notice) string {
 	case strings.HasPrefix(actor, cliPrefix):
 		return fmt.Sprintf("the server's command line (system user %q)", strings.TrimPrefix(actor, cliPrefix))
 	case actor == "":
-		return "someone the server didn't record (a server of an older version, or a change made in the database directly)"
+		return "someone the server didn't record (an older server version, or a change in the database itself)"
 	}
 	return who(actor)
 }
@@ -198,7 +198,7 @@ func operatorsLinks(b *strings.Builder, name, base, sentence string) {
 		return
 	}
 	fmt.Fprintf(b, "%s:\n%s%s\n\n", sentence, base, OperatorsPath)
-	fmt.Fprintf(b, "If you belong to organizations too, choose %q first. The operators' audit log records who did what.\n", name)
+	fmt.Fprintf(b, "If you belong to organizations too, choose %q first.\nThe operators' audit log records who did what.\n", name)
 }
 
 func operatorsFooter(b *strings.Builder, removed bool) {
@@ -206,7 +206,6 @@ func operatorsFooter(b *strings.Builder, removed bool) {
 	if removed {
 		because += ", or were until this change"
 	}
-	fmt.Fprintf(b, "\nYou get this email because %s. Every other operator gets it whenever an\n"+
-		"operator is added, invited or removed, on the website, through the API or on the server's command line;\n"+
-		"operators can't turn it off.\n", because)
+	fmt.Fprintf(b, "\nYou get this email because %s.\nEvery other operator gets it whenever an operator is added, "+
+		"invited or removed, on the website,\nthrough the API or on the server's command line; operators can't turn it off.\n", because)
 }
