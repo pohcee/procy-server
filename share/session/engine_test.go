@@ -66,7 +66,9 @@ func (p *handPeer) next(d time.Duration) (frame, error) {
 	defer func() { _ = p.c.SetReadDeadline(time.Time{}) }()
 	f, err := p.fr.next()
 	if f.payload != nil {
-		f.payload = append([]byte(nil), f.payload...)
+		b := append([]byte(nil), f.payload...)
+		f.release()
+		f.payload = b
 	}
 	return f, err
 }

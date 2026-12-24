@@ -552,8 +552,10 @@ func closeNotify(a *attachment) {
 	a.close()
 }
 
+// outPool holds the writers' buffers, so that an idle attachment holds none.
+var outPool = sync.Pool{New: func() any { b := make([]byte, 0, writeBatch+maxPayload+ackLen+finLen); return &b }}
+
 func (s *Stream) writer(a *attachment) {
-	out := make([]byte, 0, writeBatch+maxPayload+ackLen+finLen)
 	for {
 		s.mu.Lock()
 		for {
@@ -577,7 +579,8 @@ func (s *Stream) writer(a *attachment) {
 			}
 			s.cond.Wait()
 		}
-		out = out[:0]
+		op := outPool.Get().(*[]byte)
+		out := (*op)[:0]
 		if s.ackDue {
 			s.grantLocked()
 			out = appendAck(out, s.consumed, s.limit)
@@ -600,7 +603,10 @@ func (s *Stream) writer(a *attachment) {
 			s.finSent, s.finEver = true, true
 		}
 		s.mu.Unlock()
-		if _, err := a.rw.Write(out); err != nil {
+		_, err := a.rw.Write(out)
+		*op = out[:0]
+		outPool.Put(op)
+		if err != nil {
 			s.mu.Lock()
 			s.detachLocked(a, true)
 			s.mu.Unlock()
@@ -618,6 +624,7 @@ func (s *Stream) reader(a *attachment) {
 		s.mu.Lock()
 		if s.att != a { // a replaced attachment checks nothing and changes nothing
 			s.mu.Unlock()
+			f.release()
 			if !a.draining.Load() {
 				return
 			}
@@ -640,6 +647,7 @@ func (s *Stream) reader(a *attachment) {
 		if err == nil {
 			err = s.takeLocked(f)
 		}
+		f.release()
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrProtocol):
