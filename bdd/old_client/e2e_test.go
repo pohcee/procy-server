@@ -586,7 +586,7 @@ func TestReleasedClientKeepsServerTags(t *testing.T) {
 	c.Configure("") // the [client] section is written whole; tags go into it below
 	conf, err := os.ReadFile(c.Conf)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(c.Conf, []byte(strings.Replace(string(conf), "[client]\n",
+	require.NoError(t, os.WriteFile(c.Conf, []byte(strings.Replace(string(conf), "[client]\n", //nolint:gosec // the test's own temporary file
 		"[client]\n  tags = [\"from-device\"]\n", 1)), 0o600))
 	c.Start()
 
