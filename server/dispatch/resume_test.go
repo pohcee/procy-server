@@ -20,6 +20,7 @@ func resumeLocal(t *testing.T, resumeVersion int) (*Local, *channelConn) {
 	c, err := d.clients.GetByID(tenant.WithID(context.Background(), "org-a"), "c1")
 	require.NoError(t, err)
 	c.ResumeVersion = resumeVersion
+	conn.result = []byte(`{"ok":true,"resume":true}`)
 	return d, conn
 }
 
@@ -89,6 +90,7 @@ func TestLocalDropHeld(t *testing.T) {
 	s, err := d.OpenSession(ctx, "c1", sessionReq(false))
 	require.NoError(t, err)
 	require.True(t, s.Resume)
+	require.True(t, <-s.ResumeResult(), "the device's result passes through")
 	require.NoError(t, d.DropHeld(ctx, "c1", "mallory", drop))
 	name, _ = sentDrops(t, conn)
 	assert.Empty(t, name, "another person can't drop it")
@@ -107,10 +109,32 @@ func TestLocalDropHeld(t *testing.T) {
 	a, err := d.OpenSession(ctx, "c1", att)
 	require.NoError(t, err)
 	defer a.Close()
+	<-a.ResumeResult()
 	require.NoError(t, d.DropHeld(ctx, "c1", "jason", []session.Drop{{ConnectionID: "first", Code: "access_lost"}}))
 	name, got = sentDrops(t, conn)
 	assert.Equal(t, session.DropRequest, name)
 	assert.Equal(t, "first", got[0].ConnectionID)
+}
+
+// A session whose device result didn't say ok vouches for nobody.
+func TestLocalOwnerOnlyFromAnOKResult(t *testing.T) {
+	ctx := tenant.WithID(context.Background(), "org-a")
+	drop := []session.Drop{{ConnectionID: "conn-1", Code: "access_lost"}}
+	for _, result := range []string{`{"ok":false,"code":"unreachable"}`, `{"ok":true}`, ""} {
+		d, conn := resumeLocal(t, 1)
+		d.SetResume(true)
+		conn.result = nil
+		if result != "" {
+			conn.result = []byte(result)
+		}
+		s, err := d.OpenSession(ctx, "c1", sessionReq(false))
+		require.NoError(t, err)
+		assert.False(t, <-s.ResumeResult(), result)
+		require.NoError(t, d.DropHeld(ctx, "c1", "jason", drop))
+		name, _ := sentDrops(t, conn)
+		assert.Empty(t, name, result)
+		_ = s.Close()
+	}
 }
 
 func TestStreamOwnersBounded(t *testing.T) {
