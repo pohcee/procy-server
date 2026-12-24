@@ -135,7 +135,7 @@ func (c *Canvas) drawStream(l *layer, x, y int, s *stream, mask int) error {
 			return fmt.Errorf("%w (a progressive JPEG)", ErrUnsupported) // which takes much more to decode
 		}
 		config, err = jpeg.DecodeConfig(r)
-		perPixel = 4
+		perPixel = 5 // YCbCr, and what the decoder keeps besides
 	case "image/webp":
 		config, err = webp.DecodeConfig(r)
 		perPixel = 12 // lossless, with its transforms

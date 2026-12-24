@@ -218,7 +218,7 @@ func (al *APIListener) initDesktopRecordings() {
 // desktopOptions are the [recordings] settings of desktops.
 func desktopOptions(c chconfig.RecordingsConfig) recordings.DesktopOptions {
 	o := recordings.DesktopOptions{Limits: recordings.Limits{Session: int64(c.MaxDesktopSessionMB) << 20,
-		Organization: int64(c.MaxDesktopOrganizationMB) << 20}}
+		Organization: int64(c.MaxDesktopOrganizationMB) << 20}, Memory: int64(c.DesktopMemoryMB) << 20}
 	if c.DesktopRate > 0 {
 		o.Every = time.Duration(float64(time.Second) / c.DesktopRate)
 	}

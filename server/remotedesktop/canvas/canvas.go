@@ -29,6 +29,7 @@ var (
 // Limits bound what the canvas holds.
 type Limits struct {
 	MaxSide       int   // width and height of a layer or an image
+	MaxScreen     int   // pixels of the screen (the default layer)
 	MaxPointer    int   // width and height of the pointer
 	MaxLayers     int   // layers and buffers besides the default layer
 	MaxStreams    int   // images being received at once
@@ -38,18 +39,20 @@ type Limits struct {
 	MaxMemory     int64 // pixels of all layers, images being received and the decoding of one
 }
 
-// DefaultLimits fit a desktop of up to 3840×2160 (remotedesktop.FitSize), which takes about 70 MB with guacd's copy of
-// the last frame, and decoding an image as large. A desktop of 1920×1080 takes about 17 MB.
+// DefaultLimits fit a desktop of up to 4096×2160 (remotedesktop.FitSize gives 3840×2160 at most), which takes about
+// 71 MB with guacd's copy of the last frame, and 142 MB more while an image as large is decoded (DesktopMemory). A
+// larger screen is refused. A desktop of 1920×1080 takes about 17 MB, and 33 MB more while decoding.
 func DefaultLimits() Limits {
 	return Limits{
 		MaxSide:       4096,
+		MaxScreen:     4096 * 2176,
 		MaxPointer:    512,
 		MaxLayers:     64,
 		MaxStreams:    64,
 		MaxImageBytes: 32 << 20,
 		MaxPending:    16384,
 		MaxPath:       4096,
-		MaxMemory:     192 << 20,
+		MaxMemory:     224 << 20,
 	}
 }
 
@@ -65,6 +68,9 @@ type Canvas struct {
 	used  int64 // memory: layers and images being received
 	peak  int64 // the most of used
 	work  int64 // pixels drawn, decoded or moved, what drawing costs
+	// grow, if not nil, is told what the canvas will hold, and the size of the screen it will have, before it takes
+	// memory; an error refuses it.
+	grow func(used, screen int64) error
 	order int   // for siblings of the same z, the one placed last is on top
 
 	pointer pointer
@@ -278,6 +284,9 @@ func (c *Canvas) resize(l *layer, w, h int) error {
 	if w < 0 || h < 0 || w > c.lim.MaxSide || h > c.lim.MaxSide {
 		return fmt.Errorf("%w: a layer of %d×%d", ErrLimit, w, h)
 	}
+	if l == c.root && c.lim.MaxScreen > 0 && w*h > c.lim.MaxScreen {
+		return fmt.Errorf("%w: a screen of %d×%d", ErrLimit, w, h)
+	}
 	cw, ch := roundCanvas(w), roundCanvas(h)
 	if cw != l.cw || ch != l.ch {
 		if l.drawn && l.pix != nil && (min(l.w, w) == 0 || min(l.h, h) == 0) {
@@ -286,7 +295,11 @@ func (c *Canvas) resize(l *layer, w, h int) error {
 			return fmt.Errorf("%w: a layer that was drawn on made empty", ErrInvalid)
 		}
 		grow := int64(cw)*int64(ch)*4 - l.bytes()
-		if err := c.take(grow); err != nil {
+		screen := c.root.bytes()
+		if l == c.root {
+			screen = int64(cw) * int64(ch) * 4
+		}
+		if err := c.takeAs(grow, screen); err != nil {
 			return err
 		}
 		old := l.pix
@@ -319,9 +332,16 @@ func (c *Canvas) fit(l *layer, x, y, w, h int) error {
 	return c.resize(l, max(l.w, x+w), max(l.h, y+h))
 }
 
-func (c *Canvas) take(n int64) error {
+func (c *Canvas) take(n int64) error { return c.takeAs(n, c.root.bytes()) }
+
+func (c *Canvas) takeAs(n, screen int64) error {
 	if c.used+n > c.lim.MaxMemory {
 		return fmt.Errorf("%w: more than %d MB", ErrLimit, c.lim.MaxMemory>>20)
+	}
+	if c.grow != nil && n > 0 {
+		if err := c.grow(c.used+n, screen); err != nil {
+			return err
+		}
 	}
 	c.used += n
 	c.peak = max(c.peak, c.used)

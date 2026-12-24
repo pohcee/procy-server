@@ -375,6 +375,7 @@ func (r *DesktopRecorder) finish(reason string) {
 	if err != nil {
 		r.s.log.Errorf("recording %s: sealing it: %v", r.rec.ID, err)
 	}
+	r.s.memory.Give(r.f.Reserved())
 	ctx, cancel := context.WithTimeout(r.ctx, writeTimeout)
 	defer cancel()
 	if err := r.s.store.FinishDesktop(ctx, r.rec.ID, rec.State, reason, ended, rec.DurationMs, sealed); err != nil {

@@ -739,3 +739,43 @@ func TestDesktopClosedWhileTheStoreIsSlow(t *testing.T) {
 		near(t, red, center(t, events))
 	})
 }
+
+// Desktops take from the memory of the server's recordings: one that doesn't fit isn't recorded, and one that grows
+// past what is left fails.
+func TestDesktopMemory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		each := recordings.DesktopMemoryOf(320, 200)
+		e := newDesktopEnv(t, recordings.Options{Desktop: recordings.DesktopOptions{Memory: 2*each + each/2}})
+		a, b := e.startDesktop(e.ctx, true), e.startDesktop(e.ctx, false)
+		_, err := e.svc.StartDesktop(e.ctx, recordings.Start{SessionID: "s3", ClientID: "c1", Username: "alice",
+			Kind: "rdp", Cols: 320, Rows: 200, Required: true})
+		var u *recordings.Unavailable
+		require.ErrorAs(t, err, &u)
+		assert.Contains(t, u.Message, "as many desktops now as its memory allows")
+		list, _, err := e.svc.List(e.ctx, recordings.Filter{Limit: 10})
+		require.NoError(t, err)
+		assert.Len(t, list, 2, "no row for it")
+
+		a.Close("closed")
+		<-a.Done()
+		c := e.startDesktop(e.ctx, true)
+		draw(t, c, red, 2)
+
+		// b grows to a screen that doesn't fit in what is left
+		g := &guac{}
+		err = b.Output(g.ins("size", 0, 1920, 1080).image(0, 0, noise(1920, 1080, 7)).sync().take())
+		if err == nil {
+			<-b.Failed()
+			err = b.Err()
+		}
+		require.ErrorIs(t, err, canvas.ErrLimit)
+		assert.ErrorContains(t, err, "memory")
+		b.Close("closed")
+		c.Close("closed")
+		<-b.Done()
+		<-c.Done()
+		used, limit := e.svc.DesktopMemory()
+		assert.Zero(t, used, "all given back")
+		assert.Equal(t, 2*each+each/2, limit)
+	})
+}

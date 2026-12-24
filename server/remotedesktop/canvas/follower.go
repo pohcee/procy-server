@@ -54,6 +54,21 @@ type FollowerOptions struct {
 	// Gate, if not nil, is held while drawing and encoding, never while Write waits: followers that share one with a
 	// capacity of n use at most n cores together, so that live desktops and other requests keep the rest.
 	Gate chan struct{}
+	// Budget, if not nil, is the memory the follower takes from: Reserved is what the caller took for it already
+	// (DesktopMemory of the screen it starts with, the queue and Overhead), and the follower takes more when the
+	// canvas needs it. Reserved() is what was taken in all, which the caller gives back after Close.
+	Budget   *Budget
+	Reserved int64
+	// Overhead is memory the caller holds for the follower's frames, counted with what the follower needs.
+	Overhead int64
+}
+
+// QueueMemory is what the queue of a follower may hold, with its spare: MaxQueued twice.
+func QueueMemory(o FollowerOptions) int64 {
+	if o.MaxQueued <= 0 {
+		return 2 * (8 << 20)
+	}
+	return 2 * int64(o.MaxQueued)
 }
 
 // Follower records a desktop's output off the output path.
@@ -83,6 +98,7 @@ type Follower struct {
 	perKiB             atomic.Int64  // nanoseconds that drawing a KiB of the queue has taken lately
 	left               atomic.Int64  // bytes of the batch not drawn yet
 	paused             time.Duration // waiting for the gate and for Write, on the follower's goroutine
+	reserved           atomic.Int64  // taken from the budget
 	priced             struct {      // what drawing took lately, on the follower's goroutine
 		took  time.Duration
 		bytes int64
@@ -137,6 +153,7 @@ func follow(o FollowerOptions, now func() time.Time) *Follower {
 	f.every.Store(int64(o.Every))
 	f.drawing.Store(-1)
 	f.priced.bytes = priceWindow
+	f.reserved.Store(o.Reserved)
 	f.space = sync.NewCond(&f.mu)
 	go f.run()
 	return f
@@ -288,7 +305,7 @@ type Stats struct {
 	Frames       int64
 	Written      int64 // bytes of the recording
 	Instructions int64
-	Memory       int64 // the most that the canvas has held, and what the encoder holds
+	Memory       int64 // the most that the canvas has held, and what the encoder and the queue hold
 	MaxQueued    int64 // the most bytes queued at once
 	MaxBehind    time.Duration
 }
@@ -308,9 +325,26 @@ func (f *Follower) Stats() Stats {
 	}
 }
 
+// Reserved is the memory taken from FollowerOptions.Budget, for the caller to give back after Close.
+func (f *Follower) Reserved() int64 { return f.reserved.Load() }
+
+// grow takes from the budget what the follower needs when the canvas holds used and the screen takes screen bytes:
+// the canvas, the encoder (DesktopMemory), the queue and the caller's overhead.
+func (f *Follower) grow(used, screen int64) error {
+	need := used + 3*screen + QueueMemory(f.o) + f.o.Overhead
+	if more := need - f.reserved.Load(); more > 0 && f.o.Budget != nil {
+		if !f.o.Budget.Take(more) {
+			return fmt.Errorf("%w: the memory this server keeps for recordings is in use", ErrLimit)
+		}
+		f.reserved.Add(more)
+	}
+	return nil
+}
+
 func (f *Follower) run() {
 	defer close(f.over)
 	fr := newFrames(f.o)
+	fr.c.grow = f.grow
 	p := contain.Do(func() { f.loop(fr) })
 	if f.holds { // a panic while drawing
 		f.leave()
@@ -369,9 +403,9 @@ func (f *Follower) loop(fr *frames) {
 		f.leave()
 		f.stats.frames.Store(fr.count)
 		f.stats.encoding.Store(int64(fr.encoding))
-		f.stats.memory.Store(fr.c.PeakMemory() + fr.e.Memory())
 		f.mu.Lock()
 		f.spare = batch[:0]
+		f.stats.memory.Store(fr.c.PeakMemory() + fr.e.Memory() + int64(cap(f.queue)+cap(f.spare)))
 		f.mu.Unlock()
 		if err != nil {
 			f.failed(err)
