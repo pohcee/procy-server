@@ -107,23 +107,24 @@ func storeSave(ctx context.Context, store ClientStore, cl *clientdata.Client, ki
 }
 
 // storedAttributes returns the tags and labels of the stored record of client id, for a client this repository
-// doesn't cache: nil when the store has none, or can't read one client (ClientGetter), or the read failed (logged:
-// stores shared by several instances keep the stored ones at the save anyway, ACLKeepingSaver).
-func (r *ClientRepository) storedAttributes(ctx context.Context, id string, l *logger.Logger) *models.Attributes {
+// doesn't cache or may hold stale: nil when the store has none, or can't read one client (ClientGetter), or the read
+// failed (logged: stores shared by several instances keep the stored ones at the save anyway, ACLKeepingSaver).
+// absent is true only when the store answered that it has no record of the client (deleted, or never seen).
+func (r *ClientRepository) storedAttributes(ctx context.Context, id string, l *logger.Logger) (attrs *models.Attributes, absent bool) {
 	getter, ok := r.getStore().(ClientGetter)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	c, err := getter.Get(ctx, id, l)
 	if err != nil {
 		l.Errorf("reading the stored tags and labels of client %s: %v", id, err)
-		return nil
+		return nil, false
 	}
 	if c == nil {
-		return nil
+		return nil, true
 	}
 	a := c.GetAttributes()
-	return &a
+	return &a, false
 }
 
 // readsAttributesAtConnect reports whether the store wants a device's tags and labels read at every connect
