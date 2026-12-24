@@ -26,6 +26,11 @@ properties:
   default:
     type: boolean
     description: Tried first. Someone with keys has exactly one default.
+  cli:
+    type: boolean
+    description: >-
+      Use with procy ssh: the procy command line may sign in to devices with it (`POST /me/ssh-keys/{ssh_key_id}/sign`).
+      The private key stays on the server either way.
   created_at:
     type: string
     format: date-time

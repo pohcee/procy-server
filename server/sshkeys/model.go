@@ -26,11 +26,13 @@ type Key struct {
 	// Fingerprint is the SHA256:… fingerprint of the public half.
 	Fingerprint string `json:"fingerprint" db:"fingerprint"`
 	// HasPassphrase: the private half is stored locked, and its passphrase is asked for when the key is used.
-	HasPassphrase bool       `json:"has_passphrase" db:"has_passphrase"`
-	Default       bool       `json:"default" db:"is_default"`
-	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at" db:"updated_at"`
-	LastUsedAt    *time.Time `json:"last_used_at" db:"last_used_at"`
+	HasPassphrase bool `json:"has_passphrase" db:"has_passphrase"`
+	Default       bool `json:"default" db:"is_default"`
+	// CLI: the procy command line may sign in with it (POST /me/ssh-keys/{id}/sign), its owner's choice.
+	CLI        bool       `json:"cli" db:"cli"`
+	CreatedAt  time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at" db:"updated_at"`
+	LastUsedAt *time.Time `json:"last_used_at" db:"last_used_at"`
 	// Choice is the id of the choice of how the user signs in that a key without a passphrase belongs to (Service.Use).
 	Choice string `json:"-" db:"choice"`
 }
@@ -59,6 +61,9 @@ type Input struct {
 	PrivateKey string `json:"private_key"`
 	// Passphrase locks the stored key. It must be the one of PrivateKey if that is encrypted.
 	Passphrase string `json:"passphrase"`
+	// CLI lets the procy command line sign in with the key (Key.CLI). nil: true for a generated key, false for an
+	// imported one, which may be used elsewhere too.
+	CLI *bool `json:"cli"`
 }
 
 const redacted = "[redacted]"
@@ -79,6 +84,8 @@ type Change struct {
 	Name    string `json:"name"`
 	Login   string `json:"username"`
 	Default bool   `json:"default"`
+	// CLI changes Key.CLI; nil leaves it as it is.
+	CLI *bool `json:"cli"`
 }
 
 // MaxPerUser is how many keys a user may have in an organization.
@@ -128,7 +135,7 @@ type Store interface {
 	// Insert stores r and sets its ID and Default: the first key of a user is the default, and one given as the
 	// default takes it over.
 	Insert(ctx context.Context, username string, r *Record) error
-	// Update changes the name, login and UpdatedAt of key k.ID and reports whether it exists. Default true moves the
+	// Update changes the name, login, CLI and UpdatedAt of key k.ID and reports whether it exists. Default true moves the
 	// default here, false leaves it where it is.
 	Update(ctx context.Context, username string, k *Key) (bool, error)
 	// Delete deletes a key and reports whether it existed. The oldest one left becomes the default if it was.

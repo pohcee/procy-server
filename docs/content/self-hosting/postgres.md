@@ -607,7 +607,7 @@ send a user's requests to the same one (session affinity) for:
 * **Tunnels after a restart.** The tunnels of a device come back when it reconnects, to the restarted node or to
   another one: the node reads them from the database, and a device process also from its outbox, so that a tunnel
   closed just before the restart stays closed. Each is checked again as if it were opened now (see
-  [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.38 and
+  [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.39 and
   earlier don't do this; a cluster with both brings tunnels back only on the newer nodes. It needs no migration and no
   new right for the device role.
 

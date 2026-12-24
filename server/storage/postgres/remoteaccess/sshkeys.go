@@ -110,9 +110,9 @@ func (s *SSHKeys) Insert(ctx context.Context, username string, r *sshkeys.Record
 			}
 		}
 		rows, err := sqlx.NamedQueryContext(ctx, tx, `INSERT INTO user_ssh_keys (tenant_id, username, name, login, public_key,
-				fingerprint, has_passphrase, is_default, secret, created_at, updated_at, last_used_at, choice)
+				fingerprint, has_passphrase, is_default, secret, created_at, updated_at, last_used_at, choice, cli)
 			VALUES (:tenant_id, :username, :name, :login, :public_key, :fingerprint, :has_passphrase, :is_default, :secret,
-				:created_at, :updated_at, :last_used_at, :choice)
+				:created_at, :updated_at, :last_used_at, :choice, :cli)
 			RETURNING id`, sshkeys.Row{TenantID: tid, Username: username, Record: out})
 		if err != nil {
 			return err
@@ -157,8 +157,8 @@ func (s *SSHKeys) Update(ctx context.Context, username string, k *sshkeys.Key) (
 		if err != nil || !ok {
 			return err
 		}
-		n, err := affected(tx.ExecContext(ctx, `UPDATE user_ssh_keys SET name = $1, login = $2, updated_at = $3
-			WHERE tenant_id = $4 AND username = $5 AND id = $6`, k.Name, k.Login, k.UpdatedAt, string(tid), username, k.ID))
+		n, err := affected(tx.ExecContext(ctx, `UPDATE user_ssh_keys SET name = $1, login = $2, updated_at = $3, cli = $7
+			WHERE tenant_id = $4 AND username = $5 AND id = $6`, k.Name, k.Login, k.UpdatedAt, string(tid), username, k.ID, k.CLI))
 		if err != nil {
 			return err
 		}
