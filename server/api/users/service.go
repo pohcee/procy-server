@@ -45,6 +45,21 @@ type Guard interface {
 	BeforeDelete(ctx context.Context, username string) error
 }
 
+// PasswordRemover is a provider that can take the password of an account away, so that it signs in through OIDC
+// only.
+type PasswordRemover interface {
+	RemovePassword(ctx context.Context, username string) error
+}
+
+// PasswordRemovalGuard is a Guard that is told of a password being removed. The removal is refused with a Guard
+// that isn't one.
+type PasswordRemovalGuard interface {
+	// BeforeRemovePassword and AfterRemovePassword run around the removal of the password of current, by its owner
+	// (AsOwner).
+	BeforeRemovePassword(ctx context.Context, current *User) error
+	AfterRemovePassword(ctx context.Context, current *User) error
+}
+
 // Owner is how users who change their own account signed in.
 type Owner struct {
 	// WithPassword: with the account's password, which somebody else may have chosen and still know.
@@ -240,6 +255,48 @@ func (as *APIService) Change(ctx context.Context, usr *User, username string) er
 		return as.updateUser(ctx, usr, username)
 	}
 	return as.addUser(ctx, usr)
+}
+
+// RemovePassword removes the password of username, which then signs in through OIDC only. ctx must be that of its
+// owner (AsOwner); the caller checks that the account can still sign in without it. An account without a password
+// is left as it is.
+func (as *APIService) RemovePassword(ctx context.Context, username string) error {
+	p, ok := as.Provider.(PasswordRemover)
+	if !ok {
+		return errors2.APIError{Message: "this server can't remove passwords", HTTPStatus: http.StatusNotImplemented}
+	}
+	if _, own := OwnerOf(ctx); !own {
+		return errors2.APIError{Message: "only the owner of an account removes its password", HTTPStatus: http.StatusForbidden}
+	}
+	var guard PasswordRemovalGuard
+	if as.Guard != nil {
+		if guard, ok = as.Guard.(PasswordRemovalGuard); !ok {
+			return errors2.APIError{Message: "this server can't remove passwords", HTTPStatus: http.StatusNotImplemented}
+		}
+	}
+	current, err := as.Provider.GetByUsername(ctx, username)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return errors2.APIError{Message: fmt.Sprintf("cannot find user by username '%s'", username), HTTPStatus: http.StatusNotFound}
+	}
+	if current.Password == "" {
+		return nil
+	}
+	before := *current // the provider may change the one it returned
+	if guard != nil {
+		if err := guard.BeforeRemovePassword(ctx, &before); err != nil {
+			return err
+		}
+	}
+	if err := p.RemovePassword(ctx, username); err != nil {
+		return err
+	}
+	if guard != nil {
+		return guard.AfterRemovePassword(ctx, &before)
+	}
+	return nil
 }
 
 // AddWithoutPassword adds usr without a password: an account that signs in through OIDC only. An empty password

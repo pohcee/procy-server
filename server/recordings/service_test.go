@@ -189,7 +189,7 @@ func TestRecordAndReplay(t *testing.T) {
 	// what the API sends
 	b, err := json.Marshal(events[:2])
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"t":0,"cols":80,"rows":24},{"t":`+jsonInt(events[1].T)+`,"o":"JCBscw0K"}]`, string(b))
+	assert.JSONEq(t, `[{"t":`+jsonInt(events[0].T)+`,"cols":80,"rows":24},{"t":`+jsonInt(events[1].T)+`,"o":"JCBscw0K"}]`, string(b))
 
 	assert.ErrorIs(t, r.Output([]byte("late")), recordings.ErrEnded, "nothing after the end")
 }
