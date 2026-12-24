@@ -42,6 +42,7 @@ type resumeHolder interface {
 	Held() []session.HeldStream
 	Drop(connectionID, code string) bool
 	Find(resumeOf string) (personKey, target string, ok bool)
+	Ended(resumeOf string) bool
 	Close()
 }
 

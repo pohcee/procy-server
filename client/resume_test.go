@@ -31,6 +31,7 @@ type fakeHolder struct {
 	held    []session.HeldStream
 	streams map[string][2]string // id → person key, target
 	dropped []session.Drop
+	ended   map[string]bool // only an end marker is left
 	closed  int
 }
 
@@ -56,6 +57,12 @@ func (f *fakeHolder) Find(id string) (string, string, bool) {
 	defer f.mu.Unlock()
 	s, ok := f.streams[id]
 	return s[0], s[1], ok
+}
+
+func (f *fakeHolder) Ended(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ended[id]
 }
 
 func (f *fakeHolder) Close() {
@@ -601,4 +608,17 @@ func TestCloseEndsHeld(t *testing.T) {
 	require.NoError(t, c.Close())
 	c.closeResume()
 	assert.Equal(t, 1, f.closed)
+}
+
+// Only the end marker of a stream that ended cleanly is left: no settings or address to check, AcceptAttach answers.
+func TestAttachChannelEndedSkipsChecks(t *testing.T) {
+	const target = "127.0.0.1:22"
+	person := personKey(t).Fingerprint()
+	d := newDeviceSSH(t, true, "10.0.0.1")
+	f := &fakeHolder{streams: map[string][2]string{"c1": {person, target}}, ended: map[string]bool{"c1": true}}
+	withFakeHolder(d.client, f)
+	ch, _, err := d.openConnect(t, attachRequest(target, person, "c1"))
+	require.NoError(t, err, "rejected before AcceptAttach")
+	ch.Close()
+	assert.Empty(t, f.drops())
 }

@@ -237,6 +237,13 @@ func TestResumeE2EContinuesAfterServerRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
 	require.Eventually(t, func() bool { return target.closed.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+	// the person's side ends cleanly only on the device's END: the client didn't close the channel before it
+	select {
+	case <-s.Done():
+		assert.NoError(t, s.Err())
+	case <-time.After(5 * time.Second):
+		t.Fatal("no END from the device")
+	}
 }
 
 // The server ends the channel gracefully (EOF, then close) when it stops: the stream is held all the same.
@@ -486,4 +493,121 @@ func TestResumeE2EChannelEndsAfterAnswer(t *testing.T) {
 	require.NoError(t, err, "result %+v", res)
 	echo(t, s, bytes.Repeat([]byte("z"), 50000))
 	assert.Equal(t, int32(0), target.closed.Load())
+}
+
+// loseAfterWrite is the person's channel: once lose is set, the next write (the person's ACK of the device's FIN)
+// makes every later byte from the device get lost, as in a cut, while the channel's end still comes through.
+type loseAfterWrite struct {
+	ssh.Channel
+	lose, lost atomic.Bool
+}
+
+func (l *loseAfterWrite) Write(p []byte) (int, error) {
+	if l.lose.Load() {
+		l.lost.Store(true)
+	}
+	return l.Channel.Write(p)
+}
+
+func (l *loseAfterWrite) Read(p []byte) (int, error) {
+	for {
+		n, err := l.Channel.Read(p)
+		if n > 0 && l.lost.Load() {
+			if err != nil {
+				return 0, err
+			}
+			continue
+		}
+		return n, err
+	}
+}
+
+func (l *loseAfterWrite) Close() error { return nil } // the server's end stays open until it closes it
+
+// A stream ends cleanly but the device's END is lost in a cut: a new attachment hears resume_closed, the end; another
+// key hears resume_unknown. The device sends END before it closes the attachment.
+func TestResumeE2EClosedAfterLostEnd(t *testing.T) {
+	target := newHoldTarget(t)
+	d := newResumeDevice(t, nil, 0)
+	req := channelRequest(target.addr, d.person.Fingerprint())
+	req.Resume = true
+	data, _ := json.Marshal(req)
+	ch, results, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	raw := &loseAfterWrite{Channel: ch}
+	conn, err := session.Dial(context.Background(), raw, d.dialOptions(target.addr))
+	require.NoError(t, err)
+	defer conn.Close()
+	require.True(t, result(t, results).Resume)
+	s := conn.(*session.Stream)
+	echo(t, s, []byte("bye"))
+	require.NoError(t, s.CloseWrite())
+	// the person's FIN arrived (the target saw its end), and the device's FIN is on its way; the person's
+	// acknowledgements of what it read are out (at most 20 ms)
+	require.Eventually(t, func() bool { return target.closed.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	raw.lose.Store(true)
+	_, err = io.ReadAll(s) // the device's FIN; the person's ACK of it loses all after it
+	require.NoError(t, err)
+	// the device ended the stream and sent END, which was lost
+	require.Eventually(t, func() bool { return d.client.resume.holder.Ended("c1") }, 5*time.Second, 5*time.Millisecond)
+	require.True(t, raw.lost.Load())
+	select {
+	case <-s.Done():
+		t.Fatal("END arrived despite the cut")
+	default:
+	}
+	_ = ch.Close()
+	waitDetached(t, s)
+
+	attach := func(st *session.Stream, o session.DialOptions, id string) (session.Result, error) {
+		r := channelRequest(target.addr, d.person.Fingerprint()) // the channel names the stream's person
+		r.ConnectionID, r.ResumeOf = id, "c1"
+		b, _ := json.Marshal(r)
+		ch, results, err := d.openConnect(t, b)
+		require.NoError(t, err, "rejected before AcceptAttach")
+		err = st.Reattach(context.Background(), keepOpen{ch}, o)
+		res := result(t, results)
+		_ = ch.Close()
+		return res, err
+	}
+
+	// another person's key: the channel naming it is unknown
+	other := personKey(t)
+	r := channelRequest(target.addr, other.Fingerprint())
+	r.ConnectionID, r.ResumeOf = "c2", "c1"
+	data, _ = json.Marshal(r)
+	_, _, err = d.openConnect(t, data)
+	reason, message := rejectionMessage(t, err)
+	assert.Equal(t, ssh.ConnectionFailed, reason)
+	assert.Equal(t, resumeUnknown, message)
+
+	// another person's stream sent as c1's by a server that names c1's person: refused, never resume_closed
+	r = channelRequest(target.addr, other.Fingerprint())
+	r.ConnectionID, r.Resume = "c5", true
+	data, _ = json.Marshal(r)
+	ch5, results5, err := d.openConnect(t, data)
+	require.NoError(t, err)
+	o5 := d.dialOptions(target.addr)
+	o5.Key = other
+	conn5, err := session.Dial(context.Background(), keepOpen{ch5}, o5)
+	require.NoError(t, err)
+	defer conn5.Close()
+	require.True(t, result(t, results5).Resume)
+	s5 := conn5.(*session.Stream)
+	echo(t, s5, []byte("x"))
+	_ = ch5.Close()
+	waitDetached(t, s5)
+	res, _ := attach(s5, o5, "c6")
+	assert.False(t, res.OK)
+	assert.NotEqual(t, session.CodeResumeClosed, res.Code)
+	assert.Contains(t, []string{session.CodeResumeUnknown, session.CodeWrongKey}, res.Code)
+
+	res, err = attach(s, d.dialOptions(target.addr), "c3")
+	assert.Equal(t, session.CodeResumeClosed, res.Code)
+	var refused *session.Refused
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Equal(t, session.CodeResumeClosed, refused.Code)
+	<-s.Done()
+	assert.NoError(t, s.Err(), "resume_closed is a clean end")
 }

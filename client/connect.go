@@ -154,6 +154,11 @@ func (c *Client) handleAttachChannel(ch ssh.NewChannel, req session.ChannelReque
 		_ = ch.Reject(ssh.ConnectionFailed, resumeUnknown)
 		return
 	}
+	if c.resume.streams.Ended(req.ResumeOf) {
+		// only the end marker is left, nothing of the target: AcceptAttach answers resume_closed to its person
+		c.acceptAttach(ch, req, personKey)
+		return
+	}
 	// tunnel_allowed against the address the stream is connected to: no lookup, which may fail for a moment after a
 	// break of the network. Its rules name addresses and ports only, and change only with a restart.
 	upstream, known := c.upstreamOf(req.ResumeOf)
@@ -173,6 +178,11 @@ func (c *Client) handleAttachChannel(ch ssh.NewChannel, req session.ChannelReque
 		_ = ch.Reject(ssh.Prohibited, `not allowed with "tunnel_allowed" config`)
 		return
 	}
+	c.acceptAttach(ch, req, personKey)
+}
+
+// acceptAttach accepts an attachment channel that passed the checks, and hands it to the held stream.
+func (c *Client) acceptAttach(ch ssh.NewChannel, req session.ChannelRequest, personKey string) {
 	stream, reqs, err := ch.Accept()
 	if err != nil {
 		c.Debugf("Failed to accept a person's continuation: %s", err)
