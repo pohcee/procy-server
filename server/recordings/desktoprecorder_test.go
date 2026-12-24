@@ -752,6 +752,33 @@ func TestDesktopClosedWhileTheStoreIsSlow(t *testing.T) {
 	})
 }
 
+// A desktop closed while the server waits for the others to be sealed is waited for too.
+func TestWaitDesktopsWhileOneCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		a, b := e.startDesktop(e.ctx, true), e.startDesktop(e.ctx, true)
+		draw(t, a, red, 3)
+		draw(t, b, red, 3)
+		e.blobs.slow(25 * time.Second)
+		at := time.Now()
+		a.Close("closed")
+		waited := make(chan error, 1)
+		go func() { waited <- e.svc.WaitDesktops(e.ctx) }()
+		time.Sleep(5 * time.Second)
+		b.Close("closed") // during the wait
+		require.NoError(t, <-waited)
+		assert.Greater(t, time.Since(at), 25*time.Second)
+		for _, r := range []*recordings.DesktopRecorder{a, b} {
+			select {
+			case <-r.Done():
+			default:
+				t.Fatal("not sealed")
+			}
+		}
+		require.NoError(t, e.svc.WaitDesktops(e.ctx), "none left")
+	})
+}
+
 // Desktops take from the memory of the server's recordings: one that doesn't fit isn't recorded, and one that grows
 // past what is left fails.
 func TestDesktopMemory(t *testing.T) {

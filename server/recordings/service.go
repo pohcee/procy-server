@@ -82,8 +82,11 @@ type Service struct {
 	modesMu sync.Mutex
 	modes   map[tenant.ID]cachedMode
 	desktop desktopBlobs
-	// closing counts desktop recordings that are closed and not sealed yet (WaitDesktops).
-	closing sync.WaitGroup
+	// closing counts desktop recordings that are closed and not sealed yet (WaitDesktops); closed is closed when it
+	// falls to 0. Not a WaitGroup: a desktop may be closed while WaitDesktops waits.
+	closingMu sync.Mutex
+	closing   int
+	closed    chan struct{}
 	// memory is what desktop recordings may take (DesktopOptions.Memory).
 	memory *canvas.Budget
 }

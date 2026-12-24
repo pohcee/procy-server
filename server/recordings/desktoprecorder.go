@@ -345,9 +345,9 @@ func (r *DesktopRecorder) loop() {
 func (r *DesktopRecorder) Close(reason string) {
 	r.closeOnce.Do(func() {
 		r.metered.End()
-		r.s.closing.Add(1)
+		r.s.closeStarts()
 		go func() {
-			defer r.s.closing.Done()
+			defer r.s.closeEnds()
 			defer close(r.done)
 			r.finish(reason)
 		}()
