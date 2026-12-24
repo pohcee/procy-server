@@ -80,6 +80,8 @@ func TestGatingSticks(t *testing.T) {
 // day per device and group, HeldAuditsPerDay audit entries a day.
 func TestFlippingDeviceIsQuiet(t *testing.T) {
 	h := newHarness(t, true)
+	// The count starts anew at midnight UTC: begin at noon, or the test fails late in the day.
+	h.advance(h.now.UTC().Truncate(24 * time.Hour).Add(36 * time.Hour).Sub(h.now))
 	before := fakeGroups{group("site", "c1", "c2")}
 	after := fakeGroups{group("site", "c2")}
 	all := []*clientdata.Client{h.clients["c1"], h.clients["c2"]}
