@@ -59,6 +59,8 @@ type previewResponse struct {
 	Clients   []previewClient `json:"clients"`
 	Truncated bool            `json:"truncated"`
 	Leaving   []clientRef     `json:"leaving"`
+	// LeavingTotal counts the devices leaving; Leaving lists at most previewLimit of them.
+	LeavingTotal int `json:"leaving_total"`
 }
 
 // sortByName orders devices by name ignoring case, then by ID.
@@ -115,7 +117,10 @@ func (al *APIListener) handlePostClientGroupPreview(w http.ResponseWriter, req *
 				out.Truncated = true
 			}
 		} else if existing != nil && c.BelongsTo(existing) {
-			out.Leaving = append(out.Leaving, clientRef{ID: c.GetID(), Name: c.GetName()})
+			out.LeavingTotal++
+			if len(out.Leaving) < previewLimit {
+				out.Leaving = append(out.Leaving, clientRef{ID: c.GetID(), Name: c.GetName()})
+			}
 		}
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
@@ -292,21 +297,22 @@ func explainAccess(client *clientdata.Client, groups []*cgroups.ClientGroup, gat
 	return out
 }
 
-// ownRulesOnly keeps, of the client ID rules shown to someone who isn't an administrator, only the patterns that
-// match the device: the others may name devices they can't see.
+// ownRulesOnly keeps, of each rule shown to someone who isn't an administrator, only the patterns that match one of
+// the device's values: the others may name devices, hosts, addresses or credentials they can't see.
 func ownRulesOnly(rules []cgroups.RuleResult) []cgroups.RuleResult {
 	out := make([]cgroups.RuleResult, 0, len(rules))
 	for _, r := range rules {
-		if r.Rule == "client_id" && len(r.Values) == 1 {
-			kept := []string{}
-			for _, p := range r.Patterns {
-				pv := cgroups.ParamValues{cgroups.Param(p)}
-				if pv.MatchesOneOf(r.Values[0]) {
+		kept := []string{}
+		for _, p := range r.Patterns {
+			pv := cgroups.ParamValues{cgroups.Param(p)}
+			for _, v := range r.Values {
+				if pv.MatchesOneOf(v) {
 					kept = append(kept, p)
+					break
 				}
 			}
-			r.Patterns = kept
 		}
+		r.Patterns = kept
 		out = append(out, r)
 	}
 	return out
@@ -533,7 +539,8 @@ type userGroupMembersRequest struct {
 }
 
 // handlePutUserGroupMembers handles PUT /user-groups/{group_name}/members: sets exactly who is in the user group, in
-// the organization of the request, through the same user service as the users page (its checks and guards).
+// the organization of the request. Providers that can (users.GroupMembersSetter: the database ones) change the
+// memberships in one transaction; others go user by user through the user service, as the users page does.
 func (al *APIListener) handlePutUserGroupMembers(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	name := mux.Vars(req)["group_name"]
@@ -550,76 +557,96 @@ func (al *APIListener) handlePutUserGroupMembers(w http.ResponseWriter, req *htt
 		al.jsonErrorResponseWithTitle(w, http.StatusBadRequest, "The user group name is missing.")
 		return
 	}
-	want := map[string]bool{}
-	for _, u := range in.Users {
-		want[u] = true
-	}
-	if name == users.Administrators && len(want) == 0 {
-		al.jsonErrorResponseWithTitle(w, http.StatusConflict, "An organization keeps at least one administrator.")
-		return
-	}
-	all, err := al.userService.GetAll(ctx)
-	if err != nil {
-		al.jsonError(w, err)
-		return
-	}
-	known := map[string]*users.User{}
-	for _, u := range all {
-		known[u.Username] = u
-	}
-	var unknown []string
-	for u := range want {
-		if known[u] == nil {
-			unknown = append(unknown, u)
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("Users not found: %s.", strings.Join(unknown, ", ")))
+	if name == users.Administrators && len(in.Users) == 0 {
+		al.jsonError(w, users.ErrLastAdministrator)
 		return
 	}
 	var added, removed []string
-	for _, u := range all {
-		in := slices.Contains(u.Groups, name)
-		switch {
-		case want[u.Username] && !in:
-			added = append(added, u.Username)
-		case !want[u.Username] && in:
-			removed = append(removed, u.Username)
-		}
+	var err error
+	setter, ok := al.userService.(users.GroupMembersSetter)
+	if ok {
+		added, removed, err = setter.SetGroupMembers(ctx, name, in.Users)
 	}
-	sort.Strings(added)
-	sort.Strings(removed)
-	// additions first: Administrators is never left without a member in between
-	change := func(username string, groups []string) error {
-		if err := al.userService.Change(al.asOwner(req, username), &users.User{Groups: groups}, username); err != nil {
-			return err
-		}
-		al.auditLog.Entry(auditlog.ApplicationAuthUser, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(username).
-			WithRequest(map[string]any{"groups": groups}).Save()
-		return nil
+	if !ok || errors.Is(err, users.ErrGroupMembersUnsupported) {
+		added, removed, err = al.setGroupMembersOneByOne(req, name, in.Users)
 	}
 	for _, u := range added {
-		if err := change(u, append(slices.Clone(known[u].Groups), name)); err != nil {
-			al.jsonError(w, err)
-			return
-		}
+		al.auditLog.Entry(auditlog.ApplicationAuthUser, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(u).
+			WithRequest(map[string]any{"added_to_group": name}).Save()
 	}
 	for _, u := range removed {
-		groups := slices.DeleteFunc(slices.Clone(known[u].Groups), func(g string) bool { return g == name })
-		if groups == nil {
-			groups = []string{}
-		}
-		if err := change(u, groups); err != nil {
-			al.jsonError(w, err)
-			return
-		}
+		al.auditLog.Entry(auditlog.ApplicationAuthUser, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(u).
+			WithRequest(map[string]any{"removed_from_group": name}).Save()
 	}
 	if len(added)+len(removed) > 0 {
 		al.auditLog.Entry(auditlog.ApplicationAuthUserGroup, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(name).
 			WithRequest(in).WithResponse(map[string]any{"added": added, "removed": removed}).Save()
 	}
+	if err != nil {
+		// one by one, the changes made before the failure stay (and are audit-logged above)
+		al.jsonError(w, err)
+		return
+	}
 	al.writeUserGroupAccess(w, req, name)
+}
+
+// setGroupMembersOneByOne is SetGroupMembers through the user service, each user re-read just before their change so
+// that it keeps the groups they have by then. It returns what it changed also when it fails.
+func (al *APIListener) setGroupMembersOneByOne(req *http.Request, name string, wanted []string) (added, removed []string, err error) {
+	ctx := req.Context()
+	all, err := al.userService.GetAll(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var current, existing []string
+	for _, u := range all {
+		existing = append(existing, u.Username)
+		if slices.Contains(u.Groups, name) {
+			current = append(current, u.Username)
+		}
+	}
+	toAdd, toRemove, unknown := users.MembersDiff(current, wanted, existing)
+	if len(unknown) > 0 {
+		return nil, nil, users.ErrUsersNotFound(unknown)
+	}
+	if name == users.Administrators && len(current)+len(toAdd)-len(toRemove) <= 0 {
+		return nil, nil, users.ErrLastAdministrator
+	}
+	change := func(username string, edit func([]string) []string) error {
+		u, err := al.userService.GetByUsername(ctx, username)
+		if err != nil {
+			return err
+		}
+		if u == nil {
+			return users.ErrUsersNotFound([]string{username})
+		}
+		groups := edit(slices.Clone(u.Groups))
+		if groups == nil {
+			groups = []string{}
+		}
+		return al.userService.Change(al.asOwner(req, username), &users.User{Groups: groups}, username)
+	}
+	// additions first: Administrators is never left without a member in between
+	for _, u := range toAdd {
+		if err := change(u, func(g []string) []string {
+			if slices.Contains(g, name) {
+				return g
+			}
+			return append(g, name)
+		}); err != nil {
+			return added, removed, err
+		}
+		added = append(added, u)
+	}
+	for _, u := range toRemove {
+		if err := change(u, func(g []string) []string {
+			return slices.DeleteFunc(g, func(x string) bool { return x == name })
+		}); err != nil {
+			return added, removed, err
+		}
+		removed = append(removed, u)
+	}
+	return added, removed, nil
 }
 
 func (al *APIListener) writeUserGroupAccess(w http.ResponseWriter, req *http.Request, name string) {
@@ -719,33 +746,37 @@ func setUserGroupOn(ctx context.Context, mutator cgroups.Mutator, name string, i
 }
 
 // forgetUserGroup removes the deleted user group name from the allowed user groups of every client group and device
-// of the organization of req, with an audit entry for each.
+// of the organization of req (obsolete devices too: one that comes back mustn't bring the name), with an audit entry
+// for each.
 func (al *APIListener) forgetUserGroup(req *http.Request, name string) error {
 	ctx := req.Context()
-	if mutator, ok := al.clientGroupProvider.(cgroups.Mutator); ok {
-		changed, err := setUserGroupOn(ctx, mutator, name, nil)
-		if err != nil {
-			return err
-		}
-		for _, g := range changed {
-			al.auditLog.Entry(auditlog.ApplicationClientGroup, auditlog.ActionUpdate).WithHTTPRequest(req).WithRequest(g).
-				WithID(g.ID).Save()
-		}
+	mutator, ok := al.clientGroupProvider.(cgroups.Mutator)
+	if !ok {
+		return errors.New("the client group storage can't change several groups at once")
 	}
-	for _, c := range al.clientService.GetAll(ctx) {
-		own := c.GetAllowedUserGroups()
-		if !slices.Contains(own, name) {
-			continue
-		}
-		left := slices.DeleteFunc(slices.Clone(own), func(ug string) bool { return ug == name })
-		if left == nil {
-			left = []string{}
-		}
-		if err := al.clientService.SetACL(ctx, c.GetID(), left); err != nil {
-			return err
-		}
-		al.auditLog.Entry(auditlog.ApplicationClientACL, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(c.GetID()).
-			WithRequest(clientACLRequest{AllowedUserGroups: left}).Save()
+	changed, err := setUserGroupOn(ctx, mutator, name, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	for _, g := range changed {
+		al.auditLog.Entry(auditlog.ApplicationClientGroup, auditlog.ActionUpdate).WithHTTPRequest(req).WithRequest(g).
+			WithID(g.ID).Save()
+	}
+	forgetter, ok := al.clientService.(interface {
+		ForgetUserGroup(ctx context.Context, name string) (map[string][]string, error)
+	})
+	if !ok {
+		return errors.New("the client service can't change the devices' own lists")
+	}
+	changedDevices, err := forgetter.ForgetUserGroup(ctx, name)
+	ids := make([]string, 0, len(changedDevices))
+	for id := range changedDevices {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		al.auditLog.Entry(auditlog.ApplicationClientACL, auditlog.ActionUpdate).WithHTTPRequest(req).WithID(id).
+			WithRequest(clientACLRequest{AllowedUserGroups: changedDevices[id]}).Save()
+	}
+	return err
 }

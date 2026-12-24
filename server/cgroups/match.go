@@ -132,7 +132,11 @@ func (p *ClientParams) labelRule(s *Subject, collect *[]RuleResult, ok *bool) bo
 	if len(p.Label) == 0 {
 		// can't be saved (Validate); naming no label selects nothing rather than everything
 		*ok = false
-		return collect != nil
+		if collect == nil {
+			return false
+		}
+		*collect = append(*collect, RuleResult{Rule: "label", Patterns: []string{}, Values: []string{}, MatchedValues: []string{}})
+		return true
 	}
 	if collect == nil {
 		for key, pv := range p.Label {

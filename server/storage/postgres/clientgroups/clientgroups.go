@@ -127,7 +127,7 @@ func (s *Store) Mutate(ctx context.Context, change func(groups []*cgroups.Client
 		return err
 	}
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext('client_groups:' || $1))", string(tid)); err != nil {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(1070, hashtext('client_groups:' || $1))", string(tid)); err != nil {
 			return err
 		}
 		var groups []*cgroups.ClientGroup

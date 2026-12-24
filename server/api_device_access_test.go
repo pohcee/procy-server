@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,6 +14,7 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/enums"
 	"github.com/pohcee/procy-server/share/models"
 )
 
@@ -80,7 +82,7 @@ func TestClientGroupPreview(t *testing.T) {
 	for _, body := range []string{`{"params":{}}`, `{}`} {
 		w = f.do(t, "root", http.MethodPost, "/client-groups/preview", body)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.JSONEq(t, `{"data":{"total":0,"connected":0,"clients":[],"truncated":false,"leaving":[]}}`, w.Body.String())
+		assert.JSONEq(t, `{"data":{"total":0,"connected":0,"clients":[],"truncated":false,"leaving":[],"leaving_total":0}}`, w.Body.String())
 	}
 
 	// the members of the group being edited that the new rules drop
@@ -429,4 +431,68 @@ func TestDeleteUserGroupRemovesItsAccess(t *testing.T) {
 	require.Equal(t, http.StatusOK, f.do(t, "root", http.MethodPut, "/user-groups/vendors/members", `{"users":["vendor"]}`).Code)
 	w = f.do(t, "root", http.MethodGet, "/user-groups/vendors/access", "")
 	assert.JSONEq(t, `{"data":{"members":["vendor"],"client_groups":[],"devices":[],"num_devices":0}}`, w.Body.String())
+}
+
+// plainUsers hides users.GroupMembersSetter: the user service of a provider that sets members one user at a time.
+type plainUsers struct{ UserService }
+
+func TestPutUserGroupMembersOneByOne(t *testing.T) {
+	f, _ := newDeviceAccessFixture(t)
+	f.al.userService = plainUsers{f.al.userService}
+	w := f.do(t, "root", http.MethodPut, "/user-groups/site-approvers/members", `{"users":["vendor","root"]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"root", "vendor"}, decodeData[userGroupAccess](t, w.Body).Members)
+	u, err := f.users.GetByUsername(f.ctx, "approver")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"vendors"}, u.Groups, "only the group changes")
+	assert.Equal(t, http.StatusNotFound, f.do(t, "root", http.MethodPut, "/user-groups/site-approvers/members", `{"users":["nobody"]}`).Code)
+	assert.Equal(t, http.StatusConflict, f.do(t, "root", http.MethodPut, "/user-groups/Administrators/members", `{"users":[]}`).Code)
+}
+
+// staticUsers is the user service of a server with one static user and password.
+type staticUsers struct{ UserService }
+
+func (staticUsers) GetProviderType() enums.ProviderSource { return enums.ProviderSourceStatic }
+
+func TestUserGroupRoutesRefuseStaticUsers(t *testing.T) {
+	f, _ := newDeviceAccessFixture(t)
+	f.al.userService = staticUsers{f.al.userService}
+	for _, r := range [][3]string{
+		{http.MethodGet, "/user-groups/vendors/access", ""},
+		{http.MethodPut, "/user-groups/vendors/members", `{"users":["vendor"]}`},
+		{http.MethodPut, "/user-groups/vendors/client-groups", `{"client_groups":[]}`},
+	} {
+		w := f.do(t, "root", r[0], r[1], r[2])
+		assert.Equal(t, http.StatusBadRequest, w.Code, r[1])
+		assert.Contains(t, w.Body.String(), "static user-password", r[1])
+	}
+}
+
+func TestNonAdministratorsSeeNoOtherPatterns(t *testing.T) {
+	f, web1 := newDeviceAccessFixture(t)
+	web1.Hostname = "web-01.lab"
+	w := f.do(t, "root", http.MethodPut, "/client-groups/ci",
+		`{"id":"ci","params":{"tag":["ci","payroll"],"hostname":["web-*","payroll-db"],"client_auth_id":["*","cred-other"],"label":{"site":["lab-*","vault-*"]}},"allowed_user_groups":["vendors"]}`)
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	w = f.do(t, "vendor", http.MethodGet, "/clients/web-01/access", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	for _, secret := range []string{"payroll", "cred-other", "vault-"} {
+		assert.NotContains(t, w.Body.String(), secret)
+	}
+	got := decodeData[clientAccess](t, w.Body)
+	require.Len(t, got.Groups, 1)
+	for _, r := range got.Groups[0].Rules {
+		assert.True(t, r.Matched, r.Rule)
+		assert.NotEmpty(t, r.Patterns, r.Rule)
+	}
+	w = f.do(t, "root", http.MethodGet, "/clients/web-01/access", "")
+	assert.Contains(t, w.Body.String(), "payroll-db", "administrators see every pattern")
+}
+
+func TestDeleteUserGroupCleansObsoleteDevices(t *testing.T) {
+	old := clients.New(t).ID("old-01").AllowedUserGroups([]string{"vendors", "others"}).DisconnectedDuration(2 * time.Hour).Logger(testLog).Build()
+	f := newAccessFixtureWith(t, old)
+	f.al.userService = users.NewAPIService(f.users, false, 0, -1)
+	require.Equal(t, http.StatusNoContent, f.do(t, "root", http.MethodDelete, "/user-groups/vendors", "").Code)
+	assert.Equal(t, []string{"others"}, old.GetAllowedUserGroups())
 }

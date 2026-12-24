@@ -2,13 +2,16 @@ package repotest
 
 import (
 	"context"
+	"net/http"
 	"sort"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	extperm "github.com/pohcee/procy-server/plus/capabilities/extendedpermission"
+	apierrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -43,6 +46,15 @@ func Users(t *testing.T, newRepo Factory[users.Provider], opts UsersOptions) {
 			assertUsersRefuse(Ctx(other), t, newRepo(t), tenant.ErrNotSupported)
 		})
 	}
+
+	t.Run("SetGroupMembers", func(t *testing.T) {
+		p := newRepo(t)
+		setter, ok := p.(users.GroupMembersSetter)
+		if !ok {
+			t.Skipf("%T doesn't set a group's members at once", p)
+		}
+		groupMembersContract(t, ctx, p, setter)
+	})
 
 	t.Run("AddAndGet", func(t *testing.T) {
 		p := newRepo(t)
@@ -301,4 +313,54 @@ func groupNames(gs []users.Group) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// groupMembersContract checks users.GroupMembersSetter: it changes only the group's memberships, refuses unknown
+// users and an empty Administrators, and concurrent calls for different groups lose nothing.
+func groupMembersContract(t *testing.T, ctx context.Context, p users.Provider, setter users.GroupMembersSetter) {
+	for _, u := range []*users.User{
+		{Username: "alice", Password: "a", Groups: []string{users.Administrators, "dev"}},
+		{Username: "bob", Password: "b", Groups: []string{"dev"}},
+		{Username: "carol", Password: "c", Groups: []string{}},
+	} {
+		require.NoError(t, p.Add(ctx, u))
+	}
+	groupsOf := func(name string) []string {
+		u, err := p.GetByUsername(ctx, name)
+		require.NoError(t, err)
+		return u.Groups
+	}
+
+	added, removed, err := setter.SetGroupMembers(ctx, "dev", []string{"carol", "alice"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"carol"}, added)
+	assert.Equal(t, []string{"bob"}, removed)
+	assert.ElementsMatch(t, []string{users.Administrators, "dev"}, groupsOf("alice"), "other groups stay")
+	assert.Empty(t, groupsOf("bob"))
+	assert.ElementsMatch(t, []string{"dev"}, groupsOf("carol"))
+
+	_, _, err = setter.SetGroupMembers(ctx, "dev", []string{"carol", "nobody"})
+	var ae apierrors.APIError
+	require.ErrorAs(t, err, &ae)
+	assert.Equal(t, http.StatusNotFound, ae.HTTPStatus)
+	assert.ElementsMatch(t, []string{"dev"}, groupsOf("carol"), "nothing changed")
+
+	_, _, err = setter.SetGroupMembers(ctx, users.Administrators, []string{})
+	require.ErrorAs(t, err, &ae)
+	assert.Equal(t, http.StatusConflict, ae.HTTPStatus)
+	assert.Contains(t, groupsOf("alice"), users.Administrators)
+
+	// different groups of the same users at once: nothing lost
+	var wg sync.WaitGroup
+	for _, g := range []string{"g1", "g2", "g3", "g4"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := setter.SetGroupMembers(ctx, g, []string{"bob", "carol"})
+			assert.NoError(t, err)
+		}()
+	}
+	wg.Wait()
+	assert.ElementsMatch(t, []string{"g1", "g2", "g3", "g4"}, groupsOf("bob"))
+	assert.ElementsMatch(t, []string{"dev", "g1", "g2", "g3", "g4"}, groupsOf("carol"))
 }

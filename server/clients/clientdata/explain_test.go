@@ -212,7 +212,7 @@ func TestBelongsToDoesNotAllocate(t *testing.T) {
 	g := &cgroups.ClientGroup{Params: &cgroups.ClientParams{ClientID: &cgroups.ParamValues{"web-*"},
 		IPv4: &cgroups.ParamValues{"10.*"}}}
 	require.True(t, c.BelongsTo(g))
-	// HasNoParams compares with reflect.DeepEqual, as before; the walk adds nothing
+	// no more than the rules as they were decided before
 	allocs := testing.AllocsPerRun(100, func() { c.BelongsTo(g) })
 	assert.LessOrEqual(t, allocs, legacyAllocs(c, g))
 }

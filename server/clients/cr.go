@@ -364,6 +364,12 @@ func (r *ClientRepository) GetAllClients(ctx context.Context) []*clientdata.Clie
 	return availableClients
 }
 
+// GetAllWithObsolete returns every client of the tenant of ctx the repository holds, also those disconnected longer
+// than keep_disconnected_clients that aren't purged yet (or are kept: PurgeKeeper).
+func (r *ClientRepository) GetAllWithObsolete(ctx context.Context) []*clientdata.Client {
+	return r.queryTenantClients(ctx, func(*clientdata.Client) bool { return true })
+}
+
 // GetUserClients returns all non-obsolete active and disconnected clients that current user has access to
 func (r *ClientRepository) GetUserClients(ctx context.Context, user User, groups []*cgroups.ClientGroup) []*clientdata.Client {
 	return r.getNonObsoleteClientsByUser(ctx, user, groups)

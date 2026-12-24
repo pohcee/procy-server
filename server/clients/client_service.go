@@ -383,6 +383,28 @@ func (s *ClientServiceProvider) GetAll(ctx context.Context) []*clientdata.Client
 	return s.repo.GetAllClients(ctx)
 }
 
+// ForgetUserGroup removes the user group name from the own list (allowed user groups) of every client of the tenant
+// of ctx, obsolete ones too, and returns each client changed with the list it has left.
+func (s *ClientServiceProvider) ForgetUserGroup(ctx context.Context, name string) (map[string][]string, error) {
+	changed := map[string][]string{}
+	for _, c := range s.repo.GetAllWithObsolete(ctx) {
+		own := c.GetAllowedUserGroups()
+		if !slices.Contains(own, name) {
+			continue
+		}
+		left := slices.DeleteFunc(slices.Clone(own), func(ug string) bool { return ug == name })
+		if left == nil {
+			left = []string{}
+		}
+		c.SetAllowedUserGroups(left)
+		if err := s.repo.SaveAdmin(ctx, c); err != nil {
+			return changed, err
+		}
+		changed[c.GetID()] = left
+	}
+	return changed, nil
+}
+
 func (s *ClientServiceProvider) GetUserClients(ctx context.Context, groups []*cgroups.ClientGroup, user User) []*clientdata.Client {
 	return s.repo.GetUserClients(ctx, user, groups)
 }
