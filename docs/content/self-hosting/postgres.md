@@ -363,6 +363,9 @@ Give every node:
 * the same `[server] url`, the public device addresses that pairing hands out;
 * the same `purge_disconnected_clients` and `keep_disconnected_clients` (device limits are counted with them);
 * the same time zone (`TZ`): schedules fire at the cron time of the node's zone;
+* the same store of desktop recordings (server 0.37.0 and later, not released yet): the same `[recordings]
+  desktop_bucket`, or a `desktop_directory` that is one shared directory for all nodes (see
+  [where desktop recordings are kept](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept));
 * its **own** `[cluster] node_id`. Two nodes with the same id would both claim the same clients.
 
 ### Node roles
