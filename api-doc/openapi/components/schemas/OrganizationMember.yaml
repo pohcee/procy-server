@@ -22,7 +22,7 @@ properties:
     description: The account has a password
   oidc_linked:
     type: boolean
-    description: An OIDC identity (Google) is linked to the account
+    description: An identity of a sign-in provider (Google, Microsoft or another) is linked to the account
   two_fa:
     type: boolean
     description: A TOTP secret is set, or the server sends 2FA codes to every login

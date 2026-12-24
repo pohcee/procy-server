@@ -3,7 +3,7 @@ put:
     - Profile & Info
   summary: Set how the current member signs in (Postgres servers only)
   description: >-
-    `oidc` (Google only) needs `[oidc]` enabled and an OIDC identity pinned to the account (sign in through OIDC once
+    `oidc` (single sign-on only, through any provider of `[oidc]`) needs `[oidc]` enabled and an OIDC identity pinned to the account (sign in through OIDC once
     first, 409 otherwise); `password` is refused where the organization requires OIDC and for platform operators.
   operationId: MeSignInPut
   requestBody:

@@ -101,7 +101,7 @@ func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request
 	switch {
 	case !id.Linkable && p.Config().Type != chconfig.OIDCTypeGoogle:
 		// not reached: an address that isn't vouched for is confirmed first (oidcVerified)
-		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), oidcWho(p, id), "not linkable (signup)")
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(al.oidcLogin.name(p.ID()), p.Config().Type == chconfig.OIDCTypeMicrosoft, id), oidcWho(p, id), "not linkable (signup)")
 		return
 	case !id.Linkable:
 		// the account could never sign in with Google (see oidc.LinkableEmail)
@@ -110,23 +110,25 @@ func (al *APIListener) oidcSignupFinish(w http.ResponseWriter, req *http.Request
 			id.Email, "not linkable (signup)")
 		return
 	}
+	// the audit names a Microsoft account by its tenant and object id, as sign-ins do
+	who := oidcWho(p, id)
 	res, err := al.signup.RequestVerified(req.Context(), id.Email, org, signupMethod(p.Config()), chshare.RemoteIP(req),
 		signup.ProviderIdentity{Issuer: id.Issuer, Subject: id.Subject, Group: id.Group, TenantID: id.TenantID, Confirmed: id.Confirmed})
 	switch {
 	case errors.Is(err, signup.ErrAccountExists), errors.Is(err, signup.ErrConflict):
-		al.oidcFail(w, req, oidcErrAccountExists, "There is already an account for "+id.Email+". Sign in instead.", id.Email, "signup: "+err.Error())
+		al.oidcFail(w, req, oidcErrAccountExists, "There is already an account for "+id.Email+". Sign in instead.", who, "signup: "+err.Error())
 		return
 	case errors.Is(err, signup.ErrRateLimited):
-		al.oidcFail(w, req, oidcErrRateLimited, "Too many signups from here today. Try again tomorrow.", id.Email, "signup: rate limited")
+		al.oidcFail(w, req, oidcErrRateLimited, "Too many signups from here today. Try again tomorrow.", who, "signup: rate limited")
 		return
 	case errors.Is(err, signup.ErrDomain):
-		al.oidcFail(w, req, oidcErrDomainRefused, "Signups from this email domain aren't accepted.", id.Email, "signup: domain refused")
+		al.oidcFail(w, req, oidcErrDomainRefused, "Signups from this email domain aren't accepted.", who, "signup: domain refused")
 		return
 	case errors.Is(err, signup.ErrInvalid):
-		al.oidcFail(w, req, oidcErrInvalid, "The signup is not valid: "+strings.TrimPrefix(err.Error(), signup.ErrInvalid.Error()+": ")+".", id.Email, "signup: "+err.Error())
+		al.oidcFail(w, req, oidcErrInvalid, "The signup is not valid: "+strings.TrimPrefix(err.Error(), signup.ErrInvalid.Error()+": ")+".", who, "signup: "+err.Error())
 		return
 	case err != nil:
-		al.oidcFail(w, req, oidcErrServer, "The signup failed. Try again later.", id.Email, "signup: "+err.Error())
+		al.oidcFail(w, req, oidcErrServer, "The signup failed. Try again later.", who, "signup: "+err.Error())
 		return
 	}
 	params := url.Values{"status": {res.Status}, "organization_name": {res.OrganizationName}, "email": {res.Username}, "provider": {p.ID()}}

@@ -5,6 +5,7 @@ POST /operator/organizations/{id}/suspend
 POST /operator/organizations/{id}/activate
 PUT /operator/organizations/{id}/device-limit
 POST /operator/organizations/{id}/admins
+DELETE /operator/organizations/_system/admins/{username}
 GET /operator/organizations/{id}/members
 PUT /operator/organizations/{id}/sign-in
 GET /operator/overview

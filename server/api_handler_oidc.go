@@ -951,12 +951,12 @@ func (al *APIListener) oidcResolveFailed(w http.ResponseWriter, req *http.Reques
 		al.oidcFail(w, req, oidcErrUnmanagedEmail, "Google doesn't manage the address "+id.Email+
 			" of this Google account, so it can't be linked. Sign in with your password, or use a Gmail or Google Workspace account.", id.Email, "not linkable")
 	case errors.Is(err, oidc.ErrNotLinkable):
-		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(id), who, "not linkable")
+		al.oidcFail(w, req, oidcErrUnverifiedDomain, unverifiedDomainText(name, provider.Config().Type == chconfig.OIDCTypeMicrosoft, id), who, "not linkable")
 	case errors.Is(err, oidc.ErrOtherProvider):
 		// shown only once the address is vouched for or confirmed: it says the account exists
 		way := al.signInWays(req.Context(), r.Username)
-		al.oidcFail(w, req, oidcErrOtherProvider, "The account "+r.Username+" signs in with "+way+". Sign in with "+way+", then connect "+name+
-			" in your profile.", who, "the account has an identity of another provider")
+		al.oidcFail(w, req, oidcErrOtherProvider, "The account "+r.Username+" signs in with "+way+". Sign in with "+way+", then add your "+name+
+			" account under Ways to sign in in your profile.", who, "the account has an identity of another provider")
 	case errors.Is(err, oidc.ErrUnknownAccount):
 		al.oidcFail(w, req, oidcErrUnknownAccount, "There is no account for "+id.Email+". Ask your administrator to add you, or sign up.", who, "no account")
 	case errors.Is(err, oidc.ErrAmbiguous):
@@ -1216,16 +1216,20 @@ func providerErrorReason(p *oidc.Provider, e, description string) (reason, text 
 	return oidcErrServer, "The sign-in was canceled or refused at the provider."
 }
 
-// unverifiedDomainText is the text of oidcErrUnverifiedDomain: a Microsoft identity that can't be linked to an
-// account.
-func unverifiedDomainText(id *oidc.Identity) string {
+// unverifiedDomainText is the text of oidcErrUnverifiedDomain: an identity of a provider other than Google (name)
+// that can't be linked to an account. Operators and organizations that require single sign-on have no password, so
+// it doesn't send them there.
+func unverifiedDomainText(name string, microsoft bool, id *oidc.Identity) string {
 	if id.Email == "" {
-		return "Microsoft didn't send an email address for this account, so it can't be matched with an account here. " +
-			"Ask your IT administrator to give it one, or sign in with your password."
+		return name + " didn't send an email address for this account, so it can't be matched with an account here. " +
+			"Ask your IT administrator to give it one, or sign in another way."
+	}
+	if !microsoft {
+		return name + " didn't confirm the address " + id.Email + ", so it can't be matched with an account here. Sign in another way."
 	}
 	return "Microsoft can't confirm that your organization owns the domain of " + id.Email +
 		", so the address can't be matched with an account here. Your IT administrator can verify the domain in Microsoft Entra; " +
-		"until then, sign in with your password."
+		"until then, sign in another way."
 }
 
 // handleOIDCAdminConsent handles GET /oidc/admin-consent?provider=…: it sends an administrator of a Microsoft

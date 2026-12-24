@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/pohcee/procy-server/server/membership"
 )
 
 func TestApprovalMails(t *testing.T) {
@@ -37,4 +39,30 @@ func TestIsFreeMail(t *testing.T) {
 	assert.True(t, IsFreeMail("gmail.com"))
 	assert.True(t, IsFreeMail("Proton.Me"))
 	assert.False(t, IsFreeMail("acme.example"))
+}
+
+func TestNotifyMailSaysHowAMicrosoftAddressWasConfirmed(t *testing.T) {
+	n := notifyMail("https://ui.example", &Signup{OrgName: "Acme", Method: MethodMicrosoft, EmailConfirmed: true}, false)
+	assert.Contains(t, n.body, "Microsoft sign-in (the address confirmed by an emailed code)")
+	assert.NotContains(t, n.body, "verified the domain")
+	n = notifyMail("https://ui.example", &Signup{OrgName: "Acme", Method: MethodOIDC, EmailConfirmed: true}, false)
+	assert.Contains(t, n.body, "single sign-on (the address confirmed by an emailed code)")
+}
+
+func TestAddedMailOfAnOperator(t *testing.T) {
+	inv := addedMail("https://ui.example", "_system", membership.Notice{Organization: "_system", Login: "b@x.example",
+		Kind: membership.NoticeInvitation, Administrator: true})
+	assert.Equal(t, "Invitation to become a platform operator", inv.subject)
+	assert.Contains(t, inv.body, "become a platform operator of this Procy server")
+	assert.Contains(t, inv.body, "every organization")
+	assert.Contains(t, inv.body, "https://ui.example/invitations")
+	assert.NotContains(t, inv.body, "_system")
+	added := addedMail("https://ui.example", "_system", membership.Notice{Organization: "_system", Login: "b@x.example",
+		Kind: membership.NoticeMember, Administrator: true})
+	assert.Equal(t, "You are now a platform operator", added.subject)
+	assert.Contains(t, added.body, `"Sign in with Google" or "Sign in with`+"\n"+`Microsoft"`)
+	assert.NotContains(t, added.body, "_system")
+	// organizations are unchanged
+	org := addedMail("https://ui.example", "Acme", membership.Notice{Organization: "acme", Login: "b@x.example", Kind: membership.NoticeInvitation})
+	assert.Equal(t, "Invitation to join Acme", org.subject)
 }

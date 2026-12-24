@@ -21,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/server/storage/postgres/migrate"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -471,4 +472,67 @@ func openRole(t *testing.T, rawURL, role string) *sqlx.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })
 	return db
+}
+
+// The operators manage themselves through the operator API: their members, invitations and removals.
+func TestOperatorsManageTheSystemTenant(t *testing.T) {
+	o, d := newOperator(t)
+	ctx := context.Background()
+	sys := string(operator.SystemTenant)
+	_, err := o.AddAdmin(ctx, ops, sys, operator.NewAdmin{Username: "op"})
+	require.NoError(t, err)
+	_, err = o.Create(ctx, ops, operator.NewOrganization{ID: "acme"})
+	require.NoError(t, err)
+	_, err = o.AddAdmin(ctx, ops, "acme", operator.NewAdmin{Username: "bob@example.com"})
+	require.NoError(t, err)
+
+	// an existing account is invited, as into any organization
+	inv, err := o.AddAdmin(ctx, ops, sys, operator.NewAdmin{Username: "bob@example.com"})
+	require.NoError(t, err)
+	assert.True(t, inv.Pending)
+	invs, err := o.Invitations(ctx, sys)
+	require.NoError(t, err)
+	require.Len(t, invs, 1)
+	assert.Equal(t, operator.Invitation{Organization: sys, OrganizationName: "Platform operators", Username: "bob@example.com",
+		Groups: []string{"Administrators"}, InvitedBy: "operator:op", CreatedAt: invs[0].CreatedAt}, invs[0])
+	all, err := o.Invitations(ctx, "")
+	require.NoError(t, err)
+	assert.Empty(t, all, "the console's list of every organization's invitations still leaves the operators' out")
+
+	renewed, err := o.ResendInvitation(ctx, ops, sys, "bob@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, sys, renewed.Organization)
+	require.NoError(t, o.RevokeInvitation(ctx, ops, sys, "bob@example.com"))
+	assert.ErrorIs(t, o.RevokeInvitation(ctx, ops, sys, "bob@example.com"), operator.ErrNoInvitation)
+
+	_, err = o.AddAdmin(ctx, ops, sys, operator.NewAdmin{Username: "bob@example.com"})
+	require.NoError(t, err)
+	require.NoError(t, pgusers.New(d.App).AcceptInvitation(tenant.WithID(ctx, operator.SystemTenant), "bob@example.com"))
+	members, err := o.Members(ctx, sys)
+	require.NoError(t, err)
+	var names []string
+	for _, m := range members {
+		names = append(names, m.Username)
+		assert.Equal(t, []string{"Administrators"}, m.Groups)
+	}
+	assert.Equal(t, []string{"bob@example.com", "op"}, names)
+
+	require.NoError(t, o.RemoveAdmin(ctx, ops, sys, "bob@example.com", false))
+	assert.ErrorIs(t, o.RemoveAdmin(ctx, ops, sys, "op", false), operator.ErrLastAdmin, "never the last operator")
+	members, err = o.Members(ctx, sys)
+	require.NoError(t, err)
+	require.Len(t, members, 1)
+	assert.Equal(t, "op", members[0].Username)
+
+	var audited []string
+	for _, r := range systemAudit(t, d.App) {
+		if r.AffectedID == sys {
+			audited = append(audited, r.Application+" "+r.Action)
+		}
+	}
+	assert.Equal(t, []string{
+		"operator.organization.admin create", "operator.organization.admin create",
+		"operator.organization.invitation resend", "operator.organization.invitation delete",
+		"operator.organization.admin create", "operator.organization.admin delete",
+	}, audited)
 }

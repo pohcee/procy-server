@@ -8,8 +8,8 @@ aliases:
 {{< toc >}}
 
 Let users of a self-hosted server sign in with Google, Microsoft (work and school accounts of Microsoft Entra ID), or
-another OpenID Connect provider instead of, or next to, a password. On [procy.sh](https://procy.sh) Google sign-in is
-already on. With `[oidc]` enabled, the login page shows one button per provider, such as **Sign in with Google** and
+another OpenID Connect provider instead of, or next to, a password. On [procy.sh](https://procy.sh) Google and Microsoft
+sign-in are already on. With `[oidc]` enabled, the login page shows one button per provider, such as **Sign in with Google** and
 **Sign in with Microsoft**, next to the password form. The server never sees a Google or Microsoft password: the
 provider signs the user in, and the server verifies the ID token it gets back.
 
@@ -45,8 +45,8 @@ this server, either because the provider vouches for the address or because a co
   at most one pin per provider, so one Google and one Microsoft account. The organization's sign-in policy is checked
   before anything is pinned, so a refused sign-in links nothing.
 * **An address links a login only while it has no pin of another configured provider.** Someone who signs in with
-  Google and then tries Microsoft gets `other_provider` ("Sign in with Google, then connect Microsoft in your
-  profile"), shown only once the address is vouched for or confirmed. They connect it from their profile
+  Google and then tries Microsoft gets `other_provider` ("Sign in with Google, then add your Microsoft account
+  under Ways to sign in in your profile"), shown only once the address is vouched for or confirmed. They connect it from their profile
   ([below](#connect-another-provider)); the addresses need not match.
 * **Pins of a provider no longer configured don't lock anyone out, and don't open the account either.** When a
   login's only pins are of providers removed from `[oidc]` (for example one generic provider replaced by another
@@ -111,7 +111,9 @@ page asks for it. A Microsoft account that sends no address first asks for the p
 
 ## Connect another provider
 
-A member who signs in with one provider connects another on their **Profile** (**Connect Microsoft**). It works only
+A member who signs in with one provider adds another on their **Profile**, under **Ways to sign in** (**Add a
+Microsoft account**). Every account listed there opens the same user, and the row of the one this session used
+says so. It works only
 from a session signed in **on the website**: a session made by a password sign-in (with its second factor, when one
 is required) or a provider sign-in on the website, or made from such a session by switching organization. Never a
 `procy login` session (even one a website session approved), an API token, or a session from before this release.
@@ -122,8 +124,9 @@ session **and browser**:
    address the browser goes to (`GET /api/v1/oidc/login?connect=…`, good once for 2 minutes and only with the
    cookie: in any other browser it does nothing).
 2. The provider signs the person in and sends the browser back to the web UI with a connection code.
-3. The web UI shows the provider account from the server (`POST /api/v1/me/oidc-connect/pending {code}`) and asks
-   **Connect?**; it never connects by itself.
+3. The web UI shows the provider account from the server (`POST /api/v1/me/oidc-connect/pending {code}`) and the
+   login it will open, and asks **Add this way to sign in?**; it never connects by itself. When the account's
+   address isn't the login, the person first confirms that both addresses are theirs.
 4. On the click, `POST /api/v1/me/oidc-connect/finish {code}` pins that account.
 
 A connection started by another session, account or browser is refused (`connect_mismatch`), so a link someone else
@@ -259,7 +262,7 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   ## Only these email domains. With tenant, a member's address of one of them counts as vouched for.
   #allowed_domains = ["example.com"]
   #button_label = "Sign in with Microsoft"
-  operators = false
+  operators = true
 
 #[[oidc.providers]]
 #  id = "okta"

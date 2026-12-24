@@ -90,6 +90,7 @@ func (h *Handler) Mount(r *mux.Router) {
 	r.HandleFunc("/organizations/{id}/activate", h.setStatus(StatusActive)).Methods(http.MethodPost)
 	r.HandleFunc("/organizations/{id}/device-limit", h.setDeviceLimit).Methods(http.MethodPut)
 	r.HandleFunc("/organizations/{id}/admins", h.addAdmin).Methods(http.MethodPost)
+	r.HandleFunc("/organizations/"+string(SystemTenant)+"/admins/{username}", h.removeOperator).Methods(http.MethodDelete)
 	r.HandleFunc("/organizations/{id}/members", h.members).Methods(http.MethodGet)
 	r.HandleFunc("/organizations/{id}/sign-in", h.setSignIn).Methods(http.MethodPut)
 	h.mountConsole(r)
@@ -246,6 +247,24 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		h.wakeNotices()
 	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
+}
+
+// removeOperator handles DELETE /organizations/_system/admins/{username}: it removes a platform operator, never the
+// last one (409; only "rportd org remove-admin --force" does). There is no such route for other organizations: their
+// administrators are theirs to remove, or the command line's.
+func (h *Handler) removeOperator(w http.ResponseWriter, r *http.Request) {
+	username := mux.Vars(r)["username"]
+	err := h.svc.RemoveAdmin(r.Context(), actor(r), string(SystemTenant), username, false)
+	if errors.Is(err, ErrLastAdmin) {
+		// the service's message names the command line's --force, which the API doesn't offer
+		h.respond.ErrorWithTitle(w, http.StatusConflict, username+" is the only platform operator: add another one first")
+		return
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // notify emails n through the notifier, if any, and reports whether it was sent. A failure is the notifier's to
