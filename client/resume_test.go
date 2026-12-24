@@ -425,10 +425,13 @@ func TestAttachChannelPeopleRefused(t *testing.T) {
 
 // fakeConn is the connection to the server for the liveness watch.
 type fakeConn struct {
-	answer atomic.Bool // answer pings at once; else never
-	pings  atomic.Int32
-	closed chan struct{}
-	once   sync.Once
+	answer   atomic.Bool // answer pings at once; else never
+	pings    atomic.Int32
+	noReply  atomic.Int32 // pings that want no answer
+	blocked  atomic.Bool  // every write blocks until the connection closes
+	inFlight atomic.Int32 // requests being sent now
+	closed   chan struct{}
+	once     sync.Once
 }
 
 func newFakeConn(answer bool) *fakeConn {
@@ -437,7 +440,17 @@ func newFakeConn(answer bool) *fakeConn {
 	return f
 }
 
-func (f *fakeConn) SendRequest(_ string, _ bool, _ []byte) (bool, []byte, error) {
+func (f *fakeConn) SendRequest(_ string, wantReply bool, _ []byte) (bool, []byte, error) {
+	f.inFlight.Add(1)
+	defer f.inFlight.Add(-1)
+	if f.blocked.Load() {
+		<-f.closed
+		return false, nil, io.EOF
+	}
+	if !wantReply {
+		f.noReply.Add(1)
+		return false, nil, nil
+	}
 	f.pings.Add(1)
 	if f.answer.Load() {
 		return true, nil, nil
@@ -477,7 +490,49 @@ func TestLivenessClosesASilentConnection(t *testing.T) {
 	}
 	assert.True(t, conn.isClosed())
 	assert.GreaterOrEqual(t, time.Since(start), shortTimings.pingTimeout)
-	assert.Equal(t, int32(1), conn.pings.Load(), "one ping at a time")
+	assert.Equal(t, int32(1), conn.pings.Load(), "one ping waiting for an answer at a time")
+	// meanwhile something goes every shortTimings.ping: about 8 in 0.4 s
+	assert.GreaterOrEqual(t, conn.noReply.Load(), int32(4), "it kept sending while the answer didn't come")
+}
+
+// A connection whose writes block (a full send buffer) holds at most one ping that wants an answer and one that
+// doesn't: nothing piles up.
+func TestLivenessBlockedWritesDontPileUp(t *testing.T) {
+	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
+	conn := newFakeConn(false)
+	conn.blocked.Store(true)
+	done, gone := make(chan struct{}), make(chan struct{})
+	go func() {
+		c.watchLiveness(conn, time.Now, gone, func() int { return 1 }) // bytes keep coming
+		close(done)
+	}()
+	time.Sleep(10 * shortTimings.ping)
+	assert.Equal(t, int32(2), conn.inFlight.Load(), "one of each kind on its way")
+	close(gone)
+	<-done
+	_ = conn.Close()
+}
+
+// While bytes keep coming (bulk data from the server), the client still sends every shortTimings.ping.
+func TestLivenessSendsWhileHearing(t *testing.T) {
+	c := newDeviceSSH(t, true).client
+	c.resume.t = shortTimings
+	conn := newFakeConn(false) // the answers wait behind the data
+	var attached atomic.Int32
+	attached.Store(1)
+	done := make(chan struct{})
+	go func() {
+		c.watchLiveness(conn, time.Now, make(chan struct{}), func() int { return int(attached.Load()) })
+		close(done)
+	}()
+	time.Sleep(20 * shortTimings.ping)
+	sent := conn.pings.Load() + conn.noReply.Load()
+	assert.GreaterOrEqual(t, sent, int32(12), "about one every shortTimings.ping")
+	assert.LessOrEqual(t, sent, int32(24))
+	attached.Store(0)
+	<-done
+	_ = conn.Close()
 }
 
 // Any bytes from the server count as life, also when a ping's answer waits behind them.

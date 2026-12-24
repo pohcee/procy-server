@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -21,7 +22,7 @@ import (
 // resumeTimings are the timings of resuming; tests shorten them.
 type resumeTimings struct {
 	held        time.Duration // how often the held streams are reported to the server
-	ping        time.Duration // how often the server is pinged while a resumable stream is attached
+	ping        time.Duration // how often something is sent to the server while a resumable stream is attached
 	pingTimeout time.Duration // nothing from the server for this long while one is attached: connect again
 	check       time.Duration // how often the liveness is checked between pings
 	maxWait     time.Duration // the most the client waits before it connects again while it holds streams
@@ -30,7 +31,7 @@ type resumeTimings struct {
 
 var defaultResumeTimings = resumeTimings{
 	held:        15 * time.Second,
-	ping:        10 * time.Second,
+	ping:        5 * time.Second,
 	pingTimeout: 20 * time.Second,
 	check:       time.Second,
 	maxWait:     5 * time.Second,
@@ -321,36 +322,47 @@ func (c *Client) watchResumeLiveness() {
 	}()
 }
 
-// watchLiveness pings conn every 10 s while attached() > 0, and closes it when nothing arrived from the server for
-// 20 s: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone
-// is closed, or it closed conn.
+// watchLiveness sends the server something every 5 s while attached() > 0, and closes conn when nothing arrived
+// from the server for 20 s: a ping's answer or any other bytes (lastRead). It returns when attached() is 0, gone is
+// closed, or it closed conn.
+//
+// It sends whether or not the server is heard, and whether or not an earlier ping is answered: on a slow line with
+// bulk data the other way, the answer waits behind the data, and the server needs to hear from this side. A ping
+// that wants an answer goes when none is outstanding, else one without (x/crypto/ssh serializes only those that want
+// one). At most one of each is on its way; a write that blocks holds no more back.
 func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gone <-chan struct{}, attached func() int) {
 	timing := c.resume.t
 	t := time.NewTicker(timing.check)
 	defer t.Stop()
-	since := time.Now()
 	var mu sync.Mutex
-	answered := since
+	answered := time.Now()
 	var nextPing time.Time
-	pinging := false
+	var awaiting, sending atomic.Bool
 	for {
 		if attached() == 0 {
 			return
 		}
 		now := time.Now()
-		mu.Lock()
-		if !pinging && !now.Before(nextPing) {
-			pinging, nextPing = true, now.Add(timing.ping)
-			go func() {
-				_, _, err := conn.SendRequest(comm.RequestTypePing, true, nil)
-				mu.Lock()
-				if err == nil {
-					answered = time.Now()
-				}
-				pinging = false
-				mu.Unlock()
-			}()
+		if !now.Before(nextPing) {
+			nextPing = now.Add(timing.ping)
+			switch {
+			case awaiting.CompareAndSwap(false, true):
+				go func() {
+					defer awaiting.Store(false)
+					if _, _, err := conn.SendRequest(comm.RequestTypePing, true, nil); err == nil {
+						mu.Lock()
+						answered = time.Now()
+						mu.Unlock()
+					}
+				}()
+			case sending.CompareAndSwap(false, true):
+				go func() {
+					defer sending.Store(false)
+					_, _, _ = conn.SendRequest(comm.RequestTypePing, false, nil)
+				}()
+			}
 		}
+		mu.Lock()
 		heard := answered
 		mu.Unlock()
 		if lastRead != nil {
