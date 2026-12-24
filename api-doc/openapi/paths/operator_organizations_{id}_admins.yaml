@@ -11,6 +11,7 @@ post:
     administrators are emailed and the organization's audit log records it (`organization.operator_access`): for an
     addition at once, and for an invitation both when it is made and when it is accepted (an operator adding itself
     joins at once and is told once). `access_notice` says whether the email goes out. Nothing turns that off.
+    For `_system` the other operators are not emailed: its audit log records the addition.
   operationId: OperatorOrganizationAdminsPost
   parameters:
     - name: id

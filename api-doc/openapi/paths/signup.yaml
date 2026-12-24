@@ -23,7 +23,7 @@ get:
                   password_min_length: {type: integer}
                   trial_days: {type: integer}
                   email_signup: {type: boolean, description: 'The email form is offered (off with `[signup] oidc_only`)'}
-                  google_signup: {type: boolean, description: '"Continue with Google" is offered ([oidc] on)'}
+                  google_signup: {type: boolean, description: 'Signup through the `[oidc]` providers is offered ([oidc] on); the google_* fields describe the first one, for earlier web UIs'}
                   google_signup_url: {type: string, example: /api/v1/oidc/signup}
                   google_button_label: {type: string, description: 'The first provider''s button (earlier web UIs)', example: Continue with Google}
                   oidc_signup_providers:
@@ -32,7 +32,7 @@ get:
                     items:
                       $ref: ../components/schemas/OIDCProviderInfo.yaml
     '403':
-      description: Signup by email is off (`[signup] oidc_only`); sign up with Google instead
+      description: Signup by email is off (`[signup] oidc_only`); sign up with single sign-on (a provider of `[oidc]`) instead
       content:
         application/json:
           schema:

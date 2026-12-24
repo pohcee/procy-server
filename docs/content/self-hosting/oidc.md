@@ -259,7 +259,7 @@ List one `[[oidc.providers]]` table per provider. The order is the order of the 
   ## Only these email domains. With tenant, a member's address of one of them counts as vouched for.
   #allowed_domains = ["example.com"]
   #button_label = "Sign in with Microsoft"
-  operators = false
+  operators = true
 
 #[[oidc.providers]]
 #  id = "okta"

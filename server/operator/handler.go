@@ -87,6 +87,7 @@ func (h *Handler) Mount(r *mux.Router) {
 	r.HandleFunc("/organizations/{id}/activate", h.setStatus(StatusActive)).Methods(http.MethodPost)
 	r.HandleFunc("/organizations/{id}/device-limit", h.setDeviceLimit).Methods(http.MethodPut)
 	r.HandleFunc("/organizations/{id}/admins", h.addAdmin).Methods(http.MethodPost)
+	r.HandleFunc("/organizations/{id}/admins/{username}", h.removeAdmin).Methods(http.MethodDelete)
 	r.HandleFunc("/organizations/{id}/members", h.members).Methods(http.MethodGet)
 	r.HandleFunc("/organizations/{id}/sign-in", h.setSignIn).Methods(http.MethodPut)
 	h.mountConsole(r)
@@ -243,6 +244,27 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		h.wakeNotices()
 	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
+}
+
+// removeAdmin handles DELETE /organizations/{id}/admins/{username}: never the last administrator (409; only
+// "rportd org remove-admin --force" removes that one). For the system tenant it removes an operator.
+func (h *Handler) removeAdmin(w http.ResponseWriter, r *http.Request) {
+	v := mux.Vars(r)
+	err := h.svc.RemoveAdmin(r.Context(), actor(r), v["id"], v["username"], false)
+	if errors.Is(err, ErrLastAdmin) {
+		// the service's message names the command line's --force, which the API doesn't offer
+		msg := fmt.Sprintf("%s is the only administrator of the organization: add another one first", v["username"])
+		if tenant.ID(v["id"]) == SystemTenant {
+			msg = fmt.Sprintf("%s is the only platform operator: add another one first", v["username"])
+		}
+		h.respond.ErrorWithTitle(w, http.StatusConflict, msg)
+		return
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // notify emails n through the notifier, if any, and reports whether it was sent. A failure is the notifier's to

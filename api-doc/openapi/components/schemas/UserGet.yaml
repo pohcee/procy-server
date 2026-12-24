@@ -27,7 +27,7 @@ properties:
       - service
     description: >-
       How the member may sign in to this organization (Postgres servers only; left out otherwise): with a password,
-      through OIDC ("Sign in with Google"), both (default), or not at all: `service` is a service account, which
+      through OIDC ("Sign in with Google", "Sign in with Microsoft" or another provider), both (default), or not at all: `service` is a service account, which
       uses API tokens that its administrators manage (/users/{user_id}/tokens).
   oidc_linked:
     type: boolean

@@ -443,8 +443,11 @@ func (o *Operator) RemoveAdmin(ctx context.Context, by operator.Actor, id, usern
 func (o *Operator) Members(ctx context.Context, id string) ([]operator.Member, error) {
 	members := []operator.Member{}
 	err := o.inSystem(ctx, func(tx *sqlx.Tx) error {
-		if _, err := o.getOrganization(ctx, tx, id); err != nil {
-			return err
+		// the operators themselves: tx is in their tenant already
+		if tenant.ID(id) != operator.SystemTenant {
+			if _, err := o.getOrganization(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		// getOrganization left tx in the organization's tenant
 		var rows []struct {

@@ -190,6 +190,8 @@ paths:
     $ref: paths/operator_organizations_{id}_device-limit.yaml
   /operator/organizations/{id}/admins:
     $ref: paths/operator_organizations_{id}_admins.yaml
+  /operator/organizations/{id}/admins/{username}:
+    $ref: paths/operator_organizations_{id}_admins_{username}.yaml
   /operator/organizations/{id}/members:
     $ref: paths/operator_organizations_{id}_members.yaml
   /operator/organizations/{id}/sign-in:

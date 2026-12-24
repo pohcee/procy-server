@@ -1,0 +1,56 @@
+delete:
+  tags:
+    - Operator
+  summary: Remove an administrator from an organization. Platform operators only
+  description: >-
+    Ends the login's membership of the organization, its sessions and its API tokens there; its account and its other
+    memberships stay. Never the last administrator (409; only `rportd org remove-admin --force` removes that one).
+    With the id `_system` it removes a platform operator, never the last one. Written to the audit log of `_system`
+    (operator.organization.admin, delete); an organization's remaining administrators and the member are emailed.
+  operationId: OperatorOrganizationAdminDelete
+  parameters:
+    - name: id
+      in: path
+      description: Organization ID
+      required: true
+      schema:
+        type: string
+    - name: username
+      in: path
+      description: The administrator's login
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Removed
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '400':
+      description: The login is not an administrator of the organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No operator API on this server (standalone), the request is not from the system organization, the organization does not exist or the login is not a member
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The login is the organization's only administrator (or the only platform operator)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

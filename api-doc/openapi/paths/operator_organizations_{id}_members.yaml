@@ -4,7 +4,7 @@ get:
   summary: List the members of an organization. Platform operators only
   description: >-
     The logins that are members of the organization, with their permission groups there and how many organizations
-    each belongs to.
+    each belongs to. With the id `_system`: the platform operators.
   operationId: OperatorOrganizationMembersGet
   parameters:
     - name: id

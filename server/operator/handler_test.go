@@ -26,6 +26,7 @@ import (
 
 type fakeService struct {
 	calls  []string
+	force  bool
 	reason string
 	limit  *int
 	by     Actor
@@ -90,8 +91,9 @@ func (f *fakeService) SetRequireOIDC(_ context.Context, by Actor, id string, req
 	return &Organization{ID: id, RequireOIDC: require}, f.err
 }
 
-func (f *fakeService) RemoveAdmin(_ context.Context, _ Actor, id, username string, _ bool) error {
+func (f *fakeService) RemoveAdmin(_ context.Context, by Actor, id, username string, force bool) error {
 	f.calls = append(f.calls, "remove "+id+" "+username)
+	f.by, f.force = by, force
 	return f.err
 }
 
@@ -159,6 +161,7 @@ func TestOperatorRoutesOnlyForSystemAdmins(t *testing.T) {
 		{http.MethodPost, "/operator/organizations/x/activate", ""},
 		{http.MethodPut, "/operator/organizations/x/device-limit", `{"device_limit":1}`},
 		{http.MethodPost, "/operator/organizations/x/admins", `{"username":"u"}`},
+		{http.MethodDelete, "/operator/organizations/x/admins/u", ""},
 		{http.MethodGet, "/operator/organizations/x/members", ""},
 		{http.MethodPut, "/operator/organizations/x/sign-in", `{"require_oidc":false}`},
 	}
@@ -218,6 +221,30 @@ func TestOperatorRoutes(t *testing.T) {
 	assert.Equal(t, []any{}, out["data"], "an empty list, not null")
 
 	assert.Equal(t, []string{"list", "create acme", "suspended acme", "active acme", "limit acme", "limit acme", "admin acme carol", "members acme"}, svc.calls)
+}
+
+func TestOperatorRemoveAdmin(t *testing.T) {
+	svc := &fakeService{}
+	r := newRouter(svc, operatorUser)
+	code, out := do(t, r, http.MethodDelete, "/operator/organizations/_system/admins/bob@example.com", "")
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	assert.Equal(t, []string{"remove _system bob@example.com"}, svc.calls)
+	assert.False(t, svc.force, "never the last administrator through the API")
+	assert.Equal(t, "op", svc.by.Username, "audited as the operator")
+
+	for err, want := range map[error]int{
+		fmt.Errorf("%q is the only administrator: %w", "bob", ErrLastAdmin): http.StatusConflict,
+		fmt.Errorf("%q: %w", "bob", ErrNotMember):                           http.StatusNotFound,
+		fmt.Errorf("%w: not an administrator", ErrInvalid):                  http.StatusBadRequest,
+	} {
+		r := newRouter(&fakeService{err: err}, operatorUser)
+		code, out := do(t, r, http.MethodDelete, "/operator/organizations/_system/admins/bob", "")
+		assert.Equal(t, want, code, "%v: %s", err, out["_raw"])
+	}
+	r = newRouter(&fakeService{err: fmt.Errorf("x: %w (use --force)", ErrLastAdmin)}, operatorUser)
+	_, out = do(t, r, http.MethodDelete, "/operator/organizations/_system/admins/bob", "")
+	assert.Contains(t, out["_raw"], "bob is the only platform operator: add another one first")
+	assert.NotContains(t, out["_raw"], "--force")
 }
 
 func TestOperatorSignIn(t *testing.T) {
