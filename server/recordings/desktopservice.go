@@ -236,11 +236,11 @@ var (
 
 // PicturesPage is a page of a desktop recording (GET /recordings/{id}/pictures).
 type PicturesPage struct {
-	Version int        `json:"version"`
-	Events  []Picture  `json:"events"`
-	Next    int        `json:"next"`
-	Done    bool       `json:"done"`
-	Gaps    []Gap      `json:"gaps"`
+	Version int       `json:"version"`
+	Events  []Picture `json:"events"`
+	Next    int       `json:"next"`
+	Done    bool      `json:"done"`
+	Gaps    []Gap     `json:"gaps"`
 }
 
 // Picture is an event of a desktop recording, as the API gives it.

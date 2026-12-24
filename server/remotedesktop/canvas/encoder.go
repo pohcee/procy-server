@@ -30,11 +30,11 @@ type Encoder struct {
 	lastWhole time.Duration
 	// wholeBytes is the size of the last whole picture, tileBytes of the tiles written since
 	wholeBytes, tileBytes int
-	shape     int // the pointer's, as last written
-	moved     int
-	pointed   bool // a pointer event has been written
-	buf       bytes.Buffer
-	runs      []image.Rectangle
+	shape                 int // the pointer's, as last written
+	moved                 int
+	pointed               bool // a pointer event has been written
+	buf                   bytes.Buffer
+	runs                  []image.Rectangle
 }
 
 // NewEncoder returns an encoder for a new recording.

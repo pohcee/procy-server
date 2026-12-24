@@ -214,11 +214,11 @@ type Filter struct {
 	// AccessRequestID selects the recordings made under one approval.
 	AccessRequestID string
 	// Kinds selects recordings of these kinds; nil: all.
-	Kinds []string
-	Since           time.Time
-	Until           time.Time
-	Limit           int
-	Offset          int
+	Kinds  []string
+	Since  time.Time
+	Until  time.Time
+	Limit  int
+	Offset int
 }
 
 // MaxListLimit is the most recordings that one List returns.
