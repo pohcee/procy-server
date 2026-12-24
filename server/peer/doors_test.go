@@ -145,7 +145,7 @@ func TestOnlyDoorTakesDeviceProcesses(t *testing.T) {
 			paths[m[1]] = true
 		}
 	}
-	require.Len(t, paths, 8, "%v", paths)
+	require.Len(t, paths, 12, "%v", paths)
 	for _, other := range []string{"/peer/v1/later", "/", "/peer/v1/door/", "/peer/v1//door", "/peer/v1/x/../door", "/peer/v1/doors"} {
 		paths[other] = true
 	}

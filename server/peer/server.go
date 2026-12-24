@@ -95,9 +95,7 @@ func NewServer(o ServerOptions) (*Server, error) {
 	handle(pathResume, s.handleResume)
 	handle(pathConnectDrop, s.handleConnectDrop)
 	handle(pathConnectResult, s.handleConnectResult)
-	if o.Held != nil {
-		handle(pathConnectHeld, s.handleConnectHeld)
-	}
+	handle(pathConnectHeld, s.handleConnectHeld) // 404 without a hub (Held)
 	if o.Doors != nil {
 		handle(pathDoor, s.handleDoor, RoleDevice) // the entry's node calls the exit's
 		handle(pathDoorsChanged, s.handleDoorsChanged)
