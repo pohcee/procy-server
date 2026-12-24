@@ -220,6 +220,7 @@ func (c *Canvas) layerAt(index int) (*layer, error) {
 
 // schedule runs drawing now, or after the drawing that waits for an image.
 func (c *Canvas) schedule(o op) error {
+	c.synced = false // until guacd ends the frame this belongs to
 	if len(c.pending) == 0 && (o.img == nil || o.img.done) {
 		return o.run()
 	}
@@ -601,12 +602,10 @@ func (c *Canvas) changed(l *layer, r image.Rectangle, mask ...int) {
 	case l.index > 0 && !l.disposed:
 		c.changedAll() // drawing on a visible layer is rare: the whole screen is compared
 	}
-	c.synced = false
 }
 
 func (c *Canvas) changedAll() {
 	c.dirty = image.Rect(0, 0, 1<<30, 1<<30)
-	c.synced = false
 }
 
 // layer is a Guacamole.Layer: a canvas whose size is a multiple of 64 and at least the layer's.

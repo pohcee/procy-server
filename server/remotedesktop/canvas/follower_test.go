@@ -1,0 +1,177 @@
+package canvas
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The decisions of when to write a frame, with times given.
+func TestWhenFramesAreWritten(t *testing.T) {
+	fr := newFrames(FollowerOptions{Limits: DefaultLimits(), Every: time.Second})
+	s := func(sc *script) []byte { return sc.b }
+	at := func(ms int) time.Duration { return time.Duration(ms) * time.Millisecond }
+	frame := func(out []byte, err error) bool {
+		require.NoError(t, err)
+		return len(out) > 0
+	}
+
+	assert.False(t, frame(fr.tick(0, false)), "nothing drawn")
+	_, ok := fr.wait(0)
+	assert.False(t, ok, "nothing to wait for")
+	require.NoError(t, fr.apply(at(10), s((&script{}).ins("size", 0, 200, 100).fill(0, 0, 0, 200, 100, maskOver, 1, 2, 3, 255))))
+	assert.False(t, frame(fr.tick(at(20), false)), "the frame of guacd isn't over")
+	require.NoError(t, fr.apply(at(30), s((&script{}).ins("sync", 1))))
+	assert.True(t, frame(fr.tick(at(40), false)), "the first frame at once")
+	assert.Equal(t, at(30), fr.last, "the time of what it shows")
+
+	// The next one no sooner than a second later.
+	require.NoError(t, fr.apply(at(100), s((&script{}).fill(0, 0, 0, 1, 1, maskOver, 9, 9, 9, 255).ins("sync", 2))))
+	assert.False(t, frame(fr.tick(at(500), false)))
+	wait, ok := fr.wait(at(500))
+	assert.True(t, ok)
+	assert.Equal(t, at(530), wait)
+	assert.False(t, frame(fr.before(at(1029))))
+	assert.True(t, frame(fr.before(at(1030))), "before what came after it was due")
+	assert.Equal(t, at(1030), fr.last)
+
+	// In the middle of guacd's frame, it waits, but not forever.
+	require.NoError(t, fr.apply(at(1500), s((&script{}).fill(0, 0, 0, 1, 1, maskOver, 8, 9, 9, 255))))
+	assert.False(t, frame(fr.before(at(2100))), "not synced")
+	assert.False(t, frame(fr.tick(at(2100), false)))
+	wait, _ = fr.wait(at(2100))
+	assert.Equal(t, at(930), wait, "the grace")
+	assert.True(t, frame(fr.tick(at(3030), false)))
+	assert.Equal(t, at(2030), fr.last)
+
+	// At the end, the last frame, whatever its state.
+	require.NoError(t, fr.apply(at(2500), s((&script{}).fill(0, 0, 0, 1, 1, maskOver, 7, 9, 9, 255))))
+	assert.True(t, frame(fr.tick(at(2600), true)))
+	assert.Equal(t, at(3030), fr.last, "still no sooner than a second after the last")
+}
+
+// recorded collects what a follower writes.
+type recorded struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (r *recorded) write(b []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.b = append(r.b, b...)
+	return nil
+}
+
+func (r *recorded) bytes() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return bytes.Clone(r.b)
+}
+
+func TestFollower(t *testing.T) {
+	text, checkpoints := readCapture(t, "testdata/xrdp.guac.gz", 1)
+	var rec recorded
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), Write: rec.write})
+	from := 0
+	for _, to := range checkpoints {
+		for p := from; p < to; { // one instruction at a time, as session.output gives them
+			_, rest, err := split(text[p:to], nil)
+			require.NoError(t, err)
+			next := to - len(rest)
+			require.NoError(t, f.Output(text[p:next]))
+			p = next
+		}
+		from = to
+	}
+	f.MovePointer(300, 200)
+	require.NoError(t, f.Close())
+	require.ErrorContains(t, f.Output([]byte("4.sync,1.1;")), "ended")
+
+	events, last := replay(t, rec.bytes())
+	require.NotEmpty(t, events)
+	assert.Equal(t, KindScreen, events[0].Kind)
+	assert.Equal(t, KindPlace, events[len(events)-1].Kind)
+	assert.Equal(t, 300, events[len(events)-1].X, "the person's own pointer")
+	c := New(DefaultLimits())
+	require.NoError(t, c.Apply(text))
+	assert.Less(t, meanDifference(c.Picture(), last), 3.0)
+	s := f.Stats()
+	assert.Positive(t, s.Frames)
+	assert.EqualValues(t, len(rec.bytes()), s.Written+4)
+	assert.Positive(t, s.Memory)
+}
+
+func TestAResumedDesktopGoesOnInTheSameRecording(t *testing.T) {
+	var rec recorded
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), Write: rec.write})
+	require.NoError(t, f.Output((&script{}).ins("size", 0, 100, 100).fill(0, 0, 0, 100, 100, maskOver, 255, 0, 0, 255).ins("sync", 1).b))
+	require.NoError(t, f.Reset())
+	// The new link: a layer that is new to the canvas, and drawing that needs an empty one.
+	require.NoError(t, f.Output((&script{}).ins("size", 0, 120, 80).fill(0, 0, 0, 10, 10, maskOver, 0, 0, 255, 255).ins("sync", 1).b))
+	require.NoError(t, f.Close())
+	events, last := replay(t, rec.bytes())
+	assert.Equal(t, KindScreen, events[0].Kind)
+	assert.Equal(t, 120, last.Rect.Dx())
+	r, _, b, _ := last.At(50, 50).RGBA()
+	assert.Less(t, r+b, uint32(0x1000), "nothing of the old screen: %v", last.At(50, 50))
+}
+
+func TestAFailedFollower(t *testing.T) {
+	var rec recorded
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), Write: rec.write})
+	require.NoError(t, f.Output((&script{}).ins("size", 0, 100, 100).ins("arc", 0, 1, 1, 1, 0, 1, 0).b))
+	<-f.Failed()
+	require.ErrorIs(t, f.Err(), ErrUnsupported)
+	require.ErrorIs(t, f.Output([]byte("4.sync,1.1;")), ErrUnsupported)
+	require.ErrorIs(t, f.Close(), ErrUnsupported)
+
+	// Storing fails.
+	stored := errors.New("the disk is full")
+	f = Follow(FollowerOptions{Limits: DefaultLimits(), Write: func([]byte) error { return stored }})
+	<-f.Failed()
+	require.ErrorIs(t, f.Output([]byte("4.sync,1.1;")), stored)
+	f.Close()
+
+	// A panic is contained.
+	f = Follow(FollowerOptions{Limits: DefaultLimits(), Write: func([]byte) error { panic("hunter2") }})
+	<-f.Failed()
+	assert.NotContains(t, f.Err().Error(), "hunter2")
+	f.Close()
+}
+
+// A slow store holds up the output, as a slow browser does, only once the queue is full.
+func TestOutputWaitsWhenTheQueueIsFull(t *testing.T) {
+	release := make(chan struct{})
+	var rec recorded
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxQueued: 1000, Write: func(b []byte) error {
+		<-release // the header waits
+		return rec.write(b)
+	}})
+	one := (&script{}).ins("size", 0, 10, 10).ins("name", string(make([]byte, 400))).b
+	require.NoError(t, f.Output(one)) // taken as the first batch, or queued
+	require.NoError(t, f.Output(one))
+	done := make(chan error)
+	go func() {
+		err := f.Output(one)
+		if err == nil {
+			err = f.Output(one)
+		}
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("the queue holds no more than 1000 bytes")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-done)
+	require.NoError(t, f.Close())
+	assert.Positive(t, f.Stats().Waited)
+	assert.LessOrEqual(t, f.Stats().MaxQueued, int64(1000))
+}
