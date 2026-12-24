@@ -595,3 +595,79 @@ func TestMigrateSQLiteBackEndsWhatWouldWiden(t *testing.T) {
 		})
 	}
 }
+
+// Going back to 0.36 ends the approvals of the new kinds, cancels their requests, and ends the running approvals that
+// 0.36 would read as of a terminal where the next release allowed a desktop only.
+func TestMigrateSQLiteBackTo036EndsRecordedDesktops(t *testing.T) {
+	config := storageTestConfig(t)
+	require.NoError(t, MigrateSQLite(config, testLog))
+	path := filepath.Join(config.Server.DataDir, "clients.db")
+	db, err := sqlite.Open(path, sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	later := time.Now().UTC().Add(time.Hour)
+	_, err = db.Exec(`INSERT INTO access_request_policies (tenant_id, group_id, max_minutes, updated_at, updated_by,
+		recorded_terminal_only, recorded_kind) VALUES ('default', 'desk', 60, ?, 'admin', 1, 'recorded_desktop'),
+		('both', 'site', 60, ?, 'admin', 1, 'recorded_session'), ('plain', 'site', 60, ?, 'admin', 0, '')`, later, later, later)
+	require.NoError(t, err)
+	add := func(tenant, id, kind, state string) {
+		var starts, ends any
+		if state == "approved" {
+			starts, ends = time.Now().UTC(), later
+		}
+		port := 0
+		if kind != "device" {
+			port = -1
+		}
+		_, err := db.Exec(`INSERT INTO access_requests (tenant_id, id, client_id, requested_by, kind, service_port, reason, minutes,
+			state, created_at, decided_by, starts_at, ends_at) VALUES (?, ?, 'c1', 'sam', ?, ?, 'x', 60, ?, ?, 'admin', ?, ?)`,
+			tenant, id, kind, port, state, time.Now().UTC(), starts, ends)
+		require.NoError(t, err, id)
+	}
+	for _, tenant := range []string{"default", "both", "plain"} {
+		for _, kind := range []string{"device", "recorded_terminal", "recorded_desktop", "recorded_session"} {
+			for _, state := range []string{"approved", "pending"} {
+				add(tenant, tenant+"/"+kind+"/"+state, kind, state)
+			}
+		}
+	}
+	require.NoError(t, db.Close())
+
+	require.NoError(t, MigrateSQLiteBack(config, "0.36", testLog))
+
+	db, err = sqlite.Open(path, sqlite.DataSourceOptions{})
+	require.NoError(t, err)
+	defer db.Close()
+	type row struct {
+		ID      string     `db:"id"`
+		State   string     `db:"state"`
+		EndedAt *time.Time `db:"ended_at"`
+	}
+	var rows []row
+	require.NoError(t, db.Select(&rows, "SELECT id, state, ended_at FROM access_requests"))
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.ID] = r.State
+		if r.EndedAt != nil && r.State == accessrequests.StateApproved {
+			got[r.ID] = "ended"
+		}
+	}
+	want := map[string]string{}
+	for _, tenant := range []string{"default", "both", "plain"} {
+		for _, kind := range []string{"device", "recorded_terminal", "recorded_desktop", "recorded_session"} {
+			running, pending := accessrequests.StateApproved, accessrequests.StatePending
+			switch {
+			case kind == "recorded_desktop" || kind == "recorded_session":
+				running, pending = "ended", accessrequests.StateCancelled
+			case tenant == "default": // an organization with a group of recorded desktops only
+				running = "ended"
+			}
+			want[tenant+"/"+kind+"/approved"], want[tenant+"/"+kind+"/pending"] = running, pending
+		}
+	}
+	assert.Equal(t, want, got)
+	var on int
+	require.NoError(t, db.Get(&on, `SELECT count(*) FROM access_request_policies WHERE recorded_terminal_only`))
+	assert.Equal(t, 2, on, "groups of recorded desktops or both require recorded terminals in 0.36")
+	_, err = db.Exec(`SELECT recorded_kind FROM access_request_policies`)
+	assert.Error(t, err, "the column is gone")
+}
