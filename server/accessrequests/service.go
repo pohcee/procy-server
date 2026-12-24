@@ -1130,7 +1130,7 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 		return nil, nil
 	}
 	byKind := map[string][]string{}
-	noTerminal := map[string]bool{}
+	var noTerminal []string
 	for clientID, groups := range g.Held {
 		var policies []Policy
 		for _, id := range groups {
@@ -1143,7 +1143,7 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 			continue
 		}
 		if recordedBits(kind)&recTerminal == 0 {
-			noTerminal[clientID] = true
+			noTerminal = append(noTerminal, clientID)
 		}
 		kind = cmp.Or(kind, KindRecordedSession)
 		byKind[kind] = append(byKind[kind], clientID)
@@ -1174,20 +1174,28 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 // whose groups allow no recorded terminal (recorded desktops only, or nothing together). This release reads them as
 // nothing already, but a node of an earlier release reads a group of recorded desktops only as one of recorded
 // terminals only, and lets them through: it may still run beside this one, or again after going back.
-func (s *Manager) endTerminals(ctx context.Context, clientIDs map[string]bool) ([]Request, error) {
-	if len(clientIDs) == 0 {
-		return nil, nil
+func (s *Manager) endTerminals(ctx context.Context, clientIDs []string) ([]Request, error) {
+	var out []Request
+	for ids := range slices.Chunk(clientIDs, DefaultListLimit) {
+		ended, err := s.endTerminalsOn(ctx, ids)
+		out = append(out, ended...)
+		if err != nil {
+			return out, err
+		}
 	}
+	return out, nil
+}
+
+// endTerminalsOn is endTerminals for a few devices. All it lists ends, so what is beyond the limit is reached later.
+func (s *Manager) endTerminalsOn(ctx context.Context, clientIDs []string) ([]Request, error) {
 	var out []Request
 	for _, state := range []string{StatePending, StateApproved} {
-		list, err := s.o.Store.List(ctx, Filter{States: []string{state}, Running: state == StateApproved, Limit: DefaultListLimit})
+		list, err := s.o.Store.List(ctx, Filter{ClientIDs: clientIDs, Kind: KindRecordedTerminal, States: []string{state},
+			Running: state == StateApproved, Limit: DefaultListLimit})
 		if err != nil {
 			return out, err
 		}
 		for _, r := range list {
-			if r.Kind != KindRecordedTerminal || !clientIDs[r.ClientID] {
-				continue
-			}
 			var (
 				updated *Request
 				action  = ActionCancel

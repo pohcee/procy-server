@@ -2,6 +2,7 @@ package accessrequests_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -334,4 +335,27 @@ func TestNarrowRequiredEndsTerminalsWhereGroupsAllowNothing(t *testing.T) {
 	require.NoError(t, err)
 	h.requireState(t, "run", ar.StateApproved, ar.EndRevoked, false)
 	h.requireState(t, "wait", ar.StateCancelled, "", false)
+}
+
+// More requests than a list returns, on devices that allow terminals, don't hide an older one that has to end.
+func TestNarrowRequiredFindsAnOldTerminalAmongMany(t *testing.T) {
+	h := newHarness(t, true)
+	h.olderNodeTerminal(t, "old", "sam", "c1", false)
+	h.olderNodeTerminal(t, "old-wait", "vendor", "c1", true)
+	h.now = h.now.Add(time.Second)
+	for i := range ar.DefaultListLimit {
+		h.olderNodeTerminal(t, fmt.Sprintf("run-%d", i), fmt.Sprintf("u%d", i), "c3", false)
+		h.olderNodeTerminal(t, fmt.Sprintf("wait-%d", i), fmt.Sprintf("w%d", i), "c3", true)
+	}
+	h.setRecorded(t, ar.KindRecordedDesktop)
+	_, err := h.store.SetPolicy(ctxA, ar.Policy{GroupID: "office", MaxMinutes: 120, RecordedTerminalOnly: true, UpdatedBy: "admin"})
+	require.NoError(t, err)
+	require.NoError(t, h.m.NoteMatching(ctxA, []*clientdata.Client{h.clients["c1"], h.clients["c3"]},
+		fakeGroups{group("site", "c1"), group("office", "c3")}))
+	got, err := h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	assert.Len(t, got, 2)
+	h.requireState(t, "old", ar.StateApproved, ar.EndRevoked, false)
+	h.requireState(t, "old-wait", ar.StateCancelled, "", false)
+	h.requireState(t, "run-0", ar.StateApproved, "", true)
 }

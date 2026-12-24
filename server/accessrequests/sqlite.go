@@ -544,6 +544,15 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Request, error) {
 	if f.ClientID != "" {
 		where, args = append(where, "client_id = ?"), append(args, f.ClientID)
 	}
+	if len(f.ClientIDs) > 0 {
+		where = append(where, "client_id IN (?"+strings.Repeat(", ?", len(f.ClientIDs)-1)+")")
+		for _, id := range f.ClientIDs {
+			args = append(args, id)
+		}
+	}
+	if f.Kind != "" {
+		where, args = append(where, "kind = ?"), append(args, f.Kind)
+	}
 	if len(f.States) > 0 {
 		where = append(where, "state IN (?"+strings.Repeat(", ?", len(f.States)-1)+")")
 		for _, st := range f.States {

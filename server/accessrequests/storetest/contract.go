@@ -734,6 +734,20 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 		list, err := s.List(a, ar.Filter{RequestedBy: "sam"})
 		require.NoError(t, err)
 		assert.Len(t, list, 3)
+		for _, c := range []struct {
+			clients []string
+			kind    string
+			want    int
+		}{
+			{nil, ar.KindRecordedTerminal, 2},
+			{[]string{rec.ClientID, "gone"}, ar.KindRecordedTerminal, 1},
+			{[]string{rec.ClientID, svc.ClientID}, "", 3},
+			{[]string{"gone"}, "", 0},
+		} {
+			list, err = s.List(a, ar.Filter{RequestedBy: "sam", ClientIDs: c.clients, Kind: c.kind})
+			require.NoError(t, err)
+			assert.Len(t, list, c.want, "%v %s", c.clients, c.kind)
+		}
 
 		p, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, UpdatedBy: "admin"})
 		require.NoError(t, err)
