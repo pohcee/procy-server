@@ -106,6 +106,9 @@ You already have an account with this address. Sign in as you usually do, then a
 
 %s
 
+Where this server offers sign-in with Google, Microsoft or another provider, use that: operators can't sign in with
+a password there. You can add such an account under "Ways to sign in" in your profile.
+
 If you don't expect it, decline it there or ignore this email: nothing changes until you accept.
 `, lead, can, base+InvitationsPath)}
 	case membership.NoticeMemberPassword:
