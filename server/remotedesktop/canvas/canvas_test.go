@@ -99,8 +99,15 @@ func TestLimits(t *testing.T) {
 		"too much memory":  (&script{}).ins("size", 0, 2000, 2000),
 		"too many layers": func() *script {
 			s := &script{}
-			for i := range 70 {
+			for i := range 4100 {
 				s.ins("size", -1-i, 1, 1)
+			}
+			return s
+		}(),
+		"too many visible layers": func() *script {
+			s := &script{}
+			for i := range 70 {
+				s.ins("size", 1+i, 1, 1)
 			}
 			return s
 		}(),

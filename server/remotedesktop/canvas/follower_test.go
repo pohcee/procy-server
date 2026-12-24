@@ -334,7 +334,8 @@ func TestDrawingIsPricedByItsCost(t *testing.T) {
 	if raced {
 		t.Skip("measures nothing with the race detector: one copy may take most of MaxBehind")
 	}
-	f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: time.Second, MaxWait: time.Minute})
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: time.Second, MaxWait: time.Minute,
+		HoldBack: true})
 	screen, copyAll := screenOf(800, 600)
 	require.NoError(t, f.Output(screen))
 	for range 100 { // what it learns the price from
@@ -492,4 +493,31 @@ func TestHoldBackEndsMaxWaitAfterTheLastProgress(t *testing.T) {
 		<-gate
 		f.Close()
 	})
+}
+
+// A machine that pauses while a slice has drawn a few bytes makes drawing look very dear. That may slow down a desktop
+// that is held back, but a recording that ends when it holds up the desktop goes by how far behind it really is.
+func TestAPauseOfTheMachineEndsNoRecording(t *testing.T) {
+	for _, holdBack := range []bool{false, true} {
+		f := &Follower{o: FollowerOptions{MaxQueued: 8 << 20, MaxBehind: 3 * time.Second, HoldBack: holdBack}, now: time.Now}
+		f.start = time.Now().Add(-time.Minute)
+		f.queued, f.first = 100<<10, time.Minute-200*time.Millisecond
+		f.drawing.Store(int64(f.first))
+		f.perKiB.Store(int64(time.Millisecond))
+		f.sliceDrawn.Store(30)
+		f.sliceAt.Store(time.Now().Add(-180 * time.Millisecond).UnixNano())
+		assert.Equal(t, holdBack, f.fullLocked(1000), "held back %v", holdBack)
+		f.drawing.Store(int64(56 * time.Second))
+		assert.True(t, f.fullLocked(1000), "really behind")
+	}
+}
+
+// Every resize of a desktop leaves pointer pictures of guacd behind: many of them end no recording.
+func TestManyResizes(t *testing.T) {
+	c := New(DefaultLimits())
+	for i := range 1000 {
+		s := (&script{}).ins("size", 0, 800+i%50, 600).ins("size", -1-2*i, 32, 32).ins("size", -2-2*i, 11, 19).
+			ins("cursor", 0, 0, -1-2*i, 0, 0, 32, 32)
+		require.NoError(t, c.Apply(s.b), i)
+	}
 }

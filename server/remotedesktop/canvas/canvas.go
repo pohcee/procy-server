@@ -47,7 +47,7 @@ func DefaultLimits() Limits {
 		MaxSide:       4096,
 		MaxScreen:     4096 * 2176,
 		MaxPointer:    512,
-		MaxLayers:     64,
+		MaxLayers:     4096, // guacd leaves a pointer picture or two behind each time the desktop is resized; MaxMemory bounds them
 		MaxStreams:    64,
 		MaxImageBytes: 32 << 20,
 		MaxPending:    16384,
@@ -55,6 +55,10 @@ func DefaultLimits() Limits {
 		MaxMemory:     224 << 20,
 	}
 }
+
+// maxVisible is how many visible layers there may be besides the default one: drawing the picture goes through all
+// layers for each of them. guacd's RDP support makes none.
+const maxVisible = 64
 
 // Canvas is the picture of one desktop. Its methods must not be called concurrently.
 type Canvas struct {
@@ -222,6 +226,9 @@ func (c *Canvas) layerAt(index int) (*layer, error) {
 	}
 	l := &layer{index: index, alpha: 255, pathClosed: true, autosize: index < 0}
 	if index > 0 { // the size of the screen, on top of it
+		if c.visible >= maxVisible {
+			return nil, fmt.Errorf("%w: too many visible layers", ErrLimit)
+		}
 		if err := c.resize(l, c.root.w, c.root.h); err != nil {
 			return nil, err
 		}

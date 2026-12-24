@@ -129,7 +129,8 @@ starts at the whole picture before the point you go to.
 * **Who may delete:** administrators. A recording that is still running can't be deleted. A desktop recording's files
   are deleted first, then its row; if the store doesn't answer, it disappears from the list at once and its files are
   deleted later.
-* **Audit log:** every replay (one entry per person and recording within 30 minutes), every deletion, the deletions by
+* **Audit log:** every replay from the start, and one entry per person and recording
+  within 30 minutes for other parts, every deletion, the deletions by
   retention, the start of each recording, and a desktop's recording that failed before its session ended. These are
   written only while the server's audit log is on; on a self-hosted server, check `enable_audit_log` in `[api]` before
   relying on them.

@@ -16,16 +16,18 @@ import (
 //
 //   - Output copies the instruction into a queue and returns: the live desktop waits for no drawing or encoding.
 //     Another goroutine draws the queue on a canvas in order, and writes frames from it.
-//   - The queue is bounded in bytes (MaxQueued) and in time: drawing is priced by what it has cost lately per byte,
-//     frames included, and with HoldBack gate waits too (a copy of the whole screen is 50 bytes and takes
-//     milliseconds), and what is queued must be drawn within half of MaxBehind; the oldest output not drawn may be at
-//     most MaxBehind old. Past these, Output waits for the follower, which holds up the desktop as a slow browser
-//     does, but no longer than MaxWait: then the follower fails with ErrBehind. It also fails when the output it draws
-//     is more than MaxBehind and MaxWait old, which output priced too cheaply can bring about. With HoldBack, MaxWait
-//     counts from the last progress of drawing instead, and there is no limit on how far behind: a desktop that needs
-//     more drawing than it gets is slowed down, not ended (each Output is one instruction of guacd, so the queue stays
-//     about MaxBehind/2 long). Write is called on the follower's goroutine: a slow store holds up drawing, and so the
-//     output.
+//   - The queue is bounded in bytes (MaxQueued) and in time: the oldest output not drawn may be at most MaxBehind old.
+//     Past these, Output waits for the follower, which holds up the desktop as a slow browser does, but no longer than
+//     MaxWait: then the follower fails with ErrBehind. It also fails when the output it draws is more than MaxBehind
+//     and MaxWait old.
+//   - With HoldBack, a desktop that needs more drawing than it gets is slowed down, not ended: MaxWait counts from the
+//     last progress of drawing, there is no limit on how far behind, and Output waits earlier: drawing is priced by
+//     what it has cost lately per byte, frames and gate waits included (a copy of the whole screen is 50 bytes and
+//     takes milliseconds), and what is queued must be drawn within half of MaxBehind (each Output is one instruction
+//     of guacd, so the queue stays about that long). The price is a guess: a machine that pauses for a moment makes it
+//     far too high until the slice being drawn ends. That may slow a desktop down for that moment, but must not end a
+//     recording, so without HoldBack only what has really happened counts.
+//   - Write is called on the follower's goroutine: a slow store holds up drawing, and so the output.
 //   - Followers that share a Gate give it back after a slice of drawing (gateSlice), in turn, so that one desktop's
 //     drawing holds up another's by a slice at most, and its frames by the time one frame takes to encode.
 //   - A failure (drawing that can't be followed, a limit, falling behind, Write's error, a panic) closes Failed and
@@ -164,9 +166,6 @@ func follow(o FollowerOptions, now func() time.Time) *Follower {
 		fail: make(chan struct{})}
 	f.every.Store(int64(o.Every))
 	f.drawing.Store(-1)
-	if !o.HoldBack { // a recording that ends when it would hold up the desktop starts with the price low
-		f.priced.bytes = priceWindow
-	}
 	f.reserved.Store(o.Reserved)
 	f.space = sync.NewCond(&f.mu)
 	go f.run()
@@ -217,9 +216,9 @@ func (f *Follower) fullLocked(n int) bool {
 	if f.queued > 0 && f.queued+n > f.o.MaxQueued {
 		return true
 	}
-	if pending := f.left.Load() + int64(f.queued); pending > 0 {
+	if pending := f.left.Load() + int64(f.queued); f.o.HoldBack && pending > 0 {
 		price := f.price()
-		if price == 0 && f.o.HoldBack && pending+int64(n) > unpriced {
+		if price == 0 && pending+int64(n) > unpriced {
 			return true // nothing drawn yet to price it by
 		}
 		if time.Duration((pending+int64(n))*price>>10) > f.o.MaxBehind/2 {
@@ -437,9 +436,6 @@ func (f *Follower) loop(fr *frames) {
 		taken, paused := time.Now(), f.paused
 		f.enter()
 		began := time.Now()
-		if !f.o.HoldBack {
-			taken, paused = began, f.paused
-		}
 		fr.every = f.Every()
 		err = f.apply(fr, batch, taken, paused)
 		f.mu.Lock()
@@ -485,9 +481,8 @@ func (f *Follower) loop(fr *frames) {
 
 // apply draws a batch of the queue, writing frames that fall due between its instructions, a slice at a time.
 // The price is what drawing takes from taken on, frames included, and not waiting for the store (paused is f.paused
-// at taken). With HoldBack, taken is when the batch was taken from the queue, and waits for the gate count: that is
-// what drawing costs when others draw too, which a desktop that is slowed down must follow. Without, they don't, so
-// that another desktop's drawing doesn't make this one's output wait, and the recording end.
+// at taken): taken is when the batch was taken from the queue, so waits for the gate count: that is what drawing costs
+// when others draw too, which a desktop that is slowed down (HoldBack, which alone goes by the price) must follow.
 func (f *Follower) apply(fr *frames, batch []byte, taken time.Time, paused time.Duration) error {
 	priced, size := taken, len(batch) // what the price counts from
 	slice, work := time.Now(), fr.c.Work()
@@ -523,9 +518,6 @@ func (f *Follower) apply(fr *frames, batch []byte, taken time.Time, paused time.
 					return err
 				}
 				slice, sliced, work = time.Now(), f.paused, fr.c.Work()
-				if !f.o.HoldBack {
-					priced, paused = slice, f.paused
-				}
 				f.sliceDrawn.Store(0)
 				f.sliceAt.Store(slice.UnixNano())
 			}
@@ -575,9 +567,8 @@ func (f *Follower) noteBehind(at time.Duration) error {
 	return nil
 }
 
-// notePrice notes what drawing n bytes of the queue took: the price is that of the last priceWindow bytes drawn. Without
-// HoldBack, the first of them are taken as free, so that one dear instruction alone doesn't make output wait and the
-// recording end; with HoldBack, it is what was drawn so far, and at most unpriced bytes wait before anything was.
+// notePrice notes what drawing n bytes of the queue took: the price is that of the last priceWindow bytes drawn, or
+// of what was drawn so far; at most unpriced bytes wait before anything was.
 func (f *Follower) notePrice(n int, took time.Duration) {
 	if n <= 0 && took <= 0 {
 		return
