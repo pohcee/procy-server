@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Approvals for a recorded remote desktop
+
+An approval can now be for a recorded remote desktop on the website, or for both a recorded terminal and a recorded
+desktop. The desktop is always recorded, also where the organization doesn't record desktops, and ends when the
+recording stops or the approval ends. Nothing else opens with it: no tunnel, VNC or `procy rdp`. A client group can allow
+recorded terminals, recorded desktops or both. See [Recorded remote
+desktop only](/docs/remote-access/access-requests/#recorded-remote-desktop-only).
+
 ### Operators are told of new operators
 
 When a platform operator is added, invited or removed, on the website, through the API or on the server's command

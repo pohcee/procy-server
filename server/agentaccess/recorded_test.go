@@ -46,7 +46,7 @@ func TestACallApprovedBeforeRecordedTerminalsOnlyDoesntRun(t *testing.T) {
 	res, err := f.svc.Call(f.a, ops, "restart", args("device", "db-1", "service", "nginx"), aa.CallMeta{})
 	require.NoError(t, err)
 	assert.Equal(t, "denied", res.Structured["status"], res.Text)
-	assert.Contains(t, res.Text, "recorded terminal in the browser only")
+	assert.Contains(t, res.Text, "recorded sessions on the website only")
 	assert.Equal(t, 0, f.device.jobCount())
 }
 

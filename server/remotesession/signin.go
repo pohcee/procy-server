@@ -77,8 +77,8 @@ func (f *flow) run() (*session, error) {
 	if plan == nil {
 		return nil, errors.New("there is no plan")
 	}
-	if plan.RecordedOnly && f.open.Kind != KindSSH {
-		return nil, errRecordedOnly("it doesn't allow this kind of session.")
+	if plan.RecordedOnly && f.open.Kind != KindSSH && f.open.Kind != KindRDP {
+		return nil, errRecordedOnly("", "it doesn't allow this kind of session.")
 	}
 	f.plan = plan
 	f.target = plan.Target

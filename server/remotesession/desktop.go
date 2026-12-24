@@ -176,6 +176,7 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 	s = newSession(f.m, f.b, Info{
 		SessionID: randomText(sessionIDBytes), ClientID: f.open.ClientID, Kind: KindRDP, Target: f.target,
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
+		RecordedOnly: f.plan.RecordedOnly, AccessRequestID: f.plan.AccessRequestID,
 	}, f.k.getSize())
 	s.ctx = ctx
 	s.release = func() { defer cancel(); leave() }

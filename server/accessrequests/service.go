@@ -1,6 +1,7 @@
 package accessrequests
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,8 +33,8 @@ const (
 	ActionUse     = "use"
 	ActionEnd     = "end"
 	ActionExpire  = "expire"
-	// ActionNarrow: the server rewrote a request of the device to a recorded terminal only, as a group of the
-	// device requires (NarrowRequired).
+	// ActionNarrow: the server rewrote a request of the device to recorded sessions only (a terminal, a desktop or
+	// both), as the groups of the device require (NarrowRequired).
 	ActionNarrow = "narrow"
 )
 
@@ -80,6 +81,9 @@ type Options struct {
 	Audit   Auditor    // nil: nothing recorded
 	// LinkBase is the address of the web UI for the links in emails ("" leaves the link out).
 	LinkBase func(ctx context.Context) string
+	// Desktops says why recorded desktops can't be chosen now in the organization of ctx (a sentence), "" if they can;
+	// nil: they never can (no remote desktops).
+	Desktops func(ctx context.Context) string
 	Now      func() time.Time
 	Log      *logger.Logger
 }
@@ -290,7 +294,7 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 		return time.Time{}, nil // as before access requests
 	}
 	var service *Service
-	if use.Kind == clients.UseService || use.Kind == clients.UseRecordedTerminal {
+	if use.Kind == clients.UseService || use.Kind == clients.UseRecordedTerminal || use.Kind == clients.UseRecordedDesktop {
 		service = &Service{Host: use.Host, Port: use.Port}
 	}
 	var (
@@ -322,7 +326,7 @@ func (s *Manager) AllowAll(ctx context.Context, user clients.User, list []*clien
 		}
 		g, ok := best(grants, client.GetID(), service, use.Kind, req)
 		if !ok {
-			return time.Time{}, Refusal(refusalFor(client.GetName(), grants, client.GetID(), req))
+			return time.Time{}, Refusal(refusalFor(client.GetName(), grants, client.GetID(), req, use.Kind))
 		}
 		s.firstUse(ctx, g)
 		if end := s.o.Now().Add(g.Remaining); until.IsZero() || end.Before(until) {
@@ -398,15 +402,35 @@ func best(grants []Grant, clientID string, service *Service, way clients.UseKind
 	return out, found
 }
 
-// refusalFor is the message of a refused use of the device name: one that a running approval of a recorded terminal
-// doesn't allow says so.
-func refusalFor(name string, grants []Grant, clientID string, policies []Policy) string {
+// refusalFor is the message of a refused use (way) of the device name: one that a running approval of recorded
+// sessions doesn't allow says what it does allow.
+func refusalFor(name string, grants []Grant, clientID string, policies []Policy, way clients.UseKind) string {
+	bits := 0
 	for _, g := range grants {
-		if g.ClientID == clientID && g.Remaining > 0 && EffectiveKind(g.Kind, policies) == KindRecordedTerminal {
-			return fmt.Sprintf("Your approval for the device %s is for a recorded terminal in the browser only: nothing else can be used with it.", name)
+		if g.ClientID == clientID && g.Remaining > 0 {
+			bits |= recordedBits(EffectiveKind(g.Kind, policies))
 		}
 	}
-	return fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", name)
+	switch {
+	case bits == 0:
+		return fmt.Sprintf("The device %s needs an approved access request for this. Ask for access on its page in Procy.", name)
+	case way == clients.UseRecordedDesktop && bits&recDesktop == 0:
+		return fmt.Sprintf("Your approval for the device %s is for a recorded terminal in the browser only: it doesn't allow a remote desktop.", name)
+	case way == clients.UseRecordedTerminal && bits&recTerminal == 0:
+		return fmt.Sprintf("Your approval for the device %s is for a recorded remote desktop on the website only: it doesn't allow a terminal.", name)
+	}
+	return fmt.Sprintf("Your approval for the device %s is for %s only: nothing else can be used with it.", name, recordedWhat(recordedKind(bits)))
+}
+
+// recordedWhat names what an approval of a recorded kind allows, for people.
+func recordedWhat(kind string) string {
+	switch kind {
+	case KindRecordedDesktop:
+		return "a recorded remote desktop on the website"
+	case KindRecordedSession:
+		return "a recorded terminal in the browser or a recorded remote desktop on the website"
+	}
+	return "a recorded terminal in the browser"
 }
 
 // running returns the running approval of username for clientID that lets way through and covers service (nil: the
@@ -484,6 +508,11 @@ func (s *Manager) RecordedTerminal(ctx context.Context, username, clientID strin
 	return s.running(ctx, username, clientID, &service, clients.UseRecordedTerminal)
 }
 
+// RecordedDesktop is RecordedTerminal for a recorded desktop (clients.UseRecordedDesktop).
+func (s *Manager) RecordedDesktop(ctx context.Context, username, clientID string, service Service) (Grant, bool, error) {
+	return s.running(ctx, username, clientID, &service, clients.UseRecordedDesktop)
+}
+
 // CheckAttributes refuses a change of a device's tags and labels by someone who isn't an administrator when the
 // device would leave a client group that needs approval: with access to it, approved or not, they could otherwise take
 // it out of the setting. Joining such a group, and changes within, are fine. The caller holds the device's attributes
@@ -556,16 +585,25 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	if len(req) == 0 {
 		return nil, badRequest("This device doesn't need an access request.")
 	}
+	required, restricted := RequiredKind(req)
 	switch {
-	case RecordedOnly(req) && a.Kind == "":
-		a.Kind = KindRecordedTerminal
-	case RecordedOnly(req) && a.Kind == KindDevice:
-		return nil, badRequest("This device allows approvals of a recorded terminal in the browser only.")
+	case restricted && required == "":
+		return nil, badRequest("The client groups of this device together allow no approval: one allows recorded terminals only, another recorded desktops only. Ask an administrator.")
+	case restricted && a.Kind == "":
+		a.Kind = required
 	case a.Kind == "":
 		a.Kind = KindDevice
 	}
 	if err := a.Validate(maxOf(req)); err != nil {
 		return nil, badRequest(capitalize(err.Error()) + ".")
+	}
+	if restricted && !narrower(required, a.Kind) {
+		return nil, badRequest(fmt.Sprintf("This device allows approvals of %s only.", recordedWhat(required)))
+	}
+	if HasDesktop(a.Kind) {
+		if why := s.DesktopsUnavailable(ctx); why != "" {
+			return nil, conflict(why)
+		}
 	}
 	// the person's recent requests: at most MaxPerDay a day, MaxPending waiting at once, one per device and service
 	recent, err := s.o.Store.List(ctx, Filter{RequestedBy: by.name(), Limit: MaxPerDay + 1})
@@ -600,6 +638,17 @@ func (s *Manager) Ask(ctx context.Context, by Actor, a Ask) (*Request, error) {
 	s.audit(ctx, Event{Action: ActionCreate, Username: by.name(), RemoteIP: by.RemoteIP, Request: *r})
 	s.mailApprovers(ctx, r, client, req)
 	return r, nil
+}
+
+// DesktopsUnavailable says why recorded desktops can't be chosen now, "" if they can (Options.Desktops).
+func (s *Manager) DesktopsUnavailable(ctx context.Context) string {
+	if s.o.Desktops == nil {
+		return "This server opens no remote desktops, so it can't record them."
+	}
+	if why := s.o.Desktops(ctx); why != "" {
+		return "Recorded remote desktops can't be chosen now. " + strings.TrimSpace(why)
+	}
+	return ""
 }
 
 func sameScope(a, b *Service) bool {
@@ -761,7 +810,8 @@ type Decision struct {
 	Approve bool
 	Minutes int    // 0: as asked
 	Comment string `json:"comment"`
-	// Kind "" approves what was asked; KindRecordedTerminal narrows a device request to it. Never wider.
+	// Kind "" approves what was asked; a recorded kind narrows a device request to it, KindRecordedTerminal or
+	// KindRecordedDesktop one of recorded sessions. Never wider.
 	Kind string `json:"kind"`
 }
 
@@ -821,6 +871,11 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 		if kind, err = approvedKind(r, d.Kind, c, v); err != nil {
 			return nil, err
 		}
+		if HasDesktop(cmp.Or(kind, r.Kind)) {
+			if why := s.DesktopsUnavailable(ctx); why != "" {
+				return nil, conflict(why)
+			}
+		}
 		if ok, err := s.stillMember(ctx, r.RequestedBy, c, v.groups); err != nil {
 			return nil, err
 		} else if !ok {
@@ -845,22 +900,28 @@ func (s *Manager) Decide(ctx context.Context, by Actor, id string, d Decision) (
 	return &view, err
 }
 
-// approvedKind is the kind an approval of r is stored with ("": as asked): asked narrows a device request to a recorded
-// terminal, never wider, and a device whose policies require recorded terminals only gets one whatever was asked.
+// approvedKind is the kind an approval of r is stored with ("": as asked): asked narrows a request (a device request to
+// a recorded kind, recorded sessions to a terminal or a desktop), never wider, and on a device whose policies require
+// recorded sessions only it is never more than they allow together (EffectiveKind).
 func approvedKind(r *Request, asked string, c *clientdata.Client, v *viewer) (string, error) {
 	if asked != "" && !KnownKind(asked) {
-		return "", badRequest(fmt.Sprintf("Approve as %q or %q.", KindDevice, KindRecordedTerminal))
+		return "", badRequest(fmt.Sprintf("Approve as %q, %q, %q or %q.", KindDevice, KindRecordedTerminal, KindRecordedDesktop, KindRecordedSession))
 	}
 	if asked != "" && !narrower(r.Kind, asked) {
-		return "", badRequest("An approval can't be for more than was asked: a recorded terminal can't become the device.")
+		return "", badRequest("An approval can't be for more than was asked.")
 	}
-	if c != nil && r.Kind == KindDevice && RecordedOnly(requiring(v.gating, c, v.groups)) {
-		return KindRecordedTerminal, nil
+	kind := cmp.Or(asked, r.Kind)
+	if c != nil && KnownKind(kind) {
+		if policies := requiring(v.gating, c, v.groups); RecordedOnly(policies) {
+			if kind = EffectiveKind(kind, policies); kind == "" {
+				return "", conflict("The client groups of this device don't allow what was asked any more.")
+			}
+		}
 	}
-	if asked == r.Kind {
+	if kind == r.Kind {
 		return "", nil
 	}
-	return asked, nil
+	return kind, nil
 }
 
 // stillMember reports whether username is still a user of the organization with access to client through their
@@ -1046,36 +1107,61 @@ func (s *Manager) Sweep(ctx context.Context) error {
 }
 
 // NarrowRequired rewrites, in the store, the requests of the device that wait or run for devices held in a group
-// that requires recorded terminals, to approvals of a recorded terminal only, and records each in the audit log. Call
-// it after the memberships are noted (NoteMatching): when such a policy is set, and in the sweep, for devices that
-// joined such a group since. Reading a request still narrows it as the policies say (EffectiveKind); this keeps it so
-// in the data, for nodes of release 1 (which read it as nothing) and after the policy is turned off.
+// that requires recorded sessions, to approvals of the recorded kind their groups require together, and records each
+// in the audit log (where the groups allow nothing together, to recorded sessions: still nothing there, and never
+// more than the device after). Call it after the memberships are noted (NoteMatching): when such a policy is set, and
+// in the sweep, for devices that joined such a group since. Reading a request still narrows it as the policies say
+// (EffectiveKind); this keeps it so in the data, for nodes of release 2 (which read the new kinds as nothing) and after
+// the policy is turned off. Requests of a recorded kind are left as they are: EffectiveKind narrows them, and release
+// 2 reads those of the new kinds as nothing.
 func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 	g, err := s.o.Store.Gating(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	recorded := map[string]bool{}
+	byGroup := map[string]Policy{}
 	for _, p := range g.Policies {
-		if p.RecordedTerminalOnly {
-			recorded[p.GroupID] = true
+		if p.Recorded() != "" {
+			byGroup[p.GroupID] = p
 		}
 	}
-	if len(recorded) == 0 {
+	if len(byGroup) == 0 {
 		return nil, nil
 	}
-	var ids []string
+	byKind := map[string][]string{}
 	for clientID, groups := range g.Held {
-		if slices.ContainsFunc(groups, func(id string) bool { return recorded[id] }) {
-			ids = append(ids, clientID)
+		var policies []Policy
+		for _, id := range groups {
+			if p, ok := byGroup[id]; ok {
+				policies = append(policies, p)
+			}
+		}
+		kind, restricted := RequiredKind(policies)
+		if !restricted {
+			continue
+		}
+		kind = cmp.Or(kind, KindRecordedSession)
+		byKind[kind] = append(byKind[kind], clientID)
+	}
+	kinds := make([]string, 0, len(byKind))
+	for kind := range byKind {
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	var out []Request
+	for _, kind := range kinds {
+		ids := byKind[kind]
+		slices.Sort(ids)
+		narrowed, err := s.o.Store.NarrowToRecorded(ctx, kind, ids)
+		for _, r := range narrowed {
+			s.audit(ctx, Event{Action: ActionNarrow, Request: r})
+		}
+		out = append(out, narrowed...)
+		if err != nil {
+			return out, err
 		}
 	}
-	slices.Sort(ids)
-	narrowed, err := s.o.Store.NarrowToRecorded(ctx, ids)
-	for _, r := range narrowed {
-		s.audit(ctx, Event{Action: ActionNarrow, Request: r})
-	}
-	return narrowed, err
+	return out, nil
 }
 
 func (s *Manager) audit(ctx context.Context, e Event) {
@@ -1089,10 +1175,13 @@ type DeviceStatus struct {
 	ClientID   string `json:"client_id"`
 	ClientName string `json:"client_name"`
 	MaxMinutes int    `json:"max_minutes"`
-	// RecordedTerminalOnly: approvals for the device are of a recorded terminal in the browser only.
+	// RecordedTerminalOnly: approvals for the device are of recorded sessions only (the name is release 2's, when
+	// they were of terminals only); RecordedKind says which: KindRecordedTerminal, KindRecordedDesktop,
+	// KindRecordedSession, or KindNone when its groups allow nothing together.
 	RecordedTerminalOnly bool       `json:"recorded_terminal_only"`
+	RecordedKind         string     `json:"recorded_kind"`
 	ApprovedUntil        *time.Time `json:"approved_until"`
-	// Scope is "device", "service", "recorded_terminal" (Service may name its SSH server), or "" without an
+	// Scope is "device", "service", a recorded kind (Service may name its SSH or RDP server), or "" without an
 	// approval this release knows.
 	Scope            string   `json:"scope"`
 	Service          *Service `json:"service"`
@@ -1128,7 +1217,10 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 		if len(req) == 0 {
 			continue
 		}
-		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req), RecordedTerminalOnly: RecordedOnly(req)}
+		d := DeviceStatus{ClientID: c.GetID(), ClientName: c.GetName(), MaxMinutes: maxOf(req)}
+		if kind, restricted := RequiredKind(req); restricted {
+			d.RecordedTerminalOnly, d.RecordedKind = true, cmp.Or(kind, KindNone)
+		}
 		if !u.IsAdmin() {
 			rank := 0
 			for _, g := range running {
@@ -1136,7 +1228,7 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 					continue
 				}
 				until := now.Add(g.Remaining)
-				// the whole device, then a service, then a recorded terminal; then the longest
+				// the whole device, then a service, then recorded sessions, a desktop, a terminal; then the longest
 				r := scopeRank(EffectiveKind(g.Kind, req), g.Service)
 				if r > 0 && (r > rank || r == rank && until.After(*d.ApprovedUntil)) {
 					rank = r
@@ -1156,12 +1248,17 @@ func (s *Manager) Devices(ctx context.Context, u *users.User, visible []*clientd
 	return out, nil
 }
 
-// scopeRank orders what approvals let through, widest first (higher); 0 for a kind this release doesn't know.
+// scopeRank orders what approvals let through, widest first (higher); 0 for a kind this release doesn't know, or
+// that allows nothing on the device.
 func scopeRank(kind string, service *Service) int {
 	switch {
 	case kind == KindDevice && service == nil:
-		return 3
+		return 5
 	case kind == KindDevice:
+		return 4
+	case kind == KindRecordedSession:
+		return 3
+	case kind == KindRecordedDesktop:
 		return 2
 	case kind == KindRecordedTerminal:
 		return 1
@@ -1172,8 +1269,8 @@ func scopeRank(kind string, service *Service) int {
 // scopeName is DeviceStatus.Scope of an approval.
 func scopeName(kind string, service *Service) string {
 	switch {
-	case kind == KindRecordedTerminal:
-		return KindRecordedTerminal
+	case IsRecordedKind(kind):
+		return kind
 	case service != nil:
 		return "service"
 	}
@@ -1198,10 +1295,10 @@ func describe(r *Request, client *clientdata.Client) string {
 		name = client.GetName()
 	}
 	switch {
-	case r.Kind == KindRecordedTerminal && r.Service != nil:
-		return fmt.Sprintf("a recorded terminal in the browser (only) to %s on %s", r.Service, name)
-	case r.Kind == KindRecordedTerminal:
-		return "a recorded terminal in the browser (only) on " + name
+	case IsRecordedKind(r.Kind) && r.Service != nil:
+		return fmt.Sprintf("%s (only) to %s on %s", recordedWhat(r.Kind), r.Service, name)
+	case IsRecordedKind(r.Kind):
+		return fmt.Sprintf("%s (only) on %s", recordedWhat(r.Kind), name)
 	case r.Service != nil:
 		return fmt.Sprintf("the service %s on %s", r.Service, name)
 	}

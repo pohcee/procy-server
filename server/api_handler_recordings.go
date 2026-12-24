@@ -68,8 +68,8 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 // endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.
 var endUnrecordedEvery = 10 * time.Second
 
-// endUnrecordedTerminals ends, on this server, the terminals that an administrator ended on any server for not being
-// recorded (POST /recordings/unrecorded/end), until ctx ends.
+// endUnrecordedTerminals ends, on this server, the terminals and remote desktops that an administrator ended on any
+// server for not being recorded (POST /recordings/unrecorded/end), until ctx ends.
 func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Duration) {
 	failed := map[tenant.ID]string{}
 	ticker := time.NewTicker(every)
@@ -80,14 +80,23 @@ func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Du
 			return
 		case <-ticker.C:
 		}
-		seen := map[tenant.ID]bool{}
-		for _, t := range al.remoteSessions.Terminals("") {
-			tid := t.Owner.Tenant
-			if t.Recorded || seen[tid] {
+		type ofKind struct {
+			tid     tenant.ID
+			desktop bool
+		}
+		seen := map[ofKind]bool{}
+		for _, t := range append(al.remoteSessions.Terminals(""), al.remoteSessions.Desktops("")...) {
+			tid, desktop := t.Owner.Tenant, t.Kind == remotesession.KindRDP
+			key := ofKind{tid, desktop}
+			if t.Recorded || seen[key] {
 				continue
 			}
-			seen[tid] = true
-			before, err := al.recordings.EndUnrecordedBefore(tenant.WithID(ctx, tid))
+			seen[key] = true
+			read, end := al.recordings.EndUnrecordedBefore, al.remoteSessions.EndUnrecorded
+			if desktop {
+				read, end = al.recordings.EndUnrecordedDesktopsBefore, al.remoteSessions.EndUnrecordedDesktops
+			}
+			before, err := read(tenant.WithID(ctx, tid))
 			if err != nil {
 				// once per error, not every round
 				if msg := err.Error(); failed[tid] != msg {
@@ -98,7 +107,7 @@ func (al *APIListener) endUnrecordedTerminals(ctx context.Context, every time.Du
 			}
 			delete(failed, tid)
 			if !before.IsZero() {
-				al.remoteSessions.EndUnrecorded(tid, before)
+				end(tid, before)
 			}
 		}
 	}
@@ -527,17 +536,19 @@ func (al *APIListener) handleDeleteRecording(w http.ResponseWriter, req *http.Re
 	w.WriteHeader(status)
 }
 
-// unrecordedTerminal is an open terminal that isn't recorded (GET /recordings/unrecorded).
+// unrecordedTerminal is an open terminal, or remote desktop, that isn't recorded (GET /recordings/unrecorded).
 type unrecordedTerminal struct {
 	SessionID  string    `json:"session_id"`
+	Kind       string    `json:"kind"` // ssh or rdp
 	ClientID   string    `json:"client_id"`
 	ClientName string    `json:"client_name"`
 	Username   string    `json:"username"`
 	StartedAt  time.Time `json:"started_at"`
 }
 
-// handleListUnrecorded handles GET /recordings/unrecorded (administrators): the organization's open terminals that
-// aren't recorded, on this server. Other nodes of a cluster have their own.
+// handleListUnrecorded handles GET /recordings/unrecorded?kind= (administrators): the organization's open terminals
+// that aren't recorded, on this server, and with kind=all its remote desktops too (a page that doesn't know desktops
+// gets terminals). Other nodes of a cluster have their own.
 func (al *APIListener) handleListUnrecorded(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	tid, err := tenant.FromContext(ctx)
@@ -545,8 +556,18 @@ func (al *APIListener) handleListUnrecorded(w http.ResponseWriter, req *http.Req
 		al.jsonError(w, err)
 		return
 	}
+	open := al.remoteSessions.Terminals(tid)
+	switch req.URL.Query().Get("kind") {
+	case "", "ssh":
+	case "all":
+		open = append(open, al.remoteSessions.Desktops(tid)...)
+	default:
+		al.jsonError(w, badRecordingQuery("kind"))
+		return
+	}
 	list := []unrecordedTerminal{}
-	for _, t := range al.remoteSessions.Terminals(tid) {
+	terminals, desktops := 0, 0
+	for _, t := range open {
 		if t.Recorded {
 			continue
 		}
@@ -554,16 +575,23 @@ func (al *APIListener) handleListUnrecorded(w http.ResponseWriter, req *http.Req
 		if client, err := al.activeClient(ctx, t.ClientID); err == nil && client != nil {
 			name = client.GetName()
 		}
-		list = append(list, unrecordedTerminal{SessionID: t.SessionID, ClientID: t.ClientID, ClientName: name,
+		if t.Kind == remotesession.KindRDP {
+			desktops++
+		} else {
+			terminals++
+		}
+		list = append(list, unrecordedTerminal{SessionID: t.SessionID, Kind: t.Kind, ClientID: t.ClientID, ClientName: name,
 			Username: t.Owner.Username, StartedAt: t.StartedAt})
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{
-		"count": len(list), "sessions": list, "this_server_only": al.config.Storage.IsPostgres()}))
+		"count": len(list), "terminals": terminals, "desktops": desktops, "sessions": list,
+		"this_server_only": al.config.Storage.IsPostgres()}))
 }
 
-// handleEndUnrecorded handles POST /recordings/unrecorded/end (administrators, organizations that require recording):
-// it ends the open terminals that aren't recorded, here at once and on the other nodes of a cluster within
-// endUnrecordedEvery.
+// handleEndUnrecorded handles POST /recordings/unrecorded/end?desktops= (administrators, organizations that require
+// recording): it ends the open terminals that aren't recorded, here at once and on the other nodes of a cluster within
+// endUnrecordedEvery. With desktops=true it ends the remote desktops that aren't recorded too, where they are required
+// to be (their own setting); only then, so that a page that says terminals ends terminals only.
 func (al *APIListener) handleEndUnrecorded(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	tid, err := tenant.FromContext(ctx)
@@ -571,17 +599,61 @@ func (al *APIListener) handleEndUnrecorded(w http.ResponseWriter, req *http.Requ
 		al.jsonError(w, err)
 		return
 	}
-	before, err := al.recordings.EndUnrecorded(ctx)
-	if err != nil {
-		al.jsonError(w, err)
+	withDesktops := false
+	if v := req.URL.Query().Get("desktops"); v != "" {
+		if withDesktops, err = strconv.ParseBool(v); err != nil {
+			al.jsonError(w, badRecordingQuery("desktops"))
+			return
+		}
+	}
+	terminalsBefore, terr := al.recordings.EndUnrecorded(ctx)
+	var desktopsBefore time.Time
+	derr := errNotAsked
+	if withDesktops {
+		desktopsBefore, derr = al.recordings.EndUnrecordedDesktops(ctx)
+	}
+	switch {
+	case terr != nil && !isConflict(terr):
+		al.jsonError(w, terr)
+		return
+	case derr != nil && derr != errNotAsked && !isConflict(derr):
+		al.jsonError(w, derr)
+		return
+	case terr != nil && derr == errNotAsked:
+		al.jsonError(w, terr)
+		return
+	case terr != nil && derr != nil:
+		al.jsonError(w, errors2.APIError{HTTPStatus: http.StatusConflict,
+			Message: "the organization requires neither terminals nor remote desktops to be recorded: nothing is ended for not being recorded"})
 		return
 	}
-	n := al.remoteSessions.EndUnrecorded(tid, before)
+	terminals, desktops := 0, 0
+	response := map[string]any{}
+	if terr == nil {
+		terminals = al.remoteSessions.EndUnrecorded(tid, terminalsBefore)
+		response["ended_unrecorded_terminals"], response["started_before"] = terminals, terminalsBefore
+	}
+	if derr == nil {
+		desktops = al.remoteSessions.EndUnrecordedDesktops(tid, desktopsBefore)
+		response["ended_unrecorded_desktops"], response["desktops_started_before"] = desktops, desktopsBefore
+	}
 	al.auditLog.Entry(auditlog.ApplicationOrganizationRecordings, auditlog.ActionDelete).
 		WithHTTPRequest(req).
-		WithResponse(map[string]any{"ended_unrecorded_terminals": n, "started_before": before}).
+		WithResponse(response).
 		Save()
-	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(map[string]any{"ended": n}))
+	out := map[string]any{"ended": terminals + desktops}
+	if withDesktops {
+		out["ended_terminals"], out["ended_desktops"] = terminals, desktops
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+// errNotAsked: the desktops weren't asked to be ended.
+var errNotAsked = errors.New("not asked")
+
+func isConflict(err error) bool {
+	var ae errors2.APIError
+	return errors.As(err, &ae) && ae.HTTPStatus == http.StatusConflict
 }
 
 // viewWindow: requests of one user for one recording within it are one viewing.

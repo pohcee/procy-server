@@ -373,7 +373,7 @@ func TestAccessPolicyViewForMembers(t *testing.T) {
 	f.turnOn(t)
 	w := f.do(t, "vendor", http.MethodGet, "/access-requests/policies", "")
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120,"recorded_terminal_only":false}]}`, w.Body.String())
+	assert.JSONEq(t, `{"data":[{"group_id":"site","max_minutes":120,"recorded_terminal_only":false,"recorded_kind":""}]}`, w.Body.String())
 	w = f.do(t, "root", http.MethodGet, "/access-requests/policies", "")
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"approver_group":"site-approvers"`)

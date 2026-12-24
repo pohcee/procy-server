@@ -144,14 +144,51 @@ nothing of them, count nothing of them in the terminals' limits, and their reten
 the files that are left a day later). But they open desktops unrecorded, also where desktops must be recorded: that is
 why the setting waits for every node.
 
+0.37 also adds approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only)
+or of both (recorded sessions): the column `recorded_kind` of client groups' policies, with a trigger that clears it when
+`recorded_terminal_only` is turned off. They can be chosen only once every node runs 0.37. A node of 0.36 lets nothing
+through for them, and reads a group of recorded desktops, or both, as one of recorded terminals only; when it changes
+such a group, the kind stays, unless it turns the setting off.
+
 ### Going back from 0.37 to 0.36
 
 1. Before the first node goes back, turn desktop recording **Off** in every organization that has it on, or tell their
    administrators: 0.36 doesn't record desktops, and opens them unrecorded whatever the setting says.
-2. Install 0.36 on each node. Nothing in Postgres needs to change: 0.36 ignores the new columns and table, keeps the
-   desktop setting as it is when an administrator changes the terminals' one, and shows desktop recordings as
+2. Before the first node goes back, run this as the owner of the schema (the role that runs `rportd migrate`), for all
+   organizations at once. 0.36 knows no approvals of a recorded desktop or of recorded sessions: it ends the running
+   ones and cancels the waiting ones. A client group that allowed recorded desktops, or both, becomes one that allows
+   recorded terminals only, the narrowest setting 0.36 knows. So that no running approval allows a terminal where only
+   a desktop was allowed, it also ends the running approvals of the device and of a recorded terminal in organizations
+   with a group of recorded desktops only. Requests that wait are decided again in 0.36: tell the approvers of such
+   groups that a recorded terminal is now what they approve there. The tables enforce row-level security on their owner
+   too, so the transaction lifts that for its own statements, and puts it back:
+
+   ```sql
+   -- Going back from 0.37 to 0.36: run as the owner of the schema
+   BEGIN;
+   ALTER TABLE access_requests NO FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies NO FORCE ROW LEVEL SECURITY;
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.36', end_reason = 'revoked'
+    WHERE kind IN ('recorded_desktop', 'recorded_session') AND state = 'approved' AND ended_at IS NULL
+      AND ends_at > now();
+   UPDATE access_requests SET state = 'cancelled', ended_at = now(), ended_by = 'going back to 0.36'
+    WHERE kind IN ('recorded_desktop', 'recorded_session') AND state = 'pending';
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.36', end_reason = 'revoked'
+    WHERE kind IN ('device', 'recorded_terminal') AND state = 'approved' AND ended_at IS NULL AND ends_at > now()
+      AND tenant_id IN (SELECT tenant_id FROM access_request_policies
+                         WHERE recorded_terminal_only AND recorded_kind = 'recorded_desktop');
+   UPDATE access_request_policies SET recorded_kind = '' WHERE recorded_kind <> '';
+   ALTER TABLE access_requests FORCE ROW LEVEL SECURITY;
+   ALTER TABLE access_request_policies FORCE ROW LEVEL SECURITY;
+   COMMIT;
+   ```
+
+   Don't choose recorded desktops for a client group again before you go forward again.
+
+3. Install 0.36 on each node. Nothing else in Postgres needs to change: 0.36 ignores the new columns and table, keeps
+   the desktop setting as it is when an administrator changes the terminals' one, and shows desktop recordings as
    recordings without output. Its retention deletes their rows when they are due.
-3. The pictures stay in the store. 0.36 doesn't read or delete them. To delete them, delete `desktop/` in the store
+4. The pictures stay in the store. 0.36 doesn't read or delete them. To delete them, delete `desktop/` in the store
    (the directory or the bucket); to keep them for when you go forward again, leave them. Back on 0.37, files without
    a row are deleted a day later, the others replay as before.
 

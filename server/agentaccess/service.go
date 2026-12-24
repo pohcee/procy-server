@@ -891,7 +891,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 		return waitingAnswer(w, req), nil
 	}
 	// only the request for this call counts, never another approval for the device; and only while it lets an agent
-	// in: an approval that is (or became, by a group's setting) one of a recorded terminal gives an agent nothing
+	// in: an approval that is (or became, by a group's setting) one of recorded sessions gives an agent nothing
 	running, why := req.Running(time.Now()), "was "+req.State
 	if req.State == ar.StateApproved {
 		why = "ended before the call ran"
@@ -902,7 +902,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 			return nil, err
 		}
 		if !allowed {
-			running, why = false, "is for a recorded terminal in the browser only, which an AI agent can't use"
+			running, why = false, "is for recorded sessions on the website only, which an AI agent can't use"
 		}
 	}
 	if running {

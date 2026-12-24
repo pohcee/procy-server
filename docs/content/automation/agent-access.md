@@ -124,9 +124,10 @@ those waiting.
 Who approves is set by the client groups' access request settings; on devices without them, administrators decide. Only
 a person signed in to the web UI can approve.
 
-An agent can't use a device in a client group that allows approvals of a
-[recorded terminal only](/docs/remote-access/access-requests/#recorded-terminal-only): it can't ask there, and an
-approval it got before the setting was turned on no longer lets a call run.
+An agent can't use a device in a client group that allows approvals of recorded sessions only (a
+[recorded terminal](/docs/remote-access/access-requests/#recorded-terminal-only), a
+[recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only) or both): it can't ask
+there, and an approval it got before the setting was turned on no longer lets a call run.
 
 An agent's approvals end, and its waiting requests are cancelled, when the agent is disabled or deleted, when its last
 token is deleted, and when agent access is turned off; a request the agent was filing meanwhile is cancelled too. An agent

@@ -90,6 +90,11 @@ type Capabilities struct {
 	// RecordedTerminalAccess: access requests have kinds, and an approval may be for a recorded terminal in the browser
 	// only (kind recorded_terminal, policies' recorded_terminal_only). Reported only when true.
 	RecordedTerminalAccess bool `json:"recorded_terminal_access,omitempty"`
+	// RecordedDesktopAccess: access requests and client groups' policies may be of a recorded remote desktop on the
+	// website (kind recorded_desktop) or of both (recorded_session), policies have recorded_kind, GET
+	// /access-requests/kinds says which kinds can be chosen now, and GET /recordings/unrecorded and POST
+	// /recordings/unrecorded/end take desktops (kind=all, desktops=true). Reported only when true.
+	RecordedDesktopAccess bool `json:"recorded_desktop_access,omitempty"`
 	// AgentAccess: AI agents can be given tools (/api/v1/agent-access, the MCP endpoint /api/v1/mcp). Reported only
 	// when true.
 	AgentAccess bool `json:"agent_access,omitempty"`

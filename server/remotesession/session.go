@@ -785,9 +785,9 @@ func authorizeTarget(ctx context.Context, b Backend, info Info) (time.Time, erro
 	defer cancel()
 	if info.RecordedOnly {
 		if r, ok := b.(RecordedAuthorizer); ok {
-			return r.AuthorizeRecorded(ctx, info.ClientID, info.Target)
+			return r.AuthorizeRecorded(ctx, info.ClientID, info.Kind, info.Target)
 		}
-		return time.Time{}, errRecordedOnly("this server can't check it.")
+		return time.Time{}, errRecordedOnly(info.Kind, "this server can't check it.")
 	}
 	if t, ok := b.(TargetAuthorizer); ok {
 		return t.AuthorizeTarget(ctx, info.ClientID, info.Target)

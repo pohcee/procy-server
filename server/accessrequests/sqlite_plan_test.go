@@ -78,6 +78,7 @@ func TestSQLiteGatingOfOneDeviceUsesIndexes(t *testing.T) {
 		Approver string  `db:"approver_group"`
 		Max      int     `db:"max_minutes"`
 		Recorded bool    `db:"recorded_terminal_only"`
+		Kind     string  `db:"recorded_kind"`
 		At       string  `db:"updated_at"`
 		By       string  `db:"updated_by"`
 		ClientID *string `db:"client_id"`

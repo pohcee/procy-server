@@ -380,6 +380,8 @@ paths:
     $ref: paths/access-requests_devices.yaml
   /access-requests/doors:
     $ref: paths/access-requests_doors.yaml
+  /access-requests/kinds:
+    $ref: paths/access-requests_kinds.yaml
   /access-requests/held:
     $ref: paths/access-requests_held.yaml
   /access-requests/held/{group_id}/{client_id}/release:

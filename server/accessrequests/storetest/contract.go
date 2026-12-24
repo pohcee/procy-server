@@ -846,14 +846,14 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 		_, err := s.End(a, ended.ID, "alex", ar.EndEnded)
 		require.NoError(t, err)
 
-		none, err := s.NarrowToRecorded(a, nil)
+		none, err := s.NarrowToRecorded(a, ar.KindRecordedTerminal, nil)
 		require.NoError(t, err)
 		assert.Empty(t, none)
-		none, err = s.NarrowToRecorded(b, []string{"c1"})
+		none, err = s.NarrowToRecorded(b, ar.KindRecordedTerminal, []string{"c1"})
 		require.NoError(t, err)
 		assert.Empty(t, none, "another organization")
 
-		got, err := s.NarrowToRecorded(a, []string{"c1"})
+		got, err := s.NarrowToRecorded(a, ar.KindRecordedTerminal, []string{"c1"})
 		require.NoError(t, err)
 		ids := []string{}
 		for _, r := range got {
@@ -869,7 +869,7 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 			require.NoError(t, err)
 			assert.Equal(t, kind, r.Kind, "not narrowed")
 		}
-		again, err := s.NarrowToRecorded(a, []string{"c1"})
+		again, err := s.NarrowToRecorded(a, ar.KindRecordedTerminal, []string{"c1"})
 		require.NoError(t, err)
 		assert.Empty(t, again, "once")
 		// approved now, the pending one is a recorded terminal
@@ -891,6 +891,138 @@ func contractKinds(t *testing.T, newRepos func(t *testing.T) Repos) {
 			}
 			assert.Equal(t, 1, covering, "release 1 reads only c2's approval as covering anything")
 		}
+	})
+
+	// Recorded desktops and recorded sessions (both) are stored as recorded terminals are; an approval narrows recorded
+	// sessions to a terminal or a desktop, never the other way, and never one recorded kind into another.
+	t.Run("RecordedDesktopKinds", func(t *testing.T) {
+		rp := newRepos(t)
+		s := rp.Store
+		desk := newRequest("c1", "sam", &ar.Service{Host: "10.0.0.7", Port: 3389})
+		desk.Kind = ar.KindRecordedDesktop
+		both := newRequest("c1", "sam", nil)
+		both.Kind = ar.KindRecordedSession
+		both2 := newRequest("c1", "sam", nil)
+		both2.Kind = ar.KindRecordedSession
+		dev := newRequest("c2", "sam", nil)
+		for _, r := range []*ar.Request{desk, both, both2, dev} {
+			require.NoError(t, s.Create(a, r))
+		}
+		got, err := s.Get(a, desk.ID)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedDesktop, got.Kind)
+		assert.Equal(t, &ar.Service{Host: "10.0.0.7", Port: 3389}, got.Service, "its own scope")
+		for _, kind := range []string{ar.KindDevice, ar.KindRecordedTerminal, ar.KindRecordedSession} {
+			_, err = s.Approve(a, desk.ID, "alex", 30, "", ar.PendingFor, kind)
+			assert.ErrorIs(t, err, ar.ErrWider, "a desktop never becomes %s", kind)
+		}
+		_, err = s.Approve(a, both.ID, "alex", 30, "", ar.PendingFor, ar.KindDevice)
+		assert.ErrorIs(t, err, ar.ErrWider)
+		got, err = s.Approve(a, both.ID, "alex", 30, "", ar.PendingFor, ar.KindRecordedDesktop)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedDesktop, got.Kind, "narrowed to a part")
+		got, err = s.Approve(a, both2.ID, "alex", 30, "", ar.PendingFor, "")
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedSession, got.Kind)
+		got, err = s.Approve(a, desk.ID, "alex", 30, "", ar.PendingFor, ar.KindRecordedDesktop)
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedDesktop, got.Kind)
+		assert.Equal(t, &ar.Service{Host: "10.0.0.7", Port: 3389}, got.Service)
+
+		narrowed, err := s.NarrowToRecorded(a, ar.KindRecordedDesktop, []string{"c1"})
+		require.NoError(t, err)
+		require.Len(t, narrowed, 0, "only requests of the device are narrowed")
+		devPending := newRequest("c2", "sam", &ar.Service{Host: "127.0.0.1", Port: 3389})
+		require.NoError(t, s.Create(a, devPending))
+		narrowed, err = s.NarrowToRecorded(a, ar.KindRecordedDesktop, []string{"c2"})
+		require.NoError(t, err)
+		require.Len(t, narrowed, 2)
+		for _, r := range narrowed {
+			assert.Equal(t, ar.KindRecordedDesktop, r.Kind)
+		}
+		got, err = s.Get(a, devPending.ID)
+		require.NoError(t, err)
+		assert.Equal(t, &ar.Service{Host: "127.0.0.1", Port: 3389}, got.Service, "the scope is kept")
+		_, err = s.NarrowToRecorded(a, ar.KindDevice, []string{"c2"})
+		assert.Error(t, err, "only to a recorded kind")
+
+		if old := rp.ReleaseOne; old != nil {
+			scopes, err := old.Running(a, "sam")
+			require.NoError(t, err)
+			for _, sc := range scopes {
+				for _, use := range []*ar.Service{nil, {Host: "127.0.0.1", Port: 22}, {Host: "127.0.0.1", Port: 3389},
+					{Host: "10.0.0.7", Port: 3389}} {
+					assert.False(t, sc.Covers(use), "release 1 reads them as covering nothing: %+v for %+v", sc, use)
+				}
+			}
+		}
+	})
+
+	// A group's recorded kind: set with the flag, kept by a client of release 2 that sends only the flag, and by one of
+	// release 1 that sends neither; gone when the flag is turned off.
+	t.Run("PolicyRecordedKind", func(t *testing.T) {
+		s := newRepos(t).Store
+		recorded := func(ctx context.Context) (bool, string) {
+			t.Helper()
+			policies, err := s.Policies(ctx)
+			require.NoError(t, err)
+			for _, p := range policies {
+				if p.GroupID == "site" {
+					return p.RecordedTerminalOnly, p.RecordedKind
+				}
+			}
+			t.Fatalf("no policy")
+			return false, ""
+		}
+		p, err := s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, RecordedKind: ar.KindRecordedDesktop, UpdatedBy: "admin"})
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedDesktop, p.RecordedKind)
+		on, kind := recorded(a)
+		assert.True(t, on)
+		assert.Equal(t, ar.KindRecordedDesktop, kind)
+		g, err := s.Gating(a, nil)
+		require.NoError(t, err)
+		require.Len(t, g.Policies, 1)
+		assert.Equal(t, ar.KindRecordedDesktop, g.Policies[0].Recorded())
+
+		// release 2's page saves the group with the flag on: the kind stays
+		p, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, KeepKind: true, MaxMinutes: 30, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedDesktop, p.RecordedKind, "the value in effect")
+		_, kind = recorded(a)
+		assert.Equal(t, ar.KindRecordedDesktop, kind)
+		// release 1's page sends neither
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", KeepRecorded: true, MaxMinutes: 60, UpdatedBy: "older-ui"})
+		require.NoError(t, err)
+		on, kind = recorded(a)
+		assert.True(t, on)
+		assert.Equal(t, ar.KindRecordedDesktop, kind)
+		// turned off, then on again by release 2's page: recorded terminals, as that page says
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", KeepKind: true, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		on, kind = recorded(a)
+		assert.False(t, on)
+		assert.Equal(t, "", kind)
+		p, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, KeepKind: true, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, p.RecordedKind)
+		_, kind = recorded(a)
+		assert.Equal(t, ar.KindRecordedTerminal, kind)
+		// both, and a new group of release 2's page
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "site", RecordedTerminalOnly: true, RecordedKind: ar.KindRecordedSession, UpdatedBy: "admin"})
+		require.NoError(t, err)
+		_, kind = recorded(a)
+		assert.Equal(t, ar.KindRecordedSession, kind)
+		p, err = s.SetPolicy(a, ar.Policy{GroupID: "lab", RecordedTerminalOnly: true, KeepKind: true, UpdatedBy: "old-ui"})
+		require.NoError(t, err)
+		assert.Equal(t, ar.KindRecordedTerminal, p.RecordedKind)
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "x", RecordedKind: ar.KindRecordedDesktop, UpdatedBy: "admin"})
+		assert.Error(t, err, "a kind without the flag")
+		_, err = s.SetPolicy(a, ar.Policy{GroupID: "x", RecordedTerminalOnly: true, RecordedKind: "recorded_hologram", UpdatedBy: "admin"})
+		assert.Error(t, err, "a kind this release doesn't know")
+		policies, err := s.Policies(b)
+		require.NoError(t, err)
+		assert.Empty(t, policies, "another organization")
 	})
 
 	// A group that requires recorded terminals narrows, in the data, the approvals of its devices wherever they are

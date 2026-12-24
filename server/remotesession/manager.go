@@ -105,9 +105,9 @@ type Plan struct {
 	RequireNLA   bool // of a sign-in that the person types
 	// Record is RecordOn or RecordRequired for a terminal or desktop that is to be recorded; "" for none.
 	Record string
-	// RecordedOnly: the person may use this terminal only because of an approval of a recorded terminal
-	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, and is checked
-	// with RecordedAuthorizer. Only for terminals (KindSSH).
+	// RecordedOnly: the person may use this terminal or desktop only because of an approval of recorded sessions
+	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, trusts no new host
+	// key or certificate, and is checked with RecordedAuthorizer. Only for terminals (KindSSH) and desktops (KindRDP).
 	RecordedOnly    bool
 	AccessRequestID string
 }
@@ -237,16 +237,23 @@ type TargetAuthorizer interface {
 	AuthorizeTarget(ctx context.Context, clientID string, t Target) (time.Time, error)
 }
 
-// RecordedAuthorizer authorizes a session that runs only because of an approval of a recorded terminal
-// (Info.RecordedOnly), and says when that access ends. Such a session is never asked about with Authorize or
-// AuthorizeTarget: a Backend without this method ends it.
+// RecordedAuthorizer authorizes a session of kind (KindSSH or KindRDP) that runs only because of an approval of
+// recorded sessions (Info.RecordedOnly), and says when that access ends. Such a session is never asked about with
+// Authorize or AuthorizeTarget: a Backend without this method ends it.
 type RecordedAuthorizer interface {
-	AuthorizeRecorded(ctx context.Context, clientID string, t Target) (time.Time, error)
+	AuthorizeRecorded(ctx context.Context, clientID, kind string, t Target) (time.Time, error)
 }
 
-// errRecordedOnly refuses what a terminal that runs only because of an approval of a recorded terminal can't do.
-func errRecordedOnly(what string) *Error {
-	return &Error{Code: CodeAccessRequestRequired, Message: "Your approval is for a recorded terminal only: " + what}
+// errRecordedOnly refuses what a session of kind that runs only because of an approval of recorded sessions can't do.
+func errRecordedOnly(kind, what string) *Error {
+	of := "a recorded terminal"
+	switch kind {
+	case KindRDP:
+		of = "a recorded remote desktop"
+	case "":
+		of = "a recorded terminal or remote desktop"
+	}
+	return &Error{Code: CodeAccessRequestRequired, Message: "Your approval is for " + of + " only: " + what}
 }
 
 // Options of a Manager. A value that is zero or less means the default.

@@ -135,6 +135,14 @@ Someone who controls the device can capture a password typed on its desktop, and
 account with only the rights that are needed.
 {{< /hint >}}
 
+## With an approval of a recorded desktop
+
+On a device that needs [an approved access request](/docs/remote-access/access-requests/), an approval of a
+[recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only) opens the desktop here, and
+only here: it is always recorded, also where the organization doesn't record desktops, and you are told before anything
+is shown. If the server can't record it now, the desktop doesn't open and you see why. It ends when the recording stops
+or the approval ends. VNC, `procy rdp` and tunnels stay closed with such an approval.
+
 ## Audit log
 
 The audit log records the start and end of each session, with the user, the device and the credential. What was typed is
