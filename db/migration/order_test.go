@@ -27,7 +27,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 	}{
 		{name: "clients", released: 7, latest: 15},
 		{name: "tunnel_activity", released: 1, latest: 5},
-		{name: "recordings", released: 1, latest: 2},
+		{name: "recordings", released: 1, latest: 3},
 	}
 	for _, c := range cases {
 		fsys := clients.FS
@@ -42,7 +42,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 			check = "SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name = ?"
 		case "recordings":
 			fsys = recordings.FS
-			want = []string{"session_recordings", "session_recordings_access_request"}
+			want = []string{"session_recordings", "session_recordings_access_request", "desktop_recording_parts"}
 			check = "SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name = ?"
 		}
 		for _, from := range []uint{0, c.released} {
