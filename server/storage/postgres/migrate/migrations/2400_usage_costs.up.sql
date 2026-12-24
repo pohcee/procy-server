@@ -4,8 +4,8 @@
 -- monitoring_rows. Stored bytes are reported in byte-months: the sum over the days of the day's highest value
 -- divided by the days of that day's month.
 --
--- No table, grant or new SECURITY DEFINER function. A node of 0.36 beside this release, and going back to 0.36, need
--- nothing: these functions answer as before for every metric 0.36 knows, and 0.36 ignores the new ones.
+-- No table, grant or new SECURITY DEFINER function. A node of 0.37 beside this release, and going back to 0.37, need
+-- nothing: these functions answer as before for every metric 0.37 knows, and 0.37 ignores the new ones.
 
 CREATE OR REPLACE FUNCTION rport_usage_ceiling(metric text) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE metric

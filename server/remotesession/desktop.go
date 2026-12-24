@@ -221,7 +221,8 @@ func (s *session) connectDesktop(ctx context.Context, b Backend, o DesktopOption
 	}
 	options := remotedesktop.Options{
 		Width: o.Width, Height: o.Height, Keyboard: o.Keyboard, Quality: o.Quality, Sound: o.Sound,
-		Crashed: s.crash,
+		NoClipboard: s.info.RecordedOnly, // the clipboard isn't recorded
+		Crashed:     s.crash,
 	}
 	if d.signIn.Keyboard != "" {
 		options.Keyboard = d.signIn.Keyboard

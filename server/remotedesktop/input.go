@@ -32,8 +32,9 @@ func FitSize(width, height int) (int, int) {
 // inputFilter lets through what a person does with a desktop. Everything else that guacd understands, such as
 // changing the parameters of the connection or sending files, is dropped.
 type inputFilter struct {
-	clipboards map[string]bool // open streams to guacd
-	out        []byte
+	clipboards  map[string]bool // open streams to guacd
+	noClipboard bool            // none are allowed (Options.NoClipboard)
+	out         []byte
 	// the pointer's place by the last mouse instruction, and whether one came since Pointer was asked
 	x, y  int
 	moved bool
@@ -84,7 +85,7 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 		args[0], args[1] = strconv.Itoa(w), strconv.Itoa(h)
 		return true, false
 	case "clipboard":
-		if len(args) != 2 || args[1] != "text/plain" || len(f.clipboards) >= maxClipboards {
+		if f.noClipboard || len(args) != 2 || args[1] != "text/plain" || len(f.clipboards) >= maxClipboards {
 			return false, false
 		}
 		if f.clipboards == nil {

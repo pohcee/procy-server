@@ -184,9 +184,10 @@ An approval can be for a **recorded remote desktop only**: the person may open t
 [remote desktop](/docs/remote-access/remote-desktop/) on the website, recorded, and nothing else on the device. That
 rules out, as for a recorded terminal, the terminal, files, commands, scripts, schedules, uploads, drives, vault values,
 tunnels, `procy connect`, `procy rdp` and `procy forward`: those connections are encrypted to the device, so Procy can't
-record them. VNC isn't recorded either: it is refused with a message that says so. The desktop's clipboard and sound
-work as usual and are never recorded; drives and printing are off. The desktop can sign in with a password saved for
-the device without showing it, or with one the person types; trusting a new certificate is left to an administrator.
+record them. VNC isn't recorded either: it is refused with a message that says so. The clipboard is off both ways,
+since it isn't recorded: nothing is copied to or pasted from the desktop. Sound works and isn't recorded; drives and
+printing are off. The desktop can sign in with a password saved for the device without showing it, or with one the
+person types; trusting a new certificate is left to an administrator.
 
 The desktop is always [recorded](/docs/remote-access/session-recording/#remote-desktops), whatever the organization's
 setting, also when it is **Off**. If the recording can't start (the server has no place for desktop recordings, the
@@ -201,8 +202,9 @@ A client group allows **recorded terminals**, **recorded remote desktops** or **
 setting). Then a request for its devices is of that kind, or of a part of it. An approval of the device counts as one
 of that kind, and requests of the device that wait or run are rewritten to it, as for recorded terminals. A device in
 several groups gets what all of them allow: a group of recorded terminals and one of recorded desktops allow nothing
-together, and the device page says so. Groups that required recorded terminals before this release keep requiring
-recorded terminals.
+together, and the device page says so. Where a device's groups allow no recorded terminal, approvals of a recorded
+terminal for it end, and their requests are cancelled. Groups that required recorded terminals before this release
+keep requiring recorded terminals.
 
 Recorded desktops and sessions can be chosen only where they can work now: the server opens remote desktops, records
 them (desktop recording isn't turned off in its configuration), has a working place to keep them that every node

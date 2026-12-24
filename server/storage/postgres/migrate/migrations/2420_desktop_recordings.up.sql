@@ -3,8 +3,8 @@
 -- database (server/recordings/blobstore), and desktop_recording_parts lists them. No new function, grant or SECURITY
 -- DEFINER: the new table has row-level security like the others, and only api processes use it.
 --
--- A node of 0.36 beside this release, and going back to 0.36: desktop rows keep chunks, stored_bytes and seal at their
--- defaults (0, 0, NULL), so 0.36 lists them as recordings without output, replays nothing, reads them as unsealed, and
+-- A node of 0.37 beside this release, and going back to 0.37: desktop rows keep chunks, stored_bytes and seal at their
+-- defaults (0, 0, NULL), so 0.37 lists them as recordings without output, replays nothing, reads them as unsealed, and
 -- counts nothing of them in the terminals' usage (its hourly reconcile sums stored_bytes). Its retention deletes their
 -- rows; the blobs are left for this release's sweeper, which deletes blobs without a row after a day. Its settings
 -- writes name their columns and leave desktop_mode alone.
@@ -27,7 +27,7 @@ ALTER TABLE session_recordings
     ADD COLUMN deleting_at    timestamptz NULL,
     -- how many blobs the sweeper found missing last
     ADD COLUMN missing_blobs  integer     NOT NULL DEFAULT 0,
-    -- the seal of an ended desktop recording (seal stays NULL, so that 0.36 reads it as unsealed)
+    -- the seal of an ended desktop recording (seal stays NULL, so that 0.37 reads it as unsealed)
     ADD COLUMN desktop_seal   bytea       NULL;
 
 CREATE TABLE desktop_recording_parts (

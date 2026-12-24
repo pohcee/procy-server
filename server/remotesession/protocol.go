@@ -204,6 +204,9 @@ type readyFrame struct {
 	// RecordedOnly: the person may use this terminal or desktop only because of an approval of recorded sessions:
 	// there are no files and no adding of keys.
 	RecordedOnly bool `json:"recorded_only,omitempty"`
+	// NoClipboard: a desktop that copies and pastes nothing, either way (one of RecordedOnly: the clipboard isn't
+	// recorded).
+	NoClipboard bool `json:"no_clipboard,omitempty"`
 
 	Drive *driveFrame `json:"drive,omitempty"`
 }

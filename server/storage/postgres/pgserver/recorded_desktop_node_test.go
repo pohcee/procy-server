@@ -104,6 +104,10 @@ func TestRecordedDesktopApprovalOnACluster(t *testing.T) {
 	require.Equal(t, "ready", ready["type"], "%v", ready)
 	assert.Equal(t, "required", ready["recording"])
 	assert.Equal(t, true, ready["recorded_only"])
+	assert.Equal(t, true, ready["no_clipboard"])
+	connects := guacd.Connects()
+	assert.Equal(t, "true", connects[len(connects)-1]["disable-copy"], "no clipboard on this node either")
+	assert.Equal(t, "true", connects[len(connects)-1]["disable-paste"])
 
 	f, _ := send(vendor, map[string]any{"type": "open", "client_id": peerClientID, "kind": "ssh", "cols": 80, "rows": 24})
 	assert.Equal(t, "access_request_required", f["code"], "no terminal: %v", f)

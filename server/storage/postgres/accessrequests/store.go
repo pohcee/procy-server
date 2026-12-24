@@ -360,6 +360,12 @@ func (s *Store) List(ctx context.Context, f ar.Filter) ([]ar.Request, error) {
 	if f.ClientID != "" {
 		where = append(where, "client_id = "+arg(f.ClientID))
 	}
+	if len(f.ClientIDs) > 0 {
+		where = append(where, "client_id = ANY("+arg(f.ClientIDs)+"::text[])")
+	}
+	if f.Kind != "" {
+		where = append(where, "kind = "+arg(f.Kind))
+	}
 	if len(f.States) > 0 {
 		where = append(where, "state = ANY("+arg(f.States)+"::text[])")
 	}

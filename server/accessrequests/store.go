@@ -9,6 +9,8 @@ import (
 type Filter struct {
 	RequestedBy string
 	ClientID    string
+	ClientIDs   []string // any of these devices
+	Kind        string
 	States      []string
 	// Running: only approvals that run now (by the store's clock).
 	Running bool
