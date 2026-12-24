@@ -183,7 +183,7 @@ func TestFollowersShareAGate(t *testing.T) {
 	gate := make(chan struct{}, 1)
 	release := make(chan struct{})
 	var slow atomic.Bool
-	blocked := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, Every: 500 * time.Millisecond, Write: func(b []byte) error {
+	blocked := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, Every: 500 * time.Millisecond, Write: func([]byte) error {
 		if slow.Load() {
 			<-release
 		}

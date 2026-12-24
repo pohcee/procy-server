@@ -90,7 +90,7 @@ func (a *recordedDesktopAPI) pictures(user, id string) (picturesPage, string) {
 	}
 }
 
-// screens returns the colour at the centre of each whole picture.
+// screens returns the color at the center of each whole picture.
 func screens(t *testing.T, events []recordings.Picture) (out [][3]int) {
 	t.Helper()
 	for _, ev := range events {
@@ -109,14 +109,14 @@ func near(c [3]int, r, g, b int) bool {
 	return d(c[0], r)+d(c[1], g)+d(c[2], b) <= 24
 }
 
-// inOrder says whether the colours are among the whole pictures, in this order.
-func inOrder(got [][3]int, colours ...[3]int) bool {
+// inOrder says whether the colors are among the whole pictures, in this order.
+func inOrder(got [][3]int, colors ...[3]int) bool {
 	for _, g := range got {
-		if len(colours) > 0 && near(g, colours[0][0], colours[0][1], colours[0][2]) {
-			colours = colours[1:]
+		if len(colors) > 0 && near(g, colors[0][0], colors[0][1], colors[0][2]) {
+			colors = colors[1:]
 		}
 	}
-	return len(colours) == 0
+	return len(colors) == 0
 }
 
 func (a *recordedDesktopAPI) finished(kind string) recordings.Recording {

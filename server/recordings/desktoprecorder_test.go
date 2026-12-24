@@ -28,7 +28,6 @@ import (
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/recordings/blobstore"
 	"github.com/pohcee/procy-server/server/repotest"
-	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // guac writes instructions as guacd does.
@@ -190,18 +189,18 @@ func draw(t *testing.T, r *recordings.DesktopRecorder, base color.RGBA, seconds 
 }
 
 // noise is a picture that JPEG can't make small.
-func noise(w, h, seed int) []byte {
+func noise(w, h int, seed uint64) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	rnd := mrand.New(mrand.NewPCG(uint64(seed), 1))
+	rnd := mrand.New(mrand.NewPCG(seed, 1))
 	for p := range img.Pix {
-		img.Pix[p] = uint8(rnd.Uint32())
+		img.Pix[p] = byte(rnd.UintN(256)) //nolint:gosec // G115: below 256
 	}
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)
 	return b.Bytes()
 }
 
-func centre(t *testing.T, events []recordings.Picture) color.Color {
+func center(t *testing.T, events []recordings.Picture) color.Color {
 	t.Helper()
 	for _, ev := range events {
 		if ev.K == "screen" {
@@ -261,7 +260,7 @@ func TestDesktopRecordAndReplay(t *testing.T) {
 
 		events, gaps := e.pictures(e.ctx, r.ID())
 		assert.Empty(t, gaps)
-		near(t, red, centre(t, events))
+		near(t, red, center(t, events))
 		last := events[len(events)-1]
 		assert.Equal(t, "place", last.K)
 		assert.Equal(t, 100, last.X, "the person's pointer")
@@ -302,7 +301,7 @@ func TestDesktopRecordingOfAnotherOrganization(t *testing.T) {
 		require.NoError(t, err)
 		fa := e.blobFile(ra.ID(), 0)
 		require.NoError(t, os.Chmod(fa, 0o600))
-		require.NoError(t, os.WriteFile(fa, data, 0o600))
+		require.NoError(t, os.WriteFile(fa, data, 0o600)) //nolint:gosec // G703: a file of the test's own store
 		events, gaps := e.pictures(e.ctx, ra.ID())
 		require.NotEmpty(t, gaps)
 		assert.Equal(t, recordings.GapChanged, gaps[0].Reason)
@@ -335,10 +334,10 @@ func TestDesktopPartsMissingOrChanged(t *testing.T) {
 		data, err := os.ReadFile(f)
 		require.NoError(t, err)
 		require.NoError(t, os.Chmod(f, 0o600))
-		require.NoError(t, os.WriteFile(f, data[:len(data)/2], 0o600))
+		require.NoError(t, os.WriteFile(f, data[:len(data)/2], 0o600)) //nolint:gosec // G703: a file of the test's own store
 		events, gaps := e.pictures(e.ctx, r.ID())
 		assert.Equal(t, []recordings.Gap{{FromPart: 1, ToPart: 1, FromT: parts[1].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapChanged}}, gaps)
-		near(t, red, centre(t, events))
+		near(t, red, center(t, events))
 
 		// the first part gone: what follows it can't be drawn until the next whole picture
 		require.NoError(t, os.Remove(e.blobFile(r.ID(), 0)))
@@ -347,7 +346,7 @@ func TestDesktopPartsMissingOrChanged(t *testing.T) {
 			{FromPart: 0, ToPart: 0, FromT: parts[0].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapMissing},
 			{FromPart: 1, ToPart: 1, FromT: parts[1].AtMs, ToT: parts[2].AtMs, Reason: recordings.GapAfterGap},
 		}, gaps)
-		near(t, blue, centre(t, events))
+		near(t, blue, center(t, events))
 
 		rec, err := e.svc.Verify(e.ctx, r.ID())
 		require.NoError(t, err)
@@ -412,7 +411,7 @@ func TestDesktopStoreFailsHalfway(t *testing.T) {
 		assert.Positive(t, rec.Blobs)
 		events, gaps := e.pictures(e.ctx, r.ID())
 		assert.Empty(t, gaps)
-		near(t, red, centre(t, events))
+		near(t, red, center(t, events))
 	})
 }
 
@@ -443,7 +442,7 @@ func TestDesktopSlowsDownNearItsLimit(t *testing.T) {
 		var everies []time.Duration
 		for i := 0; i < 600 && r.Err() == nil; i++ {
 			time.Sleep(time.Second)
-			if err := r.Output(g.image(i%4*64, 0, noise(64, 64, i)).sync().take()); err != nil {
+			if err := r.Output(g.image(i%4*64, 0, noise(64, 64, uint64(i))).sync().take()); err != nil {
 				break
 			}
 			if len(everies) == 0 || everies[len(everies)-1] != r.Every() {
@@ -553,7 +552,7 @@ func TestDesktopServerStopsWithoutClosing(t *testing.T) {
 		page, err := svc2.Pictures(e.ctx, r.ID(), 0, -1)
 		require.NoError(t, err)
 		assert.Empty(t, page.Gaps)
-		near(t, red, centre(t, page.Events))
+		near(t, red, center(t, page.Events))
 		r.Close("closed")
 	})
 }
@@ -587,7 +586,7 @@ func TestDeletingADesktopRecording(t *testing.T) {
 		assert.Zero(t, used)
 
 		// the blobs of an organization that is deleted
-		n, err := e.svc.DeleteOrganizationDesktops(context.Background(), tenant.ID(repotest.TenantB))
+		n, err := e.svc.DeleteOrganizationDesktops(context.Background(), repotest.TenantB)
 		require.NoError(t, err)
 		assert.Equal(t, files, n)
 	})

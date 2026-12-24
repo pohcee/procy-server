@@ -21,10 +21,10 @@ func newDesktop(id string, started time.Time) recordings.Recording {
 func part(seq int, stored int64) recordings.Part {
 	return recordings.Part{Seq: seq, AtMs: int64(seq) * 10000, EndMs: int64(seq)*10000 + 9000, Screen: seq%2 == 0,
 		Width: 1280, Height: 800, PlainBytes: int(stored) - recordings.BlobOverhead, StoredBytes: stored,
-		Tag: []byte{byte(seq), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}
+		Tag: []byte{byte(seq % 256), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}} //nolint:gosec // G115: below 256
 }
 
-func desktopRow(t *testing.T, s recordings.Store, ctx context.Context, id string) (recordings.DesktopRow, bool) {
+func desktopRow(ctx context.Context, t *testing.T, s recordings.Store, id string) (recordings.DesktopRow, bool) {
 	t.Helper()
 	rows, err := s.DesktopRows(ctx)
 	require.NoError(t, err)
@@ -104,10 +104,10 @@ func DesktopRecordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 100+recordings.ChunkOverhead, used, "counted apart from terminals")
 
-		row, ok := desktopRow(t, s, a, "d1")
+		row, ok := desktopRow(a, t, s, "d1")
 		require.True(t, ok)
 		assert.Equal(t, recordings.DesktopRow{ID: "d1", Blobs: 2}, row)
-		_, ok = desktopRow(t, s, a, "t1")
+		_, ok = desktopRow(a, t, s, "t1")
 		assert.False(t, ok, "terminals aren't desktop rows")
 
 		// a part that couldn't be written is taken back; only the last one
@@ -138,7 +138,7 @@ func DesktopRecordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		assert.EqualValues(t, 60000, got.DurationMs)
 		assert.Equal(t, []byte("seal"), got.DesktopSeal)
 		assert.Nil(t, got.Seal, "0.36 reads it as unsealed")
-		row, _ = desktopRow(t, s, a, "d1")
+		row, _ = desktopRow(a, t, s, "d1")
 		assert.True(t, row.Ended)
 
 		require.NoError(t, s.MarkMissing(a, "d1", 1))
@@ -158,14 +158,14 @@ func DesktopRecordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		require.NoError(t, err)
 		assert.Len(t, list, 1)
 		assert.Equal(t, 1, count)
-		row, ok = desktopRow(t, s, a, "d1")
+		row, ok = desktopRow(a, t, s, "d1")
 		require.True(t, ok, "the sweeper still sees it")
 		assert.True(t, row.Deleting)
 		assert.ErrorIs(t, s.CountBlob(a, "d1", part(2, 500), none), recordings.ErrEnded)
 
 		require.NoError(t, s.DeleteRow(a, "d1"))
 		require.NoError(t, s.DeleteRow(a, "d1"), "gone already")
-		_, ok = desktopRow(t, s, a, "d1")
+		_, ok = desktopRow(a, t, s, "d1")
 		assert.False(t, ok)
 		parts, err = s.Parts(a, "d1")
 		require.NoError(t, err)
@@ -281,7 +281,7 @@ func DesktopRecordings(t *testing.T, newRepo Factory[recordings.Store]) {
 		assert.ErrorIs(t, err, recordings.ErrNotFound)
 		_, err = s.Get(a, "old")
 		assert.ErrorIs(t, err, recordings.ErrNotFound, "marked for deletion")
-		row, ok := desktopRow(t, s, a, "old")
+		row, ok := desktopRow(a, t, s, "old")
 		require.True(t, ok, "its blobs go first, then the row")
 		assert.True(t, row.Deleting)
 		used, err := s.DesktopUsed(a)
