@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -233,7 +234,7 @@ func (r *relay) copy(dst, src net.Conn) {
 		_ = dst.Close()
 		_ = src.Close()
 		mu.Lock()
-		inflight = -1 << 40 // release the reader
+		inflight = math.MinInt32 // release the reader
 		cond.Broadcast()
 		mu.Unlock()
 		for range q {
@@ -508,6 +509,11 @@ func (p *testPerson) reattach(ctx context.Context, s *Stream, id string) error {
 	if p.offline.Load() {
 		return errors.New("offline")
 	}
+	return p.reattachNow(ctx, s, id)
+}
+
+// reattachNow attaches even when offline is set (the keeper's attempts are kept away).
+func (p *testPerson) reattachNow(ctx context.Context, s *Stream, id string) error {
 	raw, err := p.dial()
 	if err != nil {
 		return err

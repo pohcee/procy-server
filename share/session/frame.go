@@ -17,6 +17,7 @@ const (
 	frameAck   = 0x02 // uint64 offset read by the application (FIN counted), uint64 limit the sender may send to
 	frameFin   = 0x03 // uint64 offset: this direction ends here; the FIN takes one offset
 	frameAbort = 0x04 // none: the stream ends now by intent
+	frameEnd   = 0x05 // none, device → person only: the device ended the stream cleanly (it has everything)
 
 	maxPayload = 16384 - 3 // a DATA frame fits one TLS record
 	ackLen     = 1 + 8 + 8
@@ -29,18 +30,27 @@ const (
 
 type frame struct {
 	typ        byte
-	payload    []byte // DATA; valid until the next call of next
+	payload    []byte // DATA; valid until release
 	off, limit uint64 // ACK, FIN
+	pooled     *[]byte
 }
 
+// release gives a DATA frame's buffer back.
+func (f *frame) release() {
+	if f.pooled != nil {
+		chunkPool.Put(f.pooled)
+		f.pooled, f.payload = nil, nil
+	}
+}
+
+// frameReader reads frames; an idle one holds only a small read buffer (payloads use pooled chunks).
 type frameReader struct {
 	r   *bufio.Reader
-	buf []byte
 	hdr [16]byte
 }
 
 func newFrameReader(r io.Reader) *frameReader {
-	return &frameReader{r: bufio.NewReaderSize(r, 32<<10), buf: make([]byte, maxPayload)}
+	return &frameReader{r: bufio.NewReaderSize(r, 4<<10)}
 }
 
 // next reads one frame. A frame that breaks the protocol is an error wrapping ErrProtocol; any other error is the
@@ -59,10 +69,12 @@ func (fr *frameReader) next() (frame, error) {
 		if n == 0 || n > maxPayload {
 			return frame{}, fmt.Errorf("%w: DATA of %d bytes", ErrProtocol, n)
 		}
-		if _, err := io.ReadFull(fr.r, fr.buf[:n]); err != nil {
+		p := chunkPool.Get().(*[]byte)
+		if _, err := io.ReadFull(fr.r, (*p)[:n]); err != nil {
+			chunkPool.Put(p)
 			return frame{}, err
 		}
-		return frame{typ: t, payload: fr.buf[:n]}, nil
+		return frame{typ: t, payload: (*p)[:n], pooled: p}, nil
 	case frameAck:
 		if _, err := io.ReadFull(fr.r, fr.hdr[:16]); err != nil {
 			return frame{}, err
@@ -73,7 +85,7 @@ func (fr *frameReader) next() (frame, error) {
 			return frame{}, err
 		}
 		return frame{typ: t, off: binary.BigEndian.Uint64(fr.hdr[:8])}, nil
-	case frameAbort:
+	case frameAbort, frameEnd:
 		return frame{typ: t}, nil
 	}
 	return frame{}, fmt.Errorf("%w: frame type %#x", ErrProtocol, t)

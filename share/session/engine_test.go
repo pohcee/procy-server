@@ -66,7 +66,9 @@ func (p *handPeer) next(d time.Duration) (frame, error) {
 	defer func() { _ = p.c.SetReadDeadline(time.Time{}) }()
 	f, err := p.fr.next()
 	if f.payload != nil {
-		f.payload = append([]byte(nil), f.payload...)
+		b := append([]byte(nil), f.payload...)
+		f.release()
+		f.payload = b
 	}
 	return f, err
 }
@@ -103,7 +105,7 @@ func TestFrameReader(t *testing.T) {
 	for name, in := range map[string][]byte{
 		"empty DATA":   {frameData, 0, 0},
 		"long DATA":    {frameData, 0x3f, 0xfe},
-		"unknown type": {0x05},
+		"unknown type": {0x06},
 		"type 0":       {0x00},
 	} {
 		if _, err := newFrameReader(bytes.NewReader(in)).next(); !errors.Is(err, ErrProtocol) {
@@ -223,7 +225,8 @@ func TestBadAcks(t *testing.T) {
 			p.send(appendFin(nil, 0))
 			p.data(1)
 		},
-		"unknown frame": func(_ *Stream, p *handPeer) { p.send([]byte{9}) },
+		"unknown frame":     func(_ *Stream, p *handPeer) { p.send([]byte{9}) },
+		"END to the device": func(_ *Stream, p *handPeer) { p.send([]byte{frameEnd}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, p := attachedStream(t, false, nil, DefaultWindow, InitialWindow)
@@ -359,6 +362,49 @@ func TestHalfCloseEngine(t *testing.T) {
 	<-s.Done()
 	if s.Err() != nil {
 		t.Fatal(s.Err())
+	}
+	p.mustNext(frameEnd) // the device tells the person it ended
+}
+
+// TestEndFrame: the person's stream ends cleanly only on the device's END, and END before its side is done is a
+// protocol error.
+func TestEndFrame(t *testing.T) {
+	s, p := attachedStream(t, true, nil, DefaultWindow, InitialWindow)
+	p.mustNext(frameAck)
+	_ = s.CloseWrite()
+	p.mustNext(frameFin)
+	p.send(appendFin(nil, 0))
+	if _, err := s.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal(err)
+	}
+	p.send(appendAck(nil, 1, InitialWindow))
+	p.mustNext(frameAck)
+	_ = p.c.Close() // a cut: not the device's end
+	<-s.Detached()
+	select {
+	case <-s.Done():
+		t.Fatal("ended without the device's END")
+	default:
+	}
+
+	s2, p2 := attachedStream(t, true, nil, DefaultWindow, InitialWindow)
+	p2.mustNext(frameAck)
+	_ = s2.CloseWrite()
+	p2.mustNext(frameFin)
+	p2.send(appendFin(nil, 0))
+	_, _ = s2.Read(make([]byte, 1))
+	p2.send(appendAck(nil, 1, InitialWindow))
+	p2.send([]byte{frameEnd})
+	<-s2.Done()
+	if s2.Err() != nil {
+		t.Fatal(s2.Err())
+	}
+
+	s3, p3 := attachedStream(t, true, nil, DefaultWindow, InitialWindow)
+	p3.send([]byte{frameEnd})
+	<-s3.Done()
+	if !errors.Is(s3.Err(), ErrProtocol) {
+		t.Fatal(s3.Err())
 	}
 }
 
