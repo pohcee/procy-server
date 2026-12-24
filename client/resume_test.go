@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,7 @@ func (f *fakeHolder) drops() []session.Drop {
 func withFakeHolder(c *Client, f *fakeHolder) {
 	c.resume.kick = make(chan struct{}, 1)
 	c.resume.active = map[string]*session.Stream{}
+	c.resume.upstream = map[string]string{}
 	c.resume.streams = f
 	c.resume.t = shortTimings
 }
@@ -331,23 +333,34 @@ func TestAttachChannelChecks(t *testing.T) {
 	const target = "127.0.0.1:22"
 	person := personKey(t).Fingerprint()
 	other := personKey(t).Fingerprint()
+	drop := []session.Drop{{ConnectionID: "c1", Code: "not_allowed"}}
 	for name, tc := range map[string]struct {
-		data    []byte
-		allowed []string
-		reason  ssh.RejectionReason
-		message string
-		dropped []session.Drop
+		data     []byte
+		allowed  []string
+		upstream string // where the held stream is connected; "" unknown
+		reason   ssh.RejectionReason
+		message  string
+		dropped  []session.Drop
 	}{
-		"unknown":        {attachRequest(target, person, "c9"), nil, ssh.ConnectionFailed, resumeUnknown, nil},
-		"another key":    {attachRequest(target, other, "c1"), nil, ssh.ConnectionFailed, resumeUnknown, nil},
-		"another port":   {attachRequest("127.0.0.1:23", person, "c1"), nil, ssh.ConnectionFailed, resumeUnknown, nil},
-		"not allowed":    {attachRequest(target, person, "c1"), []string{"10.0.0.1"}, ssh.Prohibited, "", []session.Drop{{ConnectionID: "c1", Code: "not_allowed"}}},
-		"bad person key": {attachRequest(target, "SHA256:nope", "c1"), nil, ssh.ConnectionFailed, "no person key", nil},
+		"unknown":          {attachRequest(target, person, "c9"), nil, target, ssh.ConnectionFailed, resumeUnknown, nil},
+		"another key":      {attachRequest(target, other, "c1"), nil, target, ssh.ConnectionFailed, resumeUnknown, nil},
+		"another port":     {attachRequest("127.0.0.1:23", person, "c1"), nil, target, ssh.ConnectionFailed, resumeUnknown, nil},
+		"not allowed":      {attachRequest(target, person, "c1"), []string{"10.0.0.1"}, target, ssh.Prohibited, "", drop},
+		"port not allowed": {attachRequest(target, person, "c1"), []string{"127.0.0.1:23"}, target, ssh.Prohibited, "", drop},
+		"connected elsewhere": {attachRequest(target, person, "c1"), []string{"127.0.0.1"}, "10.0.0.5:22",
+			ssh.Prohibited, "", drop},
+		// a rule that can't be read isn't a clear "not allowed": the stream stays until its hold time
+		"rule unreadable":  {attachRequest(target, person, "c1"), []string{"x.y"}, target, ssh.Prohibited, "", nil},
+		"upstream unknown": {attachRequest(target, person, "c1"), []string{"127.0.0.1"}, "", ssh.ConnectionFailed, resumeUnknown, nil},
+		"bad person key":   {attachRequest(target, "SHA256:nope", "c1"), nil, target, ssh.ConnectionFailed, "no person key", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDeviceSSH(t, true, tc.allowed...)
 			f := &fakeHolder{streams: map[string][2]string{"c1": {person, target}}}
 			withFakeHolder(d.client, f)
+			if tc.upstream != "" {
+				d.client.noteUpstream("c1", tc.upstream)
+			}
 			_, _, err := d.openConnect(t, tc.data)
 			reason, message := rejectionMessage(t, err)
 			assert.Equal(t, tc.reason, reason)
@@ -356,6 +369,32 @@ func TestAttachChannelChecks(t *testing.T) {
 			}
 			assert.Equal(t, tc.dropped, f.drops())
 		})
+	}
+}
+
+// The check of an attachment makes no lookup: allowed or not is decided by the address the stream is connected to.
+func TestUpstreamAllowedNoLookup(t *testing.T) {
+	old := lookupIP
+	lookupIP = func(string) ([]net.IP, error) { t.Fatal("a lookup"); return nil, nil }
+	t.Cleanup(func() { lookupIP = old })
+	for _, tc := range []struct {
+		rules            []string
+		upstream, target string
+		allowed, err     bool
+	}{
+		{nil, "10.0.0.1:22", "db.example:22", true, false},
+		{[]string{"10.0.0.0/24"}, "10.0.0.1:22", "db.example:22", true, false},
+		{[]string{"10.0.0.0/24:22"}, "10.0.0.1:22", "db.example:22", true, false},
+		{[]string{"10.0.0.0/24:23"}, "10.0.0.1:22", "db.example:22", false, false},
+		{[]string{"10.0.1.0/24"}, "10.0.0.1:22", "db.example:22", false, false},
+		{[]string{"22"}, "127.0.0.1:22", "localhost:22", true, false},
+		{[]string{"22"}, "[::1]:22", "localhost:22", true, false},
+		{[]string{"22"}, "10.0.0.1:22", "db.example:22", false, false},
+		{[]string{"x.y"}, "10.0.0.1:22", "db.example:22", false, true},
+	} {
+		ok, err := upstreamAllowed(tc.rules, tc.upstream, tc.target)
+		assert.Equal(t, tc.allowed, ok, "%v %s", tc.rules, tc.upstream)
+		assert.Equal(t, tc.err, err != nil, "%v %s: %v", tc.rules, tc.upstream, err)
 	}
 }
 

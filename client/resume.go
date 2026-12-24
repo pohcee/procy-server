@@ -59,6 +59,9 @@ type resume struct {
 	gone     chan struct{}              // closed when conn ended
 	watching bool                       // a liveness watch runs for conn
 	active   map[string]*session.Stream // resumable streams by their first connection's id
+	// upstream is the address each resumable stream's target connection is connected to, by the stream's first
+	// connection's id; noted at the dial, before the person can attach again.
+	upstream map[string]string
 	closed   sync.Once
 }
 
@@ -67,6 +70,7 @@ type resume struct {
 func (c *Client) setupResume() {
 	c.resume.kick = make(chan struct{}, 1)
 	c.resume.active = map[string]*session.Stream{}
+	c.resume.upstream = map[string]string{}
 	c.resume.t = defaultResumeTimings
 	s, problems := c.configHolder.Connections.ResumeSettings()
 	for _, p := range problems {
@@ -162,6 +166,7 @@ func (c *Client) resumeStarted(id string, s *session.Stream) {
 // resumeEnded forgets a stream when it is done.
 func (c *Client) resumeEnded(id string, s *session.Stream) {
 	<-s.Done()
+	c.forgetUpstream(id)
 	c.resume.mu.Lock()
 	if c.resume.active[id] == s {
 		delete(c.resume.active, id)
@@ -363,4 +368,24 @@ func (c *Client) watchLiveness(conn livenessConn, lastRead func() time.Time, gon
 		case <-t.C:
 		}
 	}
+}
+
+// noteUpstream notes where the target connection of the stream id is connected.
+func (c *Client) noteUpstream(id, addr string) {
+	c.resume.mu.Lock()
+	defer c.resume.mu.Unlock()
+	c.resume.upstream[id] = addr
+}
+
+func (c *Client) forgetUpstream(id string) {
+	c.resume.mu.Lock()
+	defer c.resume.mu.Unlock()
+	delete(c.resume.upstream, id)
+}
+
+func (c *Client) upstreamOf(id string) (string, bool) {
+	c.resume.mu.Lock()
+	defer c.resume.mu.Unlock()
+	addr, ok := c.resume.upstream[id]
+	return addr, ok
 }

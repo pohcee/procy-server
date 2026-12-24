@@ -87,11 +87,22 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 	if req.Resume && c.resume.holder != nil && c.resumeServer() != nil {
 		// resumable only when the server routes attachments (it said so in its capabilities and in the channel)
 		opts.Holder, opts.ConnectionID, opts.Person = c.resume.holder, req.ConnectionID, req.Person
+		opts.Dial = func(ctx context.Context, _ string) (net.Conn, error) {
+			conn, err := dialFirst(ctx, addrs)
+			if err == nil {
+				// before the person gets the answer, so before any attachment can come
+				c.noteUpstream(req.ConnectionID, conn.RemoteAddr().String())
+			}
+			return conn, err
+		}
 	}
 	inner, up, err := session.Accept(ctx, raw, opts)
 	raw.setupDone.Store(true)
 	cancel()
 	resumable, _ := inner.(*session.Stream)
+	if resumable == nil && opts.Holder != nil {
+		c.forgetUpstream(req.ConnectionID)
+	}
 	res := session.Result{OK: err == nil, Resume: err == nil && resumable != nil}
 	if err != nil {
 		res.Code = resultCode(err)
@@ -143,10 +154,22 @@ func (c *Client) handleAttachChannel(ch ssh.NewChannel, req session.ChannelReque
 		_ = ch.Reject(ssh.ConnectionFailed, resumeUnknown)
 		return
 	}
-	if _, allowed, err := TunnelAllowedAddrs(c.configHolder.Client.TunnelAllowed, req.Target); !allowed {
-		c.Errorf(`Ending %s's connection %s to %q based on "tunnel_allowed" config: %v (%v)`, req.Person, req.ResumeOf,
-			req.Target, c.configHolder.Client.TunnelAllowed, err)
-		c.resume.streams.Drop(req.ResumeOf, "not_allowed")
+	// tunnel_allowed against the address the stream is connected to: no lookup, which may fail for a moment after a
+	// break of the network. Its rules name addresses and ports only, and change only with a restart.
+	upstream, known := c.upstreamOf(req.ResumeOf)
+	if !known {
+		c.Errorf("Rejecting %s's continuation of connection %s: its target's address isn't known", req.Person,
+			req.ResumeOf)
+		_ = ch.Reject(ssh.ConnectionFailed, resumeUnknown)
+		return
+	}
+	allowed, err := upstreamAllowed(c.configHolder.Client.TunnelAllowed, upstream, req.Target)
+	if !allowed {
+		c.Errorf(`Rejecting %s's continuation of connection %s to %q (%s) based on "tunnel_allowed" config: %v (%v)`,
+			req.Person, req.ResumeOf, req.Target, upstream, c.configHolder.Client.TunnelAllowed, err)
+		if err == nil { // clearly not allowed; else the stream stays until its hold time
+			c.resume.streams.Drop(req.ResumeOf, "not_allowed")
+		}
 		_ = ch.Reject(ssh.Prohibited, `not allowed with "tunnel_allowed" config`)
 		return
 	}

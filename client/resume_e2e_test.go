@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -255,7 +256,7 @@ func TestResumeE2EGracefulChannelEnd(t *testing.T) {
 	echo(t, s, []byte("hello"))
 
 	require.NoError(t, ch.CloseWrite())
-	require.NoError(t, ch.Close())
+	_ = ch.Close() // EOF when the device closed it first
 	waitDetached(t, s)
 	time.Sleep(200 * time.Millisecond)
 	assert.Equal(t, int32(0), target.closed.Load())
@@ -408,4 +409,81 @@ func TestResumeE2EDisplacesHalfDeadAttachment(t *testing.T) {
 	echo(t, s, bytes.Repeat([]byte("y"), 100000))
 	assert.Equal(t, int32(0), target.closed.Load())
 	assert.Equal(t, int32(1), target.opened.Load())
+}
+
+// After a break of the network DNS often fails for a moment: an attachment is checked against the address the stream
+// is connected to, with no lookup, and continues.
+func TestResumeE2EAttachWhileDNSFails(t *testing.T) {
+	target := newHoldTarget(t)
+	_, port, _ := net.SplitHostPort(target.addr)
+	name := net.JoinHostPort("target.test", port)
+	var dnsDown atomic.Bool
+	var lookups atomic.Int32
+	old := lookupIP
+	lookupIP = func(h string) ([]net.IP, error) {
+		lookups.Add(1)
+		if dnsDown.Load() || h != "target.test" {
+			return nil, &net.DNSError{Err: "server misbehaving", Name: h, IsTemporary: true}
+		}
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}
+	t.Cleanup(func() { lookupIP = old })
+
+	d := newResumeDevice(t, &clientconfig.Config{Client: clientconfig.ClientConfig{TunnelAllowed: []string{"127.0.0.1"}}}, 0)
+	conn, res := d.open(t, name, "c1", true)
+	require.True(t, res.Resume)
+	s := conn.(*session.Stream)
+	echo(t, s, []byte("x"))
+	d.server.Close()
+	waitDetached(t, s)
+
+	dnsDown.Store(true)
+	before := lookups.Load()
+	d.reconnect(t, true)
+	res, err := d.attach(t, s, name, "c2", "c1")
+	require.NoError(t, err, "result %+v", res)
+	assert.True(t, res.Resume)
+	echo(t, s, []byte("after"))
+	assert.Equal(t, before, lookups.Load(), "a lookup for the attachment")
+	assert.Equal(t, int32(0), target.closed.Load())
+}
+
+// A channel that ends right after the device's answer, before or while the person reads it: the stream stays
+// attachable, on both sides, and continues on the next attachment.
+func TestResumeE2EChannelEndsAfterAnswer(t *testing.T) {
+	target := newHoldTarget(t)
+	d := newResumeDevice(t, nil, 0)
+	conn, _ := d.open(t, target.addr, "c1", true)
+	s := conn.(*session.Stream)
+	echo(t, s, []byte("x"))
+	for i := range 20 {
+		req := channelRequest(target.addr, d.person.Fingerprint())
+		req.ConnectionID, req.ResumeOf = "a"+string(rune('a'+i)), "c1"
+		data, _ := json.Marshal(req)
+		ch, reqs, err := d.server.OpenChannel(session.ChannelType, data)
+		require.NoError(t, err)
+		go func() {
+			for r := range reqs {
+				if r.Type == session.ResultRequest {
+					_ = ch.Close() // the path breaks right after the answer
+				}
+				if r.WantReply {
+					_ = r.Reply(false, nil)
+				}
+			}
+		}()
+		err = s.Reattach(context.Background(), ch, d.dialOptions(target.addr))
+		var refused *session.Refused
+		require.False(t, errors.As(err, &refused), "refused: %v", err)
+		select {
+		case <-s.Done():
+			t.Fatalf("the stream ended: %v", s.Err())
+		default:
+		}
+		waitDetached(t, s)
+	}
+	res, err := d.attach(t, s, target.addr, "c9", "c1")
+	require.NoError(t, err, "result %+v", res)
+	echo(t, s, bytes.Repeat([]byte("z"), 50000))
+	assert.Equal(t, int32(0), target.closed.Load())
 }
