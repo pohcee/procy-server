@@ -16,7 +16,10 @@ import (
 // ends.
 type recordedBackend struct{ *fakeBackend }
 
-func (r recordedBackend) AuthorizeRecorded(ctx context.Context, id string, target Target) (time.Time, error) {
+func (r recordedBackend) AuthorizeRecorded(ctx context.Context, id, kind string, target Target) (time.Time, error) {
+	r.emu.Lock()
+	r.recordedKinds = append(r.recordedKinds, kind)
+	r.emu.Unlock()
 	return r.authorizeTarget(ctx, id, target)
 }
 
@@ -124,4 +127,96 @@ func TestRecordedOnlyIsForTerminals(t *testing.T) {
 		p.expectError(CodeAccessRequestRequired)
 		assert.Empty(t, s.backend.started)
 	})
+}
+
+// a desktop whose plan is of an approval of a recorded desktop; the organization doesn't record desktops
+func recordedDesktop(t *testing.T) (*desktopSetup, *fakeRecorder) {
+	s := newDesktops(t, Options{})
+	rec := newFakeRecorder()
+	s.backend.recorder = rec
+	s.backend.plan.RecordedOnly, s.backend.plan.AccessRequestID = true, "req-2"
+	s.backend.plan.CanSave, s.backend.plan.CanAcceptHostKey = false, false
+	return s, rec
+}
+
+func (s *desktopSetup) openRecorded() (*browser, map[string]any) {
+	s.t.Helper()
+	p := s.page(recordedBackend{s.backend})
+	p.send(desktopFrame())
+	ready := p.expect("ready")
+	p.expectOutput("4.size,1.0,4.1920,4.1080;")
+	return p, ready
+}
+
+// A desktop of an approval of a recorded desktop is recorded as required whatever the organization's mode, with the
+// approval in what is recorded, and checked as a recorded desktop.
+func TestRecordedOnlyDesktop(t *testing.T) {
+	s, rec := recordedDesktop(t)
+	p, ready := s.openRecorded()
+	assert.Equal(t, RecordRequired, ready["recording"])
+	assert.Equal(t, true, ready["recorded_only"])
+	assert.Equal(t, DesktopRecordedNotice, ready["notice"])
+	s.guacd.Send("rect", "0", "1", "2", "3", "4")
+	p.expectOutput("4.rect,1.0,1.1,1.2,1.3,1.4;")
+	output, _, _ := rec.got()
+	assert.Contains(t, string(output), "4.rect,1.0,1.1,1.2,1.3,1.4;", "recorded before it was shown")
+	require.Eventually(t, func() bool {
+		s.backend.mu.Lock()
+		defer s.backend.mu.Unlock()
+		return len(s.backend.started) == 1
+	}, 5*time.Second, time.Millisecond)
+	s.backend.mu.Lock()
+	started := s.backend.started[0]
+	s.backend.mu.Unlock()
+	assert.True(t, started.RecordedOnly)
+	assert.Equal(t, "req-2", started.AccessRequestID)
+	s.backend.emu.Lock()
+	assert.Contains(t, s.backend.recordedKinds, KindRDP, "checked as a recorded desktop")
+	s.backend.emu.Unlock()
+
+	// the websocket comes back: still recorded, still of the approval
+	p.drop()
+	p = s.page(recordedBackend{s.backend})
+	f := resumeFrame(ready, 0)
+	f["desktop"] = map[string]any{"width": 1000, "height": 700}
+	p.send(f)
+	again := p.expect("ready")
+	assert.Equal(t, RecordRequired, again["recording"])
+	assert.Equal(t, true, again["recorded_only"])
+	assert.Equal(t, 1, s.backend.recordCalls, "one recording")
+
+	// the recording fails halfway: the desktop ends, and what couldn't be recorded isn't shown
+	rec.mu.Lock()
+	rec.failAt = len(rec.output) + 5
+	rec.mu.Unlock()
+	s.guacd.Send("rect", "0", "9", "9", "9", "9")
+	p.expectExit(ReasonRecordingFailed)
+	assert.NotContains(t, string(p.allOutput()), "4.rect,1.0,1.9,1.9,1.9,1.9;")
+}
+
+// A recorded desktop whose recording can't start doesn't open, before anything of it is shown.
+func TestRecordedOnlyDesktopNeedsItsRecording(t *testing.T) {
+	s, _ := recordedDesktop(t)
+	s.backend.recordErr = &Error{CodeRecordingUnavailable, "The vault is locked."}
+	p := s.page(recordedBackend{s.backend})
+	p.send(desktopFrame())
+	p.expectError(CodeRecordingUnavailable)
+	assert.Empty(t, p.allOutput())
+	assert.Empty(t, s.backend.started)
+}
+
+// It ends with its approval (it expired, or was revoked); a backend that can't check it ends it at once.
+func TestRecordedOnlyDesktopEndsWithItsApproval(t *testing.T) {
+	s, _ := recordedDesktop(t)
+	ends := time.Now().Add(95 * time.Second)
+	s.backend.setEnds(ends)
+	p, _ := s.openRecorded()
+	p.expectExit(ReasonAccessEnded)
+	assert.WithinDuration(t, ends, time.Now(), time.Second)
+
+	s2, _ := recordedDesktop(t)
+	p = s2.page(s2.backend) // fakeBackend: no RecordedAuthorizer
+	p.send(desktopFrame())
+	p.expect("ready")
+	p.expectExit(ReasonAccessEnded)
 }

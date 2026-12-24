@@ -270,6 +270,8 @@ type Options struct {
 	Timezone      string // such as Europe/Berlin
 	Quality       string // "" is QualityBalanced
 	Sound         bool
+	// NoClipboard: nothing is copied or pasted, either way. guacd is told so, and what passes anyway is dropped.
+	NoClipboard bool
 
 	// Crashed is called, possibly more than once, if something for the desktop has panicked. It ends then. nil: that is
 	// only logged.
@@ -353,6 +355,8 @@ func parameters(l Login, o Options, host string, port int, secret string) map[st
 		"enable-audio-input":         "false",
 		"disable-download":           "true",
 		"disable-upload":             "true",
+		"disable-copy":               yes(o.NoClipboard),
+		"disable-paste":              yes(o.NoClipboard),
 		"wol-send-packet":            "false",
 	}
 }

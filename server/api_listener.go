@@ -270,6 +270,8 @@ type APIListener struct {
 	recordings *recordings.Service
 	// views remembers recent replays, so that one viewing is one audit entry
 	views *recentViews
+	// desktopStore keeps the pictures of desktop recordings; nil without remote desktops or a store
+	desktopStore *desktopStore
 	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
 	sshKeys *sshkeys.Service
 	pairing *pairing.Service
@@ -458,7 +460,9 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 		if o.Billing != nil {
 			ob, plans = o.Billing.Operator, o.Billing.Plans
 		}
-		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
+		egress, database, object := config.MeteringRates()
+		costs := operator.NewCosts(egress, database, object, config.Metering.FixedMonthlyCosts)
+		a.operatorAPI = operator.NewHandler(operator.Options{Service: o.Operator, Usage: o.Usage, Costs: costs, Billing: ob, Plans: plans, CurrentUser: a.getUserModelForAuth, Respond: a.responder(), Mounts: operatorMounts,
 			OIDCEnabled: a.oidcLogin != nil, Signup: o.Signup != nil, Notifier: notifierOf(o.Signup), PortUse: repos.PortUse,
 			WakeNotices: a.wakeOperatorAccess})
 	}
@@ -969,6 +973,8 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 	}
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
+	// the blobs of desktop recordings are found from their rows: they go first
+	o.Signup.SetBeforeDelete(al.deleteOrganizationDesktops)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil
 }
 

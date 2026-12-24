@@ -146,6 +146,8 @@ paths:
     $ref: paths/recordings_{recording_id}.yaml
   /recordings/{recording_id}/events:
     $ref: paths/recordings_{recording_id}_events.yaml
+  /recordings/{recording_id}/pictures:
+    $ref: paths/recordings_{recording_id}_pictures.yaml
   /recordings/{recording_id}/index:
     $ref: paths/recordings_{recording_id}_index.yaml
   /recordings/unrecorded:
@@ -378,6 +380,8 @@ paths:
     $ref: paths/access-requests_devices.yaml
   /access-requests/doors:
     $ref: paths/access-requests_doors.yaml
+  /access-requests/kinds:
+    $ref: paths/access-requests_kinds.yaml
   /access-requests/held:
     $ref: paths/access-requests_held.yaml
   /access-requests/held/{group_id}/{client_id}/release:

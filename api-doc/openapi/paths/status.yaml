@@ -176,6 +176,13 @@ get:
                         description: >-
                           Access requests may be for a recorded terminal only (`kind` `recorded_terminal`), and groups may
                           require it (`recorded_terminal_only`). Present only when true.
+                      recorded_desktop_access:
+                        type: boolean
+                        description: >-
+                          Access requests may also be for a recorded remote desktop (`recorded_desktop`) or both
+                          (`recorded_session`), groups may allow them (`recorded_kind`), `/access-requests/kinds` says
+                          which can be chosen now, and `/recordings/unrecorded` takes `kind=all` and its `end`
+                          `desktops=true`. Present only when true.
                       agent_access:
                         type: boolean
                         description: >-
@@ -194,6 +201,12 @@ get:
                         description: >-
                           The operator API is available to the requesting user (a platform operator on a Postgres
                           server). Present only when true.
+                      operator_change_emails:
+                        type: boolean
+                        description: >-
+                          The other platform operators, and one removed, are emailed when an operator is added,
+                          invited or removed, whichever way (a Postgres server with `[smtp]`). Present only with
+                          `operator`, and only when true.
                       organizations:
                         type: boolean
                         description: >-

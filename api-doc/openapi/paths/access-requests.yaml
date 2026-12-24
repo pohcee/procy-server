@@ -68,13 +68,17 @@ post:
                   example: 3389
             kind:
               type: string
-              enum: [device, recorded_terminal]
+              enum: [device, recorded_terminal, recorded_desktop, recorded_session]
               description: |-
                 What the approval allows. `device` (the default): the device, or with `service` that service. `recorded_terminal`:
                 only a terminal in the browser to the device (or with `service`, that SSH server), always recorded, without
-                files, commands, scripts, schedules, uploads, tunnels, `procy connect`, drives, desktops or vault values. A
-                group that requires recorded terminals makes the default `recorded_terminal` and refuses `device`. Refused
-                with 409 ERR_CODE_NODES_UPDATING while a server of the installation runs an earlier release.
+                files, commands, scripts, schedules, uploads, tunnels, `procy connect`, drives, desktops or vault values.
+                `recorded_desktop`: only the remote desktop on the website (or with `service`, that one), always recorded,
+                and nothing else (no VNC, tunnels or `procy rdp`). `recorded_session`: both. A group that requires recorded
+                sessions makes its kind the default and refuses a wider one (400). Refused with 409
+                ERR_CODE_NODES_UPDATING while a server of the installation runs an earlier release, and a kind with
+                desktops with 409 `desktop_recording_unavailable` while desktops can't be recorded
+                (`/access-requests/kinds`).
             reason:
               type: string
               maxLength: 500

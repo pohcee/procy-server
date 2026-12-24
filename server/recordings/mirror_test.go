@@ -273,3 +273,29 @@ func TestEndUnrecordedBeforeIsCached(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, reads+1, e.store.settingReads(), "required: read every time")
 }
+
+// Desktops that aren't recorded are ended apart from terminals, only where desktops are required to be recorded.
+func TestEndUnrecordedDesktops(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	e := newEnv(t, recordings.Options{Now: func() time.Time { return now }})
+	on, required := "on", "required"
+	_, _, err := e.svc.PutSettings(e.ctx, recordings.SettingChange{Mode: "required", RetentionDays: 30, DesktopMode: &on, By: "alice"})
+	require.NoError(t, err)
+	_, err = e.svc.EndUnrecordedDesktops(e.ctx)
+	assert.ErrorContains(t, err, "doesn't require remote desktops to be recorded")
+	before, err := e.svc.EndUnrecordedDesktopsBefore(e.ctx)
+	require.NoError(t, err)
+	assert.True(t, before.IsZero())
+
+	_, _, err = e.svc.PutSettings(e.ctx, recordings.SettingChange{Mode: "on", RetentionDays: 30, DesktopMode: &required, By: "alice"})
+	require.NoError(t, err)
+	_, err = e.svc.EndUnrecorded(e.ctx)
+	assert.Error(t, err, "terminals aren't required")
+	at, err := e.svc.EndUnrecordedDesktops(e.ctx)
+	require.NoError(t, err)
+	assert.True(t, at.Equal(now))
+	// a standalone server ends them at once and keeps no time (Postgres keeps it for the other servers)
+	terminals, err := e.svc.EndUnrecordedBefore(e.ctx)
+	require.NoError(t, err)
+	assert.True(t, terminals.IsZero(), "terminals aren't ended")
+}

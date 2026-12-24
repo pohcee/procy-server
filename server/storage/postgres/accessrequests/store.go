@@ -45,11 +45,12 @@ func wrap(err error) error {
 func (s *Store) Policies(ctx context.Context) (list []ar.Policy, err error) {
 	list = []ar.Policy{}
 	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		return tx.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only,
+		return tx.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only, recorded_kind,
 			updated_at, updated_by FROM access_request_policies ORDER BY group_id`)
 	})
 	for i := range list {
 		list[i].UpdatedAt = list[i].UpdatedAt.UTC()
+		list[i].RecordedKind = list[i].Recorded()
 	}
 	return list, wrap(err)
 }
@@ -59,26 +60,35 @@ func (s *Store) SetPolicy(ctx context.Context, p ar.Policy) (ar.Policy, error) {
 	if err := p.Validate(); err != nil {
 		return ar.Policy{}, err
 	}
+	p.RecordedKind = p.Recorded()
 	if p.KeepRecorded {
-		p.RecordedTerminalOnly = false // a new policy
+		p.RecordedTerminalOnly, p.RecordedKind = false, "" // a new policy
+	}
+	if p.KeepKind {
+		p.RecordedKind = "" // a new policy, or one turned on: recorded terminals
 	}
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		// KeepRecorded: a stored policy keeps its value, decided in the one statement
+		// KeepRecorded and KeepKind: a stored policy keeps its values, decided in the one statement (the trigger of
+		// migration 2460 clears the kind of a policy that isn't on)
 		return tx.QueryRowxContext(ctx, `INSERT INTO access_request_policies (tenant_id, group_id, approver_group,
-			max_minutes, recorded_terminal_only, updated_at, updated_by)
-			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $6, `+now+`, $5)
+			max_minutes, recorded_terminal_only, recorded_kind, updated_at, updated_by)
+			VALUES (current_setting('rport.tenant_id'), $2, $3, $4, $6, $9, `+now+`, $5)
 			ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
 			max_minutes = excluded.max_minutes,
 			recorded_terminal_only = CASE WHEN $7 THEN access_request_policies.recorded_terminal_only
 			                              ELSE excluded.recorded_terminal_only END,
+			recorded_kind = CASE WHEN $7 OR $8 AND excluded.recorded_terminal_only AND access_request_policies.recorded_terminal_only
+			                     THEN access_request_policies.recorded_kind ELSE excluded.recorded_kind END,
 			updated_at = excluded.updated_at, updated_by = excluded.updated_by
-			RETURNING updated_at, recorded_terminal_only`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes, p.UpdatedBy,
-			p.RecordedTerminalOnly, p.KeepRecorded).Scan(&p.UpdatedAt, &p.RecordedTerminalOnly)
+			RETURNING updated_at, recorded_terminal_only, recorded_kind`, s.ms(), p.GroupID, p.ApproverGroup, p.MaxMinutes,
+			p.UpdatedBy, p.RecordedTerminalOnly, p.KeepRecorded, p.KeepKind, p.RecordedKind).
+			Scan(&p.UpdatedAt, &p.RecordedTerminalOnly, &p.RecordedKind)
 	})
 	if err != nil {
 		return ar.Policy{}, wrap(err)
 	}
-	p.KeepRecorded = false
+	p.KeepRecorded, p.KeepKind = false, false
+	p.RecordedKind = p.Recorded()
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	return p, nil
 }
@@ -116,7 +126,7 @@ func gatingSQL(all bool) string {
 	if all {
 		p = "true"
 	}
-	return `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.updated_at, p.updated_by, h.client_id
+	return `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.recorded_kind, p.updated_at, p.updated_by, h.client_id
 		FROM access_request_policies p
 		LEFT JOIN public.rport_access_held(current_setting('rport.tenant_id'), ` + p + `, $1) h ON h.group_id = p.group_id
 		ORDER BY p.group_id, h.client_id`
@@ -140,6 +150,7 @@ func gating(ctx context.Context, tx *sqlx.Tx, clientIDs []string) (ar.Gating, er
 		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
 			p := r.Policy
 			p.UpdatedAt = p.UpdatedAt.UTC()
+			p.RecordedKind = p.Recorded()
 			g.Policies = append(g.Policies, p)
 		}
 		if r.ClientID.Valid {
@@ -349,6 +360,12 @@ func (s *Store) List(ctx context.Context, f ar.Filter) ([]ar.Request, error) {
 	if f.ClientID != "" {
 		where = append(where, "client_id = "+arg(f.ClientID))
 	}
+	if len(f.ClientIDs) > 0 {
+		where = append(where, "client_id = ANY("+arg(f.ClientIDs)+"::text[])")
+	}
+	if f.Kind != "" {
+		where = append(where, "kind = "+arg(f.Kind))
+	}
 	if len(f.States) > 0 {
 		where = append(where, "state = ANY("+arg(f.States)+"::text[])")
 	}
@@ -407,10 +424,14 @@ func (s *Store) Approve(ctx context.Context, id, by string, minutes int, comment
 		case cur.Kind == kind:
 			cond += ` AND kind = $7`
 			args = append(args, kind)
-		case cur.Kind == ar.KindDevice && kind == ar.KindRecordedTerminal:
+		case cur.Kind == ar.KindDevice && ar.IsRecordedKind(kind):
 			set += `, ` + ar.NarrowSQL("$7")
 			cond += ` AND kind = 'device'`
 			args = append(args, kind)
+		case ar.IsRecordedKind(cur.Kind) && ar.Narrower(cur.Kind, kind): // a part of recorded sessions
+			set += `, kind = $7`
+			cond += ` AND kind = $8`
+			args = append(args, kind, cur.Kind)
 		default:
 			return nil, ar.ErrWider
 		}
@@ -461,16 +482,19 @@ func (s *Store) Running(ctx context.Context, username, clientID string) ([]ar.Gr
 
 // NarrowToRecorded implements ar.Store. One update: a node that approves a request meanwhile either comes first
 // (and its approval is narrowed) or after (and it approves the narrowed request).
-func (s *Store) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]ar.Request, error) {
+func (s *Store) NarrowToRecorded(ctx context.Context, kind string, clientIDs []string) ([]ar.Request, error) {
 	if len(clientIDs) == 0 {
 		return []ar.Request{}, nil
+	}
+	if !ar.IsRecordedKind(kind) {
+		return nil, fmt.Errorf("access requests: narrowing to %q", kind)
 	}
 	rows := []ar.RequestRow{}
 	err := postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
 		return tx.SelectContext(ctx, &rows, `UPDATE access_requests SET `+ar.NarrowSQL("$3")+`
 			WHERE kind = 'device' AND client_id = ANY($2::text[])
 			AND (state = 'pending' OR (state = 'approved' AND ended_at IS NULL AND ends_at > `+now+`))
-			RETURNING `+ar.RequestColumns, s.ms(), clientIDs, ar.KindRecordedTerminal)
+			RETURNING `+ar.RequestColumns, s.ms(), clientIDs, kind)
 	})
 	if err != nil {
 		return nil, wrap(err)

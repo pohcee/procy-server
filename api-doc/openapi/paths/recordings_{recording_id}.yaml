@@ -21,11 +21,19 @@ delete:
   tags:
     - Recordings
   summary: Delete a recording that has ended (administrators). In the audit log.
+  description: >-
+    The recording's key is deleted with it, so nothing of it can be read any more. A desktop recording's parts are
+    deleted from its store first; if that can't be finished now, the recording is no longer listed and the server
+    finishes within a few hours (202).
   operationId: RecordingDelete
   parameters:
     - {name: recording_id, in: path, required: true, schema: {type: string}}
   responses:
     '204':
       description: Deleted, with its key, so nothing of it can be read any more
+    '202':
+      description: A desktop recording whose parts couldn't all be deleted now; it is gone from the list, the server finishes later
+    '404':
+      description: Not found
     '409':
       description: The session is still being recorded

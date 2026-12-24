@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/vault"
@@ -451,4 +452,44 @@ func TestFailures(t *testing.T) {
 			synctest.Wait()
 		})
 	})
+}
+
+type usageWriter struct {
+	mu   sync.Mutex
+	recs []metering.Record
+}
+
+func (w *usageWriter) WriteUsage(_ context.Context, recs []metering.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.recs = append(w.recs, recs...)
+	return nil
+}
+
+// The time recorded counts until the recording stops, by kind: a desktop's apart from a terminal's.
+func TestTimeRecordedIsMetered(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	pass := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	w := &usageWriter{}
+	meter := metering.New(metering.Options{Node: "n", Writer: w, Now: clock})
+	e := newEnv(t, recordings.Options{Meter: meter})
+	terminal := e.start(false)
+	desktop, err := e.svc.Start(e.ctx, recordings.Start{SessionID: "s2", ClientID: "c1", Username: "alice",
+		Kind: metering.RecordingKindDesktop})
+	require.NoError(t, err)
+	pass(40 * time.Second)
+	terminal.Close("exited")
+	pass(20 * time.Second)
+	desktop.Close("exited")
+	pass(time.Hour)
+	require.NoError(t, meter.Close())
+	got := map[string]int64{}
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			got[string(r.Tenant)+"/"+string(d.Metric)] += d.Value
+		}
+	}
+	assert.Equal(t, map[string]int64{"a/recording_terminal_seconds": 40, "a/recording_desktop_seconds": 60}, got)
 }

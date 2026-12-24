@@ -21,6 +21,10 @@ func TestStore(t *testing.T) {
 	repotest.Recordings(t, func(t *testing.T) rec.Store { return New(pgtest.New(t, repotest.TenantA, repotest.TenantB).App) })
 }
 
+func TestDesktopStore(t *testing.T) {
+	repotest.DesktopRecordings(t, func(t *testing.T) rec.Store { return New(pgtest.New(t, repotest.TenantA, repotest.TenantB).App) })
+}
+
 // Row-level security keeps one organization out of another's rows, whatever the query says.
 func TestRowLevelSecurity(t *testing.T) {
 	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
@@ -101,4 +105,20 @@ func TestReconcileCorrectsTheCounter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, before)
 	assert.Zero(t, after, "another organization")
+}
+
+// The time before which desktops that aren't recorded end is kept for the other servers, apart from terminals'.
+func TestEndUnrecordedDesktopsBeforeIsKept(t *testing.T) {
+	s := New(pgtest.New(t, repotest.TenantA, repotest.TenantB).App)
+	a := repotest.Ctx(repotest.TenantA)
+	at := time.Date(2026, 12, 10, 1, 2, 3, 0, time.UTC)
+	require.NoError(t, s.PutSetting(a, rec.Setting{Mode: rec.On, RetentionDays: 3, UpdatedAt: at, DesktopMode: rec.Required,
+		EndUnrecordedDesktopsBefore: at}))
+	st, _, err := s.Setting(a)
+	require.NoError(t, err)
+	assert.True(t, st.EndUnrecordedDesktopsBefore.Equal(at))
+	assert.True(t, st.EndUnrecordedBefore.IsZero())
+	st, _, err = s.Setting(repotest.Ctx(repotest.TenantB))
+	require.NoError(t, err)
+	assert.True(t, st.EndUnrecordedDesktopsBefore.IsZero(), "another organization")
 }

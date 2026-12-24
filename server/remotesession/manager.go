@@ -17,6 +17,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/contain"
 	"github.com/pohcee/procy-server/server/drives"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -102,16 +103,16 @@ type Plan struct {
 	// with it before anything is sent.
 	NoNewHostKey string
 	RequireNLA   bool // of a sign-in that the person types
-	// Record is RecordOn or RecordRequired for a terminal that is to be recorded; "" for none.
+	// Record is RecordOn or RecordRequired for a terminal or desktop that is to be recorded; "" for none.
 	Record string
-	// RecordedOnly: the person may use this terminal only because of an approval of a recorded terminal
-	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, and is checked
-	// with RecordedAuthorizer. Only for terminals (KindSSH).
+	// RecordedOnly: the person may use this terminal or desktop only because of an approval of recorded sessions
+	// (AccessRequestID): it is recorded as required whatever Record says, has no files, adds no key, trusts no new host
+	// key or certificate, and is checked with RecordedAuthorizer. Only for terminals (KindSSH) and desktops (KindRDP).
 	RecordedOnly    bool
 	AccessRequestID string
 }
 
-// How a terminal is recorded (Plan.Record).
+// How a terminal or desktop is recorded (Plan.Record).
 const (
 	// RecordOn records when possible: without a recording, the session goes on and the person is told.
 	RecordOn = "on"
@@ -130,6 +131,19 @@ type Recorder interface {
 	// Close stores what is left; reason is why the session ended. It returns within a few seconds.
 	Close(reason string)
 }
+
+// DesktopRecorder is the Recorder of a desktop (Backend.Record of a KindRDP session). Resize is not used: the size of
+// the screen is in the output.
+type DesktopRecorder interface {
+	Recorder
+	// Reset starts a new screen within the same recording: the desktop connected again, and starts empty.
+	Reset() error
+	// MovePointer records where the person moved the pointer, which guacd doesn't send back. It never waits.
+	MovePointer(x, y int)
+}
+
+// DesktopRecordedNotice tells the person in a recorded desktop, also on pages that only show the notice.
+const DesktopRecordedNotice = "This remote desktop is recorded."
 
 // HostKey is what a machine proves its identity with: the host key of an SSH server, or the certificate
 // of an RDP server.
@@ -203,8 +217,9 @@ type Backend interface {
 	// Authorize is polled, and asked before a session is resumed. An error ends the session, except
 	// for ErrCheckFailed.
 	Authorize(ctx context.Context, clientID string) error
-	// Record starts the recording of a terminal whose plan asks for one, before its shell starts. An *Error is shown to
-	// the person; for RecordRequired any error stops the session.
+	// Record starts the recording of a terminal whose plan asks for one, before its shell starts, or of a desktop
+	// (s.Kind KindRDP, cols and rows its size in pixels, a DesktopRecorder), before its first picture is shown. An
+	// *Error is shown to the person; for RecordRequired any error stops the session.
 	Record(ctx context.Context, s Info, cols, rows int, required bool) (Recorder, error)
 	// Started and Ended are called once each, in this order, and only for sessions with a shell. Ended
 	// is called on the Backend of the last websocket. A session that nobody resumed ends with
@@ -222,16 +237,23 @@ type TargetAuthorizer interface {
 	AuthorizeTarget(ctx context.Context, clientID string, t Target) (time.Time, error)
 }
 
-// RecordedAuthorizer authorizes a session that runs only because of an approval of a recorded terminal
-// (Info.RecordedOnly), and says when that access ends. Such a session is never asked about with Authorize or
-// AuthorizeTarget: a Backend without this method ends it.
+// RecordedAuthorizer authorizes a session of kind (KindSSH or KindRDP) that runs only because of an approval of
+// recorded sessions (Info.RecordedOnly), and says when that access ends. Such a session is never asked about with
+// Authorize or AuthorizeTarget: a Backend without this method ends it.
 type RecordedAuthorizer interface {
-	AuthorizeRecorded(ctx context.Context, clientID string, t Target) (time.Time, error)
+	AuthorizeRecorded(ctx context.Context, clientID, kind string, t Target) (time.Time, error)
 }
 
-// errRecordedOnly refuses what a terminal that runs only because of an approval of a recorded terminal can't do.
-func errRecordedOnly(what string) *Error {
-	return &Error{Code: CodeAccessRequestRequired, Message: "Your approval is for a recorded terminal only: " + what}
+// errRecordedOnly refuses what a session of kind that runs only because of an approval of recorded sessions can't do.
+func errRecordedOnly(kind, what string) *Error {
+	of := "a recorded terminal"
+	switch kind {
+	case KindRDP:
+		of = "a recorded remote desktop"
+	case "":
+		of = "a recorded terminal or remote desktop"
+	}
+	return &Error{Code: CodeAccessRequestRequired, Message: "Your approval is for " + of + " only: " + what}
 }
 
 // Options of a Manager. A value that is zero or less means the default.
@@ -254,6 +276,9 @@ type Options struct {
 	MaxDrivesPerUser int
 	// MaxDrivesPerTenant is how many one organization may have; 0: all.
 	MaxDrivesPerTenant int
+
+	// Meter counts how long desktops are open (usage metering); nil: off.
+	Meter *metering.Meter
 }
 
 // Manager holds all sessions of this process.
@@ -424,10 +449,15 @@ func (f *flow) start() {
 		return
 	}
 
+	var open *metering.Span
+	if s.desktop != nil {
+		open = m.o.Meter.Desktop(owner.Tenant)
+	}
 	m.work.Add(1)
 	defer s.run(s.size, func() {
 		defer m.work.Done()
 		defer leave()
+		open.End()
 		m.log.Infof("session %s: ended: %s", s.info.SessionID, s.reason)
 	})
 	m.log.Infof("session %s: %q signed in to %s of client %q as %q", s.info.SessionID, owner.Username,

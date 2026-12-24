@@ -1106,6 +1106,16 @@ func (s *ClientServiceProvider) tunnelBytes(client *clientdata.Client) *metering
 	return s.meter.Tunnel(tid, client.GetID())
 }
 
+// streamBytes is tunnelBytes for a stream that ends at this server (OpenStream, OpenSession): what it carries toward the
+// user goes on through the API, where it is counted again (metering.StreamBytesToUser).
+func (s *ClientServiceProvider) streamBytes(client *clientdata.Client) *metering.TunnelBytes {
+	if s.meter == nil {
+		return nil
+	}
+	tid, _ := tenant.FromContext(client.GetContext())
+	return s.meter.Stream(tid, client.GetID())
+}
+
 // OpenStream connects to req's target through client (clienttunnel.OpenStream), counted and limited as the client's
 // tunnels, and recorded as a proxied connection without a tunnel.
 func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientdata.Client, req clienttunnel.StreamRequest) (io.ReadWriteCloser, error) {
@@ -1117,7 +1127,7 @@ func (s *ClientServiceProvider) OpenStream(ctx context.Context, client *clientda
 		return nil, clienttunnel.ErrDeviceGone
 	}
 	return clienttunnel.OpenStream(ctx, conn, req, clienttunnel.StreamOptions{
-		Bytes:    s.tunnelBytes(client),
+		Bytes:    s.streamBytes(client),
 		Rate:     s.tunnelRate(client),
 		Activity: s.streamActivity(client, req),
 	})
@@ -1147,7 +1157,7 @@ func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientd
 	}
 	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
 	return clienttunnel.OpenSession(ctx, conn, clienttunnel.DeviceConnect{Version: version, DeviceKey: key}, req, clienttunnel.StreamOptions{
-		Bytes:    s.tunnelBytes(client),
+		Bytes:    s.streamBytes(client),
 		Rate:     s.tunnelRate(client),
 		Activity: s.tunnelActivity(client, "", remote, ""),
 	})

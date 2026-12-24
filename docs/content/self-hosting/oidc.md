@@ -395,4 +395,11 @@ rportd org add-admin _system ops@example.com -c /etc/rport/rportd.conf
 rportd org remove-admin _system ops@example.com -c /etc/rport/rportd.conf
 ```
 
+Operators can also add and remove operators on the **Operators** page of the website, with a Google or a Microsoft
+account alike. However it is done, the other operators (and one removed) are emailed about it, naming who did it and
+how to undo it; a change from the command line is emailed to every operator. Renaming an operator's login is emailed
+too, to both addresses: the rename unlinks their Google or Microsoft account, and whoever has the new address links
+theirs at the first sign-in. See [the operators are told of new
+operators](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
+
 See [organizations](/docs/self-hosting/multi-tenancy/) for everything else operators do.

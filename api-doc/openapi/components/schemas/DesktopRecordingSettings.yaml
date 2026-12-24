@@ -1,0 +1,45 @@
+type: object
+description: >-
+  The recording of remote desktops opened on the website, a setting of its own beside the one for terminals, with the
+  same retention. Missing on servers that can't record desktops (before 0.38.0): the UI then offers nothing for
+  desktops.
+properties:
+  mode:
+    type: string
+    enum: ['off', 'on', required]
+    description: >-
+      `on`: record when possible; a desktop that can't be recorded opens anyway, and the person is told. `required`: a
+      desktop that can't be recorded doesn't open, and one whose recording fails ends. Every organization starts with
+      `off`, also one whose terminals are `required`.
+  can_turn_on:
+    type: boolean
+    description: Whether `on` or `required` may be chosen now. Turning recording off, or keeping a mode, is always allowed.
+  unavailable:
+    type: string
+    enum: [no_desktops, disabled, no_store, store_checking, store_failed, store_not_shared, nodes_updating]
+    description: >-
+      Why `can_turn_on` is false. `no_desktops`: this server opens no remote desktops. `disabled`: recording is
+      turned off on this server. `no_store`: the server has no place to keep desktop recordings
+      (`[recordings] desktop_store`). `store_checking`: the server is still checking that place (try again in a
+      minute). `store_failed`: it can't write there. `store_not_shared`: another server of the cluster doesn't use
+      the same place. `nodes_updating`: a server of an earlier release still runs.
+  unavailable_message:
+    type: string
+    description: The same as a sentence for an administrator; empty when `can_turn_on`.
+  server_records:
+    type: boolean
+    description: >-
+      Whether this server can record desktops now (its store works). False while it can't: desktops of an
+      organization with `required` don't open then, those with `on` open unrecorded.
+  pictures_per_second:
+    type: number
+    description: >-
+      How often the screen is recorded at most (`[recordings] desktop_rate`, 1 or 2). It slows down to one picture
+      every 2 seconds after half of a session's limit, and every 5 seconds after 80%.
+  max_session_bytes:
+    type: integer
+  max_organization_bytes:
+    type: integer
+  used_bytes:
+    type: integer
+    description: Stored bytes of the organization's desktop recordings, with 256 bytes per part. Counted apart from terminals.

@@ -1,6 +1,7 @@
 package accessrequests
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,9 +85,10 @@ func (s *Manager) AskForAgent(ctx context.Context, requester, remoteIP string, a
 		return nil, err
 	}
 	req := requiring(policies, client, groups)
-	if RecordedOnly(req) {
-		// an agent can't open a terminal in the browser, and an approval of one gives it nothing (agentWays)
-		return nil, badRequest("This device's approvals are for a recorded terminal in the browser only, which an AI agent can't use.")
+	if kind, restricted := RequiredKind(req); restricted {
+		// an agent opens no terminal in the browser nor desktop on the website, and an approval of one gives it nothing
+		return nil, badRequest(fmt.Sprintf("This device's approvals are for %s only, which an AI agent can't use.",
+			recordedWhat(cmp.Or(kind, KindRecordedSession))))
 	}
 	limit := DefaultMaxMinutes
 	if len(req) > 0 {

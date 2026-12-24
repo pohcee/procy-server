@@ -37,6 +37,9 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
+// systemTenant is the platform operators' tenant (operator.SystemTenant).
+const systemTenant tenant.ID = "_system"
+
 // Options configure one import.
 type Options struct {
 	// From is the standalone data dir. Empty: the data_dir of FromConfig.
@@ -172,6 +175,11 @@ func (im *importer) count(name string) *EntityCount {
 // prepare checks the target tenant and the source, and reads everything that must be read before writing: the
 // config's auth sources and the vault.
 func (im *importer) prepare(ctx context.Context, db *sqlx.DB) error {
+	// the operators' tenant: imported users with passwords would become operators that nobody was told of
+	if im.tid == systemTenant {
+		return fmt.Errorf("tenant %s is the platform operators' and can't receive an import: "+
+			"add operators with rportd org add-admin %s", im.tid, im.tid)
+	}
 	var status string
 	err := db.GetContext(ctx, &status, "SELECT status FROM tenants WHERE id = $1", string(im.tid))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -9,6 +9,8 @@ import (
 type Filter struct {
 	RequestedBy string
 	ClientID    string
+	ClientIDs   []string // any of these devices
+	Kind        string
 	States      []string
 	// Running: only approvals that run now (by the store's clock).
 	Running bool
@@ -33,8 +35,9 @@ type Store interface {
 	List(ctx context.Context, f Filter) ([]Request, error)
 
 	// Approve approves a pending request that hasn't waited longer than pendingFor, from now for minutes. kind "" keeps
-	// the kind asked for; KindRecordedTerminal narrows a device request to it (its service is kept). ErrConflict when
-	// it isn't pending (any more); ErrWider for a kind that isn't narrower than the one asked for.
+	// the kind asked for; a recorded kind narrows a device request to it (its service is kept), KindRecordedTerminal or
+	// KindRecordedDesktop one of KindRecordedSession. ErrConflict when it isn't pending (any more); ErrWider for a kind
+	// that isn't narrower than the one asked for.
 	Approve(ctx context.Context, id, by string, minutes int, comment string, pendingFor time.Duration, kind string) (*Request, error)
 	// Deny denies a pending request. ErrConflict when it isn't pending.
 	Deny(ctx context.Context, id, by, comment string) (*Request, error)
@@ -49,9 +52,9 @@ type Store interface {
 	// MarkUsed records the first use of a request, and reports whether this was it.
 	MarkUsed(ctx context.Context, id string) (bool, error)
 	// NarrowToRecorded rewrites the device requests (of the device or one service) of clientIDs that wait or run to
-	// KindRecordedTerminal, with NarrowSQL, and returns them as they are now. Nodes of release 1 then read them as
-	// nothing, and turning the policy off doesn't widen them again.
-	NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error)
+	// kind, a recorded kind, with NarrowSQL, and returns them as they are now. Nodes of release 1 then read them as
+	// nothing (release 2 the new kinds too), and turning the policy off doesn't widen them again.
+	NarrowToRecorded(ctx context.Context, kind string, clientIDs []string) ([]Request, error)
 
 	// Gating returns the policies, and the groups with a policy each of clientIDs is held in (Gating.Held; nil
 	// clientIDs: every client), in one read. A client is held in a group by its own membership (not released), or,

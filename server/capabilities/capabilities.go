@@ -43,6 +43,9 @@ type Capabilities struct {
 	// /operator/organizations/_system/members, GET /operator/invitations?organization=_system with resend and
 	// revoke, and DELETE /operator/organizations/_system/admins/{username}. Reported only with Operator.
 	OperatorMembers bool `json:"operator_members,omitempty"`
+	// OperatorChangeEmails: the other platform operators (and one removed) are emailed when an operator is added,
+	// invited or removed, whichever way (this server has [smtp]). Reported only with Operator, and only when true.
+	OperatorChangeEmails bool `json:"operator_change_emails,omitempty"`
 	// Organizations: a login may belong to several organizations (Postgres): /api/v1/me/organizations,
 	// /api/v1/me/organization (switch) and /api/v1/me/invitations exist, and administrators invite members with
 	// POST /api/v1/organization/members.
@@ -87,6 +90,11 @@ type Capabilities struct {
 	// RecordedTerminalAccess: access requests have kinds, and an approval may be for a recorded terminal in the browser
 	// only (kind recorded_terminal, policies' recorded_terminal_only). Reported only when true.
 	RecordedTerminalAccess bool `json:"recorded_terminal_access,omitempty"`
+	// RecordedDesktopAccess: access requests and client groups' policies may be of a recorded remote desktop on the
+	// website (kind recorded_desktop) or of both (recorded_session), policies have recorded_kind, GET
+	// /access-requests/kinds says which kinds can be chosen now, and GET /recordings/unrecorded and POST
+	// /recordings/unrecorded/end take desktops (kind=all, desktops=true). Reported only when true.
+	RecordedDesktopAccess bool `json:"recorded_desktop_access,omitempty"`
 	// AgentAccess: AI agents can be given tools (/api/v1/agent-access, the MCP endpoint /api/v1/mcp). Reported only
 	// when true.
 	AgentAccess bool `json:"agent_access,omitempty"`

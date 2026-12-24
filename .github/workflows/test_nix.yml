@@ -21,6 +21,10 @@ jobs:
       - name: Test
         run: go test -race -timeout 30m -v ./...
 
+      # they measure time and memory, and skip themselves under -race
+      - name: Measure recording remote desktops
+        run: go test -count=1 -v -run 'DoesntHoldUpAnother|PricedByItsCost|HoldsBack|Measured' ./server/remotedesktop/canvas
+
       - name: Test our copy of go-smb2
         working-directory: third_party/go-smb2
         run: go test -race ./...

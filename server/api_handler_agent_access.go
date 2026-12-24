@@ -47,6 +47,7 @@ func (al *APIListener) initAgentAccess(repos *Repositories) {
 		Audit:       agentAccessAudit{al: al},
 		LibraryVars: al.libraryServeVars,
 		Log:         al.Fork("agent-access"),
+		Meter:       al.meter,
 	}
 	// interfaces only when set: a nil pointer in an interface isn't nil
 	if al.jobProvider != nil {

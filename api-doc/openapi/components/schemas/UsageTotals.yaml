@@ -64,3 +64,41 @@ properties:
     type: integer
     format: int64
     description: Monitoring measurements stored (counted once a day)
+  stream_bytes_to_user:
+    type: integer
+    format: int64
+    description: >-
+      The part of tunnel_bytes_to_user that ended at the server (a terminal, desktop or drive on the website, procy
+      connect, an agent's HTTP tool). It reaches the person as api_bytes_out.
+  egress_bytes:
+    type: integer
+    format: int64
+    description: >-
+      What the server sent out: transfer_bytes plus api_bytes_out minus stream_bytes_to_user, so that each byte counts
+      once
+  desktop_seconds:
+    type: integer
+    format: int64
+    description: Time remote desktops were open on the website, recorded or not
+  recording_terminal_seconds:
+    type: integer
+    format: int64
+    description: Time terminals were recorded
+  recording_desktop_seconds:
+    type: integer
+    format: int64
+    description: Time remote desktops were recorded
+  agent_calls:
+    type: integer
+    format: int64
+    description: Tool calls of AI agents that ran
+  recording_terminal_byte_months:
+    type: integer
+    format: int64
+    description: >-
+      Terminal recordings stored, in byte-months: each day's highest value divided by the days of its month, added
+      up. 1073741824 is one GiB kept for a whole month.
+  recording_desktop_byte_months:
+    type: integer
+    format: int64
+    description: Desktop recordings stored, in byte-months (as recording_terminal_byte_months)

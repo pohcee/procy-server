@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotedesktop/rdtest"
 	"github.com/pohcee/procy-server/share/logger"
@@ -827,4 +830,134 @@ func TestDesktopAsksAfterThreeSavedRefusals(t *testing.T) {
 	assert.Equal(t, AskRefused, p.expect("auth_required")["reason"])
 	p.send(map[string]any{"type": "auth", "username": "bob", "password": "Right-1"})
 	p.expect("ready")
+}
+
+type meterWriter struct {
+	mu   sync.Mutex
+	recs []metering.Record
+}
+
+func (w *meterWriter) WriteUsage(_ context.Context, recs []metering.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.recs = append(w.recs, recs...)
+	return nil
+}
+
+// The time a desktop is open counts for its organization, recorded or not.
+func TestDesktopTimeIsMetered(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	w := &meterWriter{}
+	meter := metering.New(metering.Options{Node: "n", Writer: w, Now: clock})
+	s := newDesktops(t, Options{Meter: meter})
+	p, _ := s.open()
+	mu.Lock()
+	now = now.Add(90 * time.Second)
+	mu.Unlock()
+	p.send(map[string]any{"type": "disconnect"})
+	p.expectExit(ReasonDisconnected)
+	require.Eventually(t, func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		return s.m.openDesktops == 0
+	}, 5*time.Second, time.Millisecond)
+	require.NoError(t, meter.Close())
+	got := map[string]int64{}
+	for _, r := range w.recs {
+		for _, d := range r.Deltas {
+			got[string(r.Tenant)+"/"+string(d.Metric)] += d.Value
+		}
+	}
+	assert.Equal(t, map[string]int64{"acme/desktop_seconds": 90}, got)
+}
+
+func TestRecordedDesktopSession(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	rec := newFakeRecorder()
+	s.backend.recorder = rec
+	p, ready := s.open()
+	assert.Equal(t, RecordRequired, ready["recording"])
+	assert.Equal(t, DesktopRecordedNotice, ready["notice"])
+	_, sizes, _ := rec.got()
+	assert.Equal(t, []size{{1920, 1080}}, sizes, "the size of the screen, before anything is shown")
+
+	p.typed("5.mouse,2.10,2.20,1.0;")
+	s.typed("mouse", "10", "20", "0")
+	require.Eventually(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.pointer) == 1 && rec.pointer[0] == size{10, 20}
+	}, 5*time.Second, time.Millisecond)
+	s.guacd.Send("rect", "0", "1", "2", "3", "4")
+	p.expectOutput("4.rect,1.0,1.1,1.2,1.3,1.4;")
+	output, _, _ := rec.got()
+	assert.Contains(t, string(output), "4.rect,1.0,1.1,1.2,1.3,1.4;", "recorded before it was shown")
+
+	// the websocket comes back: the same recording, with a new screen
+	p.drop()
+	p = s.resume(ready, map[string]any{"width": 1000, "height": 700})
+	p.expect("ready")
+	p.expectOutput("4.size,1.0,4.1000,3.700;")
+	rec.mu.Lock()
+	assert.Equal(t, 1, rec.resets)
+	rec.mu.Unlock()
+	assert.Equal(t, 1, s.backend.recordCalls, "one recording")
+
+	// the recording fails: what couldn't be recorded isn't shown
+	rec.mu.Lock()
+	rec.failAt = len(rec.output) + 5
+	rec.mu.Unlock()
+	s.guacd.Send("rect", "0", "9", "9", "9", "9")
+	p.expectExit(ReasonRecordingFailed)
+	assert.NotContains(t, string(p.allOutput()), "4.rect,1.0,1.9,1.9,1.9,1.9;")
+	require.Eventually(t, func() bool { // the page hears of the end first
+		_, _, closed := rec.got()
+		return slices.Equal([]string{ReasonRecordingFailed}, closed)
+	}, 5*time.Second, time.Millisecond)
+}
+
+func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	s.backend.recorder = newFakeRecorder()
+	s.backend.recordErr = &Error{CodeRecordingUnavailable, "The store of recordings can't be written."}
+	p := s.page(s.backend)
+	p.send(desktopFrame())
+	f := p.expectError(CodeRecordingUnavailable)
+	assert.Equal(t, "The store of recordings can't be written.", f["message"])
+	assert.Empty(t, p.allOutput(), "nothing of the desktop was shown")
+	assert.Empty(t, s.backend.started)
+	require.Eventually(t, func() bool { return s.guacd.Desktops() == 0 }, 5*time.Second, time.Millisecond, "the machine is left")
+}
+
+// Unrecorded desktops are listed apart from terminals, and ended apart: ending terminals leaves them.
+func TestEndUnrecordedDesktops(t *testing.T) {
+	s := newDesktops(t, Options{})
+	p, _ := s.open() // not recorded
+	desktops := s.m.Desktops(testOwner.Tenant)
+	require.Len(t, desktops, 1)
+	assert.False(t, desktops[0].Recorded)
+	assert.Equal(t, KindRDP, desktops[0].Kind)
+	assert.Empty(t, s.m.Terminals(testOwner.Tenant), "not a terminal")
+	assert.Empty(t, s.m.Desktops("other"))
+	assert.Zero(t, s.m.EndUnrecorded(testOwner.Tenant, time.Now().Add(time.Hour)), "ending terminals leaves desktops")
+	assert.Zero(t, s.m.EndUnrecordedDesktops(testOwner.Tenant, desktops[0].StartedAt), "only those that started before")
+	assert.Zero(t, s.m.EndUnrecordedDesktops("other", time.Now().Add(time.Hour)), "only the organization's")
+	assert.Equal(t, 1, s.m.EndUnrecordedDesktops(testOwner.Tenant, time.Now().Add(time.Second)))
+	p.expectExit(ReasonRecordingRequired)
+}
+
+// A recorded desktop isn't ended as unrecorded.
+func TestRecordedDesktopIsntEndedAsUnrecorded(t *testing.T) {
+	s := newDesktops(t, Options{})
+	s.backend.plan.Record = RecordRequired
+	s.backend.recorder = newFakeRecorder()
+	s.open()
+	desktops := s.m.Desktops(testOwner.Tenant)
+	require.Len(t, desktops, 1)
+	assert.True(t, desktops[0].Recorded)
+	assert.Zero(t, s.m.EndUnrecordedDesktops(testOwner.Tenant, time.Now().Add(time.Hour)))
 }

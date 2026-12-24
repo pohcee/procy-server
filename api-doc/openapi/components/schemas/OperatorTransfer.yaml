@@ -1,7 +1,10 @@
 type: object
 description: >-
   Bytes to the devices (`in`: tunnel_bytes_to_device + upload_bytes_to_devices) and from them (`out`:
-  tunnel_bytes_to_user + api_bytes_out)
+  tunnel_bytes_to_user + api_bytes_out - stream_bytes_to_user, never below 0 per day: the bytes of terminals,
+  desktops and drives on the website, `procy connect` and agents' HTTP tools come in from the device and go on as API
+  bytes, and count once). Servers of 0.37 and before don't meter stream_bytes_to_user: the days before the upgrade,
+  and the traffic of such nodes in a mixed cluster, still count those bytes twice.
 properties:
   in:
     type: integer

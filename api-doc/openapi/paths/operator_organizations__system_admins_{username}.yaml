@@ -5,7 +5,9 @@ delete:
   description: >-
     Ends the login's membership of the system organization, its sessions and its API tokens there; its account and
     its other memberships stay. Never the last operator (409; only `rportd org remove-admin --force` removes that
-    one). Written to the audit log of `_system` (operator.organization.admin, delete).
+    one). Written to the audit log of `_system` (operator.organization.admin, delete). The other platform operators
+    and the one removed are emailed about it, naming who did it, when and how to undo it (on servers that report the
+    capability `operator_change_emails`); nothing turns that off.
   operationId: OperatorSystemAdminDelete
   parameters:
     - name: username

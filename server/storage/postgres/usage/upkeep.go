@@ -7,6 +7,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -23,7 +24,7 @@ const (
 // usage_daily, usage_device_days and usage_node_daily. Zero fields take the defaults.
 type Retention struct {
 	Hourly, Daily time.Duration
-	// Monitoring records the monitoring rows gauge (nodes with [metering] on).
+	// Monitoring records the gauges of what is stored: monitoring rows and recordings (nodes with [metering] on).
 	Monitoring bool
 }
 
@@ -44,10 +45,10 @@ func (r Retention) withDefaults() Retention {
 }
 
 // Upkeep does the periodic work on the usage of every tenant (the cluster upkeep calls it under its lease, on every
-// Postgres node, so a node without [metering] holding the lease still rolls up and prunes): it records the
-// monitoring rows gauge once a day (r.Monitoring), rolls the hours of the days that ended more than two days ago up into
-// usage_daily (recomputing the last week, which late data may still change, and any day not rolled up yet), and
-// prunes what is older than r.
+// Postgres node, so a node without [metering] holding the lease still rolls up and prunes): it records the gauges of
+// what is stored (r.Monitoring: the monitoring rows once a day, the recordings at every run, keeping the day's
+// highest), rolls the hours of the days that ended more than two days ago up into usage_daily (recomputing the last
+// week, which late data may still change, and any day not rolled up yet), and prunes what is older than r.
 func Upkeep(ctx context.Context, db *sqlx.DB, r Retention) error {
 	r = r.withDefaults()
 	var ids []string
@@ -80,6 +81,15 @@ func upkeepTenant(ctx context.Context, db *sqlx.DB, tid tenant.ID, r Retention) 
 				FROM (SELECT count(*) AS n FROM measurements WHERE tenant_id = $1) c
 				WHERE n > 0 AND NOT EXISTS (SELECT 1 FROM usage_hourly WHERE tenant_id = $1
 					AND hour = date_trunc('day', now(), 'UTC') AND metric = 'monitoring_rows')`, nil},
+			// the recordings stored, by kind (a desktop's in desktop_bytes, migration 2420): the day's highest value (it is taken again at every upkeep), kept also
+			// when they were deleted later that day; a day without a row counts as nothing stored
+			{`INSERT INTO usage_hourly AS u (tenant_id, hour, metric, value)
+				SELECT $1, date_trunc('day', now(), 'UTC'), m.metric, coalesce(r.n, 0)
+				FROM (VALUES ('recording_terminal_bytes', false), ('recording_desktop_bytes', true)) AS m (metric, desktop)
+				LEFT JOIN (SELECT kind = '` + metering.RecordingKindDesktop + `' AS desktop, sum(stored_bytes + desktop_bytes) AS n
+					FROM session_recordings WHERE tenant_id = $1 GROUP BY 1) r USING (desktop)
+				WHERE coalesce(r.n, 0) > 0
+				ON CONFLICT (tenant_id, hour, metric) DO UPDATE SET value = greatest(u.value, EXCLUDED.value)`, nil},
 			{`INSERT INTO usage_daily (tenant_id, day, metric, value)
 				SELECT h.tenant_id, (h.hour AT TIME ZONE 'UTC')::date, h.metric,
 					(CASE WHEN rport_usage_is_gauge(h.metric) THEN max(h.value) ELSE sum(h.value) END)::bigint
@@ -96,7 +106,7 @@ func upkeepTenant(ctx context.Context, db *sqlx.DB, tid tenant.ID, r Retention) 
 			{"DELETE FROM usage_device_days WHERE tenant_id = $1 AND day < ((now() - make_interval(secs => $2)) AT TIME ZONE 'UTC')::date", []any{r.Daily.Seconds()}},
 		}
 		if !r.Monitoring {
-			stmts = stmts[1:]
+			stmts = stmts[2:]
 		}
 		for _, s := range stmts {
 			if _, err := tx.ExecContext(ctx, s.q, append([]any{string(tid)}, s.args...)...); err != nil {

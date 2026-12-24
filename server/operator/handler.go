@@ -33,6 +33,8 @@ type Options struct {
 	Service Service
 	// Usage, when set (usage metering on), serves the usage routes.
 	Usage metering.Reader
+	// Costs are the rates and fixed costs of the estimates in the usage summary ([metering]).
+	Costs Costs
 	// Billing, when set ([billing] enabled), serves the billing routes.
 	Billing billing.OperatorService
 	// Plans, with Billing, serves the plan catalog.
@@ -58,6 +60,7 @@ type Options struct {
 type Handler struct {
 	svc         Service
 	usage       metering.Reader
+	costs       Costs
 	billing     billing.OperatorService
 	plans       *billing.Plans
 	currentUser func(ctx context.Context) (*users.User, error)
@@ -73,7 +76,7 @@ type Handler struct {
 
 // NewHandler returns the operator API handler.
 func NewHandler(o Options) *Handler {
-	return &Handler{svc: o.Service, usage: o.Usage, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
+	return &Handler{svc: o.Service, usage: o.Usage, costs: o.Costs, billing: o.Billing, plans: o.Plans, currentUser: o.CurrentUser, respond: o.Respond, mounts: o.Mounts,
 		oidcEnabled: o.OIDCEnabled, signup: o.Signup, notifier: o.Notifier, portUseReader: o.PortUse, wakeNotices: o.WakeNotices}
 }
 
@@ -240,7 +243,8 @@ func (h *Handler) addAdmin(w http.ResponseWriter, r *http.Request) {
 		kind := membership.KindOf(&membership.Invited{NewAccount: a.NewAccount, Password: a.Password, Pending: a.Pending})
 		a.Notified = h.notify(r.Context(), membership.Notice{Organization: a.Organization, Login: a.Username, Kind: kind, Administrator: true})
 	}
-	if a.AccessNotice != nil && h.wakeNotices != nil {
+	if (a.AccessNotice != nil || a.Organization == string(SystemTenant)) && h.wakeNotices != nil {
+		// the organization's administrators, or the other operators, are emailed
 		h.wakeNotices()
 	}
 	h.respond.JSON(w, http.StatusCreated, api.NewSuccessPayload(a))
@@ -260,6 +264,10 @@ func (h *Handler) removeOperator(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	if h.wakeNotices != nil {
+		// the other operators and the one removed are emailed
+		h.wakeNotices()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

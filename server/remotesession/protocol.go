@@ -201,9 +201,12 @@ type readyFrame struct {
 	Truncated       bool   `json:"truncated"`
 	// Recording is RecordOn or RecordRequired while the session is recorded; there is none otherwise.
 	Recording string `json:"recording,omitempty"`
-	// RecordedOnly: the person may use this terminal only because of an approval of a recorded terminal: there are no
-	// files and no adding of keys.
+	// RecordedOnly: the person may use this terminal or desktop only because of an approval of recorded sessions:
+	// there are no files and no adding of keys.
 	RecordedOnly bool `json:"recorded_only,omitempty"`
+	// NoClipboard: a desktop that copies and pastes nothing, either way (one of RecordedOnly: the clipboard isn't
+	// recorded).
+	NoClipboard bool `json:"no_clipboard,omitempty"`
 
 	Drive *driveFrame `json:"drive,omitempty"`
 }

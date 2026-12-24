@@ -63,6 +63,7 @@ func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capab
 	c.SessionRecording = c.SessionRecording && !al.inSystemTenant(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
 	c.OperatorMembers = c.Operator
+	c.OperatorChangeEmails = c.Operator && al.operatorAccess != nil && al.operatorAccess.mailReady
 	return c
 }
 
@@ -92,6 +93,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.AccessRequests = al.accessRequests != nil
 	c.OIDCIdentities = al.oidcLogin != nil
 	c.RecordedTerminalAccess = al.accessRequests != nil
+	c.RecordedDesktopAccess = al.accessRequests != nil
 	c.AgentAccess = al.agentAccess != nil
 	c.DoorMembers = al.doors != nil
 	if al.capabilitiesOverride != nil {

@@ -42,6 +42,36 @@ var releases = map[string]map[string]uint{
 		"tunnel_activity": 5,
 		"recordings":      1,
 	},
+	// release 2: agent access (clients 13 to 15) and the approval of a recorded terminal (recordings 2)
+	"0.36": {
+		"clients":         15,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      2,
+	},
+	// 0.37 changed no database
+	"0.37": {
+		"clients":         15,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      2,
+	},
 }
 
 // Releases returns the releases Release knows, in order.

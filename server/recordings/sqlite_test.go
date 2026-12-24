@@ -32,6 +32,10 @@ func TestSQLiteRecordingsContract(t *testing.T) {
 	repotest.Recordings(t, func(t *testing.T) recordings.Store { return recordings.NewSQLiteStore(openDB(t)) })
 }
 
+func TestSQLiteDesktopRecordingsContract(t *testing.T) {
+	repotest.DesktopRecordings(t, func(t *testing.T) recordings.Store { return recordings.NewSQLiteStore(openDB(t)) })
+}
+
 func TestSQLiteReconcileCorrectsTheCounter(t *testing.T) {
 	db := openDB(t)
 	s := recordings.NewSQLiteStore(db)
@@ -58,4 +62,34 @@ func TestSQLiteReconcileCorrectsTheCounter(t *testing.T) {
 	used, err = s.Used(a)
 	require.NoError(t, err)
 	assert.Equal(t, want, used)
+}
+
+// A desktop recording deleted by a release that doesn't know desktops (0.37 on this database) takes its parts with it,
+// and parts left without a recording are deleted by Reconcile.
+func TestSQLiteDesktopPartsGoWithTheirRecording(t *testing.T) {
+	db := openDB(t)
+	s := recordings.NewSQLiteStore(db)
+	a := repotest.Ctx(repotest.TenantA)
+	now := time.Now().UTC()
+	for _, id := range []string{"d1", "d2"} {
+		require.NoError(t, s.Create(a, recordings.Recording{ID: id, ClientID: "c", Username: "u", Kind: recordings.KindDesktop,
+			StartedAt: now, SeenAt: now, DataKey: "k"}))
+		require.NoError(t, s.CountBlob(a, id, recordings.Part{Seq: 0, Screen: true, Width: 10, Height: 10, PlainBytes: 10,
+			StoredBytes: 100, Tag: []byte("tag")}, recordings.Limits{}))
+	}
+	parts := func() (n int) {
+		require.NoError(t, db.Get(&n, "SELECT count(*) FROM desktop_recording_parts"))
+		return n
+	}
+	require.Equal(t, 2, parts())
+
+	db.MustExec("DELETE FROM session_recordings WHERE id = 'd1'") // as 0.37 deletes a recording
+	assert.Equal(t, 1, parts())
+
+	db.MustExec("DROP TRIGGER desktop_recording_parts_go") // as if they had been left some other way
+	db.MustExec("DELETE FROM session_recordings WHERE id = 'd2'")
+	require.Equal(t, 1, parts())
+	_, _, err := s.Reconcile(a)
+	require.NoError(t, err)
+	assert.Equal(t, 0, parts())
 }

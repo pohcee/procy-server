@@ -3,6 +3,8 @@ package chconfig
 import (
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
 	"time"
 )
 
@@ -25,12 +27,64 @@ type MeteringConfig struct {
 	HourlyRetention time.Duration `mapstructure:"hourly_retention"`
 	// DailyRetention is how long the daily usage and the device-days are kept (default 25 months).
 	DailyRetention time.Duration `mapstructure:"daily_retention"`
+
+	// The rates of the operators' cost estimates (USD), on the operator usage page only: nothing is billed with them
+	// and organizations never see them. Unset: no estimate for that part (never a cost of 0).
+	// EgressCostPerGiB defaults to [billing] egress_cost_per_gib.
+	EgressCostPerGiB        *float64 `mapstructure:"egress_cost_per_gib"`
+	DatabaseCostPerGiBMonth *float64 `mapstructure:"database_cost_per_gib_month"`
+	ObjectCostPerGiBMonth   *float64 `mapstructure:"object_cost_per_gib_month"`
+	// FixedMonthlyCosts are costs per month that no organization causes alone (servers, database, load balancer), by
+	// name. Shown apart, never spread over organizations.
+	FixedMonthlyCosts map[string]float64 `mapstructure:"fixed_monthly_costs"`
+}
+
+// Bounds of the cost settings.
+const (
+	maxCostRate       = 1000.0
+	maxFixedCosts     = 20
+	maxFixedCostName  = 40
+	maxFixedCostValue = 10_000_000.0
+)
+
+var fixedCostName = regexp.MustCompile(`^[a-z0-9][a-z0-9_ .-]*$`)
+
+// MeteringRates are the cost rates of the estimates: the [metering] ones, the egress one of [billing] when [metering] has none.
+func (c *Config) MeteringRates() (egress, database, object *float64) {
+	egress = c.Metering.EgressCostPerGiB
+	if egress == nil && c.Billing.Enabled && c.Billing.EgressCostPerGiB > 0 {
+		v := c.Billing.EgressCostPerGiB
+		egress = &v
+	}
+	return egress, c.Metering.DatabaseCostPerGiBMonth, c.Metering.ObjectCostPerGiBMonth
+}
+
+func (m *MeteringConfig) validateCosts() error {
+	for name, v := range map[string]*float64{"egress_cost_per_gib": m.EgressCostPerGiB,
+		"database_cost_per_gib_month": m.DatabaseCostPerGiBMonth, "object_cost_per_gib_month": m.ObjectCostPerGiBMonth} {
+		if v != nil && (math.IsNaN(*v) || *v < 0 || *v > maxCostRate) {
+			return fmt.Errorf("[metering] %s must be between 0 and %g (USD), it is %g", name, maxCostRate, *v)
+		}
+	}
+	if len(m.FixedMonthlyCosts) > maxFixedCosts {
+		return fmt.Errorf("[metering] fixed_monthly_costs has %d entries, at most %d are allowed", len(m.FixedMonthlyCosts), maxFixedCosts)
+	}
+	for name, v := range m.FixedMonthlyCosts {
+		if len(name) > maxFixedCostName || !fixedCostName.MatchString(name) {
+			return fmt.Errorf("[metering] fixed_monthly_costs: %q is not a name: use up to %d lower-case letters, digits, spaces, '.', '_' or '-'", name, maxFixedCostName)
+		}
+		if math.IsNaN(v) || v < 0 || v > maxFixedCostValue {
+			return fmt.Errorf("[metering] fixed_monthly_costs: %s must be between 0 and %g (USD a month), it is %g", name, maxFixedCostValue, v)
+		}
+	}
+	return nil
 }
 
 func (c *Config) parseAndValidateMetering() error {
 	m := &c.Metering
 	if !m.Enabled {
-		if m.FlushInterval != 0 || m.HourlyRetention != 0 || m.DailyRetention != 0 {
+		if m.FlushInterval != 0 || m.HourlyRetention != 0 || m.DailyRetention != 0 || m.EgressCostPerGiB != nil ||
+			m.DatabaseCostPerGiBMonth != nil || m.ObjectCostPerGiBMonth != nil || len(m.FixedMonthlyCosts) > 0 {
 			return errors.New("[metering] settings are given but enabled is false")
 		}
 		return nil
@@ -57,5 +111,5 @@ func (c *Config) parseAndValidateMetering() error {
 	if m.DailyRetention > 0 && m.DailyRetention < hourly {
 		return fmt.Errorf("[metering] daily_retention (%s) must be at least hourly_retention (%s)", m.DailyRetention, hourly)
 	}
-	return nil
+	return m.validateCosts()
 }

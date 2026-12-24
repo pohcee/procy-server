@@ -30,6 +30,12 @@ func utcToday() time.Time {
 
 func setupNodes(t *testing.T) *Operator {
 	t.Helper()
+	o, _ := setupNodesDB(t)
+	return o
+}
+
+func setupNodesDB(t *testing.T) (*Operator, *pgtest.DB) {
+	t.Helper()
 	o, d := newOperator(t)
 	ctx := context.Background()
 	for _, id := range []string{"acme", "beta"} {
@@ -79,7 +85,7 @@ func setupNodes(t *testing.T) *Operator {
 		{Tenant: "acme", Key: "k3", Deltas: []metering.Delta{{Hour: h, Metric: metering.TunnelBytesToUser, Value: 999}}},
 		{Tenant: "acme", Node: "bad node!", Key: "k4", Deltas: []metering.Delta{{Hour: h, Metric: metering.TunnelBytesToUser, Value: 999}}},
 	}))
-	return o
+	return o, d
 }
 
 func TestOperatorNodesList(t *testing.T) {
@@ -291,4 +297,49 @@ func TestNodeOperatorNodesAPI(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, code, "an organization admin: %s", out["_raw"])
 	code, out = h.do(t, http.MethodGet, "/operator/nodes", viewer, nil)
 	assert.Equal(t, http.StatusForbidden, code, "a non-admin of the system tenant: %s", out["_raw"])
+}
+
+// A website terminal's or desktop's bytes count once in the transfer out (migration 2440): stream_bytes_to_user,
+// kept per node too, is subtracted, each day never below 0. Days without it stay as they were.
+func TestOperatorTransferCountsBrowserStreamsOnce(t *testing.T) {
+	o, db := setupNodesDB(t)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour)
+	require.NoError(t, usage.Writer{DB: db.App}.WriteUsage(ctx, []metering.Record{
+		{Tenant: "acme", Node: "n1", Key: "k5", Deltas: []metering.Delta{
+			{Hour: h, Metric: metering.APIBytesOut, Value: 400},
+			{Hour: h, Metric: metering.StreamBytesToUser, Value: 400}}},
+	}))
+	threeAgo := utcToday().AddDate(0, 0, -3)
+	// a day with more stream than transfer (not from a real node): 0, not less
+	mustExec(t, db.Owner, `INSERT INTO usage_node_daily (node_id, day, metric, value) VALUES ('n1', $1, 'stream_bytes_to_user', 50)`, threeAgo)
+
+	to := utcToday().AddDate(0, 0, 1)
+	nodes, _, err := o.Nodes(ctx, to.AddDate(0, 0, -30), to)
+	require.NoError(t, err)
+	seen := false
+	for _, n := range nodes {
+		if n.NodeID == "n1" {
+			seen = true
+			assert.Equal(t, operator.Transfer{In: 110, Out: 1005}, n.TransferToday)
+			assert.Equal(t, operator.Transfer{In: 110, Out: 1012}, n.TransferPeriod, "the day of only stream bytes adds 0")
+		}
+	}
+	assert.True(t, seen)
+	d, err := o.Node(ctx, "n1", to.AddDate(0, 0, -7), to)
+	require.NoError(t, err)
+	for _, x := range d.Daily {
+		switch x.Day {
+		case utcToday().Format(time.DateOnly):
+			assert.EqualValues(t, 1005, x.Out)
+		case threeAgo.Format(time.DateOnly):
+			assert.Zero(t, x.Out)
+		}
+	}
+	days, err := o.UsageDays(ctx, to.AddDate(0, 0, -2), to)
+	require.NoError(t, err)
+	require.NotEmpty(t, days)
+	last := days[len(days)-1]
+	assert.Equal(t, utcToday(), last.Day.UTC())
+	assert.EqualValues(t, 1000+999+999+5, last.Out, "every organization's, records without a node too; the stream once")
 }

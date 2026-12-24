@@ -25,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/library"
+	"github.com/pohcee/procy-server/server/metering"
 	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
@@ -111,6 +112,8 @@ type Options struct {
 	Vault      Vault
 	Approvals  Approvals // nil: no access requests; calls that need approval are refused
 	Audit      Auditor
+	// Meter counts the calls that run (usage metering); nil: off.
+	Meter *metering.Meter
 	// LibraryVars fills the placeholders of built-in entries.
 	LibraryVars func() map[string]string
 	// DefaultScriptTimeout is used for an implementation without a timeout (default 1 minute).
@@ -888,7 +891,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 		return waitingAnswer(w, req), nil
 	}
 	// only the request for this call counts, never another approval for the device; and only while it lets an agent
-	// in: an approval that is (or became, by a group's setting) one of a recorded terminal gives an agent nothing
+	// in: an approval that is (or became, by a group's setting) one of recorded sessions gives an agent nothing
 	running, why := req.Running(time.Now()), "was "+req.State
 	if req.State == ar.StateApproved {
 		why = "ended before the call ran"
@@ -899,7 +902,7 @@ func (s *Service) approvedCall(ctx context.Context, p *Principal, pc *prepared, 
 			return nil, err
 		}
 		if !allowed {
-			running, why = false, "is for a recorded terminal in the browser only, which an AI agent can't use"
+			running, why = false, "is for recorded sessions on the website only, which an AI agent can't use"
 		}
 	}
 	if running {
@@ -1117,6 +1120,7 @@ func (s *Service) ClearRequestDetails(ctx context.Context, requestID string) {
 
 // run runs a call that is stored as running, watching that it stays allowed.
 func (s *Service) run(ctx context.Context, p *Principal, pc *prepared, c *Call, meta CallMeta) (*Result, error) {
+	s.o.Meter.AgentCall(p.Tenant)
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	done := make(chan struct{})

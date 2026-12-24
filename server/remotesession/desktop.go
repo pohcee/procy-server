@@ -176,6 +176,7 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 	s = newSession(f.m, f.b, Info{
 		SessionID: randomText(sessionIDBytes), ClientID: f.open.ClientID, Kind: KindRDP, Target: f.target,
 		Username: si.Username, CredentialID: si.CredentialID, CredentialLabel: si.Label, StartedAt: time.Now(),
+		RecordedOnly: f.plan.RecordedOnly, AccessRequestID: f.plan.AccessRequestID,
 	}, f.k.getSize())
 	s.ctx = ctx
 	s.release = func() { defer cancel(); leave() }
@@ -191,6 +192,12 @@ func (f *flow) openDesktop(si SignIn) (s *session, err error) {
 		return nil, err
 	case !unlink():
 		return nil, context.Canceled
+	}
+	// before anything of the desktop is shown: a desktop that must be recorded and can't be doesn't open
+	w, h := remotedesktop.FitSize(f.open.Desktop.Width, f.open.Desktop.Height)
+	if err := f.record(s, size{cols: w, rows: h}); err != nil {
+		l.cancel()
+		return nil, err
 	}
 	s.desktop.first, s.desktop.link = l, l
 	f.made, opened = s, true
@@ -214,7 +221,8 @@ func (s *session) connectDesktop(ctx context.Context, b Backend, o DesktopOption
 	}
 	options := remotedesktop.Options{
 		Width: o.Width, Height: o.Height, Keyboard: o.Keyboard, Quality: o.Quality, Sound: o.Sound,
-		Crashed: s.crash,
+		NoClipboard: s.info.RecordedOnly, // the clipboard isn't recorded
+		Crashed:     s.crash,
 	}
 	if d.signIn.Keyboard != "" {
 		options.Keyboard = d.signIn.Keyboard
@@ -283,6 +291,12 @@ func (s *session) reconnect(k *socket, b Backend, f clientFrame) error {
 		cancel()
 		l.cancel()
 		return errResumeFailed()
+	}
+	// the same recording goes on, with the new link's empty screen; the old link's output has ended
+	if dr, ok := s.recorder.(DesktopRecorder); ok && s.recording.Load() {
+		if err := dr.Reset(); err != nil {
+			s.recordingFailed(err)
+		}
 	}
 	go s.contained(func() { s.showDesktop(l) })
 	return nil
@@ -400,6 +414,11 @@ func (s *session) desktopInput(k *socket, p []byte) (allowed []byte, human bool)
 	if err != nil {
 		k.fail(errNotUnderstood())
 		return nil, false
+	}
+	if x, y, moved := l.d.Pointer(); moved && s.recording.Load() {
+		if dr, ok := s.recorder.(DesktopRecorder); ok {
+			dr.MovePointer(x, y)
+		}
 	}
 	return allowed, human
 }

@@ -38,6 +38,15 @@ put:
                 terminal, and a running approval of the device counts as one. A device in several groups needs it if one
                 of them requires it. Administrators keep their access. Left out (as by a client of 0.35), a policy
                 that exists keeps its value and a new one is off; the answer's `policy` shows the value in effect.
+                With `recorded_kind`, which recorded sessions.
+            recorded_kind:
+              type: string
+              enum: ['', recorded_terminal, recorded_desktop, recorded_session]
+              description: |-
+                Which recorded sessions the group allows, with `recorded_terminal_only` true: terminals (also `''`),
+                remote desktops, or both. Not allowed without it (400). Left out (as by a client of 0.37), a policy that
+                keeps `recorded_terminal_only` on keeps its kind. A kind with desktops is refused with 409
+                `desktop_recording_unavailable` while desktops can't be recorded.
   responses:
     '200':
       description: Successful Operation

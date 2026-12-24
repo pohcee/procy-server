@@ -4,7 +4,16 @@ post:
   summary: >-
     End the organization's open terminals that aren't recorded (administrators, organizations that require recording):
     on this server at once, on the other nodes of a cluster within about 10 seconds. In the audit log.
+  description: >-
+    With `desktops=true`, also the remote desktops that aren't recorded, where desktops are required to be recorded.
+    Without it, terminals only, as clients that know only terminals expect.
   operationId: RecordingsUnrecordedEnd
+  parameters:
+    - name: desktops
+      in: query
+      required: false
+      schema:
+        type: boolean
   responses:
     '200':
       description: Ended on this server
@@ -18,7 +27,14 @@ post:
                 properties:
                   ended:
                     type: integer
+                  ended_terminals:
+                    type: integer
+                    description: With `desktops=true`.
+                  ended_desktops:
+                    type: integer
+                    description: With `desktops=true`.
     '403':
       description: Not an administrator
     '409':
-      description: The organization doesn't require recording
+      description: >-
+        The organization doesn't require recording of terminals (nor, with `desktops=true`, of remote desktops)

@@ -32,8 +32,12 @@ func FitSize(width, height int) (int, int) {
 // inputFilter lets through what a person does with a desktop. Everything else that guacd understands, such as
 // changing the parameters of the connection or sending files, is dropped.
 type inputFilter struct {
-	clipboards map[string]bool // open streams to guacd
-	out        []byte
+	clipboards  map[string]bool // open streams to guacd
+	noClipboard bool            // none are allowed (Options.NoClipboard)
+	out         []byte
+	// the pointer's place by the last mouse instruction, and whether one came since Pointer was asked
+	x, y  int
+	moved bool
 }
 
 // maxClipboards is how many pastes may be under way.
@@ -62,7 +66,14 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 	args := i[1:]
 	switch i[0] {
 	case "mouse":
-		return len(args) >= 3 && numbers(args), true
+		if len(args) < 3 || !numbers(args) {
+			return false, true
+		}
+		// guacd and the recording get the pointer within what a screen can be
+		f.x, f.y = mouseAt(args[0]), mouseAt(args[1])
+		args[0], args[1] = strconv.Itoa(f.x), strconv.Itoa(f.y)
+		f.moved = true
+		return true, true
 	case "key":
 		return len(args) >= 2 && numbers(args), true
 	case "size":
@@ -75,7 +86,7 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 		args[0], args[1] = strconv.Itoa(w), strconv.Itoa(h)
 		return true, false
 	case "clipboard":
-		if len(args) != 2 || args[1] != "text/plain" || len(f.clipboards) >= maxClipboards {
+		if f.noClipboard || len(args) != 2 || args[1] != "text/plain" || len(f.clipboards) >= maxClipboards {
 			return false, false
 		}
 		if f.clipboards == nil {
@@ -98,6 +109,14 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 		return (len(args) == 1 || len(args) == 2) && numbers(args), false
 	}
 	return false, false
+}
+
+// maxMouse is beyond the largest screen (FitSize) by far.
+const maxMouse = 1 << 16
+
+func mouseAt(a string) int {
+	v, _ := strconv.ParseInt(a, 10, 64)
+	return int(max(0, min(v, maxMouse)))
 }
 
 func numbers(args []string) bool {

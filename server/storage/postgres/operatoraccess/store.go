@@ -123,8 +123,18 @@ const noticeColumns = `id, tenant_id, organization_name, username, kind, array_t
 	array_to_json(removed)::text AS removed, txid, array_to_json(changes)::text AS changes, old_login`
 
 func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatoraccess.Notice, error) {
+	return s.noticesAfter(ctx, "", q, args...)
+}
+
+// noticesAfter runs first (if any) and then q in one transaction of the system tenant.
+func (s Store) noticesAfter(ctx context.Context, first, q string, args ...any) ([]operatoraccess.Notice, error) {
 	var out []operatoraccess.Notice
 	err := s.inSystem(ctx, func(tx *sqlx.Tx) error {
+		if first != "" {
+			if _, err := tx.ExecContext(ctx, first); err != nil {
+				return err
+			}
+		}
 		var rows []noticeRow
 		if err := tx.SelectContext(ctx, &rows, q, args...); err != nil {
 			return err
@@ -142,9 +152,15 @@ func (s Store) notices(ctx context.Context, q string, args ...any) ([]operatorac
 	return out, err
 }
 
+// OperatorsSetting, on in a claim's transaction, hands out the notices to the platform operators as well (migration
+// 2440): a node of an older release (0.37, 0.36) doesn't set it, so it leaves them to the nodes that can write their
+// emails.
+const OperatorsSetting = "rport.operator_access_operators"
+
 // Claim implements operatoraccess.Store.
 func (s Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]operatoraccess.Notice, error) {
-	out, err := s.notices(ctx, "SELECT "+noticeColumns+" FROM rport_operator_access_claim($1, make_interval(secs => $2))", limit, lease.Seconds())
+	out, err := s.noticesAfter(ctx, "SELECT set_config('"+OperatorsSetting+"', 'on', true)",
+		"SELECT "+noticeColumns+" FROM rport_operator_access_claim($1, make_interval(secs => $2))", limit, lease.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("operator access notices: claim: %w", err)
 	}
@@ -296,10 +312,17 @@ func (s Store) Exported(ctx context.Context, org, by, reason string) ([]string, 
 }
 
 // ActingOperator implements operatoraccess.Backend: in an organization's tenant, a member of the system tenant's
-// changes carry the operator API's setting (postgres.WithOperatorAccess), whichever way they signed in.
+// changes carry the operator API's setting (postgres.WithOperatorAccess), whichever way they signed in. In the system
+// tenant every change does (its members are the operators), so the email to the other operators names who made it.
 func (s Store) ActingOperator(ctx context.Context, username string) (context.Context, error) {
 	tid, err := postgres.TenantOf(ctx)
-	if err != nil || username == "" || strings.HasPrefix(string(tid), "_") {
+	if err != nil || username == "" {
+		return ctx, nil
+	}
+	if tid == SystemTenant {
+		return postgres.WithOperatorAccess(ctx, username, ""), nil
+	}
+	if strings.HasPrefix(string(tid), "_") {
 		return ctx, nil
 	}
 	var operator bool

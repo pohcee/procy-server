@@ -129,6 +129,39 @@ func (s *PostgresStore) NodesUpdating(ctx context.Context, version string) (bool
 	return ungranted > 0, nil
 }
 
+// PublishDesktopStore records that node sees the store of desktop recordings whose ID is id (blobstore.ID), and
+// forgets what nodes gone for a day published.
+func (s *PostgresStore) PublishDesktopStore(ctx context.Context, node, id string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO desktop_stores (node_id, store_id) VALUES ($1, $2)
+		ON CONFLICT (node_id) DO UPDATE SET store_id = EXCLUDED.store_id, seen_at = now()`, node, id); err != nil {
+		return fmt.Errorf("desktop stores: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM desktop_stores WHERE seen_at < now() - interval '1 day'"); err != nil {
+		return fmt.Errorf("desktop stores: %w", err)
+	}
+	return nil
+}
+
+// DesktopStores returns, by node, the IDs of the stores of desktop recordings that the live nodes published within
+// fresh. A node that published none, or not lately, isn't listed.
+func (s *PostgresStore) DesktopStores(ctx context.Context, fresh time.Duration) (map[string]string, error) {
+	var rows []struct {
+		Node  string `db:"node_id"`
+		Store string `db:"store_id"`
+	}
+	if err := s.db.SelectContext(ctx, &rows, `SELECT d.node_id, d.store_id FROM desktop_stores d
+		JOIN nodes n ON n.node_id = d.node_id
+		WHERE n.heartbeat_at > now() - rport_node_live_for() AND d.seen_at > now() - $1::bigint * interval '1 millisecond'`,
+		fresh.Milliseconds()); err != nil {
+		return nil, fmt.Errorf("desktop stores: %w", err)
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.Node] = r.Store
+	}
+	return out, nil
+}
+
 // DeviceStore reads the settings in a device process (storage role "device") through device_public_ports. While
 // its role may not execute it (granted by migrate.GrantDevice), every organization reads as having no row, so open,
 // as with the previous release; the API refuses to lower a mode meanwhile (NodesUpdating). Writes are refused.

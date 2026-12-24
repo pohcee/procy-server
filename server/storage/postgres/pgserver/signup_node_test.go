@@ -585,8 +585,22 @@ func TestOrganizationDeletionUpkeep(t *testing.T) {
 		Config: cfg.Signup, Store: signupStore(h), Orgs: NewOperator(h.db.App, cfg), Accounts: accounts{db: h.db.App},
 		Plans: signup.NoPlans{}, Mailer: sink, Shredder: shred,
 	})
+	// what is kept outside the database goes first; if it can't, the organization stays for the next upkeep
+	var before []tenant.ID
+	svc.SetBeforeDelete(func(_ context.Context, tid tenant.ID) error {
+		before = append(before, tid)
+		return errors.New("the bucket doesn't answer")
+	})
+	require.ErrorContains(t, svc.Upkeep(context.Background()), "the bucket doesn't answer")
+	_, err = NewOperator(h.db.App, cfg).Get(context.Background(), org1)
+	require.NoError(t, err, "not deleted yet")
+	svc.SetBeforeDelete(func(_ context.Context, tid tenant.ID) error {
+		before = append(before, tid)
+		return nil
+	})
 	require.NoError(t, svc.Upkeep(context.Background()))
-	assert.Equal(t, []tenant.ID{tenant.ID(org1)}, shred.shredded)
+	assert.Equal(t, []tenant.ID{tenant.ID(org1), tenant.ID(org1)}, before)
+	assert.Equal(t, []tenant.ID{tenant.ID(org1), tenant.ID(org1)}, shred.shredded, "shredding again does no harm")
 
 	o := NewOperator(h.db.App, cfg)
 	_, err = o.Get(context.Background(), org1)
@@ -845,4 +859,51 @@ func TestNodeInviteEmailsTheLogin(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, out["_raw"])
 	assert.Equal(t, false, out["data"].(map[string]any)["notified"])
 	assert.Len(t, sink.all(), n)
+}
+
+// A signup doesn't take over the unproven account of the last platform operator; another operator's it does, and the
+// operators are told that the membership is an invitation now.
+func TestSignupTakesOverNoLastOperator(t *testing.T) {
+	h, sink := startSignupNode(t, "")
+	for _, q := range []string{
+		// boss is the only operator
+		"DELETE FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'",
+		"INSERT INTO users (tenant_id, username) VALUES ('_system', 'boss@corp.example')",
+		"INSERT INTO user_groups (tenant_id, username, group_name) VALUES ('_system', 'boss@corp.example', 'Administrators')",
+	} {
+		_, err := h.db.Owner.Exec(q)
+		require.NoError(t, err)
+	}
+	signUp := func() (int, map[string]any) {
+		code, out := h.do(t, http.MethodPost, "/signup", "", signupBody("boss@corp.example", "Corp"))
+		require.Equal(t, http.StatusAccepted, code, out["_raw"])
+		return h.do(t, http.MethodPost, "/signup/verify", "", map[string]string{"token": sink.last(t, "boss@corp.example").token(t), "password": signupPassword})
+	}
+	code, out := signUp()
+	assert.Equal(t, http.StatusConflict, code, out["_raw"])
+	var operators []string
+	require.NoError(t, h.db.Owner.Select(&operators, "SELECT username FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'"))
+	assert.Equal(t, []string{"boss@corp.example"}, operators, "still the operator")
+
+	for _, q := range []string{
+		"INSERT INTO user_groups (tenant_id, username, group_name) VALUES ('_system', 'op', 'Administrators')",
+		"DELETE FROM operator_access_notices",
+	} {
+		_, err := h.db.Owner.Exec(q)
+		require.NoError(t, err)
+	}
+	code, out = signUp()
+	require.Equal(t, http.StatusCreated, code, out["_raw"])
+	require.NoError(t, h.db.Owner.Select(&operators, "SELECT username FROM user_groups WHERE tenant_id = '_system' AND group_name = 'Administrators'"))
+	assert.Equal(t, []string{"op"}, operators)
+	var notice struct {
+		Kind       string `db:"kind"`
+		Actor      string `db:"actor"`
+		Recipients string `db:"recipients"`
+	}
+	require.NoError(t, h.db.Owner.Get(&notice, `SELECT kind, actor, array_to_string(recipients, ',') AS recipients
+		FROM operator_access_notices WHERE tenant_id = '_system'`))
+	assert.Equal(t, "removed", notice.Kind)
+	assert.Equal(t, "signup:take-over", notice.Actor)
+	assert.Equal(t, "op,boss@corp.example", notice.Recipients)
 }

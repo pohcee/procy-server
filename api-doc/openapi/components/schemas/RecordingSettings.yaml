@@ -4,7 +4,7 @@ properties:
     type: string
     enum: ['off', 'on', required]
     description: >-
-      `on`: record when possible; a session that can't be recorded goes on and the person is told. `required`: a
+      Of terminals. `on`: record when possible; a session that can't be recorded goes on and the person is told. `required`: a
       session that can't be recorded doesn't start, and one whose recording fails ends.
   retention_days:
     type: integer
@@ -28,6 +28,7 @@ properties:
     type: integer
   max_session_bytes:
     type: integer
+    description: Of terminals; desktops have their own limits in `desktop`.
   max_session_output_bytes:
     type: integer
     description: The most output of one session that is recorded, before compression.
@@ -35,7 +36,7 @@ properties:
     type: integer
   used_bytes:
     type: integer
-    description: Stored bytes of all recordings, with half a kilobyte per chunk for its row.
+    description: Stored bytes of all terminal recordings, with half a kilobyte per chunk for its row. Desktops are counted apart.
   vault:
     type: string
     enum: [unlocked, locked, not_set_up]
@@ -52,3 +53,5 @@ properties:
   mode_unknown:
     type: boolean
     description: With a problem, the organization's mode can't be known either. Its terminals are refused as if recording were required, and mode says required.
+  desktop:
+    $ref: ./DesktopRecordingSettings.yaml

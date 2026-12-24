@@ -1,7 +1,9 @@
 type: object
 description: >-
-  A recorded terminal session in the browser. Only output and terminal sizes are recorded, never keystrokes. Remote
-  desktops, drives and connections through `procy connect`, `ssh` or a tunnel are not recorded.
+  A recorded terminal or remote desktop in the browser. Of a terminal only output and terminal sizes are recorded,
+  never keystrokes. Of a desktop only pictures of the screen (at most 1 or 2 a second) and the pointer, never keys,
+  the clipboard or sound. Drives, VNC, and connections through `procy connect`, `procy rdp`, `ssh` or a tunnel are not
+  recorded.
 properties:
   id:
     type: string
@@ -23,15 +25,33 @@ properties:
     description: The account on the device
   kind:
     type: string
-    enum: [ssh]
+    enum: [ssh, desktop]
+    description: '`ssh`: a terminal, replayed with `/events`. `desktop`: a remote desktop, replayed with `/pictures`.'
   host:
     type: string
   port:
     type: integer
   cols:
     type: integer
+    description: Of a terminal at the start; 0 for a desktop.
   rows:
     type: integer
+  width:
+    type: integer
+    description: Of a desktop, its screen at the start in pixels; missing for a terminal.
+  height:
+    type: integer
+  pictures_per_second:
+    type: number
+    description: Of a desktop, how often its screen was recorded at most (it slows down near the session's limit).
+  parts:
+    type: integer
+    description: Of a desktop, how many parts it is stored in (`chunks` is 0).
+  missing_parts:
+    type: integer
+    description: >-
+      Of a desktop, how many of its parts the server found missing from its store when it last looked (every few
+      hours). Replay skips them and names them.
   started_at:
     type: string
     format: date-time
@@ -43,14 +63,21 @@ properties:
     type: string
     enum: [recording, complete, truncated, failed, interrupted]
     description: >-
-      `truncated`: a size limit was reached; `failed`: it couldn't be stored; `interrupted`: its server stopped without
-      closing it (at most the last 5 seconds are missing). In those three what came after is missing.
+      `truncated`: a size limit was reached; `failed`: it couldn't be stored, or a desktop's recording couldn't keep up
+      with the desktop; `interrupted`: its server stopped without closing it (at most the last 5 seconds of a terminal
+      are missing; of a desktop the last 10 seconds and what was still being drawn, more while its store was slow). In
+      those three what came after is missing.
   end_reason:
     type: string
+    description: >-
+      Why its session ended, as the session's end. `recording_behind`: a desktop's recording ended because it couldn't
+      keep up with the desktop (its store or drawing was too slow; a required one ends so only when they make no
+      progress).
   required:
     type: boolean
   output_bytes:
     type: integer
+    description: Of a terminal, its output; of a desktop, the pictures before encryption.
   stored_bytes:
     type: integer
   chunks:
@@ -63,4 +90,5 @@ properties:
     description: >-
       Only from GET /recordings/{recording_id}, and not while the vault is locked. `verified`: the recording matches
       the seal made when it ended. `changed`: it is incomplete or was changed. `unsealed`: it has no seal (still
-      recording, or its server stopped first). The seal doesn't stop somebody who controls the server.
+      recording, or its server stopped first). The seal doesn't stop somebody who controls the server. For a desktop
+      this checks the row and the list of its parts; each part is checked when it is replayed (`gaps`).

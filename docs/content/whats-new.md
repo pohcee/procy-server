@@ -10,6 +10,41 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Recordings of remote desktops
+
+An organization can record the remote desktops opened on the website and replay them there, as it can terminals: off,
+when possible, or required. A recording holds pictures of the screen, about once a second, and the pointer; keys as
+typed, the clipboard and sound aren't recorded. The person sees that the desktop is recorded. Recordings are encrypted
+with the organization's own key and deleted after the time you set. It is off until an administrator turns it on, and
+your devices need no update. Connections with `procy rdp`, tunnels and VNC aren't recorded. See
+[Recording remote desktops](/docs/remote-access/session-recording/#remote-desktops).
+
+### Approvals for a recorded remote desktop
+
+An approval can now be for a recorded remote desktop on the website, or for both a recorded terminal and a recorded
+desktop. The desktop is always recorded, also where the organization doesn't record desktops, and ends when the
+recording stops or the approval ends. Its clipboard is off both ways, since it isn't recorded. Nothing else opens with
+it: no tunnel, VNC or `procy rdp`. A client group can allow
+recorded terminals, recorded desktops or both. See [Recorded remote
+desktop only](/docs/remote-access/access-requests/#recorded-remote-desktop-only).
+
+### Operators are told of new operators
+
+When a platform operator is added, invited, renamed or removed, on the website, through the API or on the server's
+command line, every other operator gets an email: who did it, whom, when and how to undo it. The operator removed is
+told too, and a renamed one at both addresses. It can't be turned off. A signup never takes over the last operator's
+account. See [the operators are told of new
+operators](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
+
+The operator overview's **Out** and the traffic of each server now count terminals, desktops and drives on the
+website once instead of twice. Figures from before the upgrade stay as they were.
+
+### Operators see what each organization costs
+
+The operator overview estimates each organization's monthly cost from its traffic and storage, recordings included,
+with the prices you set, and exports it as a CSV file. See [Cost estimates for
+operators](/docs/self-hosting/payment-provider/#cost-estimates-for-operators).
+
 ### Google and Microsoft, side by side
 
 Everything you can do with a Google account you can do with a Microsoft work or school account: sign up, sign in, accept
@@ -51,7 +86,7 @@ administrator turns it on: **Record when possible**, or **Required** (no recordi
 session is recorded.
 
 Recordings show what was on the screen. Connections through `procy` and tunnels are encrypted to the device and can't be
-recorded. See [Recording terminal sessions](/docs/remote-access/session-recording/).
+recorded. See [Recording terminals and remote desktops](/docs/remote-access/session-recording/).
 
 ### You are told when an operator gets access
 

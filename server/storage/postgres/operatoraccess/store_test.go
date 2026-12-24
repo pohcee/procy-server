@@ -113,11 +113,17 @@ type row struct {
 	State      string `db:"state"`
 }
 
+// notices are the organizations' notices (operatorNotices: the system tenant's).
 func (e *env) notices(t *testing.T) []row {
+	t.Helper()
+	return e.noticesWhere(t, "tenant_id <> '_system'")
+}
+
+func (e *env) noticesWhere(t *testing.T, where string) []row {
 	t.Helper()
 	var rows []row
 	require.NoError(t, e.super.Select(&rows, `SELECT tenant_id, username, kind, array_to_string(groups, ',') AS groups, invited_by,
-		actor, reason, array_to_string(recipients, ',') AS recipients, state FROM operator_access_notices ORDER BY id`))
+		actor, reason, array_to_string(recipients, ',') AS recipients, state FROM operator_access_notices WHERE `+where+` ORDER BY id`))
 	return rows
 }
 
@@ -459,6 +465,7 @@ func TestStoreSummarizesOldNotices(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.add(t, "_system", "op2@example.com", users.Administrators)
+	mustExec(t, e.super, "DELETE FROM operator_access_notices WHERE tenant_id = '_system'") // op was told
 	e.add(t, "acme", "gone@example.com", users.Administrators)
 	require.NoError(t, e.users.Delete(tenant.WithID(byOperator(""), "acme"), "gone@example.com"))
 	e.join(context.Background(), t, "acme", "op@example.com", "operator:op@example.com", users.Administrators)

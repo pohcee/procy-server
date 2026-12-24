@@ -49,13 +49,14 @@ func (s *SQLiteStore) Policies(ctx context.Context) ([]Policy, error) {
 		return nil, err
 	}
 	list := []Policy{}
-	err = s.db.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only,
+	err = s.db.SelectContext(ctx, &list, `SELECT group_id, approver_group, max_minutes, recorded_terminal_only, recorded_kind,
 		updated_at, updated_by FROM access_request_policies WHERE tenant_id = ? ORDER BY group_id`, tid)
 	if err != nil {
 		return nil, fmt.Errorf("access requests: %w", err)
 	}
 	for i := range list {
 		list[i].UpdatedAt = list[i].UpdatedAt.UTC()
+		list[i].RecordedKind = list[i].Recorded()
 	}
 	return list, nil
 }
@@ -70,22 +71,35 @@ func (s *SQLiteStore) SetPolicy(ctx context.Context, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	p.UpdatedAt = s.clock()
+	p.RecordedKind = p.Recorded()
 	if p.KeepRecorded {
-		p.RecordedTerminalOnly = false // a new policy
+		p.RecordedTerminalOnly, p.RecordedKind = false, "" // a new policy
 	}
-	// KeepRecorded: a stored policy keeps its value, decided in the one statement
-	err = s.db.GetContext(ctx, &p.RecordedTerminalOnly, `INSERT INTO access_request_policies (tenant_id, group_id,
-		approver_group, max_minutes, recorded_terminal_only, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+	if p.KeepKind {
+		p.RecordedKind = "" // a new policy, or one turned on: recorded terminals
+	}
+	// KeepRecorded and KeepKind: a stored policy keeps its values, decided in the one statement
+	var out struct {
+		On   bool   `db:"recorded_terminal_only"`
+		Kind string `db:"recorded_kind"`
+	}
+	err = s.db.GetContext(ctx, &out, `INSERT INTO access_request_policies (tenant_id, group_id,
+		approver_group, max_minutes, recorded_terminal_only, recorded_kind, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (tenant_id, group_id) DO UPDATE SET approver_group = excluded.approver_group,
 		max_minutes = excluded.max_minutes,
 		recorded_terminal_only = CASE WHEN ? THEN access_request_policies.recorded_terminal_only ELSE excluded.recorded_terminal_only END,
+		recorded_kind = CASE WHEN ? OR ? AND excluded.recorded_terminal_only AND access_request_policies.recorded_terminal_only
+			THEN access_request_policies.recorded_kind ELSE excluded.recorded_kind END,
 		updated_at = excluded.updated_at, updated_by = excluded.updated_by
-		RETURNING recorded_terminal_only`,
-		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.RecordedTerminalOnly, p.UpdatedAt, p.UpdatedBy, p.KeepRecorded)
+		RETURNING recorded_terminal_only, recorded_kind`,
+		tid, p.GroupID, p.ApproverGroup, p.MaxMinutes, p.RecordedTerminalOnly, p.RecordedKind, p.UpdatedAt, p.UpdatedBy,
+		p.KeepRecorded, p.KeepRecorded, p.KeepKind)
 	if err != nil {
 		return Policy{}, fmt.Errorf("access requests: %w", err)
 	}
-	p.KeepRecorded = false
+	p.RecordedTerminalOnly, p.RecordedKind = out.On, out.Kind
+	p.RecordedKind = p.Recorded()
+	p.KeepRecorded, p.KeepKind = false, false
 	return p, nil
 }
 
@@ -131,6 +145,7 @@ func (s *SQLiteStore) Gating(ctx context.Context, clientIDs []string) (Gating, e
 		if n := len(g.Policies); n == 0 || g.Policies[n-1].GroupID != r.GroupID {
 			p := r.Policy
 			p.UpdatedAt = p.UpdatedAt.UTC()
+			p.RecordedKind = p.Recorded()
 			g.Policies = append(g.Policies, p)
 		}
 		if r.ClientID.Valid {
@@ -159,7 +174,7 @@ func gatingSQLite(tid string, clientIDs []string) (string, []any) {
 	}
 	own, ownArgs := in("m.client_id")
 	byAuth, authArgs := in("c.id")
-	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.updated_at, p.updated_by, h.client_id
+	q := `SELECT p.group_id, p.approver_group, p.max_minutes, p.recorded_terminal_only, p.recorded_kind, p.updated_at, p.updated_by, h.client_id
 		FROM access_request_policies p LEFT JOIN (` + heldSQLite(own, byAuth) + `) h ON h.group_id = p.group_id
 		WHERE p.tenant_id = ? ORDER BY p.group_id, h.client_id`
 	args := append(append(append([]any{tid}, ownArgs...), tid), authArgs...)
@@ -529,6 +544,15 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Request, error) {
 	if f.ClientID != "" {
 		where, args = append(where, "client_id = ?"), append(args, f.ClientID)
 	}
+	if len(f.ClientIDs) > 0 {
+		where = append(where, "client_id IN (?"+strings.Repeat(", ?", len(f.ClientIDs)-1)+")")
+		for _, id := range f.ClientIDs {
+			args = append(args, id)
+		}
+	}
+	if f.Kind != "" {
+		where, args = append(where, "kind = ?"), append(args, f.Kind)
+	}
 	if len(f.States) > 0 {
 		where = append(where, "state IN (?"+strings.Repeat(", ?", len(f.States)-1)+")")
 		for _, st := range f.States {
@@ -608,6 +632,8 @@ func (s *SQLiteStore) Approve(ctx context.Context, id, by string, minutes int, c
 		case kind == "" || kind == r.Kind:
 		case r.Kind == KindDevice && narrower(r.Kind, kind):
 			set, args = set+", "+NarrowSQL("?"), append(args, kind)
+		case narrower(r.Kind, kind): // a part of recorded sessions: the scope is in the kind columns already
+			set, args = set+", kind = ?", append(args, kind)
 		default:
 			return "", nil, ErrWider
 		}
@@ -669,10 +695,13 @@ func (s *SQLiteStore) Running(ctx context.Context, username, clientID string) ([
 }
 
 // NarrowToRecorded implements Store.
-func (s *SQLiteStore) NarrowToRecorded(ctx context.Context, clientIDs []string) ([]Request, error) {
+func (s *SQLiteStore) NarrowToRecorded(ctx context.Context, kind string, clientIDs []string) ([]Request, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil || len(clientIDs) == 0 {
 		return []Request{}, err
+	}
+	if !IsRecordedKind(kind) {
+		return nil, fmt.Errorf("access requests: narrowing to %q", kind)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -699,7 +728,7 @@ func (s *SQLiteStore) NarrowToRecorded(ctx context.Context, clientIDs []string) 
 		return out, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE access_requests SET `+NarrowSQL("?")+` WHERE `+cond,
-		append([]any{KindRecordedTerminal}, args...)...); err != nil {
+		append([]any{kind}, args...)...); err != nil {
 		return nil, fmt.Errorf("access requests: %w", err)
 	}
 	for _, id := range ids {

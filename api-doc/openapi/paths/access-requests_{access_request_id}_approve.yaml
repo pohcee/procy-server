@@ -27,11 +27,12 @@ post:
               maxLength: 500
             kind:
               type: string
-              enum: [device, recorded_terminal]
+              enum: [device, recorded_terminal, recorded_desktop, recorded_session]
               description: |-
-                Narrows what was asked: `recorded_terminal` approves a request of the device as a recorded terminal only.
-                Omitted: what was asked (or `recorded_terminal` where a group of the device requires it). Never wider
-                than what was asked (400). A `recorded_terminal` is refused with 409 ERR_CODE_NODES_UPDATING while a
+                Narrows what was asked: a recorded kind approves a request of the device as that kind only, and
+                `recorded_terminal` or `recorded_desktop` one of `recorded_session` as that part. Omitted: what was asked
+                (or what the groups of the device require). Never wider than what was asked (400). A kind with desktops
+                is refused with 409 `desktop_recording_unavailable` while desktops can't be recorded. A `recorded_terminal` is refused with 409 ERR_CODE_NODES_UPDATING while a
                 server of the installation runs an earlier release.
   responses:
     '200':

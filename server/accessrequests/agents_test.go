@@ -200,3 +200,32 @@ func TestAgentsAndRecordedTerminalsOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 }
+
+// Recorded desktops and sessions give an agent nothing either.
+func TestAgentsAndRecordedDesktops(t *testing.T) {
+	for _, kind := range []string{ar.KindRecordedDesktop, ar.KindRecordedSession} {
+		t.Run(kind, func(t *testing.T) {
+			h := newHarness(t, true)
+			const agent = "agent:ops/a1"
+			before, err := h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 15})
+			require.NoError(t, err)
+			h.approve(ctxA, t, admin, before.ID, 0)
+			_, err = h.store.SetPolicy(ctxA, ar.Policy{GroupID: "site", ApproverGroup: "site-approvers", MaxMinutes: 120,
+				RecordedTerminalOnly: true, RecordedKind: kind, UpdatedBy: "admin"})
+			require.NoError(t, err)
+
+			_, err = h.m.AskForAgent(ctxA, agent, "", ar.Ask{ClientID: "c1", Reason: "x", Minutes: 15})
+			require.Error(t, err)
+			assert.Equal(t, 400, status(err))
+			assert.Contains(t, err.Error(), "recorded remote desktop on the website")
+			for _, svc := range []*ar.Service{nil, {Host: "127.0.0.1", Port: 3389}} {
+				got, err := h.m.AgentRunning(ctxA, agent, "c1", svc)
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			}
+			_, ok, err := h.m.ApprovedUntil(ctxA, ar.Target{Username: agent, ClientID: "c1"})
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	}
+}

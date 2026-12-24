@@ -1,0 +1,21 @@
+type: object
+description: >-
+  An organization's estimated cost in USD over the range, for the platform operators only. A part is null when it
+  has usage but no rate; total is then null too. A part without usage is 0.
+properties:
+  egress:
+    type: number
+    nullable: true
+    description: egress_bytes at rates.egress_per_gib
+  database:
+    type: number
+    nullable: true
+    description: recording_terminal_byte_months at rates.database_per_gib_month
+  object:
+    type: number
+    nullable: true
+    description: recording_desktop_byte_months at rates.object_per_gib_month
+  total:
+    type: number
+    nullable: true
+    description: The sum of the parts, when each is known

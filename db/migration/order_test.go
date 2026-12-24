@@ -17,7 +17,7 @@ import (
 
 // TestStepMigrationsInOrder checks that public ports (clients 008, tunnel_activity 004), tunnels between devices (clients 009,
 // tunnel_activity 005), access requests (clients 010-012), recorded terminal approvals (clients 013), door members (clients 014),
-// agent access (clients 015) and the approval of a recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
+// agent access (clients 015), recorded desktop approvals (clients 016) and the approval of a recording (recordings 002) apply in that order, on a new file and on one a released server left (clients 007,
 // tunnel_activity 001), and that each leaves its tables.
 func TestStepMigrationsInOrder(t *testing.T) {
 	cases := []struct {
@@ -25,9 +25,9 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 15},
+		{name: "clients", released: 7, latest: 16},
 		{name: "tunnel_activity", released: 1, latest: 5},
-		{name: "recordings", released: 1, latest: 2},
+		{name: "recordings", released: 1, latest: 3},
 	}
 	for _, c := range cases {
 		fsys := clients.FS
@@ -42,7 +42,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 			check = "SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name = ?"
 		case "recordings":
 			fsys = recordings.FS
-			want = []string{"session_recordings", "session_recordings_access_request"}
+			want = []string{"session_recordings", "session_recordings_access_request", "desktop_recording_parts"}
 			check = "SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name = ?"
 		}
 		for _, from := range []uint{0, c.released} {

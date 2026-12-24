@@ -345,7 +345,7 @@ func (s *session) addKey(k *socket, id int64) {
 	}
 	if s.info.RecordedOnly { // the script runs next to the terminal, unrecorded, and opens a way in
 		k.send(keyAddedFrame{Type: "key_added", KeyID: id, Result: "failed",
-			Message: errRecordedOnly("no key can be added through it.").Message})
+			Message: errRecordedOnly(KindSSH, "no key can be added through it.").Message})
 		return
 	}
 	if !s.addingKey.CompareAndSwap(false, true) {

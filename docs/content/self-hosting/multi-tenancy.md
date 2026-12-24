@@ -84,6 +84,16 @@ its devices and its recent connections. Traffic is counted per node with [usage
 metering](/docs/self-hosting/payment-provider/) on, from the release that added this view; older traffic isn't
 attributed to a node. A node on an older release shows no version or role until it is upgraded.
 
+Traffic out, here and in the overview's **Out**, is tunnel bytes to the users plus API bytes, without the bytes that
+ended at the server and went on as API bytes (terminals, desktops and drives on the website, `procy connect`): those
+count once. Servers of 0.37 and before don't meter that part, so days before the upgrade, and the traffic of 0.37
+nodes in a mixed cluster, still count it twice; the figures already shown for those days don't change.
+
+**Platform usage** lists every organization's usage for a month: transfer, website and API traffic, recordings
+stored, and an estimated cost at the rates of `[metering]`, with your fixed monthly costs apart. The page can try
+other rates and export the figures as CSV. See [cost estimates for
+operators](/docs/self-hosting/payment-provider/#cost-estimates-for-operators): they are for the operators only.
+
 ### Manage organizations
 
 From the CLI (`--dsn` is the schema owner or the application role; default `[storage] dsn`):
@@ -107,6 +117,8 @@ rportd org remove-admin acme alice@example.com -c /etc/rport/rportd.conf
 * `remove-admin` removes the membership, with its sessions and API tokens there, and the account too when it was its
   last organization. The last administrator stays unless you add `--force`. The removed administrator and the
   remaining ones are emailed about it (see [Operators joining an organization](#operators-joining-an-organization)).
+* With the organization `_system`, `add-admin` and `remove-admin` add and remove operators: every operator is
+  emailed about it (see [The operators are told of new operators](#the-operators-are-told-of-new-operators)).
 * `suspend` applies on the next request: the organization's users can't sign in, their sessions and API tokens stop
   working, and its devices are refused when they connect (connected ones stay until they reconnect). `activate` undoes
   it.
@@ -235,6 +247,47 @@ as removing SSH keys without a passphrase before unlinking an identity) can come
 Whoever runs the servers or the database can get around it: they can change the database directly, run `rportd`
 commands that write to it (`rportd user`, `rportd tenant`), or change the code. The notices tell an organization what
 happens through the product, not what someone with that access does.
+
+### The operators are told of new operators
+
+Every platform operator is emailed when an operator is added, invited, renamed or removed, whichever way it happens:
+**Add operator** and **Remove operator** in the console, the operator API (`POST /api/v1/operator/organizations/_system/admins`,
+`DELETE /api/v1/operator/organizations/_system/admins/{username}`), the user API inside `_system`, accepting an
+invitation, and the command line (`rportd org add-admin` / `remove-admin _system`, `rportd user --tenant _system`).
+Giving a member of `_system` the **Administrators** group, or taking it, counts too: only administrators of `_system`
+are operators. Nothing turns it off.
+
+* **Who is emailed:** every operator except the one who made the change; the operator removed as well. A change from
+  the command line is emailed to every operator, since it is nobody's own. The first operator tells nobody.
+* **A rename** (the user API inside `_system`, `PUT /users/{id}` with a new `username`) is emailed to the other
+  operators and to both addresses, the old and the new one. The account keeps its operator powers under the new
+  login, but not its link to a Google or Microsoft account: whoever has the new address links theirs the first time
+  they sign in, and the old owner's account no longer signs in. A password of the account stays with it. Renamed and
+  renamed back in one request: nothing is emailed.
+* **A signup that takes over an operator's account.** An account that nobody has proven to own (an operator or the
+  command line made it, and its owner never signed in with Google or Microsoft or confirmed the address) can be
+  taken over by whoever signs up with its address. An operator's membership then becomes an invitation they can
+  accept, and the operators are emailed that it did. The last operator's account is never taken over: the signup is
+  told that the address has an account.
+* **Not through an import:** `rportd postgres import --tenant _system` is refused; add operators with
+  `rportd org add-admin _system`.
+* **What it says:** whom, who did it (the operator, or "the server's command line" with the system user that ran it),
+  when, the reason if one was given, what an operator can do (a rename: the old login too), and how to undo it, with
+  a link to the **Operators**
+  page (`[signup] public_url`, else `[api] base_url`). An invitation is emailed once when it is made and once when it is
+  accepted; resending or revoking one isn't.
+* **Audit log:** an entry `organization.operator_access` (`add`, `invite`, `sign_in` for a rename, or `remove`) in
+  the `_system` audit log, with whom the email is for, besides the operator API's own entry.
+
+It works like the notices to an organization's administrators: the database writes the notice in the change's
+transaction, the API nodes send it at least once through `[smtp]` (shown in the `_system` notification log), and
+without a usable `[smtp]` nobody is emailed (the server logs it, and the console's dialogs don't say that operators
+are emailed). Servers that email the operators report the capability `operator_change_emails`.
+
+**During an upgrade.** Nodes of 0.37 beside this release don't send these emails; the nodes of this release do, also
+for changes a 0.37 node made. A change in the user API of `_system` on a 0.37 node doesn't say which operator made it:
+the email says so, and goes to every other operator. With only 0.37 nodes running, the notices wait (and after 7 days
+go out as one summary).
 
 ### Device limits
 

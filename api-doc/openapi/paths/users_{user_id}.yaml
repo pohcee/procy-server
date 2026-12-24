@@ -7,6 +7,12 @@ put:
     Update an existing user. This API requires the current user to be member of
     group `Administrators`. Returns 403 otherwise. The `Administrators` group
     name is hardcoded and cannot be changed at the moment.
+
+
+    In the platform operators' organization (`_system`), renaming an operator
+    (a new `username`) emails the other operators and both addresses, and
+    unlinks the account's Google or Microsoft sign-in; a change that would
+    leave no operator is refused with 409.
   parameters:
     - name: user_id
       in: path
@@ -38,6 +44,13 @@ put:
       description: >-
         current user should belong to Administrators group to access this
         resource
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        In `_system`: the change would leave no platform operator
       content:
         application/json:
           schema:
