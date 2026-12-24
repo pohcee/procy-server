@@ -3,6 +3,8 @@ package canvas
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -234,6 +236,11 @@ func screenOf(w, h int) (screen, copyAll []byte) {
 // flood sends copies of the whole screen as fast as Output takes them, size bytes at a time, until stop is closed
 // or Output fails.
 func flood(f *Follower, copyAll []byte, size int, stop <-chan struct{}) <-chan error {
+	return floodEvery(f, copyAll, size, 0, stop)
+}
+
+// floodEvery is flood with a pause of every between two Outputs.
+func floodEvery(f *Follower, copyAll []byte, size int, every time.Duration, stop <-chan struct{}) <-chan error {
 	done := make(chan error, 1)
 	var burst []byte
 	for len(burst) < size {
@@ -251,22 +258,42 @@ func flood(f *Follower, copyAll []byte, size int, stop <-chan struct{}) <-chan e
 				done <- err
 				return
 			}
+			if every > 0 {
+				time.Sleep(every)
+			}
 		}
 	}()
 	return done
 }
 
 // One desktop that draws without a pause holds up the drawing of another that shares the gate by a slice and a frame
-// at most, and its output not at all.
+// at most, and its output not at all; also one that holds back rather than end.
 func TestADesktopDoesntHoldUpAnother(t *testing.T) {
+	for _, holdBack := range []bool{false, true} {
+		t.Run(fmt.Sprint("holding back ", holdBack), func(t *testing.T) {
+			if holdBack && raced {
+				t.Skip("measures nothing with the race detector: the busy one's frames hold the gate for seconds")
+			}
+			aDesktopDoesntHoldUpAnother(t, holdBack)
+		})
+	}
+}
+
+func aDesktopDoesntHoldUpAnother(t *testing.T, holdBack bool) {
 	gate := make(chan struct{}, 1)
-	busy := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, MaxBehind: time.Second, MaxWait: time.Second})
+	busy := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, MaxBehind: time.Second, MaxWait: time.Second,
+		HoldBack: holdBack})
 	other := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate})
 	screen, copyAll := screenOf(1920, 1080)
 	require.NoError(t, busy.Output(screen))
 	require.NoError(t, other.Output(screen))
 	stop := make(chan struct{})
-	flooded := flood(busy, copyAll, 64<<10, stop)
+	var flooded <-chan error
+	if holdBack { // as session.output sends it: an instruction at a time
+		flooded = floodEvery(busy, copyAll, 1, 0, stop)
+	} else {
+		flooded = flood(busy, copyAll, 64<<10, stop)
+	}
 
 	small := (&script{}).fill(0, 5, 5, 50, 50, maskOver, 1, 2, 3, 255).ins("sync", 2).b
 	var chunk []byte
@@ -289,6 +316,11 @@ func TestADesktopDoesntHoldUpAnother(t *testing.T) {
 		worst, s.Waited, s.MaxBehind, b.MaxBehind, b.Waited, err)
 	assert.Less(t, worst, slower*20*time.Millisecond, "the other desktop's output waited")
 	assert.Less(t, s.MaxBehind, slower*100*time.Millisecond, "the other desktop's recording fell behind")
+	if holdBack {
+		assert.NoError(t, err, "held back, not ended")
+		assert.Less(t, b.MaxBehind, slower*2*time.Second, "about MaxBehind")
+		return
+	}
 	assert.LessOrEqual(t, b.MaxBehind, 2*time.Second+500*time.Millisecond, "MaxBehind and MaxWait, and a slice")
 	if err != nil {
 		assert.ErrorIs(t, err, ErrBehind)
@@ -321,12 +353,13 @@ func TestDrawingIsPricedByItsCost(t *testing.T) {
 }
 
 // A store that doesn't answer: a recording that must not hold up the desktop ends after MaxBehind, and Output never
-// waits more than MaxWait; another one holds up the output for MaxWait, then ends.
+// waits more than MaxWait; another one holds up the output for MaxWait, then ends, also if it holds back: nothing
+// is drawn meanwhile.
 func TestAStoreThatDoesntAnswer(t *testing.T) {
-	for _, wait := range []time.Duration{20 * time.Millisecond, time.Second} {
+	for i, wait := range []time.Duration{20 * time.Millisecond, time.Second, time.Second} {
 		hang := make(chan struct{})
 		var calls atomic.Int64
-		f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: 300 * time.Millisecond, MaxWait: wait,
+		f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: 300 * time.Millisecond, MaxWait: wait, HoldBack: i == 2,
 			Write: func([]byte) error {
 				if calls.Add(1) > 1 { // the header goes through
 					<-hang
@@ -348,7 +381,7 @@ func TestAStoreThatDoesntAnswer(t *testing.T) {
 		ended := time.Since(began)
 		close(hang)
 		f.Close()
-		t.Logf("MaxWait %v: the longest Output %v, ended after %v: %v", wait, worst, ended, err)
+		t.Logf("MaxWait %v, holding back %v: the longest Output %v, ended after %v: %v", wait, i == 2, worst, ended, err)
 		require.ErrorIs(t, err, ErrBehind)
 		assert.Less(t, worst, wait+200*time.Millisecond)
 		assert.Less(t, ended, 1300*time.Millisecond+wait+time.Second, "the first frame, MaxBehind and MaxWait")
@@ -369,4 +402,65 @@ func TestFollowerAbort(t *testing.T) {
 	f.mu.Lock()
 	assert.Nil(t, f.queue)
 	f.mu.Unlock()
+}
+
+// overload: n desktops that each send a full-screen copy every `every`, sharing a gate of one, for d. Returns the
+// followers' stats, each desktop's longest Output, and its error.
+func overload(t *testing.T, n int, every, d time.Duration, o FollowerOptions) ([]Stats, []time.Duration, []error) {
+	gate := make(chan struct{}, 1)
+	screen, copyAll := screenOf(1920, 1080)
+	stats, worst, errs := make([]Stats, n), make([]time.Duration, n), make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		o := o
+		o.Limits, o.Gate = DefaultLimits(), gate
+		f := Follow(o)
+		require.NoError(t, f.Output(screen))
+		wg.Go(func() {
+			end := time.Now().Add(d)
+			next := time.Now()
+			for time.Now().Before(end) {
+				began := time.Now()
+				if err := f.Output(copyAll); err != nil {
+					errs[i] = err
+					break
+				}
+				worst[i] = max(worst[i], time.Since(began))
+				next = next.Add(every)
+				if wait := time.Until(next); wait > 0 {
+					time.Sleep(wait)
+				}
+			}
+			if err := f.Close(); errs[i] == nil {
+				errs[i] = err
+			}
+			stats[i] = f.Stats()
+		})
+	}
+	wg.Wait()
+	return stats, worst, errs
+}
+
+// Three desktops that each need a core, drawn on one: a recording that holds back is not ended while drawing goes
+// on; it falls behind about MaxBehind/2, and each Output waits a fraction of a second at most.
+func TestSteadyOverloadHoldsBack(t *testing.T) {
+	if testing.Short() || raced {
+		t.Skip("takes a core for 10 s, and measures nothing with the race detector")
+	}
+	d := 10 * time.Second
+	if v := os.Getenv("RPORT_TEST_OVERLOAD"); v != "" { // to measure longer
+		var err error
+		d, err = time.ParseDuration(v)
+		require.NoError(t, err)
+	}
+	stats, worst, errs := overload(t, 3, 2*time.Millisecond, d, FollowerOptions{HoldBack: true})
+	for i := range stats {
+		t.Logf("desktop %d: %d instructions, at most %v behind, longest Output %v, waited %v in all, err %v", i,
+			stats[i].Instructions, stats[i].MaxBehind, worst[i], stats[i].Waited, errs[i])
+	}
+	for i := range stats {
+		assert.NoError(t, errs[i])
+		assert.Less(t, stats[i].MaxBehind, slower*3*time.Second, "MaxBehind")
+		assert.Less(t, worst[i], slower*time.Second)
+	}
 }

@@ -240,7 +240,7 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 		wait = desktopMaxWaitOptional
 	}
 	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write, MaxWait: wait,
-		Budget: s.memory, Reserved: reserved, Overhead: desktopPartsMemory})
+		HoldBack: st.Required, Budget: s.memory, Reserved: reserved, Overhead: desktopPartsMemory})
 	started = true
 	r.metered = s.o.Meter.Recording(tid, KindDesktop)
 	go r.loop()

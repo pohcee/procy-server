@@ -71,7 +71,8 @@ properties:
     type: string
     description: >-
       Why its session ended, as the session's end. `recording_behind`: a desktop's recording ended because it couldn't
-      keep up with the desktop (its store or drawing was too slow).
+      keep up with the desktop (its store or drawing was too slow; a required one ends so only when they make no
+      progress).
   required:
     type: boolean
   output_bytes:

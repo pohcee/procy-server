@@ -19,7 +19,7 @@ import (
 // (canvas.Follower: at most MaxWait, then the recording ends). A store that doesn't take a part within writeTimeout
 // ends the recording. A server that stops without closing its recordings loses what is not stored: with a store that
 // answers at once, the part that fills (PartEvery at most) and what the canvas has queued (MaxBehind and MaxWait at
-// most, canvas.FollowerOptions); with a slow one also the part that waits and the one being stored, each of which may
+// most, canvas.FollowerOptions; for a required one, which holds back instead, about what it draws in MaxBehind/2); with a slow one also the part that waits and the one being stored, each of which may
 // wait writeTimeout: about a minute and a half at the very most.
 //
 // What a bucket costs in writes: at most one object every PartEvery while the screen changes (360 an hour), more only
@@ -32,8 +32,9 @@ const (
 	// desktopCloseTimeout bounds how long Close waits for the canvas to draw what is queued and the last parts to be
 	// stored. They go on after it, and the recording is sealed when they are done.
 	desktopCloseTimeout = 10 * time.Second
-	// desktopMaxWait is how long the desktop may be held up by a required recording that can't keep up
-	// (canvas.FollowerOptions.MaxWait); one that isn't required never holds it up noticeably.
+	// desktopMaxWait is how long the desktop may be held up by a required recording whose drawing or store makes no
+	// progress (canvas.FollowerOptions.MaxWait, with HoldBack: overload that leaves progress slows the desktop down);
+	// one that isn't required never holds it up noticeably, and ends when it would.
 	desktopMaxWait         = 5 * time.Second
 	desktopMaxWaitOptional = 20 * time.Millisecond
 )
