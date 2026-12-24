@@ -68,7 +68,9 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 			al.jsonErrorResponseWithErrCode(w, http.StatusNotFound, connect.CodeResumeUnknown, "This server doesn't continue connections.")
 		}
 	}
-	r.Handle("/ws/resume", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(resume))))))).
+	// a person whose permission went while the connection was paused is told so plainly
+	resumeTunnels := al.permissionsMiddlewareSaying(users.PermissionTunnels, msgNoPermissionAnymore)
+	r.Handle("/ws/resume", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(resumeTunnels(al.transferGuard(resume))))))).
 		Methods(http.MethodGet)
 }
 
@@ -217,7 +219,19 @@ func (al *APIListener) connectError(w http.ResponseWriter, err error) {
 	al.jsonErrorResponseWithErrCode(w, status, r.Code, r.Message)
 }
 
-var errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
+var (
+	errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
+	// errConnectNoDeviceAccess is errConnectNoAccess where the device exists: the person has no access to it.
+	errConnectNoDeviceAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: errConnectNoAccess.Message}
+)
+
+// What an attachment of a paused connection is told when the person lost the permission or the access meanwhile.
+const (
+	msgNoPermissionAnymore = "You no longer have permission to connect to devices."
+	msgNoAccessAnymore     = "You no longer have access to this device."
+	// errNoTunnelsPermission is checkAnyPermission's refusal for a person without the tunnels permission.
+	errNoTunnelsPermission = `user does not have "tunnels" permission`
+)
 
 // connectChecks checks what a connection to clientID needs besides the sign-in: the tunnels permission, no Plus
 // tunnel rules, access to the device (or, through an approved access request, to the service of use), which isn't
@@ -256,6 +270,9 @@ func (al *APIListener) connectPerson(ctx context.Context, username string) (cont
 	}
 	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
 		if isRefusal(err) {
+			if al.userService.SupportsGroupPermissions() {
+				err = errors.New(errNoTunnelsPermission) // the permission is missing (not a store without group permissions)
+			}
 			return ctx, nil, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
 		}
 		return ctx, nil, err
@@ -274,6 +291,10 @@ func (al *APIListener) connectAccess(ctx context.Context, u *users.User, groups 
 		if accessrequests.IsRefusal(err) {
 			// no_access, which every procy shows with this message and doesn't try again
 			return time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
+		}
+		var ae errors2.APIError
+		if errors.As(err, &ae) && ae.HTTPStatus == http.StatusForbidden {
+			return time.Time{}, errConnectNoDeviceAccess // the device exists
 		}
 		if isRefusal(err) {
 			return time.Time{}, errConnectNoAccess
@@ -438,7 +459,7 @@ func (al *APIListener) handleResumeWS(w http.ResponseWriter, r *http.Request) {
 func (al *APIListener) serveConnection(w http.ResponseWriter, r *http.Request, t connectTarget, b *remoteSessionBackend) {
 	t.req.Username = b.owner.Username
 	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
-	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t)}
+	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t), resume: t.req.ResumeOf != ""}
 	name, refusesServer := "", false
 	if c, err := al.clientService.GetByID(r.Context(), t.clientID); err == nil && c != nil {
 		name, refusesServer = c.GetName(), c.RefusesServer()
@@ -461,6 +482,7 @@ type connectBackend struct {
 	rs       *remoteSessionBackend
 	clientID string
 	use      clients.Use // the connection's target
+	resume   bool        // an attachment of a resumable connection (/ws/resume)
 	mu       sync.Mutex
 	until    time.Time // when an approved access request ends, as of the last check; zero: none
 }
@@ -477,6 +499,24 @@ func (b *connectBackend) Recheck(ctx context.Context) error {
 		b.mu.Lock()
 		b.until = until
 		b.mu.Unlock()
+	}
+	if b.resume {
+		err = attachmentRefusal(err)
+	}
+	return err
+}
+
+// attachmentRefusal says plainly why an attachment of a paused connection is refused when the person lost the
+// tunnels permission or the access to the device meanwhile; the code stays.
+func attachmentRefusal(err error) error {
+	var r *connect.Refusal
+	switch {
+	case err == nil || !errors.As(err, &r):
+		return err
+	case r == errConnectNoDeviceAccess:
+		return &connect.Refusal{Code: r.Code, Message: msgNoAccessAnymore}
+	case r.Code == connect.CodeForbidden && r.Message == errNoTunnelsPermission:
+		return &connect.Refusal{Code: r.Code, Message: msgNoPermissionAnymore}
 	}
 	return err
 }

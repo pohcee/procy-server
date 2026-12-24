@@ -19,6 +19,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
@@ -340,4 +341,43 @@ func TestCapabilitiesResume(t *testing.T) {
 	b, err = on.capabilitiesPayload()
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(b))
+}
+
+// An attachment of a paused connection whose person lost the tunnels permission, or the access to the device, is
+// told so plainly; the status and code are those of before. A new connection keeps its messages.
+func TestResumeRefusedPlainly(t *testing.T) {
+	a, _ := newResumeAPI(t, resumeOn)
+	q := "client_id=c1&port=22&key=" + keyParam + "&resume_of=" + resumeStream
+	_, res, err := a.resumeWS("vault", q)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusForbidden, res.StatusCode)
+	var body struct {
+		Errors []struct{ Code, Title string } `json:"errors"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+	require.Len(t, body.Errors, 1)
+	assert.Equal(t, msgNoPermissionAnymore, body.Errors[0].Title)
+
+	ws, _, err := a.resumeWS("tunnels", "client_id=private&port=22&key="+keyParam+"&resume_of="+resumeStream)
+	require.NoError(t, err)
+	ans := readAnswer(t, ws)
+	assert.Equal(t, "no_access", ans["code"])
+	assert.Equal(t, msgNoAccessAnymore, ans["message"])
+
+	ws, _, err = a.resumeWS("tunnels", "client_id=nosuch&port=22&key="+keyParam+"&resume_of="+resumeStream)
+	require.NoError(t, err)
+	ans = readAnswer(t, ws)
+	assert.Equal(t, "no_access", ans["code"])
+	assert.Equal(t, errConnectNoAccess.Message, ans["message"], "a device that doesn't exist isn't said to be one")
+
+	ws, _, err = a.connectWS("tunnels", "client_id=private&port=22&key="+keyParam)
+	require.NoError(t, err)
+	assert.Equal(t, errConnectNoAccess.Message, readAnswer(t, ws)["message"])
+
+	// a person without the permission, past the route (a recheck of a running attachment)
+	_, _, err = a.al.connectPerson(storageTestCtx(), "vault")
+	var r *connect.Refusal
+	require.ErrorAs(t, attachmentRefusal(err), &r)
+	assert.Equal(t, connect.CodeForbidden, r.Code)
+	assert.Equal(t, msgNoPermissionAnymore, r.Message)
 }
