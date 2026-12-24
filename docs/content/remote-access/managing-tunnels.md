@@ -205,7 +205,12 @@ device's `tunnel_allowed` and `accept_from_server`, and the server's allowed por
 * it can't come back as it was: a port you chose that is taken now (or no free port at all), a proxy or basic auth
   the server can't set up;
 * it was opened in another organization, for example before the device was moved. Moving a device doesn't take its
-  open tunnels along.
+  open tunnels along;
+* the device's `tunnel_allowed` check fails or doesn't answer: the device checks its tunnels several at once, and
+  those not answered within about 10 seconds of the reconnect don't come back;
+* the device's version can't be read, as with a build of its own;
+* on a cluster, two nodes hold different copies of the tunnel (another IP list, auth or target) and it can't be told
+  which is newer.
 
 A tunnel that comes back while the device's access requests can't be checked yet is tried again for two minutes, and
 not after its **Destroy after** time; it isn't listed until it is open. After that it is given up.

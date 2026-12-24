@@ -185,7 +185,9 @@ func (c *Clients) Get(ctx context.Context, id string, l *logger.Logger) (*client
 	case stored == nil:
 		return pending, nil
 	}
-	stored.SetTunnels(clients.CommonTunnels(stored.GetTunnels(), pending.GetTunnels()))
+	// the pending state is the newer, unless another node wrote the database's after this process's state that its
+	// outbox still holds: a tunnel whose two copies differ in what reaches it isn't started again
+	stored.SetTunnels(clients.CommonTunnels(stored.GetTunnels(), pending.GetTunnels(), false))
 	if at := pending.GetDisconnectedAt(); at != nil {
 		if was := stored.GetDisconnectedAt(); was == nil || at.After(*was) {
 			stored.SetDisconnectedAt(at)

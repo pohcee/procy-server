@@ -611,7 +611,8 @@ send a user's requests to the same one (session affinity) for:
   earlier don't do this; a cluster with both brings tunnels back only on the newer nodes. It needs no migration and no
   new right for the device role. A device process ships its outbox before it stops, and answers a close of a tunnel
   once the database has it. Its outbox file gets an index of client states on the first start; 0.39 can still use the
-  file.
+  file. While the cluster has nodes of both versions, don't move devices between organizations: a tunnel written by
+  0.39 doesn't record its organization, so a newer node may start it again in the device's new one.
 
 ### Operating a cluster
 

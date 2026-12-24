@@ -3,6 +3,7 @@ package clienttunnel
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -166,6 +167,19 @@ type Tunnel struct {
 	stopCounting func() bool
 	// activeSince is the earliest time its activity counts from (LastActivity); zero: its creation
 	activeSince time.Time
+	// stopProxy (nil: no proxy) stops the tunnel's HTTPS proxy, then releases the tunnel's own port (SetStopProxy)
+	stopProxy func()
+}
+
+// SetStopProxy makes Terminate call stop first: the HTTPS proxy in front of the tunnel stops accepting, and closes
+// its connections, before the tunnel's port goes back to the pool (another device's tunnel may get it).
+func (t *Tunnel) SetStopProxy(stop func()) { t.stopProxy = stop }
+
+// StopProxy stops the tunnel's HTTPS proxy and releases the tunnel's port (see SetStopProxy); nothing without a proxy.
+func (t *Tunnel) StopProxy() {
+	if t.stopProxy != nil {
+		t.stopProxy()
+	}
 }
 
 // SetActiveSince makes at the tunnel's last activity until a connection comes: a tunnel started again keeps the
@@ -202,8 +216,16 @@ func (t *Tunnel) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&p)
 }
 
-// Terminate stops the tunnel; once it is stopped its byte counting ends.
+// Terminate stops the tunnel; once it is stopped its byte counting ends. Its HTTPS proxy, if any, stops first.
 func (t *Tunnel) Terminate(force bool) error {
+	if t.stopProxy != nil {
+		if oc, ok := t.TunnelProtocol.(interface{ openConnections() int }); ok && !force {
+			if n := oc.openConnections(); n > 0 {
+				return fmt.Errorf("tunnel has %d active connection(s)", n)
+			}
+		}
+		t.stopProxy()
+	}
 	if err := t.TunnelProtocol.Terminate(force); err != nil {
 		return err
 	}

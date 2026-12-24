@@ -1,9 +1,11 @@
 package clients
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-version"
@@ -84,36 +86,80 @@ func (s *ClientServiceProvider) previousTunnels(ctx context.Context, clientID st
 	if cached == nil {
 		return stored.GetTunnels()
 	}
-	return CommonTunnels(cached.GetTunnels(), stored.GetTunnels())
+	// the stored client is the newer: it has what a person changed on another node since
+	return CommonTunnels(cached.GetTunnels(), stored.GetTunnels(), true)
 }
 
-// CommonTunnels are the tunnels of a that b has too (the same id, opened at the same time): copies of those of a,
-// with the later activity either has (LastActivity). The tunnels of a and b are left as they are.
-func CommonTunnels(a, b []*clienttunnel.Tunnel) []*clienttunnel.Tunnel {
-	res := make([]*clienttunnel.Tunnel, 0, len(a))
-	for _, t := range a {
-		for _, u := range b {
-			if t.ID == u.ID && t.CreatedAt.Equal(u.CreatedAt) {
-				c := *t
-				if at := u.LastActivity(); at.After(c.LastActivity()) {
-					c.LastActivityAt = &at
-				}
-				res = append(res, &c)
+// CommonTunnels are the tunnels both older and newer have (the same id, opened at the same time), as newer has them
+// (its IP list, auth and target: a change made last wins), with the later activity either has (LastActivity). They
+// are copies: the tunnels of older and newer are left as they are. When it isn't known which of the two is newer
+// (sure false), a tunnel whose copies differ in what reaches it (target, IP list, auth, proxy) isn't among them.
+func CommonTunnels(older, newer []*clienttunnel.Tunnel, sure bool) []*clienttunnel.Tunnel {
+	res := make([]*clienttunnel.Tunnel, 0, len(newer))
+	for _, t := range newer {
+		for _, u := range older {
+			if t.ID != u.ID || !t.CreatedAt.Equal(u.CreatedAt) {
+				continue
+			}
+			if !sure && !sameAccess(t, u) {
 				break
 			}
+			c := *t
+			if at := u.LastActivity(); at.After(c.LastActivity()) {
+				c.LastActivityAt = &at
+			}
+			res = append(res, &c)
+			break
 		}
 	}
 	return res
 }
 
+// sameAccess says whether a and b, two copies of a tunnel, are reached the same way: the same target, IP list, basic
+// auth and proxy.
+func sameAccess(a, b *clienttunnel.Tunnel) bool {
+	ra, rb := a.Remote, b.Remote
+	return ra.Remote() == rb.Remote() && ra.EqualACL(rb.ACL) && ra.AuthUser == rb.AuthUser &&
+		ra.AuthPassword == rb.AuthPassword && ra.HTTPProxy == rb.HTTPProxy && ra.TunnelURL == rb.TunnelURL
+}
+
+// restoreChecksAtOnce is how many tunnel_allowed checks of a client's connect run at once.
+const restoreChecksAtOnce = 8
+
+// restoreAtConnect returns the tunnels of client clientID's previous session to start again at its connect (see
+// previousTunnels and tunnelsToRestore), cached its client as this process held it (nil: it didn't), own its own
+// remotes. It never fails the connect: whatever goes wrong (a store that can't be read, a version that can't be
+// read, a check the device can't answer, a panic) means that tunnel, or all of them, don't come back, which is
+// logged.
+func (s *ClientServiceProvider) restoreAtConnect(ctx context.Context, clog *logger.Logger, clientID string, cached *clientdata.Client,
+	own []*models.Remote, clientVersion string, conn ssh.Conn,
+) (prev []*clienttunnel.Tunnel, remotes []*models.Remote, restores []*restoreTunnel) {
+	defer func() {
+		if r := recover(); r != nil {
+			clog.Errorf("client %s: the tunnels of its previous session are not started again: %v", clientID, r)
+			prev, remotes, restores = nil, nil, nil
+		}
+	}()
+	prev = s.previousTunnels(ctx, clientID, cached, clog)
+	if len(prev) == 0 {
+		return prev, nil, nil
+	}
+	v, err := version.NewVersion(clientVersion)
+	if err != nil {
+		clog.Infof("client %s: the tunnels of its previous session are not started again: its version %q can't be read", clientID, clientVersion)
+		return prev, nil, nil
+	}
+	remotes, restores = s.tunnelsToRestore(ctx, clog, clientID, prev, own, v, conn)
+	return prev, remotes, restores
+}
+
 // tunnelsToRestore returns the tunnels of prev, a client's previous session, to start again at its connect with own,
 // the client's own remotes: those own doesn't take the place of (all of them only when own is among prev, as before;
 // none otherwise: the client's configuration changed), without those that must not come back (logged). The client
-// is asked whether it still allows each target (tunnel_allowed) when its version can tell; an error is returned when
-// that fails.
+// is asked whether it still allows each target (tunnel_allowed, allowedByDevice) when its version can tell.
 func (s *ClientServiceProvider) tunnelsToRestore(ctx context.Context, clog *logger.Logger, clientID string, prev []*clienttunnel.Tunnel,
 	own []*models.Remote, req *version.Version, conn ssh.Conn,
-) ([]*models.Remote, []*restoreTunnel, error) {
+) ([]*models.Remote, []*restoreTunnel) {
 	olds := make([]*models.Remote, 0, len(prev))
 	for _, t := range prev {
 		olds = append(olds, &t.Remote)
@@ -163,31 +209,90 @@ func (s *ClientServiceProvider) tunnelsToRestore(ctx context.Context, clog *logg
 		restores = append(restores, rt)
 	}
 	if len(remotes) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	requiredVersion, _ := version.NewVersion("0.6.4")
-	if req == nil || !req.GreaterThanOrEqual(requiredVersion) {
+	if !req.GreaterThanOrEqual(requiredVersion) {
 		clog.Infof("client %s version %v does not support 'tunnel_allowed' policies. Consider upgrading.", clientID, req)
-		return remotes, restores, nil
+		return remotes, restores
 	}
-	allowed, err := s.excludeNotAllowedTunnels(clog, remotes, conn)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to filter tunnels: %v", err)
-	}
-	keep := make(map[*models.Remote]bool, len(allowed))
-	for _, r := range allowed {
-		keep[r] = true
-	}
+	allowed := s.allowedByDevice(clog, clientID, remotes, conn)
 	var outR []*models.Remote
 	var outT []*restoreTunnel
 	for i, r := range remotes {
-		if keep[r] {
+		if allowed[i] {
 			outR = append(outR, r)
 			outT = append(outT, restores[i])
 		}
 	}
-	return outR, outT, nil
+	return outR, outT
+}
+
+// restoreCheckFor is how long, in all, the tunnel_allowed checks of a client's connect may take (the client gives up
+// a connect after 30 s).
+const restoreCheckFor = 10 * time.Second
+
+// allowedByDevice asks the device whether it still allows the target of each of remotes (tunnel_allowed), at most
+// restoreChecksAtOnce at once and restoreCheckFor (s.restoreCheckFor in tests) in all. A target is allowed only when the device said so (or it
+// doesn't know the request, as clients before 0.6.4); an error, or no answer in time, means it isn't (logged).
+func (s *ClientServiceProvider) allowedByDevice(clog *logger.Logger, clientID string, remotes []*models.Remote, conn ssh.Conn) []bool {
+	type answer struct {
+		i       int
+		allowed bool
+		err     error
+	}
+	answers := make(chan answer, len(remotes))
+	slots := make(chan struct{}, restoreChecksAtOnce)
+	limit := cmp.Or(s.restoreCheckFor, restoreCheckFor)
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	timedOut := make(chan struct{})
+	for i, r := range remotes {
+		go func() {
+			select {
+			case slots <- struct{}{}:
+			case <-timedOut:
+				return
+			}
+			defer func() { <-slots }()
+			defer func() {
+				if p := recover(); p != nil {
+					answers <- answer{i: i, err: fmt.Errorf("%v", p)}
+				}
+			}()
+			ok, err := clienttunnel.IsAllowed(r.Remote(), conn, s.log())
+			answers <- answer{i: i, allowed: ok, err: err}
+		}()
+	}
+	allowed := make([]bool, len(remotes))
+	done := make([]bool, len(remotes))
+	for n := 0; n < len(remotes); n++ {
+		select {
+		case a := <-answers:
+			done[a.i] = true
+			switch {
+			case a.err != nil && strings.Contains(a.err.Error(), "unknown request"):
+				// a device without the check (as before: it allows them all)
+				allowed[a.i] = true
+			case a.err != nil:
+				clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check failed: %v", clientID, remotes[a.i].Remote(), a.err)
+			case !a.allowed:
+				clog.Infof("Tunnel %q is no longer allowed by client config, removing.", remotes[a.i])
+			default:
+				allowed[a.i] = true
+			}
+		case <-deadline.C:
+			close(timedOut)
+			for i, d := range done {
+				if !d {
+					clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check didn't answer within %s", clientID, remotes[i].Remote(), limit)
+				}
+			}
+			return allowed
+		}
+	}
+	return allowed
 }
 
 // restorePort decides the public port of remote, a tunnel started again: its own when it is allowed and free; when

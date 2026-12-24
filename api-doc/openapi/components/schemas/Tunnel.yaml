@@ -39,3 +39,14 @@ properties:
   tunnel_url:
     type: string
     description: if using subdomain tunnels with caddy integration then this will be the full url for accessing the downstream caddy subdomain based tunnel
+  last_activity_at:
+    type: string
+    format: date-time
+    description: >-
+      When the tunnel was last in use, as far as the server knows. A tunnel started again after its device reconnects
+      counts its idle timeout from this time. Absent in tunnels written by servers of 0.39 and earlier.
+  tenant:
+    type: string
+    description: >-
+      The organization the tunnel was opened in. A tunnel is never started again in another organization. Absent in
+      tunnels written by servers of 0.39 and earlier.

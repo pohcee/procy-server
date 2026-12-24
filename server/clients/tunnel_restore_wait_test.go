@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,7 +18,10 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/publicports"
+	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/test"
 )
 
 // guardUnknownUntil is a port guard that can't tell whether a device needs approved access requests until known is
@@ -51,11 +55,12 @@ func TestRestoreWaitingForTheAccessCheckIsGivenUp(t *testing.T) {
 
 	c, logs := startWith(t, env, "0.6.0", true)
 	assert.Empty(t, c.GetTunnels())
-	time.Sleep(300 * time.Millisecond)
+	// Wait for the give-up itself, not a fixed time: under load the retries can run late.
+	gaveUp := "tunnel 1 (127.0.0.1:22) is not started again: its device's access check didn't answer in time"
+	require.Eventually(t, func() bool { return strings.Contains(logs(), gaveUp) }, 10*time.Second, 10*time.Millisecond)
 	known.Store(true)
 	time.Sleep(200 * time.Millisecond)
 	assert.Empty(t, c.GetTunnels(), "given up")
-	assert.Contains(t, logs(), "tunnel 1 (127.0.0.1:22) is not started again: its device's access check didn't answer in time")
 	assert.True(t, portFree(env.pool[0]))
 }
 
@@ -149,4 +154,119 @@ func TestProxyPortNotGivenToItsInnerTunnel(t *testing.T) {
 		require.Equal(t, strconv.Itoa(env.pool[0]), started[0].InternalTunnelProxy.Port)
 		require.NoError(t, env.s.TerminateTunnel(c.GetContext(), c, started[0], true))
 	}
+}
+
+// slowDevice answers each tunnel_allowed check after delay (allowing it), counting how many it answers at once.
+type slowDevice struct {
+	echoDevice
+	delay       time.Duration
+	now, most   atomic.Int32
+	panicOnNext bool
+	// err, when set, is the device's answer instead
+	err error
+}
+
+func (d *slowDevice) SendRequest(name string, _ bool, _ []byte) (bool, []byte, error) {
+	if name == "ping" {
+		return true, nil, nil
+	}
+	n := d.now.Add(1)
+	defer d.now.Add(-1)
+	for {
+		m := d.most.Load()
+		if n <= m || d.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(d.delay)
+	if d.panicOnNext {
+		panic("the device's answer can't be read")
+	}
+	if d.err != nil {
+		return false, nil, d.err
+	}
+	return true, []byte(`{"IsAllowed":true}`), nil
+}
+
+// startSlow connects c1 (version 0.9.14, which supports tunnel_allowed) to env through d.
+func startSlow(t *testing.T, env *portsEnv, d *slowDevice) (*clientdata.Client, time.Duration) {
+	t.Helper()
+	d.ConnMock.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
+	start := time.Now()
+	c, err := env.s.StartClient(ctxFor(portsOrg), "c1-auth", "c1", d, "", false,
+		&chshare.ConnectionRequest{Name: "c1", Version: "0.9.14"}, testLog)
+	took := time.Since(start)
+	require.NoError(t, err)
+	closeAll(t, env.s, c)
+	return c, took
+}
+
+// The device's tunnel_allowed checks of the tunnels to start again run 8 at once: the connect doesn't take one
+// round trip per tunnel.
+func TestRestoreChecksRunAtOnce(t *testing.T) {
+	away := time.Now().Add(-time.Minute)
+	env, _ := restoreEnv(t, publicports.Open, 16, nil)
+	var tunnels []*clienttunnel.Tunnel
+	for i, p := range env.pool {
+		tunnels = append(tunnels, apiTunnel(t, strconv.Itoa(i+1), p, time.Now(), func(r *models.Remote) { r.RemotePort = strconv.Itoa(1000 + i) }))
+	}
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: storedClient(&away, tunnels...)}, testLog)
+	d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, delay: 200 * time.Millisecond}
+	c, took := startSlow(t, env, d)
+	assert.Len(t, c.GetTunnels(), 16)
+	assert.Equal(t, int32(restoreChecksAtOnce), d.most.Load(), "8 at once")
+	assert.Less(t, took, 2*time.Second, "16 checks of 200 ms, 8 at once")
+}
+
+// Checks that take longer than the limit don't hold the connect: those tunnels don't come back, and say why.
+func TestRestoreChecksHaveATimeLimit(t *testing.T) {
+	away := time.Now().Add(-time.Minute)
+	env, _ := restoreEnv(t, publicports.Open, 1, nil)
+	env.s.restoreCheckFor = 100 * time.Millisecond
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: storedClient(&away, apiTunnel(t, "1", env.pool[0], time.Now(), nil))}, testLog)
+	d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, delay: 2 * time.Second}
+	c, took := startSlow(t, env, d)
+	assert.Empty(t, c.GetTunnels())
+	assert.Less(t, took, time.Second, "the connect didn't wait for the check")
+}
+
+// No step of restoring fails the connect: a store that fails or panics, a check that panics.
+func TestRestoreNeverFailsTheConnect(t *testing.T) {
+	away := time.Now().Add(-time.Minute)
+
+	env, _ := restoreEnv(t, publicports.Open, 1, nil)
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &panickingStore{}, testLog)
+	c, _ := startWith(t, env, "0.6.0", true)
+	assert.True(t, c.IsConnected(), "a store that panics")
+
+	env, _ = restoreEnv(t, publicports.Open, 1, nil)
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: storedClient(&away, apiTunnel(t, "1", env.pool[0], time.Now(), nil))}, testLog)
+	d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, panicOnNext: true}
+	c, _ = startSlow(t, env, d)
+	assert.True(t, c.IsConnected(), "a check that panics")
+	assert.Empty(t, c.GetTunnels())
+}
+
+// A device that doesn't know the tunnel_allowed request allows its tunnels, as before; any other error of the check
+// means the tunnel isn't started again.
+func TestRestoreCheckErrors(t *testing.T) {
+	away := time.Now().Add(-time.Minute)
+	for _, tc := range []struct {
+		err  string
+		want int
+	}{{"unknown request", 1}, {"the device broke", 0}} {
+		env, _ := restoreEnv(t, publicports.Open, 1, nil)
+		env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: storedClient(&away, apiTunnel(t, "1", env.pool[0], time.Now(), nil))}, testLog)
+		d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, err: errors.New(tc.err)}
+		c, _ := startSlow(t, env, d)
+		assert.True(t, c.IsConnected(), tc.err)
+		assert.Len(t, c.GetTunnels(), tc.want, tc.err)
+	}
+}
+
+// panickingStore is a deviceStore whose Get panics.
+type panickingStore struct{ deviceStore }
+
+func (*panickingStore) Get(context.Context, string, *logger.Logger) (*clientdata.Client, error) {
+	panic("the stored client can't be read")
 }
