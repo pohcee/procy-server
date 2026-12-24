@@ -64,6 +64,7 @@ type Follower struct {
 
 	stats struct {
 		busy, waited     atomic.Int64 // nanoseconds: drawing and encoding; Output waiting for room
+		encoding         atomic.Int64 // nanoseconds: of busy, writing frames
 		frames, written  atomic.Int64
 		instructions     atomic.Int64
 		memory, maxQueue atomic.Int64
@@ -187,6 +188,7 @@ func (f *Follower) failed(err error) {
 // Stats are what a follower has done, for measuring.
 type Stats struct {
 	Busy         time.Duration // drawing and encoding
+	Encoding     time.Duration // of Busy, writing frames
 	Waited       time.Duration // Output waiting for room in the queue
 	Frames       int64
 	Written      int64 // bytes of the recording
@@ -199,6 +201,7 @@ type Stats struct {
 func (f *Follower) Stats() Stats {
 	return Stats{
 		Busy:         time.Duration(f.stats.busy.Load()),
+		Encoding:     time.Duration(f.stats.encoding.Load()),
 		Waited:       time.Duration(f.stats.waited.Load()),
 		Frames:       f.stats.frames.Load(),
 		Written:      f.stats.written.Load(),
@@ -243,6 +246,7 @@ func (f *Follower) loop(fr *frames) {
 		}
 		f.stats.busy.Add(int64(time.Since(began)))
 		f.stats.frames.Store(fr.count)
+		f.stats.encoding.Store(int64(fr.encoding))
 		f.stats.memory.Store(fr.c.PeakMemory() + fr.e.Memory())
 		f.mu.Lock()
 		f.spare = batch[:0]
@@ -308,14 +312,15 @@ func (f *Follower) write(b []byte) error {
 // frames decides when frames are written: at most one in Every, only if something changed, and if possible
 // between two of guacd's frames, so that a picture isn't half drawn.
 type frames struct {
-	c       *Canvas
-	e       *Encoder
-	every   time.Duration
-	last    time.Duration // the time of the last frame; -every before the first
-	applied time.Duration // the time of the last instruction drawn
-	dirty   bool          // drawn on since the last frame
-	out     []byte
-	count   int64 // frames written
+	c        *Canvas
+	e        *Encoder
+	every    time.Duration
+	last     time.Duration // the time of the last frame; -every before the first
+	applied  time.Duration // the time of the last instruction drawn
+	dirty    bool          // drawn on since the last frame
+	out      []byte
+	count    int64         // frames written
+	encoding time.Duration // writing them
 }
 
 func newFrames(o FollowerOptions) *frames {
@@ -363,6 +368,8 @@ func (fr *frames) wait(now time.Duration) (time.Duration, bool) {
 
 func (fr *frames) frame() ([]byte, error) {
 	at := max(fr.last+fr.every, fr.applied)
+	began := time.Now()
+	defer func() { fr.encoding += time.Since(began) }()
 	var err error
 	fr.out, err = fr.e.Frame(fr.out[:0], fr.c, at)
 	if err != nil {
