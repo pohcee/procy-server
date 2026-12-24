@@ -102,7 +102,7 @@ func TestRandomCuts(t *testing.T) {
 	n := int64(envInt("RESUME_SIZE", 4<<20))
 	every := envDuration("RESUME_EVERY", 20*time.Millisecond)
 	want1, want2 := seededSum(1, n), seededSum(2, n)
-	var cuts, attaches, closedAnswers int
+	var cuts, attaches, closedAnswers, strays int
 	var resent uint64
 	for run := range runs {
 		t.Run(fmt.Sprint(run), func(t *testing.T) {
@@ -132,21 +132,27 @@ func TestRandomCuts(t *testing.T) {
 				t.Fatalf("run %d: person got %d bytes, wrong=%v", run, g1.n, g1.sum != want2)
 			}
 			if g2.n != n || g2.sum != want1 {
-				t.Fatalf("run %d: target got %d bytes, wrong=%v", run, g2.n, g2.sum != want1)
+				time.Sleep(time.Second)
+				w.dev.mu.Lock()
+				t.Fatalf("run %d: target got %d bytes (%v), wrong=%v; person %+v; device %q", run, g2.n, g2.err,
+					g2.sum != want1, s.Stats(), w.dev.log)
 			}
 			settled(t, w)
 			w.dev.mu.Lock()
 			attaches += w.dev.attaches
 			w.dev.mu.Unlock()
 			closedAnswers += w.dev.refusedCount(CodeResumeClosed)
+			w.dev.mu.Lock()
+			strays += w.dev.strays
+			w.dev.mu.Unlock()
 			cuts += w.relay.Cuts()
 			resent += s.Stats().Resent
 			w.close()
 		})
 	}
 	waitGoroutines(t, goroutines+2)
-	t.Logf("%d runs x 2 x %d MiB: %d cuts, %d attachments, person resent %d KiB, %d clean ends confirmed by the end marker",
-		runs, n>>20, cuts, attaches, resent>>10, closedAnswers)
+	t.Logf("%d runs x 2 x %d MiB: %d cuts, %d attachments, person resent %d KiB, %d clean ends confirmed by the end marker, %d stray dials",
+		runs, n>>20, cuts, attaches, resent>>10, closedAnswers, strays)
 }
 
 // TestHalfCloseCuts: the person sends everything and closes its side; the target answers only after EOF. Cuts in
