@@ -16,7 +16,6 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/recordings"
-	"github.com/pohcee/procy-server/server/recordings/blobstore"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -62,6 +61,9 @@ func (al *APIListener) desktopStoreReady() error {
 		return errors.New("this server is still checking its store of desktop recordings")
 	case problem != nil:
 		return errors.New("this server can't write to its store of desktop recordings (see its log)")
+	case d.alone():
+		return errors.New("this server doesn't keep desktop recordings where the other servers of the cluster do " +
+			"(see its log)")
 	}
 	return nil
 }
@@ -97,14 +99,13 @@ func (al *APIListener) desktopUnavailable(ctx context.Context) (string, string) 
 	if updating {
 		return desktopNodesUpdating, "A server of the cluster still runs an earlier release, which can't record desktops. Update it first."
 	}
-	if lister, ok := nc.(liveAPINodes); ok {
-		nodes, err := lister.LiveAPINodes(ctx)
-		var unshared []string
-		if err == nil {
-			unshared, err = blobstore.Unshared(ctx, al.desktopStore.store, nodes)
+	if _, ok := nc.(liveAPINodes); ok {
+		unshared, err, checked := al.desktopStore.Unshared() // at most shareCheckEvery old
+		if !checked {
+			al.checkShared(ctx)
+			unshared, err, _ = al.desktopStore.Unshared()
 		}
 		if err != nil {
-			al.Errorf("checking that the servers share the store of desktop recordings: %v", err)
 			return desktopStoreFailed, "The server can't read where it keeps desktop recordings (see its log)."
 		}
 		if len(unshared) > 0 {
