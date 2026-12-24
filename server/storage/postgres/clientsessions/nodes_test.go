@@ -20,17 +20,34 @@ func TestDeviceNodes(t *testing.T) {
 	require.NoError(t, s.Heartbeat(ctx, peer.NodeInfo{NodeID: "n3"}), "no peer calls")
 	nodes, err := s.DeviceNodes(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []peer.Location{n1, n2}, nodes)
+	assert.Equal(t, []peer.Location{n1, n2}, places(nodes))
+	// a restart or an update is a new incarnation
+	before := nodes[0].Incarnation
+	require.NoError(t, s.Heartbeat(ctx, peer.NodeInfo{NodeID: "n1", PeerAddress: n1.PeerAddress, Version: "0.40.0",
+		StartedAt: time.Now()}))
+	nodes, err = s.DeviceNodes(ctx)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, nodes[0].Incarnation)
+	assert.Contains(t, nodes[0].Incarnation, "0.40.0@")
 	_, err = d.Owner.Exec("UPDATE nodes SET heartbeat_at = now() - interval '9 minutes' WHERE node_id = 'n1'")
 	require.NoError(t, err)
 	nodes, err = s.DeviceNodes(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []peer.Location{n1, n2}, nodes)
+	assert.Equal(t, []peer.Location{n1, n2}, places(nodes))
 	_, err = d.Owner.Exec("UPDATE nodes SET heartbeat_at = now() - interval '1 day' WHERE node_id = 'n1'")
 	require.NoError(t, err)
 	nodes, err = s.DeviceNodes(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []peer.Location{n2}, nodes)
+	assert.Equal(t, []peer.Location{n2}, places(nodes))
+}
+
+// places are the nodes without their incarnations.
+func places(nodes []peer.Location) []peer.Location {
+	out := make([]peer.Location, len(nodes))
+	for i, n := range nodes {
+		out[i] = peer.Location{NodeID: n.NodeID, PeerAddress: n.PeerAddress}
+	}
+	return out
 }
 
 func TestLocateAll(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
@@ -223,59 +224,88 @@ var errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "
 // paused, and the transfer limit. A refusal is a *connect.Refusal; another error is a failure to check. It returns
 // when an approved access request that the access relies on ends (zero: none).
 func (al *APIListener) connectChecks(ctx context.Context, username, clientID string, use clients.Use) (*clientdata.Client, time.Time, error) {
-	ctx = api.WithUser(ctx, username)
-	u, err := al.getUserModelForAuth(ctx)
+	ctx, u, err := al.connectPerson(ctx, username)
 	if err != nil {
-		if isRefusal(err) {
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
-		}
 		return nil, time.Time{}, err
-	}
-	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
-		if isRefusal(err) {
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
-		}
-		return nil, time.Time{}, err
-	}
-	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
-		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
-			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
 	}
 	groups, err := al.clientGroupProvider.GetAll(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	until, err := al.connectAccess(ctx, u, groups, clientID, use)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	client, err := al.connectDevice(ctx, clientID)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return client, until, nil
+}
+
+// connectPerson checks the person's part of connectChecks: signed in, the tunnels permission, no Plus tunnel rules.
+// It returns ctx with the person.
+func (al *APIListener) connectPerson(ctx context.Context, username string) (context.Context, *users.User, error) {
+	ctx = api.WithUser(ctx, username)
+	u, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		if isRefusal(err) {
+			return ctx, nil, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
+		}
+		return ctx, nil, err
+	}
+	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
+		if isRefusal(err) {
+			return ctx, nil, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
+		}
+		return ctx, nil, err
+	}
+	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
+		return ctx, nil, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
+			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
+	}
+	return ctx, u, nil
+}
+
+// connectAccess checks u's access to the device (or, through an approved access request, to the service of use).
+func (al *APIListener) connectAccess(ctx context.Context, u *users.User, groups []*cgroups.ClientGroup, clientID string, use clients.Use) (time.Time, error) {
 	until, err := al.clientService.CheckClientAccessFor(ctx, clientID, u, groups, use)
 	if err != nil {
 		if accessrequests.IsRefusal(err) {
 			// no_access, which every procy shows with this message and doesn't try again
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
+			return time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
 		}
 		if isRefusal(err) {
-			return nil, time.Time{}, errConnectNoAccess
+			return time.Time{}, errConnectNoAccess
 		}
-		return nil, time.Time{}, err
+		return time.Time{}, err
 	}
+	return until, nil
+}
+
+// connectDevice checks the device's part of connectChecks: it exists, isn't paused, accepts people, and the transfer
+// limit allows.
+func (al *APIListener) connectDevice(ctx context.Context, clientID string) (*clientdata.Client, error) {
 	client, err := al.clientService.GetByID(ctx, clientID)
 	switch {
 	case err != nil:
-		return nil, time.Time{}, err
+		return nil, err
 	case client == nil:
-		return nil, time.Time{}, errConnectNoAccess
+		return nil, errConnectNoAccess
 	case client.IsPaused():
-		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeDevicePaused,
+		return nil, &connect.Refusal{Code: connect.CodeDevicePaused,
 			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
 	case client.RefusesPeople():
-		return nil, time.Time{}, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
+		return nil, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
 	}
 	if al.billing != nil && al.billing.Enforcer != nil {
 		if tid, err := tenant.FromContext(ctx); err == nil {
 			if err := al.billing.Enforcer.Allow(tid); err != nil {
-				return nil, time.Time{}, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
+				return nil, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
 			}
 		}
 	}
-	return client, until, nil
+	return client, nil
 }
 
 // connectUse is a connection to the target of t, for the access check.

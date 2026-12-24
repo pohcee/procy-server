@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pohcee/procy-server/share/tenant"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
@@ -235,11 +238,11 @@ func TestCheckHeld(t *testing.T) {
 	}
 	drops, err := a.al.CheckHeld(ctx, "c1", held)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []session.Drop{
+	assert.ElementsMatch(t, []session.Drop{ // one code, whatever the reason
 		{ConnectionID: "s3", Code: "access_lost"},
-		{ConnectionID: "s4", Code: "signed_out"},
-		{ConnectionID: "s5", Code: "bad_request"},
-		{ConnectionID: "s6", Code: "bad_request"},
+		{ConnectionID: "s4", Code: "access_lost"},
+		{ConnectionID: "s5", Code: "access_lost"},
+		{ConnectionID: "s6", Code: "access_lost"},
 	}, drops)
 
 	// a device without access for the person: every stream of theirs on it ends
@@ -256,6 +259,43 @@ func TestCheckHeld(t *testing.T) {
 	drops, err = a.al.CheckHeld(ctx, "c1", many)
 	require.NoError(t, err)
 	assert.Len(t, drops, heldMaxPeople)
+}
+
+// One process runs only so many held checks at once, and one organization only a share of them.
+func TestCheckHeldSlots(t *testing.T) {
+	var h heldSlots
+	var releases []func()
+	for i := 0; i < heldPerTenant; i++ {
+		r, ok := h.take("org-a")
+		require.True(t, ok)
+		releases = append(releases, r)
+	}
+	_, ok := h.take("org-a")
+	assert.False(t, ok, "one organization's share")
+	for i := 0; len(releases) < heldRunning; i++ {
+		r, ok := h.take(tenant.ID("org-" + strconv.Itoa(i)))
+		require.True(t, ok)
+		releases = append(releases, r)
+	}
+	_, ok = h.take("org-z")
+	assert.False(t, ok, "the process's limit")
+	for _, r := range releases {
+		r()
+	}
+	_, ok = h.take("org-a")
+	assert.True(t, ok)
+
+	// full: the streams are kept (an error, no drops)
+	a, _ := newResumeAPI(t, resumeOn)
+	ctx := storageTestCtx()
+	tid, _ := tenant.FromContext(ctx)
+	for i := 0; i < heldPerTenant; i++ {
+		_, ok := a.al.heldSlots.take(tid)
+		require.True(t, ok)
+	}
+	drops, err := a.al.CheckHeld(ctx, "private", []session.HeldStream{{ConnectionID: "s1", Person: "tunnels", Target: "127.0.0.1:22"}})
+	assert.ErrorIs(t, err, errHeldBusy)
+	assert.Empty(t, drops)
 }
 
 func TestHeldChecksBounded(t *testing.T) {
