@@ -79,6 +79,7 @@ type Client struct {
 	watchdog           *Watchdog
 	deviceKey          session.Key          // zero when it can't be used: then ConnectVersion is 0
 	doors              *clientdoors.Manager // nil without [doors] enabled
+	resume             resume               // resumable connections of people; outlives every connection to the server
 	healthStop         func()               // ends the doors' health file and waits until it is removed
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
@@ -165,6 +166,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 
 	logger.Infof("NewFetcher client instance with sessionID %s", sessionID)
 	client.loadDeviceKey()
+	client.setupResume()
 	if config.Doors.Error != "" {
 		client.Errorf("Tunnels between devices are off: the [doors] settings can't be used: %s. Everything else works as usual. "+
 			"Correct them and restart rport.", config.Doors.Error)
@@ -190,6 +192,7 @@ func (c *Client) Run(ctx context.Context) (err error) {
 
 	err = c.Wait(ctx)
 	c.stopHealth()
+	c.closeResume()
 
 	if err != nil {
 		return err
@@ -218,6 +221,10 @@ func (c *Client) Start(ctx context.Context) error {
 
 	//connection loop
 	go c.connectionLoop(ctx, true)
+
+	if c.resume.streams != nil {
+		go c.heldLoop(ctx)
+	}
 
 	if c.doors != nil {
 		// for a local health check, such as keepalived's (rport --doors-health)
@@ -350,6 +357,10 @@ func (c *Client) connectionLoop(ctx context.Context, withInitialSendRequestDelay
 
 		if withInitialSendRequestDelay {
 			delay := time.Duration(rand.Intn(InitialConnectionRequestSendDelayJitterMilliseconds)) * time.Millisecond
+			if c.holdingStreams() {
+				// connections of people wait for this one
+				delay = time.Duration(rand.Int63n(int64(time.Second)))
+			}
 			c.Logger.Debugf("waiting for %d milliseconds before sending connection request", delay/time.Millisecond)
 			time.Sleep(delay)
 		}
@@ -467,7 +478,7 @@ func (c *Client) retryDelay(b *backoff.Backoff, connerr error) time.Duration {
 		wait := max(c.configHolder.Connection.MaxRetryInterval, MinOrganizationRefusalWait)
 		return wait - time.Duration(rand.Int63n(int64(wait/4)+1))
 	}
-	return d
+	return c.holdingWait(d)
 }
 
 func (c *Client) showConnectionError(connerr error, attempt int) {
@@ -690,7 +701,7 @@ func (c *Client) sendConnectionRequest(ctx context.Context, sshConn ssh.Conn, mi
 		}
 		reconnect := strings.Contains(err.Error(), "reconnect")
 		if reconnect {
-			reconnectDelay := ServerReconnectRequestBackoffTime + (time.Duration(rand.Intn(30)) * time.Second)
+			reconnectDelay := c.holdingWait(ServerReconnectRequestBackoffTime + (time.Duration(rand.Intn(30)) * time.Second))
 			c.Debugf("reconnect requested. waiting %d seconds before retrying.", reconnectDelay/time.Second)
 			// this probably means the server is too busy for us. wait quite a while
 			// before returning to the conn loop.
@@ -754,12 +765,15 @@ func (c *Client) afterPutCapabilities(ctx context.Context) {
 	}
 }
 
-func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, conn ssh.Conn, payload []byte) {
+func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, sc *sshClientConnection, payload []byte) {
+	conn := sc.Connection
 	caps := &models.Capabilities{}
 	if err := json.Unmarshal(payload, caps); err != nil {
 		c.Errorf("failed to decode %T: %v", caps, err)
 		return
 	}
+	// a held request and attachments only with a server that said it routes them
+	c.resumeConnected(sc, caps.ResumeVersion)
 	c.Debugf("Server has capabilities: %s", string(payload))
 	c.serverCapabilities = caps
 	c.afterPutCapabilities(ctx)
@@ -791,7 +805,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			c.updates.Refresh()
 			// fall through to reply success with empty resp
 		case comm.RequestTypePutCapabilities:
-			c.handlePutCapabilitiesRequest(ctx, sshClientConn.Connection, r.Payload)
+			c.handlePutCapabilitiesRequest(ctx, sshClientConn, r.Payload)
 			// fall through to reply success with empty resp
 		case comm.RequestTypeUpload:
 			uploadManager := NewSSHUploadManager(
@@ -814,6 +828,14 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			}
 			resp, err = c.putDoors(sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
+		case session.DropRequest:
+			if c.resume.streams == nil {
+				c.Debugf("Unknown request: %q", r.Type)
+				comm.ReplyError(c.Logger, r, errors.New("unknown request"))
+				continue
+			}
+			c.handleDropRequest(r)
+			continue
 		case comm.RequestTypePing:
 			// use empty reply (and NOT empty resp with success reply)
 			_ = r.Reply(true, nil)
@@ -833,6 +855,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 		comm.ReplySuccessJSON(c.Logger, r, resp)
 	}
 
+	c.resumeDisconnected(sshClientConn.Connection)
 	c.Logger.Debugf("handleSSHRequests finished")
 }
 
@@ -907,6 +930,7 @@ func (c *Client) Wait(ctx context.Context) (err error) {
 func (c *Client) Close() error {
 	c.stopRunning()
 	c.stopHealth()
+	c.closeResume()
 	c.watchdog.Close()
 	return c.CloseConnection()
 }
@@ -1075,6 +1099,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 	connReq.ConnectVersion, connReq.DeviceKey = c.connectVersion()
 	connReq.Refuses = c.refuses()
 	connReq.DoorsVersion = clientdoors.Reported(c.configHolder.Doors, connReq.ConnectVersion)
+	connReq.ResumeVersion = c.resumeVersion(connReq.ConnectVersion)
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {
