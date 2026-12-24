@@ -137,6 +137,14 @@ For the same reason it skips your keys for a few seconds when several sign-ins t
 key in the sign-in form to try it anyway. That, like a password that you type, may then wait up to 15 seconds before it
 is sent.
 
+### Use with procy ssh
+
+A key with **Use with procy ssh** turned on also signs in for `procy ssh` on your computer. The private key stays on
+the server: when your SSH client signs in, Procy signs that one request for it. A generated key has it on; an imported
+one, which you may use elsewhere too, has it off until you turn it on. Procy signs only a request to sign in to a device
+that you can connect to at that moment, at most 20 a minute per key, and records each one in the audit log. For a key
+with a passphrase, `procy ssh` asks for it.
+
 ### Who can use a key
 
 Only you, when you are signed in to Procy. The private key is kept encrypted on the server and is never shown or sent to

@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### procy ssh signs in with your SSH keys in Procy
+
+`procy ssh`, `procy scp` and `procy rsync` can sign in with an SSH key you keep in Procy, so a computer needs no copy of
+the private key. Turn on **Use with procy ssh** for the key: generated keys have it on, imported keys have it off. The
+key stays on the server, which signs only a sign-in to a device you can connect to at that moment, and records each
+signature in the audit log. It needs `procy` 1.12.0 or newer, signed in with `procy login`; API tokens can't use your
+keys. Your devices need no update. See [Use with procy ssh](/docs/remote-access/terminal/#use-with-procy-ssh).
+
 ### Recordings of remote desktops
 
 An organization can record the remote desktops opened on the website and replay them there, as it can terminals: off,
