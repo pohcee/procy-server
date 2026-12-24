@@ -51,6 +51,7 @@ func (al *APIListener) handleGetMe(w http.ResponseWriter, req *http.Request) {
 		EffectiveUserPermissions:     eup,
 		EffectiveExtendedPermissions: eep,
 		GroupPermissionsEnabled:      al.userService.SupportsGroupPermissions(),
+		HasPassword:                  ptr.Bool(user.Password != ""),
 	}
 	if al.signupAPI != nil {
 		if v, ok := al.signupAPI.EmailVerified(req.Context(), user.Username); ok {

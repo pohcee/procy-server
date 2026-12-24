@@ -292,6 +292,8 @@ type UserService interface {
 	GetAll(ctx context.Context) ([]*users.User, error)
 	GetByUsername(ctx context.Context, username string) (*users.User, error)
 	Change(ctx context.Context, user *users.User, username string) error
+	// RemovePassword: users.APIService.RemovePassword.
+	RemovePassword(ctx context.Context, username string) error
 	Delete(ctx context.Context, username string) error
 	ExistGroups(ctx context.Context, groups []string) error
 	GetProviderType() enums.ProviderSource

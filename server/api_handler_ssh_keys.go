@@ -313,7 +313,7 @@ func sshKeyID(req *http.Request) (int64, error) {
 }
 
 func (al *APIListener) handleGetMySSHKeys(w http.ResponseWriter, req *http.Request) {
-	u, _, _, err := al.sshKeyOwner(req)
+	u, session, _, err := al.sshKeyOwner(req)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -345,6 +345,11 @@ func (al *APIListener) handleGetMySSHKeys(w http.ResponseWriter, req *http.Reque
 			res.Meta.EndElsewhere++
 		}
 	}
+	if res.Meta.PassphraseReason, err = al.sshKeys.PassphraseReason(req.Context(), u, keySession(session)); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	res.Meta.PassphraseRequired = res.Meta.PassphraseReason != ""
 	al.writeJSONResponse(w, http.StatusOK, res)
 }
 
@@ -371,6 +376,10 @@ type mySSHKeys struct {
 		// EndElsewhere is how many keys in the user's other organizations are deleted if they change the password in this
 		// session. It doesn't say which: not every session may see those.
 		EndElsewhere int `json:"ends_with_password_change_elsewhere,omitempty"`
+		// PassphraseRequired: a key that this session adds needs a passphrase, for PassphraseReason
+		// (sshkeys.PassphraseFor…).
+		PassphraseRequired bool   `json:"passphrase_required"`
+		PassphraseReason   string `json:"passphrase_reason"`
 	} `json:"meta"`
 }
 

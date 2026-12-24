@@ -49,6 +49,8 @@ type UserPayload struct {
 	// OperatorNotice: with operator or added_by_operator, a notice about the member went to the organization's other
 	// administrators (not for a new organization's first administrator, nor a member from before the notices).
 	OperatorNotice bool `json:"operator_notice,omitempty"`
+	// HasPassword: the account has a password (GET /me only); one without signs in through OIDC only.
+	HasPassword *bool `json:"has_password,omitempty"`
 	// AuthMethod is how the request's session signed in (GET /me only): "password" or "oidc".
 	AuthMethod string `json:"auth_method,omitempty"`
 	// AuthProvider is the id of the sign-in provider of an "oidc" session (GET /me only).

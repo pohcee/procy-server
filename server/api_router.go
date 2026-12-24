@@ -243,6 +243,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identity", al.wrapOperatorActing(al.handleDeleteUserOIDCIdentity)).Methods(http.MethodDelete)
 		adminOnly.HandleFunc("/users/{user_id}/oidc-identities", al.handleGetUserOIDCIdentities).Methods(http.MethodGet)
 		secureAPI.HandleFunc("/me/oidc-identities", al.handleGetMeOIDCIdentities).Methods(http.MethodGet)
+		secureAPI.HandleFunc("/me/password", al.handleDeleteMyPassword).Methods(http.MethodDelete)
 		secureAPI.HandleFunc("/me/oidc-connect", al.handlePostMeOIDCConnect).Methods(http.MethodPost)
 		secureAPI.HandleFunc("/me/oidc-connect/pending", al.handlePostMeOIDCConnectPending).Methods(http.MethodPost)
 		secureAPI.HandleFunc("/me/oidc-connect/finish", al.handlePostMeOIDCConnectFinish).Methods(http.MethodPost)
