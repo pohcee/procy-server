@@ -15,6 +15,7 @@ import (
 
 	apiErrors "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/share/models"
 )
@@ -130,4 +131,22 @@ func TestActivityIsSavedWhileUsed(t *testing.T) {
 	n := store.saves.Load()
 	time.Sleep(250 * time.Millisecond)
 	assert.LessOrEqual(t, store.saves.Load()-n, int32(4), "at most every activitySaveEvery")
+}
+
+// The inner tunnel of an HTTPS proxy never takes the port asked for the proxy, which nothing listens on yet.
+func TestProxyPortNotGivenToItsInnerTunnel(t *testing.T) {
+	env := newPortsEnv(t, publicports.Open, 2)
+	env.s.tunnelProxyConfig = &clienttunnel.InternalTunnelProxyConfig{Enabled: true,
+		CertFile: "../../testdata/certs/tunnels.rport.test.crt", KeyFile: "../../testdata/certs/tunnels.rport.test.key"}
+	c := connectedClient(t, "c1")
+	require.NoError(t, env.s.repo.Save(c.GetContext(), c))
+	closeAll(t, env.s, c)
+	scheme := "http"
+	for i := 0; i < 20; i++ {
+		r := remoteOn(t, env.pool[0], "", func(r *models.Remote) { r.Scheme, r.HTTPProxy = &scheme, true })
+		started, err := env.s.StartClientTunnels(c.GetContext(), c, []*models.Remote{r})
+		require.NoError(t, err, "attempt %d", i)
+		require.Equal(t, strconv.Itoa(env.pool[0]), started[0].InternalTunnelProxy.Port)
+		require.NoError(t, env.s.TerminateTunnel(c.GetContext(), c, started[0], true))
+	}
 }

@@ -107,15 +107,17 @@ func (c *InternalTunnelProxyConfig) validateHost() error {
 }
 
 type InternalTunnelProxy struct {
-	Tunnel               *Tunnel
-	Logger               *logger.Logger
-	Config               *InternalTunnelProxyConfig
-	Host                 string
-	Port                 string
-	TunnelHost           string
-	TunnelPort           string
-	acl                  atomic.Pointer[TunnelACL]
-	proxyServer          *http.Server
+	Tunnel      *Tunnel
+	Logger      *logger.Logger
+	Config      *InternalTunnelProxyConfig
+	Host        string
+	Port        string
+	TunnelHost  string
+	TunnelPort  string
+	acl         atomic.Pointer[TunnelACL]
+	proxyServer *http.Server
+	// listener is the proxy's port, taken by Start; Stop closes it (also before the server serves it)
+	listener             net.Listener
 	tunnelProxyConnector TunnelProxyConnector
 	acme                 *acme.Acme
 	// activity records each TCP connection to the proxy (tunnel activity); nil: not recorded
@@ -196,6 +198,7 @@ func (tp *InternalTunnelProxy) Start(_ context.Context) error {
 	if err != nil {
 		return fmt.Errorf("tunnel proxy: %w", err)
 	}
+	tp.listener = l
 	go tp.serve(l)
 
 	tp.Logger.Infof("tunnel proxy started")
@@ -222,6 +225,10 @@ func (tp *InternalTunnelProxy) Stop(ctx context.Context) error {
 
 	if err := tp.proxyServer.Shutdown(ctxShutDown); err != nil {
 		tp.Logger.Infof("tunnel proxy shutdown failed:%+s", err)
+	}
+	// the port is free when Stop returns, also when the server didn't serve it yet
+	if tp.listener != nil {
+		_ = tp.listener.Close()
 	}
 	// Shutdown leaves the connections a websocket hijacked, and those still active when it gave up
 	for _, pc := range tp.openConns() {

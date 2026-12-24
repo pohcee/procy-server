@@ -1646,9 +1646,13 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 	proxyPort = remote.LocalPort
 	proxyACL = acl
 
-	// reconfigure tunnel local host/addr to use 127.0.0.1 with a random port and make new acl
+	// reconfigure tunnel local host/addr to use 127.0.0.1 with a random port and make new acl; not the proxy's own
+	// port, which nothing listens on yet (a port taken from the pool isn't given again until its next Refresh)
 	remote.LocalHost = "127.0.0.1"
 	port, err := s.portDistributor.GetRandomPort(remote.Protocol)
+	if err == nil && strconv.Itoa(port) == proxyPort {
+		port, err = s.portDistributor.GetRandomPort(remote.Protocol)
+	}
 	if err != nil {
 		return nil, err
 	}
