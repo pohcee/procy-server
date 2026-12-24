@@ -5,7 +5,9 @@ get:
   summary: Return every organization's usage totals. Platform operators only
   description: >-
     Every organization (those without usage too) with its totals over a calendar month (UTC) or a range, heaviest
-    first. Usage metering only.
+    first, and its estimated cost at the rates of the server's [metering] settings. The rates, costs and fixed costs
+    are estimates for the platform operators only: nothing is billed with them, and organizations never see them.
+    Usage metering only.
   operationId: OperatorUsageGet
   parameters:
     - name: month
@@ -47,6 +49,11 @@ get:
           - devices_peak
           - device_hours
           - monitoring_rows
+          - egress_bytes
+          - desktop_seconds
+          - agent_calls
+          - recording_terminal_byte_months
+          - recording_desktop_byte_months
   responses:
     '200':
       description: Successful Operation
@@ -79,6 +86,37 @@ get:
                           type: string
                         totals:
                           $ref: ../components/schemas/UsageTotals.yaml
+                        cost:
+                          $ref: ../components/schemas/UsageCost.yaml
+                  rates:
+                    type: object
+                    description: The rates of the estimates in USD; null where [metering] sets none
+                    properties:
+                      egress_per_gib:
+                        type: number
+                        nullable: true
+                        description: >-
+                          Per GiB of egress_bytes ([metering] egress_cost_per_gib, or [billing] egress_cost_per_gib)
+                      database_per_gib_month:
+                        type: number
+                        nullable: true
+                        description: Per GiB-month stored in the database (terminal recordings)
+                      object_per_gib_month:
+                        type: number
+                        nullable: true
+                        description: Per GiB-month stored outside the database (desktop recordings)
+                  fixed_costs:
+                    type: array
+                    description: >-
+                      Costs per month that are not any organization's ([metering] fixed_monthly_costs), by name. Not
+                      in any organization's cost.
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        monthly_usd:
+                          type: number
     '400':
       description: Invalid month, range or metric
       content:

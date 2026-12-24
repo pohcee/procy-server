@@ -47,6 +47,11 @@ Every process counts per organization and UTC hour:
 | `device_seconds`, `devices_peak` | connected devices, sampled every 15 s: device-seconds per hour and the most at once |
 | device-days | the devices that had a session on each UTC day, once per device however many nodes saw it |
 | `monitoring_rows` | the measurements stored, counted once a day |
+| `stream_bytes_to_user` | the part of `tunnel_bytes_to_user` that ended at the server and went on as `api_bytes_out` (see below) |
+| `desktop_seconds` | remote desktops open on the website, recorded or not |
+| `recording_terminal_seconds`, `recording_desktop_seconds` | time recorded |
+| `agent_calls` | AI agents' tool calls that ran |
+| `recording_terminal_bytes`, `recording_desktop_bytes` | recordings stored, taken by the hourly upkeep: the day's highest value |
 
 Each process writes its counts every `flush_interval`, with a unique key, so retries never count twice. Device
 processes ship them through their outbox.
@@ -62,6 +67,48 @@ How accurate it is:
   under-count.
 * `devices_peak` is the highest count of one node, not of the cluster; device-days and `device_seconds` add up across
   nodes correctly.
+* Stored bytes are reported in byte-months: each day's highest value divided by the days of its month, added up. A
+  GiB kept for a whole month is one GiB-month, whatever the highest value of the month. A day the upkeep didn't run
+  counts as nothing stored.
+* A node of 0.36 in the cluster counts none of the new metrics. Streams through it count twice in the egress
+  estimate until every node is updated.
+
+### Cost estimates for operators
+
+The operator usage page estimates what each organization costs you, as a basis for your prices. It is an estimate for
+the platform operators only: nothing is billed with it, and organizations never see the rates or the costs.
+
+```toml
+[metering]
+  enabled = true
+  egress_cost_per_gib = 0.12              # USD per GiB the servers send out
+  database_cost_per_gib_month = 0.17      # USD per GiB-month in the database: terminal recordings
+  object_cost_per_gib_month = 0.02        # USD per GiB-month outside the database: desktop recordings
+  [metering.fixed_monthly_costs]          # USD a month that no organization causes alone, shown apart
+    servers = 26.00
+    database = 30.00
+    load_balancer = 18.00
+```
+
+The rates have no defaults: prices differ by provider and region, and a guessed rate would show a wrong cost. A part
+without a rate shows no cost, and neither does the total, until you set one; on the page you can also try other
+rates. `egress_cost_per_gib` falls back to `[billing] egress_cost_per_gib`. Use your provider's current list prices,
+in USD, between 0 and 1000. Names of fixed costs are lower-case letters, digits, spaces, `.`, `_` or `-`; at most 20.
+
+What each part counts:
+
+* **Egress** is everything the servers send out, once: tunnel bytes both ways, uploads read by devices and API
+  bytes (the website, the API, `procy connect`), without `stream_bytes_to_user`: the bytes of terminals, desktops
+  and drives on the website, `procy connect` and agents' HTTP tools come in from the device, and the server sends
+  them on as API bytes, so adding both would count them twice.
+  Traffic between nodes, and free tiers, are not taken into account.
+* **Database** is the terminal recordings stored, in GiB-months.
+* **Object storage** is the desktop recordings stored, in GiB-months.
+
+Fixed costs are listed apart and never spread over organizations. The page exports the figures as CSV.
+
+Going back to 0.36 needs nothing for metering: the database functions answer as before for every metric 0.36 knows,
+and 0.36 ignores the new metrics and the cost settings.
 
 ## Plans and limits
 
@@ -72,7 +119,7 @@ How accurate it is:
   plans_file = "/etc/rport/plans.toml"   # private: names, prices, allowances, rates
   overage_review_above = 100.00          # hold a closed month with more overage (USD) for an operator
   # implausible_growth_factor = 20       # don't cap on an hour this many times the month's average hour
-  # egress_cost_per_gib = 0.13           # for the operators' estimated egress cost
+  # egress_cost_per_gib = 0.13           # fallback of [metering] egress_cost_per_gib
 ```
 
 When billing is turned on, every organization without a billing record gets one on the free plan, but with no plan
