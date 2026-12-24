@@ -184,33 +184,35 @@ func (tp *InternalTunnelProxy) Start(_ context.Context) error {
 	// every connection is tracked with its source (a changed IP list ends those it no longer allows)
 	tp.proxyServer.ConnContext = withProxyConn
 
-	go tp.listen()
+	// this tlsmin is the InternalTunnelProxyConfig config in the server section
+	tp.proxyServer.TLSConfig = security.TLSConfig(tp.Config.TLSMin)
+	if tp.Config.EnableAcme {
+		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
+	} else if _, err := tls.LoadX509KeyPair(tp.Config.CertFile, tp.Config.KeyFile); err != nil {
+		return fmt.Errorf("tunnel proxy: certificate: %w", err)
+	}
+	// the port is taken before the tunnel is reported started: one the proxy can't listen on is an error
+	l, err := net.Listen("tcp", tp.proxyServer.Addr)
+	if err != nil {
+		return fmt.Errorf("tunnel proxy: %w", err)
+	}
+	go tp.serve(l)
 
 	tp.Logger.Infof("tunnel proxy started")
 	return nil
 }
 
-func (tp *InternalTunnelProxy) listen() {
+func (tp *InternalTunnelProxy) serve(l net.Listener) {
 	tp.Logger.Debugf("listener starting")
-
-	// this tlsmin is the InternalTunnelProxyConfig config in the server section
-	tp.proxyServer.TLSConfig = security.TLSConfig(tp.Config.TLSMin)
-	if tp.Config.EnableAcme {
-		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
-	}
-	var l net.Listener
-	l, err := net.Listen("tcp", tp.proxyServer.Addr)
-	if err == nil {
-		err = tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
-		// ServeTLS leaves the listener open when it can't load the certificate
-		_ = l.Close()
-	}
+	err := tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
+	// ServeTLS leaves the listener open when it can't load the certificate
+	_ = l.Close()
 	if err != nil && err == http.ErrServerClosed {
 		tp.Logger.Infof("tunnel proxy closed")
 		return
 	}
 	if err != nil {
-		tp.Logger.Debugf("tunnel proxy ended with %v", err)
+		tp.Logger.Errorf("tunnel proxy ended with %v", err)
 	}
 }
 

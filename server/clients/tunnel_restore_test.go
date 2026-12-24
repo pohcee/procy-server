@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,12 +31,13 @@ type deviceStore struct {
 	mu     sync.Mutex
 	stored *clientdata.Client
 	err    error
+	saves  atomic.Int32
 }
 
 func (s *deviceStore) GetAll(context.Context, *logger.Logger) ([]*clientdata.Client, error) {
 	return nil, nil
 }
-func (s *deviceStore) Save(context.Context, *clientdata.Client) error       { return nil }
+func (s *deviceStore) Save(context.Context, *clientdata.Client) error       { s.saves.Add(1); return nil }
 func (s *deviceStore) DeleteObsolete(context.Context, *logger.Logger) error { return nil }
 func (s *deviceStore) Delete(context.Context, string, *logger.Logger) error { return nil }
 func (s *deviceStore) Close() error                                         { return nil }
@@ -81,6 +83,12 @@ func apiTunnel(t *testing.T, id string, port int, created time.Time, mod func(r 
 	return &clienttunnel.Tunnel{ID: id, Remote: *r, CreatedAt: created}
 }
 
+// usedAt sets the last activity the store has of t.
+func usedAt(t *clienttunnel.Tunnel, at time.Time) *clienttunnel.Tunnel {
+	t.LastActivityAt = &at
+	return t
+}
+
 // startWith connects c1 to env with version and the tunnel_allowed answer allowed.
 func startWith(t *testing.T, env *portsEnv, version string, allowed bool) (*clientdata.Client, func() string) {
 	t.Helper()
@@ -110,7 +118,7 @@ func TestRestoreFromTheStoredClient(t *testing.T) {
 	away := time.Now().Add(-time.Minute)
 	created := time.Now().Add(-time.Hour).Truncate(time.Second)
 	scheme := "ssh"
-	stored := storedClient(&away, apiTunnel(t, "7", 0, created, nil))
+	stored := storedClient(&away, usedAt(apiTunnel(t, "7", 0, created, nil), time.Now().Add(-time.Minute)))
 	env, _ := restoreEnv(t, publicports.Open, 2, stored)
 	stored.Tunnels[0].Remote = *remoteOn(t, env.pool[0], "127.0.0.1", func(r *models.Remote) {
 		r.LocalHost, r.LocalPortRandom, r.Owner = models.ZeroHost, true, "alice"
@@ -132,6 +140,7 @@ func TestRestoreFromTheStoredClient(t *testing.T) {
 	assert.Equal(t, 2*time.Hour, got.AutoClose)
 	assert.Equal(t, 5, got.IdleTimeoutMinutes)
 	assert.True(t, created.Equal(got.CreatedAt), "opened then: %s", got.CreatedAt)
+	assert.Equal(t, portsOrg, got.Tenant, "the organization it is open in")
 	assert.False(t, portFree(env.pool[0]))
 
 	opens := env.opens.all()
@@ -166,8 +175,10 @@ func TestRestoreFromTheStoredClient(t *testing.T) {
 func TestRestoreDropsWhatMustNotComeBack(t *testing.T) {
 	away := time.Now().Add(-10 * time.Minute)
 	long := time.Now().Add(-3 * time.Hour)
-	env, _ := restoreEnv(t, publicports.Open, 6, nil)
+	env, _ := restoreEnv(t, publicports.Open, 7, nil)
 	p := env.pool
+	elsewhere := apiTunnel(t, "7", p[6], long, nil)
+	elsewhere.Tenant = "org-other"
 	stored := storedClient(&away,
 		apiTunnel(t, "1", p[0], long, func(r *models.Remote) { r.AutoClose = 2 * time.Hour }),
 		apiTunnel(t, "2", p[1], time.Time{}, func(r *models.Remote) { r.AutoClose = 2 * time.Hour }),
@@ -175,6 +186,7 @@ func TestRestoreDropsWhatMustNotComeBack(t *testing.T) {
 		apiTunnel(t, "4", p[3], long, func(r *models.Remote) { r.HTTPProxy, r.AuthUser, r.AuthPassword = true, "u", "p" }),
 		apiTunnel(t, "5", p[4], long, func(r *models.Remote) { r.AuthUser = "u" }),
 		apiTunnel(t, "6", p[5], long, func(r *models.Remote) { bad := "not-an-ip"; r.ACL = &bad }),
+		elsewhere,
 	)
 	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: stored}, testLog)
 
@@ -185,10 +197,11 @@ func TestRestoreDropsWhatMustNotComeBack(t *testing.T) {
 	for id, why := range map[string]string{
 		"1": "its auto-close time passed",
 		"2": "its auto-close time can't be told",
-		"3": "its idle timeout passed while the device was away",
+		"3": "its idle timeout passed",
 		"4": "the HTTPS proxy is off on this server",
 		"5": "its basic auth is incomplete",
 		"6": "its IP list can't be read",
+		"7": "it was opened in another organization",
 	} {
 		assert.Contains(t, out, "tunnel "+id+" (127.0.0.1:22) is not started again: "+why)
 	}
@@ -197,14 +210,13 @@ func TestRestoreDropsWhatMustNotComeBack(t *testing.T) {
 	}
 }
 
-// A tunnel started again keeps the end time it was opened with, and its idle timeout counts from the device's
-// disconnection.
+// A tunnel started again keeps the end time it was opened with, and its idle timeout counts from its last activity.
 func TestRestoreKeepsTheEndTimes(t *testing.T) {
 	away := time.Now().Add(-time.Minute + 1500*time.Millisecond) // idle for 1 minute in 1.5 s
 	env, _ := restoreEnv(t, publicports.Open, 2, nil)
 	stored := storedClient(&away,
 		apiTunnel(t, "1", env.pool[0], time.Now().Add(-time.Hour+1500*time.Millisecond), func(r *models.Remote) { r.AutoClose = time.Hour }),
-		apiTunnel(t, "2", env.pool[1], time.Now().Add(-time.Hour), func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }),
+		usedAt(apiTunnel(t, "2", env.pool[1], time.Now().Add(-time.Hour), func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }), away),
 	)
 	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: stored}, testLog)
 
@@ -215,11 +227,11 @@ func TestRestoreKeepsTheEndTimes(t *testing.T) {
 	assert.Eventually(t, func() bool { return portFree(env.pool[0]) && portFree(env.pool[1]) }, 5*time.Second, 50*time.Millisecond)
 }
 
-// A connection through a tunnel started again keeps it open past its idle timeout counted from the disconnection.
+// A connection through a tunnel started again keeps it open past its idle timeout counted from its last activity.
 func TestRestoreIdleTimeoutAfterAConnection(t *testing.T) {
 	away := time.Now().Add(-time.Minute + 1500*time.Millisecond)
 	env, _ := restoreEnv(t, publicports.Open, 1, nil)
-	stored := storedClient(&away, apiTunnel(t, "1", env.pool[0], time.Now().Add(-time.Hour), func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }))
+	stored := storedClient(&away, usedAt(apiTunnel(t, "1", env.pool[0], time.Now().Add(-time.Hour), func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }), away))
 	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: stored}, testLog)
 
 	c, logs := startWith(t, env, "0.6.0", true)
@@ -285,18 +297,41 @@ func TestRestoreStoreFails(t *testing.T) {
 	assert.Contains(t, logs(), "are not started again: reading them failed: database down")
 }
 
-// A client stored as connected (its process ended without saying so): its idle time counts from this process's
-// start, never from before the tunnel was opened.
-func TestRestoreIdleSinceWhenTheEndIsUnknown(t *testing.T) {
-	s := &ClientServiceProvider{startedAt: time.Now().Add(-time.Hour)}
-	early := &clienttunnel.Tunnel{CreatedAt: time.Now().Add(-2 * time.Hour)}
-	late := &clienttunnel.Tunnel{CreatedAt: time.Now().Add(-time.Minute)}
-	assert.Equal(t, s.startedAt, s.idleSince(early, nil, false, time.Now()))
-	assert.Equal(t, late.CreatedAt, s.idleSince(late, nil, false, time.Now()))
-	at := time.Now().Add(-time.Second)
-	assert.Equal(t, at, s.idleSince(late, &at, false, time.Now()))
-	now := time.Now()
-	assert.Equal(t, now, s.idleSince(late, nil, true, now), "held here until now")
+// A tunnel stored without its last activity (by a server of 0.39) counts its idle time from its creation: when in
+// doubt, it doesn't come back.
+func TestRestoreIdleWithoutStoredActivity(t *testing.T) {
+	away := time.Now().Add(-5 * time.Second)
+	env, _ := restoreEnv(t, publicports.Open, 2, nil)
+	idle := func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }
+	stored := storedClient(&away,
+		apiTunnel(t, "1", env.pool[0], time.Now().Add(-30*time.Second), idle),
+		apiTunnel(t, "2", env.pool[1], time.Now().Add(-2*time.Minute), idle),
+	)
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: stored}, testLog)
+	c, logs := startWith(t, env, "0.6.0", true)
+	require.Len(t, c.GetTunnels(), 1, logs())
+	assert.Equal(t, "1", c.GetTunnels()[0].ID)
+	assert.Contains(t, logs(), "tunnel 2 (127.0.0.1:22) is not started again: its idle timeout passed")
+}
+
+// The last activity of a tunnel is written with the client's state, and a tunnel started again keeps it: its idle
+// timeout isn't extended by reconnecting.
+func TestRestoredActivityIsStored(t *testing.T) {
+	used := time.Now().Add(-40 * time.Second).UTC().Truncate(time.Millisecond)
+	away := time.Now().Add(-5 * time.Second)
+	env, _ := restoreEnv(t, publicports.Open, 1, nil)
+	stored := storedClient(&away, usedAt(apiTunnel(t, "1", env.pool[0], time.Now().Add(-time.Hour), func(r *models.Remote) { r.IdleTimeoutMinutes = 1 }), used))
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: stored}, testLog)
+	c, logs := startWith(t, env, "0.6.0", true)
+	require.Len(t, c.GetTunnels(), 1, logs())
+	enc, err := EncodeStoredClient(c)
+	require.NoError(t, err)
+	dec, err := DecodeStoredClient(enc, testLog)
+	require.NoError(t, err)
+	require.Len(t, dec.GetTunnels(), 1)
+	require.NotNil(t, dec.GetTunnels()[0].LastActivityAt, enc.Details)
+	assert.True(t, used.Equal(*dec.GetTunnels()[0].LastActivityAt), "kept: %s", dec.GetTunnels()[0].LastActivityAt)
+	assert.Equal(t, portsOrg, dec.GetTunnels()[0].Tenant)
 }
 
 func TestKeepTunnelIDsAbove(t *testing.T) {

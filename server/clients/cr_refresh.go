@@ -28,6 +28,12 @@ func (r *ClientRepository) Stored(ctx context.Context, id string) (*clientdata.C
 	return getter.Get(ctx, id, r.log().Fork("client"))
 }
 
+// CanReadStored says whether the store can read one client (Stored).
+func (r *ClientRepository) CanReadStored() bool {
+	_, ok := r.getStore().(ClientGetter)
+	return ok
+}
+
 // Refresh makes the cache agree with the store for the client id of the tenant carried by ctx, after another server
 // instance sharing the store changed it. It does nothing when the tenant isn't loaded yet (its first use loads it
 // fresh) or the store has no Get (ClientGetter). A client connected to this instance keeps its cached object, which

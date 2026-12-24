@@ -1,6 +1,7 @@
 package clients
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,9 +138,11 @@ type ClientServiceProvider struct {
 	afterPortsCheck func()
 	// beforeConnectSave, in tests, runs in StartClient between the start of the client's tunnels and its save
 	beforeConnectSave func()
-	// startedAt is when this process started: a client stored as connected that connects here was disconnected
-	// since (its previous process ended, or it is another node's and was then already connected there)
-	startedAt time.Time
+	// stateFlusher (nil: none) writes what the store keeps for later to the database (SetStateFlusher)
+	stateFlusher StateFlusher
+	// activitySaveEvery is how often, at most, the activity of a tunnel with an idle timeout is saved while it is
+	// used; restoreRetryFor how long a tunnel started again that waits for its device's access check is tried
+	activitySaveEvery, restoreRetryFor time.Duration
 
 	mu sync.RWMutex
 }
@@ -246,7 +249,8 @@ func NewClientService(
 		repo:              repo,
 		logger:            logger.Fork("client-service"),
 		acme:              acme,
-		startedAt:         time.Now(),
+		activitySaveEvery: 5 * time.Minute,
+		restoreRetryFor:   2 * time.Minute,
 	}
 
 	return csp
@@ -434,41 +438,28 @@ func (s *ClientServiceProvider) StartClient(
 			return nil, fmt.Errorf("client is already connected: %s [%s]", client.GetName(), clientID)
 		}
 
+		if _, err := version.NewVersion(req.Version); err != nil {
+			return nil, fmt.Errorf("failed to determine client version: %v", err)
+		}
+		clog.Infof("tunnels to create %d: %v", len(req.Remotes), req.Remotes)
+	}
+
+	// the tunnels of its previous session: of the stored client, and only those the cache has too when this process
+	// held it (#96)
+	prev = s.previousTunnels(ctx, clientID, client, clog)
+	if len(prev) > 0 {
 		clientVersion, err := version.NewVersion(req.Version)
 		if err != nil {
 			return nil, fmt.Errorf("failed to determine client version: %v", err)
 		}
-		prev = client.GetTunnels()
 		var restored []*models.Remote
-		restored, restores, err = s.tunnelsToRestore(ctx, clog, clientID, prev, client.GetDisconnectedAt(), true, req.Remotes, clientVersion, sshConn)
+		restored, restores, err = s.tunnelsToRestore(ctx, clog, clientID, prev, req.Remotes, clientVersion, sshConn)
 		if err != nil {
 			return nil, err
 		}
-
-		clog.Infof("tunnels to create %d: %v", len(req.Remotes), req.Remotes)
 		if len(restored) > 0 {
 			clog.Infof("old tunnels to re-establish %d: %v", len(restored), restored)
 			req.Remotes = append(req.Remotes, restored...)
-		}
-	} else {
-		// not held by this process (a device process after its restart, or another node before): the tunnels of the
-		// previous session are those of the stored client (#96)
-		var disconnected *time.Time
-		prev, disconnected = s.storedTunnels(ctx, clientID, clog)
-		if len(prev) > 0 {
-			clientVersion, err := version.NewVersion(req.Version)
-			if err != nil {
-				return nil, fmt.Errorf("failed to determine client version: %v", err)
-			}
-			var restored []*models.Remote
-			restored, restores, err = s.tunnelsToRestore(ctx, clog, clientID, prev, disconnected, false, req.Remotes, clientVersion, sshConn)
-			if err != nil {
-				return nil, err
-			}
-			if len(restored) > 0 {
-				clog.Infof("stored tunnels to re-establish %d: %v", len(restored), restored)
-				req.Remotes = append(req.Remotes, restored...)
-			}
 		}
 	}
 
@@ -592,6 +583,10 @@ func (s *ClientServiceProvider) retryGuarded(client *clientdata.Client, pending 
 		if !client.IsConnected() {
 			return
 		}
+		pending = s.givenUp(client, pending, time.Now(), clog)
+		if len(pending) == 0 {
+			return
+		}
 		remotes := make([]*models.Remote, 0, len(pending))
 		for _, p := range pending {
 			r := *p.remote
@@ -615,6 +610,28 @@ func (s *ClientServiceProvider) retryGuarded(client *clientdata.Client, pending 
 			}
 		}
 	}
+}
+
+// givenUp returns pending without the tunnels started again that are given up at now (logged): those that waited
+// s.restoreRetryFor, and those that ended meanwhile. Such a tunnel isn't among the client's tunnels while it waits (it
+// isn't listed, nor saved): it never opens after its end time, nor long after the device connected.
+func (s *ClientServiceProvider) givenUp(client *clientdata.Client, pending []retryRemote, now time.Time, clog *logger.Logger) []retryRemote {
+	res := pending[:0]
+	for _, p := range pending {
+		why := ""
+		if p.restore != nil {
+			why = p.restore.ended(now)
+			if why == "" && !now.Before(p.restore.giveUpAt) {
+				why = "its device's access check didn't answer in time"
+			}
+		}
+		if why != "" {
+			clog.Infof("client %s: tunnel %s (%s) is not started again: %s", client.GetID(), p.restore.id, p.remote.Remote(), why)
+			continue
+		}
+		res = append(res, p)
+	}
+	return res
 }
 
 // startClientTunnels starts a tunnel to each of remotes; openedBy(i) says who opened the i-th (portuse.OpenedBy*),
@@ -645,9 +662,12 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 		}
 
 		rt := restore(i)
+		notRestored := func(err error) {
+			clog.Infof("client %s: tunnel %s (%s) is not started again: %v", client.GetID(), rt.id, remote.Remote(), err)
+		}
 		if rt != nil {
 			if err := s.restorePort(remote, rt, clog); err != nil {
-				clog.Infof("client %s: tunnel %s (%s) is not started again: %v", client.GetID(), rt.id, remote.Remote(), err)
+				notRestored(err)
 				continue
 			}
 		}
@@ -656,6 +676,10 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 			clog.Debugf("no local specified")
 			port, err := s.portDistributor.GetRandomPort(remote.Protocol)
 			if err != nil {
+				if rt != nil { // the connect never fails for a tunnel started again
+					notRestored(err)
+					continue
+				}
 				return nil, err
 			}
 			remote.LocalPort = strconv.Itoa(port)
@@ -665,6 +689,10 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 		} else {
 			clog.Debugf("checking local port %s", remote.LocalPort)
 			if err := s.checkLocalPort(remote.Protocol, remote.LocalPort); err != nil {
+				if rt != nil {
+					notRestored(err)
+					continue
+				}
 				return nil, err
 			}
 		}
@@ -676,6 +704,10 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 			var err error
 			acl, err = clienttunnel.ParseTunnelACL(*remote.ACL)
 			if err != nil {
+				if rt != nil {
+					notRestored(err)
+					continue
+				}
 				return nil, err
 			}
 		}
@@ -687,12 +719,15 @@ func (s *ClientServiceProvider) startClientTunnels(client *clientdata.Client, re
 			if isRefusal(err) && skipRefused {
 				s.skipRefused(client, remote, clog, openedBy(i), err)
 				if hasErrCode(err, ErrCodeAccessRequestUnknown) {
+					if rt != nil && rt.giveUpAt.IsZero() {
+						rt.giveUpAt = time.Now().Add(cmp.Or(s.restoreRetryFor, 2*time.Minute))
+					}
 					skip.retry = append(skip.retry, retryRemote{remote: remote, openedBy: openedBy(i), restore: rt})
 				}
 				continue
 			}
 			if rt != nil {
-				clog.Infof("client %s: tunnel %s (%s) is not started again: %v", client.GetID(), rt.id, remote.Remote(), err)
+				notRestored(err)
 				continue
 			}
 			if isRefusal(err) || hasCode(err) {
@@ -1173,7 +1208,8 @@ func (s *ClientServiceProvider) StartTunnel(
 
 // startTunnel is StartTunnel, recording a new tunnel's public port as opened by openedBy. With rt, it starts a tunnel
 // of the client's previous session again: with its id (unless a tunnel of the client has it), its creation time, its
-// auto-close time counted from then, and its idle timeout counted from rt.idleSince until a connection comes.
+// auto-close time counted from then, and its idle timeout counted from rt.idleSince until a connection comes; not
+// once it ended (restoreTunnel.ended).
 func (s *ClientServiceProvider) startTunnel(
 	client *clientdata.Client,
 	remote *models.Remote,
@@ -1197,6 +1233,11 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 	if s.afterPortsCheck != nil {
 		s.afterPortsCheck()
+	}
+	if rt != nil {
+		if why := rt.ended(time.Now()); why != "" {
+			return nil, errors.New(why)
+		}
 	}
 	tunnel = s.FindTunnelByRemote(client, remote)
 	// tunnel exists
@@ -1256,13 +1297,12 @@ func (s *ClientServiceProvider) startTunnel(
 	if s.tunnelHostInTunnels {
 		tunnel.TunnelHost = s.tunnelProxyConfig.Host
 	}
-	startedAt := tunnel.CreatedAt
-	var idleSince time.Time
+	tunnel.Tenant, _ = tenant.FromContext(client.GetContext())
 	if rt != nil {
 		if !rt.createdAt.IsZero() {
 			tunnel.CreatedAt = rt.createdAt
 		}
-		idleSince = rt.idleSince
+		tunnel.SetActiveSince(rt.idleSince)
 	}
 
 	// in case tunnel auto-closed due to auto close - run background task to remove the tunnel from the list
@@ -1272,7 +1312,7 @@ func (s *ClientServiceProvider) startTunnel(
 	}
 
 	if tunnel.IdleTimeoutMinutes > 0 {
-		go s.terminateTunnelOnIdleTimeout(ctx, tunnel, client, idleSince, startedAt)
+		go s.terminateTunnelOnIdleTimeout(ctx, tunnel, client)
 	}
 
 	existingTunnels := client.GetTunnels()
@@ -1640,7 +1680,7 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 		if tErr := t.Terminate(true); tErr != nil {
 			return nil, tErr
 		}
-		return nil, fmt.Errorf("tunnel started and terminated because of tunnel proxy start error")
+		return nil, fmt.Errorf("tunnel started and terminated because of tunnel proxy start error: %w", err)
 	}
 
 	t.InternalTunnelProxy = tProxy
@@ -1669,36 +1709,38 @@ func (s *ClientServiceProvider) cleanupOnAutoCloseDeadlineExceeded(
 	}
 }
 
-// terminateTunnelOnIdleTimeout closes t once it was idle for its idle timeout. A tunnel of a previous session started
-// again at startedAt counts as idle since idleSince (zero: since startedAt) until a connection comes.
-func (s *ClientServiceProvider) terminateTunnelOnIdleTimeout(ctx context.Context, t *clienttunnel.Tunnel, c *clientdata.Client, idleSince, startedAt time.Time) {
+// terminateTunnelOnIdleTimeout closes t once it was idle for its idle timeout, counted from its LastActivity (a
+// tunnel of a previous session started again: from its activity then, until a connection comes).
+func (s *ClientServiceProvider) terminateTunnelOnIdleTimeout(ctx context.Context, t *clienttunnel.Tunnel, c *clientdata.Client) {
 	idleTimeout := time.Duration(t.IdleTimeoutMinutes) * time.Minute
-	lastActive := func() time.Time {
-		last := t.LastActive()
-		if !idleSince.IsZero() && !last.After(startedAt) {
-			return idleSince // no connection since it started again
-		}
-		return last
+	saveEvery := s.activitySaveEvery
+	if saveEvery <= 0 {
+		saveEvery = 5 * time.Minute
 	}
-	first := idleTimeout
-	if !idleSince.IsZero() {
-		first = max(idleTimeout-time.Since(idleSince), time.Millisecond)
-	}
-	timer := time.NewTimer(first)
+	saved := t.LastActivity()
 	for {
+		last := t.LastActivity()
+		idle := time.Since(last)
+		if idle > idleTimeout {
+			c.Log().Infof("Terminating... inactivity period is reached: %d minute(s)", t.IdleTimeoutMinutes)
+			_ = t.Terminate(true)
+			s.cleanupAfterAutoClose(c, t)
+			return
+		}
+		// the tunnel's activity is written with the client's state now and then: after the end of this process (no
+		// disconnect saved), a tunnel started again counts its idle timeout from it
+		if last.Sub(saved) >= saveEvery {
+			if err := s.repo.Save(c.GetContext(), c); err != nil {
+				c.Log().Errorf("tunnel %s: saving its activity: %v", t.ID, err)
+			}
+			saved = last
+		}
+		timer := time.NewTimer(max(min(idleTimeout-idle, saveEvery), time.Millisecond))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
-			sinceLastActive := time.Since(lastActive())
-			if sinceLastActive > idleTimeout {
-				c.Log().Infof("Terminating... inactivity period is reached: %d minute(s)", t.IdleTimeoutMinutes)
-				_ = t.Terminate(true)
-				s.cleanupAfterAutoClose(c, t)
-				return
-			}
-			timer.Reset(idleTimeout - sinceLastActive)
 		}
 	}
 }
@@ -1730,12 +1772,45 @@ func (s *ClientServiceProvider) cleanupAfterAutoClose(c *clientdata.Client, t *c
 }
 
 func (s *ClientServiceProvider) TerminateTunnel(ctx context.Context, c *clientdata.Client, t *clienttunnel.Tunnel, force bool) error {
-	unlock := s.lockTunnels(c)
-	defer unlock()
-	if !slices.Contains(c.GetTunnels(), t) {
-		return clienttunnel.ErrNotFound // closed by another caller since t was looked up, which audits it
+	err := func() error {
+		unlock := s.lockTunnels(c)
+		defer unlock()
+		if !slices.Contains(c.GetTunnels(), t) {
+			return clienttunnel.ErrNotFound // closed by another caller since t was looked up, which audits it
+		}
+		return s.terminateTunnel(ctx, c, t, force)
+	}()
+	if err == nil {
+		s.flushState(ctx, c, "the close of tunnel "+t.ID)
 	}
-	return s.terminateTunnel(ctx, c, t, force)
+	return err
+}
+
+// StateFlusher writes the client states a ClientStore keeps for later (a device process's outbox) to the database
+// now.
+type StateFlusher interface {
+	FlushClientStates(ctx context.Context) error
+}
+
+// SetStateFlusher makes a close of a tunnel, and a change of its IP list, wait until the database has it (at most
+// stateFlushWait), so that it holds when this process ends right after: a tunnel started again at the device's next
+// connect is read from the database.
+func (s *ClientServiceProvider) SetStateFlusher(f StateFlusher) { s.stateFlusher = f }
+
+// stateFlushWait is how long a close of a tunnel waits for the database.
+var stateFlushWait = 5 * time.Second
+
+// flushState writes the client states kept for later to the database, waiting at most stateFlushWait; what can't be
+// written is logged (it is written later), and the caller answers as before.
+func (s *ClientServiceProvider) flushState(ctx context.Context, c *clientdata.Client, what string) {
+	if s.stateFlusher == nil {
+		return
+	}
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateFlushWait)
+	defer cancel()
+	if err := s.stateFlusher.FlushClientStates(fctx); err != nil {
+		c.Log().Errorf("client %s: %s isn't in the database yet; it is written once it can be: %v", c.GetID(), what, err)
+	}
 }
 
 // terminateTunnel is TerminateTunnel with c's tunnel lock held.
@@ -1786,7 +1861,12 @@ func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.
 	}
 
 	unlock := s.lockTunnels(c)
-	defer unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			unlock()
+		}
+	}()
 	// the new list against the organization's public ports: in mode list a tunnel can't lose its list or widen it
 	changed := t.Remote
 	changed.ACL = aclStr
@@ -1804,6 +1884,10 @@ func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.
 	if err := s.repo.Save(ctx, c); err != nil {
 		c.Log().Errorf("unable to save client after tunnel ACL update: %v", err)
 	}
+	unlock()
+	unlocked = true
+	// a list that allows fewer addresses holds when this process ends right after
+	s.flushState(ctx, c, "the IP list of tunnel "+t.ID)
 
 	return nil
 }

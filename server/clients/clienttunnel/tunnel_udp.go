@@ -72,7 +72,6 @@ func newTunnelUDP(logger *logger.Logger, ssh ssh.Conn, remote models.Remote, acl
 		Remote:      remote,
 		sshConn:     ssh,
 		done:        make(chan struct{}),
-		lastActive:  time.Now(),
 		idleTimeout: time.Duration(remote.IdleTimeoutMinutes) * time.Minute,
 		readTimeout: udpReadTimeout,
 		flowIdle:    tunnelactivity.FlowIdle,

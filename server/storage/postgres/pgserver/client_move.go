@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/storage/postgres"
@@ -363,7 +364,7 @@ func (m *ClientMover) transfer(ctx context.Context, tx *sqlx.Tx, mv chserver.Cli
 		return fmt.Errorf("move client: add the credential to the target: %w", err)
 	}
 	if rec != nil {
-		details, err := withoutACL(id, rec)
+		details, err := forTheTarget(id, rec.ClientAuthID, rec.DisconnectedAt, rec.Details, true)
 		if err != nil {
 			return err
 		}
@@ -373,6 +374,11 @@ func (m *ClientMover) transfer(ctx context.Context, tx *sqlx.Tx, mv chserver.Cli
 		}
 	}
 	if state != nil {
+		details, err := forTheTarget(id, state.ClientAuthID, state.DisconnectedAt, state.Details, false)
+		if err != nil {
+			return err
+		}
+		state.Details = details
 		if _, err := tx.ExecContext(ctx, `INSERT INTO client_state (tenant_id, client_id, client_auth_id, disconnected_at, details, first_seen_at, reported_at)
 			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`, dst, id, state.ClientAuthID, state.DisconnectedAt, state.Details,
 			state.FirstSeenAt, state.ReportedAt); err != nil {
@@ -420,15 +426,20 @@ func (m *ClientMover) admit(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, cli
 	return a, nil
 }
 
-// withoutACL returns the stored client document of rec without allowed user groups (they name the source's
-// groups).
-func withoutACL(id string, rec *movedClientRow) (string, error) {
-	c, err := clients.DecodeStoredClient(clients.StoredClient{ID: id, ClientAuthID: rec.ClientAuthID, DisconnectedAt: rec.DisconnectedAt,
-		Details: rec.Details}, nil)
+// forTheTarget returns the stored client document details (of the clients row, or with acl false of client_state)
+// as the target gets it: without the tunnels that are open (opened by people of the source: they would open again in
+// the target as the tunnels of the device's previous session, #96), and without allowed user groups (they name the
+// source's groups; the clients row has them).
+func forTheTarget(id, authID string, disconnected *time.Time, details string, acl bool) (string, error) {
+	c, err := clients.DecodeStoredClient(clients.StoredClient{ID: id, ClientAuthID: authID, DisconnectedAt: disconnected,
+		Details: details}, nil)
 	if err != nil {
 		return "", fmt.Errorf("move client: read the stored client: %w", err)
 	}
-	c.SetAllowedUserGroups([]string{})
+	c.SetTunnels([]*clienttunnel.Tunnel{})
+	if acl {
+		c.SetAllowedUserGroups([]string{})
+	}
 	sc, err := clients.EncodeStoredClient(c)
 	if err != nil {
 		return "", fmt.Errorf("move client: write the stored client: %w", err)

@@ -86,6 +86,25 @@ func (c *DeviceCoordinator) Run(ctx context.Context) error {
 // Clustered is true.
 func (c *DeviceCoordinator) Clustered() bool { return true }
 
+// FlushClientStates ships the client states in the outbox now (clients.StateFlusher): a tunnel closed here stays
+// closed when this process ends right after, as the database knows.
+func (c *DeviceCoordinator) FlushClientStates(ctx context.Context) error {
+	return c.shipper.Flush(ctx, outbox.KindClientState)
+}
+
+// stopFlush is how long the outbox is shipped at an orderly stop.
+const stopFlush = 10 * time.Second
+
+// flushAtStop ships what the outbox holds once the server stopped, for at most stopFlush: what can't be shipped
+// stays in the file for the next start.
+func (c *DeviceCoordinator) flushAtStop(log *logger.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), stopFlush)
+	defer cancel()
+	if _, err := c.shipper.ShipAll(ctx); err != nil {
+		log.Infof("outbox: at the stop, not all was shipped; the rest is shipped at the next start: %v", err)
+	}
+}
+
 // deviceTenants is the chserver.DeviceTenants of a device process: the tenant of a device from device_client_auth,
 // whether its tenant takes it from device_admit_client.
 type deviceTenants struct {
@@ -239,5 +258,8 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 		return nil, err
 	}
 	opts.Peer = cp
-	return func() { _ = ob.Close() }, nil
+	return func() {
+		coord.flushAtStop(log)
+		_ = ob.Close()
+	}, nil
 }

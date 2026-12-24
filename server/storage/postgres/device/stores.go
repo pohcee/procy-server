@@ -21,7 +21,6 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
-	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -186,7 +185,7 @@ func (c *Clients) Get(ctx context.Context, id string, l *logger.Logger) (*client
 	case stored == nil:
 		return pending, nil
 	}
-	stored.SetTunnels(commonTunnels(stored.GetTunnels(), pending.GetTunnels()))
+	stored.SetTunnels(clients.CommonTunnels(stored.GetTunnels(), pending.GetTunnels()))
 	if at := pending.GetDisconnectedAt(); at != nil {
 		if was := stored.GetDisconnectedAt(); was == nil || at.After(*was) {
 			stored.SetDisconnectedAt(at)
@@ -201,7 +200,7 @@ func (c *Clients) pendingState(ctx context.Context, tid tenant.ID, id string, l 
 	if c.Outbox == nil {
 		return nil, nil
 	}
-	it, err := c.Outbox.Latest(ctx, outbox.KindClientState, tid, "client_id", id)
+	it, err := c.Outbox.LatestClientState(ctx, tid, id)
 	if err != nil || it == nil {
 		return nil, err
 	}
@@ -216,20 +215,6 @@ func (c *Clients) pendingState(ctx context.Context, tid tenant.ID, id string, l 
 	}
 	return clients.DecodeStoredClient(clients.StoredClient{ID: item.ClientID, ClientAuthID: item.ClientAuthID,
 		DisconnectedAt: item.DisconnectedAt, Details: item.Details}, l)
-}
-
-// commonTunnels are the tunnels of a that b has too: the same id, opened at the same time.
-func commonTunnels(a, b []*clienttunnel.Tunnel) []*clienttunnel.Tunnel {
-	res := make([]*clienttunnel.Tunnel, 0, len(a))
-	for _, t := range a {
-		for _, u := range b {
-			if t.ID == u.ID && t.CreatedAt.Equal(u.CreatedAt) {
-				res = append(res, t)
-				break
-			}
-		}
-	}
-	return res
 }
 
 // Save reports the client's state, and a connection event when its connection state changed since the last save.

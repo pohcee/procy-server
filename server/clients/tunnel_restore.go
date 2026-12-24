@@ -9,19 +9,23 @@ import (
 	"github.com/hashicorp/go-version"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // Tunnels of a device's previous session (opened through the API or the website, or kept from an earlier session)
-// are started again when the device connects: from the cached client when this process held it before, from the
-// stored client (ClientGetter) when it didn't, as a device process after its restart or a node the device moved to
-// (#96). Each one is checked again as a tunnel opened now: the organization's public ports, approved access requests,
-// the device's tunnel_allowed and refusals, a paused device, the allowed ports (startTunnel and startClientTunnels).
-// Before that, tunnelsToRestore drops what must not come back: a tunnel whose auto-close time passed (it keeps its
-// end time), whose idle timeout passed while the device was away (idleSince), and one that would come back weaker
-// than it was (an HTTPS proxy, a basic auth or an IP list that can't be set up again here). A tunnel a person
+// are started again when the device connects (#96). They are those of the stored client (ClientGetter), the one the
+// whole cluster sees, and, when this process still holds the client from an earlier session, only those its cached
+// client has too: a tunnel closed on another node, or here, doesn't come back. A store that can't read one client
+// (a single server without a cluster) has only the cache. Each one is checked again as a tunnel opened now: the
+// organization's public ports, approved access requests, the device's tunnel_allowed and refusals, a paused device,
+// the allowed ports (startTunnel and startClientTunnels). Before that, tunnelsToRestore drops what must not come
+// back: a tunnel opened in another organization, one whose auto-close time passed (it keeps its end time), whose idle
+// timeout passed (counted from its last activity, which reconnects don't change), and one that would come back
+// weaker than it was (an HTTPS proxy, a basic auth or an IP list that can't be set up again here). A tunnel a person
 // closed is no longer in the stored client, so it never comes back.
 
 // restoreTunnel is how a tunnel of a client's previous session is started again.
@@ -30,70 +34,122 @@ type restoreTunnel struct {
 	id string
 	// createdAt is when the tunnel was first opened; its auto-close time counts from it
 	createdAt time.Time
-	// idleSince is when the tunnel was last reachable (the device's disconnection, or now when this process held the
-	// device until now): its idle timeout counts from it until a connection comes; zero without an idle timeout
+	// idleSince is the tunnel's last activity: its idle timeout counts from it until a connection comes
 	idleSince time.Time
+	// autoCloseAt is when the tunnel ends (zero: no auto-close); idleTimeout its idle timeout (zero: none)
+	autoCloseAt time.Time
+	idleTimeout time.Duration
 	// randomPort: the server chose the port; another one is chosen when it is taken now
 	randomPort bool
+	// giveUpAt is when a start that waits for its device's access check is given up
+	giveUpAt time.Time
 }
 
-// storedTunnels returns the tunnels of the stored client clientID, which this process doesn't hold, and when that
-// client was disconnected (nil: not known, the record says connected). A store that can't read one client returns
-// none; a failed read is logged and returns none: nothing comes back that wasn't checked.
-func (s *ClientServiceProvider) storedTunnels(ctx context.Context, clientID string, clog *logger.Logger) ([]*clienttunnel.Tunnel, *time.Time) {
-	stored, err := s.GetRepo().Stored(ctx, clientID)
+// ended says why the tunnel must not be started at now, "" when it may.
+func (rt *restoreTunnel) ended(now time.Time) string {
+	switch {
+	case !rt.autoCloseAt.IsZero() && !now.Before(rt.autoCloseAt):
+		return "its auto-close time passed"
+	case rt.idleTimeout > 0 && !now.Before(rt.idleSince.Add(rt.idleTimeout)):
+		return "its idle timeout passed"
+	}
+	return ""
+}
+
+// previousTunnels returns the tunnels of client clientID's previous session: those of the stored client, and of
+// cached (this process held the client; nil: it didn't) only those the stored client has too, with their activity as
+// cached; without a store that can read one client, those of cached. None when the stored client was disconnected
+// longer than keep_disconnected_clients (it is a new client, as GetByID says), or when reading it fails (logged):
+// nothing comes back that wasn't checked.
+func (s *ClientServiceProvider) previousTunnels(ctx context.Context, clientID string, cached *clientdata.Client, clog *logger.Logger) []*clienttunnel.Tunnel {
+	repo := s.GetRepo()
+	if !repo.CanReadStored() {
+		if cached == nil {
+			return nil
+		}
+		return cached.GetTunnels()
+	}
+	stored, err := repo.Stored(ctx, clientID)
 	if err != nil {
 		clog.Errorf("client %s: the tunnels of its previous session are not started again: reading them failed: %v", clientID, err)
-		return nil, nil
+		return nil
 	}
 	if stored == nil {
-		return nil, nil
+		return nil
 	}
-	return stored.GetTunnels(), stored.GetDisconnectedAt()
+	if stored.Obsolete(repo.GetKeepDisconnectedClients()) {
+		clog.Infof("client %s: the tunnels of its previous session are not started again: it was away longer than keep_disconnected_clients", clientID)
+		return nil
+	}
+	if cached == nil {
+		return stored.GetTunnels()
+	}
+	return CommonTunnels(cached.GetTunnels(), stored.GetTunnels())
+}
+
+// CommonTunnels are the tunnels of a that b has too (the same id, opened at the same time): copies of those of a,
+// with the later activity either has (LastActivity). The tunnels of a and b are left as they are.
+func CommonTunnels(a, b []*clienttunnel.Tunnel) []*clienttunnel.Tunnel {
+	res := make([]*clienttunnel.Tunnel, 0, len(a))
+	for _, t := range a {
+		for _, u := range b {
+			if t.ID == u.ID && t.CreatedAt.Equal(u.CreatedAt) {
+				c := *t
+				if at := u.LastActivity(); at.After(c.LastActivity()) {
+					c.LastActivityAt = &at
+				}
+				res = append(res, &c)
+				break
+			}
+		}
+	}
+	return res
 }
 
 // tunnelsToRestore returns the tunnels of prev, a client's previous session, to start again at its connect with own,
 // the client's own remotes: those own doesn't take the place of (all of them only when own is among prev, as before;
-// none otherwise: the client's configuration changed), without those that must not come back (logged). disconnected
-// is when the client was disconnected (nil: not known, see idleSince); held says that this process held the client
-// until now. The client is asked whether it still allows each target (tunnel_allowed) when its version can tell; an error is
-// returned when that fails or its version can't be read.
+// none otherwise: the client's configuration changed), without those that must not come back (logged). The client
+// is asked whether it still allows each target (tunnel_allowed) when its version can tell; an error is returned when
+// that fails.
 func (s *ClientServiceProvider) tunnelsToRestore(ctx context.Context, clog *logger.Logger, clientID string, prev []*clienttunnel.Tunnel,
-	disconnected *time.Time, held bool, own []*models.Remote, req *version.Version, conn ssh.Conn,
+	own []*models.Remote, req *version.Version, conn ssh.Conn,
 ) ([]*models.Remote, []*restoreTunnel, error) {
 	olds := make([]*models.Remote, 0, len(prev))
 	for _, t := range prev {
 		olds = append(olds, &t.Remote)
 	}
+	tid, _ := tenant.FromContext(ctx)
 	now := time.Now()
 	var remotes []*models.Remote
 	var restores []*restoreTunnel
 	for _, i := range unmatchedOld(olds, s.remotesPortsAllow(ctx, own)) {
 		t := prev[i]
 		r := t.Remote // a copy: the stored tunnel stays as it is
-		rt := &restoreTunnel{id: t.ID, createdAt: t.CreatedAt, randomPort: r.LocalPortRandom}
+		rt := &restoreTunnel{id: t.ID, createdAt: t.CreatedAt, randomPort: r.LocalPortRandom,
+			idleSince: t.LastActivity(), idleTimeout: time.Duration(r.IdleTimeoutMinutes) * time.Minute}
+		if r.AutoClose > 0 {
+			rt.autoCloseAt = t.CreatedAt.Add(r.AutoClose)
+		}
 		why := ""
 		switch {
+		case t.Tenant != "" && t.Tenant != tid:
+			why = "it was opened in another organization"
 		case r.AutoClose > 0 && t.CreatedAt.IsZero():
 			why = "its auto-close time can't be told"
-		case r.AutoClose > 0 && !now.Before(t.CreatedAt.Add(r.AutoClose)):
-			why = "its auto-close time passed"
+		case r.IdleTimeoutMinutes > 0 && rt.idleSince.IsZero():
+			why = "its last activity can't be told"
 		case r.HTTPProxy && !s.tunnelProxyConfig.Enabled:
 			why = "the HTTPS proxy is off on this server"
 		case r.HTTPProxy && r.HasSubdomainTunnel() && s.caddyAPI == nil:
 			why = "its subdomain can't be served by this server"
 		case (r.AuthUser != "") != (r.AuthPassword != ""):
 			why = "its basic auth is incomplete"
+		default:
+			why = rt.ended(now)
 		}
 		if why == "" && r.ACL != nil {
 			if _, err := clienttunnel.ParseTunnelACL(*r.ACL); err != nil {
 				why = fmt.Sprintf("its IP list can't be read: %v", err)
-			}
-		}
-		if why == "" && r.IdleTimeoutMinutes > 0 {
-			rt.idleSince = s.idleSince(t, disconnected, held, now)
-			if !now.Before(rt.idleSince.Add(time.Duration(r.IdleTimeoutMinutes) * time.Minute)) {
-				why = "its idle timeout passed while the device was away"
 			}
 		}
 		if why != "" {
@@ -132,24 +188,6 @@ func (s *ClientServiceProvider) tunnelsToRestore(ctx context.Context, clog *logg
 		}
 	}
 	return outR, outT, nil
-}
-
-// idleSince is when t, a tunnel of a client's previous session, was reachable last: when the client was
-// disconnected; now when this process held it until now; otherwise (stored as connected: its process ended without
-// saying so) when this process started, which is no earlier than the end of the previous one when it ran on this
-// node, and earlier than the client's disconnection when another node held it then; never before the tunnel was
-// opened.
-func (s *ClientServiceProvider) idleSince(t *clienttunnel.Tunnel, disconnected *time.Time, held bool, now time.Time) time.Time {
-	switch {
-	case disconnected != nil:
-		return *disconnected
-	case held:
-		return now
-	}
-	if t.CreatedAt.After(s.startedAt) {
-		return t.CreatedAt
-	}
-	return s.startedAt
 }
 
 // restorePort decides the public port of remote, a tunnel started again: its own when it is allowed and free; when

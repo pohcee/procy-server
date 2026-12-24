@@ -91,6 +91,7 @@ const schema = `CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE INDEX IF NOT EXISTS outbox_kind ON outbox (kind, id);
 CREATE INDEX IF NOT EXISTS outbox_tenant_kind ON outbox (tenant_id, kind, id);
+CREATE INDEX IF NOT EXISTS outbox_client_state ON outbox (tenant_id, ` + clientIDOf + `, id) WHERE kind = 'client_state';
 CREATE TABLE IF NOT EXISTS dead_letters (
 	id        INTEGER PRIMARY KEY,
 	kind      TEXT    NOT NULL,
@@ -227,14 +228,19 @@ func (o *Outbox) Pending(ctx context.Context, kind Kind, limit int) ([]Item, err
 	return items, nil
 }
 
-// Latest returns the newest pending item of kind for tid whose payload's top-level string field is value; nil
-// without one.
-func (o *Outbox) Latest(ctx context.Context, kind Kind, tid tenant.ID, field, value string) (*Item, error) {
+// clientIDOf is the client_id of an item's payload (NULL when it isn't JSON), as indexed for client states: an index
+// on an expression, so that a file of this version stays usable by one that doesn't know it (SQLite keeps the index
+// up to date on every insert), and an existing file gets it on its next open.
+const clientIDOf = `CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.client_id') END`
+
+// LatestClientState returns the newest pending client state (KindClientState) of the client clientID of tid; nil
+// without one. It reads the index of client states (outbox_client_state).
+func (o *Outbox) LatestClientState(ctx context.Context, tid tenant.ID, clientID string) (*Item, error) {
 	var items []Item
 	if err := o.db.SelectContext(ctx, &items, `SELECT id, kind, tenant_id, key, payload, added_at FROM outbox
-		WHERE tenant_id = ? AND kind = ? AND json_extract(CAST(payload AS TEXT), '$.' || ?) = ? ORDER BY id DESC LIMIT 1`,
-		tid, kind, field, value); err != nil {
-		return nil, fmt.Errorf("outbox: latest: %w", err)
+		WHERE tenant_id = ? AND kind = 'client_state' AND `+clientIDOf+` = ? ORDER BY id DESC LIMIT 1`,
+		tid, clientID); err != nil {
+		return nil, fmt.Errorf("outbox: latest client state: %w", err)
 	}
 	if len(items) == 0 {
 		return nil, nil

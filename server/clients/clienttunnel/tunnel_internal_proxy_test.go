@@ -1,11 +1,18 @@
 package clienttunnel_test
 
 import (
+	"context"
+	"net"
+	"os"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/models"
 )
 
 func TestInternalTunnelProxyConfigParseAndValidate(t *testing.T) {
@@ -82,4 +89,24 @@ func TestInternalTunnelProxyConfigParseAndValidate(t *testing.T) {
 		})
 
 	}
+}
+
+// A proxy that can't take its port fails to start, rather than being reported started while nothing listens.
+func TestInternalTunnelProxyStartFailsOnATakenPort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	cfg := &clienttunnel.InternalTunnelProxyConfig{Enabled: true,
+		CertFile: "../../../testdata/certs/tunnels.rport.test.crt", KeyFile: "../../../testdata/certs/tunnels.rport.test.key"}
+	scheme := "http"
+	inner := &clienttunnel.Tunnel{ID: "1", Remote: models.Remote{LocalHost: "127.0.0.1", LocalPort: "1", Scheme: &scheme}}
+	log := logger.NewLogger("proxy", logger.LogOutput{File: os.Stdout}, logger.LogLevelError)
+
+	tp := clienttunnel.NewInternalTunnelProxy(inner, log, cfg, "127.0.0.1", port, nil, nil)
+	require.Error(t, tp.Start(context.Background()), "its port is taken")
+
+	cfg.CertFile = "missing.crt"
+	tp = clienttunnel.NewInternalTunnelProxy(inner, log, cfg, "127.0.0.1", "0", nil, nil)
+	require.Error(t, tp.Start(context.Background()), "its certificate can't be read")
 }

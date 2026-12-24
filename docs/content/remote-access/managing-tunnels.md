@@ -199,10 +199,23 @@ device's `tunnel_allowed` and `accept_from_server`, and the server's allowed por
 * the organization's public ports no longer allow it;
 * its **Destroy after** time has passed. It keeps that time: a tunnel opened for two hours closes two hours after it
   was opened, also when the device was away in between;
-* it was idle for its **inactivity** time, counting the time the device was away. When the server that held the
-  device stopped without noting when the device left, the time counts from the start of the server the device comes
-  back to, or from when the tunnel was opened if that is later;
-* it can't come back as it was: a port you chose that is taken now, a proxy or basic auth the server can't set up.
+* it was idle for its **inactivity** time. The time counts from the tunnel's last use, which the server notes when
+  the device leaves and every few minutes while the tunnel is in use; reconnecting doesn't reset it. For a tunnel noted
+  by a server of 0.39 or earlier, which didn't note its use, the time counts from when the tunnel was opened;
+* it can't come back as it was: a port you chose that is taken now (or no free port at all), a proxy or basic auth
+  the server can't set up;
+* it was opened in another organization, for example before the device was moved. Moving a device doesn't take its
+  open tunnels along.
+
+A tunnel that comes back while the device's access requests can't be checked yet is tried again for two minutes, and
+not after its **Destroy after** time; it isn't listed until it is open. After that it is given up.
+
+A tunnel that comes back keeps the transfer limit of its organization as it is: when the organization is over its
+plan's transfer, the tunnel comes back at the slowed rate, as tunnels that stayed open are.
+
+On a cluster, closing a tunnel or narrowing its IP list is in the database before the change is answered, so that it
+holds when the node stops right after; if the database can't be reached at that moment, the change is still made and
+answered, and written once the database is back.
 
 The server's log says which tunnel didn't come back and why. The device itself connects either way.
 

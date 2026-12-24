@@ -32,6 +32,8 @@ var admin = UserMock{
 }
 
 func TestCRWithExpiration(t *testing.T) {
+	now := clientdata.Now
+	t.Cleanup(func() { clientdata.Now = now })
 	clientdata.Now = nowMockF
 
 	exp := 2 * time.Hour
@@ -78,6 +80,8 @@ func TestCRWithExpiration(t *testing.T) {
 }
 
 func TestCRWithNoExpiration(t *testing.T) {
+	now := clientdata.Now
+	t.Cleanup(func() { clientdata.Now = now })
 	clientdata.Now = nowMockF
 
 	repo := NewClientRepository([]*clientdata.Client{c1, c2, c3}, nil, testLog)
