@@ -13,7 +13,7 @@ properties:
   decided_by: {type: string}
   reason: {type: string}
   organization_id: {type: string, nullable: true}
-  method: {type: string, enum: [email, google], description: How the email was proven (the emailed link or a Google sign-in)}
+  method: {type: string, enum: [email, google, microsoft, oidc], description: 'How the email was proven (the emailed link, or a sign-in through Google, Microsoft or another provider; see email_confirmed)'}
   mx_found: {type: boolean, nullable: true, description: The email domain had a mail server at the request; null when not looked up}
   idp_issuer: {type: string, description: 'Single sign-on signups: the provider issuer of the identity pinned to the new account'}
   idp_subject: {type: string, description: 'Single sign-on signups: the subject of that identity'}

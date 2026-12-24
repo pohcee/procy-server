@@ -2,7 +2,9 @@ get:
   tags:
     - Operator
   summary: List the pending invitations of organizations. Platform operators only
-  description: Newest first. Invitations of the system organization are not listed.
+  description: >-
+    Newest first. Invitations of the system organization (new platform operators) are listed only with
+    `organization=_system`.
   operationId: OperatorInvitationsGet
   parameters:
     - name: organization

@@ -2,7 +2,9 @@ delete:
   tags:
     - Operator
   summary: Revoke a pending invitation. Platform operators only
-  description: Written to the audit log of `_system` (operator.organization.invitation, delete).
+  description: >-
+    Written to the audit log of `_system` (operator.organization.invitation, delete). With the id `_system`: the
+    invitation of a new platform operator.
   operationId: OperatorInvitationDelete
   parameters:
     - name: id

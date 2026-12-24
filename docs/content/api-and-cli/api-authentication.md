@@ -37,7 +37,7 @@ A token acts as you, with your permissions, in the organization you created it i
 organizations, create a token in each one you want to script. Removing you from an organization revokes your tokens
 there.
 
-API tokens keep working when you sign in with Google or another identity provider, when your organization requires
+API tokens keep working when you sign in with Google, Microsoft or another identity provider, when your organization requires
 that sign-in, and when you use two-factor sign-in: they are not passwords.
 
 ## Call the API
@@ -132,8 +132,8 @@ curl -s -H "Authorization: Bearer $TOKEN" https://procy.example.com/api/v1/clien
 
 `token-lifetime` is in seconds: 10 minutes by default, at most 90 days. `DELETE /logout` ends the session.
 
-This needs a password, so it is mainly for self-hosted servers. On hosted Procy you sign in with Google and have no
-password; use an API token.
+This needs a password, so it is mainly for self-hosted servers. On hosted Procy you sign in with Google or Microsoft and
+have no password; use an API token.
 
 With two-factor sign-in on, `/login` returns a token that is good only for `/verify-2fa`. Send the code there with
 that token to get a full session token; see

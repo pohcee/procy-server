@@ -19,8 +19,8 @@ Administrators manage users under **Settings**:
 
 - **Users** lists everyone who can sign in, with their groups. On hosted Procy you add people with **Invite member**;
   on a self-hosted server with one organization, with **Add user**. The actions menu of each user has **Edit**,
-  **Manage sessions** (see and end their sign-ins), **Unlink Google account** (when one is linked) and **Remove from
-  organization** or **Delete**.
+  **Manage sessions** (see and end their sign-ins), **Ways to sign in** (the Google or Microsoft accounts linked to
+  the user, which you can unlink) and **Remove from organization** or **Delete**.
 - **User groups** lists the groups and the permissions each one grants. A user gets every permission of every group
   they're in. See the [permissions model](/docs/hosted/permissions-model/).
 
@@ -34,7 +34,7 @@ Where users have passwords, the server hashes them before storing them. A new pa
 and must pass a check against common words and patterns. On a self-hosted server, `password_min_length` and
 `password_zxcvbn_minscore` in the `[api]` section change these rules.
 
-Accounts that [sign in with Google only](/docs/hosted/organizations/#require-google-sign-in) need no password.
+Accounts that [sign in with single sign-on only](/docs/hosted/organizations/#require-single-sign-on) need no password.
 
 ## Through the API
 

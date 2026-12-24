@@ -130,7 +130,8 @@ proxy's address and one user's failed logins ban everybody. See
 [behind a reverse proxy](/docs/self-hosting/securing-rportd-with-https/#behind-a-reverse-proxy).
 
 For an extra layer, turn on [two-factor authentication](/docs/self-hosting/user-authentication/#two-factor-auth), or let
-users [sign in with Google](/docs/self-hosting/oidc/), which applies Google's own 2-Step Verification.
+users [sign in with Google or Microsoft](/docs/self-hosting/oidc/), which apply their own second factor (Google's
+2-Step Verification, Microsoft's multifactor authentication).
 
 ### Users and permissions
 

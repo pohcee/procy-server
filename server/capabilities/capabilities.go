@@ -39,6 +39,10 @@ type Capabilities struct {
 	// Operator: the operator API (/api/v1/operator) is available to the requesting user, a platform operator.
 	// Reported only when true, so servers without operators report nothing new.
 	Operator bool `json:"operator,omitempty"`
+	// OperatorMembers: the operator API manages the platform operators too (organization id _system): GET
+	// /operator/organizations/_system/members, GET /operator/invitations?organization=_system with resend and
+	// revoke, and DELETE /operator/organizations/_system/admins/{username}. Reported only with Operator.
+	OperatorMembers bool `json:"operator_members,omitempty"`
 	// Organizations: a login may belong to several organizations (Postgres): /api/v1/me/organizations,
 	// /api/v1/me/organization (switch) and /api/v1/me/invitations exist, and administrators invite members with
 	// POST /api/v1/organization/members.

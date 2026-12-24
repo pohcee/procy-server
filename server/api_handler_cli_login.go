@@ -406,8 +406,8 @@ func (al *APIListener) cliSessionAllowed(ctx context.Context, username, method, 
 	return nil
 }
 
-var errOIDCNotAllowed = errors.New("you can't use this sign-in provider in this organization: sign in with your password " +
-	"or with a provider the organization allows")
+// errOIDCNotAllowed doesn't send anyone to a password: operators and organizations that require single sign-on have none.
+var errOIDCNotAllowed = errors.New("you can't use this sign-in provider in this organization: sign in again another way it allows")
 
 type cliLoginInfo struct {
 	UserCode   string    `json:"user_code"`

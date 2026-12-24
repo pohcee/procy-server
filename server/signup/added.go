@@ -6,6 +6,8 @@ import (
 	netmail "net/mail"
 
 	"github.com/pohcee/procy-server/server/membership"
+	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // InvitationsPath is the web UI's list of the signed-in login's pending invitations.
@@ -31,6 +33,9 @@ func (s *Service) NotifyAdded(ctx context.Context, n membership.Notice) (bool, e
 }
 
 func addedMail(base, name string, n membership.Notice) mail {
+	if tenant.ID(n.Organization) == operator.SystemTenant {
+		return operatorMail(base, n)
+	}
 	org := fmt.Sprintf("%q", name)
 	if name != n.Organization {
 		org += " (id " + n.Organization + ")"
@@ -78,5 +83,54 @@ Microsoft"), using the account of this address (there is no password):
 
 %s
 `, lead("added you to", "added to"), org, role, base+SignInPath)}
+	}
+}
+
+// operatorMail is addedMail for the platform operators (the system tenant): it says what an operator can do.
+func operatorMail(base string, n membership.Notice) mail {
+	const can = `Platform operators manage every organization of this server: they create, suspend and change
+organizations, add their administrators and see their activity.`
+	switch n.Kind {
+	case membership.NoticeInvitation:
+		lead := "You were invited"
+		if n.InvitedBy != "" {
+			lead = n.InvitedBy + " invited you"
+		}
+		return mail{subject: "Invitation to become a platform operator", body: fmt.Sprintf(`Hello,
+
+%s to become a platform operator of this Procy server.
+
+%s
+
+You already have an account with this address. Sign in as you usually do, then accept the invitation:
+
+%s
+
+If you don't expect it, decline it there or ignore this email: nothing changes until you accept.
+`, lead, can, base+InvitationsPath)}
+	case membership.NoticeMemberPassword:
+		return mail{subject: "You are now a platform operator", body: fmt.Sprintf(`Hello,
+
+You are now a platform operator of this Procy server.
+
+%s
+
+Sign in with this email address and the temporary password the person who added you gives you; you choose your
+own at the first sign-in:
+
+%s
+`, can, base+SignInPath)}
+	default:
+		return mail{subject: "You are now a platform operator", body: fmt.Sprintf(`Hello,
+
+You are now a platform operator of this Procy server.
+
+%s
+
+Sign in with the single sign-on button of the sign-in page (such as "Sign in with Google" or "Sign in with
+Microsoft"), using the account of this address (there is no password):
+
+%s
+`, can, base+SignInPath)}
 	}
 }

@@ -149,6 +149,10 @@ func notifyMail(base string, r *Signup, freeMail bool) mail {
 	case MethodOIDC:
 		proven = "single sign-on"
 	}
+	if r.EmailConfirmed && r.Method != MethodEmail {
+		// the provider didn't vouch for the address
+		proven = strings.TrimSuffix(proven, " (the tenant verified the domain)") + " (the address confirmed by an emailed code)"
+	}
 	kind := ""
 	if freeMail {
 		kind = " (free mail)"

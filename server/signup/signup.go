@@ -146,7 +146,8 @@ type Signup struct {
 const (
 	MethodEmail  = "email"
 	MethodGoogle = "google"
-	// MethodMicrosoft: a Microsoft sign-in whose tenant verified the email's domain.
+	// MethodMicrosoft: a Microsoft sign-in whose tenant verified the email's domain, or whose address a mailed code
+	// confirmed (EmailConfirmed).
 	MethodMicrosoft = "microsoft"
 	// MethodOIDC: a sign-in through another OpenID Connect provider that verified the email.
 	MethodOIDC = "oidc"

@@ -13,6 +13,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // The reads of the operator console. Reads across organizations go through the SECURITY DEFINER functions of
@@ -224,6 +225,21 @@ func (r invitationRow) invitation() operator.Invitation {
 func (o *Operator) Invitations(ctx context.Context, id string) ([]operator.Invitation, error) {
 	var out []operator.Invitation
 	err := o.inSystem(ctx, func(tx *sqlx.Tx) error {
+		if tenant.ID(id) == operator.SystemTenant {
+			// the operators' own invitations: the operator console's list (and its SQL function) leaves them out
+			var rows []invitationRow
+			if err := tx.SelectContext(ctx, &rows, `SELECT v.tenant_id AS org, t.name AS org_name, v.username AS login,
+					v.groups AS groups_json, v.invited_by, v.created_at AS invited_at
+				FROM membership_invitations v JOIN tenants t ON t.id = v.tenant_id
+				WHERE v.tenant_id = $1 ORDER BY v.created_at DESC, v.username`, id); err != nil {
+				return err
+			}
+			out = make([]operator.Invitation, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, r.invitation())
+			}
+			return nil
+		}
 		var only *string
 		if id != "" {
 			if err := organizationExists(ctx, tx, id); err != nil {
@@ -292,11 +308,14 @@ func (o *Operator) RevokeInvitation(ctx context.Context, by operator.Actor, id, 
 // audit log, in one transaction.
 func (o *Operator) invitationChange(ctx context.Context, by operator.Actor, id, username, action string, fn func(tx *sqlx.Tx) error) error {
 	err := o.inSystem(ctx, func(tx *sqlx.Tx) error {
-		if err := organizationExists(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", postgres.TenantSetting, id); err != nil {
-			return err
+		// the operators' own invitations too (tx is in their tenant)
+		if tenant.ID(id) != operator.SystemTenant {
+			if err := organizationExists(ctx, tx, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "SELECT set_config($1, $2, true)", postgres.TenantSetting, id); err != nil {
+				return err
+			}
 		}
 		if err := fn(tx); err != nil {
 			return err

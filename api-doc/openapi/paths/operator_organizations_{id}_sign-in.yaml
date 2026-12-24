@@ -3,7 +3,7 @@ put:
     - Operator
   summary: Require OIDC sign-in for an organization
   description: >-
-    Sets whether the organization's members sign in through OIDC ("Sign in with Google") only. Requiring it needs
+    Sets whether the organization's members sign in through OIDC (Google, Microsoft or another provider of `[oidc]`) only. Requiring it needs
     `[oidc]` enabled (409 otherwise). Written to the system organization's audit log.
   operationId: OperatorOrganizationSignInPut
   parameters:

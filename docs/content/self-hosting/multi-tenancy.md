@@ -64,14 +64,15 @@ can belong to `_system`.
 
 Operators sign in with single sign-on only, so turn on [Sign in with Google or Microsoft](/docs/self-hosting/oidc/)
 first. Then add the first operator by the email address of their account at a provider that allows operators
-(`operators = true`):
+(`operators = true`). An operator who signs in through a provider with `operators = false` is refused with
+`operator_provider`: set `operators = true` on that provider and restart the server.
 
 ```shell
 rportd org add-admin _system ops@example.com -c /etc/rport/rportd.conf
 ```
 
 With `[oidc]` on, the operator gets no password at all. They open the UI, choose that provider's button (such as
-**Sign in with Google**), and find the
+**Sign in with Google** or **Sign in with Microsoft**), and find the
 **Operator console**: an overview, the organizations with their members, devices, usage and activity, pending signups
 and invitations, deletions, platform usage and billing, the servers of a cluster, and the operators' audit log.
 
@@ -98,8 +99,8 @@ rportd org remove-admin acme alice@example.com -c /etc/rport/rportd.conf
 ```
 
 * `add-admin` adds a login to the organization's Administrators group. A new login gets a generated password,
-  printed once, that must be changed at the first login, unless it has to sign in with Google (operators, and
-  organizations that require Google): then it gets none. A login that already has an account is invited, and becomes
+  printed once, that must be changed at the first login, unless it has to use single sign-on (operators, and
+  organizations that require single sign-on): then it gets none. A login that already has an account is invited, and becomes
   an administrator when it accepts.
 * `add-admin --reason "…"` gives a reason (one line, at most 500 characters) that the organization's administrators
   see in the email about it (see [Operators joining an organization](#operators-joining-an-organization)).
@@ -258,11 +259,11 @@ the tunnels it no longer allows. See [public ports](/docs/self-hosting/fine-tuni
 
 ### Members of several organizations
 
-A login (normally an email address) is one **account** with one password, two-factor settings and Google link, and can
+A login (normally an email address) is one **account** with one password, two-factor settings and single sign-on links (at most one per provider), and can
 be a **member** of several organizations, with its own user groups in each. An organization's administrators are the
 members of its Administrators group.
 
-* **Signing in.** A member of several organizations picks one after the password (or Google), before any 2FA code.
+* **Signing in.** A member of several organizations picks one after the password (or single sign-on), before any 2FA code.
   The UI shows an organization switcher; switching needs no new 2FA.
 * **Inviting.** An administrator adds a member on the **Users** page (API: `POST /api/v1/organization/members`). A
   new login gets an account at once. An existing account gets a pending invitation, which its owner accepts or

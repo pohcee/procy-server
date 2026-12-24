@@ -246,6 +246,9 @@ func (al *APIListener) handleDeleteUser(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	if al.inSystemTenant(req.Context()) && al.lastOperator(w, req, userID) {
+		return
+	}
 	if err := al.userService.Delete(req.Context(), userID); err != nil {
 		al.jsonError(w, err)
 		return
@@ -275,6 +278,28 @@ func (al *APIListener) handleDeleteUser(w http.ResponseWriter, req *http.Request
 
 	w.WriteHeader(http.StatusNoContent)
 	al.Debugf("User [%s] deleted.", userID)
+}
+
+// lastOperator answers 409 and reports true when userID is the only platform operator: the system tenant must keep
+// one (the operator API's DELETE …/admins/{username} refuses it as well).
+func (al *APIListener) lastOperator(w http.ResponseWriter, req *http.Request, userID string) bool {
+	all, err := al.userService.GetAll(req.Context())
+	if err != nil {
+		al.jsonError(w, err)
+		return true
+	}
+	admins, target := 0, false
+	for _, u := range all {
+		if u.IsAdmin() {
+			admins++
+			target = target || u.Username == userID
+		}
+	}
+	if target && admins == 1 {
+		al.jsonErrorResponseWithTitle(w, http.StatusConflict, fmt.Sprintf("%s is the only platform operator: add another one first", userID))
+		return true
+	}
+	return false
 }
 
 func (al *APIListener) handleDeleteUsersTotP(w http.ResponseWriter, req *http.Request) {

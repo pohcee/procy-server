@@ -10,6 +10,13 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Google and Microsoft, side by side
+
+Everything you can do with a Google account you can do with a Microsoft work or school account: sign up, sign in, accept
+an invitation, and run a server as a platform operator. Your profile lists your **Ways to sign in**, where you can add a
+second account that opens the same Procy user. Personal Microsoft accounts aren't accepted. Operators now add and remove
+other operators on the website. See [Sign in with Google or Microsoft](/docs/self-hosting/oidc/).
+
 ### AI agents, within limits you set
 
 An AI agent, such as Claude or an assistant in your editor, can do a few chosen things on your devices and nothing else.

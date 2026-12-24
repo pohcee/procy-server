@@ -44,6 +44,7 @@ The computers of the people who manage devices need:
 | --- | --- | --- |
 | `procy.sh` | TCP 443 | The web interface, the API, these docs, and the `procy` commands. |
 | `accounts.google.com` | TCP 443 | Only when signing in with Google. |
+| `login.microsoftonline.com` | TCP 443 | Only when signing in with Microsoft. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Only for port tunnels (see below). |
 
 The web interface and the [`procy` commands](/docs/remote-access/connecting-with-procy/) (`procy forward`,

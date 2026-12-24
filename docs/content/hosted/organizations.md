@@ -50,8 +50,8 @@ can change only their groups here. The list marks these members with **Also in o
 What happens next depends on whether the address already has a Procy account:
 
 - **New address.** An account is created and is a member right away. If the organization
-  [requires Google sign-in](#require-google-sign-in), the account has no password: the person signs in with the
-  Google account of that address. Otherwise the dialog shows a one-time password. Pass it on safely. It is shown
+  [requires single sign-on](#require-single-sign-on), the account has no password: the person signs in with the
+  Google or Microsoft account of that address. Otherwise the dialog shows a one-time password. Pass it on safely. It is shown
   only once, and the person must change it at their first sign-in. If it's lost, remove the member and invite them
   again.
 - **Existing account.** The person gets an invitation. They become a member when they accept it. Until then it's
@@ -68,39 +68,47 @@ choose **Accept** or **Decline**. Accepting makes you a member with the groups o
 two-factor settings stay the same. You then switch to the new organization with the organization switcher.
 
 To accept an invitation, your account's email address must be confirmed. If it isn't, the Invitations page and your
-**Profile** show how to confirm it. A Google sign-in confirms it too.
+**Profile** show how to confirm it. A Google or Microsoft sign-in confirms it too.
 
 ## How members sign in
 
-Organizations created by signing up on procy.sh require Google sign-in from the start (see
-[below](#require-google-sign-in)), so their members always sign in with Google. In other organizations, members can
-sign in with a password, with Google, or both. A Google account is linked to a login the first time
-someone signs in with Google using the login's email address. The Users list shows **Google linked** for those
-members.
+Organizations created by signing up on procy.sh require single sign-on from the start (see
+[below](#require-single-sign-on)), so their members always sign in with Google or Microsoft. In other
+organizations, members can sign in with a password, with Google or Microsoft, or both. A Google or Microsoft account
+is linked to a login the first time someone signs in with it using the login's email address. The Users list shows
+which are linked, for example **Google linked** or **Google and Microsoft linked**.
 
-Each member chooses how they sign in under **Settings → Profile → How you sign in**: **Password and Google**,
-**Password only** or **Google only**. "Google only" is available once a Google account is linked. Administrators can
-also set a member's sign-in method when they edit the member.
+One login can have one Google and one Microsoft account: both are ways to sign in as the same user, and either one
+works. A member adds the other one under **Settings → Profile → Ways to sign in**. Procy shows which account it
+would add and to which login before anything is linked, and asks to confirm when the account's address isn't the
+login. An account that already signs in as another user can't be added.
 
-If someone links the wrong Google account, choose **Unlink Google account** in the member's actions menu. Their next
-Google sign-in links one again. That also deletes the member's
+Each member chooses how they sign in under **Settings → Profile → How you sign in**: **Password and single
+sign-on**, **Password only** or **Single sign-on only**. "Single sign-on only" is available once a Google or
+Microsoft account is linked. Administrators can also set a member's sign-in method when they edit the member.
+
+If someone links the wrong account, choose **Ways to sign in** in the member's actions menu and unlink it. Their
+next sign-in with that provider links one again. That also deletes the member's
 [SSH keys](/docs/remote-access/terminal/#who-can-use-a-key) without a passphrase, as resetting the password does.
 
-Procy doesn't ask for its own two-factor code after a Google sign-in. Google's own 2-Step Verification protects
-those sign-ins. Google Workspace administrators can enforce it for their domain.
+Procy doesn't ask for its own two-factor code after a Google or Microsoft sign-in. The provider's own second factor
+protects those sign-ins: Google's 2-Step Verification, or Microsoft's multifactor authentication. Google Workspace
+and Microsoft 365 administrators can enforce it for their organization.
 
-### Require Google sign-in
+### Require single sign-on
 
-Administrators can make Google the only way into the organization. This is the recommended setting: nobody has a
-password to lose or reuse.
+Administrators can make Google and Microsoft sign-in the only way into the organization. This is the recommended
+setting: nobody has a password to lose or reuse.
 
 1. Open **Settings → Organization**.
-2. Under **Sign-in**, turn on **Require Google sign-in** and confirm.
+2. Under **Sign-in**, turn on **Require Google or Microsoft sign-in** and confirm.
 
 From then on:
 
-- Members sign in with the Google account of their email address. Passwords don't work in this organization.
-- Password sessions end at once, and members with only a password can't sign in until they use Google.
+- Members sign in with the Google or Microsoft account of their email address. Passwords don't work in this
+  organization.
+- Password sessions end at once, and members with only a password can't sign in until they use Google or
+  Microsoft.
 - New members you invite get no password.
 - [API tokens](/docs/api-and-cli/api-authentication/) keep working.
 

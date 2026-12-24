@@ -167,6 +167,10 @@ func TestDriveOverwrite(t *testing.T) {
 				require.NoError(t, os.Chmod(dir+"/f", 0o764)) //nolint:gosec // a test
 				before, err := os.Stat(dir + "/f")
 				require.NoError(t, err)
+				// kept open: once it is gone, a later replacement could get its inode and look like the same file
+				old, err := os.Open(dir + "/f")
+				require.NoError(t, err)
+				defer old.Close()
 				if inPlace {
 					if os.Geteuid() == 0 {
 						t.Skip("root may do everything")

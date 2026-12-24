@@ -145,7 +145,7 @@ anyone, not to you and not to devices either. API tokens can't use your keys.
 * **Administrators** can see the name, the fingerprint and when a key was last used, and can remove it (**Settings →
   Users → SSH keys**). They can't use it.
 * **If somebody else could sign in as you, your keys without a passphrase go.** Procy deletes them when:
-  * an administrator resets your password, changes your two-factor settings, or unlinks your Google account;
+  * an administrator resets your password, changes your two-factor settings, or unlinks your Google or Microsoft account;
   * an administrator lets you keep a password that you had to change;
   * your login name changes, also if you change it yourself;
   * you change your password or two-factor settings with an API token or basic authentication, not signed in;
