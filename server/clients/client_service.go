@@ -1151,12 +1151,13 @@ func (s *ClientServiceProvider) OpenSession(ctx context.Context, client *clientd
 	if err := refuseSessionFor(client, req); err != nil {
 		return nil, err
 	}
-	conn, version, key := client.GetConnectionWithCapability() // together: what this very connection said
+	conn, version, key, resume := client.GetConnectionWithResume() // together: what this very connection said
 	if conn == nil {
 		return nil, clienttunnel.ErrDeviceGone
 	}
 	remote := &models.Remote{RemoteHost: req.Host, RemotePort: strconv.Itoa(req.Port), Scheme: &req.Scheme}
-	return clienttunnel.OpenSession(ctx, conn, clienttunnel.DeviceConnect{Version: version, DeviceKey: key}, req, clienttunnel.StreamOptions{
+	dev := clienttunnel.DeviceConnect{Version: version, DeviceKey: key, ResumeVersion: resume}
+	return clienttunnel.OpenSession(ctx, conn, dev, req, clienttunnel.StreamOptions{
 		Bytes:    s.streamBytes(client),
 		Rate:     s.tunnelRate(client),
 		Activity: s.tunnelActivity(client, "", remote, ""),

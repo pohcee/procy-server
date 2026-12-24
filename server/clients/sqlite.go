@@ -225,6 +225,7 @@ func convertToSqlite(c *clientdata.Client) (res *clientSqlite) {
 			ConnectVersion:         c.ConnectVersion,
 			DeviceKey:              c.DeviceKey,
 			DoorsVersion:           c.DoorsVersion,
+			ResumeVersion:          c.ResumeVersion,
 			Refuses:                c.Refuses,
 		},
 	}
@@ -279,6 +280,8 @@ type clientDetails struct {
 	DeviceKey      string `json:"device_key,omitempty"`
 	// omitted when zero: a client without doors is stored as before
 	DoorsVersion int `json:"doors_version,omitempty"`
+	// omitted when zero: a client without resuming is stored as before
+	ResumeVersion int `json:"resume_version,omitempty"`
 	// omitted when nil: a client that refuses nothing (and every client before it) is stored as before
 	Refuses []string `json:"refuses,omitempty"`
 }
@@ -346,6 +349,7 @@ func (s *clientSqlite) convert(l *logger.Logger) (res *clientdata.Client) {
 		ConnectVersion:         d.ConnectVersion,
 		DeviceKey:              d.DeviceKey,
 		DoorsVersion:           d.DoorsVersion,
+		ResumeVersion:          d.ResumeVersion,
 		Refuses:                d.Refuses,
 		Logger:                 l,
 	}

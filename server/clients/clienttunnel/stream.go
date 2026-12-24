@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,6 +82,8 @@ type StreamOptions struct {
 	activityKey   string                // the activity record's key; "": made by the recorder
 	noFirstAnswer bool                  // return at once, without waiting to learn whether the target was reached
 	outcome       func() (string, bool) // the device's result: a failure's code, and whether it failed
+	reason        func(deviceEOF bool) string
+	// reason is the record's reason of a session that didn't fail, by whether the device ended its channel; nil: ""
 }
 
 // stream is a connection to a target through a device. Reads and writes of the SSH channel run in two goroutines,
@@ -91,6 +94,8 @@ type stream struct {
 	halfClose bool                  // see streamChannel
 	wroteEOF  atomic.Bool           // closeWrite was called: an end without an answer is an end, not an unreachable target
 	outcome   func() (string, bool) // nil: none
+	reason    func(deviceEOF bool) string
+	deviceEOF atomic.Bool // the device ended its direction of the channel
 	rec       *tunnelactivity.Conn
 	bytes     *metering.TunnelBytes
 	cancel    context.CancelFunc // of the limits' waits
@@ -205,6 +210,7 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 		bytes:     o.Bytes,
 		cancel:    cancel,
 		outcome:   o.outcome,
+		reason:    o.reason,
 		reads:     make(chan chunk),
 		writes:    make(chan []byte),
 		written:   make(chan writeResult, 1),
@@ -249,6 +255,8 @@ func openStreamChannel(ctx context.Context, conn ssh.Conn, sc streamChannel, tim
 		switch {
 		case r.err == nil:
 			return r.ch, nil
+		case errors.As(r.err, &refused) && strings.HasPrefix(refused.Message, resumeRejectedPrefix):
+			return nil, fmt.Errorf("%w: %s", ErrResumeUnknown, refused.Message)
 		case errors.As(r.err, &refused) && refused.Reason == ssh.Prohibited:
 			if err := deviceRejection(refused.Message); err != nil { // [connections] of the device
 				return nil, err
@@ -278,6 +286,9 @@ func (s *stream) pumpReads() {
 		n, err := s.ch.Read(buf)
 		answered = answered || n > 0
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				s.deviceEOF.Store(true)
+			}
 			if errors.Is(err, io.EOF) && !answered && !s.halfClose && !s.wroteEOF.Load() {
 				err = ErrTargetUnreachable
 			}
@@ -416,12 +427,15 @@ func (s *stream) end(err error) {
 		s.cancel()
 		toUser, toDevice := s.bytes.Totals()
 		s.bytes.Close()
+		deviceEOF := s.deviceEOF.Load() // before the close below, which ends reading too
 		record := func() {
 			switch code, failed := s.deviceOutcome(); {
 			case errors.Is(err, ErrTargetUnreachable):
 				s.rec.Fail("the target could not be reached, or closed the connection without answering")
 			case failed:
 				s.rec.Fail(code)
+			case s.reason != nil:
+				s.rec.CloseBecause(time.Time{}, s.reason(deviceEOF), toDevice, toUser)
 			default:
 				s.rec.Close(toDevice, toUser)
 			}
