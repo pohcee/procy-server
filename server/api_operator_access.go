@@ -19,6 +19,8 @@ type operatorAccess struct {
 	worker  *operatoraccess.Worker
 	stop    context.CancelFunc
 	done    chan struct{}
+	// mailReady: [smtp] is usable, so the notices are emailed
+	mailReady bool
 }
 
 // initOperatorAccess prepares the notices' worker on b (nil: none); startOperatorAccess runs it.
@@ -33,9 +35,9 @@ func (al *APIListener) initOperatorAccess(b operatoraccess.Backend, config *chco
 	}
 	log := al.Logger.Fork("operator-access")
 	if smtpErr != nil {
-		log.Errorf("no usable [smtp]: organizations' administrators are not emailed when a platform operator joins their organization (only the audit log and member list show it)")
+		log.Errorf("no usable [smtp]: organizations' administrators are not emailed when a platform operator joins their organization, nor the operators when an operator is added or removed (only the audit logs and member lists show it)")
 	}
-	al.operatorAccess = &operatorAccess{backend: b, worker: operatoraccess.NewWorker(operatoraccess.Options{
+	al.operatorAccess = &operatorAccess{backend: b, mailReady: smtpErr == nil, worker: operatoraccess.NewWorker(operatoraccess.Options{
 		Store:      b,
 		Dispatcher: notifications.NewDispatcher(al.notificationsStorage),
 		Log:        al.notificationsStorage,

@@ -55,8 +55,9 @@ type Transfer struct {
 	Out int64 `json:"out"`
 }
 
-// transferOf: Out counts a website terminal's or desktop's bytes once, not as they came from the device and again as
-// they went on to the browser (stream_bytes_to_user, metered since release 3; never below 0).
+// transferOf: Out counts the bytes that ended at the server (terminals, desktops and drives on the website, procy
+// connect) once, not as they came from the device and again as they went on as API bytes (stream_bytes_to_user,
+// metered after 0.36; never below 0).
 func transferOf(t metering.Totals) Transfer {
 	return Transfer{In: t.TunnelBytesToDevice + t.UploadBytesToDevices,
 		Out: max(0, t.TunnelBytesToUser+t.APIBytesOut-t.StreamBytesToUser)}

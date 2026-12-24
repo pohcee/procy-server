@@ -47,6 +47,11 @@ func Mail(n Notice, base string) (subject, body string) {
 	if forOperators(n) {
 		return operatorsMail(n, base)
 	}
+	return organizationMail(n, base)
+}
+
+// organizationMail is the email to an organization's administrators about n.
+func organizationMail(n Notice, base string) (subject, body string) {
 	name := orgName(n)
 	operator := who(n.Operator)
 	actor := oneLine(n.Actor)

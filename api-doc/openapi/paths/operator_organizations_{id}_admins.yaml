@@ -11,7 +11,11 @@ post:
     administrators are emailed and the organization's audit log records it (`organization.operator_access`): for an
     addition at once, and for an invitation both when it is made and when it is accepted (an operator adding itself
     joins at once and is told once). `access_notice` says whether the email goes out. Nothing turns that off.
-    For `_system` the other operators are not emailed: its audit log records the addition.
+    For `_system` (an operator added or invited) every other platform operator is emailed instead (on servers that
+    report the capability `operator_change_emails`), naming who did it, when and how to undo it; an invitation once
+    when it is made and once when it is accepted. The same goes for operators added, invited or removed in any other
+    way: the user API in `_system`, accepting an invitation, `rportd org add-admin` and `remove-admin` (whose emails go
+    to every operator). Nothing turns that off.
   operationId: OperatorOrganizationAdminsPost
   parameters:
     - name: id
@@ -39,7 +43,8 @@ post:
               maxLength: 500
               description: >-
                 Optional, one line: why the login gets access. Shown in the email to the organization's
-                administrators and in its audit log (kept with an invitation until it is accepted).
+                administrators (for `_system`: to the other operators) and in its audit log (kept with an invitation
+                until it is accepted).
     required: true
   responses:
     '201':
