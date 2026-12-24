@@ -283,6 +283,16 @@ func (f *Follower) Close() error {
 	return f.Err()
 }
 
+// Abort ends the follower with err, without drawing what is queued: the caller's recording has failed.
+func (f *Follower) Abort(err error) {
+	f.failed(err)
+	f.signal()
+}
+
+// Over is closed when the follower's goroutine has ended: after Close, or after it failed. Its canvas and queue are
+// let go then, and Reserved doesn't change any more.
+func (f *Follower) Over() <-chan struct{} { return f.over }
+
 func (f *Follower) failed(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -352,6 +362,11 @@ func (f *Follower) run() {
 	if p != nil {
 		f.failed(fmt.Errorf("%w: %s", ErrInvalid, p))
 	}
+	f.mu.Lock()
+	if f.err != nil { // nothing more is queued
+		f.queue, f.spare, f.queued = nil, nil, 0
+	}
+	f.mu.Unlock()
 }
 
 func (f *Follower) loop(fr *frames) {

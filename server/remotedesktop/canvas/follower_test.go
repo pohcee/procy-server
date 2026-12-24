@@ -354,3 +354,19 @@ func TestAStoreThatDoesntAnswer(t *testing.T) {
 		assert.Less(t, ended, 1300*time.Millisecond+wait+time.Second, "the first frame, MaxBehind and MaxWait")
 	}
 }
+
+// Abort ends a follower at once, with what it had queued let go.
+func TestFollowerAbort(t *testing.T) {
+	gate := make(chan struct{}, 1)
+	gate <- struct{}{} // another holds the gate: nothing is drawn
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, MaxWait: time.Minute})
+	require.NoError(t, f.Output([]byte("4.size,1.0,2.64,2.64;4.sync,1.1;")))
+	f.Abort(ErrBehind)
+	<-gate
+	<-f.Over()
+	assert.ErrorIs(t, f.Err(), ErrBehind)
+	assert.ErrorIs(t, f.Output([]byte("4.sync,1.1;")), ErrBehind)
+	f.mu.Lock()
+	assert.Nil(t, f.queue)
+	f.mu.Unlock()
+}

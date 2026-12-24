@@ -782,10 +782,19 @@ func TestDesktopMemory(t *testing.T) {
 		}
 		require.ErrorIs(t, err, canvas.ErrLimit)
 		assert.ErrorContains(t, err, "memory")
+
+		// b's session goes on unrecorded; what b took is given back already, so another desktop fits
+		synctest.Wait()
+		used, _ := e.svc.DesktopMemory()
+		assert.Less(t, used, each+each/2, "c's, and b's parts until b's session ends")
+		d := e.startDesktop(e.ctx, true)
+		draw(t, d, red, 2)
 		b.Close("closed")
 		c.Close("closed")
+		d.Close("closed")
 		<-b.Done()
 		<-c.Done()
+		<-d.Done()
 		used, limit := e.svc.DesktopMemory()
 		assert.Zero(t, used, "all given back")
 		assert.Equal(t, 2*each+each/2, limit)

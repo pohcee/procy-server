@@ -83,6 +83,7 @@ type DesktopRecorder struct {
 	stored    time.Time // the last part or touch
 	closeOnce sync.Once
 	metered   *metering.Span
+	givenBack atomic.Bool // what the follower took, but for the parts' memory
 
 	// What is stored, for the seal: written by the storer, read after it ended.
 	chain       []byte
@@ -128,15 +129,28 @@ func (r *DesktopRecorder) fail(err error) {
 		state = StateTruncated
 	}
 	r.failMu.Lock()
-	defer r.failMu.Unlock()
 	if r.err != nil {
+		r.failMu.Unlock()
 		return
 	}
 	r.err, r.state = err, state
 	r.metered.End()
 	close(r.failed)
+	r.failMu.Unlock()
 	if state == StateFailed {
 		r.s.log.Errorf("recording %s: %v", r.rec.ID, err)
+	}
+	// the session may go on for hours unrecorded: let another desktop have the memory now
+	r.f.Abort(err)
+	go r.giveFollowerBack()
+}
+
+// giveFollowerBack gives back what the follower took, once it has ended, but for the parts' memory: they may still be
+// stored (finish gives that back). Once only, whichever of a failure and Close comes first.
+func (r *DesktopRecorder) giveFollowerBack() {
+	<-r.f.Over()
+	if r.givenBack.CompareAndSwap(false, true) {
+		r.s.memory.Give(r.f.Reserved() - desktopPartsMemory)
 	}
 }
 
@@ -377,7 +391,8 @@ func (r *DesktopRecorder) finish(reason string) {
 	if err != nil {
 		r.s.log.Errorf("recording %s: sealing it: %v", r.rec.ID, err)
 	}
-	r.s.memory.Give(r.f.Reserved())
+	r.giveFollowerBack()
+	r.s.memory.Give(desktopPartsMemory)
 	ctx, cancel := context.WithTimeout(r.ctx, writeTimeout)
 	defer cancel()
 	if err := r.s.store.FinishDesktop(ctx, r.rec.ID, rec.State, reason, ended, rec.DurationMs, sealed); err != nil {
