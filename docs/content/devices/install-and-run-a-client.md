@@ -305,8 +305,8 @@ a change.
 
 While such a connection is open, the device checks its connection to the server every 5 seconds, and takes it as lost
 after 20 seconds in which nothing arrived. While it keeps a connection whose path broke, it connects again within 5
-seconds. A connection the person may no longer use (access removed, signed out, device paused) is closed within 15
-seconds.
+seconds. A connection it keeps is closed within about 15 seconds when the person lost access to the device. When the
+person signed out during the break, nobody can continue it, and it is closed at the end of its hold time.
 
 What it can't do: a restart of the client, or of the person's `procy`, ends the connections, as before. It needs a
 client, a server and a `procy` that all have it; with an older one, connections work as before.
