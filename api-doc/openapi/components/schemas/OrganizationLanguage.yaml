@@ -1,0 +1,7 @@
+type: object
+properties:
+  language:
+    type: string
+    description: The language tag, "" for English
+    enum: ['', de, fr, es, pt-BR, ja, it]
+    example: de

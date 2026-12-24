@@ -153,6 +153,12 @@ such a group, the kind stays, unless it turns the setting off. Where a device's 
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
 
+### Going back from 0.41 to 0.40
+
+0.40 starts and works on the database of 0.41 with no SQL: set the old version on one node after the other, as for an
+upgrade. While you run 0.40 again, all emails are in English and the organization's language can't be seen or changed;
+it is kept for when you're back on 0.41.
+
 ### Going back from 0.40 to 0.39
 
 0.40 keeps devices' tags and labels on the server, and its migration makes the database keep them too. 0.39 starts and

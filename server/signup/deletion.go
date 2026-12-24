@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/share/i18n"
 )
 
 // maxReason bounds the reason given for a deletion or a denial.
@@ -44,6 +45,11 @@ func (s *Service) RequestDeletion(ctx context.Context, by operator.Actor, org, r
 	if err != nil {
 		return nil, err
 	}
+	// and in their languages
+	langs := make([]i18n.Lang, len(admins))
+	for i, a := range admins {
+		langs[i] = s.o.Languages.UserIn(ctx, org, a.Login)
+	}
 	if !byOperator && len(admins) == 0 {
 		return nil, fmt.Errorf("%w: no administrator of the organization has an email address for the link to cancel the deletion", ErrConflict)
 	}
@@ -78,12 +84,12 @@ func (s *Service) RequestDeletion(ctx context.Context, by operator.Actor, org, r
 	if err := s.o.Plans.DeletionRequested(ctx, by, org); err != nil {
 		s.o.Log.Errorf("deletion of organization %s: billing: %v", org, err)
 	}
-	for _, a := range admins {
-		m := deletionNotice(o.Name, org, d.DeleteAfter)
+	for i, a := range admins {
+		m := deletionNotice(langs[i], o.Name, org, d.DeleteAfter)
 		if token != "" {
-			m = deletionMail(s.o.Config.PublicURL, o.Name, org, token, d.DeleteAfter)
+			m = deletionMail(langs[i], s.o.Config.PublicURL, o.Name, org, token, d.DeleteAfter)
 		}
-		if s.send(ctx, a, m) == nil && token != "" {
+		if s.send(ctx, a.Address, m) == nil && token != "" {
 			d.CancelLinksSent++
 		}
 	}

@@ -19,6 +19,8 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/signup"
 	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/i18n"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // Confirming an address the provider doesn't vouch for (docs: oidc.md, "When the provider doesn't vouch for the
@@ -93,9 +95,9 @@ func (al *APIListener) initOIDCMail() {
 }
 
 // serviceName names this server in emails: the host of its web UI.
-func (al *APIListener) serviceName() string {
+func (al *APIListener) serviceName(l i18n.Lang) string {
 	if u, err := url.Parse(al.oidcLogin.cfg.UIURL); err == nil && u.Host != "" {
-		return "Procy at " + u.Host
+		return i18n.Sprintf(l, "Procy at %s", u.Host)
 	}
 	return "Procy"
 }
@@ -103,7 +105,7 @@ func (al *APIListener) serviceName() string {
 // providerAccount describes the provider account of id in an email, from what the provider sent: one indented
 // line each for its address (or sign-in name), the name it gives itself (quoted, at most oidc.MaxDisplayName
 // characters, never mixed with the address or the tenant) and, for Microsoft, its tenant.
-func providerAccount(p *oidc.Provider, id *oidc.Identity) string {
+func providerAccount(l i18n.Lang, p *oidc.Provider, id *oidc.Identity) string {
 	name := p.Config().Name()
 	who := mailText(id.Account)
 	if who == "" {
@@ -111,17 +113,17 @@ func providerAccount(p *oidc.Provider, id *oidc.Identity) string {
 	}
 	var b strings.Builder
 	if who != "" {
-		fmt.Fprintf(&b, "  %s account: %s\n", name, who)
+		b.WriteString(i18n.Sprintf(l, "  %s account: %s\n", name, who))
 	} else {
-		fmt.Fprintf(&b, "  %s account: one without an email address\n", name)
+		b.WriteString(i18n.Sprintf(l, "  %s account: one without an email address\n", name))
 	}
 	if n := shownName(id.DisplayName); n != "" {
-		fmt.Fprintf(&b, "  Name: \"%s\"\n", n)
+		b.WriteString(i18n.Sprintf(l, "  Name: \"%s\"\n", n))
 	}
 	if p.Config().Type == chconfig.OIDCTypeMicrosoft {
-		fmt.Fprintf(&b, "  Microsoft Entra tenant: %s\n", mailText(id.TenantID))
+		b.WriteString(i18n.Sprintf(l, "  Microsoft Entra tenant: %s\n", mailText(id.TenantID)))
 		if who == "" {
-			fmt.Fprintf(&b, "  Object id: %s\n", mailText(id.Subject))
+			b.WriteString(i18n.Sprintf(l, "  Object id: %s\n", mailText(id.Subject)))
 		}
 	}
 	return b.String()
@@ -149,14 +151,14 @@ func mailText(s string) string {
 
 // confirmMail is the email with a confirmation code for email, asked for by the request req: it names the provider
 // account asking and says what the code does, with the request's time, address and browser.
-func (al *APIListener) confirmMail(req *http.Request, p *oidc.Provider, id *oidc.Identity, email, code string) (subject, body string) {
-	service := al.serviceName()
+func (al *APIListener) confirmMail(l i18n.Lang, req *http.Request, p *oidc.Provider, id *oidc.Identity, email, code string) (subject, body string) {
+	service := al.serviceName(l)
 	browser := mailText(req.UserAgent())
 	if browser == "" {
-		browser = "unknown"
+		browser = i18n.T(l, "unknown")
 	}
-	subject = "Your code for " + service
-	body = fmt.Sprintf(`Someone is signing in to %s with this %s account and asked to use this email address, %s:
+	subject = i18n.Sprintf(l, "Your code for %s", service)
+	body = i18n.Sprintf(l, `Someone is signing in to %s with this %s account and asked to use this email address, %s:
 
 %s
 Entering the code lets that %s account sign in to %s as you, the owner of %s. Enter it only if that account is
@@ -170,7 +172,7 @@ The request: %s, from %s, browser: %s.
 
 Never give this code to anyone and never enter it on a page you didn't open yourself: %s never asks for it by
 email, phone or chat. If you didn't just sign in, ignore this email: nothing changes without the code.
-`, service, p.Config().Name(), email, providerAccount(p, id), p.Config().Name(), service, email, code, int(oidc.ConfirmationTTL/time.Minute),
+`, service, p.Config().Name(), email, providerAccount(l, p, id), p.Config().Name(), service, email, code, int(oidc.ConfirmationTTL/time.Minute),
 		al.oidcLogin.now().UTC().Format("2006-01-02 15:04 MST"), chshare.RemoteIP(req), browser, service)
 	return subject, body
 }
@@ -244,7 +246,7 @@ func (al *APIListener) oidcConfirm(w http.ResponseWriter, req *http.Request, pro
 		return
 	}
 	if code != "" {
-		subject, body := al.confirmMail(req, provider, id, email, code)
+		subject, body := al.confirmMail(al.oidcEmailLanguage(req, p.returnTo), req, provider, id, email, code)
 		if err := mailer.Send(ctx, email, subject, body); err != nil {
 			al.oidcFail(w, req, oidcErrConfirmFailed, "The code could not be sent. Try again later.", who, "send the code: "+err.Error())
 			return
@@ -467,7 +469,7 @@ func (al *APIListener) handleOIDCConfirmEmail(w http.ResponseWriter, req *http.R
 		return
 	}
 	id.Email = "" // the email says which account asked: the provider sent none
-	subject, body := al.confirmMail(req, provider, &id, email, code)
+	subject, body := al.confirmMail(al.oidcEmailLanguage(req, c.ReturnTo), req, provider, &id, email, code)
 	if err := mailer.Send(ctx, email, subject, body); err != nil {
 		al.Errorf("oidc: send the confirmation code to %q: %v", email, err)
 		al.jsonErrorResponseWithTitle(w, http.StatusBadGateway, "The code could not be sent. Try again later.")
@@ -479,19 +481,25 @@ func (al *APIListener) handleOIDCConfirmEmail(w http.ResponseWriter, req *http.R
 }
 
 // oidcLinked writes the audit entry of a new link of id to username and mails the account about it.
-func (al *APIListener) oidcLinked(req *http.Request, provider *oidc.Provider, id *oidc.Identity, username, action string) {
+// The email is in the language of the account in org ("": the organization of the request), see languages.Resolver.
+func (al *APIListener) oidcLinked(req *http.Request, provider *oidc.Provider, id *oidc.Identity, username, action, org string) {
 	al.auditOIDCAs(withOIDCProvider(req, provider.ID()), username, action, id.Issuer+" "+id.Subject)
 	mailer := al.oidcMail()
 	if mailer == nil {
 		return
 	}
-	service := al.serviceName()
-	subject := provider.Config().Name() + " sign-in added to your " + service + " account"
-	body := fmt.Sprintf(`A %s account was connected to your account %s at %s. You can sign in with %s from now on:
+	lctx := req.Context()
+	if org != "" {
+		lctx = tenant.WithID(lctx, tenant.ID(org))
+	}
+	l := al.languages.User(lctx, username)
+	service := al.serviceName(l)
+	subject := i18n.Sprintf(l, "%s sign-in added to your %s account", provider.Config().Name(), service)
+	body := i18n.Sprintf(l, `A %s account was connected to your account %s at %s. You can sign in with %s from now on:
 
 %s
 If you didn't do this, remove it under Profile, "Ways to sign in", and tell an administrator of your organization.
-`, provider.Config().Name(), username, service, provider.Config().Name(), providerAccount(provider, id))
+`, provider.Config().Name(), username, service, provider.Config().Name(), providerAccount(l, provider, id))
 	ctx, cancel := afterRequest(req.Context())
 	go func() {
 		defer cancel()
@@ -740,7 +748,7 @@ func (al *APIListener) handlePostMeOIDCConnectFinish(w http.ResponseWriter, req 
 		al.jsonError(w, err)
 		return
 	}
-	al.oidcLinked(req, provider, &id, s.Username, "connected")
+	al.oidcLinked(req, provider, &id, s.Username, "connected", "")
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(oidcIdentityInfo{Provider: provider.ID(), ProviderLabel: provider.Config().Name(),
 		Email: id.Email, LinkedAt: o.now().UTC()}))
 }

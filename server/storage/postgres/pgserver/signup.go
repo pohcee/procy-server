@@ -178,7 +178,8 @@ func NewSignup(cfg *chconfig.Config, db *sqlx.DB, op operator.Service, keys vaul
 			return pgoidc.New(db).Link(ctx, username, oidc.Identity{Issuer: id.Issuer, Subject: id.Subject, Email: username, Group: id.Group,
 				TenantID: id.TenantID})
 		},
-		Shredder: shredder,
-		Log:      log,
+		Shredder:  shredder,
+		Languages: Languages(db, log),
+		Log:       log,
 	}), nil
 }

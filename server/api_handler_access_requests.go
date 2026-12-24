@@ -65,6 +65,7 @@ func (al *APIListener) initAccessRequests(repos *Repositories) {
 		Notify:   mailer,
 		Audit:    accessRequestAudit{al: al},
 		LinkBase: al.webUIBase,
+		Language: al.languages.User,
 		Now:      al.accessRequestsNow,
 		Log:      al.Fork("access-requests"),
 		Desktops: al.recordedDesktopsUnavailable,

@@ -14,7 +14,9 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/operator"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -49,8 +51,11 @@ type Options struct {
 	// is created, so that its first sign-in needs no further proof; nil: the first sign-in links it by email.
 	LinkIdentity func(ctx context.Context, username string, id ProviderIdentity) error
 	Shredder     Shredder
-	Log          *logger.Logger
-	Now          func() time.Time
+	// Languages finds the language of an email to a member, and keeps the organizations' default languages (a new
+	// organization gets its signup's). nil: English, and no default is set.
+	Languages *languages.Resolver
+	Log       *logger.Logger
+	Now       func() time.Time
 }
 
 // Service runs signups and deletions.
@@ -100,6 +105,9 @@ type PublicConfig struct {
 	GoogleButtonLabel string `json:"google_button_label,omitempty"`
 	// Providers are the sign-in providers a signup may go through ("Continue with …").
 	Providers []ProviderLink `json:"oidc_signup_providers,omitempty"`
+	// Languages: POST /signup takes "language", and GET /oidc/signup ?language= (the language of the signup's emails
+	// and of the new organization). Servers without it refuse the member.
+	Languages bool `json:"languages"`
 }
 
 // Provider is an [oidc] provider a signup may go through.
@@ -132,6 +140,7 @@ func (s *Service) PublicConfig() PublicConfig {
 		PasswordMinLength: s.o.Passwords.MinLength,
 		TrialDays:         s.o.TrialDays,
 		EmailSignup:       !c.OIDCOnly,
+		Languages:         true,
 	}
 	if s.o.GoogleSignup {
 		pc.GoogleSignup, pc.GoogleSignupURL, pc.GoogleButtonLabel = true, GoogleSignupURL, "Continue with Google"
@@ -199,6 +208,9 @@ type Request struct {
 	Email        string `json:"email"`
 	Organization string `json:"organization"`
 	Captcha      string `json:"captcha"`
+	// Language is the language of the signup's emails and the new organization's default ("de"; a tag that isn't
+	// ours is ignored). The handler fills it from Accept-Language when the body has none.
+	Language string `json:"language,omitempty"`
 }
 
 func signupActor(email, ip string) operator.Actor {
@@ -253,18 +265,20 @@ func (s *Service) Request(ctx context.Context, in Request, remoteIP string) erro
 	if err != nil {
 		return err
 	}
+	lang := storedLanguage(i18n.Parse(in.Language))
 	row := Signup{ID: id, Email: addr, Domain: domain, RemoteIP: remoteIP, OrgName: org, CreatedAt: now, ExpiresAt: now.Add(c.TokenTTL),
-		Status: StatusPending, TokenHash: &hash, Method: MethodEmail, MXFound: s.lookupMX(ctx, domain)}
+		Status: StatusPending, TokenHash: &hash, Method: MethodEmail, MXFound: s.lookupMX(ctx, domain), Language: lang}
+	l := row.lang()
 	var m mail
 	switch {
 	case !acct.Exists:
-		m = verifyMail(c.PublicURL, token, org, c.TokenTTL, false)
+		m = verifyMail(l, c.PublicURL, token, org, c.TokenTTL, false)
 	case acct.TakeOver():
 		// an administrator made an account of this address that nobody proved to own: the mailbox owner may take it
-		m = verifyMail(c.PublicURL, token, org, c.TokenTTL, true)
+		m = verifyMail(l, c.PublicURL, token, org, c.TokenTTL, true)
 	default:
 		row.Status, row.TokenHash = StatusExisting, nil
-		m = existingMail(c.PublicURL)
+		m = existingMail(l, c.PublicURL)
 	}
 	if err := s.o.Store.Insert(ctx, row); err != nil {
 		return err
@@ -333,7 +347,7 @@ func (s *Service) Verify(ctx context.Context, token, password, remoteIP string) 
 		if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionVerify, row.ID, nil); err != nil {
 			return nil, err
 		}
-		s.sendInBackground(ctx, row.Email, s.withNotice(awaitingMail(row.OrgName)))
+		s.sendInBackground(ctx, row.Email, s.withNotice(awaitingMail(row.lang(), row.OrgName)))
 		s.notifyOperators(ctx, row)
 		return &Result{Status: StatusAwaitingApproval, OrganizationName: row.OrgName, Username: row.Email}, nil
 	}
@@ -403,6 +417,7 @@ func (s *Service) complete(ctx context.Context, row *Signup, by operator.Actor, 
 			s.o.Log.Errorf("signup %s: pin the sign-in identity of %s: %v", row.ID, row.Email, err)
 		}
 	}
+	s.setLanguage(ctx, row, by, org.ID)
 	plan, err := s.o.Plans.StartOrganization(ctx, by, org.ID)
 	if err != nil {
 		// the organization works; its plan is set by an operator
@@ -506,7 +521,7 @@ func (s *Service) notifyOperators(ctx context.Context, row *Signup) {
 // Request (no captcha: the provider's sign-in stands for it), then no link: the signup waits for approval at once,
 // or, without [signup] require_approval, the organization is created (no password: the account signs in with
 // Google). ErrAccountExists when the email has a proven account.
-func (s *Service) RequestVerified(ctx context.Context, email, organization, method, remoteIP string, pid ProviderIdentity) (*Result, error) {
+func (s *Service) RequestVerified(ctx context.Context, email, organization, method, remoteIP string, pid ProviderIdentity, lang i18n.Lang) (*Result, error) {
 	addr, domain, org, err := admit(email, organization)
 	if err != nil {
 		return nil, err
@@ -529,7 +544,7 @@ func (s *Service) RequestVerified(ctx context.Context, email, organization, meth
 	by := signupActor(addr, remoteIP)
 	row := &Signup{ID: id, Email: addr, Domain: domain, RemoteIP: remoteIP, OrgName: org, CreatedAt: now, VerifiedAt: &now,
 		Method: method, MXFound: s.lookupMX(ctx, domain), IDPIssuer: pid.Issuer, IDPSubject: pid.Subject, IDPGroup: pid.Group,
-		IDPTenant: pid.TenantID, EmailConfirmed: pid.Confirmed}
+		IDPTenant: pid.TenantID, EmailConfirmed: pid.Confirmed, Language: storedLanguage(lang)}
 	if s.o.Config.RequireApproval {
 		row.Status, row.ExpiresAt = StatusAwaitingApproval, approvalExpiry(now)
 	} else {
@@ -550,7 +565,7 @@ func (s *Service) RequestVerified(ctx context.Context, email, organization, meth
 		return nil, err
 	}
 	if s.o.Config.RequireApproval {
-		s.sendInBackground(ctx, addr, s.withNotice(awaitingMail(org)))
+		s.sendInBackground(ctx, addr, s.withNotice(awaitingMail(row.lang(), org)))
 		s.notifyOperators(ctx, row)
 		return &Result{Status: StatusAwaitingApproval, OrganizationName: org, Username: addr}, nil
 	}
@@ -592,7 +607,7 @@ func (s *Service) Approve(ctx context.Context, by operator.Actor, id string) (*R
 	if err := s.audit(ctx, by, AuditApplicationSignup, AuditActionApprove, id, map[string]string{"organization": res.Organization}); err != nil {
 		s.o.Log.Errorf("signup %s: audit: %v", id, err)
 	}
-	s.sendInBackground(ctx, row.Email, s.withNotice(readyMail(s.o.Config.PublicURL, row.OrgName, res.Organization, row.Method)))
+	s.sendInBackground(ctx, row.Email, s.withNotice(readyMailIn(row.lang(), s.o.Config.PublicURL, row.OrgName, res.Organization, row.Method)))
 	return res, nil
 }
 
@@ -613,7 +628,7 @@ func (s *Service) Deny(ctx context.Context, by operator.Actor, id, reason string
 		return err
 	}
 	if row.Status == StatusAwaitingApproval {
-		s.sendInBackground(ctx, row.Email, s.withNotice(deniedMail(row.OrgName, reason)))
+		s.sendInBackground(ctx, row.Email, s.withNotice(deniedMailIn(row.lang(), row.OrgName, reason)))
 	}
 	return nil
 }
@@ -694,6 +709,26 @@ func (s *Service) notClaimed(ctx context.Context, org string, by operator.Actor)
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// storedLanguage is how a signup keeps its language: "" for none or English.
+func storedLanguage(l i18n.Lang) string {
+	if l == i18n.English {
+		return ""
+	}
+	return string(l)
+}
+
+// setLanguage makes the language of the signup row the default of its new organization org (none for English).
+// A failure is only logged: the organization works, in English.
+func (s *Service) setLanguage(ctx context.Context, row *Signup, by operator.Actor, org string) {
+	l := row.lang()
+	if l == i18n.English || s.o.Languages == nil || s.o.Languages.Organizations == nil {
+		return
+	}
+	if err := s.o.Languages.Organizations.Set(tenant.WithID(ctx, tenant.ID(org)), l, by.Username); err != nil {
+		s.o.Log.Errorf("signup %s: organization %s created, but its language could not be set: %v", row.ID, org, err)
+	}
+}
 
 // approvalExpiry: a verified signup expires a verified signup after approvalWait without a decision.
 func approvalExpiry(now time.Time) time.Time { return now.Add(approvalWait) }

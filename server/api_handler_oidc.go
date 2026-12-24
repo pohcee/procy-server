@@ -905,7 +905,7 @@ func (al *APIListener) oidcFinish(w http.ResponseWriter, req *http.Request, prov
 			return
 		}
 		if r.Linked {
-			al.oidcLinked(req, provider, id, username, "linked")
+			al.oidcLinked(req, provider, id, username, "linked", orgs[0].ID)
 		}
 	}
 	// the code is bound to the browser's sign-in cookie: the one the callback checked, or (after an emailed code)

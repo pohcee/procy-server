@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/pohcee/procy-server/server/clients"
+	"github.com/pohcee/procy-server/share/i18n"
 )
 
 // States of a request. An approved request is running while it hasn't ended and its end time hasn't come.
@@ -265,21 +266,17 @@ func validHost(h string) bool {
 }
 
 // FormatMinutes writes a duration of minutes for people: "4 hours", "1 day 2 hours", "90 minutes".
-func FormatMinutes(m int) string {
+func FormatMinutes(m int) string { return duration(i18n.English, m) }
+
+// duration is FormatMinutes in l.
+func duration(l i18n.Lang, m int) string {
 	switch {
 	case m%(24*60) == 0:
-		return plural(m/(24*60), "day")
+		return i18n.N(l, "%d day", "%d days", m/(24*60))
 	case m%60 == 0:
-		return plural(m/60, "hour")
+		return i18n.N(l, "%d hour", "%d hours", m/60)
 	}
-	return plural(m, "minute")
-}
-
-func plural(n int, unit string) string {
-	if n == 1 {
-		return "1 " + unit
-	}
-	return fmt.Sprintf("%d %ss", n, unit)
+	return i18n.N(l, "%d minute", "%d minutes", m)
 }
 
 // Gating is what decides whether devices need approval: the organization's policies, and the groups with a policy

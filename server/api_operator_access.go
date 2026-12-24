@@ -43,6 +43,7 @@ func (al *APIListener) initOperatorAccess(b operatoraccess.Backend, config *chco
 		Log:        al.notificationsStorage,
 		MailReady:  smtpErr == nil,
 		BaseURL:    strings.TrimRight(base, "/"),
+		Language:   al.languages.Organization,
 		Logger:     log,
 	})}
 }

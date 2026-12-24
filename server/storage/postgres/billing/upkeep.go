@@ -11,7 +11,9 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/storage/postgres"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -31,7 +33,9 @@ type Upkeep struct {
 	Plans *billing.Plans
 	// Notifier (optional) sends the notifications.
 	Notifier billing.Notifier
-	Log      *logger.Logger
+	// Languages finds the language of each notification's recipients (nil: English).
+	Languages *languages.Resolver
+	Log       *logger.Logger
 	// ReviewAboveCents holds closed periods with more overage for an operator's approval (0: none).
 	ReviewAboveCents int64
 	Enforce          billing.EnforceOptions
@@ -122,8 +126,10 @@ func (u *Upkeep) organization(ctx context.Context, r *row, newest, now time.Time
 		body := fmt.Sprintf("The organization %s reached its hard transfer cap (%s used of %s), but the cap was not applied: %s. "+
 			"Check its usage; \"rportd org lift-cap %s --clear-fail-open\" lets the cap apply again.",
 			b.Organization, billing.ByteSize(p.UsedBytes), billing.ByteSize(p.AllowanceBytes), p.FailOpen, b.Organization)
+		subject := "Billing: hard cap not applied (fail open) for " + b.Organization
+		// to the platform operators: in English
 		if err := u.notice(ctx, string(systemTenant), billing.MonthStart(now), "fail_open:"+b.Organization,
-			"Billing: hard cap not applied (fail open) for "+b.Organization, body); err != nil {
+			func(i18n.Lang) (string, string) { return subject, body }); err != nil {
 			u.errorf("billing upkeep: %v", err)
 		}
 	}
@@ -193,27 +199,32 @@ func (u *Upkeep) trialNotices(ctx context.Context, b *billing.Billing, now time.
 		if left > time.Duration(days)*24*time.Hour || left <= 0 {
 			continue
 		}
-		then := "the organization moves to the free plan"
-		if b.HasPaymentMethod {
-			then = "the plan is charged from then on"
-		}
-		what := "trial"
-		if b.Status == billing.StatusComped {
-			what = "complimentary period"
-		}
-		subject := fmt.Sprintf("Your %s ends in %d days", what, days)
-		body := fmt.Sprintf("Your %s of the plan %s ends on %s; then %s. Add a payment method to keep the plan.",
-			what, u.planName(b.Plan), ends.Format("2006-01-02"), then)
-		return u.notice(ctx, b.Organization, billing.DayStart(ends), fmt.Sprintf("trial_ending_%d", days), subject, body)
+		plan, date, comped, charged := u.planName(b.Plan), ends.Format("2006-01-02"), b.Status == billing.StatusComped, b.HasPaymentMethod
+		return u.notice(ctx, b.Organization, billing.DayStart(ends), fmt.Sprintf("trial_ending_%d", days), func(l i18n.Lang) (string, string) {
+			switch {
+			case comped && charged:
+				return i18n.Sprintf(l, "Your complimentary period ends in %d days", days),
+					i18n.Sprintf(l, "Your complimentary period of the plan %q ends on %s; then the plan is charged from then on. Add a payment method to keep the plan.", plan, date)
+			case comped:
+				return i18n.Sprintf(l, "Your complimentary period ends in %d days", days),
+					i18n.Sprintf(l, "Your complimentary period of the plan %q ends on %s; then the organization moves to the free plan. Add a payment method to keep the plan.", plan, date)
+			case charged:
+				return i18n.Sprintf(l, "Your trial ends in %d days", days),
+					i18n.Sprintf(l, "Your trial of the plan %q ends on %s; then the plan is charged from then on. Add a payment method to keep the plan.", plan, date)
+			}
+			return i18n.Sprintf(l, "Your trial ends in %d days", days),
+				i18n.Sprintf(l, "Your trial of the plan %q ends on %s; then the organization moves to the free plan. Add a payment method to keep the plan.", plan, date)
+		})
 	}
 	return nil
 }
 
+// planName is the name of the plan id, for %q.
 func (u *Upkeep) planName(id string) string {
 	if pl := u.Plans.Get(id); pl != nil {
-		return fmt.Sprintf("%q", pl.Name)
+		return pl.Name
 	}
-	return fmt.Sprintf("%q", id)
+	return id
 }
 
 // transferNotices sends one notification per state per period: at the soft cap, at 100% and at the hard cap.
@@ -221,32 +232,48 @@ func (u *Upkeep) transferNotices(ctx context.Context, b *billing.Billing, p bill
 	period := billing.MonthStart(now)
 	used := billing.ByteSize(p.UsedBytes).String()
 	allowance := billing.ByteSize(p.AllowanceBytes).String()
-	var kind, subject, body string
+	plan := u.planName(p.Plan)
+	var kind string
+	var mail func(l i18n.Lang) (string, string)
 	switch p.State {
 	case billing.TransferSoft:
-		kind, subject = "soft_cap", "Transfer: most of this month's allowance is used"
-		body = fmt.Sprintf("Your organization used %s of its %s transfer allowance this month (plan %s). Nothing is limited yet.", used, allowance, u.planName(p.Plan))
-	case billing.TransferOver:
-		kind, subject = "allowance_reached", "Transfer: this month's allowance is used"
-		then := "Transfer from now on is billed as overage."
-		if pl := u.Plans.Get(p.Plan); (pl == nil || pl.Overage == billing.OverageCap) || b.CardlessTrial() {
-			then = "Tunnels are slowed and new tunnels and uploads refused once the transfer limit is reached."
+		kind = "soft_cap"
+		mail = func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Transfer: most of this month's allowance is used"),
+				i18n.Sprintf(l, "Your organization used %s of its %s transfer allowance this month (plan %q). Nothing is limited yet.", used, allowance, plan)
 		}
-		body = fmt.Sprintf("Your organization used %s, its whole %s transfer allowance this month (plan %s). %s", used, allowance, u.planName(p.Plan), then)
+	case billing.TransferOver:
+		kind = "allowance_reached"
+		capped := false
+		if pl := u.Plans.Get(p.Plan); (pl == nil || pl.Overage == billing.OverageCap) || b.CardlessTrial() {
+			capped = true
+		}
+		mail = func(l i18n.Lang) (string, string) {
+			if capped {
+				return i18n.T(l, "Transfer: this month's allowance is used"),
+					i18n.Sprintf(l, "Your organization used %s, its whole %s transfer allowance this month (plan %q). Tunnels are slowed and new tunnels and uploads refused once the transfer limit is reached.", used, allowance, plan)
+			}
+			return i18n.T(l, "Transfer: this month's allowance is used"),
+				i18n.Sprintf(l, "Your organization used %s, its whole %s transfer allowance this month (plan %q). Transfer from now on is billed as overage.", used, allowance, plan)
+		}
 		if p.FailOpen != "" {
 			return nil // reached the hard cap but not applied: the operators look into it first
 		}
 	case billing.TransferCapped:
-		kind, subject = "hard_cap", "Transfer limit reached: tunnels are slowed"
-		body = fmt.Sprintf("Your organization reached its transfer limit this month (%s used, plan %s). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.", used, u.planName(p.Plan))
+		kind = "hard_cap"
+		mail = func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Transfer limit reached: tunnels are slowed"),
+				i18n.Sprintf(l, "Your organization reached its transfer limit this month (%s used, plan %q). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.", used, plan)
+		}
 	default:
 		return nil
 	}
-	return u.notice(ctx, b.Organization, period, kind, subject, body)
+	return u.notice(ctx, b.Organization, period, kind, mail)
 }
 
-// notice claims (org, period, kind) and, when it is new, notifies the organization's administrators.
-func (u *Upkeep) notice(ctx context.Context, org string, period time.Time, kind, subject, body string) error {
+// notice claims (org, period, kind) and, when it is new, notifies the organization's administrators, each in their
+// language (mail gives the subject and the body in one), one notification per language.
+func (u *Upkeep) notice(ctx context.Context, org string, period time.Time, kind string, mail func(l i18n.Lang) (subject, body string)) error {
 	var claimed bool
 	err := inSystem(ctx, u.DB, func(tx *sqlx.Tx) error {
 		return tx.GetContext(ctx, &claimed, "SELECT rport_billing_claim_notice($1, $2::date, $3)", org, period.Format("2006-01-02"), kind)
@@ -261,14 +288,18 @@ func (u *Upkeep) notice(ctx context.Context, org string, period time.Time, kind,
 	if len(to) == 0 {
 		return nil
 	}
-	if err := u.Notifier.Notify(tenant.WithID(ctx, tenant.ID(org)), tenant.ID(org), to, subject, body); err != nil {
-		u.errorf("billing upkeep: notify %s (%s): %v", org, kind, err)
+	for _, g := range u.Languages.Group(ctx, org, to) {
+		subject, body := mail(g.Lang)
+		if err := u.Notifier.Notify(tenant.WithID(ctx, tenant.ID(org)), tenant.ID(org), g.To, subject, body); err != nil {
+			u.errorf("billing upkeep: notify %s (%s): %v", org, kind, err)
+		}
 	}
 	return nil
 }
 
-// AdminRecipients are the email addresses of tid's administrators: usernames and 2FA addresses that are emails.
-func AdminRecipients(ctx context.Context, db *sqlx.DB, tid tenant.ID) ([]string, error) {
+// AdminRecipients are the email addresses of tid's administrators: usernames and 2FA addresses that are emails,
+// each with its login.
+func AdminRecipients(ctx context.Context, db *sqlx.DB, tid tenant.ID) ([]languages.Recipient, error) {
 	var rows []struct {
 		Username string `db:"username"`
 		SendTo   string `db:"two_fa_send_to"`
@@ -282,13 +313,13 @@ func AdminRecipients(ctx context.Context, db *sqlx.DB, tid tenant.ID) ([]string,
 		return nil, err
 	}
 	seen := map[string]bool{}
-	var out []string
+	var out []languages.Recipient
 	for _, r := range rows {
 		for _, a := range []string{r.Username, r.SendTo} {
 			a = strings.TrimSpace(a)
 			if strings.Contains(a, "@") && !strings.ContainsAny(a, " \t\r\n") && !seen[a] {
 				seen[a] = true
-				out = append(out, a)
+				out = append(out, languages.Recipient{Address: a, Login: r.Username})
 			}
 		}
 	}

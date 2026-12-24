@@ -10,6 +10,18 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Procy in your language
+
+The website, sign-in, the portal and the viewers' controls now also come in German, French, Spanish, Brazilian
+Portuguese, Japanese and Italian (beta). Procy starts in your browser's language; choose another on the sign-in page
+or under **Profile**, and it follows you to your other browsers. These docs, the command line and the programs on your
+devices stay in English.
+
+Procy's emails follow too: signup, sign-in and two-factor codes, invitations, access requests, billing and deletion
+notices. Each member gets the language of their profile; administrators set the organization's language for everyone
+else, and a signup in another language starts with it. See [languages of the
+emails](/docs/self-hosting/multi-tenancy/#languages-of-the-emails).
+
 ### See who can reach a device, and give access in two clicks
 
 Each device's Overview tab has an **Access** card: who can reach the device and why (administrators, user groups
