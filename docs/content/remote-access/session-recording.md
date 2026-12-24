@@ -290,7 +290,8 @@ store sees only encrypted files.
   directories are created readable by the server's user only.
 * **A cluster** (`[storage] backend = "postgres"`) keeps no desktop recordings unless a store is set. With
   `"directory"`, set `desktop_directory`, and give every node the same shared directory at that path, for example an
-  NFS mount. Each node leaves a mark there when it starts, so that a node that doesn't share the directory can be found.
+  NFS mount. The store holds a random ID (the file `store-id`), made by the first node that looks for it, so that a
+  node that doesn't share the directory can be found.
 * **A Google Cloud Storage bucket** (`"gcs"`): the server uses the machine's own service account, and stores no key.
   The account needs `storage.objects.create`, `get`, `list` and `delete` on the bucket, for example the role Storage
   Object User. Keep the bucket private.
@@ -311,12 +312,15 @@ about 105 MiB, and one of 4096x2160 about 140 MiB. The server keeps the most for
 no more than fit in `desktop_memory_mb`: a server with 2 GB of memory records five desktops of 1920x1080 at once by
 default. A screen larger than 4096x2160 (more than the website asks for) isn't recorded.
 
-Every minute, each node of a cluster checks that the other live nodes leave their mark in its store. A node that
-shares its store with half of them or fewer, such as one added later with a directory of its own, logs which nodes it
-doesn't share it with, records no desktops and opens none that must be recorded, until it is fixed.
+Every minute, each node of a cluster writes the ID of its store in the database and compares it with the IDs the
+other live nodes wrote. A node that writes none (just started, its store failed its check, no store, or 0.37) counts
+for nothing. When the IDs differ, such as with a node added later with a directory of its own, the nodes that see the
+store most nodes see keep recording; of a tie, the choice falls on one store the same way on every node. The others
+log which nodes they differ from, record no desktops and open none that must be recorded, until it is fixed. If the
+database doesn't answer, a node keeps its last answer.
 
 In a cluster, update every node before turning recording on: nodes of an older version don't record, and don't refuse
 terminals or desktops that must be recorded. The setting of desktops can't be turned on while a node runs an earlier
-release, or while a node with the role `all` doesn't share the store. A node that runs only the API process leaves no
-mark, so it can't be checked: give it the same store. A terminal stays on the node that opened it; with the load balancer's session
+release, or while a node sees another store. A node that runs only the API process isn't listed among the live
+nodes, so it can't be compared: give it the same store. A terminal stays on the node that opened it; with the load balancer's session
 affinity, a dropped connection comes back to it (see [the terminal](/docs/remote-access/terminal/)).

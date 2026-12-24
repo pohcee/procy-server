@@ -3,16 +3,17 @@ package blobstore
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNodesNoticeTheyDontShareADirectory(t *testing.T) {
+// Nodes that open the same directory read the same ID, also when they all make it at once on an empty store; a
+// directory mounted elsewhere has another.
+func TestStoreID(t *testing.T) {
 	ctx := context.Background()
-	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	shared := filepath.Join(t.TempDir(), "shared")
 	open := func(dir string) *Dir {
 		d, err := OpenDir(dir)
@@ -20,29 +21,33 @@ func TestNodesNoticeTheyDontShareADirectory(t *testing.T) {
 		t.Cleanup(func() { _ = d.Close() })
 		return d
 	}
-	a, b := open(shared), open(shared)
-	c := open(filepath.Join(t.TempDir(), "local")) // node-c mounted nothing: a local directory at the same path
-	require.NoError(t, Announce(ctx, a, "node-a", now))
-	require.NoError(t, Announce(ctx, b, "Node_B.1", now))
-	require.NoError(t, Announce(ctx, c, "node-c", now))
-
-	live := []string{"node-a", "Node_B.1", "node-c"}
-	missing, err := Unshared(ctx, a, live)
+	ids := make([]string, 8)
+	var wg sync.WaitGroup
+	for i := range ids {
+		d := open(shared)
+		wg.Go(func() {
+			id, err := ID(ctx, d)
+			assert.NoError(t, err)
+			ids[i] = id
+		})
+	}
+	wg.Wait()
+	for _, id := range ids {
+		assert.Equal(t, ids[0], id)
+	}
+	assert.Len(t, ids[0], 2*idBytes)
+	again, err := ID(ctx, open(shared))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"node-c"}, missing)
-	missing, err = Unshared(ctx, c, live)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"node-a", "Node_B.1"}, missing)
+	assert.Equal(t, ids[0], again, "kept")
 
-	// a restart replaces the mark
-	require.NoError(t, Announce(ctx, a, "node-a", now.Add(time.Hour)))
-	n := 0
-	require.NoError(t, a.List(ctx, nodePrefix("node-a"), func(Info) error {
-		n++
-		return nil
-	}))
-	assert.Equal(t, 1, n)
-	assert.Error(t, Announce(ctx, a, "", now))
+	other, err := ID(ctx, open(filepath.Join(t.TempDir(), "local")))
+	require.NoError(t, err)
+	assert.NotEqual(t, ids[0], other)
+
+	bad := open(filepath.Join(t.TempDir(), "bad"))
+	require.NoError(t, bad.Put(ctx, idName, []byte("junk")))
+	_, err = ID(ctx, bad)
+	assert.Error(t, err)
 }
 
 func TestOpen(t *testing.T) {

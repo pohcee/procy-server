@@ -44,11 +44,6 @@ const (
 	desktopNodesUpdating  = "nodes_updating"
 )
 
-// liveAPINodes lists the nodes that record desktops in a cluster (Postgres).
-type liveAPINodes interface {
-	LiveAPINodes(ctx context.Context) ([]string, error)
-}
-
 // desktopStoreReady says whether desktops can be recorded on this server now: nil if so.
 func (al *APIListener) desktopStoreReady() error {
 	d := al.desktopStore
@@ -62,7 +57,7 @@ func (al *APIListener) desktopStoreReady() error {
 	case problem != nil:
 		return errors.New("this server can't write to its store of desktop recordings (see its log)")
 	case d.alone():
-		return errors.New("this server doesn't keep desktop recordings where the other servers of the cluster do " +
+		return errors.New("this server doesn't keep desktop recordings where most servers of the cluster do " +
 			"(see its log)")
 	}
 	return nil
@@ -99,14 +94,15 @@ func (al *APIListener) desktopUnavailable(ctx context.Context) (string, string) 
 	if updating {
 		return desktopNodesUpdating, "A server of the cluster still runs an earlier release, which can't record desktops. Update it first."
 	}
-	if _, ok := nc.(liveAPINodes); ok {
+	if _, ok := nc.(desktopStoreIDs); ok {
 		unshared, err, checked := al.desktopStore.Unshared() // at most shareCheckEvery old
 		if !checked {
 			al.checkShared(ctx)
-			unshared, err, _ = al.desktopStore.Unshared()
+			unshared, err, checked = al.desktopStore.Unshared()
 		}
-		if err != nil {
-			return desktopStoreFailed, "The server can't read where it keeps desktop recordings (see its log)."
+		if !checked && err != nil {
+			al.Errorf("comparing the store of desktop recordings with the other servers': %v", err)
+			return desktopStoreFailed, "The server can't compare where it keeps desktop recordings with the other servers now. Try again later."
 		}
 		if len(unshared) > 0 {
 			return desktopStoreNotShared, "These servers don't keep desktop recordings in the same place as this one: " +
