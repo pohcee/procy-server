@@ -479,6 +479,7 @@ func (s *session) attach(k *socket, ready readyFrame) bool {
 		}
 	}
 	ready.RecordedOnly = s.info.RecordedOnly
+	ready.NoClipboard = s.desktop != nil && s.info.RecordedOnly
 	if ready.Drive = s.driveFrame(); ready.Drive != nil {
 		ready.ResumeToken = ""
 	}

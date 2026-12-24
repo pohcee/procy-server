@@ -56,6 +56,11 @@ type Desktop struct {
 	writeMu sync.Mutex
 	in      inputFilter
 
+	// noClipboard: what guacd sends of the clipboard is dropped (Options.NoClipboard); clipboards are its streams of
+	// it. Only the reader of Next uses them.
+	noClipboard bool
+	clipboards  map[string]bool
+
 	mu        sync.Mutex
 	deviceErr error // why the connection to the machine ended, if it wasn't the machine that closed it
 	dropped   bool  // guacd was closed because it didn't notice that the machine was gone
@@ -99,7 +104,8 @@ func (g *Guacd) Connect(ctx context.Context, dial DialFunc, l Login, o Options) 
 
 	life, cancel := context.WithCancel(ctx)
 	line, cut := context.WithCancel(context.WithoutCancel(ctx)) // lives as long as life and the goodbye
-	d := &Desktop{conn: conn, cancel: cancel, bridgeOver: make(chan struct{}), crashed: o.Crashed}
+	d := &Desktop{conn: conn, cancel: cancel, bridgeOver: make(chan struct{}), crashed: o.Crashed, noClipboard: o.NoClipboard,
+		in: inputFilter{noClipboard: o.NoClipboard}}
 	if d.crashed == nil {
 		d.crashed = func(p *contain.Panic) { g.c.Log.Errorf("a remote desktop: %s", p) }
 	}
@@ -316,6 +322,9 @@ func (d *Desktop) waitForPicture() error {
 		case "disconnect":
 			return io.EOF
 		}
+		if d.clipboardOut(raw, opcode) {
+			continue
+		}
 		if size += len(raw); size > maxEarly {
 			return errors.New("guacd sends too much before the first picture")
 		}
@@ -353,8 +362,37 @@ func (d *Desktop) Next() (instruction []byte, drawn bool, err error) {
 		case "disconnect":
 			return nil, false, io.EOF
 		}
+		if d.clipboardOut(raw, opcode) {
+			continue
+		}
 		return raw, opcode != "sync", nil
 	}
+}
+
+// clipboardOut reports whether an instruction of guacd is of the clipboard, without one: the clipboard instruction that
+// opens a stream, and its blobs and end.
+func (d *Desktop) clipboardOut(raw []byte, opcode string) bool {
+	if !d.noClipboard || (opcode != "clipboard" && opcode != "blob" && opcode != "end") {
+		return false
+	}
+	i, _, err := splitInstruction(raw)
+	if err != nil || len(i) < 2 {
+		return true
+	}
+	switch opcode {
+	case "clipboard":
+		if d.clipboards == nil {
+			d.clipboards = map[string]bool{}
+		}
+		d.clipboards[i[1]] = true // guacd's streams are few: it reuses their numbers
+		return true
+	case "end":
+		if d.clipboards[i[1]] {
+			delete(d.clipboards, i[1])
+			return true
+		}
+	}
+	return d.clipboards[i[1]]
 }
 
 // Filter checks what the browser sent, whole instructions, and returns what Write may send. human is true if a person

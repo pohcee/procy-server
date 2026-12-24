@@ -360,3 +360,77 @@ func TestEndUnrecordedDesktopsAPI(t *testing.T) {
 	end := p.next("", "exit")
 	assert.Equal(t, remotesession.ReasonRecordingRequired, end["reason"])
 }
+
+// clipboardInstructions is a paste of the browser: a clipboard stream with its text.
+var clipboardInstructions = "9.clipboard,1.5,10.text/plain;4.blob,1.5,8.c2VjcmV0;3.end,1.5;"
+
+// noClipboardPassed checks that guacd was told not to copy or paste, that a paste of the browser doesn't reach it, and
+// that what it copies doesn't reach the browser, on the desktop's latest connection.
+func (a *desktopApprovalAPI) noClipboardPassed(p *page, sync string) {
+	a.t.Helper()
+	connects := a.guacd.Connects()
+	last := connects[len(connects)-1]
+	assert.Equal(a.t, "true", last["disable-copy"])
+	assert.Equal(a.t, "true", last["disable-paste"])
+	before := len(a.guacd.Received())
+	p.typed(clipboardInstructions + "3.key,2.65,1.1;")
+	require.Eventually(a.t, func() bool {
+		r := a.guacd.Received()
+		return len(r) > before && r[len(r)-1][0] == "key"
+	}, 10*time.Second, 5*time.Millisecond)
+	for _, i := range a.guacd.Received()[before:] {
+		assert.NotContains(a.t, []string{"clipboard", "blob", "end"}, i[0], "a paste got to guacd: %v", i)
+	}
+	a.guacd.Send("clipboard", "7", "text/plain")
+	a.guacd.Send("blob", "7", "Y29waWVk")
+	a.guacd.Send("end", "7")
+	a.guacd.Send("sync", sync, sync)
+	p.next("4.sync,1." + sync + ",1." + sync + ";")
+	assert.NotContains(a.t, p.out, "clipboard")
+	assert.NotContains(a.t, p.out, "Y29waWVk")
+}
+
+// A desktop of an approval of a recorded desktop has no clipboard, either way: it isn't recorded. Also after it
+// resumes.
+func TestRecordedDesktopApprovalHasNoClipboard(t *testing.T) {
+	a := newDesktopApprovalAPI(t, map[string]any{"max_minutes": 120})
+	a.r.approve(a.r.ask(desktopRequest(accessrequests.KindRecordedDesktop)), "")
+	p, ready := a.openRecordedDesktop()
+	assert.Equal(t, true, ready["no_clipboard"])
+	a.noClipboardPassed(p, "5")
+
+	require.NoError(t, p.conn.Close()) // the network went away
+	q, _ := a.dial("sam", "")
+	q.send(map[string]any{"type": "resume", "session_id": ready["session_id"], "token": ready["resume_token"],
+		"desktop": map[string]any{"width": 1024, "height": 768}})
+	again := q.next("", "ready")
+	assert.Equal(t, true, again["resumed"])
+	assert.Equal(t, true, again["no_clipboard"])
+	q.next("4.sync,1.1,1.1;")
+	a.noClipboardPassed(q, "6")
+	q.send(map[string]any{"type": "disconnect"})
+	q.next("", "exit")
+}
+
+// A desktop recorded because the organization records desktops keeps its clipboard.
+func TestRecordedDesktopKeepsItsClipboard(t *testing.T) {
+	a := newRecordedDesktopAPI(t)
+	p, _ := a.dial("tunnels", "")
+	p.send(openDesktop())
+	ready := p.next("", "ready")
+	assert.Nil(t, ready["no_clipboard"])
+	p.next("4.sync,1.1,1.1;")
+	connects := a.guacd.Connects()
+	assert.Equal(t, "false", connects[len(connects)-1]["disable-copy"])
+	assert.Equal(t, "false", connects[len(connects)-1]["disable-paste"])
+	p.typed(clipboardInstructions)
+	require.Eventually(t, func() bool {
+		r := a.guacd.Received()
+		return len(r) > 0 && r[len(r)-1][0] == "end"
+	}, 10*time.Second, 5*time.Millisecond)
+	a.guacd.Send("clipboard", "7", "text/plain")
+	a.guacd.Send("blob", "7", "Y29waWVk")
+	a.guacd.Send("end", "7")
+	p.next("3.end,1.7;")
+	assert.Contains(t, p.out, "Y29waWVk")
+}

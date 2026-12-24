@@ -110,6 +110,71 @@ func TestInputFilter(t *testing.T) {
 	assert.Error(t, err, "only whole instructions")
 }
 
+// Without the clipboard (a desktop of an approval of recorded sessions: the clipboard isn't recorded), nothing of it
+// passes from the browser, and the rest does as before.
+func TestInputFilterWithoutClipboard(t *testing.T) {
+	f := inputFilter{noClipboard: true}
+	for _, in := range [][]string{{"clipboard", "3", "text/plain"}, {"blob", "3", "YQ=="}, {"end", "3"}} {
+		out, _, err := f.filter(rdtest.Instruction(in...))
+		require.NoError(t, err)
+		assert.Empty(t, out, in)
+	}
+	out, human, err := f.filter(rdtest.Instruction("key", "65", "1"))
+	require.NoError(t, err)
+	assert.True(t, human)
+	assert.Equal(t, string(rdtest.Instruction("key", "65", "1")), string(out))
+}
+
+// guacd is told not to copy or paste, and what it sends of the clipboard anyway doesn't reach the browser; other
+// streams do.
+func TestConnectWithoutClipboard(t *testing.T) {
+	g, fake, m, dial := newPair(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	login := Login{Username: "anna", Password: "pw", Fingerprint: m.Fingerprint(), NLA: true}
+	d, err := g.Connect(ctx, dial, login, Options{Width: 1024, Height: 700, NoClipboard: true})
+	require.NoError(t, err)
+	defer d.Close()
+	p := fake.Connects()[0]
+	assert.Equal(t, "true", p["disable-copy"])
+	assert.Equal(t, "true", p["disable-paste"])
+	for {
+		raw, _, err := d.Next()
+		require.NoError(t, err)
+		if i, _, _ := splitInstruction(raw); i[0] == "sync" {
+			break
+		}
+	}
+	fake.Send("clipboard", "7", "text/plain")
+	fake.Send("blob", "7", "c2VjcmV0")
+	fake.Send("end", "7")
+	fake.Send("img", "8", "14", "0", "image/png", "0", "0")
+	fake.Send("blob", "8", "cGljdHVyZQ==")
+	fake.Send("end", "8")
+	var seen [][]string
+	for len(seen) < 3 {
+		raw, _, err := d.Next()
+		require.NoError(t, err)
+		i, _, err := splitInstruction(raw)
+		require.NoError(t, err)
+		seen = append(seen, i)
+	}
+	assert.Equal(t, [][]string{{"img", "8", "14", "0", "image/png", "0", "0"}, {"blob", "8", "cGljdHVyZQ=="}, {"end", "8"}}, seen)
+
+	out, _, err := d.Filter([]byte(string(rdtest.Instruction("clipboard", "1", "text/plain")) +
+		string(rdtest.Instruction("blob", "1", "YQ==")) + string(rdtest.Instruction("end", "1"))))
+	require.NoError(t, err)
+	assert.Empty(t, out)
+
+	// with the clipboard, guacd may copy and paste
+	d2, err := g.Connect(ctx, dial, login, Options{Width: 1024, Height: 700})
+	require.NoError(t, err)
+	defer d2.Close()
+	p = fake.Connects()[1]
+	assert.Equal(t, "false", p["disable-copy"])
+	assert.Equal(t, "false", p["disable-paste"])
+}
+
 func TestFitSize(t *testing.T) {
 	for _, c := range [][4]int{
 		{1920, 1080, 1920, 1080}, {1921, 1081, 1920, 1081}, {0, 5, 1280, 800}, {10, 10, 200, 200}, {3840, 2160, 3840, 2160},

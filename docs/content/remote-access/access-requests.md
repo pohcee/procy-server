@@ -184,9 +184,10 @@ An approval can be for a **recorded remote desktop only**: the person may open t
 [remote desktop](/docs/remote-access/remote-desktop/) on the website, recorded, and nothing else on the device. That
 rules out, as for a recorded terminal, the terminal, files, commands, scripts, schedules, uploads, drives, vault values,
 tunnels, `procy connect`, `procy rdp` and `procy forward`: those connections are encrypted to the device, so Procy can't
-record them. VNC isn't recorded either: it is refused with a message that says so. The desktop's clipboard and sound
-work as usual and are never recorded; drives and printing are off. The desktop can sign in with a password saved for
-the device without showing it, or with one the person types; trusting a new certificate is left to an administrator.
+record them. VNC isn't recorded either: it is refused with a message that says so. The clipboard is off both ways,
+since it isn't recorded: nothing is copied to or pasted from the desktop. Sound works and isn't recorded; drives and
+printing are off. The desktop can sign in with a password saved for the device without showing it, or with one the
+person types; trusting a new certificate is left to an administrator.
 
 The desktop is always [recorded](/docs/remote-access/session-recording/#remote-desktops), whatever the organization's
 setting, also when it is **Off**. If the recording can't start (the server has no place for desktop recordings, the

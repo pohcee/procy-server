@@ -254,7 +254,7 @@ type user struct {
 // Args are those of guacd 1.6 that matter.
 var Args = []string{"VERSION_1_5_0", "hostname", "port", "domain", "username", "password", "width", "height", "console",
 	"server-layout", "security", "ignore-cert", "cert-tofu", "cert-fingerprints", "timezone", "color-depth",
-	"disable-audio", "load-balance-info", "resize-method", "recording-path", "enable-drive"}
+	"disable-audio", "load-balance-info", "resize-method", "recording-path", "enable-drive", "disable-copy", "disable-paste"}
 
 // NewGuacd starts a fake guacd.
 func NewGuacd(t testing.TB) *Guacd {
