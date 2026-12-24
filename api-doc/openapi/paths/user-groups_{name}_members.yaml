@@ -1,0 +1,61 @@
+put:
+  operationId: UserGroupMembersPut
+  tags:
+    - User Groups
+  summary: Set exactly who is in a user group. Requires admin access
+  description: >-
+    Sets the members of the user group in the organization, through the same checks as changing users. An
+    organization keeps at least one administrator. Servers with the `device_access` capability.
+  parameters:
+    - name: name
+      in: path
+      description: group name
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            users:
+              type: array
+              items:
+                type: string
+              example: ['alice@example.com']
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/UserGroupAccess.yaml
+    '400':
+      description: Invalid request, or static user mode
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Users not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The last administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

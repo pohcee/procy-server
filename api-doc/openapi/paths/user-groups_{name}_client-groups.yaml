@@ -1,0 +1,55 @@
+put:
+  operationId: UserGroupClientGroupsPut
+  tags:
+    - User Groups
+  summary: Set exactly which client groups allow a user group. Requires admin access
+  description: >-
+    Adds the user group to the `allowed_user_groups` of the listed client groups and removes it from the others, in
+    one transaction, with an audit entry per group changed. Servers with the `device_access` capability.
+  parameters:
+    - name: name
+      in: path
+      description: group name
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            client_groups:
+              type: array
+              items:
+                type: string
+              example: ['ci-runners']
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/UserGroupAccess.yaml
+    '400':
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: User group or client groups not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

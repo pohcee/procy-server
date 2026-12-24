@@ -494,3 +494,59 @@ func wrapUserError(op, username string, err error) error {
 	}
 	return fmt.Errorf("users: %s %q: %w", op, username, err)
 }
+
+var _ users.GroupMembersSetter = (*Store)(nil)
+
+// SetGroupMembers implements users.GroupMembersSetter. A transaction-level advisory lock of the organization
+// serializes it on every server, and the group's membership rows are locked, as keepingAnOperator does.
+func (s *Store) SetGroupMembers(ctx context.Context, group string, usernames []string) (added, removed []string, err error) {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if usernames == nil {
+		usernames = []string{}
+	}
+	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(1070, hashtext('user_groups:' || $1))", string(tid)); err != nil {
+			return err
+		}
+		var existing, current []string
+		if err := tx.SelectContext(ctx, &existing, "SELECT username FROM users WHERE tenant_id = $1 AND username = ANY($2)",
+			string(tid), usernames); err != nil {
+			return err
+		}
+		if err := tx.SelectContext(ctx, &current, `SELECT username FROM user_groups WHERE tenant_id = $1 AND group_name = $2
+			ORDER BY username FOR UPDATE`, string(tid), group); err != nil {
+			return err
+		}
+		var unknown []string
+		added, removed, unknown = users.MembersDiff(current, usernames, existing)
+		if len(unknown) > 0 {
+			return users.ErrUsersNotFound(unknown)
+		}
+		if group == users.Administrators && len(current)+len(added)-len(removed) <= 0 {
+			if tid == systemTenant {
+				return errLastOperator
+			}
+			return users.ErrLastAdministrator
+		}
+		for _, u := range added {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO user_groups (tenant_id, username, group_name) VALUES ($1, $2, $3)",
+				string(tid), u, group); err != nil {
+				return err
+			}
+		}
+		for _, u := range removed {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM user_groups WHERE tenant_id = $1 AND username = $2 AND group_name = $3",
+				string(tid), u, group); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return added, removed, nil
+}

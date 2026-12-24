@@ -177,6 +177,9 @@ type APIListener struct {
 	*logger.Logger
 	errResponseLogger *logger.Logger
 
+	// attributeSends are the sends of changed tags and labels to devices still running (sendAttributesToDevice)
+	attributeSends sync.WaitGroup
+
 	*apiServices
 
 	// uploads serves the upload routes; made with the router

@@ -14,24 +14,25 @@ web interface, on the device and through the API. It applies to hosted Procy and
 - **Tags** are single words: `["win", "server", "vm"]`.
 - **Labels** are key-value pairs: `{"country": "France", "city": "Lille", "datacenter": "OVH"}`.
 
-Both are stored on the device, in its **attributes file**, and the device sends them to the server when it connects.
-Use them in [client group](/docs/devices/client-groups/) rules, for example to give a team access to every device
-tagged `workstation`.
+Procy keeps a device's tags and labels on the server. A new device's attributes file sets them when it first connects;
+after that you change them on the website or through the API, whether the device is online or not. Use them in
+[device group](/docs/devices/client-groups/) rules, for example to give a team access to every device tagged
+`workstation`. See [Who can reach a device](/docs/devices/who-can-reach-a-device/).
 
 ## In the web interface
 
 Open the device, go to the **Inventory** tab and choose **Edit** on the **Tags & labels** card. You can add, change
-and remove tags and labels there. The device must be online, because the change is written to the device's
-attributes file.
+and remove tags and labels there, also while the device is offline.
 
-Devices installed with the [installer](/docs/devices/install-and-run-a-client/) already have an attributes file, with
-their city and country as labels when the installer could look them up.
+The change takes effect at once, for example on which device groups the device is in. When the device is online, Procy
+also writes the change to its attributes file. That is best effort: if it fails, the change on the server stands.
 
 ## On the device
 
-The attributes file is a JSON file set with `attributes_file_path` in the `[client]` section of `rport.conf`. The
-installer uses `/var/lib/rport/client_attributes.json` on Linux and `C:\Program Files\rport\client_attributes.json`
-on Windows.
+A new device's attributes file sets its first tags and labels. The file is a JSON file set with `attributes_file_path`
+in the `[client]` section of `rport.conf`. The installer uses `/var/lib/rport/client_attributes.json` on Linux and
+`C:\Program Files\rport\client_attributes.json` on Windows, and writes the device's city and country as labels when it
+can look them up.
 
 ```toml
 [client]
@@ -49,13 +50,18 @@ on Windows.
 }
 ```
 
-The client reads the file when it starts. After you edit it by hand, restart the client.
+Without an attributes file you can set first tags, but not labels, with `tags = ['win', 'server']` in the `[client]`
+section of `rport.conf`. `attributes_file_path` takes precedence when both are set.
 
-For changes from the web interface or the API to work, the client's user must be able to write the file.
+{{< hint type=important title="Only on the first connection" >}}
+Procy reads the tags and labels a device reports only the first time it sees the device. After that, editing the
+attributes file or `tags =` on the device doesn't change them, also after a restart. Change them on the website or
+through the API. Because the device can't change them, tags and labels are safe to use in device groups that give access
+or [need approval](/docs/remote-access/access-requests/).
+{{< /hint >}}
 
-Without an attributes file you can set tags, but not labels, with `tags = ['win', 'server']` in the `[client]`
-section of `rport.conf`. These tags can't be changed remotely, and `attributes_file_path` takes precedence when both
-are set.
+A device that is deleted on the server and connects again counts as new: its file sets its tags and labels again. Procy
+keeps the file close to the server's values by writing changes to it while the device is online.
 
 ## Through the API
 
@@ -68,7 +74,8 @@ curl -s -u admin@example.com:$TOKEN -X PUT https://procy.sh/api/v1/clients/web-0
   --data-raw '{"tags": ["linux", "web"], "labels": {"city": "Lille"}}'
 ```
 
-The device must be connected and have a writable attributes file. Otherwise the server refuses the change.
+`GET /api/v1/clients/{client_id}/attributes` returns them. Both work whether the device is online or not. The server
+saves the change, then sends it to the device if it is connected.
 
 ## Filtering
 

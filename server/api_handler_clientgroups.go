@@ -97,26 +97,35 @@ func (al *APIListener) handlePutClientGroup(w http.ResponseWriter, req *http.Req
 		return
 	}
 
+	al.clientGroupSaved(req, existing, &group)
+
+	w.WriteHeader(http.StatusNoContent)
+	al.Debugf("Client Group [id=%q] updated.", group.ID)
+}
+
+// clientGroupSaved does what follows an administrator's change of a group (existing: before, nil if new): the audit
+// entry, and the access requests' bookkeeping. It returns the devices the change released from the group.
+func (al *APIListener) clientGroupSaved(req *http.Request, existing, group *cgroups.ClientGroup) []string {
+	id := group.ID
 	al.auditLog.Entry(auditlog.ApplicationClientGroup, auditlog.ActionUpdate).
 		WithHTTPRequest(req).
 		WithRequest(group).
 		WithID(id).
 		Save()
-	if al.accessRequests != nil {
-		// an administrator's change of the rules takes the devices it no longer matches out (accessrequests/members.go)
-		released, err := al.accessRequests.GroupChanged(req.Context(), existing, &group, al.clientService.GetAll(req.Context()))
-		if err != nil {
-			al.Errorf("access requests: recording the devices of client group %q: %v", id, err)
-		}
-		if len(released) > 0 {
-			al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).
-				WithID("member:" + id).WithRequest(map[string]any{"reason": "group_changed", "group_id": id,
-				"client_ids": released}).Save()
-		}
+	if al.accessRequests == nil {
+		return nil
 	}
-
-	w.WriteHeader(http.StatusNoContent)
-	al.Debugf("Client Group [id=%q] updated.", group.ID)
+	// an administrator's change of the rules takes the devices it no longer matches out (accessrequests/members.go)
+	released, err := al.accessRequests.GroupChanged(req.Context(), existing, group, al.clientService.GetAll(req.Context()))
+	if err != nil {
+		al.Errorf("access requests: recording the devices of client group %q: %v", id, err)
+	}
+	if len(released) > 0 {
+		al.auditLog.Entry(ApplicationClientAccessRequest, ActionAccessRelease).WithHTTPRequest(req).
+			WithID("member:" + id).WithRequest(map[string]any{"reason": "group_changed", "group_id": id,
+			"client_ids": released}).Save()
+	}
+	return released
 }
 
 const groupIDMaxLength = 30
@@ -134,13 +143,7 @@ func validateInputClientGroup(group cgroups.ClientGroup) error {
 	if invalidGroupIDRegexp.MatchString(group.ID) {
 		return fmt.Errorf("invalid group ID %q: can contain only %q", group.ID, validGroupIDChars)
 	}
-	if group.Params != nil && group.Params.Tag != nil {
-		_, _, err := cgroups.ParseTag(group.Params.Tag)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return group.Params.Validate()
 }
 
 func (al *APIListener) handleGetClientGroup(w http.ResponseWriter, req *http.Request) {

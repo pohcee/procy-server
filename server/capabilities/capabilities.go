@@ -104,6 +104,15 @@ type Capabilities struct {
 	// DoorMembers: a tunnel between devices takes several entry and exit devices (entry_client_ids, exit_client_ids
 	// in /doors). Reported only when true: an older server refuses those fields.
 	DoorMembers bool `json:"door_members,omitempty"`
+	// DeviceAccess: who can reach a device and why (GET /api/v1/clients/{client_id}/access), the preview of client
+	// group rules (POST /client-groups/preview) and their label rule, adding and removing one device of a group
+	// (/client-groups/{id}/clients), and user groups' access, members and client groups (/user-groups/{name}/access,
+	// /members, /client-groups). Reported only when true.
+	DeviceAccess bool `json:"device_access,omitempty"`
+	// ServerAttributes: the server keeps the tags and labels of devices (a device takes what it reports only when it
+	// is new), and GET/PUT /api/v1/clients/{client_id}/attributes work whether the device is online or not. Reported
+	// only when true: an older server edits them on an online device only.
+	ServerAttributes bool `json:"server_attributes,omitempty"`
 }
 
 // FromConfig returns the capabilities offered by a server running with cfg.
@@ -123,5 +132,7 @@ func FromConfig(cfg *chconfig.Config) Capabilities {
 		FileUpload:       true,
 		ScheduledJobs:    true,
 		Library:          true,
+		DeviceAccess:     true,
+		ServerAttributes: true,
 	}
 }

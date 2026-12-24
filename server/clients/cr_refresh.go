@@ -3,6 +3,8 @@ package clients
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
@@ -19,7 +21,7 @@ type ClientGetter interface {
 // instance sharing the store changed it. It does nothing when the tenant isn't loaded yet (its first use loads it
 // fresh) or the store has no Get (ClientGetter). A client connected to this instance keeps its cached object, which
 // holds the live connection and the device-reported data this instance is the authority for: it only takes the
-// fields admins set (mergeAdminFields), and stays when its row is gone. Any other client is replaced by the stored
+// fields set through the API (mergeAdminFields), and stays when its row is gone. Any other client is replaced by the stored
 // record, or removed when there is none. Nothing is saved and the post-save handler is not called.
 func (r *ClientRepository) Refresh(ctx context.Context, id string) error {
 	tid, err := tenantOf(ctx)
@@ -145,15 +147,19 @@ func connectedHere(c *clientdata.Client) bool {
 	return c.GetConnection() != nil && c.IsConnected()
 }
 
-// mergeAdminFields copies into the cached client the field admins set through the API (on whichever instance served
-// the request) from the stored record: the user groups allowed to access the client (SetACL). Everything else on the
-// client record (tags and labels included, which are changed through the client) comes from the client.
+// mergeAdminFields copies into the cached client the fields set through the API (on whichever instance served the
+// request) from the stored record: the user groups allowed to access the client (SetACL), and its tags and labels,
+// which the server keeps. Everything else on the client record comes from the client.
 func mergeAdminFields(cached, stored *clientdata.Client) {
 	stored.GetLock().RLock()
 	groups := append([]string(nil), stored.AllowedUserGroups...)
+	tags := slices.Clone(stored.Tags)
+	labels := maps.Clone(stored.Labels)
 	stored.GetLock().RUnlock()
 
 	cached.GetLock().Lock()
 	cached.AllowedUserGroups = groups
+	cached.Tags = tags
+	cached.Labels = labels
 	cached.GetLock().Unlock()
 }

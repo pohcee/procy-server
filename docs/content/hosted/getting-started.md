@@ -50,7 +50,7 @@ Before you start, check that the device can reach Procy. Everything is outbound,
 may need the rules in [Network requirements](/docs/hosted/network-requirements/).
 
 1. In the web interface, open **Devices** and choose **Add device**.
-2. Keep the generated ID and password, or enter an ID that means something to you. Choose **Add Client Access**.
+2. Keep the generated ID and password, or enter an ID that means something to you, and confirm.
 3. The **Install client** dialog opens. Keep the connect URL at `https://connect.procy.sh` and choose the installer
    options you want. See [Installer options](/docs/devices/install-and-run-a-client/#installer-options).
 4. Copy the Linux or Windows command and run it on the device: on Linux as root, and on Windows in PowerShell as
@@ -59,7 +59,7 @@ may need the rules in [Network requirements](/docs/hosted/network-requirements/)
 After a few seconds the device shows up on the **Devices** page. Select it to see its details, run a command, or
 open a tunnel.
 
-The install command contains a one-time code that expires after an hour. If it expires, open **Settings → Client access**,
+The install command contains a one-time code that expires after an hour. If it expires, open **Settings → Device credentials**,
 find the device's ID and choose **Install client** in its actions menu for a new command. For macOS and other systems the installer
 doesn't cover, see [Install and run a Procy client](/docs/devices/install-and-run-a-client/).
 
@@ -75,8 +75,8 @@ right away. See [Organizations and members](/docs/hosted/organizations/) for the
 
 ## Next steps
 
-- Group your devices and control who can reach them: [Client groups](/docs/devices/client-groups/) and the
-  [permissions model](/docs/hosted/permissions-model/).
+- Group your devices and control who can reach them: [Who can reach a device](/docs/devices/who-can-reach-a-device/),
+  [device groups](/docs/devices/client-groups/) and the [permissions model](/docs/hosted/permissions-model/).
 - Reach SSH, remote desktop or a web page on a device: [Managing tunnels](/docs/remote-access/managing-tunnels/).
 - Run a command on many devices at once: [Command execution](/docs/automation/command-execution/).
 - Automate Procy from scripts: [API authentication](/docs/api-and-cli/api-authentication/).

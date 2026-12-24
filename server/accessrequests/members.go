@@ -13,9 +13,11 @@ import (
 )
 
 // Memberships make gating stick. A device that matched a client group that needs approval is a member of it, and keeps
-// needing approval under that group's policy also after what the device reports (its name, hostname, tags in its
-// configuration, addresses, version) no longer matches: someone with a shell on it could change those. It stays a
-// member until an administrator releases it, the policy is turned off, or the group is deleted.
+// needing approval under that group's policy also after what the device reports (its name, hostname, addresses,
+// version) no longer matches: someone with a shell on it could change those. Its tags and labels are kept by the
+// server (a device takes the ones it reports only when it is new), so only someone who may change them on the website
+// does (CheckAttributes). It stays a member until an administrator releases it, the policy is turned off, or the group
+// is deleted.
 //
 // A member's credential (client auth ID) holds too: a new client ID that signs in with it is held in the same group
 // (the same machine could start the client under a new ID), unless the credential was already shared, when the

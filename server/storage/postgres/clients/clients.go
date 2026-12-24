@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
 
 	"github.com/pohcee/procy-server/server/storage/postgres"
@@ -279,10 +280,11 @@ func (s *Store) cutoff() time.Time {
 var (
 	_ clients.AdminFieldsSaver = (*Store)(nil)
 	_ clients.ACLKeepingSaver  = (*Store)(nil)
+	_ clients.AttributesSaver  = (*Store)(nil)
 )
 
 // errClientGone is returned by SaveAdminFields for a client that is no longer stored.
-var errClientGone = errors.New("client not found: it was deleted")
+var errClientGone = clients.ErrClientGone
 
 // lockedRow returns the stored client id of tid, locked FOR UPDATE until tx ends, or nil.
 func lockedRow(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*clientdata.Client, error) {
@@ -336,33 +338,46 @@ func upsert(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, c *clientdata.Clien
 // that holds no client connections (role api) must not write back the connection state or the reported fields it
 // has cached. A client deleted meanwhile is not brought back.
 func (s *Store) SaveAdminFields(ctx context.Context, c *clientdata.Client) error {
+	groups := c.GetAllowedUserGroups()
+	return s.updateStored(ctx, c.GetID(), func(stored *clientdata.Client) { stored.SetAllowedUserGroups(groups) })
+}
+
+// SaveAttributes writes the tags and labels of client id into its stored record and leaves the rest as stored: they are kept
+// by the server and changed by administrators, whether the device is connected (to any node) or not. A client deleted
+// meanwhile is not brought back.
+func (s *Store) SaveAttributes(ctx context.Context, id string, attributes models.Attributes) error {
+	return s.updateStored(ctx, id, func(stored *clientdata.Client) { stored.SetAttributes(attributes) })
+}
+
+// updateStored changes the stored record of client id with change, under a row lock; errClientGone when there is none.
+func (s *Store) updateStored(ctx context.Context, id string, change func(stored *clientdata.Client)) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return err
 	}
-	groups := c.GetAllowedUserGroups()
 	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
-		stored, err := lockedRow(ctx, tx, tid, c.GetID())
+		stored, err := lockedRow(ctx, tx, tid, id)
 		if err != nil {
 			return err
 		}
 		if stored == nil {
 			// a client only a device process reported (client_state) gets its clients row now
-			if stored, err = reportedRow(ctx, tx, tid, c.GetID()); err != nil {
+			if stored, err = reportedRow(ctx, tx, tid, id); err != nil {
 				return err
 			}
 		}
 		if stored == nil {
 			return errClientGone
 		}
-		stored.SetAllowedUserGroups(groups)
+		change(stored)
 		return upsert(ctx, tx, tid, stored)
 	})
 }
 
-// SaveKeepingACL saves c with the allowed user groups as stored (and sets them on c): a save of what a client
-// reported must not undo an ACL change another node made since this node cached the client. Like Save, it replaces
-// what a device process reported about c.
+// SaveKeepingACL saves c with the allowed user groups, tags and labels as stored (and sets them on c): a save of what a
+// client reported must not undo an ACL or tag change another node made since this node cached the client (tags and
+// labels are kept by the server: a client takes what it reports only when it has no stored record). Like Save, it
+// replaces what a device process reported about c.
 func (s *Store) SaveKeepingACL(ctx context.Context, c *clientdata.Client) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
@@ -378,6 +393,12 @@ func (s *Store) SaveKeepingACL(ctx context.Context, c *clientdata.Client) error 
 		}
 		if stored != nil {
 			c.SetAllowedUserGroups(stored.GetAllowedUserGroups())
+			c.SetAttributes(stored.GetAttributes())
+		} else if reported, err := reportedRow(ctx, tx, tid, c.GetID()); err != nil {
+			return err
+		} else if reported != nil {
+			// a client only a device process reported keeps the tags and labels it reported first
+			c.SetAttributes(reported.GetAttributes())
 		}
 		if err := upsert(ctx, tx, tid, c); err != nil {
 			return err

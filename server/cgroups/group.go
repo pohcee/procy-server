@@ -68,6 +68,8 @@ type ClientParams struct {
 	Address         *ParamValues     `json:"address"`
 	ClientAuthID    *ParamValues     `json:"client_auth_id"`
 	ConnectionState *ParamValues     `json:"connection_state"`
+	// Label is left out when absent, so that groups without it are stored as before.
+	Label LabelParams `json:"label,omitempty"`
 }
 
 type Param string
@@ -207,13 +209,15 @@ func (p *ClientParams) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
-var noParams ClientParams
-
+// HasNoParams reports whether p has no rules (a group without rules matches no device). It compares field by field,
+// not with reflect, so that matching a device allocates nothing.
 func (p *ClientParams) HasNoParams() bool {
 	if p == nil {
 		return true
 	}
-	return reflect.DeepEqual(*p, noParams)
+	return p.ClientID == nil && p.Name == nil && p.OS == nil && p.OSArch == nil && p.OSFamily == nil &&
+		p.OSKernel == nil && p.Hostname == nil && p.IPv4 == nil && p.IPv6 == nil && p.Tag == nil && p.Version == nil &&
+		p.Address == nil && p.ClientAuthID == nil && p.ConnectionState == nil && p.Label == nil
 }
 
 func (g *ClientGroup) UserGroupIsAllowed(requiredUserGroup string) bool {

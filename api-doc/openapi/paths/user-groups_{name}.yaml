@@ -65,7 +65,10 @@ delete:
   tags:
     - User Groups
   summary: Delete user group
-  description: Delete user gruop, any member users will be removed from the group.
+  description: >-
+    Delete user group, any member users will be removed from the group. The group is also removed from the allowed
+    user groups of every client group and device (audit-logged), so that a later group of the same name doesn't
+    inherit their access.
   parameters:
     - name: name
       in: path

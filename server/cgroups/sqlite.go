@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sync"
 
 	"github.com/jmoiron/sqlx"
 
@@ -24,6 +25,7 @@ type ClientGroupProvider interface {
 // SqliteProvider stores client groups. Every method is scoped to the tenant carried by its context
 // and fails with tenant.ErrMissing when there is none.
 type SqliteProvider struct {
+	mu        sync.Mutex // Mutate
 	db        *sqlx.DB
 	converter *query.SQLConverter
 }
@@ -132,4 +134,47 @@ func (p *SqliteProvider) Delete(ctx context.Context, id string) error {
 
 func (p *SqliteProvider) Close() error {
 	return p.db.Close()
+}
+
+// Mutator changes client groups atomically: Mutate reads the groups of the organization of ctx, lets change edit
+// them, and saves those it returns, in one transaction that no other Mutate (of any server process) interleaves
+// with. When change fails nothing is saved.
+type Mutator interface {
+	Mutate(ctx context.Context, change func(groups []*ClientGroup) ([]*ClientGroup, error)) error
+}
+
+var _ Mutator = (*SqliteProvider)(nil)
+
+// Mutate implements Mutator. SQLite has one server process; the lock serializes the calls of this one.
+func (p *SqliteProvider) Mutate(ctx context.Context, change func(groups []*ClientGroup) ([]*ClientGroup, error)) (err error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	tx, err := p.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	var groups []*ClientGroup
+	if err = tx.SelectContext(ctx, &groups, "SELECT * FROM client_groups WHERE tenant_id = ? ORDER BY id COLLATE NOCASE", tid); err != nil {
+		return err
+	}
+	changed, err := change(groups)
+	if err != nil {
+		return err
+	}
+	for _, g := range changed {
+		g.TenantID = tid
+		if _, err = tx.NamedExecContext(ctx, "INSERT OR REPLACE INTO client_groups (tenant_id, id, description, params, allowed_user_groups) VALUES (:tenant_id, :id, :description, :params, :allowed_user_groups)", g); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

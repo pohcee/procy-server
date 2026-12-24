@@ -12,7 +12,7 @@ aliases:
 
 Choose where a self-hosted server keeps the credentials clients log in with: a client auth id and a password. On
 [procy.sh](https://procy.sh), and on any server on [Postgres](/docs/self-hosting/postgres/), credentials live in the
-database and you manage them on the **Client access** page of the web UI or through the API; you can skip this page.
+database and you manage them on the **Device credentials** page of the web UI or through the API; you can skip this page.
 
 A standalone server reads client credentials from one of three sources:
 
