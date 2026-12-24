@@ -150,6 +150,11 @@ get:
                         description: >-
                           Personal SSH keys (`/me/ssh-keys`) that the terminal signs in with. Reported only when true, so
                           here a missing field means not available.
+                      ssh_key_signing:
+                        type: boolean
+                        description: >-
+                          The keys that their owner uses with procy ssh (`cli`) sign an SSH client's sign-in
+                          (`POST /me/ssh-keys/{ssh_key_id}/sign`). Reported only when true.
                       session_files:
                         type: boolean
                         description: >-

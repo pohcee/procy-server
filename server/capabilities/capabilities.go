@@ -73,6 +73,9 @@ type Capabilities struct {
 	// SSHKeys: personal SSH keys of users (/api/v1/me/ssh-keys, and /api/v1/users/{user_id}/ssh-keys for
 	// administrators), which browser terminals sign in with. Reported only when true.
 	SSHKeys bool `json:"ssh_keys,omitempty"`
+	// SSHKeySigning: the keys that their owner allowed for the command line sign an SSH client's sign-in for procy ssh
+	// (POST /api/v1/me/ssh-keys/{ssh_key_id}/sign), and a key has the field cli. Reported only when true.
+	SSHKeySigning bool `json:"ssh_key_signing,omitempty"`
 	// SessionFiles: the files of a client in a browser terminal (/api/v1/remote-sessions/{session_id}/files). Reported
 	// only when true.
 	SessionFiles bool `json:"session_files,omitempty"`

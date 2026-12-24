@@ -277,7 +277,9 @@ type APIListener struct {
 	desktopStore *desktopStore
 	// sshKeys manages the users' personal SSH keys; nil without Repositories.SSHKeys or remoteSessions: no routes
 	sshKeys *sshkeys.Service
-	pairing *pairing.Service
+	// sshKeySigns limits how often a key signs for the command line
+	sshKeySigns signLimiter
+	pairing     *pairing.Service
 
 	notificationsStorage   notifications.Repository
 	notificationsProcessor notifications.Processor
