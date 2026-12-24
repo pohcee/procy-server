@@ -44,7 +44,7 @@ put:
               enum: ['', recorded_terminal, recorded_desktop, recorded_session]
               description: |-
                 Which recorded sessions the group allows, with `recorded_terminal_only` true: terminals (also `''`),
-                remote desktops, or both. Not allowed without it (400). Left out (as by a client of 0.36), a policy that
+                remote desktops, or both. Not allowed without it (400). Left out (as by a client of 0.37), a policy that
                 keeps `recorded_terminal_only` on keeps its kind. A kind with desktops is refused with 409
                 `desktop_recording_unavailable` while desktops can't be recorded.
   responses:

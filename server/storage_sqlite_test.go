@@ -442,6 +442,7 @@ func TestMigrateSQLiteBackTo(t *testing.T) {
 		{release: "0.34", apiSessions: 6, clients: 9, rec: 1, recNote: "0.34 doesn't open recordings.db: kept at 0.35's version, which opens it next"},
 		{release: "0.35", apiSessions: 7, clients: 12, rec: 1, recNote: "0.35 opens recordings.db at its first version"},
 		{release: "0.36", apiSessions: 7, clients: 15, rec: 2, recNote: "0.36 records no desktops"},
+		{release: "0.37", apiSessions: 7, clients: 15, rec: 2, recNote: "0.37 records no desktops"},
 	} {
 		t.Run(c.release, func(t *testing.T) {
 			config := storageTestConfig(t)

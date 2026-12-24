@@ -130,50 +130,50 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
-### Upgrading to 0.37
+### Upgrading to 0.38
 
-0.37 (not released yet) can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
+0.38 (not released yet) can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
 `rportd migrate` adds the table `desktop_recording_parts` and columns to the recording tables; no new function and
 no new right for the device role. The recordings' pictures are kept outside the database, in the
 [store](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept) set by `[recordings] desktop_store`,
 which every node must share. Update every node before an administrator turns desktop recording on: the server refuses
 to turn it on while a node of an earlier release is running, or while a node doesn't share the store.
 
-Nodes of 0.36 beside 0.37 are harmless to desktop recordings: they list them as recordings without output, replay
-nothing of them, count nothing of them in the terminals' limits, and their retention deletes their rows (0.37 deletes
+Nodes of 0.37 beside 0.38 are harmless to desktop recordings: they list them as recordings without output, replay
+nothing of them, count nothing of them in the terminals' limits, and their retention deletes their rows (0.38 deletes
 the files that are left a day later). But they open desktops unrecorded, also where desktops must be recorded: that is
 why the setting waits for every node.
 
-0.37 also adds approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only)
+0.38 also adds approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only)
 or of both (recorded sessions): the column `recorded_kind` of client groups' policies, with a trigger that clears it when
-`recorded_terminal_only` is turned off. They can be chosen only once every node runs 0.37. A node of 0.36 lets nothing
+`recorded_terminal_only` is turned off. They can be chosen only once every node runs 0.38. A node of 0.37 lets nothing
 through for them, and reads a group of recorded desktops, or both, as one of recorded terminals only; when it changes
 such a group, the kind stays, unless it turns the setting off.
 
-### Going back from 0.37 to 0.36
+### Going back from 0.38 to 0.37
 
 1. Before the first node goes back, turn desktop recording **Off** in every organization that has it on, or tell their
-   administrators: 0.36 doesn't record desktops, and opens them unrecorded whatever the setting says.
+   administrators: 0.37 doesn't record desktops, and opens them unrecorded whatever the setting says.
 2. Before the first node goes back, run this as the owner of the schema (the role that runs `rportd migrate`), for all
-   organizations at once. 0.36 knows no approvals of a recorded desktop or of recorded sessions: it ends the running
+   organizations at once. 0.37 knows no approvals of a recorded desktop or of recorded sessions: it ends the running
    ones and cancels the waiting ones. A client group that allowed recorded desktops, or both, becomes one that allows
-   recorded terminals only, the narrowest setting 0.36 knows. So that no running approval allows a terminal where only
+   recorded terminals only, the narrowest setting 0.37 knows. So that no running approval allows a terminal where only
    a desktop was allowed, it also ends the running approvals of the device and of a recorded terminal in organizations
-   with a group of recorded desktops only. Requests that wait are decided again in 0.36: tell the approvers of such
+   with a group of recorded desktops only. Requests that wait are decided again in 0.37: tell the approvers of such
    groups that a recorded terminal is now what they approve there. The tables enforce row-level security on their owner
    too, so the transaction lifts that for its own statements, and puts it back:
 
    ```sql
-   -- Going back from 0.37 to 0.36: run as the owner of the schema
+   -- Going back from 0.38 to 0.37: run as the owner of the schema
    BEGIN;
    ALTER TABLE access_requests NO FORCE ROW LEVEL SECURITY;
    ALTER TABLE access_request_policies NO FORCE ROW LEVEL SECURITY;
-   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.36', end_reason = 'revoked'
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.37', end_reason = 'revoked'
     WHERE kind IN ('recorded_desktop', 'recorded_session') AND state = 'approved' AND ended_at IS NULL
       AND ends_at > now();
-   UPDATE access_requests SET state = 'cancelled', ended_at = now(), ended_by = 'going back to 0.36'
+   UPDATE access_requests SET state = 'cancelled', ended_at = now(), ended_by = 'going back to 0.37'
     WHERE kind IN ('recorded_desktop', 'recorded_session') AND state = 'pending';
-   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.36', end_reason = 'revoked'
+   UPDATE access_requests SET ended_at = now(), ended_by = 'going back to 0.37', end_reason = 'revoked'
     WHERE kind IN ('device', 'recorded_terminal') AND state = 'approved' AND ended_at IS NULL AND ends_at > now()
       AND tenant_id IN (SELECT tenant_id FROM access_request_policies
                          WHERE recorded_terminal_only AND recorded_kind = 'recorded_desktop');
@@ -185,11 +185,11 @@ such a group, the kind stays, unless it turns the setting off.
 
    Don't choose recorded desktops for a client group again before you go forward again.
 
-3. Install 0.36 on each node. Nothing else in Postgres needs to change: 0.36 ignores the new columns and table, keeps
+3. Install 0.37 on each node. Nothing else in Postgres needs to change: 0.37 ignores the new columns and table, keeps
    the desktop setting as it is when an administrator changes the terminals' one, and shows desktop recordings as
    recordings without output. Its retention deletes their rows when they are due.
-4. The pictures stay in the store. 0.36 doesn't read or delete them. To delete them, delete `desktop/` in the store
-   (the directory or the bucket); to keep them for when you go forward again, leave them. Back on 0.37, files without
+4. The pictures stay in the store. 0.37 doesn't read or delete them. To delete them, delete `desktop/` in the store
+   (the directory or the bucket); to keep them for when you go forward again, leave them. Back on 0.38, files without
    a row are deleted a day later, the others replay as before.
 
 ### Upgrading to 0.36
@@ -425,7 +425,7 @@ Give every node:
 * the same `[server] url`, the public device addresses that pairing hands out;
 * the same `purge_disconnected_clients` and `keep_disconnected_clients` (device limits are counted with them);
 * the same time zone (`TZ`): schedules fire at the cron time of the node's zone;
-* the same store of desktop recordings (server 0.37.0 and later, not released yet): the same `[recordings]
+* the same store of desktop recordings (server 0.38.0 and later, not released yet): the same `[recordings]
   desktop_bucket`, or a `desktop_directory` that is one shared directory for all nodes (see
   [where desktop recordings are kept](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept));
 * its **own** `[cluster] node_id`. Two nodes with the same id would both claim the same clients.

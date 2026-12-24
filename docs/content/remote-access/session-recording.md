@@ -8,7 +8,7 @@ slug: session-recording
 An organization can record the [terminals in the browser](/docs/remote-access/terminal/) and the
 [remote desktops in the browser](/docs/remote-access/remote-desktop/) that its people open, and replay them later: what
 was shown on the screen, at the speed it was shown. Each is off until an administrator turns it on, and each has its own
-setting. It applies to hosted Procy and to self-hosted servers. Remote desktops are recorded from server 0.37.0 (not
+setting. It applies to hosted Procy and to self-hosted servers. Remote desktops are recorded from server 0.38.0 (not
 released yet); see [remote desktops](#remote-desktops) below.
 
 A recording shows the screen, not the commands. It is evidence of what a terminal or desktop showed, not of everything
@@ -99,7 +99,7 @@ recording, such as on a crash, loses at most the last 10 seconds and the picture
 
 Turning desktop recording on needs a server that can record desktops: remote desktops on, recording not disabled, a
 [store for desktop recordings](#where-desktop-recordings-are-kept) that passed its check and, in a cluster, every node
-on 0.37 or later sharing that store. Until then the setting says why it can't be turned on. Changing it is in the audit
+on 0.38 or later sharing that store. Until then the setting says why it can't be turned on. Changing it is in the audit
 log, like the terminals' setting.
 
 ## Replaying
@@ -259,7 +259,7 @@ Self-hosted servers can change the limits in `rportd.conf`:
 
 ### Where desktop recordings are kept
 
-Server 0.37.0 and later (not released yet). Recordings of remote desktops are not kept in the database: an hour can
+Server 0.38.0 and later (not released yet). Recordings of remote desktops are not kept in the database: an hour can
 take hundreds of MB. Each part is encrypted with the recording's own key before it is written, so whoever can read the
 store sees only encrypted files.
 

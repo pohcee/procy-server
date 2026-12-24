@@ -70,7 +70,7 @@ How accurate it is:
 * Stored bytes are reported in byte-months: each day's highest value divided by the days of its month, added up. A
   GiB kept for a whole month is one GiB-month, whatever the highest value of the month. A day the upkeep didn't run
   counts as nothing stored.
-* A node of 0.36 in the cluster counts none of the new metrics. Streams through it count twice in the egress
+* A node of 0.37 in the cluster counts none of the new metrics. Streams through it count twice in the egress
   estimate until every node is updated.
 
 ### Cost estimates for operators
@@ -107,8 +107,8 @@ What each part counts:
 
 Fixed costs are listed apart and never spread over organizations. The page exports the figures as CSV.
 
-Going back to 0.36 needs nothing for metering: the database functions answer as before for every metric 0.36 knows,
-and 0.36 ignores the new metrics and the cost settings.
+Going back to 0.37 needs nothing for metering: the database functions answer as before for every metric 0.37 knows,
+and 0.37 ignores the new metrics and the cost settings.
 
 ## Plans and limits
 

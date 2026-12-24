@@ -227,23 +227,23 @@ Stop `rportd`, copy the data directory (`/var/lib/rport`) somewhere safe, instal
 It migrates its databases at startup. On Postgres, follow [the Postgres upgrades](/docs/self-hosting/postgres/#upgrades)
 instead.
 
-### Going back from 0.37 to 0.36
+### Going back from 0.38 to 0.37
 
-0.36 doesn't start on databases 0.37 has migrated. With 0.37 still installed, stop the server, copy the data directory,
-and take the databases back to 0.36:
+0.37 doesn't start on databases 0.38 has migrated. With 0.38 still installed, stop the server, copy the data directory,
+and take the databases back to 0.37:
 
 ```shell
-sudo -u rport rportd migrate -c /etc/rport/rportd.conf --back-to 0.36
+sudo -u rport rportd migrate -c /etc/rport/rportd.conf --back-to 0.37
 ```
 
-Then install 0.36 and start it. [Desktop recordings](/docs/remote-access/session-recording/#remote-desktops) are gone
+Then install 0.37 and start it. [Desktop recordings](/docs/remote-access/session-recording/#remote-desktops) are gone
 from `recordings.db`, and so is the desktop setting; recordings of terminals stay. Their pictures stay in
 `desktop-recordings` in the data directory (or the `desktop_directory` you set): delete that directory to delete them.
-0.36 opens remote desktops unrecorded.
+0.37 opens remote desktops unrecorded.
 
 Approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only) or of both
 end, and their requests are cancelled. A client group that allowed recorded desktops, or both, allows recorded terminals
-only, the narrowest setting 0.36 knows; in an organization with a group of recorded desktops only, the running approvals
+only, the narrowest setting 0.37 knows; in an organization with a group of recorded desktops only, the running approvals
 of the device and of a recorded terminal end too, so that none allows a terminal where only a desktop was allowed.
 People ask again.
 

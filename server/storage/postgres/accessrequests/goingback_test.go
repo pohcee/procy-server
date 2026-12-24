@@ -207,7 +207,7 @@ func TestGoingBackTo036AsTheDocsSay(t *testing.T) {
 		}
 	}
 
-	_, err := ownerDB.Exec(goingBackSQLFrom(t, "0.37", "0.36"))
+	_, err := ownerDB.Exec(goingBackSQLFrom(t, "0.38", "0.37"))
 	require.NoError(t, err)
 
 	got := map[string]string{}

@@ -1,7 +1,7 @@
 type: object
 description: >-
   The recording of remote desktops opened on the website, a setting of its own beside the one for terminals, with the
-  same retention. Missing on servers that can't record desktops (before 0.37.0): the UI then offers nothing for
+  same retention. Missing on servers that can't record desktops (before 0.38.0): the UI then offers nothing for
   desktops.
 properties:
   mode:

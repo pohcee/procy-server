@@ -86,7 +86,7 @@ attributed to a node. A node on an older release shows no version or role until 
 
 Traffic out, here and in the overview's **Out**, is tunnel bytes to the users plus API bytes, without the bytes that
 ended at the server and went on as API bytes (terminals, desktops and drives on the website, `procy connect`): those
-count once. Servers of 0.36 and before don't meter that part, so days before the upgrade, and the traffic of 0.36
+count once. Servers of 0.37 and before don't meter that part, so days before the upgrade, and the traffic of 0.37
 nodes in a mixed cluster, still count it twice; the figures already shown for those days don't change.
 
 **Platform usage** lists every organization's usage for a month: transfer, website and API traffic, recordings
@@ -270,9 +270,9 @@ transaction, the API nodes send it at least once through `[smtp]` (shown in the 
 without a usable `[smtp]` nobody is emailed (the server logs it, and the console's dialogs don't say that operators
 are emailed). Servers that email the operators report the capability `operator_change_emails`.
 
-**During an upgrade.** Nodes of 0.36 beside this release don't send these emails; the nodes of this release do, also
-for changes a 0.36 node made. A change in the user API of `_system` on a 0.36 node doesn't say which operator made it:
-the email says so, and goes to every other operator. With only 0.36 nodes running, the notices wait (and after 7 days
+**During an upgrade.** Nodes of 0.37 beside this release don't send these emails; the nodes of this release do, also
+for changes a 0.37 node made. A change in the user API of `_system` on a 0.37 node doesn't say which operator made it:
+the email says so, and goes to every other operator. With only 0.37 nodes running, the notices wait (and after 7 days
 go out as one summary).
 
 ### Device limits

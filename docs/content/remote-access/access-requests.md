@@ -209,10 +209,10 @@ them (desktop recording isn't turned off in its configuration), has a working pl
 shares, and every node runs this release. Otherwise the choice is greyed out with the reason, and the API answers `409`
 (`desktop_recording_unavailable`). AI agents get nothing from any recorded approval.
 
-A node of 0.36 reads approvals of a recorded desktop or of recorded sessions as no approval at all, and a group of
+A node of 0.37 or earlier reads approvals of a recorded desktop or of recorded sessions as no approval at all, and a group of
 recorded desktops, or of both, as one of recorded terminals only. For going back, see
-[Postgres](/docs/self-hosting/postgres/#going-back-from-037-to-036) and
-[SQLite](/docs/self-hosting/quick-start/#going-back-from-037-to-036).
+[Postgres](/docs/self-hosting/postgres/#going-back-from-038-to-037) and
+[SQLite](/docs/self-hosting/quick-start/#going-back-from-038-to-037).
 
 ## Ask for access
 
