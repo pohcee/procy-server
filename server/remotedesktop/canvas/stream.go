@@ -152,6 +152,7 @@ func (c *Canvas) drawStream(l *layer, x, y int, s *stream, mask int) error {
 		return err
 	}
 	defer func() { c.used -= need }()
+	c.work += int64(w) * int64(h) * 8 // decoding costs more than drawing
 
 	r.Reset(s.data)
 	var img image.Image

@@ -223,3 +223,134 @@ func TestSetEvery(t *testing.T) {
 	assert.Equal(t, 500*time.Millisecond, f.Every())
 	require.NoError(t, f.Close())
 }
+
+// screenOf is a desktop of a size, filled, and a copy of all of it onto itself, which is 50 bytes and takes
+// milliseconds to draw.
+func screenOf(w, h int) (screen, copyAll []byte) {
+	screen = (&script{}).ins("size", 0, w, h).fill(0, 0, 0, w, h, maskCopy, 10, 20, 30, 255).ins("sync", 1).b
+	return screen, (&script{}).ins("copy", 0, 0, 0, w, h, maskOver, 0, 1, 1).b
+}
+
+// flood sends copies of the whole screen as fast as Output takes them, size bytes at a time, until stop is closed
+// or Output fails.
+func flood(f *Follower, copyAll []byte, size int, stop <-chan struct{}) <-chan error {
+	done := make(chan error, 1)
+	var burst []byte
+	for len(burst) < size {
+		burst = append(burst, copyAll...)
+	}
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			if err := f.Output(burst); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	return done
+}
+
+// One desktop that draws without a pause holds up the drawing of another that shares the gate by a slice and a frame
+// at most, and its output not at all.
+func TestADesktopDoesntHoldUpAnother(t *testing.T) {
+	gate := make(chan struct{}, 1)
+	busy := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, MaxBehind: time.Second, MaxWait: time.Second})
+	other := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate})
+	screen, copyAll := screenOf(1920, 1080)
+	require.NoError(t, busy.Output(screen))
+	require.NoError(t, other.Output(screen))
+	stop := make(chan struct{})
+	flooded := flood(busy, copyAll, 64<<10, stop)
+
+	small := (&script{}).fill(0, 5, 5, 50, 50, maskOver, 1, 2, 3, 255).ins("sync", 2).b
+	var chunk []byte
+	for len(chunk) < 20<<10 {
+		chunk = append(chunk, small...)
+	}
+	var worst time.Duration
+	for range 60 { // 3 s
+		began := time.Now()
+		require.NoError(t, other.Output(chunk))
+		worst = max(worst, time.Since(began))
+		time.Sleep(50 * time.Millisecond)
+	}
+	close(stop)
+	err := <-flooded
+	require.NoError(t, other.Close())
+	busy.Close()
+	s, b := other.Stats(), busy.Stats()
+	t.Logf("the other desktop: longest Output %v (waited %v), at most %v behind; the busy one: %v behind, waited %v, %v",
+		worst, s.Waited, s.MaxBehind, b.MaxBehind, b.Waited, err)
+	assert.Less(t, worst, slower*20*time.Millisecond, "the other desktop's output waited")
+	assert.Less(t, s.MaxBehind, slower*100*time.Millisecond, "the other desktop's recording fell behind")
+	assert.LessOrEqual(t, b.MaxBehind, 2*time.Second+500*time.Millisecond, "MaxBehind and MaxWait, and a slice")
+	if err != nil {
+		assert.ErrorIs(t, err, ErrBehind)
+	}
+}
+
+// Drawing is priced by what it costs: output that is cheap in bytes and dear to draw waits for room, and the
+// recording stays within MaxBehind.
+func TestDrawingIsPricedByItsCost(t *testing.T) {
+	f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: time.Second, MaxWait: time.Minute})
+	screen, copyAll := screenOf(800, 600)
+	require.NoError(t, f.Output(screen))
+	for range 100 { // what it learns the price from
+		require.NoError(t, f.Output(copyAll))
+	}
+	sent := int64(bytes.Count(screen, []byte(";")) + 100)
+	require.Eventually(t, func() bool { return f.Stats().Instructions >= sent }, 10*time.Second, 10*time.Millisecond)
+	stop := make(chan struct{})
+	flooded := flood(f, copyAll, 1, stop) // a copy at a time: no one Output may be dearer than MaxBehind
+	time.Sleep(3 * time.Second)
+	close(stop)
+	require.NoError(t, <-flooded)
+	require.NoError(t, f.Close())
+	s := f.Stats()
+	t.Logf("%d instructions, at most %v behind, %v waited, queue at most %d bytes", s.Instructions, s.MaxBehind,
+		s.Waited, s.MaxQueued)
+	assert.Positive(t, s.Waited)
+	assert.Less(t, s.MaxBehind, 1500*time.Millisecond)
+	assert.Less(t, s.MaxQueued, int64(1<<20), "not 8 MiB of copies")
+}
+
+// A store that doesn't answer: a recording that must not hold up the desktop ends after MaxBehind, and Output never
+// waits more than MaxWait; another one holds up the output for MaxWait, then ends.
+func TestAStoreThatDoesntAnswer(t *testing.T) {
+	for _, wait := range []time.Duration{20 * time.Millisecond, time.Second} {
+		hang := make(chan struct{})
+		var calls atomic.Int64
+		f := Follow(FollowerOptions{Limits: DefaultLimits(), MaxBehind: 300 * time.Millisecond, MaxWait: wait,
+			Write: func([]byte) error {
+				if calls.Add(1) > 1 { // the header goes through
+					<-hang
+				}
+				return nil
+			}})
+		screen, _ := screenOf(640, 480)
+		require.NoError(t, f.Output(screen))
+		small := (&script{}).fill(0, 5, 5, 50, 50, maskOver, 1, 2, 3, 255).ins("sync", 2).b
+		var worst time.Duration
+		began := time.Now()
+		var err error
+		for err == nil && time.Since(began) < 10*time.Second {
+			at := time.Now()
+			err = f.Output(small)
+			worst = max(worst, time.Since(at))
+			time.Sleep(10 * time.Millisecond)
+		}
+		ended := time.Since(began)
+		close(hang)
+		f.Close()
+		t.Logf("MaxWait %v: the longest Output %v, ended after %v: %v", wait, worst, ended, err)
+		require.ErrorIs(t, err, ErrBehind)
+		assert.Less(t, worst, wait+200*time.Millisecond)
+		assert.Less(t, ended, 1300*time.Millisecond+wait+time.Second, "the first frame, MaxBehind and MaxWait")
+	}
+}

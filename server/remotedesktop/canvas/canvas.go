@@ -22,6 +22,8 @@ var (
 	ErrLimit = errors.New("the remote desktop's picture is too large to record")
 	// ErrInvalid: not what guacd sends.
 	ErrInvalid = errors.New("the remote desktop sent a picture that is not valid")
+	// ErrBehind: of a follower, drawing fell too far behind the desktop (FollowerOptions.MaxWait).
+	ErrBehind = errors.New("the recording could not keep up with the desktop")
 )
 
 // Limits bound what the canvas holds.
@@ -62,6 +64,7 @@ type Canvas struct {
 
 	used  int64 // memory: layers and images being received
 	peak  int64 // the most of used
+	work  int64 // pixels drawn, decoded or moved, what drawing costs
 	order int   // for siblings of the same z, the one placed last is on top
 
 	pointer pointer
@@ -120,18 +123,30 @@ func (c *Canvas) Apply(p []byte) error {
 	}
 	for len(p) > 0 {
 		var err error
-		c.el, p, err = split(p, c.el[:0])
-		if err == nil {
-			err = c.instruction(c.el)
-		}
-		if err != nil {
-			c.err = err
-			c.pending = nil
-			c.streams = map[int]*stream{}
+		if p, err = c.next(p); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// next follows the first instruction of p, and returns the rest.
+func (c *Canvas) next(p []byte) ([]byte, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	var err error
+	c.el, p, err = split(p, c.el[:0])
+	if err == nil {
+		err = c.instruction(c.el)
+	}
+	if err != nil {
+		c.err = err
+		c.pending = nil
+		c.streams = map[int]*stream{}
+		return nil, err
+	}
+	return p, nil
 }
 
 // Synced is true when the picture is whole: guacd ended a frame and nothing waits for an image.
@@ -276,6 +291,7 @@ func (c *Canvas) resize(l *layer, w, h int) error {
 		}
 		old := l.pix
 		l.pix, l.cw, l.ch = nil, cw, ch
+		c.cost(image.Rect(0, 0, cw, ch))
 		if cw > 0 && ch > 0 {
 			l.pix = image.NewRGBA(image.Rect(0, 0, cw, ch))
 			if old != nil { // what was within the old size and still is
@@ -311,6 +327,13 @@ func (c *Canvas) take(n int64) error {
 	c.peak = max(c.peak, c.used)
 	return nil
 }
+
+// Work is what the canvas has done so far, in pixels drawn, decoded or moved: what an instruction costs, which its
+// size doesn't tell (a copy of the whole screen is 50 bytes).
+func (c *Canvas) Work() int64 { return c.work }
+
+// cost counts the pixels of a rectangle as work.
+func (c *Canvas) cost(r image.Rectangle) { c.work += int64(r.Dx()) * int64(r.Dy()) }
 
 // PeakMemory is the most that the canvas has held, in bytes.
 func (c *Canvas) PeakMemory() int64 { return c.peak }
@@ -366,7 +389,12 @@ func (c *Canvas) copyRect(src *layer, sx, sy, sw, sh int, dst *layer, dx, dy, ma
 		return nil
 	}
 	img := src.pix.SubImage(clipped).(*image.RGBA)
+	c.cost(clipped)
+	if unbounded(mask) {
+		c.cost(dst.pix.Rect)
+	}
 	if src == dst { // drawn as it was before
+		c.cost(clipped)
 		tmp := image.NewRGBA(image.Rect(0, 0, clipped.Dx(), clipped.Dy()))
 		for y := 0; y < clipped.Dy(); y++ {
 			copy(tmp.Pix[y*tmp.Stride:], img.Pix[y*img.Stride:y*img.Stride+4*clipped.Dx()])
@@ -441,6 +469,10 @@ func (c *Canvas) cfill(args [][]byte) error {
 			defer func() { c.used -= n }()
 		}
 		area := fill(l.pix, l.path, col, mask)
+		c.cost(area)
+		for _, p := range l.path {
+			c.cost(p.r.Intersect(l.pix.Rect))
+		}
 		c.changed(l, area, mask)
 		return nil
 	}})

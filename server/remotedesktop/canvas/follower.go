@@ -16,13 +16,19 @@ import (
 //
 //   - Output copies the instruction into a queue and returns: the live desktop waits for no drawing or encoding.
 //     Another goroutine draws the queue on a canvas in order, and writes frames from it.
-//   - The queue is bounded (MaxQueued). When it is full, Output waits, which holds up the desktop as a slow browser
-//     does, and as the terminal recorder does when storing is slow. Write is called on the follower's goroutine:
-//     a slow store fills the queue in the same way.
-//   - A failure (drawing that can't be followed, a limit, Write's error, a panic) closes Failed and makes every
-//     later Output return the error. For a required recording, session.output then shows nothing more; what was
-//     shown before is at most the queue and one frame interval, which a recording of pictures once a second may miss
-//     anyway.
+//   - The queue is bounded in bytes (MaxQueued) and in time: drawing is priced by what it has cost so far per byte
+//     (a copy of the whole screen is 50 bytes and takes milliseconds), and what is queued must be drawn within half
+//     of MaxBehind; the oldest output not drawn may be at most MaxBehind old. Past these, Output waits for the
+//     follower, which holds up the desktop as a slow browser does, but no longer than MaxWait: then the follower fails
+//     with ErrBehind. It also fails when the output it draws is more than MaxBehind and MaxWait old, which output
+//     priced too cheaply can bring about. Write is called on the follower's goroutine: a slow store holds up drawing,
+//     and so the output, in the same way.
+//   - Followers that share a Gate give it back after a slice of drawing (gateSlice), in turn, so that one desktop's
+//     drawing holds up another's by a slice at most, and its frames by the time one frame takes to encode.
+//   - A failure (drawing that can't be followed, a limit, falling behind, Write's error, a panic) closes Failed and
+//     makes every later Output return the error. For a required recording, session.output then shows nothing more;
+//     what was shown before and is not recorded is what was queued, at most MaxBehind and MaxWait of output, and
+//     one frame interval, which a recording of pictures once a second may miss anyway.
 //   - The person's own pointer movements reach guacd from the browser and are not in the output: the session's
 //     input path calls MovePointer, which never waits.
 //   - A desktop that connects again (a resumed websocket, a new link) calls Reset before the new link's output; the
@@ -36,6 +42,11 @@ type FollowerOptions struct {
 	Every time.Duration
 	// MaxQueued is how many bytes of output may wait to be drawn before Output waits: 8 MiB if 0.
 	MaxQueued int
+	// MaxBehind is how long output may wait to be drawn before Output waits: 3 s if 0.
+	MaxBehind time.Duration
+	// MaxWait is how long one Output may wait for the follower; then the follower fails with ErrBehind. 5 s if 0, a
+	// millisecond at least.
+	MaxWait time.Duration
 	// Write stores the recording: the header first, then events, in order. It is called on the follower's goroutine,
 	// never concurrently, and may wait. An error ends the follower. b is valid only during the call. Each call after
 	// the header holds the events of one frame, all of the same time.
@@ -60,6 +71,7 @@ type Follower struct {
 	spare     []byte
 	queued    int
 	maxQueued int
+	first     time.Duration // the time of the first record of the queue, if any
 	closing   bool
 	err       error
 
@@ -67,6 +79,14 @@ type Follower struct {
 	pointerMoves       atomic.Int64
 	every              atomic.Int64 // nanoseconds, see SetEvery
 	holds              bool         // the gate, on the follower's goroutine
+	drawing            atomic.Int64 // the time of the next record of the batch being drawn; -1 if none
+	perKiB             atomic.Int64 // nanoseconds that drawing a KiB of the queue has taken lately
+	left               atomic.Int64 // bytes of the batch not drawn yet
+	paused             time.Duration // waiting for the gate and for Write, on the follower's goroutine
+	priced             struct {      // what drawing took lately, on the follower's goroutine
+		took  time.Duration
+		bytes int64
+	}
 
 	stats struct {
 		busy, waited     atomic.Int64 // nanoseconds: drawing and encoding; Output waiting for room
@@ -74,6 +94,7 @@ type Follower struct {
 		frames, written  atomic.Int64
 		instructions     atomic.Int64
 		memory, maxQueue atomic.Int64
+		behind           atomic.Int64 // nanoseconds: the most that drawing was behind
 	}
 }
 
@@ -83,6 +104,12 @@ const (
 	recordHead   = 13
 	// syncGrace is how long a frame may wait for guacd to end the frame it is in.
 	syncGrace = time.Second
+	// gateSlice and sliceWork are how long and how much (Canvas.Work) a follower draws before it gives the gate to
+	// another one: about 15 ms of a core.
+	gateSlice = 15 * time.Millisecond
+	sliceWork = 16 << 20
+	// priceWindow is how many bytes drawn lately the price of drawing comes from.
+	priceWindow = 4 << 10
 )
 
 // Follow starts a follower.
@@ -98,9 +125,18 @@ func follow(o FollowerOptions, now func() time.Time) *Follower {
 	if o.MaxQueued <= 0 {
 		o.MaxQueued = 8 << 20
 	}
+	if o.MaxBehind <= 0 {
+		o.MaxBehind = 3 * time.Second
+	}
+	if o.MaxWait <= 0 {
+		o.MaxWait = 5 * time.Second
+	}
+	o.MaxWait = max(o.MaxWait, time.Millisecond)
 	f := &Follower{o: o, start: now(), now: now, wake: make(chan struct{}, 1), over: make(chan struct{}),
 		fail: make(chan struct{})}
 	f.every.Store(int64(o.Every))
+	f.drawing.Store(-1)
+	f.priced.bytes = priceWindow
 	f.space = sync.NewCond(&f.mu)
 	go f.run()
 	return f
@@ -119,12 +155,8 @@ func (f *Follower) Reset() error {
 func (f *Follower) put(kind byte, p []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.queued > 0 && f.queued+len(p) > f.o.MaxQueued {
-		waiting := time.Now()
-		for f.err == nil && !f.closing && f.queued > 0 && f.queued+len(p) > f.o.MaxQueued {
-			f.space.Wait()
-		}
-		f.stats.waited.Add(int64(time.Since(waiting)))
+	if f.err == nil && !f.closing && f.fullLocked(len(p)) {
+		f.waitLocked(len(p))
 	}
 	switch {
 	case f.err != nil:
@@ -133,6 +165,9 @@ func (f *Follower) put(kind byte, p []byte) error {
 		return errors.New("the recording has ended")
 	}
 	at := f.now().Sub(f.start)
+	if f.queued == 0 {
+		f.first = at
+	}
 	f.queue = append(f.queue, kind)
 	f.queue = binary.LittleEndian.AppendUint64(f.queue, uint64(at))     //nolint:gosec // G115: not negative
 	f.queue = binary.LittleEndian.AppendUint32(f.queue, uint32(len(p))) //nolint:gosec // G115: instructions are small
@@ -144,6 +179,46 @@ func (f *Follower) put(kind byte, p []byte) error {
 	}
 	f.signal()
 	return nil
+}
+
+// fullLocked is true if n more bytes don't fit in the queue, or if drawing is more than MaxBehind behind.
+func (f *Follower) fullLocked(n int) bool {
+	if f.queued > 0 && f.queued+n > f.o.MaxQueued {
+		return true
+	}
+	if pending := f.left.Load() + int64(f.queued); pending > 0 &&
+		time.Duration((pending+int64(n))*f.perKiB.Load()>>10) > f.o.MaxBehind/2 {
+		return true
+	}
+	oldest := time.Duration(f.drawing.Load())
+	if oldest < 0 {
+		if f.queued == 0 {
+			return false
+		}
+		oldest = f.first
+	}
+	return f.now().Sub(f.start)-oldest > f.o.MaxBehind
+}
+
+// waitLocked waits until n more bytes fit, at most MaxWait. Then the follower has failed.
+func (f *Follower) waitLocked(n int) {
+	waiting := time.Now()
+	defer func() { f.stats.waited.Add(int64(time.Since(waiting))) }()
+	timeout := false
+	t := time.AfterFunc(f.o.MaxWait, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		timeout = true
+		f.space.Broadcast()
+	})
+	defer t.Stop()
+	for f.err == nil && !f.closing && f.fullLocked(n) {
+		if timeout {
+			f.failedLocked(ErrBehind)
+			return
+		}
+		f.space.Wait()
+	}
 }
 
 func (f *Follower) signal() {
@@ -194,6 +269,10 @@ func (f *Follower) Close() error {
 func (f *Follower) failed(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.failedLocked(err)
+}
+
+func (f *Follower) failedLocked(err error) {
 	if f.err == nil {
 		f.err = err
 		close(f.fail)
@@ -211,6 +290,7 @@ type Stats struct {
 	Instructions int64
 	Memory       int64 // the most that the canvas has held, and what the encoder holds
 	MaxQueued    int64 // the most bytes queued at once
+	MaxBehind    time.Duration
 }
 
 // Stats returns what the follower has done so far.
@@ -224,6 +304,7 @@ func (f *Follower) Stats() Stats {
 		Instructions: f.stats.instructions.Load(),
 		Memory:       f.stats.memory.Load(),
 		MaxQueued:    f.stats.maxQueue.Load(),
+		MaxBehind:    time.Duration(f.stats.behind.Load()),
 	}
 }
 
@@ -249,15 +330,33 @@ func (f *Follower) loop(fr *frames) {
 	moves := int64(0)
 	for {
 		f.mu.Lock()
-		batch, closing := f.queue, f.closing
+		batch, closing, failed := f.queue, f.closing, f.err != nil
 		f.queue, f.spare, f.queued = f.spare[:0], nil, 0
+		var err error
+		f.left.Store(int64(len(batch)))
+		if len(batch) > 0 {
+			f.drawing.Store(int64(f.first))
+			err = f.noteBehind(f.first)
+		}
 		f.space.Broadcast()
 		f.mu.Unlock()
+		if failed { // fell behind
+			return
+		}
+		if err != nil {
+			f.failed(err)
+			return
+		}
 
 		f.enter()
 		began := time.Now()
 		fr.every = f.Every()
-		err := f.apply(fr, batch)
+		err = f.apply(fr, batch)
+		f.mu.Lock()
+		f.drawing.Store(-1)
+		f.left.Store(0)
+		f.space.Broadcast()
+		f.mu.Unlock()
 		if m := f.pointerMoves.Load(); m != moves && err == nil {
 			moves = m
 			fr.c.MovePointer(int(f.pointerX.Load()), int(f.pointerY.Load()))
@@ -293,13 +392,18 @@ func (f *Follower) loop(fr *frames) {
 	}
 }
 
-// apply draws a batch of the queue, writing frames that fall due between its instructions.
+// apply draws a batch of the queue, writing frames that fall due between its instructions, a slice at a time.
 func (f *Follower) apply(fr *frames, batch []byte) error {
+	// The price is of drawing alone: not of waiting for the gate or the store, nor of frames.
+	pause := func() time.Duration { return f.paused + fr.encoding }
+	slice, paused, work, size := time.Now(), pause(), fr.c.Work(), len(batch)
+	var data []byte // what is left of the record being drawn
+	defer func() { f.price(size-len(batch)-len(data), time.Since(slice)-(pause()-paused)) }()
 	for len(batch) > 0 {
 		kind := batch[0]
 		at := time.Duration(binary.LittleEndian.Uint64(batch[1:])) //nolint:gosec // G115: written by put
 		n := int(binary.LittleEndian.Uint32(batch[9:]))
-		data := batch[recordHead : recordHead+n]
+		data = batch[recordHead : recordHead+n]
 		batch = batch[recordHead+n:]
 		if err := f.flush(fr.before(at)); err != nil {
 			return err
@@ -309,12 +413,72 @@ func (f *Follower) apply(fr *frames, batch []byte) error {
 			fr.dirty = true
 			continue
 		}
-		f.stats.instructions.Add(1)
-		if err := fr.apply(at, data); err != nil {
-			return err
+		for len(data) > 0 { // an instruction at a time: one record may take seconds to draw
+			if took := time.Since(slice) - (pause() - paused); took >= gateSlice || fr.c.Work()-work >= sliceWork {
+				f.price(size-len(batch)-len(data), took)
+				f.left.Store(int64(len(batch) + len(data)))
+				if err := f.yield(at); err != nil {
+					return err
+				}
+				slice, paused, work, size = time.Now(), pause(), fr.c.Work(), len(batch)+len(data)
+			}
+			var err error
+			if data, err = fr.next(at, data); err != nil {
+				return err
+			}
+			f.stats.instructions.Add(1)
 		}
 	}
 	return nil
+}
+
+// yield notes how far drawing is, lets Output go on if it waited for that, and gives the gate to another follower
+// that waits for it. The gate's channel hands it on in the order they came.
+func (f *Follower) yield(at time.Duration) error {
+	f.drawing.Store(int64(at))
+	err := f.noteBehind(at)
+	f.mu.Lock()
+	f.space.Broadcast()
+	if f.err != nil {
+		err = f.err
+	}
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if f.holds {
+		f.leave()
+		f.enter()
+	}
+	return nil
+}
+
+// noteBehind keeps the most that drawing was behind, for Stats, and fails when it is too far behind; at is the time
+// of the next record to draw.
+func (f *Follower) noteBehind(at time.Duration) error {
+	behind := f.now().Sub(f.start) - at
+	if behind > time.Duration(f.stats.behind.Load()) {
+		f.stats.behind.Store(int64(behind))
+	}
+	if behind > f.o.MaxBehind+f.o.MaxWait {
+		return ErrBehind
+	}
+	return nil
+}
+
+// price notes what drawing n bytes of the queue took: the price is that of the last priceWindow bytes drawn, the
+// first of them taken as free, so that one dear instruction alone doesn't make all output wait.
+func (f *Follower) price(n int, took time.Duration) {
+	if n <= 0 && took <= 0 {
+		return
+	}
+	f.priced.took += took
+	f.priced.bytes += int64(n)
+	if f.priced.bytes > priceWindow {
+		f.priced.took = time.Duration(int64(f.priced.took) * priceWindow / f.priced.bytes)
+		f.priced.bytes = priceWindow
+	}
+	f.perKiB.Store(int64(f.priced.took) << 10 / f.priced.bytes)
 }
 
 func (f *Follower) flush(events []byte, err error) error {
@@ -339,13 +503,17 @@ func (f *Follower) write(b []byte) error {
 	}
 	f.leave()
 	defer f.enter()
+	began := time.Now()
+	defer func() { f.paused += time.Since(began) }()
 	return f.o.Write(b)
 }
 
 func (f *Follower) enter() {
 	if f.o.Gate != nil {
+		began := time.Now()
 		f.o.Gate <- struct{}{}
 		f.holds = true
+		f.paused += time.Since(began)
 	}
 }
 
@@ -378,6 +546,13 @@ func (fr *frames) apply(at time.Duration, p []byte) error {
 	fr.applied = max(fr.applied, at)
 	fr.dirty = true
 	return fr.c.Apply(p)
+}
+
+// next draws the first instruction of p and returns the rest.
+func (fr *frames) next(at time.Duration, p []byte) ([]byte, error) {
+	fr.applied = max(fr.applied, at)
+	fr.dirty = true
+	return fr.c.next(p)
 }
 
 // before writes a frame, if one is due, before an instruction that came at a time.
