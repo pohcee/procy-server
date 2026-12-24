@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -51,8 +52,13 @@ const (
 	heldInFlight = 4
 	// heldSubscribeEvery is how often an api process looks for nodes it doesn't serve held checks for yet.
 	heldSubscribeEvery = 30 * time.Second
-	// heldOldNodeWait is how long an api process leaves a node alone that doesn't have pathConnectHeld.
-	heldOldNodeWait = 5 * time.Minute
+	// heldOldNodeWait is how long an api process leaves a node alone that doesn't have pathConnectHeld, at least; up
+	// to twice that, at random. A new start of the node (its Incarnation) is tried at once.
+	heldOldNodeWait = 30 * time.Second
+	// heldRenewEvery is how long one offer lasts at least before it is renewed (up to half again as long, at random).
+	heldRenewEvery = 3 * time.Hour
+	// heldUnavailable is the one error of an answer, whatever the reason (the reason is logged here).
+	heldUnavailable = "unavailable"
 	// maxHeldLine bounds one line of the held stream (500 entries of a few hundred bytes each).
 	maxHeldLine = 1 << 20
 )
@@ -468,11 +474,13 @@ func (h *HeldSubscriber) subscribeAll(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	listed := map[string]bool{}
 	for _, loc := range nodes {
 		if loc.NodeID == h.skip {
 			continue
 		}
-		key := loc.NodeID + "\x00" + loc.PeerAddress
+		key := loc.NodeID + "\x00" + loc.PeerAddress + "\x00" + loc.Incarnation
+		listed[key] = true
 		h.mu.Lock()
 		skip := h.active[key] || now.Before(h.old[key])
 		if !skip {
@@ -487,18 +495,30 @@ func (h *HeldSubscriber) subscribeAll(ctx context.Context) {
 			h.mu.Lock()
 			delete(h.active, key)
 			if old {
-				h.old[key] = time.Now().Add(heldOldNodeWait)
+				h.old[key] = time.Now().Add(heldOldNodeWait + rand.N(heldOldNodeWait)) // #nosec G404 -- jitter
 			} else {
 				delete(h.old, key)
 			}
 			h.mu.Unlock()
 		}()
 	}
+	h.forget(listed)
 }
 
-// serve keeps one offer to loc open; old: the node doesn't have the path.
+// forget drops what is known of nodes no longer listed (a node restarted has a new key).
+func (h *HeldSubscriber) forget(listed map[string]bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key := range h.old {
+		if !listed[key] {
+			delete(h.old, key)
+		}
+	}
+}
+
+// serve keeps one offer to loc open, for a few hours (then it is renewed); old: the node doesn't have the path.
 func (h *HeldSubscriber) serve(ctx context.Context, loc Location) (old bool) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithTimeout(ctx, heldRenewEvery+rand.N(heldRenewEvery/2)) // #nosec G404 -- jitter
 	defer cancel()
 	hc, closeConn := h.client.streamClient(&loc)
 	defer closeConn()
@@ -533,7 +553,8 @@ func (h *HeldSubscriber) serve(ctx context.Context, loc Location) (old bool) {
 		select {
 		case slots <- struct{}{}:
 		default:
-			reply(heldAnswer{ID: q.ID, Error: "busy"}) // the node keeps the streams this time
+			h.log.Debugf("held checks of node %s: too many at once", loc.NodeID)
+			reply(heldAnswer{ID: q.ID, Error: heldUnavailable}) // the node keeps the streams this time
 			continue
 		}
 		go func() {
@@ -543,11 +564,12 @@ func (h *HeldSubscriber) serve(ctx context.Context, loc Location) (old bool) {
 			a := heldAnswer{ID: q.ID}
 			switch {
 			case q.Tenant == "" || q.ClientID == "" || len(q.Held) > session.MaxDrops:
-				a.Error = "bad question"
+				a.Error = heldUnavailable
+				h.log.Infof("held checks of node %s: a question without a tenant or client, or too long", loc.NodeID)
 			default:
 				drops, err := h.checker.CheckHeld(qctx, q.ClientID, q.Held)
 				if err != nil {
-					a.Error = "the check failed"
+					a.Error = heldUnavailable
 					h.log.Infof("held checks for client %s of node %s: %v", q.ClientID, loc.NodeID, err)
 				}
 				a.Drops = drops

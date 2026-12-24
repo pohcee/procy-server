@@ -29,7 +29,39 @@ var (
 	ErrTargetUnreachable = errors.New("the device can't reach this address, or it closed the connection")
 	// ErrDeviceGone: the device's connection ended or doesn't answer.
 	ErrDeviceGone = errors.New("the device doesn't answer")
+	// ErrDeviceConnectionLost: the device's connection to the server ended while the stream ran. x/crypto/ssh ends
+	// its channels with io.EOF then, as at the device's own end; a stream reports this instead, so that a cut isn't
+	// taken for a normal end.
+	ErrDeviceConnectionLost = fmt.Errorf("%w: its connection to the server ended", ErrDeviceGone)
 )
+
+// eofGrace is how long an EOF waits for the device's connection to end, which tells a cut from the device's end:
+// x/crypto/ssh ends the channels just before the connection.
+const eofGrace = 100 * time.Millisecond
+
+// connEnds are the device connections streams watch: closed when the connection ended.
+var connEnds sync.Map // ssh.Conn → chan struct{}
+
+// connGone is closed when conn ended; one watcher per connection.
+func connGone(conn ssh.Conn) <-chan struct{} {
+	if conn == nil {
+		return nil
+	}
+	if c, ok := connEnds.Load(conn); ok {
+		return c.(chan struct{})
+	}
+	ch := make(chan struct{})
+	c, loaded := connEnds.LoadOrStore(conn, ch)
+	if !loaded {
+		go func() {
+			defer connEnds.Delete(conn)
+			defer func() { _ = recover() }() // a stand-in connection without Wait (tests): never seen ending
+			_ = conn.Wait()
+			close(ch)
+		}()
+	}
+	return c.(chan struct{})
+}
 
 const (
 	// streamOpenTimeout bounds the device's answer to opening a channel.
@@ -83,6 +115,7 @@ type StreamOptions struct {
 	noFirstAnswer bool                  // return at once, without waiting to learn whether the target was reached
 	outcome       func() (string, bool) // the device's result: a failure's code, and whether it failed
 	reason        func(deviceEOF bool) string
+	onEnd         func() // called once when the stream ended; nil: nothing
 	// reason is the record's reason of a session that didn't fail, by whether the device ended its channel; nil: ""
 }
 
@@ -95,12 +128,14 @@ type stream struct {
 	wroteEOF  atomic.Bool           // closeWrite was called: an end without an answer is an end, not an unreachable target
 	outcome   func() (string, bool) // nil: none
 	reason    func(deviceEOF bool) string
-	deviceEOF atomic.Bool // the device ended its direction of the channel
+	deviceEOF atomic.Bool     // the device ended its direction of the channel
+	gone      <-chan struct{} // closed when the device's connection ended
 	rec       *tunnelactivity.Conn
 	bytes     *metering.TunnelBytes
 	cancel    context.CancelFunc // of the limits' waits
 
 	stopWatch func() bool // releases the hook on the caller's context
+	onEnd     func()      // nil: nothing
 
 	reads   chan chunk
 	readMu  sync.Mutex // guards rest and readErr
@@ -198,6 +233,9 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 	if err != nil {
 		rec.Fail("could not reach the target: " + err.Error())
 		o.Bytes.Close()
+		if o.onEnd != nil {
+			o.onEnd()
+		}
 		return nil, err
 	}
 
@@ -216,6 +254,8 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 		written:   make(chan writeResult, 1),
 		closed:    make(chan struct{}),
 		ended:     make(chan struct{}),
+		gone:      connGone(conn),
+		onEnd:     o.onEnd,
 	}
 	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
 	go s.pumpReads()
@@ -285,6 +325,9 @@ func (s *stream) pumpReads() {
 		buf := bufs[i%2]
 		n, err := s.ch.Read(buf)
 		answered = answered || n > 0
+		if errors.Is(err, io.EOF) && s.lostConnection() {
+			err = ErrDeviceConnectionLost
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				s.deviceEOF.Store(true)
@@ -304,6 +347,21 @@ func (s *stream) pumpReads() {
 		if err != nil {
 			return
 		}
+	}
+}
+
+// lostConnection tells whether the device's connection ended, waiting eofGrace for it.
+func (s *stream) lostConnection() bool {
+	if s.gone == nil {
+		return false
+	}
+	t := time.NewTimer(eofGrace)
+	defer t.Stop()
+	select {
+	case <-s.gone:
+		return true
+	case <-t.C:
+		return false
 	}
 }
 
@@ -425,6 +483,9 @@ func (s *stream) end(err error) {
 	s.endOnce.Do(func() {
 		close(s.ended)
 		s.cancel()
+		if s.onEnd != nil {
+			s.onEnd()
+		}
 		toUser, toDevice := s.bytes.Totals()
 		s.bytes.Close()
 		deviceEOF := s.deviceEOF.Load() // before the close below, which ends reading too

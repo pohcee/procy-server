@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,17 +138,24 @@ func readGreeting(t *testing.T, s io.Reader) {
 	require.Equal(t, "hello", string(b))
 }
 
-// noLeaks fails when the goroutines there are now don't go away again by the end of fn.
+// noLeaks fails when the goroutines there are now don't go away again by the end of fn. The watchers of device
+// connections (connGone) live as long as the connection and aren't counted.
 func noLeaks(t *testing.T, fn func()) {
 	t.Helper()
-	before := runtime.NumGoroutine()
+	before := goroutines()
 	fn()
-	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); goroutines() > before; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			b := make([]byte, 1<<20)
-			t.Fatalf("%d goroutines, %d before; all:\n%s", runtime.NumGoroutine(), before, b[:runtime.Stack(b, true)])
+			t.Fatalf("%d goroutines, %d before; all:\n%s", goroutines(), before, b[:runtime.Stack(b, true)])
 		}
 	}
+}
+
+func goroutines() int {
+	b := make([]byte, 1<<20)
+	all := string(b[:runtime.Stack(b, true)])
+	return runtime.NumGoroutine() - strings.Count(all, "clienttunnel.connGone.func")
 }
 
 func within(t *testing.T, what string, fn func()) {
@@ -342,7 +350,7 @@ func TestStreamEnds(t *testing.T) {
 	}{
 		"close":       {func(_ *device, s io.Closer, _ func()) { s.Close() }, io.ErrClosedPipe},
 		"context":     {func(_ *device, _ io.Closer, cancel func()) { cancel() }, context.Canceled},
-		"lost device": {func(d *device, _ io.Closer, _ func()) { d.cl.Close() }, io.EOF},
+		"lost device": {func(d *device, _ io.Closer, _ func()) { d.cl.Close() }, ErrDeviceConnectionLost},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDevice(t, stuck)
@@ -378,6 +386,9 @@ type deafSSH struct {
 	ssh.Conn
 	end chan struct{}
 }
+
+// Wait: the connection lasts until the test ends it.
+func (s deafSSH) Wait() error { <-s.end; return nil }
 
 type deafChannel struct {
 	ssh.Channel

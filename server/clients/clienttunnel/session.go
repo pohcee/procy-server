@@ -192,6 +192,9 @@ func OpenSession(ctx context.Context, conn ssh.Conn, dev DeviceConnect, req Sess
 	}
 	o.outcome = res.outcome
 	o.Activity = o.Activity.WithPerson(req.Username, tunnelactivity.EncryptionDevice)
+	if resume { // a silent loss of the device's connection must pause procy's stream (keepAlive)
+		o.onEnd = keepAlive(conn)
+	}
 	s, err := openStream(ctx, conn, req.StreamRequest, o, streamChannel{
 		kind: session.ChannelType, data: data, halfClose: true, requests: res.serve,
 	})

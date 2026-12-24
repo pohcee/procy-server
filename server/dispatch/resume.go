@@ -139,7 +139,9 @@ func (o *streamOwners) owned(tid tenant.ID, clientID, person string, drops []ses
 // ownedSession is a resumable session's stream, which forgets the session when it is closed.
 type ownedSession struct {
 	io.ReadWriteCloser
-	release func()
+	mu      *sync.Mutex
+	closed  *bool
+	release *func()
 }
 
 func (s ownedSession) CloseWrite() error {
@@ -151,11 +153,19 @@ func (s ownedSession) CloseWrite() error {
 
 func (s ownedSession) Close() error {
 	err := s.ReadWriteCloser.Close()
-	s.release()
+	s.mu.Lock()
+	*s.closed = true
+	release := *s.release
+	*s.release = nil
+	s.mu.Unlock()
+	if release != nil {
+		release()
+	}
 	return err
 }
 
-// remember records a resumable session for DropHeld.
+// remember records a resumable session for DropHeld, once the device's result said that the stream is this
+// session's (made resumable, or continued): a session the device refused vouches for nobody.
 func (d *Local) remember(ctx context.Context, clientID string, req SessionRequest, s *Session) {
 	if !s.Resume {
 		return
@@ -168,11 +178,26 @@ func (d *Local) remember(ctx context.Context, clientID string, req SessionReques
 	if stream == "" {
 		stream = req.ConnectionID
 	}
-	release, ok := d.owners.add(streamKey{tid, clientID, stream}, req.Username, s)
-	if !ok {
-		return
-	}
-	s.ReadWriteCloser = ownedSession{ReadWriteCloser: s.ReadWriteCloser, release: release}
+	o := ownedSession{ReadWriteCloser: s.ReadWriteCloser, mu: &sync.Mutex{}, closed: new(bool), release: new(func())}
+	s.ReadWriteCloser = o
+	device := s.ResumeResult()
+	out := make(chan bool, 1)
+	s.SetResumeResult(out)
+	go func() {
+		defer close(out)
+		r, ok := <-device
+		if !ok || !r {
+			return
+		}
+		o.mu.Lock()
+		if !*o.closed {
+			if release, ok := d.owners.add(streamKey{tid, clientID, stream}, req.Username, s); ok {
+				*o.release = release
+			}
+		}
+		o.mu.Unlock()
+		out <- true
+	}()
 }
 
 // DropHeld ends held streams at the device (share/session DropRequest), when the device holds streams (only then is

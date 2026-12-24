@@ -150,9 +150,6 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 		case !clienttunnel.ValidConnectionID(resumeOf) || req.Session.PersonKey == "":
 			c.refuse(&Refusal{Code: CodeBadRequest, Message: "resume_of must be a connection's id, and key is required"})
 			return
-		case !o.Attempts.allow(req.Tenant, resumeOf):
-			c.refuse(&Refusal{Code: CodeLimit, Message: "Too many attempts to continue this connection. Try again in a minute."})
-			return
 		}
 	}
 	release, ok := o.Limits.acquire(req.Tenant, req.Username)
@@ -168,6 +165,10 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 		if resumeOf != "" {
 			c.dropRefused(ctx, b, resumeOf, err)
 		}
+		return
+	}
+	if resumeOf != "" && !o.Attempts.allow(req.Tenant, req.Username, resumeOf) { // only the person's own attempts
+		c.refuse(&Refusal{Code: CodeLimit, Message: "Too many attempts to continue this connection. Try again in a minute."})
 		return
 	}
 	s, err := open(ctx, b, req)
@@ -190,7 +191,7 @@ func Serve(ctx context.Context, ws *websocket.Conn, b Backend, req Request, o Op
 		a.Resume = ResumeVersion
 		c.stream, c.result = req.Session.ConnectionID, s.ResumeResult()
 		if resumeOf != "" {
-			c.stream = resumeOf
+			c.stream, c.attachment = resumeOf, true
 		}
 	}
 	if err := c.writeJSON(a); err != nil {
@@ -301,6 +302,17 @@ type conn struct {
 	stream    string
 	result    <-chan bool // nil once read
 	resumable bool        // the device made it resumable
+	// attachment: the stream exists and procy and the device hold it, whatever this attachment's result says
+	attachment bool
+}
+
+// resultWaitAtStop bounds the wait for a new connection's pending result when the server stops.
+const resultWaitAtStop = time.Second
+
+// mayPause: procy may attach again instead of ending. An attachment always may: the stream existed before it, and
+// a pending or lost result of this attachment doesn't change that.
+func (c *conn) mayPause() bool {
+	return c.attachment || c.isResumable()
 }
 
 // isResumable: the device said that the connection is resumable (as of now).
@@ -315,6 +327,20 @@ func (c *conn) isResumable() bool {
 	return c.resumable
 }
 
+// endAndDrop ends the connection with code, and asks the device to drop the stream too: for anyone when the device
+// said the stream is this connection's, else only if it is this person's.
+func (c *conn) endAndDrop(ctx context.Context, b Backend, code string) {
+	c.end(code)
+	if c.stream == "" {
+		return
+	}
+	person := c.req.Username
+	if c.isResumable() {
+		person = ""
+	}
+	c.drop(ctx, b, person, c.stream, code)
+}
+
 // pause tells procy that the stream goes on elsewhere, and closes.
 func (c *conn) pause(code string) {
 	_ = c.writeJSON(control{Type: "pause", Code: code, Message: messages[code]})
@@ -323,7 +349,16 @@ func (c *conn) pause(code string) {
 
 // stop ends the connection as the server stops: a resumable one is paused.
 func (c *conn) stop() {
-	if c.isResumable() {
+	if c.result != nil && !c.attachment { // a new connection whose result is on its way: a moment for it
+		t := time.NewTimer(resultWaitAtStop)
+		select {
+		case r, ok := <-c.result:
+			c.resumable, c.result = ok && r, nil
+		case <-t.C:
+		}
+		t.Stop()
+	}
+	if c.mayPause() {
 		c.pause(CodeServerStopping)
 		return
 	}
@@ -445,14 +480,7 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 		var r *Refusal
 		if errors.As(err, &r) {
 			code := endCode(r.Code)
-			c.end(code)
-			if c.stream != "" { // the device holds the stream no longer either
-				person := c.req.Username // until the device said the stream is this connection's, only theirs
-				if c.isResumable() {
-					person = ""
-				}
-				c.drop(ctx, b, person, c.stream, code)
-			}
+			c.endAndDrop(ctx, b, code)
 			return "recheck: " + code
 		}
 		if err == nil {
@@ -463,13 +491,13 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 		if ended() {
 			// past the end of the approval: a check that can't tell whether another one runs doesn't keep it open
 			c.o.Log.Errorf("connection %s: checking again after its approval ended failed: %v", c.req.Session.ConnectionID, err)
-			c.end(CodeAccessLost)
+			c.endAndDrop(ctx, b, CodeAccessLost)
 			return "recheck: approval ended"
 		}
 		failed++
 		c.o.Log.Errorf("connection %s: checking again failed (%d in a row): %v", c.req.Session.ConnectionID, failed, err)
 		if failed >= RecheckFailures {
-			c.end(CodeServerError)
+			c.endAndDrop(ctx, b, CodeServerError)
 			return "recheck: " + CodeServerError
 		}
 		return ""
@@ -490,7 +518,7 @@ func (c *conn) relay(ctx context.Context, b Backend, s *dispatch.Session) string
 				code, _ := refusalOf(err)
 				if errors.Is(err, dispatch.ErrClientNotConnected) || code == CodeServerError {
 					// the stream through the device broke: the device may be reconnecting
-					if c.isResumable() {
+					if c.mayPause() {
 						c.pause(CodeDeviceReconnecting)
 						return "device: " + err.Error() + " (paused)"
 					}

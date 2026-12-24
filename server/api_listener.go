@@ -257,6 +257,7 @@ type APIListener struct {
 	// people's connections (api_handler_connect.go)
 	connectOptions connect.Options
 	connectStopper *connect.Stopper
+	heldSlots      heldSlots // the held checks running here
 	// driveStore is the list of drives that the processes of a cluster share; nil with a single one
 	driveStore drivelist.Store
 	// guacd opens remote desktops; nil if it isn't configured.

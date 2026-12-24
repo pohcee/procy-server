@@ -92,6 +92,12 @@ func connectClient(t *testing.T, addr string, tunnelAllowed ...string) {
 // connectClientWith is connectClient with changes to the client's [client] section.
 func connectClientWith(t *testing.T, addr string, change func(*clientconfig.ClientConfig)) {
 	t.Helper()
+	connectClientConfig(t, addr, func(c *clientconfig.Config) { change(&c.Client) })
+}
+
+// connectClientConfig is connectClient with changes to the client's whole configuration.
+func connectClientConfig(t *testing.T, addr string, change func(*clientconfig.Config)) {
+	t.Helper()
 	dataDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "scripts"), 0o700))
 	cfg := &chclient.ClientConfigHolder{Config: &clientconfig.Config{
@@ -107,7 +113,7 @@ func connectClientWith(t *testing.T, addr string, change func(*clientconfig.Clie
 		Logging:             clientconfig.LogConfig{LogLevel: logger.LogLevelError, LogOutput: logger.LogOutput{File: os.Stderr}},
 		Connection:          clientconfig.ConnectionConfig{MaxRetryCount: -1},
 	}}
-	change(&cfg.Client)
+	change(cfg.Config)
 	require.NoError(t, cfg.ParseAndValidate(true))
 	c, err := chclient.NewClient(cfg, files.NewFileSystem())
 	require.NoError(t, err)

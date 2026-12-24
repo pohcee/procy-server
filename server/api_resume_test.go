@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pohcee/procy-server/share/tenant"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/authorization"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/connect"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
@@ -235,11 +239,11 @@ func TestCheckHeld(t *testing.T) {
 	}
 	drops, err := a.al.CheckHeld(ctx, "c1", held)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []session.Drop{
+	assert.ElementsMatch(t, []session.Drop{ // one code, whatever the reason
 		{ConnectionID: "s3", Code: "access_lost"},
-		{ConnectionID: "s4", Code: "signed_out"},
-		{ConnectionID: "s5", Code: "bad_request"},
-		{ConnectionID: "s6", Code: "bad_request"},
+		{ConnectionID: "s4", Code: "access_lost"},
+		{ConnectionID: "s5", Code: "access_lost"},
+		{ConnectionID: "s6", Code: "access_lost"},
 	}, drops)
 
 	// a device without access for the person: every stream of theirs on it ends
@@ -256,6 +260,43 @@ func TestCheckHeld(t *testing.T) {
 	drops, err = a.al.CheckHeld(ctx, "c1", many)
 	require.NoError(t, err)
 	assert.Len(t, drops, heldMaxPeople)
+}
+
+// One process runs only so many held checks at once, and one organization only a share of them.
+func TestCheckHeldSlots(t *testing.T) {
+	var h heldSlots
+	var releases []func()
+	for i := 0; i < heldPerTenant; i++ {
+		r, ok := h.take("org-a")
+		require.True(t, ok)
+		releases = append(releases, r)
+	}
+	_, ok := h.take("org-a")
+	assert.False(t, ok, "one organization's share")
+	for i := 0; len(releases) < heldRunning; i++ {
+		r, took := h.take(tenant.ID("org-" + strconv.Itoa(i)))
+		require.True(t, took)
+		releases = append(releases, r)
+	}
+	_, ok = h.take("org-z")
+	assert.False(t, ok, "the process's limit")
+	for _, r := range releases {
+		r()
+	}
+	_, ok = h.take("org-a")
+	assert.True(t, ok)
+
+	// full: the streams are kept (an error, no drops)
+	a, _ := newResumeAPI(t, resumeOn)
+	ctx := storageTestCtx()
+	tid, _ := tenant.FromContext(ctx)
+	for i := 0; i < heldPerTenant; i++ {
+		_, ok := a.al.heldSlots.take(tid)
+		require.True(t, ok)
+	}
+	drops, err := a.al.CheckHeld(ctx, "private", []session.HeldStream{{ConnectionID: "s1", Person: "tunnels", Target: "127.0.0.1:22"}})
+	assert.ErrorIs(t, err, errHeldBusy)
+	assert.Empty(t, drops)
 }
 
 func TestHeldChecksBounded(t *testing.T) {
@@ -300,4 +341,43 @@ func TestCapabilitiesResume(t *testing.T) {
 	b, err = on.capabilitiesPayload()
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(b))
+}
+
+// An attachment of a paused connection whose person lost the tunnels permission, or the access to the device, is
+// told so plainly; the status and code are those of before. A new connection keeps its messages.
+func TestResumeRefusedPlainly(t *testing.T) {
+	a, _ := newResumeAPI(t, resumeOn)
+	q := "client_id=c1&port=22&key=" + keyParam + "&resume_of=" + resumeStream
+	_, res, err := a.resumeWS("vault", q)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusForbidden, res.StatusCode)
+	var body struct {
+		Errors []struct{ Code, Title string } `json:"errors"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+	require.Len(t, body.Errors, 1)
+	assert.Equal(t, msgNoPermissionAnymore, body.Errors[0].Title)
+
+	ws, _, err := a.resumeWS("tunnels", "client_id=private&port=22&key="+keyParam+"&resume_of="+resumeStream)
+	require.NoError(t, err)
+	ans := readAnswer(t, ws)
+	assert.Equal(t, "no_access", ans["code"])
+	assert.Equal(t, msgNoAccessAnymore, ans["message"])
+
+	ws, _, err = a.resumeWS("tunnels", "client_id=nosuch&port=22&key="+keyParam+"&resume_of="+resumeStream)
+	require.NoError(t, err)
+	ans = readAnswer(t, ws)
+	assert.Equal(t, "no_access", ans["code"])
+	assert.Equal(t, errConnectNoAccess.Message, ans["message"], "a device that doesn't exist isn't said to be one")
+
+	ws, _, err = a.connectWS("tunnels", "client_id=private&port=22&key="+keyParam)
+	require.NoError(t, err)
+	assert.Equal(t, errConnectNoAccess.Message, readAnswer(t, ws)["message"])
+
+	// a person without the permission, past the route (a recheck of a running attachment)
+	_, _, err = a.al.connectPerson(storageTestCtx(), "vault")
+	var r *connect.Refusal
+	require.ErrorAs(t, attachmentRefusal(err), &r)
+	assert.Equal(t, connect.CodeForbidden, r.Code)
+	assert.Equal(t, msgNoPermissionAnymore, r.Message)
 }

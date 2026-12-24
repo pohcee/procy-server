@@ -7,21 +7,28 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// Attempts bounds the attempts to continue one stream (/ws/resume) in this process: at most perMinute per stream and
-// minute. Its memory is bounded: per minute at most attemptsPerTenant streams of one organization and attemptsMax in
-// all are counted; attempts beyond those are refused (limit) until the minute ends.
+// Attempts bounds the attempts of one person to continue one stream (/ws/resume) in this process: at most perMinute
+// per organization, person and stream and minute, counted only once the person passed the checks of a new connection,
+// so nobody else can use up someone's attempts. A person may try at most attemptsPerUser streams a minute. Its memory
+// is bounded by attemptsMax entries a minute; when they are used up, attempts are let through uncounted (the limits of
+// open connections still bound the load).
 type Attempts struct {
 	perMinute int
 	now       func() time.Time
 
-	mu      sync.Mutex
-	window  time.Time
-	counts  map[attemptKey]int
-	tenants map[tenant.ID]int // streams counted per organization this minute
+	mu     sync.Mutex
+	window time.Time
+	counts map[attemptKey]int
+	users  map[attemptUser]int // streams counted per person this minute
+}
+
+type attemptUser struct {
+	tenant tenant.ID
+	user   string
 }
 
 type attemptKey struct {
-	tenant tenant.ID
+	attemptUser
 	stream string
 }
 
@@ -29,8 +36,8 @@ type attemptKey struct {
 const DefaultAttemptsPerMinute = 30
 
 const (
-	attemptsPerTenant = 4096
-	attemptsMax       = 65536
+	attemptsPerUser = 64
+	attemptsMax     = 65536
 )
 
 // NewAttempts returns a bound of perMinute attempts per stream and minute (0 or less: DefaultAttemptsPerMinute).
@@ -41,8 +48,8 @@ func NewAttempts(perMinute int) *Attempts {
 	return &Attempts{perMinute: perMinute, now: time.Now}
 }
 
-// allow counts an attempt to continue stream of tid; false: too many.
-func (a *Attempts) allow(tid tenant.ID, stream string) bool {
+// allow counts user's attempt to continue stream of tid; false: too many.
+func (a *Attempts) allow(tid tenant.ID, user, stream string) bool {
 	if a == nil {
 		return true
 	}
@@ -52,18 +59,21 @@ func (a *Attempts) allow(tid tenant.ID, stream string) bool {
 	if a.counts == nil || now.Sub(a.window) >= time.Minute {
 		a.window = now
 		a.counts = map[attemptKey]int{}
-		a.tenants = map[tenant.ID]int{}
+		a.users = map[attemptUser]int{}
 	}
-	k := attemptKey{tid, stream}
+	u := attemptUser{tid, user}
+	k := attemptKey{u, stream}
 	n, known := a.counts[k]
-	if !known && (len(a.counts) >= attemptsMax || a.tenants[tid] >= attemptsPerTenant) {
+	switch {
+	case known && n >= a.perMinute:
 		return false
-	}
-	if n >= a.perMinute {
+	case known:
+	case a.users[u] >= attemptsPerUser:
 		return false
-	}
-	if !known {
-		a.tenants[tid]++
+	case len(a.counts) >= attemptsMax:
+		return true // full: not counted
+	default:
+		a.users[u]++
 	}
 	a.counts[k] = n + 1
 	return true
