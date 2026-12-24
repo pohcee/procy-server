@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,8 +117,8 @@ func newPortsEnv(t *testing.T, mode publicports.Mode, nPorts int, existing ...*c
 	pool := make([]interface{}, 0, nPorts)
 	var ints []int
 	for len(ints) < nPorts {
-		p := freeTCPPort(t)
-		if !udpFree(p) {
+		p := quietPort(t)
+		if !udpFree(p) || slices.Contains(ints, p) {
 			continue
 		}
 		pool = append(pool, p)
@@ -130,6 +132,24 @@ func newPortsEnv(t *testing.T, mode publicports.Mode, nPorts int, existing ...*c
 	rec := &opensRecorder{}
 	s.SetPortUse(rec)
 	return &portsEnv{s: s, store: store, policy: policy, opens: rec, pool: ints}
+}
+
+// quietPort is a free TCP port below the ports the system hands out to programs that ask for any port (32768 and up
+// on Linux, 49152 and up elsewhere): another program on the machine is then unlikely to take it between the steps of a
+// test, as one asking for any port can with a port of that range (a test that needs the port free fails or hangs).
+func quietPort(t *testing.T) int {
+	t.Helper()
+	for range 1000 {
+		p := 20000 + rand.IntN(12000)
+		l, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(p))
+		if err != nil {
+			continue
+		}
+		require.NoError(t, l.Close())
+		return p
+	}
+	t.Fatal("no free port in 20000-31999")
+	return 0
 }
 
 func udpFree(port int) bool {
