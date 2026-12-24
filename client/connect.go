@@ -52,6 +52,10 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 		_ = ch.Reject(ssh.ConnectionFailed, "the target isn't host:port")
 		return
 	}
+	if req.ResumeOf != "" {
+		c.handleAttachChannel(ch, req, personKey)
+		return
+	}
 	// resolved once: the dial goes only to the addresses checked here
 	addrs, allowed, err := TunnelAllowedAddrs(c.configHolder.Client.TunnelAllowed, req.Target)
 	if err != nil {
@@ -72,39 +76,28 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), connectSetupTimeout)
 	raw := &resultFirst{Channel: stream, setup: ctx}
-	inner, up, err := session.Accept(ctx, raw, session.AcceptOptions{
-		Key:  c.deviceKey,
-		ALPN: session.ALPNPerson,
-		Check: func(fp string, h session.Hello) *session.Refused {
-			if fp != personKey {
-				return &session.Refused{Code: session.CodeWrongKey, Message: "the key isn't the one Procy named"}
-			}
-			if h.Target != req.Target {
-				return &session.Refused{Code: session.CodeBadHello, Message: "the target differs from the one Procy asked for"}
-			}
-			return nil
-		},
+	opts := session.AcceptOptions{
+		Key:   c.deviceKey,
+		ALPN:  session.ALPNPerson,
+		Check: personCheck(personKey, req.Target),
 		Dial: func(ctx context.Context, _ string) (net.Conn, error) {
 			return dialFirst(ctx, addrs) // the target equals req.Target (Check)
 		},
-	})
+	}
+	if req.Resume && c.resume.holder != nil && c.resumeServer() != nil {
+		// resumable only when the server routes attachments (it said so in its capabilities and in the channel)
+		opts.Holder, opts.ConnectionID, opts.Person = c.resume.holder, req.ConnectionID, req.Person
+	}
+	inner, up, err := session.Accept(ctx, raw, opts)
 	raw.setupDone.Store(true)
 	cancel()
-	res := session.Result{OK: err == nil}
+	resumable, _ := inner.(*session.Stream)
+	res := session.Result{OK: err == nil, Resume: err == nil && resumable != nil}
 	if err != nil {
-		var refused *session.Refused
-		if errors.As(err, &refused) {
-			res.Code = refused.Code
-		} else {
-			// TLS 1.3 with the person's key over procy-person/1 couldn't be set up.
-			res.Code = session.CodeWrongKey
-		}
+		res.Code = resultCode(err)
 		c.Errorf("%s's connection %s to %s failed: %v", req.Person, req.ConnectionID, req.Target, err)
 	}
-	payload, _ := json.Marshal(res)
-	if _, err := stream.SendRequest(session.ResultRequest, false, payload); err != nil {
-		c.Debugf("Could not send the result of connection %s: %v", req.ConnectionID, err)
-	}
+	c.sendResult(stream, req.ConnectionID, res)
 	if !res.OK {
 		_ = stream.Close()
 		return
@@ -113,9 +106,113 @@ func (c *Client) handleConnectChannel(ch ssh.NewChannel) {
 	if !ok {
 		upstream = closeWriteless{up}
 	}
-	c.Infof("%s connected to %s (connection %s), encrypted to this device", req.Person, req.Target, req.ConnectionID)
+	how := ""
+	if resumable != nil {
+		how = ", resumable"
+		c.resumeStarted(req.ConnectionID, resumable)
+	}
+	c.Infof("%s connected to %s (connection %s), encrypted to this device%s", req.Person, req.Target, req.ConnectionID, how)
+	// A resumable stream's Read and Write wait while its path is broken, so Relay goes on until it ended.
 	sent, received := session.Relay(inner, upstream)
 	c.Debugf("Connection %s ended (to the target %d bytes, from it %d bytes)", req.ConnectionID, sent, received)
+	if resumable != nil {
+		c.resumeEnded(req.ConnectionID, resumable)
+		st := resumable.Stats()
+		c.Debugf("Connection %s: %d attachments, %d bytes sent again after a break", req.ConnectionID, st.Attachments,
+			st.Resent)
+	}
+}
+
+// resumeUnknown is the rejection of an attachment channel whose stream isn't held (for this person and target); the
+// server tells the person resume_unknown.
+const resumeUnknown = "procy-resume: unknown"
+
+// handleAttachChannel is an attachment channel: a person continues the resumable stream req.ResumeOf after its path
+// broke. Before the channel is accepted, the stream must be held for the same person key and target, and
+// tunnel_allowed must still allow it. Nothing is dialed: the stream has its target's connection.
+func (c *Client) handleAttachChannel(ch ssh.NewChannel, req session.ChannelRequest, personKey string) {
+	if c.resume.streams == nil {
+		c.Errorf("Rejecting %s's continuation of connection %s: resumable connections are off", req.Person, req.ResumeOf)
+		_ = ch.Reject(ssh.ConnectionFailed, resumeUnknown)
+		return
+	}
+	heldKey, heldTarget, ok := c.resume.streams.Find(req.ResumeOf)
+	if !ok || heldKey != personKey || heldTarget != req.Target {
+		c.Errorf("Rejecting %s's continuation of connection %s: not held for this person and target", req.Person,
+			req.ResumeOf)
+		_ = ch.Reject(ssh.ConnectionFailed, resumeUnknown)
+		return
+	}
+	if _, allowed, err := TunnelAllowedAddrs(c.configHolder.Client.TunnelAllowed, req.Target); !allowed {
+		c.Errorf(`Ending %s's connection %s to %q based on "tunnel_allowed" config: %v (%v)`, req.Person, req.ResumeOf,
+			req.Target, c.configHolder.Client.TunnelAllowed, err)
+		c.resume.streams.Drop(req.ResumeOf, "not_allowed")
+		_ = ch.Reject(ssh.Prohibited, `not allowed with "tunnel_allowed" config`)
+		return
+	}
+	stream, reqs, err := ch.Accept()
+	if err != nil {
+		c.Debugf("Failed to accept a person's continuation: %s", err)
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), connectSetupTimeout)
+	raw := &resultFirst{Channel: stream, setup: ctx}
+	err = session.AcceptAttach(ctx, raw, session.AcceptOptions{
+		Key:          c.deviceKey,
+		ALPN:         session.ALPNPerson,
+		Check:        personCheck(personKey, req.Target),
+		Holder:       c.resume.holder,
+		ConnectionID: req.ResumeOf,
+		Person:       req.Person,
+	}, req.ResumeOf)
+	raw.setupDone.Store(true)
+	cancel()
+	res := session.Result{OK: err == nil, Resume: err == nil}
+	if err != nil {
+		res.Code = resultCode(err)
+		c.Errorf("%s's continuation %s of connection %s to %s failed: %v", req.Person, req.ConnectionID, req.ResumeOf,
+			req.Target, err)
+	}
+	c.sendResult(stream, req.ConnectionID, res)
+	if !res.OK {
+		_ = stream.Close()
+		return
+	}
+	c.Infof("%s continued connection %s to %s (connection %s)", req.Person, req.ResumeOf, req.Target, req.ConnectionID)
+	c.resumeStarted(req.ResumeOf, nil)
+}
+
+// personCheck is AcceptOptions.Check: the proven key is the person's that the server named, and the target inside
+// TLS is the channel's.
+func personCheck(personKey, target string) func(fp string, h session.Hello) *session.Refused {
+	return func(fp string, h session.Hello) *session.Refused {
+		if fp != personKey {
+			return &session.Refused{Code: session.CodeWrongKey, Message: "the key isn't the one Procy named"}
+		}
+		if h.Target != target {
+			return &session.Refused{Code: session.CodeBadHello, Message: "the target differs from the one Procy asked for"}
+		}
+		return nil
+	}
+}
+
+// resultCode is Result.Code of a failed setup.
+func resultCode(err error) string {
+	var refused *session.Refused
+	if errors.As(err, &refused) {
+		return refused.Code
+	}
+	// TLS 1.3 with the person's key over procy-person/1 couldn't be set up.
+	return session.CodeWrongKey
+}
+
+func (c *Client) sendResult(stream ssh.Channel, connectionID string, res session.Result) {
+	payload, _ := json.Marshal(res)
+	if _, err := stream.SendRequest(session.ResultRequest, false, payload); err != nil {
+		c.Debugf("Could not send the result of connection %s: %v", connectionID, err)
+	}
 }
 
 // dialFirst dials addrs in order and returns the first connection made, or the last error.
