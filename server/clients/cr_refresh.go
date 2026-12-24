@@ -15,6 +15,19 @@ type ClientGetter interface {
 	Get(ctx context.Context, id string, l *logger.Logger) (*clientdata.Client, error)
 }
 
+// Stored reads the client id of the tenant carried by ctx from the store, bypassing the cache: (nil, nil) when the
+// store has no such client or can't read one client (no ClientGetter). The cache is left as it is.
+func (r *ClientRepository) Stored(ctx context.Context, id string) (*clientdata.Client, error) {
+	if _, err := tenantOf(ctx); err != nil {
+		return nil, err
+	}
+	getter, ok := r.getStore().(ClientGetter)
+	if !ok {
+		return nil, nil
+	}
+	return getter.Get(ctx, id, r.log().Fork("client"))
+}
+
 // Refresh makes the cache agree with the store for the client id of the tenant carried by ctx, after another server
 // instance sharing the store changed it. It does nothing when the tenant isn't loaded yet (its first use loads it
 // fresh) or the store has no Get (ClientGetter). A client connected to this instance keeps its cached object, which

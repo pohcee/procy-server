@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Tunnels come back on a cluster
+
+On a cluster, a tunnel opened on the website or through the API now comes back when its device reconnects after a
+device process restarted, for example during an update, or when the device moves to another node. Before, it had to be
+opened again. It keeps its port where it can, and is checked again as if it were opened now: one that was closed,
+expired or that the organization's public ports no longer allow stays closed. See [when the device
+reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects).
+
 ### Recordings of remote desktops
 
 An organization can record the remote desktops opened on the website and replay them there, as it can terminals: off,

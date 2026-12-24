@@ -227,6 +227,21 @@ func (o *Outbox) Pending(ctx context.Context, kind Kind, limit int) ([]Item, err
 	return items, nil
 }
 
+// Latest returns the newest pending item of kind for tid whose payload's top-level string field is value; nil
+// without one.
+func (o *Outbox) Latest(ctx context.Context, kind Kind, tid tenant.ID, field, value string) (*Item, error) {
+	var items []Item
+	if err := o.db.SelectContext(ctx, &items, `SELECT id, kind, tenant_id, key, payload, added_at FROM outbox
+		WHERE tenant_id = ? AND kind = ? AND json_extract(CAST(payload AS TEXT), '$.' || ?) = ? ORDER BY id DESC LIMIT 1`,
+		tid, kind, field, value); err != nil {
+		return nil, fmt.Errorf("outbox: latest: %w", err)
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	return &items[0], nil
+}
+
 // Remove deletes the items with ids (shipped ones).
 func (o *Outbox) Remove(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
