@@ -141,6 +141,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/stripe/stripe-go/v87 v87.1.0
 	go.etcd.io/bbolt v1.3.7
+	golang.org/x/image v0.47.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12
