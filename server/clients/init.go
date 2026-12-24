@@ -90,4 +90,3 @@ func (s keepConnectionState) Save(ctx context.Context, c *clientdata.Client) err
 	}
 	return s.ClientStore.Save(ctx, c)
 }
-
