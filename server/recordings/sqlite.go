@@ -57,6 +57,7 @@ type sqliteSetting struct {
 	PreviousRetentionDays int    `db:"previous_retention_days"`
 	RetentionChangedAt    int64  `db:"retention_changed_at"`
 	EndUnrecordedBefore   int64  `db:"end_unrecorded_before"`
+	DesktopMode           Mode   `db:"desktop_mode"`
 }
 
 func (s *SQLiteStore) Setting(ctx context.Context) (Setting, bool, error) {
@@ -66,7 +67,7 @@ func (s *SQLiteStore) Setting(ctx context.Context) (Setting, bool, error) {
 	}
 	var row sqliteSetting
 	err = s.db.GetContext(ctx, &row, `SELECT mode, retention_days, updated_at, updated_by, previous_retention_days,
-		retention_changed_at, end_unrecorded_before FROM recording_settings WHERE tenant_id = ?`, tid)
+		retention_changed_at, end_unrecorded_before, desktop_mode FROM recording_settings WHERE tenant_id = ?`, tid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Setting{}, false, nil
 	}
@@ -74,7 +75,7 @@ func (s *SQLiteStore) Setting(ctx context.Context) (Setting, bool, error) {
 		return Setting{}, false, err
 	}
 	st := Setting{Mode: row.Mode, RetentionDays: row.RetentionDays, UpdatedAt: fromMillis(row.UpdatedAt), UpdatedBy: row.UpdatedBy,
-		PreviousRetentionDays: row.PreviousRetentionDays}
+		PreviousRetentionDays: row.PreviousRetentionDays, DesktopMode: row.DesktopMode}
 	if row.RetentionChangedAt != 0 {
 		st.RetentionChangedAt = fromMillis(row.RetentionChangedAt)
 	}
@@ -99,13 +100,14 @@ func (s *SQLiteStore) PutSetting(ctx context.Context, st Setting) error {
 		return millis(t)
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by,
-		previous_retention_days, retention_changed_at, end_unrecorded_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		previous_retention_days, retention_changed_at, end_unrecorded_before, desktop_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (tenant_id) DO UPDATE SET
 		mode = excluded.mode, retention_days = excluded.retention_days, updated_at = excluded.updated_at,
 		updated_by = excluded.updated_by, previous_retention_days = excluded.previous_retention_days,
-		retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before`,
+		retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before,
+		desktop_mode = excluded.desktop_mode`,
 		tid, st.Mode, st.RetentionDays, millis(st.UpdatedAt), st.UpdatedBy, st.PreviousRetentionDays,
-		orZero(st.RetentionChangedAt), orZero(st.EndUnrecordedBefore))
+		orZero(st.RetentionChangedAt), orZero(st.EndUnrecordedBefore), st.Desktop())
 	return err
 }
 
@@ -113,20 +115,28 @@ const sqliteColumns = `id, session_id, client_id, client_name, username, login, 
 	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal,
 	access_request_id`
 
+// sqliteSelect is sqliteColumns with those of desktops.
+const sqliteSelect = sqliteColumns + `, blobs, desktop_bytes, picture_every_ms, deleting_at, missing_blobs, desktop_seal`
+
 type sqliteRecording struct {
 	Recording
-	StartedAt int64         `db:"started_at"`
-	EndedAt   sql.NullInt64 `db:"ended_at"`
-	SeenAt    int64         `db:"seen_at"`
+	StartedAt  int64         `db:"started_at"`
+	EndedAt    sql.NullInt64 `db:"ended_at"`
+	SeenAt     int64         `db:"seen_at"`
+	DeletingAt sql.NullInt64 `db:"deleting_at"`
 }
 
 func (r sqliteRecording) recording() Recording {
 	rec := r.Recording
 	rec.StartedAt, rec.SeenAt = fromMillis(r.StartedAt), fromMillis(r.SeenAt)
-	rec.EndedAt = nil
+	rec.EndedAt, rec.DeletingAt = nil, nil
 	if r.EndedAt.Valid {
 		t := fromMillis(r.EndedAt.Int64)
 		rec.EndedAt = &t
+	}
+	if r.DeletingAt.Valid {
+		t := fromMillis(r.DeletingAt.Int64)
+		rec.DeletingAt = &t
 	}
 	return rec
 }
@@ -136,10 +146,11 @@ func (s *SQLiteStore) Create(ctx context.Context, r Recording) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+sqliteColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL, ?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+sqliteColumns+`, picture_every_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL, ?, ?)`,
 		tid, r.ID, r.SessionID, r.ClientID, r.ClientName, r.Username, r.Login, r.Kind, r.Host, r.Port, r.Cols, r.Rows,
-		millis(r.StartedAt), millis(s.now()), StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID)
+		millis(r.StartedAt), millis(s.now()), StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID,
+		r.PictureEveryMs)
 	return err
 }
 
@@ -237,7 +248,8 @@ func (s *SQLiteStore) Get(ctx context.Context, id string) (Recording, error) {
 		return Recording{}, err
 	}
 	var row sqliteRecording
-	err = s.db.GetContext(ctx, &row, "SELECT "+sqliteColumns+" FROM session_recordings WHERE tenant_id = ? AND id = ?", tid, id)
+	err = s.db.GetContext(ctx, &row, "SELECT "+sqliteSelect+` FROM session_recordings WHERE tenant_id = ? AND id = ?
+		AND deleting_at IS NULL`, tid, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Recording{}, ErrNotFound
 	}
@@ -252,8 +264,15 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Recording, int, err
 	if err != nil {
 		return nil, 0, err
 	}
-	where := []string{"tenant_id = ?"}
+	where := []string{"tenant_id = ?", "deleting_at IS NULL"}
 	args := []any{tid}
+	if f.Kinds != nil {
+		kinds, err := json.Marshal(f.Kinds)
+		if err != nil {
+			return nil, 0, err
+		}
+		where, args = append(where, "kind IN (SELECT value FROM json_each(?))"), append(args, string(kinds))
+	}
 	if f.ClientIDs != nil {
 		ids, err := json.Marshal(f.ClientIDs)
 		if err != nil {
@@ -282,7 +301,7 @@ func (s *SQLiteStore) List(ctx context.Context, f Filter) ([]Recording, int, err
 		return nil, 0, err
 	}
 	var rows []sqliteRecording
-	err = s.db.SelectContext(ctx, &rows, "SELECT "+sqliteColumns+" FROM session_recordings WHERE "+cond+
+	err = s.db.SelectContext(ctx, &rows, "SELECT "+sqliteSelect+" FROM session_recordings WHERE "+cond+
 		" ORDER BY started_at DESC, id LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -393,12 +412,23 @@ func (s *SQLiteStore) Expire(ctx context.Context, before time.Time) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	var ids []string
-	if err := s.db.SelectContext(ctx, &ids, `SELECT id FROM session_recordings WHERE tenant_id = ? AND state <> ?
-		AND ended_at IS NOT NULL AND ended_at < ? ORDER BY ended_at`, tid, StateRecording, millis(before)); err != nil {
+	marked, err := s.db.ExecContext(ctx, `UPDATE session_recordings SET deleting_at = ? WHERE tenant_id = ? AND kind = ?
+		AND state <> ? AND ended_at IS NOT NULL AND ended_at < ? AND deleting_at IS NULL`,
+		millis(s.now()), tid, KindDesktop, StateRecording, millis(before))
+	if err != nil {
 		return 0, err
 	}
-	n := 0
+	m, err := marked.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	if err := s.db.SelectContext(ctx, &ids, `SELECT id FROM session_recordings WHERE tenant_id = ? AND state <> ?
+		AND kind <> ? AND ended_at IS NOT NULL AND ended_at < ? ORDER BY ended_at`, tid, StateRecording, KindDesktop,
+		millis(before)); err != nil {
+		return 0, err
+	}
+	n := int(m)
 	for _, id := range ids {
 		err := s.inTx(ctx, func(tx *sqlx.Tx) error { return deleteRecording(ctx, tx, tid, id) })
 		if err != nil {
@@ -437,11 +467,13 @@ func (s *SQLiteStore) Reconcile(ctx context.Context) (before, after int64, err e
 		if err := tx.GetContext(ctx, &after, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = ?", tid); err != nil {
 			return err
 		}
-		if before == after {
-			return nil
+		var desktops int64
+		if err := tx.GetContext(ctx, &desktops, "SELECT coalesce(sum(desktop_bytes), 0) FROM session_recordings WHERE tenant_id = ?", tid); err != nil {
+			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO recording_usage (tenant_id, stored_bytes) VALUES (?, ?)
-			ON CONFLICT (tenant_id) DO UPDATE SET stored_bytes = excluded.stored_bytes`, tid, after)
+		_, err := tx.ExecContext(ctx, `INSERT INTO recording_usage (tenant_id, stored_bytes, desktop_bytes) VALUES (?, ?, ?)
+			ON CONFLICT (tenant_id) DO UPDATE SET stored_bytes = excluded.stored_bytes, desktop_bytes = excluded.desktop_bytes
+			WHERE stored_bytes <> excluded.stored_bytes OR desktop_bytes <> excluded.desktop_bytes`, tid, after, desktops)
 		return err
 	})
 	return before, after, err

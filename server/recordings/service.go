@@ -64,6 +64,8 @@ type Options struct {
 	// Restored is told that the organization of ctx got its mode back from the mirror (from what the store said;
 	// "" when it had no setting); nil: nobody.
 	Restored func(ctx context.Context, from, to Mode)
+	// Desktop configures the recording of desktops.
+	Desktop DesktopOptions
 }
 
 // Service manages settings and recordings. Who asks is the caller's to check.
@@ -78,6 +80,7 @@ type Service struct {
 	// modes caches each organization's mode and end_unrecorded_before for EndUnrecordedBefore.
 	modesMu sync.Mutex
 	modes   map[tenant.ID]cachedMode
+	desktop desktopBlobs
 }
 
 type cachedMode struct {
@@ -116,6 +119,7 @@ func NewService(store Store, v Vault, o Options) *Service {
 	if o.Log == nil {
 		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError)
 	}
+	o.Desktop.defaults()
 	return &Service{store: store, vault: v, o: o, log: o.Log.Fork("recordings"), modes: map[tenant.ID]cachedMode{}}
 }
 
@@ -172,7 +176,7 @@ func (s *Service) mirrored(ctx context.Context, err error) (Setting, error) {
 	if !ok {
 		c.Mode = Off
 	}
-	return Setting{Mode: c.Mode, RetentionDays: s.o.DefaultRetentionDays}, nil
+	return Setting{Mode: c.Mode, RetentionDays: s.o.DefaultRetentionDays, DesktopMode: c.DesktopMode}, nil
 }
 
 // strictness orders the modes: Required is the strictest.
@@ -231,10 +235,12 @@ func (s *Service) syncLocked(ctx context.Context) error {
 		if inCopy && copyWins(c, st, found) {
 			from := Mode("")
 			restored := Setting{Mode: c.Mode, RetentionDays: s.o.DefaultRetentionDays, UpdatedAt: c.ChangedAt, UpdatedBy: "_system"}
+			restored.DesktopMode = c.DesktopMode
 			if found {
 				from = st.Mode
 				restored = st
 				restored.Mode, restored.UpdatedAt, restored.UpdatedBy = c.Mode, c.ChangedAt, "_system"
+				restored.DesktopMode = c.DesktopMode
 			}
 			if restored.UpdatedAt.IsZero() {
 				restored.UpdatedAt = s.o.Now().UTC().Truncate(time.Millisecond)
@@ -257,7 +263,7 @@ func (s *Service) syncLocked(ctx context.Context) error {
 			st, found = restored, true
 		}
 		if found {
-			out[tid] = ModeCopy{Mode: st.Mode, ChangedAt: st.UpdatedAt}
+			out[tid] = ModeCopy{Mode: st.Mode, ChangedAt: st.UpdatedAt, DesktopMode: st.Desktop()}
 		}
 	}
 	return s.o.Mirror.SetModes(out)
@@ -272,14 +278,19 @@ func describeTime(t time.Time) string {
 
 // copyWins is true if the mirror's c is to replace the store's st (found: the store has one).
 func copyWins(c ModeCopy, st Setting, found bool) bool {
-	if !found {
-		return c.Mode != Off // no setting is off already
+	desktop := c.DesktopMode
+	if desktop == "" {
+		desktop = Off
 	}
-	if c.Mode == st.Mode {
+	if !found {
+		return c.Mode != Off || desktop != Off // no setting is off already
+	}
+	if c.Mode == st.Mode && desktop == st.Desktop() {
 		return false
 	}
 	if c.ChangedAt.IsZero() || st.UpdatedAt.IsZero() || c.ChangedAt.Equal(st.UpdatedAt) {
-		return strictness(c.Mode) > strictness(st.Mode)
+		return strictness(c.Mode) > strictness(st.Mode) ||
+			strictness(c.Mode) == strictness(st.Mode) && strictness(desktop) > strictness(st.Desktop())
 	}
 	return c.ChangedAt.After(st.UpdatedAt)
 }
@@ -309,13 +320,15 @@ func (s *Service) mirrorTime(ctx context.Context) time.Time {
 var ErrConfirmationRequired = errors2.APIError{
 	ErrCode:    "confirmation_required",
 	HTTPStatus: http.StatusConflict,
-	Message: "this change turns recording off or shortens how long recordings are kept: confirm it " +
+	Message: "this change turns recording of terminals or desktops off, or shortens how long recordings are kept: confirm it " +
 		"(a shortened retention deletes nothing for 7 days)",
 }
 
 // Change says what a new setting changed.
 type Change struct {
 	TurnedOff bool `json:"turned_off,omitempty"`
+	// DesktopTurnedOff: the recording of desktops was turned off.
+	DesktopTurnedOff bool `json:"desktop_turned_off,omitempty"`
 	// Shortened: recordings are kept less long. Nothing that the retention before kept is deleted until DeletesFrom.
 	Shortened   bool      `json:"retention_shortened,omitempty"`
 	DeletesFrom time.Time `json:"deletes_from,omitempty"`
@@ -328,9 +341,38 @@ func badRequest(format string, args ...any) error {
 // PutSetting changes the organization's setting. A change that turns recording off or shortens the retention must
 // be confirmed; a shortened retention deletes nothing that the one before kept for ShorteningGrace.
 func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int, by string, confirmed bool) (Setting, Change, error) {
+	return s.PutSettings(ctx, SettingChange{Mode: mode, RetentionDays: retentionDays, By: by, Confirmed: confirmed})
+}
+
+// SettingChange is a change of an organization's setting. DesktopMode nil leaves the desktops' mode as it is.
+type SettingChange struct {
+	Mode          string
+	RetentionDays int
+	DesktopMode   *string
+	By            string
+	Confirmed     bool
+	// CanRecordDesktops says why desktops can't be recorded, nil if they can: checked only when they are turned on.
+	CanRecordDesktops func() error
+}
+
+// ErrDesktopRecordingUnavailable is returned for turning the recording of desktops on when it can't be.
+func ErrDesktopRecordingUnavailable(why string) error {
+	return errors2.APIError{ErrCode: "desktop_recording_unavailable", HTTPStatus: http.StatusConflict,
+		Message: "desktops can't be recorded now: " + why}
+}
+
+// PutSettings changes the organization's setting, as PutSetting, and the mode of desktops.
+func (s *Service) PutSettings(ctx context.Context, c SettingChange) (Setting, Change, error) {
+	mode, retentionDays, by, confirmed := c.Mode, c.RetentionDays, c.By, c.Confirmed
 	m, err := ParseMode(mode)
 	if err != nil {
 		return Setting{}, Change{}, badRequest("%v", err)
+	}
+	var desktop Mode
+	if c.DesktopMode != nil {
+		if desktop, err = ParseMode(*c.DesktopMode); err != nil {
+			return Setting{}, Change{}, badRequest("desktop_mode: %v", err)
+		}
 	}
 	if retentionDays < s.o.MinRetentionDays || retentionDays > s.o.MaxRetentionDays {
 		return Setting{}, Change{}, badRequest("retention_days must be from %d to %d", s.o.MinRetentionDays, s.o.MaxRetentionDays)
@@ -345,10 +387,19 @@ func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int
 	}
 	now := s.o.Now().UTC().Truncate(time.Millisecond)
 	kept, _ := before.EffectiveRetentionDays(now)
+	if c.DesktopMode == nil {
+		desktop = before.Desktop()
+	}
 	// the first choice of an organization, which has never recorded, changes nothing that exists
-	change := Change{TurnedOff: before.Mode != Off && m == Off, Shortened: chosen && retentionDays < before.RetentionDays}
-	if (change.TurnedOff || change.Shortened) && !confirmed {
+	change := Change{TurnedOff: before.Mode != Off && m == Off, Shortened: chosen && retentionDays < before.RetentionDays,
+		DesktopTurnedOff: before.Desktop() != Off && desktop == Off}
+	if (change.TurnedOff || change.Shortened || change.DesktopTurnedOff) && !confirmed {
 		return Setting{}, Change{}, ErrConfirmationRequired
+	}
+	if desktop != Off && desktop != before.Desktop() && c.CanRecordDesktops != nil {
+		if err := c.CanRecordDesktops(); err != nil {
+			return Setting{}, Change{}, ErrDesktopRecordingUnavailable(err.Error())
+		}
 	}
 	// never before the setting it replaces, here or in the mirror: a clock that went back must not make an older
 	// setting look newer (see SyncMirror)
@@ -356,7 +407,8 @@ func (s *Service) PutSetting(ctx context.Context, mode string, retentionDays int
 	if floor := laterOf(before.UpdatedAt, s.mirrorTime(ctx)); !at.After(floor) {
 		at = floor.Add(time.Millisecond)
 	}
-	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: at, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore}
+	st := Setting{Mode: m, RetentionDays: retentionDays, UpdatedAt: at, UpdatedBy: by, EndUnrecordedBefore: before.EndUnrecordedBefore,
+		DesktopMode: desktop}
 	switch {
 	case change.Shortened:
 		st.PreviousRetentionDays, st.RetentionChangedAt = kept, now
@@ -602,6 +654,9 @@ func (s *Service) Verify(ctx context.Context, id string) (Recording, error) {
 	if err != nil {
 		return Recording{}, err
 	}
+	if rec.IsDesktop() {
+		return s.verifyDesktop(ctx, tid, rec)
+	}
 	if rec.Seal == nil {
 		rec.Integrity = IntegrityUnsealed
 		return rec, nil
@@ -642,8 +697,18 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Recording, int, error) 
 	return s.store.List(ctx, f)
 }
 
-// Delete deletes a recording that has ended.
-func (s *Service) Delete(ctx context.Context, id string) error { return s.store.Delete(ctx, id) }
+// Delete deletes a recording that has ended. Of a desktop recording, the blobs go first; ErrDeleting says that the
+// recording is gone from the list, but its blobs couldn't all be deleted now.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	rec, err := s.store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.IsDesktop() {
+		return s.deleteDesktop(ctx, id)
+	}
+	return s.store.Delete(ctx, id)
+}
 
 // Used returns the stored bytes of the organization's recordings.
 func (s *Service) Used(ctx context.Context) (int64, error) { return s.store.Used(ctx) }
@@ -686,6 +751,9 @@ func (s *Service) Events(ctx context.Context, id string, from int) (Page, error)
 	rec, err := s.store.Get(ctx, id)
 	if err != nil {
 		return Page{}, err
+	}
+	if rec.IsDesktop() {
+		return Page{}, ErrDesktopRecording
 	}
 	if from < 0 {
 		from = 0
@@ -768,6 +836,9 @@ func (s *Service) Sweep(ctx context.Context) (deleted int, err error) {
 			s.o.Expired(tctx, n)
 		}
 		deleted += n
+		if err := s.finishDeletions(tctx); err != nil {
+			errs = append(errs, fmt.Errorf("%s: deleting desktop recordings: %w", tid, err))
+		}
 	}
 	return deleted, errors.Join(errs...)
 }
@@ -783,6 +854,8 @@ func (s *Service) Run(ctx context.Context) {
 	defer ticker.Stop()
 	retries := time.NewTicker(retry)
 	defer retries.Stop()
+	desktops := time.NewTicker(DesktopSweepEvery)
+	defer desktops.Stop()
 	sweep := true
 	for {
 		if p := s.Problem(); p != nil {
@@ -804,9 +877,25 @@ func (s *Service) Run(ctx context.Context) {
 			sweep = true
 		case <-retries.C:
 			sweep = false
+		case <-desktops.C:
+			sweep = false
+			s.sweepDesktopsAndLog(ctx)
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+func (s *Service) sweepDesktopsAndLog(ctx context.Context) {
+	res, err := s.SweepDesktops(ctx)
+	if err != nil && ctx.Err() == nil {
+		s.log.Errorf("sweeping the store of desktop recordings: %v", err)
+	}
+	for tid, missing := range res.Missing {
+		s.log.Errorf("%s: %d desktop recordings have parts missing from their store", tid, len(missing))
+	}
+	if n := res.OrphansDeleted + res.UncountedDeleted + res.LeftoversRemoved; n > 0 {
+		s.log.Infof("deleted %d parts of desktop recordings that no recording counts", n)
 	}
 }
 

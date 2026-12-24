@@ -20,6 +20,8 @@ import (
 type ModeCopy struct {
 	Mode      Mode
 	ChangedAt time.Time
+	// DesktopMode is the mode of desktops; "" is off (a copy written before desktops were recorded).
+	DesktopMode Mode
 }
 
 // ModeMirror keeps a copy of each organization's mode outside the store. When the store can't be read (a damaged
@@ -48,8 +50,9 @@ func NewFileMirror(path string, absentIsOff bool) *FileMirror {
 }
 
 type mirrorEntry struct {
-	Mode      string     `json:"mode"`
-	ChangedAt *time.Time `json:"changed_at,omitempty"`
+	Mode        string     `json:"mode"`
+	ChangedAt   *time.Time `json:"changed_at,omitempty"`
+	DesktopMode string     `json:"desktop_mode,omitempty"`
 }
 
 type mirrorFile struct {
@@ -79,6 +82,11 @@ func (m *FileMirror) Modes() (map[tenant.ID]ModeCopy, error) {
 			return nil, fmt.Errorf("%s: %w", m.path, err)
 		}
 		c := ModeCopy{Mode: mode}
+		if e.DesktopMode != "" {
+			if c.DesktopMode, err = ParseMode(e.DesktopMode); err != nil {
+				return nil, fmt.Errorf("%s: %w", m.path, err)
+			}
+		}
 		if e.ChangedAt != nil {
 			c.ChangedAt = *e.ChangedAt
 		}
@@ -94,6 +102,9 @@ func (m *FileMirror) SetModes(modes map[tenant.ID]ModeCopy) error {
 		Updated: time.Now().UTC(), Modes: map[tenant.ID]mirrorEntry{}}
 	for id, c := range modes {
 		e := mirrorEntry{Mode: string(c.Mode)}
+		if c.DesktopMode != "" && c.DesktopMode != Off {
+			e.DesktopMode = string(c.DesktopMode)
+		}
 		if !c.ChangedAt.IsZero() {
 			at := c.ChangedAt.UTC()
 			e.ChangedAt = &at
@@ -166,3 +177,14 @@ func (u UnavailableStore) Expire(context.Context, time.Time) (int, error)       
 func (u UnavailableStore) Interrupt(context.Context, time.Duration) (int, error) { return 0, u.err }
 func (u UnavailableStore) Reconcile(context.Context) (int64, int64, error)       { return 0, 0, u.err }
 func (u UnavailableStore) Tenants(context.Context) ([]tenant.ID, error)          { return nil, u.err }
+func (u UnavailableStore) DesktopRows(context.Context) ([]DesktopRow, error)     { return nil, u.err }
+func (u UnavailableStore) CountBlob(context.Context, string, Part, Limits) error { return u.err }
+func (u UnavailableStore) UncountBlob(context.Context, string, int, int64) error { return u.err }
+func (u UnavailableStore) StartDelete(context.Context, string) error             { return u.err }
+func (u UnavailableStore) DeleteRow(context.Context, string) error               { return u.err }
+func (u UnavailableStore) MarkMissing(context.Context, string, int) error        { return u.err }
+func (u UnavailableStore) Parts(context.Context, string) ([]Part, error)         { return nil, u.err }
+func (u UnavailableStore) FinishDesktop(context.Context, string, string, string, time.Time, int64, []byte) error {
+	return u.err
+}
+func (u UnavailableStore) DesktopUsed(context.Context) (int64, error) { return 0, u.err }

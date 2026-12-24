@@ -133,6 +133,39 @@ func ResumeDecoder(r io.Reader, version int) (*Decoder, error) {
 	return &Decoder{r: bufio.NewReader(r)}, nil
 }
 
+// ContinueDecoder reads a part of a recording of a version that comes after a screen of width×height (0×0: none
+// yet), so that it may start with tiles.
+func ContinueDecoder(r io.Reader, version, width, height int) (*Decoder, error) {
+	d, err := ResumeDecoder(r, version)
+	if err != nil {
+		return nil, err
+	}
+	if width > 0 && height > 0 {
+		d.w, d.h, d.started = width, height, true
+	}
+	return d, nil
+}
+
+// Screen is the size of the screen after the events read so far, 0×0 before the first screen event.
+func (d *Decoder) Screen() (width, height int) { return d.w, d.h }
+
+// Head returns the kind and time of the first event in b, which holds whole events (a frame Write got).
+func Head(b []byte) (Kind, time.Duration, bool) {
+	if len(b) < 2 {
+		return 0, 0, false
+	}
+	ms, n := binary.Uvarint(b[1:])
+	if n <= 0 || ms > 1<<40 {
+		return 0, 0, false
+	}
+	return Kind(b[0]), time.Duration(ms) * time.Millisecond, true //nolint:gosec // G115: bounded above
+}
+
+// IsHeader is true if b is the header of a recording, as Write gets it first.
+func IsHeader(b []byte) bool {
+	return len(b) == len(magic)+1 && string(b[:len(magic)]) == magic
+}
+
 // Next returns the next event, or io.EOF after the last.
 func (d *Decoder) Next() (Event, error) {
 	kind, err := d.r.ReadByte()

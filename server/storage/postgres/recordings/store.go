@@ -41,7 +41,7 @@ func (s *Store) Setting(ctx context.Context) (st rec.Setting, found bool, err er
 			EndUnrecordedBefore sql.NullTime `db:"end_unrecorded_before"`
 		}
 		err := tx.GetContext(ctx, &row, `SELECT mode, retention_days, updated_at, updated_by, previous_retention_days,
-			retention_changed_at, end_unrecorded_before FROM recording_settings WHERE tenant_id = $1`, string(tid))
+			retention_changed_at, end_unrecorded_before, desktop_mode FROM recording_settings WHERE tenant_id = $1`, string(tid))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -68,13 +68,15 @@ func (s *Store) PutSetting(ctx context.Context, st rec.Setting) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		orNull := func(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
 		_, err := tx.ExecContext(ctx, `INSERT INTO recording_settings (tenant_id, mode, retention_days, updated_at, updated_by,
-			previous_retention_days, retention_changed_at, end_unrecorded_before) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			previous_retention_days, retention_changed_at, end_unrecorded_before, desktop_mode)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (tenant_id) DO UPDATE
 			SET mode = excluded.mode, retention_days = excluded.retention_days, updated_at = excluded.updated_at,
 			updated_by = excluded.updated_by, previous_retention_days = excluded.previous_retention_days,
-			retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before`,
+			retention_changed_at = excluded.retention_changed_at, end_unrecorded_before = excluded.end_unrecorded_before,
+			desktop_mode = excluded.desktop_mode`,
 			string(tid), string(st.Mode), st.RetentionDays, st.UpdatedAt, st.UpdatedBy, st.PreviousRetentionDays,
-			orNull(st.RetentionChangedAt), orNull(st.EndUnrecordedBefore))
+			orNull(st.RetentionChangedAt), orNull(st.EndUnrecordedBefore), string(st.Desktop()))
 		return err
 	})
 }
@@ -83,12 +85,15 @@ const columns = `id, session_id, client_id, client_name, username, login, kind, 
 	ended_at, seen_at, state, end_reason, required, output_bytes, stored_bytes, chunks, duration_ms, data_key, seal,
 	access_request_id`
 
+// selected is columns with those of desktops.
+const selected = columns + `, blobs, desktop_bytes, picture_every_ms, deleting_at, missing_blobs, desktop_seal`
+
 func (s *Store) Create(ctx context.Context, r rec.Recording) error {
 	return s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+columns+`)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, now(), $14, $15, $16, 0, 0, 0, 0, $17, NULL, $18)`,
+		_, err := tx.ExecContext(ctx, `INSERT INTO session_recordings (tenant_id, `+columns+`, picture_every_ms)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, now(), $14, $15, $16, 0, 0, 0, 0, $17, NULL, $18, $19)`,
 			string(tid), r.ID, r.SessionID, r.ClientID, r.ClientName, r.Username, r.Login, r.Kind, r.Host, r.Port, r.Cols,
-			r.Rows, r.StartedAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID)
+			r.Rows, r.StartedAt, rec.StateRecording, r.EndReason, r.Required, r.DataKey, r.AccessRequestID, r.PictureEveryMs)
 		return err
 	})
 }
@@ -165,7 +170,8 @@ func (s *Store) Finish(ctx context.Context, id, state, reason string, endedAt ti
 
 func (s *Store) Get(ctx context.Context, id string) (r rec.Recording, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		err := tx.GetContext(ctx, &r, "SELECT "+columns+" FROM session_recordings WHERE tenant_id = $1 AND id = $2", string(tid), id)
+		err := tx.GetContext(ctx, &r, "SELECT "+selected+` FROM session_recordings WHERE tenant_id = $1 AND id = $2
+			AND deleting_at IS NULL`, string(tid), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return rec.ErrNotFound
 		}
@@ -180,16 +186,23 @@ func normalize(r rec.Recording) rec.Recording {
 		t := r.EndedAt.UTC()
 		r.EndedAt = &t
 	}
+	if r.DeletingAt != nil {
+		t := r.DeletingAt.UTC()
+		r.DeletingAt = &t
+	}
 	return r
 }
 
 func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, count int, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		where := []string{"tenant_id = $1"}
+		where := []string{"tenant_id = $1", "deleting_at IS NULL"}
 		args := []any{string(tid)}
 		add := func(cond string, v any) {
 			args = append(args, v)
 			where = append(where, fmt.Sprintf(cond, len(args)))
+		}
+		if f.Kinds != nil {
+			add("kind = ANY($%d)", f.Kinds)
 		}
 		if f.ClientIDs != nil {
 			add("client_id = ANY($%d)", f.ClientIDs)
@@ -215,7 +228,7 @@ func (s *Store) List(ctx context.Context, f rec.Filter) (list []rec.Recording, c
 		}
 		n := len(args)
 		list = []rec.Recording{}
-		if err := tx.SelectContext(ctx, &list, "SELECT "+columns+" FROM session_recordings WHERE "+cond+
+		if err := tx.SelectContext(ctx, &list, "SELECT "+selected+" FROM session_recordings WHERE "+cond+
 			fmt.Sprintf(" ORDER BY started_at DESC, id LIMIT $%d OFFSET $%d", n+1, n+2), append(args, f.Limit, f.Offset)...); err != nil {
 			return err
 		}
@@ -299,12 +312,24 @@ func (s *Store) Used(ctx context.Context) (used int64, err error) {
 
 func (s *Store) Expire(ctx context.Context, before time.Time) (n int, err error) {
 	err = s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
-		var stored []int64
-		if err := tx.SelectContext(ctx, &stored, `DELETE FROM session_recordings WHERE tenant_id = $1 AND state <> 'recording'
-			AND ended_at IS NOT NULL AND ended_at < $2 RETURNING stored_bytes`, string(tid), before); err != nil {
+		// desktops: marked, their blobs go first (recordings.DesktopBlobs)
+		res, err := tx.ExecContext(ctx, `UPDATE session_recordings SET deleting_at = now() WHERE tenant_id = $1
+			AND kind = $3 AND state <> 'recording' AND ended_at IS NOT NULL AND ended_at < $2 AND deleting_at IS NULL`,
+			string(tid), before, rec.KindDesktop)
+		if err != nil {
 			return err
 		}
-		n = len(stored)
+		marked, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		var stored []int64
+		if err := tx.SelectContext(ctx, &stored, `DELETE FROM session_recordings WHERE tenant_id = $1 AND state <> 'recording'
+			AND kind <> $3 AND ended_at IS NOT NULL AND ended_at < $2 RETURNING stored_bytes`, string(tid), before,
+			rec.KindDesktop); err != nil {
+			return err
+		}
+		n = len(stored) + int(marked)
 		return uncount(ctx, tx, tid, stored)
 	})
 	return n, err
@@ -337,13 +362,15 @@ func (s *Store) Reconcile(ctx context.Context) (before, after int64, err error) 
 		if err := tx.GetContext(ctx, &before, "SELECT stored_bytes FROM recording_usage WHERE tenant_id = $1 FOR UPDATE", string(tid)); err != nil {
 			return err
 		}
+		var desktops int64
 		if err := tx.GetContext(ctx, &after, "SELECT coalesce(sum(stored_bytes), 0) FROM session_recordings WHERE tenant_id = $1", string(tid)); err != nil {
 			return err
 		}
-		if before == after {
-			return nil
+		if err := tx.GetContext(ctx, &desktops, "SELECT coalesce(sum(desktop_bytes), 0) FROM session_recordings WHERE tenant_id = $1", string(tid)); err != nil {
+			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE recording_usage SET stored_bytes = $2 WHERE tenant_id = $1", string(tid), after)
+		_, err := tx.ExecContext(ctx, `UPDATE recording_usage SET stored_bytes = $2, desktop_bytes = $3
+			WHERE tenant_id = $1 AND (stored_bytes <> $2 OR desktop_bytes <> $3)`, string(tid), after, desktops)
 		return err
 	})
 	return before, after, err

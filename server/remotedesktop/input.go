@@ -34,6 +34,9 @@ func FitSize(width, height int) (int, int) {
 type inputFilter struct {
 	clipboards map[string]bool // open streams to guacd
 	out        []byte
+	// the pointer's place by the last mouse instruction, and whether one came since Pointer was asked
+	x, y  int
+	moved bool
 }
 
 // maxClipboards is how many pastes may be under way.
@@ -62,7 +65,13 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 	args := i[1:]
 	switch i[0] {
 	case "mouse":
-		return len(args) >= 3 && numbers(args), true
+		if len(args) < 3 || !numbers(args) {
+			return false, true
+		}
+		f.x, _ = strconv.Atoi(args[0])
+		f.y, _ = strconv.Atoi(args[1])
+		f.moved = true
+		return true, true
 	case "key":
 		return len(args) >= 2 && numbers(args), true
 	case "size":

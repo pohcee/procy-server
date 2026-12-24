@@ -1,6 +1,7 @@
 package recordings
 
 import (
+	"bytes"
 	"context"
 	"encoding/base32"
 	"errors"
@@ -43,10 +44,11 @@ type DesktopRows interface {
 	Tenants(ctx context.Context) ([]tenant.ID, error)
 	// DesktopRows returns all desktop recordings of the organization.
 	DesktopRows(ctx context.Context) ([]DesktopRow, error)
-	// CountBlob counts blob seq, which must be the next one (seq == Blobs), of size bytes in a recording that is being
-	// recorded, in its totals and the organization's usage. It returns ErrEnded (also for a recording that is being
-	// deleted or gone), ErrSessionFull or ErrOrganizationFull, and counts nothing then.
-	CountBlob(ctx context.Context, id string, seq int, size int64, limits Limits) error
+	// CountBlob counts blob p.Seq, which must be the next one (p.Seq == Blobs), of p.StoredBytes in a recording that is
+	// being recorded, in its totals and the organization's usage, and keeps p in its list of parts. It returns ErrEnded
+	// (also for a recording that is being deleted or gone), ErrSessionFull or ErrOrganizationFull, and counts nothing
+	// then. The limits are checked in the same transaction as the count.
+	CountBlob(ctx context.Context, id string, p Part, limits Limits) error
 	// UncountBlob takes back the count of blob seq, the last one counted, when it couldn't be written.
 	UncountBlob(ctx context.Context, id string, seq int, size int64) error
 	// StartDelete marks an ended recording as being deleted. It returns ErrNotFound or ErrInProgress; a recording
@@ -227,10 +229,16 @@ func NewDesktopBlobs(rows DesktopRows, store blobstore.Store, now func() time.Ti
 // Write seals plain with the recording's key, counts it in the recording's row, and stores it as blob seq. It returns
 // the sealed blob (for BlobTag). After an error, the recording takes no more blobs of that number: end it.
 func (d *DesktopBlobs) Write(ctx context.Context, key []byte, id string, seq int, plain []byte, limits Limits) ([]byte, error) {
+	return d.WritePart(ctx, key, id, Part{Seq: seq}, plain, limits)
+}
+
+// WritePart is Write of a part described by p (its Seq, times and screen); its sizes and tag are set here.
+func (d *DesktopBlobs) WritePart(ctx context.Context, key []byte, id string, p Part, plain []byte, limits Limits) ([]byte, error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
+	seq := p.Seq
 	name, err := desktopBlobName(tid, id, seq)
 	if err != nil {
 		return nil, err
@@ -240,7 +248,8 @@ func (d *DesktopBlobs) Write(ctx context.Context, key []byte, id string, seq int
 		return nil, err
 	}
 	size := int64(len(sealed)) + BlobOverhead
-	if err := d.rows.CountBlob(ctx, id, seq, size, limits); err != nil {
+	p.PlainBytes, p.StoredBytes, p.Tag = len(plain), size, BlobTag(sealed)
+	if err := d.rows.CountBlob(ctx, id, p, limits); err != nil {
 		return nil, err
 	}
 	if err := d.store.Put(ctx, name, sealed); err != nil {
@@ -259,6 +268,12 @@ func (d *DesktopBlobs) Write(ctx context.Context, key []byte, id string, seq int
 // Read returns the picture data of blob seq: ErrBlobMissing if it is gone, ErrBlobChanged if it doesn't open with
 // the recording's key at its place.
 func (d *DesktopBlobs) Read(ctx context.Context, key []byte, id string, seq int) ([]byte, error) {
+	return d.ReadTagged(ctx, key, id, seq, nil)
+}
+
+// ReadTagged is Read of a blob whose tag must be tag (nil: any): a blob that opens but isn't the one that was counted
+// is ErrBlobChanged too.
+func (d *DesktopBlobs) ReadTagged(ctx context.Context, key []byte, id string, seq int, tag []byte) ([]byte, error) {
 	tid, err := tenant.FromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -274,7 +289,36 @@ func (d *DesktopBlobs) Read(ctx context.Context, key []byte, id string, seq int)
 	if err != nil {
 		return nil, err
 	}
+	if tag != nil && !bytes.Equal(BlobTag(sealed), tag) {
+		return nil, ErrBlobChanged
+	}
 	return openBlob(key, tid, id, seq, sealed)
+}
+
+// FinishDeletions finishes the deletions of the organization of ctx that were started (StartDelete, or a retention
+// that marked them), and returns how many it finished.
+func (d *DesktopBlobs) FinishDeletions(ctx context.Context) (int, error) {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := d.rows.DesktopRows(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, r := range rows {
+		if !r.Deleting {
+			continue
+		}
+		if err := d.finishDelete(ctx, tid, r.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }
 
 // Delete deletes an ended recording: it marks the row, deletes the blobs, then the row. It returns ErrNotFound or

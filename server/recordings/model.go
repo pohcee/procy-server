@@ -11,6 +11,7 @@ package recordings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -68,6 +69,16 @@ type Setting struct {
 	RetentionChangedAt    time.Time `json:"-" db:"retention_changed_at"`
 	// EndUnrecordedBefore: terminals that aren't recorded and started before then are ended. Zero: none.
 	EndUnrecordedBefore time.Time `json:"-" db:"end_unrecorded_before"`
+	// DesktopMode is the recording of remote desktops, apart from terminals; "" is Off.
+	DesktopMode Mode `json:"-" db:"desktop_mode"`
+}
+
+// Desktop returns the mode of desktops, Off if none was chosen.
+func (s Setting) Desktop() Mode {
+	if s.DesktopMode == "" {
+		return Off
+	}
+	return s.DesktopMode
 }
 
 // ShorteningGrace is how long a shortened retention deletes nothing that the retention before kept.
@@ -113,6 +124,44 @@ type Recording struct {
 	Seal []byte `json:"-" db:"seal"`
 	// Integrity is set by Service.Get: IntegrityVerified, IntegrityChanged or IntegrityUnsealed.
 	Integrity string `json:"integrity,omitempty" db:"-"`
+
+	// Of a desktop recording (Kind KindDesktop), whose Cols and Rows are the screen's width and height at the start, and
+	// whose Chunks, StoredBytes and Seal stay zero (see desktop.go).
+	Blobs          int        `json:"-" db:"blobs"`
+	DesktopBytes   int64      `json:"-" db:"desktop_bytes"`
+	PictureEveryMs int        `json:"-" db:"picture_every_ms"`
+	DeletingAt     *time.Time `json:"-" db:"deleting_at"`
+	MissingBlobs   int        `json:"-" db:"missing_blobs"`
+	DesktopSeal    []byte     `json:"-" db:"desktop_seal"`
+}
+
+// KindDesktop is the Kind of a desktop recording.
+const KindDesktop = "desktop"
+
+// IsDesktop is true for a desktop recording.
+func (r Recording) IsDesktop() bool { return r.Kind == KindDesktop }
+
+// MarshalJSON writes a desktop recording with its own fields (see the API's Recording).
+func (r Recording) MarshalJSON() ([]byte, error) {
+	type plain Recording
+	if !r.IsDesktop() {
+		return json.Marshal(plain(r))
+	}
+	p := plain(r)
+	width, height := p.Cols, p.Rows
+	p.Cols, p.Rows, p.Chunks, p.StoredBytes = 0, 0, 0, r.DesktopBytes
+	rate := 0.0
+	if r.PictureEveryMs > 0 {
+		rate = 1000 / float64(r.PictureEveryMs)
+	}
+	return json.Marshal(struct {
+		plain
+		Width        int     `json:"width"`
+		Height       int     `json:"height"`
+		Rate         float64 `json:"pictures_per_second"`
+		Parts        int     `json:"parts"`
+		MissingParts int     `json:"missing_parts"`
+	}{p, width, height, rate, r.Blobs, r.MissingBlobs})
 }
 
 // Integrity of a recording (Recording.Integrity).
@@ -164,6 +213,8 @@ type Filter struct {
 	Username  string
 	// AccessRequestID selects the recordings made under one approval.
 	AccessRequestID string
+	// Kinds selects recordings of these kinds; nil: all.
+	Kinds []string
 	Since           time.Time
 	Until           time.Time
 	Limit           int
@@ -204,9 +255,9 @@ type Store interface {
 	Touch(ctx context.Context, id string) error
 	// Finish ends a recording that is being recorded or interrupted, with its seal.
 	Finish(ctx context.Context, id, state, reason string, endedAt time.Time, durationMs int64, seal []byte) error
-	// Get returns ErrNotFound for a recording that doesn't exist in the tenant.
+	// Get returns ErrNotFound for a recording that doesn't exist in the tenant, or is being deleted.
 	Get(ctx context.Context, id string) (Recording, error)
-	// List returns recordings newest first, and how many fit the filter.
+	// List returns recordings newest first, and how many fit the filter; none that are being deleted.
 	List(ctx context.Context, f Filter) ([]Recording, int, error)
 	// Chunks returns the chunks from seq from on, in order, at most limit of them.
 	Chunks(ctx context.Context, id string, from, limit int) ([]Chunk, error)
@@ -216,16 +267,19 @@ type Store interface {
 	Times(ctx context.Context, id string) ([]ChunkTime, error)
 	// Delete deletes a recording that has ended, with its chunks. It returns ErrNotFound or ErrInProgress.
 	Delete(ctx context.Context, id string) error
-	// Used is the stored bytes of all recordings of the organization (with ChunkOverhead per chunk).
+	// Used is the stored bytes of all terminal recordings of the organization (with ChunkOverhead per chunk).
 	Used(ctx context.Context) (int64, error)
-	// Expire deletes the recordings that ended before then, and returns how many.
+	// Expire deletes the terminal recordings that ended before then, marks such desktop recordings as being deleted
+	// (their blobs go first, see DesktopBlobs), and returns how many of both.
 	Expire(ctx context.Context, before time.Time) (int, error)
 	// Interrupt marks the recordings being recorded whose seen_at is more than staleAfter ago by the database's clock
 	// as interrupted, ended at their seen_at.
 	Interrupt(ctx context.Context, staleAfter time.Duration) (int, error)
-	// Reconcile sets the organization's usage to the sum of its recordings' stored bytes, and returns both: they
-	// differ only if something went wrong.
+	// Reconcile sets the organization's usage to the sum of its recordings' stored bytes, and returns both for
+	// terminals: they differ only if something went wrong. It does the same for desktops.
 	Reconcile(ctx context.Context) (before, after int64, err error)
 	// Tenants returns the organizations that may have recordings or settings.
 	Tenants(ctx context.Context) ([]tenant.ID, error)
+
+	DesktopStore
 }

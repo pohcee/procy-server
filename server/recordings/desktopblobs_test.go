@@ -208,7 +208,8 @@ func (f *fakeRows) DesktopRows(ctx context.Context) ([]DesktopRow, error) {
 	return out, nil
 }
 
-func (f *fakeRows) CountBlob(ctx context.Context, id string, seq int, size int64, limits Limits) error {
+func (f *fakeRows) CountBlob(ctx context.Context, id string, p Part, limits Limits) error {
+	seq, size := p.Seq, p.StoredBytes
 	return f.crash.change(func() error {
 		f.mu.Lock()
 		defer f.mu.Unlock()

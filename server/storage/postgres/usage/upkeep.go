@@ -81,12 +81,12 @@ func upkeepTenant(ctx context.Context, db *sqlx.DB, tid tenant.ID, r Retention) 
 				FROM (SELECT count(*) AS n FROM measurements WHERE tenant_id = $1) c
 				WHERE n > 0 AND NOT EXISTS (SELECT 1 FROM usage_hourly WHERE tenant_id = $1
 					AND hour = date_trunc('day', now(), 'UTC') AND metric = 'monitoring_rows')`, nil},
-			// the recordings stored, by kind: the day's highest value (it is taken again at every upkeep), kept also
+			// the recordings stored, by kind (a desktop's in desktop_bytes, migration 2420): the day's highest value (it is taken again at every upkeep), kept also
 			// when they were deleted later that day; a day without a row counts as nothing stored
 			{`INSERT INTO usage_hourly AS u (tenant_id, hour, metric, value)
 				SELECT $1, date_trunc('day', now(), 'UTC'), m.metric, coalesce(r.n, 0)
 				FROM (VALUES ('recording_terminal_bytes', false), ('recording_desktop_bytes', true)) AS m (metric, desktop)
-				LEFT JOIN (SELECT kind = '` + metering.RecordingKindDesktop + `' AS desktop, sum(stored_bytes) AS n
+				LEFT JOIN (SELECT kind = '` + metering.RecordingKindDesktop + `' AS desktop, sum(stored_bytes + desktop_bytes) AS n
 					FROM session_recordings WHERE tenant_id = $1 GROUP BY 1) r USING (desktop)
 				WHERE coalesce(r.n, 0) > 0
 				ON CONFLICT (tenant_id, hour, metric) DO UPDATE SET value = greatest(u.value, EXCLUDED.value)`, nil},

@@ -363,6 +363,13 @@ func (d *Desktop) Filter(message []byte) (out []byte, human bool, err error) {
 	return d.in.filter(message)
 }
 
+// Pointer returns where the person's last mouse instruction put the pointer, and false if none came since it was asked
+// last. Call it after Filter, from the same goroutine: guacd doesn't send this place back, so a recording learns it here.
+func (d *Desktop) Pointer() (x, y int, moved bool) {
+	moved, d.in.moved = d.in.moved, false
+	return d.in.x, d.in.y, moved
+}
+
 // Write sends filtered instructions.
 func (d *Desktop) Write(p []byte) (int, error) {
 	if err := d.write(p); err != nil {
