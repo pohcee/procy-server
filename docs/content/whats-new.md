@@ -10,6 +10,28 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### See who can reach a device, and give access in two clicks
+
+Each device's Overview tab has an **Access** card: who can reach the device and why (administrators, user groups
+through a device group, or the device's own list), with **Give access** to add a user group to the device's own list.
+The **Device groups** card says why the device is in each group, and lets administrators add it to or remove it from
+groups of chosen devices. People who aren't administrators see how they reach it. See
+[Who can reach a device](/docs/devices/who-can-reach-a-device/).
+
+### Device groups and user groups, edited where you'd look for them
+
+Client groups are now called **Device groups** on the website (the API keeps "client groups"). A group's editor
+chooses devices one by one, by tag, or by rules, including the new label rule, and previews the devices that match
+before you save. The user group page shows and changes its members, its permissions and the device groups it may reach.
+Deleting a user group removes it from every device group and device. **Client access** is now **Device credentials**.
+See [Device groups](/docs/devices/client-groups/).
+
+### Tags and labels are kept by Procy
+
+You can change a device's tags and labels while it is offline. A device's attributes file now only gives its tags and
+labels when it first connects; after that, Procy keeps them, and changing the file on the device no longer changes
+them. Your devices need no update. See [Tags and labels](/docs/devices/attributes/).
+
 ### procy ssh signs in with your SSH keys in Procy
 
 `procy ssh`, `procy scp` and `procy rsync` can sign in with an SSH key you keep in Procy, so a computer needs no copy of
