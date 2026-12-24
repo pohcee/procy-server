@@ -94,6 +94,7 @@ GET /api/v1/me/ssh-keys
 POST /api/v1/me/ssh-keys [me-ssh-key-write]
 PUT /api/v1/me/ssh-keys/{ssh_key_id}
 DELETE /api/v1/me/ssh-keys/{ssh_key_id}
+POST /api/v1/me/ssh-keys/{ssh_key_id}/sign
 - /api/v1
 POST /api/v1/commands
 GET /api/v1/commands

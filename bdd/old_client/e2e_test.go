@@ -574,3 +574,50 @@ func TestReleasedClientWithPortsOff(t *testing.T) {
 		checkWithPortsOff(t)
 	})
 }
+
+// A released client against this tree's server, which keeps tags and labels (#107): the client's configured tags are
+// taken when the server first sees it; an edit on the website, also while it is offline and without an attributes
+// file to send them to, is kept over what it reports at the next connect, also after the server restarted.
+func TestReleasedClientKeepsServerTags(t *testing.T) {
+	old := oldDir(t)
+	newServer := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rportd"))
+	p := pair{helpers.StartPair(t, newServer, filepath.Join(old, "rport"))}
+	c := p.NewClient(filepath.Join(old, "rport"), "tagged-client")
+	c.Configure("") // the [client] section is written whole; tags go into it below
+	conf, err := os.ReadFile(c.Conf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(c.Conf, []byte(strings.Replace(string(conf), "[client]\n", //nolint:gosec // the test's own temporary file
+		"[client]\n  tags = [\"from-device\"]\n", 1)), 0o600))
+	c.Start()
+
+	type attributes struct {
+		Tags   []string          `json:"tags"`
+		Labels map[string]string `json:"labels"`
+	}
+	path := "/clients/" + c.ID + "/attributes"
+	var got attributes
+	require.Equal(t, http.StatusOK, p.Get(path, &got))
+	assert.Equal(t, []string{"from-device"}, got.Tags, "a new device's tags are what it reports")
+
+	// online, without an attributes file: saved, the device just doesn't take them
+	require.Equal(t, http.StatusOK, p.Do(http.MethodPut, path, strings.NewReader(`{"tags":["online-edit"],"labels":{}}`),
+		"application/json", nil))
+	c.WaitConnected() // the client keeps running
+
+	c.Stop()
+	p.WaitFor("the client to be offline", 60*time.Second, func() bool {
+		var cl struct {
+			ConnectionState string `json:"connection_state"`
+		}
+		return p.Get("/clients/"+c.ID+"?fields[clients]=connection_state", &cl) == http.StatusOK && cl.ConnectionState != "connected"
+	})
+	require.Equal(t, http.StatusOK, p.Do(http.MethodPut, path, strings.NewReader(`{"tags":["ci","linux"],"labels":{"site":"lab-1"}}`),
+		"application/json", nil), "edited while offline")
+
+	p.RestartServer()
+	c.Start()
+	got = attributes{}
+	require.Equal(t, http.StatusOK, p.Get(path, &got))
+	assert.Equal(t, attributes{Tags: []string{"ci", "linux"}, Labels: map[string]string{"site": "lab-1"}}, got,
+		"the server's tags win over what the device reports")
+}

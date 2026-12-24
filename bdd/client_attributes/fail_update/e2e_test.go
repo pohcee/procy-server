@@ -61,14 +61,19 @@ type Attributes struct {
 	Labels map[string]string `json:"labels"`
 }
 
-func (suite *FailUpdateAttributesTestSuite) TestClientAttributesIsReadOnly() {
+// The client has no attributes file to write them to: the server keeps the change anyway (it keeps tags and labels),
+// and the client just doesn't take it.
+func (suite *FailUpdateAttributesTestSuite) TestClientAttributesAreKeptByTheServer() {
 
 	requestURL := fmt.Sprintf(apiHost+"/api/v1/clients/%v/attributes", suite.clientID)
 
-	data, err := json.Marshal(Attributes{Tags: []string{}, Labels: map[string]string{}})
+	data, err := json.Marshal(Attributes{Tags: []string{"kept"}, Labels: map[string]string{"site": "lab-1"}})
 	suite.NoError(err)
 
-	helpers.CheckOperationHTTPStatus(&suite.Suite, requestURL, http.MethodPut, data, http.StatusConflict)
+	helpers.CheckOperationHTTPStatus(&suite.Suite, requestURL, http.MethodPut, data, http.StatusOK)
+
+	suite.ExpectAnswer(apiHost+"/api/v1/clients?fields[clients]=tags,labels",
+		[]TagsAndLabels{{Tags: []string{"kept"}, Labels: map[string]string{"site": "lab-1"}}})
 }
 
 func (suite *FailUpdateAttributesTestSuite) ExpectAnswer(requestURL string, expected []TagsAndLabels) bool {

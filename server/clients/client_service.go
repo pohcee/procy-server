@@ -480,7 +480,18 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, fmt.Errorf("client auth ID is already in use: %q", clientAuthID)
 	}
 
+	var stored *models.Attributes
+	if client == nil || repo.readsAttributesAtConnect() {
+		// a process that doesn't cache every stored client (a device process) may know this one only in the store,
+		// and one that sees no changes may have cached it before an administrator changed its tags
+		stored = repo.storedAttributes(ctx, clientID, clog)
+	}
+
 	client = clientdata.NewClientFromConnRequest(ctx, client, clientAuthID, clientID, req, clientHost, connectedHost, sshConn, clog)
+	if stored != nil {
+		// tags and labels are kept by the server: a device with a stored record keeps them
+		client.SetAttributes(*stored)
+	}
 
 	client.SetConnected()
 

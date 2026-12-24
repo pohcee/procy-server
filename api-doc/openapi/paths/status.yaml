@@ -150,6 +150,11 @@ get:
                         description: >-
                           Personal SSH keys (`/me/ssh-keys`) that the terminal signs in with. Reported only when true, so
                           here a missing field means not available.
+                      ssh_key_signing:
+                        type: boolean
+                        description: >-
+                          The keys that their owner uses with procy ssh (`cli`) sign an SSH client's sign-in
+                          (`POST /me/ssh-keys/{ssh_key_id}/sign`). Reported only when true.
                       session_files:
                         type: boolean
                         description: >-
@@ -200,6 +205,13 @@ get:
                           rules (`/client-groups/preview`) and their `label` rule, adding and removing one device of a
                           group (`/client-groups/{group_id}/clients`), and user groups' access, members and client
                           groups (`/user-groups/{name}/access`, `/members`, `/client-groups`). Present only when true.
+                      server_attributes:
+                        type: boolean
+                        description: >-
+                          The server keeps the tags and labels of devices: a device takes what it reports only when
+                          the server sees it first, and `GET`/`PUT /clients/{client_id}/attributes` work whether the
+                          device is online or not. Present only when true; an older server edits them on an online
+                          device only.
                       library:
                         type: boolean
                         description: The script and command library

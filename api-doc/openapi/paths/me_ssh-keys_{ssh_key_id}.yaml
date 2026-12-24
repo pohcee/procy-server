@@ -3,8 +3,8 @@ put:
     - Profile & Info
   summary: Change an SSH key
   description: |-
-    Changes its name and username, and makes it the default if `default` is true. To change the key or its passphrase,
-    delete it and add it again.
+    Changes its name and username, makes it the default if `default` is true, and turns Use with procy ssh on or off
+    with `cli`. To change the key or its passphrase, delete it and add it again.
 
     Needs a login session.
   operationId: MeSSHKeyPut
@@ -30,6 +30,9 @@ put:
               description: Empty removes it
             default:
               type: boolean
+            cli:
+              type: boolean
+              description: Use with procy ssh (`cli` of the key). Left as it is without it.
     required: true
   responses:
     '200':
