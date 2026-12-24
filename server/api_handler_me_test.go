@@ -64,7 +64,8 @@ func TestHandleMeStaticAuth(t *testing.T) {
 				"tunnels_restricted":null,
 				"commands_restricted":null
             },
-			"group_permissions_enabled": false
+			"group_permissions_enabled": false,
+			"has_password": false
 		}
 	}`
 	assert.JSONEq(t, expectedJSON, w.Body.String())
@@ -150,7 +151,8 @@ func TestHandleMeDBAuth(t *testing.T) {
 				"tunnels_restricted":null,
 				"commands_restricted":null
             },
-			"group_permissions_enabled": true
+			"group_permissions_enabled": true,
+			"has_password": true
 		}
 	}`
 	assert.JSONEq(t, expectedJSON, w.Body.String())

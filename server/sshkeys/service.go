@@ -587,11 +587,18 @@ const (
 	PassphraseForOldSession = "old_session"
 )
 
-// PassphraseReason returns why a session of u can't add a key without a passphrase now, "" if it can.
+// PassphraseReason returns why a session of u can't add a key without a passphrase now, "" if it can. It only reads:
+// a password that nothing is known of is foreign (choiceOf).
 func (s *Service) PassphraseReason(ctx context.Context, u *users.User, session Session) (string, error) {
-	c, err := s.choiceOf(ctx, u)
+	c, k, err := s.find(ctx, u)
 	if err != nil {
 		return "", err
+	}
+	if k == knownNot {
+		if u.Password != "" {
+			return PassphraseForPassword, nil
+		}
+		c = choice{} // one without a password signs in as nobody else could
 	}
 	switch err := c.mayAdd(session); {
 	case errors.Is(err, ErrPassphraseNeeded):
