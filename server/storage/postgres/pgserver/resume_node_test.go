@@ -30,6 +30,15 @@ type resumeWS struct {
 	ws *websocket.Conn
 	r  io.Reader
 	mu sync.Mutex
+
+	seenMu sync.Mutex
+	seen   []string // control frames: type, code and message
+}
+
+func (c *resumeWS) controls() []string {
+	c.seenMu.Lock()
+	defer c.seenMu.Unlock()
+	return append([]string(nil), c.seen...)
 }
 
 func (c *resumeWS) Read(p []byte) (int, error) {
@@ -49,10 +58,13 @@ func (c *resumeWS) Read(p []byte) (int, error) {
 			c.r = r
 			continue
 		}
-		var m struct{ Type, Code string }
+		var m struct{ Type, Code, Message string }
 		if json.NewDecoder(r).Decode(&m) != nil {
 			continue
 		}
+		c.seenMu.Lock()
+		c.seen = append(c.seen, strings.TrimSpace(m.Type+" "+m.Code+" "+m.Message))
+		c.seenMu.Unlock()
 		if m.Type == "eof" {
 			return 0, io.EOF
 		}

@@ -28,6 +28,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
@@ -446,7 +447,8 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 		clog.Debugf("Failed to upgrade (%s)", err)
 		return nil, nil, nil, nil, err
 	}
-	conn := chshare.NewWebSocketConn(wsConn)
+	// reads are timed: a resumable connection over it watches that something arrives (clienttunnel.keepAlive)
+	conn, clock := clienttunnel.TimeReads(chshare.NewWebSocketConn(wsConn))
 	// perform SSH handshake on net.Conn
 	clog.Debugf("SSH Handshaking...")
 	// a client that stops answering here would keep one of the few places for handshakes
@@ -465,6 +467,13 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 		return nil, nil, nil, nil, err
 	}
 	clog.Debugf("SSH Handshake finished after %s", time.Since(ts))
+	forget := clienttunnel.Register(sshConn, clock, func(idle time.Duration) {
+		clog.Infof("nothing came from the client for %s while a resumable connection ran: its connection is lost", idle.Round(time.Second))
+	})
+	go func() {
+		_ = sshConn.Wait()
+		forget()
+	}()
 
 	return sshConn, chans, reqs, clog, err
 }

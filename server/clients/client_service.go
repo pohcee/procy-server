@@ -413,6 +413,9 @@ func (s *ClientServiceProvider) StartClient(
 	// the client's own remotes; tunnels kept from its previous session are appended after them
 	ownRemotes := len(req.Remotes)
 
+	// a connection of the same client session this one replaces: the client left it (it may not have ended yet)
+	var replaced ssh.Conn
+
 	// if found existing client
 	if client != nil {
 		clog.Debugf("found existing client %s", clientID)
@@ -426,6 +429,9 @@ func (s *ClientServiceProvider) StartClient(
 		if client.IsConnected() && !sessionReUsed {
 			clog.Debugf("client is already connected:  %s", clientID)
 			return nil, fmt.Errorf("client is already connected: %s [%s]", client.GetName(), clientID)
+		}
+		if client.IsConnected() {
+			replaced = client.GetConnection()
 		}
 
 		oldTunnels := getTunnelsToReestablish(getRemotes(client.GetTunnels()), s.remotesPortsAllow(ctx, req.Remotes))
@@ -488,6 +494,12 @@ func (s *ClientServiceProvider) StartClient(
 	}
 	if len(skip.retry) > 0 {
 		go s.retryGuarded(client, skip.retry, clog)
+	}
+
+	if replaced != nil && replaced != sshConn {
+		// its streams end as lost now (resumable ones pause), not when its silence is noticed
+		clog.Infof("client %s connected again: closing its previous connection", clientID)
+		go func() { _ = replaced.Close() }()
 	}
 
 	// TODO: (rs): should we keep this?

@@ -115,6 +115,7 @@ type StreamOptions struct {
 	noFirstAnswer bool                  // return at once, without waiting to learn whether the target was reached
 	outcome       func() (string, bool) // the device's result: a failure's code, and whether it failed
 	reason        func(deviceEOF bool) string
+	onEnd         func() // called once when the stream ended; nil: nothing
 	// reason is the record's reason of a session that didn't fail, by whether the device ended its channel; nil: ""
 }
 
@@ -134,6 +135,7 @@ type stream struct {
 	cancel    context.CancelFunc // of the limits' waits
 
 	stopWatch func() bool // releases the hook on the caller's context
+	onEnd     func()      // nil: nothing
 
 	reads   chan chunk
 	readMu  sync.Mutex // guards rest and readErr
@@ -231,6 +233,9 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 	if err != nil {
 		rec.Fail("could not reach the target: " + err.Error())
 		o.Bytes.Close()
+		if o.onEnd != nil {
+			o.onEnd()
+		}
 		return nil, err
 	}
 
@@ -250,6 +255,7 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 		closed:    make(chan struct{}),
 		ended:     make(chan struct{}),
 		gone:      connGone(conn),
+		onEnd:     o.onEnd,
 	}
 	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
 	go s.pumpReads()
@@ -477,6 +483,9 @@ func (s *stream) end(err error) {
 	s.endOnce.Do(func() {
 		close(s.ended)
 		s.cancel()
+		if s.onEnd != nil {
+			s.onEnd()
+		}
 		toUser, toDevice := s.bytes.Totals()
 		s.bytes.Close()
 		deviceEOF := s.deviceEOF.Load() // before the close below, which ends reading too
