@@ -490,7 +490,7 @@ func (al *APIListener) oidcLinked(req *http.Request, provider *oidc.Provider, id
 	body := fmt.Sprintf(`A %s account was connected to your account %s at %s. You can sign in with %s from now on:
 
 %s
-If you didn't do this, remove it under Profile, "Sign-in accounts", and tell an administrator of your organization.
+If you didn't do this, remove it under Profile, "Ways to sign in", and tell an administrator of your organization.
 `, provider.Config().Name(), username, service, provider.Config().Name(), providerAccount(provider, id))
 	ctx, cancel := afterRequest(req.Context())
 	go func() {
