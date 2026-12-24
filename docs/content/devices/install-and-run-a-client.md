@@ -303,7 +303,7 @@ Three settings in `[connections]` control this:
 A value that can't be used doesn't stop the client: it logs the mistake and uses the default. Restart the client after
 a change.
 
-While such a connection is open, the device checks its connection to the server every 10 seconds, and takes it as lost
+While such a connection is open, the device checks its connection to the server every 5 seconds, and takes it as lost
 after 20 seconds in which nothing arrived. While it keeps a connection whose path broke, it connects again within 5
 seconds. A connection the person may no longer use (access removed, signed out, device paused) is closed within 15
 seconds.
