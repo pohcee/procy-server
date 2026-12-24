@@ -24,6 +24,7 @@ that was done on a device.
 | The terminal's file panel (uploads, downloads) | No: the audit log lists each file |
 | [Drives](/docs/remote-access/drives/) | No |
 | [Remote desktop in the browser](/docs/remote-access/remote-desktop/) (RDP) | Pictures of the screen, when the organization turns desktop recording on. Never keys, clipboard, sound or files |
+| Remote desktop in the browser on an approval of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only) | Always, also with desktop recording **Off**: no recording, no session |
 | VNC, the [RDP proxy](/docs/remote-access/rdp-proxy/), an RDP program through a tunnel | No |
 | [`procy connect`](/docs/remote-access/connecting-with-procy/), `procy rdp`, `procy ssh`, `ssh` through a tunnel | No, and cannot be |
 | [Tunnels between devices](/docs/remote-access/tunnels-between-devices/) | No, and cannot be |
@@ -86,6 +87,8 @@ of what changed, at most once a second by default.
 * **Required**: a desktop that can't be recorded doesn't open. One whose recording fails, or reaches its size limit,
   ends at once, and nothing more of it is shown. What it showed in the seconds before, not stored yet, can be missing.
 * A desktop whose connection drops and comes back, also in another tab, goes on in the same recording.
+* When an organization switches desktops to **Required**, desktops that are already open stay unrecorded. The settings
+  list them with the terminals, and **End them** ends both, on every node, as for terminals.
 
 **What is recorded:** pictures of the screen, and where the pointer is. **What is not:** keys typed, the clipboard (both
 ways), sound, files and drives, printing. What was typed shows only when the desktop shows it, as with a terminal.
@@ -108,7 +111,8 @@ starts at the whole picture before the point you go to.
 * **Who may replay:** administrators, all recordings. Members of a group with the `recordings` permission, the
   recordings of the devices they can access now; recordings of devices that were deleted, only administrators. It is
   separate from every other permission: being able to open terminals doesn't let anyone watch them.
-* **Recordings of an approval:** a terminal opened on an approval of a recorded terminal keeps the approval's ID. The
+* **Recordings of an approval:** a terminal or desktop opened on an approval of a recorded terminal or desktop keeps the
+  approval's ID. The
   request's page links to its recordings, for those who may replay them (the requester only with the `recordings`
   permission).
 * **Who may delete:** administrators. A recording that is still running can't be deleted. A desktop recording's files

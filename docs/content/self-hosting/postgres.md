@@ -144,6 +144,12 @@ nothing of them, count nothing of them in the terminals' limits, and their reten
 the files that are left a day later). But they open desktops unrecorded, also where desktops must be recorded: that is
 why the setting waits for every node.
 
+0.37 also adds approvals of a [recorded remote desktop](/docs/remote-access/access-requests/#recorded-remote-desktop-only)
+or of both (recorded sessions): the column `recorded_kind` of client groups' policies, with a trigger that clears it when
+`recorded_terminal_only` is turned off. They can be chosen only once every node runs 0.37. A node of 0.36 lets nothing
+through for them, and reads a group of recorded desktops, or both, as one of recorded terminals only; when it changes
+such a group, the kind stays, unless it turns the setting off.
+
 ### Going back from 0.37 to 0.36
 
 1. Before the first node goes back, turn desktop recording **Off** in every organization that has it on, or tell their

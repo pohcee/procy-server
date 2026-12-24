@@ -19,8 +19,9 @@ Administrators open **Client groups**, edit a group and set **Approval needed** 
 - **Approvers**: the user group whose members decide requests. Administrators can always decide them too. Leave it empty
   and only administrators decide.
 - **Longest approval**: the most time one approval may give, from 5 minutes to 7 days (4 hours unless you change it).
-- **Recorded terminal only** (optional): approvals of the group's devices allow a recorded terminal in the browser and
-  nothing else. See [Recorded terminal only](#recorded-terminal-only).
+- **Recorded sessions only** (optional): approvals of the group's devices allow a recorded terminal in the browser, a
+  recorded remote desktop on the website, or both, and nothing else. See [Recorded terminal
+  only](#recorded-terminal-only) and [Recorded remote desktop only](#recorded-remote-desktop-only).
 
 Groups without the setting behave exactly as before. A device in several groups with the setting needs approval once; the
 shortest longest approval among those groups applies, and only someone in the approver group of every one of them (or an
@@ -177,10 +178,47 @@ because a group requires it, so going back never widens an approval. An earlier 
 there, new requests of the device are of the whole device again. Approvals of a recorded terminal stay in a Postgres
 database, where an earlier release reads them as nothing; the SQLite downgrade deletes them.
 
+## Recorded remote desktop only
+
+An approval can be for a **recorded remote desktop only**: the person may open the device's
+[remote desktop](/docs/remote-access/remote-desktop/) on the website, recorded, and nothing else on the device. That
+rules out, as for a recorded terminal, the terminal, files, commands, scripts, schedules, uploads, drives, vault values,
+tunnels, `procy connect`, `procy rdp` and `procy forward`: those connections are encrypted to the device, so Procy can't
+record them. VNC isn't recorded either: it is refused with a message that says so. The desktop's clipboard and sound
+work as usual and are never recorded; drives and printing are off. The desktop can sign in with a password saved for
+the device without showing it, or with one the person types; trusting a new certificate is left to an administrator.
+
+The desktop is always [recorded](/docs/remote-access/session-recording/#remote-desktops), whatever the organization's
+setting, also when it is **Off**. If the recording can't start (the server has no place for desktop recordings, the
+vault is locked, the recordings are full), the desktop doesn't open and the person is told why, before signing in; if
+the recording stops, the desktop ends. It also ends when the approval ends.
+
+An approval of **recorded sessions** allows both: a recorded terminal and a recorded remote desktop. Ask for it as
+**Recorded terminal and desktop**. Two approvals of different kinds for the same device don't add up to more than each:
+a recorded terminal and a recorded desktop allow just those two, and never a tunnel.
+
+A client group allows **recorded terminals**, **recorded remote desktops** or **both** (its **Recorded sessions only**
+setting). Then a request for its devices is of that kind, or of a part of it. An approval of the device counts as one
+of that kind, and requests of the device that wait or run are rewritten to it, as for recorded terminals. A device in
+several groups gets what all of them allow: a group of recorded terminals and one of recorded desktops allow nothing
+together, and the device page says so. Groups that required recorded terminals before this release keep requiring
+recorded terminals.
+
+Recorded desktops and sessions can be chosen only where they can work now: the server opens remote desktops, records
+them (desktop recording isn't turned off in its configuration), has a working place to keep them that every node
+shares, and every node runs this release. Otherwise the choice is greyed out with the reason, and the API answers `409`
+(`desktop_recording_unavailable`). AI agents get nothing from any recorded approval.
+
+A node of 0.36 reads approvals of a recorded desktop or of recorded sessions as no approval at all, and a group of
+recorded desktops, or of both, as one of recorded terminals only. For going back, see
+[Postgres](/docs/self-hosting/postgres/#going-back-from-037-to-036) and
+[SQLite](/docs/self-hosting/quick-start/#going-back-from-037-to-036).
+
 ## Ask for access
 
 On the device page, **Request access** asks for the whole device or one service on it (a host and port, such as the remote
-desktop port), or for a recorded terminal only, for a time up to the longest approval, with a reason. The approvers get an email, if the server can send
+desktop port), or for a recorded terminal, a recorded remote desktop or both, for a time up to the longest approval,
+with a reason. The approvers get an email, if the server can send
 email (the `[smtp]` section of the server configuration, see [Email and 2FA messages](/docs/self-hosting/2fa-messaging/)),
 and the request shows on their **Access requests** page.
 
@@ -194,8 +232,8 @@ read it in Procy.
 Approvers open the request in Procy in the browser, signed in, and approve or deny it. The email only links to the request;
 it can't approve anything by itself, and nor can an API token, a password sent with the request or a `procy login` session:
 deciding always needs someone signed in on the website. (Sessions from before this release may need to sign in again.) An
-approver may give less time than asked, may approve a request for the device as a recorded terminal only, and may add a
-comment that the requester sees. Nobody can approve their own request.
+approver may give less time than asked, may approve a request for the device as a recorded terminal or desktop only (and
+one of recorded sessions as either of the two), and may add a comment that the requester sees. Nobody can approve their own request.
 
 The approval runs from the moment it's given. If by then the requester is no longer a user, or no longer has access to the
 device through their groups, it can't be approved. Removing someone later ends their access at once, approval or not.
@@ -255,6 +293,7 @@ the server does by itself is recorded under the name `(procy-server)`. Changes t
 | `GET /api/v1/access-requests/held`                                 | devices that no longer match a group they're held in (administrators)                   |
 | `POST /api/v1/access-requests/held/{group_id}/{client_id}/release` | release a held device (administrators); `409` while it still matches the group          |
 | `GET /api/v1/access-requests/devices`                              | the devices you can see that need approval, and your approval                           |
+| `GET /api/v1/access-requests/kinds`                                | the kinds of approval that can be chosen now, and why not                               |
 | `GET /api/v1/access-requests?state=pending`                        | your requests and those you may decide (`pending`, `active`, `all`)                     |
 | `POST /api/v1/access-requests`                                     | ask: `client_id`, optional `service` (`host`, `port`) and `kind`, `reason`, `minutes`   |
 | `GET /api/v1/access-requests/{id}`                                 | one request                                                                             |
@@ -263,5 +302,7 @@ the server does by itself is recorded under the name `(procy-server)`. Changes t
 | `POST /api/v1/access-requests/{id}/end`                            | cancel a pending request, or end a running approval early                               |
 
 A refused action answers `403` with the error code `access_request_required`; too many requests answer `429`. `kind` is
-`device` (the default) or `recorded_terminal`; the policy's `recorded_terminal_only` requires the latter. Recordings of
+`device` (the default), `recorded_terminal`, `recorded_desktop` or `recorded_session` (both). A policy's
+`recorded_terminal_only` requires recorded sessions, and its `recorded_kind` says which (`recorded_terminal` when
+empty); a client that sends only `recorded_terminal_only` keeps the kind. Recordings of
 an approval are listed by `GET /api/v1/recordings?access_request_id={id}`.
