@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -600,4 +601,15 @@ func TestAvailable(t *testing.T) {
 
 	g = New(Config{Address: "127.0.0.1:1"})
 	assert.False(t, g.Available(ctx))
+}
+
+// guacd hangs up on a machine with another certificate while the machine still sends: that isn't the machine's failure,
+// and guacd's own reason is the one to tell.
+func TestGuacdHangingUpIsntTheDevicesFailure(t *testing.T) {
+	broken := errors.New("broken")
+	guacd, other := net.Pipe()
+	require.NoError(t, other.Close())
+	assert.NoError(t, copyFromDevice(guacd, strings.NewReader("more")), "guacd is gone")
+	assert.NoError(t, copyFromDevice(io.Discard, strings.NewReader("all")), "the machine closed the connection")
+	assert.ErrorIs(t, copyFromDevice(io.Discard, io.MultiReader(strings.NewReader("some"), iotest.ErrReader(broken))), broken)
 }

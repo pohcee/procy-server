@@ -191,7 +191,7 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 		d.contained(func() { _, _ = io.Copy(device, promptReader{guacd}) })
 		hangUp() // a closed RDP client reads nothing more
 	}()
-	if !d.contained(func() { _, err = io.Copy(guacd, device) }) {
+	if !d.contained(func() { err = copyFromDevice(guacd, device) }) {
 		hangUp() // or the other direction may never end
 	}
 	if err != nil && !errors.Is(err, net.ErrClosed) {
@@ -203,6 +203,28 @@ func (d *Desktop) bridge(ctx context.Context, b *bridge, dial DialFunc) {
 	}
 	_ = guacd.Close()
 	<-over
+}
+
+// copyFromDevice copies what the machine sends to guacd, and returns why reading it failed, nil if the machine closed
+// the connection, or guacd did: guacd hangs up when it refuses the machine (its certificate, say), and says why itself.
+func copyFromDevice(guacd io.Writer, device io.Reader) error {
+	from := &errReader{r: device}
+	_, _ = io.Copy(guacd, from)
+	return from.err
+}
+
+// errReader remembers why reading failed.
+type errReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		e.err = err
+	}
+	return n, err
 }
 
 // sayGoodbye tells guacd to leave, and waits until it has closed its connection to the machine.
