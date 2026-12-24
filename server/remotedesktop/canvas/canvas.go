@@ -65,13 +65,13 @@ type Canvas struct {
 	pending []op // drawing in the order it came; the first may wait for its image
 	err     error
 
-	used  int64 // memory: layers and images being received
-	peak  int64 // the most of used
-	work  int64 // pixels drawn, decoded or moved, what drawing costs
+	used int64 // memory: layers and images being received
+	peak int64 // the most of used
+	work int64 // pixels drawn, decoded or moved, what drawing costs
 	// grow, if not nil, is told what the canvas will hold, and the size of the screen it will have, before it takes
 	// memory; an error refuses it.
-	grow func(used, screen int64) error
-	order int   // for siblings of the same z, the one placed last is on top
+	grow  func(used, screen int64) error
+	order int // for siblings of the same z, the one placed last is on top
 
 	pointer pointer
 	synced  bool // the last instruction ended a frame
