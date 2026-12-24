@@ -116,8 +116,11 @@ $ procy forward --local 8443 web-01 192.168.1.50:443
 
 * `--local PORT` listens on another local port than the device's. A port in use is an error.
 * `--end-to-end` refuses connections that wouldn't be encrypted to the device.
+* `--wait SECONDS` is how long it waits for a server or device that is away for a moment (60 unless
+  `PROCY_CONNECT_WAIT` says another time; `0` doesn't wait).
 
-It listens on `127.0.0.1` and `::1` only, until Ctrl+C. Details in
+It listens on `127.0.0.1` and `::1` only, until Ctrl+C, a sign-out, the loss of your access, or a refusal by the
+device. When the server or the device is away for a moment, it keeps listening and new connections wait. Details in
 [connecting with procy](/docs/remote-access/connecting-with-procy/#forward-a-port).
 
 ### procy connect
@@ -131,8 +134,15 @@ procy connect --check -- web-01 22
 
 * `--stdio` passes the bytes; the messages go to standard error. `--quiet` leaves out the first ones, but never the
   sentence that says the connection isn't encrypted to the device.
-* `--check` only asks the server whether you may connect, and prints its answer as JSON.
+* `--check` only asks the server whether you may connect, and prints its answer as JSON. It answers at once unless
+  `--wait` or `PROCY_CONNECT_WAIT` is given.
+* `--wait SECONDS`: how long to wait while connecting when the server or the device is away for a moment (60 by
+  default, `0` doesn't wait). See
+  [when the server or the device is away](/docs/remote-access/connecting-with-procy/#when-the-server-or-the-device-is-away-for-a-moment).
 * `--scheme` names the service (`ssh`, `rdp`, `scp`, `rsync`, `sshfs`, `forward`) in tunnel activity.
+* A connection encrypted to the device goes on after a short break of its way, where the server and the device can;
+  `PROCY_RESUME=0` turns that off. See
+  [connections that go on after a break](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
 * `--end-to-end` refuses a connection that wouldn't be encrypted to the device.
 
 | Exit code | Meaning |
