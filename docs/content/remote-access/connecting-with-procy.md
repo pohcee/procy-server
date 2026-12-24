@@ -171,6 +171,21 @@ PROCY_END_TO_END=1 procy ssh web-01
 * **A refused connection** (no access, the device is offline, `tunnel_allowed` on the device doesn't include the port)
   is never tried again another way.
 
+## When the connection breaks
+
+Server 0.40.0 and later can continue a connection that is encrypted to the device after a short break: the server is
+restarted or updated, the device reconnects, or your computer changes networks. This needs an updated `procy` and an
+updated Procy client on the device. Nothing is lost: what was sent during the break arrives once the connection is
+back. How long the device keeps a broken connection for you depends on the device's settings.
+
+* Continuing a connection runs every check of a new one: your sign-in, the `tunnels` permission, access to the device
+  and the service (an approved request still running), and the organization's limits. Only `procy` on the same
+  computer can continue it, with its own key. The Procy server can't continue it for anyone.
+* When you lose access while the connection is broken, the device ends it.
+* A connection to an older device, or through an older server, ends at a break as before. `procy forward` then opens
+  the next connection when your program connects again.
+* A self-hosted server can turn this off with `resume = false` in the `[connect]` section of `rportd.conf`.
+
 ## With public ports off
 
 `procy` needs no public port. When your organization turns [public ports](/docs/hosted/organizations/#public-ports)
