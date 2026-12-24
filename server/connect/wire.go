@@ -191,3 +191,6 @@ func DeviceRefusal(name, what string) *Refusal {
 	}
 	return &Refusal{Code: CodeDeviceRefuses, Message: messages[CodeDeviceRefuses]}
 }
+
+// EndCode is the code a check's refusal ends an open connection (or a held stream) with.
+func EndCode(code string) string { return endCode(code) }

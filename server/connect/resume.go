@@ -25,13 +25,19 @@ type attemptKey struct {
 	stream string
 }
 
+// DefaultAttemptsPerMinute is [connect] resume_attempts_per_minute's default.
+const DefaultAttemptsPerMinute = 30
+
 const (
 	attemptsPerTenant = 4096
 	attemptsMax       = 65536
 )
 
-// NewAttempts returns a bound of perMinute attempts per stream and minute.
+// NewAttempts returns a bound of perMinute attempts per stream and minute (0 or less: DefaultAttemptsPerMinute).
 func NewAttempts(perMinute int) *Attempts {
+	if perMinute <= 0 {
+		perMinute = DefaultAttemptsPerMinute
+	}
 	return &Attempts{perMinute: perMinute, now: time.Now}
 }
 

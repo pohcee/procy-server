@@ -159,6 +159,9 @@ type ServerOpts struct {
 	// Dispatcher, when set, does the work on clients (commands, scripts, tunnels, uploads) instead of
 	// dispatch.Local, which uses the connections of the clients connected to this server.
 	Dispatcher dispatch.Dispatcher
+	// HeldChecker, when set, checks the streams devices of this process hold detached (a device process: the peer
+	// node's hub, which asks api processes). Else a process that serves the API checks them itself.
+	HeldChecker dispatch.HeldChecker
 	// Capabilities, when set, adjusts the capabilities reported by GET /api/v1/status.
 	// It receives the capabilities computed from the config and returns the ones to report.
 	Capabilities func(servercaps.Capabilities) servercaps.Capabilities
@@ -359,6 +362,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}
 	local := dispatch.NewLocal(s.clientService, s.fileGrants, s.Logger.Fork("dispatch"))
 	local.SetMeter(s.meter)
+	local.SetResume(config.Connect.Resume && !config.Connect.Disabled)
 	if s.enforcer != nil {
 		local.SetTransferGuard(s.enforcer)
 	}
@@ -408,6 +412,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			DeviceTenants: opts.DeviceTenants,
 			Meter:         s.meter,
 			Doors:         s.clientDoors(),
+			HeldChecker:   func() dispatch.HeldChecker { return s.heldChecker(opts.HeldChecker) },
 		})
 		if err != nil {
 			return nil, err
@@ -602,6 +607,18 @@ func initPrivateKey(seed string) (ssh.Signer, error) {
 // jobs, API sessions, measurements, notifications and library versions, the purge of disconnected clients and the
 // sync of the built-in library entries. A device process ([storage] role = "device") runs none of it: it holds no
 // lease and has no access to what these tasks change; the api processes of the cluster run them.
+// heldChecker checks the streams this process's devices hold: given (a device process), else the API's own checks
+// when this process serves the API.
+func (s *Server) heldChecker(given dispatch.HeldChecker) dispatch.HeldChecker {
+	if given != nil {
+		return given
+	}
+	if s.runsAPIWork() && s.apiListener != nil {
+		return s.apiListener
+	}
+	return nil
+}
+
 func (s *Server) runsAPIWork() bool {
 	return s.config.Storage.Role != chconfig.StorageRoleDevice
 }

@@ -255,9 +255,8 @@ type APIListener struct {
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
 	// people's connections (api_handler_connect.go)
-	connectOptions  connect.Options
-	connectStop     chan struct{}
-	connectStopOnce sync.Once
+	connectOptions connect.Options
+	connectStopper *connect.Stopper
 	// driveStore is the list of drives that the processes of a cluster share; nil with a single one
 	driveStore drivelist.Store
 	// guacd opens remote desktops; nil if it isn't configured.

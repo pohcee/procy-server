@@ -42,6 +42,11 @@ type clusterProcess struct {
 	tracker    *peer.Tracker
 	dispatcher *peer.Dispatcher
 	auth       *peer.Auth
+	client     *peer.Client
+	// held passes the held checks of this process's devices to api processes (a process with a client listener);
+	// heldChecker is this process's own (one that serves the API), which it offers the device processes
+	held        *peer.HeldHub
+	heldChecker dispatch.HeldChecker
 
 	server *peer.Server
 	cancel context.CancelFunc
@@ -111,6 +116,13 @@ func newClusterProcess(cfg *chconfig.Config, db *sqlx.DB, coord cluster.Coordina
 	}
 	p.auth = auth
 	client := peer.NewClient(auth)
+	p.client = client
+	if hasListener && resumeOn(cfg) {
+		p.held = peer.NewHeldHub()
+		if cfg.Storage.Role == chconfig.StorageRoleDevice {
+			opts.HeldChecker = p.held // the device process can't run the checks itself (its database role)
+		}
+	}
 	if cfg.Storage.Role != chconfig.StorageRoleDevice {
 		p.dispatcher = peer.NewDispatcher(registry, client, cfg.Cluster.NodeID, p.log.Fork("dispatch"))
 		opts.Dispatcher = p.dispatcher
@@ -163,6 +175,7 @@ func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
 			},
 		})
 	}
+	p.heldChecker = b.HeldChecker
 	if p.auth != nil && b.HasClientListener {
 		s, err := peer.NewServer(peer.ServerOptions{
 			Auth:         p.auth,
@@ -172,6 +185,7 @@ func (p *clusterProcess) Bind(b chserver.PeerBinding) error {
 			// the api process applied [api] max_filepush_size already; the same bound here
 			MaxUploadBytes: p.cfg.API.MaxFilePushSize,
 			Doors:          b.Doors,
+			Held:           p.held,
 			Log:            p.log.Fork("listener"),
 		})
 		if err != nil {
@@ -212,6 +226,18 @@ func (p *clusterProcess) Start(ctx context.Context) error {
 		go func() {
 			defer p.wg.Done()
 			p.tracker.Run(ctx)
+		}()
+	}
+	if p.heldChecker != nil && p.client != nil && resumeOn(p.cfg) {
+		skip := "" // an api process: its node's devices are in another process
+		if p.cfg.Storage.Role != chconfig.StorageRoleAPI {
+			skip = p.cfg.Cluster.NodeID // checked in this process
+		}
+		sub := peer.NewHeldSubscriber(p.registry, p.client, p.heldChecker, skip, p.log.Fork("held"))
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			sub.Run(ctx)
 		}()
 	}
 	// only with peer calls: without them (phase 2) one listener node owns the connection state, and nodes of an
@@ -276,4 +302,9 @@ func (p *clusterProcess) sweep(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// resumeOn: the process routes attachments of resumable connections ([connect] resume).
+func resumeOn(cfg *chconfig.Config) bool {
+	return cfg.Connect.Resume && !cfg.Connect.Disabled
 }

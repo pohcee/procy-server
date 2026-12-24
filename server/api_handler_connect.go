@@ -1,9 +1,12 @@
 package chserver
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -37,11 +40,14 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 	if al.config.Connect.Disabled {
 		return
 	}
+	al.connectStopper = connect.NewStopper()
 	al.connectOptions = connect.Options{
-		Limits: connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
-		Log:    al.Logger,
+		Limits:   connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
+		Resume:   al.config.Connect.Resume,
+		Attempts: connect.NewAttempts(al.config.Connect.ResumeAttemptsPerMinute),
+		Stopper:  al.connectStopper,
+		Log:      al.Logger,
 	}
-	al.connectStop = make(chan struct{})
 	// The preflight accepts only the credentials that could open the connection: it checks them as the websocket
 	// does (a read-only token is 403 forbidden), so that procy says nothing about a connection that can't open.
 	auth := al.connectPreflightAuth
@@ -52,6 +58,16 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 	r.Handle("/connect", connectHeader(auth(systemGuard(al.billingReadOnly(tunnels(http.HandlerFunc(al.handleConnectPreflight))))))).
 		Methods(http.MethodGet)
 	r.Handle("/ws/connect", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(http.HandlerFunc(al.handleConnectWS)))))))).
+		Methods(http.MethodGet)
+	// an attachment of a resumable connection: every check of a new one ([connect] resume = false: 404 with
+	// Procy-Connect, so that procy ends the streams it holds)
+	resume := http.HandlerFunc(al.handleResumeWS)
+	if !al.config.Connect.Resume {
+		resume = func(w http.ResponseWriter, _ *http.Request) {
+			al.jsonErrorResponseWithErrCode(w, http.StatusNotFound, connect.CodeResumeUnknown, "This server doesn't continue connections.")
+		}
+	}
+	r.Handle("/ws/resume", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(resume))))))).
 		Methods(http.MethodGet)
 }
 
@@ -75,14 +91,71 @@ func (al *APIListener) connectPreflightAuth(next http.Handler) http.Handler {
 func connectHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(headerProcyConnect, "1")
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(&codedErrors{ResponseWriter: w}, r)
 	})
 }
 
-// closeConnections ends the open connections with server_stopping.
+// codedErrors gives an answer of a connect route of status 500 or more a code: server_error. Command line clients
+// before automatic retry take an error without a code as final (forbidden), and stop procy forward; with
+// server_error they try again. Refusals keep their codes.
+type codedErrors struct {
+	http.ResponseWriter
+	rewrite bool // the body is replaced
+}
+
+func (c *codedErrors) WriteHeader(status int) {
+	if status < http.StatusInternalServerError {
+		c.ResponseWriter.WriteHeader(status)
+		return
+	}
+	c.rewrite = true
+	c.Header().Del("Content-Length")
+	c.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *codedErrors) Write(b []byte) (int, error) {
+	if !c.rewrite {
+		return c.ResponseWriter.Write(b)
+	}
+	var e struct {
+		Errors []struct {
+			Code string `json:"code"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(b, &e) == nil && len(e.Errors) > 0 && e.Errors[0].Code != "" {
+		c.rewrite = false
+		return c.ResponseWriter.Write(b)
+	}
+	body, err := json.Marshal(api.NewErrAPIPayloadFromMessage(connect.CodeServerError,
+		"The server couldn't check or open the connection. Try again later.", ""))
+	if err != nil {
+		return 0, err
+	}
+	c.rewrite = false
+	if _, err := c.ResponseWriter.Write(body); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// Hijack lets the websocket upgrade through.
+func (c *codedErrors) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(c.ResponseWriter).Hijack()
+}
+
+func (c *codedErrors) Flush() { _ = http.NewResponseController(c.ResponseWriter).Flush() }
+
+func (c *codedErrors) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// connectStopWait bounds how long a stopping server waits for connections to tell procy (pause or end) and for its
+// close: a paused connection continues elsewhere only when procy knows.
+const connectStopWait = 7 * time.Second
+
+// closeConnections ends the open connections (resumable ones are paused) and waits until procy knows.
 func (al *APIListener) closeConnections() {
-	if al.connectStop != nil {
-		al.connectStopOnce.Do(func() { close(al.connectStop) })
+	if al.connectStopper != nil {
+		al.connectStopper.Stop(connectStopWait)
 	}
 }
 
@@ -301,6 +374,38 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
+	al.serveConnection(w, r, t, b)
+}
+
+// handleResumeWS serves an attachment of a resumable connection (/ws/resume): as a new connection, to the device
+// itself only.
+func (al *APIListener) handleResumeWS(w http.ResponseWriter, r *http.Request) {
+	t, err := connectTargetOf(r)
+	if err == nil {
+		t.req.ResumeOf = r.URL.Query().Get("resume_of")
+		switch {
+		case !clienttunnel.ValidConnectionID(t.req.ResumeOf):
+			err = &connect.Refusal{Code: connect.CodeBadRequest, Message: "resume_of must be a connection's id"}
+		case t.req.PersonKey == "":
+			err = &connect.Refusal{Code: connect.CodeBadRequest, Message: "key is required"}
+		case t.req.EndToEnd:
+			t.req.EndToEnd = false // an attachment is to the device only anyway
+		}
+	}
+	if err != nil {
+		al.connectError(w, err)
+		return
+	}
+	b, err := al.newRemoteSessionBackend(r)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.serveConnection(w, r, t, b)
+}
+
+// serveConnection upgrades and serves the connection to t.
+func (al *APIListener) serveConnection(w http.ResponseWriter, r *http.Request, t connectTarget, b *remoteSessionBackend) {
 	t.req.Username = b.owner.Username
 	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
 	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t)}
@@ -314,7 +419,6 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := al.connectOptions
-	o.Stopping = al.connectStop
 	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
 		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
 		RefusesServer: refusesServer,
@@ -356,6 +460,10 @@ func (b *connectBackend) AccessEnds() time.Time {
 
 func (b *connectBackend) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
 	return b.al.dispatcher.OpenSession(ctx, clientID, req)
+}
+
+func (b *connectBackend) DropHeld(ctx context.Context, clientID, person string, drops []procysession.Drop) error {
+	return b.al.dispatcher.DropHeld(ctx, clientID, person, drops)
 }
 
 func (b *connectBackend) OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error) {

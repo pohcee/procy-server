@@ -35,6 +35,8 @@ type PeerBinding struct {
 	Jobs JobProvider
 	// Doors answers the other nodes' calls for doors; nil: none are served here.
 	Doors doors.Node
+	// HeldChecker checks held streams with the API's checks; nil in a process that doesn't serve the API.
+	HeldChecker dispatch.HeldChecker
 }
 
 func (s *Server) bindPeer(p PeerNode) error {
@@ -50,5 +52,6 @@ func (s *Server) bindPeer(p PeerNode) error {
 		JobsDone:          s.jobsDoneChannel,
 		Jobs:              s.jobProvider,
 		Doors:             s.peerDoors,
+		HeldChecker:       s.heldChecker(nil),
 	})
 }

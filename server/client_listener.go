@@ -38,6 +38,7 @@ import (
 	sharedoors "github.com/pohcee/procy-server/share/doors"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/ws"
@@ -95,6 +96,9 @@ type ClientListenerOptions struct {
 	// Doors, when set ([doors] enabled), serves the doors of the clients that take them; nil: procy-door channels
 	// are refused as any unknown type, and capabilities don't name doors.
 	Doors ClientDoors
+	// HeldChecker returns what checks the streams devices hold detached (procy-connect-held); nil, or nil from it:
+	// they are kept until their hold time ends.
+	HeldChecker func() dispatch.HeldChecker
 }
 
 // ClientDoors serves tunnels between devices on the client listener (server/doors.Service). The listener calls it only for
@@ -124,6 +128,9 @@ type listenerServices struct {
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
 	doors              ClientDoors
+	// heldChecker is what checks the streams devices hold detached (nil: none, they are kept); held its state.
+	heldChecker func() dispatch.HeldChecker
+	held        heldChecks
 	// onJobResult, when set, runs in the background after a client's job result is saved.
 	onJobResult func(ctx context.Context, job *models.Job)
 }
@@ -216,6 +223,10 @@ func NewClientListener(o ClientListenerOptions) (*ClientListener, error) {
 		deviceTenants:      o.DeviceTenants,
 		meter:              o.Meter,
 		doors:              o.Doors,
+		heldChecker:        o.HeldChecker,
+	}
+	if server.heldChecker == nil {
+		server.heldChecker = func() dispatch.HeldChecker { return nil }
 	}
 	privateKey := o.PrivateKey
 	config := server.config
@@ -856,6 +867,8 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				clientLog.Errorf("Failed to save IPAddresses status: %s", err)
 				continue
 			}
+		case session.HeldRequest:
+			cl.handleHeld(clientCtx, clientLog, clientID, r)
 		case sharedoors.DenialsType:
 			if cl.server.doors == nil {
 				continue
@@ -865,6 +878,9 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 			}
 		default:
 			clientLog.Debugf("Unknown request: %s", r.Type)
+			if r.WantReply {
+				_ = r.Reply(false, nil)
+			}
 		}
 	}
 
@@ -1183,6 +1199,7 @@ func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
 	if cl.server.doors != nil {
 		caps.DoorsVersion = sharedoors.VersionFailover
 	}
+	cl.setResumeCapability(&caps)
 	return json.Marshal(caps)
 }
 
