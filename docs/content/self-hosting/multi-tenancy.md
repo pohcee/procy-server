@@ -83,6 +83,11 @@ its devices and its recent connections. Traffic is counted per node with [usage
 metering](/docs/self-hosting/payment-provider/) on, from the release that added this view; older traffic isn't
 attributed to a node. A node on an older release shows no version or role until it is upgraded.
 
+**Platform usage** lists every organization's usage for a month: transfer, website and API traffic, recordings
+stored, and an estimated cost at the rates of `[metering]`, with your fixed monthly costs apart. The page can try
+other rates and export the figures as CSV. See [cost estimates for
+operators](/docs/self-hosting/payment-provider/#cost-estimates-for-operators): they are for the operators only.
+
 ### Manage organizations
 
 From the CLI (`--dsn` is the schema owner or the application role; default `[storage] dsn`):
