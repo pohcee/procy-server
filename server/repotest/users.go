@@ -53,7 +53,7 @@ func Users(t *testing.T, newRepo Factory[users.Provider], opts UsersOptions) {
 		if !ok {
 			t.Skipf("%T doesn't set a group's members at once", p)
 		}
-		groupMembersContract(t, ctx, p, setter)
+		groupMembersContract(ctx, t, p, setter)
 	})
 
 	t.Run("AddAndGet", func(t *testing.T) {
@@ -317,7 +317,7 @@ func groupNames(gs []users.Group) []string {
 
 // groupMembersContract checks users.GroupMembersSetter: it changes only the group's memberships, refuses unknown
 // users and an empty Administrators, and concurrent calls for different groups lose nothing.
-func groupMembersContract(t *testing.T, ctx context.Context, p users.Provider, setter users.GroupMembersSetter) {
+func groupMembersContract(ctx context.Context, t *testing.T, p users.Provider, setter users.GroupMembersSetter) {
 	for _, u := range []*users.User{
 		{Username: "alice", Password: "a", Groups: []string{users.Administrators, "dev"}},
 		{Username: "bob", Password: "b", Groups: []string{"dev"}},
