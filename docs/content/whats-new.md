@@ -10,13 +10,39 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
-### Emails in your language
+### Procy in your language
 
-Procy's emails to you and your organization now come in English, German, French, Spanish, Brazilian Portuguese,
-Japanese or Italian: signup, sign-in and two-factor codes, invitations, access requests, billing and deletion notices,
-and the notices of what a platform operator changed. Each member gets the language of their profile; administrators
-set the organization's language for everyone else, and a signup in another language starts with it. See [languages
-of the emails](/docs/self-hosting/multi-tenancy/#languages-of-the-emails).
+The website, sign-in, the portal and the viewers' controls now also come in German, French, Spanish, Brazilian
+Portuguese, Japanese and Italian (beta). Procy starts in your browser's language; choose another on the sign-in page
+or under **Profile**, and it follows you to your other browsers. These docs, the command line and the programs on your
+devices stay in English.
+
+Procy's emails follow too: signup, sign-in and two-factor codes, invitations, access requests, billing and deletion
+notices. Each member gets the language of their profile; administrators set the organization's language for everyone
+else, and a signup in another language starts with it. See [languages of the
+emails](/docs/self-hosting/multi-tenancy/#languages-of-the-emails).
+
+### See who can reach a device, and give access in two clicks
+
+Each device's Overview tab has an **Access** card: who can reach the device and why (administrators, user groups
+through a device group, or the device's own list), with **Give access** to add a user group to the device's own list.
+The **Device groups** card says why the device is in each group, and lets administrators add it to or remove it from
+groups of chosen devices. People who aren't administrators see how they reach it. See
+[Who can reach a device](/docs/devices/who-can-reach-a-device/).
+
+### Device groups and user groups, edited where you'd look for them
+
+Client groups are now called **Device groups** on the website (the API keeps "client groups"). A group's editor
+chooses devices one by one, by tag, or by rules, including the new label rule, and previews the devices that match
+before you save. The user group page shows and changes its members, its permissions and the device groups it may reach.
+Deleting a user group removes it from every device group and device. **Client access** is now **Device credentials**.
+See [Device groups](/docs/devices/client-groups/).
+
+### Tags and labels are kept by Procy
+
+You can change a device's tags and labels while it is offline. A device's attributes file now only gives its tags and
+labels when it first connects; after that, Procy keeps them, and changing the file on the device no longer changes
+them. Your devices need no update. See [Tags and labels](/docs/devices/attributes/).
 
 ### procy ssh signs in with your SSH keys in Procy
 
