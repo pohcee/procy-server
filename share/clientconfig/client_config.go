@@ -216,6 +216,11 @@ type ConnectionsConfig struct {
 	AcceptFromServer *bool `mapstructure:"accept_from_server"`
 	// AcceptPeople is accept_people: people who use procy on their own computer, encrypted to this device.
 	AcceptPeople *bool `mapstructure:"accept_people"`
+	// Resume, ResumeHold and ResumeMemory are resume, resume_hold and resume_memory as written (nil: unset); read
+	// them with ResumeSettings. They are kept as written so that a mistake in them doesn't stop the client.
+	Resume       any `mapstructure:"resume"`
+	ResumeHold   any `mapstructure:"resume_hold"`
+	ResumeMemory any `mapstructure:"resume_memory"`
 }
 
 // AcceptsServer is accept_from_server, true when unset.
