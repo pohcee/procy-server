@@ -237,9 +237,9 @@ func TestOperatorRemoveAdmin(t *testing.T) {
 		fmt.Errorf("%q: %w", "bob", ErrNotMember):                           http.StatusNotFound,
 		fmt.Errorf("%w: not an administrator", ErrInvalid):                  http.StatusBadRequest,
 	} {
-		r := newRouter(&fakeService{err: err}, operatorUser)
-		code, out := do(t, r, http.MethodDelete, "/operator/organizations/_system/admins/bob", "")
-		assert.Equal(t, want, code, "%v: %s", err, out["_raw"])
+		rr := newRouter(&fakeService{err: err}, operatorUser)
+		got, body := do(t, rr, http.MethodDelete, "/operator/organizations/_system/admins/bob", "")
+		assert.Equal(t, want, got, "%v: %s", err, body["_raw"])
 	}
 	r = newRouter(&fakeService{err: fmt.Errorf("x: %w (use --force)", ErrLastAdmin)}, operatorUser)
 	_, out = do(t, r, http.MethodDelete, "/operator/organizations/_system/admins/bob", "")
