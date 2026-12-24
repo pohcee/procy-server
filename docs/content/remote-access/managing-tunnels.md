@@ -185,6 +185,30 @@ every tunnel without a list or with an entry wider than allowed closes; to **Off
 connections end with them. [Tunnel activity](/docs/remote-access/tunnel-activity/#why-a-connection-ended) shows such
 a connection as "Closed: public ports were turned down".
 
+## When the device reconnects
+
+A tunnel opened on the website, through the API or with `procy tunnel` comes back when its device reconnects: after a
+network break, after the device or the server restarted, and on a cluster also when the device comes back to another
+node. It keeps its id, its port when that port is free (else it gets another one, for a port the server had chosen),
+its IP list, its proxy and basic auth settings, and the time it was opened.
+
+Each one is checked again as if it were opened now: your organization's public ports, approved access requests, the
+device's `tunnel_allowed` and `accept_from_server`, and the server's allowed ports. A tunnel doesn't come back when:
+
+* someone closed it;
+* the organization's public ports no longer allow it;
+* its **Destroy after** time has passed. It keeps that time: a tunnel opened for two hours closes two hours after it
+  was opened, also when the device was away in between;
+* it was idle for its **inactivity** time, counting the time the device was away. When the server that held the
+  device stopped without noting when the device left, the time counts from the start of the server the device comes
+  back to, or from when the tunnel was opened if that is later;
+* it can't come back as it was: a port you chose that is taken now, a proxy or basic auth the server can't set up.
+
+The server's log says which tunnel didn't come back and why. The device itself connects either way.
+
+The host of a tunnel that came back is the node holding the device now: on a cluster with a name per node, the host
+can change while the port stays. Always use the host and port the tunnel shows.
+
 ## Reach other hosts through a device
 
 A device can forward to other hosts on its network, for example a printer's web page, a switch or a server without

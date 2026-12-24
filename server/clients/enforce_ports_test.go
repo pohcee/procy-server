@@ -230,14 +230,22 @@ func TestEnforceRace(t *testing.T) {
 
 		var wg sync.WaitGroup
 		wg.Add(2)
+		started := make(chan struct{})
+		var startErr error
 		go func() {
 			defer wg.Done()
-			_, _ = env.s.StartClientTunnels(c.GetContext(), c, []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
+			defer close(started)
+			_, startErr = env.s.StartClientTunnels(c.GetContext(), c, []*models.Remote{remoteOn(t, env.pool[0], "", nil)})
 		}()
 		go func() {
 			defer wg.Done()
 			if i%2 == 0 {
-				<-checked // the change comes after the check
+				// the change comes after the check; a start that ends before (its error is reported below) doesn't
+				// leave this waiting
+				select {
+				case <-checked:
+				case <-started:
+				}
 			}
 			setMode(env, publicports.Off)
 			env.policy.Forget(portsOrg) // what the change feed does first
@@ -248,6 +256,9 @@ func TestEnforceRace(t *testing.T) {
 		select {
 		case <-checked:
 		default:
+		}
+		if startErr != nil {
+			require.True(t, isRefusal(startErr), "iteration %d: only the public ports refuse the tunnel: %v", i, startErr)
 		}
 		require.Empty(t, c.GetTunnels(), "iteration %d: a tunnel was left open", i)
 		require.Eventually(t, func() bool { return portFree(env.pool[0]) }, time.Second, 10*time.Millisecond, "iteration %d", i)
@@ -317,8 +328,10 @@ func TestEnforceNewDeviceRace(t *testing.T) {
 		var connectErr error
 		var wg sync.WaitGroup
 		wg.Add(2)
+		connected := make(chan struct{})
 		go func() {
 			defer wg.Done()
+			defer close(connected)
 			connMock := test.NewConnMock()
 			connMock.ReturnOk = true
 			connMock.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
@@ -328,7 +341,12 @@ func TestEnforceNewDeviceRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			if i%2 == 0 {
-				<-checked // the change comes once the tunnel is allowed, before or after the save
+				// the change comes once the tunnel is allowed, before or after the save; a connect that ends before
+				// (its error is reported below) doesn't leave this waiting
+				select {
+				case <-checked:
+				case <-connected:
+				}
 			} else {
 				time.Sleep(time.Duration(rand.IntN(1500)) * time.Microsecond)
 			}

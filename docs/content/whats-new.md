@@ -10,6 +10,14 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Tunnels come back on a cluster
+
+On a cluster, a tunnel opened on the website or through the API now comes back when its device reconnects after a
+device process restarted, for example during an update, or when the device moves to another node. Before, it had to be
+opened again. It keeps its port where it can, and is checked again as if it were opened now: one that was closed,
+expired or that the organization's public ports no longer allow stays closed. See [when the device
+reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects).
+
 ### procy ssh signs in with your SSH keys in Procy
 
 `procy ssh`, `procy scp` and `procy rsync` can sign in with an SSH key you keep in Procy, so a computer needs no copy of

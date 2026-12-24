@@ -312,3 +312,27 @@ func TestAddAll(t *testing.T) {
 	assert.Error(t, o.AddAll(ctx, []Item{{Kind: KindAudit, Tenant: "", Key: "x"}}))
 	assert.NoError(t, o.AddAll(ctx, nil))
 }
+
+func TestLatest(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 0)
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k1", []byte(`{"client_id":"c1","n":1}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k2", []byte(`{"client_id":"c2","n":2}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k3", []byte(`{"client_id":"c1","n":3}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "b", "k4", []byte(`{"client_id":"c1","n":4}`)))
+	require.NoError(t, o.Add(ctx, KindConnectionEvent, "a", "k5", []byte(`{"client_id":"c1","n":5}`)))
+
+	it, err := o.Latest(ctx, KindClientState, "a", "client_id", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it)
+	assert.Equal(t, "k3", it.Key, "the newest of the kind and tenant")
+
+	it, err = o.Latest(ctx, KindClientState, "a", "client_id", "c9")
+	require.NoError(t, err)
+	assert.Nil(t, it)
+
+	require.NoError(t, o.Remove(ctx, []int64{3}))
+	it, err = o.Latest(ctx, KindClientState, "a", "client_id", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it)
+	assert.Equal(t, "k1", it.Key, "a shipped item is gone")
+}

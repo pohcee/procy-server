@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/storage/outbox"
@@ -260,4 +261,64 @@ func TestSinkIsolatesBadItem(t *testing.T) {
 	var app string
 	require.NoError(t, d.Owner.Get(&app, "SELECT application FROM auditlog WHERE action = 'z'"))
 	assert.Equal(t, "ab", app)
+}
+
+// A client's state this process reported but didn't ship yet (its outbox survives a restart) counts when the client
+// is read back: it has only the tunnels both the database and the outbox know (one closed in either stays closed),
+// and the latest disconnection either knows.
+func TestClientsGetWithPendingState(t *testing.T) {
+	d := pgtest.New(t, repotest.TenantA)
+	_, err := d.Owner.Exec("INSERT INTO clients_auth (tenant_id, id, password) VALUES ('a', 'auth-c1', 'x')")
+	require.NoError(t, err)
+	ob := openOutbox(t, filepath.Join(t.TempDir(), "outbox.db"))
+	ctx := repotest.Ctx(repotest.TenantA)
+	cs := &Clients{DB: d.Device, Outbox: ob, NodeID: "n1"}
+	s := &outbox.Shipper{Outbox: ob, Sink: Sink{DB: d.Device}, Log: testLog}
+
+	opened := time.Now().UTC().Truncate(time.Second)
+	tunnel := func(id string) *clienttunnel.Tunnel {
+		return &clienttunnel.Tunnel{ID: id, CreatedAt: opened, Remote: models.Remote{Protocol: "tcp", LocalHost: "0.0.0.0",
+			LocalPort: "2000" + id, RemoteHost: "127.0.0.1", RemotePort: "22"}}
+	}
+	c := repotest.StoreClient("c1", nil)
+	c.SetTunnels([]*clienttunnel.Tunnel{tunnel("1"), tunnel("2")})
+	require.NoError(t, cs.Save(ctx, c))
+	_, err = s.ShipAll(context.Background())
+	require.NoError(t, err)
+
+	got, err := cs.Get(ctx, "c1", testLog)
+	require.NoError(t, err)
+	require.Len(t, got.GetTunnels(), 2, "shipped: the database's")
+	assert.Nil(t, got.GetDisconnectedAt())
+
+	// tunnel 2 closed and the client disconnected, not shipped yet
+	at := opened.Add(time.Minute)
+	c.SetTunnels([]*clienttunnel.Tunnel{tunnel("1")})
+	c.SetDisconnectedAt(&at)
+	require.NoError(t, cs.Save(ctx, c))
+	got, err = cs.Get(ctx, "c1", testLog)
+	require.NoError(t, err)
+	require.Len(t, got.GetTunnels(), 1)
+	assert.Equal(t, "1", got.GetTunnels()[0].ID)
+	require.NotNil(t, got.GetDisconnectedAt())
+	assert.True(t, at.Equal(*got.GetDisconnectedAt()))
+
+	// a tunnel with the same id opened at another time is another tunnel
+	other := tunnel("1")
+	other.CreatedAt = opened.Add(time.Second)
+	c.SetTunnels([]*clienttunnel.Tunnel{other})
+	require.NoError(t, cs.Save(ctx, c))
+	got, err = cs.Get(ctx, "c1", testLog)
+	require.NoError(t, err)
+	assert.Empty(t, got.GetTunnels())
+
+	// only in the outbox (never shipped): the outbox's
+	c2 := repotest.StoreClient("c2", nil)
+	c2.ClientAuthID = "auth-c1"
+	c2.SetTunnels([]*clienttunnel.Tunnel{tunnel("3")})
+	require.NoError(t, cs.Save(ctx, c2))
+	got, err = cs.Get(ctx, "c2", testLog)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Len(t, got.GetTunnels(), 1)
 }

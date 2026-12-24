@@ -673,6 +673,23 @@ func (c *Client) generateNewTunnelID() int64 {
 	return atomic.AddInt64(&c.tunnelIDAutoIncrement, 1)
 }
 
+// KeepTunnelIDsAbove makes the tunnel ids NewTunnelID gives from now on greater than the id of each of tunnels that
+// is a number: tunnels of an earlier session started again keep their ids, and new ones don't take them.
+func (c *Client) KeepTunnelIDsAbove(tunnels []*clienttunnel.Tunnel) {
+	for _, t := range tunnels {
+		n, err := strconv.ParseInt(t.ID, 10, 64)
+		if err != nil {
+			continue
+		}
+		for {
+			cur := atomic.LoadInt64(&c.tunnelIDAutoIncrement)
+			if cur >= n || atomic.CompareAndSwapInt64(&c.tunnelIDAutoIncrement, cur, n) {
+				break
+			}
+		}
+	}
+}
+
 func (c *Client) RemoveTunnelByID(tunnelID string) {
 	updatedTunnelList := make([]*clienttunnel.Tunnel, 0)
 	// TODO: (rs): not thread-safe

@@ -21,6 +21,7 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -150,7 +151,10 @@ func (c *Clients) GetAll(context.Context, *logger.Logger) ([]*clientdata.Client,
 	return []*clientdata.Client{}, nil
 }
 
-// Get returns the client id of the context's tenant as the API sees it, or nil.
+// Get returns the client id of the context's tenant as the API sees it, or nil. When this process's outbox still holds
+// a report of the client's state that the database may not have yet (the outbox survives a restart), the client has
+// only the tunnels both know, and the latest disconnection either knows: a tunnel closed in one of them is not started
+// again at the client's next connect.
 func (c *Clients) Get(ctx context.Context, id string, l *logger.Logger) (*clientdata.Client, error) {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
@@ -165,11 +169,67 @@ func (c *Clients) Get(ctx context.Context, id string, l *logger.Logger) (*client
 	if err := c.DB.SelectContext(ctx, &rows, "SELECT id, client_auth_id, disconnected_at, details FROM device_client($1, $2)", string(tid), id); err != nil {
 		return nil, fmt.Errorf("clients: get %q: %w", id, err)
 	}
-	if len(rows) == 0 {
+	var stored *clientdata.Client
+	if len(rows) > 0 {
+		r := rows[0]
+		if stored, err = clients.DecodeStoredClient(clients.StoredClient{ID: r.ID, ClientAuthID: r.ClientAuthID, DisconnectedAt: r.DisconnectedAt, Details: r.Details}, l); err != nil {
+			return nil, err
+		}
+	}
+	pending, err := c.pendingState(ctx, tid, id, l)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case pending == nil:
+		return stored, nil
+	case stored == nil:
+		return pending, nil
+	}
+	stored.SetTunnels(commonTunnels(stored.GetTunnels(), pending.GetTunnels()))
+	if at := pending.GetDisconnectedAt(); at != nil {
+		if was := stored.GetDisconnectedAt(); was == nil || at.After(*was) {
+			stored.SetDisconnectedAt(at)
+		}
+	}
+	return stored, nil
+}
+
+// pendingState is the newest report of the state of client id of tid in this process's outbox, not shipped yet; nil
+// without one.
+func (c *Clients) pendingState(ctx context.Context, tid tenant.ID, id string, l *logger.Logger) (*clientdata.Client, error) {
+	if c.Outbox == nil {
 		return nil, nil
 	}
-	r := rows[0]
-	return clients.DecodeStoredClient(clients.StoredClient{ID: r.ID, ClientAuthID: r.ClientAuthID, DisconnectedAt: r.DisconnectedAt, Details: r.Details}, l)
+	it, err := c.Outbox.Latest(ctx, outbox.KindClientState, tid, "client_id", id)
+	if err != nil || it == nil {
+		return nil, err
+	}
+	var item struct {
+		ClientID       string     `json:"client_id"`
+		ClientAuthID   string     `json:"client_auth_id"`
+		DisconnectedAt *time.Time `json:"disconnected_at"`
+		Details        string     `json:"details"`
+	}
+	if err := json.Unmarshal(it.Payload, &item); err != nil {
+		return nil, fmt.Errorf("clients: pending state of %q: %w", id, err)
+	}
+	return clients.DecodeStoredClient(clients.StoredClient{ID: item.ClientID, ClientAuthID: item.ClientAuthID,
+		DisconnectedAt: item.DisconnectedAt, Details: item.Details}, l)
+}
+
+// commonTunnels are the tunnels of a that b has too: the same id, opened at the same time.
+func commonTunnels(a, b []*clienttunnel.Tunnel) []*clienttunnel.Tunnel {
+	res := make([]*clienttunnel.Tunnel, 0, len(a))
+	for _, t := range a {
+		for _, u := range b {
+			if t.ID == u.ID && t.CreatedAt.Equal(u.CreatedAt) {
+				res = append(res, t)
+				break
+			}
+		}
+	}
+	return res
 }
 
 // Save reports the client's state, and a connection event when its connection state changed since the last save.

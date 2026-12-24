@@ -1030,3 +1030,18 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 		})
 	}
 }
+
+// getTunnelsToReestablish is unmatchedOld as the old tunnels to establish again, those whose port the server chose
+// without one (as before the tunnels of a previous session kept their ports).
+func getTunnelsToReestablish(old, updated []*models.Remote) []*models.Remote {
+	var res []*models.Remote
+	for _, i := range unmatchedOld(old, updated) {
+		r := *old[i]
+		if r.LocalPortRandom {
+			r.LocalHost = ""
+			r.LocalPort = ""
+		}
+		res = append(res, &r)
+	}
+	return res
+}
