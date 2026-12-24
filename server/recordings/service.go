@@ -14,6 +14,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -81,6 +82,10 @@ type Service struct {
 	modesMu sync.Mutex
 	modes   map[tenant.ID]cachedMode
 	desktop desktopBlobs
+	// closing counts desktop recordings that are closed and not sealed yet (WaitDesktops).
+	closing sync.WaitGroup
+	// memory is what desktop recordings may take (DesktopOptions.Memory).
+	memory *canvas.Budget
 }
 
 type cachedMode struct {
@@ -120,7 +125,9 @@ func NewService(store Store, v Vault, o Options) *Service {
 		o.Log = logger.NewLogger("", logger.LogOutput{}, logger.LogLevelError)
 	}
 	o.Desktop.defaults()
-	return &Service{store: store, vault: v, o: o, log: o.Log.Fork("recordings"), modes: map[tenant.ID]cachedMode{}}
+	memory := canvas.NewBudget(o.Desktop.Memory)
+	return &Service{store: store, vault: v, o: o, log: o.Log.Fork("recordings"), modes: map[tenant.ID]cachedMode{},
+		memory: memory}
 }
 
 // Limits returns the limits on stored bytes.

@@ -63,6 +63,7 @@ func TestInputFilter(t *testing.T) {
 		human   bool
 	}{
 		{[]string{"mouse", "10", "20", "1"}, []string{"mouse", "10", "20", "1"}, true},
+		{[]string{"mouse", "100000", "-7", "0"}, []string{"mouse", "65536", "0", "0"}, true},
 		{[]string{"key", "65293", "1"}, []string{"key", "65293", "1"}, true},
 		{[]string{"key", "x", "1"}, nil, true},
 		{[]string{"sync", "12"}, []string{"sync", "12"}, false},

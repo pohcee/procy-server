@@ -54,6 +54,9 @@ type RecordingsConfig struct {
 	// MaxDesktopOrganizationMB is the most the desktop recordings of one organization store, in MiB (default 10240),
 	// apart from its terminal recordings.
 	MaxDesktopOrganizationMB int `mapstructure:"max_desktop_organization_mb"`
+	// DesktopMemoryMB is the memory all desktop recordings of the server may take, in MiB (default a quarter of the
+	// machine's memory, at least 256).
+	DesktopMemoryMB int `mapstructure:"desktop_memory_mb"`
 	// DesktopStoreDefault: DesktopStore was not set, and is the default.
 	DesktopStoreDefault bool `mapstructure:"-"`
 }
@@ -121,7 +124,8 @@ func (r *RecordingsConfig) validate() error {
 	for name, v := range map[string]int{"max_session_mb": r.MaxSessionMB, "max_organization_mb": r.MaxOrganizationMB,
 		"max_retention_days": r.MaxRetentionDays, "default_retention_days": r.DefaultRetentionDays,
 		"max_session_output_mb": r.MaxSessionOutputMB, "min_retention_days": r.MinRetentionDays,
-		"max_desktop_session_mb": r.MaxDesktopSessionMB, "max_desktop_organization_mb": r.MaxDesktopOrganizationMB} {
+		"max_desktop_session_mb": r.MaxDesktopSessionMB, "max_desktop_organization_mb": r.MaxDesktopOrganizationMB,
+		"desktop_memory_mb": r.DesktopMemoryMB} {
 		if v < 0 {
 			return fmt.Errorf("[recordings] %s can't be negative", name)
 		}

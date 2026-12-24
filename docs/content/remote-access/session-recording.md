@@ -86,6 +86,13 @@ of what changed, at most once a second by default.
   shows **Recorded** while the recording runs.
 * **Required**: a desktop that can't be recorded doesn't open. One whose recording fails, or reaches its size limit,
   ends at once, and nothing more of it is shown. What it showed in the seconds before, not stored yet, can be missing.
+* **When the recording can't keep up** with the desktop (the store is slow, or the desktop draws more than the server
+  can follow): a desktop that must be recorded waits for it, 5 seconds at most, and then ends as above. Another one
+  never waits: its recording ends, the person is told that the rest isn't recorded, and the recording is kept as
+  **failed** with the end reason `recording_behind`. A store that doesn't take a part within 30 seconds ends the
+  recording in the same way. Both are in the audit log (a `failed` entry of the recording).
+* **Memory:** a server records only as many desktops at once as `desktop_memory_mb` allows (below). A desktop that
+  doesn't fit isn't recorded, or doesn't open if it must be recorded; the person is told to try again later.
 * A desktop whose connection drops and comes back, also in another tab, goes on in the same recording.
 * When an organization switches desktops to **Required**, desktops that are already open stay unrecorded. The settings
   list them with the terminals, and **End them** ends both, on every node, as for terminals.
@@ -94,8 +101,10 @@ of what changed, at most once a second by default.
 ways), sound, files and drives, printing. What was typed shows only when the desktop shows it, as with a terminal.
 
 **What can be missing:** something that is shown for less than a second (or less than the time between two pictures)
-may not be in the recording. Pictures are stored in parts, every 10 seconds; a server that stops without closing a
-recording, such as on a crash, loses at most the last 10 seconds and the pictures still being drawn.
+may not be in the recording. Pictures are stored in parts, every 10 seconds. A server that stops without closing a
+recording, such as on a crash, loses what it hadn't stored: with a store that answers at once, the last 10 seconds at
+most and what was still being drawn (8 seconds at most). With a slow store, parts wait for the one before them, and up
+to about a minute and a half can be lost.
 
 Turning desktop recording on needs a server that can record desktops: remote desktops on, recording not disabled, a
 [store for desktop recordings](#where-desktop-recordings-are-kept) that passed its check and, in a cluster, every node
@@ -119,8 +128,9 @@ starts at the whole picture before the point you go to.
   are deleted first, then its row; if the store doesn't answer, it disappears from the list at once and its files are
   deleted later.
 * **Audit log:** every replay (one entry per person and recording within 30 minutes), every deletion, the deletions by
-  retention, and the start of each recording. These are written only while the server's audit log is on; on a
-  self-hosted server, check `enable_audit_log` in `[api]` before relying on them.
+  retention, the start of each recording, and a desktop's recording that failed before its session ended. These are
+  written only while the server's audit log is on; on a self-hosted server, check `enable_audit_log` in `[api]` before
+  relying on them.
 * **API tokens:** a token acts as its user, with the user's current permissions and devices. A read-only token can
   replay; deleting needs a read and write token.
 
@@ -255,6 +265,9 @@ Self-hosted servers can change the limits in `rportd.conf`:
   #max_desktop_session_mb = 1024
   ## The most all desktop recordings of one organization store, in MiB.
   #max_desktop_organization_mb = 10240
+  ## The memory all desktop recordings of this server may take, in MiB. Default: a quarter of the machine's memory,
+  ## at least 256.
+  #desktop_memory_mb = 0
 ```
 
 ### Where desktop recordings are kept
@@ -291,6 +304,16 @@ When an organization is deleted, its desktop recordings' files are deleted befor
 
 At start the server writes, reads and deletes a test file in the store. If that fails, it logs an error that says
 what failed, and desktops can't be recorded on that server until it is fixed and the server restarted.
+
+Recording a desktop takes memory while it runs: up to about 100 MiB for 1920x1080 and 315 MiB for 3840x2160, most
+of it only while a picture as large as the screen arrives. Measured, a desktop of 1920x1080 held about 40 MiB, three
+about 105 MiB, and one of 4096x2160 about 140 MiB. The server keeps the most for each desktop it records, and records
+no more than fit in `desktop_memory_mb`: a server with 2 GB of memory records five desktops of 1920x1080 at once by
+default. A screen larger than 4096x2160 (more than the website asks for) isn't recorded.
+
+Every minute, each node of a cluster checks that the other live nodes leave their mark in its store. A node that
+shares its store with half of them or fewer, such as one added later with a directory of its own, logs which nodes it
+doesn't share it with, records no desktops and opens none that must be recorded, until it is fixed.
 
 In a cluster, update every node before turning recording on: nodes of an older version don't record, and don't refuse
 terminals or desktops that must be recorded. The setting of desktops can't be turned on while a node runs an earlier

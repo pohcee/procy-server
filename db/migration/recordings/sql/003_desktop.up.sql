@@ -26,3 +26,9 @@ CREATE TABLE desktop_recording_parts (
     tag          BLOB    NOT NULL,
     PRIMARY KEY (tenant_id, recording_id, seq)
 );
+-- A recording deleted by a release that doesn't know desktops (0.37 on this database) takes its parts with it; their
+-- files are then swept as orphans.
+CREATE TRIGGER desktop_recording_parts_go AFTER DELETE ON session_recordings
+BEGIN
+    DELETE FROM desktop_recording_parts WHERE tenant_id = OLD.tenant_id AND recording_id = OLD.id;
+END;

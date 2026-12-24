@@ -22,11 +22,14 @@ var (
 	ErrLimit = errors.New("the remote desktop's picture is too large to record")
 	// ErrInvalid: not what guacd sends.
 	ErrInvalid = errors.New("the remote desktop sent a picture that is not valid")
+	// ErrBehind: of a follower, drawing fell too far behind the desktop (FollowerOptions.MaxWait).
+	ErrBehind = errors.New("the recording could not keep up with the desktop")
 )
 
 // Limits bound what the canvas holds.
 type Limits struct {
 	MaxSide       int   // width and height of a layer or an image
+	MaxScreen     int   // pixels of the screen (the default layer)
 	MaxPointer    int   // width and height of the pointer
 	MaxLayers     int   // layers and buffers besides the default layer
 	MaxStreams    int   // images being received at once
@@ -36,18 +39,20 @@ type Limits struct {
 	MaxMemory     int64 // pixels of all layers, images being received and the decoding of one
 }
 
-// DefaultLimits fit a desktop of up to 3840×2160 (remotedesktop.FitSize), which takes about 70 MB with guacd's copy of
-// the last frame, and decoding an image as large. A desktop of 1920×1080 takes about 17 MB.
+// DefaultLimits fit a desktop of up to 4096×2160 (remotedesktop.FitSize gives 3840×2160 at most), which takes about
+// 71 MB with guacd's copy of the last frame, and 142 MB more while an image as large is decoded (DesktopMemory). A
+// larger screen is refused. A desktop of 1920×1080 takes about 17 MB, and 33 MB more while decoding.
 func DefaultLimits() Limits {
 	return Limits{
 		MaxSide:       4096,
+		MaxScreen:     4096 * 2176,
 		MaxPointer:    512,
 		MaxLayers:     64,
 		MaxStreams:    64,
 		MaxImageBytes: 32 << 20,
 		MaxPending:    16384,
 		MaxPath:       4096,
-		MaxMemory:     192 << 20,
+		MaxMemory:     224 << 20,
 	}
 }
 
@@ -60,9 +65,13 @@ type Canvas struct {
 	pending []op // drawing in the order it came; the first may wait for its image
 	err     error
 
-	used  int64 // memory: layers and images being received
-	peak  int64 // the most of used
-	order int   // for siblings of the same z, the one placed last is on top
+	used int64 // memory: layers and images being received
+	peak int64 // the most of used
+	work int64 // pixels drawn, decoded or moved, what drawing costs
+	// grow, if not nil, is told what the canvas will hold, and the size of the screen it will have, before it takes
+	// memory; an error refuses it.
+	grow  func(used, screen int64) error
+	order int // for siblings of the same z, the one placed last is on top
 
 	pointer pointer
 	synced  bool // the last instruction ended a frame
@@ -120,18 +129,30 @@ func (c *Canvas) Apply(p []byte) error {
 	}
 	for len(p) > 0 {
 		var err error
-		c.el, p, err = split(p, c.el[:0])
-		if err == nil {
-			err = c.instruction(c.el)
-		}
-		if err != nil {
-			c.err = err
-			c.pending = nil
-			c.streams = map[int]*stream{}
+		if p, err = c.next(p); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// next follows the first instruction of p, and returns the rest.
+func (c *Canvas) next(p []byte) ([]byte, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	var err error
+	c.el, p, err = split(p, c.el[:0])
+	if err == nil {
+		err = c.instruction(c.el)
+	}
+	if err != nil {
+		c.err = err
+		c.pending = nil
+		c.streams = map[int]*stream{}
+		return nil, err
+	}
+	return p, nil
 }
 
 // Synced is true when the picture is whole: guacd ended a frame and nothing waits for an image.
@@ -263,6 +284,9 @@ func (c *Canvas) resize(l *layer, w, h int) error {
 	if w < 0 || h < 0 || w > c.lim.MaxSide || h > c.lim.MaxSide {
 		return fmt.Errorf("%w: a layer of %d×%d", ErrLimit, w, h)
 	}
+	if l == c.root && c.lim.MaxScreen > 0 && w*h > c.lim.MaxScreen {
+		return fmt.Errorf("%w: a screen of %d×%d", ErrLimit, w, h)
+	}
 	cw, ch := roundCanvas(w), roundCanvas(h)
 	if cw != l.cw || ch != l.ch {
 		if l.drawn && l.pix != nil && (min(l.w, w) == 0 || min(l.h, h) == 0) {
@@ -271,11 +295,16 @@ func (c *Canvas) resize(l *layer, w, h int) error {
 			return fmt.Errorf("%w: a layer that was drawn on made empty", ErrInvalid)
 		}
 		grow := int64(cw)*int64(ch)*4 - l.bytes()
-		if err := c.take(grow); err != nil {
+		screen := c.root.bytes()
+		if l == c.root {
+			screen = int64(cw) * int64(ch) * 4
+		}
+		if err := c.takeAs(grow, screen); err != nil {
 			return err
 		}
 		old := l.pix
 		l.pix, l.cw, l.ch = nil, cw, ch
+		c.cost(image.Rect(0, 0, cw, ch))
 		if cw > 0 && ch > 0 {
 			l.pix = image.NewRGBA(image.Rect(0, 0, cw, ch))
 			if old != nil { // what was within the old size and still is
@@ -303,14 +332,28 @@ func (c *Canvas) fit(l *layer, x, y, w, h int) error {
 	return c.resize(l, max(l.w, x+w), max(l.h, y+h))
 }
 
-func (c *Canvas) take(n int64) error {
+func (c *Canvas) take(n int64) error { return c.takeAs(n, c.root.bytes()) }
+
+func (c *Canvas) takeAs(n, screen int64) error {
 	if c.used+n > c.lim.MaxMemory {
 		return fmt.Errorf("%w: more than %d MB", ErrLimit, c.lim.MaxMemory>>20)
+	}
+	if c.grow != nil && n > 0 {
+		if err := c.grow(c.used+n, screen); err != nil {
+			return err
+		}
 	}
 	c.used += n
 	c.peak = max(c.peak, c.used)
 	return nil
 }
+
+// Work is what the canvas has done so far, in pixels drawn, decoded or moved: what an instruction costs, which its
+// size doesn't tell (a copy of the whole screen is 50 bytes).
+func (c *Canvas) Work() int64 { return c.work }
+
+// cost counts the pixels of a rectangle as work.
+func (c *Canvas) cost(r image.Rectangle) { c.work += int64(r.Dx()) * int64(r.Dy()) }
 
 // PeakMemory is the most that the canvas has held, in bytes.
 func (c *Canvas) PeakMemory() int64 { return c.peak }
@@ -366,7 +409,12 @@ func (c *Canvas) copyRect(src *layer, sx, sy, sw, sh int, dst *layer, dx, dy, ma
 		return nil
 	}
 	img := src.pix.SubImage(clipped).(*image.RGBA)
+	c.cost(clipped)
+	if unbounded(mask) {
+		c.cost(dst.pix.Rect)
+	}
 	if src == dst { // drawn as it was before
+		c.cost(clipped)
 		tmp := image.NewRGBA(image.Rect(0, 0, clipped.Dx(), clipped.Dy()))
 		for y := 0; y < clipped.Dy(); y++ {
 			copy(tmp.Pix[y*tmp.Stride:], img.Pix[y*img.Stride:y*img.Stride+4*clipped.Dx()])
@@ -441,6 +489,10 @@ func (c *Canvas) cfill(args [][]byte) error {
 			defer func() { c.used -= n }()
 		}
 		area := fill(l.pix, l.path, col, mask)
+		c.cost(area)
+		for _, p := range l.path {
+			c.cost(p.r.Intersect(l.pix.Rect))
+		}
 		c.changed(l, area, mask)
 		return nil
 	}})
@@ -482,6 +534,8 @@ func (c *Canvas) mouse(args [][]byte) error {
 // MovePointer sets where the pointer is. guacd tells where it is only to those who don't move it: the person's own
 // movements are known from what the browser sends.
 func (c *Canvas) MovePointer(x, y int) {
+	// far outside any screen is as good as the edge of the format
+	x, y = max(-1, min(x, maxNumber)), max(-1, min(y, maxNumber))
 	if c.pointer.x != x || c.pointer.y != y {
 		c.pointer.x, c.pointer.y = x, y
 		c.pointer.moved++

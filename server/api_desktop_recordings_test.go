@@ -2,6 +2,7 @@ package chserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/recordings"
+	"github.com/pohcee/procy-server/server/recordings/blobstore"
 	"github.com/pohcee/procy-server/server/remotesession"
 )
 
@@ -316,6 +319,19 @@ func TestRequiredDesktopRecordingFailsHalfway(t *testing.T) {
 	assert.Equal(t, remotesession.ReasonRecordingFailed, f["reason"])
 	r := a.finished(recordings.KindDesktop)
 	assert.Equal(t, recordings.StateFailed, r.State)
+	var failed []string
+	require.Eventually(t, func() bool {
+		failed = nil
+		for _, e := range a.recordingAudit() {
+			if e.Application == auditlog.ApplicationClientRecording && e.Action == auditlog.ActionFailed {
+				failed = append(failed, e.Response)
+			}
+		}
+		return len(failed) > 0
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Len(t, failed, 1)
+	assert.Contains(t, failed[0], `"required":true`)
+	assert.Contains(t, failed[0], `"message":"The recording could not be stored."`)
 }
 
 func TestRequiredDesktopRecordingThatCantStart(t *testing.T) {
@@ -431,4 +447,60 @@ func TestRecordedDesktopWithGuacd(t *testing.T) {
 	if out := os.Getenv("RPORT_TEST_PICTURE"); out != "" {
 		require.NoError(t, os.WriteFile(out, last.Img, 0o600)) //nolint:gosec // G703: where the person running it asked
 	}
+}
+
+// clusterNodes are the live nodes of a cluster, for the check that they share the store of desktop recordings.
+type clusterNodes struct{ live []string }
+
+func (n clusterNodes) NodesUpdating(context.Context, string) (bool, error) { return false, nil }
+func (n clusterNodes) LiveAPINodes(context.Context) ([]string, error)      { return n.live, nil }
+func (n clusterNodes) DevicesUngranted(context.Context) (bool, error)      { return false, nil }
+
+// listCounter counts the listings of a store.
+type listCounter struct {
+	blobstore.Store
+	lists atomic.Int64
+}
+
+func (l *listCounter) List(ctx context.Context, prefix string, f func(blobstore.Info) error) error {
+	l.lists.Add(1)
+	return l.Store.List(ctx, prefix, f)
+}
+
+// A node whose store the other live nodes don't share records no desktops, and opens none whose recording is
+// required; the settings say so, from a check that is not made at each request.
+func TestDesktopStoreNotShared(t *testing.T) {
+	a := newRecordedDesktopAPI(t)
+	ctx := context.Background()
+	counter := &listCounter{Store: a.al.desktopStore.store}
+	a.al.desktopStore.store = counter
+	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-a", time.Now()))
+	a.al.accessRequestsVersionCheck = clusterNodes{live: []string{"node-a", "node-b", "node-c"}}
+
+	var st struct {
+		Desktop desktopRecordingSettings `json:"desktop"`
+	}
+	for range 5 {
+		require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+	}
+	assert.Equal(t, desktopStoreNotShared, st.Desktop.Unavailable)
+	assert.Contains(t, st.Desktop.UnavailableMessage, "node-b, node-c")
+	assert.EqualValues(t, 1, counter.lists.Load(), "listed once")
+
+	p, _ := a.dial("tunnels", "")
+	p.send(openDesktop())
+	f := p.next("", "error")
+	assert.Equal(t, remotesession.CodeRecordingUnavailable, f["code"])
+	assert.Empty(t, p.out, "nothing of the desktop was shown")
+
+	// the others join this store
+	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-b", time.Now()))
+	require.NoError(t, blobstore.Announce(ctx, counter.Store, "node-c", time.Now()))
+	a.al.checkShared(ctx)
+	st.Desktop = desktopRecordingSettings{}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/recordings/settings", nil), &st))
+	assert.Empty(t, st.Desktop.Unavailable, st.Desktop.UnavailableMessage)
+	p, _ = a.dial("tunnels", "")
+	p.send(openDesktop())
+	p.next("", "ready")
 }

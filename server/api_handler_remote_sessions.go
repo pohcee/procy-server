@@ -86,7 +86,17 @@ func (al *APIListener) CloseRemoteSessions() {
 	if al.remoteSessions != nil {
 		al.remoteSessions.Close()
 	}
+	if al.recordings != nil { // the last parts of desktops, as far as time allows
+		ctx, cancel := context.WithTimeout(context.Background(), desktopsStopTimeout)
+		defer cancel()
+		if err := al.recordings.WaitDesktops(ctx); err != nil {
+			al.Errorf("Desktop recordings not sealed before the server stopped: %v", err)
+		}
+	}
 }
+
+// desktopsStopTimeout is how long a server that stops waits for desktop recordings to be stored and sealed.
+const desktopsStopTimeout = 30 * time.Second
 
 // handleRemoteSessionsWS serves one websocket of a browser terminal.
 func (al *APIListener) handleRemoteSessionsWS(w http.ResponseWriter, req *http.Request) {

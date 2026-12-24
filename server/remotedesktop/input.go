@@ -69,8 +69,9 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 		if len(args) < 3 || !numbers(args) {
 			return false, true
 		}
-		f.x, _ = strconv.Atoi(args[0])
-		f.y, _ = strconv.Atoi(args[1])
+		// guacd and the recording get the pointer within what a screen can be
+		f.x, f.y = mouseAt(args[0]), mouseAt(args[1])
+		args[0], args[1] = strconv.Itoa(f.x), strconv.Itoa(f.y)
 		f.moved = true
 		return true, true
 	case "key":
@@ -108,6 +109,14 @@ func (f *inputFilter) allow(i []string) (ok, human bool) {
 		return (len(args) == 1 || len(args) == 2) && numbers(args), false
 	}
 	return false, false
+}
+
+// maxMouse is beyond the largest screen (FitSize) by far.
+const maxMouse = 1 << 16
+
+func mouseAt(a string) int {
+	v, _ := strconv.ParseInt(a, 10, 64)
+	return int(max(0, min(v, maxMouse)))
 }
 
 func numbers(args []string) bool {

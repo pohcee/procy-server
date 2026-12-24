@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shirou/gopsutil/v3/mem"
+
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -34,6 +36,27 @@ type DesktopOptions struct {
 	Gate chan struct{}
 	// Canvas limits what one canvas may hold; canvas.DefaultLimits if zero.
 	Canvas canvas.Limits
+	// Memory is what all desktop recordings of the process may take, in bytes: DefaultDesktopMemory if 0.
+	Memory int64
+}
+
+// DefaultDesktopMemory is a quarter of the machine's memory, at least 256 MiB: three desktops of 1920×1080 take about
+// 300 MiB at most, one of 4096×2160 about 335 MiB (DesktopMemoryOf).
+func DefaultDesktopMemory() int64 {
+	total := int64(2 << 30)
+	if v, err := mem.VirtualMemory(); err == nil && v.Total > 0 {
+		total = int64(v.Total) //nolint:gosec // G115: memory is less than 8 EiB
+	}
+	return max(total/4, 256<<20)
+}
+
+// desktopPartsMemory is what the parts of one recording take while they are cut and stored: the part that fills, one
+// that waits, one being stored and its sealed copy.
+const desktopPartsMemory = 4 * (PartBytes + PartBytes>>2)
+
+// DesktopMemoryOf is the most that recording a desktop whose screen is width×height takes, unless it grows.
+func DesktopMemoryOf(width, height int) int64 {
+	return canvas.DesktopMemory(width, height) + canvas.QueueMemory(canvas.FollowerOptions{}) + desktopPartsMemory
 }
 
 func (o *DesktopOptions) defaults() {
@@ -53,6 +76,9 @@ func (o *DesktopOptions) defaults() {
 	}
 	if o.Canvas == (canvas.Limits{}) {
 		o.Canvas = canvas.DefaultLimits()
+	}
+	if o.Memory <= 0 {
+		o.Memory = DefaultDesktopMemory()
 	}
 }
 
@@ -171,6 +197,20 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 	if err := s.canStartDesktop(ctx, why); err != nil {
 		return nil, err
 	}
+	o := s.o.Desktop
+	reserved := DesktopMemoryOf(st.Cols, st.Rows)
+	if !s.memory.Take(reserved) {
+		s.log.Infof("recording a desktop of %d×%d: %d of %d MiB of memory for recordings in use", st.Cols, st.Rows,
+			s.memory.Used()>>20, s.memory.Limit()>>20)
+		return nil, &Unavailable{why + ", and this server records as many desktops now as its memory allows. Try " +
+			"again later."}
+	}
+	started := false
+	defer func() {
+		if !started {
+			s.memory.Give(reserved)
+		}
+	}()
 	key := newDataKey()
 	wrapped, err := s.vault.Encrypt(ctx, key)
 	if err != nil {
@@ -179,7 +219,6 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 		}
 		return nil, err
 	}
-	o := s.o.Desktop
 	now := s.o.Now()
 	rec := Recording{
 		ID: newID(), SessionID: st.SessionID, ClientID: st.ClientID, ClientName: st.ClientName, Username: st.Username,
@@ -193,12 +232,39 @@ func (s *Service) StartDesktop(ctx context.Context, st Start) (*DesktopRecorder,
 	r := &DesktopRecorder{
 		s: s, ctx: tenant.WithID(context.Background(), tid), tid: tid, rec: rec, key: key, blobs: s.Blobs(),
 		limits: o.Limits, every: o.Every, stored: now,
-		stop: make(chan struct{}), loopDone: make(chan struct{}), failed: make(chan struct{}),
+		stop: make(chan struct{}), loopDone: make(chan struct{}), failed: make(chan struct{}), done: make(chan struct{}),
+		parts: make(chan desktopPart, 1), stored0: make(chan struct{}),
 	}
-	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write})
+	wait := desktopMaxWait
+	if !st.Required {
+		wait = desktopMaxWaitOptional
+	}
+	r.f = canvas.Follow(canvas.FollowerOptions{Limits: o.Canvas, Every: o.Every, Gate: o.Gate, Write: r.write, MaxWait: wait,
+		Budget: s.memory, Reserved: reserved, Overhead: desktopPartsMemory})
+	started = true
 	r.metered = s.o.Meter.Recording(tid, KindDesktop)
 	go r.loop()
+	go r.storeParts()
 	return r, nil
+}
+
+// DesktopMemory is the memory desktop recordings take now, and may take (DesktopOptions.Memory).
+func (s *Service) DesktopMemory() (used, limit int64) { return s.memory.Used(), s.memory.Limit() }
+
+// WaitDesktops waits until the desktop recordings that were closed are stored and sealed, or ctx ends: for a server
+// that stops, after its sessions were closed.
+func (s *Service) WaitDesktops(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.closing.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // DesktopParts returns where each part of a desktop recording starts, for seeking.
@@ -280,6 +346,9 @@ const (
 	GapMissing  = "missing"
 	GapChanged  = "changed"
 	GapAfterGap = "after_gap"
+	// GapUnreadable: the part is as the server stored it (its tag is right), but it isn't a valid recording: a fault
+	// of the server that wrote it, not a change.
+	GapUnreadable = "unreadable"
 )
 
 // PicturesPageBytes is about the most image data a page holds (before base64), so that the page stays near 4 MB. A
@@ -345,9 +414,12 @@ func (s *Service) Pictures(ctx context.Context, id string, from int, at int64) (
 			switch {
 			case errors.Is(err, ErrBlobMissing):
 				reason = GapMissing
-			case errors.Is(err, ErrBlobChanged), errors.Is(err, canvas.ErrFormat):
-			default:
-				return PicturesPage{}, err // the store doesn't answer: nothing is named that may be there
+			case errors.Is(err, ErrBlobChanged):
+			case errors.Is(err, canvas.ErrFormat):
+				reason = GapUnreadable
+			default: // the store doesn't answer: nothing is named that may be there
+				s.log.Errorf("recording %s: reading part %d: %v", id, i, err)
+				return PicturesPage{}, ErrNoDesktopStore
 			}
 			// up to the next whole picture: what is between can't be drawn without this part
 			j := i + 1

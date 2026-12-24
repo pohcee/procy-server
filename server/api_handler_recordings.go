@@ -741,6 +741,7 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 		var r *recordings.DesktopRecorder
 		if r, err = b.al.recordings.StartDesktop(ctx, start); err == nil {
 			out, id = desktopSessionRecorder{r}, r.ID()
+			go b.auditDesktopFailure(r, s.ClientID, required)
 		}
 	} else {
 		var r *recordings.Recorder
@@ -759,6 +760,25 @@ func (b *remoteSessionBackend) Record(ctx context.Context, s remotesession.Info,
 		WithRequest(map[string]any{"session_id": s.SessionID, "required": required, "access_request_id": s.AccessRequestID,
 			"kind": recordingKind(s.Kind)}).Save()
 	return out, nil
+}
+
+// auditDesktopFailure notes in the audit log a desktop recording that failed before its session ended: the session
+// went on unrecorded, or ended.
+func (b *remoteSessionBackend) auditDesktopFailure(r *recordings.DesktopRecorder, clientID string, required bool) {
+	select {
+	case <-r.Failed():
+	case <-r.Done():
+		return
+	}
+	reason := "failed"
+	switch err := r.Err(); {
+	case errors.Is(err, canvas.ErrBehind):
+		reason = recordings.ReasonBehind
+	case errors.Is(err, recordings.ErrSessionFull), errors.Is(err, recordings.ErrOrganizationFull):
+		reason = "limit"
+	}
+	b.audit(auditlog.ApplicationClientRecording, auditlog.ActionFailed, clientID).WithID(r.ID()).
+		WithResponse(map[string]any{"reason": reason, "required": required, "message": personal(r.Err()).Error()}).Save()
 }
 
 // recordingKind is the kind of the recording of a session's kind.
@@ -804,6 +824,8 @@ func personal(err error) error {
 		return sentence("The organization's recordings have used all the storage they may.")
 	case errors.Is(err, recordings.ErrEnded):
 		return sentence("The recording has ended.")
+	case errors.Is(err, canvas.ErrBehind):
+		return sentence("The recording could not keep up with the desktop.")
 	case errors.Is(err, canvas.ErrUnsupported), errors.Is(err, canvas.ErrInvalid), errors.Is(err, canvas.ErrLimit):
 		return sentence("The desktop shows something that can't be recorded.")
 	}

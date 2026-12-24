@@ -7,7 +7,10 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -172,6 +175,32 @@ func TestAProgressiveJPEGIsRefused(t *testing.T) {
 	require.True(t, progressiveJPEG(b))
 	c := New(DefaultLimits())
 	require.ErrorIs(t, c.Apply((&script{}).ins("size", 0, 16, 16).image(maskOver, 0, "image/jpeg", 0, 0, b).b), ErrUnsupported)
+}
+
+// Go's decoder skips bytes that are not markers, "\xff\x00" and fill bytes: a progressive JPEG hidden behind them
+// is found as well.
+func TestAProgressiveJPEGBehindJunkIsRefused(t *testing.T) {
+	sample, err := os.ReadFile(filepath.Join(runtime.GOROOT(), "src/image/testdata/video-001.q50.444.progressive.jpeg"))
+	if err != nil {
+		t.Skip(err)
+	}
+	require.True(t, progressiveJPEG(sample))
+	for name, junk := range map[string][]byte{
+		"a byte":       {0x00},
+		"bytes":        {0x12, 0x34, 0x56},
+		"ff 00":        {0xff, 0x00},
+		"a lone ff":    {0x01, 0xff, 0x00, 0x02},
+		"a restart":    {0xff, 0xd3},
+		"fill and app": {0xff, 0xff, 0xff, 0xe5, 0x00, 0x04, 0xff, 0xc0},
+	} {
+		b := append(append([]byte{0xff, 0xd8}, junk...), sample[2:]...)
+		_, err := jpeg.Decode(bytes.NewReader(b))
+		require.NoError(t, err, name) // what the browser and Go would draw
+		assert.True(t, progressiveJPEG(b), name)
+		c := New(DefaultLimits())
+		assert.ErrorIs(t, c.Apply((&script{}).ins("size", 0, 16, 16).image(maskOver, 0, "image/jpeg", 0, 0, b).b),
+			ErrUnsupported, name)
+	}
 }
 
 // Every byte of a hostile image ends in an error or a picture, never in a crash or in memory beyond the limits.

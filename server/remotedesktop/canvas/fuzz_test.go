@@ -47,6 +47,35 @@ func FuzzCanvas(f *testing.F) {
 	})
 }
 
+// FuzzEncoderOutputDecodes: whatever the remote machine draws and wherever the person moves the pointer, over
+// several frames, what the encoder writes the decoder reads.
+func FuzzEncoderOutputDecodes(f *testing.F) {
+	f.Add((&script{}).ins("size", 0, 100, 80).fill(0, 5, 5, 20, 20, maskOver, 1, 2, 3, 200).ins("sync", 1).b, int64(100000), int64(-5), uint8(3))
+	f.Add((&script{}).ins("size", 0, 64, 64).ins("mouse", 999999999, -999999999).ins("sync", 1).b, int64(1<<40), int64(65537), uint8(2))
+	f.Add((&script{}).ins("size", -1, 600, 600).image(maskOver, -1, "image/png", 0, 0, pngOf(translucent(64, 64))).
+		ins("cursor", 70000, -3, -1, 0, 0, 64, 64).ins("size", 0, 30, 20).ins("sync", 1).b, int64(-1), int64(0), uint8(5))
+	f.Add((&script{}).ins("size", 0, 600, 1).ins("sync", 1).ins("size", 0, 1, 600).ins("sync", 2).b, int64(599), int64(599), uint8(4))
+	f.Fuzz(func(t *testing.T, text []byte, x, y int64, frames uint8) {
+		lim := fuzzLimits()
+		c := New(lim)
+		e := NewEncoder(EncoderOptions{WholeEvery: time.Hour})
+		rec := AppendHeader(nil)
+		n := int(frames%6) + 1
+		piece := len(text)/n + 1
+		for i := range n {
+			part := text[min(i*piece, len(text)):min((i+1)*piece, len(text))]
+			_ = c.Apply(part) // an error stops drawing; what was drawn before is still a picture
+			c.MovePointer(int(x)*(i+1), int(y)-i)
+			var err error
+			rec, err = e.Frame(rec, c, time.Duration(i)*time.Second)
+			if err != nil {
+				return // refused: the recording ends there, as it was
+			}
+		}
+		checkRecording(t, rec)
+	})
+}
+
 // FuzzImage: an image of any bytes.
 func FuzzImage(f *testing.F) {
 	lossless, _ := os.ReadFile("testdata/images/lossless.webp")

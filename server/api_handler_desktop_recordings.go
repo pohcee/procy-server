@@ -16,7 +16,6 @@ import (
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/recordings"
-	"github.com/pohcee/procy-server/server/recordings/blobstore"
 	chshare "github.com/pohcee/procy-server/share"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -62,6 +61,9 @@ func (al *APIListener) desktopStoreReady() error {
 		return errors.New("this server is still checking its store of desktop recordings")
 	case problem != nil:
 		return errors.New("this server can't write to its store of desktop recordings (see its log)")
+	case d.alone():
+		return errors.New("this server doesn't keep desktop recordings where the other servers of the cluster do " +
+			"(see its log)")
 	}
 	return nil
 }
@@ -97,14 +99,13 @@ func (al *APIListener) desktopUnavailable(ctx context.Context) (string, string) 
 	if updating {
 		return desktopNodesUpdating, "A server of the cluster still runs an earlier release, which can't record desktops. Update it first."
 	}
-	if lister, ok := nc.(liveAPINodes); ok {
-		nodes, err := lister.LiveAPINodes(ctx)
-		var unshared []string
-		if err == nil {
-			unshared, err = blobstore.Unshared(ctx, al.desktopStore.store, nodes)
+	if _, ok := nc.(liveAPINodes); ok {
+		unshared, err, checked := al.desktopStore.Unshared() // at most shareCheckEvery old
+		if !checked {
+			al.checkShared(ctx)
+			unshared, err, _ = al.desktopStore.Unshared()
 		}
 		if err != nil {
-			al.Errorf("checking that the servers share the store of desktop recordings: %v", err)
 			return desktopStoreFailed, "The server can't read where it keeps desktop recordings (see its log)."
 		}
 		if len(unshared) > 0 {
@@ -183,9 +184,10 @@ func (al *APIListener) handleGetRecordingPictures(w http.ResponseWriter, req *ht
 	page, err := al.recordings.Pictures(ctx, id, from, at)
 	if err != nil {
 		var apiErr errors2.APIError
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) { // not the store's: ErrNoDesktopStore is
 			al.Errorf("recording %s: %v", id, err)
-			err = recordings.ErrNoDesktopStore
+			al.jsonErrorResponseWithTitle(w, http.StatusInternalServerError, "The recording can't be read now (see the server's log).")
+			return
 		}
 		al.jsonError(w, err)
 		return
@@ -218,7 +220,7 @@ func (al *APIListener) initDesktopRecordings() {
 // desktopOptions are the [recordings] settings of desktops.
 func desktopOptions(c chconfig.RecordingsConfig) recordings.DesktopOptions {
 	o := recordings.DesktopOptions{Limits: recordings.Limits{Session: int64(c.MaxDesktopSessionMB) << 20,
-		Organization: int64(c.MaxDesktopOrganizationMB) << 20}}
+		Organization: int64(c.MaxDesktopOrganizationMB) << 20}, Memory: int64(c.DesktopMemoryMB) << 20}
 	if c.DesktopRate > 0 {
 		o.Every = time.Duration(float64(time.Second) / c.DesktopRate)
 	}

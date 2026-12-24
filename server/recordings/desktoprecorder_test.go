@@ -25,8 +25,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/recordings/blobstore"
+	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
 	"github.com/pohcee/procy-server/server/repotest"
 )
 
@@ -90,23 +92,48 @@ func pngOf(w, h int, c color.RGBA) []byte {
 	return b.Bytes()
 }
 
-// faultyBlobs fails Put on request.
+// faultyBlobs fails Put on request, or takes its time.
 type faultyBlobs struct {
 	blobstore.Store
-	mu   sync.Mutex
-	fail error
-	puts int
+	mu    sync.Mutex
+	fail  error
+	delay time.Duration // a Put takes this long; one that doesn't answer waits for its context
+	puts  int
+	get   error // Get fails with it
+}
+
+func (f *faultyBlobs) Get(ctx context.Context, name string) ([]byte, error) {
+	f.mu.Lock()
+	fail := f.get
+	f.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
+	return f.Store.Get(ctx, name)
 }
 
 func (f *faultyBlobs) Put(ctx context.Context, name string, data []byte) error {
 	f.mu.Lock()
-	fail := f.fail
+	fail, delay := f.fail, f.delay
 	f.puts++
 	f.mu.Unlock()
 	if fail != nil {
 		return fail
 	}
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return f.Store.Put(ctx, name, data)
+}
+
+func (f *faultyBlobs) slow(delay time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delay = delay
 }
 
 func (f *faultyBlobs) failWith(err error) {
@@ -589,5 +616,195 @@ func TestDeletingADesktopRecording(t *testing.T) {
 		n, err := e.svc.DeleteOrganizationDesktops(context.Background(), repotest.TenantB)
 		require.NoError(t, err)
 		assert.Equal(t, files, n)
+	})
+}
+
+// The person moves the pointer anywhere they like, also far outside the screen: the recording stays readable.
+func TestDesktopPointerFarAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		g := &guac{}
+		require.NoError(t, r.Output(g.ins("size", 0, 320, 200).fill(0, 0, 320, 200, red).image(0, 0, noise(320, 80, 1)).sync().take()))
+		for i, at := range [][2]int{{100000, 5}, {-5, 7}, {1 << 40, -(1 << 40)}, {65536, 65537}, {3, 4}} {
+			time.Sleep(time.Second)
+			r.MovePointer(at[0], at[1])
+			require.NoError(t, r.Output(g.fill(10, 10, 16, 16, color.RGBA{byte(40 * i), 0, 0, 255}).sync().take())) //nolint:gosec // G115: below 256
+		}
+		// the remote machine's own mouse instruction too
+		time.Sleep(time.Second)
+		require.NoError(t, r.Output(g.ins("mouse", 999999999, -999999999, 0, 1).fill(10, 10, 16, 16, blue).sync().take()))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		r.Close("closed")
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity)
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		var places [][2]int
+		for _, ev := range events {
+			if ev.K == "place" {
+				places = append(places, [2]int{ev.X, ev.Y})
+			}
+		}
+		assert.Contains(t, places, [2]int{3, 4})
+		for _, p := range places {
+			assert.LessOrEqual(t, p[0], 1<<16)
+			assert.LessOrEqual(t, p[1], 1<<16)
+		}
+	})
+}
+
+// A part that is as stored, but not a valid recording (a fault of the server that wrote it), is named unreadable.
+func TestDesktopPartUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, false)
+		draw(t, r, red, 2)
+		time.Sleep(recordings.PartEvery)
+		synctest.Wait()
+		rec, err := e.svc.Get(e.ctx, r.ID())
+		require.NoError(t, err)
+		require.Equal(t, 1, rec.Blobs)
+		key, err := e.vault.Decrypt(e.ctx, rec.DataKey)
+		require.NoError(t, err)
+		// the next part, written as the recorder would, of bytes that aren't the format
+		bad := append([]byte("PDR\x01"), 4, 0x88, 0x01, 2, 0xff, 0xff, 0xff, 0xff, 0x0f, 0)
+		_, err = e.svc.Blobs().WritePart(e.ctx, key, r.ID(), recordings.Part{Seq: 1, AtMs: 3000, EndMs: 3000}, bad, recordings.Limits{})
+		require.NoError(t, err)
+		r.Close("closed") // its own last part fails: the count moved on
+		_, gaps := e.pictures(e.ctx, r.ID())
+		require.NotEmpty(t, gaps)
+		assert.Equal(t, recordings.GapUnreadable, gaps[0].Reason)
+		assert.Equal(t, 1, gaps[0].FromPart)
+	})
+}
+
+// A store that doesn't answer: a recording that isn't required never holds up the desktop noticeably and ends, one
+// that is required holds it up for a few seconds and ends; the person is told by the error. Both are sealed later, as
+// failed because they could not keep up.
+func TestDesktopStoreThatDoesntAnswer(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			e := newDesktopEnv(t, recordings.Options{})
+			r := e.startDesktop(e.ctx, required)
+			draw(t, r, red, 12) // a part stored
+			e.blobs.slow(time.Hour)
+			g := &guac{}
+			var err error
+			var worst time.Duration
+			began := time.Now()
+			for i := 0; i < 60 && err == nil; i++ { // the whole screen changes: a part each second
+				time.Sleep(time.Second)
+				at := time.Now()
+				err = r.Output(g.image(0, 0, noise(320, 200, uint64(i))).sync().take())
+				worst = max(worst, time.Since(at))
+			}
+			t.Logf("required %v: the longest Output %v, failed after %v: %v", required, worst, time.Since(began), err)
+			require.ErrorIs(t, err, canvas.ErrBehind)
+			if required {
+				assert.LessOrEqual(t, worst, 5*time.Second)
+			} else {
+				assert.LessOrEqual(t, worst, 20*time.Millisecond)
+			}
+			assert.Less(t, time.Since(began), 15*time.Second, "two parts in memory, MaxBehind and MaxWait")
+
+			at := time.Now()
+			r.Close("closed")
+			assert.LessOrEqual(t, time.Since(at), 10*time.Second, "Close waits no longer")
+			<-r.Done()
+			rec, err := e.svc.Verify(e.ctx, r.ID())
+			require.NoError(t, err)
+			assert.Equal(t, recordings.StateFailed, rec.State)
+			assert.Equal(t, recordings.ReasonBehind, rec.EndReason)
+			assert.Equal(t, recordings.IntegrityVerified, rec.Integrity, "what was stored is sealed")
+			assert.Positive(t, rec.Blobs)
+		})
+	}
+}
+
+// Close waits so long, then the rest is stored and sealed in the background; a server that stops waits for it.
+func TestDesktopClosedWhileTheStoreIsSlow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 3)
+		e.blobs.slow(25 * time.Second)
+		at := time.Now()
+		r.Close("closed")
+		assert.Equal(t, 10*time.Second, time.Since(at))
+		select {
+		case <-r.Done():
+			t.Fatal("sealed before the part was stored")
+		default:
+		}
+		require.NoError(t, e.svc.WaitDesktops(e.ctx))
+		assert.Equal(t, 25*time.Second, time.Since(at))
+		rec, err := e.svc.Verify(e.ctx, r.ID())
+		require.NoError(t, err)
+		assert.Equal(t, recordings.StateComplete, rec.State)
+		assert.Equal(t, recordings.IntegrityVerified, rec.Integrity)
+		assert.Equal(t, 1, rec.Blobs)
+		events, gaps := e.pictures(e.ctx, r.ID())
+		assert.Empty(t, gaps)
+		near(t, red, center(t, events))
+	})
+}
+
+// Desktops take from the memory of the server's recordings: one that doesn't fit isn't recorded, and one that grows
+// past what is left fails.
+func TestDesktopMemory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		each := recordings.DesktopMemoryOf(320, 200)
+		e := newDesktopEnv(t, recordings.Options{Desktop: recordings.DesktopOptions{Memory: 2*each + each/2}})
+		a, b := e.startDesktop(e.ctx, true), e.startDesktop(e.ctx, false)
+		_, err := e.svc.StartDesktop(e.ctx, recordings.Start{SessionID: "s3", ClientID: "c1", Username: "alice",
+			Kind: "rdp", Cols: 320, Rows: 200, Required: true})
+		var u *recordings.Unavailable
+		require.ErrorAs(t, err, &u)
+		assert.Contains(t, u.Message, "as many desktops now as its memory allows")
+		list, _, err := e.svc.List(e.ctx, recordings.Filter{Limit: 10})
+		require.NoError(t, err)
+		assert.Len(t, list, 2, "no row for it")
+
+		a.Close("closed")
+		<-a.Done()
+		c := e.startDesktop(e.ctx, true)
+		draw(t, c, red, 2)
+
+		// b grows to a screen that doesn't fit in what is left
+		g := &guac{}
+		err = b.Output(g.ins("size", 0, 1920, 1080).image(0, 0, noise(1920, 1080, 7)).sync().take())
+		if err == nil {
+			<-b.Failed()
+			err = b.Err()
+		}
+		require.ErrorIs(t, err, canvas.ErrLimit)
+		assert.ErrorContains(t, err, "memory")
+		b.Close("closed")
+		c.Close("closed")
+		<-b.Done()
+		<-c.Done()
+		used, limit := e.svc.DesktopMemory()
+		assert.Zero(t, used, "all given back")
+		assert.Equal(t, 2*each+each/2, limit)
+	})
+}
+
+// A store that can't be read: the replay says so (503), and names no gap that may not be there.
+func TestDesktopStoreUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 2)
+		r.Close("closed")
+		e.blobs.mu.Lock()
+		e.blobs.get = errors.New("the bucket doesn't answer")
+		e.blobs.mu.Unlock()
+		_, err := e.svc.Pictures(e.ctx, r.ID(), 0, -1)
+		var apiErr errors2.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, recordings.ErrNoDesktopStore.ErrCode, apiErr.ErrCode)
 	})
 }

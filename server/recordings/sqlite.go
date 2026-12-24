@@ -471,6 +471,12 @@ func (s *SQLiteStore) Reconcile(ctx context.Context) (before, after int64, err e
 		if err := tx.GetContext(ctx, &desktops, "SELECT coalesce(sum(desktop_bytes), 0) FROM session_recordings WHERE tenant_id = ?", tid); err != nil {
 			return err
 		}
+		// parts whose recording is gone, which nothing reads: their files are swept as orphans
+		if _, err := tx.ExecContext(ctx, `DELETE FROM desktop_recording_parts WHERE tenant_id = ? AND NOT EXISTS
+			(SELECT 1 FROM session_recordings r WHERE r.tenant_id = desktop_recording_parts.tenant_id
+			AND r.id = desktop_recording_parts.recording_id)`, tid); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO recording_usage (tenant_id, stored_bytes, desktop_bytes) VALUES (?, ?, ?)
 			ON CONFLICT (tenant_id) DO UPDATE SET stored_bytes = excluded.stored_bytes, desktop_bytes = excluded.desktop_bytes
 			WHERE stored_bytes <> excluded.stored_bytes OR desktop_bytes <> excluded.desktop_bytes`, tid, after, desktops)

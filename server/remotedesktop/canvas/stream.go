@@ -135,7 +135,7 @@ func (c *Canvas) drawStream(l *layer, x, y int, s *stream, mask int) error {
 			return fmt.Errorf("%w (a progressive JPEG)", ErrUnsupported) // which takes much more to decode
 		}
 		config, err = jpeg.DecodeConfig(r)
-		perPixel = 4
+		perPixel = 5 // YCbCr, and what the decoder keeps besides
 	case "image/webp":
 		config, err = webp.DecodeConfig(r)
 		perPixel = 12 // lossless, with its transforms
@@ -152,6 +152,7 @@ func (c *Canvas) drawStream(l *layer, x, y int, s *stream, mask int) error {
 		return err
 	}
 	defer func() { c.used -= need }()
+	c.work += int64(w) * int64(h) * 8 // decoding costs more than drawing
 
 	r.Reset(s.data)
 	var img image.Image
@@ -192,29 +193,48 @@ func (c *Canvas) drawStream(l *layer, x, y int, s *stream, mask int) error {
 	return nil
 }
 
-// progressiveJPEG tells whether a JPEG is progressive, looking at its markers up to the first frame.
+// progressiveJPEG tells whether a JPEG is progressive. It reads the markers up to the first frame as image/jpeg does:
+// bytes that are not a marker, "\xff\x00", fill bytes and restarts are skipped.
 func progressiveJPEG(b []byte) bool {
 	if len(b) < 2 || b[0] != 0xff || b[1] != 0xd8 {
 		return false // DecodeConfig refuses it
 	}
-	for i := 2; i+4 <= len(b); {
-		if b[i] != 0xff {
+	for i := 2; i+2 <= len(b); {
+		a, marker := b[i], b[i+1]
+		i += 2
+		for a != 0xff {
+			if i >= len(b) {
+				return false
+			}
+			a, marker = marker, b[i]
+			i++
+		}
+		if marker == 0 {
+			continue
+		}
+		for marker == 0xff {
+			if i >= len(b) {
+				return false
+			}
+			marker = b[i]
+			i++
+		}
+		switch {
+		case marker == 0xd9: // the end, without a frame
+			return false
+		case marker >= 0xd0 && marker <= 0xd7:
+			continue
+		case i+2 > len(b):
 			return false
 		}
-		marker := b[i+1]
+		n := int(b[i])<<8 | int(b[i+1])
 		switch {
-		case marker == 0xff: // fill
-			i++
-			continue
-		case marker == 0xc2 || marker == 0xc6 || marker == 0xca || marker == 0xce:
+		case marker == 0xc2:
 			return true
-		case marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc:
-			return false // another frame
-		case marker == 0xd8 || marker >= 0xd0 && marker <= 0xd7 || marker == 0x01:
-			i += 2
-			continue
+		case marker == 0xc0 || marker == 0xc1 || marker == 0xda || n < 2:
+			return false // another frame, or a scan or segment that the decoder refuses
 		}
-		i += 2 + (int(b[i+2])<<8 | int(b[i+3]))
+		i += n
 	}
 	return false
 }
