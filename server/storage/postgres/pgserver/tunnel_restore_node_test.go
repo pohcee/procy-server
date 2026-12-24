@@ -103,8 +103,8 @@ func (c *restoreCluster) tunnels(t *testing.T) []map[string]any {
 	return res
 }
 
-// echoes says whether a connection to port gets its bytes back.
-func echoes(port string) bool {
+// portEchoes says whether a connection to port gets its bytes back.
+func portEchoes(port string) bool {
 	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), time.Second)
 	if err != nil {
 		return false
@@ -131,7 +131,7 @@ func TestTunnelComesBackAfterTheDeviceProcessRestarts(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	tun := out["data"].(map[string]any)
 	id, port := fmt.Sprint(tun["id"]), fmt.Sprint(tun["lport"])
-	require.True(t, echoes(port))
+	require.True(t, portEchoes(port))
 	require.Eventually(t, func() bool { return len(c.tunnels(t)) == 1 }, 15*time.Second, 50*time.Millisecond)
 
 	c.restart()
@@ -144,7 +144,7 @@ func TestTunnelComesBackAfterTheDeviceProcessRestarts(t *testing.T) {
 	assert.Equal(t, id, fmt.Sprint(list[0]["id"]), "same id")
 	assert.Equal(t, "127.0.0.1", fmt.Sprint(list[0]["acl"]), "same IP list")
 	assert.Equal(t, peerAdmin, fmt.Sprint(list[0]["owner"]))
-	assert.Eventually(t, func() bool { return echoes(port) }, 10*time.Second, 100*time.Millisecond, "the port carries traffic")
+	assert.Eventually(t, func() bool { return portEchoes(port) }, 10*time.Second, 100*time.Millisecond, "the port carries traffic")
 }
 
 // openVia opens a tunnel through A to target with the query extra and returns its id and port.
@@ -187,7 +187,7 @@ func TestTunnelsClosedOrRefusedMeanwhileStayClosed(t *testing.T) {
 
 	require.Eventually(t, func() bool { ids := c.ids(t); return len(ids) == 1 && ids[0] == kept }, 30*time.Second,
 		100*time.Millisecond, "only the kept tunnel: %v (closed %s, refused %s)", c.ids(t), closed, refused)
-	assert.Eventually(t, func() bool { return echoes(port) }, 10*time.Second, 100*time.Millisecond)
+	assert.Eventually(t, func() bool { return portEchoes(port) }, 10*time.Second, 100*time.Millisecond)
 }
 
 // The device moves to another device process while the first one still runs: its tunnels come back there once,
@@ -209,7 +209,7 @@ func TestTunnelFollowsTheDeviceToAnotherNode(t *testing.T) {
 			return false
 		}
 		port = fmt.Sprint(list[0]["lport"])
-		return echoes(port)
+		return portEchoes(port)
 	}, 10*time.Second, 100*time.Millisecond)
 	time.Sleep(2 * time.Second) // the first process's late report of the disconnection doesn't take it away
 	assert.Equal(t, []string{id}, c.ids(t))
