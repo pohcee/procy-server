@@ -221,15 +221,33 @@ func (h *Holder) Drop(connectionID, code string) bool {
 }
 
 // Find says whom and what the stream resumeOf is for, so that an attachment channel can be checked before it is
-// accepted.
+// accepted. It finds held streams and, for the hold time, streams that ended cleanly (Ended), so that their person
+// can hear resume_closed from AcceptAttach.
 func (h *Holder) Find(resumeOf string) (personKey, target string, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	hs, ok := h.streams[resumeOf]
-	if !ok {
-		return "", "", false
+	if hs, ok := h.streams[resumeOf]; ok {
+		return hs.personKey, hs.target, true
 	}
-	return hs.personKey, hs.target, true
+	h.purgeLocked()
+	if m, ok := h.ends[resumeOf]; ok {
+		return m.personKey, m.target, true
+	}
+	return "", "", false
+}
+
+// Ended says whether resumeOf is only an end marker: the stream ended cleanly and its target's connection is gone,
+// so there is nothing to check against the device's settings; AcceptAttach answers resume_closed to its own person
+// and resume_unknown to anyone else.
+func (h *Holder) Ended(resumeOf string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.streams[resumeOf]; ok {
+		return false
+	}
+	h.purgeLocked()
+	_, ok := h.ends[resumeOf]
+	return ok
 }
 
 // Used is the streams held and the memory taken now.
@@ -425,7 +443,12 @@ func (s *Stream) Reattach(ctx context.Context, raw io.ReadWriteCloser, o DialOpt
 	tc, err := clientHandshake(ctx, raw, o, peer)
 	if err != nil {
 		_ = raw.Close()
-		return fmt.Errorf("session: attaching: %v", err) // not a refusal of the stream: try again
+		var r *Refused
+		if errors.As(err, &r) { // a proven wrong device key: no attachment will ever be right
+			s.endRefused(r)
+			return r
+		}
+		return fmt.Errorf("session: attaching: %v", err) // the path broke: try again
 	}
 	if err := writeMessage(tc, Hello{Target: s.target, Resume: &ResumeHello{ID: s.id, Epoch: epoch, Received: recv}}); err != nil {
 		return setupFailed(ctx, raw, err)

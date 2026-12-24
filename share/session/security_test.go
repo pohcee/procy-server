@@ -5,6 +5,8 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -254,5 +256,187 @@ func TestAttachTimeout(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("AcceptAttach didn't give up")
+	}
+}
+
+// TestReattachEOFBeforeAnswer: an attachment that ends before the device's answer (EOF after the hello) is not a
+// refusal: the stream stays detached and the next attempt works.
+func TestReattachEOFBeforeAnswer(t *testing.T) {
+	const n = 4 << 20
+	tgt, res := startTarget(t, n, false)
+	w := newWorld(t, tgt, HolderOptions{}, 0)
+	w.person.offline.Store(true) // the test attaches by hand
+	c, connID, err := w.person.open(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.(*Stream)
+	if _, err := io.CopyN(io.Discard, s, 64<<10); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"before TLS", "after the hello"} {
+		a, b := tcpPair(t)
+		go func() {
+			defer b.Close()
+			if when == "after the hello" {
+				tc, err := serverHandshake(context.Background(), b, AcceptOptions{Key: w.dev.key, ALPN: ALPNPerson})
+				if err != nil {
+					return
+				}
+				var h Hello
+				_ = readMessage(tc, &h)
+			}
+		}()
+		err := s.Reattach(context.Background(), hide{a}, w.person.dialOptions(true))
+		var r *Refused
+		if err == nil || errors.As(err, &r) {
+			t.Fatalf("%s: %v", when, err)
+		}
+		select {
+		case <-s.Done():
+			t.Fatalf("%s: the stream ended: %v", when, s.Err())
+		case <-s.Detached():
+		}
+	}
+	if err := w.person.reattachNow(context.Background(), s, connID); err != nil {
+		t.Fatal(err)
+	}
+	g, err := transfer(s, n, false)
+	if err != nil || g.n != n-64<<10 {
+		t.Fatalf("%d %v", g.n, err)
+	}
+	<-res
+}
+
+// TestAnswerLost: the device took an attachment but its answer never reached the person: the person's next attempt,
+// with a higher epoch, displaces it and the stream goes on byte for byte.
+func TestAnswerLost(t *testing.T) {
+	const n = 8 << 20
+	tgt, res := startTarget(t, n, false)
+	w := newWorld(t, tgt, HolderOptions{}, 0)
+	w.person.offline.Store(true)
+	c, connID, err := w.person.open(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.(*Stream)
+	h := sha256.New()
+	if _, err := io.CopyN(h, s, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	w.relay.cut(false)
+	<-s.Detached()
+	// What Reattach does up to its hello, then the answer is lost: the device takes the attachment, sends on it, and
+	// the person never sees any of it.
+	s.mu.Lock()
+	s.epoch++
+	epoch, recv := s.epoch, s.recv
+	s.mu.Unlock()
+	a, err := rawAttach(w, connID, s.id, epoch, recv, w.person.key)
+	if err != nil || !a.OK {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if err := w.person.reattachNow(context.Background(), s, connID); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(s, newSeeded(1, n)); _ = s.CloseWrite() }()
+	k, err := io.Copy(h, s)
+	if err != nil || k != n-1<<20 {
+		t.Fatalf("%d %v", k, err)
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	if sum != seededSum(2, n) {
+		t.Fatal("not the same bytes")
+	}
+	if g := <-res; g.n != n || g.sum != seededSum(1, n) {
+		t.Fatalf("target got %d", g.n)
+	}
+}
+
+// TestEndMarkerFound: after a clean end, Find still names the stream's person key and target (Ended says it is only
+// a marker), so that the channel is accepted and AcceptAttach answers resume_closed to its own person only.
+func TestEndMarkerFound(t *testing.T) {
+	const n = 64 << 10
+	tgt, res := startTarget(t, n, false)
+	w := newWorld(t, tgt, HolderOptions{}, 0)
+	c, connID, err := w.person.open(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.(*Stream)
+	if _, err := transfer(s, n, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	<-res
+	waitDone(t, s, 5*time.Second)
+	waitFor(t, func() bool { k, _ := w.dev.holder.Used(); return k == 0 })
+	k, tg, ok := w.dev.holder.Find(connID)
+	if !ok || k != w.person.key.Fingerprint() || tg != w.person.target || !w.dev.holder.Ended(connID) {
+		t.Fatalf("Find %q %q %v, Ended %v", k, tg, ok, w.dev.holder.Ended(connID))
+	}
+	if a, err := rawAttach(w, connID, s.id, 9, 0, w.person.key); err != nil || a.Code != CodeResumeClosed {
+		t.Fatalf("own person: %+v %v", a, err)
+	}
+	if a, err := rawAttach(w, connID, "wrong", 9, 0, w.person.key); err != nil || a.Code != CodeResumeUnknown {
+		t.Fatalf("wrong id: %+v %v", a, err)
+	}
+	if a, err := rawAttach(w, connID, s.id, 9, 0, rigKey(t)); err != nil || a.Code != CodeWrongKey {
+		t.Fatalf("another key: %+v %v", a, err)
+	}
+	if _, _, ok := w.dev.holder.Find("c-none"); ok || w.dev.holder.Ended("c-none") {
+		t.Fatal("an unknown stream found")
+	}
+}
+
+// TestReattachWrongDeviceKey: a reattach that meets another device key ends the stream with *Refused wrong_key; a
+// handshake cut by the path is an ordinary error and leaves the stream detached.
+func TestReattachWrongDeviceKey(t *testing.T) {
+	tgt, _ := startTarget(t, 1<<40, false)
+	w := newWorld(t, tgt, HolderOptions{}, 0)
+	w.person.offline.Store(true)
+	c, connID, err := w.person.open(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.(*Stream)
+	if _, err := io.CopyN(io.Discard, s, 64<<10); err != nil {
+		t.Fatal(err)
+	}
+	// cut in the handshake
+	a, b := tcpPair(t)
+	go func() {
+		buf := make([]byte, 10)
+		_, _ = b.Read(buf)
+		_ = b.Close()
+	}()
+	err = s.Reattach(context.Background(), hide{a}, w.person.dialOptions(true))
+	var r *Refused
+	if err == nil || errors.As(err, &r) {
+		t.Fatalf("a cut handshake: %v", err)
+	}
+	select {
+	case <-s.Done():
+		t.Fatal("ended by a cut")
+	default:
+	}
+	// another device's key
+	raw, err := w.relay.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(raw, "attach %s\n", connID); err != nil {
+		t.Fatal(err)
+	}
+	o := w.person.dialOptions(true)
+	o.PeerKey = rigKey(t).Fingerprint()
+	err = s.Reattach(context.Background(), hide{raw}, o)
+	if !errors.As(err, &r) || r.Code != CodeWrongKey {
+		t.Fatalf("wrong key: %v", err)
+	}
+	waitDone(t, s, 5*time.Second)
+	if !errors.As(s.Err(), &r) || r.Code != CodeWrongKey {
+		t.Fatalf("Err %v", s.Err())
 	}
 }

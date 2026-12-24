@@ -86,7 +86,7 @@ key), or reads it as an address (a client before this protocol): this is why the
 TLS 1.3 between the person's program (client, `session.Dial`) and the device (server, `session.Accept`), over the
 raw bytes of the channel as the server relays them.
 
-- TLS 1.3 only; no session tickets or resumption.
+- TLS 1.3 only; no session tickets or TLS resumption (resuming a stream, section 10, uses a new full handshake).
 - Each side has exactly one ALPN protocol: `procy-person/1` (`session.ALPNPerson`) and checks the negotiated one.
   `procy-door/1` (`session.ALPNDoor`, step 3) is never accepted on a `procy-connect` channel.
 - Certificates are checked by fingerprint only (`InsecureSkipVerify` with the pin checked in `VerifyConnection`):
@@ -388,6 +388,191 @@ impact needs `confirm` equal to the impact's `etag`; otherwise 409
 `meta.impact`). Lowering while nodes are updating is 409 `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`; a mode above
 `max` is 400 `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX`. The answer adds `closed` (the tunnels closed at once). The operator
 organizations API (list and detail) has `public_ports: {"mode","effective"}`.
+
+## 10. Resuming
+
+A person's connection to a device survives a short break of the path (a server restart, a node update, the load
+balancer's cut, a device's or the person's network dropping): the device holds the connection to the target, the
+person's `procy` connects again through any node, both prove their keys again in a new TLS session, and each sends
+what the other missed. The application sees a stall, never a gap, a repeat, or bytes out of order. Design:
+`docs/superpowers/specs/2026-12-24-resumable-connections-design.md` in the umbrella; where it differs, this section
+is the authority.
+
+A stream is the connection between the person's `procy` process and the device's `rport` process. Each TLS session
+that carries it is an *attachment*. A device process restart or a `procy` restart ends every stream it had (the bytes
+in flight are in its memory).
+
+### 10.1 Who says what
+
+Resuming is used only when every part on the way is new; any older part means a connection exactly as in sections
+3 and 4, byte for byte.
+
+| Where | Field | Meaning; old readers |
+|---|---|---|
+| `chshare.ConnectionRequest` | `ResumeVersion int`, `json:",omitempty"` | `session.ResumeVersion` (1) when the client holds streams; omitted when 0, so the request of before |
+| `models.Capabilities` | `ResumeVersion int`, `json:",omitempty"` | 1 when the server routes attachments; a device offers resuming only then |
+| `session.ChannelRequest` | `resume bool`, `resume_of string`, omitted when unused | this connection may be made resumable; this channel is an attachment of the stream that started with that `connection_id` |
+| `session.Result` | `resume bool`, omitted when false | the device made the connection resumable, or took the attachment |
+| `session.Hello` | `resume`, omitted when nil | an offer, or an attachment (10.2, 10.4) |
+| `session.Answer` | `resume`, omitted when nil | the agreement, or the answer to an attachment |
+
+Every type encodes as v0.1.0 when its new fields are unused, and v0.1.0's types decode the new JSON
+(`contract_test.go`, with copies of the v0.1.0 types and peers in both directions).
+
+### 10.2 A new connection
+
+The person offers only when the server's `/ws/connect` answer said `"resume":1` (the server's part is in the design,
+section 5):
+
+```json
+{"target":"127.0.0.1:22","resume":{"offer":true,"window":262144}}
+```
+
+The device agrees only if it was given a `Holder` (the channel said `resume`, the capabilities said
+`ResumeVersion >= 1`, `[connections] resume` is on) and the Holder's limits allow (10.6):
+
+```json
+{"ok":true,"resume":{"id":"…22 characters…","hold":90,"window":262144}}
+```
+
+- `id`: 128 random bits, base64url without padding. The stream's **secret**: it travels only inside TLS; the server
+  never sees it.
+- `window`, both ways: the first limit the sender of the message gives its peer (10.3), 256 KiB
+  (`InitialWindow`), less (at least 64 KiB) when its budget is short. 0 or missing reads as 256 KiB.
+- `hold`: seconds the device holds the stream after a drop; an answer with a `hold` below 0 or above 86400 ends
+  `Dial` with an error.
+
+From the answer on, both directions carry frames (10.3), if and only if the answer had `resume`. Without it the
+connection is v0.1.0's. A v0.1.0 device ignores the offer (`json.Unmarshal`) and answers `{"ok":true}`; `Dial`
+then returns a plain `Conn`. A hello with `resume` that isn't an offer, on a new connection's channel, is
+`bad_hello`. An answer with a `resume` that wasn't offered ends `Dial` with an error.
+
+### 10.3 Frames
+
+Inside each attachment's TLS, both ways; integers big-endian:
+
+| Type | Body | Meaning |
+|---|---|---|
+| `0x01` DATA | uint16 length (1–16381), bytes | the next bytes of this direction (offsets are implicit: TLS is ordered) |
+| `0x02` ACK | uint64 offset, uint64 limit | the receiver's application has **read** everything before `offset` (its FIN counts one once read as EOF); the sender may send DATA up to `limit` |
+| `0x03` FIN | uint64 offset | this direction ends at `offset`; the FIN takes one offset |
+| `0x04` ABORT | none | the stream ends now by intent; drop everything, don't hold |
+| `0x05` END | none | device → person only: the device ended the stream cleanly; it has everything |
+
+A protocol error ends the stream on the side that sees it, which sends ABORT: any other type; DATA of 0 or more than
+16381 bytes; DATA beyond the limit given, or after FIN; an ACK whose offset is below the last one or beyond what was
+sent (`[base, end]`, or `end + 1` once the FIN went out); an ACK whose limit is lower than an earlier one; a FIN at
+another offset than the next expected, or a second FIN; END sent to a device, or to a person whose own side isn't
+done yet (10.5).
+
+Rules:
+
+1. **ACK what the application read, never stop reading the attachment.** The receiver's unread bytes are bounded by
+   the limit it gave, so reading on costs nothing and a drop is seen at once even while the application reads
+   nothing.
+2. **A replaced attachment checks and changes nothing.** Its reader and writer stop at their next step.
+3. ACKs go out at once after 64 KiB were read, else 20 ms after the first unacknowledged read, and first thing on
+   every attachment (the last may have been lost, and it carries the limit).
+4. **Credit.** The limit never goes down. It starts at the first limit (10.2) and is moved, with each ACK, to
+   `credit` ahead of what the application read. `credit` starts at the first limit; each ACK that is due because
+   64 KiB were read adds what was read since the last ACK, up to 4 MiB (`DefaultWindow`, `HolderOptions.Window`,
+   `DialOptions.Window`). A slow reader's credit doesn't grow. The limit moves only as far as the budget (10.6)
+   allows.
+5. A sender keeps every byte its application wrote until it is acknowledged, at most 4 MiB, never beyond the peer's
+   limit, within its budget; `Write` blocks beyond that, while attached or not. The target sees TCP back pressure, a
+   stall.
+
+### 10.4 Attaching again
+
+A new attachment is a new channel (`resume_of` set) and a new TLS 1.3 session with the same pinned keys. The hello:
+
+```json
+{"target":"127.0.0.1:22","resume":{"id":"…","epoch":2,"received":1048577}}
+```
+
+- `epoch` counts the person's attachments, from 1 (the first connection) upwards, one more on every attempt.
+- `received`: what the person received, its FIN counted.
+
+The device, in this order, and **changing nothing before every check passed**:
+
+1. The channel: `Holder.Find(resume_of)` knows the stream (held, or for the hold time an end marker of a clean end),
+   its person key and target equal the channel's, and, unless `Holder.Ended(resume_of)` (nothing is connected any
+   more), the device's settings still allow the target (the client, `client/`). Else the channel is rejected and
+   nothing is dialed.
+2. TLS; `Check(fingerprint, hello)` as for a new connection: the proven key is the channel's person key, the target
+   is the channel's (`wrong_key`, `bad_hello`).
+3. The hello is an attachment: `id` 1 to 64 characters, `epoch` above 0, no `offer` (`bad_hello`).
+4. The held stream's person key, target and `id` (compared in constant time) equal the proven key, the hello's target
+   and the hello's `id`. Else `resume_unknown`, whether the stream exists or not.
+5. `epoch` above the last accepted one (`resume_stale`). A slow, late attempt never displaces a newer one.
+6. `received` within what is kept (`resume_bad`: the stream ends on both sides; only the person can get here).
+7. The current attachment, if any, ends (the newest wins; a half-dead one is displaced this way). The answer:
+   `{"ok":true,"resume":{"received":R}}`, the device's own `received`; then each side sends from the other's
+   `received`. Bytes the peer received but hasn't read stay kept until their ACK and aren't sent again.
+
+A refused attempt, or one that is never finished, leaves the stream exactly as it was: the running attachment goes
+on; a detached stream's hold time goes on counting from the drop.
+
+Codes in the answer: `resume_unknown` (no such stream for this key, target and id: it ended, expired, or the device
+restarted), `resume_closed` (it ended cleanly, 10.5), `resume_stale`, `resume_bad`, and those of section 4. On the
+person's side every refusal in the device's answer ends the stream, and so does a proven wrong device key in the
+handshake (`*Refused` `wrong_key`); a failure before the answer (network, TLS, an
+EOF, an answer that can't be read) leaves it detached for another attempt. If the device took an attachment whose
+answer never arrived, the next attempt has a higher epoch and displaces it. The setup of an attachment is bounded by 30 s on both sides, besides the caller's
+context.
+
+### 10.5 Ends
+
+- **Half-close:** `CloseWrite` sends FIN after the last byte; the device passes the person's FIN on as `CloseWrite`
+  of the target's connection, and the target's EOF as its FIN (`Relay`).
+- **Clean end:** both FINs sent and acknowledged and both read as EOF. The device ends the stream then: it keeps an
+  **end marker** (`id`, person key, target) for the hold time, closes the target's connection, sends its last ACK
+  and END, and closes the attachment. The person's stream ends cleanly only on END (inside TLS: the server can't
+  forge it) or on `resume_closed` after attaching again when its own side was done; the end of the attachment alone
+  is never taken for it (Go's TLS reports a transport EOF at a record boundary as `io.EOF`, without close_notify).
+  So the last ACK of either side can be lost in a cut without leaving the other side waiting. The end marker is told
+  only to the stream's own key, target and id; anyone else gets `resume_unknown`.
+- **`Close`** is graceful once the application called `CloseWrite` and read EOF: the stream finishes in the
+  background (it may need its last ACK, perhaps after a cut). Any other `Close`, and `Abort`, send ABORT.
+- **ABORT** (`procy` on Ctrl-C or giving up; the device when the target resets; either side on a protocol error):
+  the other side ends at once and closes the target. After ABORT the sender reads on until the peer closes, at most
+  5 s, so that closing doesn't reset the transport before the ABORT arrived.
+- **Drop:** anything else that ends an attachment. The device holds (10.6); `procy` attaches again.
+- **Dropped by the server:** `Holder.Drop(connection_id, code)` ends the stream at once (ABORT if attached) and the
+  target is closed. Used for `procy-connect-drop` and the reply to `procy-connect-held` (design, section 6.4).
+
+### 10.6 Holding, memory and limits (the device's `Holder`)
+
+- A detached stream is held for `hold` (`HolderOptions.Hold`, default 90 s) **from the drop**; a refused or
+  unfinished attempt doesn't restart it, an accepted attachment stops it. At the end the target's connection is
+  closed and the stream forgotten (no end marker: a late person gets `resume_unknown`).
+- While detached it keeps writing to the target what it received, and keeps reading from the target until its credit
+  or budget is used up.
+- `Held()` lists the detached streams (longest first, at most 500) for `procy-connect-held`; `Find(resume_of)` gives
+  the person key and target, for the channel's check before accepting it.
+- **Budget** (`HolderOptions.MaxMemory`, default 64 MiB; `procy` uses one budget of 256 MiB for all its streams):
+  counts, per stream, what the receiver promised its peer and the peer hasn't used up (`limit − read`) and what the
+  sender keeps to resend, with at least 64 KiB each way taken for the stream's whole life. A new connection takes
+  64 KiB each way plus up to 192 KiB more for its first limit; when even the 64 KiB each way don't fit, the answer has
+  no `resume` (the connection works, as today). Limits stop growing and the device reads less from targets when the
+  budget is short. An idle stream holds 64 KiB to send and its last promise (256 KiB unless it grew).
+- **Streams** (`HolderOptions.Max`, default 256), attached or held: beyond it, no `resume` in the answer. End markers
+  are bounded too (4 × Max; a lost one makes a late person's clean end an error, nothing worse).
+- Why a connection isn't resumable is logged through `HolderOptions.Logf`, at most once a minute.
+
+### 10.7 Go
+
+`Dial` with `DialOptions.Resume` returns a `*session.Stream` when the device agreed. `Accept` with
+`AcceptOptions.Holder` (and `ConnectionID`, `Person`) returns one as the inner `Conn`; the device runs
+`Relay(inner, upstream)` as today. A `Stream`'s `Read` and `Write` block while detached; `Detached()` is closed when
+the current attachment ends, `Done()` when the stream ended (`Err()` nil after a clean end). The person attaches
+again with `Stream.Reattach(ctx, raw, opts)` over a channel to `/ws/resume`; the device takes an attachment channel
+with `AcceptAttach(ctx, raw, opts, resume_of)`. `Stats()` counts attachments and resent bytes.
+
+Measured on loopback (`RESUME_MEASURE=1 go test -run 'TestThroughput|TestReattachTime|TestIdleMemory' -v`;
+the relay emulates a 2 MiB SSH window when a round trip is set): device → person at 0 / 10 / 50 ms round trip,
+92 % / 98 % / 97 % of today's throughput; cut to attached again 0.6 ms; an idle stream about 5 KiB of heap more per
+end than a connection of today.
 
 ## Notes against the plan
 
