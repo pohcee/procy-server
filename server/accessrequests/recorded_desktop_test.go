@@ -254,3 +254,84 @@ func TestNarrowRequiredToDesktops(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ar.KindDevice, got.Kind, "another organization's")
 }
+
+// olderNodeTerminal is a recorded terminal asked for by username on clientID as a node of an earlier release does
+// (which reads a group of recorded desktops only as one of recorded terminals only), approved unless pending.
+func (h *harness) olderNodeTerminal(t *testing.T, id, username, clientID string, pending bool) {
+	t.Helper()
+	require.NoError(t, h.store.Create(ctxA, &ar.Request{ID: id, ClientID: clientID, RequestedBy: username,
+		Kind: ar.KindRecordedTerminal, Reason: "x", Minutes: 60}))
+	if !pending {
+		_, err := h.store.Approve(ctxA, id, "alex", 60, "", time.Hour, "")
+		require.NoError(t, err)
+	}
+}
+
+func (h *harness) requireState(t *testing.T, id, state, endReason string, running bool) {
+	t.Helper()
+	r, err := h.store.Get(ctxA, id)
+	require.NoError(t, err)
+	assert.Equal(t, state, r.State, id)
+	assert.Equal(t, running, r.Running(h.now), id)
+	if endReason != "" {
+		assert.Equal(t, endReason, r.EndReason, id)
+		assert.Equal(t, ar.SystemName, r.EndedBy, id)
+	}
+}
+
+// Where the groups of a device allow no recorded terminal (recorded desktops only, or nothing together), the recorded
+// terminals that run end and those that wait are called off, in the data: a node of an earlier release reads such a
+// group as one of recorded terminals only, and would let them through. Those it makes later end at the next sweep.
+func TestNarrowRequiredEndsTerminalsWhereDesktopsOnly(t *testing.T) {
+	h := newHarness(t, true)
+	h.olderNodeTerminal(t, "run", "sam", "c1", false)
+	h.olderNodeTerminal(t, "wait", "vendor", "c2", true)
+	h.olderNodeTerminal(t, "office", "sam", "c3", false)
+	h.setRecorded(t, ar.KindRecordedDesktop)
+	_, err := h.store.SetPolicy(ctxA, ar.Policy{GroupID: "office", MaxMinutes: 120, RecordedTerminalOnly: true, UpdatedBy: "admin"})
+	require.NoError(t, err)
+	all := []*clientdata.Client{h.clients["c1"], h.clients["c2"], h.clients["c3"]}
+	require.NoError(t, h.m.NoteMatching(ctxA, all, fakeGroups{group("site", "c1", "c2"), group("office", "c3")}))
+	got, err := h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	assert.Len(t, got, 2)
+	h.requireState(t, "run", ar.StateApproved, ar.EndRevoked, false)
+	h.requireState(t, "wait", ar.StateCancelled, "", false)
+	h.requireState(t, "office", ar.StateApproved, "", true)
+	assert.Subset(t, h.audit.actions(), []string{ar.ActionEnd, ar.ActionCancel})
+
+	// an older node makes another one later: the next sweep ends it
+	h.olderNodeTerminal(t, "later", "sam", "c1", false)
+	got, err = h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	h.requireState(t, "later", ar.StateApproved, ar.EndRevoked, false)
+	got, err = h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	assert.Empty(t, got, "once")
+
+	// recorded desktops and sessions stay
+	r := h.askKind(ctxA, t, sam, "c1", ar.KindRecordedDesktop, nil)
+	h.approve(ctxA, t, alex, r.ID, 0)
+	got, err = h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	h.requireState(t, r.ID, ar.StateApproved, "", true)
+}
+
+// The same where the groups of a device allow nothing together.
+func TestNarrowRequiredEndsTerminalsWhereGroupsAllowNothing(t *testing.T) {
+	h := newHarness(t, true)
+	h.olderNodeTerminal(t, "run", "sam", "c1", false)
+	h.olderNodeTerminal(t, "wait", "vendor", "c3", true)
+	h.setRecorded(t, ar.KindRecordedTerminal)
+	_, err := h.store.SetPolicy(ctxA, ar.Policy{GroupID: "all", MaxMinutes: 120, RecordedTerminalOnly: true,
+		RecordedKind: ar.KindRecordedDesktop, UpdatedBy: "admin"})
+	require.NoError(t, err)
+	groups := fakeGroups{group("site", "c1", "c2"), group("all", "c1", "c2", "c3")}
+	require.NoError(t, h.m.NoteMatching(ctxA, []*clientdata.Client{h.clients["c1"], h.clients["c2"], h.clients["c3"]}, groups))
+	_, err = h.m.NarrowRequired(ctxA)
+	require.NoError(t, err)
+	h.requireState(t, "run", ar.StateApproved, ar.EndRevoked, false)
+	h.requireState(t, "wait", ar.StateCancelled, "", false)
+}

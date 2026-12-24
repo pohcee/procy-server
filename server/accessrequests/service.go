@@ -1113,7 +1113,8 @@ func (s *Manager) Sweep(ctx context.Context) error {
 // in the sweep, for devices that joined such a group since. Reading a request still narrows it as the policies say
 // (EffectiveKind); this keeps it so in the data, for nodes of release 2 (which read the new kinds as nothing) and after
 // the policy is turned off. Requests of a recorded kind are left as they are: EffectiveKind narrows them, and release
-// 2 reads those of the new kinds as nothing.
+// 2 reads those of the new kinds as nothing; but recorded terminals on devices whose groups allow none end, or are
+// called off (endTerminals), and the requests returned are those too.
 func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 	g, err := s.o.Store.Gating(ctx, nil)
 	if err != nil {
@@ -1129,6 +1130,7 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 		return nil, nil
 	}
 	byKind := map[string][]string{}
+	noTerminal := map[string]bool{}
 	for clientID, groups := range g.Held {
 		var policies []Policy
 		for _, id := range groups {
@@ -1139,6 +1141,9 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 		kind, restricted := RequiredKind(policies)
 		if !restricted {
 			continue
+		}
+		if recordedBits(kind)&recTerminal == 0 {
+			noTerminal[clientID] = true
 		}
 		kind = cmp.Or(kind, KindRecordedSession)
 		byKind[kind] = append(byKind[kind], clientID)
@@ -1159,6 +1164,48 @@ func (s *Manager) NarrowRequired(ctx context.Context) ([]Request, error) {
 		out = append(out, narrowed...)
 		if err != nil {
 			return out, err
+		}
+	}
+	ended, err := s.endTerminals(ctx, noTerminal)
+	return append(out, ended...), err
+}
+
+// endTerminals ends the recorded terminals that run, and calls off those that wait, on the devices of clientIDs,
+// whose groups allow no recorded terminal (recorded desktops only, or nothing together). This release reads them as
+// nothing already, but a node of an earlier release reads a group of recorded desktops only as one of recorded
+// terminals only, and lets them through: it may still run beside this one, or again after going back.
+func (s *Manager) endTerminals(ctx context.Context, clientIDs map[string]bool) ([]Request, error) {
+	if len(clientIDs) == 0 {
+		return nil, nil
+	}
+	var out []Request
+	for _, state := range []string{StatePending, StateApproved} {
+		list, err := s.o.Store.List(ctx, Filter{States: []string{state}, Running: state == StateApproved, Limit: DefaultListLimit})
+		if err != nil {
+			return out, err
+		}
+		for _, r := range list {
+			if r.Kind != KindRecordedTerminal || !clientIDs[r.ClientID] {
+				continue
+			}
+			var (
+				updated *Request
+				action  = ActionCancel
+			)
+			if state == StatePending {
+				updated, err = s.o.Store.Cancel(ctx, r.ID, SystemName)
+			} else {
+				action = ActionEnd
+				updated, err = s.o.Store.End(ctx, r.ID, SystemName, EndRevoked)
+			}
+			if errors.Is(err, ErrConflict) {
+				continue // decided or ended meanwhile
+			}
+			if err != nil {
+				return out, err
+			}
+			s.audit(ctx, Event{Action: action, Request: *updated})
+			out = append(out, *updated)
 		}
 	}
 	return out, nil
