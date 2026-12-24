@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/recordings/blobstore"
 	"github.com/pohcee/procy-server/server/remotedesktop/canvas"
@@ -98,6 +99,17 @@ type faultyBlobs struct {
 	fail  error
 	delay time.Duration // a Put takes this long; one that doesn't answer waits for its context
 	puts  int
+	get   error // Get fails with it
+}
+
+func (f *faultyBlobs) Get(ctx context.Context, name string) ([]byte, error) {
+	f.mu.Lock()
+	fail := f.get
+	f.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
+	return f.Store.Get(ctx, name)
 }
 
 func (f *faultyBlobs) Put(ctx context.Context, name string, data []byte) error {
@@ -777,5 +789,22 @@ func TestDesktopMemory(t *testing.T) {
 		used, limit := e.svc.DesktopMemory()
 		assert.Zero(t, used, "all given back")
 		assert.Equal(t, 2*each+each/2, limit)
+	})
+}
+
+// A store that can't be read: the replay says so (503), and names no gap that may not be there.
+func TestDesktopStoreUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDesktopEnv(t, recordings.Options{})
+		r := e.startDesktop(e.ctx, true)
+		draw(t, r, red, 2)
+		r.Close("closed")
+		e.blobs.mu.Lock()
+		e.blobs.get = errors.New("the bucket doesn't answer")
+		e.blobs.mu.Unlock()
+		_, err := e.svc.Pictures(e.ctx, r.ID(), 0, -1)
+		var apiErr errors2.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, recordings.ErrNoDesktopStore.ErrCode, apiErr.ErrCode)
 	})
 }

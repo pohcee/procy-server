@@ -417,8 +417,9 @@ func (s *Service) Pictures(ctx context.Context, id string, from int, at int64) (
 			case errors.Is(err, ErrBlobChanged):
 			case errors.Is(err, canvas.ErrFormat):
 				reason = GapUnreadable
-			default:
-				return PicturesPage{}, err // the store doesn't answer: nothing is named that may be there
+			default: // the store doesn't answer: nothing is named that may be there
+				s.log.Errorf("recording %s: reading part %d: %v", id, i, err)
+				return PicturesPage{}, ErrNoDesktopStore
 			}
 			// up to the next whole picture: what is between can't be drawn without this part
 			j := i + 1

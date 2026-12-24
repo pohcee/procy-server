@@ -184,9 +184,10 @@ func (al *APIListener) handleGetRecordingPictures(w http.ResponseWriter, req *ht
 	page, err := al.recordings.Pictures(ctx, id, from, at)
 	if err != nil {
 		var apiErr errors2.APIError
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) { // not the store's: ErrNoDesktopStore is
 			al.Errorf("recording %s: %v", id, err)
-			err = recordings.ErrNoDesktopStore
+			al.jsonErrorResponseWithTitle(w, http.StatusInternalServerError, "The recording can't be read now (see the server's log).")
+			return
 		}
 		al.jsonError(w, err)
 		return
