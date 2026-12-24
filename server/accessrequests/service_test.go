@@ -99,6 +99,8 @@ type harness struct {
 	audit   *fakeAudit
 	now     time.Time // the manager's clock
 	clients fakeClients
+	// noDesktops is why recorded desktops can't be chosen now ("": they can)
+	noDesktops string
 }
 
 type storeRepos struct {
@@ -154,7 +156,8 @@ func (h *harness) manager(now func() time.Time) *ar.Manager {
 	return ar.New(ar.Options{Store: h.store, Clients: h.clients,
 		Groups: fakeGroups{group("site", "c1", "c2"), group("office", "c3")},
 		Users:  fakeUsers{admin, vendor, approver, member, noMail, sam}, Notify: h.mail, Audit: h.audit,
-		LinkBase: func(context.Context) string { return "https://procy.example" }, Now: now})
+		LinkBase: func(context.Context) string { return "https://procy.example" }, Now: now,
+		Desktops: func(context.Context) string { return h.noDesktops }})
 }
 
 // advance moves both clocks.
