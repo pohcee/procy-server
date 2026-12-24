@@ -459,8 +459,9 @@ func (s *ClientServiceProvider) StartClient(
 	}
 
 	var stored *models.Attributes
-	if client == nil {
-		// a process that doesn't cache every stored client (a device process) may know this one only in the store
+	if client == nil || repo.readsAttributesAtConnect() {
+		// a process that doesn't cache every stored client (a device process) may know this one only in the store,
+		// and one that sees no changes may have cached it before an administrator changed its tags
 		stored = repo.storedAttributes(ctx, clientID, clog)
 	}
 

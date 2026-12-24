@@ -100,6 +100,7 @@ func (f *attributesFixture) do(method, path, body string) *httptest.ResponseReco
 	req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body)).WithContext(f.ctx)
 	w := httptest.NewRecorder()
 	f.al.router.ServeHTTP(w, req)
+	f.al.attributeSends.Wait() // sent in the background
 	return w
 }
 
@@ -196,4 +197,19 @@ func TestClientAttributesValidation(t *testing.T) {
 	w := f.do(http.MethodPut, "/clients/web-01/attributes", `{"tags":[],"labels":{}}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Empty(t, f.stored(t, "web-01").GetTags(), "all tags can be removed")
+}
+
+// A client deleted while its change was checked is not brought back.
+func TestClientAttributesOfADeletedClient(t *testing.T) {
+	f := newAttributesFixture(t)
+	c, err := f.al.clientService.GetByID(f.ctx, "web-01")
+	require.NoError(t, err)
+	require.NoError(t, f.al.clientService.GetRepo().Delete(f.ctx, c))
+	err = f.al.clientService.GetRepo().SaveAttributes(f.ctx, c, models.Attributes{Tags: []string{"ci"}})
+	assert.ErrorIs(t, err, clients.ErrClientGone)
+	all, err := f.store.GetAll(f.ctx, testLog)
+	require.NoError(t, err)
+	for _, s := range all {
+		assert.NotEqual(t, "web-01", s.GetID())
+	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	"github.com/pohcee/procy-server/share/models"
 )
 
 // SaveAttributes writes the tags and labels as given (also of an offline device) and leaves the rest as stored.
@@ -28,7 +29,7 @@ func TestSaveAttributesWritesOnlyTagsAndLabels(t *testing.T) {
 	stale.AllowedUserGroups = []string{"stale"}
 	stale.Tags = []string{"ci"}
 	stale.Labels = map[string]string{"site": "lab-1"}
-	require.NoError(t, s.SaveAttributes(a, stale))
+	require.NoError(t, s.SaveAttributes(a, "c1", stale.GetAttributes()))
 
 	got, err := s.Get(a, "c1", testLog)
 	require.NoError(t, err)
@@ -39,7 +40,7 @@ func TestSaveAttributesWritesOnlyTagsAndLabels(t *testing.T) {
 	assert.False(t, got.IsConnected(), "the connection state stays as stored")
 
 	require.NoError(t, s.Delete(a, "c1", testLog))
-	assert.Error(t, s.SaveAttributes(a, stale), "a deleted client is not brought back")
+	assert.Error(t, s.SaveAttributes(a, "c1", stale.GetAttributes()), "a deleted client is not brought back")
 }
 
 // A save of what a client reported keeps the stored tags and labels: the server keeps them, and another node may have
@@ -59,7 +60,7 @@ func TestSaveKeepingACLKeepsTheStoredTagsAndLabels(t *testing.T) {
 	other := repotest.StoreClient("c1", nil)
 	other.Tags = []string{"ci"}
 	other.Labels = map[string]string{"site": "lab-1"}
-	require.NoError(t, s.SaveAttributes(a, other))
+	require.NoError(t, s.SaveAttributes(a, "c1", other.GetAttributes()))
 
 	c.Version = "3.0"
 	require.NoError(t, s.SaveKeepingACL(a, c))
@@ -95,8 +96,7 @@ func TestSaveAttributesOfReportedClient(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c)
 	assert.Equal(t, []string{"from-device"}, c.GetTags())
-	c.Tags = []string{"ci"}
-	require.NoError(t, s.SaveAttributes(ctx, c))
+	require.NoError(t, s.SaveAttributes(ctx, "dev", models.Attributes{Tags: []string{"ci"}}))
 
 	got, err := s.Get(ctx, "dev", testLog)
 	require.NoError(t, err)

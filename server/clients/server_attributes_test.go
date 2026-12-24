@@ -50,8 +50,7 @@ func TestServerKeepsTagsAndLabelsAcrossConnects(t *testing.T) {
 	offline, err := cs.GetRepo().GetByID(defaultCtx, "web-01")
 	require.NoError(t, err)
 	require.False(t, offline.IsConnected())
-	offline.SetAttributes(models.Attributes{Tags: []string{"ci"}, Labels: map[string]string{"site": "lab-1"}})
-	require.NoError(t, cs.GetRepo().SaveAttributes(defaultCtx, offline))
+	require.NoError(t, cs.GetRepo().SaveAttributes(defaultCtx, offline, models.Attributes{Tags: []string{"ci"}, Labels: map[string]string{"site": "lab-1"}}))
 
 	// the server restarts; the device comes back reporting its old tags
 	cs = newService()
@@ -101,4 +100,41 @@ func TestConnectReadsStoredTagsOfAnUncachedClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ci"}, client.GetTags())
 	assert.Equal(t, map[string]string{"site": "lab-1"}, client.GetLabels())
+}
+
+// readingStore is a store of a process that sees no changes (a device process).
+type readingStore struct{ *memStore }
+
+func (readingStore) ReadsAttributesAtConnect() {}
+
+// A device process keeps a disconnected device cached but hears of no change made elsewhere: it reads the device's
+// tags and labels at every connect, so an administrator's change made meanwhile counts at once.
+func TestConnectReadsStoredTagsWhereNoChangesAreSeen(t *testing.T) {
+	store := readingStore{newMemStore()}
+	repo := NewClientRepositoryWithDB(nil, nil, store, testLog)
+	cs := &ClientServiceProvider{repo: repo, portDistributor: ports.NewPortDistributor(mapset.NewSet()), logger: testLog}
+	conn := func() *test.ConnMock {
+		c := test.NewConnMock()
+		c.ReturnRemoteAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 2345}
+		return c
+	}
+	req := func() *chshare.ConnectionRequest {
+		return &chshare.ConnectionRequest{Name: "web-01", Version: "0.9.12", Tags: []string{"prod"}}
+	}
+	c1 := conn()
+	client, err := cs.StartClient(defaultCtx, "auth", "web-01", c1, "", false, req(), testLog)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prod"}, client.GetTags())
+	_, err = cs.ConnectionEnded(defaultCtx, client, c1)
+	require.NoError(t, err)
+
+	// changed on another process: the store has it, this cache doesn't
+	elsewhere, err := store.Get(defaultCtx, "web-01", testLog)
+	require.NoError(t, err)
+	elsewhere.Tags = []string{"staging"}
+	store.put(t, tenant.Default, elsewhere)
+
+	client, err = cs.StartClient(defaultCtx, "auth", "web-01", conn(), "", false, req(), testLog)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"staging"}, client.GetTags())
 }

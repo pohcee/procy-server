@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/cgroups"
+	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/routes"
 	"github.com/pohcee/procy-server/share/comm"
@@ -83,9 +84,14 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 	}
 
 	// held from the check until the change is saved, so two changes can't together take a device out of a group
-	// that needs approval when each alone wouldn't
+	// that needs approval when each alone wouldn't (not while the change is sent to the device)
 	attributesMu.Lock()
-	defer attributesMu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			attributesMu.Unlock()
+		}
+	}()
 	var (
 		before *clientdata.Client // what client groups matched on before the change
 		groups []*cgroups.ClientGroup
@@ -111,9 +117,11 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 
 	// the server keeps the tags and labels: saved whether the device is connected or not
 	previous := client.GetAttributes()
-	client.SetAttributes(attributes)
-	if err := al.clientService.GetRepo().SaveAttributes(ctx, client); err != nil {
-		client.SetAttributes(previous)
+	if err := al.clientService.GetRepo().SaveAttributes(ctx, client, attributes); err != nil {
+		if errors.Is(err, clients.ErrClientGone) {
+			al.jsonErrorResponseWithTitle(w, http.StatusNotFound, fmt.Sprintf("client with id %q not found", client.GetID()))
+			return
+		}
 		al.jsonErrorResponseWithError(w, http.StatusInternalServerError, "Failed to save the tags and labels.", err)
 		return
 	}
@@ -145,6 +153,8 @@ func (al *APIListener) handleUpdateClientAttributes(w http.ResponseWriter, req *
 		}
 	}
 
+	attributesMu.Unlock()
+	locked = false
 	al.sendAttributesToDevice(ctx, client, attributes)
 
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload("ok"))
@@ -180,8 +190,8 @@ func validateAttributes(a models.Attributes) error {
 	return nil
 }
 
-// sendAttributesTimeout is how long a change of tags and labels waits for the device to take them.
-var sendAttributesTimeout = 5 * time.Second
+// sendAttributesTimeout is how long sending a change of tags and labels to the device may take.
+var sendAttributesTimeout = 30 * time.Second
 
 // sendAttributesToDevice sends tags and labels saved on the server to the device when it is connected (and not
 // paused), best effort: the device writes them to its attributes file, so that they stay close to the server's if
@@ -191,15 +201,21 @@ func (al *APIListener) sendAttributesToDevice(ctx context.Context, client *clien
 	if !client.IsConnected() || client.IsPaused() {
 		return
 	}
-	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendAttributesTimeout)
-	defer cancel()
-	if err := al.dispatcher.UpdateAttributes(sendCtx, client.GetID(), attributes); err != nil {
-		if _, ok := err.(*comm.ClientError); ok {
-			al.Infof("client %s didn't take its new tags and labels (kept on the server): %v", client.GetID(), err)
-		} else {
-			al.Errorf("sending new tags and labels to client %s (kept on the server): %v", client.GetID(), err)
+	// in the background: the request doesn't wait for a device that answers slowly, or not at all (a send over the
+	// device's own connection doesn't end with a context)
+	al.attributeSends.Add(1)
+	go func() {
+		defer al.attributeSends.Done()
+		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendAttributesTimeout)
+		defer cancel()
+		if err := al.dispatcher.UpdateAttributes(sendCtx, client.GetID(), attributes); err != nil {
+			if _, ok := err.(*comm.ClientError); ok {
+				al.Infof("client %s didn't take its new tags and labels (kept on the server): %v", client.GetID(), err)
+			} else {
+				al.Errorf("sending new tags and labels to client %s (kept on the server): %v", client.GetID(), err)
+			}
 		}
-	}
+	}()
 }
 
 // withClient puts the client of the route, connected or not, in the request's context; 404 when there is none.

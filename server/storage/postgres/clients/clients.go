@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
 
 	"github.com/pohcee/procy-server/server/storage/postgres"
@@ -283,7 +284,7 @@ var (
 )
 
 // errClientGone is returned by SaveAdminFields for a client that is no longer stored.
-var errClientGone = errors.New("client not found: it was deleted")
+var errClientGone = clients.ErrClientGone
 
 // lockedRow returns the stored client id of tid, locked FOR UPDATE until tx ends, or nil.
 func lockedRow(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*clientdata.Client, error) {
@@ -341,12 +342,11 @@ func (s *Store) SaveAdminFields(ctx context.Context, c *clientdata.Client) error
 	return s.updateStored(ctx, c.GetID(), func(stored *clientdata.Client) { stored.SetAllowedUserGroups(groups) })
 }
 
-// SaveAttributes writes the tags and labels of c into its stored record and leaves the rest as stored: they are kept
+// SaveAttributes writes the tags and labels of client id into its stored record and leaves the rest as stored: they are kept
 // by the server and changed by administrators, whether the device is connected (to any node) or not. A client deleted
 // meanwhile is not brought back.
-func (s *Store) SaveAttributes(ctx context.Context, c *clientdata.Client) error {
-	attributes := c.GetAttributes()
-	return s.updateStored(ctx, c.GetID(), func(stored *clientdata.Client) { stored.SetAttributes(attributes) })
+func (s *Store) SaveAttributes(ctx context.Context, id string, attributes models.Attributes) error {
+	return s.updateStored(ctx, id, func(stored *clientdata.Client) { stored.SetAttributes(attributes) })
 }
 
 // updateStored changes the stored record of client id with change, under a row lock; errClientGone when there is none.

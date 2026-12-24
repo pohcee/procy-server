@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/models"
 )
 
 // sharedStore records which kind of save the repository asked for.
@@ -27,9 +28,9 @@ func (s *sharedStore) SaveAdminFields(ctx context.Context, c *clientdata.Client)
 	return s.memStore.Save(ctx, c)
 }
 
-func (s *sharedStore) SaveAttributes(ctx context.Context, c *clientdata.Client) error {
+func (s *sharedStore) SaveAttributes(context.Context, string, models.Attributes) error {
 	s.calls = append(s.calls, "attributes")
-	return s.memStore.Save(ctx, c)
+	return nil
 }
 
 func (s *sharedStore) SaveKeepingACL(ctx context.Context, c *clientdata.Client) error {
@@ -45,9 +46,10 @@ func TestSaveKindsOnTheNodeHoldingConnections(t *testing.T) {
 	c := New(t).ID("c1").Logger(testLog).Build()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	require.NoError(t, repo.SaveAttributes(ctx, c))
-	assert.Equal(t, []string{"keeping-acl", "full", "attributes"}, store.calls,
-		"reported changes keep the stored ACL, tags and labels; an admin's ACL change is written; tags and labels are written alone")
+	require.NoError(t, repo.SaveAttributes(ctx, c, models.Attributes{Tags: []string{"ci"}}))
+	assert.Equal(t, []string{"keeping-acl", "admin-fields", "attributes"}, store.calls,
+		"reported changes keep the stored ACL, tags and labels; an ACL change and a change of tags and labels write only them")
+	assert.Equal(t, []string{"ci"}, c.GetTags(), "set on the client once saved")
 }
 
 func TestSaveKindsOnANodeHoldingNone(t *testing.T) {
@@ -58,7 +60,7 @@ func TestSaveKindsOnANodeHoldingNone(t *testing.T) {
 	c := New(t).ID("c1").Logger(testLog).Build()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	require.NoError(t, repo.SaveAttributes(ctx, c))
+	require.NoError(t, repo.SaveAttributes(ctx, c, models.Attributes{Tags: []string{"ci"}}))
 	assert.Equal(t, []string{"admin-fields", "admin-fields", "attributes"}, store.calls, "it never writes the connection state or reported fields")
 }
 
@@ -71,6 +73,6 @@ func TestSaveKindsStandalone(t *testing.T) {
 	before := store.saveCount()
 	require.NoError(t, repo.Save(ctx, c))
 	require.NoError(t, repo.SaveAdmin(ctx, c))
-	require.NoError(t, repo.SaveAttributes(ctx, c))
+	require.NoError(t, repo.SaveAttributes(ctx, c, models.Attributes{Tags: []string{"ci"}}))
 	assert.Equal(t, before+3, store.saveCount())
 }

@@ -91,10 +91,3 @@ func (s keepConnectionState) Save(ctx context.Context, c *clientdata.Client) err
 	return s.ClientStore.Save(ctx, c)
 }
 
-// SaveAttributes of a store wrapped by KeepConnectionStateOnLoad forwards AttributesSaver, and is Save otherwise.
-func (s keepConnectionState) SaveAttributes(ctx context.Context, c *clientdata.Client) error {
-	if a, ok := s.ClientStore.(AttributesSaver); ok {
-		return a.SaveAttributes(ctx, c)
-	}
-	return s.Save(ctx, c)
-}
