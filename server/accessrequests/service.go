@@ -646,7 +646,7 @@ func (s *Manager) DesktopsUnavailable(ctx context.Context) string {
 		return "This server opens no remote desktops, so it can't record them."
 	}
 	if why := s.o.Desktops(ctx); why != "" {
-		return "Recorded remote desktops can't be chosen now: " + strings.TrimSpace(why)
+		return "Recorded remote desktops can't be chosen now. " + strings.TrimSpace(why)
 	}
 	return ""
 }
