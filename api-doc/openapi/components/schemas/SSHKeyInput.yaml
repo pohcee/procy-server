@@ -23,6 +23,11 @@ properties:
     type: string
     description: >-
       Locks the stored key, at least 8 characters. For an encrypted `private_key` it must be the passphrase of that.
+  cli:
+    type: boolean
+    description: >-
+      Use with procy ssh (`cli` of the key). Without it, true for a generated key and false for an imported one, which
+      may be in use elsewhere too.
   all_organizations:
     type: boolean
     description: Add it to your other organizations too, each with a copy of its own

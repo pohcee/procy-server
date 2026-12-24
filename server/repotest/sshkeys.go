@@ -111,6 +111,33 @@ func SSHKeys(t *testing.T, newRepos func(t *testing.T, keep *time.Duration) SSHK
 		assert.True(t, used.Equal(*list[0].LastUsedAt))
 	})
 
+	t.Run("for the command line", func(t *testing.T) {
+		s := newStore(t)
+		r := SSHKeyRecord("cli", false)
+		r.CLI = true
+		require.NoError(t, s.Insert(a, "alice", r))
+		off := add(a, t, s, "alice", "off", false)
+		cli := func(id int64) bool {
+			got, err := s.Get(a, "alice", id)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			return got.CLI
+		}
+		assert.True(t, cli(r.ID))
+		assert.False(t, cli(off), "not unless asked")
+		ok, err := s.Update(a, "alice", &sshkeys.Key{ID: r.ID, Name: "cli", UpdatedAt: credentialT0})
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.False(t, cli(r.ID))
+		_, err = s.Update(a, "alice", &sshkeys.Key{ID: off, Name: "off", CLI: true, UpdatedAt: credentialT0})
+		require.NoError(t, err)
+		assert.True(t, cli(off))
+		list, err := s.List(a, "alice")
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		assert.Equal(t, []bool{false, true}, []bool{list[0].CLI, list[1].CLI})
+	})
+
 	t.Run("no key of another user or tenant", func(t *testing.T) {
 		s := newStore(t)
 		id := add(a, t, s, "alice", "k", false)
