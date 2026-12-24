@@ -259,19 +259,60 @@ func restrictionValue(p *extperm.PermissionParams) (any, error) {
 	return v, nil
 }
 
-// DeleteGroup removes the group and every membership of it.
+// systemTenant is the platform operators' tenant (operator.SystemTenant): its administrators are the operators.
+const systemTenant tenant.ID = "_system"
+
+// errLastOperator: the change would leave nobody who can manage the organizations.
+var errLastOperator = apierrors.APIError{
+	Message:    "this would leave no platform operator: add another one first",
+	HTTPStatus: http.StatusConflict,
+}
+
+// keepingAnOperator runs change in tx. In the system tenant it returns errLastOperator (tx must be rolled back) when
+// change takes Administrators from the last operator. The operators' rows are locked first, as the operator API does,
+// so that two changes at once can't each count on the other's operator.
+func keepingAnOperator(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, change func() error) error {
+	if tid != systemTenant {
+		return change()
+	}
+	var before []string
+	if err := tx.SelectContext(ctx, &before, `SELECT username FROM user_groups WHERE tenant_id = $1 AND group_name = $2
+		ORDER BY username FOR UPDATE`, string(tid), users.Administrators); err != nil {
+		return err
+	}
+	if err := change(); err != nil || len(before) == 0 {
+		return err
+	}
+	var left bool
+	if err := tx.GetContext(ctx, &left, "SELECT EXISTS (SELECT 1 FROM user_groups WHERE tenant_id = $1 AND group_name = $2)",
+		string(tid), users.Administrators); err != nil {
+		return err
+	}
+	if !left {
+		return errLastOperator
+	}
+	return nil
+}
+
+// DeleteGroup removes the group and every membership of it. In the system tenant Administrators stays.
 func (s *Store) DeleteGroup(ctx context.Context, name string) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return err
 	}
 	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM user_groups WHERE tenant_id = $1 AND group_name = $2", string(tid), name); err != nil {
+		if err := keepingAnOperator(ctx, tx, tid, func() error {
+			_, err := tx.ExecContext(ctx, "DELETE FROM user_groups WHERE tenant_id = $1 AND group_name = $2", string(tid), name)
+			return err
+		}); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM groups WHERE tenant_id = $1 AND name = $2", string(tid), name)
 		return err
 	})
+	if errors.Is(err, errLastOperator) {
+		return errLastOperator
+	}
 	if err != nil {
 		return fmt.Errorf("users: delete group %q: %w", name, err)
 	}
@@ -375,10 +416,12 @@ func (s *Store) Update(ctx context.Context, usr *users.User, usernameToUpdate st
 		if usr.Groups == nil {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM user_groups WHERE tenant_id = $1 AND username = $2", string(tid), newName); err != nil {
-			return err
-		}
-		return addMemberships(ctx, tx, tid, newName, usr.Groups)
+		return keepingAnOperator(ctx, tx, tid, func() error {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM user_groups WHERE tenant_id = $1 AND username = $2", string(tid), newName); err != nil {
+				return err
+			}
+			return addMemberships(ctx, tx, tid, newName, usr.Groups)
+		})
 	})
 	if err != nil {
 		return wrapUserError("update", newName, err)
@@ -386,16 +429,21 @@ func (s *Store) Update(ctx context.Context, usr *users.User, usernameToUpdate st
 	return nil
 }
 
-// Delete removes the user and its memberships. Deleting an unknown user is not an error.
+// Delete removes the user and its memberships; the last operator of the system tenant stays. Deleting an unknown user is not an error.
 func (s *Store) Delete(ctx context.Context, usernameToDelete string) error {
 	tid, err := postgres.TenantOf(ctx)
 	if err != nil {
 		return err
 	}
 	err = postgres.InTenant(ctx, s.db, func(tx *sqlx.Tx) error {
-		_, err := tx.ExecContext(ctx, "DELETE FROM users WHERE tenant_id = $1 AND username = $2", string(tid), usernameToDelete)
-		return err
+		return keepingAnOperator(ctx, tx, tid, func() error {
+			_, err := tx.ExecContext(ctx, "DELETE FROM users WHERE tenant_id = $1 AND username = $2", string(tid), usernameToDelete)
+			return err
+		})
 	})
+	if errors.Is(err, errLastOperator) {
+		return errLastOperator
+	}
 	if err != nil {
 		return fmt.Errorf("users: delete %q: %w", usernameToDelete, err)
 	}
@@ -406,6 +454,9 @@ func (s *Store) Delete(ctx context.Context, usernameToDelete string) error {
 // tenant: accounts_pkey) into a 400 API error that names the username, and a rename of a login other tenants share
 // into a 400 that says so.
 func wrapUserError(op, username string, err error) error {
+	if errors.Is(err, errLastOperator) {
+		return errLastOperator
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
 		(pgErr.ConstraintName == "users_pkey" || pgErr.ConstraintName == "user_logins_pkey" || pgErr.ConstraintName == "accounts_pkey") {
