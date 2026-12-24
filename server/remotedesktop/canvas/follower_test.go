@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -174,4 +175,51 @@ func TestOutputWaitsWhenTheQueueIsFull(t *testing.T) {
 	require.NoError(t, f.Close())
 	assert.Positive(t, f.Stats().Waited)
 	assert.LessOrEqual(t, f.Stats().MaxQueued, int64(1000))
+}
+
+// Followers that share a gate of one draw one at a time, never while one of them waits for its store, and a panic
+// gives the gate back.
+func TestFollowersShareAGate(t *testing.T) {
+	gate := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var slow atomic.Bool
+	blocked := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, Every: 500 * time.Millisecond, Write: func(b []byte) error {
+		if slow.Load() {
+			<-release
+		}
+		return nil
+	}})
+	slow.Store(true)
+	screen := (&script{}).ins("size", 0, 200, 100).fill(0, 0, 0, 200, 100, maskOver, 1, 2, 3, 255)
+	require.NoError(t, blocked.Output(screen.b))
+	require.NoError(t, blocked.Output((&script{}).ins("sync", 1, 0).b))
+
+	written := make(chan struct{}, 100)
+	other := Follow(FollowerOptions{Limits: DefaultLimits(), Gate: gate, Every: 500 * time.Millisecond, Write: func(b []byte) error {
+		if len(b) > 4 {
+			written <- struct{}{}
+		}
+		return nil
+	}})
+	require.NoError(t, other.Output(screen.b))
+	require.NoError(t, other.Output((&script{}).ins("sync", 1, 0).b))
+	select {
+	case <-written:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a follower waiting for its store held the gate", other.Err(), blocked.Err())
+	}
+	close(release)
+	require.NoError(t, blocked.Close())
+	require.NoError(t, other.Close())
+	assert.Empty(t, gate)
+}
+
+func TestSetEvery(t *testing.T) {
+	f := Follow(FollowerOptions{})
+	assert.Equal(t, time.Second, f.Every())
+	f.SetEvery(5 * time.Second)
+	assert.Equal(t, 5*time.Second, f.Every())
+	f.SetEvery(time.Millisecond)
+	assert.Equal(t, 500*time.Millisecond, f.Every())
+	require.NoError(t, f.Close())
 }

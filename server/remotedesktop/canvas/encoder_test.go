@@ -133,15 +133,15 @@ func TestFrames(t *testing.T) {
 	require.Equal(t, []Kind{KindPlace}, kinds(moved))
 	assert.Equal(t, image.Pt(0, 7), image.Pt(moved[0].X, moved[0].Y))
 
-	// A whole picture every minute with changes, with the pointer again.
-	assert.Equal(t, []Kind{KindTiles}, kinds(frame(59*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 1, 1, 1, 255))))
-	assert.Empty(t, frame(70*time.Second, nil), "not without changes")
-	assert.Equal(t, []Kind{KindScreen, KindPointer, KindPlace}, kinds(frame(71*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 2, 1, 1, 255))))
-	assert.Equal(t, []Kind{KindTiles}, kinds(frame(72*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 3, 1, 1, 255))))
+	// A whole picture every 5 minutes with changes, with the pointer again.
+	assert.Equal(t, []Kind{KindTiles}, kinds(frame(299*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 1, 1, 1, 255))))
+	assert.Empty(t, frame(310*time.Second, nil), "not without changes")
+	assert.Equal(t, []Kind{KindScreen, KindPointer, KindPlace}, kinds(frame(311*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 2, 1, 1, 255))))
+	assert.Equal(t, []Kind{KindTiles}, kinds(frame(312*time.Second, (&script{}).fill(0, 0, 0, 1, 1, maskOver, 3, 1, 1, 255))))
 
 	// A screen that mostly changed is whole; so is one of another size.
-	assert.Equal(t, KindScreen, frame(73*time.Second, (&script{}).fill(0, 0, 0, 800, 300, maskOver, 0, 99, 0, 255))[0].Kind)
-	resized := frame(74*time.Second, (&script{}).ins("size", 0, 640, 480))
+	assert.Equal(t, KindScreen, frame(313*time.Second, (&script{}).fill(0, 0, 0, 800, 300, maskOver, 0, 99, 0, 255))[0].Kind)
+	resized := frame(314*time.Second, (&script{}).ins("size", 0, 640, 480))
 	assert.Equal(t, Event{Kind: KindScreen, Width: 640, Height: 480}, Event{Kind: resized[0].Kind, Width: resized[0].Width, Height: resized[0].Height})
 
 	// The recording shows what the canvas shows.
@@ -151,6 +151,36 @@ func TestFrames(t *testing.T) {
 	p := c.Pointer()
 	draw.Draw(want, p.Image.Rect.Add(image.Pt(p.X-p.HotX, p.Y-p.HotY)), p.Image, image.Point{}, draw.Over)
 	assert.Less(t, meanDifference(want, last), 3.0)
+}
+
+// Tiles that add up to twice the last whole picture make the next change a whole picture, long before 5 minutes.
+func TestAWholePictureAfterTilesOfTwiceItsSize(t *testing.T) {
+	c := New(DefaultLimits())
+	e := NewEncoder(EncoderOptions{})
+	require.NoError(t, c.Apply((&script{}).ins("size", 0, 640, 320).fill(0, 0, 0, 640, 320, maskOver, 200, 200, 200, 255).b))
+	out, err := e.Frame(nil, c, 0)
+	require.NoError(t, err)
+	require.Equal(t, KindScreen, Kind(out[0]))
+	screens, tiles := 0, 0
+	for i := 1; i < 200 && screens == 0; i++ {
+		// noise in one tile at a time: a sixth of the screen, never most of it
+		r, g := i*37%256, i*91%256
+		s := &script{}
+		for y := 0; y < 64; y += 2 {
+			s.fill(0, (i%10)*64, y, 64, 1, maskOver, r, g, y*4, 255)
+		}
+		require.NoError(t, c.Apply(s.b))
+		out, err = e.Frame(out[:0], c, time.Duration(i)*time.Second)
+		require.NoError(t, err)
+		if Kind(out[0]) == KindScreen {
+			screens++
+		} else {
+			tiles++
+		}
+	}
+	assert.Equal(t, 1, screens, "a whole picture, well before 5 minutes")
+	assert.GreaterOrEqual(t, e.wholeBytes, 1)
+	assert.Greater(t, tiles, 1)
 }
 
 func TestARecordingOfARealDesktopShowsWhatTheCanvasShows(t *testing.T) {

@@ -47,6 +47,13 @@ type RecordingsConfig struct {
 	DesktopDirectory string `mapstructure:"desktop_directory"`
 	// DesktopBucket is the Cloud Storage bucket of DesktopStoreGCS.
 	DesktopBucket string `mapstructure:"desktop_bucket"`
+	// DesktopRate is how many pictures of a desktop are recorded at most each second: 1 (default) or 2.
+	DesktopRate float64 `mapstructure:"desktop_rate"`
+	// MaxDesktopSessionMB is the most one desktop recording stores, in MiB (default 1024).
+	MaxDesktopSessionMB int `mapstructure:"max_desktop_session_mb"`
+	// MaxDesktopOrganizationMB is the most the desktop recordings of one organization store, in MiB (default 10240),
+	// apart from its terminal recordings.
+	MaxDesktopOrganizationMB int `mapstructure:"max_desktop_organization_mb"`
 	// DesktopStoreDefault: DesktopStore was not set, and is the default.
 	DesktopStoreDefault bool `mapstructure:"-"`
 }
@@ -113,10 +120,14 @@ func (r *RecordingsConfig) resolveDesktopStore(dataDir string, postgres bool) er
 func (r *RecordingsConfig) validate() error {
 	for name, v := range map[string]int{"max_session_mb": r.MaxSessionMB, "max_organization_mb": r.MaxOrganizationMB,
 		"max_retention_days": r.MaxRetentionDays, "default_retention_days": r.DefaultRetentionDays,
-		"max_session_output_mb": r.MaxSessionOutputMB, "min_retention_days": r.MinRetentionDays} {
+		"max_session_output_mb": r.MaxSessionOutputMB, "min_retention_days": r.MinRetentionDays,
+		"max_desktop_session_mb": r.MaxDesktopSessionMB, "max_desktop_organization_mb": r.MaxDesktopOrganizationMB} {
 		if v < 0 {
 			return fmt.Errorf("[recordings] %s can't be negative", name)
 		}
+	}
+	if r.DesktopRate != 0 && (r.DesktopRate < 0.1 || r.DesktopRate > 2) {
+		return fmt.Errorf("[recordings] desktop_rate %v: from 0.1 to 2 pictures a second", r.DesktopRate)
 	}
 	if r.MaxRetentionDays > 0 && r.DefaultRetentionDays > r.MaxRetentionDays {
 		return fmt.Errorf("[recordings] default_retention_days %d is above max_retention_days %d", r.DefaultRetentionDays, r.MaxRetentionDays)

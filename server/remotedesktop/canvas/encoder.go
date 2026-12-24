@@ -15,14 +15,21 @@ const Tile = 64
 // EncoderOptions say how pictures are written.
 type EncoderOptions struct {
 	Quality    int           // of the JPEGs; 50 if 0
-	WholeEvery time.Duration // the most time between two whole pictures, if the screen changes; 60 s if 0
+	WholeEvery time.Duration // the most time between two whole pictures, if the screen changes; 5 minutes if 0
 }
+
+// WholeAfter is how many times the bytes of the last whole picture the tiles since then may take before the next
+// change is written as a whole picture: jumping in a replay then reads at most that much before the time it wants,
+// and a quiet desktop doesn't pay for whole pictures it doesn't need.
+const WholeAfter = 2
 
 // Encoder writes what changes on a canvas as events of a recording (format.go).
 type Encoder struct {
 	o         EncoderOptions
 	prev      *image.RGBA // what the events written show
 	lastWhole time.Duration
+	// wholeBytes is the size of the last whole picture, tileBytes of the tiles written since
+	wholeBytes, tileBytes int
 	shape     int // the pointer's, as last written
 	moved     int
 	pointed   bool // a pointer event has been written
@@ -36,7 +43,7 @@ func NewEncoder(o EncoderOptions) *Encoder {
 		o.Quality = 50
 	}
 	if o.WholeEvery <= 0 {
-		o.WholeEvery = time.Minute
+		o.WholeEvery = 5 * time.Minute
 	}
 	return &Encoder{o: o}
 }
@@ -65,7 +72,7 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 		changed := e.compare(pic, changes)
 		all := ((size.X + Tile - 1) / Tile) * ((size.Y + Tile - 1) / Tile)
 		// A screen that mostly changed is written whole: it costs as much, and replay can start there.
-		whole = changed > 0 && (at-e.lastWhole >= e.o.WholeEvery || 4*changed >= 3*all)
+		whole = changed > 0 && (at-e.lastWhole >= e.o.WholeEvery || 4*changed >= 3*all || e.tileBytes >= WholeAfter*e.wholeBytes)
 	}
 	var err error
 	if whole {
@@ -78,6 +85,7 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 		}
 		dst = AppendEvent(dst, Event{Kind: KindScreen, At: at, Width: size.X, Height: size.Y, Image: e.buf.Bytes()})
 		e.lastWhole, e.pointed = at, false
+		e.wholeBytes, e.tileBytes = e.buf.Len(), 0
 	} else {
 		for _, r := range e.runs {
 			keep(e.prev, pic, r)
@@ -86,6 +94,7 @@ func (e *Encoder) Frame(dst []byte, c *Canvas, at time.Duration) ([]byte, error)
 			}
 			dst = AppendEvent(dst, Event{Kind: KindTiles, At: at, X: r.Min.X, Y: r.Min.Y, Width: r.Dx(), Height: r.Dy(),
 				Image: e.buf.Bytes()})
+			e.tileBytes += e.buf.Len()
 		}
 	}
 	p := c.Pointer()

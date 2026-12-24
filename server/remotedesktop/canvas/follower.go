@@ -37,8 +37,12 @@ type FollowerOptions struct {
 	// MaxQueued is how many bytes of output may wait to be drawn before Output waits: 8 MiB if 0.
 	MaxQueued int
 	// Write stores the recording: the header first, then events, in order. It is called on the follower's goroutine,
-	// never concurrently, and may wait. An error ends the follower. b is valid only during the call.
+	// never concurrently, and may wait. An error ends the follower. b is valid only during the call. Each call after
+	// the header holds the events of one frame, all of the same time.
 	Write func(b []byte) error
+	// Gate, if not nil, is held while drawing and encoding, never while Write waits: followers that share one with a
+	// capacity of n use at most n cores together, so that live desktops and other requests keep the rest.
+	Gate chan struct{}
 }
 
 // Follower records a desktop's output off the output path.
@@ -61,6 +65,8 @@ type Follower struct {
 
 	pointerX, pointerY atomic.Int64
 	pointerMoves       atomic.Int64
+	every              atomic.Int64 // nanoseconds, see SetEvery
+	holds              bool         // the gate, on the follower's goroutine
 
 	stats struct {
 		busy, waited     atomic.Int64 // nanoseconds: drawing and encoding; Output waiting for room
@@ -94,6 +100,7 @@ func follow(o FollowerOptions, now func() time.Time) *Follower {
 	}
 	f := &Follower{o: o, start: now(), now: now, wake: make(chan struct{}, 1), over: make(chan struct{}),
 		fail: make(chan struct{})}
+	f.every.Store(int64(o.Every))
 	f.space = sync.NewCond(&f.mu)
 	go f.run()
 	return f
@@ -153,6 +160,15 @@ func (f *Follower) MovePointer(x, y int) {
 	f.pointerMoves.Add(1)
 	f.signal()
 }
+
+// SetEvery changes the least time between two frames, from the next frame on (at least 500 ms).
+func (f *Follower) SetEvery(every time.Duration) {
+	f.every.Store(int64(max(every, 500*time.Millisecond)))
+	f.signal()
+}
+
+// Every is the least time between two frames now.
+func (f *Follower) Every() time.Duration { return time.Duration(f.every.Load()) }
 
 // Failed is closed when the recording has failed; Err says why.
 func (f *Follower) Failed() <-chan struct{} { return f.fail }
@@ -214,13 +230,17 @@ func (f *Follower) Stats() Stats {
 func (f *Follower) run() {
 	defer close(f.over)
 	fr := newFrames(f.o)
-	if p := contain.Do(func() { f.loop(fr) }); p != nil {
+	p := contain.Do(func() { f.loop(fr) })
+	if f.holds { // a panic while drawing
+		f.leave()
+	}
+	if p != nil {
 		f.failed(fmt.Errorf("%w: %s", ErrInvalid, p))
 	}
 }
 
 func (f *Follower) loop(fr *frames) {
-	if err := f.write(AppendHeader(nil)); err != nil {
+	if err := f.writeHeader(); err != nil {
 		f.failed(err)
 		return
 	}
@@ -234,7 +254,9 @@ func (f *Follower) loop(fr *frames) {
 		f.space.Broadcast()
 		f.mu.Unlock()
 
+		f.enter()
 		began := time.Now()
+		fr.every = f.Every()
 		err := f.apply(fr, batch)
 		if m := f.pointerMoves.Load(); m != moves && err == nil {
 			moves = m
@@ -245,6 +267,7 @@ func (f *Follower) loop(fr *frames) {
 			err = f.flush(fr.tick(f.now().Sub(f.start), closing))
 		}
 		f.stats.busy.Add(int64(time.Since(began)))
+		f.leave()
 		f.stats.frames.Store(fr.count)
 		f.stats.encoding.Store(int64(fr.encoding))
 		f.stats.memory.Store(fr.c.PeakMemory() + fr.e.Memory())
@@ -302,11 +325,35 @@ func (f *Follower) flush(events []byte, err error) error {
 	return f.write(events)
 }
 
+func (f *Follower) writeHeader() error {
+	if f.o.Write == nil {
+		return nil
+	}
+	return f.o.Write(AppendHeader(nil))
+}
+
+// write calls Write without the gate: a slow store holds up this desktop only.
 func (f *Follower) write(b []byte) error {
 	if f.o.Write == nil {
 		return nil
 	}
+	f.leave()
+	defer f.enter()
 	return f.o.Write(b)
+}
+
+func (f *Follower) enter() {
+	if f.o.Gate != nil {
+		f.o.Gate <- struct{}{}
+		f.holds = true
+	}
+}
+
+func (f *Follower) leave() {
+	if f.o.Gate != nil {
+		f.holds = false
+		<-f.o.Gate
+	}
 }
 
 // frames decides when frames are written: at most one in Every, only if something changed, and if possible
