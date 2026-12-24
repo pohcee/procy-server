@@ -57,7 +57,8 @@ func setupFailed(ctx context.Context, raw io.Closer, err error) error {
 
 // Dial is the person's side: a TLS client over raw. It returns when the device has connected to the target; a
 // refusal is a *Refused. raw has no deadlines; Dial closes it when ctx ends during the setup, and not afterwards. If
-// Dial fails, raw is closed.
+// Dial fails, raw is closed. With o.Resume it offers resuming (if the budget allows) and returns a *Stream when the
+// device agreed.
 func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, error) {
 	peer, err := ParseFingerprint(o.PeerKey)
 	if err != nil {
@@ -70,37 +71,69 @@ func Dial(ctx context.Context, raw io.ReadWriteCloser, o DialOptions) (Conn, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	conf := baseConfig(o.Key, o.ALPN)
-	conf.VerifyConnection = func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 || FingerprintOf(cs.PeerCertificates[0]) != peer {
-			return &Refused{Code: CodeWrongKey, Message: "the device's key isn't the one Procy named"}
-		}
-		if cs.NegotiatedProtocol != o.ALPN {
-			return fmt.Errorf("the device speaks %q, not %q", cs.NegotiatedProtocol, o.ALPN)
-		}
-		return nil
-	}
-	tc := tls.Client(netConn(raw), conf)
-	if err := tc.HandshakeContext(ctx); err != nil {
+	tc, err := clientHandshake(ctx, raw, o, peer)
+	if err != nil {
 		return nil, setupFailed(ctx, raw, err)
 	}
-	if err := writeMessage(tc, o.Hello); err != nil {
+	hello := o.Hello
+	hello.Resume = nil
+	budget := o.Budget
+	if budget == nil {
+		budget = defaultDialBudget
+	}
+	var recvInit int64
+	if o.Resume {
+		var ok bool
+		if recvInit, ok = reserve(budget, normWindow(o.Window)); ok {
+			hello.Resume = &ResumeHello{Offer: true, Window: int(recvInit)}
+		}
+	}
+	unreserve := func() {
+		if hello.Resume != nil {
+			budget.release(MinWindow + recvInit)
+			hello.Resume = nil
+		}
+	}
+	if err := writeMessage(tc, hello); err != nil {
+		unreserve()
 		return nil, setupFailed(ctx, raw, err)
 	}
 	var a Answer
 	if err := readMessage(tc, &a); err != nil {
+		unreserve()
 		return nil, setupFailed(ctx, raw, fmt.Errorf("the device's answer: %w", err))
 	}
 	if !a.OK {
+		unreserve()
 		if a.Code == "" {
 			a.Code = "refused"
 		}
 		return nil, setupFailed(ctx, raw, &Refused{Code: a.Code, Message: a.Message})
 	}
+	if a.Resume != nil && (hello.Resume == nil || a.Resume.ID == "" || len(a.Resume.ID) > maxIDLen || a.Resume.Hold < 0) {
+		unreserve()
+		return nil, setupFailed(ctx, raw, errors.New("the device's answer has a resume that wasn't offered or can't be used"))
+	}
 	if !stop() {
+		unreserve()
 		return nil, setupFailed(ctx, raw, ctx.Err())
 	}
-	return &tlsConn{Conn: tc, raw: raw}, nil
+	inner := &tlsConn{Conn: tc, raw: raw}
+	if a.Resume == nil {
+		unreserve()
+		return inner, nil
+	}
+	s := newStream(streamConfig{budget: budget, maxAhead: o.Window, person: true, hold: time.Duration(a.Resume.Hold) * time.Second,
+		id: a.Resume.ID, target: hello.Target, recvInit: recvInit, peerLimit: firstLimit(a.Resume.Window)})
+	s.epoch = 1
+	s.mu.Lock()
+	err = s.attachLocked(inner, 0)
+	s.mu.Unlock()
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // Accept is the device's side: a TLS server that requires a client certificate. o.Check gets the proven
@@ -114,19 +147,8 @@ func Accept(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions) (inner
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	conf := baseConfig(o.Key, o.ALPN)
-	conf.ClientAuth = tls.RequireAnyClientCert
-	conf.VerifyConnection = func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 {
-			return errors.New("no certificate")
-		}
-		if cs.NegotiatedProtocol != o.ALPN {
-			return fmt.Errorf("the peer speaks %q, not %q", cs.NegotiatedProtocol, o.ALPN)
-		}
-		return nil
-	}
-	tc := tls.Server(netConn(raw), conf)
-	if err := tc.HandshakeContext(ctx); err != nil {
+	tc, err := serverHandshake(ctx, raw, o)
+	if err != nil {
 		return nil, nil, setupFailed(ctx, raw, err)
 	}
 	refuse := func(r *Refused) (Conn, net.Conn, error) {
@@ -145,6 +167,9 @@ func Accept(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions) (inner
 		}
 		return nil, nil, setupFailed(ctx, raw, err)
 	}
+	if h.Resume != nil && !h.Resume.Offer {
+		return refuse(&Refused{Code: CodeBadHello, Message: "an attachment on a new connection"})
+	}
 	if r := o.Check(fp, h); r != nil {
 		return refuse(r)
 	}
@@ -154,13 +179,33 @@ func Accept(ctx context.Context, raw io.ReadWriteCloser, o AcceptOptions) (inner
 	if err != nil {
 		return refuse(&Refused{Code: CodeUnreachable, Message: fmt.Sprintf("the device can't reach %s: %v", h.Target, err)})
 	}
-	if err := writeMessage(tc, Answer{OK: true}); err != nil {
+	var s *Stream
+	var ra *ResumeAnswer
+	if h.Resume != nil && o.Holder != nil {
+		s, ra = o.Holder.open(o.ConnectionID, o.Person, fp, h.Target, h.Resume.Window)
+	}
+	fail := func(err error) (Conn, net.Conn, error) {
 		_ = up.Close()
+		if s != nil {
+			s.Abort()
+		}
 		return nil, nil, setupFailed(ctx, raw, err)
 	}
-	if !stop() {
-		_ = up.Close()
-		return nil, nil, setupFailed(ctx, raw, ctx.Err())
+	if err := writeMessage(tc, Answer{OK: true, Resume: ra}); err != nil {
+		return fail(err)
 	}
-	return &tlsConn{Conn: tc, raw: raw}, up, nil
+	if !stop() {
+		return fail(ctx.Err())
+	}
+	conn := &tlsConn{Conn: tc, raw: raw}
+	if s == nil {
+		return conn, up, nil
+	}
+	s.mu.Lock()
+	err = s.attachLocked(conn, 0)
+	s.mu.Unlock()
+	if err != nil {
+		return fail(err)
+	}
+	return s, up, nil
 }
