@@ -517,6 +517,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}
 	s.setupPublicPorts(repos.PublicPorts, portsMax)
 	s.setupPortGuard(repos)
+	s.setupStateFlusher()
 
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
@@ -777,6 +778,16 @@ func (s *Server) setupPortGuard(repos *Repositories) {
 	p.SetConnectNoter(s.accessNoter.Note)
 	if s.apiListener != nil && s.apiListener.accessRequests != nil {
 		s.apiListener.accessRequests.OnPolicyChange(s.accessNoter.PolicyChanged)
+	}
+}
+
+// setupStateFlusher makes a close of a tunnel wait until the database has it, on a device process (its coordinator
+// ships the outbox: clients.StateFlusher).
+func (s *Server) setupStateFlusher() {
+	p, ok := s.clientService.(*clients.ClientServiceProvider)
+	f, isFlusher := s.cluster.(clients.StateFlusher)
+	if ok && isFlusher {
+		p.SetStateFlusher(f)
 	}
 }
 

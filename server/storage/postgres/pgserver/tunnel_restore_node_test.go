@@ -29,8 +29,8 @@ type restoreCluster struct {
 	token   string
 	device  *nodeFixture
 	restart func()
-	// move connects the client to another device process (node-c), node-b still running
-	move func()
+	// move connects the client to another device process (node-c), node-b still running; moveBack to node-b again
+	move, moveBack func()
 }
 
 func newRestoreCluster(t *testing.T, d *pgtest.DB) *restoreCluster {
@@ -51,8 +51,8 @@ func newRestoreCluster(t *testing.T, d *pgtest.DB) *restoreCluster {
 			server: `  used_ports = ["20000-30000"]`, cluster: cluster}), listen
 	}
 	startDevice := func() (*nodeFixture, string) { return startDeviceOn("node-b", dataDir, cluster) }
-	b, listen := startDevice()
-	lb := newBalancer(t, listen)
+	b, firstListen := startDevice()
+	lb := newBalancer(t, firstListen)
 	c := &restoreCluster{a: a, device: b, token: a.login(t, peerAdmin)}
 	back := func(since time.Time) {
 		// the client reconnected and the process it connected to reported it
@@ -71,11 +71,18 @@ func newRestoreCluster(t *testing.T, d *pgtest.DB) *restoreCluster {
 		lb.set(listen)
 		back(stopped)
 	}
+	first := b
 	c.move = func() {
 		other, listen := startDeviceOn("node-c", t.TempDir(), certs.cluster(t, "node-c", freeAddr(t), peer.RoleDevice))
 		moved := time.Now()
 		lb.set(listen)
 		c.device = other
+		back(moved)
+	}
+	c.moveBack = func() {
+		moved := time.Now()
+		lb.set(firstListen)
+		c.device = first
 		back(moved)
 	}
 	connectClient(t, lb.ln.Addr().String())
@@ -206,4 +213,36 @@ func TestTunnelFollowsTheDeviceToAnotherNode(t *testing.T) {
 	}, 10*time.Second, 100*time.Millisecond)
 	time.Sleep(2 * time.Second) // the first process's late report of the disconnection doesn't take it away
 	assert.Equal(t, []string{id}, c.ids(t))
+}
+
+// A close is in the database when it is answered: a device process that ends right after doesn't bring the tunnel
+// back from what it hadn't shipped yet.
+func TestTunnelCloseIsInTheDatabaseWhenAnswered(t *testing.T) {
+	d := pgtest.New(t)
+	c := newRestoreCluster(t, d)
+	id, _ := c.open(t, echoServer(t), "&acl=127.0.0.1")
+	require.Eventually(t, func() bool { return len(c.tunnels(t)) == 1 }, 15*time.Second, 50*time.Millisecond)
+	code, out := c.a.do(t, http.MethodDelete, "/clients/"+peerClientID+"/tunnels/"+id, c.token, nil)
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+	var n int
+	require.NoError(t, d.Owner.Get(&n, `SELECT coalesce(jsonb_array_length(details->'tunnels'), 0) FROM client_state
+		WHERE client_id = $1`, peerClientID))
+	assert.Equal(t, 0, n, "the database has the close at once")
+}
+
+// A device process that still holds the device from an earlier session doesn't bring back a tunnel closed on the
+// process the device was on since.
+func TestTunnelClosedOnAnotherNodeStaysClosed(t *testing.T) {
+	d := pgtest.New(t)
+	c := newRestoreCluster(t, d)
+	id, _ := c.open(t, echoServer(t), "&acl=127.0.0.1")
+	require.Eventually(t, func() bool { return len(c.tunnels(t)) == 1 }, 15*time.Second, 50*time.Millisecond)
+	c.move()
+	require.Eventually(t, func() bool { ids := c.ids(t); return len(ids) == 1 && ids[0] == id }, 30*time.Second, 100*time.Millisecond)
+	code, out := c.a.do(t, http.MethodDelete, "/clients/"+peerClientID+"/tunnels/"+id, c.token, nil)
+	require.Equal(t, http.StatusNoContent, code, out["_raw"])
+
+	c.moveBack()
+	time.Sleep(2 * time.Second)
+	assert.Empty(t, c.ids(t), "closed on node-c, not back from node-b's cache")
 }

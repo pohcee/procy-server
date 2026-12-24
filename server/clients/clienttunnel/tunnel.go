@@ -2,6 +2,7 @@ package clienttunnel
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -13,6 +14,7 @@ import (
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // ErrNotFound is the error for a tunnel its client doesn't have, or no longer has.
@@ -153,8 +155,51 @@ type Tunnel struct {
 	TunnelHost string `json:"tunnel_host,omitempty"`
 	// Bytes counts what the tunnel carried, only when usage metering is on (it is omitted otherwise).
 	Bytes *metering.TunnelBytes `json:"bytes,omitempty"`
+	// LastActivityAt is when the tunnel was last in use as far as it is known (LastActivity), written with the
+	// client's state: a tunnel started again after the device reconnects counts its idle timeout from it. Absent in
+	// what servers of 0.39 and earlier wrote.
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+	// Tenant is the organization the tunnel was opened in (absent in what servers of 0.39 and earlier wrote): a tunnel
+	// is never started again in another one.
+	Tenant tenant.ID `json:"tenant,omitempty"`
 	// stopCounting releases the context hook that ends the counting (set by Start when metered)
 	stopCounting func() bool
+	// activeSince is the earliest time its activity counts from (LastActivity); zero: its creation
+	activeSince time.Time
+}
+
+// SetActiveSince makes at the tunnel's last activity until a connection comes: a tunnel started again keeps the
+// activity it had before.
+func (t *Tunnel) SetActiveSince(at time.Time) { t.activeSince = at }
+
+// LastActivity is when the tunnel was last in use: now while a connection is open, else the later of its last
+// connection's end, the start of its activity (SetActiveSince, else its creation) and the stored LastActivityAt.
+// It never goes back.
+func (t *Tunnel) LastActivity() time.Time {
+	last := t.activeSince
+	if last.IsZero() {
+		last = t.CreatedAt
+	}
+	if t.LastActivityAt != nil && t.LastActivityAt.After(last) {
+		last = *t.LastActivityAt
+	}
+	if t.TunnelProtocol != nil {
+		if at := t.TunnelProtocol.LastActive(); at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// MarshalJSON writes the tunnel with its LastActivity as last_activity_at, once it was started.
+func (t *Tunnel) MarshalJSON() ([]byte, error) {
+	type plain Tunnel
+	p := plain(*t)
+	if t.TunnelProtocol != nil {
+		at := t.LastActivity().UTC()
+		p.LastActivityAt = &at
+	}
+	return json.Marshal(&p)
 }
 
 // Terminate stops the tunnel; once it is stopped its byte counting ends.

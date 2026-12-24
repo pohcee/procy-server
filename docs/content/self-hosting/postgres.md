@@ -609,7 +609,9 @@ send a user's requests to the same one (session affinity) for:
   closed just before the restart stays closed. Each is checked again as if it were opened now (see
   [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.39 and
   earlier don't do this; a cluster with both brings tunnels back only on the newer nodes. It needs no migration and no
-  new right for the device role.
+  new right for the device role. A device process ships its outbox before it stops, and answers a close of a tunnel
+  once the database has it. Its outbox file gets an index of client states on the first start; 0.39 can still use the
+  file.
 
 ### Operating a cluster
 
