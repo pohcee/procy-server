@@ -125,7 +125,8 @@ func isClientDetailsRead(r *http.Request) bool {
 		return false
 	}
 	tpl, err := route.GetPathTemplate()
-	return err == nil && strings.HasSuffix(tpl, "/clients/{"+routes.ParamClientID+"}")
+	return err == nil && (strings.HasSuffix(tpl, "/clients/{"+routes.ParamClientID+"}") ||
+		strings.HasSuffix(tpl, "/clients/{"+routes.ParamClientID+"}/access"))
 }
 
 func (al *APIListener) wrapClientAccessMiddleware(next http.Handler) http.Handler {

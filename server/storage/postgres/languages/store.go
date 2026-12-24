@@ -1,5 +1,5 @@
 // Package languages is the Postgres storage of the organizations' default languages (table organization_languages,
-// migration 2480).
+// migration 2500).
 package languages
 
 import (

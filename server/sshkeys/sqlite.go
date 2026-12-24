@@ -37,7 +37,7 @@ func tenantOf(ctx context.Context) (tenant.ID, error) {
 }
 
 // Columns are the columns of a Key in the table user_ssh_keys.
-const Columns = "id, name, login, public_key, fingerprint, has_passphrase, is_default, created_at, updated_at, last_used_at, choice"
+const Columns = "id, name, login, public_key, fingerprint, has_passphrase, is_default, created_at, updated_at, last_used_at, choice, cli"
 
 // Row is a record with the rest of its primary key, for named parameters.
 type Row struct {
@@ -80,9 +80,9 @@ func (s *SQLiteStore) Insert(ctx context.Context, username string, r *Record) er
 		return err
 	}
 	q := fmt.Sprintf(`INSERT INTO user_ssh_keys (tenant_id, username, name, login, public_key, fingerprint, has_passphrase,
-			is_default, secret, created_at, updated_at, last_used_at, choice)
+			is_default, secret, created_at, updated_at, last_used_at, choice, cli)
 		SELECT :tenant_id, :username, :name, :login, :public_key, :fingerprint, :has_passphrase, FALSE, :secret,
-			:created_at, :updated_at, :last_used_at, :choice
+			:created_at, :updated_at, :last_used_at, :choice, :cli
 		WHERE (SELECT count(*) FROM user_ssh_keys WHERE tenant_id = :tenant_id AND username = :username) < %d
 			AND NOT EXISTS (SELECT 1 FROM user_ssh_keys
 				WHERE tenant_id = :tenant_id AND username = :username AND fingerprint = :fingerprint)`, MaxPerUser)
@@ -154,8 +154,8 @@ func (s *SQLiteStore) Update(ctx context.Context, username string, k *Key) (foun
 		return false, err
 	}
 	err = sqlite.InTx(ctx, s.db, "update ssh key", s.log, func(tx *sqlx.Tx) error {
-		n, err := affected(tx.ExecContext(ctx, `UPDATE user_ssh_keys SET name = ?, login = ?, updated_at = ?
-			WHERE tenant_id = ? AND username = ? AND id = ?`, k.Name, k.Login, k.UpdatedAt, tid, username, k.ID))
+		n, err := affected(tx.ExecContext(ctx, `UPDATE user_ssh_keys SET name = ?, login = ?, cli = ?, updated_at = ?
+			WHERE tenant_id = ? AND username = ? AND id = ?`, k.Name, k.Login, k.CLI, k.UpdatedAt, tid, username, k.ID))
 		if err != nil {
 			return err
 		}

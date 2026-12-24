@@ -700,64 +700,35 @@ func (c *Client) BelongsToOneOf(groups []*cgroups.ClientGroup) bool {
 	return false
 }
 
+// BelongsTo reports whether the client is in group: every rule of its params matches (cgroups.ClientParams.Matches).
+// It decides as ExplainMembership does.
 func (c *Client) BelongsTo(group *cgroups.ClientGroup) bool {
-	p := group.Params
-	if p.HasNoParams() {
-		return false
-	}
-
 	c.flock.RLock()
 	defer c.flock.RUnlock()
+	s := c.subjectUnlocked()
+	return group.Params.Matches(&s)
+}
 
-	if !p.ClientID.MatchesOneOf(c.ID) {
-		return false
-	}
-	if !p.Name.MatchesOneOf(c.Name) {
-		return false
-	}
-	if !p.OS.MatchesOneOf(c.OS) {
-		return false
-	}
-	if !p.OSArch.MatchesOneOf(c.OSArch) {
-		return false
-	}
-	if !p.OSFamily.MatchesOneOf(c.OSFamily) {
-		return false
-	}
-	if !p.OSKernel.MatchesOneOf(c.OSKernel) {
-		return false
-	}
-	if !p.Hostname.MatchesOneOf(c.Hostname) {
-		return false
-	}
-	if !p.IPv4.MatchesOneOf(c.IPv4...) {
-		return false
-	}
-	if !p.IPv6.MatchesOneOf(c.IPv6...) {
-		return false
-	}
+// ExplainMembership is BelongsTo with the result of each of the group's rules, for administrators to see why.
+func (c *Client) ExplainMembership(group *cgroups.ClientGroup) (bool, []cgroups.RuleResult) {
+	return c.ExplainParams(group.Params)
+}
 
-	if !cgroups.MatchesRawTags(p.Tag, c.Tags) {
-		return false
-	}
+// ExplainParams is ExplainMembership for rules not saved in a group (the preview of a group being edited).
+func (c *Client) ExplainParams(p *cgroups.ClientParams) (bool, []cgroups.RuleResult) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	s := c.subjectUnlocked()
+	return p.Explain(&s)
+}
 
-	if !p.Version.MatchesOneOf(c.Version) {
-		return false
+// subjectUnlocked is what the client offers to group rules; the caller holds c.flock.
+func (c *Client) subjectUnlocked() cgroups.Subject {
+	return cgroups.Subject{
+		ClientID: c.ID, Name: c.Name, OS: c.OS, OSArch: c.OSArch, OSFamily: c.OSFamily, OSKernel: c.OSKernel,
+		Hostname: c.Hostname, IPv4: c.IPv4, IPv6: c.IPv6, Tags: c.Tags, Version: c.Version, Address: c.Address,
+		ClientAuthID: c.ClientAuthID, ConnectionState: string(c.calculateConnectionStateUnlocked()), Labels: c.Labels,
 	}
-
-	if !p.Address.MatchesOneOf(c.Address) {
-		return false
-	}
-
-	if !p.ClientAuthID.MatchesOneOf(c.ClientAuthID) {
-		return false
-	}
-
-	if !p.ConnectionState.MatchesOneOf(string(c.calculateConnectionStateUnlocked())) {
-		return false
-	}
-
-	return true
 }
 
 func (c *Client) CalculateConnectionState() ConnectionState {
@@ -863,8 +834,12 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.Timezone = req.Timezone
 	client.IPv4 = req.IPv4
 	client.IPv6 = req.IPv6
-	client.Tags = req.Tags
-	client.Labels = req.Labels
+	if existingClient == nil {
+		// tags and labels are kept by the server: a device takes what it reports only when the server sees it
+		// first; from then on they are changed on the server (PUT /clients/{id}/attributes), whatever it reports
+		client.Tags = req.Tags
+		client.Labels = req.Labels
+	}
 	client.Version = req.Version
 	client.ClientConfiguration = req.ClientConfiguration.Redacted() // never keep the credential a device reports
 	client.ConnectVersion = req.ConnectVersion

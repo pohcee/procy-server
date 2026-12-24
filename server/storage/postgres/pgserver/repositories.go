@@ -34,13 +34,13 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 )
 
-// Repositories returns every repository of the server on the Postgres database db, so the server opens no SQLite
-// file. The vault storage serves both the passphrase vault and a managed key provider (ServerOpts.VaultKeys).
 // Languages finds the language of an email to a member on db: their preferences, their organization's default.
 func Languages(db *sqlx.DB, log *logger.Logger) *languages.Resolver {
 	return &languages.Resolver{Preferences: remoteaccess.NewPreferences(db), Organizations: pglanguages.Store{DB: db}, Log: log}
 }
 
+// Repositories returns every repository of the server on the Postgres database db, so the server opens no SQLite
+// file. The vault storage serves both the passphrase vault and a managed key provider (ServerOpts.VaultKeys).
 func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 	r := &chserver.Repositories{
 		Clients:       pgclients.New(db, keepDisconnectedClients(cfg)),

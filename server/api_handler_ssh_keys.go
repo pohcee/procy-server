@@ -66,6 +66,7 @@ func (al *APIListener) addSSHKeyRoutes(secureAPI, adminOnly *mux.Router) {
 	secureAPI.HandleFunc("/me/ssh-keys", al.handlePostMySSHKey).Methods(http.MethodPost).Name(routes.SSHKeyWriteRouteName)
 	secureAPI.HandleFunc("/me/ssh-keys"+one, al.handlePutMySSHKey).Methods(http.MethodPut)
 	secureAPI.HandleFunc("/me/ssh-keys"+one, al.handleDeleteMySSHKey).Methods(http.MethodDelete)
+	secureAPI.HandleFunc("/me/ssh-keys"+one+"/sign", al.handleSignWithMySSHKey).Methods(http.MethodPost)
 	adminOnly.HandleFunc("/users/{user_id}/ssh-keys", al.handleGetUserSSHKeys).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/users/{user_id}/ssh-keys"+one, al.wrapOperatorActing(al.handleDeleteUserSSHKey)).Methods(http.MethodDelete)
 }
@@ -264,6 +265,10 @@ type sshKeyAudit struct {
 	Host     string `json:"host,omitempty"`
 	Port     int    `json:"port,omitempty"`
 	Username string `json:"username,omitempty"`
+	// Via is "cli" for a signature for the procy command line, whose SSH client signs in to Host and Port of the device
+	// as Username, and to a server with the host key HostKey (its fingerprint) if the request names one.
+	Via     string `json:"via,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
 }
 
 func (al *APIListener) auditSSHKey(ctx context.Context, req *http.Request, action, username string, k *sshkeys.Key) {

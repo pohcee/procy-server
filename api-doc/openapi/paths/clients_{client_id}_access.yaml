@@ -1,0 +1,37 @@
+get:
+  tags:
+    - Clients and Tunnels
+  summary: Who can reach the device, and why
+  description: >-
+    For anybody who can see the device. Administrators get every client group with each rule's result, holds and
+    approval policies, and every user group that reaches the device; others get only what concerns their own user
+    groups. Servers with the `device_access` capability.
+  operationId: ClientAccessGet
+  parameters:
+    - name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/ClientAccess.yaml
+    '403':
+      description: No access to the device
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

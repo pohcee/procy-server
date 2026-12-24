@@ -5,16 +5,17 @@ slug: access-requests
 ---
 {{< toc >}}
 
-Access requests let a site decide when someone may reach its devices. Turn them on for a client group, name the user group
-whose members approve, and from then on people who are not administrators reach those devices only while someone from that
-group has approved a request: for a set time, for a reason they gave, and with every step in the audit log.
+Access requests let a site decide when someone may reach its devices. Turn them on for a
+[device group](/docs/devices/client-groups/) (a client group in the API), name the user group whose members approve, and
+from then on people who are not administrators reach those devices only while someone from that group has approved a
+request: for a set time, for a reason they gave, and with every step in the audit log.
 
 This suits devices that a vendor or a support team maintains but the site owns, for example machines in a factory or a
 bank branch: the vendor keeps their account and their ordinary rights, and the site keeps the say over when they use them.
 
-## Turn it on for a client group
+## Turn it on for a device group {#turn-it-on-for-a-client-group}
 
-Administrators open **Client groups**, edit a group and set **Approval needed** with:
+Administrators open **Settings → Device groups**, edit a group and set **Approval needed** with:
 
 - **Approvers**: the user group whose members decide requests. Administrators can always decide them too. Leave it empty
   and only administrators decide.
@@ -32,10 +33,13 @@ and for how long at most.
 
 ### Match the group on something the device can't change
 
-Client groups match devices on what the devices report about themselves (name, hostname, OS, tags, addresses) or on their
-client ID. Whole-device access (a shell, commands, an approval for SSH or remote desktop) lets someone change what a device
-reports, for example the tags in its configuration. For a group that needs approval, **match on client IDs** (or on the
-client authentication IDs), which only administrators change.
+Device groups match devices on what the devices report about themselves (name, hostname, OS, addresses, client version)
+or on what Procy keeps (client ID, device credential, tags and labels). Whole-device access (a shell, commands, an approval
+for SSH or remote desktop) lets someone change what a device reports, for example its hostname. Tags and labels are
+[kept by Procy](/docs/devices/attributes/): the device's attributes file sets them only on its first connection, and
+editing it later changes nothing. For a group that needs approval, **match on client IDs, device credentials, tags or
+labels**, not on name, hostname, OS, addresses or version. The device group editor warns when a group that needs approval
+matches only on what devices report.
 
 Procy doesn't let such a change take a device out of the group. Once a device has matched a group that needs approval, it
 keeps needing approval under that group's setting, also after what it reports no longer matches, until an administrator
@@ -51,16 +55,16 @@ an administrator releases it: every client ID that first signs in with that cred
 member, from its first check. A credential that other devices already used when the device joined holds nobody: Procy
 can't tell those devices apart. Give each device in a group that needs approval its own credential. **Add device** on
 the website does that: it makes a new credential for each device. A credential is shared when you install with an
-existing one (**Install** on a credential in Client access), use the single `auth =` of the server configuration (see
+existing one (**Install** on a credential in Device credentials), use the single `auth =` of the server configuration (see
 [client authentication](/docs/self-hosting/client-authentication/)), or install many devices from a script with one
-credential. The client group editor reminds you when you turn approval on. Several devices held through one credential
-can be released together in the client group editor.
+credential. The device group editor reminds you when you turn approval on. Several devices held through one credential
+can be released together in the device group editor.
 
 Every minute the server looks for devices that no longer match a group they're held in, or that are held by a credential.
 It records each one in the audit log (`client.access_request` `hold`, at most 10 entries a day per device and group, for a
 device that keeps flipping) and emails the administrators about it: one email per check listing the devices, and each
 device and group at most once a day. Administrators see such devices in
-the client group editor and on the device page ("no longer matches the group, still needs approval"), with **Release**:
+the device group editor and on the device's **Access** card ("no longer matches the group, still needs approval"), with **Release**:
 after that the device needs approval under the group only while it matches it. Releasing is recorded as `release`. A
 device that matches the group again needs no release.
 
@@ -69,21 +73,21 @@ change by the device:
 
 - **editing the group's rules**: a device that matched the old rules and doesn't match the new ones leaves the group. A
   device that had already stopped matching the old rules by itself stays held;
-- **tags and labels an administrator changes on the website**: the device leaves the groups it matched before the change
+- **tags and labels an administrator changes on the website or through the API**: the device leaves the groups it matched before the change
   and doesn't match after;
 - **turning the setting off, or deleting the group**: every device leaves it. Turning it on again starts with the devices
   that match then.
 
 Both edits record the devices they release in the audit log as `release`. Anything else that makes a device stop
-matching, such as a new name, hostname, address or tags in its own configuration, counts as a change by the device.
+matching, such as a new name, hostname or address, counts as a change by the device.
 
 Through Procy itself, someone who isn't an administrator can't change a device's tags or labels so that it leaves a group
-that needs approval: the server refuses the change. The device's ACL, its client authentication, client groups and moving a
+that needs approval: the server refuses the change. The device's own list of user groups, its device credential, device groups and moving a
 device to another organization are for administrators only.
 
 A group that matches on the connection state still needs approval for its devices while they are offline. Access requests
 don't go by the connection state, so a group whose only rule is the connection state covers every device of the
-organization: the client group editor warns about that.
+organization: the device group editor warns about that.
 
 On a server with several nodes, update every node, and grant the device role its new right with `rportd migrate
 --grant-device-to` (see [Postgres](/docs/self-hosting/postgres/#upgrades)), before turning the setting on: until then the
@@ -111,7 +115,7 @@ each of these:
   administrators only, if the device was held in a group or had a request; those of other devices are as before.
 
 People still see the device in their list and its details, so they can ask for access. Nothing else changes for them: an
-approval only opens what their usual rights and client group access already allow; it never adds rights.
+approval only opens what their usual rights and device access already allow; it never adds rights.
 
 An approval of one service lets its holder sign in to that service, also with a password saved for the device, but not
 save a password or accept a host key for the device: that needs an approval of the whole device. That includes the first
@@ -155,7 +159,7 @@ the approval, and the request's page links to its recordings for those who may r
 
 Ask for it on the device page (**Request access**, then **Recorded terminal only**), for the whole device or for one SSH
 server. An approver who gets a request for the whole device may approve it as a recorded terminal only; never the other
-way round. A client group may require it (**Recorded terminal only** in its setting): then every request for its devices
+way round. A device group may require it (**Recorded terminal only** in its setting): then every request for its devices
 is for a recorded terminal. Requests of the device that wait or run on its devices are rewritten to recorded terminals
 when the setting is saved, and within a minute for a device that joins the group later; each is in the audit log as
 `narrow`, by `(procy-server)`, and the person sees it on the device page. Turning the setting off again doesn't widen
@@ -198,7 +202,7 @@ An approval of **recorded sessions** allows both: a recorded terminal and a reco
 **Recorded terminal and desktop**. Two approvals of different kinds for the same device don't add up to more than each:
 a recorded terminal and a recorded desktop allow just those two, and never a tunnel.
 
-A client group allows **recorded terminals**, **recorded remote desktops** or **both** (its **Recorded sessions only**
+A device group allows **recorded terminals**, **recorded remote desktops** or **both** (its **Recorded sessions only**
 setting). Then a request for its devices is of that kind, or of a part of it. An approval of the device counts as one
 of that kind, and requests of the device that wait or run are rewritten to it, as for recorded terminals. A device in
 several groups gets what all of them allow: a group of recorded terminals and one of recorded desktops allow nothing

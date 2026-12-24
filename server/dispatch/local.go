@@ -219,11 +219,14 @@ type attributesResponse struct {
 	OK string `json:"ok"`
 }
 
+// UpdateAttributes sends the tags and labels the server keeps for the client to it; the client held here takes them
+// too (on a process that sees no changes, such as a device process, it has no other way to hear of them).
 func (d *Local) UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error {
-	_, conn, err := d.client(ctx, clientID)
+	client, conn, err := d.client(ctx, clientID)
 	if err != nil {
 		return err
 	}
+	client.SetAttributes(attributes)
 	return comm.SendRequestAndGetResponse(conn, comm.RequestTypeUpdateClientAttributes, attributes, &attributesResponse{}, d.log)
 }
 

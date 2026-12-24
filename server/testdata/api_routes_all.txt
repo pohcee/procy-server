@@ -19,6 +19,7 @@ GET /api/v1/clients
 GET /api/v1/clients/{client_id}
 DELETE /api/v1/clients/{client_id}
 POST /api/v1/clients/{client_id}/acl
+GET /api/v1/clients/{client_id}/access
 POST /api/v1/clients/{client_id}/scripts
 - /api/v1/clients/{client_id}/attributes
 GET /api/v1/clients/{client_id}/attributes
@@ -67,6 +68,9 @@ GET /api/v1/client-groups
 GET /api/v1/client-groups/{group_id}
 - /api/v1
 POST /api/v1/client-groups
+POST /api/v1/client-groups/preview
+POST /api/v1/client-groups/{group_id}/clients
+DELETE /api/v1/client-groups/{group_id}/clients/{client_id}
 PUT /api/v1/client-groups/{group_id}
 DELETE /api/v1/client-groups/{group_id}
 GET /api/v1/users
@@ -83,6 +87,9 @@ GET /api/v1/user-groups
 GET /api/v1/user-groups/{group_name}
 PUT /api/v1/user-groups/{group_name}
 DELETE /api/v1/user-groups/{group_name}
+GET /api/v1/user-groups/{group_name}/access
+PUT /api/v1/user-groups/{group_name}/members
+PUT /api/v1/user-groups/{group_name}/client-groups
 GET /api/v1/clients-auth
 GET /api/v1/clients-auth/{client_auth_id}
 POST /api/v1/clients-auth
@@ -94,6 +101,7 @@ GET /api/v1/me/ssh-keys
 POST /api/v1/me/ssh-keys [me-ssh-key-write]
 PUT /api/v1/me/ssh-keys/{ssh_key_id}
 DELETE /api/v1/me/ssh-keys/{ssh_key_id}
+POST /api/v1/me/ssh-keys/{ssh_key_id}/sign
 - /api/v1
 POST /api/v1/commands
 GET /api/v1/commands

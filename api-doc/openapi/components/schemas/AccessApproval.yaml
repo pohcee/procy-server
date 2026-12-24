@@ -1,0 +1,16 @@
+type: object
+nullable: true
+description: >-
+  An approval that access requests require (null: none). `approver_group` is empty when only administrators can
+  approve, or, for someone who isn't an administrator, when they aren't in that group.
+properties:
+  approver_group:
+    type: string
+  max_minutes:
+    type: integer
+  recorded_only:
+    type: boolean
+    description: Approvals are of recorded sessions only.
+  recorded_kind:
+    type: string
+    description: The recorded sessions allowed (recorded_terminal, recorded_desktop, recorded_session, none), with recorded_only.

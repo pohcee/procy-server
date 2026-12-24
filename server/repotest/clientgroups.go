@@ -3,6 +3,8 @@ package repotest
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +54,7 @@ func ClientGroups(t *testing.T, newRepo Factory[cgroups.ClientGroupProvider]) {
 				Address:         &cgroups.ParamValues{"198.51.100.7"},
 				ClientAuthID:    &cgroups.ParamValues{"auth"},
 				ConnectionState: &cgroups.ParamValues{"connected"},
+				Label:           cgroups.LabelParams{"site": {"lab-*"}, "env": {}},
 			},
 			AllowedUserGroups: []string{"admins", "ops"},
 		}
@@ -72,6 +75,10 @@ func ClientGroups(t *testing.T, newRepo Factory[cgroups.ClientGroupProvider]) {
 		assert.Equal(t, &cgroups.ClientParams{}, got.Params)
 		assert.NotNil(t, got.AllowedUserGroups)
 		assert.Empty(t, got.AllowedUserGroups)
+	})
+
+	t.Run("mutate", func(t *testing.T) {
+		mutateContract(t, newRepo)
 	})
 
 	t.Run("get unknown", func(t *testing.T) {
@@ -247,4 +254,76 @@ func groupIDs(gs []*cgroups.ClientGroup) []string {
 		ids = append(ids, g.ID)
 	}
 	return ids
+}
+
+// mutateContract: Mutate reads the organization's groups and saves what the change returns in one transaction,
+// serialized with other Mutate calls (also of other server processes), and saves nothing when the change fails.
+func mutateContract(t *testing.T, newRepo Factory[cgroups.ClientGroupProvider]) {
+	a, b := Ctx(TenantA), Ctx(TenantB)
+	p := newRepo(t)
+	m, ok := p.(cgroups.Mutator)
+	require.True(t, ok, "%T must implement cgroups.Mutator", p)
+
+	assert.ErrorIs(t, m.Mutate(context.Background(), func([]*cgroups.ClientGroup) ([]*cgroups.ClientGroup, error) {
+		return nil, nil
+	}), tenant.ErrMissing)
+
+	require.NoError(t, p.Create(a, clientGroup("g1", "a")))
+	require.NoError(t, p.Create(a, clientGroup("g2", "a")))
+	require.NoError(t, p.Create(b, clientGroup("g1", "b")))
+
+	// only the organization's groups, and what the change returns is saved
+	require.NoError(t, m.Mutate(a, func(groups []*cgroups.ClientGroup) ([]*cgroups.ClientGroup, error) {
+		assert.Equal(t, []string{"g1", "g2"}, groupIDs(groups))
+		groups[0].Description = "changed"
+		groups[1].Description = "not returned, not saved"
+		return groups[:1], nil
+	}))
+	got, err := p.Get(a, "g1")
+	require.NoError(t, err)
+	assert.Equal(t, "changed", got.Description)
+	got, err = p.Get(a, "g2")
+	require.NoError(t, err)
+	assert.Equal(t, "a", got.Description)
+	got, err = p.Get(b, "g1")
+	require.NoError(t, err)
+	assert.Equal(t, "b", got.Description)
+
+	// a failing change saves nothing, also of what it changed before failing
+	boom := errors.New("boom")
+	assert.ErrorIs(t, m.Mutate(a, func(groups []*cgroups.ClientGroup) ([]*cgroups.ClientGroup, error) {
+		groups[0].Description = "lost"
+		return groups, boom
+	}), boom)
+	got, err = p.Get(a, "g1")
+	require.NoError(t, err)
+	assert.Equal(t, "changed", got.Description)
+
+	// concurrent read-modify-writes don't lose each other's changes
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- m.Mutate(a, func(groups []*cgroups.ClientGroup) ([]*cgroups.ClientGroup, error) {
+				for _, g := range groups {
+					if g.ID == "g2" {
+						g.AllowedUserGroups = append(g.AllowedUserGroups, "x")
+						return []*cgroups.ClientGroup{g}, nil
+					}
+				}
+				return nil, errors.New("g2 missing")
+			})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	got, err = p.Get(a, "g2")
+	require.NoError(t, err)
+	assert.Len(t, got.AllowedUserGroups, n)
 }

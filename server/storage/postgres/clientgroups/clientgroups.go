@@ -117,5 +117,39 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	})
 }
 
+var _ cgroups.Mutator = (*Store)(nil)
+
+// Mutate implements cgroups.Mutator. A transaction-level advisory lock of the organization serializes the calls on
+// every server of the cluster, and the rows are locked for the transaction, so that a plain Update waits for it.
+func (s *Store) Mutate(ctx context.Context, change func(groups []*cgroups.ClientGroup) ([]*cgroups.ClientGroup, error)) error {
+	tid, err := postgres.TenantOf(ctx)
+	if err != nil {
+		return err
+	}
+	return postgres.InTenantID(ctx, s.db, tid, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(1070, hashtext('client_groups:' || $1))", string(tid)); err != nil {
+			return err
+		}
+		var groups []*cgroups.ClientGroup
+		if err := tx.SelectContext(ctx, &groups,
+			"SELECT "+columns+" FROM client_groups WHERE tenant_id = $1 ORDER BY lower(id), id FOR UPDATE", string(tid)); err != nil {
+			return err
+		}
+		changed, err := change(groups)
+		if err != nil {
+			return err
+		}
+		for _, g := range changed {
+			g.TenantID = tid
+			if _, err := tx.NamedExecContext(ctx, "INSERT INTO client_groups ("+columns+") VALUES (:tenant_id, :id, :description, :params, :allowed_user_groups)"+
+				" ON CONFLICT (tenant_id, id) DO UPDATE SET description = EXCLUDED.description, params = EXCLUDED.params,"+
+				" allowed_user_groups = EXCLUDED.allowed_user_groups", g); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Close does nothing: the database is shared and closed by its owner.
 func (s *Store) Close() error { return nil }

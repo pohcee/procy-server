@@ -383,6 +383,28 @@ func (s *ClientServiceProvider) GetAll(ctx context.Context) []*clientdata.Client
 	return s.repo.GetAllClients(ctx)
 }
 
+// ForgetUserGroup removes the user group name from the own list (allowed user groups) of every client of the tenant
+// of ctx, obsolete ones too, and returns each client changed with the list it has left.
+func (s *ClientServiceProvider) ForgetUserGroup(ctx context.Context, name string) (map[string][]string, error) {
+	changed := map[string][]string{}
+	for _, c := range s.repo.GetAllWithObsolete(ctx) {
+		own := c.GetAllowedUserGroups()
+		if !slices.Contains(own, name) {
+			continue
+		}
+		left := slices.DeleteFunc(slices.Clone(own), func(ug string) bool { return ug == name })
+		if left == nil {
+			left = []string{}
+		}
+		c.SetAllowedUserGroups(left)
+		if err := s.repo.SaveAdmin(ctx, c); err != nil {
+			return changed, err
+		}
+		changed[c.GetID()] = left
+	}
+	return changed, nil
+}
+
 func (s *ClientServiceProvider) GetUserClients(ctx context.Context, groups []*cgroups.ClientGroup, user User) []*clientdata.Client {
 	return s.repo.GetUserClients(ctx, user, groups)
 }
@@ -458,7 +480,18 @@ func (s *ClientServiceProvider) StartClient(
 		return nil, fmt.Errorf("client auth ID is already in use: %q", clientAuthID)
 	}
 
+	var stored *models.Attributes
+	if client == nil || repo.readsAttributesAtConnect() {
+		// a process that doesn't cache every stored client (a device process) may know this one only in the store,
+		// and one that sees no changes may have cached it before an administrator changed its tags
+		stored = repo.storedAttributes(ctx, clientID, clog)
+	}
+
 	client = clientdata.NewClientFromConnRequest(ctx, client, clientAuthID, clientID, req, clientHost, connectedHost, sshConn, clog)
+	if stored != nil {
+		// tags and labels are kept by the server: a device with a stored record keeps them
+		client.SetAttributes(*stored)
+	}
 
 	client.SetConnected()
 
