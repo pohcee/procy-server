@@ -503,6 +503,9 @@ func (s *Service) token(ctx context.Context, tid tenant.ID, l *Location, write b
 	if l.Secret == "" {
 		return storage.Token{}, errors.New("the location has no key")
 	}
+	if s.o.Vault == nil {
+		return storage.Token{}, errors.New("this server process has no vault to read the location's key")
+	}
 	key, err := s.o.Vault.Decrypt(ctx, l.Secret)
 	if err != nil {
 		return storage.Token{}, fmt.Errorf("the vault can't decrypt its key (is it unlocked?): %w", err)

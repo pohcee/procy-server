@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/storage/gcs"
 )
 
 // Google is what the service needs of Google Cloud Storage (share/storage/gcs): tokens for devices, and the check of
@@ -91,11 +91,9 @@ func ParseKey(key []byte) (email string, err error) {
 			return bad(`"private_key" can't be read`)
 		}
 	}
-	if k.TokenURI != "" {
-		u, err := url.Parse(k.TokenURI)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return bad(`"token_uri" isn't an https URL`)
-		}
+	// an RSA key and a Google token_uri (a key can't send a signed request elsewhere); gcs's errors never quote values
+	if _, err := gcs.ServiceAccountKey(key, gcs.ScopeCloudPlatform); err != nil {
+		return bad(strings.TrimPrefix(err.Error(), "gcs: "))
 	}
 	return k.ClientEmail, nil
 }

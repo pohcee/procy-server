@@ -27,7 +27,7 @@ import (
 // CloudStorageAPIOptions are what the API's cloud storage service needs besides what the listener has (its vault,
 // credentials, dispatcher, meter and clients).
 type CloudStorageAPIOptions struct {
-	// Google mints tokens and checks locations; nil: cloudstorage.NoGoogle.
+	// Google mints tokens and checks locations; nil: Google's own (cloudstorage.GCS).
 	Google cloudstorage.Google
 	// Cluster runs the periodic push under a lease per tenant; nil: cluster.Standalone.
 	Cluster cluster.Coordinator
@@ -50,6 +50,9 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	}
 	if o == nil {
 		o = &CloudStorageAPIOptions{}
+	}
+	if o.Google == nil {
+		o.Google = cloudstorage.GCS{}
 	}
 	so := cloudstorage.Options{
 		Store:           repos.CloudStorage,

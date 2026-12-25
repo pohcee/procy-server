@@ -156,7 +156,7 @@ type APIListenerOptions struct {
 	// the devices reported only.
 	Doors DoorsService
 	// CloudStorage, with [cloud_storage] enabled and Repositories.CloudStorage, brings what the cloud storage service
-	// needs besides the listener's own (nil: the defaults, cloudstorage.NoGoogle and one server).
+	// needs besides the listener's own (nil: the defaults, Google itself (cloudstorage.GCS) and one server).
 	CloudStorage *CloudStorageAPIOptions
 }
 

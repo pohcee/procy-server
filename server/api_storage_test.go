@@ -2,9 +2,8 @@ package chserver
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -59,10 +58,10 @@ func newStorageAPI(t *testing.T) *storageTestAPI {
 	return &storageTestAPI{credentialsAPI: a, google: g}
 }
 
-// testServiceAccountKey is a key of the shape Google gives (an EC key here: only its shape is checked).
+// testServiceAccountKey is a key of the shape Google gives.
 func testServiceAccountKey(t *testing.T, email string) string {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	der, err := x509.MarshalPKCS8PrivateKey(k)
 	require.NoError(t, err)

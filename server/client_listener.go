@@ -1264,23 +1264,29 @@ func (cl *ClientListener) storageRequest(ctx context.Context, log *logger.Dynami
 	if r.WantReply {
 		_ = r.Reply(true, nil)
 	}
-	switch r.Type {
-	case storage.StatusRequest:
-		var rep storage.Report
-		if err := json.Unmarshal(r.Payload, &rep); err != nil {
-			log.Debugf("invalid %s: %v", r.Type, err)
-			return true
-		}
-		cl.server.storage.Report(client.GetContext(), clientID, rep)
-	case storage.SecretsRequest:
-		var n storage.NeedSecrets
-		if err := json.Unmarshal(r.Payload, &n); err != nil {
-			log.Debugf("invalid %s: %v", r.Type, err)
-			return true
-		}
-		cl.server.storage.NeedSecrets(client.GetContext(), clientID, n)
+	if err := cl.storageEvent(client, r.Type, r.Payload); err != nil {
+		log.Debugf("invalid %s: %v", r.Type, err)
 	}
 	return true
+}
+
+// storageEvent passes on the storage request typ of client, which takes cloud storage.
+func (cl *ClientListener) storageEvent(client *clientdata.Client, typ string, payload []byte) error {
+	switch typ {
+	case storage.StatusRequest:
+		var rep storage.Report
+		if err := json.Unmarshal(payload, &rep); err != nil {
+			return err
+		}
+		cl.server.storage.Report(client.GetContext(), client.GetID(), rep)
+	case storage.SecretsRequest:
+		var n storage.NeedSecrets
+		if err := json.Unmarshal(payload, &n); err != nil {
+			return err
+		}
+		cl.server.storage.NeedSecrets(client.GetContext(), client.GetID(), n)
+	}
+	return nil
 }
 
 func (cl *ClientListener) sendCapabilities(conn *ssh.ServerConn, client *clientdata.Client) {

@@ -14,8 +14,7 @@ type CloudStorageOpts struct {
 	// Device, on a device process (no vault, no Repositories.CloudStorage), stores what devices report and asks the
 	// api processes to send devices their settings. nil: this process sends them itself (Repositories.CloudStorage).
 	Device DeviceCloudStorage
-	// Google mints the tokens of the locations and checks them; nil: cloudstorage.NoGoogle (copies and drives of
-	// locations with a key are refused until the server is built with it).
+	// Google mints the tokens of the locations and checks them; nil: Google's own (cloudstorage.GCS).
 	Google cloudstorage.Google
 }
 
