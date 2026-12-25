@@ -70,6 +70,7 @@ func TestOperatorDecline(t *testing.T) {
 	assert.Equal(t, id, r["id"])
 	assert.Equal(t, "a", r["organization"])
 	assert.Equal(t, "procy_storage", r["key"])
+	assert.Equal(t, "procy_storage", r["feature"])
 	assert.Equal(t, "No cloud account.", r["message"])
 	assert.Equal(t, "alice", r["created_by"])
 	assert.NotEmpty(t, r["organization_name"])
@@ -166,6 +167,7 @@ func TestDesktopModeNeedsFeature(t *testing.T) {
 	e := errorOf(t, out)
 	assert.Equal(t, "feature_off", e["code"])
 	assert.Equal(t, "desktop_recordings", e["detail"])
+	assert.Equal(t, map[string]any{"feature": "desktop_recordings"}, e["meta"])
 
 	code, out = h.do(t, http.MethodPut, "/recordings/settings", alice,
 		map[string]any{"mode": "off", "retention_days": 30, "desktop_mode": "off"})

@@ -312,6 +312,11 @@ func (al *APIListener) handlePutRecordingSettings(w http.ResponseWriter, req *ht
 	if in.DesktopMode != nil {
 		// desktop recordings are turned on by the operators (a server with operators): only off, or as it is
 		if err := al.desktopModeAllowed(ctx, *in.DesktopMode, before.Desktop()); err != nil {
+			var off errFeatureOff
+			if errors.As(err, &off) {
+				al.writeFeatureOff(w, off)
+				return
+			}
 			al.jsonError(w, err)
 			return
 		}

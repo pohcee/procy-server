@@ -404,6 +404,8 @@ func (al *APIListener) handleOperatorPutFeature(w http.ResponseWriter, req *http
 // featureRequestView is a request as the operators see it, with the organization's name.
 type featureRequestView struct {
 	features.Request
+	// Feature is the request's key again, under the name the operator clients read.
+	Feature          string `json:"feature"`
 	OrganizationName string `json:"organization_name"`
 }
 
@@ -434,7 +436,7 @@ func (al *APIListener) handleOperatorFeatureRequests(w http.ResponseWriter, req 
 			}
 			names[r.Organization] = n
 		}
-		out = append(out, featureRequestView{Request: r, OrganizationName: n})
+		out = append(out, featureRequestView{Request: r, Feature: string(r.Key), OrganizationName: n})
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
 }
@@ -481,9 +483,29 @@ func (al *APIListener) desktopModeAllowed(ctx context.Context, mode string, befo
 	if err != nil || on {
 		return err
 	}
-	return errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: ErrCodeFeatureOff,
-		Message: "desktop recordings are turned on by Procy's operators: an administrator can ask for them",
-		Err:     errors.New(string(features.DesktopRecordings))}
+	return errFeatureOff{feature: features.DesktopRecordings}
+}
+
+// errFeatureOff refuses what a feature that is off allows: 403 with the code feature_off, the feature in the detail
+// and in meta.feature.
+type errFeatureOff struct{ feature features.Key }
+
+func (e errFeatureOff) Error() string {
+	return featureName(e.feature) + " are turned on by Procy's operators: an administrator can ask for them"
+}
+
+func featureName(k features.Key) string {
+	if k == features.DesktopRecordings {
+		return "desktop recordings"
+	}
+	return string(k)
+}
+
+// writeFeatureOff writes e as the API error.
+func (al *APIListener) writeFeatureOff(w http.ResponseWriter, e errFeatureOff) {
+	al.writeJSONResponse(w, http.StatusForbidden, api.ErrorPayload{Errors: []api.ErrorPayloadItem{{
+		Code: ErrCodeFeatureOff, Title: e.Error(), Detail: string(e.feature), Meta: map[string]any{"feature": string(e.feature)},
+	}}})
 }
 
 // desktopFeatureOff says why desktops of the organization of ctx can't be recorded by the features: desktop
