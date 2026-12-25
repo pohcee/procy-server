@@ -24,7 +24,7 @@ type sharedGoogle struct {
 	restored []string
 }
 
-func (g *sharedGoogle) KeyToken(_ context.Context, key []byte) (string, time.Time, error) {
+func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, time.Time, error) {
 	return "source", time.Now().Add(time.Hour), nil
 }
 
