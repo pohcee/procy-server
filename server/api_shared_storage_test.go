@@ -411,3 +411,40 @@ func TestSharedStorageTokenProblem(t *testing.T) {
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/shared-storage", nil), &v))
 	assert.Empty(t, v.Problem, "a token made: gone")
 }
+
+// brokenProcyStorage is Procy storage whose own account can't get a token.
+type brokenProcyStorage struct{ fakeProcyStorage }
+
+func (brokenProcyStorage) Token(context.Context) (string, error) {
+	return "", errors.New("operator-sa@procy-prod.iam.gserviceaccount.com: Google says 403 PERMISSION_DENIED")
+}
+
+// I3: in Procy storage, failures of the server's account or Google's are 503 in general words: the organization
+// never sees the operators' account or Google's answer.
+func TestSharedStorageProcyFailuresHidden(t *testing.T) {
+	a := newSharedAPI(t)
+	p := &brokenProcyStorage{fakeProcyStorage{on: true}}
+	shared, err := sharedstorage.NewService(sharedstorage.Options{Store: a.repos.SharedStorage, Locations: a.repos.CloudStorage,
+		Google: a.sg, Procy: p, Log: testLog})
+	require.NoError(t, err)
+	a.al.shared.service = shared
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage", map[string]any{"enabled": true, "place": "procy"})
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage/rules",
+		[]map[string]any{{"group": "tunnels", "folder": "reports", "access": "write"}})
+	var s sharedstorage.Session
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusCreated, "tunnels", http.MethodPost, "/shared-storage/sessions",
+		map[string]any{"computer": "laptop", "mount": "S:"}), &s))
+	for _, c := range []struct {
+		user, method, path string
+		body               any
+	}{
+		{"tunnels", http.MethodPost, "/shared-storage/token", map[string]any{"session_id": s.ID}},
+		{"root", http.MethodGet, "/shared-storage/deleted", nil},
+		{"root", http.MethodPost, "/shared-storage/deleted/restore", map[string]any{"name": "a.txt", "generation": 1}},
+	} {
+		got := a.code(http.StatusServiceUnavailable, c.user, c.method, c.path, c.body)
+		assert.Contains(t, got, ErrCodeSharedUnavailable, c.path)
+		assert.NotContains(t, got, "operator-sa", c.path)
+		assert.NotContains(t, got, "PERMISSION_DENIED", c.path)
+	}
+}
