@@ -37,6 +37,10 @@ device that is on for only part of the month costs only part of the month.
 Transfer is what your tunnels carry in both directions, plus the files you upload to devices. Commands, scripts,
 schedules, monitoring and the web interface itself don't count toward it.
 
+[Cloud storage](/docs/remote-access/cloud-storage/) doesn't count either, and costs nothing in Procy: its files go
+directly between your devices and your own Google Cloud Storage bucket, never through Procy. Google bills you for the
+bucket, its requests and its outgoing traffic.
+
 ## The free trial
 
 Every new organization starts with a free trial. You don't need a payment method to start. The billing page shows how

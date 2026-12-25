@@ -34,6 +34,10 @@ port on the server. Use a port tunnel when a program on another computer must co
 your organization allows public ports.
 {{< /hint >}}
 
+The **Tunnels** page lists both kinds. Its **Map** shows your devices with their tunnels to a device. The map, and the
+**Drives** choice of the list, also show the [mapped drives](/docs/remote-access/drives/), [cloud drives and copies](/docs/remote-access/cloud-storage/#the-tunnels-page)
+of each device.
+
 To create tunnels your user group needs the **tunnels** permission (see [permissions](/docs/hosted/permissions-model/)),
 and you only see the devices you have access to.
 

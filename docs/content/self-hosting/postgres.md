@@ -130,6 +130,18 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.43
+
+0.43 adds [cloud storage](/docs/remote-access/cloud-storage/). `rportd migrate` adds its tables (`storage_locations`,
+`storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) and two functions for the device role,
+`device_storage_report(text, text, jsonb)` and `device_storage_request_push(text, text, text)`, which the same command
+grants with `--grant-device-to`. Until they are granted, device processes start, keep no status that devices report,
+and ask API processes for no settings: devices then get theirs only when an API process sends them (on a change, and
+every 30 minutes). Service account keys are made into tokens only in API processes, which have the vault.
+
+Nodes of 0.42 beside 0.43 are harmless: they read none of the new tables. Devices connected to a 0.42 device process
+get no cloud storage until they reconnect to a 0.43 one.
+
 ### Upgrading to 0.38
 
 0.38 can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
@@ -152,6 +164,12 @@ through for them, and reads a group of recorded desktops, or both, as one of rec
 such a group, the kind stays, unless it turns the setting off. Where a device's groups allow no recorded terminal
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
+
+### Going back from 0.43 to 0.42
+
+0.42 starts and works on the database of 0.43 with no SQL: set the old version on one node after the other, as for an
+upgrade. Cloud storage stops: devices end their copies and cloud drives, files already copied stay, and nothing is
+deleted. The settings are kept for when you're back on 0.43.
 
 ### Going back from 0.42 to 0.41
 

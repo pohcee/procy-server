@@ -36,6 +36,21 @@ way, so port 80 is not weaker in practice.
 and must not cut long-lived connections; the client reconnects on its own after a cut, but each cut drops running
 sessions. If your proxy inspects TLS, exclude `connect.procy.sh` from inspection, or use port 80.
 
+### Cloud storage
+
+Devices with [copies or cloud drives](/docs/remote-access/cloud-storage/) reach Google themselves. File contents go
+directly between the device and the bucket, not through Procy:
+
+| Destination | Port | Why |
+| --- | --- | --- |
+| `storage.googleapis.com` | TCP 443 | Reading and writing the bucket. |
+| `oauth2.googleapis.com` | TCP 443 | Only for storage locations with the device's own access, signing in with its key file or gcloud's credentials. |
+| `169.254.169.254` | TCP 80 | Only on a Google Cloud VM that uses its own service account (the metadata server; never through a proxy). |
+| the shared drive's file server | TCP 445 | Only for a copy of a shared drive saved in Procy, which the device reads over SMB. |
+
+Copies go through the client's proxy setting (`[client] proxy`) if it has one. If your proxy inspects TLS, exclude
+`storage.googleapis.com` from inspection.
+
 ## People using the web interface and procy
 
 The computers of the people who manage devices need:
