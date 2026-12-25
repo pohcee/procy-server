@@ -9,11 +9,14 @@ import (
 
 // Attempts bounds the attempts of one person to continue one stream (/ws/resume) in this process: at most perMinute
 // per organization, person and stream and minute, counted only once the person passed the checks of a new connection,
-// so nobody else can use up someone's attempts. A person may try at most attemptsPerUser streams a minute. Its memory
+// so nobody else can use up someone's attempts. A person may try at most perUser streams a minute: twice
+// the open connections a person may have, at least attemptsPerUser, so that all of a person's connections can come
+// back after a restart. Its memory
 // is bounded by attemptsMax entries a minute; when they are used up, attempts are let through uncounted (the limits of
 // open connections still bound the load).
 type Attempts struct {
 	perMinute int
+	perUser   int
 	now       func() time.Time
 
 	mu     sync.Mutex
@@ -36,16 +39,17 @@ type attemptKey struct {
 const DefaultAttemptsPerMinute = 30
 
 const (
-	attemptsPerUser = 64
+	attemptsPerUser = 64 // the least of perUser
 	attemptsMax     = 65536
 )
 
-// NewAttempts returns a bound of perMinute attempts per stream and minute (0 or less: DefaultAttemptsPerMinute).
-func NewAttempts(perMinute int) *Attempts {
+// NewAttempts returns a bound of perMinute attempts per stream and minute (0 or less: DefaultAttemptsPerMinute), for
+// people who may have maxPerUser open connections each ([connect] max_per_user).
+func NewAttempts(perMinute, maxPerUser int) *Attempts {
 	if perMinute <= 0 {
 		perMinute = DefaultAttemptsPerMinute
 	}
-	return &Attempts{perMinute: perMinute, now: time.Now}
+	return &Attempts{perMinute: perMinute, perUser: max(attemptsPerUser, 2*maxPerUser), now: time.Now}
 }
 
 // allow counts user's attempt to continue stream of tid; false: too many.
@@ -68,7 +72,7 @@ func (a *Attempts) allow(tid tenant.ID, user, stream string) bool {
 	case known && n >= a.perMinute:
 		return false
 	case known:
-	case a.users[u] >= attemptsPerUser:
+	case a.users[u] >= a.perUser:
 		return false
 	case len(a.counts) >= attemptsMax:
 		return true // full: not counted

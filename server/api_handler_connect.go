@@ -45,7 +45,7 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 	al.connectOptions = connect.Options{
 		Limits:   connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
 		Resume:   al.config.Connect.Resume,
-		Attempts: connect.NewAttempts(al.config.Connect.ResumeAttemptsPerMinute),
+		Attempts: connect.NewAttempts(al.config.Connect.ResumeAttemptsPerMinute, al.config.Connect.MaxPerUser),
 		Stopper:  al.connectStopper,
 		Log:      al.Logger,
 	}

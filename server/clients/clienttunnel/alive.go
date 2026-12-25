@@ -25,14 +25,25 @@ var (
 	aliveDead  = 20 * time.Second // guarded by aliveMu
 )
 
-// ReadClock is when bytes last arrived on a device's network connection.
-type ReadClock struct{ last atomic.Int64 } // unix nanoseconds
+// clockBase is the monotonic reading read clocks count from: a step of the system clock changes nothing.
+var clockBase = time.Now()
 
-func (c *ReadClock) touch() { c.last.Store(time.Now().UnixNano()) }
+// ReadClock is when bytes last arrived on a device's network connection, and whether a read of it failed.
+type ReadClock struct {
+	last  atomic.Int64 // since clockBase
+	broke atomic.Bool  // a read returned an error: the connection is ending
+}
 
-func (c *ReadClock) at() time.Time { return time.Unix(0, c.last.Load()) }
+func (c *ReadClock) touch() { c.last.Store(int64(time.Since(clockBase))) }
 
-// TimeReads wraps a device's network connection so that the clock gets the time of each read that returned bytes.
+func (c *ReadClock) at() time.Time { return clockBase.Add(time.Duration(c.last.Load())) }
+
+// broken: a read of the connection failed. x/crypto/ssh reads in its own goroutine and ends the connection's channels
+// only after that read failed, so a channel's io.EOF seen with broken false was the device's own end.
+func (c *ReadClock) broken() bool { return c.broke.Load() }
+
+// TimeReads wraps a device's network connection so that the clock gets the time of each read that returned bytes,
+// and learns that a read failed.
 func TimeReads(conn net.Conn) (net.Conn, *ReadClock) {
 	c := &ReadClock{}
 	c.touch()
@@ -48,6 +59,9 @@ func (c *clockConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.clock.touch()
+	}
+	if err != nil {
+		c.clock.broke.Store(true) // before x/crypto/ssh learns of it
 	}
 	return n, err
 }
