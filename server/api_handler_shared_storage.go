@@ -122,7 +122,10 @@ func (al *APIListener) sharedView(ctx context.Context, p sharedstorage.Person) (
 	v.Place, v.LocationID, v.Folder = st.Place, st.LocationID, st.Folder
 	if st.Enabled {
 		if _, err := svc.Resolve(ctx); err != nil {
-			v.Problem = err.Error()
+			v.Problem = "shared storage can't be used now; an administrator can see why in its settings"
+			if p.Admin || sharedstorage.Unusable(err) {
+				v.Problem = err.Error()
+			}
 		}
 	}
 	if p.Admin && st.Place == sharedstorage.PlaceProcy {

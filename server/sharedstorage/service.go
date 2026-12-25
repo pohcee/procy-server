@@ -52,6 +52,7 @@ type ProcyUsage struct {
 
 // Locations is what shared storage reads of cloud storage (cloudstorage.Store).
 type Locations interface {
+	ListLocations(ctx context.Context) ([]cloudstorage.Location, error)
 	GetLocation(ctx context.Context, id string) (*cloudstorage.Location, error)
 	LocationUses(ctx context.Context, id string) ([]cloudstorage.Use, error)
 	ListCopies(ctx context.Context, clientID string) ([]cloudstorage.Copy, error)
@@ -192,6 +193,22 @@ var (
 	ErrProcyOff = FeatureOffError{Feature: "procy_storage"}
 )
 
+// UnusableError: shared storage is on, but its place can't be used as set up (a settled problem an administrator
+// fixes, not a passing failure).
+type UnusableError struct{ Why string }
+
+func (e UnusableError) Error() string { return e.Why }
+
+func unusable(why string) error { return UnusableError{Why: why} }
+
+// Unusable reports whether err says shared storage is off or can't be used as set up (rather than a passing failure).
+func Unusable(err error) bool {
+	var off errors2.APIError
+	var u UnusableError
+	var f FeatureOffError
+	return (errors.As(err, &off) && off.ErrCode == ErrOff.ErrCode) || errors.As(err, &u) || errors.As(err, &f)
+}
+
 // FeatureOffError: an operator-enabled feature is off for the organization (403 feature_off).
 type FeatureOffError struct {
 	Feature string
@@ -223,7 +240,7 @@ func (s *Service) resolve(ctx context.Context, tid tenant.ID, st Settings) (*Res
 	switch st.Place {
 	case PlaceProcy:
 		if s.o.Procy == nil {
-			return nil, errors.New("this server doesn't offer Procy storage")
+			return nil, unusable("this server doesn't offer Procy storage")
 		}
 		on, err := s.procyEnabled(ctx, tid)
 		if err != nil {
@@ -245,10 +262,10 @@ func (s *Service) resolve(ctx context.Context, tid tenant.ID, st Settings) (*Res
 			return nil, err
 		}
 		if l == nil {
-			return nil, errors.New("the storage location of shared storage no longer exists")
+			return nil, unusable("the storage location of shared storage no longer exists")
 		}
 		if l.Access != storage.AccessKey || l.Secret == "" {
-			return nil, errors.New("the storage location of shared storage has no key")
+			return nil, unusable("the storage location of shared storage has no key")
 		}
 		r.Bucket, r.Root = l.Bucket, l.Prefix+st.Folder
 		secret := l.Secret
@@ -320,12 +337,11 @@ var _ cloudstorage.SharedStorage = (*Service)(nil)
 func (s *Service) DevicePlace(ctx context.Context) (*cloudstorage.SharedPlace, error) {
 	r, err := s.Resolve(ctx)
 	if err != nil {
-		var off errors2.APIError
-		if errors.As(err, &off) && off.ErrCode == ErrOff.ErrCode {
-			return nil, nil
+		if !Unusable(err) {
+			return nil, err // a passing failure: the push fails and is tried again, devices keep what they have
 		}
 		if tid, terr := tenant.FromContext(ctx); terr == nil {
-			s.o.Log.Infof("shared storage of %s can't be used by devices: %v", tid, err)
+			s.o.Log.Debugf("shared storage of %s can't be used by devices: %v", tid, err)
 		}
 		return nil, nil
 	}
@@ -348,10 +364,25 @@ func DeviceGrants(folders []string, write bool) []Grant {
 		rules = append(rules, Rule{Group: "-", Folder: f, Access: access})
 	}
 	g := Effective(rules, []string{"-"}, false)
-	if len(g) == 0 || len(g) > MaxGrants {
+	if len(g) == 0 {
 		return []Grant{{Prefix: "", Write: write}}
 	}
+	if len(g) > MaxGrants {
+		return []Grant{{Prefix: commonFolder(folders), Write: write}}
+	}
 	return g
+}
+
+// commonFolder is the deepest folder ("" or ending with "/") that holds all of folders.
+func commonFolder(folders []string) string {
+	common := folders[0]
+	for _, f := range folders[1:] {
+		for !strings.HasPrefix(f, common) {
+			i := strings.LastIndex(strings.TrimSuffix(common, "/"), "/")
+			common = common[:i+1]
+		}
+	}
+	return common
 }
 
 // ---- people
@@ -406,6 +437,9 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 	if len(grants) == 0 {
 		return nil, ErrNoAccess
 	}
+	if len(grants) > MaxGrants { // their groups changed since the rules were saved
+		return nil, &TooManyRulesError{User: p.Username, Count: len(grants)}
+	}
 	if readOnly || sess.ReadOnly || r.Full {
 		grants = ReadOnly(grants)
 	}
@@ -437,6 +471,8 @@ func (s *Service) ownSession(ctx context.Context, p Person, id string) (*Session
 
 // Limits of what procy says of a session.
 const (
+	// MaxReportedBytes is the most one report may add to what an organization wrote (the hourly count corrects it).
+	MaxReportedBytes = 100 << 30
 	MaxComputerLength = 200
 	MaxMountLength    = 1024
 )
@@ -452,6 +488,9 @@ func (s *Service) OpenSession(ctx context.Context, p Person, computer, mount str
 	}
 	if len(grants) == 0 {
 		return nil, ErrNoAccess
+	}
+	if len(grants) > MaxGrants {
+		return nil, &TooManyRulesError{User: p.Username, Count: len(grants)}
 	}
 	computer, mount = clip(strings.TrimSpace(computer), MaxComputerLength), clip(strings.TrimSpace(mount), MaxMountLength)
 	now := s.o.Now().UTC()
@@ -492,7 +531,7 @@ func (s *Service) TouchSession(ctx context.Context, p Person, id string, written
 	if !ok {
 		return ErrSessionEnded
 	}
-	if more := written - sess.BytesWritten; more > 0 && s.o.Procy != nil {
+	if more := min(written-sess.BytesWritten, MaxReportedBytes); more > 0 && !sess.ReadOnly && s.o.Procy != nil {
 		if st, err := s.Settings(ctx); err == nil && st.Place == PlaceProcy {
 			if tid, err := tenant.FromContext(ctx); err == nil {
 				s.o.Procy.Wrote(ctx, tid, more)

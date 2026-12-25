@@ -374,6 +374,12 @@ func (al *APIListener) handlePostLocation(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
+	if al.shared != nil {
+		if err := al.shared.service.OverlapsShared(ctx, *l); err != nil {
+			al.writeStorageError(ctx, w, err)
+			return
+		}
+	}
 	now := time.Now().UTC()
 	l.CreatedAt, l.UpdatedAt, l.CreatedBy, l.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertLocation(ctx, l); err != nil {
@@ -412,6 +418,12 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access) && al.sharedBlocksLocation(ctx, w, *old) {
 		return
 	}
+	if al.shared != nil {
+		if err := al.shared.service.OverlapsShared(ctx, *l); err != nil {
+			al.writeStorageError(ctx, w, err)
+			return
+		}
+	}
 	// in use, its bucket and folder stay (checked with the update): a copy that mirrors or syncs both ways would find
 	// its whole destination gone and delete on the other side
 	found, err := al.storage.store.UpdateLocation(ctx, l)
@@ -431,6 +443,11 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionUpdate, l.ID, "",
 		storageAuditValues{Old: auditOfLocation(old, false), New: auditOfLocation(l, keyChanged)})
 	al.storage.service.LocationChanged(ctx, l.ID)
+	if al.shared != nil {
+		if uses, err := al.shared.service.UsesLocation(ctx, l.ID); err == nil && uses {
+			al.storage.service.SharedChanged(ctx) // a new key: new tokens for the devices in shared storage
+		}
+	}
 	v, err := al.locationView(ctx, *l)
 	if err != nil {
 		al.jsonError(w, err)

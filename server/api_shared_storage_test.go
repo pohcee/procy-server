@@ -118,6 +118,11 @@ func TestSharedStorageAPI(t *testing.T) {
 	assert.Contains(t, got, "prefix_overlap")
 	assert.Contains(t, got, "shared_storage")
 	a.copy("c1", map[string]any{"location_id": l.ID, "source_path": `D:\Exports`, "prefix": "elsewhere/"})
+	// another location in the same bucket can't be made at shared storage's folder
+	got = a.code(http.StatusConflict, "root", http.MethodPost, "/storage/locations", map[string]any{"name": "Inside",
+		"bucket": "example-archive", "prefix": "procy/shared/x", "access": "key",
+		"key": testServiceAccountKey(t, "other@example-project.iam.gserviceaccount.com")})
+	assert.Contains(t, got, "prefix_overlap")
 
 	// a copy into shared storage: devices/<device>/…
 	c := a.copy("c1", map[string]any{"location_id": "shared", "source_path": `D:\Exports`})

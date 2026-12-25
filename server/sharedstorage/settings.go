@@ -2,6 +2,7 @@ package sharedstorage
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -91,19 +92,22 @@ func (s *Service) Set(ctx context.Context, u Update, username string) (*Changed,
 	default:
 		next.OffSince = nil
 	}
+	// choosing Procy storage again cancels its deletion before anything is saved (a failed cancel must not leave a
+	// deletion pending under live data); leaving it schedules the deletion only once the move is saved
+	procy := s.o.Procy != nil
+	if procy && isProcy && !wasProcy {
+		if err := s.o.Procy.CancelDeletion(ctx, tid); err != nil {
+			return nil, fmt.Errorf("canceling the deletion of the Procy storage folder: %w", err)
+		}
+	}
 	if err := s.o.Store.SaveSettings(ctx, &next); err != nil {
 		return nil, err
 	}
-	if s.o.Procy != nil {
-		switch {
-		case wasProcy && !isProcy:
-			if err := s.o.Procy.ScheduleDeletion(ctx, tid); err != nil {
-				s.o.Log.Errorf("shared storage of %s left Procy storage: scheduling the deletion of its folder: %v", tid, err)
-			}
-		case isProcy && !wasProcy:
-			if err := s.o.Procy.CancelDeletion(ctx, tid); err != nil {
-				s.o.Log.Errorf("shared storage of %s chose Procy storage: canceling the deletion of its folder: %v", tid, err)
-			}
+	if procy && wasProcy && !isProcy {
+		if err := s.o.Procy.ScheduleDeletion(ctx, tid); err != nil {
+			s.o.Log.Errorf("shared storage of %s left Procy storage: scheduling the deletion of its folder: %v", tid, err)
+			return nil, fmt.Errorf("saved, but the deletion of the Procy storage folder couldn't be scheduled "+
+				"(turn Procy storage on and off again): %w", err)
 		}
 	}
 	c := &Changed{Old: old, New: next, Moved: old.Enabled != next.Enabled || !old.SamePlace(next)}
@@ -160,7 +164,7 @@ func (s *Service) validate(ctx context.Context, tid tenant.ID, u Update, old Set
 				"people's computers can't use a device's own Google access")
 		}
 		next.LocationID = l.ID
-		if err := s.checkLocationOverlap(ctx, l.ID, next.Folder); err != nil {
+		if err := s.checkLocationOverlap(ctx, l, next.Folder); err != nil {
 			return Settings{}, err
 		}
 	default:
@@ -169,14 +173,55 @@ func (s *Service) validate(ctx context.Context, tid tenant.ID, u Update, old Set
 	return next, nil
 }
 
-// checkLocationOverlap returns a *cloudstorage.PrefixOverlapError when copies or drives of location id use folder,
-// one inside it or one around it, and write: shared storage writes everywhere in its folder.
-func (s *Service) checkLocationOverlap(ctx context.Context, id, folder string) error {
-	others, err := LocationPlacements(ctx, s.o.Locations, id)
+// checkLocationOverlap returns a *cloudstorage.PrefixOverlapError when copies or drives of location l use folder,
+// one inside it or one around it, and write (shared storage writes everywhere in its folder), or when another
+// location of the organization is in the same bucket at that folder, inside it or around it (people with access to
+// shared storage would reach its files, and its copies delete theirs).
+func (s *Service) checkLocationOverlap(ctx context.Context, l *cloudstorage.Location, folder string) error {
+	others, err := LocationPlacements(ctx, s.o.Locations, l.ID)
 	if err != nil {
 		return err
 	}
-	return cloudstorage.CheckOverlap(cloudstorage.Placement{Use: SharedUse, Prefix: folder, Writes: true}, others)
+	if err := cloudstorage.CheckOverlap(cloudstorage.Placement{Use: SharedUse, Prefix: folder, Writes: true}, others); err != nil {
+		return err
+	}
+	return s.bucketOverlap(ctx, l.Bucket, l.Prefix+folder, l.ID)
+}
+
+// bucketOverlap returns a *cloudstorage.PrefixOverlapError naming the locations (but except) in bucket whose folder
+// is root, inside it or around it.
+func (s *Service) bucketOverlap(ctx context.Context, bucket, root, except string) error {
+	locs, err := s.o.Locations.ListLocations(ctx)
+	if err != nil {
+		return err
+	}
+	var used []cloudstorage.Use
+	for _, o := range locs {
+		if o.ID != except && o.Bucket == bucket && cloudstorage.PrefixesOverlap(o.Prefix, root) {
+			used = append(used, cloudstorage.Use{Kind: "location", ID: o.ID})
+		}
+	}
+	if len(used) > 0 {
+		return &cloudstorage.PrefixOverlapError{UsedBy: used}
+	}
+	return nil
+}
+
+// OverlapsShared returns a *cloudstorage.PrefixOverlapError (used by SharedUse) when location l, another than the one
+// shared storage is in, is in the same bucket at shared storage's folder, inside it or around it.
+func (s *Service) OverlapsShared(ctx context.Context, l cloudstorage.Location) error {
+	st, err := s.Settings(ctx)
+	if err != nil || st.Place != PlaceLocation || st.LocationID == l.ID {
+		return err
+	}
+	in, err := s.o.Locations.GetLocation(ctx, st.LocationID)
+	if err != nil || in == nil {
+		return err
+	}
+	if in.Bucket == l.Bucket && cloudstorage.PrefixesOverlap(l.Prefix, in.Prefix+st.Folder) {
+		return &cloudstorage.PrefixOverlapError{UsedBy: []cloudstorage.Use{SharedUse}}
+	}
+	return nil
 }
 
 // SharedUse is shared storage as a user of a location's folder (in a 409 prefix_overlap or location_in_use).

@@ -78,6 +78,14 @@ type fakeLocations struct {
 	drives []cloudstorage.Drive
 }
 
+func (f *fakeLocations) ListLocations(context.Context) ([]cloudstorage.Location, error) {
+	var out []cloudstorage.Location
+	for _, l := range f.locs {
+		out = append(out, *l)
+	}
+	return out, nil
+}
+
 func (f *fakeLocations) GetLocation(_ context.Context, id string) (*cloudstorage.Location, error) {
 	return f.locs[id], nil
 }
@@ -114,6 +122,8 @@ func (fakeVault) Decrypt(_ context.Context, s string) ([]byte, error) {
 type fakeProcy struct {
 	mu        sync.Mutex
 	full      bool
+	failUsage error
+	failDel   error
 	scheduled map[tenant.ID]bool
 	wrote     int64
 }
@@ -124,12 +134,18 @@ func (p *fakeProcy) Prefix(tid tenant.ID) string           { return "orgs/" + st
 func (p *fakeProcy) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.failUsage != nil {
+		return nil, p.failUsage
+	}
 	return &sharedstorage.ProcyUsage{Bytes: 5, LimitBytes: 10, Full: p.full}, nil
 }
 
 func (p *fakeProcy) ScheduleDeletion(_ context.Context, tid tenant.ID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.failDel != nil {
+		return p.failDel
+	}
 	p.scheduled[tid] = true
 	return nil
 }
@@ -137,6 +153,9 @@ func (p *fakeProcy) ScheduleDeletion(_ context.Context, tid tenant.ID) error {
 func (p *fakeProcy) CancelDeletion(_ context.Context, tid tenant.ID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.failDel != nil {
+		return p.failDel
+	}
 	p.scheduled[tid] = false
 	return nil
 }
@@ -508,7 +527,15 @@ func TestDeviceGrants(t *testing.T) {
 		many = append(many, fmt.Sprintf("f%d/", i))
 	}
 	assert.Equal(t, []sharedstorage.Grant{{Prefix: "", Write: false}}, sharedstorage.DeviceGrants(many, false),
-		"more than a token takes: the whole of shared storage")
+		"more than a token takes, with nothing in common: the whole of shared storage")
+	var mine []string
+	for i := range 11 {
+		mine = append(mine, fmt.Sprintf("devices/web-01/f%d/", i))
+	}
+	mine = append(mine, "devices/web-01x/")
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "devices/", Write: true}}, sharedstorage.DeviceGrants(mine, true),
+		"more than a token takes: the deepest folder around them")
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "devices/web-01/", Write: true}}, sharedstorage.DeviceGrants(mine[:11], true))
 
 	f := newFixture(t)
 	f.inOwnBucket(t)
@@ -523,4 +550,70 @@ func TestDeviceGrants(t *testing.T) {
 	p, err = f.svc.DevicePlace(f.ctx)
 	require.NoError(t, err)
 	assert.Nil(t, p, "off")
+}
+
+func TestDevicePlaceFailureIsNotOff(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	f.procy.failUsage = errors.New("database unreachable")
+	_, err := f.svc.DevicePlace(f.ctx)
+	require.Error(t, err, "a passing failure fails the push (devices keep their drives) instead of saying off")
+	f.procy.failUsage = nil
+	f.on = false
+	p, err := f.svc.DevicePlace(f.ctx)
+	require.NoError(t, err)
+	assert.Nil(t, p, "turned off by the operator: settled")
+}
+
+func TestProcyDeletionFailures(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: false, Place: sharedstorage.PlaceProcy})
+	f.procy.failDel = errors.New("database unreachable")
+	_, err := f.svc.Set(f.ctx, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy}, "root")
+	require.Error(t, err, "a deletion that can't be canceled leaves the settings off")
+	st, _ := f.svc.Settings(f.ctx)
+	assert.False(t, st.Enabled)
+}
+
+func TestSameBucketOtherLocation(t *testing.T) {
+	f := newFixture(t)
+	f.locs.locs["backups"] = &cloudstorage.Location{ID: "backups", Bucket: "example-archive", Prefix: "procy/shared/backups/",
+		Access: storage.AccessKey, Secret: "enc:KEY"}
+	_, err := f.svc.Set(f.ctx, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceLocation, LocationID: "own", Folder: "shared"}, "root")
+	var overlap *cloudstorage.PrefixOverlapError
+	require.ErrorAs(t, err, &overlap)
+	assert.Equal(t, "backups", overlap.UsedBy[0].ID)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceLocation, LocationID: "own", Folder: "team"})
+
+	// a location made later at shared storage's folder is refused too
+	err = f.svc.OverlapsShared(f.ctx, cloudstorage.Location{ID: "new", Bucket: "example-archive", Prefix: "procy/team/x/"})
+	require.ErrorAs(t, err, &overlap)
+	require.NoError(t, f.svc.OverlapsShared(f.ctx, cloudstorage.Location{ID: "new", Bucket: "example-archive", Prefix: "procy/other/"}))
+	require.NoError(t, f.svc.OverlapsShared(f.ctx, cloudstorage.Location{ID: "new", Bucket: "example-else", Prefix: ""}))
+}
+
+func TestReadOnlySessionWritesNotCounted(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	s := f.open(t, root, true)
+	require.NoError(t, f.svc.TouchSession(f.ctx, root, s.ID, 1<<50, 0))
+	assert.Zero(t, f.procy.wrote)
+	w := f.open(t, root, false)
+	require.NoError(t, f.svc.TouchSession(f.ctx, root, w.ID, 1<<50, 0))
+	assert.Equal(t, int64(sharedstorage.MaxReportedBytes), f.procy.wrote, "one report adds at most this much")
+}
+
+func TestTooManyGrantsAtTokenTime(t *testing.T) {
+	f := newFixture(t)
+	f.inOwnBucket(t)
+	s := f.open(t, alice, false)
+	var rules []sharedstorage.Rule // as if alice joined a group after the rules were saved
+	for i := range 11 {
+		rules = append(rules, sharedstorage.Rule{Group: "staff", Folder: fmt.Sprintf("f%02d/", i), Access: sharedstorage.Write})
+	}
+	require.NoError(t, f.store.ReplaceRules(f.ctx, rules))
+	_, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	var tm *sharedstorage.TooManyRulesError
+	require.ErrorAs(t, err, &tm)
+	assert.Equal(t, 11, tm.Count)
 }

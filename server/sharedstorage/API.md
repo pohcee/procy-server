@@ -33,15 +33,16 @@ update (`{"old","new"}` rules); `storage.shared.session` start, end, disconnect;
   `folder` is `""` or ends with `/`. Users without access get `place`, `location_id` and `folder` empty.
 - `my_access`: `write`, `read` or `none`; `my_rules` the folders the caller may use (merged).
 - `procy` (administrators, place `procy`): `{bytes, limit_bytes, measured_at, full, delete_after}`.
-- `problem`: why shared storage, turned on, can't be used now (its location lost its key, Procy storage turned off by
+- `problem`: why shared storage, turned on, can't be used now (users who aren't administrators get a general text for
+  passing failures) (its location lost its key, Procy storage turned off by
   the operator, …).
 
 `PUT /shared-storage` `{enabled, name, place, location_id, folder, confirm}` answers the view above.
 
 - `name` defaults to "Shared storage" (at most 100 characters).
 - A location with `access: "device"` can't be the place (400): people's computers can't use a device's own access.
-- A folder that the location's own copies or drives use (or one inside or around it) is 409 `prefix_overlap` with
-  `used_by`.
+- A folder that the location's own copies or drives use (or one inside or around it), or another storage location
+  in the same bucket at that folder (inside or around it), is 409 `prefix_overlap` with `used_by`.
 - `place: "procy"` without Procy storage on this server: 400. While Procy's operators haven't turned it on for the
   organization: 403 `feature_off` with `"feature": "procy_storage"`.
 - Changing the place (or folder) of shared storage that had one without `confirm: true`: 409
@@ -54,7 +55,8 @@ update (`{"old","new"}` rules); `storage.shared.session` start, end, disconnect;
 
 While shared storage is on in a storage location, that location can't be deleted nor its bucket, folder or access
 changed (409 `location_in_use`, `used_by: [{"kind": "shared_storage", "id": "shared"}]`), and copies or drives of that
-location can't use shared storage's folder (409 `prefix_overlap`).
+location can't use shared storage's folder, and no location can be made or moved to that folder of the same bucket
+(409 `prefix_overlap`).
 
 ## Rules
 
@@ -76,8 +78,11 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
   to `root` in `bucket`); read only when asked, when the session is read only, or while Procy storage is `full`.
   `expires_at` is at most 15 minutes away: ask again before then. 410 `session_ended` once the session ended or an
   administrator disconnected it (procy unmounts); 403 `no_access` once no rule gives access; 404 for another's
-  session. The token is the session's heartbeat: a session not heard of for 30 minutes is no longer listed.
-- `PUT /shared-storage/sessions/{id}` `{bytes_written, bytes_read}` (totals since it opened) → 204; 410 when ended.
+  session; 422 `too_many_rules` when the person's groups changed since the rules were saved and now give more than 10
+  folders. The token is the session's heartbeat: a session not heard of for 30 minutes is no longer listed.
+- `PUT /shared-storage/sessions/{id}` `{bytes_written, bytes_read}` (totals since it opened, never deltas: the same
+  report twice counts once) → 204; 410 when ended. What a read-only session says it wrote isn't counted; one report
+  adds at most 100 GiB to Procy storage's estimate (the hourly count corrects it).
 - `DELETE /shared-storage/sessions/{id}` → 204.
 - `GET /shared-storage/sessions` → the open sessions.
 

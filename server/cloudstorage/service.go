@@ -421,7 +421,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	}
 	gone := func(id string) string {
 		if id == SharedID {
-			return "shared storage is off"
+			return "shared storage is off, or its place can't be used now (see its settings)"
 		}
 		return "its storage location no longer exists"
 	}
