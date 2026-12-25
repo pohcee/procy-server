@@ -897,10 +897,7 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				cl.doorDenials(client, r.Payload)
 			}
 		default:
-			// storage_status and storage_secrets of clients that take cloud storage; else unknown
-			if !cl.storageRequest(clientCtx, clientLog, clientID, r) {
-				unknownRequest(clientLog, r)
-			}
+			cl.otherRequest(clientCtx, clientLog, clientID, r)
 		}
 	}
 
@@ -1248,6 +1245,14 @@ func (cl *ClientListener) storageConnected(client *clientdata.Client) {
 		return
 	}
 	go cl.server.storage.Connected(client.GetContext(), client.GetID())
+}
+
+// otherRequest handles the storage_status and storage_secrets of clients that take cloud storage, and refuses any
+// other request as unknown.
+func (cl *ClientListener) otherRequest(ctx context.Context, log *logger.DynamicLogger, clientID string, r *ssh.Request) {
+	if !cl.storageRequest(ctx, log, clientID, r) {
+		unknownRequest(log, r)
+	}
 }
 
 // storageRequest passes on a storage_status or storage_secrets request of a client that takes cloud storage; false:
