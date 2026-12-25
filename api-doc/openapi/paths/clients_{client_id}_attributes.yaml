@@ -4,7 +4,13 @@ put:
   summary: Updates Client's attributes
   operationId: ClientAttributesUpdate
   description: |-
-    Updates client's attributes, they are persisted on the client if the client has configured and writeable attributes file
+    Sets the client's tags and labels. They are kept by the server: a client takes the tags and labels it reports only
+    when the server sees it for the first time; from then on the server's values win, and a reconnect doesn't change
+    them. This works whether the client is online or not (or paused). The change is saved on the server first; when the
+    client is connected, the new values are also sent to it, best effort, so that its attributes file stays close
+    (a client without a writable `attributes_file_path` doesn't take them, which is logged on the server and doesn't
+    fail the request). Servers that report the `server_attributes` capability in `GET /status` behave like this; older
+    ones need the client online.
   parameters:
     - name: client_id
       in: path
@@ -13,7 +19,9 @@ put:
       schema:
         type: string
   requestBody:
-    description: value in the json format
+    description: >-
+      The client's tags and labels, replacing the current ones. Tags and label names can't be empty; at most 1000 tags
+      and 1000 labels of at most 1024 characters each.
     content:
       'application/json':
         schema:
@@ -35,14 +43,22 @@ put:
         'application/json':
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
-    '409':
-      description: Error processing request on the client - most likely attributes_file_path is not set or path is not writeable by the client daemon
+    '403':
+      description: >-
+        The change would take the client out of a client group that needs an approved access request, and the user is
+        not an administrator
+      content:
+        'application/json':
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No client with the id
       content:
         'application/json':
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '500':
-      description: Error processing request
+      description: Error processing request (e.g. saving the change failed)
       content:
         'application/json':
           schema:
@@ -53,6 +69,7 @@ get:
   tags:
     - Clients and Tunnels
   summary: Shows Client's attributes
+  description: The client's tags and labels as the server keeps them, whether the client is online or not.
   operationId: ClientAttributesGet
   parameters:
     - name: client_id
@@ -67,9 +84,12 @@ get:
       content:
         'application/json':
           schema:
-            $ref: ../components/schemas/ClientAttributes.yaml
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/ClientAttributes.yaml
     '404':
-      description: cannot find active client by the provided id
+      description: No client with the id
       content:
         'application/json':
           schema:

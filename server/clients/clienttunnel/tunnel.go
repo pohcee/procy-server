@@ -158,9 +158,9 @@ type Tunnel struct {
 	Bytes *metering.TunnelBytes `json:"bytes,omitempty"`
 	// LastActivityAt is when the tunnel was last in use as far as it is known (LastActivity), written with the
 	// client's state: a tunnel started again after the device reconnects counts its idle timeout from it. Absent in
-	// what servers of 0.39 and earlier wrote.
+	// what servers of 0.41 and earlier wrote.
 	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
-	// Tenant is the organization the tunnel was opened in (absent in what servers of 0.39 and earlier wrote): a tunnel
+	// Tenant is the organization the tunnel was opened in (absent in what servers of 0.41 and earlier wrote): a tunnel
 	// is never started again in another one.
 	Tenant tenant.ID `json:"tenant,omitempty"`
 	// stopCounting releases the context hook that ends the counting (set by Start when metered)

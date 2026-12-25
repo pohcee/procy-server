@@ -153,6 +153,35 @@ such a group, the kind stays, unless it turns the setting off. Where a device's 
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
 
+### Going back from 0.42 to 0.41
+
+0.41 starts and works on the database of 0.42 with no SQL: set the old version on one node after the other, as for an
+upgrade. Remove `resume` from the `[connect]` section first if you set it: 0.41 doesn't know the setting and doesn't
+start with it. Connections end at a break again, and tunnels opened on the website or through the API are lost when a
+device process restarts.
+
+### Going back from 0.41 to 0.40
+
+0.40 starts and works on the database of 0.41 with no SQL: set the old version on one node after the other, as for an
+upgrade. While you run 0.40 again, all emails are in English and the organization's language can't be seen or changed;
+it is kept for when you're back on 0.41.
+
+### Going back from 0.40 to 0.39
+
+0.40 keeps devices' tags and labels on the server, and its migration makes the database keep them too. 0.39 starts and
+works on that database with no SQL: set the old version on one node after the other, as for an upgrade. What differs
+while you run 0.39 again:
+
+* Tags and labels stay as Procy has them. Devices can't change them, and editing them on the website or through the API
+  answers "ok" but changes nothing. Plan tag changes for after you're back on 0.40.
+* 0.39 knows no `label` rule: a client group with one matches no device, and saving such a group on 0.39 removes the
+  rule. Note those groups before going back, and set their rules again on 0.40.
+* The new endpoints (`/clients/{id}/access`, `/client-groups/preview`, adding one device to a group, user groups'
+  members and client groups) answer 404, and the website hides what needs them.
+
+Going forward again needs nothing either. Mixed nodes behave the same way for the minute of an upgrade: a tag change
+answered by a 0.39 node is lost.
+
 ### Going back from 0.38 to 0.37
 
 1. Before the first node goes back, turn desktop recording **Off** in every organization that has it on, or tell their
@@ -607,12 +636,12 @@ send a user's requests to the same one (session affinity) for:
 * **Tunnels after a restart.** The tunnels of a device come back when it reconnects, to the restarted node or to
   another one: the node reads them from the database, and a device process also from its outbox, so that a tunnel
   closed just before the restart stays closed. Each is checked again as if it were opened now (see
-  [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.39 and
+  [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.41 and
   earlier don't do this; a cluster with both brings tunnels back only on the newer nodes. It needs no migration and no
   new right for the device role. A device process ships its outbox before it stops, and answers a close of a tunnel
-  once the database has it. Its outbox file gets an index of client states on the first start; 0.39 can still use the
+  once the database has it. Its outbox file gets an index of client states on the first start; 0.41 can still use the
   file. While the cluster has nodes of both versions, don't move devices between organizations: a tunnel written by
-  0.39 doesn't record its organization, so a newer node may start it again in the device's new one.
+  0.41 doesn't record its organization, so a newer node may start it again in the device's new one.
 
 ### Operating a cluster
 

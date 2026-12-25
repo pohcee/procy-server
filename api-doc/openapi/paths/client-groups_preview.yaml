@@ -1,0 +1,77 @@
+post:
+  tags:
+    - Client Groups
+  summary: Preview the devices client group rules select. Requires admin access
+  description: >-
+    Returns the devices of the organization (online and offline) that `params` would select, with the result of each
+    rule, and the current members of `group_id` that they would drop. `params` `{}` selects nothing. Invalid params
+    fail as saving them would. Servers with the `device_access` capability.
+  operationId: ClientGroupPreview
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            params:
+              $ref: ../components/schemas/ClientGroup.yaml#/properties/params
+            group_id:
+              type: string
+              description: The group being edited, if any.
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  connected:
+                    type: integer
+                  clients:
+                    type: array
+                    description: At most 200, sorted by name.
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        hostname:
+                          type: string
+                        connection_state:
+                          type: string
+                        rules:
+                          type: array
+                          items:
+                            $ref: ../components/schemas/RuleResult.yaml
+                  truncated:
+                    type: boolean
+                  leaving:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+    '400':
+      description: Invalid params
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

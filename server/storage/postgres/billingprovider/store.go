@@ -18,6 +18,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/billing"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -336,6 +337,19 @@ func (s Store) Audit(ctx context.Context, by billing.Actor, action, org string, 
 
 // AdminEmails implements billing.Store.
 func (s Store) AdminEmails(ctx context.Context, org string) ([]string, error) {
+	rs, err := s.AdminRecipients(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, r := range rs {
+		out = append(out, r.Address)
+	}
+	return out, nil
+}
+
+// AdminRecipients implements billing.AdminRecipients: AdminEmails with the login of each address.
+func (s Store) AdminRecipients(ctx context.Context, org string) ([]languages.Recipient, error) {
 	var rows []struct {
 		Username string `db:"username"`
 		SendTo   string `db:"two_fa_send_to"`
@@ -352,12 +366,12 @@ func (s Store) AdminEmails(ctx context.Context, org string) ([]string, error) {
 		return nil, fmt.Errorf("billing recipients: %w", err)
 	}
 	seen := map[string]bool{}
-	out := []string{}
+	out := []languages.Recipient{}
 	for _, r := range rows {
 		for _, v := range []string{r.SendTo, r.Username} {
 			if isEmail(v) && !seen[strings.ToLower(v)] {
 				seen[strings.ToLower(v)] = true
-				out = append(out, v)
+				out = append(out, languages.Recipient{Address: v, Login: r.Username})
 				break
 			}
 		}

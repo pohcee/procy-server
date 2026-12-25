@@ -21,7 +21,7 @@ self-hosted server, [enable pairing](/docs/devices/client-pairing/#enable-pairin
 
 1. Open **Devices** and choose **Add device**.
 2. Enter an **ID** for the device, or keep the generated one, and a **Password** of at least 12 characters (letters,
-   digits and `_ + - . :`). Choose **Add Client Access**.
+   digits and `_ + - . :`), and confirm.
 3. In the **Install client** dialog, pick the connect URL the device should use. On hosted Procy, keep
    `https://connect.procy.sh`.
 4. Choose the [installer options](#installer-options).
@@ -118,7 +118,7 @@ hand. You need:
 
 - the **connect URL**: `https://connect.procy.sh` on hosted Procy, or your server's `[server] url`;
 - the server's **fingerprint**, shown under **Settings → Server info**;
-- a **client ID and password**: create them under **Settings → Client access** with **Add access**.
+- a **client ID and password**: create them under **Settings → Device credentials** with **Add credential**.
 
 Client packages for every system are on the [releases page](https://github.com/pohcee/procy-server/releases/latest).
 
@@ -318,12 +318,12 @@ If the device doesn't show up:
 - Look at the client's log (see the table above).
 - Check that the device can reach the server. For hosted Procy, see
   [Network requirements](/docs/hosted/network-requirements/#checking-from-a-device).
-- Check that the credentials still exist under **Settings → Client access**, and that no other device uses them.
+- Check that the credentials still exist under **Settings → Device credentials**, and that no other device uses them.
 
 ## Remove a device
 
 1. On the device, uninstall the client: run `procy service uninstall` (on Windows, it asks for administrator
    rights), or on Linux the installer with `-u`; on other systems without `procy`, run
    `rport --service uninstall` and delete the files. A person's `procy` sign-in on the device stays.
-2. In the web interface, delete the device and its credentials under **Settings → Client access**. A device whose
+2. In the web interface, delete the device and its credentials under **Settings → Device credentials**. A device whose
    credentials still exist can connect again.

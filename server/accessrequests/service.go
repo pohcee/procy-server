@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -81,6 +82,8 @@ type Options struct {
 	Audit   Auditor    // nil: nothing recorded
 	// LinkBase is the address of the web UI for the links in emails ("" leaves the link out).
 	LinkBase func(ctx context.Context) string
+	// Language is the language of an email to a member of the organization of ctx (nil: English).
+	Language func(ctx context.Context, username string) i18n.Lang
 	// Desktops says why recorded desktops can't be chosen now in the organization of ctx (a sentence), "" if they can;
 	// nil: they never can (no remote desktops).
 	Desktops func(ctx context.Context) string
@@ -1344,28 +1347,48 @@ func emailOf(u *users.User) string {
 	return ""
 }
 
-func describe(r *Request, client *clientdata.Client) string {
+// describe says in l what r asks for: a noun phrase, the object of "access to" (and shown after a colon).
+func describe(l i18n.Lang, r *Request, client *clientdata.Client) string {
 	name := r.ClientID
 	if client != nil {
 		name = client.GetName()
 	}
 	switch {
 	case IsRecordedKind(r.Kind) && r.Service != nil:
-		return fmt.Sprintf("%s (only) to %s on %s", recordedWhat(r.Kind), r.Service, name)
+		switch r.Kind {
+		case KindRecordedDesktop:
+			return i18n.Sprintf(l, "a recorded remote desktop on the website (only) to %s on %s", r.Service, name)
+		case KindRecordedSession:
+			return i18n.Sprintf(l, "a recorded terminal in the browser or a recorded remote desktop on the website (only) to %s on %s", r.Service, name)
+		}
+		return i18n.Sprintf(l, "a recorded terminal in the browser (only) to %s on %s", r.Service, name)
 	case IsRecordedKind(r.Kind):
-		return fmt.Sprintf("%s (only) on %s", recordedWhat(r.Kind), name)
+		switch r.Kind {
+		case KindRecordedDesktop:
+			return i18n.Sprintf(l, "a recorded remote desktop on the website (only) on %s", name)
+		case KindRecordedSession:
+			return i18n.Sprintf(l, "a recorded terminal in the browser or a recorded remote desktop on the website (only) on %s", name)
+		}
+		return i18n.Sprintf(l, "a recorded terminal in the browser (only) on %s", name)
 	case r.Service != nil:
-		return fmt.Sprintf("the service %s on %s", r.Service, name)
+		return i18n.Sprintf(l, "the service %s on %s", r.Service, name)
 	}
-	return "the device " + name
+	return i18n.Sprintf(l, "the device %s", name)
 }
 
-func (s *Manager) link(ctx context.Context, r *Request) string {
-	base := strings.TrimRight(s.o.LinkBase(ctx), "/")
-	if base == "" {
-		return "the Access requests page of Procy's web interface"
+// linkBase is the web UI's address for the links in emails, "" when there is none.
+func (s *Manager) linkBase(ctx context.Context) string {
+	return strings.TrimRight(s.o.LinkBase(ctx), "/")
+}
+
+func requestLink(base string, r *Request) string { return base + "/access-requests/" + r.ID }
+
+// lang is the language of an email to username, a member of the organization of ctx.
+func (s *Manager) lang(ctx context.Context, username string) i18n.Lang {
+	if s.o.Language == nil {
+		return i18n.English
 	}
-	return base + "/access-requests/" + r.ID
+	return s.o.Language(ctx, username).OrEnglish()
 }
 
 // mailApprovers emails everyone who may decide r, except the requester. The email has no secret: the link only
@@ -1390,19 +1413,36 @@ func (s *Manager) mailApprovers(ctx context.Context, r *Request, client *clientd
 		s.o.Log.Errorf("access request %s: listing the approvers: %v", r.ID, err)
 		return
 	}
-	subject := oneLine(fmt.Sprintf("Access request: %s asks for %s", r.RequestedBy, describe(r, client)))
-	// the reason stays out of the email (it may say more than an inbox should keep); the request shows it
-	body := fmt.Sprintf("%s asks for access to %s for %s.\n\n"+
-		"To see why, and to approve or deny it, open %s and sign in to Procy in the browser. Nobody can decide it by replying to this email or by opening the link alone.\n"+
-		"The request waits for 24 hours.\n", r.RequestedBy, describe(r, client), FormatMinutes(r.Minutes), s.link(ctx, r))
+	base := s.linkBase(ctx)
+	type email struct{ subject, body string }
+	byLang := map[i18n.Lang]email{}
 	for _, u := range all {
 		if u.Username == r.RequestedBy || !mayApprove(u, policies) {
 			continue
 		}
-		if to := emailOf(u); to != "" {
-			if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, subject, body); err != nil {
-				s.o.Log.Errorf("access request %s: emailing an approver: %v", r.ID, err)
+		to := emailOf(u)
+		if to == "" {
+			continue
+		}
+		l := s.lang(ctx, u.Username)
+		m, ok := byLang[l]
+		if !ok {
+			what := describe(l, r, client)
+			m.subject = oneLine(i18n.Sprintf(l, "Access request: %s asks for %s", r.RequestedBy, what))
+			// the reason stays out of the email (it may say more than an inbox should keep); the request shows it
+			if base != "" {
+				m.body = i18n.Sprintf(l, "%s asks for access to %s for %s.\n\n"+
+					"To see why, and to approve or deny it, open %s and sign in to Procy in the browser. Nobody can decide it by replying to this email or by opening the link alone.\n"+
+					"The request waits for 24 hours.\n", r.RequestedBy, what, duration(l, r.Minutes), requestLink(base, r))
+			} else {
+				m.body = i18n.Sprintf(l, "%s asks for access to %s for %s.\n\n"+
+					"To see why, and to approve or deny it, open the Access requests page of Procy's web interface and sign in to Procy in the browser. Nobody can decide it by replying to this email or by opening the link alone.\n"+
+					"The request waits for 24 hours.\n", r.RequestedBy, what, duration(l, r.Minutes))
 			}
+			byLang[l] = m
+		}
+		if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, m.subject, m.body); err != nil {
+			s.o.Log.Errorf("access request %s: emailing an approver: %v", r.ID, err)
 		}
 	}
 }
@@ -1427,19 +1467,25 @@ func (s *Manager) mailRequester(ctx context.Context, r *Request, v *viewer) {
 		return
 	}
 	client, _ := v.client(r.ClientID)
+	l := s.lang(ctx, r.RequestedBy)
+	what := describe(l, r, client)
 	var subject, body string
 	if r.State == StateApproved {
-		subject = "Access request approved: " + describe(r, client)
-		body = fmt.Sprintf("%s approved your access to %s until %s (%s). Open sessions end then.\n",
-			r.DecidedBy, describe(r, client), r.EndsAt.UTC().Format("2006-01-02 15:04 UTC"), FormatMinutes(r.Minutes))
+		subject = i18n.Sprintf(l, "Access request approved: %s", what)
+		body = i18n.Sprintf(l, "%s approved your access to %s until %s (%s). Open sessions end then.\n",
+			r.DecidedBy, what, r.EndsAt.UTC().Format("2006-01-02 15:04 UTC"), duration(l, r.Minutes))
 	} else {
-		subject = "Access request denied: " + describe(r, client)
-		body = fmt.Sprintf("%s denied your access to %s.\n", r.DecidedBy, describe(r, client))
+		subject = i18n.Sprintf(l, "Access request denied: %s", what)
+		body = i18n.Sprintf(l, "%s denied your access to %s.\n", r.DecidedBy, what)
 	}
 	if r.Comment != "" {
-		body += "\nComment: " + r.Comment + "\n"
+		body += "\n" + i18n.Sprintf(l, "Comment: %s", r.Comment) + "\n"
 	}
-	body += "\nDetails: " + s.link(ctx, r) + "\n"
+	if base := s.linkBase(ctx); base != "" {
+		body += "\n" + i18n.Sprintf(l, "Details: %s", requestLink(base, r)) + "\n"
+	} else {
+		body += "\n" + i18n.T(l, "Details: the Access requests page of Procy's web interface") + "\n"
+	}
 	if err := s.o.Notify.Mail(context.WithoutCancel(ctx), to, oneLine(subject), body); err != nil {
 		s.o.Log.Errorf("access request %s: emailing the requester: %v", r.ID, err)
 	}

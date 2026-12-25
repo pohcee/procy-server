@@ -35,6 +35,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/jobrunner"
+	"github.com/pohcee/procy-server/server/languages"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/membership"
 	"github.com/pohcee/procy-server/server/metering"
@@ -220,6 +221,9 @@ type ServerOpts struct {
 	Signup *signup.Service
 	// SignInPolicies, when set (Postgres), stores the sign-in policy of memberships and organizations ([oidc]).
 	SignInPolicies oidc.Policies
+	// OrganizationLanguages, when set (Postgres), stores the organizations' default languages (the language of
+	// emails to members who chose none). nil: none, as on standalone servers.
+	OrganizationLanguages languages.Store
 	// LoginRecorder, when set (Postgres), records when members last signed in (the operator console).
 	LoginRecorder LoginRecorder
 	// ClientMover, when set (Postgres), moves clients between organizations (POST /clients/{id}/move and the
@@ -473,19 +477,20 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		// nil means time.Now
 		AccessRequestsNow: opts.AccessRequestsNow,
 		// nil means tenant.DefaultResolver
-		TenantResolver: opts.TenantResolver,
-		VaultKeys:      s.vaultKeys,
-		Operator:       opts.Operator,
-		Memberships:    opts.Memberships,
-		OperatorAccess: opts.OperatorAccess,
-		Usage:          usageReader(opts.Metering),
-		Signup:         opts.Signup,
-		SignInPolicies: opts.SignInPolicies,
-		LoginRecorder:  opts.LoginRecorder,
-		ClientMover:    opts.ClientMover,
-		Meter:          s.meter,
-		Doors:          s.apiDoors(),
-		Billing:        s.billingAPI(opts.Billing),
+		TenantResolver:        opts.TenantResolver,
+		VaultKeys:             s.vaultKeys,
+		Operator:              opts.Operator,
+		Memberships:           opts.Memberships,
+		OperatorAccess:        opts.OperatorAccess,
+		Usage:                 usageReader(opts.Metering),
+		Signup:                opts.Signup,
+		SignInPolicies:        opts.SignInPolicies,
+		OrganizationLanguages: opts.OrganizationLanguages,
+		LoginRecorder:         opts.LoginRecorder,
+		ClientMover:           opts.ClientMover,
+		Meter:                 s.meter,
+		Doors:                 s.apiDoors(),
+		Billing:               s.billingAPI(opts.Billing),
 		// in a cluster old notifications are deleted per tenant by a leased task (Run)
 		NoNotificationsCleaner: s.cluster.Clustered(),
 	})

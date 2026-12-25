@@ -142,6 +142,8 @@ func (al *APIListener) initRouter() {
 	clientDetails.HandleFunc("", al.handleGetClient).Methods(http.MethodGet)
 	clientDetails.HandleFunc("", al.handleDeleteClient).Methods(http.MethodDelete)
 	clientDetails.Handle("/acl", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handlePostClientACL))).Methods(http.MethodPost)
+	// who can reach the device and why; anybody who can see it, each seeing what concerns them
+	clientDetails.HandleFunc("/access", al.handleGetClientAccess).Methods(http.MethodGet)
 	if al.clientMover != nil {
 		clientDetails.Handle("/move", al.wrapAdminAccessMiddleware(http.HandlerFunc(al.handleMoveClient))).Methods(http.MethodPost)
 		if operatorRouter != nil {
@@ -152,7 +154,7 @@ func (al *APIListener) initRouter() {
 	clientDetails.Handle("/scripts", al.permissionsMiddleware(users.PermissionCommands)(http.HandlerFunc(al.handleExecuteScript))).Methods(http.MethodPost)
 
 	clientAttributes := clientDetails.PathPrefix("/attributes").Subrouter()
-	clientAttributes.Use(al.withActiveClient)
+	clientAttributes.Use(al.withClient) // connected or not: the server keeps tags and labels
 	clientAttributes.HandleFunc("", al.handleGetClientAttributes).Methods(http.MethodGet)
 	clientAttributes.HandleFunc("", al.handleUpdateClientAttributes).Methods(http.MethodPut)
 
@@ -210,6 +212,9 @@ func (al *APIListener) initRouter() {
 	al.addAccessRequestRoutes(secureAPI, adminOnly)
 	al.addAgentAccessRoutes(api, secureAPI, adminOnly, systemGuard)
 	adminOnly.HandleFunc("/client-groups", al.handlePostClientGroups).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/client-groups/preview", al.handlePostClientGroupPreview).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/client-groups/{group_id}/clients", al.handlePostClientGroupClient).Methods(http.MethodPost)
+	adminOnly.HandleFunc("/client-groups/{group_id}/clients/{"+routes.ParamClientID+"}", al.handleDeleteClientGroupClient).Methods(http.MethodDelete)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handlePutClientGroup).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/client-groups/{group_id}", al.handleDeleteClientGroup).Methods(http.MethodDelete)
 	adminOnly.HandleFunc("/users", al.wrapStaticPassModeMiddleware(al.handleGetUsers)).Methods(http.MethodGet)
@@ -233,6 +238,7 @@ func (al *APIListener) initRouter() {
 		adminOnly.HandleFunc("/organization/sign-in", al.handlePutOrganizationSignIn).Methods(http.MethodPut)
 		secureAPI.HandleFunc("/me/sign-in", al.handlePutMeSignIn).Methods(http.MethodPut)
 	}
+	al.addOrganizationLanguageRoutes(adminOnly)
 	al.addRecordingRoutes(secureAPI, adminOnly)
 	if al.publicPorts != nil {
 		secureAPI.HandleFunc("/organization/public-ports", al.handleGetPublicPorts).Methods(http.MethodGet)
@@ -263,6 +269,9 @@ func (al *APIListener) initRouter() {
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.handleGetUserGroup)).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleUpdateUserGroup))).Methods(http.MethodPut)
 	adminOnly.HandleFunc("/user-groups/{group_name}", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handleDeleteUserGroup))).Methods(http.MethodDelete)
+	adminOnly.HandleFunc("/user-groups/{group_name}/access", al.wrapStaticPassModeMiddleware(al.handleGetUserGroupAccess)).Methods(http.MethodGet)
+	adminOnly.HandleFunc("/user-groups/{group_name}/members", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handlePutUserGroupMembers))).Methods(http.MethodPut)
+	adminOnly.HandleFunc("/user-groups/{group_name}/client-groups", al.wrapStaticPassModeMiddleware(al.wrapOperatorActing(al.handlePutUserGroupClientGroups))).Methods(http.MethodPut)
 
 	adminOnly.HandleFunc("/clients-auth", al.handleGetClientsAuth).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/clients-auth/{client_auth_id}", al.handleGetClientAuth).Methods(http.MethodGet)

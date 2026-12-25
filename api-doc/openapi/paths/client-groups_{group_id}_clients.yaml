@@ -1,0 +1,70 @@
+post:
+  tags:
+    - Client Groups
+  summary: Add one device to a client group of client IDs. Requires admin access
+  description: >-
+    Adds the client ID to the group's `params.client_id`, atomically. A group without rules becomes
+    `{"client_id": [client_id]}`. Refused for groups with any other rule. Audit-logged and applied to access requests
+    as a group change. Servers with the `device_access` capability.
+  operationId: ClientGroupClientPost
+  parameters:
+    - name: group_id
+      in: path
+      required: true
+      schema:
+        type: string
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            client_id:
+              type: string
+              example: web-01
+  responses:
+    '200':
+      description: The updated group (all fields), and the devices the change released from access requests' holds.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                allOf:
+                  - $ref: ../components/schemas/ClientGroup.yaml
+                  - type: object
+                    properties:
+                      num_clients:
+                        type: integer
+                      num_clients_connected:
+                        type: integer
+                      released:
+                        type: array
+                        items:
+                          type: string
+    '400':
+      description: client_id missing
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Group or device not found
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The group selects devices by other rules (code `group_has_rules`), or the device stays in it through a pattern (code `matched_by_pattern`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

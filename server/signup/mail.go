@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 )
 
@@ -46,18 +47,18 @@ func link(base, path, token string) string {
 
 type mail struct{ subject, body string }
 
-func verifyMail(base, token, org string, ttl time.Duration, takeOver bool) mail {
+func verifyMail(l i18n.Lang, base, token, org string, ttl time.Duration, takeOver bool) mail {
 	extra := ""
 	if takeOver {
-		extra = `
+		extra = i18n.T(l, `
 An administrator of an organization created an account with this address, and nobody has confirmed it. Continuing
 makes it yours: you choose its password, its sessions end, and the organizations it was added to become
 invitations you can accept or decline.
-`
+`)
 	}
 	return mail{
-		subject: "Confirm your email address",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.T(l, "Confirm your email address"),
+		body: i18n.Sprintf(l, `Hello,
 
 someone (hopefully you) asked to create the organization %q with this email address.
 To confirm, choose your password and create it, open this link within %s:
@@ -69,10 +70,10 @@ If you didn't ask for this, ignore this email: nothing is created without the li
 	}
 }
 
-func confirmEmailMail(base, token string, ttl time.Duration) mail {
+func confirmEmailMail(l i18n.Lang, base, token string, ttl time.Duration) mail {
 	return mail{
-		subject: "Confirm your email address",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.T(l, "Confirm your email address"),
+		body: i18n.Sprintf(l, `Hello,
 
 the account with this address asked to confirm it. Sign in to that account and open this link within %s:
 
@@ -84,10 +85,10 @@ account someone else created for this address yours, sign up with this address i
 	}
 }
 
-func existingMail(base string) mail {
+func existingMail(l i18n.Lang, base string) mail {
 	return mail{
-		subject: "You already have an account",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.T(l, "You already have an account"),
+		body: i18n.Sprintf(l, `Hello,
 
 someone (hopefully you) asked to sign up with this email address, but it already has an account.
 Sign in at %s instead. If you forgot your password, ask an administrator of your organization.
@@ -97,35 +98,52 @@ If you didn't ask for this, ignore this email.
 	}
 }
 
-func readyMail(base, org, orgID, method string) mail {
-	how := "with this email address and the password you chose"
+func readyMailIn(l i18n.Lang, base, org, orgID, method string) mail {
+	m := mail{subject: i18n.Sprintf(l, "Your organization %s is ready", org)}
 	switch method {
 	case MethodGoogle:
-		how = `with "Sign in with Google", using the Google account of this address`
-	case MethodMicrosoft:
-		how = `with "Sign in with Microsoft", using the work or school account of this address`
-	case MethodOIDC:
-		how = "with your single sign-on, using the account of this address"
-	}
-	return mail{
-		subject: "Your organization " + org + " is ready",
-		body: fmt.Sprintf(`Hello,
+		m.body = i18n.Sprintf(l, `Hello,
 
-you're in: your organization %q (id %s) was created. Sign in %s:
+you're in: your organization %q (id %s) was created. Sign in with "Sign in with Google", using the Google account of this address:
 
 %s
-`, org, orgID, how, base+SignInPath),
+`, org, orgID, base+SignInPath)
+	case MethodMicrosoft:
+		m.body = i18n.Sprintf(l, `Hello,
+
+you're in: your organization %q (id %s) was created. Sign in with "Sign in with Microsoft", using the work or school account of this address:
+
+%s
+`, org, orgID, base+SignInPath)
+	case MethodOIDC:
+		m.body = i18n.Sprintf(l, `Hello,
+
+you're in: your organization %q (id %s) was created. Sign in with your single sign-on, using the account of this address:
+
+%s
+`, org, orgID, base+SignInPath)
+	default:
+		m.body = i18n.Sprintf(l, `Hello,
+
+you're in: your organization %q (id %s) was created. Sign in with this email address and the password you chose:
+
+%s
+`, org, orgID, base+SignInPath)
 	}
+	return m
 }
 
-func deniedMail(org, reason string) mail {
+// deniedMail is deniedMailIn in English.
+func deniedMail(org, reason string) mail { return deniedMailIn(i18n.English, org, reason) }
+
+func deniedMailIn(l i18n.Lang, org, reason string) mail {
 	why := ""
 	if reason = strings.TrimSpace(reason); reason != "" {
-		why = "\nThe reason given: " + reason + "\n"
+		why = "\n" + i18n.Sprintf(l, "The reason given: %s", reason) + "\n"
 	}
 	return mail{
-		subject: "Your signup for " + org,
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.Sprintf(l, "Your signup for %s", org),
+		body: i18n.Sprintf(l, `Hello,
 
 your request to create the organization %q was not approved.
 %s
@@ -173,10 +191,10 @@ Approve or reject it at %s
 	}
 }
 
-func awaitingMail(org string) mail {
+func awaitingMail(l i18n.Lang, org string) mail {
 	return mail{
-		subject: "Your signup for " + org + " is waiting for approval",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.Sprintf(l, "Your signup for %s is waiting for approval", org),
+		body: i18n.Sprintf(l, `Hello,
 
 thank you for confirming your email. Every new organization is reviewed by a person: %q will be created once it
 is approved, and you'll get an email then.
@@ -184,10 +202,13 @@ is approved, and you'll get an email then.
 	}
 }
 
-func deletionMail(base, org, orgID, token string, at time.Time) mail {
+// mailTime is how the emails write a time: ISO, in UTC.
+func mailTime(at time.Time) string { return at.UTC().Format("2006-01-02 15:04 MST") }
+
+func deletionMail(l i18n.Lang, base, org, orgID, token string, at time.Time) mail {
 	return mail{
-		subject: "Your organization " + org + " will be deleted",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.Sprintf(l, "Your organization %s will be deleted", org),
+		body: i18n.Sprintf(l, `Hello,
 
 the deletion of the organization %q (id %s) was requested. It is suspended now: nobody can sign in and devices
 can't connect. On %s its data will be deleted for good.
@@ -195,18 +216,18 @@ can't connect. On %s its data will be deleted for good.
 To keep the organization, open this link before then:
 
 %s
-`, org, orgID, at.UTC().Format("2006-01-02 15:04 MST"), link(base, CancelDeletionPath, token)),
+`, org, orgID, mailTime(at), link(base, CancelDeletionPath, token)),
 	}
 }
 
-func deletionNotice(org, orgID string, at time.Time) mail {
+func deletionNotice(l i18n.Lang, org, orgID string, at time.Time) mail {
 	return mail{
-		subject: "Your organization " + org + " will be deleted",
-		body: fmt.Sprintf(`Hello,
+		subject: i18n.Sprintf(l, "Your organization %s will be deleted", org),
+		body: i18n.Sprintf(l, `Hello,
 
 a platform operator started the deletion of the organization %q (id %s). It is suspended now: nobody can sign in
 and devices can't connect. On %s its data will be deleted for good. Contact the operators of this service if
 this is a mistake.
-`, org, orgID, at.UTC().Format("2006-01-02 15:04 MST")),
+`, org, orgID, mailTime(at)),
 	}
 }

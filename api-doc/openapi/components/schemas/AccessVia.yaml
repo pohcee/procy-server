@@ -1,0 +1,9 @@
+type: object
+properties:
+  kind:
+    type: string
+    enum: [client_group, device]
+    description: Through a client group the device is in, or the device's own list.
+  id:
+    type: string
+    description: The client group ID, for `client_group`.

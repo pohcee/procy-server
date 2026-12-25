@@ -1,0 +1,32 @@
+type: object
+properties:
+  members:
+    type: array
+    items:
+      type: string
+    example: ['alice@example.com']
+  client_groups:
+    type: array
+    description: The client groups that allow the user group.
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        num_clients:
+          type: integer
+  devices:
+    type: array
+    description: The devices whose own list has the user group.
+    items:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+  num_devices:
+    type: integer
+    description: The devices the user group reaches by either path.

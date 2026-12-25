@@ -10,6 +10,7 @@ import (
 	"github.com/jordan-wright/email"
 
 	email2 "github.com/pohcee/procy-server/share/email"
+	"github.com/pohcee/procy-server/share/i18n"
 )
 
 type SMTPService struct {
@@ -41,17 +42,27 @@ func NewSMTPService(hostPort, username, password, fromEmail string, withTLS bool
 	return s, nil
 }
 
-func (s *SMTPService) Send(_ context.Context, data Data) error {
-	message := fmt.Sprintf(`You have requested a token for the login to your RPort server.
+// twoFAMail is the email of a two-factor code, in data.Lang.
+func twoFAMail(data Data) (subject, body string) {
+	body = i18n.Sprintf(data.Lang, `You have requested a token for the login to your RPort server.
 The token is: %s
 
 The token has been requested from %s
 with user agent %s.
 Token is valid for %.0f seconds.`, data.Token, data.RemoteAddress, data.UserAgent, data.TTL.Seconds())
+	subject = data.Title
+	if subject == TwoFATitle {
+		subject = i18n.T(data.Lang, "🔐 RRort Two-Factor Token")
+	}
+	return subject, body
+}
+
+func (s *SMTPService) Send(_ context.Context, data Data) error {
+	subject, message := twoFAMail(data)
 	e := &email.Email{
 		From:    s.From,
 		To:      []string{data.SendTo},
-		Subject: data.Title,
+		Subject: subject,
 		Text:    []byte(message),
 	}
 

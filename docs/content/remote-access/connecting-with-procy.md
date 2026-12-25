@@ -155,8 +155,9 @@ Connection to web-01 continued after 7 s.
 ```
 
 * Nothing is said for a pause under 3 seconds; `--quiet` says nothing about pauses.
-* It needs server 0.40.0, a device's Procy client 0.40.0 and `procy` 1.13.0, or newer. With older ones, or a device that has it off,
-  connections work as before. `PROCY_RESUME=0` turns it off in `procy`. `PROCY_CONNECT_WAIT` doesn't change it.
+* It needs server 0.42.0, a device's Procy client 0.42.0 and `procy` 1.13.0, or newer. With older ones, or a
+  device that has it off, connections work as before. `PROCY_RESUME=0` turns it off in `procy`.
+  `PROCY_CONNECT_WAIT` doesn't change it.
 * The device holds a paused connection for 90 seconds unless its settings say otherwise; `procy` tries for that long
   and 15 seconds more, spread out so that many computers don't come back at once.
 * Each new try is checked as a new connection: your sign-in, your access, the device not paused. A refusal ends the

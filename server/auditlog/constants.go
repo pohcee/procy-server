@@ -39,13 +39,15 @@ const (
 	ApplicationAuthUserMe      = "auth.user.me"
 	ApplicationAuthUserMeToken = "auth.user.me.token" //nolint:gosec
 	// ApplicationAuthUserToken: an administrator's change of a service account's API tokens.
-	ApplicationAuthUserToken    = "auth.user.token" //nolint:gosec
-	ApplicationAuthUserTotP     = "auth.user.totp"
-	ApplicationAuthUserGroup    = "auth.user.group"
-	ApplicationAuthAPISession   = "auth.api.session"
-	ApplicationAuthAPISessions  = "auth.api.sessions"
-	ApplicationClient           = "client"
-	ApplicationClientACL        = "client.acl"
+	ApplicationAuthUserToken   = "auth.user.token" //nolint:gosec
+	ApplicationAuthUserTotP    = "auth.user.totp"
+	ApplicationAuthUserGroup   = "auth.user.group"
+	ApplicationAuthAPISession  = "auth.api.session"
+	ApplicationAuthAPISessions = "auth.api.sessions"
+	ApplicationClient          = "client"
+	ApplicationClientACL       = "client.acl"
+	// ApplicationClientAttributes: the tags and labels of a client, kept by the server, were changed
+	ApplicationClientAttributes = "client.attributes"
 	ApplicationClientAuth       = "client.auth"
 	ApplicationClientCredential = "client.credential" //nolint:gosec
 	// ApplicationClientDoor: a tunnel between two devices (server/doors)
@@ -70,6 +72,8 @@ const (
 	ApplicationUserSSHKey = "user.ssh_key"
 	// ApplicationOrganizationPublicPorts: a change of the organization's public ports setting
 	ApplicationOrganizationPublicPorts = "organization.public_ports"
+	// ApplicationOrganizationLanguage: a change of the organization's default language (of emails)
+	ApplicationOrganizationLanguage = "organization.language"
 	// ApplicationOrganizationRecordings is the organization's setting for recording terminal sessions.
 	ApplicationOrganizationRecordings = "organization.recordings"
 	// ApplicationClientRecording is a recording of a terminal session: viewed or deleted.

@@ -12,6 +12,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/message"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -21,6 +22,9 @@ type TwoFAService struct {
 	MsgSrv      message.Service
 	UserSrv     UserService
 	SendTimeout time.Duration
+	// Language, when set, is the language of the code's email to a member of the organization of ctx (English when
+	// nil).
+	Language func(ctx context.Context, username string) i18n.Lang
 
 	// tokensByUser holds the pending 2FA codes and TotP login sessions, per tenant and username.
 	tokensByUser map[twoFAKey]*expirableToken
@@ -103,9 +107,12 @@ func (srv *TwoFAService) SendToken(ctx context.Context, username string, userAge
 		SendTo:        user.TwoFASendTo,
 		Token:         token,
 		TTL:           srv.TokenTTL,
-		Title:         "🔐 RRort Two-Factor Token",
+		Title:         message.TwoFATitle,
 		RemoteAddress: remoteAddress,
 		UserAgent:     userAgent,
+	}
+	if srv.Language != nil {
+		data.Lang = srv.Language(ctx, username)
 	}
 	if err := srv.MsgSrv.Send(ctx, data); err != nil {
 		if ctx.Err() != nil {

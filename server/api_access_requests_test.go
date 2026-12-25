@@ -99,6 +99,12 @@ func (r *closeRecorder) all() []string {
 
 func newAccessFixture(t *testing.T) *accessFixture {
 	t.Helper()
+	return newAccessFixtureWith(t)
+}
+
+// newAccessFixtureWith is newAccessFixture with more devices.
+func newAccessFixtureWith(t *testing.T, more ...*clientdata.Client) *accessFixture {
+	t.Helper()
 	ctx := tenant.WithID(context.Background(), tenant.Default)
 	db, err := sqlite.New(":memory:", clientsmigration.FS, sqlite.DataSourceOptions{})
 	require.NoError(t, err)
@@ -114,6 +120,7 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		clients.New(t).ID("c1").Logger(testLog).Build(),
 		clients.New(t).ID("c2").AllowedUserGroups([]string{"vendors"}).Logger(testLog).Build(),
 	}
+	devices = append(devices, more...)
 	udb, err := sqlx.Connect("sqlite3", ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { udb.Close() })

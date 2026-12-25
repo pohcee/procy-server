@@ -38,7 +38,7 @@ top.
 | Section | What it covers |
 | --- | --- |
 | [Hosted Procy](/docs/hosted/) | Signing up, organizations, members, permissions, billing and the firewall rules for procy.sh. |
-| [Devices](/docs/devices/) | Installing and pairing the client, client groups, tags and labels, update status and monitoring. |
+| [Devices](/docs/devices/) | Installing and pairing the client, who can reach a device, device groups, tags and labels, update status and monitoring. |
 | [Tunnels and remote access](/docs/remote-access/) | SSH, RDP, VNC and web tunnels, on demand or permanent, and the browser proxies. |
 | [Commands and automation](/docs/automation/) | Commands, scripts and the script library, schedules, sending files and the vault. |
 | [API and CLI](/docs/api-and-cli/) | API tokens and authentication, the REST API and the `procy` command line. |

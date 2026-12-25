@@ -211,9 +211,9 @@ func operatorsSummary(ns []Notice, base string, stale bool) (subject, body strin
 	for _, n := range ns {
 		switch {
 		case n.Kind == KindRemoved:
-			because = becauseRemoved
+			because = operatorsRemoved
 		case n.Kind == KindAccount && because == "":
-			because = becauseAccount
+			because = operatorsAccount
 		}
 		items = append(items, fmt.Sprintf("- %s: %s", n.CreatedAt.UTC().Format("2006-01-02 15:04 MST"), operatorsLine(n)))
 	}
@@ -280,13 +280,19 @@ func operatorsLinks(b *strings.Builder, name, base, sentence string) {
 	fmt.Fprintf(b, "If you belong to organizations too, choose %q first.\nThe operators' audit log records who did what.\n", name)
 }
 
+// Why else than as an operator the recipient of an operators' email gets it (English only).
+const (
+	operatorsRemoved = "or were until this change"
+	operatorsAccount = "or it is about your login"
+)
+
 // becauseOfOperators says why else than as an operator the recipient of an email about a change of kind gets it.
 func becauseOfOperators(kind string) string {
 	switch kind {
 	case KindRemoved:
-		return becauseRemoved
+		return operatorsRemoved
 	case KindAccount:
-		return becauseAccount
+		return operatorsAccount
 	}
 	return ""
 }

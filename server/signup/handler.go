@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/operatoraccess"
 	chshare "github.com/pohcee/procy-server/share"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -114,6 +115,7 @@ func (h *Handler) request(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	in.Language = string(RequestLanguage(in.Language, r))
 	if err := h.svc.Request(r.Context(), in, chshare.RemoteIP(r)); err != nil {
 		h.fail(w, err)
 		return
@@ -341,6 +343,15 @@ func (h *Handler) deny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// RequestLanguage is the language a signup asks for: tag when it is one of ours, else the first of ours in the
+// request's Accept-Language, else English.
+func RequestLanguage(tag string, r *http.Request) i18n.Lang {
+	if l := i18n.Parse(tag); l != "" {
+		return l
+	}
+	return i18n.FromAcceptLanguage(r.Header.Get("Accept-Language")).OrEnglish()
 }
 
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {

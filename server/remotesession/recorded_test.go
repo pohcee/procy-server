@@ -3,6 +3,7 @@ package remotesession
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -170,9 +171,12 @@ func TestRecordedOnlyDesktop(t *testing.T) {
 	s.backend.mu.Unlock()
 	assert.True(t, started.RecordedOnly)
 	assert.Equal(t, "req-2", started.AccessRequestID)
-	s.backend.emu.Lock()
-	assert.Contains(t, s.backend.recordedKinds, KindRDP, "checked as a recorded desktop")
-	s.backend.emu.Unlock()
+	// the session's watch checks it in the background, so it may not have run yet
+	assert.Eventually(t, func() bool {
+		s.backend.emu.Lock()
+		defer s.backend.emu.Unlock()
+		return slices.Contains(s.backend.recordedKinds, KindRDP)
+	}, 5*time.Second, time.Millisecond, "checked as a recorded desktop")
 
 	// the websocket comes back: still recorded, still of the approval
 	p.drop()

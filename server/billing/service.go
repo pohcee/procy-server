@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/server/languages"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -86,6 +88,8 @@ type Options struct {
 	PruneEvents func(ctx context.Context) error
 	// ReturnURL is the UI's billing page: checkout and the portal return there.
 	ReturnURL string
+	// Languages finds the language of each notification's recipients (nil: English).
+	Languages *languages.Resolver
 	Log       *logger.Logger
 	Now       func() time.Time
 }
@@ -452,12 +456,16 @@ func (s *Service) afterEvent(ctx context.Context, e *Event, before, after *Provi
 	case before.State != DunningPastDue && after.State == DunningPastDue:
 		s.notifyOverdue(ctx, org, after.Dunning)
 	case before.State != DunningNone && before.State != "" && after.State == DunningNone && e.Type == EventInvoicePaid:
-		s.notifyOnce(ctx, org, "payment_succeeded", episode(before.Dunning), "Payment received",
-			fmt.Sprintf("The overdue payment for organization %s was received. Everything is restored.", org))
+		s.notifyOnce(ctx, org, "payment_succeeded", episode(before.Dunning), func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Procy billing: Payment received"),
+				i18n.Sprintf(l, "The overdue payment for organization %s was received. Everything is restored.", org)
+		})
 	}
 	if e.Type == EventTrialWillEnd {
-		s.notifyOnce(ctx, org, "trial_will_end", e.SubscriptionID, "Your trial ends soon",
-			fmt.Sprintf("The trial of organization %s ends in a few days. Add a payment method on the Billing page%s to keep your plan.", org, s.billingLink()))
+		s.notifyOnce(ctx, org, "trial_will_end", e.SubscriptionID, func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Procy billing: Your trial ends soon"),
+				i18n.Sprintf(l, "The trial of organization %s ends in a few days. Add a payment method on the Billing page%s to keep your plan.", org, s.billingLink())
+		})
 	}
 }
 
@@ -466,18 +474,27 @@ func (s *Service) afterEvent(ctx context.Context, e *Event, before, after *Provi
 func (s *Service) notifyOverdue(ctx context.Context, org string, d Dunning) {
 	switch d.State {
 	case DunningPastDue:
-		s.notifyOnce(ctx, org, "payment_failed", episode(d), "Payment failed",
-			fmt.Sprintf("A payment for organization %s failed. Service continues in full for %d days while the payment is retried. "+
-				"Update the payment method on the Billing page%s.", org, int(s.o.Dunning.Grace.Hours()/24), s.billingLink()))
+		days := int(s.o.Dunning.Grace.Hours() / 24)
+		s.notifyOnce(ctx, org, "payment_failed", episode(d), func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Procy billing: Payment failed"),
+				i18n.N(l, "A payment for organization %[1]s failed. Service continues in full for %[2]d days while the payment is retried. "+
+					"Update the payment method on the Billing page%[3]s.",
+					"A payment for organization %[1]s failed. Service continues in full for %[2]d days while the payment is retried. "+
+						"Update the payment method on the Billing page%[3]s.", days, org, days, s.billingLink())
+		})
 	case DunningReadOnly:
-		s.notifyOnce(ctx, org, "read_only", episode(d), "Organization is read-only",
-			fmt.Sprintf("The payment for organization %s is still overdue, so it is read-only: you can log in and see everything, "+
-				"but no new jobs, tunnels, uploads or changes are possible. Devices stay connected. Pay the open invoice "+
-				"on the Billing page%s to restore everything at once.", org, s.billingLink()))
+		s.notifyOnce(ctx, org, "read_only", episode(d), func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Procy billing: Organization is read-only"),
+				i18n.Sprintf(l, "The payment for organization %s is still overdue, so it is read-only: you can log in and see everything, "+
+					"but no new jobs, tunnels, uploads or changes are possible. Devices stay connected. Pay the open invoice "+
+					"on the Billing page%s to restore everything at once.", org, s.billingLink())
+		})
 	case DunningSuspensionProposed:
-		s.notifyOnce(ctx, org, "suspension_proposed", episode(d), "Organization may be suspended",
-			fmt.Sprintf("The payment for organization %s is still overdue. The organization may be suspended: users won't be able to "+
-				"log in and devices won't be able to connect. Pay the open invoice on the Billing page%s.", org, s.billingLink()))
+		s.notifyOnce(ctx, org, "suspension_proposed", episode(d), func(l i18n.Lang) (string, string) {
+			return i18n.T(l, "Procy billing: Organization may be suspended"),
+				i18n.Sprintf(l, "The payment for organization %s is still overdue. The organization may be suspended: users won't be able to "+
+					"log in and devices won't be able to connect. Pay the open invoice on the Billing page%s.", org, s.billingLink())
+		})
 	}
 }
 
@@ -496,9 +513,10 @@ func (s *Service) billingLink() string {
 	return " (" + s.o.ReturnURL + ")"
 }
 
-// notifyOnce notifies org's administrators once per kind and episode. The recipients are read before the notice is
-// claimed: when that fails, the notice stays unclaimed and may still be sent by a later call.
-func (s *Service) notifyOnce(ctx context.Context, org, kind, ep, subject, body string) {
+// notifyOnce notifies org's administrators once per kind and episode, each in their language (mail gives the
+// subject and the body in one). The recipients are read before the notice is claimed: when that fails, the notice
+// stays unclaimed and may still be sent by a later call.
+func (s *Service) notifyOnce(ctx context.Context, org, kind, ep string, mail func(l i18n.Lang) (subject, body string)) {
 	n := s.currentNotifier()
 	if n == nil {
 		return
@@ -520,30 +538,52 @@ func (s *Service) notifyOnce(ctx context.Context, org, kind, ep, subject, body s
 		s.log.Errorf("billing: no administrator email address to notify %s of %s", org, kind)
 		return
 	}
-	if err := n.Notify(ctx, tenant.ID(org), to, "Procy billing: "+subject, body); err != nil {
-		s.log.Errorf("billing: notify %s of %s: %v", org, kind, err)
+	for _, g := range s.o.Languages.Group(ctx, org, to) {
+		subject, body := mail(g.Lang)
+		if err := n.Notify(ctx, tenant.ID(org), g.To, subject, body); err != nil {
+			s.log.Errorf("billing: notify %s of %s: %v", org, kind, err)
+		}
 	}
 }
 
-// recipients returns the email addresses of org's administrators and its billing address.
-func (s *Service) recipients(ctx context.Context, org string) ([]string, error) {
-	to, err := s.o.Store.AdminEmails(ctx, org)
-	if err != nil {
-		return nil, err
+// AdminRecipients is what a Store has when it knows the logins of the administrators' addresses: their languages
+// are theirs, not the organization's.
+type AdminRecipients interface {
+	AdminRecipients(ctx context.Context, org string) ([]languages.Recipient, error)
+}
+
+// recipients returns the email addresses of org's administrators (with their logins, when the store knows them) and
+// its billing address.
+func (s *Service) recipients(ctx context.Context, org string) ([]languages.Recipient, error) {
+	var to []languages.Recipient
+	if ar, ok := s.o.Store.(AdminRecipients); ok {
+		var err error
+		if to, err = ar.AdminRecipients(ctx, org); err != nil {
+			return nil, err
+		}
+	} else {
+		emails, err := s.o.Store.AdminEmails(ctx, org)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range emails {
+			to = append(to, languages.Recipient{Address: e, Login: e})
+		}
 	}
 	a, err := s.o.Store.Account(ctx, org)
 	if err != nil {
 		return nil, err
 	}
-	if a != nil && a.BillingEmail != "" && !contains(to, a.BillingEmail) {
-		to = append(to, a.BillingEmail)
+	if a != nil && a.BillingEmail != "" && !containsRecipient(to, a.BillingEmail) {
+		// an address that is no login: the organization's language
+		to = append(to, languages.Recipient{Address: a.BillingEmail})
 	}
 	return to, nil
 }
 
-func contains(list []string, v string) bool {
+func containsRecipient(list []languages.Recipient, v string) bool {
 	for _, x := range list {
-		if strings.EqualFold(x, v) {
+		if strings.EqualFold(x.Address, v) {
 			return true
 		}
 	}

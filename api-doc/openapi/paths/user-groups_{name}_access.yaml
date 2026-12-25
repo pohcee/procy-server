@@ -1,0 +1,35 @@
+get:
+  operationId: UserGroupAccessGet
+  tags:
+    - User Groups
+  summary: Where a user group is used, and what it reaches. Requires admin access
+  description: Servers with the `device_access` capability.
+  parameters:
+    - name: name
+      in: path
+      description: group name
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/UserGroupAccess.yaml
+    '400':
+      description: Static user mode
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

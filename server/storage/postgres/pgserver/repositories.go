@@ -7,6 +7,7 @@ import (
 
 	chserver "github.com/pohcee/procy-server/server"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/languages"
 	pgaccessrequests "github.com/pohcee/procy-server/server/storage/postgres/accessrequests"
 	pgagentaccess "github.com/pohcee/procy-server/server/storage/postgres/agentaccess"
 	"github.com/pohcee/procy-server/server/storage/postgres/apitokens"
@@ -16,6 +17,7 @@ import (
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
+	pglanguages "github.com/pohcee/procy-server/server/storage/postgres/languages"
 	pglibrary "github.com/pohcee/procy-server/server/storage/postgres/library"
 	pgmonitoring "github.com/pohcee/procy-server/server/storage/postgres/monitoring"
 	pgnotifications "github.com/pohcee/procy-server/server/storage/postgres/notifications"
@@ -29,7 +31,13 @@ import (
 	pgtunnelactivity "github.com/pohcee/procy-server/server/storage/postgres/tunnelactivity"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
 	pgvault "github.com/pohcee/procy-server/server/storage/postgres/vault"
+	"github.com/pohcee/procy-server/share/logger"
 )
+
+// Languages finds the language of an email to a member on db: their preferences, their organization's default.
+func Languages(db *sqlx.DB, log *logger.Logger) *languages.Resolver {
+	return &languages.Resolver{Preferences: remoteaccess.NewPreferences(db), Organizations: pglanguages.Store{DB: db}, Log: log}
+}
 
 // Repositories returns every repository of the server on the Postgres database db, so the server opens no SQLite
 // file. The vault storage serves both the passphrase vault and a managed key provider (ServerOpts.VaultKeys).

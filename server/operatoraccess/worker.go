@@ -11,6 +11,7 @@ import (
 
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/notifications/channels/rmailer"
+	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/refs"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -64,7 +65,10 @@ type Options struct {
 	// logged as if sent).
 	MailReady bool
 	// BaseURL is the web UI's address for the links in the emails; "" leaves them out.
-	BaseURL  string
+	BaseURL string
+	// Language is the default language of the organization of ctx: an email has several recipients (and one
+	// notification), so it is in the organization's language. nil: English. The operators' emails are in English.
+	Language func(ctx context.Context) i18n.Lang
 	Logger   *logger.Logger
 	Interval time.Duration
 	Now      func() time.Time
@@ -333,11 +337,15 @@ func (w *Worker) audit(ctx context.Context, n Notice) error {
 // dispatch queues the email about ns (n's, or its summary). Every send counts towards MaxTries, also one that got
 // lost.
 func (w *Worker) dispatch(ctx context.Context, n Notice, ns []Notice) error {
+	l := i18n.English
+	if w.o.Language != nil && !forOperators(n) {
+		l = w.o.Language(tenant.WithID(ctx, tenant.ID(n.Organization))).OrEnglish()
+	}
 	var subject, body string
 	if n.Summary {
-		subject, body = MailSummary(ns, w.o.BaseURL, w.stale(ns))
+		subject, body = MailSummaryIn(l, ns, w.o.BaseURL, w.stale(ns))
 	} else {
-		subject, body = Mail(n, w.o.BaseURL)
+		subject, body = MailIn(l, n, w.o.BaseURL)
 	}
 	to := Addresses(recipientsOf(n, ns))
 	tries := n.Tries + 1

@@ -57,7 +57,7 @@ func (s *Service) RequestEmailConfirmation(ctx context.Context, login, remoteIP 
 		TokenHash: &hash, CreatedAt: now, ExpiresAt: now.Add(s.o.Config.TokenTTL)}); err != nil {
 		return nil, err
 	}
-	if err := s.send(ctx, login, confirmEmailMail(s.o.Config.PublicURL, token, s.o.Config.TokenTTL)); err != nil {
+	if err := s.send(ctx, login, confirmEmailMail(s.o.Languages.User(ctx, login), s.o.Config.PublicURL, token, s.o.Config.TokenTTL)); err != nil {
 		if errors.Is(err, errMailNotSent) {
 			s.dontCount(ctx, id, StatusVerifyEmail)
 		}

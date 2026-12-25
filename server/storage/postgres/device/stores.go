@@ -144,7 +144,14 @@ type Clients struct {
 	connected map[string]bool // tenant/client id → last saved connection state
 }
 
-var _ clients.ClientStore = (*Clients)(nil)
+var (
+	_ clients.ClientStore             = (*Clients)(nil)
+	_ clients.ConnectAttributesReader = (*Clients)(nil)
+)
+
+// ReadsAttributesAtConnect: a device process sees no changes, so a device's tags and labels, which administrators
+// change on the api processes, are read at every connect (clients.ConnectAttributesReader).
+func (*Clients) ReadsAttributesAtConnect() {}
 
 func (c *Clients) GetAll(context.Context, *logger.Logger) ([]*clientdata.Client, error) {
 	return []*clientdata.Client{}, nil

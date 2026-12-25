@@ -22,17 +22,20 @@ import (
 
 var ctx = context.Background()
 
-type notice struct{ org, subject string }
+type notice struct {
+	org, subject string
+	to           []string
+}
 
 type recNotifier struct {
 	mu   sync.Mutex
 	sent []notice
 }
 
-func (n *recNotifier) Notify(_ context.Context, org tenant.ID, _ []string, subject, _ string) error {
+func (n *recNotifier) Notify(_ context.Context, org tenant.ID, to []string, subject, _ string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.sent = append(n.sent, notice{string(org), subject})
+	n.sent = append(n.sent, notice{string(org), subject, to})
 	return nil
 }
 
@@ -112,6 +115,12 @@ var free = &billing.Plan{ID: "free"}
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with options changed by opts.
+func newEnvWith(t *testing.T, opts func(*billing.Options)) *env {
+	t.Helper()
 	f := stripetest.New(t)
 	f.AddLicensedPrice("price_base")
 	f.AddLicensedPrice("price_team")
@@ -123,12 +132,16 @@ func newEnv(t *testing.T) *env {
 	p, err := stripe.New(stripe.Options{SecretKey: stripetest.SecretKey, WebhookSecret: stripetest.WebhookSecret,
 		BackendURL: f.Server.URL, Now: func() time.Time { return *e.now }})
 	require.NoError(t, err)
-	e.svc, err = billing.NewService(billing.Options{
+	o := billing.Options{
 		Provider: p, Store: e.store, Plans: plans{"starter": starter, "team": team, "free": free}, PlanIDs: []string{"free", "starter", "team"},
 		FreePlan: "free", Records: e.records,
 		Periods: periodsRef{e.periods}, Sync: e.sync, Notifier: e.notes, Suspender: e.susp, ReturnURL: "https://procy.test/billing",
 		Now: func() time.Time { return *e.now },
-	})
+	}
+	if opts != nil {
+		opts(&o)
+	}
+	e.svc, err = billing.NewService(o)
 	require.NoError(t, err)
 	return e
 }

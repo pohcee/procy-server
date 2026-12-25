@@ -201,7 +201,7 @@ device's `tunnel_allowed` and `accept_from_server`, and the server's allowed por
   was opened, also when the device was away in between;
 * it was idle for its **inactivity** time. The time counts from the tunnel's last use, which the server notes when
   the device leaves and every few minutes while the tunnel is in use; reconnecting doesn't reset it. For a tunnel noted
-  by a server of 0.39 or earlier, which didn't note its use, the time counts from when the tunnel was opened;
+  by a server of 0.41 or earlier, which didn't note its use, the time counts from when the tunnel was opened;
 * it can't come back as it was: a port you chose that is taken now (or no free port at all), a proxy or basic auth
   the server can't set up;
 * it was opened in another organization, for example before the device was moved. Moving a device doesn't take its

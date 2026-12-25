@@ -1,6 +1,7 @@
 package chserver
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -74,6 +75,13 @@ func (al *APIListener) handleDeleteUserGroup(w http.ResponseWriter, req *http.Re
 		WithHTTPRequest(req).
 		WithID(name).
 		Save()
+
+	// a later user group of the same name mustn't inherit the access
+	if err := al.forgetUserGroup(req, name); err != nil {
+		al.jsonErrorResponseWithError(w, http.StatusInternalServerError,
+			fmt.Sprintf("The user group %s was deleted, but not removed from every client group and device: delete it again to finish.", name), err)
+		return
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 }

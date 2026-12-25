@@ -69,7 +69,9 @@ func TestStatusCapabilities(t *testing.T) {
 				"pairing": false,
 				"file_upload": true,
 				"scheduled_jobs": true,
-				"library": true
+				"library": true,
+				"device_access": true,
+				"server_attributes": true
 			}`,
 		},
 		{
@@ -95,7 +97,9 @@ func TestStatusCapabilities(t *testing.T) {
 				"pairing": true,
 				"file_upload": true,
 				"scheduled_jobs": true,
-				"library": true
+				"library": true,
+				"device_access": true,
+				"server_attributes": true
 			}`,
 		},
 		{
@@ -116,7 +120,9 @@ func TestStatusCapabilities(t *testing.T) {
 				"pairing": false,
 				"file_upload": true,
 				"scheduled_jobs": true,
-				"library": true
+				"library": true,
+				"device_access": true,
+				"server_attributes": true
 			}`,
 		},
 		{
@@ -136,7 +142,9 @@ func TestStatusCapabilities(t *testing.T) {
 				"pairing": false,
 				"file_upload": true,
 				"scheduled_jobs": true,
-				"library": true
+				"library": true,
+				"device_access": true,
+				"server_attributes": true
 			}`,
 		},
 		{
@@ -156,7 +164,9 @@ func TestStatusCapabilities(t *testing.T) {
 				"pairing": true,
 				"file_upload": true,
 				"scheduled_jobs": true,
-				"library": true
+				"library": true,
+				"device_access": true,
+				"server_attributes": true
 			}`,
 		},
 	}
@@ -197,7 +207,9 @@ func TestStatusCapabilitiesOverride(t *testing.T) {
 		"pairing": false,
 		"file_upload": true,
 		"scheduled_jobs": true,
-		"library": true
+		"library": true,
+		"device_access": true,
+		"server_attributes": true
 	}`, string(data["capabilities"]))
 }
 

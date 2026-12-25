@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
+	pglanguages "github.com/pohcee/procy-server/server/storage/postgres/languages"
 	"github.com/pohcee/procy-server/server/storage/postgres/migrate"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	pgoperatoraccess "github.com/pohcee/procy-server/server/storage/postgres/operatoraccess"
@@ -163,6 +164,7 @@ func NodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, base *chse
 	opts.Memberships = NewMemberships(db, cfg)
 	opts.OperatorAccess = pgoperatoraccess.Store{DB: db}
 	opts.SignInPolicies = pgoidc.New(db)
+	opts.OrganizationLanguages = pglanguages.Store{DB: db}
 	opts.LoginRecorder = NewLoginRecorder(db)
 	mover := NewClientMover(db, keepDisconnectedClients(cfg))
 	mover.mailReady = smtpReady(cfg)
@@ -250,6 +252,7 @@ func BillingOpts(cfg *chconfig.Config, db *sqlx.DB) (*chserver.BillingOpts, erro
 		Operator: &pgbilling.Operator{DB: db, Plans: plans},
 		Upkeep: &pgbilling.Upkeep{
 			DB: db, Plans: plans,
+			Languages:        Languages(db, nil),
 			Log:              logger.NewLogger("billing", cfg.Logging.LogOutput, cfg.Logging.LogLevel),
 			ReviewAboveCents: billing.Cents(cfg.Billing.OverageReviewAbove),
 			Enforce:          billing.EnforceOptions{ImplausibleFactor: cfg.Billing.ImplausibleGrowthFactor},
