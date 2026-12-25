@@ -240,7 +240,8 @@ func featureContext(req *http.Request) context.Context {
 	return features.WithRemoteIP(req.Context(), chshare.RemoteIP(req))
 }
 
-// handleGetFeatures handles GET /features: the organization's features (every member).
+// handleGetFeatures handles GET /features: the organization's features (every member; the requests to
+// administrators only).
 func (al *APIListener) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	tid, err := tenant.FromContext(ctx)
@@ -252,6 +253,12 @@ func (al *APIListener) handleGetFeatures(w http.ResponseWriter, req *http.Reques
 	if err != nil {
 		al.jsonError(w, featureError(err))
 		return
+	}
+	if user, err := al.getUserModelForAuth(ctx); err != nil || !user.IsAdmin() {
+		// a request (its message, an operator's answer) is the administrators' business
+		for i := range list {
+			list[i].Request = nil
+		}
 	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(viewFeatures(list, false)))
 }
