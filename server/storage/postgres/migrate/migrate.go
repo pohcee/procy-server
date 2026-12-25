@@ -438,6 +438,8 @@ var OperatorFunctions = []string{
 	"rport_operator_port_use(text, timestamptz, integer, integer)",
 	// the organizations' public ports setting (migration 2050)
 	"rport_operator_public_ports()",
+	// the organizations' requests for operator-enabled features (migration 2610)
+	"rport_operator_feature_requests(text)",
 	// operator access notices (migration 2330): the API nodes send them
 	"rport_operator_access_claim(integer, interval)",
 	"rport_operator_access_summarize(bigint, bigint, timestamptz)",
