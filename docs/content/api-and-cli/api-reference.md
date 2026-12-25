@@ -50,4 +50,5 @@ curl -s -u 'you@example.com:<api-token>' https://procy.sh/api/v1/clients | jq '.
 | Send files | [Sending files](/docs/automation/file-reception/#send-a-file-through-the-api) |
 | Vault entries | [Vault](/docs/automation/vault/#use-the-vault-through-the-api) |
 | Copies to cloud storage and cloud drives | [Cloud storage](/docs/remote-access/cloud-storage/#through-the-api) |
+| Shared storage, and asking for operator-enabled features | [Shared storage](/docs/remote-access/shared-storage/#through-the-api) |
 | From the shell | [procy-cli](/docs/api-and-cli/cli/) |

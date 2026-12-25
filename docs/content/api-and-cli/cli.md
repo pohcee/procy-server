@@ -237,6 +237,7 @@ procy mount web-01:/var/www ~/www               # a folder of a device
 procy mount web-01://nas/projects ~/projects    # a share that the device can reach
 procy mount 'office-pc:C:\Data' ~/data          # a folder of a Windows device
 procy mounts                                    # your drives, and what isn't saved yet
+procy mount                                     # the same, and whether shared storage can be mounted
 procy unmount ~/www
 ```
 
@@ -272,6 +273,38 @@ A device with `accept_from_server = false` takes no drives. `procy mount` then p
 made by the Procy server (its [connections] accept_from_server setting).", and on Linux and macOS
 "Use procy sshfs DEVICE instead.", and stops with exit code 2.
 
+### procy mount shared
+
+{{< hint type=note >}}
+This is a beta, since procy-cli 1.16.0. It needs a server with shared storage (0.45.0 or later).
+{{< /hint >}}
+
+Open your organization's [shared storage](/docs/remote-access/shared-storage/) as a drive of this computer. An
+administrator turns it on and gives user groups access on the website (**Settings → Cloud storage → Shared storage**).
+
+```shell
+procy mount shared S:                     # Windows: a drive letter
+procy mount shared ~/shared               # Linux: an empty folder
+procy mount shared S: --read-only
+procy mount shared S: --cache-size 20GB   # how much of what was only read is kept here (default 10 GiB)
+procy unmount shared
+```
+
+The files go directly between this computer and Google; the server only gives access, for at most 15 minutes at a time,
+to the folders your user groups may use. Folders you may only read are read only on the drive, and folders you may
+not see aren't shown. `--at-login` mounts it again at each sign-in, as for other drives. `--as` isn't for shared
+storage: it uses your Procy sign-in. Like `procy mount`, it works on Linux (amd64 and arm64) and Windows.
+
+| Message | What it means |
+| --- | --- |
+| "shared storage isn't turned on in this organization" | an administrator turns it on on the website |
+| "you have no access to shared storage" | no rule gives one of your user groups access |
+| "Read only: your access to shared storage lets you read this folder, not change it." | you saved in a folder you may only read |
+| "Shared storage is full" | Procy storage is over its size limit. Your files stay on this computer and are saved later |
+| "An administrator ended this session of shared storage." | the drive was disconnected on the website. Files not saved yet stay on this computer |
+| "An administrator moved shared storage to another place." | mount it again: `procy mount shared` |
+| "this Procy server has no shared storage" | the server is older than 0.45.0 |
+
 ### procy storage
 
 {{< hint type=note >}}
@@ -297,6 +330,25 @@ resuming and continuing copies is for administrators. With a server that has no 
 
 `procy storage drive` and `procy storage capabilities` are for the Procy client on a device, which uses them to run
 cloud drives. They aren't for people.
+
+### procy operator
+
+For platform operators, the administrators of the organization `_system`: the
+[features that operators turn on](/docs/self-hosting/multi-tenancy/#operator-enabled-features) for each organization,
+and the organizations' requests for them. Since procy-cli 1.16.0, with a server of 0.45.0 or later.
+
+```shell
+procy operator org show ORG                                # an organization's features and open requests
+procy operator org set ORG procy-storage on --limit 50GB   # Procy storage, with the organization's size limit
+procy operator org set ORG desktop-recordings off
+procy operator requests                                    # the open requests of all organizations
+procy operator requests --decline ID --answer "TEXT"       # the administrators are emailed the answer
+```
+
+`ORG` is an organization's id or name. Turning a feature on also closes its open request. Without `--limit`, the
+organization keeps its limit, or the server's default. Turning Procy storage off stops its access at once, and its
+files are deleted after 30 days unless it is turned on again before then. `--json` prints what the server answered.
+Anybody else gets "Only Procy's operators (administrators of the organization _system) may do this."
 
 ### procy-tunnel
 

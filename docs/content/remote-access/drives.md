@@ -21,7 +21,8 @@ server.
 | a shared drive (Windows, Samba, a NAS) | through a device on the same network, also a Linux one |
 
 To copy a device's folder to a Google Cloud Storage bucket, or to make a bucket a drive on the device itself, see
-[cloud storage](/docs/remote-access/cloud-storage/).
+[cloud storage](/docs/remote-access/cloud-storage/). For one place that the whole organization opens as a drive, without
+a device in between, see [shared storage](/docs/remote-access/shared-storage/).
 
 ## Map a drive
 

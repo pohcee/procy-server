@@ -61,6 +61,7 @@ The computers of the people who manage devices need:
 | `accounts.google.com` | TCP 443 | Only when signing in with Google. |
 | `login.microsoftonline.com` | TCP 443 | Only when signing in with Microsoft. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Only for port tunnels (see below). |
+| `storage.googleapis.com` | TCP 443 | Only for [shared storage](/docs/remote-access/shared-storage/) as a drive (`procy mount shared`): its files go directly between the computer and Google. |
 
 The web interface and the [`procy` commands](/docs/remote-access/connecting-with-procy/) (`procy forward`,
 `procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` and `rdp`) need outgoing port 443 only. They work through an
