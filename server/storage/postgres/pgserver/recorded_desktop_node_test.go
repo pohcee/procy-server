@@ -83,7 +83,18 @@ func TestRecordedDesktopApprovalOnACluster(t *testing.T) {
 	code, out = h.do(t, http.MethodPut, "/access-requests/policies/site", alice, map[string]any{"max_minutes": 60})
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 
+	// desktop recordings are turned on by the operators: off, a recorded desktop can't be chosen
 	var kinds []map[string]any
+	status, got := h.do(t, http.MethodGet, "/access-requests/kinds", vendor, nil)
+	require.Equal(t, http.StatusOK, status, got["_raw"])
+	raw, _ := json.Marshal(got["data"])
+	require.NoError(t, json.Unmarshal(raw, &kinds))
+	require.Len(t, kinds, 4, got["_raw"])
+	assert.Equal(t, false, kinds[2]["available"], "desktop recordings off")
+	assert.Contains(t, kinds[2]["message"], "Procy's operators")
+	code, out = h.do(t, http.MethodPut, "/operator/organizations/a/features/desktop_recordings", h.login(t, "op"),
+		map[string]any{"enabled": true})
+	require.Equal(t, http.StatusOK, code, out["_raw"])
 	require.Eventually(t, func() bool {
 		status, got := h.do(t, http.MethodGet, "/access-requests/kinds", vendor, nil)
 		require.Equal(t, http.StatusOK, status, got["_raw"])

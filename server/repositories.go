@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -136,4 +137,7 @@ type Repositories struct {
 	AccessPolicies accessrequests.GatingSource
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
+	// Features keeps the operator-enabled features of the organizations and their requests for them (clients.db, or
+	// Postgres). nil: no features API, and every feature is on.
+	Features features.Store
 }
