@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,14 +107,22 @@ func newEchoTarget(t *testing.T) *echoTarget {
 	return e
 }
 
-// freeAddr is a free TCP address on host.
+// freeAddr is a free TCP address on host. Its port is below the system's ephemeral range (Linux: 32768 and up,
+// Windows and macOS: 49152 and up), so no outgoing connection, here or in a test of another package running at the
+// same time, takes it between this check and the test's own listen.
 func freeAddr(t *testing.T, host string) string {
 	t.Helper()
-	l, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
-	require.NoError(t, err)
-	a := l.Addr().String()
-	require.NoError(t, l.Close())
-	return a
+	for range 200 {
+		a := net.JoinHostPort(host, strconv.Itoa(20000+rand.IntN(12000)))
+		l, err := net.Listen("tcp", a)
+		if err != nil {
+			continue
+		}
+		require.NoError(t, l.Close())
+		return a
+	}
+	t.Fatalf("no free port on %s", host)
+	return ""
 }
 
 // fakeChannel is the entry's end of a procy-door channel: a loopback TCP connection to the exit side, counting the
