@@ -284,6 +284,7 @@ func TestSystemProtectedList(t *testing.T) {
 	assert.Equal(t, []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
 		`C:\ProgramData\Microsoft\Windows\Start Menu`, `D:\Tools\rport`},
 		systemProtected("windows", func(k string) string { return env[k] }, `D:\Tools\rport\rport.exe`))
+	assert.Contains(t, systemProtected("windows", func(string) string { return "" }, `C:\rport.exe`), `C:\`)
 	assert.Contains(t, systemProtected("linux", os.Getenv, "/usr/bin/rport"), "/var/lib/rport")
 	assert.NotContains(t, systemProtected("linux", os.Getenv, "/opt/rport/rport"), "/opt/rport")
 }
@@ -344,9 +345,9 @@ func TestPutWithAFolderThatHangs(t *testing.T) {
 	start := time.Now()
 	seq1 := tm.NextPutSeq()
 	seq2 := tm.NextPutSeq()
-	reply2 := tm.PutSeq(seq2, devicePut(testCopy("c2", t.TempDir()))) // the newer put, checked first
+	reply2 := tm.PutSeq(seq2, tm.conn, devicePut(testCopy("c2", t.TempDir()))) // the newer put, checked first
 	assert.True(t, accepts(reply2)["c2"].OK)
-	reply1 := tm.PutSeq(seq1, devicePut(c)) // the older one, ending after it
+	reply1 := tm.PutSeq(seq1, tm.conn, devicePut(c)) // the older one, ending after it
 	assert.Less(t, time.Since(start), 2*time.Second)
 	a := accepts(reply1)["c1"]
 	assert.True(t, a.OK, "taken: the folder is checked again before it runs")
@@ -369,4 +370,30 @@ func TestPutWithAFolderThatHangs(t *testing.T) {
 		assert.NotEqual(t, "c1", e.spec.Copy.ID, "it doesn't run before its folder is checked")
 	}
 	tm.engines.mu.Unlock()
+}
+
+// A put from an older connection that ends after a server without storage stopped everything doesn't resume work;
+// a put that comes on a new connection before its capabilities does, once they say storage.
+func TestSuspendedResumesOnlyWithAPutOfTheConnection(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	a, b, c := &fakeConn{}, &fakeConn{}, &fakeConn{}
+	tm.Connected(a, storage.Version)
+	put := devicePut(testCopy("c1", t.TempDir()))
+	tm.Put(put)
+	eventually(t, func() bool { e := tm.engines.last(); return e != nil && runs(e) == 1 })
+
+	seq := tm.NextPutSeq() // a put of a, still being checked
+	tm.Connected(b, 0)
+	eventually(t, func() bool { return tm.engines.last().isClosed() })
+	tm.PutSeq(seq, a, put) // ends late
+	tm.Connected(c, storage.Version)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, tm.engines.n(), "nothing runs before c's own put")
+
+	tm.Connected(b, 0)
+	tm.PutSeq(tm.NextPutSeq(), c, put) // c's put, before c's capabilities
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, tm.engines.n())
+	tm.Connected(c, storage.Version)
+	eventually(t, func() bool { return tm.engines.n() == 2 && runs(tm.engines.last()) == 1 })
 }

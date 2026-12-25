@@ -138,7 +138,11 @@ func systemProtected(goos string, getenv func(string) string, exe string) []stri
 		out = append(out, p+`\Microsoft\Windows\Start Menu`)
 	}
 	if exe != "" {
-		out = append(out, exe[:max(strings.LastIndexAny(exe, `\/`), 0)])
+		dir := exe[:max(strings.LastIndexAny(exe, `\/`), 0)]
+		if strings.HasSuffix(dir, ":") {
+			dir += `\` // C:\rport.exe: the drive's root, not its current folder
+		}
+		out = append(out, dir)
 	}
 	return out
 }

@@ -74,8 +74,8 @@ func (c *Client) nextPutSeq() uint64 {
 }
 
 // handlePutStorage answers a put_storage; it runs in its own goroutine (ssh.Request.Reply may be called from any).
-func (c *Client) handlePutStorage(r *ssh.Request, seq uint64) {
-	resp, err := c.putStorage(r.Payload, seq)
+func (c *Client) handlePutStorage(r *ssh.Request, conn ssh.Conn, seq uint64) {
+	resp, err := c.putStorage(r.Payload, conn, seq)
 	if err != nil {
 		c.Errorf("Failed to handle %q request: %v", r.Type, err)
 		comm.ReplyError(c.Logger, r, err)
@@ -85,7 +85,7 @@ func (c *Client) handlePutStorage(r *ssh.Request, seq uint64) {
 }
 
 // putStorage is a put_storage request: the whole desired set. With storage off, every item is refused.
-func (c *Client) putStorage(payload []byte, seq uint64) (*storage.PutReply, error) {
+func (c *Client) putStorage(payload []byte, conn ssh.Conn, seq uint64) (*storage.PutReply, error) {
 	var put storage.Put
 	if err := json.Unmarshal(payload, &put); err != nil {
 		return nil, fmt.Errorf("can't read the cloud storage settings: %w", err)
@@ -105,7 +105,7 @@ func (c *Client) putStorage(payload []byte, seq uint64) (*storage.PutReply, erro
 		}
 		return reply, nil
 	}
-	reply := c.storage.PutSeq(seq, put)
+	reply := c.storage.PutSeq(seq, conn, put)
 	return &reply, nil
 }
 

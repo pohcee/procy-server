@@ -103,10 +103,10 @@ type Manager struct {
 	secretsSeq uint64 // the newest put whose secrets were merged
 
 	mu             sync.Mutex
-	appliedSeq     uint64          // the newest put applied
-	slow           map[string]bool // items whose folder check timed out in the put applied
-	suspended      bool            // a server without storage said so: nothing runs until the next put
-	put            storage.Put     // accepted items only, without Sealed
+	appliedSeq     uint64      // the newest put applied
+	suspended      bool        // a server without storage said so: nothing runs until the next put
+	resumeConn     Conn        // a put came on this connection before its capabilities: it resumes with them
+	put            storage.Put // accepted items only, without Sealed
 	refusedCopies  []storage.CopyStatus
 	refusedDrives  []storage.DriveStatus
 	copies         map[string]*copyRunner
@@ -224,6 +224,11 @@ func (m *Manager) Connected(conn Conn, serverVersion int) {
 		m.suspend()
 		return
 	}
+	m.mu.Lock()
+	if m.suspended && conn != nil && conn == m.resumeConn {
+		m.suspended, m.resumeConn = false, nil
+	}
+	m.mu.Unlock()
 	m.apply()
 	m.changed()
 }
@@ -236,7 +241,7 @@ func (m *Manager) suspend() {
 	if m.closed {
 		return
 	}
-	m.suspended = true
+	m.suspended, m.resumeConn = true, nil
 	if len(m.copies)+len(m.drives) > 0 {
 		m.log.Infof("The server has no cloud storage: copies and cloud drives stop until it sends their settings again")
 	}
@@ -283,12 +288,15 @@ func (m *Manager) NextPutSeq() uint64 { return m.putSeq.Add(1) }
 
 // Put is a put_storage from the server: the whole desired set. Items that the client can't take are
 // refused in the reply, with the reason, and are not run.
-func (m *Manager) Put(put storage.Put) storage.PutReply { return m.PutSeq(m.NextPutSeq(), put) }
+func (m *Manager) Put(put storage.Put) storage.PutReply {
+	conn, _ := m.connection()
+	return m.PutSeq(m.NextPutSeq(), conn, put)
+}
 
-// PutSeq is Put with the number NextPutSeq gave it. Puts may be checked at the same time; a put whose check ends after
+// PutSeq is Put with the number NextPutSeq gave it and the connection it came on. Puts may be checked at the same time; a put whose check ends after
 // that of a newer one is answered but not applied (the newer one is the server's wish). A folder whose check takes
 // longer than folderCheckTimeout is taken, marked with errSlowCheck, and checked again before each run or start.
-func (m *Manager) PutSeq(seq uint64, put storage.Put) storage.PutReply {
+func (m *Manager) PutSeq(seq uint64, conn Conn, put storage.Put) storage.PutReply {
 	select {
 	case <-m.helperReady:
 	case <-m.ctx.Done():
@@ -369,17 +377,34 @@ func (m *Manager) PutSeq(seq uint64, put storage.Put) storage.PutReply {
 		return reply
 	}
 	m.appliedSeq = seq
-	m.put, m.refusedCopies, m.refusedDrives, m.slow = accepted, refusedCopies, refusedDrives, slow
-	m.suspended = false // a put comes only from a server with storage
+	m.put, m.refusedCopies, m.refusedDrives = accepted, refusedCopies, refusedDrives
+	m.resumeOn(conn)
 	m.mu.Unlock()
-	m.apply()
+	m.applyWith(slow)
 	m.changed()
 	return reply
 }
 
+// resumeOn ends a suspension with a put that came on conn (under mu): at once if conn is the current connection and
+// its server has storage; if conn isn't known yet (the put came before its capabilities), when Connected says so. A
+// put from an older connection, finished late, never resumes.
+func (m *Manager) resumeOn(conn Conn) {
+	cur, version := m.connection()
+	switch {
+	case !m.suspended:
+	case conn == cur && version >= storage.Version:
+		m.suspended, m.resumeConn = false, nil
+	case conn != cur:
+		m.resumeConn = conn
+	}
+}
+
 // apply makes the runners match the accepted set, when the connection's server has storage and no server without it
 // stopped everything since the last put (suspend).
-func (m *Manager) apply() {
+func (m *Manager) apply() { m.applyWith(nil) }
+
+// applyWith is apply; slow are the items of a new put whose folder check timed out (marked until they are checked).
+func (m *Manager) applyWith(slow map[string]bool) {
 	_, version := m.connection()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -405,14 +430,14 @@ func (m *Manager) apply() {
 		spec := m.spec(c, loc)
 		if r, ok := m.copies[c.ID]; ok {
 			r.update(spec)
-			if m.slow[c.ID] {
+			if slow[c.ID] {
 				r.checkFailed(errSlowCheck)
 			}
 			continue
 		}
 		unmarkRemoved(m.copyDir(c.ID))
 		r := newCopyRunner(m, spec, m.stoppingCopies[c.ID])
-		if m.slow[c.ID] {
+		if slow[c.ID] {
 			r.checkFailed(errSlowCheck)
 		}
 		delete(m.stoppingCopies, c.ID)
@@ -448,7 +473,7 @@ func (m *Manager) apply() {
 			continue
 		}
 		r := newDriveRunner(m, d, loc)
-		if m.slow[d.ID] {
+		if slow[d.ID] {
 			r.st = storage.DriveStatus{ID: d.ID, State: storage.DriveNotMounted, Message: errSlowCheck.Error()}
 		}
 		m.drives[d.ID] = r

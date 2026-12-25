@@ -158,6 +158,14 @@ func TestHoldsWhateverTheIndexCounts(t *testing.T) {
 
 	p = &plan{localFiles: 5, remoteFiles: 5}
 	require.NoError(t, v.e.check(v.cfg, true, true, false, 0, p), "nothing to delete: no hold")
+
+	p = &plan{remoteFiles: 5}
+	p.dirDeletes.Add(1)
+	require.NoError(t, v.e.check(v.cfg, true, true, false, 0, p), "removing an empty device folder: no hold")
+	p.placeholderDeletes.Add(1)
+	p.dirDeletes.Add(1)
+	require.ErrorIs(t, v.e.check(v.cfg, true, true, false, 0, p), ErrHeld, "an empty device folder that would delete a folder object")
+	assert.Equal(t, HeldSourceEmpty, v.e.Status().HeldReason)
 }
 
 func TestFreshIndexDeletesNothingWithoutContinue(t *testing.T) {

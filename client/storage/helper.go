@@ -238,6 +238,10 @@ func (p *helperProc) end(ctx context.Context, deadline, grace time.Duration) boo
 		return p.err == nil
 	case <-timer.C:
 	case <-ctx.Done():
+		if deadline > shutdownStop {
+			// the client stops: tell the helper to hurry, so that it unmounts before it is killed
+			_ = p.send(storage.HelperMessage{Type: storage.HelperStop, DeadlineS: int(shutdownStop / time.Second)})
+		}
 		select {
 		case <-p.exited:
 			return p.err == nil

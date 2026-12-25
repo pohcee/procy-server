@@ -137,7 +137,7 @@ func (e *Engine) allowed(reason string, deletes int64) bool {
 // happen, but the rule stands on its own).
 func (e *Engine) check(cfg Config, haveFS, full, fresh bool, indexFiles int64, p *plan) error {
 	switch {
-	case haveFS && p.localFiles == 0 && p.deletes > 0 && !e.allowed(HeldSourceEmpty, p.deletes):
+	case haveFS && p.localFiles == 0 && p.deletes+p.placeholderDeletes.Load() > 0 && !e.allowed(HeldSourceEmpty, p.deletes):
 		return e.hold(HeldSourceEmpty, p.deletes)
 	case full && p.remoteFiles == 0 && p.localDeletes > 0 && !e.allowed(HeldBucketEmpty, p.deletes):
 		return e.hold(HeldBucketEmpty, p.deletes)
@@ -303,8 +303,10 @@ type plan struct {
 	localDeletes int64 // ... on the device
 	localDels    atomic.Int64
 	dirDeletes   atomic.Int64 // folders to remove on the device or folder objects to delete
-	files, bytes atomic.Int64
-	dels         atomic.Int64
+	// placeholderDeletes: folder objects to delete in the bucket
+	placeholderDeletes atomic.Int64
+	files, bytes       atomic.Int64
+	dels               atomic.Int64
 }
 
 func (p *plan) remove() {
@@ -644,6 +646,7 @@ func (pl *planner) emit(op opKind, path string, l, r side) {
 		return
 	case opDeletePlaceholder:
 		p.dirDeletes.Add(1)
+		p.placeholderDeletes.Add(1)
 	case opUpload:
 		p.files.Add(1)
 		p.bytes.Add(l.Size)

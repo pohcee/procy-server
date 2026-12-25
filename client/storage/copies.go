@@ -97,10 +97,20 @@ func newCopyRunner(m *Manager, spec EngineSpec, prev *copyRunner) *copyRunner {
 }
 
 // checkFailed shows why the folder couldn't be checked until the next run checks it again.
+// The run is due at once, so that the check is made again soon.
 func (r *copyRunner) checkFailed(err error) {
 	r.mu.Lock()
 	r.errMsg = err.Error()
+	r.runNow = true
 	r.mu.Unlock()
+	r.poke()
+}
+
+// sameSpec: nothing the person or the server can change differs (the copy, its location, the password, the
+// parallelism); the HTTP client and token source are made anew for each spec and aren't compared.
+func sameSpec(a, b EngineSpec) bool {
+	return reflect.DeepEqual(a.Copy, b.Copy) && a.Location == b.Location && a.SharePassword == b.SharePassword &&
+		a.MaxParallel == b.MaxParallel && a.DataDir == b.DataDir
 }
 
 func (r *copyRunner) poke() {
@@ -127,7 +137,7 @@ func (r *copyRunner) update(spec EngineSpec) {
 		r.gen++
 		r.runNow = true
 	}
-	if !reflect.DeepEqual(old, spec) {
+	if !sameSpec(old, spec) {
 		r.signInRefused = false // a new password, an edit or Run now: try again
 	}
 	r.spec = spec
@@ -314,7 +324,7 @@ func (r *copyRunner) once(ctx context.Context) {
 	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):
 	case errors.Is(err, smbsource.ErrWrongPassword) || errors.Is(err, smbsource.ErrSignIn):
 		r.errMsg = signInRefusedMessage
-		r.signInRefused = reflect.DeepEqual(r.spec, spec) // a new password or an edit came meanwhile: try it
+		r.signInRefused = sameSpec(r.spec, spec) // a new password or an edit came meanwhile: try it
 		r.log.Errorf("Copy %s: %v; not tried again with this password", r.spec.Copy.ID, err)
 	default:
 		r.errMsg = err.Error()

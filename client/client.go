@@ -851,7 +851,7 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			// Checking folders may wait for a disk or share: not in this loop, which also answers pings. The number
 			// keeps the puts in the order they came.
 			seq := c.nextPutSeq()
-			go c.handlePutStorage(r, seq)
+			go c.handlePutStorage(r, sshClientConn.Connection, seq)
 			continue
 		case session.DropRequest:
 			if c.resume.streams == nil {
