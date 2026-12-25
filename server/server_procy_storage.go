@@ -70,8 +70,18 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 		s.Errorf("procy storage is off: %v", err)
 		return
 	}
+	if s.cloudStorage != nil {
+		// over or back under the limit: the devices with copies or cloud drives in shared storage get their settings
+		// again (Location.Full), so they hold or resume their uploads at once
+		svc.OnFull(func(ctx context.Context, tid tenant.ID, _ bool) {
+			s.cloudStorage.LocationChanged(tenant.WithID(context.WithoutCancel(ctx), tid), sharedLocationID)
+		})
+	}
 	al.procyStorage = svc
 }
+
+// sharedLocationID is the location id of shared storage in copies and cloud drives (server/sharedstorage).
+const sharedLocationID = "shared"
 
 // runProcyStorage runs the jobs of Procy storage (measuring, usage logs, deletions) on one node at a time.
 func (s *Server) runProcyStorage(ctx context.Context) {

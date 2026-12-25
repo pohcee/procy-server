@@ -45,17 +45,12 @@ func (b GCSBucket) Folders(ctx context.Context, prefix string) ([]string, error)
 	return out, err
 }
 
-// Size implements Bucket.
+// Size implements Bucket: live objects only (soft-deleted ones are not the organization's to count).
 func (b GCSBucket) Size(ctx context.Context, prefix string) (bytes, objects int64, err error) {
 	if prefix == "" {
 		return 0, 0, errors.New("procy storage: no folder to measure")
 	}
-	err = b.C.List(ctx, prefix, "", func(o gcs.Object) error {
-		bytes += o.Size
-		objects++
-		return nil
-	}, nil)
-	return bytes, objects, err
+	return b.C.PrefixSize(ctx, prefix)
 }
 
 // Any implements Bucket.
