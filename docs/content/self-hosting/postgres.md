@@ -140,7 +140,7 @@ and ask API processes for no settings: devices then get theirs only when an API 
 every 30 minutes). Service account keys are made into tokens only in API processes, which have the vault.
 
 Nodes of 0.42 beside 0.43 are harmless: they read none of the new tables. Devices connected to a 0.42 device process
-get no cloud storage until they reconnect to a 0.43 one.
+stop their copies and cloud drives (nothing is deleted) until they reconnect to a 0.43 one.
 
 ### Upgrading to 0.38
 
@@ -176,9 +176,12 @@ REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
   device_storage_request_push(text, text, text) FROM procy_device;
 ```
 
-Then set the old version on one node after the other, as for an upgrade. Copies to cloud storage and cloud drives
-stop: devices get no settings from 0.42, and files already copied stay where they are; nothing is deleted. The storage
-tables stay for when you're back on 0.43 (`rportd migrate --grant-device-to procy_device` grants the functions again).
+Then set the old version on one node after the other, as for an upgrade. Devices of 0.43 that connect to a node of 0.42
+stop all their copies to cloud storage and cloud drives, also those that use the device's own Google access. Nothing
+is deleted: files already copied stay where they are, and the devices keep the copies' indexes and the drives' caches,
+with files that weren't uploaded yet. The storage tables stay for when you're back on 0.43
+(`rportd migrate --grant-device-to procy_device` grants the functions again); devices then start again where they
+stopped.
 
 ### Going back from 0.42 to 0.41
 

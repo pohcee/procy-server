@@ -71,7 +71,8 @@ of the item (a location without its key; `key_changed: true` when a new key was 
 
 `POST` answers 201, `PUT` 200, `DELETE` 204. Deleting a location that copies or drives use, or changing its `bucket`
 or `prefix` (their copies would find everything gone and could delete on the other side), is refused, with what uses
-it:
+it. The check is in the same transaction as the change, which waits for copies and drives being added to the location
+at the same moment (the PUT's title is "the bucket or folder of a storage location in use can't change"):
 
 ```json
 409
@@ -124,19 +125,24 @@ Device locations: `{"device": true}` (each device checks its own access; see its
 | `source_kind` | `folder` (a path on the device) or `share` (a saved shared drive) | `folder` |
 | `source_path` | folder: absolute (`/srv/data`, `D:\Exports`, `\\host\share\dir`); share: the folder in the share, `""` its root | required for folder |
 | `credential_id` | share only: an `smb` credential of this device whose settings name a `share`, visible to the user | — |
-| `prefix` | folder in the location (inside the location's prefix), normalised as above; `""` is the location's top | new copy: `<device name>/<last part of the source>/` (the share's name for a share's root); PUT: the copy's |
+| `prefix` | folder in the location (inside the location's prefix), normalised as above; `""` is the location's top; may not overlap another item of the location (see [Overlapping folders](#overlapping-folders)) | new copy: `<device name>/<last part of the source>/` (the share's name for a share's root), with ` 2`, ` 3`… added to the last part while that overlaps another item of the location; PUT: the copy's |
 | `direction` | `upload` (device → bucket), `download`, `both` | `upload` |
-| `deletions` | `keep` or `mirror`; one-way only, `""` for `both` | `keep` |
+| `deletions` | `keep` or `mirror`; one-way only, `""` for `both`. `mirror` deletes at the destination only files this copy copied and that were later deleted at the source; files it never copied are never deleted | `keep` |
 | `conflicts` | `keep_both`, `newer`, `device`, `bucket`; `both` only, `""` otherwise | `keep_both` |
 | `interval_s` | 60–86400 | 300 |
 | `window_from`, `window_to` | `HH:MM` device local time, both or neither, not equal | always |
 | `rate_kbps` | 0 (no limit) – 10,000,000 | 0 |
-| `skip` | ≤ 100 glob patterns (`path.Match`), each ≤ 256 bytes; `[]` for none | the five shown |
-| `max_delete_pct` | 0–100: a run that would delete more than this % of the files is held until Continue; 0 = never hold, 100 = off | 25 |
+| `skip` | ≤ 100 glob patterns (`path.Match`), each ≤ 256 bytes; `[]` for none | new copy: the five shown; PUT: the copy's |
+| `max_delete_pct` | 0–100: a run that would delete more than this % of the files is held until Continue; 0 = never hold, 100 = off | new copy: 25; PUT: the copy's |
 | `paused` | | false for a new copy; a PUT keeps the copy's |
 
-A PUT replaces all settings (left out = default again), except `paused` and `prefix` (kept when left out), and keeps
-`run_requested_at` and `continue_requested_at`.
+A PUT replaces all settings (left out = default again), except `prefix`, `skip`, `max_delete_pct` and `paused` (kept
+when left out), and keeps `run_requested_at` and `continue_requested_at`.
+
+Besides `max_delete_pct`, the device holds (until Continue) a run that would delete because its source or bucket folder
+is empty — also after its index was rebuilt — and never deletes in the first run after a new or rebuilt index without
+Continue. Two-way copies never delete a file they have no record of. `conflicts: "newer"` compares modified times: a
+device with a wrong clock picks the wrong winner.
 
 ### Copy (`GET …/copies` → array, `GET|POST|PUT …/copies/{copy_id}` and the actions → one)
 
@@ -196,9 +202,11 @@ sends the device its settings at once.
 
 | Field | Rule | Left out (0) |
 |---|---|---|
+| `prefix` | folder in the location (inside the location's prefix); `""` is the location's top; may not overlap another item of the location (see [Overlapping folders](#overlapping-folders)) | `""` (a PUT too) |
+| `read_only` | the drive only reads the bucket | false |
 | `mount` | a drive letter `A:`–`Z:` (stored in capitals) or an absolute, non-UNC folder; unique per device (409 `mount_taken`) | Windows devices: the first letter from `Z:` down that no other cloud drive of the device has (a PUT keeps the drive's letter; the automatic pick stops at `D:`); other devices: required (400) |
-| `cache_max_mb` | 64 – 16 TiB | 10240 |
-| `cache_min_free_mb` | ≥ 0 (0: no minimum; only leaving it out gives the default) | 1024 |
+| `cache_max_mb` | MiB, 64 MiB – 16 TiB | 10240 (10 GiB) |
+| `cache_min_free_mb` | MiB, ≥ 0 (0: no minimum; only leaving it out gives the default) | 1024 (1 GiB) |
 | `cache_age_h` | 1 – 8760 | 168 |
 | `save_after_s` | 1 – 3600 (0 = the default) | 5 |
 | `fresh_s` | 1 – 3600 (0 = the default) | 60 |
@@ -226,6 +234,27 @@ sends the device its settings at once.
   "status": { …ItemStatus… }
 }
 ```
+
+## Overlapping folders
+
+In one location, two items (copies or cloud drives, on any devices of the organization) may not have the same folder
+(`prefix`), or one inside the other (`a/` and `a/b/`; `""` holds every folder), when at least one of the two writes to
+the bucket: a copy with `direction` `upload` or `both`, a cloud drive that isn't `read_only`. Download-only copies and
+read-only drives may share folders. A POST or PUT of a copy or drive (and a copy action) that would overlap is refused
+— checked in the same transaction as the write, one item of a location at a time:
+
+```json
+409
+{
+  "errors": [{"code": "prefix_overlap",
+              "title": "another copy or cloud drive uses the same folder of the storage location, a folder inside it or one around it",
+              "detail": "choose another folder (prefix), or make both download-only copies or read-only cloud drives"}],
+  "used_by": [{"kind": "copy", "id": "8f1e…", "client_id": "c1", "client_name": "web-01"}]
+}
+```
+
+`used_by` has the shape of `location_in_use`'s. Items of different locations are not compared, even in the same
+bucket: give each site its own location (see the security note in the docs).
 
 ## ItemStatus
 

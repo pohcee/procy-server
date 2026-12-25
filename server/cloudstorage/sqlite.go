@@ -14,6 +14,7 @@ import (
 
 	"github.com/pohcee/procy-server/db/sqlite"
 	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -202,22 +203,74 @@ func (s *SQLiteStore) UpdateLocation(ctx context.Context, l *Location) (bool, er
 		return false, err
 	}
 	in.TenantID = tid
-	res, err := s.db.NamedExecContext(ctx, `UPDATE storage_locations SET name = :name, kind = :kind, bucket = :bucket,
-		prefix = :prefix, access = :access, secret = :secret, key_email = :key_email, updated_at = :updated_at,
-		updated_by = :updated_by WHERE tenant_id = :tenant_id AND id = :id`, in)
+	var stored *Location
+	err = s.inTx(ctx, "update storage location", func(tx *sqlx.Tx) error {
+		stored = nil
+		ok, err := lockLocation(ctx, tx, tid, in.ID)
+		if err != nil || !ok {
+			return err
+		}
+		var old Location
+		if err := tx.GetContext(ctx, &old, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? AND id = ?", tid, in.ID); err != nil {
+			return err
+		}
+		if old.Bucket != in.Bucket || old.Prefix != in.Prefix {
+			used, err := locationUsed(ctx, tx, tid, in.ID)
+			if err != nil {
+				return err
+			}
+			if used {
+				return ErrLocationInUse
+			}
+		}
+		if _, err := tx.NamedExecContext(ctx, `UPDATE storage_locations SET name = :name, kind = :kind, bucket = :bucket,
+			prefix = :prefix, access = :access, secret = :secret, key_email = :key_email, updated_at = :updated_at,
+			updated_by = :updated_by WHERE tenant_id = :tenant_id AND id = :id`, in); err != nil {
+			return err
+		}
+		var after Location
+		if err := tx.GetContext(ctx, &after, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? AND id = ?", tid, in.ID); err != nil {
+			return err
+		}
+		stored = &after
+		return nil
+	})
+	if err != nil || stored == nil {
+		return false, err
+	}
+	*l = UTCLocation(*stored)
+	return true, nil
+}
+
+// lockLocation takes the database's write lock first in tx, so that the checks of the copies and drives of a
+// location and the write after them are one at a time, and reports whether the tenant has the location.
+func lockLocation(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (bool, error) {
+	res, err := tx.ExecContext(ctx, "UPDATE storage_locations SET updated_at = updated_at WHERE tenant_id = ? AND id = ?", tid, id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil || n == 0 {
-		return false, err
+	return n > 0, err
+}
+
+// locationUsed reports whether a copy or drive uses the location.
+func locationUsed(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (bool, error) {
+	var used bool
+	err := tx.GetContext(ctx, &used, `SELECT EXISTS (SELECT 1 FROM storage_copies WHERE tenant_id = ?1 AND location_id = ?2)
+		OR EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = ?1 AND location_id = ?2)`, tid, id)
+	return used, err
+}
+
+// checkPlacement returns a *PrefixOverlapError when p overlaps another copy or drive of the location.
+func checkPlacement(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, locationID string, p Placement) error {
+	var others []Placement
+	if err := tx.SelectContext(ctx, &others, `SELECT 'copy' AS kind, id, client_id, prefix, direction <> ?3 AS writes
+		FROM storage_copies WHERE tenant_id = ?1 AND location_id = ?2
+		UNION ALL SELECT 'drive' AS kind, id, client_id, prefix, NOT read_only AS writes
+		FROM storage_drives WHERE tenant_id = ?1 AND location_id = ?2 ORDER BY client_id, kind, id`, tid, locationID, storage.Download); err != nil {
+		return err
 	}
-	var stored Location
-	if err := s.db.GetContext(ctx, &stored, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? AND id = ?", tid, in.ID); err != nil {
-		return false, err
-	}
-	*l = UTCLocation(stored)
-	return true, nil
+	return CheckOverlap(p, others)
 }
 
 func (s *SQLiteStore) DeleteLocation(ctx context.Context, id string) (bool, error) {
@@ -228,9 +281,8 @@ func (s *SQLiteStore) DeleteLocation(ctx context.Context, id string) (bool, erro
 	found := false
 	err = s.inTx(ctx, "delete storage location", func(tx *sqlx.Tx) error {
 		found = false
-		var used bool
-		if err := tx.GetContext(ctx, &used, `SELECT EXISTS (SELECT 1 FROM storage_copies WHERE tenant_id = ?1 AND location_id = ?2)
-			OR EXISTS (SELECT 1 FROM storage_drives WHERE tenant_id = ?1 AND location_id = ?2)`, tid, id); err != nil {
+		used, err := locationUsed(ctx, tx, tid, id)
+		if err != nil {
 			return err
 		}
 		if used {
@@ -259,23 +311,24 @@ func (s *SQLiteStore) LocationUses(ctx context.Context, id string) ([]Use, error
 	return out, err
 }
 
-// checkRefs returns ErrNoDevice or ErrNoLocation when the tenant has no client clientID or no location locationID.
-func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string) error {
-	var has struct {
-		Client   bool `db:"client"`
-		Location bool `db:"location"`
+// checkRefs locks the location (lockLocation) and returns ErrNoDevice or ErrNoLocation when the tenant has no client
+// clientID or no location locationID; then a *PrefixOverlapError when p overlaps another item of the location.
+func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string, p Placement) error {
+	hasLocation, err := lockLocation(ctx, tx, tid, locationID)
+	if err != nil {
+		return err
 	}
-	if err := tx.GetContext(ctx, &has, `SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = ?1 AND id = ?2) AS client,
-		EXISTS (SELECT 1 FROM storage_locations WHERE tenant_id = ?1 AND id = ?3) AS location`, tid, clientID, locationID); err != nil {
+	var hasClient bool
+	if err := tx.GetContext(ctx, &hasClient, "SELECT EXISTS (SELECT 1 FROM clients WHERE tenant_id = ? AND id = ?)", tid, clientID); err != nil {
 		return err
 	}
 	switch {
-	case !has.Client:
+	case !hasClient:
 		return ErrNoDevice
-	case !has.Location:
+	case !hasLocation:
 		return ErrNoLocation
 	}
-	return nil
+	return checkPlacement(ctx, tx, tid, locationID, p)
 }
 
 // ---- copies
@@ -337,7 +390,7 @@ func (s *SQLiteStore) InsertCopy(ctx context.Context, c *Copy) error {
 		return err
 	}
 	err = s.inTx(ctx, "insert storage copy", func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID); err != nil {
+		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in)); err != nil {
 			return err
 		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_copies (tenant_id, `+CopyColumns+`) VALUES (:tenant_id, :id,
@@ -370,7 +423,7 @@ func (s *SQLiteStore) UpdateCopy(ctx context.Context, c *Copy) (bool, error) {
 	found := false
 	err = s.inTx(ctx, "update storage copy", func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID); err != nil {
+		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfCopy(&in)); err != nil {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_copies SET location_id = :location_id, source_kind = :source_kind,
@@ -479,7 +532,7 @@ func (s *SQLiteStore) InsertDrive(ctx context.Context, d *Drive) error {
 	}
 	in.TenantID = tid
 	err = s.inTx(ctx, "insert storage drive", func(tx *sqlx.Tx) error {
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID); err != nil {
+		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in)); err != nil {
 			return err
 		}
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO storage_drives (tenant_id, `+DriveColumns+`) VALUES (:tenant_id, :id,
@@ -507,7 +560,7 @@ func (s *SQLiteStore) UpdateDrive(ctx context.Context, d *Drive) (bool, error) {
 	found := false
 	err = s.inTx(ctx, "update storage drive", func(tx *sqlx.Tx) error {
 		found = false
-		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID); err != nil {
+		if err := checkRefs(ctx, tx, tid, in.ClientID, in.LocationID, PlacementOfDrive(&in)); err != nil {
 			return err
 		}
 		res, err := tx.NamedExecContext(ctx, `UPDATE storage_drives SET location_id = :location_id, prefix = :prefix,

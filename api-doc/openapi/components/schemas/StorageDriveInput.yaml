@@ -10,7 +10,10 @@ properties:
     description: A storage location of the organization
   prefix:
     type: string
-    description: The folder in the location (inside the location's prefix); `""` is the location's top
+    description: >-
+      The folder in the location (inside the location's prefix); `""` (also when left out, of a PUT too) is the
+      location's top. In one location, a folder that overlaps another copy's or cloud drive's is refused (409
+      `prefix_overlap`) when one of the two writes to the bucket.
     example: shared/
   mount:
     type: string
@@ -27,13 +30,14 @@ properties:
     minimum: 64
     maximum: 16777216
     default: 10240
-    description: The most the local cache may use (64 MiB – 16 TiB)
+    description: The most the local cache may use, in MiB (64 MiB – 16 TiB)
   cache_min_free_mb:
     type: integer
     minimum: 0
     maximum: 16777216
     default: 1024
-    description: Free space the cache leaves on the disk; 0 is no minimum (only leaving it out gives the default)
+    description: >-
+      Free space the cache leaves on the disk, in MiB; 0 is no minimum (only leaving it out gives the default)
   cache_age_h:
     type: integer
     minimum: 1

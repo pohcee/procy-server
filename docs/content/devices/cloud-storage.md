@@ -15,11 +15,11 @@ the website may set up. This page is about the device side.
 
 ## The settings
 
-Cloud storage is on in clients from 0.43.0. The `[storage]` section of `rport.conf` changes that. These are the
-defaults:
+Cloud storage is in clients from 0.43.0. The `[storage]` section of `rport.conf` sets it. These are the defaults:
 
 ```toml
 [storage]
+  ## On when [remote-commands] is on (its default); with remote commands off, off unless set to true
   #enabled = true
   ## Only these folders (with everything in them) may be copied or used for cloud drives. Not set: any.
   #allowed_paths = []
@@ -38,12 +38,17 @@ put it before `[file-reception]`.
 
 | Setting | What it does |
 | --- | --- |
-| `enabled` | `false` turns cloud storage off: the website can't set up anything on this device |
+| `enabled` | `false` turns cloud storage off: the website can't set up anything on this device. Not set: on, but off when `[remote-commands] enabled = false` |
 | `allowed_paths` | the folders that copies and cloud drives may use, with everything in them; `\\host\share` for shared drives; `Z:` for a letter |
-| `allowed_buckets` | the bucket names that may be used |
+| `allowed_buckets` | the bucket names that may be used. Set it on devices that use their own Google access (below) |
 | `google_credentials` | an absolute path to a Google key file, for [the device's own access](/docs/remote-access/cloud-storage/#3-give-access). Only the path is reported to the server, never the file |
 | `procy_path` | an absolute path to `procy`, if it isn't next to the client |
 | `max_parallel` | how many files one copy transfers at once |
+
+With remote commands off, cloud storage is off too unless `enabled = true` is set.
+
+With [the device's own access](/docs/remote-access/cloud-storage/#3-give-access), the organization's administrators can
+use any bucket that the device's Google account reaches. Name the buckets in `allowed_buckets`.
 
 A mistake in the section, such as a relative path, turns cloud storage off. The client starts and works as usual
 otherwise, and its log says what is wrong.
@@ -71,7 +76,7 @@ with the reason:
 
 | Refusal | Why |
 | --- | --- |
-| **config**: "Not allowed by this device's configuration" | not in `allowed_paths` or `allowed_buckets`, or a folder nothing may use (below) |
+| **config**: "Not allowed by this device's configuration" | not in `allowed_paths` or `allowed_buckets`, or a folder or item that isn't allowed (below) |
 | **disabled** | `[storage] enabled = false`, or the section has a mistake |
 | **unsupported** | a cloud drive on a device that can't run one (see [cloud drives](#cloud-drives)) |
 | **invalid** | a setting the device can't use, such as a malformed window |
@@ -79,10 +84,23 @@ with the reason:
 Whatever `allowed_paths` says, the device also refuses:
 
 * any folder that is, or holds, the client's data folder, which holds its keys;
+* as the folder a copy reads from, one that is or holds the client's data folder or its configuration file;
 * a path that goes through a Windows junction or another mount point;
+* with `[file-reception] enabled = false`: Download and two-way copies, and cloud drives that aren't read-only. The
+  device then takes nothing in from cloud storage, as it takes no files sent to it;
 * as a folder that a copy writes into (Download and two-way copies) or a cloud drive's folder: the root of a disk, such
-  as `C:\` or `/`, and a folder that is, is in, or holds a `protected` folder of
+  as `C:\` or `/`, a write-protected folder (below), and a folder that is, is in, or holds a `protected` folder of
   [`[file-reception]`](/docs/automation/file-reception/).
+
+The write-protected folders are always there, whatever `[file-reception]` says:
+
+| System | Folders |
+| --- | --- |
+| Linux, Unix | `/etc`, `/boot`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/usr`, `/root`, `/var/spool/cron`, `/var/lib/rport` |
+| Windows | the Windows folder, `Program Files`, `Program Files (x86)`, `ProgramData\Microsoft\Windows\Start Menu` |
+
+And on every system: the client's data folder, the folder of its configuration file and, on Windows, the client's
+install folder.
 
 ## What the device needs
 
@@ -90,7 +108,9 @@ Whatever `allowed_paths` says, the device also refuses:
 own access, to `oauth2.googleapis.com` (see [network requirements](/docs/hosted/network-requirements/#cloud-storage)).
 Copies use the client's `proxy` setting of `[client]`, or else the system's proxy.
 
-A copy of a shared drive that is saved in Procy reads the share itself, over SMB, port 445, from the device.
+A copy of a shared drive that is saved in Procy reads the share itself, over SMB, port 445, from the device. If the
+file server refuses the saved password, the device stops trying, so the account isn't locked out, until the shared
+drive's password is changed in Procy, the copy is edited, or someone clicks **Run now**.
 
 ### Cloud drives
 
@@ -124,7 +144,7 @@ In the client's data folder (`/var/lib/rport` on Linux, `C:\Program Files\rport\
 * **Don't copy `storage.key` to another device.** The client never replaces it by itself. If it is lost, the client
   makes a new one at the next start, and the server sends new secrets.
 * **Deleting a copy's index** makes the next run compare both sides completely. Nothing is copied again that is the
-  same on both sides.
+  same on both sides, and that run deletes nothing without **Continue** on the website.
 * **A deleted copy's index** is kept for 7 days, in case the copy comes back.
 * **A cloud drive's cache** is removed with the drive once everything is uploaded. If something couldn't be uploaded,
   the cache stays.
@@ -155,3 +175,10 @@ To remove a cloud drive cleanly, delete it on the website first: the device then
 the drive.
 
 Clients older than 0.43.0 have no cloud storage and need nothing.
+
+### When the server turns it off
+
+If the server's cloud storage is turned off, or the server is older than 0.43, a device of 0.43 that is connected to it
+stops all its copies and cloud drives, also those that use the device's own access. Nothing is deleted: the copies'
+indexes and the drives' caches stay, with files that weren't uploaded yet, and everything starts again when the
+server sends the settings again.

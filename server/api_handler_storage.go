@@ -154,6 +154,25 @@ func storageError(err error) error {
 	return err
 }
 
+// writeStorageError answers an error of writing a copy or drive: 409 prefix_overlap with the items in the way, or
+// as jsonError does.
+func (al *APIListener) writeStorageError(ctx context.Context, w http.ResponseWriter, err error) {
+	var overlap *cloudstorage.PrefixOverlapError
+	if !errors.As(err, &overlap) {
+		al.jsonError(w, storageError(err))
+		return
+	}
+	names := al.clientNames(ctx)
+	used := make([]locationUse, 0, len(overlap.UsedBy))
+	for _, u := range overlap.UsedBy {
+		used = append(used, locationUse{Use: u, ClientName: names(u.ClientID)})
+	}
+	al.writeJSONResponse(w, http.StatusConflict, usedByPayload{
+		ErrorPayload: api.NewErrAPIPayloadFromMessage("prefix_overlap", overlap.Error(),
+			"choose another folder (prefix), or make both download-only copies or read-only cloud drives"),
+		UsedBy: used})
+}
+
 // ---- locations
 
 // locationInput is a storage location as the API takes it. Key is the service account key (JSON) of access "key";
@@ -361,23 +380,14 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	}
 	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
-	if l.Bucket != old.Bucket || l.Prefix != old.Prefix {
-		// a copy that mirrors or syncs both ways would find its whole destination gone and delete on the other side
-		v, err := al.locationView(ctx, *old)
-		if err != nil {
-			al.jsonError(w, err)
-			return
-		}
-		if len(v.UsedBy) > 0 {
-			al.writeJSONResponse(w, http.StatusConflict, locationInUsePayload{
-				ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use",
-					"the bucket or folder of a storage location in use can't change",
-					"make a new location, or delete the copies and cloud drives that use this one first"),
-				UsedBy: v.UsedBy})
-			return
-		}
-	}
+	// in use, its bucket and folder stay (checked with the update): a copy that mirrors or syncs both ways would find
+	// its whole destination gone and delete on the other side
 	found, err := al.storage.store.UpdateLocation(ctx, l)
+	if errors.Is(err, cloudstorage.ErrLocationInUse) {
+		al.writeLocationInUse(ctx, w, *old, "the bucket or folder of a storage location in use can't change",
+			"make a new location, or delete the copies and cloud drives that use this one first")
+		return
+	}
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -397,10 +407,22 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
 }
 
-// locationInUsePayload is the answer to deleting a location in use: the usual error, and what uses it.
-type locationInUsePayload struct {
+// usedByPayload is the answer of a 409 location_in_use or prefix_overlap: the usual error, and the copies and drives
+// in the way.
+type usedByPayload struct {
 	api.ErrorPayload
 	UsedBy []locationUse `json:"used_by"`
+}
+
+// writeLocationInUse answers 409 location_in_use with what uses l.
+func (al *APIListener) writeLocationInUse(ctx context.Context, w http.ResponseWriter, l cloudstorage.Location, title, detail string) {
+	v, err := al.locationView(ctx, l)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusConflict, usedByPayload{
+		ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use", title, detail), UsedBy: v.UsedBy})
 }
 
 func (al *APIListener) handleDeleteLocation(w http.ResponseWriter, req *http.Request) {
@@ -412,15 +434,7 @@ func (al *APIListener) handleDeleteLocation(w http.ResponseWriter, req *http.Req
 	}
 	found, err := al.storage.store.DeleteLocation(ctx, old.ID)
 	if errors.Is(err, cloudstorage.ErrLocationInUse) {
-		v, verr := al.locationView(ctx, *old)
-		if verr != nil {
-			al.jsonError(w, verr)
-			return
-		}
-		al.writeJSONResponse(w, http.StatusConflict, locationInUsePayload{
-			ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use", err.Error(),
-				"delete or move the copies and cloud drives that use it first"),
-			UsedBy: v.UsedBy})
+		al.writeLocationInUse(ctx, w, *old, err.Error(), "delete or move the copies and cloud drives that use it first")
 		return
 	}
 	if err != nil {
@@ -683,8 +697,9 @@ func (al *APIListener) handleGetClientStorage(w http.ResponseWriter, req *http.R
 // ---- copies
 
 // copyInput is a copy as the API takes it. Left out: source_kind "folder", prefix "<device name>/<last part of the
-// source>/", direction "upload", deletions "keep" (one way), conflicts "keep_both" (both ways), interval_s 300,
-// skip the default patterns ([] for none), max_delete_pct 25; paused false.
+// source>/" (" 2", " 3"… added to the last part while that overlaps another item of the location), direction
+// "upload", deletions "keep" (one way), conflicts "keep_both" (both ways), interval_s 300, skip the default patterns
+// ([] for none), max_delete_pct 25, paused false; left out of a PUT, prefix, skip, max_delete_pct and paused stay.
 type copyInput struct {
 	LocationID   string    `json:"location_id"`
 	SourceKind   string    `json:"source_kind"`
@@ -741,11 +756,17 @@ func (al *APIListener) copyFromInput(req *http.Request, clientID string, old *cl
 	if c.IntervalS == 0 {
 		c.IntervalS = cloudstorage.DefaultIntervalS
 	}
-	if in.Skip != nil {
+	switch { // left out of a PUT: unchanged
+	case in.Skip != nil:
 		c.Skip = *in.Skip
+	case old != nil:
+		c.Skip = old.Skip
 	}
-	if in.MaxDeletePct != nil {
+	switch {
+	case in.MaxDeletePct != nil:
 		c.MaxDeletePct = *in.MaxDeletePct
+	case old != nil:
+		c.MaxDeletePct = old.MaxDeletePct
 	}
 	if c.SourceKind == storage.SourceShare {
 		if err := al.checkShareCredential(req, clientID, c.CredentialID); err != nil {
@@ -792,7 +813,8 @@ func (al *APIListener) checkShareCredential(req *http.Request, clientID string, 
 }
 
 // defaultCopyPrefix is "<device name>/<last part of the source>/" (the share's name for the root of a share), with
-// what a folder name in a bucket can't have left out.
+// what a folder name in a bucket can't have left out; while that overlaps another copy or drive of the location
+// (cloudstorage.Overlapping), " 2", " 3"… is added to its last part. The store checks again when it writes.
 func (al *APIListener) defaultCopyPrefix(req *http.Request, c *cloudstorage.Copy) string {
 	device := c.ClientID
 	if cl, err := al.clientService.GetByID(req.Context(), c.ClientID); err == nil && cl != nil && cl.GetName() != "" {
@@ -825,7 +847,42 @@ func (al *APIListener) defaultCopyPrefix(req *http.Request, c *cloudstorage.Copy
 	if len(parts) == 0 {
 		return ""
 	}
-	return strings.Join(parts, "/") + "/"
+	base := strings.Join(parts, "/")
+	others := al.locationPlacements(req.Context(), c.LocationID)
+	p := cloudstorage.PlacementOfCopy(c)
+	for n := 1; n <= maxDefaultPrefixTries; n++ {
+		p.Prefix = base + "/"
+		if n > 1 {
+			p.Prefix = fmt.Sprintf("%s %d/", base, n)
+		}
+		if len(cloudstorage.Overlapping(p, others)) == 0 {
+			return p.Prefix
+		}
+	}
+	return base + "/" // the store refuses it: 409 prefix_overlap
+}
+
+// maxDefaultPrefixTries is how many default folders of a copy are tried ("x/", "x 2/" … "x 100/").
+const maxDefaultPrefixTries = 100
+
+// locationPlacements are the copies and drives of a location (none when they can't be read: the store checks again).
+func (al *APIListener) locationPlacements(ctx context.Context, locationID string) []cloudstorage.Placement {
+	var out []cloudstorage.Placement
+	if copies, err := al.storage.store.ListCopies(ctx, ""); err == nil {
+		for i := range copies {
+			if copies[i].LocationID == locationID {
+				out = append(out, cloudstorage.PlacementOfCopy(&copies[i]))
+			}
+		}
+	}
+	if drives, err := al.storage.store.ListDrives(ctx, ""); err == nil {
+		for i := range drives {
+			if drives[i].LocationID == locationID {
+				out = append(out, cloudstorage.PlacementOfDrive(&drives[i]))
+			}
+		}
+	}
+	return out
 }
 
 func (al *APIListener) copyOf(req *http.Request) (*cloudstorage.Copy, error) {
@@ -893,7 +950,7 @@ func (al *APIListener) handlePostCopy(w http.ResponseWriter, req *http.Request) 
 	now := time.Now().UTC()
 	c.CreatedAt, c.UpdatedAt, c.CreatedBy, c.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertCopy(ctx, c); err != nil {
-		al.jsonError(w, storageError(err))
+		al.writeStorageError(ctx, w, err)
 		return
 	}
 	al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditlog.ActionCreate, c.ID, c.ClientID, storageAuditValues{New: c})
@@ -923,7 +980,7 @@ func (al *APIListener) handlePutCopy(w http.ResponseWriter, req *http.Request) {
 	c.UpdatedAt, c.UpdatedBy = time.Now().UTC(), user.Username
 	found, err := al.storage.store.UpdateCopy(ctx, c)
 	if err != nil {
-		al.jsonError(w, storageError(err))
+		al.writeStorageError(ctx, w, err)
 		return
 	}
 	if !found {
@@ -987,7 +1044,7 @@ func (al *APIListener) handleCopyAction(action string) http.HandlerFunc {
 		c.UpdatedAt, c.UpdatedBy = now, user.Username
 		found, err := al.storage.store.UpdateCopy(ctx, c)
 		if err != nil {
-			al.jsonError(w, err)
+			al.writeStorageError(ctx, w, err)
 			return
 		}
 		if !found {
@@ -1149,7 +1206,7 @@ func (al *APIListener) handlePostCloudDrive(w http.ResponseWriter, req *http.Req
 	now := time.Now().UTC()
 	d.CreatedAt, d.UpdatedAt, d.CreatedBy, d.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertDrive(ctx, d); err != nil {
-		al.jsonError(w, storageError(err))
+		al.writeStorageError(ctx, w, err)
 		return
 	}
 	al.auditStorage(req, auditlog.ApplicationClientStorageDrive, auditlog.ActionCreate, d.ID, d.ClientID, storageAuditValues{New: d})
@@ -1178,7 +1235,7 @@ func (al *APIListener) handlePutCloudDrive(w http.ResponseWriter, req *http.Requ
 	d.UpdatedAt, d.UpdatedBy = time.Now().UTC(), user.Username
 	found, err := al.storage.store.UpdateDrive(ctx, d)
 	if err != nil {
-		al.jsonError(w, storageError(err))
+		al.writeStorageError(ctx, w, err)
 		return
 	}
 	if !found {

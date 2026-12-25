@@ -268,7 +268,8 @@ func TestStorageCopiesAPI(t *testing.T) {
 	assert.Equal(t, "name of c1", c.ClientName)
 	assert.Equal(t, cloudstorage.StatePending, c.Status.State)
 
-	both := a.copy("c1", map[string]any{"location_id": l.ID, "source_path": "/srv/data", "direction": "both", "prefix": "",
+	l2 := a.location(map[string]any{"name": "Two-way", "bucket": "example-archive", "prefix": "two-way", "access": "device"})
+	both := a.copy("c1", map[string]any{"location_id": l2.ID, "source_path": "/srv/data", "direction": "both", "prefix": "",
 		"skip": []string{}, "max_delete_pct": 0, "window_from": "20:00", "window_to": "06:00", "rate_kbps": 8000})
 	assert.Equal(t, storage.ConflictKeepBoth, both.Conflicts)
 	assert.Equal(t, "", both.Deletions)
@@ -376,7 +377,7 @@ func TestStorageDrivesAPI(t *testing.T) {
 	require.NoError(t, err)
 	win.OSKernel = "windows"
 
-	d := a.drive("c2", map[string]any{"location_id": l.ID})
+	d := a.drive("c2", map[string]any{"location_id": l.ID, "prefix": "z"})
 	assert.Equal(t, "Z:", d.Mount)
 	assert.Equal(t, cloudstorage.DefaultCacheMaxMB, d.CacheMaxMB)
 	assert.Equal(t, cloudstorage.DefaultCacheMinFreeMB, d.CacheMinFreeMB)
@@ -385,16 +386,19 @@ func TestStorageDrivesAPI(t *testing.T) {
 	assert.Equal(t, cloudstorage.DefaultFreshS, d.FreshS)
 	assert.True(t, d.AllUsers)
 	assert.False(t, d.ReadOnly)
-	assert.Equal(t, "Y:", a.drive("c2", map[string]any{"location_id": l.ID, "read_only": true}).Mount)
-	assert.Equal(t, "X:", a.drive("c2", map[string]any{"location_id": l.ID, "mount": "x:", "all_users": false}).Mount)
+	assert.Equal(t, "Y:", a.drive("c2", map[string]any{"location_id": l.ID, "prefix": "y", "read_only": true}).Mount)
+	assert.Equal(t, "X:", a.drive("c2", map[string]any{"location_id": l.ID, "prefix": "x", "mount": "x:", "all_users": false}).Mount)
 
-	got := a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c2/storage/drives", map[string]any{"location_id": l.ID, "mount": "Z:"})
+	got := a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c2/storage/drives",
+		map[string]any{"location_id": l.ID, "prefix": "z2", "mount": "Z:"})
 	assert.Contains(t, got, "mount_taken")
 	// elsewhere a folder is required
 	a.code(http.StatusBadRequest, "root", http.MethodPost, "/clients/c1/storage/drives", map[string]any{"location_id": l.ID})
 	m := a.drive("c1", map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "prefix": "shared", "cache_min_free_mb": 0})
 	assert.Equal(t, "/mnt/archive", m.Mount)
-	a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c1/storage/drives", map[string]any{"location_id": l.ID, "mount": "/mnt/archive/"})
+	got = a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c1/storage/drives",
+		map[string]any{"location_id": l.ID, "prefix": "other", "mount": "/mnt/archive/"})
+	assert.Contains(t, got, "mount_taken")
 	assert.Equal(t, "shared/", m.Prefix)
 	assert.Equal(t, 0, m.CacheMinFreeMB, "0 is no minimum, not the default")
 	for name, bad := range map[string]map[string]any{
@@ -411,7 +415,7 @@ func TestStorageDrivesAPI(t *testing.T) {
 	// a PUT keeps the letter when none is given
 	var put driveAnswer
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c2/storage/drives/"+d.ID,
-		map[string]any{"location_id": l.ID, "read_only": true}), &put))
+		map[string]any{"location_id": l.ID, "prefix": "z", "read_only": true}), &put))
 	assert.Equal(t, "Z:", put.Mount)
 	assert.True(t, put.ReadOnly)
 
@@ -461,6 +465,61 @@ func TestStorageDrivesAPI(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"create", "create", "create", "create", "update", "delete"}, actions)
+}
+
+// In one location, two items whose folders overlap may not both be there when one of them writes.
+func TestStorageOverlapAPI(t *testing.T) {
+	a := newStorageAPI(t)
+	l := a.location(map[string]any{"name": "Archive", "bucket": "example-archive", "access": "device"})
+	c := a.copy("c1", map[string]any{"location_id": l.ID, "source_path": `D:\Exports`})
+	require.Equal(t, "name of c1/Exports/", c.Prefix)
+
+	var refused struct {
+		Errors []struct {
+			Code string `json:"code"`
+		} `json:"errors"`
+		UsedBy []map[string]string `json:"used_by"`
+	}
+	conflict := func(method, path string, body map[string]any) {
+		t.Helper()
+		refused.Errors, refused.UsedBy = nil, nil
+		require.NoError(t, json.Unmarshal([]byte(a.code(http.StatusConflict, "root", method, path, body)), &refused))
+		require.Len(t, refused.Errors, 1)
+		assert.Equal(t, "prefix_overlap", refused.Errors[0].Code)
+		assert.Equal(t, []map[string]string{{"kind": "copy", "id": c.ID, "client_id": "c1", "client_name": "name of c1"}},
+			refused.UsedBy)
+	}
+	conflict(http.MethodPost, "/clients/c2/storage/copies",
+		map[string]any{"location_id": l.ID, "source_path": "/srv/exports", "prefix": "name of c1/Exports/sub", "direction": "download"})
+	conflict(http.MethodPost, "/clients/c2/storage/drives",
+		map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "read_only": true})
+	m := a.drive("c2", map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "prefix": "elsewhere"})
+	conflict(http.MethodPut, "/clients/c2/storage/drives/"+m.ID,
+		map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "prefix": "name of c1"})
+
+	// default folders: " 2", " 3"… while the plain one overlaps
+	assert.Equal(t, "name of c1/Exports 2/", a.copy("c1", map[string]any{"location_id": l.ID, "source_path": `E:\Exports`}).Prefix)
+	assert.Equal(t, "name of c1/Exports 3/", a.copy("c1", map[string]any{"location_id": l.ID, "source_path": "/data/Exports",
+		"direction": "both"}).Prefix)
+	// only downloads: the same folder is fine
+	d1 := a.copy("c3", map[string]any{"location_id": l.ID, "source_path": "/in", "direction": "download"})
+	d2 := a.copy("c3", map[string]any{"location_id": l.ID, "source_path": "/srv/in", "direction": "download"})
+	assert.Equal(t, "name of c3/in/", d1.Prefix)
+	assert.Equal(t, d1.Prefix, d2.Prefix)
+
+	// a PUT keeps skip and max_delete_pct when they are left out
+	var put copyAnswer
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
+		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`, "skip": []string{"*.tmp"}, "max_delete_pct": 5}), &put))
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
+		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`, "interval_s": 600}), &put))
+	assert.Equal(t, []string{"*.tmp"}, put.Skip)
+	assert.Equal(t, 5, put.MaxDeletePct)
+	assert.Equal(t, 600, put.IntervalS)
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
+		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`, "skip": []string{}, "max_delete_pct": 0}), &put))
+	assert.Empty(t, put.Skip)
+	assert.Equal(t, 0, put.MaxDeletePct)
 }
 
 func TestStorageCapability(t *testing.T) {

@@ -152,8 +152,9 @@ type Relay struct {
 	// Life is the server's context: requests are written in the background.
 	Life context.Context //nolint:containedctx // the server's
 
-	mu    sync.Mutex
-	asked map[clientKey]time.Time
+	mu     sync.Mutex
+	asked  map[clientKey]time.Time // when each device was last asked for, while it is within secretsEvery
+	pruned time.Time               // when asked was last swept of entries past secretsEvery
 }
 
 var _ DeviceEvents = (*Relay)(nil)
@@ -186,6 +187,14 @@ func (r *Relay) request(ctx context.Context, clientID, reason string, limited bo
 		r.mu.Lock()
 		if r.asked == nil {
 			r.asked = map[clientKey]time.Time{}
+		}
+		if now.Sub(r.pruned) >= secretsEvery { // an entry past secretsEvery is the same as none: forget it
+			for key, at := range r.asked {
+				if now.Sub(at) >= secretsEvery {
+					delete(r.asked, key)
+				}
+			}
+			r.pruned = now
 		}
 		last := r.asked[k]
 		if now.Sub(last) < secretsEvery {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -26,27 +27,31 @@ import (
 func TestMain(m *testing.M) { pgtest.Main(m) }
 
 func TestStore(t *testing.T) {
-	storetest.Contract(t, func(t *testing.T) storetest.Repos {
-		d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
-		return storetest.Repos{Clients: pgclients.New(d.App, nil), Storage: NewStore(d.App),
-			// as DeleteObsolete: one statement of the application role, in the tenant's transaction
-			DeleteClients: func(ctx context.Context, ids []string) error {
-				tid, err := postgres.TenantOf(ctx)
-				if err != nil {
-					return err
-				}
-				return postgres.InTenantID(ctx, d.App, tid, func(tx *sqlx.Tx) error {
-					_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = ANY($2)", string(tid), ids)
-					return err
-				})
-			},
-			// as rport_signup_delete_tenant: everything of the tenant cascades from its row
-			DeleteTenant: func(tid tenant.ID) error {
-				_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = $1", string(tid))
+	storetest.Contract(t, repos)
+	storetest.Overlaps(t, repos)
+}
+
+func repos(t *testing.T) storetest.Repos {
+	t.Helper()
+	d := pgtest.New(t, repotest.TenantA, repotest.TenantB)
+	return storetest.Repos{Clients: pgclients.New(d.App, nil), Storage: NewStore(d.App),
+		// as DeleteObsolete: one statement of the application role, in the tenant's transaction
+		DeleteClients: func(ctx context.Context, ids []string) error {
+			tid, err := postgres.TenantOf(ctx)
+			if err != nil {
 				return err
-			},
-		}
-	})
+			}
+			return postgres.InTenantID(ctx, d.App, tid, func(tx *sqlx.Tx) error {
+				_, err := tx.ExecContext(ctx, "DELETE FROM clients WHERE tenant_id = $1 AND id = ANY($2)", string(tid), ids)
+				return err
+			})
+		},
+		// as rport_signup_delete_tenant: everything of the tenant cascades from its row
+		DeleteTenant: func(tid tenant.ID) error {
+			_, err := d.Owner.Exec("DELETE FROM tenants WHERE id = $1", string(tid))
+			return err
+		},
+	}
 }
 
 var (
@@ -181,4 +186,86 @@ func TestSaveReportTotals(t *testing.T) {
 		cloudstorage.StatusKey(cloudstorage.KindDrive, dr.ID): {Up: 3, Down: 4},
 		cloudstorage.StatusKey(cloudstorage.KindCopy, c.ID):   {},
 	}, prev)
+}
+
+// The check of overlapping folders waits for whoever holds the location: an item written meanwhile counts.
+func TestOverlapWaitsForTheLocation(t *testing.T) {
+	d, s := newDB(t)
+	l := storetest.NewLocation("Archive", "example-archive")
+	require.NoError(t, s.InsertLocation(ctxA, l))
+	first := storetest.InFolder(storetest.NewCopy("c1", l.ID), "site-1/")
+	first.ID = "first"
+	r, err := cloudstorage.ToCopyRow(first)
+	require.NoError(t, err)
+	r.TenantID = repotest.TenantA
+
+	done := make(chan error, 1)
+	require.NoError(t, postgres.InTenantID(ctxA, d.App, repotest.TenantA, func(tx *sqlx.Tx) error {
+		if _, err := lockLocation(ctxA, tx, repotest.TenantA, l.ID); err != nil {
+			return err
+		}
+		go func() { done <- s.InsertCopy(ctxA, storetest.InFolder(storetest.NewCopy("c2", l.ID), "site-1/sub/")) }()
+		select {
+		case err := <-done:
+			return fmt.Errorf("the insert didn't wait for the location: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		_, err := tx.NamedExecContext(ctxA, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
+			:id, :client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
+			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+		return err
+	}))
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the insert didn't finish")
+	}
+
+	// a change of the location's folder waits the same way for an item added meanwhile
+	require.NoError(t, s.InsertLocation(ctxA, storetest.NewLocation("Second", "example-archive")))
+	locs, err := s.ListLocations(ctxA)
+	require.NoError(t, err)
+	var second cloudstorage.Location
+	for _, x := range locs {
+		if x.Name == "Second" {
+			second = x
+		}
+	}
+	changed := make(chan error, 1)
+	require.NoError(t, postgres.InTenantID(ctxA, d.App, repotest.TenantA, func(tx *sqlx.Tx) error {
+		if _, err := lockLocation(ctxA, tx, repotest.TenantA, second.ID); err != nil {
+			return err
+		}
+		go func() {
+			moved := second
+			moved.Prefix = "elsewhere/"
+			_, err := s.UpdateLocation(ctxA, &moved)
+			changed <- err
+		}()
+		select {
+		case err := <-changed:
+			return fmt.Errorf("the update didn't wait for the location: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		c := storetest.NewCopy("c1", second.ID)
+		c.ID = "second"
+		r, err := cloudstorage.ToCopyRow(c)
+		if err != nil {
+			return err
+		}
+		r.TenantID = repotest.TenantA
+		_, err = tx.NamedExecContext(ctxA, `INSERT INTO storage_copies (tenant_id, `+cloudstorage.CopyColumns+`) VALUES (:tenant_id,
+			:id, :client_id, :location_id, :source_kind, :source_path, :credential_id, :prefix, :direction, :deletions,
+			:conflicts, :interval_s, :window_from, :window_to, :rate_kbps, :skip, :max_delete_pct, :paused,
+			:run_requested_at, :continue_requested_at, :created_at, :created_by, :updated_at, :updated_by)`, r)
+		return err
+	}))
+	select {
+	case err := <-changed:
+		require.ErrorIs(t, err, cloudstorage.ErrLocationInUse)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update didn't finish")
+	}
 }

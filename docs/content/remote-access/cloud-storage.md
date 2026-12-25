@@ -127,6 +127,14 @@ next step, then delete the file. If your organization doesn't allow service acco
 Give that account `roles/storage.objectUser` on the bucket, or `roles/storage.objectViewer` if it only downloads.
 Procy can't check this access for you: each copy and cloud drive shows what the device found.
 
+{{< hint type=warning >}}
+**The device's own access lends its Google identity to your administrators.** The organization's administrators can
+set up a copy or cloud drive on the device for any bucket that the device's account can reach, not only the ones you
+had in mind. Limit it with `allowed_buckets` in the device's
+[`[storage]` settings](/docs/devices/cloud-storage/#the-settings), and give the device's account roles only on the
+buckets it needs.
+{{< /hint >}}
+
 ### 4. Add the storage location
 
 **Settings → Cloud storage → Add location**. Enter:
@@ -143,6 +151,12 @@ which of these worked. **Check access** in the location's menu does it again.
 Changing the bucket or the folder of a location, and deleting it, is refused while copies or cloud drives use it. The
 message lists them.
 
+**A storage location is the boundary between sites.** Every device with a copy or cloud drive on a location can read
+and write everything under the location's folder, not only its own copy's folder: the tokens that Procy makes are
+limited to the location's bucket and folder. Devices that only download or have only read-only drives on it get
+read-only access. To keep sites or departments apart, give each its own location, with its own folder (or bucket), such
+as `site-1/` and `site-2/`.
+
 ## Copies
 
 Open the device, its **Cloud storage** tab, and click **Add copy**.
@@ -150,9 +164,9 @@ Open the device, its **Cloud storage** tab, and click **Add copy**.
 | Setting | Choices | Default |
 | --- | --- | --- |
 | **From** | a folder on the device (`D:\Exports`, `/srv/exports`, `\\nas01\exports`), or a saved shared drive and a folder in it | — |
-| **To** | a storage location, and a folder in it | `<device name>/<last part of the folder>/` |
+| **To** | a storage location, and a folder in it | `<device name>/<last part of the folder>/`, or a free one ([below](#one-folder-one-writer)) |
 | **Direction** | **Upload** (device → bucket), **Download** (bucket → device), **Both ways** | Upload |
-| **Deletions** (one way) | **Keep**: a file deleted at the source stays at the other side. **Mirror**: it is deleted there too | Keep |
+| **Deletions** (one way) | **Keep**: a file deleted at the source stays at the other side. **Mirror**: it is deleted there too, if this copy copied it | Keep |
 | **When both sides changed a file** (both ways) | **Keep both**, **Newer wins**, **Device wins**, **Bucket wins** | Keep both |
 | **Check every** | 1 minute to 24 hours | 5 minutes |
 | **Only during a daily window** | from and until, in the device's local time, such as 20:00 to 06:00 | always |
@@ -166,6 +180,17 @@ its last run (up to 20 paths). Its menu has **Run now**, **Pause** and **Resume*
 **Delete** stops the copy. It deletes nothing, in the bucket or on the device. The device keeps the copy's index for 7
 days, in case it comes back.
 
+### One folder, one writer
+
+In one storage location, two copies or cloud drives may not use the same folder, or one inside the other (`a/` and
+`a/b/`; the location's top holds every folder), when at least one of them writes to the bucket: an Upload or two-way
+copy, or a cloud drive that isn't read-only. They would overwrite and delete each other's files. This holds across all
+the devices of the organization. Download copies and read-only drives may share a folder.
+
+Adding or editing such a copy or drive is refused, with a message that lists the copies and drives in the way. Choose
+another folder. The default folder of a new copy avoids this by itself: if `web-01/Exports/` is taken, it becomes
+`web-01/Exports 2/`, then `web-01/Exports 3/`.
+
 ### Direction and deletions
 
 * **Upload**: the bucket gets what the device has. A file changed in the bucket is replaced by the device's version
@@ -174,6 +199,11 @@ days, in case it comes back.
 * **Download**: the device gets what the bucket has. The same, the other way.
 * **Both ways**: changes on either side go to the other one, deletions too. It is a true two-way sync, so it has no
   Deletions setting.
+
+**Mirror** deletes at the destination only files that this copy copied and that were later deleted at the source.
+Files it never copied, such as files that were in the bucket folder before, or that someone else put there, are never
+deleted. A two-way copy likewise never deletes a file it has no record of: a file found on one side only is copied to
+the other.
 
 ### Both ways: the rules
 
@@ -203,6 +233,8 @@ When both sides changed a file:
 With **Keep both**, the bucket's version is saved on both sides as `name (conflict, bucket, 2026-12-25 14.03).ext`. The
 time is the device's local time; `, 2`, `, 3` and so on are added when the name is taken.
 
+**Newer wins** compares the files' modified times, so a device whose clock is wrong picks the wrong winner.
+
 Only **Keep both** keeps both versions. With the others, the version that loses is gone, unless the bucket keeps
 deleted or old versions (see [step 2](#2-keep-deleted-files-for-a-while)), or the device has a backup.
 
@@ -213,12 +245,14 @@ A run stops before it changes anything, and the copy shows **Held**, when:
 | Reason | What Procy saw |
 | --- | --- |
 | The folder to copy from is missing | the folder isn't there, but files were copied before. A disk or shared drive may be disconnected |
-| The folder to copy from is empty | it is there and empty, but files were copied before |
-| The bucket folder is empty | the bucket has none of the files that were copied before, and the run would delete them on the device |
+| The folder to copy from is empty | it is there and empty, and the run would delete files at the other side |
+| The bucket folder is empty | it is empty, and the run would delete files on the device |
+| A new index | the copy's index is new or was rebuilt (see [large copies](#large-copies)), and the run would delete files |
 | Too many deletions | the run would delete more than the percentage that you set of the files in the copy |
 
-A run that deletes 10 files or fewer is never held for the percentage. A percentage of 0 or 100 turns that check off;
-the other three still hold.
+An empty source or bucket folder holds a run that would delete also when the index was just rebuilt. The first run
+after a new or rebuilt index never deletes anything without **Continue**. A run that deletes 10 files or fewer is
+never held for the percentage. A percentage of 0 or 100 turns that check off; the others still hold.
 
 Look at what happened. If the deletions are right, click **Continue**: the run goes on, this time. **Cancel and pause**
 pauses the copy and deletes nothing. For too many deletions, raising the percentage in **Edit** lets the
@@ -250,7 +284,8 @@ Copies are made for folders with many files and for first copies of terabytes.
   bucket that changed meanwhile is overwritten: Procy looks again in the next run.
 
 The index is in the device's data folder, `storage/copies/<copy id>`. If it is deleted, the next run compares both
-sides completely. Files that are already the same aren't copied again.
+sides completely. Files that are already the same aren't copied again, and that run deletes nothing without
+**Continue**.
 
 Memory use doesn't grow with the number of files. A 32-bit device can copy up to about 10 million files in one copy.
 
@@ -291,7 +326,7 @@ Open the device, its **Cloud storage** tab, and click **Add cloud drive**.
 | **Storage location** | a storage location, and a folder in it | — |
 | **Appears as** | Windows: a drive letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/archive`) | Windows: a free letter (below) |
 | **Read only** | yes or no | no |
-| **Local cache: at most** | how much of the device's disk the cache may use | 10 GiB |
+| **Local cache: at most** | how much of the device's disk the cache may use, in GiB (1,024 MiB) | 10 GiB |
 | **Leave free on disk** | the cache stays smaller than this | 1 GiB |
 | **Keep unused files for** | files nobody opened for this long are dropped from the cache | 7 days |
 | **Upload after** | seconds a file must be closed and unchanged before it is uploaded | 5 seconds |
@@ -380,7 +415,9 @@ When the device is offline, both show its last report, with its time.
 | Message or symptom | What to do |
 | --- | --- |
 | "Update the Procy client on NAME to 0.43.0 or newer to use cloud storage." | [Update the client](/docs/devices/client-pairing/#updating-clients). Older clients keep working; they just don't get cloud storage |
-| Refused: "Not allowed by this device's configuration" | the folder or bucket isn't in the device's `allowed_paths` or `allowed_buckets`, or it is a folder that copies may not write into. See [the device side](/docs/devices/cloud-storage/#what-the-device-refuses) |
+| Refused: "Not allowed by this device's configuration" | not in `allowed_paths` or `allowed_buckets`, a protected folder, or receiving files is off. See [the device side](/docs/devices/cloud-storage/#what-the-device-refuses) |
+| Saving says another copy or cloud drive uses the same folder | another copy or drive of the location uses the same folder, or one inside or around it, and one of them writes. See [one folder, one writer](#one-folder-one-writer) |
+| A shared drive copy stopped: wrong password | it waits until the saved password changes, the copy is edited, or **Run now** |
 | "NAME has cloud storage turned off in its configuration" | `[storage] enabled = false` in its `rport.conf`, or a mistake there |
 | Refused: unsupported | a cloud drive on a device that can't run one: not Linux or Windows, or no usable `procy` next to the client |
 | Refused by the server | the location or saved shared drive is gone, the vault is locked, or the key can't make a token. The message says which |
@@ -411,13 +448,19 @@ choose a longer **Check every** for large two-way copies.
 * **File contents go directly between your device and your Google Cloud Storage bucket; Procy servers never receive
   them.** They are encrypted with HTTPS on the way.
 * **The service account key** is kept encrypted in the organization's vault and never shown again. It never goes to a
-  device. The server uses it to make tokens that last an hour and that Google limits to this bucket and folder:
-  read-only for Download copies and read-only drives.
+  device. The server uses it to make tokens that last an hour and that Google limits to the location's bucket and
+  folder: read-only for Download copies and read-only drives.
+* **The storage location is the security boundary.** A device with any copy or cloud drive on a location can read
+  and write everything under the location's folder, not only its own copy's or drive's folder (read only, if all it
+  has there are Download copies and read-only drives). Use one location per site or folder to keep sites apart.
+* **The device's own access** lends the device's Google identity to the organization's administrators, for any
+  bucket that the device's account can reach. Limit it with `allowed_buckets` on the device.
 * **Secrets for one device.** Tokens and share passwords are sealed with a key that only the device has
   (`storage.key` in its data folder). Procy servers that pass them on can't open them. The device keeps them in memory
   only.
-* **The device decides too.** `[storage] enabled = false` in its `rport.conf` turns cloud storage off, and
-  `allowed_paths` and `allowed_buckets` limit what the website can set up. See
+* **The device decides too.** `[storage] enabled = false` in its `rport.conf` turns cloud storage off (it is off by
+  default when remote commands are off), and `allowed_paths` and `allowed_buckets` limit what the website can set up.
+  System folders and the client's own folders are always write-protected. See
   [the device side](/docs/devices/cloud-storage/).
 * **Who may.** Everybody who can see a device sees its copies and cloud drives. Only administrators add, change, run
   and delete them. Only administrators with the `vault` permission manage storage locations. See
@@ -465,3 +508,7 @@ procy storage continue COPY      # let a held copy go on
 
 Cloud storage is on by default. The server needs outbound HTTPS to Google for locations with a key. See
 [cloud storage](/docs/self-hosting/fine-tuning-the-server/#cloud-storage) in the server settings.
+
+If you turn cloud storage off on the server, or go back to a server older than 0.43, the devices of 0.43 that connect
+to it stop all their copies and cloud drives, also those that use the device's own access. Nothing is deleted: the
+copies' indexes and the drives' caches stay on the devices, for when it is on again.

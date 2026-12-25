@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
@@ -170,8 +171,68 @@ type Use struct {
 	ClientID string `json:"client_id" db:"client_id"`
 }
 
+// Placement is where an item of a location reads or writes: its folder in the location, and whether it writes there.
+type Placement struct {
+	Use
+	Prefix string `db:"prefix"`
+	Writes bool   `db:"writes"`
+}
+
+// PlacementOfCopy is where c reads or writes.
+func PlacementOfCopy(c *Copy) Placement {
+	return Placement{Use: Use{Kind: KindCopy, ID: c.ID, ClientID: c.ClientID}, Prefix: c.Prefix, Writes: c.Writes()}
+}
+
+// PlacementOfDrive is where d reads or writes.
+func PlacementOfDrive(d *Drive) Placement {
+	return Placement{Use: Use{Kind: KindDrive, ID: d.ID, ClientID: d.ClientID}, Prefix: d.Prefix, Writes: d.Writes()}
+}
+
+// PrefixesOverlap reports whether two folders of a location ("" or ending with "/") are the same or one holds the
+// other ("" holds every folder).
+func PrefixesOverlap(p, q string) bool {
+	return strings.HasPrefix(p, q) || strings.HasPrefix(q, p)
+}
+
+// Overlapping returns the others (p itself left out) whose folders overlap p's where at least one of the two writes:
+// two of them would delete or overwrite each other's files.
+func Overlapping(p Placement, others []Placement) []Use {
+	var out []Use
+	for _, o := range others {
+		if o.Kind == p.Kind && o.ID == p.ID {
+			continue
+		}
+		if (p.Writes || o.Writes) && PrefixesOverlap(p.Prefix, o.Prefix) {
+			out = append(out, o.Use)
+		}
+	}
+	return out
+}
+
+// CheckOverlap returns a *PrefixOverlapError when p overlaps others (Overlapping).
+func CheckOverlap(p Placement, others []Placement) error {
+	if used := Overlapping(p, others); len(used) > 0 {
+		return &PrefixOverlapError{UsedBy: used}
+	}
+	return nil
+}
+
+// PrefixOverlapError is ErrPrefixOverlap with the copies and drives in the way.
+type PrefixOverlapError struct {
+	UsedBy []Use
+}
+
+func (e *PrefixOverlapError) Error() string { return ErrPrefixOverlap.Error() }
+
+// Is makes errors.Is(err, ErrPrefixOverlap) true.
+func (e *PrefixOverlapError) Is(target error) bool { return target == ErrPrefixOverlap }
+
 // Errors of the stores.
 var (
+	// ErrPrefixOverlap: in one location, another copy or drive has the same folder, one inside it or one around it,
+	// and one of the two writes to the bucket (409 prefix_overlap). The stores return a *PrefixOverlapError.
+	ErrPrefixOverlap = errors.New("another copy or cloud drive uses the same folder of the storage location, " +
+		"a folder inside it or one around it")
 	// ErrLocationInUse: a location that copies or drives use can't be deleted (409 location_in_use).
 	ErrLocationInUse = errors.New("the storage location is in use")
 	// ErrMountTaken: another cloud drive of the device has the mount (409 mount_taken).
@@ -191,7 +252,8 @@ type Store interface {
 	ListLocations(ctx context.Context) ([]Location, error)
 	GetLocation(ctx context.Context, id string) (*Location, error)
 	InsertLocation(ctx context.Context, l *Location) error
-	// UpdateLocation stores l over the location of its ID; CreatedAt and CreatedBy stay.
+	// UpdateLocation stores l over the location of its ID; CreatedAt and CreatedBy stay. ErrLocationInUse when the
+	// bucket or prefix changes while a copy or drive uses the location (checked in the same transaction).
 	UpdateLocation(ctx context.Context, l *Location) (found bool, err error)
 	// DeleteLocation: ErrLocationInUse while a copy or drive uses it.
 	DeleteLocation(ctx context.Context, id string) (found bool, err error)
@@ -201,6 +263,9 @@ type Store interface {
 	// ListCopies lists the copies of clientID; all with "".
 	ListCopies(ctx context.Context, clientID string) ([]Copy, error)
 	GetCopy(ctx context.Context, clientID, id string) (*Copy, error)
+	// InsertCopy, UpdateCopy, InsertDrive and UpdateDrive: a *PrefixOverlapError (ErrPrefixOverlap) when the item
+	// overlaps another of its location (Overlapping), checked in the same transaction as the write, one item of a
+	// location at a time.
 	InsertCopy(ctx context.Context, c *Copy) error
 	UpdateCopy(ctx context.Context, c *Copy) (found bool, err error)
 	DeleteCopy(ctx context.Context, clientID, id string) (found bool, err error)

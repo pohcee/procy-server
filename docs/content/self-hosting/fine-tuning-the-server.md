@@ -163,8 +163,9 @@ The other settings, with their defaults:
 ```
 
 * **Turned off**, the `/storage` and `/clients/{id}/storage` API answers `404`, devices get nothing, and the website
-  hides cloud storage. Locations, copies and drives are kept. Devices stop their copies and cloud drives when they
-  next connect.
+  hides cloud storage. Locations, copies and drives are kept. Devices of 0.43 stop all their copies and cloud drives
+  when they connect to the restarted server, also those that use the device's own Google access. Nothing is deleted:
+  the devices keep the copies' indexes and the drives' caches, and start again when it is turned on.
 * **Outbound access.** For storage locations with a service account key, the server signs in at
   `oauth2.googleapis.com` and limits each token at `sts.googleapis.com`. **Check access** also reaches
   `storage.googleapis.com`. All on TCP 443; the server uses the `HTTPS_PROXY` environment variable if it is set.
@@ -174,7 +175,8 @@ The other settings, with their defaults:
 * **Postgres.** `rportd migrate` adds the cloud storage tables (migration 2600) and grants the device role the two
   functions through which device processes store what devices report. Until it is granted, device processes keep no
   status, and devices get their settings only from the API processes. Nodes of 0.42 beside 0.43 need nothing, and
-  0.42 works on the database of 0.43. See [Postgres](/docs/self-hosting/postgres/#upgrades).
+  0.42 works on the database of 0.43 (devices that connect to 0.42 stop their copies and cloud drives, as when cloud
+  storage is turned off). See [Postgres](/docs/self-hosting/postgres/#upgrades).
 * **A cluster.** Use the same `[cloud_storage]` settings on every node. Only API processes, which have the vault, make
   tokens; device processes pass them on sealed, and can't read them.
 

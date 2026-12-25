@@ -43,6 +43,14 @@ get:
         application/json:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `prefix_overlap`: the folder overlaps another copy or cloud drive of the location and one of the two writes
+        to the bucket (the answer lists them in `used_by`)
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/StoragePrefixOverlap.yaml
 post:
   tags:
     - Cloud Storage

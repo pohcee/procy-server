@@ -4,6 +4,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -50,6 +51,18 @@ func NewDrive(clientID, locationID, mount string) *cloudstorage.Drive {
 	return &cloudstorage.Drive{ClientID: clientID, LocationID: locationID, Prefix: "shared/", Mount: mount,
 		CacheMaxMB: 10240, CacheMinFreeMB: 1024, CacheAgeH: 168, SaveAfterS: 5, FreshS: 60, AllUsers: true,
 		CreatedAt: t0, CreatedBy: "root", UpdatedAt: t0, UpdatedBy: "root"}
+}
+
+// InFolder returns c with its folder in the location set to prefix: items of a location that write may not overlap.
+func InFolder(c *cloudstorage.Copy, prefix string) *cloudstorage.Copy {
+	c.Prefix = prefix
+	return c
+}
+
+// DriveInFolder returns d with its folder in the location set to prefix.
+func DriveInFolder(d *cloudstorage.Drive, prefix string) *cloudstorage.Drive {
+	d.Prefix = prefix
+	return d
 }
 
 func copyInfo(id string, up, down int64) json.RawMessage {
@@ -215,7 +228,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		require.NoError(t, err)
 		assert.False(t, found, "a copy stays on its device")
 
-		require.NoError(t, s.InsertCopy(a, NewCopy("c2", l.ID)))
+		require.NoError(t, s.InsertCopy(a, InFolder(NewCopy("c2", l.ID), "site-2/exports/")))
 		all, err := s.ListCopies(a, "")
 		require.NoError(t, err)
 		assert.Len(t, all, 2)
@@ -244,9 +257,9 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		d := NewDrive("c1", l.ID, "z:")
 		require.NoError(t, s.InsertDrive(a, d))
 		assert.Equal(t, "Z:", d.Mount, "letters in capitals")
-		assert.ErrorIs(t, s.InsertDrive(a, NewDrive("c1", l.ID, "Z:")), cloudstorage.ErrMountTaken)
-		require.NoError(t, s.InsertDrive(a, NewDrive("c2", l.ID, "Z:")), "another device")
-		other := NewDrive("c1", l.ID, "/mnt/archive")
+		assert.ErrorIs(t, s.InsertDrive(a, DriveInFolder(NewDrive("c1", l.ID, "Z:"), "other/")), cloudstorage.ErrMountTaken)
+		require.NoError(t, s.InsertDrive(a, DriveInFolder(NewDrive("c2", l.ID, "Z:"), "c2/")), "another device")
+		other := DriveInFolder(NewDrive("c1", l.ID, "/mnt/archive"), "archive/")
 		require.NoError(t, s.InsertDrive(a, other))
 		other.Mount = "Z:"
 		_, err := s.UpdateDrive(a, other)
@@ -358,7 +371,7 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 			c := NewCopy("c1", l.ID)
 			require.NoError(t, s.InsertCopy(ctx, c))
 			require.NoError(t, s.InsertDrive(ctx, NewDrive("c1", l.ID, "Z:")))
-			require.NoError(t, s.InsertCopy(ctx, NewCopy("c2", l.ID)))
+			require.NoError(t, s.InsertCopy(ctx, InFolder(NewCopy("c2", l.ID), "site-2/exports/")))
 			_, err := s.SaveReport(ctx, "c1", []cloudstorage.Status{{Kind: cloudstorage.KindCopy, ID: c.ID, Info: copyInfo(c.ID, 1, 1)}})
 			require.NoError(t, err)
 		}
@@ -381,5 +394,162 @@ func Contract(t *testing.T, newRepos func(t *testing.T) Repos) {
 		copies, err = s.ListCopies(b, "")
 		require.NoError(t, err)
 		assert.Len(t, copies, 2)
+	})
+}
+
+// Overlaps checks the refusal of copies and drives whose folders overlap in a location (cloudstorage.ErrPrefixOverlap),
+// and of a change of the bucket or folder of a location in use. The devices c1 to c3 exist as in Contract.
+func Overlaps(t *testing.T, newRepos func(t *testing.T) Repos) {
+	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
+	setup := func(t *testing.T) cloudstorage.Store {
+		t.Helper()
+		r := newRepos(t)
+		for _, ctx := range []context.Context{a, b} {
+			for _, id := range []string{"c1", "c2", "c3"} {
+				require.NoError(t, r.Clients.Save(ctx, repotest.StoreClient(id, nil)))
+			}
+		}
+		return r.Storage
+	}
+	overlap := func(t *testing.T, err error, used ...cloudstorage.Use) {
+		t.Helper()
+		require.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+		var oe *cloudstorage.PrefixOverlapError
+		require.ErrorAs(t, err, &oe)
+		assert.ElementsMatch(t, used, oe.UsedBy)
+	}
+	copyAt := func(clientID, locationID, prefix, direction string) *cloudstorage.Copy {
+		c := NewCopy(clientID, locationID)
+		c.Prefix, c.Direction = prefix, direction
+		if direction == storage.BothWays {
+			c.Deletions, c.Conflicts = "", storage.ConflictKeepBoth
+		}
+		return c
+	}
+	driveAt := func(clientID, locationID, prefix, mount string, readOnly bool) *cloudstorage.Drive {
+		d := NewDrive(clientID, locationID, mount)
+		d.Prefix, d.ReadOnly = prefix, readOnly
+		return d
+	}
+
+	t.Run("items", func(t *testing.T) {
+		s := setup(t)
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		up := copyAt("c1", l.ID, "site-1/", storage.Upload)
+		require.NoError(t, s.InsertCopy(a, up))
+		upUse := cloudstorage.Use{Kind: cloudstorage.KindCopy, ID: up.ID, ClientID: "c1"}
+
+		overlap(t, s.InsertCopy(a, copyAt("c2", l.ID, "site-1/", storage.Upload)), upUse)
+		overlap(t, s.InsertCopy(a, copyAt("c2", l.ID, "site-1/exports/", storage.Download)), upUse)
+		overlap(t, s.InsertCopy(a, copyAt("c1", l.ID, "", storage.Download)), upUse)
+		overlap(t, s.InsertDrive(a, driveAt("c3", l.ID, "site-1/a/", "Z:", true)), upUse)
+		require.NoError(t, s.InsertCopy(a, copyAt("c2", l.ID, "site-10/", storage.BothWays)), "a folder of a similar name")
+
+		// neither writes: they may share
+		down := copyAt("c2", l.ID, "shared/", storage.Download)
+		require.NoError(t, s.InsertCopy(a, down))
+		ro := driveAt("c3", l.ID, "shared/docs/", "Z:", true)
+		require.NoError(t, s.InsertDrive(a, ro))
+		roUse := cloudstorage.Use{Kind: cloudstorage.KindDrive, ID: ro.ID, ClientID: "c3"}
+		downUse := cloudstorage.Use{Kind: cloudstorage.KindCopy, ID: down.ID, ClientID: "c2"}
+		overlap(t, s.InsertDrive(a, driveAt("c1", l.ID, "shared/", "Y:", false)), downUse, roUse)
+
+		// updates: the item itself doesn't count; a change that makes it write is checked
+		ro.CacheMaxMB = 2048
+		_, err := s.UpdateDrive(a, ro)
+		require.NoError(t, err, "the same folder as before")
+		ro.ReadOnly = false
+		_, err = s.UpdateDrive(a, ro)
+		overlap(t, err, downUse)
+		down.Direction, down.Deletions = storage.Upload, storage.DeletionsKeep
+		_, err = s.UpdateCopy(a, down)
+		overlap(t, err, roUse)
+		down.Prefix = "site-1/x/"
+		_, err = s.UpdateCopy(a, down)
+		overlap(t, err, upUse)
+		down.Prefix = "elsewhere/"
+		found, err := s.UpdateCopy(a, down)
+		require.NoError(t, err)
+		assert.True(t, found)
+
+		// another location, or another organization, doesn't count
+		l2 := NewLocation("Other", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l2))
+		require.NoError(t, s.InsertCopy(a, copyAt("c2", l2.ID, "site-1/", storage.Upload)))
+		lb := NewLocation("Of b", "example-archive")
+		require.NoError(t, s.InsertLocation(b, lb))
+		require.NoError(t, s.InsertDrive(b, driveAt("c1", lb.ID, "", "Z:", false)))
+
+		// a whole-location drive that writes overlaps everything
+		l3 := NewLocation("Third", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l3))
+		whole := driveAt("c1", l3.ID, "", "X:", false)
+		require.NoError(t, s.InsertDrive(a, whole))
+		overlap(t, s.InsertCopy(a, copyAt("c2", l3.ID, "deep/down/", storage.Download)),
+			cloudstorage.Use{Kind: cloudstorage.KindDrive, ID: whole.ID, ClientID: "c1"})
+
+		// moving an item to another location checks that one
+		moved := *up
+		moved.LocationID = l3.ID
+		_, err = s.UpdateCopy(a, &moved)
+		overlap(t, err, cloudstorage.Use{Kind: cloudstorage.KindDrive, ID: whole.ID, ClientID: "c1"})
+	})
+
+	t.Run("at once", func(t *testing.T) {
+		s := setup(t)
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		const n = 8
+		errs := make(chan error, n)
+		for i := range n {
+			go func() {
+				client := []string{"c1", "c2", "c3"}[i%3]
+				if i%2 == 0 {
+					errs <- s.InsertCopy(a, copyAt(client, l.ID, "race/", storage.Upload))
+				} else {
+					errs <- s.InsertDrive(a, driveAt(client, l.ID, "race/sub/", fmt.Sprintf("/mnt/race-%d", i), false))
+				}
+			}()
+		}
+		ok := 0
+		for range n {
+			if err := <-errs; err == nil {
+				ok++
+			} else {
+				require.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+			}
+		}
+		assert.Equal(t, 1, ok, "one of the overlapping items made at once")
+	})
+
+	t.Run("location in use keeps its bucket and folder", func(t *testing.T) {
+		s := setup(t)
+		l := NewLocation("Archive", "example-archive")
+		require.NoError(t, s.InsertLocation(a, l))
+		l.Prefix = "moved/"
+		found, err := s.UpdateLocation(a, l)
+		require.NoError(t, err, "not in use")
+		assert.True(t, found)
+		c := NewCopy("c1", l.ID)
+		require.NoError(t, s.InsertCopy(a, c))
+
+		changed := *l
+		changed.Prefix = "procy/"
+		_, err = s.UpdateLocation(a, &changed)
+		require.ErrorIs(t, err, cloudstorage.ErrLocationInUse)
+		changed = *l
+		changed.Bucket = "example-other"
+		_, err = s.UpdateLocation(a, &changed)
+		require.ErrorIs(t, err, cloudstorage.ErrLocationInUse)
+		changed = *l
+		changed.Name, changed.Prefix = "Renamed", "/moved/"
+		found, err = s.UpdateLocation(a, &changed)
+		require.NoError(t, err, "a new name; the same folder once normalized")
+		assert.True(t, found)
+		got, err := s.GetLocation(a, l.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "moved/", got.Prefix)
+		assert.Equal(t, "Renamed", got.Name)
 	})
 }

@@ -108,11 +108,16 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`mount_taken`: another cloud drive of the device has this mount'
+      description: >-
+        `mount_taken`: another cloud drive of the device has this mount; or `prefix_overlap`: the folder overlaps
+        another copy or cloud drive of the location and one of the two writes to the bucket (the answer lists them in
+        `used_by`)
       content:
         application/json:
           schema:
-            $ref: ../components/schemas/ErrorPayload.yaml
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/StoragePrefixOverlap.yaml
 delete:
   tags:
     - Cloud Storage

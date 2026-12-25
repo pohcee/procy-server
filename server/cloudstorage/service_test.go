@@ -187,7 +187,7 @@ func TestPushBuildsAndSeals(t *testing.T) {
 	h := newHarness(t)
 	up := storetest.NewCopy("c1", h.loc.ID)
 	require.NoError(t, h.store.InsertCopy(ctxA, up))
-	share := storetest.NewCopy("c1", h.loc.ID)
+	share := storetest.InFolder(storetest.NewCopy("c1", h.loc.ID), "monthly/")
 	share.SourceKind, share.SourcePath, share.CredentialID, share.Direction = storage.SourceShare, "monthly", 7, storage.Download
 	require.NoError(t, h.store.InsertCopy(ctxA, share))
 	ro := storetest.NewDrive("c1", h.loc.ID, "Z:")
@@ -276,10 +276,10 @@ func TestPushLeavesOutWhatCantBeSent(t *testing.T) {
 	gone := storetest.NewCopy("c1", h.loc.ID)
 	gone.SourceKind, gone.SourcePath, gone.CredentialID = storage.SourceShare, "", 99
 	require.NoError(t, h.store.InsertCopy(ctxA, gone))
-	notSMB := storetest.NewCopy("c1", h.loc.ID)
+	notSMB := storetest.InFolder(storetest.NewCopy("c1", h.loc.ID), "not-smb/")
 	notSMB.SourceKind, notSMB.SourcePath, notSMB.CredentialID = storage.SourceShare, "", 8
 	require.NoError(t, h.store.InsertCopy(ctxA, notSMB))
-	ok := storetest.NewCopy("c1", h.loc.ID)
+	ok := storetest.InFolder(storetest.NewCopy("c1", h.loc.ID), "ok/")
 	require.NoError(t, h.store.InsertCopy(ctxA, ok))
 	h.vault.locked = true
 
@@ -539,7 +539,7 @@ func (c leaseCluster) Clustered() bool                                          
 func TestPushTooLarge(t *testing.T) {
 	h := newHarness(t)
 	for i := 0; i < 12; i++ {
-		c := storetest.NewCopy("c1", h.loc.ID)
+		c := storetest.InFolder(storetest.NewCopy("c1", h.loc.ID), fmt.Sprintf("copy-%d/", i))
 		c.Skip = make([]string, cloudstorage.MaxSkipPatterns)
 		for j := range c.Skip {
 			c.Skip[j] = fmt.Sprintf("%0250d", j)

@@ -15,13 +15,15 @@ working with every change listed here: where a feature needs a newer client, it 
 Devices can now copy a folder, or a shared drive on their network, to a bucket in your own Google Cloud Storage: one
 way, or both ways with deletions, on a schedule, within a daily window if you like. A large first copy is fine:
 unchanged files are never sent again, interrupted uploads continue where they stopped, and a run that would delete many
-files stops and asks first. A device can also have a **cloud drive**, a drive letter or folder whose contents are a
-bucket, with a local cache like gcsfuse, so programs on it save into the cloud without being changed. File contents go
-directly between your device and your Google Cloud Storage bucket; Procy servers never receive them. Set them up under
-**Settings → Cloud storage** and on the device's **Cloud storage** tab. The Tunnels page now shows mapped drives, cloud
-drives and copies on the map, and in a **Drives** list. It needs the device's Procy client 0.43.0 (and server 0.43.0
-if you host it yourself); `procy` 1.15.0 adds `procy storage`. Older clients keep working and don't get it. See
-[cloud storage](/docs/remote-access/cloud-storage/) and [the device side](/docs/devices/cloud-storage/).
+files, or everything because a folder is suddenly empty, stops and asks first. Copies only ever delete files they copied
+themselves, and two copies or drives that write may not share a folder of a bucket. A device can also have a **cloud
+drive**, a drive letter or folder whose contents are a bucket, with a local cache like gcsfuse, so programs on it save
+into the cloud without being changed. File contents go directly between your device and your Google Cloud Storage
+bucket; Procy servers never receive them. Set them up under **Settings → Cloud storage** and on the device's **Cloud
+storage** tab. The Tunnels page now shows mapped drives, cloud drives and copies on the map, and in a **Drives** list.
+It needs the device's Procy client 0.43.0 (and server 0.43.0 if you host it yourself); `procy` 1.15.0 adds `procy
+storage`. Older clients keep working and don't get it. See [cloud storage](/docs/remote-access/cloud-storage/) and [the
+device side](/docs/devices/cloud-storage/).
 
 ### Connections that survive a restart
 
