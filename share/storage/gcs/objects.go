@@ -657,10 +657,19 @@ func (c *Client) copied(ctx context.Context, src string, srcGen int64, dst strin
 // and returns the object. A retry that meets a 412 after an attempt whose answer was lost returns the object when it
 // has the mtime.
 func (c *Client) SetMTime(ctx context.Context, name string, metagen int64, mtime time.Time) (Object, error) {
+	return c.SetMTimeIf(ctx, name, 0, metagen, mtime)
+}
+
+// SetMTimeIf is SetMTime that also requires the object's generation to be gen (ifGenerationMatch) when gen > 0, so
+// that a time is never put on content someone else wrote meanwhile.
+func (c *Client) SetMTimeIf(ctx context.Context, name string, gen, metagen int64, mtime time.Time) (Object, error) {
 	if err := ValidName(name); err != nil {
 		return Object{}, err
 	}
 	q := url.Values{"fields": {objectFields}}
+	if gen > 0 {
+		q.Set("ifGenerationMatch", strconv.FormatInt(gen, 10))
+	}
 	if metagen > 0 {
 		q.Set("ifMetagenerationMatch", strconv.FormatInt(metagen, 10))
 	}
@@ -673,7 +682,8 @@ func (c *Client) SetMTime(ctx context.Context, name string, metagen int64, mtime
 		if attempt > 0 && errors.Is(err, ErrPrecondition) {
 			ob, serr := c.Stat(ctx, name)
 			switch {
-			case serr == nil && ob.Metadata[MTimeKey] == sec && ob.Metageneration == metagen+1:
+			case serr == nil && ob.Metadata[MTimeKey] == sec && ob.Metageneration == metagen+1 &&
+				(gen <= 0 || ob.Generation == gen):
 				out = ob
 				return nil
 			case serr != nil && !errors.Is(serr, ErrNotFound):

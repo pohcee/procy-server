@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -615,6 +616,32 @@ func TestSetMTime(t *testing.T) {
 	}
 	if _, err := c.SetMTime(ctx, "none", 0, mt); !errors.Is(err, gcs.ErrNotFound) {
 		t.Fatal(err)
+	}
+}
+
+func TestSetMTimeIf(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	ctx := context.Background()
+	ob := f.PutObject("f", []byte("x"), time.Time{})
+	mt := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := c.SetMTimeIf(ctx, "f", ob.Generation+1, 0, mt); !errors.Is(err, gcs.ErrPrecondition) {
+		t.Fatal("a newer generation must refuse:", err)
+	}
+	got, err := c.SetMTimeIf(ctx, "f", ob.Generation, ob.Metageneration, mt)
+	if err != nil || !got.MTime.Equal(mt) {
+		t.Fatal(got, err)
+	}
+	if q := f.LastQuery(gcstest.OpPatch); q.Get("ifGenerationMatch") != strconv.FormatInt(ob.Generation, 10) {
+		t.Fatal(q)
+	}
+	// Someone rewrites the object between Stat and the patch: our time must not land on their content.
+	again := f.PutObject("f", []byte("theirs"), time.Time{})
+	if _, err := c.SetMTimeIf(ctx, "f", ob.Generation, 0, mt.Add(time.Hour)); !errors.Is(err, gcs.ErrPrecondition) {
+		t.Fatal(err)
+	}
+	if o, _ := c.Stat(ctx, "f"); o.Generation != again.Generation || o.MTime.Equal(mt.Add(time.Hour)) {
+		t.Fatal(o)
 	}
 }
 

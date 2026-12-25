@@ -475,6 +475,8 @@ func (r *driveRunner) sendUpdates(p *helperProc) {
 	sendCfg := r.sentCfg == nil || !sameConfig(*r.sentCfg, cfg)
 	if sendCfg {
 		r.sentCfg = &cfg
+		// procy forgets its token when the location changes: always follow new settings with the token.
+		r.sentTok = ""
 	}
 	r.mu.Unlock()
 	if sendCfg {
