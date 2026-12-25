@@ -66,7 +66,8 @@ func (s *Store) ListLocations(ctx context.Context) ([]cloudstorage.Location, err
 	out := []cloudstorage.Location{}
 	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		out = out[:0]
-		return tx.SelectContext(ctx, &out, selectLocation+`WHERE tenant_id = $1 ORDER BY name COLLATE "C", id`, string(tid))
+		return tx.SelectContext(ctx, &out, selectLocation+`WHERE tenant_id = $1 AND id <> $2 ORDER BY name COLLATE "C", id`, string(tid),
+			cloudstorage.SharedID)
 	})
 	if err != nil {
 		return nil, wrap(err)
@@ -78,6 +79,9 @@ func (s *Store) ListLocations(ctx context.Context) ([]cloudstorage.Location, err
 }
 
 func getLocation(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, id string) (*cloudstorage.Location, error) {
+	if id == cloudstorage.SharedID {
+		return nil, nil
+	}
 	var l cloudstorage.Location
 	err := tx.GetContext(ctx, &l, selectLocation+"WHERE tenant_id = $1 AND id = $2", string(tid), id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -251,6 +255,11 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 	if !ok {
 		return cloudstorage.ErrNoDevice
 	}
+	if locationID == cloudstorage.SharedID {
+		if err := ensureShared(ctx, tx, tid); err != nil {
+			return err
+		}
+	}
 	l, err := lockLocation(ctx, tx, tid, locationID)
 	if err != nil {
 		return err
@@ -268,6 +277,15 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 		return err
 	}
 	return cloudstorage.CheckOverlap(p, others)
+}
+
+// ensureShared makes the location row of cloudstorage.SharedID of the tenant, if it has none.
+func ensureShared(ctx context.Context, tx *sqlx.Tx, tid tenant.ID) error {
+	now := time.Now().UTC()
+	_, err := tx.ExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+cloudstorage.LocationColumns+`)
+		VALUES ($1, $2, $3, $4, '', '', $5, '', '', $6, '', $6, '') ON CONFLICT (tenant_id, id) DO NOTHING`,
+		string(tid), cloudstorage.SharedID, "Shared storage", cloudstorage.KindGCS, storage.AccessKey, now)
+	return err
 }
 
 // ---- copies
