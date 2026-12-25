@@ -1,0 +1,24 @@
+type: object
+description: >-
+  What a storage location's key may do in its bucket and folder. For a `key` location the server, with the key's own
+  token, lists one object under the prefix, writes and deletes a 1-byte `<prefix>.procy-check-<random>` and reads
+  the bucket's soft delete policy. A `device` location answers only `{"device": true}`: each device checks its own
+  access (see its copies' and drives' status).
+properties:
+  read:
+    type: boolean
+  write:
+    type: boolean
+  delete:
+    type: boolean
+  soft_delete_days:
+    type: integer
+    nullable: true
+    description: '`null` when it couldn''t be read; 0 = soft delete off'
+    example: 7
+  error:
+    type: string
+    description: What failed; left out when all worked
+  device:
+    type: boolean
+    description: Only for a `device` location, then the only field

@@ -1,0 +1,101 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: List the copies of a client
+  description: |-
+    The copies of the device's folders and shared drives to storage locations, with their status. Whoever can see
+    the device.
+  operationId: ClientStorageCopiesList
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/StorageCopy.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Cloud Storage
+  summary: Create a copy
+  description: |-
+    Copies a folder of the device, or a saved shared drive it reaches, with a folder of a storage location. The
+    device copies the files directly to and from the bucket; Procy servers never receive them. Administrators only.
+    Written to the audit log (`client.storage.copy`).
+  operationId: ClientStorageCopyCreate
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/StorageCopyInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageCopy.yaml
+    '400':
+      description: '`invalid_storage`: invalid copy; the title starts with the field (`source_path: …`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

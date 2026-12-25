@@ -1,0 +1,107 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: List the cloud drives of a client
+  description: |-
+    The folders of storage locations that are drives on the device, with their status. Whoever can see the device.
+  operationId: ClientStorageDrivesList
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/StorageDrive.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Cloud Storage
+  summary: Create a cloud drive
+  description: |-
+    A folder of a storage location as a drive (or folder) on the device, through the procy program beside its
+    client. The device reads and writes the files directly in the bucket; Procy servers never receive them. Without
+    `mount`, a Windows device gets the first free letter from `Z:` down. Administrators only. Written to the audit
+    log (`client.storage.drive`).
+  operationId: ClientStorageDriveCreate
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/StorageDriveInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageDrive.yaml
+    '400':
+      description: '`invalid_storage`: invalid cloud drive, or no `mount` for a device that isn''t Windows; the title starts with the field'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`mount_taken`: another cloud drive of the device has this mount'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

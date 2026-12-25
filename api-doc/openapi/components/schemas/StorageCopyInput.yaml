@@ -1,0 +1,102 @@
+type: object
+description: >-
+  A copy of a device folder, or of a saved shared drive the device reaches, with a folder of a storage location, as it
+  is created or replaced. A PUT replaces all settings (left out = the default again) and keeps `run_requested_at`
+  and `continue_requested_at`.
+required:
+  - location_id
+properties:
+  location_id:
+    type: string
+    description: A storage location of the organization
+  source_kind:
+    type: string
+    enum:
+      - folder
+      - share
+    default: folder
+    description: '`folder`: a path on the device; `share`: a saved shared drive (`credential_id`)'
+  source_path:
+    type: string
+    description: >-
+      folder (required): an absolute path (`/srv/data`, `D:\Exports`, `\\host\share\dir`); share: the folder in the
+      share, `""` its root
+    example: D:\Exports
+  credential_id:
+    type: integer
+    format: int64
+    description: >-
+      share only: an `smb` credential of this device whose settings name a `share`, visible to the user
+  prefix:
+    type: string
+    description: >-
+      The folder in the location (inside the location's prefix), normalised like a location's prefix; `""` is the
+      location's top. Left out: `<device name>/<last part of the source>/` (the share's name for a share's root).
+    example: web-01/Exports/
+  direction:
+    type: string
+    enum:
+      - upload
+      - download
+      - both
+    default: upload
+    description: '`upload`: device → bucket; `download`: bucket → device; `both`: two-way'
+  deletions:
+    type: string
+    enum:
+      - keep
+      - mirror
+      - ''
+    default: keep
+    description: One-way copies only; `""` for `both`
+  conflicts:
+    type: string
+    enum:
+      - keep_both
+      - newer
+      - device
+      - bucket
+      - ''
+    description: '`both` only (default `keep_both`); `""` otherwise'
+  interval_s:
+    type: integer
+    minimum: 60
+    maximum: 86400
+    default: 300
+  window_from:
+    type: string
+    description: '`HH:MM` device local time; with `window_to` or neither (always), not equal to it'
+    example: '20:00'
+  window_to:
+    type: string
+    description: '`HH:MM` device local time'
+    example: '06:00'
+  rate_kbps:
+    type: integer
+    minimum: 0
+    maximum: 10000000
+    default: 0
+    description: 0 is no limit
+  skip:
+    type: array
+    maxItems: 100
+    description: >-
+      Glob patterns (Go `path.Match`), each at most 256 bytes; `[]` for none. Left out: the five of the example.
+    items:
+      type: string
+      maxLength: 256
+    example:
+      - ~$*
+      - '*.tmp'
+      - Thumbs.db
+      - desktop.ini
+      - .DS_Store
+  max_delete_pct:
+    type: integer
+    minimum: 0
+    maximum: 100
+    default: 25
+    description: A run that would delete more than this % of files is held until it is continued
+  paused:
+    type: boolean
+    default: false

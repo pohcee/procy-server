@@ -1,0 +1,93 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: List the storage locations
+  description: |-
+    Every storage location of the organization, with the copies and cloud drives that use each. Never a key.
+    Administrators only.
+  operationId: StorageLocationsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/StorageLocation.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Cloud Storage
+  summary: Create a storage location
+  description: |-
+    A folder of a Google Cloud Storage bucket that copies and cloud drives use. A `key` location's service account
+    key is kept encrypted in the vault, which must be unlocked. Administrators with the `vault` permission. Written
+    to the audit log (`storage.location`), without the key.
+  operationId: StorageLocationCreate
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/StorageLocationInput.yaml
+    required: true
+  responses:
+    '201':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageLocation.yaml
+    '400':
+      description: '`invalid_storage`: invalid location; the title starts with the field (`bucket: …`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no `vault` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The vault is locked or not set up, and the request needs it
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

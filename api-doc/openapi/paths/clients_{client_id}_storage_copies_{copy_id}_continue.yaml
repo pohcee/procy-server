@@ -1,0 +1,50 @@
+post:
+  tags:
+    - Cloud Storage
+  summary: Let a held copy go on
+  description: |-
+    Sets `continue_requested_at`: a run held (e.g. because it would delete more than `max_delete_pct` of the files,
+    or its source is missing or empty) goes on. No body. Answers the copy, and sends the device its settings at
+    once. Administrators only. Written to the audit log (`client.storage.copy`, `continue`).
+  operationId: ClientStorageCopyContinue
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: copy_id
+      in: path
+      description: copy ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageCopy.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or copy
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

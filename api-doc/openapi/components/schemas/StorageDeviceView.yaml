@@ -1,0 +1,49 @@
+type: object
+description: A device as cloud storage sees it
+properties:
+  client_id:
+    type: string
+  name:
+    type: string
+    example: web-01
+  connected:
+    type: boolean
+  client_version:
+    type: string
+    description: The version of its Procy client
+  supported:
+    type: boolean
+    description: Its client said at its last connect that it takes cloud storage
+  reason:
+    type: string
+    enum:
+      - client_too_old
+      - never_connected
+    description: >-
+      Why not supported (`client_too_old`: an older client, or its `[storage] enabled = false`); left out when
+      supported
+  features:
+    type: array
+    description: >-
+      What it last said it can do (`[]` until then); `drive` only with a usable procy program beside the client
+    items:
+      type: string
+      enum:
+        - copy
+        - drive
+  procy:
+    type: string
+    description: The version of the procy program beside its client; `""` none found, or not said yet
+  seen_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When it last reported; `null` never
+  pushed_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When it last answered its settings; `null` never
+  push_error:
+    type: string
+    description: What the server couldn't send it then; left out when empty

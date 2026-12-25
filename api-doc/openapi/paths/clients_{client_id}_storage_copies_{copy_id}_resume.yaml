@@ -1,0 +1,49 @@
+post:
+  tags:
+    - Cloud Storage
+  summary: Resume a copy
+  description: |-
+    Clears `paused`. No body. Answers the copy, and sends the device its settings at once. Administrators only.
+    Written to the audit log (`client.storage.copy`, `resume`).
+  operationId: ClientStorageCopyResume
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: copy_id
+      in: path
+      description: copy ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageCopy.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or copy
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

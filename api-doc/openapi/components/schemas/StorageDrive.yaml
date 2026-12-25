@@ -1,0 +1,54 @@
+type: object
+description: >-
+  A cloud drive: a folder of a storage location as a drive on a device. The device reads and writes the files
+  directly in the bucket; Procy servers never receive them.
+properties:
+  id:
+    type: string
+  client_id:
+    type: string
+  location_id:
+    type: string
+  prefix:
+    type: string
+    example: shared/
+  mount:
+    type: string
+    example: 'Z:'
+  read_only:
+    type: boolean
+  cache_max_mb:
+    type: integer
+    example: 10240
+  cache_min_free_mb:
+    type: integer
+    example: 1024
+  cache_age_h:
+    type: integer
+    example: 168
+  save_after_s:
+    type: integer
+    example: 5
+  fresh_s:
+    type: integer
+    example: 60
+  all_users:
+    type: boolean
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  client_name:
+    type: string
+    example: web-01
+  location_name:
+    type: string
+    example: Archive
+  status:
+    $ref: ./StorageItemStatus.yaml
