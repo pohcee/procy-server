@@ -149,6 +149,13 @@ type env struct {
 	audit    *fakeAudit
 	usage    *fakeUsage
 	full     *fullCalls
+	// sharedOn: shared storage of the organization is on in Procy storage (true unless set); sharedOnErr fails the
+	// check
+	sharedMu    sync.Mutex
+	sharedOn    map[tenant.ID]bool
+	sharedCalls int
+	sharedHook  func(calls int) // called with each check's number, before it answers
+	sharedOnErr error
 
 	mu  sync.Mutex
 	now time.Time
@@ -190,12 +197,13 @@ func newEnv(t *testing.T, mod ...func(o *procystorage.Options)) *env {
 	e := &env{store: newSQLiteStore(t), bucket: gcstest.New(t), logs: gcstest.New(t), features: &fakeFeatures{off: map[tenant.ID]bool{},
 		limit: map[tenant.ID]int64{}}, mailer: &fakeMailer{}, audit: &fakeAudit{},
 		usage: &fakeUsage{keys: map[string]bool{}, values: map[tenant.ID]map[metering.Metric]int64{}}, full: &fullCalls{},
-		now: time.Now().UTC().Truncate(time.Second)}
+		sharedOn: map[tenant.ID]bool{}, now: time.Now().UTC().Truncate(time.Second)}
 	e.logs.Bucket = "example-procy-logs"
-	cfg := procystorage.Config{Bucket: e.bucket.Bucket, Prefix: "orgs/", DefaultLimit: testLimit, LogsBucket: e.logs.Bucket}
+	cfg := procystorage.Config{Bucket: e.bucket.Bucket, Prefix: "orgs/", DefaultLimit: testLimit, LogsBucket: e.logs.Bucket,
+		AgentKey: procystorage.AgentKey("test-secret")}
 	o := procystorage.Options{Config: cfg, Store: e.store, Source: staticSource{cfg}, Bucket: procystorage.GCSBucket{C: e.bucket.Client(t)},
 		Logs: procystorage.GCSLogs{C: e.logs.Client(t)}, Features: e.features, Mailer: e.mailer, Audit: e.audit, Usage: e.usage,
-		Now: e.clock}
+		SharedOn: e.isSharedOn, Now: e.clock}
 	for _, m := range mod {
 		m(&o)
 	}
@@ -204,6 +212,29 @@ func newEnv(t *testing.T, mod ...func(o *procystorage.Options)) *env {
 	svc.OnFull(e.full.add)
 	e.svc = svc
 	return e
+}
+
+func (e *env) isSharedOn(_ context.Context, tid tenant.ID) (bool, error) {
+	e.sharedMu.Lock()
+	e.sharedCalls++
+	n, hook := e.sharedCalls, e.sharedHook
+	e.sharedMu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+	e.sharedMu.Lock()
+	defer e.sharedMu.Unlock()
+	on, ok := e.sharedOn[tid]
+	if !ok {
+		on = true // by default the organizations use Procy storage
+	}
+	return on, e.sharedOnErr
+}
+
+func (e *env) setSharedOn(tid tenant.ID, on bool) {
+	e.sharedMu.Lock()
+	e.sharedOn[tid] = on
+	e.sharedMu.Unlock()
 }
 
 func (e *env) put(name string, size int) {
@@ -402,6 +433,7 @@ func TestDeletionAfter30Days(t *testing.T) {
 	e.put("orgs/t10/a", 10)
 	e.put("orgs/t2/a", 10)
 	start := e.clock()
+	e.setSharedOn("t1", false)
 
 	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
 	st, err := e.svc.Status(ctx, "t1")
@@ -442,8 +474,12 @@ func logRow(at time.Time, method, uri string, scBytes int, bucket, object string
 }
 
 func logRowBy(agent string, at time.Time, method, uri string, scBytes int, bucket, object string) string {
-	return fmt.Sprintf(`"%d","192.0.2.1","1","","%s","%s","200","0","%d","1000","storage.googleapis.com","","%s","id","op","%s","%s"`,
-		at.UnixMicro(), method, uri, scBytes, agent, bucket, object)
+	return logRowStatus(agent, 200, at, method, uri, scBytes, bucket, object)
+}
+
+func logRowStatus(agent string, status int, at time.Time, method, uri string, scBytes int, bucket, object string) string {
+	return fmt.Sprintf(`"%d","192.0.2.1","1","","%s","%s","%d","0","%d","1000","storage.googleapis.com","","%s","id","op","%s","%s"`,
+		at.UnixMicro(), method, uri, status, scBytes, agent, bucket, object)
 }
 
 func TestUsageLogIngestOnce(t *testing.T) {
@@ -460,7 +496,7 @@ func TestUsageLogIngestOnce(t *testing.T) {
 		logRow(h.Add(5*time.Minute), "GET", "/storage/v1/b/"+b+"/o/shared%2Fa", 999, b, "shared/a"),
 		logRow(h.Add(6*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2F", 999, b, ""),
 		// the server measuring t1's folder: not t1's use
-		logRowBy(procystorage.UserAgent+" (gzip)", h.Add(7*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2Ft1%2F", 5000, b, ""),
+		logRowBy(e.svc.Config().UserAgent()+" (gzip)", h.Add(7*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2Ft1%2F", 5000, b, ""),
 		// an object name written escaped
 		logRow(h.Add(8*time.Minute), "GET", "/storage/v1/b/"+b+"/o/orgs%2Ft3%2Fa?alt=media", 30, b, "orgs%2Ft3%2Fa"),
 		// older than metering takes: left out, the rest of t4's use is counted
@@ -544,7 +580,9 @@ func TestOrgDeletionSchedules(t *testing.T) {
 	e.audit.mu.Unlock()
 
 	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
-	e.svc.FeatureChanged(ctx, "t1", true)
+	e.setSharedOn("t1", true)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", true))
+	require.NoError(t, e.svc.Measure(ctx))
 	assert.NotNil(t, e.state(t, "t1").DeleteAfter, "nothing cancels it")
 
 	// its folder is not measured, limited or metered any more
@@ -556,9 +594,9 @@ func TestOrgDeletionSchedules(t *testing.T) {
 	assert.Empty(t, e.bucket.Names())
 	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDelete}, e.audit.actions("t1"))
 
-	// an organization that never kept anything has nothing to delete
+	// an organization that never kept anything is scheduled all the same: a token handed out before may still write
 	require.NoError(t, e.svc.OrganizationDeleted(ctx, "t3"))
-	assert.Nil(t, e.state(t, "t3").DeleteAfter)
+	assert.NotNil(t, e.state(t, "t3").DeleteAfter)
 	assert.Error(t, e.svc.OrganizationDeleted(ctx, "a/b"))
 }
 
@@ -578,9 +616,11 @@ func TestTurnOffSchedules(t *testing.T) {
 	assert.Nil(t, e.state(t, "t1").DeleteAfter)
 	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDeleteCancel}, e.audit.actions("t1"))
 
-	// the operator turns Procy storage off: scheduled (the features service mails); on again: canceled
+	// the operator turns Procy storage off while shared storage is in it: scheduled (the features service mails); on
+	// again: canceled
+	e.setSharedOn("t1", true)
 	e.features.off["t1"] = true
-	e.svc.FeatureChanged(ctx, "t1", false)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", false))
 	st := e.state(t, "t1")
 	require.NotNil(t, st.DeleteAfter)
 	assert.Equal(t, procystorage.ReasonFeatureOff, st.DeleteReason)
@@ -589,15 +629,16 @@ func TestTurnOffSchedules(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, enabled)
 	e.features.off["t1"] = false
-	e.svc.FeatureChanged(ctx, "t1", true)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", true))
 	assert.Nil(t, e.state(t, "t1").DeleteAfter)
 
 	// turned off by the administrators: the operator turning the feature on doesn't keep the files
+	e.setSharedOn("t1", false)
 	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
-	e.svc.FeatureChanged(ctx, "t1", true)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", true))
 	assert.NotNil(t, e.state(t, "t1").DeleteAfter)
 	// the operator turning it off as well keeps the first reason: using it again cancels
-	e.svc.FeatureChanged(ctx, "t1", false)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", false))
 	assert.Equal(t, procystorage.ReasonTurnedOff, e.state(t, "t1").DeleteReason)
 	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
 	assert.Nil(t, e.state(t, "t1").DeleteAfter)
@@ -610,7 +651,7 @@ func TestLimitRaisedClearsFull(t *testing.T) {
 	require.NoError(t, e.svc.Measure(ctx))
 	assert.True(t, e.state(t, "t1").Full)
 	e.features.limit["t1"] = 10_000
-	e.svc.FeatureChanged(ctx, "t1", true)
+	require.NoError(t, e.svc.FeatureChanged(ctx, "t1", true))
 	assert.False(t, e.state(t, "t1").Full, "the operator raised the limit")
 	assert.Equal(t, []string{"t1:true", "t1:false"}, e.full.list())
 }
@@ -621,4 +662,174 @@ func TestFormatBytes(t *testing.T) {
 	assert.Equal(t, "1.0 kB", procystorage.FormatBytes(1000))
 	assert.Equal(t, "8.0 GB", procystorage.FormatBytes(8e9))
 	assert.Equal(t, "1.5 TB", procystorage.FormatBytes(1.5e12))
+}
+
+// I1: a deletion still due is checked again just before the folder goes: an organization that uses Procy storage
+// (the operator's switch on, shared storage on in it) keeps its files, whatever made the cancel get lost.
+func TestDeleteDueKeepsFolderInUse(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10)
+	e.put("orgs/t2/a", 10)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonFeatureOff))
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t2", procystorage.ReasonTurnedOff))
+	e.setSharedOn("t1", true) // the operator turned it on again, and the cancel failed
+	e.setSharedOn("t2", true) // the administrators chose Procy storage again, and the cancel failed
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.ElementsMatch(t, []string{"orgs/t1/a", "orgs/t2/a"}, e.bucket.Names(), "in use: kept")
+	assert.Nil(t, e.state(t, "t1").DeleteAfter, "the schedule is cleared")
+	assert.Nil(t, e.state(t, "t2").DeleteAfter)
+	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDeleteCancel}, e.audit.actions("t1"))
+
+	// the operator's switch off: not in use, whatever the settings say
+	e.features.off["t1"] = true
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonFeatureOff))
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Equal(t, []string{"orgs/t2/a"}, e.bucket.Names())
+
+	// a deleted organization's folder goes all the same
+	require.NoError(t, e.svc.OrganizationDeleted(ctx, "t2"))
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Empty(t, e.bucket.Names())
+}
+
+// I1: when whether the organization uses Procy storage can't be told, nothing is deleted.
+func TestDeleteDueKeepsFolderWhenUseUnknown(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	e.sharedOnErr = fmt.Errorf("database down")
+	e.advance(31 * 24 * time.Hour)
+	assert.Error(t, e.svc.DeleteDue(ctx))
+	assert.Equal(t, []string{"orgs/t1/a"}, e.bucket.Names())
+	assert.NotNil(t, e.state(t, "t1").DeleteAfter, "tried again at the next run")
+}
+
+// I2: the operator turning Procy storage on again cancels a deletion only when the organization uses it: one its
+// administrators asked for (turning shared storage off) stays, in either order.
+func TestFeatureOnKeepsDeletionStillNeeded(t *testing.T) {
+	ctx := context.Background()
+	for _, order := range []string{"feature first", "settings first"} {
+		t.Run(order, func(t *testing.T) {
+			e := newEnv(t)
+			e.put("orgs/t1/a", 10)
+			e.setSharedOn("t1", true)
+			featureOff := func() {
+				e.features.off["t1"] = true
+				require.NoError(t, e.svc.FeatureChanged(ctx, "t1", false))
+			}
+			settingsOff := func() {
+				e.setSharedOn("t1", false)
+				require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+			}
+			if order == "feature first" {
+				featureOff()
+				settingsOff()
+			} else {
+				settingsOff()
+				featureOff()
+			}
+			e.features.off["t1"] = false
+			require.NoError(t, e.svc.FeatureChanged(ctx, "t1", true))
+			require.NotNil(t, e.state(t, "t1").DeleteAfter, "shared storage is still off: the files still go")
+			e.advance(31 * 24 * time.Hour)
+			require.NoError(t, e.svc.DeleteDue(ctx))
+			assert.Empty(t, e.bucket.Names())
+		})
+	}
+}
+
+// M3: a deletion canceled while the folder is being deleted stops, and the state isn't cleared.
+func TestDeleteDueStopsWhenCanceledMidway(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	for i := range 10 {
+		e.put(fmt.Sprintf("orgs/t1/f%02d", i), 10)
+	}
+	e.setSharedOn("t1", false)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	defer procystorage.SetDeleteCheckEvery(3)()
+	e.sharedHook = func(n int) {
+		if n == 2 { // the first check during the deletion: the administrators chose Procy storage again
+			e.setSharedOn("t1", true)
+		}
+	}
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	left := len(e.bucket.Names())
+	assert.Positive(t, left, "stopped")
+	assert.Less(t, left, 10)
+	st := e.state(t, "t1")
+	assert.Nil(t, st.DeleteAfter, "canceled")
+	assert.Nil(t, st.DeletedAt, "not recorded as deleted")
+	assert.NotContains(t, e.audit.actions("t1"), procystorage.ActionDelete)
+}
+
+// M4: an empty folder is scheduled too (a token handed out before may write afterwards); deleting it records it.
+func TestEmptyFolderScheduled(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.setSharedOn("t1", false)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	require.NotNil(t, e.state(t, "t1").DeleteAfter)
+	e.put("orgs/t1/late", 10) // written afterwards with an older token
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Empty(t, e.bucket.Names())
+	require.NotNil(t, e.state(t, "t1").DeletedAt)
+}
+
+// M8 backstop: the hourly measuring schedules the deletion of a folder that nobody uses and that nothing scheduled
+// (a failed schedule), and clears one of a folder in use.
+func TestMeasureReconcilesSchedules(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10) // shared storage left Procy storage; the schedule failed
+	e.put("orgs/t2/a", 10) // in use
+	e.put("orgs/t3/a", 10) // the operator's switch is off
+	e.setSharedOn("t1", false)
+	e.setSharedOn("t3", true)
+	e.features.off["t3"] = true
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t2", procystorage.ReasonTurnedOff)) // a stale schedule
+	require.NoError(t, e.svc.Measure(ctx))
+	st := e.state(t, "t1")
+	require.NotNil(t, st.DeleteAfter)
+	assert.Equal(t, procystorage.ReasonTurnedOff, st.DeleteReason)
+	assert.Nil(t, e.state(t, "t2").DeleteAfter)
+	st = e.state(t, "t3")
+	require.NotNil(t, st.DeleteAfter)
+	assert.Equal(t, procystorage.ReasonFeatureOff, st.DeleteReason)
+}
+
+// M1: only the server's own requests, with its secret key in the user agent, are left out of the usage; anyone can
+// write the name of the server's agent. M2: refused requests count for nobody (anyone may ask for another's
+// objects); partial and not-modified answers count.
+func TestUsageLogCountsOwnAndRefused(t *testing.T) {
+	cfg := procystorage.Config{Bucket: "example-procy", Prefix: "orgs/", AgentKey: procystorage.AgentKey("secret")}
+	b := cfg.Bucket
+	h := time.Now().UTC().Truncate(time.Hour)
+	uri := "/storage/v1/b/" + b + "/o/orgs%2Ft1%2Fa?alt=media"
+	log := usageLog(
+		logRowBy("procy-server-storage/1 (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
+		logRowBy("x "+cfg.UserAgent()+"-not (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
+		logRowBy(cfg.UserAgent()+" (gzip)", h, "GET", uri, 5000, b, "orgs/t1/a"),
+		logRowBy(procystorage.AgentKey("other")+" (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
+		logRowStatus("procy/1.16.0", 403, h, "GET", uri, 300, b, "orgs/t1/a"),
+		logRowStatus("procy/1.16.0", 404, h, "GET", uri, 300, b, "orgs/t1/a"),
+		logRowStatus("procy/1.16.0", 500, h, "GET", uri, 300, b, "orgs/t1/a"),
+		logRowStatus("procy/1.16.0", 206, h, "GET", uri, 10, b, "orgs/t1/a"),
+		logRowStatus("procy/1.16.0", 304, h, "GET", uri, 0, b, "orgs/t1/a"),
+	)
+	got, err := procystorage.ParseUsageLog(bytes.NewReader(log), cfg)
+	require.NoError(t, err)
+	require.Len(t, got["t1"], 1)
+	assert.Equal(t, int64(5), got["t1"][0].Requests, "spoofed agents count; the server's and refused ones don't")
+	assert.Equal(t, int64(310), got["t1"][0].Bytes)
+	assert.NotEqual(t, procystorage.AgentKey("secret"), procystorage.AgentKey("other"))
+	assert.Equal(t, procystorage.AgentKey("secret"), procystorage.AgentKey("secret"), "the same on every node")
+	assert.NotContains(t, cfg.UserAgent(), "secret")
 }

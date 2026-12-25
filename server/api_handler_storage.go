@@ -88,7 +88,7 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	sharedGoogle := o.SharedGoogle
 	if sharedGoogle == nil {
 		// the server's own requests to the Procy bucket are left out of what the organization is billed for
-		sharedGoogle = sharedstorage.GCS{UserAgent: procystorage.UserAgent}
+		sharedGoogle = sharedstorage.GCS{UserAgent: procystorage.Config{AgentKey: procystorage.AgentKey(al.config.API.JWTSecret)}.UserAgent()}
 	}
 	if repos.SharedStorage != nil {
 		var err error

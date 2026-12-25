@@ -3,6 +3,7 @@ package featurestest
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"testing"
@@ -173,8 +174,13 @@ func SetAndList(t *testing.T, newStore NewStore) {
 		assert.False(t, on, "no switch: off")
 	}
 	var changes []string
-	s.OnChange(func(tid tenant.ID, k features.Key, enabled bool) {
-		changes = append(changes, string(tid)+"/"+string(k)+"/"+map[bool]string{true: "on", false: "off"}[enabled])
+	s.OnChange(func(_ context.Context, c features.Change) error {
+		what := map[bool]string{true: "on", false: "off"}[c.Enabled]
+		if !c.Switched {
+			what = "limit"
+		}
+		changes = append(changes, string(c.Org)+"/"+string(c.Key)+"/"+what)
+		return nil
 	})
 	limit := int64(50 << 30)
 	require.NoError(t, s.Set(ctx, Acme, features.ProcyStorage, true, &limit, "op@example.com"))
@@ -210,6 +216,8 @@ func SetAndList(t *testing.T, newStore NewStore) {
 	assert.ErrorIs(t, s.Set(ctx, Acme, features.DesktopRecordings, true, &limit, "op"), features.ErrInvalid)
 	neg := int64(-5)
 	assert.ErrorIs(t, s.Set(ctx, Acme, features.ProcyStorage, true, &neg, "op"), features.ErrInvalid)
+	zero := int64(0)
+	assert.ErrorIs(t, s.Set(ctx, Acme, features.ProcyStorage, true, &zero, "op"), features.ErrInvalid, "no limit of 0 bytes")
 	assert.ErrorIs(t, s.Set(ctx, Acme, "nope", true, nil, "op"), features.ErrUnknown)
 	assert.ErrorIs(t, s.Set(ctx, "_system", features.ProcyStorage, true, nil, "op"), features.ErrInvalid)
 
@@ -217,7 +225,8 @@ func SetAndList(t *testing.T, newStore NewStore) {
 	on, err = s.Enabled(ctx, Acme, features.ProcyStorage)
 	require.NoError(t, err)
 	assert.False(t, on)
-	assert.Equal(t, []string{"acme/procy_storage/on", "acme/procy_storage/off"}, changes, "subscribers hear of on and off only")
+	assert.Equal(t, []string{"acme/procy_storage/on", "acme/procy_storage/limit", "acme/procy_storage/off"}, changes,
+		"subscribers hear of on and off, and of a change of the limit")
 
 	// turned on and off: the administrators are emailed, in their language; the off email says when files go
 	var subjects []string
@@ -368,28 +377,41 @@ func RequestEmailsOperators(t *testing.T, newStore NewStore) {
 	}
 }
 
-// OffNotifiesSubscribers: the subscribers hear when an operator turns a feature off (or on), not of a change of the
-// limit alone, and the administrators are told when Procy storage's files go.
+// OffNotifiesSubscribers: the subscribers hear, in the operator's request, when an operator turns a feature off (or
+// on) or changes its limit, and the administrators are told when Procy storage's files go. A subscriber's failure is
+// the operator's error, after the change was saved.
 func OffNotifiesSubscribers(t *testing.T, newStore NewStore) {
 	s, f := Service(newStore(t), true, true)
-	type change struct {
-		tid tenant.ID
-		k   features.Key
-		on  bool
-	}
-	var got []change
-	s.OnChange(func(tid tenant.ID, k features.Key, enabled bool) { got = append(got, change{tid, k, enabled}) })
+	var got []features.Change
+	var fail error
+	s.OnChange(func(_ context.Context, c features.Change) error {
+		got = append(got, c)
+		return fail
+	})
 	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, false, nil, "op"))
 	assert.Empty(t, got, "off and off: no change")
 	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, true, nil, "op"))
 	limit := int64(1 << 30)
 	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, true, &limit, "op"))
+	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, true, &limit, "op"))
 	f.reset()
 	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, false, nil, "op"))
-	assert.Equal(t, []change{{Beta, features.ProcyStorage, true}, {Beta, features.ProcyStorage, false}}, got)
+	assert.Equal(t, []features.Change{
+		{Org: Beta, Key: features.ProcyStorage, Enabled: true, Switched: true},
+		{Org: Beta, Key: features.ProcyStorage, Enabled: true, LimitChanged: true},
+		{Org: Beta, Key: features.ProcyStorage, Enabled: false, Switched: true},
+	}, got, "the same limit again: no change")
 	require.Len(t, f.Mails, 1)
 	assert.Equal(t, "admin@beta.example", f.Mails[0].To)
 	assert.Contains(t, f.Mails[0].Body, "deleted 30 days from now")
+
+	fail = errors.New("the folder can't be kept")
+	err := s.Set(ctx, Beta, features.ProcyStorage, true, nil, "op")
+	require.ErrorIs(t, err, features.ErrNotApplied)
+	assert.Contains(t, err.Error(), "the folder can't be kept")
+	on, err := s.Enabled(ctx, Beta, features.ProcyStorage)
+	require.NoError(t, err)
+	assert.True(t, on, "saved all the same")
 }
 
 // DeclineOnlyThatRequest: closing a request by its id leaves another open request of the feature (filed after the

@@ -122,6 +122,9 @@ func TestOperatorApproveClosesRequest(t *testing.T) {
 	code, out = h.do(t, http.MethodPut, "/operator/organizations/a/features/desktop_recordings", op,
 		map[string]any{"enabled": true, "limit_bytes": 5})
 	assert.Equal(t, http.StatusBadRequest, code, "no limit there: %s", out["_raw"])
+	code, out = h.do(t, http.MethodPut, "/operator/organizations/a/features/procy_storage", op,
+		map[string]any{"enabled": true, "limit_bytes": 0})
+	assert.Equal(t, http.StatusBadRequest, code, "no limit of 0 bytes: %s", out["_raw"])
 
 	code, out = h.do(t, http.MethodPut, "/operator/organizations/a/features/procy_storage", op,
 		map[string]any{"enabled": true, "limit_bytes": 50 << 30})

@@ -75,8 +75,10 @@ type Store interface {
 	CancelDeletion(ctx context.Context, org tenant.ID, reasons []string) (bool, error)
 	// Due returns the organizations whose folder is to be deleted at now.
 	Due(ctx context.Context, now time.Time) ([]State, error)
-	// Deleted records that org's folder was deleted at at: nothing measured, reported, full or scheduled any more.
-	Deleted(ctx context.Context, org tenant.ID, at time.Time) error
+	// Deleted records that org's folder was deleted at at (nothing measured, reported, full or scheduled any more), if
+	// its deletion is still due at at, in one statement, and reports whether it was (a deletion canceled or put off
+	// meanwhile is left as it is).
+	Deleted(ctx context.Context, org tenant.ID, at time.Time) (bool, error)
 	// LogDone reports whether the usage log name was counted; MarkLog records that it was; PruneLogs forgets those
 	// counted before before.
 	LogDone(ctx context.Context, name string) (bool, error)

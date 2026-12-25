@@ -93,8 +93,20 @@ type Service struct {
 	mu         sync.Mutex
 	operators  bool
 	checkedAt  time.Time
-	subscriber []func(tid tenant.ID, k Key, enabled bool)
+	subscriber []func(ctx context.Context, c Change) error
 }
+
+// Change is an operator's change of a feature of an organization, as OnChange subscribers get it.
+type Change struct {
+	Org     tenant.ID
+	Key     Key
+	Enabled bool
+	// Switched: the feature was turned on or off; LimitChanged: its limit changed (alone, or with the switch).
+	Switched, LimitChanged bool
+}
+
+// ErrNotApplied: the operator's change is saved, but a subscriber failed to apply it (wrapped with why).
+var ErrNotApplied = errors.New("the change is saved, but applying it failed (the hourly jobs try again)")
 
 // New returns the service.
 func New(o Options) *Service {
@@ -104,9 +116,9 @@ func New(o Options) *Service {
 	return &Service{o: o}
 }
 
-// OnChange calls fn after an operator turned a feature of an organization on or off (on the node that made the
-// change, once).
-func (s *Service) OnChange(fn func(tid tenant.ID, k Key, enabled bool)) {
+// OnChange calls fn after an operator turned a feature of an organization on or off, or changed its limit: in the
+// operator's request, on the node that made the change, once. An error of fn is the operator's (ErrNotApplied).
+func (s *Service) OnChange(fn func(ctx context.Context, c Change) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.subscriber = append(s.subscriber, fn)
@@ -229,9 +241,9 @@ func (s *Service) State(ctx context.Context, tid tenant.ID, k Key) (State, error
 }
 
 // Set is an operator's change of the feature k of the organization tid: on or off, and its limit (nil keeps it,
-// ResetLimit removes it). Turning it on approves an open request. The organization's administrators are emailed
-// when it is turned on or off, both audit logs record it, and the OnChange subscribers are called when it was turned
-// on or off.
+// ResetLimit removes it; a limit is at least 1 byte). Turning it on approves an open request. The organization's
+// administrators are emailed when it is turned on or off, both audit logs record it, and the OnChange subscribers
+// are called when it was turned on or off or its limit changed; their failure is ErrNotApplied, the change saved.
 func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, limit *int64, by string) error {
 	if !k.Valid() {
 		return ErrUnknown
@@ -242,8 +254,8 @@ func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, l
 	if limit != nil && !k.HasLimit() {
 		return fmt.Errorf("%w: %s has no limit", ErrInvalid, k)
 	}
-	if limit != nil && *limit < 0 && *limit != ResetLimit {
-		return fmt.Errorf("%w: the limit can't be negative", ErrInvalid)
+	if limit != nil && *limit <= 0 && *limit != ResetLimit {
+		return fmt.Errorf("%w: the limit must be at least 1 byte (none: the server's default)", ErrInvalid)
 	}
 	if strings.HasPrefix(string(tid), "_") || tid == "" {
 		return fmt.Errorf("%w: no such organization", ErrInvalid)
@@ -288,16 +300,38 @@ func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, l
 	}
 	s.record(ctx, Event{Organization: tid, Action: action, Key: k, By: by, RemoteIP: remoteIP(ctx), Enabled: &sw.Enabled,
 		LimitBytes: sw.LimitBytes, Request: approved})
-	if enabled != wasOn {
+	c := Change{Org: tid, Key: k, Enabled: enabled, Switched: enabled != wasOn}
+	if before != nil {
+		c.LimitChanged = !sameLimit(before.LimitBytes, sw.LimitBytes)
+	} else {
+		c.LimitChanged = sw.LimitBytes != nil
+	}
+	if c.Switched {
 		s.mailSwitched(octx, k, enabled)
-		s.mu.Lock()
-		subs := append([]func(tenant.ID, Key, bool){}, s.subscriber...)
-		s.mu.Unlock()
-		for _, fn := range subs {
-			fn(tid, k, enabled)
+	}
+	if !c.Switched && !c.LimitChanged {
+		return nil
+	}
+	s.mu.Lock()
+	subs := append([]func(context.Context, Change) error{}, s.subscriber...)
+	s.mu.Unlock()
+	var errs []error
+	for _, fn := range subs {
+		if err := fn(ctx, c); err != nil {
+			errs = append(errs, err)
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotApplied, err)
+	}
 	return nil
+}
+
+func sameLimit(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Ask files the request of an administrator (by) of the organization tid for the feature k, and emails the

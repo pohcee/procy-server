@@ -150,11 +150,20 @@ func (s *Store) Due(ctx context.Context, now time.Time) ([]procystorage.State, e
 }
 
 // Deleted implements procystorage.Store.
-func (s *Store) Deleted(ctx context.Context, org tenant.ID, at time.Time) error {
-	_, err := s.change(ctx, org, `UPDATE procy_storage_orgs SET measured_bytes = 0, measured_at = $2, reported_bytes = 0,
-		is_full = false, warned = 0, delete_after = NULL, delete_reason = '', deleted_at = $2
-		WHERE tenant_id = '_system' AND organization_id = $1`, at.UTC())
-	return err
+func (s *Store) Deleted(ctx context.Context, org tenant.ID, at time.Time) (ok bool, err error) {
+	err = s.inSystem(ctx, func(tx *sqlx.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE procy_storage_orgs SET measured_bytes = 0, measured_at = $2, reported_bytes = 0,
+			is_full = false, warned = 0, delete_after = NULL, delete_reason = '', deleted_at = $2
+			WHERE tenant_id = '_system' AND organization_id = $1 AND delete_after IS NOT NULL AND delete_after <= $2`,
+			string(org), at.UTC())
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		ok = n > 0
+		return err
+	})
+	return ok, err
 }
 
 // LogDone implements procystorage.Store.

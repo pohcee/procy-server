@@ -121,6 +121,9 @@ func (s *Service) Measure(ctx context.Context) error {
 		if err := s.evaluate(ctx, st); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 		}
+		if err := s.reconcile(ctx, st, bytes); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
+		}
 		{
 			day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
 			recs = append(recs, metering.Record{Tenant: tid, Key: fmt.Sprintf("procy-storage-bytes:%s:%d", tid, at.UnixNano()),
@@ -143,7 +146,51 @@ func (s *Service) writeUsage(ctx context.Context, recs []metering.Record) error 
 	return nil
 }
 
-// DeleteDue deletes the folders whose time has come, and records it in the audit log.
+// reconcile makes st's deletion follow whether the organization uses Procy storage, as a backstop of the requests
+// that change it (a schedule or a cancel that failed, or was lost with a node): one of a folder in use is canceled,
+// and a folder with files that nobody uses is scheduled.
+func (s *Service) reconcile(ctx context.Context, st State, bytes int64) error {
+	if st.DeleteAfter != nil {
+		_, err := s.keepInUse(ctx, st)
+		return err
+	}
+	if bytes <= 0 {
+		return nil
+	}
+	uses, known, err := s.inUse(ctx, st.Org)
+	if err != nil || !known || uses {
+		return err
+	}
+	reason := ReasonTurnedOff
+	if on, err := s.Enabled(ctx, st.Org); err != nil {
+		return err
+	} else if !on {
+		reason = ReasonFeatureOff
+	}
+	s.o.Log.Infof("procy storage: %s doesn't use Procy storage and its folder isn't to be deleted: scheduled (%s)", st.Org, reason)
+	return s.ScheduleDeletion(ctx, st.Org, reason)
+}
+
+// due reads org's state again and reports whether its folder is still to be deleted now: scheduled for now or
+// before, and, unless the organization was deleted, not in use (then the deletion is canceled).
+func (s *Service) due(ctx context.Context, org tenant.ID) (State, bool, error) {
+	st, err := s.o.Store.Get(ctx, org)
+	if err != nil {
+		return st, false, err
+	}
+	if st.DeleteAfter == nil || st.DeleteAfter.After(s.o.Now()) {
+		return st, false, nil
+	}
+	kept, err := s.keepInUse(ctx, st)
+	if err != nil || kept {
+		return st, false, err
+	}
+	return st, true, nil
+}
+
+// DeleteDue deletes the folders whose time has come, and records it in the audit log. Just before, and every so
+// many files while deleting, it checks that the deletion is still due: a canceled one, or one of an organization
+// that uses Procy storage again (whose cancel failed or was lost), stops.
 func (s *Service) DeleteDue(ctx context.Context) error {
 	due, err := s.o.Store.Due(ctx, s.o.Now())
 	if err != nil {
@@ -155,28 +202,40 @@ func (s *Service) DeleteDue(ctx context.Context) error {
 		if prefix == "" {
 			continue
 		}
-		// read again: the deletion may have been canceled while the folders before this one were deleted
-		st, err = s.o.Store.Get(ctx, st.Org)
+		org := st.Org
+		st, still, err := s.due(ctx, org)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if st.DeleteAfter == nil || st.DeleteAfter.After(s.o.Now()) {
+		if !still {
 			continue
 		}
-		n, err := s.o.Bucket.DeleteAll(ctx, prefix)
+		n, err := s.o.Bucket.DeleteAll(ctx, prefix, func(ctx context.Context) (bool, error) {
+			_, still, err := s.due(ctx, org)
+			return still, err
+		})
+		if errors.Is(err, ErrDeleteStopped) {
+			s.o.Log.Infof("procy storage: stopped deleting the folder of %s after %d files: no longer due", org, n)
+			continue
+		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("deleting the folder of %s (%d files deleted so far): %w", st.Org, n, err))
+			errs = append(errs, fmt.Errorf("deleting the folder of %s (%d files deleted so far): %w", org, n, err))
 			continue
 		}
-		if err := s.o.Store.Deleted(ctx, st.Org, s.o.Now()); err != nil {
+		recorded, err := s.o.Store.Deleted(ctx, org, s.o.Now())
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		s.o.Log.Infof("procy storage: deleted the folder of %s (%d files; %s)", st.Org, n, st.DeleteReason)
+		s.o.Log.Infof("procy storage: deleted the folder of %s (%d files; %s)", org, n, st.DeleteReason)
 		s.audit(ctx, st, ActionDelete, map[string]any{"files": n, "reason": st.DeleteReason})
+		if !recorded {
+			s.o.Log.Infof("procy storage: the deletion of the folder of %s was canceled or put off as it finished", org)
+			continue
+		}
 		if st.Full {
-			s.fireFull(ctx, st.Org, false)
+			s.fireFull(ctx, org, false)
 		}
 	}
 	return errors.Join(errs...)

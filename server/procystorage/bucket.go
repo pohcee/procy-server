@@ -17,10 +17,9 @@ type Bucket interface {
 	Folders(ctx context.Context, prefix string) ([]string, error)
 	// Size sums the sizes of the objects under prefix.
 	Size(ctx context.Context, prefix string) (bytes, objects int64, err error)
-	// Any reports whether there is an object under prefix.
-	Any(ctx context.Context, prefix string) (bool, error)
-	// DeleteAll deletes every object under prefix and returns how many it deleted.
-	DeleteAll(ctx context.Context, prefix string) (int64, error)
+	// DeleteAll deletes every object under prefix and returns how many it deleted. Every DeleteCheckEvery objects it
+	// asks goOn (nil: never) whether to go on, and stops with ErrDeleteStopped when it says no.
+	DeleteAll(ctx context.Context, prefix string, goOn func(ctx context.Context) (bool, error)) (int64, error)
 }
 
 // Logs reads the usage logs Google writes of Procy storage's bucket (bucket logging, hourly CSV objects).
@@ -33,7 +32,11 @@ type Logs interface {
 // GCSBucket is the Bucket of a gcs.Client.
 type GCSBucket struct{ C *gcs.Client }
 
-var errStop = errors.New("stop")
+// ErrDeleteStopped: DeleteAll stopped because the deletion is no longer due.
+var ErrDeleteStopped = errors.New("procy storage: the deletion was stopped: it is no longer due")
+
+// deleteCheckEvery is how many objects DeleteAll deletes between two checks that the deletion is still due.
+var deleteCheckEvery = 100
 
 // Folders implements Bucket.
 func (b GCSBucket) Folders(ctx context.Context, prefix string) ([]string, error) {
@@ -53,24 +56,8 @@ func (b GCSBucket) Size(ctx context.Context, prefix string) (bytes, objects int6
 	return b.C.PrefixSize(ctx, prefix)
 }
 
-// Any implements Bucket.
-func (b GCSBucket) Any(ctx context.Context, prefix string) (bool, error) {
-	if prefix == "" {
-		return false, errors.New("procy storage: no folder to look in")
-	}
-	found := false
-	err := b.C.List(ctx, prefix, "", func(gcs.Object) error {
-		found = true
-		return errStop
-	}, nil)
-	if errors.Is(err, errStop) {
-		err = nil
-	}
-	return found, err
-}
-
 // DeleteAll implements Bucket. It refuses a prefix that isn't a folder, so it never deletes the whole bucket.
-func (b GCSBucket) DeleteAll(ctx context.Context, prefix string) (int64, error) {
+func (b GCSBucket) DeleteAll(ctx context.Context, prefix string, goOn func(ctx context.Context) (bool, error)) (int64, error) {
 	if prefix == "" || !strings.HasSuffix(prefix, "/") {
 		return 0, fmt.Errorf("procy storage: refusing to delete %q: not a folder", prefix)
 	}
@@ -82,7 +69,16 @@ func (b GCSBucket) DeleteAll(ctx context.Context, prefix string) (int64, error) 
 		return 0, err
 	}
 	var n int64
-	for _, name := range names {
+	for i, name := range names {
+		if goOn != nil && i > 0 && i%deleteCheckEvery == 0 {
+			ok, err := goOn(ctx)
+			if err != nil {
+				return n, err
+			}
+			if !ok {
+				return n, ErrDeleteStopped
+			}
+		}
 		if err := b.C.Delete(ctx, name, nil); err != nil && !errors.Is(err, gcs.ErrNotFound) {
 			return n, err
 		}
@@ -114,20 +110,16 @@ func (l GCSLogs) Open(ctx context.Context, name string) (io.ReadCloser, error) {
 	return l.C.Read(ctx, name, 0, 0, -1)
 }
 
-// UserAgent is the user agent of the server's own requests to the bucket (measuring, deleting): the usage logs
-// show it, and what it did is not counted as an organization's use.
-const UserAgent = "procy-server-storage/1"
-
 // NewGCS returns the Bucket and Logs (nil without a logs bucket) of cfg, with src's credentials.
 func NewGCS(cfg Config, src Source) (Bucket, Logs, error) {
-	c, err := gcs.New(gcs.Options{Bucket: cfg.Bucket, Tokens: tokenSource{src}, UserAgent: UserAgent})
+	c, err := gcs.New(gcs.Options{Bucket: cfg.Bucket, Tokens: tokenSource{src}, UserAgent: cfg.UserAgent()})
 	if err != nil {
 		return nil, nil, err
 	}
 	if cfg.LogsBucket == "" {
 		return GCSBucket{c}, nil, nil
 	}
-	lc, err := gcs.New(gcs.Options{Bucket: cfg.LogsBucket, Tokens: tokenSource{src}, UserAgent: UserAgent})
+	lc, err := gcs.New(gcs.Options{Bucket: cfg.LogsBucket, Tokens: tokenSource{src}, UserAgent: cfg.UserAgent()})
 	if err != nil {
 		return nil, nil, err
 	}

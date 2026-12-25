@@ -125,9 +125,11 @@ type HourUsage struct {
 }
 
 // ParseUsageLog reads a usage log of the bucket (Google's CSV with a header: time_micros, cs_bucket, cs_object,
-// cs_uri, sc_bytes, cs_user_agent, ...); requests of the server itself (UserAgent) are left out and returns, per organization, its downloads (sc_bytes of every answer) and requests per
-// hour, in hour order. A request is the organization's when its object, or the prefix it lists, is in the
-// organization's folder; requests of other buckets and outside the folders are left out.
+// cs_uri, sc_status, sc_bytes, cs_user_agent, ...) and returns, per organization, its downloads (sc_bytes of every
+// answer) and requests per hour, in hour order. Requests of the server itself (Config.UserAgent, with its key) and
+// refused ones (an answer other than 2xx or 3xx) are left out. A request is the organization's when its object, or
+// the prefix it lists, is in the organization's folder; requests of other buckets and outside the folders are left
+// out.
 func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
@@ -143,7 +145,7 @@ func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 	for i, h := range head {
 		col[strings.TrimSpace(h)] = i
 	}
-	for _, need := range []string{"time_micros", "cs_bucket", "cs_object", "cs_uri", "sc_bytes", "cs_user_agent"} {
+	for _, need := range []string{"time_micros", "cs_bucket", "cs_object", "cs_uri", "sc_status", "sc_bytes", "cs_user_agent"} {
 		if _, ok := col[need]; !ok {
 			return nil, fmt.Errorf("not a usage log: no column %s", need)
 		}
@@ -167,8 +169,12 @@ func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 		if err != nil {
 			return nil, err
 		}
-		if field(rec, "cs_bucket") != cfg.Bucket || strings.Contains(field(rec, "cs_user_agent"), UserAgent) {
+		if field(rec, "cs_bucket") != cfg.Bucket || cfg.own(field(rec, "cs_user_agent")) {
 			continue // another bucket, or the server's own measuring and deleting
+		}
+		// a refused request (403, 404, ...) counts for nobody: anyone may ask for objects of another's folder
+		if status, err := strconv.Atoi(field(rec, "sc_status")); err != nil || status < 200 || status >= 400 {
+			continue
 		}
 		tid := orgOf(cfg, field(rec, "cs_object"), field(rec, "cs_uri"))
 		if tid == "" {

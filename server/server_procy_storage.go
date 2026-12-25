@@ -31,6 +31,8 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 	if !ok || al == nil || s.repos == nil || s.repos.ProcyStorage == nil || !s.runsAPIWork() {
 		return
 	}
+	// the server's own requests carry a key every node derives alike, so that the usage logs leave them out
+	cfg.AgentKey = procystorage.AgentKey(s.config.API.JWTSecret)
 	src, err := procystorage.NewSource(cfg)
 	if err != nil {
 		s.Errorf("procy storage is off: %v", err)
@@ -72,22 +74,28 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 	if o != nil && o.Metering != nil {
 		po.Usage = o.Metering.Writer
 	}
+	if al.shared != nil {
+		po.SharedOn = sharedOnInProcy(al.shared.service)
+	}
 	svc, err := procystorage.NewService(po)
 	if err != nil {
 		s.Errorf("procy storage is off: %v", err)
 		return
 	}
 	if al.features != nil {
-		al.features.OnChange(func(tid tenant.ID, k features.Key, enabled bool) {
-			if k == features.ProcyStorage {
-				// off: its folder is deleted in 30 days (the features service mails the administrators); on again:
-				// kept. Not in the operator's request: it looks into the bucket.
-				go svc.FeatureChanged(context.Background(), tid, enabled)
-				if s.cloudStorage != nil {
-					// shared storage in Procy storage can't be used (or can again): its devices get their settings
-					s.cloudStorage.LocationChanged(tenant.WithID(context.Background(), tid), sharedLocationID)
-				}
+		al.features.OnChange(func(ctx context.Context, c features.Change) error {
+			if c.Key != features.ProcyStorage {
+				return nil
 			}
+			// off: its folder is deleted in 30 days (the features service mails the administrators); on again: kept
+			// when the organization uses it. In the operator's request, so that a failure is theirs to see; the
+			// limit may have changed too.
+			err := svc.FeatureChanged(context.WithoutCancel(ctx), c.Org, c.Enabled)
+			if c.Switched && s.cloudStorage != nil {
+				// shared storage in Procy storage can't be used (or can again): its devices get their settings
+				s.cloudStorage.LocationChanged(tenant.WithID(context.Background(), c.Org), sharedLocationID)
+			}
+			return err
 		})
 	}
 	if s.cloudStorage != nil {
@@ -104,6 +112,18 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 		al.shared.service.SetProcy(sharedProcy{svc: svc, log: s.Logger}, svc.Enabled, s.config.CloudStorage.ProcyTokenAccount)
 	}
 	al.procyStorage = svc
+}
+
+// sharedOnInProcy reports whether an organization's shared storage is on with its place in Procy storage
+// (procystorage.Options.SharedOn).
+func sharedOnInProcy(svc *sharedstorage.Service) func(ctx context.Context, tid tenant.ID) (bool, error) {
+	return func(ctx context.Context, tid tenant.ID) (bool, error) {
+		st, err := svc.Settings(tenant.WithID(ctx, tid))
+		if err != nil {
+			return false, err
+		}
+		return st.Enabled && st.Place == sharedstorage.PlaceProcy, nil
+	}
 }
 
 // sharedLocationID is the location id of shared storage in copies and cloud drives (server/sharedstorage).

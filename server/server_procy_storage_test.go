@@ -12,6 +12,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/procystorage"
+	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/refs"
 	"github.com/pohcee/procy-server/share/storage/gcs/gcstest"
@@ -153,4 +154,34 @@ func TestSharedProcy(t *testing.T) {
 	assert.False(t, a.al.shared.service.ProcyOffered())
 	a.al.shared.service.SetProcy(p, svc.Enabled, "")
 	assert.True(t, a.al.shared.service.ProcyOffered())
+}
+
+// Procy storage tells whether an organization uses it from shared storage's settings: on, in Procy storage.
+func TestSharedOnInProcy(t *testing.T) {
+	a := newCredentialsAPI(t, func(c *chconfig.Config) {
+		c.CloudStorage = chconfig.CloudStorageConfig{Enabled: true, TokenLifetime: time.Hour, PushInterval: 30 * time.Minute,
+			StatusRetention: 30 * 24 * time.Hour, ProcyBucket: "example-procy", ProcyPrefix: "orgs/", ProcyDefaultLimit: "10GB"}
+	})
+	ctx := storageTestCtx()
+	f := gcstest.New(t)
+	cfg := procystorage.Config{Bucket: f.Bucket, Prefix: "orgs/", DefaultLimit: 1000}
+	svc, err := procystorage.NewService(procystorage.Options{Config: cfg, Store: a.repos.ProcyStorage, Source: procyTestSource{cfg},
+		Bucket: procystorage.GCSBucket{C: f.Client(t)}, Log: testLog})
+	require.NoError(t, err)
+	require.NotNil(t, a.al.shared)
+	a.al.shared.service.SetProcy(sharedProcy{svc: svc, log: testLog}, svc.Enabled, "")
+	on := sharedOnInProcy(a.al.shared.service)
+	got, err := on(context.Background(), tenant.Default)
+	require.NoError(t, err)
+	assert.False(t, got, "never set up")
+	_, err = a.al.shared.service.Set(ctx, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy}, "admin")
+	require.NoError(t, err)
+	got, err = on(context.Background(), tenant.Default)
+	require.NoError(t, err)
+	assert.True(t, got)
+	_, err = a.al.shared.service.Set(ctx, sharedstorage.Update{Enabled: false, Place: sharedstorage.PlaceProcy, Confirm: true}, "admin")
+	require.NoError(t, err)
+	got, err = on(context.Background(), tenant.Default)
+	require.NoError(t, err)
+	assert.False(t, got, "turned off")
 }

@@ -36,11 +36,12 @@ put:
             limit_bytes:
               type: integer
               format: int64
-              minimum: 0
+              minimum: 1
               nullable: true
               description: >-
-                The organization's size limit (`procy_storage` only). Left out: kept as it is; `null`: the server's
-                default applies again.
+                The organization's size limit (`procy_storage` only), at least 1 byte. Left out: kept as it is;
+                `null`: the server's default applies again. A change of the limit takes effect at once (the
+                organization is found full, or not, and its devices are told).
               example: 107374182400
     required: true
   responses:
@@ -54,7 +55,15 @@ put:
               data:
                 $ref: ../components/schemas/Feature.yaml
     '400':
-      description: '`invalid`: `enabled` is missing, `limit_bytes` is negative, or the feature has no limit'
+      description: '`invalid`: `enabled` is missing, `limit_bytes` is not positive, or the feature has no limit'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '500':
+      description: >-
+        `not_applied`: the change is saved, but applying it failed (for `procy_storage`: keeping or scheduling the
+        deletion of the organization's folder, or setting whether it is full); the hourly jobs try again
       content:
         application/json:
           schema:

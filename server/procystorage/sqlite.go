@@ -146,10 +146,15 @@ func (s *SQLiteStore) Due(ctx context.Context, now time.Time) ([]State, error) {
 }
 
 // Deleted implements Store.
-func (s *SQLiteStore) Deleted(ctx context.Context, org tenant.ID, at time.Time) error {
-	_, err := s.change(ctx, org, `UPDATE procy_storage_orgs SET measured_bytes = 0, measured_at = ?, reported_bytes = 0,
-		is_full = 0, warned = 0, delete_after = NULL, delete_reason = '', deleted_at = ? WHERE organization_id = ?`, at.UTC(), at.UTC())
-	return err
+func (s *SQLiteStore) Deleted(ctx context.Context, org tenant.ID, at time.Time) (bool, error) {
+	r, err := s.db.ExecContext(ctx, `UPDATE procy_storage_orgs SET measured_bytes = 0, measured_at = ?1, reported_bytes = 0,
+		is_full = 0, warned = 0, delete_after = NULL, delete_reason = '', deleted_at = ?1
+		WHERE organization_id = ?2 AND delete_after IS NOT NULL AND delete_after <= ?1`, at.UTC(), string(org))
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
 }
 
 // LogDone implements Store.

@@ -64,6 +64,12 @@ type Options struct {
 	Usage metering.Writer
 	// Lease: nil means this node runs the jobs.
 	Lease LeaseFunc
+	// SharedOn reports whether the organization's shared storage is on with its place in Procy storage (copies and
+	// cloud drives into shared storage are served only then). With the operator's switch, it tells whether the
+	// organization uses Procy storage: a deletion of its folder is then canceled (when the operator turns the feature
+	// on again, by the hourly measuring, and just before the folder would be deleted), and one is scheduled by the
+	// measuring when the organization doesn't. nil: unknown; deletions follow the switches only.
+	SharedOn func(ctx context.Context, tid tenant.ID) (bool, error)
 	// Link is the address of the organization's shared storage settings for emails; "" for none.
 	Link func(ctx context.Context) string
 	Log  *logger.Logger
@@ -249,21 +255,16 @@ func (s *Service) audit(ctx context.Context, st State, action string, details ma
 	}
 }
 
-// ScheduleDeletion has tid's folder deleted DeleteAfter from now, for reason (Reason*), when there is something in
-// it. An earlier date already set stays; an organization's deletion is never replaced by another reason.
+// ScheduleDeletion has tid's folder deleted DeleteAfter from now, for reason (Reason*), even when it is empty (a
+// token handed out before may still write into it; the deletion of an empty folder is recorded all the same). An
+// earlier date already set stays; an organization's deletion is never replaced by another reason.
 func (s *Service) ScheduleDeletion(ctx context.Context, tid tenant.ID, reason string) error {
-	prefix := s.o.Config.OrgPrefix(tid)
-	if prefix == "" {
+	if s.o.Config.OrgPrefix(tid) == "" {
 		return fmt.Errorf("procy storage: %q is no organization", tid)
 	}
 	st, err := s.o.Store.Get(ctx, tid)
 	if err != nil {
 		return err
-	}
-	if found, err := s.o.Bucket.Any(ctx, prefix); err != nil {
-		s.o.Log.Errorf("procy storage: %s: looking for files before scheduling their deletion: %v (scheduled anyway)", tid, err)
-	} else if !found {
-		return nil
 	}
 	after := s.o.Now().UTC().Add(DeleteAfter)
 	if st.DeleteAfter != nil && st.DeleteAfter.Before(after) {
@@ -281,6 +282,40 @@ func (s *Service) ScheduleDeletion(ctx context.Context, tid tenant.ID, reason st
 	}
 	s.audit(ctx, st, ActionDeleteSchedule, map[string]any{"delete_after": *st.DeleteAfter, "reason": st.DeleteReason})
 	return nil
+}
+
+// inUse reports whether tid uses Procy storage now: the operator's switch is on, and its shared storage is on in
+// Procy storage. known is false without Options.SharedOn.
+func (s *Service) inUse(ctx context.Context, tid tenant.ID) (inUse, known bool, err error) {
+	if s.o.SharedOn == nil {
+		return false, false, nil
+	}
+	on, err := s.Enabled(ctx, tid)
+	if err != nil || !on {
+		return false, err == nil, err
+	}
+	shared, err := s.o.SharedOn(ctx, tid)
+	if err != nil {
+		return false, false, err
+	}
+	return shared, true, nil
+}
+
+// keepInUse cancels st's deletion (unless the organization was deleted) when the organization uses Procy storage,
+// and reports whether it does. An error leaves the deletion as it is.
+func (s *Service) keepInUse(ctx context.Context, st State) (bool, error) {
+	if st.DeleteAfter == nil || st.DeleteReason == ReasonOrganizationDeleted {
+		return false, nil
+	}
+	uses, known, err := s.inUse(ctx, st.Org)
+	if err != nil {
+		return false, fmt.Errorf("telling whether %s uses Procy storage: %w", st.Org, err)
+	}
+	if !known || !uses {
+		return false, nil
+	}
+	s.o.Log.Infof("procy storage: %s uses Procy storage: the deletion of its folder (%s) is canceled", st.Org, st.DeleteReason)
+	return true, s.cancel(ctx, st.Org, ReasonTurnedOff, ReasonFeatureOff)
 }
 
 // CancelDeletion keeps tid's folder: the organization uses Procy storage again. A deleted organization's folder is
@@ -314,28 +349,40 @@ func (s *Service) OrganizationDeleted(ctx context.Context, tid tenant.ID) error 
 	return s.ScheduleDeletion(ctx, tid, ReasonOrganizationDeleted)
 }
 
-// FeatureChanged follows the operator's switch of Procy storage for tid (features OnChange): off schedules the
-// deletion of its folder (the features service mails the administrators that it is off and when the files go); on
-// again cancels a deletion that switching it off scheduled.
-// Either way the limit may have changed too: tid's full flag is set again.
-func (s *Service) FeatureChanged(ctx context.Context, tid tenant.ID, enabled bool) {
+// FeatureChanged follows the operator's change of Procy storage for tid (features OnChange), in the operator's
+// request: off schedules the deletion of its folder (the features service mails the administrators that it is off
+// and when the files go); on again cancels a deletion when no cause of it remains: the organization uses Procy
+// storage (shared storage on in it). Without Options.SharedOn, on cancels a deletion that switching it off
+// scheduled. Either way the limit may have changed too: tid's full flag is set again.
+func (s *Service) FeatureChanged(ctx context.Context, tid tenant.ID, enabled bool) error {
 	if s.o.Config.OrgPrefix(tid) == "" {
-		return
+		return nil
 	}
+	var errs []error
 	if enabled {
-		if err := s.cancel(ctx, tid, ReasonFeatureOff); err != nil {
-			s.o.Log.Errorf("procy storage: %s: %v", tid, err)
+		st, err := s.o.Store.Get(ctx, tid)
+		if err == nil && st.DeleteAfter != nil {
+			var known bool
+			if _, known, err = s.inUse(ctx, tid); err == nil {
+				if known {
+					_, err = s.keepInUse(ctx, st)
+				} else {
+					err = s.cancel(ctx, tid, ReasonFeatureOff)
+				}
+			}
 		}
-	} else {
-		if err := s.ScheduleDeletion(ctx, tid, ReasonFeatureOff); err != nil {
-			s.o.Log.Errorf("procy storage: %s: %v", tid, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("keeping the folder of %s: %w", tid, err))
 		}
+	} else if err := s.ScheduleDeletion(ctx, tid, ReasonFeatureOff); err != nil {
+		errs = append(errs, fmt.Errorf("scheduling the deletion of the folder of %s: %w", tid, err))
 	}
 	st, err := s.o.Store.Get(ctx, tid)
 	if err == nil && st.MeasuredAt != nil {
 		err = s.evaluate(ctx, st)
 	}
 	if err != nil {
-		s.o.Log.Errorf("procy storage: %s: %v", tid, err)
+		errs = append(errs, fmt.Errorf("the limit of %s: %w", tid, err))
 	}
+	return errors.Join(errs...)
 }

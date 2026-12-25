@@ -227,6 +227,8 @@ func featureError(err error) error {
 		return errors2.APIError{Message: err.Error(), HTTPStatus: http.StatusConflict, ErrCode: "request_open"}
 	case errors.Is(err, features.ErrNoRequest):
 		return errors2.APIError{Message: err.Error(), HTTPStatus: http.StatusNotFound, ErrCode: "no_request"}
+	case errors.Is(err, features.ErrNotApplied):
+		return errors2.APIError{Message: err.Error(), HTTPStatus: http.StatusInternalServerError, ErrCode: "not_applied"}
 	case errors.Is(err, features.ErrInvalid):
 		return errors2.APIError{Message: err.Error(), HTTPStatus: http.StatusBadRequest, ErrCode: "invalid"}
 	case errors.Is(err, operator.ErrNotFound):
@@ -382,8 +384,9 @@ func (al *APIListener) handleOperatorPutFeature(w http.ResponseWriter, req *http
 		reset := features.ResetLimit
 		limit = &reset
 	case in.LimitBytes.Set:
-		if *in.LimitBytes.Value < 0 {
-			al.jsonError(w, errors2.APIError{Message: "limit_bytes can't be negative", HTTPStatus: http.StatusBadRequest, ErrCode: "invalid"})
+		if *in.LimitBytes.Value <= 0 {
+			al.jsonError(w, errors2.APIError{Message: "limit_bytes must be at least 1 (null: the server's default)",
+				HTTPStatus: http.StatusBadRequest, ErrCode: "invalid"})
 			return
 		}
 		limit = in.LimitBytes.Value

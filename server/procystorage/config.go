@@ -11,6 +11,9 @@
 package procystorage
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 
 	"github.com/pohcee/procy-server/server/chconfig"
@@ -27,6 +30,47 @@ type Config struct {
 	LogsBucket string
 	// Credentials is a Google credentials file; "": the application default credentials.
 	Credentials string
+	// AgentKey is the secret part of the user agent of the server's own requests to the buckets (AgentKey of a
+	// secret every node of a cluster shares): the usage logs leave out the requests with it, and nobody else can send
+	// it. "": nothing is left out.
+	AgentKey string
+}
+
+// UserAgentName is the user agent of the server's own requests to the buckets, before its key.
+const UserAgentName = "procy-server-storage/1"
+
+// UserAgent is the user agent of the server's own requests to the buckets: UserAgentName and the key.
+func (c Config) UserAgent() string {
+	if c.AgentKey == "" {
+		return UserAgentName
+	}
+	return UserAgentName + "-" + c.AgentKey
+}
+
+// own reports whether a request of the usage logs with the user agent ua is the server's own: one of its words is
+// exactly UserAgent (Google adds words, such as " (gzip)").
+func (c Config) own(ua string) bool {
+	if c.AgentKey == "" {
+		return false
+	}
+	want := c.UserAgent()
+	for _, f := range strings.Fields(ua) {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}
+
+// AgentKey derives the key of the server's user agent from a secret that every node of a cluster has ([api]
+// jwt_secret): the same on every node, and telling nothing of the secret. "" for none.
+func AgentKey(secret string) string {
+	if secret == "" {
+		return ""
+	}
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte("procy-storage-user-agent"))
+	return hex.EncodeToString(m.Sum(nil))[:32]
 }
 
 // ConfigFrom returns the Procy storage configuration of a validated [cloud_storage], and false when Procy storage is
