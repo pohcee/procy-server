@@ -18,7 +18,9 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-type sentMails struct{ got []notifications.NotificationData }
+type sentMails struct {
+	got []notifications.NotificationData
+}
 
 func (s *sentMails) Dispatch(_ context.Context, id refs.Identifiable, n notifications.NotificationData) (refs.Identifiable, error) {
 	s.got = append(s.got, n)

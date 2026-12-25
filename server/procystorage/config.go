@@ -7,7 +7,7 @@
 // Procy clients and devices report writing since, turns write access off while an organization is over its limit
 // (a soft limit: Full), mails the administrators at 80% and 100%, counts downloads and requests from the bucket's
 // usage logs, meters all three (metering.SharedStorage*), and deletes an organization's folder 30 days after the
-// organization was deleted or stopped using Procy storage (announced, audit-logged, cancelled by using it again).
+// organization was deleted or stopped using Procy storage (announced, audit-logged, canceled by using it again).
 package procystorage
 
 import (

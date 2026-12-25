@@ -9,9 +9,9 @@ import (
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
-// FormatBytes writes n in binary units with one decimal: "8.0 GiB".
+// FormatBytes writes n in decimal units with one decimal, as limits are given: "8.0 GB".
 func FormatBytes(n int64) string {
-	const unit = 1024
+	const unit = 1000
 	if n < unit {
 		return fmt.Sprintf("%d B", n)
 	}
@@ -20,7 +20,7 @@ func FormatBytes(n int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTP"[exp])
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "kMGTP"[exp])
 }
 
 func (s *Service) link(ctx context.Context) string {

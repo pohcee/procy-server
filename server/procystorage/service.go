@@ -169,7 +169,8 @@ func (s *Service) Full(ctx context.Context, tid tenant.ID) (bool, error) {
 	return st.Full, err
 }
 
-// AddWritten counts n bytes a Procy client or a device reported writing into tid's folder since they last reported,
+// AddWritten counts n bytes a Procy client or a device reported writing into tid's folder since they last reported
+// (an increase: callers that get totals, as session heartbeats send, pass the increase over the previous report),
 // so that the organization is found full within minutes rather than at the next measurement.
 func (s *Service) AddWritten(ctx context.Context, tid tenant.ID, n int64) error {
 	if n <= 0 || s.o.Config.OrgPrefix(tid) == "" {

@@ -12,9 +12,9 @@ const (
 	// ReasonOrganizationDeleted: the organization was deleted. Nothing cancels it.
 	ReasonOrganizationDeleted = "organization_deleted"
 	// ReasonTurnedOff: the organization's administrators turned shared storage off, or moved it away from Procy
-	// storage. Cancelled when they use Procy storage again.
+	// storage. Canceled when they use Procy storage again.
 	ReasonTurnedOff = "turned_off"
-	// ReasonFeatureOff: the operator turned Procy storage off for the organization. Cancelled when the operator turns
+	// ReasonFeatureOff: the operator turned Procy storage off for the organization. Canceled when the operator turns
 	// it on again.
 	ReasonFeatureOff = "feature_off"
 )

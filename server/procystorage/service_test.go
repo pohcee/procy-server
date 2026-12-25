@@ -306,7 +306,7 @@ func TestFullEmails80And100(t *testing.T) {
 	body := e.mailer.mails[0].body
 	e.mailer.mu.Unlock()
 	assert.Contains(t, body, "850 B")
-	assert.Contains(t, body, "1000 B")
+	assert.Contains(t, body, "1.0 kB")
 	assert.Contains(t, body, "t1")
 
 	// straight over the limit: one mail, the full one
@@ -484,7 +484,7 @@ func TestTurnOffSchedules(t *testing.T) {
 	assert.Nil(t, e.state(t, "t1").DeleteAfter)
 	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDeleteCancel}, e.audit.actions("t1"))
 
-	// the operator turns Procy storage off: scheduled and mailed; on again: cancelled
+	// the operator turns Procy storage off: scheduled and mailed; on again: canceled
 	e.features.off["t1"] = true
 	e.svc.FeatureChanged(ctx, "t1", false)
 	st := e.state(t, "t1")
@@ -526,8 +526,8 @@ func TestLimitRaisedClearsFull(t *testing.T) {
 
 func TestFormatBytes(t *testing.T) {
 	assert.Equal(t, "0 B", procystorage.FormatBytes(0))
-	assert.Equal(t, "1.0 KiB", procystorage.FormatBytes(1024))
-	assert.Equal(t, "8.0 GiB", procystorage.FormatBytes(8<<30))
-	assert.Equal(t, "1.5 TiB", procystorage.FormatBytes(3<<39))
+	assert.Equal(t, "999 B", procystorage.FormatBytes(999))
+	assert.Equal(t, "1.0 kB", procystorage.FormatBytes(1000))
+	assert.Equal(t, "8.0 GB", procystorage.FormatBytes(8e9))
+	assert.Equal(t, "1.5 TB", procystorage.FormatBytes(1.5e12))
 }
-

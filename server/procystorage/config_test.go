@@ -37,12 +37,12 @@ func validated(t *testing.T, toml string) chconfig.CloudStorageConfig {
 func TestProcyConfigDefaults(t *testing.T) {
 	c, ok := procystorage.ConfigFrom(validated(t, "[cloud_storage]\nprocy_bucket = 'example-procy'\n"))
 	require.True(t, ok)
-	assert.Equal(t, procystorage.Config{Bucket: "example-procy", Prefix: "orgs/", DefaultLimit: 10 << 30}, c)
+	assert.Equal(t, procystorage.Config{Bucket: "example-procy", Prefix: "orgs/", DefaultLimit: 10e9}, c)
 
 	c, ok = procystorage.ConfigFrom(validated(t, "[cloud_storage]\nprocy_bucket = 'example-procy'\nprocy_prefix = 'tenants'\n"+
 		"procy_default_limit = '50GB'\nprocy_usage_logs_bucket = 'example-procy-logs'\nprocy_credentials = '/etc/procy/key.json'\n"))
 	require.True(t, ok)
-	assert.Equal(t, procystorage.Config{Bucket: "example-procy", Prefix: "tenants/", DefaultLimit: 50 << 30,
+	assert.Equal(t, procystorage.Config{Bucket: "example-procy", Prefix: "tenants/", DefaultLimit: 50e9,
 		LogsBucket: "example-procy-logs", Credentials: "/etc/procy/key.json"}, c)
 }
 

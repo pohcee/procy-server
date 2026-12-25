@@ -48,7 +48,8 @@ type CloudStorageConfig struct {
 	ProcyBucket string `mapstructure:"procy_bucket"`
 	// ProcyPrefix is the folder of the organizations in ProcyBucket: each gets <prefix><organization id>/.
 	ProcyPrefix string `mapstructure:"procy_prefix"`
-	// ProcyDefaultLimit is an organization's size limit unless an operator sets another ("10GB"; GB is 2^30 bytes).
+	// ProcyDefaultLimit is an organization's size limit unless an operator sets another ("10GB" is 10^9 bytes ten
+	// times; "10GiB" binary).
 	ProcyDefaultLimit string `mapstructure:"procy_default_limit"`
 	// ProcyDefaultLimitBytes is ProcyDefaultLimit in bytes, set by validate.
 	ProcyDefaultLimitBytes int64 `mapstructure:"-"`
@@ -137,12 +138,13 @@ func (c *CloudStorageConfig) validateProcy() error {
 	return nil
 }
 
-// sizeUnits are the units ParseSize knows, in powers of 1024 (KB and KiB are the same).
-var sizeUnits = map[string]int{"": 0, "B": 0, "K": 1, "KB": 1, "KIB": 1, "M": 2, "MB": 2, "MIB": 2, "G": 3, "GB": 3,
-	"GIB": 3, "T": 4, "TB": 4, "TIB": 4, "P": 5, "PB": 5, "PIB": 5}
+// sizeUnits are the units ParseSize knows: decimal (KB = 1000) and binary (KiB = 1024), as the website and procy
+// write them.
+var sizeUnits = map[string]float64{"": 1, "B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "PB": 1e15,
+	"KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40, "PIB": 1 << 50}
 
-// ParseSize reads a size such as "10GB", "1.5 TB", "500MiB" or "1048576" in bytes. Units are powers of 1024: GB and
-// GiB are both 2^30 bytes.
+// ParseSize reads a size such as "10GB", "1.5 TB", "500MiB" or "1048576" in bytes. KB, MB, GB, TB and PB are
+// decimal (GB = 10^9 bytes); KiB, MiB, GiB, TiB and PiB binary (GiB = 2^30 bytes).
 func ParseSize(s string) (int64, error) {
 	t := strings.ToUpper(strings.TrimSpace(s))
 	i := strings.IndexFunc(t, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
@@ -150,7 +152,7 @@ func ParseSize(s string) (int64, error) {
 	if i >= 0 {
 		num, unit = strings.TrimSpace(t[:i]), strings.TrimSpace(t[i:])
 	}
-	exp, ok := sizeUnits[unit]
+	mult, ok := sizeUnits[unit]
 	if !ok || num == "" {
 		return 0, fmt.Errorf("%q is not a size such as 10GB", s)
 	}
@@ -158,7 +160,7 @@ func ParseSize(s string) (int64, error) {
 	if err != nil || f < 0 {
 		return 0, fmt.Errorf("%q is not a size such as 10GB", s)
 	}
-	v := f * math.Pow(1024, float64(exp))
+	v := f * mult
 	if v >= math.MaxInt64 {
 		return 0, fmt.Errorf("%q is too large", s)
 	}

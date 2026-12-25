@@ -62,24 +62,24 @@ func TestProcyStorageConfig(t *testing.T) {
 	c := loadCloudStorage(t, "[cloud_storage]\nprocy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'example-procy-logs'\n")
 	require.NoError(t, c.validate())
 	assert.Equal(t, "orgs/", c.ProcyPrefix)
-	assert.Equal(t, int64(10<<30), c.ProcyDefaultLimitBytes)
+	assert.Equal(t, int64(10e9), c.ProcyDefaultLimitBytes)
 
 	c = loadCloudStorage(t, "[cloud_storage]\nprocy_bucket = 'example-procy'\nprocy_prefix = '/tenants'\nprocy_default_limit = '1.5 TB'\n")
 	require.NoError(t, c.validate())
 	assert.Equal(t, "tenants/", c.ProcyPrefix)
-	assert.Equal(t, int64(1.5*(1<<40)), c.ProcyDefaultLimitBytes)
+	assert.Equal(t, int64(1.5e12), c.ProcyDefaultLimitBytes)
 
 	for name, toml := range map[string]string{
-		"bad bucket":    "procy_bucket = 'Example'",
-		"bad logs":      "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'x'",
-		"same buckets":  "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'example-procy'",
-		"bad prefix":    "procy_bucket = 'example-procy'\nprocy_prefix = 'a/../b'",
-		"empty prefix":  "procy_bucket = 'example-procy'\nprocy_prefix = '/'",
-		"bad limit":     "procy_bucket = 'example-procy'\nprocy_default_limit = 'lots'",
-		"zero limit":    "procy_bucket = 'example-procy'\nprocy_default_limit = '0GB'",
+		"bad bucket":   "procy_bucket = 'Example'",
+		"bad logs":     "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'x'",
+		"same buckets": "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'example-procy'",
+		"bad prefix":   "procy_bucket = 'example-procy'\nprocy_prefix = 'a/../b'",
+		"empty prefix": "procy_bucket = 'example-procy'\nprocy_prefix = '/'",
+		"bad limit":    "procy_bucket = 'example-procy'\nprocy_default_limit = 'lots'",
+		"zero limit":   "procy_bucket = 'example-procy'\nprocy_default_limit = '0GB'",
 	} {
-		c := loadCloudStorage(t, "[cloud_storage]\n"+toml+"\n")
-		assert.Error(t, c.validate(), name)
+		bad := loadCloudStorage(t, "[cloud_storage]\n"+toml+"\n")
+		assert.Error(t, bad.validate(), name)
 	}
 	// without a bucket nothing else is checked
 	c = loadCloudStorage(t, "[cloud_storage]\nprocy_default_limit = 'lots'\n")
@@ -87,13 +87,13 @@ func TestProcyStorageConfig(t *testing.T) {
 }
 
 func TestParseSize(t *testing.T) {
-	for in, want := range map[string]int64{"10GB": 10 << 30, "10 gib": 10 << 30, "500MB": 500 << 20, "1048576": 1 << 20,
-		"2T": 2 << 40, "1.5K": 1536, "0": 0} {
+	for in, want := range map[string]int64{"10GB": 10e9, "10 gib": 10 << 30, "50MB": 50e6, "500MiB": 500 << 20,
+		"1048576": 1 << 20, "1TiB": 1 << 40, "2 tb": 2e12, "1.5KiB": 1536, "0": 0} {
 		got, err := ParseSize(in)
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, in := range []string{"", "GB", "-1GB", "10XB", "1e3GB", "99999999PB"} {
+	for _, in := range []string{"", "GB", "-1GB", "10XB", "1e3GB", "99999999PB", "10G"} {
 		_, err := ParseSize(in)
 		assert.Error(t, err, in)
 	}

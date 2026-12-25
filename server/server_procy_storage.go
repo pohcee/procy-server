@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/procystorage"
-	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/refs"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -172,4 +172,3 @@ func (a procyStorageAudit) Audit(ctx context.Context, tid tenant.ID, gone bool, 
 	e.Username = "procy-storage"
 	e.Save()
 }
-
