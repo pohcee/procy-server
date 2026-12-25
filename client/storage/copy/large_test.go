@@ -60,7 +60,7 @@ func TestLargeTree(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 		}
 		content := []byte(p)
-		require.NoError(t, os.WriteFile(full, content, 0o644))
+		require.NoError(t, os.WriteFile(full, content, 0o600))
 		require.NoError(t, os.Chtimes(full, mt, mt))
 		v.fake.PutObject(testPrefix+p, content, mt)
 	}

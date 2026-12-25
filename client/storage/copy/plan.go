@@ -114,11 +114,6 @@ func (v *fileView) needsCRC() bool {
 	return v.HasI && v.L.Size == v.I.Size || v.R.Exists && v.L.Size == v.R.Size
 }
 
-// recordOf is the agreed state after both sides hold the device's content.
-func (v *fileView) agreed() record {
-	return record{Size: v.L.Size, MTime: v.L.MTime.UnixNano(), CRC: v.L.CRC, Gen: v.R.Gen}
-}
-
 // decideFile returns what to do with one file path.
 func decideFile(m mode, v *fileView) (opKind, error) {
 	switch m.direction {

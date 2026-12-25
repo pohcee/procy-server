@@ -87,7 +87,7 @@ func (v *env) write(p, content string) {
 	v.t.Helper()
 	full := filepath.Join(v.dir, filepath.FromSlash(p))
 	require.NoError(v.t, os.MkdirAll(filepath.Dir(full), 0o755))
-	require.NoError(v.t, os.WriteFile(full, []byte(content), 0o644))
+	require.NoError(v.t, os.WriteFile(full, []byte(content), 0o600))
 	mt := v.mtime()
 	require.NoError(v.t, os.Chtimes(full, mt, mt))
 }
@@ -127,7 +127,7 @@ func (v *env) local() map[string]string {
 			m[rel+"/"] = ""
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) //nolint:gosec // a test
 		m[rel] = string(b)
 		return err
 	}))
@@ -280,7 +280,7 @@ func TestSkipAndRecent(t *testing.T) {
 	v.write("logs/old/1.log", "x")
 	v.write("logs/new/1.log", "n")
 	full := filepath.Join(v.dir, "fresh.txt")
-	require.NoError(t, os.WriteFile(full, []byte("being written"), 0o644))
+	require.NoError(t, os.WriteFile(full, []byte("being written"), 0o600))
 	require.NoError(t, os.Chtimes(full, v.now(), v.now().Add(-5*time.Second)))
 	if runtimeHasSymlinks() {
 		require.NoError(t, os.Symlink(filepath.Join(v.dir, "doc.docx"), filepath.Join(v.dir, "link.docx")))

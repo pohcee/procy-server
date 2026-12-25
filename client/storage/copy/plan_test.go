@@ -14,7 +14,7 @@ import (
 var t0 = time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
 // versions of a file: content id → size, crc
-func ver(id int) (int64, uint32) { return int64(100 + id), uint32(1000 + id) }
+func ver(id int) (int64, uint32) { return int64(100 + id), uint32(1000 + id) } //nolint:gosec // small
 
 // view builds a fileView: l, i, r are content ids (0 = absent); lt/rt modification times as offsets in seconds.
 func view(l, i, r int, lt, rt int) *fileView {

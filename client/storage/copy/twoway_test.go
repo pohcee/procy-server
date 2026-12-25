@@ -87,7 +87,7 @@ func TestTwoWayRandom(t *testing.T) {
 		seeds = 3
 	}
 	for seed := range seeds {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomTwoWay(t, uint64(seed)) })
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomTwoWay(t, uint64(seed)) }) //nolint:gosec // small
 	}
 }
 
@@ -100,7 +100,7 @@ func randomTwoWay(t *testing.T, seed uint64) {
 		if rnd.IntN(3) == 0 {
 			return fmt.Sprintf("same-%04d", rnd.IntN(10000)) // same size, other content
 		}
-		return strings.Repeat(string(rune('a'+rnd.IntN(26))), rnd.IntN(3000))
+		return strings.Repeat(string(rune('a'+rnd.IntN(26))), rnd.IntN(3000)) //nolint:gosec // small
 	}
 	synced := map[string]string{}
 	for round := range 15 {

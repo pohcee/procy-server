@@ -347,14 +347,31 @@ func (t trusted) peek() (remoteItem, bool) {
 }
 
 func (t trusted) next() remoteItem {
-	k, r, _ := t.c.next()
+	k, r := t.c.next()
 	return remoteItem{Path: k, Dir: r.Dir, S: side{Exists: true, Size: r.Size, CRC: r.CRC, HasCRC: !r.Dir, Gen: r.Gen}}
 }
 
 func (t trusted) err() error { return t.c.err }
 func (t trusted) close()     { t.c.close() }
 
-// plan merges the device walk, the index and the bucket in name order and writes what to do.
+// planner merges the device walk, the index and the bucket in name order and writes what to do.
+type planner struct {
+	e         *Engine
+	ctx       context.Context
+	m         mode
+	p         *plan
+	fsys      source.FS
+	sk        skipper
+	downloads bool
+	w         *walker
+	lhead     *localItem
+	ic        *indexCursor
+	rs        remoteStream
+	jobs      chan func()
+	unknown   string // a folder whose contents are left alone in this run
+	emitErr   atomic.Value
+}
+
 func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, full bool, start time.Time) (*plan, error) {
 	p := &plan{}
 	var err error
@@ -365,22 +382,20 @@ func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, f
 		return p, err
 	}
 	prefix := fullPrefix(cfg)
-	sk := skipper{patterns: cfg.Copy.Skip}
+	pl := &planner{e: e, ctx: ctx, m: m, p: p, fsys: fsys, sk: skipper{patterns: cfg.Copy.Skip},
+		downloads: m.direction != storage.Upload}
 	windows := fsys != nil && fsys.WindowsNames()
-	downloads := m.direction != storage.Upload
 
-	ic, err := e.ix.cursor()
-	if err != nil {
+	if pl.ic, err = e.ix.cursor(); err != nil {
 		return p, err
 	}
-	defer ic.close()
-	var rs remoteStream
+	defer pl.ic.close()
 	if full {
-		rs = e.listRemote(ctx, cfg.Bucket, prefix, func(rel string) error {
+		pl.rs = e.listRemote(ctx, cfg.Bucket, prefix, func(rel string) error {
 			if err := checkObjectPath(rel, 0); err != nil {
 				return err
 			}
-			if downloads {
+			if pl.downloads {
 				return checkLocalPath(rel, windows)
 			}
 			return nil
@@ -390,188 +405,191 @@ func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, f
 		if err != nil {
 			return p, err
 		}
-		rs = trusted{c}
+		pl.rs = trusted{c}
 	}
-	defer rs.close()
-
-	var w *walker
+	defer pl.rs.close()
 	if fsys != nil {
-		w = &walker{ctx: ctx, fsys: fsys, skip: sk, since: start.Add(-settle), prefixN: len(prefix)}
-	}
-	var lhead *localItem
-	peekLocal := func() (*localItem, bool) {
-		if lhead == nil && w != nil {
-			if it, ok := w.next(); ok {
-				lhead = &it
-			}
-		}
-		return lhead, lhead != nil
+		pl.w = &walker{ctx: ctx, fsys: fsys, skip: pl.sk, since: start.Add(-settle), prefixN: len(prefix)}
 	}
 
-	var emitErr atomic.Value
-	emit := func(op opKind, path string, l, r side) {
-		if op == opNone {
-			return
-		}
-		a := action{Op: op, Path: path, L: l, R: r}
-		s := p.small
-		switch op {
-		case opRmdir:
-			p.rmdirs = append(p.rmdirs, path) // only from the merge goroutine
-			return
-		case opUpload:
-			p.files.Add(1)
-			p.bytes.Add(l.Size)
-			if l.Size > e.small {
-				s = p.large
-			}
-		case opDownload:
-			p.files.Add(1)
-			p.bytes.Add(r.Size)
-			if r.Size > e.small {
-				s = p.large
-			}
-		case opConflict:
-			p.files.Add(1)
-			p.bytes.Add(l.Size + r.Size)
-			if l.Size > e.small || r.Size > e.small {
-				s = p.large
-			}
-		case opDeleteLocal, opDeleteRemote:
-			p.files.Add(1)
-			p.dels.Add(1)
-		}
-		if err := s.add(a); err != nil {
-			emitErr.CompareAndSwap(nil, err)
-		}
-	}
-	finish := func(path string, v *fileView) {
-		op, err := decideFile(m, v)
-		switch {
-		case errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			e.pathError(path, err)
-		default:
-			emit(op, path, v.L, v.R)
-		}
-	}
-
-	jobs := make(chan func())
+	pl.jobs = make(chan func())
 	var wg sync.WaitGroup
 	for range e.parallel(cfg) {
 		wg.Go(func() {
-			for j := range jobs {
+			for j := range pl.jobs {
 				j()
 			}
 		})
 	}
-
-	unknown := "" // a folder whose contents are left alone in this run
-	for ctx.Err() == nil {
-		var k string
-		found := false
-		consider := func(key string, ok bool) {
-			if ok && (!found || key < k) {
-				k, found = key, true
-			}
-		}
-		lh, lok := peekLocal()
-		if lok {
-			consider(lh.Path, true)
-		}
-		consider(ic.peek())
-		rh, rok := rs.peek()
-		consider(rh.Path, rok)
-		if !found {
-			break
-		}
-		var L *localItem
-		if lok && lh.Path == k {
-			L, lhead = lh, nil
-		}
-		var I *record
-		if ik, ok := ic.peek(); ok && ik == k {
-			_, r, _ := ic.next()
-			I = &r
-		}
-		var R *remoteItem
-		if rok && rh.Path == k {
-			it := rs.next()
-			R = &it
-		}
-		if L != nil && !L.Dir {
-			p.localFiles++
-		}
-		if unknown != "" && strings.HasPrefix(k, unknown) {
-			continue
-		}
-		unknown = ""
-		if sk.skipped(k) {
-			continue
-		}
-		if L != nil && L.Unknown {
-			if L.Err != nil {
-				e.pathError(k, L.Err)
-			}
-			if L.Dir {
-				unknown = k
-			}
-			continue
-		}
-		if R != nil && R.Invalid != nil {
-			if downloads && L == nil {
-				e.pathError(k, R.Invalid)
-			}
-			continue
-		}
-		if strings.HasSuffix(k, "/") {
-			dv := dirView{D: L != nil, Empty: L != nil && L.Empty, HasI: I != nil && I.Dir}
-			var r side
-			if R != nil {
-				dv.R, dv.P, r = true, R.S.Gen, R.S
-			} else if nk, ok := rs.peek(); ok && strings.HasPrefix(nk.Path, k) {
-				dv.R = true
-			}
-			emit(decideDir(m, dv), k, side{Exists: dv.D}, r)
-			continue
-		}
-		v := &fileView{}
-		if L != nil {
-			v.L = side{Exists: true, Size: L.Size, MTime: L.MTime}
-			path, size := k, L.Size
-			v.crc = func() (uint32, error) { return fileCRC(ctx, fsys, path, size, v.L.MTime) }
-		}
-		if I != nil && !I.Dir {
-			v.I, v.HasI = *I, true
-		}
-		if R != nil {
-			v.R = R.S
-		}
-		if v.needsCRC() {
-			path := k
-			jobs <- func() { finish(path, v) }
-		} else {
-			finish(k, v)
-		}
+	for more := true; more && ctx.Err() == nil; {
+		more = pl.step()
 	}
-	close(jobs)
+	close(pl.jobs)
 	wg.Wait()
-	p.files.Load()
 	p.deletes = p.dels.Load()
 	switch {
 	case ctx.Err() != nil:
 		return p, ctx.Err()
-	case w != nil && w.err != nil:
-		return p, fmt.Errorf("reading the folder: %w", w.err)
-	case rs.err() != nil:
-		return p, rs.err()
-	case ic.err != nil:
-		return p, e.damaged(ic.err)
+	case pl.w != nil && pl.w.err != nil:
+		return p, fmt.Errorf("reading the folder: %w", pl.w.err)
+	case pl.rs.err() != nil:
+		return p, pl.rs.err()
+	case pl.ic.err != nil:
+		return p, e.damaged(pl.ic.err)
 	}
-	if err, _ := emitErr.Load().(error); err != nil {
+	if err, _ := pl.emitErr.Load().(error); err != nil {
 		return p, err
 	}
 	return p, nil
+}
+
+func (pl *planner) peekLocal() (*localItem, bool) {
+	if pl.lhead == nil && pl.w != nil {
+		if it, ok := pl.w.next(); ok {
+			pl.lhead = &it
+		}
+	}
+	return pl.lhead, pl.lhead != nil
+}
+
+// step takes the next path from the three sides; false at the end.
+func (pl *planner) step() bool {
+	var k string
+	found := false
+	consider := func(key string, ok bool) {
+		if ok && (!found || key < k) {
+			k, found = key, true
+		}
+	}
+	lh, lok := pl.peekLocal()
+	if lok {
+		consider(lh.Path, true)
+	}
+	consider(pl.ic.peek())
+	rh, rok := pl.rs.peek()
+	consider(rh.Path, rok)
+	if !found {
+		return false
+	}
+	var L *localItem
+	if lok && lh.Path == k {
+		L, pl.lhead = lh, nil
+	}
+	var I *record
+	if ik, ok := pl.ic.peek(); ok && ik == k {
+		_, r := pl.ic.next()
+		I = &r
+	}
+	var R *remoteItem
+	if rok && rh.Path == k {
+		it := pl.rs.next()
+		R = &it
+	}
+	if L != nil && !L.Dir {
+		pl.p.localFiles++
+	}
+	pl.decide(k, L, I, R)
+	return true
+}
+
+func (pl *planner) decide(k string, L *localItem, I *record, R *remoteItem) {
+	if pl.unknown != "" && strings.HasPrefix(k, pl.unknown) {
+		return
+	}
+	pl.unknown = ""
+	switch {
+	case pl.sk.skipped(k):
+		return
+	case L != nil && L.Unknown:
+		if L.Err != nil {
+			pl.e.pathError(k, L.Err)
+		}
+		if L.Dir {
+			pl.unknown = k
+		}
+		return
+	case R != nil && R.Invalid != nil:
+		if pl.downloads && L == nil {
+			pl.e.pathError(k, R.Invalid)
+		}
+		return
+	}
+	if strings.HasSuffix(k, "/") {
+		dv := dirView{D: L != nil, Empty: L != nil && L.Empty, HasI: I != nil && I.Dir}
+		var r side
+		if R != nil {
+			dv.R, dv.P, r = true, R.S.Gen, R.S
+		} else if nk, ok := pl.rs.peek(); ok && strings.HasPrefix(nk.Path, k) {
+			dv.R = true
+		}
+		pl.emit(decideDir(pl.m, dv), k, side{Exists: dv.D}, r)
+		return
+	}
+	v := &fileView{}
+	if L != nil {
+		v.L = side{Exists: true, Size: L.Size, MTime: L.MTime}
+		ctx, fsys, size := pl.ctx, pl.fsys, L.Size
+		v.crc = func() (uint32, error) { return fileCRC(ctx, fsys, k, size, v.L.MTime) }
+	}
+	if I != nil && !I.Dir {
+		v.I, v.HasI = *I, true
+	}
+	if R != nil {
+		v.R = R.S
+	}
+	if v.needsCRC() {
+		pl.jobs <- func() { pl.finish(k, v) }
+	} else {
+		pl.finish(k, v)
+	}
+}
+
+func (pl *planner) finish(path string, v *fileView) {
+	op, err := decideFile(pl.m, v)
+	switch {
+	case errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		pl.e.pathError(path, err)
+	default:
+		pl.emit(op, path, v.L, v.R)
+	}
+}
+
+func (pl *planner) emit(op opKind, path string, l, r side) {
+	p, small := pl.p, pl.e.small
+	if op == opNone {
+		return
+	}
+	s := p.small
+	switch op {
+	case opRmdir:
+		p.rmdirs = append(p.rmdirs, path) // only from the merge goroutine
+		return
+	case opUpload:
+		p.files.Add(1)
+		p.bytes.Add(l.Size)
+		if l.Size > small {
+			s = p.large
+		}
+	case opDownload:
+		p.files.Add(1)
+		p.bytes.Add(r.Size)
+		if r.Size > small {
+			s = p.large
+		}
+	case opConflict:
+		p.files.Add(1)
+		p.bytes.Add(l.Size + r.Size)
+		if l.Size > small || r.Size > small {
+			s = p.large
+		}
+	case opDeleteLocal, opDeleteRemote:
+		p.files.Add(1)
+		p.dels.Add(1)
+	}
+	if err := s.add(action{Op: op, Path: path, L: l, R: r}); err != nil {
+		pl.emitErr.CompareAndSwap(nil, err)
+	}
 }
 
 // fileCRC reads a device file and returns its CRC32C; errChanged if it isn't as it was seen.
