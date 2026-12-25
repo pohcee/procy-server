@@ -46,6 +46,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/knownhosts"
@@ -512,6 +513,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.Doors == nil && config.Doors.Enabled {
 		r.Doors = doors.NewSQLiteStore(db, config.Doors.MaxPerClient, l)
+	}
+	if r.CloudStorage == nil && config.CloudStorage.Enabled {
+		r.CloudStorage = cloudstorage.NewSQLiteStore(db, l)
 	}
 	if r.AccessRequests == nil {
 		r.AccessRequests = accessrequests.NewSQLiteStore(db)

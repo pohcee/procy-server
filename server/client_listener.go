@@ -30,6 +30,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/metering"
@@ -41,6 +42,7 @@ import (
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/ws"
 )
@@ -97,6 +99,10 @@ type ClientListenerOptions struct {
 	// Doors, when set ([doors] enabled), serves the doors of the clients that take them; nil: procy-door channels
 	// are refused as any unknown type, and capabilities don't name doors.
 	Doors ClientDoors
+	// Storage, when set ([cloud_storage] enabled), takes the cloud storage events of the clients that take cloud
+	// storage (clientdata.Client.StorageConnection); nil: their storage requests are ignored as unknown, and
+	// capabilities don't name cloud storage.
+	Storage cloudstorage.DeviceEvents
 	// HeldChecker returns what checks the streams devices hold detached (procy-connect-held); nil, or nil from it:
 	// they are kept until their hold time ends.
 	HeldChecker func() dispatch.HeldChecker
@@ -129,6 +135,7 @@ type listenerServices struct {
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
 	doors              ClientDoors
+	storage            cloudstorage.DeviceEvents
 	// heldChecker is what checks the streams devices hold detached (nil: none, they are kept); held its state.
 	heldChecker func() dispatch.HeldChecker
 	held        heldChecks
@@ -224,6 +231,7 @@ func NewClientListener(o ClientListenerOptions) (*ClientListener, error) {
 		deviceTenants:      o.DeviceTenants,
 		meter:              o.Meter,
 		doors:              o.Doors,
+		storage:            o.Storage,
 		heldChecker:        o.HeldChecker,
 	}
 	if server.heldChecker == nil {
@@ -590,8 +598,9 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 
 	cl.replyConnectionSuccess(r, connRequest.Remotes)
 	client.SetAnswered()
-	cl.sendCapabilities(sshConn)
+	cl.sendCapabilities(sshConn, client)
 	cl.syncDoors(client)
+	cl.storageConnected(client)
 	// Now the client is fully connected and ready to create tunnels and execute command and scripts
 
 	clientBanner := client.Banner()
@@ -886,6 +895,10 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 			}
 			if client, err := clientService.GetRepo().GetActiveByID(clientCtx, clientID); err == nil && client != nil {
 				cl.doorDenials(client, r.Payload)
+			}
+		case storage.StatusRequest, storage.SecretsRequest:
+			if !cl.storageRequest(clientCtx, clientLog, clientID, r) {
+				unknownRequest(clientLog, r)
 			}
 		default:
 			unknownRequest(clientLog, r)
@@ -1200,6 +1213,12 @@ func (cl *ClientListener) doorDenials(client *clientdata.Client, payload []byte)
 // capabilitiesPayload is the put_capabilities payload: the server's capabilities, with DoorsVersion when it serves
 // doors.
 func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
+	return cl.capabilitiesPayloadFor(nil)
+}
+
+// capabilitiesPayloadFor is the put_capabilities payload of client: capabilitiesPayload, with StorageVersion when
+// the listener takes cloud storage and client said it does (no other client sees a byte of it).
+func (cl *ClientListener) capabilitiesPayloadFor(client *clientdata.Client) ([]byte, error) {
 	caps := models.Capabilities{}
 	if cl.server.capabilities != nil {
 		caps = *cl.server.capabilities
@@ -1207,12 +1226,65 @@ func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
 	if cl.server.doors != nil {
 		caps.DoorsVersion = sharedoors.VersionFailover
 	}
+	if cl.takesStorage(client) {
+		caps.StorageVersion = storage.Version
+	}
 	cl.setResumeCapability(&caps)
 	return json.Marshal(caps)
 }
 
-func (cl *ClientListener) sendCapabilities(conn *ssh.ServerConn) {
-	payload, err := cl.capabilitiesPayload()
+// takesStorage is whether the listener takes cloud storage and client said on its connection that it does.
+func (cl *ClientListener) takesStorage(client *clientdata.Client) bool {
+	if cl.server.storage == nil || client == nil {
+		return false
+	}
+	_, ok := client.StorageConnection()
+	return ok
+}
+
+// storageConnected tells cloud storage, in the background, that client connected, when it takes cloud storage: it
+// is sent its settings.
+func (cl *ClientListener) storageConnected(client *clientdata.Client) {
+	if !cl.takesStorage(client) {
+		return
+	}
+	go cl.server.storage.Connected(client.GetContext(), client.GetID())
+}
+
+// storageRequest passes on a storage_status or storage_secrets request of a client that takes cloud storage; false:
+// the listener doesn't, or the client didn't say it does (the request is then unknown).
+func (cl *ClientListener) storageRequest(ctx context.Context, log *logger.DynamicLogger, clientID string, r *ssh.Request) bool {
+	if cl.server.storage == nil {
+		return false
+	}
+	client, err := cl.getClientService().GetRepo().GetActiveByID(ctx, clientID)
+	if err != nil || !cl.takesStorage(client) {
+		return false
+	}
+	if r.WantReply {
+		_ = r.Reply(true, nil)
+	}
+	switch r.Type {
+	case storage.StatusRequest:
+		var rep storage.Report
+		if err := json.Unmarshal(r.Payload, &rep); err != nil {
+			log.Debugf("invalid %s: %v", r.Type, err)
+			return true
+		}
+		cl.server.storage.Report(client.GetContext(), clientID, rep)
+	case storage.SecretsRequest:
+		var n storage.NeedSecrets
+		if err := json.Unmarshal(r.Payload, &n); err != nil {
+			log.Debugf("invalid %s: %v", r.Type, err)
+			return true
+		}
+		cl.server.storage.NeedSecrets(client.GetContext(), clientID, n)
+	}
+	return true
+}
+
+func (cl *ClientListener) sendCapabilities(conn *ssh.ServerConn, client *clientdata.Client) {
+	payload, err := cl.capabilitiesPayloadFor(client)
 	if err != nil {
 		cl.log().Errorf("can't encode capabilities payload")
 		return

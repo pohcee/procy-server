@@ -82,6 +82,9 @@ type Capabilities struct {
 	// Drives: folders of clients as drives on the computers of users (kinds sftp and smb of the same websocket, and
 	// /api/v1/drives). Reported only when true.
 	Drives bool `json:"drives,omitempty"`
+	// Storage: cloud storage — storage locations (Google Cloud Storage buckets), copies of device folders to them and
+	// cloud drives (/storage, /clients/{id}/storage); off with [cloud_storage] enabled = false.
+	Storage bool `json:"storage,omitempty"`
 	// SessionRecording: the recordings API is here (/api/v1/recordings). Whether this server records, or can now, is in
 	// GET /recordings/settings (server_records, problem). Reported only when true.
 	SessionRecording bool `json:"session_recording,omitempty"`

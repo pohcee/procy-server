@@ -32,6 +32,12 @@ const (
 	ActionChange = "change"
 	// ActionView is the replay of a recording.
 	ActionView = "view"
+	// ActionPause, ActionResume and ActionContinue: a copy to cloud storage was paused, resumed, or let go on after
+	// it was held (it would have deleted too much); ActionCheck: the access of a storage location was checked
+	ActionPause    = "pause"
+	ActionResume   = "resume"
+	ActionContinue = "continue"
+	ActionCheck    = "check"
 )
 
 const (
@@ -55,6 +61,11 @@ const (
 	ApplicationClientGroup = "client.group"
 	// ApplicationClientRemoteSession: a terminal on a client, opened in the browser
 	ApplicationClientRemoteSession = "client.remote_session"
+	// ApplicationClientStorageCopy and ApplicationClientStorageDrive: a copy of a folder of a client to cloud storage,
+	// a cloud drive on a client; ApplicationStorageLocation: a storage location (server/cloudstorage)
+	ApplicationClientStorageCopy  = "client.storage.copy"
+	ApplicationClientStorageDrive = "client.storage.drive"
+	ApplicationStorageLocation    = "storage.location"
 	// ApplicationClientDrive: a folder of a client, opened as a drive on the computer of a user
 	ApplicationClientDrive = "client.drive"
 	// ApplicationClientFile: a file or folder of a client, in the files panel of a browser terminal

@@ -1,0 +1,1200 @@
+package chserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	"github.com/pohcee/procy-server/server/api"
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
+	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/auditlog"
+	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/cloudstorage"
+	"github.com/pohcee/procy-server/server/cluster"
+	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+// CloudStorageAPIOptions are what the API's cloud storage service needs besides what the listener has (its vault,
+// credentials, dispatcher, meter and clients).
+type CloudStorageAPIOptions struct {
+	// Google mints tokens and checks locations; nil: cloudstorage.NoGoogle.
+	Google cloudstorage.Google
+	// Cluster runs the periodic push under a lease per tenant; nil: cluster.Standalone.
+	Cluster cluster.Coordinator
+}
+
+// storageAPI serves /storage and /clients/{id}/storage: cloud storage locations, copies and cloud drives
+// (docs/superpowers/specs/2026-12-25-cloud-storage-design.md of the umbrella repository). The JSON shapes are in
+// server/cloudstorage/API.md.
+type storageAPI struct {
+	store   cloudstorage.Store
+	service *cloudstorage.Service
+}
+
+// initCloudStorage sets al.storage with [cloud_storage] enabled and a store, in a process that serves the API (not a
+// device process): it makes the service that sends devices their settings. ctx is the server's.
+func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories, o *CloudStorageAPIOptions) error {
+	cfg := al.config.CloudStorage
+	if !cfg.Enabled || repos.CloudStorage == nil || al.config.Storage.Role == chconfig.StorageRoleDevice {
+		return nil
+	}
+	if o == nil {
+		o = &CloudStorageAPIOptions{}
+	}
+	so := cloudstorage.Options{
+		Store:           repos.CloudStorage,
+		Vault:           al.vaultManager,
+		Devices:         storageDevices{al.clientService},
+		Pusher:          al.dispatcher,
+		Google:          o.Google,
+		Meter:           al.meter,
+		Cluster:         o.Cluster,
+		TokenLifetime:   cfg.TokenLifetime,
+		PushInterval:    cfg.PushInterval,
+		StatusRetention: cfg.StatusRetention,
+		Log:             al.Logger.Fork("cloud-storage"),
+	}
+	if al.credentials != nil {
+		so.Credentials = al.credentials
+	}
+	if c, ok := repos.CloudStorage.(cloudstorage.PushClaimer); ok {
+		so.Claimer = c
+	}
+	svc, err := cloudstorage.NewService(ctx, so)
+	if err != nil {
+		return err
+	}
+	al.storage = &storageAPI{store: repos.CloudStorage, service: svc}
+	return nil
+}
+
+// cloudStorageService is the API's cloud storage service; nil without cloud storage.
+func (al *APIListener) cloudStorageService() *cloudstorage.Service {
+	if al.storage == nil {
+		return nil
+	}
+	return al.storage.service
+}
+
+// Route parameters.
+const (
+	paramLocationID = "location_id"
+	paramCopyID     = "copy_id"
+	paramDriveID    = "drive_id"
+)
+
+// addStorageRoutes adds the cloud storage routes. Administrators manage copies and drives; storage locations need
+// the vault permission too (their keys are kept in it); whoever can see a device sees its copies and drives.
+func (al *APIListener) addStorageRoutes(secureAPI, clientDetails *mux.Router) {
+	if al.storage == nil { // [cloud_storage] off: no routes, the API answers 404
+		return
+	}
+	admin := al.wrapAdminAccessMiddleware
+	vault := func(h http.HandlerFunc) http.Handler {
+		return admin(al.permissionsMiddleware(users.PermissionVault)(h))
+	}
+	loc := "/storage/locations/{" + paramLocationID + "}"
+	secureAPI.HandleFunc("/storage", al.handleGetStorage).Methods(http.MethodGet)
+	secureAPI.Handle("/storage/locations", admin(http.HandlerFunc(al.handleListLocations))).Methods(http.MethodGet)
+	secureAPI.Handle("/storage/locations", vault(al.handlePostLocation)).Methods(http.MethodPost)
+	secureAPI.Handle(loc, admin(http.HandlerFunc(al.handleGetLocation))).Methods(http.MethodGet)
+	secureAPI.Handle(loc, vault(al.handlePutLocation)).Methods(http.MethodPut)
+	secureAPI.Handle(loc, vault(al.handleDeleteLocation)).Methods(http.MethodDelete)
+	secureAPI.Handle(loc+"/check", vault(al.handleCheckLocation)).Methods(http.MethodPost)
+
+	clientDetails.HandleFunc("/storage", al.handleGetClientStorage).Methods(http.MethodGet)
+	copies, cp := "/storage/copies", "/storage/copies/{"+paramCopyID+"}"
+	clientDetails.HandleFunc(copies, al.handleListCopies).Methods(http.MethodGet)
+	clientDetails.Handle(copies, admin(http.HandlerFunc(al.handlePostCopy))).Methods(http.MethodPost)
+	clientDetails.HandleFunc(cp, al.handleGetCopy).Methods(http.MethodGet)
+	clientDetails.Handle(cp, admin(http.HandlerFunc(al.handlePutCopy))).Methods(http.MethodPut)
+	clientDetails.Handle(cp, admin(http.HandlerFunc(al.handleDeleteCopy))).Methods(http.MethodDelete)
+	for _, action := range []string{copyRun, copyPause, copyResume, copyContinue} {
+		clientDetails.Handle(cp+"/"+action, admin(al.handleCopyAction(action))).Methods(http.MethodPost)
+	}
+	drives, dr := "/storage/drives", "/storage/drives/{"+paramDriveID+"}"
+	clientDetails.HandleFunc(drives, al.handleListCloudDrives).Methods(http.MethodGet)
+	clientDetails.Handle(drives, admin(http.HandlerFunc(al.handlePostCloudDrive))).Methods(http.MethodPost)
+	clientDetails.HandleFunc(dr, al.handleGetCloudDrive).Methods(http.MethodGet)
+	clientDetails.Handle(dr, admin(http.HandlerFunc(al.handlePutCloudDrive))).Methods(http.MethodPut)
+	clientDetails.Handle(dr, admin(http.HandlerFunc(al.handleDeleteCloudDrive))).Methods(http.MethodDelete)
+}
+
+// ---- errors
+
+var (
+	errLocationNotFound = errors2.APIError{Message: "storage location not found", HTTPStatus: http.StatusNotFound}
+	errCopyNotFound     = errors2.APIError{Message: "copy not found", HTTPStatus: http.StatusNotFound}
+	errDriveNotFound    = errors2.APIError{Message: "cloud drive not found", HTTPStatus: http.StatusNotFound}
+)
+
+func storageInvalid(field, format string, args ...any) error {
+	return errors2.APIError{Message: field + ": " + fmt.Sprintf(format, args...), HTTPStatus: http.StatusBadRequest,
+		ErrCode: cloudstorage.ErrCodeInvalid}
+}
+
+func storageError(err error) error {
+	if errors.Is(err, cloudstorage.ErrMountTaken) {
+		return errors2.APIError{Message: err.Error(), HTTPStatus: http.StatusConflict, ErrCode: "mount_taken"}
+	}
+	return err
+}
+
+// ---- locations
+
+// locationInput is a storage location as the API takes it. Key is the service account key (JSON) of access "key";
+// left out (or "") of a PUT of a location that has one, the location keeps it.
+type locationInput struct {
+	Name   string `json:"name"`
+	Bucket string `json:"bucket"`
+	Prefix string `json:"prefix"`
+	Access string `json:"access"`
+	Key    string `json:"key"`
+}
+
+// locationUse is a copy or drive that uses a location, as the API shows it.
+type locationUse struct {
+	cloudstorage.Use
+	ClientName string `json:"client_name"`
+}
+
+// locationView is a storage location as the API answers it: never its key.
+type locationView struct {
+	cloudstorage.Location
+	HasKey bool          `json:"has_key"`
+	UsedBy []locationUse `json:"used_by"`
+}
+
+// locationAudit is a location in the audit log: never its key.
+type locationAudit struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Bucket   string `json:"bucket"`
+	Prefix   string `json:"prefix"`
+	Access   string `json:"access"`
+	KeyEmail string `json:"key_email,omitempty"`
+	// KeyChanged: a new key was given.
+	KeyChanged bool `json:"key_changed,omitempty"`
+}
+
+func auditOfLocation(l *cloudstorage.Location, keyChanged bool) *locationAudit {
+	if l == nil {
+		return nil
+	}
+	return &locationAudit{ID: l.ID, Name: l.Name, Bucket: l.Bucket, Prefix: l.Prefix, Access: l.Access, KeyEmail: l.KeyEmail,
+		KeyChanged: keyChanged}
+}
+
+func (al *APIListener) locationView(ctx context.Context, l cloudstorage.Location) (locationView, error) {
+	uses, err := al.storage.store.LocationUses(ctx, l.ID)
+	if err != nil {
+		return locationView{}, err
+	}
+	v := locationView{Location: l, HasKey: l.Secret != "", UsedBy: make([]locationUse, 0, len(uses))}
+	names := al.clientNames(ctx)
+	for _, u := range uses {
+		v.UsedBy = append(v.UsedBy, locationUse{Use: u, ClientName: names(u.ClientID)})
+	}
+	return v, nil
+}
+
+// clientNames returns the names of devices, remembering them.
+func (al *APIListener) clientNames(ctx context.Context) func(id string) string {
+	seen := map[string]string{}
+	return func(id string) string {
+		if n, ok := seen[id]; ok {
+			return n
+		}
+		n := ""
+		if c, err := al.clientService.GetByID(ctx, id); err == nil && c != nil {
+			n = c.GetName()
+		}
+		seen[id] = n
+		return n
+	}
+}
+
+func (al *APIListener) handleListLocations(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	list, err := al.storage.store.ListLocations(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := make([]locationView, 0, len(list))
+	for _, l := range list {
+		v, err := al.locationView(ctx, l)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		out = append(out, v)
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+func (al *APIListener) location(req *http.Request) (*cloudstorage.Location, error) {
+	l, err := al.storage.store.GetLocation(req.Context(), mux.Vars(req)[paramLocationID])
+	if err != nil {
+		return nil, err
+	}
+	if l == nil {
+		return nil, errLocationNotFound
+	}
+	return l, nil
+}
+
+func (al *APIListener) handleGetLocation(w http.ResponseWriter, req *http.Request) {
+	l, err := al.location(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.locationView(req.Context(), *l)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// locationFromInput reads the request's location; old is the one a PUT changes (nil for a POST). A given key is
+// checked and encrypted with the vault (which must be unlocked); keyChanged reports a new key.
+func (al *APIListener) locationFromInput(req *http.Request, old *cloudstorage.Location) (l *cloudstorage.Location, keyChanged bool, err error) {
+	var in locationInput
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		return nil, false, err
+	}
+	l = &cloudstorage.Location{Name: in.Name, Kind: cloudstorage.KindGCS, Bucket: in.Bucket, Prefix: in.Prefix, Access: in.Access}
+	if l.Access == "" {
+		l.Access = storage.AccessKey
+	}
+	if err := l.Validate(); err != nil {
+		return nil, false, err
+	}
+	key := strings.TrimSpace(in.Key)
+	switch l.Access {
+	case storage.AccessDevice:
+		if key != "" {
+			return nil, false, storageInvalid("key", `only for access "key"`)
+		}
+	case storage.AccessKey:
+		if key == "" {
+			if old == nil || old.Secret == "" {
+				return nil, false, storageInvalid("key", "the service account key (JSON) is required")
+			}
+			l.Secret, l.KeyEmail = old.Secret, old.KeyEmail
+			return l, false, nil
+		}
+		email, err := cloudstorage.ParseKey([]byte(key))
+		if err != nil {
+			return nil, false, storageInvalid("key", "%v", err)
+		}
+		enc, err := al.vaultManager.Encrypt(req.Context(), []byte(key))
+		if err != nil {
+			return nil, false, err
+		}
+		l.Secret, l.KeyEmail = enc, email
+		keyChanged = true
+	}
+	return l, keyChanged, nil
+}
+
+func (al *APIListener) handlePostLocation(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	l, keyChanged, err := al.locationFromInput(req, nil)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	now := time.Now().UTC()
+	l.CreatedAt, l.UpdatedAt, l.CreatedBy, l.UpdatedBy = now, now, user.Username, user.Username
+	if err := al.storage.store.InsertLocation(ctx, l); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionCreate, l.ID, "",
+		storageAuditValues{New: auditOfLocation(l, keyChanged)})
+	v, err := al.locationView(ctx, *l)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusCreated, api.NewSuccessPayload(v))
+}
+
+func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	old, err := al.location(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	l, keyChanged, err := al.locationFromInput(req, old)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
+	found, err := al.storage.store.UpdateLocation(ctx, l)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !found {
+		al.jsonError(w, errLocationNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionUpdate, l.ID, "",
+		storageAuditValues{Old: auditOfLocation(old, false), New: auditOfLocation(l, keyChanged)})
+	al.storage.service.LocationChanged(ctx, l.ID)
+	v, err := al.locationView(ctx, *l)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(v))
+}
+
+// locationInUsePayload is the answer to deleting a location in use: the usual error, and what uses it.
+type locationInUsePayload struct {
+	api.ErrorPayload
+	UsedBy []locationUse `json:"used_by"`
+}
+
+func (al *APIListener) handleDeleteLocation(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	old, err := al.location(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	found, err := al.storage.store.DeleteLocation(ctx, old.ID)
+	if errors.Is(err, cloudstorage.ErrLocationInUse) {
+		v, verr := al.locationView(ctx, *old)
+		if verr != nil {
+			al.jsonError(w, verr)
+			return
+		}
+		al.writeJSONResponse(w, http.StatusConflict, locationInUsePayload{
+			ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use", err.Error(),
+				"delete or move the copies and cloud drives that use it first"),
+			UsedBy: v.UsedBy})
+		return
+	}
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !found {
+		al.jsonError(w, errLocationNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionDelete, old.ID, "",
+		storageAuditValues{Old: auditOfLocation(old, false)})
+	al.storage.service.LocationChanged(ctx, old.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkDeviceView is the answer of a check of a location devices reach with their own access.
+type checkDeviceView struct {
+	Device bool `json:"device"`
+}
+
+// handleCheckLocation checks what the key of a location may do in its bucket and folder: list, write and delete a
+// small object, and the bucket's soft delete. A location of access "device" can't be checked here.
+func (al *APIListener) handleCheckLocation(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	l, err := al.location(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if l.Access == storage.AccessDevice {
+		al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(checkDeviceView{Device: true}))
+		return
+	}
+	key, err := al.vaultManager.Decrypt(ctx, l.Secret)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	res := al.storage.service.Google().Check(ctx, key, l.Bucket, l.Prefix)
+	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionCheck, l.ID, "", res)
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(res))
+}
+
+// ---- audit
+
+// storageAuditValues are the values of a change in the audit log (never a secret).
+type storageAuditValues struct {
+	Old any `json:"old,omitempty"`
+	New any `json:"new,omitempty"`
+}
+
+func (al *APIListener) auditStorage(req *http.Request, application, action, id, clientID string, values any) {
+	e := al.auditLog.Entry(application, action).WithHTTPRequest(req).WithID(id).WithRequest(values)
+	if clientID != "" {
+		e = e.WithClientID(clientID)
+	}
+	e.Save()
+}
+
+// ---- device view, copies and drives
+
+// copyView is a copy as the API answers it.
+type copyView struct {
+	cloudstorage.Copy
+	ClientName   string                  `json:"client_name"`
+	LocationName string                  `json:"location_name"`
+	Status       cloudstorage.ItemStatus `json:"status"`
+}
+
+// driveView is a cloud drive as the API answers it.
+type driveView struct {
+	cloudstorage.Drive
+	ClientName   string                  `json:"client_name"`
+	LocationName string                  `json:"location_name"`
+	Status       cloudstorage.ItemStatus `json:"status"`
+}
+
+// clientStorageView is GET /clients/{id}/storage.
+type clientStorageView struct {
+	Device cloudstorage.DeviceView `json:"device"`
+	Copies []copyView              `json:"copies"`
+	Drives []driveView             `json:"drives"`
+}
+
+// storageLocationRef is a location as GET /storage shows it to everyone (no key, no audit fields).
+type storageLocationRef struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Bucket string `json:"bucket"`
+	Prefix string `json:"prefix"`
+	Access string `json:"access"`
+}
+
+// storageOverview is GET /storage: every copy and drive the user can see, the locations they use (all of them for
+// administrators), and their devices.
+type storageOverview struct {
+	Locations []storageLocationRef      `json:"locations"`
+	Copies    []copyView                `json:"copies"`
+	Drives    []driveView               `json:"drives"`
+	Devices   []cloudstorage.DeviceView `json:"devices"`
+}
+
+// storageViews builds the views of copies and drives with their statuses and names.
+type storageViews struct {
+	al        *APIListener
+	ctx       context.Context //nolint:containedctx // one request's
+	locations map[string]cloudstorage.Location
+	statuses  map[string]map[string]*cloudstorage.Status // client → StatusKey → status
+	devices   map[string]cloudstorage.Device
+}
+
+func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*storageViews, error) {
+	locs, err := al.storage.store.ListLocations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sts, err := al.storage.store.ListStatus(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	v := &storageViews{al: al, ctx: ctx, locations: map[string]cloudstorage.Location{},
+		statuses: map[string]map[string]*cloudstorage.Status{}, devices: map[string]cloudstorage.Device{}}
+	for _, l := range locs {
+		v.locations[l.ID] = l
+	}
+	for i := range sts {
+		s := &sts[i]
+		if v.statuses[s.ClientID] == nil {
+			v.statuses[s.ClientID] = map[string]*cloudstorage.Status{}
+		}
+		v.statuses[s.ClientID][cloudstorage.StatusKey(s.Kind, s.ID)] = s
+	}
+	return v, nil
+}
+
+func (v *storageViews) device(id string) cloudstorage.Device {
+	if d, ok := v.devices[id]; ok {
+		return d
+	}
+	d, err := storageDevices{v.al.clientService}.Device(v.ctx, id)
+	if err != nil {
+		d = cloudstorage.Device{}
+	}
+	v.devices[id] = d
+	return d
+}
+
+func (v *storageViews) status(clientID, kind, id string) *cloudstorage.Status {
+	return v.statuses[clientID][cloudstorage.StatusKey(kind, id)]
+}
+
+func (v *storageViews) copy(c cloudstorage.Copy) copyView {
+	dev := v.device(c.ClientID)
+	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locations[c.LocationID].Name,
+		Status: cloudstorage.StatusView(cloudstorage.KindCopy, v.status(c.ClientID, cloudstorage.KindCopy, c.ID), dev)}
+}
+
+func (v *storageViews) drive(d cloudstorage.Drive) driveView {
+	dev := v.device(d.ClientID)
+	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locations[d.LocationID].Name,
+		Status: cloudstorage.StatusView(cloudstorage.KindDrive, v.status(d.ClientID, cloudstorage.KindDrive, d.ID), dev)}
+}
+
+func (v *storageViews) deviceView(id string) cloudstorage.DeviceView {
+	return cloudstorage.DeviceViewOf(id, v.device(id), v.status(id, cloudstorage.KindDevice, id))
+}
+
+func (al *APIListener) handleGetStorage(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	check, err := al.accessCheck(ctx, user)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	visible := func(clientID string) bool { return user.IsAdmin() || check(clientID) }
+	copies, err := al.storage.store.ListCopies(ctx, "")
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	drives, err := al.storage.store.ListDrives(ctx, "")
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.newStorageViews(ctx, "")
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := storageOverview{Locations: []storageLocationRef{}, Copies: []copyView{}, Drives: []driveView{},
+		Devices: []cloudstorage.DeviceView{}}
+	used, devices := map[string]bool{}, map[string]bool{}
+	for _, c := range copies {
+		if visible(c.ClientID) {
+			out.Copies = append(out.Copies, v.copy(c))
+			used[c.LocationID], devices[c.ClientID] = true, true
+		}
+	}
+	for _, d := range drives {
+		if visible(d.ClientID) {
+			out.Drives = append(out.Drives, v.drive(d))
+			used[d.LocationID], devices[d.ClientID] = true, true
+		}
+	}
+	for _, l := range v.locations {
+		if user.IsAdmin() || used[l.ID] {
+			out.Locations = append(out.Locations, storageLocationRef{ID: l.ID, Name: l.Name, Kind: l.Kind, Bucket: l.Bucket,
+				Prefix: l.Prefix, Access: l.Access})
+		}
+	}
+	sort.Slice(out.Locations, func(i, j int) bool { return out.Locations[i].Name < out.Locations[j].Name })
+	ids := make([]string, 0, len(devices))
+	for id := range devices {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		out.Devices = append(out.Devices, v.deviceView(id))
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+func (al *APIListener) handleGetClientStorage(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	clientID := mux.Vars(req)["client_id"]
+	copies, err := al.storage.store.ListCopies(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	drives, err := al.storage.store.ListDrives(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.newStorageViews(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := clientStorageView{Device: v.deviceView(clientID), Copies: make([]copyView, 0, len(copies)),
+		Drives: make([]driveView, 0, len(drives))}
+	for _, c := range copies {
+		out.Copies = append(out.Copies, v.copy(c))
+	}
+	for _, d := range drives {
+		out.Drives = append(out.Drives, v.drive(d))
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+// ---- copies
+
+// copyInput is a copy as the API takes it. Left out: source_kind "folder", prefix "<device name>/<last part of the
+// source>/", direction "upload", deletions "keep" (one way), conflicts "keep_both" (both ways), interval_s 300,
+// skip the default patterns ([] for none), max_delete_pct 25; paused false.
+type copyInput struct {
+	LocationID   string    `json:"location_id"`
+	SourceKind   string    `json:"source_kind"`
+	SourcePath   string    `json:"source_path"`
+	CredentialID int64     `json:"credential_id"`
+	Prefix       *string   `json:"prefix"`
+	Direction    string    `json:"direction"`
+	Deletions    string    `json:"deletions"`
+	Conflicts    string    `json:"conflicts"`
+	IntervalS    int       `json:"interval_s"`
+	WindowFrom   string    `json:"window_from"`
+	WindowTo     string    `json:"window_to"`
+	RateKbps     int       `json:"rate_kbps"`
+	Skip         *[]string `json:"skip"`
+	MaxDeletePct *int      `json:"max_delete_pct"`
+	Paused       bool      `json:"paused"`
+}
+
+// Copy actions (POST /clients/{id}/storage/copies/{copy_id}/{action}).
+const (
+	copyRun      = "run"
+	copyPause    = "pause"
+	copyResume   = "resume"
+	copyContinue = "continue"
+)
+
+func (al *APIListener) copyFromInput(req *http.Request, clientID string) (*cloudstorage.Copy, error) {
+	var in copyInput
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		return nil, err
+	}
+	c := &cloudstorage.Copy{ClientID: clientID, LocationID: in.LocationID, SourceKind: in.SourceKind, SourcePath: in.SourcePath,
+		CredentialID: in.CredentialID, Direction: in.Direction, Deletions: in.Deletions, Conflicts: in.Conflicts,
+		IntervalS: in.IntervalS, WindowFrom: in.WindowFrom, WindowTo: in.WindowTo, RateKbps: in.RateKbps,
+		MaxDeletePct: cloudstorage.DefaultMaxDeletePct, Paused: in.Paused, Skip: cloudstorage.DefaultSkip()}
+	if c.SourceKind == "" {
+		c.SourceKind = storage.SourceFolder
+	}
+	if c.Direction == "" {
+		c.Direction = storage.Upload
+	}
+	if c.Direction == storage.BothWays {
+		if c.Conflicts == "" {
+			c.Conflicts = storage.ConflictKeepBoth
+		}
+	} else if c.Deletions == "" {
+		c.Deletions = storage.DeletionsKeep
+	}
+	if c.IntervalS == 0 {
+		c.IntervalS = cloudstorage.DefaultIntervalS
+	}
+	if in.Skip != nil {
+		c.Skip = *in.Skip
+	}
+	if in.MaxDeletePct != nil {
+		c.MaxDeletePct = *in.MaxDeletePct
+	}
+	if c.SourceKind == storage.SourceShare {
+		if err := al.checkShareCredential(req, clientID, c.CredentialID); err != nil {
+			return nil, err
+		}
+	}
+	if in.Prefix != nil {
+		c.Prefix = *in.Prefix
+	} else {
+		c.Prefix = al.defaultCopyPrefix(req, c)
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// checkShareCredential checks that id is an smb credential of the device that names a share, which the user can see.
+func (al *APIListener) checkShareCredential(req *http.Request, clientID string, id int64) error {
+	if id <= 0 {
+		return storageInvalid("credential_id", "a saved shared drive (an smb credential of the device) is required")
+	}
+	if al.credentials == nil {
+		return storageInvalid("credential_id", "this server keeps no saved shared drives")
+	}
+	user, err := al.getUserModelForAuth(req.Context())
+	if err != nil {
+		return err
+	}
+	c, err := al.credentials.Get(req.Context(), clientID, id, user)
+	if err != nil {
+		if errors.Is(err, credentials.ErrNotFound) {
+			return storageInvalid("credential_id", "no such saved credential of this device")
+		}
+		return err
+	}
+	if c.Type != credentials.TypeSMB || c.Settings.Share == "" {
+		return storageInvalid("credential_id", "not a saved shared drive: an smb credential that names a share is required")
+	}
+	return nil
+}
+
+// defaultCopyPrefix is "<device name>/<last part of the source>/" (the share's name for the root of a share), with
+// what a folder name in a bucket can't have left out.
+func (al *APIListener) defaultCopyPrefix(req *http.Request, c *cloudstorage.Copy) string {
+	device := c.ClientID
+	if cl, err := al.clientService.GetByID(req.Context(), c.ClientID); err == nil && cl != nil && cl.GetName() != "" {
+		device = cl.GetName()
+	}
+	src := strings.TrimRight(strings.ReplaceAll(c.SourcePath, `\`, "/"), "/")
+	last := path.Base(src)
+	if last == "." || last == "/" || last == "" || strings.HasSuffix(last, ":") {
+		last = ""
+	}
+	if last == "" && c.SourceKind == storage.SourceShare && al.credentials != nil {
+		if user, err := al.getUserModelForAuth(req.Context()); err == nil {
+			if cr, err := al.credentials.Get(req.Context(), c.ClientID, c.CredentialID, user); err == nil {
+				last = cr.Settings.Share
+			}
+		}
+	}
+	parts := []string{}
+	for _, p := range []string{device, last} {
+		p = strings.Map(func(r rune) rune {
+			if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+				return '-'
+			}
+			return r
+		}, strings.TrimSpace(p))
+		if p != "" && p != "." && p != ".." {
+			parts = append(parts, p)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "/") + "/"
+}
+
+func (al *APIListener) copyOf(req *http.Request) (*cloudstorage.Copy, error) {
+	vars := mux.Vars(req)
+	c, err := al.storage.store.GetCopy(req.Context(), vars["client_id"], vars[paramCopyID])
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, errCopyNotFound
+	}
+	return c, nil
+}
+
+func (al *APIListener) handleListCopies(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	clientID := mux.Vars(req)["client_id"]
+	list, err := al.storage.store.ListCopies(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.newStorageViews(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := make([]copyView, 0, len(list))
+	for _, c := range list {
+		out = append(out, v.copy(c))
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+func (al *APIListener) writeCopy(w http.ResponseWriter, req *http.Request, status int, c cloudstorage.Copy) {
+	v, err := al.newStorageViews(req.Context(), c.ClientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, status, api.NewSuccessPayload(v.copy(c)))
+}
+
+func (al *APIListener) handleGetCopy(w http.ResponseWriter, req *http.Request) {
+	c, err := al.copyOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeCopy(w, req, http.StatusOK, *c)
+}
+
+func (al *APIListener) handlePostCopy(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	c, err := al.copyFromInput(req, mux.Vars(req)["client_id"])
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	now := time.Now().UTC()
+	c.CreatedAt, c.UpdatedAt, c.CreatedBy, c.UpdatedBy = now, now, user.Username, user.Username
+	if err := al.storage.store.InsertCopy(ctx, c); err != nil {
+		al.jsonError(w, storageError(err))
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditlog.ActionCreate, c.ID, c.ClientID, storageAuditValues{New: c})
+	al.storageChanged(ctx, c.ClientID)
+	al.writeCopy(w, req, http.StatusCreated, *c)
+}
+
+func (al *APIListener) handlePutCopy(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	old, err := al.copyOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	c, err := al.copyFromInput(req, old.ClientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	c.ID, c.CreatedAt, c.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	c.RunRequestedAt, c.ContinueRequestedAt = old.RunRequestedAt, old.ContinueRequestedAt
+	c.UpdatedAt, c.UpdatedBy = time.Now().UTC(), user.Username
+	found, err := al.storage.store.UpdateCopy(ctx, c)
+	if err != nil {
+		al.jsonError(w, storageError(err))
+		return
+	}
+	if !found {
+		al.jsonError(w, errCopyNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditlog.ActionUpdate, c.ID, c.ClientID,
+		storageAuditValues{Old: old, New: c})
+	al.storageChanged(ctx, c.ClientID)
+	al.writeCopy(w, req, http.StatusOK, *c)
+}
+
+func (al *APIListener) handleDeleteCopy(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	old, err := al.copyOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	found, err := al.storage.store.DeleteCopy(ctx, old.ClientID, old.ID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !found {
+		al.jsonError(w, errCopyNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditlog.ActionDelete, old.ID, old.ClientID,
+		storageAuditValues{Old: old})
+	al.storageChanged(ctx, old.ClientID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleCopyAction runs a copy now, pauses or resumes it, or lets a held run go on (continue).
+func (al *APIListener) handleCopyAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		user, err := al.getUserModelForAuth(ctx)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		c, err := al.copyOf(req)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		now := time.Now().UTC()
+		auditAction := auditlog.ActionUpdate
+		switch action {
+		case copyRun:
+			c.RunRequestedAt, auditAction = &now, auditlog.ActionRun
+		case copyContinue:
+			c.ContinueRequestedAt, auditAction = &now, auditlog.ActionContinue
+		case copyPause:
+			c.Paused, auditAction = true, auditlog.ActionPause
+		case copyResume:
+			c.Paused, auditAction = false, auditlog.ActionResume
+		}
+		c.UpdatedAt, c.UpdatedBy = now, user.Username
+		found, err := al.storage.store.UpdateCopy(ctx, c)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if !found {
+			al.jsonError(w, errCopyNotFound)
+			return
+		}
+		al.auditStorage(req, auditlog.ApplicationClientStorageCopy, auditAction, c.ID, c.ClientID, nil)
+		tid := requestTenant(ctx)
+		al.storage.service.ChangedNow(tid, c.ClientID)
+		al.writeCopy(w, req, http.StatusOK, *c)
+	}
+}
+
+// ---- drives
+
+// driveInput is a cloud drive as the API takes it. Left out: mount, on Windows the first free drive letter from Z:
+// down (required elsewhere); cache_max_mb 10240, cache_min_free_mb 1024, cache_age_h 168, save_after_s 5, fresh_s
+// 60; all_users true.
+type driveInput struct {
+	LocationID     string `json:"location_id"`
+	Prefix         string `json:"prefix"`
+	Mount          string `json:"mount"`
+	ReadOnly       bool   `json:"read_only"`
+	CacheMaxMB     int    `json:"cache_max_mb"`
+	CacheMinFreeMB int    `json:"cache_min_free_mb"`
+	CacheAgeH      int    `json:"cache_age_h"`
+	SaveAfterS     int    `json:"save_after_s"`
+	FreshS         int    `json:"fresh_s"`
+	AllUsers       *bool  `json:"all_users"`
+}
+
+func (al *APIListener) driveFromInput(req *http.Request, clientID string, old *cloudstorage.Drive) (*cloudstorage.Drive, error) {
+	var in driveInput
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		return nil, err
+	}
+	d := &cloudstorage.Drive{ClientID: clientID, LocationID: in.LocationID, Prefix: in.Prefix, Mount: strings.TrimSpace(in.Mount),
+		ReadOnly: in.ReadOnly, CacheMaxMB: in.CacheMaxMB, CacheMinFreeMB: in.CacheMinFreeMB, CacheAgeH: in.CacheAgeH,
+		SaveAfterS: in.SaveAfterS, FreshS: in.FreshS, AllUsers: in.AllUsers == nil || *in.AllUsers}
+	if d.CacheMaxMB == 0 {
+		d.CacheMaxMB = cloudstorage.DefaultCacheMaxMB
+	}
+	if d.CacheMinFreeMB == 0 {
+		d.CacheMinFreeMB = cloudstorage.DefaultCacheMinFreeMB
+	}
+	if d.CacheAgeH == 0 {
+		d.CacheAgeH = cloudstorage.DefaultCacheAgeH
+	}
+	if d.SaveAfterS == 0 {
+		d.SaveAfterS = cloudstorage.DefaultSaveAfterS
+	}
+	if d.FreshS == 0 {
+		d.FreshS = cloudstorage.DefaultFreshS
+	}
+	if d.Mount == "" {
+		m, err := al.freeDriveLetter(req.Context(), clientID, old)
+		if err != nil {
+			return nil, err
+		}
+		d.Mount = m
+	}
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// freeDriveLetter is the first drive letter from Z: down that no other cloud drive of a Windows device has; other
+// devices must be given a folder.
+func (al *APIListener) freeDriveLetter(ctx context.Context, clientID string, old *cloudstorage.Drive) (string, error) {
+	if old != nil && cloudstorage.IsDriveLetter(old.Mount) {
+		return old.Mount, nil
+	}
+	c, err := al.clientService.GetByID(ctx, clientID)
+	if err != nil {
+		return "", err
+	}
+	if c == nil || !strings.EqualFold(c.GetOSKernel(), "windows") {
+		return "", storageInvalid("mount", "an empty folder (such as /mnt/archive) is required")
+	}
+	list, err := al.storage.store.ListDrives(ctx, clientID)
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, d := range list {
+		taken[strings.ToUpper(d.Mount)] = true
+	}
+	for l := 'Z'; l >= 'D'; l-- {
+		if m := string(l) + ":"; !taken[m] {
+			return m, nil
+		}
+	}
+	return "", storageInvalid("mount", "no free drive letter: give one, or a folder")
+}
+
+func (al *APIListener) driveOf(req *http.Request) (*cloudstorage.Drive, error) {
+	vars := mux.Vars(req)
+	d, err := al.storage.store.GetDrive(req.Context(), vars["client_id"], vars[paramDriveID])
+	if err != nil {
+		return nil, err
+	}
+	if d == nil {
+		return nil, errDriveNotFound
+	}
+	return d, nil
+}
+
+func (al *APIListener) writeDrive(w http.ResponseWriter, req *http.Request, status int, d cloudstorage.Drive) {
+	v, err := al.newStorageViews(req.Context(), d.ClientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeJSONResponse(w, status, api.NewSuccessPayload(v.drive(d)))
+}
+
+func (al *APIListener) handleListCloudDrives(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	clientID := mux.Vars(req)["client_id"]
+	list, err := al.storage.store.ListDrives(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	v, err := al.newStorageViews(ctx, clientID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	out := make([]driveView, 0, len(list))
+	for _, d := range list {
+		out = append(out, v.drive(d))
+	}
+	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(out))
+}
+
+func (al *APIListener) handleGetCloudDrive(w http.ResponseWriter, req *http.Request) {
+	d, err := al.driveOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.writeDrive(w, req, http.StatusOK, *d)
+}
+
+func (al *APIListener) handlePostCloudDrive(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	d, err := al.driveFromInput(req, mux.Vars(req)["client_id"], nil)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	now := time.Now().UTC()
+	d.CreatedAt, d.UpdatedAt, d.CreatedBy, d.UpdatedBy = now, now, user.Username, user.Username
+	if err := al.storage.store.InsertDrive(ctx, d); err != nil {
+		al.jsonError(w, storageError(err))
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageDrive, auditlog.ActionCreate, d.ID, d.ClientID, storageAuditValues{New: d})
+	al.storageChanged(ctx, d.ClientID)
+	al.writeDrive(w, req, http.StatusCreated, *d)
+}
+
+func (al *APIListener) handlePutCloudDrive(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	user, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	old, err := al.driveOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	d, err := al.driveFromInput(req, old.ClientID, old)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	d.ID, d.CreatedAt, d.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
+	d.UpdatedAt, d.UpdatedBy = time.Now().UTC(), user.Username
+	found, err := al.storage.store.UpdateDrive(ctx, d)
+	if err != nil {
+		al.jsonError(w, storageError(err))
+		return
+	}
+	if !found {
+		al.jsonError(w, errDriveNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageDrive, auditlog.ActionUpdate, d.ID, d.ClientID,
+		storageAuditValues{Old: old, New: d})
+	al.storageChanged(ctx, d.ClientID)
+	al.writeDrive(w, req, http.StatusOK, *d)
+}
+
+func (al *APIListener) handleDeleteCloudDrive(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	old, err := al.driveOf(req)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	found, err := al.storage.store.DeleteDrive(ctx, old.ClientID, old.ID)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if !found {
+		al.jsonError(w, errDriveNotFound)
+		return
+	}
+	al.auditStorage(req, auditlog.ApplicationClientStorageDrive, auditlog.ActionDelete, old.ID, old.ClientID,
+		storageAuditValues{Old: old})
+	al.storageChanged(ctx, old.ClientID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// storageChanged sends the device its settings soon (debounced, in the background).
+func (al *APIListener) storageChanged(ctx context.Context, clientID string) {
+	al.storage.service.Changed(requestTenant(ctx), clientID)
+}
+
+// requestTenant is the tenant of a request; the default one without.
+func requestTenant(ctx context.Context) tenant.ID {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil || tid == "" {
+		return tenant.Default
+	}
+	return tid
+}

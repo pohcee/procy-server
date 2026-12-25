@@ -89,6 +89,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.SSHKeySigning = c.SSHKeys
 	c.SessionFiles = al.remoteSessions != nil
 	c.Drives = al.remoteSessions != nil && !al.config.Drives.Disabled
+	c.Storage = al.storage != nil
 	// also where this server doesn't record, or can't: the settings say so (server_records, problem), an administrator
 	// can still change them, and recordings made before are replayed
 	c.SessionRecording = al.recordings != nil
