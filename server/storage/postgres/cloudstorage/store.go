@@ -259,10 +259,12 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 		return cloudstorage.ErrNoLocation
 	}
 	var others []cloudstorage.Placement
-	if err := tx.SelectContext(ctx, &others, `SELECT 'copy' AS kind, id, client_id, prefix, direction <> $3 AS writes
+	if err := tx.SelectContext(ctx, &others, `SELECT kind, id, client_id, prefix, writes FROM (
+		SELECT 'copy' AS kind, id, client_id, prefix, direction <> $3 AS writes
 		FROM storage_copies WHERE tenant_id = $1 AND location_id = $2
 		UNION ALL SELECT 'drive' AS kind, id, client_id, prefix, NOT read_only AS writes
-		FROM storage_drives WHERE tenant_id = $1 AND location_id = $2`, string(tid), locationID, storage.Download); err != nil {
+		FROM storage_drives WHERE tenant_id = $1 AND location_id = $2) u
+		ORDER BY client_id COLLATE "C", kind, id COLLATE "C"`, string(tid), locationID, storage.Download); err != nil {
 		return err
 	}
 	return cloudstorage.CheckOverlap(p, others)

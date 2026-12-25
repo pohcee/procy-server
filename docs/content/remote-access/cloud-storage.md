@@ -188,8 +188,9 @@ copy, or a cloud drive that isn't read-only. They would overwrite and delete eac
 the devices of the organization. Download copies and read-only drives may share a folder.
 
 Adding or editing such a copy or drive is refused, with a message that lists the copies and drives in the way. Choose
-another folder. The default folder of a new copy avoids this by itself: if `web-01/Exports/` is taken, it becomes
-`web-01/Exports 2/`, then `web-01/Exports 3/`.
+another folder. The default folder of a new copy avoids a taken folder: if `web-01/Exports/` is taken, it becomes
+`web-01/Exports 2/`, then `web-01/Exports 3/`. It can't avoid a cloud drive that writes to the whole location, or to
+the device's folder (`web-01/`): give such a drive a folder of its own, or read-only access.
 
 ### Direction and deletions
 
