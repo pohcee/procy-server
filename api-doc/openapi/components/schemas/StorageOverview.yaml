@@ -1,0 +1,44 @@
+type: object
+description: >-
+  Every copy and cloud drive the user can see (administrators: all), the storage locations those use
+  (administrators: all), and their devices
+properties:
+  locations:
+    type: array
+    items:
+      type: object
+      description: A storage location without its key or audit fields
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          example: Archive
+        kind:
+          type: string
+          enum:
+            - gcs
+        bucket:
+          type: string
+          example: example-archive
+        prefix:
+          type: string
+          example: procy/
+        access:
+          type: string
+          enum:
+            - key
+            - device
+  copies:
+    type: array
+    items:
+      $ref: ./StorageCopy.yaml
+  drives:
+    type: array
+    items:
+      $ref: ./StorageDrive.yaml
+  devices:
+    type: array
+    description: Each device that has a copy or cloud drive, by client ID
+    items:
+      $ref: ./StorageDeviceView.yaml

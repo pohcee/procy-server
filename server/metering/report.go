@@ -126,6 +126,10 @@ type Totals struct {
 	// (IsStoredBytes): a GiB kept for a whole month is 2^30.
 	RecordingTerminalByteMonths int64 `json:"recording_terminal_byte_months"`
 	RecordingDesktopByteMonths  int64 `json:"recording_desktop_byte_months"`
+	// StorageUpBytes and StorageDownBytes are what devices copied to and from cloud storage buckets: between the
+	// device and Google, not through this server, so neither transfer nor egress, and no cost.
+	StorageUpBytes   int64 `json:"storage_up_bytes"`
+	StorageDownBytes int64 `json:"storage_down_bytes"`
 
 	deviceSeconds int64
 }
@@ -166,6 +170,10 @@ func (t *Totals) add(metric string, v int64) {
 		t.RecordingTerminalByteMonths += v
 	case RecordingDesktopBytes:
 		t.RecordingDesktopByteMonths += v
+	case StorageUpBytes:
+		t.StorageUpBytes += v
+	case StorageDownBytes:
+		t.StorageDownBytes += v
 	}
 	if IsTransfer(Metric(metric)) {
 		t.TransferBytes += v

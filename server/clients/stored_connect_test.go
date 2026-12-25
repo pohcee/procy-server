@@ -64,3 +64,24 @@ func TestStoredClientResumeVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.ResumeVersion)
 }
+
+// StorageVersion and SecretsKey are kept with the client and omitted when unset, so a client without cloud storage is
+// stored as before.
+func TestStoredClientStorage(t *testing.T) {
+	old := New(t).ID("c1").Logger(testLog).Build()
+	s, err := EncodeStoredClient(old)
+	require.NoError(t, err)
+	assert.NotContains(t, s.Details, "storage_version")
+	assert.NotContains(t, s.Details, "secrets_key")
+
+	updated := New(t).ID("c2").Logger(testLog).Build()
+	updated.StorageVersion, updated.SecretsKey = 1, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	s, err = EncodeStoredClient(updated)
+	require.NoError(t, err)
+	assert.Contains(t, s.Details, `"storage_version":1`)
+	got, err := DecodeStoredClient(s, testLog)
+	require.NoError(t, err)
+	v, key := got.GetStorageCapability()
+	assert.Equal(t, 1, v)
+	assert.Equal(t, updated.SecretsKey, key)
+}

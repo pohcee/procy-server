@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
@@ -104,6 +105,7 @@ type fakeLocal struct {
 	stream   func(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
 	session  func(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
 	drops    []droppedHeld
+	puts     []dispatch.StoragePut
 }
 
 type droppedHeld struct {
@@ -196,6 +198,20 @@ func (f *fakeLocal) RefreshUpdatesStatus(ctx context.Context, _ string) error {
 func (f *fakeLocal) UpdateAttributes(ctx context.Context, _ string, _ models.Attributes) error {
 	f.seen(ctx)
 	return f.err
+}
+func (f *fakeLocal) PutStorage(ctx context.Context, _ string, req dispatch.StoragePut) (*storage.PutReply, error) {
+	f.seen(ctx)
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.mu.Lock()
+	f.puts = append(f.puts, req)
+	f.mu.Unlock()
+	reply := &storage.PutReply{}
+	for _, c := range req.Put.Copies {
+		reply.Items = append(reply.Items, storage.ItemAccept{ID: c.ID, OK: true})
+	}
+	return reply, nil
 }
 
 func (f *fakeLocal) DropHeld(ctx context.Context, clientID, person string, drops []session.Drop) error {
@@ -362,6 +378,20 @@ func TestPeerErrorsKeepTheirMeaning(t *testing.T) {
 	assert.NoError(t, pr.dispatcher.UpdateAttributes(ctxA(), "c1", models.Attributes{Tags: []string{"x"}}))
 	acl := "10.0.0.1"
 	assert.NoError(t, pr.dispatcher.SetTunnelACL(ctxA(), "c1", "1", &acl))
+
+	// put_storage goes to the device process with the sealed secrets as they are, and its answer comes back
+	put := dispatch.StoragePut{Put: storage.Put{Copies: []storage.Copy{{ID: "copy-1"}}, Sealed: []byte{1, 2, 3}}, SecretsKey: "key"}
+	reply, err := pr.dispatcher.PutStorage(ctxA(), "c1", put)
+	require.NoError(t, err)
+	assert.Equal(t, []storage.ItemAccept{{ID: "copy-1", OK: true}}, reply.Items)
+	require.Len(t, pr.local.puts, 1)
+	assert.Equal(t, put, pr.local.puts[0])
+	for _, want := range []error{dispatch.ErrStorageUnsupported, dispatch.ErrSecretsKeyChanged} {
+		pr.local.err = want
+		_, err = pr.dispatcher.PutStorage(ctxA(), "c1", put)
+		assert.ErrorIs(t, err, want)
+	}
+	pr.local.err = nil
 
 	_, err = pr.dispatcher.RunJob(context.Background(), "c1", &models.Job{JID: "j"})
 	assert.ErrorIs(t, err, tenant.ErrMissing)

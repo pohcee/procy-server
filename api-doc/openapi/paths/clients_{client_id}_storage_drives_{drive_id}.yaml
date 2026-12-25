@@ -1,0 +1,156 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: Get a cloud drive
+  description: |-
+    Whoever can see the device.
+  operationId: ClientStorageDriveGet
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: drive_id
+      in: path
+      description: cloud drive ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageDrive.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or cloud drive
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Cloud Storage
+  summary: Replace a cloud drive
+  description: |-
+    All settings: left out (or 0) is the default again; without `mount`, a Windows device's drive keeps its letter.
+    Administrators only. Written to the audit log with the old and new values.
+  operationId: ClientStorageDrivePut
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: drive_id
+      in: path
+      description: cloud drive ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/StorageDriveInput.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageDrive.yaml
+    '400':
+      description: '`invalid_storage`: invalid cloud drive; the title starts with the field'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or cloud drive
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`mount_taken`: another cloud drive of the device has this mount'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Cloud Storage
+  summary: Delete a cloud drive
+  description: |-
+    The device unmounts it. Administrators only. Written to the audit log.
+  operationId: ClientStorageDriveDelete
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+    - name: drive_id
+      in: path
+      description: cloud drive ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Deleted
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client or cloud drive
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

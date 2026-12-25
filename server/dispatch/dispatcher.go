@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 )
 
 var (
@@ -73,4 +74,8 @@ type Dispatcher interface {
 	DropHeld(ctx context.Context, clientID, person string, drops []session.Drop) error
 	// UpdateAttributes sends new tags and labels to the client.
 	UpdateAttributes(ctx context.Context, clientID string, attributes models.Attributes) error
+	// PutStorage sends the client its cloud storage set (put_storage) and returns its answer: only to a client that
+	// said on its connection that it takes cloud storage (ErrStorageUnsupported, ErrSecretsKeyChanged: nothing sent). A
+	// node holding the client that is too old for it answers an error.
+	PutStorage(ctx context.Context, clientID string, req StoragePut) (*storage.PutReply, error)
 }

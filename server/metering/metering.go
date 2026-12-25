@@ -68,6 +68,11 @@ const (
 	// (the highest of the day). Reports give them as byte-months (IsStoredBytes).
 	RecordingTerminalBytes Metric = "recording_terminal_bytes"
 	RecordingDesktopBytes  Metric = "recording_desktop_bytes"
+	// StorageUpBytes and StorageDownBytes: bytes devices copied to and from their organization's cloud storage buckets
+	// (copies and cloud drives), as the devices report them. They go between the device and Google, never through
+	// this server: information only, never a cost or transfer.
+	StorageUpBytes   Metric = "storage_up_bytes"
+	StorageDownBytes Metric = "storage_down_bytes"
 )
 
 // RecordingKindDesktop is the kind of a recording of a remote desktop (session_recordings.kind); any other kind is
@@ -77,7 +82,8 @@ const RecordingKindDesktop = "desktop"
 // Metrics are all metrics, in reporting order.
 var Metrics = []Metric{TunnelBytesToUser, TunnelBytesToDevice, UploadBytesToDevices, APIBytesOut, JobsCommand,
 	JobsScript, JobsLibrary, DeviceSeconds, DevicesPeak, MonitoringRows, StreamBytesToUser, DesktopSeconds,
-	RecordingTerminalSeconds, RecordingDesktopSeconds, AgentCalls, RecordingTerminalBytes, RecordingDesktopBytes}
+	RecordingTerminalSeconds, RecordingDesktopSeconds, AgentCalls, RecordingTerminalBytes, RecordingDesktopBytes,
+	StorageUpBytes, StorageDownBytes}
 
 // IsGauge reports whether m keeps the highest value of its hour instead of a sum.
 func IsGauge(m Metric) bool {

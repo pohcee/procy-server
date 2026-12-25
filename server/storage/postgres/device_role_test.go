@@ -37,7 +37,8 @@ func TestDeviceRoleHasNoTableAccess(t *testing.T) {
 		"vault_status", "vault_wrapped_keys", "clients_auth", "clients", "client_state", "client_records",
 		"client_groups", "stored_tunnels", "jobs", "measurements", "auditlog", "ingest_keys", "tenants", "user_logins",
 		"client_credentials", "client_known_hosts", "user_preferences", "organization_languages",
-		"user_ssh_keys", "user_ssh_logins", "client_drives", "doors"} {
+		"user_ssh_keys", "user_ssh_logins", "client_drives", "doors", "storage_locations", "storage_copies", "storage_drives",
+		"storage_status", "storage_pushes"} {
 		_, err := d.Device.ExecContext(ctx, "SELECT 1 FROM "+tbl+" LIMIT 1")
 		assert.True(t, isPermissionDenied(err), "SELECT %s: %v", tbl, err)
 	}
@@ -450,14 +451,14 @@ func TestCheckDeviceRoleRefusesMembership(t *testing.T) {
 
 // A device process of the previous release (whose role check knows DeviceFunctions without the 6-argument
 // heartbeat of migration 1800) still starts: the device role has no SECURITY DEFINER function it doesn't know. The
-// tunnel activity, port use, public ports, doors, door members and access requests grants (migrations 1900, 2010, 2050,
-// 2060, 2110, 2210, 2211, 2281) are the exception:
+// tunnel activity, port use, public ports, doors, door members, access requests and cloud storage grants (migrations
+// 1900, 2010, 2050, 2060, 2110, 2210, 2211, 2281, 2600) are the exception:
 // a release before them starts only while they aren't given.
 func TestDeviceRoleOfPreviousReleaseStillPasses(t *testing.T) {
 	d := pgtest.New(t)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_tunnel_connections(jsonb) FROM "+pgtest.DeviceRole)
 	exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION ingest_port_use(jsonb) FROM "+pgtest.DeviceRole)
-	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions, postgres.AccessRequestsDeviceFunctions) {
+	for _, f := range slices.Concat(postgres.PublicPortsDeviceFunctions, postgres.DoorsDeviceFunctions, postgres.DoorMembersDeviceFunctions, postgres.AccessRequestsDeviceFunctions, postgres.StorageDeviceFunctions) {
 		exec(t, d.Owner, "REVOKE EXECUTE ON FUNCTION "+f+" FROM "+pgtest.DeviceRole)
 	}
 	var known []string

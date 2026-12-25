@@ -1,0 +1,45 @@
+type: object
+description: A storage location (a folder of a Google Cloud Storage bucket). It never carries its key.
+properties:
+  id:
+    type: string
+  name:
+    type: string
+    example: Archive
+  kind:
+    type: string
+    enum:
+      - gcs
+  bucket:
+    type: string
+    example: example-archive
+  prefix:
+    type: string
+    description: '`""` or ending in `/`'
+    example: procy/
+  access:
+    type: string
+    enum:
+      - key
+      - device
+  key_email:
+    type: string
+    description: The `client_email` of the key (who it acts as); `""` without a key
+    example: copier@example-project.iam.gserviceaccount.com
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  has_key:
+    type: boolean
+  used_by:
+    type: array
+    description: The copies and cloud drives that use the location
+    items:
+      $ref: ./StorageLocationUse.yaml

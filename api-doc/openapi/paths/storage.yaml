@@ -1,0 +1,31 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: Cloud storage overview
+  description: |-
+    Every copy and cloud drive of the devices the user can see (administrators: all), the storage locations those
+    use (administrators: all), and the devices that have them. Every signed-in user. With `[cloud_storage] enabled =
+    false` in rportd.conf, every `/storage` route and every `/clients/{client_id}/storage` route answers 404.
+  operationId: StorageGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageOverview.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

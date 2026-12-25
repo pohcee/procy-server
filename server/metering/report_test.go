@@ -168,3 +168,27 @@ func TestEstimateCost(t *testing.T) {
 	assert.Nil(t, c.Egress)
 	assert.Nil(t, c.Total)
 }
+
+// What devices copy to and from cloud storage goes between them and Google: counted for information, never as
+// transfer, egress or cost.
+func TestTotalsCloudStorage(t *testing.T) {
+	from, to, _ := ParseMonth("2026-11", time.Time{})
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	tt := TenantTotals([]TenantRow{
+		{Tenant: "a", Metric: "storage_up_bytes", Value: 5 << 40},
+		{Tenant: "a", Metric: "storage_down_bytes", Value: 3 << 30},
+	}, nil, from, to, now)
+	a := tt["a"]
+	assert.EqualValues(t, 5<<40, a.StorageUpBytes)
+	assert.EqualValues(t, 3<<30, a.StorageDownBytes)
+	assert.Zero(t, a.TransferBytes)
+	assert.Zero(t, a.EgressBytes)
+	rate := 0.12
+	c := EstimateCost(a, Rates{EgressPerGiB: &rate, DatabasePerGiBMonth: &rate, ObjectPerGiBMonth: &rate})
+	require.NotNil(t, c.Total)
+	assert.Zero(t, *c.Total)
+	assert.Contains(t, Metrics, StorageUpBytes)
+	assert.Contains(t, Metrics, StorageDownBytes)
+	assert.False(t, IsGauge(StorageUpBytes))
+	assert.False(t, IsTransfer(StorageDownBytes))
+}

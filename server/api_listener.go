@@ -155,6 +155,9 @@ type APIListenerOptions struct {
 	// Doors, with [doors] enabled, gives the doors' status and syncs their entry clients; nil: the status from what
 	// the devices reported only.
 	Doors DoorsService
+	// CloudStorage, with [cloud_storage] enabled and Repositories.CloudStorage, brings what the cloud storage service
+	// needs besides the listener's own (nil: the defaults, Google itself (cloudstorage.GCS) and one server).
+	CloudStorage *CloudStorageAPIOptions
 }
 
 // apiServices holds the options under the names the handler code uses.
@@ -256,6 +259,8 @@ type APIListener struct {
 	storedTunnels *storedtunnels.Manager
 	// doors serves /doors; nil without [doors] enabled or Repositories.Doors: no routes
 	doors *doorsAPI
+	// storage serves /storage and /clients/{id}/storage; nil without [cloud_storage] enabled or a store: no routes
+	storage *storageAPI
 	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
 	credentials *credentials.Service
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
@@ -460,6 +465,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initAccessRequests(repos)
 	a.initAgentAccess(repos)
 	a.initDoors(ctx, repos, o.Doors)
+	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)

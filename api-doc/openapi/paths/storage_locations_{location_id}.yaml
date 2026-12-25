@@ -1,0 +1,150 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: Get a storage location
+  description: |-
+    Never its key. Administrators only.
+  operationId: StorageLocationGet
+  parameters:
+    - name: location_id
+      in: path
+      description: storage location ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageLocation.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such storage location, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Cloud Storage
+  summary: Replace a storage location
+  description: |-
+    All settings; `key` left out (or `""`) keeps the stored key, and switching to `device` drops it. Administrators
+    with the `vault` permission. Written to the audit log with the old and new values (`key_changed: true` when a
+    new key was given), never the key.
+  operationId: StorageLocationPut
+  parameters:
+    - name: location_id
+      in: path
+      description: storage location ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/StorageLocationInput.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageLocation.yaml
+    '400':
+      description: '`invalid_storage`: invalid location; the title starts with the field'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no `vault` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such storage location
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        The vault is locked or not set up, and the request needs it; or `location_in_use`: the bucket or prefix of a
+        location that copies or cloud drives use can't change (the answer lists them in `used_by`)
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/StorageLocationInUse.yaml
+delete:
+  tags:
+    - Cloud Storage
+  summary: Delete a storage location
+  description: |-
+    Refused (409 `location_in_use`) while copies or cloud drives use it; the answer lists them. Administrators with
+    the `vault` permission. Written to the audit log.
+  operationId: StorageLocationDelete
+  parameters:
+    - name: location_id
+      in: path
+      description: storage location ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Deleted
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no `vault` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such storage location
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`location_in_use`: copies or cloud drives use the location (`used_by`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/StorageLocationInUse.yaml

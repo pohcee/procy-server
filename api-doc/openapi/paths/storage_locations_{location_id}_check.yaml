@@ -1,0 +1,51 @@
+post:
+  tags:
+    - Cloud Storage
+  summary: Check a storage location
+  description: |-
+    What the location's key may do in its bucket and folder: with the key's own token, lists one object under the
+    prefix, writes and deletes a 1-byte `<prefix>.procy-check-<random>`, and reads the bucket's soft delete policy.
+    A `device` location answers `{"device": true}`: each device checks its own access. No body. Administrators with
+    the `vault` permission. Written to the audit log.
+  operationId: StorageLocationCheck
+  parameters:
+    - name: location_id
+      in: path
+      description: storage location ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/StorageLocationCheck.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator, or no `vault` permission
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such storage location
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: The vault is locked or not set up, and the request needs it
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

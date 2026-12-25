@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/clientauth"
 	"github.com/pohcee/procy-server/server/storage/postgres/clientgroups"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
+	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
 	pglanguages "github.com/pohcee/procy-server/server/storage/postgres/languages"
@@ -74,6 +75,9 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {
 		r.Doors = pgdoors.NewStore(db, cfg.Doors.MaxPerClient)
+	}
+	if cfg.CloudStorage.Enabled {
+		r.CloudStorage = pgcloudstorage.NewStore(db)
 	}
 	return r
 }

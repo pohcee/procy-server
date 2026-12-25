@@ -153,6 +153,21 @@ such a group, the kind stays, unless it turns the setting off. Where a device's 
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
 
+### Going back from 0.43 to 0.42
+
+0.42 starts on the database of 0.43 once the device role no longer may run the cloud storage functions of 0.43 (a
+device process of 0.42 refuses to start with a function it doesn't know):
+
+```sql
+-- Going back from 0.43 to 0.42: run as the owner of the schema
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Then set the old version on one node after the other, as for an upgrade. Copies to cloud storage and cloud drives
+stop: devices get no settings from 0.42, and files already copied stay where they are; nothing is deleted. The storage
+tables stay for when you're back on 0.43 (`rportd migrate --grant-device-to procy_device` grants the functions again).
+
 ### Going back from 0.42 to 0.41
 
 0.41 starts and works on the database of 0.42 with no SQL: set the old version on one node after the other, as for an

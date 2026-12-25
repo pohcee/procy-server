@@ -197,6 +197,34 @@ func (s *Service) Use(ctx context.Context, clientID string, id int64, u User) (*
 	return &r.Credential, secret, nil
 }
 
+// UseForDevice returns a credential with its secret for the device itself to sign in with — a cloud storage copy of a
+// shared drive, which the device reads with this credential — whatever group the credential requires: an
+// administrator who could use it chose it for the copy (Get first, with that administrator). ErrNotFound when the
+// device has no such credential.
+func (s *Service) UseForDevice(ctx context.Context, clientID string, id int64) (*Credential, *Secret, error) {
+	r, err := s.store.Get(ctx, clientID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if r == nil {
+		return nil, nil, ErrNotFound
+	}
+	secret, err := s.secret(ctx, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &r.Credential, secret, nil
+}
+
+// Get returns a credential of a device that u may use, without its secret.
+func (s *Service) Get(ctx context.Context, clientID string, id int64, u User) (*Credential, error) {
+	r, err := s.get(ctx, clientID, id, u)
+	if err != nil {
+		return nil, err
+	}
+	return &r.Credential, nil
+}
+
 // storedSecret is the document that is encrypted. Secret itself can't be marshaled, on purpose.
 type storedSecret struct {
 	Password   string `json:"password,omitempty"`

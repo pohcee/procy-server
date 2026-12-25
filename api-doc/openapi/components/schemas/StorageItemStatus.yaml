@@ -1,0 +1,136 @@
+type: object
+description: The status of a copy or cloud drive, as its device last reported it
+properties:
+  state:
+    type: string
+    description: >-
+      The device's last reported state: copies `waiting`, `scanning`, `copying`, `up_to_date`, `held`, `paused`,
+      `error`; drives `mounted`, `mounting`, `not_mounted`, `stopping`. Or `pending` (nothing heard yet) or `refused`.
+    example: copying
+  stale:
+    type: boolean
+    description: The device isn't connected now; this is what it said last
+  seen_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When the device last reported the item; `null` never
+  refused:
+    type: string
+    enum:
+      - config
+      - disabled
+      - unsupported
+      - invalid
+      - server
+    description: >-
+      Why the item was refused, with `message`; left out when it wasn't. `config`: not allowed by the device's
+      `[storage]` settings; `disabled`: its `[storage] enabled = false`; `unsupported`: e.g. a cloud drive without a
+      usable procy program; `invalid`; `server`: the server couldn't send it (its location or saved shared drive is
+      gone, the vault is locked, the key can't make a token). A refusal holds until the device reports the item
+      again.
+  message:
+    type: string
+    example: Not allowed by this device's configuration
+  copy:
+    type: object
+    description: The device's last report of a copy, as it sent it; only for copies, left out until reported
+    properties:
+      id:
+        type: string
+      state:
+        type: string
+      held_reason:
+        type: string
+        enum:
+          - source_missing
+          - source_empty
+          - too_many_deletes
+      held_deletes:
+        type: integer
+        format: int64
+        description: Deletions the held run planned
+      last_run_started:
+        type: string
+        format: date-time
+      last_run_finished:
+        type: string
+        format: date-time
+        description: The last run that completed without a fatal error
+      next_run:
+        type: string
+        format: date-time
+      files:
+        type: integer
+        format: int64
+        description: Files in sync
+      bytes:
+        type: integer
+        format: int64
+      pending_files:
+        type: integer
+        format: int64
+        description: Work left in the current run
+      pending_bytes:
+        type: integer
+        format: int64
+      bytes_per_sec:
+        type: integer
+        format: int64
+      uploaded_bytes:
+        type: integer
+        format: int64
+        description: Since the client started
+      downloaded_bytes:
+        type: integer
+        format: int64
+        description: Since the client started
+      conflicts:
+        type: integer
+        format: int64
+        description: Conflict copies made, ever
+      errors:
+        type: array
+        maxItems: 20
+        description: The last run's files that couldn't be copied, at most 20
+        items:
+          $ref: ./StoragePathError.yaml
+      message:
+        type: string
+  drive:
+    type: object
+    description: The device's last report of a cloud drive, as it sent it; only for drives, left out until reported
+    properties:
+      id:
+        type: string
+      state:
+        type: string
+      message:
+        type: string
+        description: Why it isn't mounted, or that it is only visible to the client's account
+      cache_bytes:
+        type: integer
+        format: int64
+        description: Used by the local cache
+      unsaved_files:
+        type: integer
+        format: int64
+        description: Waiting to be uploaded
+      unsaved_bytes:
+        type: integer
+        format: int64
+      conflicts:
+        type: integer
+        format: int64
+      uploaded_bytes:
+        type: integer
+        format: int64
+      downloaded_bytes:
+        type: integer
+        format: int64
+      errors:
+        type: array
+        maxItems: 20
+        description: Recent files that couldn't be copied, at most 20
+        items:
+          $ref: ./StoragePathError.yaml
