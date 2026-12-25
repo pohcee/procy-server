@@ -261,6 +261,8 @@ type APIListener struct {
 	doors *doorsAPI
 	// storage serves /storage and /clients/{id}/storage; nil without [cloud_storage] enabled or a store: no routes
 	storage *storageAPI
+	// shared serves /shared-storage; nil without cloud storage or Repositories.SharedStorage: no routes
+	shared *sharedStorageAPI
 	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
 	credentials *credentials.Service
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without

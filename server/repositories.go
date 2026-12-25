@@ -14,6 +14,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/cloudstorage"
+	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
@@ -114,6 +115,9 @@ type Repositories struct {
 	// (clients.db or Postgres, [cloud_storage] enabled only), under the same rule as Credentials: copies, drives and
 	// reports go away with their device.
 	CloudStorage cloudstorage.Store
+	// SharedStorage stores the organizations' shared storage settings, rules and people's sessions (clients.db or
+	// Postgres, [cloud_storage] enabled only).
+	SharedStorage sharedstorage.Store
 	// Recordings keeps the recordings of terminal sessions and each organization's setting (recordings.db, or Postgres).
 	// A recordings.db that can't be opened is a recordings.UnavailableStore: the server runs without recordings.
 	Recordings recordings.Store

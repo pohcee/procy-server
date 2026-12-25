@@ -16,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres/clientgroups"
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
+	pgsharedstorage "github.com/pohcee/procy-server/server/storage/postgres/sharedstorage"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
 	pglanguages "github.com/pohcee/procy-server/server/storage/postgres/languages"
@@ -78,6 +79,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 	}
 	if cfg.CloudStorage.Enabled {
 		r.CloudStorage = pgcloudstorage.NewStore(db)
+		r.SharedStorage = pgsharedstorage.NewStore(db)
 	}
 	return r
 }
