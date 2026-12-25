@@ -414,7 +414,7 @@ func (s *ClientServiceProvider) GetFilteredUserClients(ctx context.Context, user
 func (s *ClientServiceProvider) StartClient(
 	ctx context.Context, clientAuthID, clientID string, sshConn ssh.Conn, connectedHost string, authMultiuseCreds bool,
 	req *chshare.ConnectionRequest, clog *logger.Logger,
-) (*clientdata.Client, error) {
+) (_ *clientdata.Client, retErr error) {
 	clog.Debugf("Starting client session: %s", clientID)
 	entered := time.Now()
 	repo := s.GetRepo()
@@ -491,6 +491,14 @@ func (s *ClientServiceProvider) StartClient(
 	}
 
 	client = clientdata.NewClientFromConnRequest(ctx, client, clientAuthID, clientID, req, clientHost, connectedHost, sshConn, clog)
+	// a start that fails from here on leaves nothing of this connection (still under the start lock: deferred after
+	// the unlock)
+	installed := client
+	defer func() {
+		if retErr != nil {
+			s.abandonStart(installed, sshConn, clog)
+		}
+	}()
 
 	if replaced != nil {
 		// the client has this connection now: the end of the replaced one doesn't disconnect it. Its streams end as
@@ -539,6 +547,23 @@ func (s *ClientServiceProvider) StartClient(
 	s.log().Debugf("total clients = %d (last: %s)", len(totalClients), client.GetName())
 
 	return client, nil
+}
+
+// abandonStart undoes a start of client on conn that failed after it put conn into the client: its tunnels stop,
+// and the client is disconnected when conn is still its connection (no one answers for the refused connection: a
+// device starting again, with any session, isn't refused as already connected).
+func (s *ClientServiceProvider) abandonStart(client *clientdata.Client, conn ssh.Conn, clog *logger.Logger) {
+	if client.GetConnection() != conn {
+		return
+	}
+	for _, t := range client.GetTunnels() {
+		if err := t.Terminate(true); err != nil {
+			clog.Infof("client %s: stopping tunnel %s of a refused connection: %v", client.GetID(), t.ID, err)
+		}
+	}
+	if client.ConnectionEnded(conn) {
+		clog.Infof("client %s: its connection was refused: disconnected", client.GetID())
+	}
 }
 
 // acceptedAtKey is the context key of the time a device's connection was accepted (WithConnectAcceptedAt).
@@ -609,6 +634,7 @@ func (s *ClientServiceProvider) stopReplacedTunnels(clientID string, tunnels []*
 					clog.Errorf("client %s: stopping tunnel %s of its previous connection: %v", clientID, t.ID, r)
 				}
 			}()
+			t.CutProxy() // its requests can't finish on the replaced connection: they don't hold the connect
 			if err := t.Terminate(true); err != nil {
 				clog.Infof("client %s: stopping tunnel %s of its previous connection: %v", clientID, t.ID, err)
 			}
@@ -1812,7 +1838,14 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 	stopped := make(chan struct{})
 	stop := sync.OnceFunc(func() {
 		defer close(stopped)
-		if err := tProxy.Stop(context.Background()); err != nil {
+		sctx := context.Background()
+		if t.ProxyCut() {
+			// its connections are cut at once (a replaced connection's tunnel)
+			cut, cancel := context.WithCancel(sctx)
+			cancel()
+			sctx = cut
+		}
+		if err := tProxy.Stop(sctx); err != nil {
 			clientLogger.Errorf("tunnel %s: stopping its proxy: %v", t.ID, err)
 		}
 		if routeID != "" {

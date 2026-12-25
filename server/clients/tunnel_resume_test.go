@@ -2,9 +2,11 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -253,4 +255,39 @@ func TestNewerStartWaitsForTheOlderThenReplacesIt(t *testing.T) {
 	assert.True(t, older.Closed(), "the older connection is closed")
 	assert.False(t, newer.Closed())
 	assert.Same(t, newer.ConnMock, c.GetConnection().(echoDevice).ConnMock)
+}
+
+// failingSaves is a deviceStore whose saves fail while fail is set.
+type failingSaves struct {
+	*deviceStore
+	fail atomic.Bool
+}
+
+func (f *failingSaves) Save(ctx context.Context, c *clientdata.Client) error {
+	if f.fail.Load() {
+		return errors.New("the database can't be reached")
+	}
+	return f.deviceStore.Save(ctx, c)
+}
+
+// A resume that fails at its save leaves the client disconnected, with nothing of the refused connection listening:
+// the device starting again with a new session is accepted, not refused as already connected.
+func TestFailedResumeLeavesTheClientDisconnected(t *testing.T) {
+	env, store := restoreEnv(t, publicports.Open, 2, nil)
+	fs := &failingSaves{deviceStore: store}
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, fs, testLog)
+	connectWithTunnel(t, env, store, resumeConn(), env.pool[0], false)
+
+	fs.fail.Store(true)
+	refused := resumeConn()
+	_, err := env.s.StartClient(ctxFor(portsOrg), "c1-auth", "c1", refused, "", false, resumeReq(), testLog)
+	require.Error(t, err)
+	assert.True(t, portFree(env.pool[0]), "nothing of the refused connection listens")
+
+	fs.fail.Store(false)
+	c, err := env.s.StartClient(ctxFor(portsOrg), "c1-auth", "c1", resumeConn(), "", false,
+		&chshare.ConnectionRequest{Name: "c1", Version: "0.6.0", SessionID: "s2"}, testLog)
+	require.NoError(t, err, "a new session is accepted")
+	closeAll(t, env.s, c)
+	assert.True(t, c.IsConnected())
 }
