@@ -154,6 +154,7 @@ func (al *APIListener) addRecordingRoutes(secureAPI, adminOnly *mux.Router) {
 	secureAPI.Handle("/recordings/{id}/events", view(http.HandlerFunc(al.handleGetRecordingEvents))).Methods(http.MethodGet)
 	secureAPI.Handle("/recordings/{id}/pictures", view(http.HandlerFunc(al.handleGetRecordingPictures))).Methods(http.MethodGet)
 	adminOnly.HandleFunc("/recordings/{id}", al.handleDeleteRecording).Methods(http.MethodDelete)
+	adminOnly.HandleFunc("/recordings/{id}/download", al.handleDownloadRecording).Methods(http.MethodPost)
 }
 
 // recordingsViewers lets administrators and members of a group with the permission recordings through. Administrators
@@ -533,6 +534,47 @@ func (al *APIListener) handleGetRecordingEvents(w http.ResponseWriter, req *http
 	al.views.saw(viewKey{tid, user.Username, id})
 	w.Header().Set("Cache-Control", "no-store")
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(page))
+}
+
+// downloadFormat is the file a download makes of a recording of a kind: a terminal's as an asciinema .cast, a
+// desktop's as a WebM video.
+func downloadFormat(kind string) string {
+	if kind == recordings.KindDesktop {
+		return "webm"
+	}
+	return "cast"
+}
+
+// handleDownloadRecording handles POST /recordings/{id}/download {"format": "cast"|"webm"} (administrators). The page
+// makes the file itself from the replay (/events, /pictures); this says that it does, for the audit log, before it
+// starts. A downloaded file leaves the retention and access of recordings, hence administrators only.
+func (al *APIListener) handleDownloadRecording(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	id := mux.Vars(req)["id"]
+	var in struct {
+		Format string `json:"format"`
+	}
+	if err := parseRequestBody(req.Body, &in); err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	rec, err := al.viewableRecording(ctx, id, false)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	if in.Format != downloadFormat(rec.Kind) {
+		al.jsonError(w, badRecordingQuery("format"))
+		return
+	}
+	al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDownload).
+		WithHTTPRequest(req).
+		WithID(id).
+		WithClientID(rec.ClientID).
+		WithRequest(map[string]any{"session_user": rec.Username, "login": rec.Login, "started_at": rec.StartedAt,
+			"kind": rec.Kind, "format": in.Format}).
+		Save()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleDeleteRecording handles DELETE /recordings/{id} (administrators).

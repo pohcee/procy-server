@@ -181,6 +181,13 @@ func TestRecordedDesktop(t *testing.T) {
 	assert.Equal(t, recordings.IntegrityVerified, one["integrity"])
 	assert.EqualValues(t, 1, one["pictures_per_second"])
 
+	// downloaded as a video, by administrators
+	code, _ := a.do("root", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "cast"})
+	assert.Equal(t, http.StatusBadRequest, code, "a desktop is no terminal")
+	code, _ = a.do("viewer", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "webm"})
+	assert.Equal(t, http.StatusForbidden, code)
+	a.ok(http.StatusNoContent, "root", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "webm"})
+
 	page, raw := a.pictures("viewer", r.ID)
 	assert.Empty(t, page.Gaps)
 	got := screens(t, page.Events)
@@ -212,7 +219,7 @@ func TestRecordedDesktop(t *testing.T) {
 		}
 	}
 
-	code, _ := a.do("viewer", http.MethodGet, "/recordings/"+r.ID+"/events", nil)
+	code, _ = a.do("viewer", http.MethodGet, "/recordings/"+r.ID+"/events", nil)
 	assert.Equal(t, http.StatusConflict, code)
 	for _, path := range []string{"", "/pictures", "/index"} {
 		code, _ = a.do("blind", http.MethodGet, "/recordings/"+r.ID+path, nil)
