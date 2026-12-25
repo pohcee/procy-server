@@ -77,7 +77,7 @@ openssl x509 -noout -subject -in /etc/letsencrypt/live/tunnels.example.com/fullc
 The user `rportd` runs as (usually `rport`) must be able to read the certificate and key. Let's Encrypt makes them
 readable for root only; give the `rport` user read access, for example through a group.
 
-## Configure rportd
+## Configure the server
 
 There are two layouts:
 

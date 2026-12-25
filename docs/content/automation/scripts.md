@@ -260,7 +260,7 @@ script, save it as a library entry and run the entry: that request stays small, 
 [Tacoscript](https://github.com/openrport/tacoscript) runs scripts in a format like SaltStack states on Linux and
 Windows, with no other tools needed: conditions on exit codes, files and host facts, package installs, file creation,
 dependencies between tasks and variables. Install it on the device (installer option **Install Tacoscript along with
-the RPort client**, `-i`) and use `tacoscript` as the interpreter:
+the Procy client**, `-i`) and use `tacoscript` as the interpreter:
 
 ```yaml
 # Prints the current date.

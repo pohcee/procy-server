@@ -124,5 +124,5 @@
   <text x="1016" y="336" font-size="13" fill="#C2CAD6">it runs anything.</text>
 
   <text x="600" y="460" font-size="16" fill="#C2CAD6" text-anchor="middle">Fetch each result by job id: status, stdout and stderr.</text>
-  <text x="600" y="488" font-size="16" fill="#8E99A8" text-anchor="middle">Commands run under the account of the rport client. On Linux that is an unprivileged user by default.</text>
+  <text x="600" y="488" font-size="16" fill="#8E99A8" text-anchor="middle">Commands run under the account of the Procy client. On Linux that is an unprivileged user by default.</text>
 </svg>

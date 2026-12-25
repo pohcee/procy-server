@@ -101,7 +101,7 @@ Restart fail2ban with `systemctl restart fail2ban` and check the jail with
 `fail2ban-client status rportd-client-connect`.
 
 {{< hint type=caution >}}
-fail2ban ships with many default rules, and the SSH jail is on by default. To run only the rportd jail, keep only its
+fail2ban ships with many default rules, and the SSH jail is on by default. To run only the `rportd-client-connect` jail, keep only its
 file in `/etc/fail2ban/jail.d/` (on Debian, delete or comment out `defaults-debian.conf`). `fail2ban-client status`
 shows which jails are active.
 {{< /hint >}}

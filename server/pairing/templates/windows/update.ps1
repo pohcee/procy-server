@@ -1,6 +1,6 @@
 if ($h)
 {
-    Write-Output "Update the rport client.
+    Write-Output "Update the Procy client.
 Invoking without parameters updates to the latest stable version.
 
 Parameters:
@@ -39,7 +39,7 @@ $configFile = 'C:\Program Files\rport\rport.conf'
 $installDir = "$( $Env:Programfiles )\rport"
 if (-Not(Test-Path "$( $installDir )\rport.exe"))
 {
-    Write-Output "You don't have RPort installed. Nothing to do."
+    Write-Output "You don't have the Procy client installed. Nothing to do."
     exit 0
 }
 Set-Location $installDir
@@ -108,7 +108,7 @@ else
 $downloadFile = Invoke-Download -gt $currentVersion -pkgUrl $pkgUrl
 If ((Get-Item $downloadFile).length -eq 0)
 {
-    Write-Output "* No RPort update needed. You are on the latest $currentVersion version."
+    Write-Output "* No update of the Procy client needed. You are on the latest $currentVersion version."
     Remove-Item $downloadFile
     Update-ProcyJsonUrl
     # Install or update tacoscript
@@ -235,7 +235,7 @@ if ($kind -eq 'exe' -and -not $s -and (Test-Path "$stage\new\procy.exe"))
     }
 }
 
-# True if this script was started by the rport client (a remote command), whose restart would end it.
+# True if this script was started by the Procy client (a remote command), whose restart would end it.
 function Test-RportSubprocess
 {
     $id = $PID
@@ -333,7 +333,7 @@ function Add-FileRecption
 [file-reception]
   ## Receive files pushed by the server, enabled by default
   # enabled = true
-  ## The rport client will reject writing files to any of the following folders and its subfolders.
+  ## The Procy client will reject writing files to any of the following folders and its subfolders.
   ## Wildcards (glob) are supported.
   ## Linux defaults
   # protected = ['/bin', '/sbin', '/boot', '/usr/bin', '/usr/sbin', '/dev', '/lib*', '/run']
@@ -352,13 +352,13 @@ function Add-Monitoring
     }
     Add-Content -Path $configFile -Value "
 [monitoring]
-  ## The rport client can collect and report performance data of the operating system.
+  ## The Procy client can collect and report performance data of the operating system.
   ## Monitoring is enabled by default
   enabled = true
   ## How often (seconds) monitoring data should be collected.
   ## A value below 60 seconds will be overwritten by the hard-coded default of 60 seconds.
   # interval = 60
-  ## RPort monitors the fill level of almost all volumes or mount points.
+  ## The Procy client monitors the fill level of almost all volumes or mount points.
   ## Change the below defaults to include or exclude volumes or mount points from the monitoring.
   #fs_type_include = ['ext3','ext4','xfs','jfs','ntfs','btrfs','hfs','apfs','exfat','smbfs','nfs']
   ## List of excluded mount points or device letters
@@ -546,7 +546,7 @@ Get-Log
 
 if (Test-RportSubprocess)
 {
-    Write-Output "* The update runs in the background, because this script was started by the rport client."
+    Write-Output "* The update runs in the background, because this script was started by the Procy client."
     Write-Output "* The client restarts; if $targetVersion does not connect within $( $healthTimeout )s, $currentVersion is restored."
     Write-Output "* Result: $stage\status.json, log: $stage\update.log"
     exit 0

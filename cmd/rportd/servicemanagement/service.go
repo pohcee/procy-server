@@ -13,7 +13,7 @@ import (
 
 var svcConfig = &service.Config{
 	Name:        "rportd",
-	DisplayName: "Rport Server",
+	DisplayName: "Procy server",
 	Description: "Create reverse tunnels with ease.",
 	Option: service.KeyValue{
 		"LimitNOFILE":         1048576,

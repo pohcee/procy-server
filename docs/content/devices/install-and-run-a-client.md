@@ -76,7 +76,7 @@ Each set of credentials is meant for one device. To add another device, choose *
 | Give remote scripts and command sudo rights | `-s` | Linux only. Lets the client's user run anything with `sudo` (`/etc/sudoers.d/rport-all-cmd`). |
 | Enable file transfer | `-r` | Lets you [send files](/docs/automation/file-reception/) to the device. |
 | Enable file transfer sudo rights | `-b` | Linux only. Lets received files be written anywhere. Needs `-r`. |
-| Install Tacoscript along with the RPort client | `-i` | Also installs Tacoscript, a script interpreter. |
+| Install Tacoscript along with the Procy client | `-i` | Also installs Tacoscript, a script interpreter. |
 
 {{< hint type=note >}}
 On Linux, the installer currently ignores `-r` and `-b`: file reception is on, without sudo rights, after any install.

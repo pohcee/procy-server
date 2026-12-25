@@ -13,7 +13,7 @@ import (
 
 var svcConfig = &service.Config{
 	Name:        "rport",
-	DisplayName: "Rport Client",
+	DisplayName: "Procy client",
 	Description: "Create reverse tunnels with ease.",
 }
 

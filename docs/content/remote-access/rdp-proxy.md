@@ -33,7 +33,7 @@ Guacamole proxy daemon `guacd`.
 
 {{< mermaid class="text-center">}}
 flowchart LR
-  0[Your browser] -->|HTTPS, WebSocket| 1[rportd] --> 2[guacd] --> 3[RDP tunnel] --> 4[Procy client] --> 5[Windows RDP]
+  0[Your browser] -->|HTTPS, WebSocket| 1[Procy server] --> 2[guacd] --> 3[RDP tunnel] --> 4[Procy client] --> 5[Windows RDP]
 {{< /mermaid >}}
 
 ## Prerequisites
@@ -56,7 +56,7 @@ Pick one:
   docker run -d --name=guacd --net=host --restart unless-stopped lscr.io/linuxserver/guacd
   ```
 
-## Configure rportd
+## Configure the server
 
 Point `rportd` at `guacd` in the `[server]` section of `rportd.conf` and restart `rportd`:
 

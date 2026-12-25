@@ -1,0 +1,24 @@
+{{- /* The theme's link, but a translated page links to the page in its own language: authors write /docs/... in every
+       language, and a page that has no translation keeps the English address. */ -}}
+{{- $dest := .Destination -}}
+{{- $lang := .Page.Language.Lang -}}
+{{- if and (ne $lang "en") (hasPrefix $dest "/docs/") -}}
+  {{- $path := index (split (strings.TrimPrefix "/docs" $dest) "#") 0 -}}
+  {{- if or (eq $path "/") (.Page.Site.GetPage (strings.TrimSuffix "/" $path)) -}}
+    {{- $dest = printf "/docs/%s%s" $lang (strings.TrimPrefix "/docs" $dest) -}}
+  {{- end -}}
+{{- end -}}
+{{- $raw := or (hasPrefix .Text "<img") (hasPrefix .Text "<figure") -}}
+{{- $code := hasPrefix .Text "<code" -}}
+<a
+  class="gdoc-markdown__link{{ if $raw -}}
+    --raw
+  {{- else if $code -}}
+    --code
+  {{- end }}"
+  href="{{ $dest | safeURL }}"
+  {{- with .Title }}{{ printf "title=\"%s\"" . | safeHTMLAttr }}{{- end }}
+>
+  {{- .Text | safeHTML -}}
+</a>
+{{- /* Drop trailing newlines */ -}}

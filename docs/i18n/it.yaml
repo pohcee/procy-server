@@ -1,0 +1,67 @@
+---
+edit_page: Modifica la pagina
+
+nav_navigation: Navigazione
+nav_tags: Tag
+nav_more: Altro
+nav_top: Torna su
+
+form_placeholder_search: Cerca
+
+error_page_title: Ti sei perso? Niente paura
+error_message_title: Ti sei perso?
+error_message_code: Errore 404
+error_message_text: >
+  Sembra che quello che cerchi non ci sia. Niente paura, possiamo
+  riportarti alla <a class="gdoc-error__link" href="{{ . }}">pagina iniziale</a>.
+
+button_toggle_dark: Cambia tema scuro/chiaro/automatico
+button_nav_open: Apri la navigazione
+button_nav_close: Chiudi la navigazione
+button_menu_open: Apri il menu
+button_menu_close: Chiudi il menu
+button_homepage: Torna alla pagina iniziale
+
+title_anchor_prefix: "Link a:"
+
+posts_read_more: Leggi tutto l’articolo
+posts_read_time:
+  one: "Un minuto di lettura"
+  other: "{{ . }} minuti di lettura"
+posts_update_prefix: Aggiornato il
+posts_count:
+  one: "Un articolo"
+  other: "{{ . }} articoli"
+posts_tagged_with: Tutti gli articoli con il tag “{{ . }}”
+
+footer_build_with: >
+  Realizzato con <a href="https://gohugo.io/" class="gdoc-footer__link">Hugo</a> e
+  <svg class="gdoc-icon gdoc_heart"><use xlink:href="#gdoc_heart"></use></svg>
+footer_legal_notice: Note legali
+footer_privacy_policy: Informativa sulla privacy
+footer_content_license_prefix: >
+  Contenuti distribuiti con licenza
+
+language_switch_no_tranlation_prefix: "Pagina non tradotta:"
+
+propertylist_required: obbligatorio
+propertylist_optional: facoltativo
+propertylist_default: predefinito
+
+# Procy's own texts (layouts/).
+procy_docs: Documentazione
+procy_home: Home di Procy
+procy_sign_in: Accedi
+procy_outdated: >
+  La pagina inglese è cambiata dopo questa traduzione. <a href="{{ . }}">Leggi la versione inglese aggiornata</a>.
+procy_cookie_settings: Impostazioni cookie
+procy_consent_title: Cookie di analisi
+procy_consent_text: >
+  Possiamo usare i cookie di Google Analytics per contare le visite a queste pagine pubbliche? Servono solo per
+  le statistiche: nessun cookie pubblicitario e nulla dall’interno dell’app. Se rifiuti, non viene inviato alcun cookie di analisi.
+procy_consent_accept: Accetta
+procy_consent_decline: Rifiuta
+procy_hint_note: Nota
+procy_hint_tip: Suggerimento
+procy_hint_important: Importante
+procy_hint_caution: Attenzione

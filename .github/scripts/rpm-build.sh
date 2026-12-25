@@ -79,7 +79,7 @@ Requires:       passwd
 
 %description
 Remote access and remote management of heterogeneous IT infrastructures
-RPort provides remote access to and script execution on systems
+Procy provides remote access to and script execution on systems
 behind firewalls and NAT
 
 %prep
@@ -117,7 +117,7 @@ RPORT_USER=rport
 if id "\${RPORT_USER}" >/dev/null 2>&1; then
   true
 else
-  useradd -r -d /var/lib/rport -M -s /bin/false -U -c "System user for rport" "\$RPORT_USER"
+  useradd -r -d /var/lib/rport -M -s /bin/false -U -c "System user for the Procy client" "\$RPORT_USER"
 fi
 
 %post

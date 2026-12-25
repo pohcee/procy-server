@@ -19,8 +19,8 @@
     "FileSubType": "00"
   },
   "StringFileInfo": {
-    "Comments": "RPort client for Windows",
-    "CompanyName": "OpenRport",
+    "Comments": "Procy client for Windows",
+    "CompanyName": "Procy",
     "FileDescription": "Procy client for Windows",
     "FileVersion": "0.0.0",
     "InternalName": "rport.exe",
@@ -28,7 +28,7 @@
     "LegalTrademarks": "",
     "OriginalFilename": "https://github.com/pohcee/procy-server/",
     "PrivateBuild": "",
-    "ProductName": "rport",
+    "ProductName": "Procy client",
     "ProductVersion": "0.0.0",
     "SpecialBuild": ""
   },

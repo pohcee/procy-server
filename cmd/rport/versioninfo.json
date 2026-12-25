@@ -7,8 +7,8 @@
     "FileSubType": "00"
   },
   "StringFileInfo": {
-    "Comments": "RPort client",
-    "CompanyName": "OpenRport",
+    "Comments": "Procy client",
+    "CompanyName": "Procy",
     "FileDescription": "rport windows client",
     "FileVersion": "0.9.1",
     "InternalName": "rport.exe",

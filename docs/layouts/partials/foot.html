@@ -1,0 +1,37 @@
+{{- /* The theme's search script. It finds words by how they start, and Japanese has no spaces between words, so it
+       misses most of what is inside a sentence. Japanese pages get a plain substring search behind the same search box:
+       it takes the place of the theme's index (window.geekdocSearchIndex), with the same add() and search(). */ -}}
+{{ if default true .Site.Params.GeekdocSearch }}
+  {{- if eq .Language.Lang "ja" }}
+  <script>
+    (function () {
+      var docs = [];
+      var norm = function (s) { return String(s || '').normalize('NFKC').toLowerCase(); };
+      var index = {
+        add: function (d) { docs.push({ doc: d, title: norm(d.title), content: norm(d.content) }); },
+        search: function (query, options) {
+          var words = norm(query).split(/\s+/).filter(Boolean);
+          var limit = (options && options.limit) || 10;
+          if (!words.length) return [];
+          return ['title', 'content'].map(function (field) {
+            return {
+              field: field,
+              result: docs.filter(function (d) {
+                return words.every(function (w) { return d[field].indexOf(w) !== -1; });
+              }).sort(function (a, b) {
+                // The title that is closest to the word first; by content, the docs' own order.
+                return field === 'title' ? (a.title.indexOf(words[0]) - b.title.indexOf(words[0])) || (a.title.length - b.title.length) : 0;
+              }).slice(0, limit).map(function (d) { return { id: d.doc.id, doc: d.doc }; })
+            };
+          }).filter(function (r) { return r.result.length; });
+        }
+      };
+      Object.defineProperty(window, 'geekdocSearchIndex', { get: function () { return index; }, set: function () {} });
+    })();
+  </script>
+  {{- end }}
+  <script defer src="{{ index (index .Site.Data.assets "search.js") "src" | relURL }}"></script>
+  {{- $searchConfigFile := printf "search/%s.config.json" .Language.Lang -}}
+  {{- $searchConfig := resources.Get "search/config.json" | resources.ExecuteAsTemplate $searchConfigFile . | resources.Minify -}}
+  {{- $searchConfig.Publish -}}
+{{ end }}

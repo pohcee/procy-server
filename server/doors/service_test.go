@@ -730,7 +730,9 @@ func TestClientGoneWaitsForSync(t *testing.T) {
 	ctx := tenantCtx()
 	p := h.pair("d1")
 	answer := make(chan struct{})
+	asked := make(chan struct{}, 10)
 	p.entry.putReply = func(sharedoors.Put) sharedoors.PutReply {
+		asked <- struct{}{}
 		<-answer
 		return sharedoors.PutReply{}
 	}
@@ -739,7 +741,11 @@ func TestClientGoneWaitsForSync(t *testing.T) {
 		defer close(syncing)
 		h.svc.Sync(ctx, p.entry.id)
 	}()
-	require.Eventually(t, func() bool { locks, _, _, _ := h.svc.held(); return locks == 1 }, 2*time.Second, 5*time.Millisecond)
+	select {
+	case <-asked: // the sync holds the client's lock now
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sync didn't ask the client")
+	}
 	h.clients.remove(testTenant, p.entry.id)
 	goneDone := make(chan struct{})
 	go func() {

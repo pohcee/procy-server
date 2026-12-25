@@ -13,7 +13,7 @@ Guacamole. Until `guacd` is set up, Procy doesn't offer remote desktops.
 
 {{< mermaid class="text-center">}}
 flowchart LR
-  0[Browser] -->|HTTPS| 1[rportd] -->|port 4822| 2[guacd] -->|one port per desktop| 1 -->|existing connection| 3[Procy client] --> 4[RDP]
+  0[Browser] -->|HTTPS| 1[Procy server] -->|port 4822| 2[guacd] -->|one port per desktop| 1 -->|existing connection| 3[Procy client] --> 4[RDP]
 {{< /mermaid >}}
 
 `guacd` never connects to a device. For each desktop, `rportd` opens a port on `127.0.0.1` that takes one connection,
@@ -143,7 +143,7 @@ PrivateDevices=yes
 
 Then `systemctl enable --now guacd`.
 
-## 3. Configure rportd
+## 3. Configure the server
 
 Add this to `rportd.conf` and restart `rportd`:
 
