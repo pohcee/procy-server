@@ -56,6 +56,13 @@ func engineFields(c storage.Copy) storage.Copy {
 	return c
 }
 
+// locationFields are the parts of a location whose change needs a new engine: all but Full, which only matters to
+// copies that write to the bucket.
+func locationFields(l storage.Location) storage.Location {
+	l.Full = false
+	return l
+}
+
 // copyRunner schedules one copy's runs: every interval after the last run ended, inside its window, not while
 // paused; at once for Run now and Continue.
 type copyRunner struct {
@@ -131,8 +138,14 @@ func (r *copyRunner) update(spec EngineSpec) {
 	if spec.Copy.ContinueRequested.After(old.Copy.ContinueRequested) {
 		r.cont = true
 	}
-	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) || old.Location != spec.Location ||
+	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) ||
+		locationFields(old.Location) != locationFields(spec.Location) ||
 		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
+	// A location that becomes full ends the run of a copy that writes to it (the new engine holds it); one that is no
+	// longer full lets it run at once. A download copy goes on as it was.
+	if old.Location.Full != spec.Location.Full && spec.Copy.Direction != storage.Download {
+		changed = true
+	}
 	if changed {
 		r.gen++
 		r.runNow = true
