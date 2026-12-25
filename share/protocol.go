@@ -59,6 +59,14 @@ type ConnectionRequest struct {
 	// attachment channels only to a client with 1 or more. Omitted when 0, so a client without it sends the request
 	// of before (share/session/PROTOCOL.md, section 10).
 	ResumeVersion int `json:",omitempty"`
+
+	// StorageVersion is storage.Version (share/storage) when the client's [storage] enabled = true and it has a
+	// SecretsKey; else 0 (every client before it). The server sends put_storage only to a client with 1 or more.
+	// Omitted when 0, so a client without it sends the request of before (share/storage/PROTOCOL.md).
+	StorageVersion int `json:",omitempty"`
+	// SecretsKey is the client's X25519 public key for sealed secrets (nacl/box.SealAnonymous), standard base64 of
+	// 32 bytes, from <data_dir>/storage.key; "" with StorageVersion 0.
+	SecretsKey string `json:",omitempty"`
 }
 
 // What a client can refuse (ConnectionRequest.Refuses).

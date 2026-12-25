@@ -10,4 +10,7 @@ type Capabilities struct {
 	// ResumeVersion is session.ResumeVersion when the server routes attachments of resumable streams ([connect]
 	// resume); omitted when 0, so a server without it sends the capabilities of before.
 	ResumeVersion int `json:",omitempty"`
+	// StorageVersion is storage.Version (share/storage) when the server's [storage] enabled = true; omitted when 0,
+	// so a client of before reads the payload of before. A client starts cloud storage work only when it is >= 1.
+	StorageVersion int `json:",omitempty"`
 }
