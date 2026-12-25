@@ -151,6 +151,20 @@ func (s *doorSite) clientState(id string) string {
 	return state
 }
 
+// waitStoredKey waits until the client id's stored record has the device key key, and returns when it saw it. That is
+// when the client is back with that key: s.client may return at once after a restart, as the client was still
+// connected with its earlier key, and a client waits up to 10 s before its connection request.
+func (s *doorSite) waitStoredKey(id, key string) time.Time {
+	s.t.Helper()
+	s.eventually(id+" is connected with key "+key, 30*time.Second, func() bool {
+		var stored string
+		err := s.db.Owner.Get(&stored, "SELECT COALESCE(details::jsonb->>'device_key', '') FROM client_records WHERE tenant_id = $1 AND id = $2",
+			string(tenant.Default), id)
+		return err == nil && stored == key && s.clientState(id) == "connected"
+	})
+	return time.Now()
+}
+
 func (s *doorSite) eventually(what string, within time.Duration, ok func() bool) {
 	s.t.Helper()
 	require.Eventually(s.t, ok, within, 50*time.Millisecond, what)
@@ -578,16 +592,23 @@ func TestExitReinstalledInCluster(t *testing.T) {
 			stopExit()
 			s.data[doorExit] = reinstalled
 			stopExit = s.client(doorExit, listenB, s.exit)
-			back := time.Now()
-			s.eventually("a connection through the reinstalled exit", 25*time.Second, s.tryOpen)
+			back := s.waitStoredKey(doorExit, key.Fingerprint())
+			// On device processes the entry's node isn't told: it reads the exit's key again at the waits of an entry
+			// that says not_configured, noKeyAgain (10 s) after the door's first sync and then 20 s later. The exit
+			// can come back just after the first of these (a client waits up to 10 s before its connection request),
+			// so up to 20 s and a sync: 30 s.
+			s.eventually("a connection through the reinstalled exit", 30*time.Second, s.tryOpen)
 			t.Logf("%s: connections work %s after the exit connected again", role, time.Since(back).Round(100*time.Millisecond))
 
 			// a key that no entry's config names: never used
 			stranger := t.TempDir()
 			require.NoError(t, os.MkdirAll(filepath.Join(stranger, "scripts"), 0o700))
+			strangerKey, err := chclient.LoadDeviceKey(stranger)
+			require.NoError(t, err)
 			s.data[doorExit] = stranger
 			stopExit()
 			s.client(doorExit, listenB, s.exit)
+			s.waitStoredKey(doorExit, strangerKey.Fingerprint())
 			time.Sleep(12 * time.Second)
 			assert.False(t, s.tryOpen(), "the entry's config pins the other keys")
 		})
