@@ -166,8 +166,87 @@ func TestWorkOnlyWithStorageServer(t *testing.T) {
 	tm.Connected(tm.conn, storage.Version)
 	require.Eventually(t, func() bool { e := tm.engines.last(); return e != nil && runs(e) == 1 }, 5*time.Second, 5*time.Millisecond)
 
+	// a server without storage (an older node) changes nothing: the copy goes on, nothing is removed
 	tm.Connected(tm.conn, 0)
-	require.Eventually(t, func() bool { return tm.engines.last().isClosed() }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	assert.False(t, tm.engines.last().isClosed())
+	assert.NoFileExists(t, tm.copyDir("c1")+"/"+removedMarker)
+	tm.Connected(tm.conn, storage.Version)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, tm.engines.n())
+	assert.False(t, tm.engines.last().isClosed())
+}
+
+// A put_storage that comes before put_capabilities keeps its secrets for when work starts.
+func TestPutBeforeCapabilitiesKeepsSecrets(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Copies: []storage.Copy{testCopy("c1", t.TempDir())}}
+	key := storage.TokenKey("loc1", true)
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Tokens: map[string]storage.Token{
+		key: {AccessToken: "tok", Expires: tm.clock.Now().Add(time.Hour)}}}))
+	tm.Connected(tm.conn, storage.Version)
+	_, ok := tm.secrets.token(key)
+	assert.True(t, ok)
+	waitEngine(t, tm)
+	assert.Empty(t, tm.conn.reasons())
+}
+
+func TestPutDataDirAndProtected(t *testing.T) {
+	base := t.TempDir()
+	dataDir := filepath.Join(base, "rport")
+	require.NoError(t, os.MkdirAll(dataDir, 0o700))
+	protected := filepath.Join(base, "system")
+	require.NoError(t, os.MkdirAll(filepath.Join(protected, "sub"), 0o755))
+	r := newRules(clientconfig.StorageConfig{}, dataDir, []string{protected, filepath.Join(base, "lib*")})
+	assert.ErrorIs(t, r.folder(base, false), errNotAllowed, "a folder holding data_dir")
+	assert.ErrorIs(t, r.folder(dataDir, false), errNotAllowed)
+	assert.NoError(t, r.folder(protected, false), "reading a protected folder is allowed")
+	assert.ErrorIs(t, r.folder(filepath.Join(protected, "sub"), true), errNotAllowed)
+	assert.ErrorIs(t, r.folder(filepath.Join(base, "lib64", "x"), true), errNotAllowed)
+	other := t.TempDir()
+	assert.NoError(t, r.folder(other, true))
+	sys := newRules(clientconfig.StorageConfig{}, dataDir, nil)
+	assert.ErrorIs(t, sys.folder(string(filepath.Separator), true), errNotAllowed, "a disk's root")
+	holder := newRules(clientconfig.StorageConfig{}, filepath.Join(other, "dd"), []string{protected})
+	assert.ErrorIs(t, holder.folder(base, true), errNotAllowed, "a folder holding a protected one")
+}
+
+// A folder that becomes a link after it was accepted is refused at the next run.
+func TestSourceCheckedBeforeEveryRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges")
+	}
+	allowed := t.TempDir()
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true, AllowedPaths: []string{allowed}}, nil)
+	tm.Connected(tm.conn, storage.Version)
+	src := filepath.Join(allowed, "later")
+	c := testCopy("c1", src)
+	assert.True(t, accepts(tm.Put(devicePut(c)))["c1"].OK)
+	e := waitEngine(t, tm)
+	eventually(t, func() bool { return runs(e) == 1 })
+	require.NoError(t, os.Symlink(t.TempDir(), src))
+	eventually(t, func() bool { return tm.clock.waiting(5*time.Minute) == 1 })
+	tm.clock.Advance(5 * time.Minute) // the next run, without a new put_storage
+	eventually(t, func() bool { return copyStatus(tm, "c1").State == storage.StateError })
+	assert.Contains(t, copyStatus(tm, "c1").Message, "allowed_paths")
+	assert.Equal(t, 1, runs(e))
+}
+
+// A copy removed and added again at once doesn't open its index twice: the new one waits for the old one.
+func TestCopyReAddedWaitsForOld(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	block := make(chan struct{})
+	tm.engines.make = func(e *fakeEngine) { e.block = block }
+	tm.Connected(tm.conn, storage.Version)
+	c := testCopy("c1", t.TempDir())
+	tm.Put(devicePut(c))
+	first := waitEngine(t, tm)
+	eventually(t, func() bool { return runs(first) == 1 })
+	tm.Put(devicePut())
+	tm.Put(devicePut(c))
+	eventually(t, func() bool { return tm.engines.n() == 2 })
+	assert.True(t, first.isClosed(), "the old engine is closed before the new one is made")
+	close(block)
 }
 
 func runs(e *fakeEngine) int { r, _ := e.count(); return r }

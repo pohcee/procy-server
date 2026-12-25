@@ -40,6 +40,9 @@ type EngineSpec struct {
 // EngineFactory makes an engine.
 type EngineFactory func(EngineSpec) (Engine, error)
 
+// engineRetry is when a copy whose engine couldn't start is tried again.
+const engineRetry = time.Minute
+
 // engineFields are the parts of a copy whose change needs a new engine; the others are the schedule.
 func engineFields(c storage.Copy) storage.Copy {
 	c.IntervalS, c.WindowFrom, c.WindowTo, c.Paused = 0, "", "", false
@@ -66,17 +69,21 @@ type copyRunner struct {
 	errMsg   string
 	waitMsg  string
 	last     storage.CopyStatus // the engine's last status, kept when it is closed
+	retry    time.Time          // a run that couldn't start is tried again then
+	// needPassword: next asks for the share's password once it has released mu
+	needPassword bool
 
+	prev   *copyRunner // a removed runner of the same ID: this one starts when it is done (one index, one user)
 	wake   chan struct{}
 	cancel context.CancelFunc // of the current run
 	done   chan struct{}
 	stopc  chan struct{}
 }
 
-func newCopyRunner(m *Manager, spec EngineSpec) *copyRunner {
+func newCopyRunner(m *Manager, spec EngineSpec, prev *copyRunner) *copyRunner {
 	r := &copyRunner{
 		m: m, log: m.log, spec: spec, runNow: true,
-		wake: make(chan struct{}, 1), done: make(chan struct{}), stopc: make(chan struct{}),
+		wake: make(chan struct{}, 1), done: make(chan struct{}), stopc: make(chan struct{}), prev: prev,
 	}
 	return r
 }
@@ -132,13 +139,23 @@ func (r *copyRunner) stop() {
 // run is the copy's goroutine.
 func (r *copyRunner) run(ctx context.Context) {
 	defer close(r.done)
+	if r.prev != nil {
+		select {
+		case <-r.prev.done:
+		case <-ctx.Done():
+			return
+		}
+		r.prev = nil
+	}
 	defer func() {
 		r.mu.Lock()
 		e := r.engine
 		r.engine = nil
-		r.mu.Unlock()
 		if e != nil {
 			r.last = e.Status()
+		}
+		r.mu.Unlock()
+		if e != nil {
 			_ = e.Close()
 		}
 	}()
@@ -165,6 +182,18 @@ func (r *copyRunner) run(ctx context.Context) {
 
 // next says whether to run now, else how long to wait (0: until woken).
 func (r *copyRunner) next() (time.Duration, bool) {
+	d, ok := r.nextLocked()
+	r.mu.Lock()
+	ask := r.needPassword
+	r.needPassword = false
+	r.mu.Unlock()
+	if ask {
+		r.m.needSecrets(ReasonStart)
+	}
+	return d, ok
+}
+
+func (r *copyRunner) nextLocked() (time.Duration, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	select {
@@ -184,6 +213,9 @@ func (r *copyRunner) next() (time.Duration, bool) {
 	}
 	if !r.lastEnd.IsZero() && !r.runNow {
 		r.nextRun = r.lastEnd.Add(time.Duration(c.IntervalS) * time.Second)
+		if !r.retry.IsZero() && r.retry.Before(r.nextRun) {
+			r.nextRun = r.retry
+		}
 	} else {
 		r.nextRun = now
 	}
@@ -195,7 +227,7 @@ func (r *copyRunner) next() (time.Duration, bool) {
 	}
 	if c.SourceKind == storage.SourceShare && r.spec.SharePassword == "" {
 		r.waitMsg = "waiting for the shared drive's password from Procy"
-		r.m.needSecrets(ReasonStart)
+		r.needPassword = true // asked after the lock is released
 		return time.Minute, false
 	}
 	return 0, true
@@ -204,25 +236,36 @@ func (r *copyRunner) next() (time.Duration, bool) {
 // once does one run.
 func (r *copyRunner) once(ctx context.Context) {
 	r.mu.Lock()
+	var stale Engine
 	if r.engine != nil && r.engineAt != r.gen {
 		r.last = r.engine.Status()
-		_ = r.engine.Close()
-		r.engine = nil
+		stale, r.engine = r.engine, nil
 	}
-	if r.engine == nil {
-		e, err := r.m.newEngine(r.spec)
-		if err != nil {
-			r.errMsg = err.Error()
-			r.runNow = false
-			r.lastEnd = r.m.clock.Now()
-			r.mu.Unlock()
-			r.log.Errorf("Copy %s can't start: %v", r.spec.Copy.ID, err)
-			r.m.changed()
-			return
-		}
-		r.engine, r.engineAt = e, r.gen
+	spec, gen, e := r.spec, r.gen, r.engine
+	r.mu.Unlock()
+	if stale != nil {
+		_ = stale.Close()
 	}
-	e := r.engine
+	// The folder is checked again before every run: a part of it that didn't exist when it was accepted may have
+	// become a link since.
+	err := r.m.recheck(spec.Copy)
+	if err == nil && e == nil {
+		e, err = r.m.newEngine(spec)
+	}
+	r.mu.Lock()
+	if err != nil {
+		r.errMsg = err.Error()
+		r.runNow = false
+		r.cont = false
+		r.lastEnd = r.m.clock.Now()
+		r.retry = r.lastEnd.Add(engineRetry)
+		r.mu.Unlock()
+		r.log.Errorf("Copy %s can't start: %v", spec.Copy.ID, err)
+		r.m.changed()
+		return
+	}
+	r.engine, r.engineAt = e, gen
+	r.retry = time.Time{}
 	if r.cont {
 		e.Continue()
 		r.cont = false
@@ -236,7 +279,7 @@ func (r *copyRunner) once(ctx context.Context) {
 	r.mu.Unlock()
 	r.m.changed()
 
-	err := e.Run(runCtx)
+	err = e.Run(runCtx)
 	stoppedByUs := runCtx.Err() != nil && ctx.Err() == nil
 	cancel()
 

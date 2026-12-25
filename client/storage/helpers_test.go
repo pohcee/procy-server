@@ -292,6 +292,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 )
 
 func main() {
@@ -301,6 +302,9 @@ func main() {
 	}
 	logf, _ := os.OpenFile(os.Getenv("FAKE_LOG"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	fmt.Fprintln(logf, "start")
+	if os.Getenv("FAKE_MODE") == "deaf" {
+		time.Sleep(time.Hour) // reads nothing
+	}
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		var m map[string]any

@@ -134,6 +134,11 @@ func checkCopy(c storage.Copy, locs map[string]storage.Location, r rules) error 
 			return invalidf("skip pattern %q can't be used", s)
 		}
 	}
+	return checkSource(c, r)
+}
+
+// checkSource checks a copy's folder or shared drive.
+func checkSource(c storage.Copy, r rules) error {
 	switch c.SourceKind {
 	case storage.SourceFolder:
 		if c.Share != nil {
@@ -142,11 +147,14 @@ func checkCopy(c storage.Copy, locs map[string]storage.Location, r rules) error 
 		if !filepath.IsAbs(c.SourcePath) {
 			return invalidf("%q isn't an absolute path on this device", c.SourcePath)
 		}
-		return r.folder(c.SourcePath)
+		return r.folder(c.SourcePath, c.Direction != storage.Upload)
 	case storage.SourceShare:
 		s := c.Share
 		if s == nil || s.Share == "" || strings.ContainsAny(s.Share, `\/`) || s.Username == "" {
 			return invalidf("a shared drive needs a share name and a username")
+		}
+		if s.Share == "." || s.Share == ".." || s.Host == "." || s.Host == ".." {
+			return invalidf("%q isn't a share", s.Share)
 		}
 		if strings.ContainsAny(s.Host, `\/ `) || s.Port < 0 || s.Port > 65535 {
 			return invalidf("%q:%d isn't a host and port", s.Host, s.Port)
@@ -190,7 +198,7 @@ func checkDrive(d storage.Drive, locs map[string]storage.Location, r rules) erro
 	if d.CacheMaxMB < 0 || d.CacheMinFreeMB < 0 || d.CacheAgeH < 0 || d.SaveAfterS < 0 || d.FreshS < 0 {
 		return invalidf("cache settings can't be negative")
 	}
-	return r.folder(d.Mount)
+	return r.folder(d.Mount, true) // a mount hides what the folder holds
 }
 
 // parseClock parses "HH:MM" into minutes after midnight.

@@ -49,6 +49,8 @@ type Options struct {
 	Clock     Clock // nil: the real one
 	// HelperCandidates are where procy is looked for; nil: beside rport, then [storage] procy_path.
 	HelperCandidates []string
+	// Protected are [file-reception] protected: folders nothing may be written into.
+	Protected []string
 	// Proxy is [client] proxy: Google is reached through it too. nil: the environment's proxy, if any.
 	Proxy *url.URL
 }
@@ -66,9 +68,8 @@ type Manager struct {
 	secrets    *secrets
 	transport  http.RoundTripper
 
-	deviceOnce sync.Once
-	deviceTS   gcs.TokenSource
-	deviceErr  error
+	deviceMu sync.Mutex
+	deviceTS gcs.TokenSource
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -85,14 +86,15 @@ type Manager struct {
 	helperInfo  helperInfo
 	helperReady chan struct{}
 
-	mu            sync.Mutex
-	put           storage.Put // accepted items only, without Sealed
-	refusedCopies []storage.CopyStatus
-	refusedDrives []storage.DriveStatus
-	copies        map[string]*copyRunner
-	drives        map[string]*driveRunner
-	stopping      map[string]*driveRunner // removed drives, until their helper stopped
-	closed        bool
+	mu             sync.Mutex
+	put            storage.Put // accepted items only, without Sealed
+	refusedCopies  []storage.CopyStatus
+	refusedDrives  []storage.DriveStatus
+	copies         map[string]*copyRunner
+	drives         map[string]*driveRunner
+	stopping       map[string]*driveRunner // removed drives, until their helper stopped
+	stoppingCopies map[string]*copyRunner  // removed copies, until their engine is closed
+	closed         bool
 
 	changedc chan struct{}
 }
@@ -102,9 +104,10 @@ func NewManager(o Options) *Manager {
 	m := &Manager{
 		cfg: o.Config, dir: filepath.Join(o.DataDir, "storage"), key: o.Key, log: o.Logger, clock: o.Clock,
 		newEngine: o.NewEngine, candidates: o.HelperCandidates,
-		rules:    newRules(o.Config, o.DataDir),
+		rules:    newRules(o.Config, o.DataDir, o.Protected),
 		lastNeed: map[string]time.Time{}, helperReady: make(chan struct{}),
-		copies: map[string]*copyRunner{}, drives: map[string]*driveRunner{}, stopping: map[string]*driveRunner{}, changedc: make(chan struct{}, 1),
+		copies: map[string]*copyRunner{}, drives: map[string]*driveRunner{}, stopping: map[string]*driveRunner{},
+		stoppingCopies: map[string]*copyRunner{}, changedc: make(chan struct{}, 1),
 	}
 	if m.clock == nil {
 		m.clock = realClock{}
@@ -185,8 +188,8 @@ func (m *Manager) recheckHelper(ctx context.Context) {
 	m.setHelper(h)
 }
 
-// Connected is called with the server's capabilities: work starts (or goes on) with a server whose StorageVersion
-// is 1 or more, and stops with one without storage.
+// Connected is called with the server's capabilities: work starts with a server whose StorageVersion is 1 or more.
+// A server without storage changes nothing: what runs goes on, without reports.
 func (m *Manager) Connected(conn Conn, serverVersion int) {
 	m.connMu.Lock()
 	m.conn, m.serverVersion = conn, serverVersion
@@ -282,18 +285,16 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 	return reply
 }
 
-// apply makes the runners match the accepted set, when the server has storage; else stops them all.
+// apply makes the runners match the accepted set, when the connection's server has storage. With a server without
+// it (one node of a cluster during an upgrade, say) nothing changes: what runs goes on, as while disconnected.
 func (m *Manager) apply() {
 	_, version := m.connection()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || version < storage.Version {
 		return
 	}
 	put := m.put
-	if version < storage.Version {
-		put = storage.Put{}
-	}
 	locs := map[string]storage.Location{}
 	for _, l := range put.Locations {
 		locs[l.ID] = l
@@ -315,7 +316,8 @@ func (m *Manager) apply() {
 			continue
 		}
 		unmarkRemoved(m.copyDir(c.ID))
-		r := newCopyRunner(m, spec)
+		r := newCopyRunner(m, spec, m.stoppingCopies[c.ID])
+		delete(m.stoppingCopies, c.ID)
 		m.copies[c.ID] = r
 		m.wg.Add(1)
 		go func() {
@@ -327,6 +329,12 @@ func (m *Manager) apply() {
 		if !want[id] {
 			r.stop()
 			delete(m.copies, id)
+			m.stoppingCopies[id] = r
+			go m.forgetWhenDone(r.done, func() {
+				if m.stoppingCopies[id] == r {
+					delete(m.stoppingCopies, id)
+				}
+			})
 			markRemoved(m.copyDir(id), m.clock.Now())
 			m.log.Infof("Copy %s removed; its index is kept for %s", id, KeepRemovedIndex)
 		}
@@ -356,6 +364,11 @@ func (m *Manager) apply() {
 			r.remove(RemoveDeadline)
 			delete(m.drives, id)
 			m.stopping[id] = r
+			go m.forgetWhenDone(r.done, func() {
+				if m.stopping[id] == r {
+					delete(m.stopping, id)
+				}
+			})
 			m.log.Infof("Cloud drive %s removed: it unmounts once what waits is uploaded (up to %s)", id, RemoveDeadline)
 		}
 	}
@@ -363,6 +376,22 @@ func (m *Manager) apply() {
 	for _, r := range m.drives {
 		r.poke() // new tokens
 	}
+}
+
+// recheck checks a copy's folder again, before a run.
+func (m *Manager) recheck(c storage.Copy) error {
+	if c.SourceKind != storage.SourceFolder {
+		return nil
+	}
+	return m.rules.folder(c.SourcePath, c.Direction != storage.Upload)
+}
+
+// forgetWhenDone calls f under mu once done is closed.
+func (m *Manager) forgetWhenDone(done <-chan struct{}, f func()) {
+	<-done
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f()
 }
 
 // spec is the engine spec of c.

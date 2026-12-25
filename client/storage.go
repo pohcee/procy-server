@@ -29,11 +29,12 @@ func (c *Client) setupStorage() {
 	}
 	c.secretsKey = k
 	c.storage = clientstorage.NewManager(clientstorage.Options{
-		Config:  cfg,
-		DataDir: c.configHolder.Client.DataDir,
-		Key:     k,
-		Logger:  c.Logger.Fork("storage"),
-		Proxy:   c.configHolder.Client.ProxyURL,
+		Config:    cfg,
+		DataDir:   c.configHolder.Client.DataDir,
+		Key:       k,
+		Logger:    c.Logger.Fork("storage"),
+		Proxy:     c.configHolder.Client.ProxyURL,
+		Protected: c.configHolder.FileReceptionConfig.Protected,
 	})
 }
 

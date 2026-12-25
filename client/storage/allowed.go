@@ -20,12 +20,15 @@ type rules struct {
 	paths   []string // resolved local folders
 	shares  [][]string
 	buckets []string
-	dataDir string // resolved; nothing may be inside it
+	dataDir string // resolved; nothing may be inside it or contain it
 	any     bool   // allowed_paths is empty
+	// protected are [file-reception] protected: globs of folders that nothing may write into (Download and two-way
+	// copies, cloud drives).
+	protected []string
 }
 
-func newRules(c clientconfig.StorageConfig, dataDir string) rules {
-	r := rules{buckets: c.AllowedBuckets, any: len(c.AllowedPaths) == 0, dataDir: resolve(dataDir)}
+func newRules(c clientconfig.StorageConfig, dataDir string, protected []string) rules {
+	r := rules{buckets: c.AllowedBuckets, any: len(c.AllowedPaths) == 0, dataDir: resolve(dataDir), protected: protected}
 	for _, p := range c.AllowedPaths {
 		if clientconfig.IsUNC(p) {
 			r.shares = append(r.shares, uncParts(p))
@@ -48,17 +51,27 @@ func (r rules) bucket(name string) error {
 }
 
 // folder checks a local folder (a copy's source, a cloud drive's mount folder or letter) against allowed_paths: it
-// must be inside one of them once the part of it that exists is resolved (symlinks, junctions, . and ..). Nothing
-// inside the client's data_dir is allowed: it holds the device's keys.
-func (r rules) folder(p string) error {
+// must be inside one of them once the part of it that exists is resolved (symlinks, . and ..; on Windows a junction
+// or other mount point in it is refused). Nothing inside the client's data_dir, or containing it, is allowed: it
+// holds the device's keys. write is for a folder that the client writes into: then it must not be a disk's root or
+// be or contain a protected folder.
+func (r rules) folder(p string, write bool) error {
 	if isLetter(p) {
 		p += string(filepath.Separator)
 	} else if !filepath.IsAbs(p) {
 		return fmt.Errorf("%q isn't an absolute path", p)
 	}
+	if err := noMountPoints(p); err != nil {
+		return fmt.Errorf("%w: %v", errNotAllowed, err)
+	}
 	resolved := resolve(p)
-	if r.dataDir != "" && inside(r.dataDir, resolved) {
-		return fmt.Errorf("%w: %s is in the Procy client's data folder", errNotAllowed, p)
+	if r.dataDir != "" && (inside(r.dataDir, resolved) || inside(resolved, r.dataDir)) {
+		return fmt.Errorf("%w: %s is or holds the Procy client's data folder", errNotAllowed, p)
+	}
+	if write {
+		if err := r.writable(p, resolved); err != nil {
+			return err
+		}
 	}
 	if r.any {
 		return nil
@@ -69,6 +82,31 @@ func (r rules) folder(p string) error {
 		}
 	}
 	return fmt.Errorf("%w: %s isn't in allowed_paths", errNotAllowed, p)
+}
+
+// writable refuses a folder to write into that is a disk's root, or is in, or holds, a protected folder.
+func (r rules) writable(p, resolved string) error {
+	if filepath.Dir(resolved) == resolved && !isLetter(strings.TrimSuffix(p, string(filepath.Separator))) {
+		return fmt.Errorf("%w: %s is a disk's root", errNotAllowed, p)
+	}
+	for _, g := range r.protected {
+		g = strings.TrimRight(g, `/\`)
+		if g == "" {
+			continue
+		}
+		for cur := resolved; ; cur = filepath.Dir(cur) {
+			if ok, _ := filepath.Match(g, cur); ok || (runtime.GOOS == "windows" && strings.EqualFold(g, cur)) {
+				return fmt.Errorf("%w: %s is in the protected folder %s ([file-reception] protected)", errNotAllowed, p, g)
+			}
+			if filepath.Dir(cur) == cur {
+				break
+			}
+		}
+		if !strings.ContainsAny(g, "*?[") && inside(resolved, g) {
+			return fmt.Errorf("%w: %s holds the protected folder %s ([file-reception] protected)", errNotAllowed, p, g)
+		}
+	}
+	return nil
 }
 
 // share checks a shared drive's folder, \\host\share\folder, against the \\host\share entries of allowed_paths

@@ -30,16 +30,20 @@ func newTransport(proxy *url.URL) *http.Transport {
 	return t
 }
 
-// deviceTokens are the device's own Google credentials ([storage] google_credentials, ...), made once: the source
-// caches its token.
+// deviceTokens are the device's own Google credentials ([storage] google_credentials, ...), kept once found: the
+// source caches its token. A failure is tried again at the next use (the file may be put there later).
 func (m *Manager) deviceTokens() (gcs.TokenSource, error) {
-	m.deviceOnce.Do(func() {
-		m.deviceTS, m.deviceErr = gcs.DeviceCredentials(m.cfg.GoogleCredentials)
-		if m.deviceErr != nil {
-			m.deviceErr = fmt.Errorf("this device's Google credentials can't be used: %w", m.deviceErr)
-		}
-	})
-	return m.deviceTS, m.deviceErr
+	m.deviceMu.Lock()
+	defer m.deviceMu.Unlock()
+	if m.deviceTS != nil {
+		return m.deviceTS, nil
+	}
+	ts, err := gcs.DeviceCredentials(m.cfg.GoogleCredentials)
+	if err != nil {
+		return nil, fmt.Errorf("this device's Google credentials can't be used: %w", err)
+	}
+	m.deviceTS = ts
+	return ts, nil
 }
 
 // bucket is the GCS client of an item.

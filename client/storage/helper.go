@@ -113,11 +113,12 @@ func probeHelper(ctx context.Context, path string) (storage.HelperCapabilities, 
 	return caps, nil
 }
 
-// helperProc is a running `procy storage drive`.
+// helperProc is a running `procy storage drive`. Messages to it go through a writer goroutine, so that a procy that
+// stops reading never blocks the client (its stop or its shutdown).
 type helperProc struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
-	wmu    sync.Mutex
+	out    chan []byte
 	tree   *procTree
 	status chan storage.DriveStatus
 	exited chan struct{}
@@ -128,6 +129,8 @@ func startHelper(path string, log *logger.Logger) (*helperProc, error) {
 	cmd := exec.Command(path, "storage", "drive") // #nosec G204 -- the client's own procy program
 	hideWindow(cmd)
 	newGroup(cmd)
+	// A child of procy that keeps its output open doesn't hide procy's exit.
+	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -143,8 +146,24 @@ func startHelper(path string, log *logger.Logger) (*helperProc, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &helperProc{cmd: cmd, stdin: stdin, status: make(chan storage.DriveStatus, 16), exited: make(chan struct{})}
+	p := &helperProc{cmd: cmd, stdin: stdin, out: make(chan []byte, 32), status: make(chan storage.DriveStatus, 16),
+		exited: make(chan struct{})}
 	p.tree = adoptTree(cmd)
+	if p.tree.failed != nil {
+		log.Errorf("procy's child processes can't be tied to it (%v): only procy itself is stopped with the drive", p.tree.failed)
+	}
+	go func() {
+		for {
+			select {
+			case b := <-p.out:
+				if _, err := stdin.Write(b); err != nil {
+					return
+				}
+			case <-p.exited:
+				return
+			}
+		}
+	}()
 	var readers sync.WaitGroup
 	readers.Add(2)
 	go func() {
@@ -174,24 +193,31 @@ func startHelper(path string, log *logger.Logger) (*helperProc, error) {
 		}
 	}()
 	go func() {
-		readers.Wait()
 		p.err = cmd.Wait()
+		readers.Wait()
 		p.tree.close()
 		close(p.exited)
 	}()
 	return p, nil
 }
 
-// send writes one message line.
+// errNotReading: procy hasn't read the messages before.
+var errNotReading = errors.New("procy doesn't read its input")
+
+// send queues one message line; it never blocks.
 func (p *helperProc) send(m storage.HelperMessage) error {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	p.wmu.Lock()
-	defer p.wmu.Unlock()
-	_, err = p.stdin.Write(append(b, '\n'))
-	return err
+	select {
+	case p.out <- append(b, '\n'):
+		return nil
+	case <-p.exited:
+		return errors.New("procy has stopped")
+	default:
+		return errNotReading
+	}
 }
 
 // end asks the helper to stop within deadline, waits that and grace more, then kills its process tree. When ctx ends
@@ -218,9 +244,9 @@ func (p *helperProc) end(ctx context.Context, deadline, grace time.Duration) boo
 }
 
 func (p *helperProc) kill() {
+	_ = p.stdin.Close() // ends a write that waits
 	p.tree.kill()
 	_ = p.cmd.Process.Kill()
-	_ = p.stdin.Close()
 }
 
 // driveRunner keeps one cloud drive's helper running.
@@ -333,12 +359,19 @@ func (r *driveRunner) run(ctx context.Context, prev *driveRunner) {
 			continue
 		}
 		var p *helperProc
-		err := os.MkdirAll(r.cacheDir(), 0o700)
+		r.mu.Lock()
+		mount := r.drive.Mount
+		r.mu.Unlock()
+		// checked again before every start: a part of the folder may have become a link since it was accepted
+		err := r.m.rules.folder(mount, true)
+		if err == nil {
+			err = os.MkdirAll(r.cacheDir(), 0o700)
+		}
 		if err == nil {
 			p, err = startHelper(h.Path, r.log)
 		}
 		if err != nil {
-			r.notMounted(fmt.Sprintf("can't start procy: %v", err))
+			r.notMounted(fmt.Sprintf("can't start the drive: %v", err))
 			if removing > 0 {
 				r.removed(false)
 				return
@@ -447,6 +480,9 @@ func (r *driveRunner) sendUpdates(p *helperProc) {
 	if sendCfg {
 		if err := p.send(cfg); err != nil {
 			r.log.Errorf("Can't send the drive's settings to procy: %v", err)
+			r.mu.Lock()
+			r.sentCfg = nil // again at the next update
+			r.mu.Unlock()
 		}
 	}
 	if loc.Access != storage.AccessKey {
@@ -465,6 +501,9 @@ func (r *driveRunner) sendUpdates(p *helperProc) {
 	if send {
 		if err := p.send(storage.HelperMessage{Type: storage.HelperToken, Token: &t}); err != nil {
 			r.log.Errorf("Can't send a token to procy: %v", err)
+			r.mu.Lock()
+			r.sentTok = ""
+			r.mu.Unlock()
 		}
 	}
 }

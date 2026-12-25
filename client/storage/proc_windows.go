@@ -29,14 +29,15 @@ func newGroup(cmd *exec.Cmd) {
 
 // procTree is a job object with the helper in it: closing the job, or the client ending, kills every process of it.
 type procTree struct {
-	mu  sync.Mutex
-	job windows.Handle
+	mu     sync.Mutex
+	job    windows.Handle
+	failed error // why there is no job: then only procy itself is killed
 }
 
 func adoptTree(cmd *exec.Cmd) *procTree {
 	job, err := newJob(cmd)
 	if err != nil {
-		return &procTree{}
+		return &procTree{failed: err}
 	}
 	return &procTree{job: job}
 }

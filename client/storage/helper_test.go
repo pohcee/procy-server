@@ -189,3 +189,32 @@ func TestDriveHelperStoppedWithClient(t *testing.T) {
 	assert.Contains(t, strings.Join(helperLog(t, logPath), "\n"), `{"type":"stop","deadline_s":3}`)
 	assert.DirExists(t, filepath.Join(tm.dataDir, "storage", "drives", "drive1"), "the cache stays")
 }
+
+// A procy that doesn't read its input doesn't hold up the client's stop: it is killed.
+func TestDriveHelperDeafKilledAtStop(t *testing.T) {
+	procy := fakeHelper(t)
+	logPath := filepath.Join(t.TempDir(), "helper.log")
+	t.Setenv("FAKE_CAPS", fakeCaps)
+	t.Setenv("FAKE_LOG", logPath)
+	t.Setenv("FAKE_MODE", "deaf")
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, []string{procy})
+	tm.Connected(tm.conn, storage.Version)
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Drives: []storage.Drive{testDrive(t)}}
+	put.Locations[0].Access = storage.AccessDevice
+	tm.Put(put)
+	eventually(t, func() bool { return countLines(helperLog(t, logPath), "start") == 1 })
+	// fill its input: the messages are dropped, never block
+	d := put.Drives[0]
+	for i := range 200 {
+		d.FreshS = i + 1
+		put.Drives = []storage.Drive{d}
+		tm.Put(put)
+	}
+	done := make(chan struct{})
+	go func() { tm.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Close didn't end")
+	}
+}
