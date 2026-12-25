@@ -205,7 +205,7 @@ type Report struct {
 type CopyStatus struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
-	// Held: why ("source_missing", "source_empty", "bucket_empty", "too_many_deletes") and how many deletions were
+	// Held: why ("source_missing", "source_empty", "bucket_empty", "new_index", "too_many_deletes") and how many deletions were
 	// planned.
 	HeldReason  string `json:"held_reason,omitempty"`
 	HeldDeletes int64  `json:"held_deletes,omitempty"`

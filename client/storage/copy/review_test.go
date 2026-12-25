@@ -172,7 +172,7 @@ func TestFreshIndexDeletesNothingWithoutContinue(t *testing.T) {
 	v := newEnv(t, storage.Copy{Deletions: storage.DeletionsMirror})
 	p := &plan{localFiles: 5, remoteFiles: 5, deletes: 1}
 	require.ErrorIs(t, v.e.check(v.cfg, true, true, true, 0, p), ErrHeld, "one delete on a new index")
-	assert.Equal(t, HeldTooManyDeletes, v.e.Status().HeldReason)
+	assert.Equal(t, HeldNewIndex, v.e.Status().HeldReason)
 	assert.EqualValues(t, 1, v.e.Status().HeldDeletes)
 	p = &plan{localFiles: 5, remoteFiles: 5}
 	p.dirDeletes.Add(1)
@@ -235,4 +235,13 @@ func TestRemoveFolderNeverRemovesAFileInItsPlace(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(v.dir, "e"))
 	require.NoError(t, err)
 	assert.Equal(t, "mine", string(b))
+}
+
+func TestContinueOnANewIndexCoversThePercentage(t *testing.T) {
+	v := newEnv(t, storage.Copy{Deletions: storage.DeletionsMirror, MaxDeletePct: 10})
+	p := &plan{localFiles: 40, remoteFiles: 60, deletes: 20}
+	require.ErrorIs(t, v.e.check(v.cfg, true, true, true, 40, p), ErrHeld)
+	assert.Equal(t, HeldNewIndex, v.e.Status().HeldReason)
+	v.e.Continue()
+	require.NoError(t, v.e.check(v.cfg, true, true, true, 40, p), "one Continue, not two")
 }

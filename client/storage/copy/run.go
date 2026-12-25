@@ -128,6 +128,9 @@ func (e *Engine) allowed(reason string, deletes int64) bool {
 	if a.reason == HeldSourceMissing && reason == HeldSourceEmpty {
 		return true
 	}
+	if a.reason == HeldNewIndex && reason == HeldTooManyDeletes && deletes <= a.deletes {
+		return true // Continue on a new index covers the percentage check of the same run
+	}
 	return a.reason == reason && deletes <= a.deletes
 }
 
@@ -141,8 +144,8 @@ func (e *Engine) check(cfg Config, haveFS, full, fresh bool, indexFiles int64, p
 		return e.hold(HeldSourceEmpty, p.deletes)
 	case full && p.remoteFiles == 0 && p.localDeletes > 0 && !e.allowed(HeldBucketEmpty, p.deletes):
 		return e.hold(HeldBucketEmpty, p.deletes)
-	case fresh && p.deletes+p.dirDeletes.Load() > 0 && !e.allowed(HeldTooManyDeletes, p.deletes+p.dirDeletes.Load()):
-		return e.hold(HeldTooManyDeletes, p.deletes+p.dirDeletes.Load())
+	case fresh && p.deletes+p.dirDeletes.Load() > 0 && !e.allowed(HeldNewIndex, p.deletes+p.dirDeletes.Load()):
+		return e.hold(HeldNewIndex, p.deletes+p.dirDeletes.Load())
 	case cfg.Copy.MaxDeletePct > 0 && cfg.Copy.MaxDeletePct < 100 && p.deletes > minHeldDeletes &&
 		p.deletes*100 > int64(cfg.Copy.MaxDeletePct)*indexFiles && !e.allowed(HeldTooManyDeletes, p.deletes):
 		return e.hold(HeldTooManyDeletes, p.deletes)

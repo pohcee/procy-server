@@ -89,6 +89,8 @@ const (
 	// HeldBucketEmpty: the bucket folder has no objects while the index has files, and the run would delete files
 	// on the device (download mirror or both ways). Held whatever MaxDeletePct says.
 	HeldBucketEmpty = "bucket_empty"
+	// HeldNewIndex: the index was just made, reset or rebuilt, and the run would delete files or folders.
+	HeldNewIndex = "new_index"
 )
 
 // ErrHeld is returned by Run when the safety check stopped it; Status says why.
