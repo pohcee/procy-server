@@ -109,3 +109,18 @@ func TestHasNoParamsKnowsEveryField(t *testing.T) {
 		assert.False(t, p.HasNoParams(), v.Type().Field(i).Name)
 	}
 }
+
+// An operator in capitals used to pass validation and then match no device (pohcee/procy#112): it is refused now.
+func TestTagOperatorMustBeLowerCase(t *testing.T) {
+	for _, op := range []string{"AND", "Or", "oR"} {
+		p := params(t, `{"tag":{"`+op+`":["ci"]}}`)
+		err := p.Validate()
+		require.Error(t, err, op)
+		assert.Contains(t, err.Error(), "in lower case", op)
+	}
+	for _, op := range []string{"and", "or"} {
+		p := params(t, `{"tag":{"`+op+`":["ci"]}}`)
+		require.NoError(t, p.Validate(), op)
+		assert.True(t, p.Matches(&Subject{Tags: []string{"ci"}}), op)
+	}
+}

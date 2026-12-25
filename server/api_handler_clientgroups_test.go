@@ -106,19 +106,19 @@ func TestValidateInputClientGroupParamsTag(t *testing.T) {
 			wantErr:  nil,
 		},
 		{
-			name:     "Tags json parsing ok 2",
+			name:     "Tags operator in capitals refused (it would match no device)",
 			jsonData: jsonData(` { "AND": [ "Linux", "Datacenter 3" ] } `),
-			wantErr:  nil,
+			wantErr:  errors.New(`tag rule: the operator must be "and" or "or", in lower case (got "AND")`),
 		},
 		{
 			name:     "Tags json parsing ok 2",
 			jsonData: jsonData(` { "amd": [ "Linux", "Datacenter 3" ] } `),
-			wantErr:  errors.New("error, only and/or is allowed for tags group definitions"),
+			wantErr:  errors.New(`tag rule: the operator must be "and" or "or", in lower case (got "amd")`),
 		},
 		{
 			name:     "Tags json parsing ok 2",
 			jsonData: jsonData(` { "": [ "Linux", "Datacenter 3" ] } `),
-			wantErr:  errors.New("error, only and/or is allowed for tags group definitions"),
+			wantErr:  errors.New(`tag rule: the operator must be "and" or "or", in lower case (got "")`),
 		},
 		{
 			name:     "Tags json parsing error 1",

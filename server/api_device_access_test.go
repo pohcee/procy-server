@@ -95,7 +95,12 @@ func TestClientGroupPreview(t *testing.T) {
 	// the same validation as saving
 	w = f.do(t, "root", http.MethodPost, "/client-groups/preview", `{"params":{"tag":{"xor":["ci"]}}}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "only and/or is allowed")
+	assert.Contains(t, w.Body.String(), `the operator must be \"and\" or \"or\"`)
+
+	// capitals were accepted and then matched nothing (pohcee/procy#112)
+	w = f.do(t, "root", http.MethodPost, "/client-groups/preview", `{"params":{"tag":{"AND":["ci"]}}}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "in lower case")
 	w = f.do(t, "root", http.MethodPost, "/client-groups/preview", `{"params":{"label":{}}}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	w = f.do(t, "root", http.MethodPut, "/client-groups/x", `{"id":"x","params":{"label":{}}}`)
