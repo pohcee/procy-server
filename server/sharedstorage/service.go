@@ -472,7 +472,7 @@ func (s *Service) ownSession(ctx context.Context, p Person, id string) (*Session
 // Limits of what procy says of a session.
 const (
 	// MaxReportedBytes is the most one report may add to what an organization wrote (the hourly count corrects it).
-	MaxReportedBytes = 100 << 30
+	MaxReportedBytes  = 100 << 30
 	MaxComputerLength = 200
 	MaxMountLength    = 1024
 )
