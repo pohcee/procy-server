@@ -31,6 +31,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clients/targeting"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/doors"
@@ -133,6 +134,10 @@ type Server struct {
 	doors *doors.Service
 	// peerDoors is doors as other nodes of the cluster call it; nil: off, or no client listener
 	peerDoors doors.Node
+	// cloudStorage sends devices their cloud storage settings ([cloud_storage] enabled, a process with the vault and
+	// the store); nil: off here. storageEvents passes the client listener's events to it once it is made.
+	cloudStorage  *cloudstorage.Service
+	storageEvents *storageEvents
 	// portUse records which public ports this server's tunnels open and use (with the tunnel activity); nil: off
 	portUse *portuse.Counter
 	// publicPorts closes, on this process, what an organization's public ports no longer allow (setupPublicPorts);
@@ -211,6 +216,9 @@ type ServerOpts struct {
 	// Doors, when set ([doors] enabled in a cluster), is how the doors service reads the doors without
 	// Repositories.Doors, and reaches the other nodes. nil: one server, or no peer calls.
 	Doors *DoorsOpts
+	// CloudStorage, when set, brings the parts of cloud storage a node of a cluster has ([cloud_storage] enabled):
+	// the device store of a device process, the Google client. nil: as one server.
+	CloudStorage *CloudStorageOpts
 	// DeviceTenants, when set, lets devices of every tenant connect: the client listener finds each device's tenant
 	// from its client auth id and refuses devices of tenants that are not active or have reached their client limit
 	// (#34). nil: devices belong to the default tenant.
@@ -410,6 +418,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			DeviceTenants: opts.DeviceTenants,
 			Meter:         s.meter,
 			Doors:         s.clientDoors(),
+			Storage:       s.clientStorage(ctx, opts.CloudStorage),
 			HeldChecker:   func() dispatch.HeldChecker { return s.heldChecker(opts.HeldChecker) },
 		})
 		if err != nil {
@@ -490,6 +499,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		ClientMover:           opts.ClientMover,
 		Meter:                 s.meter,
 		Doors:                 s.apiDoors(),
+		CloudStorage:          s.cloudStorageAPI(opts.CloudStorage),
 		Billing:               s.billingAPI(opts.Billing),
 		// in a cluster old notifications are deleted per tenant by a leased task (Run)
 		NoNotificationsCleaner: s.cluster.Clustered(),
@@ -498,6 +508,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 		return nil, err
 	}
 	s.setBillingProviderNotifier(opts.Billing)
+	s.setupCloudStorage()
 
 	if s.config.CaddyEnabled() {
 		cfg := s.config
@@ -526,6 +537,9 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
+	if s.cloudStorage != nil {
+		s.cluster.Watch(s.cloudStorage)
+	}
 
 	if err := s.bindPeer(opts.Peer); err != nil {
 		return nil, err
@@ -658,6 +672,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.runTunnelActivity(ctx)
 	s.runPublicPorts(ctx)
 	s.runDoors(ctx)
+	s.runCloudStorage(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task
 	if s.clientListener != nil {

@@ -93,6 +93,8 @@ var sortKeys = map[string]func(t metering.Totals) float64{
 	"egress_bytes":            func(t metering.Totals) float64 { return float64(t.EgressBytes) },
 	"desktop_seconds":         func(t metering.Totals) float64 { return float64(t.DesktopSeconds) },
 	"agent_calls":             func(t metering.Totals) float64 { return float64(t.AgentCalls) },
+	"storage_up_bytes":        func(t metering.Totals) float64 { return float64(t.StorageUpBytes) },
+	"storage_down_bytes":      func(t metering.Totals) float64 { return float64(t.StorageDownBytes) },
 	"recording_terminal_byte_months": func(t metering.Totals) float64 {
 		return float64(t.RecordingTerminalByteMonths)
 	},

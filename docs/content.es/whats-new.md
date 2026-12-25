@@ -2,7 +2,7 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
 ---
 {{< toc >}}
 
@@ -10,6 +10,21 @@ Los cambios más importantes de Procy, empezando por los más recientes. Cada un
 funcionando con todos los cambios de esta lista: cuando una función necesita un cliente más reciente, se indica.
 
 ## Diciembre de 2026 {#december-2026}
+
+### Copiar carpetas a Google Cloud Storage y usar un bucket como unidad (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Los dispositivos ahora pueden copiar una carpeta, o una unidad compartida de su red, a un bucket de tu propio Google Cloud Storage: en un
+sentido, o en ambos sentidos con eliminaciones, de forma programada y, si quieres, dentro de una franja diaria. Una primera copia grande no es problema:
+los archivos sin cambios nunca se vuelven a enviar, las subidas interrumpidas continúan donde se detuvieron, y una ejecución que eliminaría muchos
+archivos, o todo porque una carpeta se ha quedado vacía de repente, se detiene y pregunta primero. Las copias solo eliminan archivos que han copiado
+ellas mismas, y dos copias o unidades que escriben no pueden compartir una carpeta de un bucket. Un dispositivo también puede tener una **unidad
+en la nube**, una letra de unidad o carpeta cuyo contenido es un bucket, con una caché local como gcsfuse, para que sus programas guarden en la nube
+sin tener que cambiarlos. El contenido de los archivos va directamente entre tu dispositivo y tu bucket de Google Cloud Storage; los servidores de Procy
+nunca lo reciben. Configúralo en **Ajustes → Almacenamiento en la nube** y en la pestaña **Almacenamiento en la nube** del dispositivo. La página Túneles
+ahora muestra las unidades conectadas, las unidades en la nube y las copias en el mapa, y en una lista **Unidades**.
+Necesita el cliente de Procy 0.44.0 en el dispositivo (y el servidor 0.44.0 si lo alojas tú mismo); `procy` 1.15.0 añade `procy
+storage`. Los clientes más antiguos siguen funcionando y no lo reciben. Consulta [almacenamiento en la nube](/docs/remote-access/cloud-storage/) y [el
+lado del dispositivo](/docs/devices/cloud-storage/).
 
 ### Conexiones que sobreviven a un reinicio {#connections-that-survive-a-restart}
 

@@ -44,6 +44,7 @@ func calcMaxConcurrentSSHConnectionHandshakes() (maxHandshakes int) {
 func SetDefaults(v *viper.Viper) {
 	v.SetDefault("logging.log_level", DefaultLogLevel)
 	setDoorsDefaults(v)
+	setCloudStorageDefaults(v)
 	v.SetDefault("connect.resume", true)
 	v.SetDefault("server.address", DefaultServerAddress)
 	v.SetDefault("server.used_ports", []string{DefaultUsedPorts})

@@ -2,7 +2,7 @@
 title: "Requisitos de rede e regras de firewall"
 weight: 60
 slug: network-requirements
-source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
+source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 ---
 {{< toc >}}
 
@@ -34,6 +34,21 @@ dois casos, então a porta 80 não é mais fraca na prática.
 **Proxies web e inspeção de TLS:** a conexão é um WebSocket. Um proxy precisa permitir o `Upgrade` HTTP para WebSocket
 e não pode cortar conexões de longa duração; o cliente se reconecta sozinho depois de um corte, mas cada corte derruba as
 sessões em andamento. Se o seu proxy inspeciona TLS, exclua `connect.procy.sh` da inspeção ou use a porta 80.
+
+### Armazenamento em nuvem {#cloud-storage}
+
+Dispositivos com [cópias ou unidades na nuvem](/docs/remote-access/cloud-storage/) acessam o Google por conta própria. O
+conteúdo dos arquivos vai diretamente entre o dispositivo e o bucket, sem passar pelo Procy:
+
+| Destino | Porta | Por quê |
+| --- | --- | --- |
+| `storage.googleapis.com` | TCP 443 | Ler e gravar no bucket. |
+| `oauth2.googleapis.com` | TCP 443 | Só para locais de armazenamento com o acesso do próprio dispositivo, ao entrar com o arquivo de chave dele ou com as credenciais do gcloud. |
+| `169.254.169.254` | TCP 80 | Só em uma VM do Google Cloud que usa a própria conta de serviço (o servidor de metadados; nunca por um proxy). |
+| o servidor de arquivos da unidade compartilhada | TCP 445 | Só para uma cópia de uma unidade compartilhada salva no Procy, que o dispositivo lê por SMB. |
+
+As cópias passam pela configuração de proxy do cliente (`[client] proxy`), se houver uma. Se o seu proxy inspeciona TLS,
+exclua `storage.googleapis.com` da inspeção.
 
 ## Pessoas que usam a interface web e o procy {#people-using-the-web-interface-and-procy}
 

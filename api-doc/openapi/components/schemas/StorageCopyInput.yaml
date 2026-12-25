@@ -1,0 +1,112 @@
+type: object
+description: >-
+  A copy of a device folder, or of a saved shared drive the device reaches, with a folder of a storage location, as it
+  is created or replaced. A PUT replaces all settings (left out = the default again), except `prefix`, `skip`,
+  `max_delete_pct` and `paused` (kept when left out), and keeps `run_requested_at` and `continue_requested_at`. In
+  one location, a folder that overlaps another copy's or cloud drive's (the same, inside it or around it) is refused
+  (409 `prefix_overlap`) when one of the two writes to the bucket.
+required:
+  - location_id
+properties:
+  location_id:
+    type: string
+    description: A storage location of the organization
+  source_kind:
+    type: string
+    enum:
+      - folder
+      - share
+    default: folder
+    description: '`folder`: a path on the device; `share`: a saved shared drive (`credential_id`)'
+  source_path:
+    type: string
+    description: >-
+      folder (required): an absolute path (`/srv/data`, `D:\Exports`, `\\host\share\dir`); share: the folder in the
+      share, `""` its root
+    example: D:\Exports
+  credential_id:
+    type: integer
+    format: int64
+    description: >-
+      share only: an `smb` credential of this device whose settings name a `share`, visible to the user
+  prefix:
+    type: string
+    description: >-
+      The folder in the location (inside the location's prefix), normalised like a location's prefix; `""` is the
+      location's top. Left out of a new copy: `<device name>/<last part of the source>/` (the share's name for a
+      share's root), with ` 2`, ` 3`… added to the last part while that overlaps another copy or cloud drive of the
+      location; left out of a PUT: the copy's.
+    example: web-01/Exports/
+  direction:
+    type: string
+    enum:
+      - upload
+      - download
+      - both
+    default: upload
+    description: '`upload`: device → bucket; `download`: bucket → device; `both`: two-way'
+  deletions:
+    type: string
+    enum:
+      - keep
+      - mirror
+      - ''
+    default: keep
+    description: >-
+      One-way copies only; `""` for `both`. `mirror` deletes at the destination only files this copy copied and that
+      were later deleted at the source; files it never copied are never deleted.
+  conflicts:
+    type: string
+    enum:
+      - keep_both
+      - newer
+      - device
+      - bucket
+      - ''
+    description: '`both` only (default `keep_both`); `""` otherwise'
+  interval_s:
+    type: integer
+    minimum: 60
+    maximum: 86400
+    default: 300
+  window_from:
+    type: string
+    description: '`HH:MM` device local time; with `window_to` or neither (always), not equal to it'
+    example: '20:00'
+  window_to:
+    type: string
+    description: '`HH:MM` device local time'
+    example: '06:00'
+  rate_kbps:
+    type: integer
+    minimum: 0
+    maximum: 10000000
+    default: 0
+    description: 0 is no limit
+  skip:
+    type: array
+    maxItems: 100
+    description: >-
+      Glob patterns (Go `path.Match`), each at most 256 bytes; `[]` for none. Left out of a new copy: the five of
+      the example; left out of a PUT: the copy's.
+    items:
+      type: string
+      maxLength: 256
+    example:
+      - ~$*
+      - '*.tmp'
+      - Thumbs.db
+      - desktop.ini
+      - .DS_Store
+  max_delete_pct:
+    type: integer
+    minimum: 0
+    maximum: 100
+    default: 25
+    description: >-
+      A run that would delete more than this % of the files is held until it is continued; 0 = never hold, 100 =
+      off. Left out of a PUT: the copy's.
+  paused:
+    type: boolean
+    default: false
+    description: Left out of a PUT, the copy keeps whether it is paused

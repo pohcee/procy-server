@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: ac0dc4501adf43f6b2d27d8558311fd3cb00277e9a1edbef0df8f9fc6f61e62a
+source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
 ---
 {{< toc >}}
 
@@ -140,6 +140,20 @@ y lisent quels appareils nécessitent une approbation, afin de leur refuser les 
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
 
+### Mise à niveau vers la 0.44 {#upgrading-to-044}
+
+La 0.44 ajoute le [stockage cloud](/docs/remote-access/cloud-storage/). `rportd migrate` ajoute ses tables (`storage_locations`,
+`storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) et deux fonctions pour le rôle des appareils,
+`device_storage_report(text, text, jsonb)` et `device_storage_request_push(text, text, text)`, que la même commande
+accorde avec `--grant-device-to`. Tant qu’elles ne sont pas accordées, les processus d’appareils démarrent, ne conservent
+aucun état signalé par les appareils et ne demandent aucun réglage aux processus d’API : les appareils ne reçoivent alors
+les leurs que lorsqu’un processus d’API les envoie (lors d’une modification, et toutes les 30 minutes). Les clés de compte
+de service ne sont transformées en jetons que dans les processus d’API, qui ont le coffre-fort.
+
+Des nœuds en 0.43 à côté de nœuds en 0.44 ne posent aucun problème : ils ne lisent aucune des nouvelles tables. Les
+appareils connectés à un processus d’appareils en 0.43 arrêtent leurs copies et leurs lecteurs cloud (rien n’est
+supprimé) jusqu’à ce qu’ils se reconnectent à un processus en 0.44.
+
 ### Mise à niveau vers la 0.38 {#upgrading-to-038}
 
 La 0.38 peut [enregistrer les bureaux à distance](/docs/remote-access/session-recording/#remote-desktops).
@@ -166,6 +180,26 @@ de terminaux enregistrés uniquement ; lorsqu’il modifie un tel groupe, le ty
 paramètre. Là où les groupes d’un appareil n’autorisent aucun terminal enregistré (bureaux enregistrés uniquement, ou
 rien dans l’ensemble), la 0.38 met fin, dans la minute, aux approbations d’un terminal enregistré et annule leurs
 demandes, y compris celles faites par un nœud en 0.37.
+
+### Revenir de la 0.44 à la 0.43 {#going-back-from-044-to-043}
+
+La 0.43 démarre sur la base de données de la 0.44 une fois que le rôle des appareils n’a plus le droit d’exécuter les
+fonctions de stockage cloud de la 0.44 (un processus d’appareils en 0.43 refuse de démarrer avec une fonction qu’il ne
+connaît pas) :
+
+```sql
+-- Revenir de la 0.44 à la 0.43 : à exécuter en tant que propriétaire du schéma
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Remettez ensuite l’ancienne version nœud après nœud, comme pour une mise à niveau. Les appareils en 0.44 qui se
+connectent à un nœud en 0.43 arrêtent toutes leurs copies vers le stockage cloud et tous leurs lecteurs cloud, y compris
+ceux qui utilisent l’accès Google propre de l’appareil. Rien n’est supprimé : les fichiers déjà copiés restent où ils
+sont, et les appareils conservent les index des copies et les caches des lecteurs, avec les fichiers qui n’avaient pas
+encore été envoyés. Les tables de stockage restent en place pour votre retour en 0.44
+(`rportd migrate --grant-device-to procy_device` accorde de nouveau les fonctions) ; les appareils reprennent alors là
+où ils s’étaient arrêtés.
 
 ### Revenir de la 0.42 à la 0.41 {#going-back-from-042-to-041}
 

@@ -19,6 +19,7 @@ import (
 	"github.com/pohcee/procy-server/server/storage/postgres"
 	pgaccessrequests "github.com/pohcee/procy-server/server/storage/postgres/accessrequests"
 	pgbilling "github.com/pohcee/procy-server/server/storage/postgres/billing"
+	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
 	"github.com/pohcee/procy-server/server/storage/postgres/device"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
@@ -230,6 +231,16 @@ func deviceNodeOpts(ctx context.Context, cfg *chconfig.Config, db *sqlx.DB, opts
 		store := pgdoors.NewDeviceStore(db, log)
 		store.CheckGrant(ctx)
 		opts.Doors = &chserver.DoorsOpts{Devices: store, StoredClient: storedClient(clientStore, log)}
+	}
+	if cfg.CloudStorage.Enabled {
+		// what devices report of cloud storage, and their requests for settings, through device_storage_report and
+		// device_storage_request_push; the api processes (which have the vault) send the settings
+		store := pgcloudstorage.NewDeviceStore(db)
+		if ok, err := store.Granted(ctx); err != nil || !ok {
+			log.Infof("warning: cloud storage reports are dropped: the database role may not execute %s; grant it with rportd migrate --grant-device-to <role> (%v)",
+				strings.Join(postgres.StorageDeviceFunctions, ", "), err)
+		}
+		opts.CloudStorage = &chserver.CloudStorageOpts{Device: store}
 	}
 	if cfg.Server.TunnelActivity {
 		if ok, err := postgres.DeviceMayStoreTunnelActivity(ctx, db); err != nil || !ok {

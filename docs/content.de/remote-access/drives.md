@@ -2,7 +2,7 @@
 title: "Ein Netzlaufwerk verbinden"
 weight: 8
 slug: drives
-source_hash: cc617b404cbaae410bc5adeb67c7a11bd1d546cd4e1cc25fe2ec8b0512c6dd85
+source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 ---
 {{< toc >}}
 
@@ -17,6 +17,9 @@ Verwenden Sie einen Ordner eines Geräts oder ein freigegebenes Laufwerk in dess
 | ein Datenträger oder Ordner eines Windows-Geräts | Windows-Dateifreigabe auf dem Gerät selbst |
 | ein Ordner eines Linux-Geräts | der SSH-Server des Geräts |
 | ein freigegebenes Laufwerk (Windows, Samba, ein NAS) | über ein Gerät im selben Netzwerk, auch ein Linux-Gerät |
+
+Um einen Ordner eines Geräts in einen Google Cloud Storage-Bucket zu kopieren oder einen Bucket zu einem Laufwerk auf dem
+Gerät selbst zu machen, siehe [Cloud-Speicher](/docs/remote-access/cloud-storage/).
 
 ## Ein Laufwerk verbinden {#map-a-drive}
 
@@ -73,7 +76,7 @@ Das Öffnen einer Datei, die ein anderes Programm gesperrt hat, kann fehlschlage
 
 ## Wer was verbunden hat {#who-has-mapped-what}
 
-**Derzeit verbunden** auf dem Tab „Laufwerke“ listet die Laufwerke eines Geräts auf: wer sie verbunden hat, auf welchem Computer und was noch nicht gespeichert ist. Dort können Sie Ihre eigenen Laufwerke trennen, Administratoren die aller Personen. Die Verbindungskarte auf der Seite „Tunnel“ zeigt sie ebenfalls.
+**Derzeit verbunden** auf dem Tab „Laufwerke“ listet die Laufwerke eines Geräts auf: wer sie verbunden hat, auf welchem Computer und was noch nicht gespeichert ist. Dort können Sie Ihre eigenen Laufwerke trennen, Administratoren die aller Personen. Die Seite **Tunnel** zeigt sie ebenfalls: auf der Karte, bei jedem Gerät und in der Liste, wenn Sie **Laufwerke** wählen, zusammen mit den [Cloud-Laufwerken und Kopien](/docs/remote-access/cloud-storage/#the-tunnels-page) der Geräte.
 
 Das Audit-Protokoll enthält, wer ein Laufwerk geöffnet und geschlossen hat, und den Namen und die Größe jeder Datei, die darüber geändert wurde. Es vermerkt auch, wenn eine Datei beschädigt wurde, weil das Speichern abbrach. Es enthält nie, was in einer Datei steht, noch welche Dateien gelesen wurden.
 

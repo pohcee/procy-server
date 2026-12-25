@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
 ---
 {{< toc >}}
 
@@ -10,6 +10,22 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Copiar pastas para o Google Cloud Storage e usar um bucket como unidade (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Os dispositivos agora podem copiar uma pasta, ou uma unidade compartilhada na rede deles, para um bucket do seu próprio Google
+Cloud Storage: em um sentido, ou nos dois sentidos com exclusões, de forma agendada e, se quiser, dentro de um horário diário. Uma
+primeira cópia grande não é problema: arquivos inalterados nunca são enviados de novo, envios interrompidos continuam de onde
+pararam, e uma execução que excluiria muitos arquivos, ou tudo porque uma pasta ficou vazia de repente, para e pergunta antes.
+As cópias só excluem arquivos que elas mesmas copiaram, e duas cópias ou unidades que gravam não podem compartilhar uma pasta
+de um bucket. Um dispositivo também pode ter uma **unidade na nuvem**, uma letra de unidade ou pasta cujo conteúdo é um bucket,
+com um cache local como o gcsfuse, para que os programas nele salvem na nuvem sem precisar ser alterados. O conteúdo dos arquivos
+vai diretamente entre o seu dispositivo e o seu bucket do Google Cloud Storage; os servidores do Procy nunca o recebem.
+Configure tudo em **Configurações → Armazenamento em nuvem** e na aba **Armazenamento em nuvem** do dispositivo. A página
+Túneis agora mostra unidades mapeadas, unidades na nuvem e cópias no mapa e em uma lista **Unidades**. Requer o cliente Procy
+0.44.0 no dispositivo (e o servidor 0.44.0, se você mesmo o hospeda); o `procy` 1.15.0 adiciona `procy storage`. Clientes mais
+antigos continuam funcionando e não recebem o recurso. Veja [armazenamento em nuvem](/docs/remote-access/cloud-storage/) e
+[o lado do dispositivo](/docs/devices/cloud-storage/).
 
 ### Conexões que sobrevivem a uma reinicialização {#connections-that-survive-a-restart}
 

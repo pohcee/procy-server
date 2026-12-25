@@ -104,6 +104,9 @@ type importer struct {
 	clientCreds [][]any
 	// sshKeys are the personal SSH keys of users, per row the columns of sshKeyCols, the secret as in clientCreds
 	sshKeys [][]any
+	// storageLocations are the storage locations, per row the columns of storageLocationCols, the secret as in
+	// clientCreds
+	storageLocations [][]any
 	// hasSecrets: the source has something encrypted with its vault
 	hasSecrets bool
 }
@@ -398,6 +401,7 @@ func (im *importer) write(w *writer) error {
 		im.writeCredentials,
 		im.writeKnownHosts,
 		im.writeDoors,
+		im.writeStorage,
 		im.writePreferences,
 		im.writeSSHKeys,
 		im.writeSSHLogins,

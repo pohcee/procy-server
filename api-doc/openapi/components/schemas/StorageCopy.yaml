@@ -1,0 +1,92 @@
+type: object
+description: >-
+  A copy of a device folder, or of a saved shared drive the device reaches, with a folder of a storage location. The
+  device copies the files directly to and from the bucket; Procy servers never receive them.
+properties:
+  id:
+    type: string
+  client_id:
+    type: string
+  location_id:
+    type: string
+  source_kind:
+    type: string
+    enum:
+      - folder
+      - share
+  source_path:
+    type: string
+    example: D:\Exports
+  credential_id:
+    type: integer
+    format: int64
+  prefix:
+    type: string
+    example: web-01/Exports/
+  direction:
+    type: string
+    enum:
+      - upload
+      - download
+      - both
+  deletions:
+    type: string
+    enum:
+      - keep
+      - mirror
+      - ''
+  conflicts:
+    type: string
+    enum:
+      - keep_both
+      - newer
+      - device
+      - bucket
+      - ''
+  interval_s:
+    type: integer
+    example: 300
+  window_from:
+    type: string
+    description: '`HH:MM` device local time; `""` always'
+  window_to:
+    type: string
+  rate_kbps:
+    type: integer
+  skip:
+    type: array
+    items:
+      type: string
+  max_delete_pct:
+    type: integer
+    example: 25
+  paused:
+    type: boolean
+  run_requested_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When a run was last asked for (`/run`); `null` never
+  continue_requested_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When a held run was last let go on (`/continue`); `null` never
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+  updated_at:
+    type: string
+    format: date-time
+  updated_by:
+    type: string
+  client_name:
+    type: string
+    example: web-01
+  location_name:
+    type: string
+    example: Archive
+  status:
+    $ref: ./StorageItemStatus.yaml

@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
 ---
 {{< toc >}}
 
@@ -10,6 +10,21 @@ Les principaux changements de Procy, du plus récent au plus ancien. Chacun renv
 de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionnalité nécessite un client plus récent, c’est indiqué.
 
 ## Décembre 2026 {#december-2026}
+
+### Copier des dossiers vers Google Cloud Storage, et utiliser un bucket comme lecteur (bêta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Les appareils peuvent désormais copier un dossier, ou un lecteur partagé de leur réseau, vers un bucket de votre propre Google Cloud Storage : dans un
+sens, ou dans les deux sens avec les suppressions, selon une planification, et dans une plage horaire quotidienne si vous le souhaitez. Une première copie volumineuse ne pose pas de problème :
+les fichiers inchangés ne sont jamais renvoyés, les envois interrompus reprennent là où ils se sont arrêtés, et une exécution qui supprimerait beaucoup de
+fichiers, ou tout parce qu’un dossier est soudain vide, s’arrête et demande d’abord. Les copies ne suppriment jamais que des fichiers qu’elles ont
+elles-mêmes copiés, et deux copies ou lecteurs qui écrivent ne peuvent pas partager un dossier d’un bucket. Un appareil peut aussi avoir un **lecteur
+cloud**, une lettre de lecteur ou un dossier dont le contenu est un bucket, avec un cache local comme gcsfuse, si bien que ses programmes enregistrent
+dans le cloud sans être modifiés. Le contenu des fichiers passe directement entre votre appareil et votre bucket Google Cloud Storage ; les serveurs Procy ne le
+reçoivent jamais. Configurez-les sous **Paramètres → Stockage cloud** et dans l’onglet **Stockage cloud** de l’appareil. La page Tunnels montre désormais les lecteurs connectés,
+les lecteurs cloud et les copies sur la carte, ainsi que dans une liste **Lecteurs**.
+Il faut le client Procy 0.44.0 sur l’appareil (et le serveur 0.44.0 si vous l’hébergez vous-même) ; `procy` 1.15.0 ajoute `procy
+storage`. Les anciens clients continuent de fonctionner et ne l’obtiennent pas. Voir [le stockage cloud](/docs/remote-access/cloud-storage/) et [le
+côté appareil](/docs/devices/cloud-storage/).
 
 ### Des connexions qui survivent à un redémarrage {#connections-that-survive-a-restart}
 

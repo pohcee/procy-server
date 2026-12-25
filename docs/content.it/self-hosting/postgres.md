@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: ac0dc4501adf43f6b2d27d8558311fd3cb00277e9a1edbef0df8f9fc6f61e62a
+source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
 ---
 {{< toc >}}
 
@@ -138,6 +138,20 @@ leggono tramite queste funzioni quali dispositivi richiedono approvazione, per r
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
 
+### Aggiornare alla 0.44 {#upgrading-to-044}
+
+La 0.44 aggiunge l’[archiviazione cloud](/docs/remote-access/cloud-storage/). `rportd migrate` aggiunge le sue tabelle
+(`storage_locations`, `storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) e due funzioni per il
+ruolo dei dispositivi, `device_storage_report(text, text, jsonb)` e `device_storage_request_push(text, text, text)`, che
+lo stesso comando concede con `--grant-device-to`. Finché non vengono concesse, i processi dei dispositivi si avviano,
+non conservano alcuno stato segnalato dai dispositivi e non chiedono impostazioni ai processi API: i dispositivi
+ricevono allora le loro solo quando un processo API le invia (a ogni modifica e ogni 30 minuti). Le chiavi degli
+account di servizio vengono trasformate in token solo nei processi API, che hanno la cassaforte.
+
+I nodi della 0.43 accanto alla 0.44 non fanno danni: non leggono nessuna delle nuove tabelle. I dispositivi connessi a
+un processo dei dispositivi della 0.43 fermano le loro copie e unità cloud (non viene eliminato nulla) finché non si
+riconnettono a uno della 0.44.
+
 ### Aggiornare alla 0.38 {#upgrading-to-038}
 
 La 0.38 può [registrare i desktop remoti](/docs/remote-access/session-recording/#remote-desktops). `rportd migrate`
@@ -163,6 +177,25 @@ soli terminali registrati; quando modifica un gruppo di questo tipo, il tipo res
 l’impostazione. Dove i gruppi di un dispositivo non consentono alcun terminale registrato (solo desktop registrati, o
 nulla nel complesso), la 0.38 termina le approvazioni di un terminale registrato e annulla le relative richieste,
 anche quelle fatte da un nodo della 0.37, entro un minuto.
+
+### Tornare dalla 0.44 alla 0.43 {#going-back-from-044-to-043}
+
+La 0.43 si avvia sul database della 0.44 non appena il ruolo dei dispositivi non può più eseguire le funzioni
+dell’archiviazione cloud della 0.44 (un processo dei dispositivi della 0.43 si rifiuta di partire con una funzione che
+non conosce):
+
+```sql
+-- Going back from 0.44 to 0.43: run as the owner of the schema
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Poi imposta la vecchia versione su un nodo dopo l’altro, come per un aggiornamento. I dispositivi della 0.44 che si
+connettono a un nodo della 0.43 fermano tutte le loro copie nell’archiviazione cloud e le unità cloud, anche quelle che
+usano l’accesso a Google del dispositivo stesso. Non viene eliminato nulla: i file già copiati restano dove sono e i
+dispositivi conservano gli indici delle copie e le cache delle unità, con i file non ancora caricati. Le tabelle
+dell’archiviazione restano per quando tornerai alla 0.44 (`rportd migrate --grant-device-to procy_device` concede di
+nuovo le funzioni); i dispositivi ripartono allora da dove si erano fermati.
 
 ### Tornare dalla 0.42 alla 0.41 {#going-back-from-042-to-041}
 

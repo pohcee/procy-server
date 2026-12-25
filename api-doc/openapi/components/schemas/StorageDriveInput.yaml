@@ -1,0 +1,61 @@
+type: object
+description: >-
+  A cloud drive (a folder of a storage location as a drive on a device) as it is created or replaced. A value left
+  out (or 0) is the default.
+required:
+  - location_id
+properties:
+  location_id:
+    type: string
+    description: A storage location of the organization
+  prefix:
+    type: string
+    description: >-
+      The folder in the location (inside the location's prefix); `""` (also when left out, of a PUT too) is the
+      location's top. In one location, a folder that overlaps another copy's or cloud drive's is refused (409
+      `prefix_overlap`) when one of the two writes to the bucket.
+    example: shared/
+  mount:
+    type: string
+    description: >-
+      A drive letter `A:`–`Z:` (stored in capitals) or an absolute, non-UNC folder; unique per device (409
+      `mount_taken`). Left out: on Windows devices the first letter from `Z:` down that no other cloud drive of the
+      device has (a PUT keeps the drive's letter); other devices must give it (400).
+    example: 'Z:'
+  read_only:
+    type: boolean
+    default: false
+  cache_max_mb:
+    type: integer
+    minimum: 64
+    maximum: 16777216
+    default: 10240
+    description: The most the local cache may use, in MiB (64 MiB – 16 TiB)
+  cache_min_free_mb:
+    type: integer
+    minimum: 0
+    maximum: 16777216
+    default: 1024
+    description: >-
+      Free space the cache leaves on the disk, in MiB; 0 is no minimum (only leaving it out gives the default)
+  cache_age_h:
+    type: integer
+    minimum: 1
+    maximum: 8760
+    default: 168
+  save_after_s:
+    type: integer
+    minimum: 1
+    maximum: 3600
+    default: 5
+    description: Seconds after a change that a file is uploaded
+  fresh_s:
+    type: integer
+    minimum: 1
+    maximum: 3600
+    default: 60
+    description: Seconds the listing of a folder is trusted before it is read again
+  all_users:
+    type: boolean
+    default: true
+    description: All users of the device, or only the Procy client's account

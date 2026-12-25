@@ -1,0 +1,15 @@
+type: object
+description: A copy or cloud drive that uses a storage location
+properties:
+  kind:
+    type: string
+    enum:
+      - copy
+      - drive
+  id:
+    type: string
+  client_id:
+    type: string
+  client_name:
+    type: string
+    example: web-01

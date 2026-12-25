@@ -1,0 +1,7 @@
+type: object
+description: A file that couldn't be copied
+properties:
+  path:
+    type: string
+  message:
+    type: string

@@ -2,7 +2,7 @@
 title: "Facturación y uso"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -37,6 +37,10 @@ dispositivo que solo está encendido parte del mes cuesta solo esa parte del mes
 
 La transferencia es lo que transportan tus túneles en ambos sentidos, más los archivos que subes a los dispositivos. Los comandos, los scripts,
 las programaciones, la monitorización y la propia interfaz web no cuentan.
+
+El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) tampoco cuenta, y no cuesta nada en Procy: sus archivos van
+directamente entre tus dispositivos y tu propio bucket de Google Cloud Storage, nunca a través de Procy. Google te factura el
+bucket, sus peticiones y su tráfico saliente.
 
 ## La prueba gratuita {#the-free-trial}
 

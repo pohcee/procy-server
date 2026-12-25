@@ -2,7 +2,7 @@
 title: "Gestionar túneles"
 weight: 10
 slug: managing-tunnels
-source_hash: 4c8bbeff8e03eaa72066b354810986954b5e598e03261a8c0da092570521a336
+source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
 ---
 {{< toc >}}
 
@@ -22,6 +22,8 @@ El dispositivo mantiene una conexión saliente con el servidor. Cuando pides un 
 {{< hint type=note >}}
 **Sin un puerto en el servidor:** [`procy forward`](/docs/remote-access/connecting-with-procy/) y los comandos `procy ssh`, `scp`, `rsync`, `sshfs` y `rdp` llegan al puerto de un dispositivo a través de tu inicio de sesión, por el puerto 443, y no abren ningún puerto en el servidor. Usa un túnel de puerto cuando un programa de otro equipo deba conectarse, o para UDP, y solo donde tu organización permita puertos públicos.
 {{< /hint >}}
+
+La página **Túneles** enumera ambos tipos. Su **Mapa** muestra tus dispositivos con sus túneles a un dispositivo. El mapa, y la opción **Unidades** de la lista, también muestran las [unidades conectadas](/docs/remote-access/drives/), y las [unidades en la nube y copias](/docs/remote-access/cloud-storage/#the-tunnels-page), de cada dispositivo.
 
 Para crear túneles, tu grupo de usuarios necesita el permiso de **túneles** (consulta los [permisos](/docs/hosted/permissions-model/)), y solo ves los dispositivos a los que tienes acceso.
 

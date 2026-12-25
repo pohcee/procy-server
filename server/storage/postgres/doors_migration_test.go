@@ -119,8 +119,11 @@ func TestDoorsMigrationsOnADatabaseOf032(t *testing.T) {
 	assert.True(t, may)
 	assert.Equal(t, []string{"device_access_gating(text,text,text[])", "device_access_policies(text)", "device_client_node(text,text)",
 		"device_door(text,text)", "device_door_members(text,text[])", "device_entry_doors(text,text)",
-		"device_member_entry_doors(text,text)"},
+		"device_member_entry_doors(text,text)", "device_storage_report(text,text,jsonb)", "device_storage_request_push(text,text,text)"},
 		unknownTo032(t, d.Device), "going back to 0.32 needs the documented REVOKEs")
+	// docs/content/self-hosting/postgres.md, "Going back from 0.44 to 0.43"
+	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+		device_storage_request_push(text, text, text) FROM `+pgtest.DeviceRole)
 	// docs/content/self-hosting/postgres.md, "Going back from 0.36 to 0.35", after going back from failover
 	exec(t, d.Owner, `REVOKE EXECUTE ON FUNCTION device_door_members(text, text[]), device_member_entry_doors(text, text)
 		FROM `+pgtest.DeviceRole)

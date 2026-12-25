@@ -130,6 +130,18 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.44
+
+0.44 adds [cloud storage](/docs/remote-access/cloud-storage/). `rportd migrate` adds its tables (`storage_locations`,
+`storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) and two functions for the device role,
+`device_storage_report(text, text, jsonb)` and `device_storage_request_push(text, text, text)`, which the same command
+grants with `--grant-device-to`. Until they are granted, device processes start, keep no status that devices report,
+and ask API processes for no settings: devices then get theirs only when an API process sends them (on a change, and
+every 30 minutes). Service account keys are made into tokens only in API processes, which have the vault.
+
+Nodes of 0.43 beside 0.44 are harmless: they read none of the new tables. Devices connected to a 0.43 device process
+stop their copies and cloud drives (nothing is deleted) until they reconnect to a 0.44 one.
+
 ### Upgrading to 0.38
 
 0.38 can [record remote desktops](/docs/remote-access/session-recording/#remote-desktops).
@@ -152,6 +164,24 @@ through for them, and reads a group of recorded desktops, or both, as one of rec
 such a group, the kind stays, unless it turns the setting off. Where a device's groups allow no recorded terminal
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
+
+### Going back from 0.44 to 0.43
+
+0.43 starts on the database of 0.44 once the device role no longer may run the cloud storage functions of 0.44 (a
+device process of 0.43 refuses to start with a function it doesn't know):
+
+```sql
+-- Going back from 0.44 to 0.43: run as the owner of the schema
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Then set the old version on one node after the other, as for an upgrade. Devices of 0.44 that connect to a node of 0.43
+stop all their copies to cloud storage and cloud drives, also those that use the device's own Google access. Nothing
+is deleted: files already copied stay where they are, and the devices keep the copies' indexes and the drives' caches,
+with files that weren't uploaded yet. The storage tables stay for when you're back on 0.44
+(`rportd migrate --grant-device-to procy_device` grants the functions again); devices then start again where they
+stopped.
 
 ### Going back from 0.42 to 0.41
 

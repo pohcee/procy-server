@@ -36,7 +36,7 @@ func secretCount(values, creds int) string {
 	if creds == 0 {
 		return fmt.Sprintf("%d values", values)
 	}
-	return fmt.Sprintf("%d values, credentials of clients and SSH keys of users", values+creds)
+	return fmt.Sprintf("%d values, credentials of clients, SSH keys of users and keys of storage locations", values+creds)
 }
 
 // prepareVault reads the source vault, and the credentials of clients and SSH keys of users (clients.db), whose secrets
@@ -48,6 +48,9 @@ func (im *importer) prepareVault(ctx context.Context) error {
 		return err
 	}
 	if err := im.readSSHKeys(); err != nil {
+		return err
+	}
+	if err := im.readStorageLocations(); err != nil {
 		return err
 	}
 	if err := im.readVault(); err != nil {
@@ -71,7 +74,11 @@ func (im *importer) prepareVault(ctx context.Context) error {
 	if len(secrets) > 0 && !setUp {
 		return fmt.Errorf("the source has %d credentials of clients with a secret, but its vault is not set up with a passphrase: the secrets can't be decrypted", len(secrets))
 	}
-	encrypted := len(secrets) + len(im.sshKeys)
+	locationSecrets := im.storageSecrets()
+	if len(locationSecrets) > 0 && !setUp {
+		return fmt.Errorf("the source has %d storage locations with a key, but its vault is not set up with a passphrase: the keys can't be decrypted", len(locationSecrets))
+	}
+	encrypted := len(secrets) + len(im.sshKeys) + len(locationSecrets)
 	im.hasSecrets = len(values)+encrypted > 0
 	if im.o.VaultKeys == nil || !im.hasSecrets {
 		return nil
@@ -99,6 +106,9 @@ func (im *importer) prepareVault(ctx context.Context) error {
 	if err := reencrypt("SSH key", im.sshKeys, sshKeySecretIndex, pass, key); err != nil {
 		return err
 	}
+	if err := reencrypt("storage location", locationSecrets, storageLocationSecretIndex, pass, key); err != nil {
+		return err
+	}
 	return reencrypt("client credential", secrets, credentialSecretIndex, pass, key)
 }
 
@@ -108,11 +118,11 @@ func reencrypt(what string, rows [][]any, i int, from, to []byte) error {
 	for _, vals := range rows {
 		plain, err := vault.DecryptValue(vals[i].(string), from)
 		if err != nil {
-			return fmt.Errorf("%s %d can't be decrypted with the passphrase: %w", what, vals[0], err)
+			return fmt.Errorf("%s %v can't be decrypted with the passphrase: %w", what, vals[0], err)
 		}
 		enc, err := vault.EncryptValue(plain, to)
 		if err != nil {
-			return fmt.Errorf("%s %d: %w", what, vals[0], err)
+			return fmt.Errorf("%s %v: %w", what, vals[0], err)
 		}
 		vals[i] = enc
 	}

@@ -2,7 +2,7 @@
 title: "Modelo de permissões e controle de acesso"
 weight: 40
 slug: "permissions-model"
-source_hash: 3ad314d4eb97ce4de4ec3b2682f3cc0c0f7fa8c6fb118637ca7903a006861d76
+source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
 ---
 {{< toc >}}
 
@@ -39,6 +39,19 @@ As [suas próprias chaves SSH](/docs/remote-access/terminal/#your-own-ssh-keys) 
 
 Um usuário recebe todas as permissões de todos os grupos de que participa. As permissões só se somam: um segundo grupo não pode tirar
 o que um primeiro concede.
+
+## Armazenamento em nuvem {#cloud-storage}
+
+O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) não tem permissão própria:
+
+| O quê | Quem |
+| --- | --- |
+| Ver as cópias e unidades na nuvem de um dispositivo, e o estado delas | todos que podem acessar o dispositivo |
+| Adicionar, alterar, executar, pausar, continuar e excluir cópias e unidades na nuvem | administradores |
+| Ver os locais de armazenamento | administradores |
+| Adicionar, alterar, verificar e excluir locais de armazenamento | administradores com a permissão `vault`, porque a chave fica no cofre |
+
+Toda alteração fica no log de auditoria.
 
 ## Acesso a dispositivos {#device-access}
 

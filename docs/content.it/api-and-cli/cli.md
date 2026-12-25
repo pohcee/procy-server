@@ -2,7 +2,7 @@
 title: "procy-cli: la riga di comando di Procy"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -282,6 +282,33 @@ procy mount office-pc:C:/ P:
 Un dispositivo con `accept_from_server = false` non accetta unità. `procy mount` stampa allora "NAME doesn't accept
 connections made by the Procy server (its [connections] accept_from_server setting).", e su Linux e macOS "Use procy
 sshfs DEVICE instead.", e si ferma con codice di uscita 2.
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+È una beta, dalla versione 1.15.0 di procy-cli. Richiede un server con l’archiviazione cloud (0.44.0 o successivo).
+{{< /hint >}}
+
+Mostra ed esegue l’[archiviazione cloud](/docs/remote-access/cloud-storage/) della tua organizzazione: copie di cartelle
+dei dispositivi in bucket Google Cloud Storage, e unità cloud. Si configurano sul sito; questi comandi le mostrano e
+avviano, mettono in pausa e riprendono le copie.
+
+```shell
+procy storage locations          # le posizioni di archiviazione (bucket) e come vi accedono i dispositivi
+procy storage list               # ogni copia e unità cloud, con il suo stato
+procy storage list file-server   # quelle di un dispositivo
+procy storage run COPY           # avvia una copia subito, non al suo prossimo controllo
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # lascia proseguire una copia trattenuta che eliminerebbe molti file
+```
+
+`COPY` è l’id mostrato da `procy storage list`. `--json` stampa la risposta del server. Eseguire, mettere in pausa,
+riprendere e far proseguire le copie spetta agli amministratori. Con un server senza archiviazione cloud, i comandi lo
+segnalano.
+
+`procy storage drive` e `procy storage capabilities` servono al client Procy su un dispositivo, che li usa per gestire
+le unità cloud. Non sono pensati per le persone.
 
 ### procy-tunnel {#procy-tunnel}
 

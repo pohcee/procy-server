@@ -1,0 +1,40 @@
+type: object
+description: >-
+  A storage location (a folder of a Google Cloud Storage bucket) as it is created or replaced. A PUT replaces all
+  settings; its key may be left out to keep the stored one.
+required:
+  - name
+  - bucket
+properties:
+  name:
+    type: string
+    minLength: 1
+    maxLength: 100
+    example: Archive
+  bucket:
+    type: string
+    description: The bucket's name, by Google's rules
+    example: example-archive
+  prefix:
+    type: string
+    description: >-
+      The folder in the bucket; `""` is its top. Slashes for backslashes, no `.` or `..` parts; stored as `""` or
+      ending in `/`.
+    example: procy/
+  access:
+    type: string
+    enum:
+      - key
+      - device
+    default: key
+    description: >-
+      `key`: the server makes short-lived tokens from the service account key, downscoped to the bucket and prefix,
+      and sends them to devices. `device`: each device uses its own Google credentials; the location has no key.
+      Switching a location to `device` drops its key.
+  key:
+    type: string
+    writeOnly: true
+    description: >-
+      The service account key (JSON) with an RSA private key and Google's `token_uri`. Required for a new `key`
+      location; left out (or `""`) of a PUT, the stored key is kept. Must be empty for `device`. Kept encrypted in
+      the vault (which must be unlocked) and never answered or written to the audit log.

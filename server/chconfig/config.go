@@ -394,6 +394,7 @@ type Config struct {
 	Connect       ConnectConfig        `mapstructure:"connect"`
 	PublicPorts   PublicPortsConfig    `mapstructure:"public_ports"`
 	Doors         DoorsConfig          `mapstructure:"doors"`
+	CloudStorage  CloudStorageConfig   `mapstructure:"cloud_storage"`
 	Recordings    RecordingsConfig     `mapstructure:"recordings"`
 }
 
@@ -466,6 +467,9 @@ func (c *Config) ParseAndValidate(mLog *logger.MemLogger) error {
 		return err
 	}
 	if err := c.validateDoors(mLog); err != nil {
+		return err
+	}
+	if err := c.CloudStorage.validate(); err != nil {
 		return err
 	}
 	if err := c.parseAndValidateRemoteDesktop(); err != nil {

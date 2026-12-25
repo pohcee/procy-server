@@ -61,6 +61,9 @@ type BeManaged struct {
 	Commands      bool `json:"commands"`
 	Scripts       bool `json:"scripts"`
 	FileReception bool `json:"file_reception"`
+	// Storage: the server may set up copies to cloud storage and cloud drives ([storage]). Omitted when false, so the
+	// report of a client without it is as before.
+	Storage bool `json:"storage,omitempty"`
 }
 
 // ReportClient is the client that made the report.
@@ -78,7 +81,8 @@ func NewReport(d Device, version string) Report {
 			AcceptFromServer: d.AcceptFromServer,
 			AcceptPeople:     d.AcceptPeople,
 		},
-		Manage: BeManaged{On: Managed(d), Commands: d.Commands, Scripts: d.Scripts, FileReception: d.FileReception},
+		Manage: BeManaged{On: Managed(d), Commands: d.Commands, Scripts: d.Scripts, FileReception: d.FileReception,
+			Storage: d.Storage},
 		Client: ReportClient{Version: version},
 	}
 	if len(d.TunnelAllowed) > 0 { // an empty list allows everything, as none
@@ -107,6 +111,7 @@ func (r Report) Device() Device {
 		Commands:         r.Manage.Commands,
 		Scripts:          r.Manage.Scripts,
 		FileReception:    r.Manage.FileReception,
+		Storage:          r.Manage.Storage,
 		AcceptFromServer: r.Accept.AcceptFromServer,
 		AcceptPeople:     r.Accept.AcceptPeople,
 	}

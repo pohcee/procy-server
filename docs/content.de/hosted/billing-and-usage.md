@@ -2,7 +2,7 @@
 title: "Abrechnung, Tarife und Nutzung"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -37,6 +37,10 @@ der täglichen Zahlen; ein Gerät, das nur einen Teil des Monats eingeschaltet i
 
 Datentransfer ist das, was Ihre Tunnel in beide Richtungen übertragen, plus die Dateien, die Sie auf Geräte hochladen.
 Befehle, Skripte, Zeitpläne, Monitoring und die Weboberfläche selbst zählen nicht dazu.
+
+Auch [Cloud-Speicher](/docs/remote-access/cloud-storage/) zählt nicht dazu und kostet in Procy nichts: Seine Dateien gehen
+direkt zwischen Ihren Geräten und Ihrem eigenen Google Cloud Storage-Bucket, nie über Procy. Google stellt Ihnen den
+Bucket, seine Anfragen und seinen ausgehenden Datenverkehr in Rechnung.
 
 ## Die kostenlose Testphase {#the-free-trial}
 

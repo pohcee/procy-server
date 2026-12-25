@@ -2,7 +2,7 @@
 title: "Berechtigungsmodell: Rollen und Rechte"
 weight: 40
 slug: "permissions-model"
-source_hash: 3ad314d4eb97ce4de4ec3b2682f3cc0c0f7fa8c6fb118637ca7903a006861d76
+source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
 ---
 {{< toc >}}
 
@@ -41,6 +41,19 @@ Berechtigung gibt Zugriff auf die Schlüssel anderer, auch nicht Administratoren
 
 Ein Benutzer erhält jede Berechtigung jeder Gruppe, der er angehört. Berechtigungen addieren sich nur: Eine zweite Gruppe
 kann nicht wegnehmen, was eine erste gewährt.
+
+## Cloud-Speicher {#cloud-storage}
+
+[Cloud-Speicher](/docs/remote-access/cloud-storage/) hat keine eigene Berechtigung:
+
+| Was | Wer |
+| --- | --- |
+| Die Kopien und Cloud-Laufwerke eines Geräts und ihren Zustand sehen | alle, die das Gerät erreichen können |
+| Kopien und Cloud-Laufwerke hinzufügen, ändern, ausführen, pausieren, weiterlaufen lassen und löschen | Administratoren |
+| Speicherorte sehen | Administratoren |
+| Speicherorte hinzufügen, ändern, prüfen und löschen | Administratoren mit der Berechtigung `vault`, weil der Schlüssel im Tresor liegt |
+
+Jede Änderung steht im Audit-Protokoll.
 
 ## Gerätezugriff {#device-access}
 

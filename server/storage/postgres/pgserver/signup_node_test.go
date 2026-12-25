@@ -412,6 +412,19 @@ func TestOrganizationExport(t *testing.T) {
 		created_by, updated_at, updated_by) VALUES ('a', 'd1', 'Warehouse to ERP', 'web01', '192.0.2.20:515', '["192.0.2.0/28"]', 'erp',
 		'127.0.0.1:515', now(), 'alice', now(), 'alice')`)
 	require.NoError(t, err)
+	// a storage location with its (encrypted) key, a copy and a cloud drive: the key never leaves
+	_, err = h.db.Owner.Exec(`INSERT INTO storage_locations (tenant_id, id, name, bucket, prefix, access, secret, key_email, created_at,
+		created_by, updated_at, updated_by) VALUES ('a', 'l1', 'Archive', 'example-archive', 'procy/', 'key', 'ENCRYPTEDKEYMARK',
+		'copier@example-project.iam.gserviceaccount.com', now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO storage_copies (tenant_id, id, client_id, location_id, source_kind, source_path, direction,
+		interval_s, skip, max_delete_pct, created_at, created_by, updated_at, updated_by) VALUES ('a', 'k1', 'web01', 'l1', 'folder',
+		'/srv/exports', 'upload', 300, '["*.tmp"]', 25, now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
+	_, err = h.db.Owner.Exec(`INSERT INTO storage_drives (tenant_id, id, client_id, location_id, mount, cache_max_mb, cache_min_free_mb,
+		cache_age_h, save_after_s, fresh_s, created_at, created_by, updated_at, updated_by) VALUES ('a', 'v1', 'erp', 'l1', 'Z:',
+		10240, 1024, 168, 5, 60, now(), 'alice', now(), 'alice')`)
+	require.NoError(t, err)
 	require.NoError(t, AddUser(context.Background(), h.db.App, "a", "carl", testPassword, []string{"Viewers"}))
 	carl := h.login(t, "carl")
 	code, _ := h.do(t, http.MethodGet, "/organization/export", carl, nil)
@@ -437,6 +450,16 @@ func TestOrganizationExport(t *testing.T) {
 	require.Len(t, doors, 1)
 	assert.Equal(t, "Warehouse to ERP", doors[0].(map[string]any)["name"])
 	assert.Equal(t, []any{"192.0.2.0/28"}, doors[0].(map[string]any)["sources"])
+	locations, _ := e["storage_locations"].([]any)
+	require.Len(t, locations, 1)
+	assert.Equal(t, "copier@example-project.iam.gserviceaccount.com", locations[0].(map[string]any)["key_email"])
+	assert.NotContains(t, out["_raw"], "ENCRYPTEDKEYMARK", "never the key of a location")
+	copies, _ := e["storage_copies"].([]any)
+	require.Len(t, copies, 1)
+	assert.Equal(t, []any{"*.tmp"}, copies[0].(map[string]any)["skip"])
+	drives, _ := e["storage_drives"].([]any)
+	require.Len(t, drives, 1)
+	assert.Equal(t, "Z:", drives[0].(map[string]any)["mount"])
 	assert.NotEmpty(t, e["library"], "the built-in entries")
 	raw := strings.ToLower(out["_raw"].(string))
 	assert.NotContains(t, raw, "password")

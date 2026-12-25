@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -49,6 +50,17 @@ func DecodeConfig(cfgPath string, pFlags *pflag.FlagSet, overrideConfigWithCLIAr
 		config.Doors.EnableByLines()
 	}
 	config.Doors.NormalizeKeys()
+
+	if !viperCfg.InConfig("storage.enabled") {
+		config.Storage.EnableByRemoteCommands(config.RemoteCommands.Enabled)
+	}
+	if f := viperCfg.ConfigFileUsed(); f != "" {
+		if abs, err := filepath.Abs(f); err == nil {
+			if _, err := os.Stat(abs); err == nil {
+				config.ConfigFile = abs
+			}
+		}
+	}
 
 	if config.InterpreterAliases == nil {
 		config.InterpreterAliases = map[string]string{}

@@ -1,0 +1,21 @@
+type: object
+description: >-
+  The answer (409) to a copy or cloud drive whose folder overlaps another copy or cloud drive of the same storage
+  location (on any device of the organization): the same folder, one inside it or one around it (`""` overlaps
+  everything), where at least one of the two writes to the bucket (a copy that uploads or syncs both ways, a cloud
+  drive that isn't read-only). `errors` has code `prefix_overlap`; `used_by` lists the copies and drives in the way.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: prefix_overlap
+        title: >-
+          another copy or cloud drive uses the same folder of the storage location, a folder inside it or one around
+          it
+        detail: choose another folder (prefix), or make both download-only copies or read-only cloud drives
+  used_by:
+    type: array
+    items:
+      $ref: ./StorageLocationUse.yaml

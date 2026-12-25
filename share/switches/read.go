@@ -79,6 +79,7 @@ type conf struct {
 	RemoteCommands enabled `toml:"remote-commands"`
 	RemoteScripts  enabled `toml:"remote-scripts"`
 	FileReception  enabled `toml:"file-reception"`
+	Storage        enabled `toml:"storage"`
 	Connections    struct {
 		AcceptFromServer *bool `toml:"accept_from_server"`
 		AcceptPeople     *bool `toml:"accept_people"`
@@ -122,6 +123,7 @@ func Read(path string) (Device, error) {
 		Commands:         orDefault(c.RemoteCommands.Enabled, true),
 		Scripts:          orDefault(c.RemoteScripts.Enabled, false),
 		FileReception:    orDefault(c.FileReception.Enabled, true),
+		Storage:          orDefault(c.Storage.Enabled, true),
 		AcceptFromServer: c.Connections.AcceptFromServer,
 		AcceptPeople:     c.Connections.AcceptPeople,
 	}

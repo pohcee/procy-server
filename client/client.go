@@ -31,6 +31,7 @@ import (
 
 	clientdoors "github.com/pohcee/procy-server/client/doors"
 	"github.com/pohcee/procy-server/client/monitoring"
+	clientstorage "github.com/pohcee/procy-server/client/storage"
 	"github.com/pohcee/procy-server/client/system"
 	"github.com/pohcee/procy-server/client/updates"
 	chshare "github.com/pohcee/procy-server/share"
@@ -41,6 +42,7 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 )
 
 // DialTimeout is for the connection to the server up to the websocket. An update of the client is undone when the new
@@ -77,10 +79,13 @@ type Client struct {
 	serverCapabilities *models.Capabilities
 	filesAPI           files.FileAPI
 	watchdog           *Watchdog
-	deviceKey          session.Key          // zero when it can't be used: then ConnectVersion is 0
-	doors              *clientdoors.Manager // nil without [doors] enabled
-	resume             resume               // resumable connections of people; outlives every connection to the server
-	healthStop         func()               // ends the doors' health file and waits until it is removed
+	deviceKey          session.Key               // zero when it can't be used: then ConnectVersion is 0
+	doors              *clientdoors.Manager      // nil without [doors] enabled
+	resume             resume                    // resumable connections of people; outlives every connection to the server
+	healthStop         func()                    // ends the doors' health file and waits until it is removed
+	storage            *clientstorage.Manager    // nil without [storage] enabled or without a secrets key
+	secretsKey         *clientstorage.SecretsKey // nil when storage is off
+	storageClose       sync.Once
 	// remotesIgnoredOnce logs once that [connections] accept_from_server = false ignores the own remotes
 	remotesIgnoredOnce sync.Once
 
@@ -181,6 +186,7 @@ func NewClient(config *ClientConfigHolder, filesAPI files.FileAPI) (*Client, err
 			return nil, err
 		}
 	}
+	client.setupStorage()
 	return client, nil
 }
 
@@ -193,6 +199,7 @@ func (c *Client) Run(ctx context.Context) (err error) {
 	err = c.Wait(ctx)
 	c.stopHealth()
 	c.closeResume()
+	c.closeStorage()
 
 	if err != nil {
 		return err
@@ -217,6 +224,11 @@ func (c *Client) Start(ctx context.Context) error {
 	if c.configHolder.Connection.KeepAlive > 0 {
 		c.Infof("Keepalive job (client to server ping) started with interval %s", c.configHolder.Connection.KeepAlive)
 		go c.keepAliveLoop(ctx)
+	}
+
+	if c.storage != nil {
+		// before the connection: a put_storage waits until procy was looked for
+		c.storage.Start()
 	}
 
 	//connection loop
@@ -409,6 +421,9 @@ func (c *Client) connectionLoop(ctx context.Context, withInitialSendRequestDelay
 
 		if c.doors != nil {
 			c.doors.Disconnected(sshClientConn.Connection)
+		}
+		if c.storage != nil {
+			c.storage.Disconnected(sshClientConn.Connection)
 		}
 
 		c.Infof("Disconnected\n")
@@ -781,6 +796,10 @@ func (c *Client) handlePutCapabilitiesRequest(ctx context.Context, sc *sshClient
 		// a door's channel and requests go only to a server that said it has doors
 		c.doors.Connected(conn, caps.DoorsVersion)
 	}
+	if c.storage != nil {
+		// cloud storage work starts with a server that has it, and status goes only to such a server
+		c.storage.Connected(conn, caps.StorageVersion)
+	}
 }
 
 func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClientConnection) {
@@ -828,6 +847,12 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			}
 			resp, err = c.putDoors(sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
+		case storage.PutStorageRequest:
+			// Checking folders may wait for a disk or share: not in this loop, which also answers pings. The number
+			// keeps the puts in the order they came.
+			seq := c.nextPutSeq()
+			go c.handlePutStorage(r, sshClientConn.Connection, seq)
+			continue
 		case session.DropRequest:
 			if c.resume.streams == nil {
 				c.Debugf("Unknown request: %q", r.Type)
@@ -931,6 +956,7 @@ func (c *Client) Close() error {
 	c.stopRunning()
 	c.stopHealth()
 	c.closeResume()
+	c.closeStorage()
 	c.watchdog.Close()
 	return c.CloseConnection()
 }
@@ -1100,6 +1126,7 @@ func (c *Client) connectionRequest(ctx context.Context) (*chshare.ConnectionRequ
 	connReq.Refuses = c.refuses()
 	connReq.DoorsVersion = clientdoors.Reported(c.configHolder.Doors, connReq.ConnectVersion)
 	connReq.ResumeVersion = c.resumeVersion(connReq.ConnectVersion)
+	connReq.StorageVersion, connReq.SecretsKey = c.storageVersion()
 
 	var err error
 	if connReq.ID == "" && c.configHolder.Client.UseSystemID {

@@ -2,7 +2,7 @@
 title: "Mappare un’unità di rete"
 weight: 8
 slug: drives
-source_hash: cc617b404cbaae410bc5adeb67c7a11bd1d546cd4e1cc25fe2ec8b0512c6dd85
+source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 ---
 {{< toc >}}
 
@@ -17,6 +17,9 @@ Usa una cartella di un dispositivo, o un’unità condivisa della sua rete, come
 | un disco o una cartella di un dispositivo Windows | la condivisione file di Windows sul dispositivo stesso |
 | una cartella di un dispositivo Linux | il server SSH del dispositivo |
 | un’unità condivisa (Windows, Samba, un NAS) | tramite un dispositivo sulla stessa rete, anche Linux |
+
+Per copiare una cartella di un dispositivo in un bucket Google Cloud Storage, o per fare di un bucket un’unità sul
+dispositivo stesso, vedi l’[archiviazione cloud](/docs/remote-access/cloud-storage/).
 
 ## Mappare un’unità {#map-a-drive}
 
@@ -73,7 +76,7 @@ L’apertura di un file bloccato da un altro programma può non riuscire, e i bl
 
 ## Chi ha mappato cosa {#who-has-mapped-what}
 
-**Mappate ora** nella scheda Unità elenca le unità di un dispositivo: chi le ha mappate, su quale computer e cosa non è ancora stato salvato. Lì puoi disconnettere le tue unità, e gli amministratori quelle di tutti. Le mostra anche la mappa delle connessioni nella pagina Tunnel.
+**Mappate ora** nella scheda Unità elenca le unità di un dispositivo: chi le ha mappate, su quale computer e cosa non è ancora stato salvato. Lì puoi disconnettere le tue unità, e gli amministratori quelle di tutti. Le mostra anche la pagina Tunnel: sulla mappa, su ogni dispositivo e nell’elenco quando scegli **Unità**, insieme alle [unità cloud e alle copie](/docs/remote-access/cloud-storage/#the-tunnels-page) dei dispositivi.
 
 Il registro di audit riporta chi ha aperto e chiuso un’unità, e il nome e la dimensione di ogni file modificato tramite essa. Indica anche quando un file è stato danneggiato perché il salvataggio si è interrotto. Non riporta mai il contenuto di un file, né quali file sono stati letti.
 

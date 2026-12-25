@@ -2,7 +2,7 @@
 title: "Connecter un lecteur réseau à distance"
 weight: 8
 slug: drives
-source_hash: cc617b404cbaae410bc5adeb67c7a11bd1d546cd4e1cc25fe2ec8b0512c6dd85
+source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 ---
 {{< toc >}}
 
@@ -17,6 +17,8 @@ Utilisez un dossier d’un appareil, ou un lecteur partagé de son réseau, comm
 | un disque ou un dossier d’un appareil Windows | le partage de fichiers Windows sur l’appareil lui-même |
 | un dossier d’un appareil Linux | le serveur SSH de l’appareil |
 | un lecteur partagé (Windows, Samba, un NAS) | par un appareil du même réseau, y compris un appareil Linux |
+
+Pour copier un dossier d’un appareil vers un bucket Google Cloud Storage, ou faire d’un bucket un lecteur sur l’appareil lui-même, voir le [stockage cloud](/docs/remote-access/cloud-storage/).
 
 ## Connecter un lecteur {#map-a-drive}
 
@@ -73,7 +75,7 @@ L’ouverture d’un fichier verrouillé par un autre programme peut échouer, e
 
 ## Qui a connecté quoi {#who-has-mapped-what}
 
-**Connectés actuellement**, dans l’onglet Lecteurs, liste les lecteurs d’un appareil : qui les a connectés, sur quel ordinateur, et ce qui n’est pas encore enregistré. Vous pouvez y déconnecter vos propres lecteurs, et les administrateurs ceux de tout le monde. La carte des connexions de la page Tunnels les affiche également.
+**Connectés actuellement**, dans l’onglet Lecteurs, liste les lecteurs d’un appareil : qui les a connectés, sur quel ordinateur, et ce qui n’est pas encore enregistré. Vous pouvez y déconnecter vos propres lecteurs, et les administrateurs ceux de tout le monde. La page Tunnels les affiche également : sur la carte, sur chaque appareil, et dans la liste lorsque vous choisissez **Lecteurs**, avec les [lecteurs cloud et les copies](/docs/remote-access/cloud-storage/#the-tunnels-page) des appareils.
 
 Le journal d’audit indique qui a ouvert et fermé un lecteur, ainsi que le nom et la taille de chaque fichier modifié par son intermédiaire. Il indique aussi quand un fichier a été endommagé parce que son enregistrement a été interrompu. Il ne contient jamais le contenu d’un fichier, ni quels fichiers ont été lus.
 

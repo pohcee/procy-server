@@ -2,7 +2,7 @@
 title: "Postgresとクラスター（プレビュー）：複数ノードでのセルフホスト"
 weight: 60
 slug: postgres
-source_hash: ac0dc4501adf43f6b2d27d8558311fd3cb00277e9a1edbef0df8f9fc6f61e62a
+source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
 ---
 {{< toc >}}
 
@@ -100,6 +100,12 @@ rportd -c /etc/rport/rportd.conf
 
 [アクセス申請](/docs/remote-access/access-requests/)には、すべてのノードが新しいリリースであることと、`device_access_policies(text)` と `device_access_gating(text, text, text[])` に対するデバイスロールの権限が必要です。権限は同じ `rportd migrate` コマンドで付与されます。デバイスプロセスはこれらを通じて、どのデバイスに承認が必要かを読み取って公開ポートを拒否し、各デバイスが接続時に、承認が必要などのクライアントグループに一致するかを記録します。それまでは、サーバーはアクセス申請を有効にすることを拒否します。
 
+### 0.44へのアップグレード {#upgrading-to-044}
+
+0.44では[クラウドストレージ](/docs/remote-access/cloud-storage/)が追加されます。`rportd migrate` は、そのテーブル（`storage_locations`、`storage_copies`、`storage_drives`、`storage_status`、`storage_pushes`）と、デバイスロール用の2つの関数 `device_storage_report(text, text, jsonb)` と `device_storage_request_push(text, text, text)` を追加します。関数は、同じコマンドが `--grant-device-to` で付与します。付与されるまでは、デバイスプロセスは起動しますが、デバイスが報告する状態を保持せず、APIプロセスに設定を求めることもありません。その場合、デバイスが設定を受け取るのは、APIプロセスが送ったとき（変更時と30分ごと）だけです。サービスアカウントキーからトークンを作るのは、保管庫を持つAPIプロセスだけです。
+
+0.44と並んで動く0.43のノードは害を与えません。新しいテーブルを一切読まないためです。0.43のデバイスプロセスに接続したデバイスは、0.44のデバイスプロセスに再接続するまで、コピーとクラウドドライブを停止します（何も削除されません）。
+
 ### 0.38へのアップグレード {#upgrading-to-038}
 
 0.38では[リモートデスクトップを録画](/docs/remote-access/session-recording/#remote-desktops)できます。`rportd migrate` は、テーブル `desktop_recording_parts` と `desktop_stores`（各ノードから見えるストア）と、録画のテーブルの列を追加します。新しい関数も、デバイスロールの新しい権限もありません。録画の画像はデータベースの外、`[recordings] desktop_store` で設定する[ストア](/docs/remote-access/session-recording/#where-desktop-recordings-are-kept)に保存され、すべてのノードがこれを共有する必要があります。管理者がデスクトップの録画を有効にする前に、すべてのノードを更新してください。以前のリリースのノードが動いている間、またはノードが別のストアを見ている間は、サーバーは録画を有効にすることを拒否します。
@@ -107,6 +113,18 @@ rportd -c /etc/rport/rportd.conf
 0.38と並んで動く0.37のノードは、デスクトップの録画に害を与えません。それらを出力のない録画として一覧表示し、何も再生せず、ターミナルの上限にも数えず、保持期間に従ってその行を削除します（残ったファイルは0.38が1日後に削除します）。ただし、デスクトップを録画しなければならない場合でも、録画せずにデスクトップを開いてしまいます。そのため、すべてのノードがそろうまで設定は有効にできません。
 
 0.38では、[録画されるリモートデスクトップ](/docs/remote-access/access-requests/#recorded-remote-desktop-only)の承認、または両方（録画されるセッション）の承認も追加されます。クライアントグループのポリシーの列 `recorded_kind` と、`recorded_terminal_only` がオフにされたときにそれを消去するトリガーです。これらを選べるのは、すべてのノードが0.38を実行するようになってからです。0.37のノードは、それらについて何も通さず、録画されるデスクトップまたは両方のグループを、録画されるターミナルのみのグループとして読み取ります。そのようなグループを変更する場合、設定をオフにしない限り、種類はそのまま残ります。デバイスのグループで録画されるターミナルが許可されていない場合（録画されるデスクトップのみ、または合わせて何もない場合）、0.38は、0.37のノードが作成したものも含め、録画されるターミナルの承認を1分以内に終了し、その申請を取り消します。
+
+### 0.44から0.43に戻す {#going-back-from-044-to-043}
+
+デバイスロールが0.44のクラウドストレージの関数を実行できなくなれば、0.43は0.44のデータベースで起動します（0.43のデバイスプロセスは、知らない関数があると起動を拒否します）。
+
+```sql
+-- Going back from 0.44 to 0.43: run as the owner of the schema
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+その後、アップグレードと同じように、ノードを1つずつ古いバージョンにします。0.43のノードに接続した0.44のデバイスは、デバイス自身のGoogleアクセスを使うものも含め、クラウドストレージへのすべてのコピーとクラウドドライブを停止します。何も削除されません。すでにコピーされたファイルはそのまま残り、デバイスはコピーのインデックスと、まだアップロードされていないファイルを含むドライブのキャッシュを保持します。ストレージのテーブルは、0.44に戻るときのために残ります（`rportd migrate --grant-device-to procy_device` で関数が再び付与されます）。その後、デバイスは停止したところから再開します。
 
 ### 0.42から0.41に戻す {#going-back-from-042-to-041}
 

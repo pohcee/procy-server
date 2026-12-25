@@ -296,7 +296,7 @@ func TestConnectAnotherProvider(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, out["_raw"])
 	assert.Equal(t, "microsoft", dataOf(out)["provider"])
 	assert.Equal(t, "ann.work@contoso.example", dataOf(out)["email"])
-	assert.Contains(t, mail.last(t, oidcTestUser, "was connected").body, "Microsoft")
+	assert.Contains(t, mail.last(t, oidcTestUser, "A Microsoft account was connected").body, "Microsoft")
 	assert.ElementsMatch(t, []string{"google", "microsoft"}, f.linked(t, gs))
 	ms := f.session(t, "microsoft")
 	assert.Equal(t, oidcTestUser, f.me(t, ms)["username"])

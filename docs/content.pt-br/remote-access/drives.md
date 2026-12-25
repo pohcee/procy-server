@@ -2,7 +2,7 @@
 title: "Mapear uma unidade de rede"
 weight: 8
 slug: drives
-source_hash: cc617b404cbaae410bc5adeb67c7a11bd1d546cd4e1cc25fe2ec8b0512c6dd85
+source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 ---
 {{< toc >}}
 
@@ -17,6 +17,9 @@ Use uma pasta de um dispositivo, ou uma unidade compartilhada na rede dele, como
 | um disco ou uma pasta de um dispositivo Windows | pelo compartilhamento de arquivos do Windows no próprio dispositivo |
 | uma pasta de um dispositivo Linux | pelo servidor SSH do dispositivo |
 | uma unidade compartilhada (Windows, Samba, um NAS) | por meio de um dispositivo na mesma rede, inclusive um Linux |
+
+Para copiar uma pasta de um dispositivo para um bucket do Google Cloud Storage, ou para transformar um bucket em uma
+unidade no próprio dispositivo, veja [armazenamento em nuvem](/docs/remote-access/cloud-storage/).
 
 ## Mapear uma unidade {#map-a-drive}
 
@@ -73,7 +76,9 @@ Abrir um arquivo que outro programa bloqueou pode falhar, e os bloqueios que voc
 
 ## Quem mapeou o quê {#who-has-mapped-what}
 
-**Mapeadas agora**, na aba Unidades, lista as unidades de um dispositivo: quem as mapeou, em qual computador e o que ainda não foi salvo. Ali você pode desconectar as suas próprias unidades, e os administradores, as de todos. O mapa de conexões na página Túneis também as mostra.
+**Mapeadas agora**, na aba Unidades, lista as unidades de um dispositivo: quem as mapeou, em qual computador e o que ainda não foi salvo. Ali você pode desconectar as suas próprias unidades, e os administradores, as de todos. A página Túneis também as mostra: no
+mapa, em cada dispositivo, e na lista quando você escolhe **Unidades**, com as [unidades na nuvem e cópias](/docs/remote-access/cloud-storage/#the-tunnels-page)
+dos dispositivos.
 
 O log de auditoria registra quem abriu e fechou uma unidade, e o nome e o tamanho de cada arquivo alterado por meio dela. Ele também informa quando um arquivo foi danificado porque o salvamento foi interrompido. Ele nunca registra o conteúdo de um arquivo, nem quais arquivos foram lidos.
 

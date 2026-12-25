@@ -18,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/ws"
 )
@@ -482,4 +483,22 @@ func (d *Dispatcher) UpdateAttributes(ctx context.Context, clientID string, attr
 		}
 		return d.client.call(ctx, loc, targetOf(ctx, clientID), opUpdateAttributes, attributes, nil)
 	})
+}
+
+// PutStorage is careful: a put_storage sent twice is harmless, but it is sent again only when it certainly wasn't
+// (the API side sends a new one at the next change, request or interval anyway).
+func (d *Dispatcher) PutStorage(ctx context.Context, clientID string, req dispatch.StoragePut) (*storage.PutReply, error) {
+	var reply *storage.PutReply
+	err := d.onClient(ctx, clientID, careful, func(loc *Location, local dispatch.Dispatcher) (err error) {
+		if local != nil {
+			reply, err = local.PutStorage(ctx, clientID, req)
+			return err
+		}
+		reply = &storage.PutReply{}
+		return d.client.call(ctx, loc, targetOf(ctx, clientID), opPutStorage, req, reply)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return reply, nil
 }

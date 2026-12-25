@@ -2,11 +2,11 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 53b0a1681366b3ea1fbebcdafc9800dcaa6c483b8cf106c96b6841eff9885bdc
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
-Paramètres d’un serveur auto-hébergé : combien de clients se reconnectent en même temps après un redémarrage (`max_concurrent_ssh_handshakes`), ce que ses organisations peuvent autoriser en matière de [ports publics](#public-ports), et les [tunnels entre appareils](#tunnels-between-devices).
+Paramètres d’un serveur auto-hébergé : combien de clients se reconnectent en même temps après un redémarrage (`max_concurrent_ssh_handshakes`), ce que ses organisations peuvent autoriser en matière de [ports publics](#public-ports), les [tunnels entre appareils](#tunnels-between-devices) et le [stockage cloud](#cloud-storage).
 
 ## Reconnexion des clients {#reconnecting-clients}
 
@@ -105,3 +105,33 @@ Les autres paramètres sont leurs limites. Voici les valeurs par défaut :
 * Lorsqu’ils sont désactivés, le serveur refuse leurs connexions et l’API `/doors` répond `404`. Les tunnels que vous avez créés sont conservés.
 
 Dans un cluster, utilisez les mêmes paramètres sur chaque nœud.
+
+## Stockage cloud {#cloud-storage}
+
+Le [stockage cloud](/docs/remote-access/cloud-storage/) (bêta, à partir de la version 0.44.0) est activé par défaut. Le contenu des fichiers passe directement entre les appareils et Google ; le serveur conserve les réglages, envoie à chaque appareil des jetons de courte durée et affiche ce que les appareils signalent. `rportd.conf` appelle la section `[cloud_storage]`, car `[storage]` est l’endroit où le serveur conserve ses propres données. Pour le désactiver, définissez ceci et redémarrez `rportd` :
+
+```toml
+[cloud_storage]
+  enabled = false
+```
+
+Les autres paramètres, avec leurs valeurs par défaut :
+
+```toml
+[cloud_storage]
+  ## La durée maximale pendant laquelle un appareil peut utiliser un jeton avant de devoir en demander un nouveau : de 10 minutes à 1 heure
+  #token_lifetime = '1h'
+  ## À quelle fréquence chaque appareil ayant des copies ou des lecteurs cloud reçoit de nouveau ses réglages, avec de nouveaux jetons.
+  ## Doit être plus court que token_lifetime.
+  #push_interval = '30m'
+  ## Combien de temps le dernier état d’une copie ou d’un lecteur cloud dont on n’a plus de nouvelles est conservé
+  #status_retention = '720h'
+```
+
+* **Désactivé**, l’API `/storage` et `/clients/{id}/storage` répond `404`, les appareils ne reçoivent rien et le site web masque le stockage cloud. Les emplacements, copies et lecteurs sont conservés. Les appareils en 0.44 arrêtent toutes leurs copies et tous leurs lecteurs cloud lorsqu’ils se connectent au serveur redémarré, y compris ceux qui utilisent l’accès Google propre de l’appareil. Rien n’est supprimé : les appareils conservent les index des copies et les caches des lecteurs, et reprennent lorsqu’il est réactivé.
+* **Accès sortant.** Pour les emplacements de stockage avec une clé de compte de service, le serveur se connecte à `oauth2.googleapis.com` et restreint chaque jeton auprès de `sts.googleapis.com`. **Vérifier l’accès** atteint aussi `storage.googleapis.com`. Le tout sur TCP 443 ; le serveur utilise la variable d’environnement `HTTPS_PROXY` si elle est définie. Les emplacements avec l’accès propre de l’appareil n’ont besoin de rien de tout cela.
+* **Le coffre-fort.** Les clés sont conservées dans le [coffre-fort](/docs/automation/vault/) de l’organisation. Il doit être déverrouillé pour ajouter ou remplacer une clé, et pour créer des jetons.
+* **Postgres.** `rportd migrate` ajoute les tables du stockage cloud (migration 2600) et accorde au rôle des appareils les deux fonctions par lesquelles les processus d’appareils enregistrent ce que signalent les appareils. Tant qu’elles ne sont pas accordées, les processus d’appareils ne conservent aucun état, et les appareils ne reçoivent leurs réglages que des processus d’API. Des nœuds en 0.43 à côté de nœuds en 0.44 n’ont besoin de rien, et la 0.43 fonctionne sur la base de données de la 0.44 (les appareils qui se connectent à la 0.43 arrêtent leurs copies et leurs lecteurs cloud, comme lorsque le stockage cloud est désactivé). Voir [Postgres](/docs/self-hosting/postgres/#upgrades).
+* **Un cluster.** Utilisez les mêmes paramètres `[cloud_storage]` sur chaque nœud. Seuls les processus d’API, qui ont le coffre-fort, créent des jetons ; les processus d’appareils les transmettent scellés et ne peuvent pas les lire.
+
+Les appareils ont besoin de la version 0.44.0 ou ultérieure du client. Les clients plus anciens ne reçoivent rien de nouveau et ne voient aucune différence.

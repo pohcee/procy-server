@@ -37,7 +37,7 @@ func printedSwitches(t *testing.T, conf string, args ...string) switches.Report 
 func TestSwitchesDefaults(t *testing.T) {
 	for name, content := range map[string]string{
 		"empty":         "",
-		"empty section": "[client]\n[remote-commands]\n[remote-scripts]\n[file-reception]\n[connections]\n",
+		"empty section": "[client]\n[remote-commands]\n[remote-scripts]\n[file-reception]\n[connections]\n[storage]\n",
 	} {
 		conf := writeConf(t, content)
 		d, err := switches.Read(conf)
@@ -52,6 +52,7 @@ func TestSwitchesDefaults(t *testing.T) {
 			assert.Equal(t, c.RemoteCommands.Enabled, d.Commands, "%s: remote-commands.enabled", name)
 			assert.Equal(t, c.RemoteScripts.Enabled, d.Scripts, "%s: remote-scripts.enabled", name)
 			assert.Equal(t, c.FileReceptionConfig.Enabled, d.FileReception, "%s: file-reception.enabled", name)
+			assert.Equal(t, c.Storage.Enabled, d.Storage, "%s: storage.enabled", name)
 			assert.Equal(t, c.Client.DataDir, d.DataDir, "%s: client.data_dir", name)
 			assert.Equal(t, c.Client.TunnelAllowed, d.TunnelAllowed, "%s: client.tunnel_allowed", name)
 			assert.Equal(t, c.Connections.AcceptFromServer, d.AcceptFromServer, "%s: connections.accept_from_server", name)

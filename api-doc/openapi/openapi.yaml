@@ -55,6 +55,13 @@ tags:
       device). The API, rport.conf and rportd.conf call such a tunnel a door. They are on unless rportd.conf has
       `[doors] enabled = false`. Procy servers relay this traffic encrypted and don't see its contents. The hop from the LAN
       machine to the entry device, and from the exit device to the target, are not encrypted by Procy.
+  - name: Cloud Storage
+    description: >-
+      Storage locations (folders of the customer's Google Cloud Storage buckets), copies of device folders and shared
+      drives to them, and cloud drives (a location as a drive on a device). File contents go directly between the
+      devices and the bucket; Procy servers never receive them. On unless rportd.conf has
+      `[cloud_storage] enabled = false`; then every route answers 404 (`GET /status` reports `"storage": true` when
+      on).
   - name: Access Requests
     description: >-
       Client groups whose devices people who aren't administrators use only while an approver has approved their
@@ -498,6 +505,32 @@ paths:
     $ref: paths/doors.yaml
   /doors/{door_id}:
     $ref: paths/doors_{door_id}.yaml
+  /storage:
+    $ref: paths/storage.yaml
+  /storage/locations:
+    $ref: paths/storage_locations.yaml
+  /storage/locations/{location_id}:
+    $ref: paths/storage_locations_{location_id}.yaml
+  /storage/locations/{location_id}/check:
+    $ref: paths/storage_locations_{location_id}_check.yaml
+  /clients/{client_id}/storage:
+    $ref: paths/clients_{client_id}_storage.yaml
+  /clients/{client_id}/storage/copies:
+    $ref: paths/clients_{client_id}_storage_copies.yaml
+  /clients/{client_id}/storage/copies/{copy_id}:
+    $ref: paths/clients_{client_id}_storage_copies_{copy_id}.yaml
+  /clients/{client_id}/storage/copies/{copy_id}/run:
+    $ref: paths/clients_{client_id}_storage_copies_{copy_id}_run.yaml
+  /clients/{client_id}/storage/copies/{copy_id}/pause:
+    $ref: paths/clients_{client_id}_storage_copies_{copy_id}_pause.yaml
+  /clients/{client_id}/storage/copies/{copy_id}/resume:
+    $ref: paths/clients_{client_id}_storage_copies_{copy_id}_resume.yaml
+  /clients/{client_id}/storage/copies/{copy_id}/continue:
+    $ref: paths/clients_{client_id}_storage_copies_{copy_id}_continue.yaml
+  /clients/{client_id}/storage/drives:
+    $ref: paths/clients_{client_id}_storage_drives.yaml
+  /clients/{client_id}/storage/drives/{drive_id}:
+    $ref: paths/clients_{client_id}_storage_drives_{drive_id}.yaml
   /clients/{client_id}/ssh-username:
     $ref: paths/clients_{client_id}_ssh-username.yaml
   /credentials/convert-legacy:

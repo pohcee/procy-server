@@ -1,0 +1,17 @@
+type: object
+description: >-
+  The answer (409) to the deletion of a storage location that copies or cloud drives still use. `errors` has code
+  `location_in_use`.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: location_in_use
+        title: the storage location is in use
+        detail: delete or move the copies and cloud drives that use it first
+  used_by:
+    type: array
+    items:
+      $ref: ./StorageLocationUse.yaml

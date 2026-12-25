@@ -2,11 +2,11 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 53b0a1681366b3ea1fbebcdafc9800dcaa6c483b8cf106c96b6841eff9885bdc
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
-Impostazioni di un server in self-hosting: quanti client si riconnettono contemporaneamente dopo un riavvio (`max_concurrent_ssh_handshakes`), quanto le sue organizzazioni possono consentire in fatto di [porte pubbliche](#public-ports) e i [tunnel tra dispositivi](#tunnels-between-devices).
+Impostazioni di un server in self-hosting: quanti client si riconnettono contemporaneamente dopo un riavvio (`max_concurrent_ssh_handshakes`), quanto le sue organizzazioni possono consentire in fatto di [porte pubbliche](#public-ports), i [tunnel tra dispositivi](#tunnels-between-devices) e l’[archiviazione cloud](#cloud-storage).
 
 ## Riconnessione dei client {#reconnecting-clients}
 
@@ -105,3 +105,52 @@ Le altre impostazioni sono i loro limiti. Questi sono i valori predefiniti:
 * Quando sono disattivati, il server rifiuta le loro connessioni e l’API `/doors` risponde `404`. I tunnel che hai creato vengono conservati.
 
 In un cluster, usa le stesse impostazioni su ogni nodo.
+
+## Archiviazione cloud {#cloud-storage}
+
+L’[archiviazione cloud](/docs/remote-access/cloud-storage/) (beta, dalla versione 0.44.0) è attiva per impostazione
+predefinita. Il contenuto dei file passa direttamente tra i dispositivi e Google; il server conserva le impostazioni,
+invia a ogni dispositivo token di breve durata e mostra ciò che i dispositivi segnalano. `rportd.conf` chiama la sezione
+`[cloud_storage]`, perché `[storage]` è il luogo in cui il server conserva i propri dati. Per disattivarla, imposta
+quanto segue e riavvia `rportd`:
+
+```toml
+[cloud_storage]
+  enabled = false
+```
+
+Le altre impostazioni, con i loro valori predefiniti:
+
+```toml
+[cloud_storage]
+  ## Il tempo massimo per cui un dispositivo può usare un token prima di doverne chiedere uno nuovo: da 10 minuti a 1 ora
+  #token_lifetime = '1h'
+  ## Ogni quanto a ogni dispositivo con copie o unità cloud vengono inviate di nuovo le sue impostazioni, con token nuovi.
+  ## Deve essere più breve di token_lifetime.
+  #push_interval = '30m'
+  ## Per quanto tempo viene conservato l’ultimo stato di una copia o unità cloud di cui non si è più saputo nulla
+  #status_retention = '720h'
+```
+
+* **Disattivata**, l’API `/storage` e `/clients/{id}/storage` risponde `404`, i dispositivi non ricevono nulla e il sito
+  nasconde l’archiviazione cloud. Posizioni, copie e unità vengono conservate. I dispositivi della 0.44 fermano tutte le
+  loro copie e unità cloud quando si connettono al server riavviato, anche quelle che usano l’accesso a Google del
+  dispositivo stesso. Non viene eliminato nulla: i dispositivi conservano gli indici delle copie e le cache delle unità,
+  e ripartono quando la si riattiva.
+* **Accesso in uscita.** Per le posizioni di archiviazione con una chiave di un account di servizio, il server accede a
+  `oauth2.googleapis.com` e limita ogni token presso `sts.googleapis.com`. **Verifica accesso** raggiunge anche
+  `storage.googleapis.com`. Tutto su TCP 443; il server usa la variabile d’ambiente `HTTPS_PROXY`, se è impostata. Le
+  posizioni con l’accesso del dispositivo stesso non ne hanno bisogno.
+* **La cassaforte.** Le chiavi sono conservate nella [cassaforte](/docs/automation/vault/) dell’organizzazione. Deve
+  essere sbloccata per aggiungere o sostituire una chiave e per creare token.
+* **Postgres.** `rportd migrate` aggiunge le tabelle dell’archiviazione cloud (migrazione 2600) e concede al ruolo dei
+  dispositivi le due funzioni attraverso cui i processi dei dispositivi registrano ciò che i dispositivi segnalano. Finché
+  non vengono concesse, i processi dei dispositivi non conservano alcuno stato e i dispositivi ricevono le loro
+  impostazioni solo dai processi API. I nodi della 0.43 accanto alla 0.44 non richiedono nulla, e la 0.43 funziona sul
+  database della 0.44 (i dispositivi che si connettono alla 0.43 fermano le loro copie e unità cloud, come quando
+  l’archiviazione cloud è disattivata). Vedi [Postgres](/docs/self-hosting/postgres/#upgrades).
+* **Un cluster.** Usa le stesse impostazioni `[cloud_storage]` su ogni nodo. Solo i processi API, che hanno la
+  cassaforte, creano i token; i processi dei dispositivi li inoltrano sigillati e non possono leggerli.
+
+I dispositivi richiedono la versione 0.44.0 o successiva del client. I client meno recenti non ricevono nulla di nuovo e
+non notano alcuna differenza.

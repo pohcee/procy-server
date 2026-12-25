@@ -13,6 +13,7 @@ import (
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/storedtunnels"
 	"github.com/pohcee/procy-server/server/clientsauth"
+	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
@@ -109,6 +110,10 @@ type Repositories struct {
 	// Doors stores the tunnels between devices (clients.db or Postgres, [doors] enabled only), under the same rule as Credentials: a door
 	// goes away with either of its devices.
 	Doors doors.Store
+	// CloudStorage stores the cloud storage locations, copies, cloud drives and what devices report of them
+	// (clients.db or Postgres, [cloud_storage] enabled only), under the same rule as Credentials: copies, drives and
+	// reports go away with their device.
+	CloudStorage cloudstorage.Store
 	// Recordings keeps the recordings of terminal sessions and each organization's setting (recordings.db, or Postgres).
 	// A recordings.db that can't be opened is a recordings.UnavailableStore: the server runs without recordings.
 	Recordings recordings.Store

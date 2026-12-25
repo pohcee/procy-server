@@ -42,6 +42,9 @@ const (
 	opSetTunnelACL         = "set_tunnel_acl"
 	opRefreshUpdatesStatus = "refresh_updates_status"
 	opUpdateAttributes     = "update_attributes"
+	// opPutStorage carries a dispatch.StoragePut; its result is the device's storage.PutReply. A device process before
+	// it answers "unknown peer call".
+	opPutStorage = "put_storage"
 )
 
 // target names the client a peer call is for.
@@ -136,6 +139,9 @@ const (
 	kindNotAllowed      = "target_not_allowed"
 	kindUnreachable     = "target_unreachable"
 	kindDeviceOld       = "device_old"
+	// kindStorageUnsupported and kindSecretsKeyChanged are dispatch.ErrStorageUnsupported and ErrSecretsKeyChanged.
+	kindStorageUnsupported = "storage_unsupported"
+	kindSecretsKeyChanged  = "secrets_key_changed"
 	// kindDeviceRefuses is dispatch.ErrDeviceRefuses; its message says what the device refuses
 	// (clienttunnel.RefusedWhat). A node before it reads it as kindOther.
 	kindDeviceRefuses = "device_refuses"
@@ -166,6 +172,10 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindResumeUnknown, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrClientNotConnected):
 		return &wireError{Kind: kindNotConnected, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrStorageUnsupported):
+		return &wireError{Kind: kindStorageUnsupported, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrSecretsKeyChanged):
+		return &wireError{Kind: kindSecretsKeyChanged, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTunnelNotFound):
 		return &wireError{Kind: kindTunnelNotFound, Message: err.Error()}
 	case errors.Is(err, errors3.ErrUploadsDisabled):
@@ -204,6 +214,10 @@ func (w *wireError) err() error {
 		return dispatch.ErrResumeUnknown
 	case kindNotConnected:
 		return dispatch.ErrClientNotConnected
+	case kindStorageUnsupported:
+		return dispatch.ErrStorageUnsupported
+	case kindSecretsKeyChanged:
+		return dispatch.ErrSecretsKeyChanged
 	case kindTunnelNotFound:
 		return dispatch.ErrTunnelNotFound
 	case kindUploadsDisabled:

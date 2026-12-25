@@ -28,6 +28,9 @@ type Config struct {
 	// Doors is [doors] (share/doors/PROTOCOL.md). Omitted when zero, so a client without doors sends the
 	// configuration of before; only key fingerprints are in it.
 	Doors DoorsConfig `json:"doors,omitzero" mapstructure:"doors"`
+	// Storage is [storage]: copies to cloud storage and cloud drives (share/storage). Omitted when zero, so a Config
+	// made in code, and a client from before, sends the configuration of before; it holds paths and names, no secret.
+	Storage StorageConfig `json:"storage,omitzero" mapstructure:"storage"`
 	// Connections is [connections]: what this client refuses (share/session/PROTOCOL.md section 9). Never sent as
 	// configuration: the connection request carries it as Refuses, and only when something is refused.
 	Connections ConnectionsConfig `json:"-" mapstructure:"connections"`

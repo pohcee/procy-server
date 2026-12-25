@@ -22,6 +22,7 @@ func Switches(c *clientconfig.Config) switches.Report {
 		Commands:         c.RemoteCommands.Enabled,
 		Scripts:          c.RemoteScripts.Enabled,
 		FileReception:    c.FileReceptionConfig.Enabled,
+		Storage:          c.Storage.Enabled && c.Storage.Validate() == nil,
 		AcceptFromServer: c.Connections.AcceptFromServer,
 		AcceptPeople:     c.Connections.AcceptPeople,
 	}, chshare.BuildVersion)

@@ -44,6 +44,21 @@ POST /api/v1/clients/{client_id}/credentials [client-credential-write-create]
 PUT /api/v1/clients/{client_id}/credentials/{credential_id} [client-credential-write-update]
 DELETE /api/v1/clients/{client_id}/credentials/{credential_id}
 POST /api/v1/clients/{client_id}/credentials/{credential_id}/reveal
+GET /api/v1/clients/{client_id}/storage
+GET /api/v1/clients/{client_id}/storage/copies
+POST /api/v1/clients/{client_id}/storage/copies
+GET /api/v1/clients/{client_id}/storage/copies/{copy_id}
+PUT /api/v1/clients/{client_id}/storage/copies/{copy_id}
+DELETE /api/v1/clients/{client_id}/storage/copies/{copy_id}
+POST /api/v1/clients/{client_id}/storage/copies/{copy_id}/run
+POST /api/v1/clients/{client_id}/storage/copies/{copy_id}/pause
+POST /api/v1/clients/{client_id}/storage/copies/{copy_id}/resume
+POST /api/v1/clients/{client_id}/storage/copies/{copy_id}/continue
+GET /api/v1/clients/{client_id}/storage/drives
+POST /api/v1/clients/{client_id}/storage/drives
+GET /api/v1/clients/{client_id}/storage/drives/{drive_id}
+PUT /api/v1/clients/{client_id}/storage/drives/{drive_id}
+DELETE /api/v1/clients/{client_id}/storage/drives/{drive_id}
 - /api/v1/clients/{client_id}
 POST /api/v1/clients/{client_id}/updates-status
 GET /api/v1/clients/{client_id}/graph-metrics
@@ -58,6 +73,13 @@ POST /api/v1/doors
 GET /api/v1/doors/{door_id}
 PUT /api/v1/doors/{door_id}
 DELETE /api/v1/doors/{door_id}
+GET /api/v1/storage
+GET /api/v1/storage/locations
+POST /api/v1/storage/locations
+GET /api/v1/storage/locations/{location_id}
+PUT /api/v1/storage/locations/{location_id}
+DELETE /api/v1/storage/locations/{location_id}
+POST /api/v1/storage/locations/{location_id}/check
 GET /api/v1/client-tags
 GET /api/v1/tunnels
 GET /api/v1/auditlog

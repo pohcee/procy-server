@@ -2,11 +2,11 @@
 title: "Den Server feinabstimmen"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 53b0a1681366b3ea1fbebcdafc9800dcaa6c483b8cf106c96b6841eff9885bdc
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
-Einstellungen eines selbst gehosteten Servers: wie viele Clients sich nach einem Neustart gleichzeitig neu verbinden (`max_concurrent_ssh_handshakes`), wie viel an [öffentlichen Ports](#public-ports) seine Organisationen erlauben dürfen, und [Tunnel zwischen Geräten](#tunnels-between-devices).
+Einstellungen eines selbst gehosteten Servers: wie viele Clients sich nach einem Neustart gleichzeitig neu verbinden (`max_concurrent_ssh_handshakes`), wie viel an [öffentlichen Ports](#public-ports) seine Organisationen erlauben dürfen, [Tunnel zwischen Geräten](#tunnels-between-devices) und [Cloud-Speicher](#cloud-storage).
 
 ## Clients, die sich neu verbinden {#reconnecting-clients}
 
@@ -105,3 +105,49 @@ Die anderen Einstellungen sind ihre Grenzen. Dies sind die Standardwerte:
 * Ausgeschaltet lehnt der Server ihre Verbindungen ab, und die API `/doors` antwortet mit `404`. Die angelegten Tunnel bleiben erhalten.
 
 Verwenden Sie in einem Cluster auf jedem Knoten dieselben Einstellungen.
+
+## Cloud-Speicher {#cloud-storage}
+
+[Cloud-Speicher](/docs/remote-access/cloud-storage/) (Beta, ab Version 0.44.0) ist standardmäßig eingeschaltet. Dateiinhalte
+gehen direkt zwischen den Geräten und Google; der Server speichert die Einstellungen, sendet jedem Gerät kurzlebige Tokens und
+zeigt an, was die Geräte melden. In `rportd.conf` heißt der Abschnitt `[cloud_storage]`, weil `[storage]` der Ort ist, an dem
+der Server seine eigenen Daten ablegt. Um ihn auszuschalten, setzen Sie Folgendes und starten `rportd` neu:
+
+```toml
+[cloud_storage]
+  enabled = false
+```
+
+Die übrigen Einstellungen mit ihren Voreinstellungen:
+
+```toml
+[cloud_storage]
+  ## The longest a device may use a token before it must ask for a new one: from 10 minutes to 1 hour
+  #token_lifetime = '1h'
+  ## How often each device with copies or cloud drives is sent its settings again, with fresh tokens.
+  ## Must be shorter than token_lifetime.
+  #push_interval = '30m'
+  ## How long the last status of a copy or cloud drive that nothing was heard of is kept
+  #status_retention = '720h'
+```
+
+* **Ausgeschaltet** antworten die APIs `/storage` und `/clients/{id}/storage` mit `404`, Geräte erhalten nichts, und die
+  Website blendet Cloud-Speicher aus. Speicherorte, Kopien und Laufwerke bleiben erhalten. Geräte mit 0.44 beenden alle ihre
+  Kopien und Cloud-Laufwerke, wenn sie sich mit dem neu gestarteten Server verbinden, auch die, die den eigenen
+  Google-Zugriff des Geräts verwenden. Nichts wird gelöscht: Die Geräte behalten die Indizes der Kopien und die Caches der
+  Laufwerke und starten wieder, wenn er eingeschaltet wird.
+* **Ausgehender Zugriff.** Für Speicherorte mit einem Dienstkontoschlüssel meldet sich der Server bei
+  `oauth2.googleapis.com` an und beschränkt jedes Token bei `sts.googleapis.com`. **Zugriff prüfen** erreicht außerdem
+  `storage.googleapis.com`. Alles über TCP 443; der Server verwendet die Umgebungsvariable `HTTPS_PROXY`, wenn sie gesetzt
+  ist. Speicherorte mit eigenem Zugriff des Geräts brauchen nichts davon.
+* **Der Tresor.** Schlüssel werden im [Tresor](/docs/automation/vault/) der Organisation gespeichert. Er muss entsperrt sein,
+  um einen Schlüssel hinzuzufügen oder zu ersetzen und um Tokens zu erstellen.
+* **Postgres.** `rportd migrate` fügt die Tabellen für Cloud-Speicher hinzu (Migration 2600) und erteilt der Geräterolle die
+  Rechte auf die zwei Funktionen, über die Geräteprozesse speichern, was Geräte melden. Bis dahin speichern Geräteprozesse
+  keinen Status, und Geräte erhalten ihre Einstellungen nur von den API-Prozessen. Knoten mit 0.43 neben 0.44 brauchen nichts,
+  und 0.43 funktioniert auf der Datenbank von 0.44 (Geräte, die sich mit 0.43 verbinden, beenden ihre Kopien und
+  Cloud-Laufwerke, wie wenn Cloud-Speicher ausgeschaltet ist). Siehe [Postgres](/docs/self-hosting/postgres/#upgrades).
+* **Ein Cluster.** Verwenden Sie auf jedem Knoten dieselben `[cloud_storage]`-Einstellungen. Nur API-Prozesse, die den Tresor
+  haben, erstellen Tokens; Geräteprozesse reichen sie verschlüsselt weiter und können sie nicht lesen.
+
+Geräte brauchen Version 0.44.0 oder neuer des Clients. Ältere Clients erhalten nichts Neues und merken keinen Unterschied.

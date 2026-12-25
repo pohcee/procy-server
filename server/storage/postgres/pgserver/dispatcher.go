@@ -10,6 +10,7 @@ import (
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 )
 
 // ErrNotConnected is what every NotConnectedDispatcher call returns. It wraps dispatch.ErrClientNotConnected, so the
@@ -68,4 +69,8 @@ func (NotConnectedDispatcher) OpenSession(context.Context, string, dispatch.Sess
 
 func (NotConnectedDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
 	return ErrNotConnected
+}
+
+func (NotConnectedDispatcher) PutStorage(context.Context, string, dispatch.StoragePut) (*storage.PutReply, error) {
+	return nil, ErrNotConnected
 }

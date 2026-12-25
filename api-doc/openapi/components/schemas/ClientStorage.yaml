@@ -1,0 +1,13 @@
+type: object
+description: A device's cloud storage
+properties:
+  device:
+    $ref: ./StorageDeviceView.yaml
+  copies:
+    type: array
+    items:
+      $ref: ./StorageCopy.yaml
+  drives:
+    type: array
+    items:
+      $ref: ./StorageDrive.yaml

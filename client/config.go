@@ -30,6 +30,8 @@ var (
 
 type ClientConfigHolder struct {
 	*clientconfig.Config
+	// ConfigFile is the configuration file that was read, absolute ("" none). Cloud storage protects it.
+	ConfigFile string `json:"-"`
 }
 
 func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) error {
@@ -37,6 +39,10 @@ func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) err
 		// Doors are off, and the client says why (NewClient logs it, the door's status shows it). It still starts: it
 		// may be the only way to reach this device and correct the mistake.
 		c.Doors = clientconfig.DoorsConfig{Error: err.Error()}
+	}
+	if err := c.Storage.Validate(); err != nil {
+		// Cloud storage is off, and the client says why; everything else works.
+		c.Storage = clientconfig.StorageConfig{Error: err.Error()}
 	}
 	if err := c.parseHeaders(); err != nil {
 		return err

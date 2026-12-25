@@ -1,0 +1,44 @@
+get:
+  tags:
+    - Cloud Storage
+  summary: Get the cloud storage of a client
+  description: |-
+    The device as cloud storage sees it (whether its client takes cloud storage, what it can do, when it last
+    reported and answered its settings), and its copies and cloud drives with their status. Whoever can see the
+    device.
+  operationId: ClientStorageGet
+  parameters:
+    - name: client_id
+      in: path
+      description: unique client ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/ClientStorage.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: No access to the client
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such client, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
