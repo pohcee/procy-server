@@ -14,7 +14,7 @@ properties:
   object:
     type: number
     nullable: true
-    description: recording_desktop_byte_months at rates.object_per_gib_month
+    description: recording_desktop_byte_months plus shared_storage_byte_months at rates.object_per_gib_month
   total:
     type: number
     nullable: true

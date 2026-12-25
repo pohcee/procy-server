@@ -99,19 +99,23 @@ put:
     '409':
       description: >-
         The vault is locked or not set up, and the request needs it; or `location_in_use`: the bucket or prefix of a
-        location that copies or cloud drives use can't change (the answer lists them in `used_by`)
+        location that copies or cloud drives use can't change, nor the bucket, prefix or access of the location
+        shared storage is on in (the answer lists them in `used_by`); or `prefix_overlap`: the location would be in
+        the bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`)
       content:
         application/json:
           schema:
             oneOf:
               - $ref: ../components/schemas/ErrorPayload.yaml
               - $ref: ../components/schemas/StorageLocationInUse.yaml
+              - $ref: ../components/schemas/StoragePrefixOverlap.yaml
 delete:
   tags:
     - Cloud Storage
   summary: Delete a storage location
   description: |-
-    Refused (409 `location_in_use`) while copies or cloud drives use it; the answer lists them. Administrators with
+    Refused (409 `location_in_use`) while copies or cloud drives use it, or shared storage is on in it; the answer
+    lists them. Administrators with
     the `vault` permission. Written to the audit log.
   operationId: StorageLocationDelete
   parameters:
@@ -143,7 +147,8 @@ delete:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`location_in_use`: copies or cloud drives use the location (`used_by`)'
+      description: >-
+        `location_in_use`: copies or cloud drives use the location, or shared storage is on in it (`used_by`)
       content:
         application/json:
           schema:

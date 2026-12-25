@@ -1,0 +1,62 @@
+post:
+  tags:
+    - Operator
+  summary: Decline a feature request. Platform operators only
+  description: |-
+    Declines the open request with an answer; the organization's administrators are emailed. Written to the audit log
+    of the organization and of `_system`. To approve a request, turn the feature on
+    (`PUT /operator/organizations/{id}/features/{feature_key}`).
+  operationId: OperatorFeatureRequestDecline
+  parameters:
+    - name: id
+      in: path
+      description: Request ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            answer:
+              type: string
+              maxLength: 2000
+              description: For the organization's administrators, at most 2000 bytes (trimmed); may be empty
+              example: Procy storage isn't offered in your region yet.
+    required: true
+  responses:
+    '200':
+      description: Declined
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/FeatureRequest.yaml
+    '400':
+      description: '`invalid`: the answer is longer than 2000 bytes or not UTF-8'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: '`no_request`: no open request with this ID; or no operator API on this server'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

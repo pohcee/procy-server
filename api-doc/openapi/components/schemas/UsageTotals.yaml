@@ -102,3 +102,27 @@ properties:
     type: integer
     format: int64
     description: Desktop recordings stored, in byte-months (as recording_terminal_byte_months)
+  storage_up_bytes:
+    type: integer
+    format: int64
+    description: >-
+      Bytes devices copied to cloud storage buckets. They go between the device and Google, not through the server:
+      neither transfer nor egress, and no cost.
+  storage_down_bytes:
+    type: integer
+    format: int64
+    description: Bytes devices copied from cloud storage buckets (as storage_up_bytes)
+  shared_storage_byte_months:
+    type: integer
+    format: int64
+    description: >-
+      What the organization kept in Procy storage, in byte-months (as recording_terminal_byte_months). Procy storage
+      only: an organization's own bucket is billed to it by Google.
+  shared_storage_download_bytes:
+    type: integer
+    format: int64
+    description: Bytes downloaded from the organization's Procy storage
+  shared_storage_requests:
+    type: integer
+    format: int64
+    description: Requests to the organization's Procy storage

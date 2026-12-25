@@ -1,0 +1,31 @@
+type: object
+description: >-
+  A Google access token for shared storage, limited to the person's folders. File contents go directly between the
+  computer and the bucket.
+properties:
+  bucket:
+    type: string
+    example: example-archive
+  root:
+    type: string
+    description: Shared storage's folder in `bucket` (`""` or ending with `/`); `rules` are relative to it
+    example: shared/
+  token:
+    type: string
+    description: >-
+      Read only when asked, when the session is read only, or while Procy storage is `full`. Google's token lives as
+      long as the account's token it was made from (up to an hour).
+  expires_at:
+    type: string
+    format: date-time
+    description: >-
+      At most 15 minutes away: ask again before then. A removed rule or a disconnect takes effect with the next
+      token.
+  rules:
+    type: array
+    maxItems: 10
+    items:
+      $ref: ./SharedStorageGrant.yaml
+  full:
+    type: boolean
+    description: Procy storage is over its limit

@@ -1,0 +1,59 @@
+get:
+  tags:
+    - Shared Storage
+  summary: List recently deleted files
+  description: |-
+    Files deleted from shared storage that can still be restored, from the bucket's soft delete; at most 1000. A
+    location's key needs `storage.objects.list` of soft-deleted objects and `storage.objects.restore`.
+    Administrators only.
+  operationId: SharedStorageDeletedList
+  parameters:
+    - name: folder
+      in: query
+      description: Only under this folder, relative to shared storage's root; default everything
+      schema:
+        type: string
+        example: reports/
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                maxItems: 1000
+                items:
+                  $ref: ../components/schemas/SharedStorageDeleted.yaml
+    '400':
+      description: '`invalid_shared_storage`: invalid folder'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: 'Not an administrator; or `feature_off` (`feature` `procy_storage`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`shared_storage_off`: shared storage is off or has no place'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

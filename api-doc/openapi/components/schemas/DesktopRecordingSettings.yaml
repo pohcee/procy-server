@@ -16,13 +16,15 @@ properties:
     description: Whether `on` or `required` may be chosen now. Turning recording off, or keeping a mode, is always allowed.
   unavailable:
     type: string
-    enum: [no_desktops, disabled, no_store, store_checking, store_failed, store_not_shared, nodes_updating]
+    enum: [no_desktops, disabled, no_store, feature_off, store_checking, store_failed, store_not_shared, nodes_updating]
     description: >-
       Why `can_turn_on` is false. `no_desktops`: this server opens no remote desktops. `disabled`: recording is
       turned off on this server. `no_store`: the server has no place to keep desktop recordings
-      (`[recordings] desktop_store`). `store_checking`: the server is still checking that place (try again in a
-      minute). `store_failed`: it can't write there. `store_not_shared`: another server of the cluster doesn't use
-      the same place. `nodes_updating`: a server of an earlier release still runs.
+      (`[recordings] desktop_store`). `feature_off`: the platform operators haven't turned desktop recordings on
+      for the organization (an administrator can ask for them), or that can't be checked now. `store_checking`: the
+      server is still checking that place (try again in a minute). `store_failed`: it can't write there.
+      `store_not_shared`: another server of the cluster doesn't use the same place. `nodes_updating`: a server of an
+      earlier release still runs.
   unavailable_message:
     type: string
     description: The same as a sentence for an administrator; empty when `can_turn_on`.

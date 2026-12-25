@@ -1,0 +1,17 @@
+type: object
+description: >-
+  The answer (403) to choosing Procy storage while the platform operators haven't turned it on for the organization.
+  `errors` has code `feature_off`; `feature` is `procy_storage`. An administrator can ask for it
+  (`POST /features/procy_storage/requests`).
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: feature_off
+        title: Procy's operators haven't turned procy_storage on for this organization; an administrator can ask for it
+        detail: an administrator can ask Procy's operators for it
+  feature:
+    type: string
+    example: procy_storage

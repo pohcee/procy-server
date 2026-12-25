@@ -10,7 +10,9 @@ required:
 properties:
   location_id:
     type: string
-    description: A storage location of the organization
+    description: >-
+      A storage location of the organization, or `shared`: the organization's shared storage (400
+      `invalid_storage` while it is off). Copies and cloud drives into shared storage follow it when it moves.
   source_kind:
     type: string
     enum:
@@ -35,7 +37,8 @@ properties:
       The folder in the location (inside the location's prefix), normalised like a location's prefix; `""` is the
       location's top. Left out of a new copy: `<device name>/<last part of the source>/` (the share's name for a
       share's root), with ` 2`, ` 3`… added to the last part while that overlaps another copy or cloud drive of the
-      location; left out of a PUT: the copy's.
+      location; in shared storage under `devices/` (`devices/<device name>/<last part of the source>/`); left out of
+      a PUT: the copy's.
     example: web-01/Exports/
   direction:
     type: string

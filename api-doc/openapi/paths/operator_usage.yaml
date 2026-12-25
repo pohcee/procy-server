@@ -52,6 +52,11 @@ get:
           - egress_bytes
           - desktop_seconds
           - agent_calls
+          - storage_up_bytes
+          - storage_down_bytes
+          - shared_storage_byte_months
+          - shared_storage_download_bytes
+          - shared_storage_requests
           - recording_terminal_byte_months
           - recording_desktop_byte_months
   responses:
@@ -104,7 +109,7 @@ get:
                       object_per_gib_month:
                         type: number
                         nullable: true
-                        description: Per GiB-month stored outside the database (desktop recordings)
+                        description: Per GiB-month stored outside the database (desktop recordings and Procy storage)
                   fixed_costs:
                     type: array
                     description: >-

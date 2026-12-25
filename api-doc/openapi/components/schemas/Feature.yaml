@@ -1,0 +1,62 @@
+type: object
+description: >-
+  An operator-enabled feature of an organization. On a server with platform operators, the operators turn it on per
+  organization; on a standalone server every feature is on and `operator_controlled` is false.
+properties:
+  key:
+    type: string
+    enum:
+      - procy_storage
+      - desktop_recordings
+    description: >-
+      `procy_storage`: shared storage in Procy storage (the operator's bucket), with a size limit per organization.
+      `desktop_recordings`: the recording of remote desktops.
+  enabled:
+    type: boolean
+    description: The organization may use the feature
+  operator_controlled:
+    type: boolean
+    description: >-
+      The platform operators turn it on. False on a standalone server, where `enabled` is always true and nothing can
+      be asked for.
+  settings:
+    type: object
+    properties:
+      limit_bytes:
+        type: integer
+        format: int64
+        minimum: 0
+        description: >-
+          The organization's own size limit set by an operator (`procy_storage` only). Left out: the server's default
+          applies.
+  request:
+    type: object
+    allOf:
+      - $ref: ./FeatureRequest.yaml
+    nullable: true
+    description: >-
+      The organization's latest request for the feature while it is open or was declined; `null` otherwise. Only
+      shown to administrators (always `null` for other members).
+  changed_at:
+    type: string
+    format: date-time
+    description: When an operator last changed the feature. Only in the operator routes, and only once set.
+  changed_by:
+    type: string
+    description: The operator who last changed it. Only in the operator routes, and only once set.
+example:
+  key: procy_storage
+  enabled: false
+  operator_controlled: true
+  settings: {}
+  request:
+    id: 0f3a9c2e7b1d4e58
+    organization: example-org
+    key: procy_storage
+    status: open
+    message: We'd like to keep our team's files in Procy storage.
+    answer: ''
+    created_at: '2026-12-20T10:15:00Z'
+    created_by: admin@example.com
+    decided_at: null
+    decided_by: ''

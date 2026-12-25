@@ -1,0 +1,99 @@
+get:
+  tags:
+    - Shared Storage
+  summary: Get shared storage's settings and the caller's access
+  description: |-
+    Every signed-in user. Users without access see whether it is on, its name and their access, not where it is.
+    Administrators with place `procy` also get the use of Procy storage (`procy`).
+  operationId: SharedStorageGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SharedStorage.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Shared Storage
+  summary: Change shared storage's settings
+  description: |-
+    Turn it on or off, name it, and choose its place. Administrators only. Written to the audit log
+    (`storage.shared`, the old and new settings).
+
+    A folder that copies or cloud drives of the location use (or one inside or around it), or another storage
+    location in the same bucket at that folder (inside or around it), is refused (409 `prefix_overlap`). Turning it
+    off, or leaving Procy storage, schedules the deletion of the organization's Procy storage folder in 30 days;
+    choosing Procy storage again cancels it.
+
+    While shared storage is on in a storage location, that location can't be deleted nor its bucket, folder or
+    access changed (409 `location_in_use`, `used_by` kind `shared_storage`), its copies and cloud drives can't use
+    shared storage's folder, and no location can be made or moved to that folder of the same bucket (409
+    `prefix_overlap`).
+  operationId: SharedStoragePut
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/SharedStorageInput.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation; the settings as `GET /shared-storage` answers them
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SharedStorage.yaml
+    '400':
+      description: '`invalid_shared_storage`: invalid settings (the title starts with the field: `name`, `folder`, `place`, `location_id`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: 'Not an administrator; or `feature_off` (`feature` `procy_storage`): Procy storage chosen while the platform operators haven''t turned it on for the organization'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `confirm_place_change`: the place or folder changes and `confirm` isn't true (the answer says what it
+        affects). `prefix_overlap`: the folder overlaps copies or cloud drives of the location, or another storage
+        location in the same bucket (`used_by`, kinds `copy`, `drive`, `location`).
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: ../components/schemas/SharedStoragePlaceChange.yaml
+              - $ref: ../components/schemas/StoragePrefixOverlap.yaml

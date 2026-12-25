@@ -1,6 +1,7 @@
 type: object
 description: >-
-  The answer (409) to the deletion of a storage location that copies or cloud drives still use. `errors` has code
+  The answer (409) to the deletion of a storage location that copies or cloud drives still use, or that shared
+  storage is on in. `errors` has code
   `location_in_use`.
 properties:
   errors:

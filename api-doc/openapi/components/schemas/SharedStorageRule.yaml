@@ -1,0 +1,23 @@
+type: object
+description: A rule giving the members of a user group access to a folder of shared storage
+required:
+  - group
+  - access
+properties:
+  id:
+    type: string
+    description: Ignored in a PUT; every rule gets one
+  group:
+    type: string
+    maxLength: 150
+    description: A user group; one nobody is in yet gives nothing until someone is
+    example: staff
+  folder:
+    type: string
+    description: '`""` is everything; else a folder (a trailing `/` is added)'
+    example: reports/
+  access:
+    type: string
+    enum:
+      - read
+      - write

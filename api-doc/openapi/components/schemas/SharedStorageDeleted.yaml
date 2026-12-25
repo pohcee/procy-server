@@ -1,0 +1,21 @@
+type: object
+description: A file of shared storage that was deleted and can still be restored (the bucket's soft delete)
+properties:
+  name:
+    type: string
+    description: Relative to shared storage's root
+    example: reports/2026-11.pdf
+  size:
+    type: integer
+    format: int64
+  generation:
+    type: integer
+    format: int64
+    description: The version to restore
+  deleted_at:
+    type: string
+    format: date-time
+  hard_delete_at:
+    type: string
+    format: date-time
+    description: When Google deletes it for good
