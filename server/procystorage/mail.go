@@ -3,7 +3,6 @@ package procystorage
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -56,14 +55,5 @@ func (s *Service) mailLevel(ctx context.Context, tid tenant.ID, lv int, bytes, l
 			body += "\n\n" + i18n.Sprintf(l, "Shared storage settings: %s", link)
 		}
 		return subject, body + "\n"
-	})
-}
-
-// mailTurnedOff tells tid's administrators that the operator turned Procy storage off and when its files are deleted.
-func (s *Service) mailTurnedOff(ctx context.Context, tid tenant.ID, after time.Time) {
-	day := after.UTC().Format("2006-01-02")
-	s.mail(ctx, tid, "turned off", func(l i18n.Lang) (string, string) {
-		return i18n.T(l, "Procy storage was turned off"),
-			i18n.Sprintf(l, "Procy's operators turned off Procy storage for organization %[1]s. People and devices can't reach its files any more. The files will be deleted on %[2]s (UTC) unless Procy storage is turned on again before then.", tid, day) + "\n"
 	})
 }

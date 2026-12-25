@@ -578,16 +578,13 @@ func TestTurnOffSchedules(t *testing.T) {
 	assert.Nil(t, e.state(t, "t1").DeleteAfter)
 	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDeleteCancel}, e.audit.actions("t1"))
 
-	// the operator turns Procy storage off: scheduled and mailed; on again: canceled
+	// the operator turns Procy storage off: scheduled (the features service mails); on again: canceled
 	e.features.off["t1"] = true
 	e.svc.FeatureChanged(ctx, "t1", false)
 	st := e.state(t, "t1")
 	require.NotNil(t, st.DeleteAfter)
 	assert.Equal(t, procystorage.ReasonFeatureOff, st.DeleteReason)
-	assert.Equal(t, []string{"Procy storage was turned off"}, e.mailer.subjects("t1"))
-	e.mailer.mu.Lock()
-	assert.Contains(t, e.mailer.mails[0].body, st.DeleteAfter.Format("2006-01-02"))
-	e.mailer.mu.Unlock()
+	assert.Empty(t, e.mailer.subjects("t1"), "no second email")
 	enabled, err := e.svc.Enabled(ctx, "t1")
 	require.NoError(t, err)
 	assert.False(t, enabled)

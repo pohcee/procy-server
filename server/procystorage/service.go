@@ -315,7 +315,8 @@ func (s *Service) OrganizationDeleted(ctx context.Context, tid tenant.ID) error 
 }
 
 // FeatureChanged follows the operator's switch of Procy storage for tid (features OnChange): off schedules the
-// deletion of its folder and mails its administrators; on again cancels a deletion that switching it off scheduled.
+// deletion of its folder (the features service mails the administrators that it is off and when the files go); on
+// again cancels a deletion that switching it off scheduled.
 // Either way the limit may have changed too: tid's full flag is set again.
 func (s *Service) FeatureChanged(ctx context.Context, tid tenant.ID, enabled bool) {
 	if s.o.Config.OrgPrefix(tid) == "" {
@@ -328,9 +329,6 @@ func (s *Service) FeatureChanged(ctx context.Context, tid tenant.ID, enabled boo
 	} else {
 		if err := s.ScheduleDeletion(ctx, tid, ReasonFeatureOff); err != nil {
 			s.o.Log.Errorf("procy storage: %s: %v", tid, err)
-		}
-		if st, err := s.o.Store.Get(ctx, tid); err == nil && st.DeleteAfter != nil {
-			s.mailTurnedOff(ctx, tid, *st.DeleteAfter)
 		}
 	}
 	st, err := s.o.Store.Get(ctx, tid)

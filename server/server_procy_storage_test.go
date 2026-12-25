@@ -70,6 +70,12 @@ func TestProcyStorageOnOrganizationDeletion(t *testing.T) {
 	})
 	require.NotNil(t, a.repos.ProcyStorage, "a store with procy_bucket")
 	ctx := storageTestCtx()
+	if a.al.features != nil {
+		on, limit, err := procyFeatures{a.al.features}.ProcyStorage(ctx, tenant.Default)
+		require.NoError(t, err)
+		assert.True(t, on, "a server without operators: on")
+		assert.Nil(t, limit, "the default limit")
+	}
 	require.NoError(t, a.al.beforeDeleteOrganization(ctx, tenant.Default), "without Procy storage: nothing to do")
 
 	f := gcstest.New(t)

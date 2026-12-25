@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/share/i18n"
@@ -20,7 +21,8 @@ import (
 const systemTenantID tenant.ID = "_system"
 
 // setupProcyStorage makes Procy storage on a process that does the API's work, with [cloud_storage] procy_bucket
-// and a store. Operator-enabled features are not wired yet: every organization may use it, with the default limit.
+// and a store. On a server with operators, the operators turn it on per organization and may set its limit
+// (operator-enabled feature procy_storage); without, every organization may use it, with the default limit.
 func (s *Server) setupProcyStorage(o *ServerOpts) {
 	al := s.apiListener
 	cfg, ok := procystorage.ConfigFrom(s.config.CloudStorage)
@@ -62,6 +64,9 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 		}
 		po.Mailer = m
 	}
+	if al.features != nil {
+		po.Features = procyFeatures{al.features}
+	}
 	if o != nil && o.Metering != nil {
 		po.Usage = o.Metering.Writer
 	}
@@ -69,6 +74,15 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 	if err != nil {
 		s.Errorf("procy storage is off: %v", err)
 		return
+	}
+	if al.features != nil {
+		al.features.OnChange(func(tid tenant.ID, k features.Key, enabled bool) {
+			if k == features.ProcyStorage {
+				// off: its folder is deleted in 30 days (the features service mails the administrators); on again:
+				// kept. Not in the operator's request: it looks into the bucket.
+				go svc.FeatureChanged(context.Background(), tid, enabled)
+			}
+		})
 	}
 	if s.cloudStorage != nil {
 		// over or back under the limit: the devices with copies or cloud drives in shared storage get their settings
@@ -82,6 +96,17 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 
 // sharedLocationID is the location id of shared storage in copies and cloud drives (server/sharedstorage).
 const sharedLocationID = "shared"
+
+// procyFeatures is the operator's switch and limit of Procy storage (features.ProcyStorage).
+type procyFeatures struct{ f *features.Service }
+
+func (p procyFeatures) ProcyStorage(ctx context.Context, tid tenant.ID) (bool, *int64, error) {
+	st, err := p.f.State(ctx, tid, features.ProcyStorage)
+	if err != nil {
+		return false, nil, err
+	}
+	return st.Enabled, st.LimitBytes, nil
+}
 
 // runProcyStorage runs the jobs of Procy storage (measuring, usage logs, deletions) on one node at a time.
 func (s *Server) runProcyStorage(ctx context.Context) {
