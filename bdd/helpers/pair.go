@@ -70,7 +70,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
 	p := &Pair{T: t, Dir: dir, Echo: EchoServer(t), TunnelEcho: EchoServer(t), rportd: rportd, rport: rport}
 	srvPort, apiPort := FreePort(t), FreePort(t)
 	p.ServerPort = srvPort
-	p.OwnPort = FreePort(t)
+	p.OwnPort = FreeFixedPort(t) // rportd listens there only once the client connects
 	p.API = fmt.Sprintf("http://127.0.0.1:%d/api/v1", apiPort)
 	p.ClientLog = filepath.Join(dir, "client.log")
 	p.ClientData = filepath.Join(dir, "client-data")
@@ -274,18 +274,19 @@ func FreePort(t *testing.T) int {
 
 // FreeFixedPort is a TCP port of 127.0.0.1 that was free a moment ago, for another process to listen on later. It is
 // outside the ports the system hands out by itself (ephemeral: 32768 and up on Linux, 49152 and up on Windows and
-// macOS) and the used_ports of a Pair's rportd: a port of FreePort is in that range, and anything that listens on
-// port 0 or connects meanwhile, in this test or another program, may get it first.
+// macOS), the used_ports of a Pair's rportd (20000-25050) and the fixed ports other tests use (11112, 11113, 12345):
+// a port of FreePort is in the ephemeral range, and anything that listens on port 0 or connects meanwhile, in this
+// test or another program, may get it first.
 func FreeFixedPort(t *testing.T) int {
 	for range 1000 {
-		port := 10000 + rand.IntN(10000) //nolint:gosec // a test's port
+		port := 13000 + rand.IntN(7000) //nolint:gosec // a test's port
 		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 		if err == nil {
 			l.Close()
 			return port
 		}
 	}
-	t.Fatal("no free port in 10000-19999")
+	t.Fatal("no free port in 13000-19999")
 	return 0
 }
 
