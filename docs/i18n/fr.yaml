@@ -57,7 +57,7 @@ procy_outdated: >
 procy_cookie_settings: Paramètres des cookies
 procy_consent_title: Cookies de mesure d’audience
 procy_consent_text: >
-  Pouvons-nous utiliser les cookies de Google Analytics pour compter les visites de ces pages publiques ? Il s’agit
+  Pouvons-nous utiliser les cookies de Google Analytics pour compter les visites de ces pages publiques et les inscriptions ? Il s’agit
   uniquement de mesure d’audience : aucun cookie publicitaire, et rien de l’intérieur de l’application. Si vous refusez,
   aucun cookie de mesure d’audience n’est déposé.
 procy_consent_accept: Accepter
