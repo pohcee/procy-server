@@ -63,8 +63,8 @@ func TestDeviceSaveReport(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]cloudstorage.Totals{
-		cloudstorage.StatusKey(cloudstorage.KindCopy, c.ID):    {},
-		cloudstorage.StatusKey(cloudstorage.KindDrive, dr.ID):  {},
+		cloudstorage.StatusKey(cloudstorage.KindCopy, c.ID):   {},
+		cloudstorage.StatusKey(cloudstorage.KindDrive, dr.ID): {},
 		cloudstorage.StatusKey(cloudstorage.KindDevice, "c1"): {},
 	}, prev, "unknown items skipped")
 
