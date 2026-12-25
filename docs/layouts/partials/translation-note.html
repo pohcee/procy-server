@@ -1,0 +1,11 @@
+{{- /* On a translation whose English page changed since: source_hash is the English page it was made from. */ -}}
+{{- if and .File (ne .Language.Lang "en") -}}
+  {{- $file := printf "content/%s" .File.Path -}}
+  {{- if fileExists $file -}}
+    {{- if ne (readFile $file | sha256) (.Params.source_hash | default "") -}}
+      {{- range where .AllTranslations "Lang" "en" }}
+<blockquote class="gdoc-hint note">{{ i18n "procy_outdated" .RelPermalink | safeHTML }}</blockquote>
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}

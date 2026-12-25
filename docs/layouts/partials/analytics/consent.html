@@ -9,14 +9,13 @@
 height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 <!-- End Google Tag Manager (noscript) -->
 <div class="procy-consent" id="procy-consent" role="dialog" aria-modal="false" aria-labelledby="procy-consent-title" aria-describedby="procy-consent-text" tabindex="-1" hidden>
-  <p class="procy-consent__title" id="procy-consent-title">Analytics cookies</p>
+  <p class="procy-consent__title" id="procy-consent-title">{{ i18n "procy_consent_title" }}</p>
   <p class="procy-consent__text" id="procy-consent-text">
-    May we use Google Analytics cookies to count visits to these public pages? It's analytics only: no advertising
-    cookies, and nothing from inside the app. Declining sends no analytics cookies.
+    {{ i18n "procy_consent_text" }}
   </p>
   <div class="procy-consent__actions">
-    <button type="button" class="procy-consent__button procy-consent__button--primary" data-consent="granted">Accept</button>
-    <button type="button" class="procy-consent__button" data-consent="denied">Decline</button>
+    <button type="button" class="procy-consent__button procy-consent__button--primary" data-consent="granted">{{ i18n "procy_consent_accept" }}</button>
+    <button type="button" class="procy-consent__button" data-consent="denied">{{ i18n "procy_consent_decline" }}</button>
   </div>
 </div>
 <script>

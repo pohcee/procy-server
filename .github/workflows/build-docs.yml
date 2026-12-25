@@ -39,6 +39,10 @@ jobs:
           cd docs
           npx markdownlint-cli content/
 
+      - name: Check the translations
+        # Their structure against the English pages. A translation older than its English page is no error: the site says so.
+        run: python3 docs/scripts/translations.py check
+
       - name: Build the API reference
         run: npx @redocly/cli build-docs api-doc/openapi/openapi.yaml -o docs/static/api/index.html
 
@@ -48,6 +52,8 @@ jobs:
         # adds it, as an extra config file.
         env:
           GTM_ID: ${{ github.repository == 'pohcee/procy-server' && 'GTM-W5KPHR34' || '' }}
+          # Search engines need full addresses in the sitemap and in the links between the languages.
+          BASE_URL: ${{ github.repository == 'pohcee/procy-server' && 'https://procy.sh/docs/' || '/docs/' }}
         run: |
           curl -sL https://github.com/gohugoio/hugo/releases/download/v0.101.0/hugo_0.101.0_Linux-64bit.tar.gz|tar xzf - hugo
           mv hugo ~/
@@ -57,7 +63,9 @@ jobs:
             printf '[params]\n  gtm_id = "%s"\n' "$GTM_ID" > "$RUNNER_TEMP/procy-sh.toml"
             config="config.toml,$RUNNER_TEMP/procy-sh.toml"
           fi
-          ~/hugo --minify --config "$config"
+          python3 scripts/diagrams.py
+          git diff --exit-code static/images || { echo "::error::run docs/scripts/diagrams.py and commit the diagrams"; exit 1; }
+          ~/hugo --minify --config "$config" --baseURL "$BASE_URL"
 
       - name: Upload the site
         uses: actions/upload-artifact@v7

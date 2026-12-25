@@ -1,5 +1,4 @@
 baseURL = '/docs/'
-languageCode = 'en-us'
 title = 'Procy'
 theme = "hugo-geekdoc"
 
@@ -35,26 +34,38 @@ weight = 1
 languageName = "Deutsch"
 contentDir = "content.de"
 weight = 2
+[languages.de.params]
+contentDir = "content.de" # for the "Edit page" link
 [languages.fr]
 languageName = "Français"
 contentDir = "content.fr"
 weight = 3
+[languages.fr.params]
+contentDir = "content.fr" # for the "Edit page" link
 [languages.es]
 languageName = "Español"
 contentDir = "content.es"
 weight = 4
+[languages.es.params]
+contentDir = "content.es" # for the "Edit page" link
 [languages.pt-br]
 languageName = "Português (Brasil)"
 contentDir = "content.pt-br"
 weight = 5
+[languages.pt-br.params]
+contentDir = "content.pt-br" # for the "Edit page" link
 [languages.ja]
 languageName = "日本語"
 contentDir = "content.ja"
 weight = 6
+[languages.ja.params]
+contentDir = "content.ja" # for the "Edit page" link
 [languages.it]
 languageName = "Italiano"
 contentDir = "content.it"
 weight = 7
+[languages.it.params]
+contentDir = "content.it" # for the "Edit page" link
 
 [taxonomies]
 tag = "tags"

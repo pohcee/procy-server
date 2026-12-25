@@ -3,6 +3,12 @@
 {{- $src := .Destination -}}
 {{- $raw := "https://raw.githubusercontent.com/pohcee/procy-server/main/docs/static/" -}}
 {{- if hasPrefix $src $raw -}}{{- $src = strings.TrimPrefix $raw $src | relURL -}}{{- end -}}
+{{- /* The diagrams have a copy per language (scripts/diagrams.py). */ -}}
+{{- $lang := .Page.Language.Lang -}}
+{{- if and (ne $lang "en") (strings.HasSuffix $src ".svg") -}}
+  {{- $own := replaceRE `\.svg$` (printf ".%s.svg" $lang) $src -}}
+  {{- if fileExists (printf "static/%s" (strings.TrimPrefix "/docs/" $own)) -}}{{- $src = $own -}}{{- end -}}
+{{- end -}}
 <img
   src="{{ $src | safeURL }}"
   alt="{{ .Text }}"
