@@ -392,6 +392,16 @@ func DeviceCredentials(path string) (TokenSource, error) {
 
 // --- downscoping
 
+// MaxRules is the most rules a Credential Access Boundary (so DownscopeRules) may have.
+const MaxRules = 10
+
+// Rule is one rule of a downscoped token: objects whose names start with Prefix ("" = the whole bucket; else ending
+// with "/"), and listings of such prefixes. Write gives roles/storage.objectUser, else roles/storage.objectViewer.
+type Rule struct {
+	Prefix string
+	Write  bool
+}
+
 // Downscope exchanges the access token source (of an account with access to the bucket, made with scope
 // ScopeCloudPlatform, e.g. ServiceAccountKey(key, ScopeCloudPlatform); mint it fresh, as the result lives no longer
 // than it) at Google's STS for a token
@@ -403,10 +413,18 @@ func DeviceCredentials(path string) (TokenSource, error) {
 func Downscope(ctx context.Context, hc *http.Client, source string, bucket, prefix string, write bool) (string,
 	time.Time, error,
 ) {
+	return DownscopeRules(ctx, hc, source, bucket, []Rule{{Prefix: prefix, Write: write}})
+}
+
+// DownscopeRules is Downscope with one boundary of several rules (1 to MaxRules); the token may do what any rule
+// allows. With one rule it sends exactly what Downscope sends.
+func DownscopeRules(ctx context.Context, hc *http.Client, source, bucket string, rules []Rule) (string,
+	time.Time, error,
+) {
 	if source == "" {
 		return "", time.Time{}, errors.New("gcs: downscope: no source token")
 	}
-	opts, err := AccessBoundary(bucket, prefix, write)
+	opts, err := AccessBoundaryRules(bucket, rules)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -435,32 +453,49 @@ func Downscope(ctx context.Context, hc *http.Client, source string, bucket, pref
 
 // AccessBoundary returns the JSON of the Credential Access Boundary Downscope asks for.
 func AccessBoundary(bucket, prefix string, write bool) (string, error) {
+	return AccessBoundaryRules(bucket, []Rule{{Prefix: prefix, Write: write}})
+}
+
+// AccessBoundaryRules returns the JSON of the Credential Access Boundary DownscopeRules asks for: one access
+// boundary rule per rule, in order.
+func AccessBoundaryRules(bucket string, rules []Rule) (string, error) {
 	if err := ValidBucket(bucket); err != nil {
 		return "", err
 	}
-	if prefix != "" {
-		if !strings.HasSuffix(prefix, "/") || ValidName(prefix) != nil ||
-			strings.ContainsFunc(prefix, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return "", fmt.Errorf("gcs: downscope: invalid prefix %q (must end with /)", prefix)
+	switch {
+	case len(rules) == 0:
+		return "", errors.New("gcs: downscope: no rules")
+	case len(rules) > MaxRules:
+		return "", fmt.Errorf("gcs: downscope: %d rules; a token may have at most %d", len(rules), MaxRules)
+	}
+	out := make([]any, 0, len(rules))
+	for _, r := range rules {
+		prefix := r.Prefix
+		if prefix != "" {
+			if !strings.HasSuffix(prefix, "/") || ValidName(prefix) != nil ||
+				strings.ContainsFunc(prefix, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+				return "", fmt.Errorf("gcs: downscope: invalid prefix %q (must end with /)", prefix)
+			}
 		}
-	}
-	role := "inRole:roles/storage.objectViewer"
-	if write {
-		role = "inRole:roles/storage.objectUser"
-	}
-	rule := map[string]any{
-		"availablePermissions": []string{role},
-		"availableResource":    "//storage.googleapis.com/projects/_/buckets/" + bucket,
-	}
-	if prefix != "" {
-		p := celString(prefix)
-		rule["availabilityCondition"] = map[string]string{
-			"title": "procy prefix",
-			"expression": "resource.name.startsWith('projects/_/buckets/" + bucket + "/objects/" + p + "') || " +
-				"api.getAttribute('storage.googleapis.com/objectListPrefix', '').startsWith('" + p + "')",
+		role := "inRole:roles/storage.objectViewer"
+		if r.Write {
+			role = "inRole:roles/storage.objectUser"
 		}
+		rule := map[string]any{
+			"availablePermissions": []string{role},
+			"availableResource":    "//storage.googleapis.com/projects/_/buckets/" + bucket,
+		}
+		if prefix != "" {
+			p := celString(prefix)
+			rule["availabilityCondition"] = map[string]string{
+				"title": "procy prefix",
+				"expression": "resource.name.startsWith('projects/_/buckets/" + bucket + "/objects/" + p + "') || " +
+					"api.getAttribute('storage.googleapis.com/objectListPrefix', '').startsWith('" + p + "')",
+			}
+		}
+		out = append(out, rule)
 	}
-	b, err := json.Marshal(map[string]any{"accessBoundary": map[string]any{"accessBoundaryRules": []any{rule}}})
+	b, err := json.Marshal(map[string]any{"accessBoundary": map[string]any{"accessBoundaryRules": out}})
 	return string(b), err
 }
 

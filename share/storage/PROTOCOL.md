@@ -53,7 +53,11 @@ check takes more than 5 s is accepted, shown in error ("can't check the folder (
 and checked again before each run or start.
 
 - `Location`: `ID`, `Kind` (`"gcs"`), `Bucket`, `Prefix` (`""` or ending in `/`), `Access` (`AccessKey` = `"key"`:
-  the device gets only short-lived tokens; `AccessDevice` = `"device"`: the device's own Google credentials).
+  the device gets only short-lived tokens; `AccessDevice` = `"device"`: the device's own Google credentials), `Full`
+  (`full`, omitted when false; only sent to clients reporting `StorageVersion >= storage.VersionFull` (2)): the
+  location is over its size limit, its tokens may not write, and copies that write to it (upload, two-way) are held
+  with `HeldReason` `"storage_full"` (`storage.HeldStorageFull`) until it isn't; download copies run. A client that
+  understands `Full` reports `StorageVersion` 2; `storage.Version` (1) stays the lowest version either side talks to.
 - `Copy`: `LocationID` and `Prefix` (inside the location's prefix, `""` or ending in `/`; objects are named
   `Location.Prefix + Copy.Prefix + <slash path of the file>`); the source (`SourceKind` `"folder"` with an absolute
   `SourcePath`, or `"share"` with `Share` and a folder inside it); `Direction` (`"upload"`, `"download"`, `"both"`);
@@ -99,7 +103,7 @@ only with a usable `procy` program) and the `Procy` program's version. The clien
 runs, every 60 s when idle, and at once on a change of state.
 
 - Copy states: `waiting`, `scanning`, `copying`, `up_to_date`, `held` (with `HeldReason` = `"source_missing"`,
-  `"source_empty"`, `"bucket_empty"`, `"new_index"` or `"too_many_deletes"`, and `HeldDeletes`), `paused`, `error`, `refused` (with `Message`).
+  `"source_empty"`, `"bucket_empty"`, `"new_index"`, `"too_many_deletes"` or `"storage_full"`, and `HeldDeletes`), `paused`, `error`, `refused` (with `Message`).
 - Drive states: `mounted`, `mounting`, `not_mounted` (with `Message`), `stopping`.
 - `UploadedBytes`/`DownloadedBytes` (copies) and `UploadedB`/`DownloadedB` (drives) are totals since the client
   started; the server meters the increase. `Errors` holds at most 20 paths.
@@ -179,7 +183,16 @@ the listing with an error.
 
 **Listing.** `List(prefix, delim, obj, dir)` asks `maxResults=1000` and
 `fields=items(name,size,crc32c,generation,metageneration,updated,metadata),prefixes,nextPageToken`, and calls `obj`
-and `dir` (prefixes, only with a delimiter) together in name order.
+and `dir` (prefixes, only with a delimiter) together in name order. `PrefixSize(prefix)` sums the live objects'
+sizes with `fields=items(name,size),nextPageToken`.
+
+**Soft-deleted objects.** With a bucket soft-delete policy, deleted and overwritten generations are kept until their
+hard-delete time. `ListSoftDeleted(prefix, obj)` lists them (`softDeleted=true`; objects carry `SoftDeleteTime` and
+`HardDeleteTime`). `Restore(name, generation)` first reads the soft-deleted generation (`softDeleted=true&generation=G`),
+then `POST .../o/NAME/restore?generation=G`: the object becomes live again with a new generation (a live object of the
+name is replaced, and soft-deleted in turn). It is retried like an idempotent request — a generation is restored at
+most once — and a 404 on a retry, or a doubtful failure, is success when the live object is newer than `G` and has its
+size, CRC32C and mtime. Restoring needs `storage.objects.restore`.
 
 **Credentials.**
 
@@ -200,10 +213,15 @@ and `dir` (prefixes, only with a delimiter) together in name order.
   which allows the objects under the prefix and listings of it. A downscoped token can't read bucket metadata, so
   `SoftDeleteDays` needs the undownscoped credentials. When STS gives no `expires_in` (a person's source token, whose
   downscoped token expires with it), `Downscope` says 30 minutes from now.
+- `DownscopeRules(ctx, hc, source, bucket, rules)`: one boundary with one access boundary rule per `gcs.Rule`
+  (`Prefix`, `Write`), built as above, in order; 1 to `gcs.MaxRules` (10, Google's limit) rules, else an error before
+  anything is sent. The token may do what any rule allows. `Downscope` is `DownscopeRules` with one rule and sends the
+  same bytes as before.
 
 **The fake (`gcs/gcstest`).** `gcstest.New(t)` serves one bucket (`example-bucket`) with everything above, plus
 Google's OAuth token endpoint, STS (which refuses key-made source tokens without the cloud-platform scope, and holds
-its tokens to their boundary) and a metadata server (`UseForAuth`).
+its tokens to their boundary, of one or more rules — `Rules(token)`) and a metadata server (`UseForAuth`). With
+`SetSoftDeleteDays(n)` it keeps deleted and overwritten generations (`SoftDeleted()`), lists and restores them.
 Fault hooks: `Fail(op, n, status)` (status 0 drops the connection), `LoseAnswer(op, n)` (the request takes effect, the
 answer is lost), `CutUpload(after)`, `CutRead(after)`, `ExpireUploads()`; `Calls(op)` and `LastQuery(op)` count and
 show requests. `TestEmulator` runs the client against fsouza/fake-gcs-server when `PROCY_TEST_GCS_EMULATOR` is its URL.

@@ -6,6 +6,10 @@ import "time"
 // sends put_storage only to clients that report >= 1 and a SecretsKey.
 const Version = 1
 
+// VersionFull is the protocol version whose clients understand Location.Full (and hold copies with HeldStorageFull).
+// Version stays the lowest version a server talks to; a client that knows Full reports VersionFull.
+const VersionFull = 2
+
 // SSH request types on the device's connection.
 const (
 	// PutStorageRequest (server → client) carries Put; the client replies with PutReply.
@@ -72,6 +76,9 @@ type Location struct {
 	Bucket string `json:"bucket"`
 	Prefix string `json:"prefix,omitempty"` // "" or ends with "/"
 	Access string `json:"access"`           // AccessKey or AccessDevice
+	// Full: the location is over its size limit (Procy storage). Copies that write to it are held with
+	// HeldStorageFull; the tokens sent may not write. Only sent to clients reporting VersionFull or later.
+	Full bool `json:"full,omitempty"`
 }
 
 // Copy is one replication between a device location and a bucket location.
@@ -171,6 +178,10 @@ type NeedSecrets struct {
 	Reason string `json:"reason"` // "start", "expiring", "rejected"
 }
 
+// HeldStorageFull is the HeldReason of a copy that writes to a Full location (upload or two-way); it resumes on its
+// own when the location is no longer full.
+const HeldStorageFull = "storage_full"
+
 // Copy states.
 const (
 	StateWaiting  = "waiting"  // until the next run or the window opens
@@ -205,7 +216,7 @@ type Report struct {
 type CopyStatus struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
-	// Held: why ("source_missing", "source_empty", "bucket_empty", "new_index", "too_many_deletes") and how many deletions were
+	// Held: why ("source_missing", "source_empty", "bucket_empty", "new_index", "too_many_deletes", HeldStorageFull) and how many deletions were
 	// planned.
 	HeldReason  string `json:"held_reason,omitempty"`
 	HeldDeletes int64  `json:"held_deletes,omitempty"`

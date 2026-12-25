@@ -6,8 +6,10 @@
 //
 // It keeps one bucket: objects with generations (increasing with every write), metagenerations, custom metadata and
 // CRC32C; preconditions (412); ranged reads; listings with prefixes, delimiters and pages; multipart and resumable
-// uploads (308 with Range); rewrite; metadata patches; the bucket's soft-delete policy. Faults are injected with Fail
-// and CutUpload; Calls counts requests by operation. Tokens made by its STS are held to their access boundary.
+// uploads (308 with Range); rewrite; metadata patches; the bucket's soft-delete policy, with soft-deleted objects
+// (kept on delete and overwrite while the policy is on), their listing and restore. Faults are injected with Fail
+// and CutUpload; Calls counts requests by operation. Tokens made by its STS are held to their access boundary (one
+// or more rules).
 package gcstest
 
 import (
@@ -53,6 +55,7 @@ const (
 	OpCopy     = "copy"     // objects.rewrite
 	OpPatch    = "patch"    // objects.patch
 	OpBucket   = "bucket"   // buckets.get
+	OpRestore  = "restore"  // objects.restore
 	OpToken    = "token"    // the OAuth2 token endpoint
 	OpSTS      = "sts"      // the STS token exchange
 	OpMetadata = "metadata" // the metadata server's token
@@ -85,9 +88,24 @@ type session struct {
 	done        []byte // the final object's JSON
 }
 
-type boundary struct {
-	write  bool
-	prefix string
+// boundary is a downscoped token's rules; it may do what any of them allows.
+type boundary []gcs.Rule
+
+// allows says whether a rule covers name (or, for a listing, the listed prefix), for writing when write.
+func (b boundary) allows(name string, write bool) bool {
+	for _, r := range b {
+		if strings.HasPrefix(name, r.Prefix) && (r.Write || !write) {
+			return true
+		}
+	}
+	return false
+}
+
+// softObject is a soft-deleted generation.
+type softObject struct {
+	name          string
+	o             *object
+	deleted, hard time.Time
 }
 
 // Fake is a fake GCS server. Its methods are safe for concurrent use.
@@ -99,6 +117,7 @@ type Fake struct {
 
 	mu        sync.Mutex
 	objects   map[string]*object
+	soft      []softObject
 	gen       int64
 	now       func() time.Time
 	softDel   int64
@@ -274,12 +293,77 @@ func (f *Fake) STSRequests() []url.Values {
 	return slices.Clone(f.stsReqs)
 }
 
-// Boundary is the access boundary of a token made by the fake's STS.
+// Boundary is the access boundary of a token made by the fake's STS with one rule (its first rule otherwise).
 func (f *Fake) Boundary(token string) (prefix string, write, ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.scoped[token]
-	return b.prefix, b.write, ok
+	if !ok || len(b) == 0 {
+		return "", false, false
+	}
+	return b[0].Prefix, b[0].Write, true
+}
+
+// Rules are the rules of a token made by the fake's STS, in the order asked.
+func (f *Fake) Rules(token string) ([]gcs.Rule, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.scoped[token]
+	return slices.Clone([]gcs.Rule(b)), ok
+}
+
+// SoftDeleted are the names of the soft-deleted objects not yet gone for good, sorted, a name once per generation.
+func (f *Fake) SoftDeleted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.expireSoft()
+	var out []string
+	for _, so := range f.soft {
+		out = append(out, so.name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// --- soft delete (f.mu held)
+
+// set makes o the live object of name; the one it replaces is soft-deleted.
+func (f *Fake) set(name string, o *object) {
+	f.retire(name)
+	f.objects[name] = o
+}
+
+// retire removes the live object of name, soft-deleting it while the bucket's policy is on.
+func (f *Fake) retire(name string) {
+	o, ok := f.objects[name]
+	if !ok {
+		return
+	}
+	delete(f.objects, name)
+	if f.softDel > 0 {
+		now := f.now()
+		f.soft = append(f.soft, softObject{name: name, o: o, deleted: now,
+			hard: now.Add(time.Duration(f.softDel) * time.Second)})
+	}
+}
+
+// expireSoft forgets soft-deleted objects past their hard-delete time.
+func (f *Fake) expireSoft() {
+	now := f.now()
+	f.soft = slices.DeleteFunc(f.soft, func(so softObject) bool { return !now.Before(so.hard) })
+}
+
+// findSoft returns the index of the soft-deleted generation gen of name, or -1.
+func (f *Fake) findSoft(name string, gen int64) int {
+	f.expireSoft()
+	return slices.IndexFunc(f.soft, func(so softObject) bool { return so.name == name && so.o.gen == gen })
+}
+
+func (f *Fake) softJSON(so softObject) map[string]any {
+	j := f.objectJSON(so.name, so.o)
+	j["softDeleteTime"] = so.deleted.Format(time.RFC3339Nano)
+	j["hardDeleteTime"] = so.hard.Format(time.RFC3339Nano)
+	return j
 }
 
 // --- objects, directly
@@ -301,7 +385,7 @@ func (f *Fake) PutObject(name string, data []byte, mtime time.Time) gcs.Object {
 	now := f.now()
 	o := &object{data: slices.Clone(data), gen: f.newGen(), metagen: 1, updated: now, created: now, metadata: md,
 		contentType: "application/octet-stream"}
-	f.objects[name] = o
+	f.set(name, o)
 	return f.toObject(name, o)
 }
 
@@ -328,12 +412,13 @@ func (f *Fake) Names() []string {
 	return names
 }
 
-// DeleteObject deletes an object directly; false if there was none.
+// DeleteObject deletes an object directly (soft-deleting it while the bucket's policy is on); false if there was
+// none.
 func (f *Fake) DeleteObject(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, ok := f.objects[name]
-	delete(f.objects, name)
+	f.retire(name)
 	return ok
 }
 
@@ -436,29 +521,40 @@ func (f *Fake) route(r *http.Request) (op string, names []string, bucketOK bool)
 			return OpPut, nil, ok
 		}
 	case len(seg) >= 4 && seg[0] == "storage" && seg[1] == "v1" && seg[2] == "b":
-		ok := un(seg[3]) == f.Bucket
-		switch {
-		case len(seg) == 4 && r.Method == http.MethodGet:
-			return OpBucket, nil, ok
-		case len(seg) == 5 && seg[4] == "o" && r.Method == http.MethodGet:
-			return OpList, nil, ok
-		case len(seg) == 6 && seg[4] == "o":
-			name := un(seg[5])
-			switch r.Method {
-			case http.MethodGet:
-				if q.Get("alt") == "media" {
-					return OpRead, []string{name}, ok
-				}
-				return OpStat, []string{name}, ok
-			case http.MethodDelete:
-				return OpDelete, []string{name}, ok
-			case http.MethodPatch:
-				return OpPatch, []string{name}, ok
+		return f.routeJSON(r, seg, un)
+	}
+	return "", nil, false
+}
+
+// routeJSON is route for the JSON API (/storage/v1/b/...).
+func (f *Fake) routeJSON(r *http.Request, seg []string, un func(string) string) (op string, names []string,
+	bucketOK bool,
+) {
+	q := r.URL.Query()
+	ok := un(seg[3]) == f.Bucket
+	switch {
+	case len(seg) == 4 && r.Method == http.MethodGet:
+		return OpBucket, nil, ok
+	case len(seg) == 5 && seg[4] == "o" && r.Method == http.MethodGet:
+		return OpList, nil, ok
+	case len(seg) == 6 && seg[4] == "o":
+		name := un(seg[5])
+		switch r.Method {
+		case http.MethodGet:
+			if q.Get("alt") == "media" {
+				return OpRead, []string{name}, ok
 			}
-		case len(seg) == 11 && seg[4] == "o" && seg[6] == "rewriteTo" && seg[7] == "b" && seg[9] == "o" &&
-			r.Method == http.MethodPost:
-			return OpCopy, []string{un(seg[5]), un(seg[10])}, ok && un(seg[8]) == f.Bucket
+			return OpStat, []string{name}, ok
+		case http.MethodDelete:
+			return OpDelete, []string{name}, ok
+		case http.MethodPatch:
+			return OpPatch, []string{name}, ok
 		}
+	case len(seg) == 7 && seg[4] == "o" && seg[6] == "restore" && r.Method == http.MethodPost:
+		return OpRestore, []string{un(seg[5])}, ok
+	case len(seg) == 11 && seg[4] == "o" && seg[6] == "rewriteTo" && seg[7] == "b" && seg[9] == "o" &&
+		r.Method == http.MethodPost:
+		return OpCopy, []string{un(seg[5]), un(seg[10])}, ok && un(seg[8]) == f.Bucket
 	}
 	return "", nil, false
 }
@@ -527,7 +623,7 @@ func (f *Fake) serveOp(w http.ResponseWriter, r *http.Request, op string, names 
 		}
 	}
 	if op != OpChunk { // a session URI is its own authority
-		write := op == OpPut || op == OpStart || op == OpDelete || op == OpCopy || op == OpPatch
+		write := op == OpPut || op == OpStart || op == OpDelete || op == OpCopy || op == OpPatch || op == OpRestore
 		if e := f.authorize(r, op, names, write); e != nil {
 			writeErr(w, e.status, e.msg)
 			return
@@ -552,6 +648,8 @@ func (f *Fake) serveOp(w http.ResponseWriter, r *http.Request, op string, names 
 		f.serveCopy(w, r, names[0], names[1])
 	case OpPatch:
 		f.servePatch(w, r, names[0])
+	case OpRestore:
+		f.serveRestore(w, r, names[0])
 	case OpBucket:
 		f.mu.Lock()
 		s := f.softDel
@@ -574,24 +672,29 @@ func (f *Fake) authorize(r *http.Request, op string, names []string, write bool)
 	if !ok {
 		return nil
 	}
-	if write && !b.write {
+	if write && !slices.ContainsFunc(b, func(r gcs.Rule) bool { return r.Write }) {
 		return &apiErr{http.StatusForbidden, "the token may not write"}
 	}
-	if op == OpBucket {
+	switch op {
+	case OpBucket:
 		return &apiErr{http.StatusForbidden, "the token may not read the bucket"}
-	}
-	if op == OpList {
-		if !strings.HasPrefix(r.URL.Query().Get("prefix"), b.prefix) {
-			return &apiErr{http.StatusForbidden, "the token may not list outside its prefix"}
+	case OpList:
+		if !b.allows(r.URL.Query().Get("prefix"), false) {
+			return &apiErr{http.StatusForbidden, "the token may not list outside its prefixes"}
+		}
+		return nil
+	case OpStart, OpPut:
+		// the name is in the body; checked when stored
+		return nil
+	case OpCopy:
+		// read the source, write the destination
+		if !b.allows(names[0], false) || !b.allows(names[1], true) {
+			return &apiErr{http.StatusForbidden, "the token may not copy " + names[0] + " to " + names[1]}
 		}
 		return nil
 	}
-	if op == OpStart || op == OpPut {
-		// the name is in the body; checked when stored
-		return nil
-	}
 	for _, n := range names {
-		if !strings.HasPrefix(n, b.prefix) {
+		if !b.allows(n, write) {
 			return &apiErr{http.StatusForbidden, "the token may not use " + n}
 		}
 	}
@@ -604,7 +707,7 @@ func (f *Fake) allowedName(r *http.Request, name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.scoped[tok]
-	return !ok || strings.HasPrefix(name, b.prefix)
+	return !ok || b.allows(name, true)
 }
 
 func parseGen(q url.Values, key string) (*int64, bool) {
@@ -644,12 +747,21 @@ func precondition(q url.Values, o *object) *apiErr {
 	return nil
 }
 
-// lookup returns the live object, or nil, honoring a generation parameter.
+// lookup returns the live object, or nil, honoring a generation parameter (and softDeleted=true, which needs one).
 func (f *Fake) lookup(q url.Values, name string) (*object, *apiErr) {
 	o := f.objects[name]
 	g, ok := parseGen(q, "generation")
 	if !ok {
 		return nil, &apiErr{http.StatusBadRequest, "Invalid generation"}
+	}
+	if q.Get("softDeleted") == "true" {
+		if g == nil {
+			return nil, &apiErr{http.StatusBadRequest, "A generation is required with softDeleted"}
+		}
+		if i := f.findSoft(name, *g); i >= 0 {
+			return f.soft[i].o, nil
+		}
+		return nil, &apiErr{http.StatusNotFound, "No such object: " + f.Bucket + "/" + name}
 	}
 	if o == nil || g != nil && *g != o.gen {
 		return nil, &apiErr{http.StatusNotFound, "No such object: " + f.Bucket + "/" + name}
@@ -659,10 +771,15 @@ func (f *Fake) lookup(q url.Values, name string) (*object, *apiErr) {
 
 func (f *Fake) serveStat(w http.ResponseWriter, r *http.Request, name string) {
 	f.mu.Lock()
-	o, e := f.lookup(r.URL.Query(), name)
+	q := r.URL.Query()
+	o, e := f.lookup(q, name)
 	var j map[string]any
 	if e == nil {
 		j = f.objectJSON(name, o)
+		if q.Get("softDeleted") == "true" {
+			g, _ := parseGen(q, "generation")
+			j = f.softJSON(f.soft[f.findSoft(name, *g)])
+		}
 	}
 	f.mu.Unlock()
 	if e != nil {
@@ -766,6 +883,12 @@ func (f *Fake) serveList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		maxN = min(n, 1000)
+	}
+	if q.Get("softDeleted") == "true" {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.serveListSoft(w, q, prefix, min(maxN, f.pageSize))
+		return
 	}
 	after, afterPrefix := "", false
 	if t := q.Get("pageToken"); t != "" {
@@ -873,7 +996,7 @@ func (f *Fake) store(q url.Values, res resource, data []byte, hashHeader []strin
 	now := f.now()
 	o := &object{data: data, gen: f.newGen(), metagen: 1, updated: now, created: now, metadata: maps(res.Metadata),
 		contentType: ct}
-	f.objects[res.Name] = o
+	f.set(res.Name, o)
 	return f.objectJSON(res.Name, o), nil
 }
 
@@ -1163,7 +1286,7 @@ func (f *Fake) serveDelete(w http.ResponseWriter, r *http.Request, name string) 
 		e = precondition(q, o)
 	}
 	if e == nil {
-		delete(f.objects, name)
+		f.retire(name)
 	}
 	f.mu.Unlock()
 	if e != nil {
@@ -1230,11 +1353,6 @@ func (f *Fake) serveCopy(w http.ResponseWriter, r *http.Request, src, dst string
 		writeErr(w, e.status, e.msg)
 		return
 	}
-	if b, ok := f.scoped[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; ok &&
-		(!strings.HasPrefix(src, b.prefix) || !strings.HasPrefix(dst, b.prefix)) {
-		writeErr(w, http.StatusForbidden, "the token may not copy outside its prefix")
-		return
-	}
 	size := int64(len(o.data))
 	if f.rewriteN > 0 && size > f.rewriteN {
 		tok := q.Get("rewriteToken")
@@ -1264,10 +1382,81 @@ func (f *Fake) serveCopy(w http.ResponseWriter, r *http.Request, src, dst string
 	now := f.now()
 	n := &object{data: o.data, gen: f.newGen(), metagen: 1, updated: now, created: now, metadata: maps(o.metadata),
 		contentType: o.contentType}
-	f.objects[dst] = n
+	f.set(dst, n)
 	writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#rewriteResponse",
 		"totalBytesRewritten": strconv.FormatInt(size, 10), "objectSize": strconv.FormatInt(size, 10),
 		"done": true, "resource": f.objectJSON(dst, n)})
+}
+
+// serveListSoft lists soft-deleted objects (f.mu held): by name, then generation; the page token is the index of the
+// next entry.
+func (f *Fake) serveListSoft(w http.ResponseWriter, q url.Values, prefix string, maxN int) {
+	f.expireSoft()
+	var all []softObject
+	for _, so := range f.soft {
+		if strings.HasPrefix(so.name, prefix) {
+			all = append(all, so)
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].name != all[j].name {
+			return all[i].name < all[j].name
+		}
+		return all[i].o.gen < all[j].o.gen
+	})
+	start := 0
+	if t := q.Get("pageToken"); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil || n < 0 || n > len(all) {
+			writeErr(w, http.StatusBadRequest, "Invalid pageToken")
+			return
+		}
+		start = n
+	}
+	end := min(start+maxN, len(all))
+	items := []map[string]any{}
+	for _, so := range all[start:end] {
+		items = append(items, f.softJSON(so))
+	}
+	out := map[string]any{"kind": "storage#objects"}
+	if len(items) > 0 {
+		out["items"] = items
+	}
+	if end < len(all) {
+		out["nextPageToken"] = strconv.Itoa(end)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// serveRestore makes a soft-deleted generation the live object again, with a new generation.
+func (f *Fake) serveRestore(w http.ResponseWriter, r *http.Request, name string) {
+	q := r.URL.Query()
+	g, ok := parseGen(q, "generation")
+	if !ok || g == nil {
+		writeErr(w, http.StatusBadRequest, "A generation is required")
+		return
+	}
+	f.mu.Lock()
+	i := f.findSoft(name, *g)
+	if i < 0 {
+		f.mu.Unlock()
+		writeErr(w, http.StatusNotFound, "No such object: "+f.Bucket+"/"+name)
+		return
+	}
+	if e := precondition(q, f.objects[name]); e != nil {
+		f.mu.Unlock()
+		writeErr(w, e.status, e.msg)
+		return
+	}
+	so := f.soft[i]
+	f.soft = slices.Delete(f.soft, i, i+1)
+	now := f.now()
+	n := *so.o
+	n.gen, n.metagen, n.updated, n.metadata = f.newGen(), 1, now, maps(so.o.metadata)
+	f.set(name, &n)
+	j := f.objectJSON(name, &n)
+	f.mu.Unlock()
+	writeJSON(w, http.StatusOK, j)
 }
 
 // --- auth endpoints
@@ -1452,34 +1641,42 @@ func (f *Fake) serveSTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rules := opts.AccessBoundary.AccessBoundaryRules
-	if len(rules) != 1 || len(rules[0].AvailablePermissions) != 1 {
-		tokenErr(w, http.StatusBadRequest, "invalid_request", "one rule with one permission expected")
-		return
-	}
-	rule := rules[0]
-	if rule.AvailableResource != "//storage.googleapis.com/projects/_/buckets/"+f.Bucket {
-		tokenErr(w, http.StatusBadRequest, "invalid_request", "unknown resource "+rule.AvailableResource)
+	if len(rules) < 1 || len(rules) > gcs.MaxRules {
+		// Google allows at most 10 rules in a boundary
+		tokenErr(w, http.StatusBadRequest, "invalid_request", "1 to 10 access boundary rules expected")
 		return
 	}
 	var b boundary
-	switch rule.AvailablePermissions[0] {
-	case "inRole:roles/storage.objectViewer":
-	case "inRole:roles/storage.objectUser":
-		b.write = true
-	default:
-		tokenErr(w, http.StatusBadRequest, "invalid_request", "unsupported permission")
-		return
-	}
-	if c := rule.AvailabilityCondition; c != nil {
-		rm := resourcePrefix.FindStringSubmatch(c.Expression)
-		lm := listPrefix.FindStringSubmatch(c.Expression)
-		want := "projects/_/buckets/" + f.Bucket + "/objects/"
-		if rm == nil || lm == nil || !strings.HasPrefix(unCEL(rm[1]), want) ||
-			strings.TrimPrefix(unCEL(rm[1]), want) != unCEL(lm[1]) {
-			tokenErr(w, http.StatusBadRequest, "invalid_request", "unsupported condition")
+	for _, rule := range rules {
+		if len(rule.AvailablePermissions) != 1 {
+			tokenErr(w, http.StatusBadRequest, "invalid_request", "one permission per rule expected")
 			return
 		}
-		b.prefix = unCEL(lm[1])
+		if rule.AvailableResource != "//storage.googleapis.com/projects/_/buckets/"+f.Bucket {
+			tokenErr(w, http.StatusBadRequest, "invalid_request", "unknown resource "+rule.AvailableResource)
+			return
+		}
+		var br gcs.Rule
+		switch rule.AvailablePermissions[0] {
+		case "inRole:roles/storage.objectViewer":
+		case "inRole:roles/storage.objectUser":
+			br.Write = true
+		default:
+			tokenErr(w, http.StatusBadRequest, "invalid_request", "unsupported permission")
+			return
+		}
+		if c := rule.AvailabilityCondition; c != nil {
+			rm := resourcePrefix.FindStringSubmatch(c.Expression)
+			lm := listPrefix.FindStringSubmatch(c.Expression)
+			want := "projects/_/buckets/" + f.Bucket + "/objects/"
+			if rm == nil || lm == nil || !strings.HasPrefix(unCEL(rm[1]), want) ||
+				strings.TrimPrefix(unCEL(rm[1]), want) != unCEL(lm[1]) {
+				tokenErr(w, http.StatusBadRequest, "invalid_request", "unsupported condition")
+				return
+			}
+			br.Prefix = unCEL(lm[1])
+		}
+		b = append(b, br)
 	}
 	f.mu.Lock()
 	t := f.issue("fake-downscoped")
