@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/pohcee/procy-server/client/storage/copy/source"
 	"github.com/pohcee/procy-server/share/storage"
@@ -246,4 +247,20 @@ func TestOwnTempFilesSkipped(t *testing.T) {
 	assert.Equal(t, []string{"a"}, keys(v.remote()))
 	_, err := os.Stat(filepath.Join(v.dir, ".procy-0123abcd.tmp"))
 	assert.NotErrorIs(t, err, fs.ErrNotExist, "left alone")
+}
+
+func TestDamagedRecord(t *testing.T) {
+	v := newEnv(t, storage.Copy{Direction: storage.BothWays})
+	for _, p := range []string{"a", "b", "c"} {
+		v.write(p, p)
+	}
+	v.mustRun()
+	require.NoError(t, v.e.ix.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketFiles).Put([]byte("b"), []byte{9}) }))
+	err := v.run()
+	require.ErrorIs(t, err, errRecord)
+	assert.Equal(t, storage.StateError, v.e.Status().State)
+	w := v.writes()
+	v.mustRun()
+	assert.Equal(t, w, v.writes())
+	assert.Len(t, v.remote(), 3)
 }

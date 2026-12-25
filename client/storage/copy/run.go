@@ -48,7 +48,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	})
 	e.pendingFiles.Store(0)
 	e.pendingBytes.Store(0)
-	err = e.run(ctx, cfg, start, win)
+	err = e.runContained(ctx, cfg, start, win)
 	if ferr := e.ix.flush(); err == nil && ferr != nil {
 		err = ferr
 	}
@@ -75,6 +75,16 @@ func (e *Engine) Run(ctx context.Context) error {
 		e.log.Errorf("copy %s: %v", cfg.Copy.ID, err)
 	}
 	return err
+}
+
+// runContained turns a panic (bbolt panics on some damage of its file) into an error, so the client keeps running.
+func (e *Engine) runContained(ctx context.Context, cfg Config, start time.Time, win window) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = e.damaged(fmt.Errorf("%w: %v", errRecord, p))
+		}
+	}()
+	return e.run(ctx, cfg, start, win)
 }
 
 // damaged moves a damaged index aside: the next run rebuilds it.
@@ -145,6 +155,9 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	p, err := e.plan(ctx, cfg, m, fsys, full, start)
 	if p != nil {
 		defer p.remove()
+	}
+	if errors.Is(err, errRecord) {
+		return e.damaged(err)
 	}
 	if err != nil {
 		return err
@@ -435,7 +448,7 @@ func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, f
 	case pl.rs.err() != nil:
 		return p, pl.rs.err()
 	case pl.ic.err != nil:
-		return p, e.damaged(pl.ic.err)
+		return p, pl.ic.err // wraps errRecord; run moves the index aside once the cursors are closed
 	}
 	if err, _ := pl.emitErr.Load().(error); err != nil {
 		return p, err
