@@ -817,6 +817,8 @@ func TestUsageLogCountsOwnAndRefused(t *testing.T) {
 		logRowBy("procy-server-storage/1 (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
 		logRowBy("x "+cfg.UserAgent()+"-not (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
 		logRowBy(cfg.UserAgent()+" (gzip)", h, "GET", uri, 5000, b, "orgs/t1/a"),
+		logRowBy(cfg.UserAgent()+",gzip(gfe)", h, "GET", uri, 5000, b, "orgs/t1/a"),
+		logRowBy(cfg.UserAgent()+"0,gzip(gfe)", h, "GET", uri, 100, b, "orgs/t1/a"),
 		logRowBy(procystorage.AgentKey("other")+" (gzip)", h, "GET", uri, 100, b, "orgs/t1/a"),
 		logRowStatus("procy/1.16.0", 403, h, "GET", uri, 300, b, "orgs/t1/a"),
 		logRowStatus("procy/1.16.0", 404, h, "GET", uri, 300, b, "orgs/t1/a"),
@@ -827,9 +829,45 @@ func TestUsageLogCountsOwnAndRefused(t *testing.T) {
 	got, err := procystorage.ParseUsageLog(bytes.NewReader(log), cfg)
 	require.NoError(t, err)
 	require.Len(t, got["t1"], 1)
-	assert.Equal(t, int64(5), got["t1"][0].Requests, "spoofed agents count; the server's and refused ones don't")
-	assert.Equal(t, int64(310), got["t1"][0].Bytes)
+	assert.Equal(t, int64(6), got["t1"][0].Requests, "spoofed agents count; the server's and refused ones don't")
+	assert.Equal(t, int64(410), got["t1"][0].Bytes)
 	assert.NotEqual(t, procystorage.AgentKey("secret"), procystorage.AgentKey("other"))
 	assert.Equal(t, procystorage.AgentKey("secret"), procystorage.AgentKey("secret"), "the same on every node")
 	assert.NotContains(t, cfg.UserAgent(), "secret")
+}
+
+// A file written after the folder was listed for its deletion (a new generation) is not deleted: only what was
+// listed goes.
+func TestDeleteDueKeepsFilesWrittenMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	for i := range 6 {
+		e.put(fmt.Sprintf("orgs/t1/f%02d", i), 10)
+	}
+	e.setSharedOn("t1", false)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	defer procystorage.SetDeleteCheckEvery(3)()
+	e.sharedHook = func(n int) {
+		if n == 2 { // during the deletion: an earlier token overwrites a file not deleted yet
+			e.put("orgs/t1/f05", 20)
+		}
+	}
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Equal(t, []string{"orgs/t1/f05"}, e.bucket.Names())
+}
+
+// A change of the limit alone, while the operator's switch is off, sets the full flag again and schedules nothing.
+func TestLimitChangedOnlyEvaluates(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 1500)
+	require.NoError(t, e.svc.Measure(ctx))
+	require.True(t, e.state(t, "t1").Full)
+	e.features.off["t1"] = true
+	e.features.limit["t1"] = 10_000
+	require.NoError(t, e.svc.LimitChanged(ctx, "t1"))
+	st := e.state(t, "t1")
+	assert.False(t, st.Full)
+	assert.Nil(t, st.DeleteAfter, "nothing scheduled")
 }

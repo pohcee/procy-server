@@ -7,6 +7,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pohcee/procy-server/share/storage/gcs"
 )
@@ -17,8 +18,9 @@ type Bucket interface {
 	Folders(ctx context.Context, prefix string) ([]string, error)
 	// Size sums the sizes of the objects under prefix.
 	Size(ctx context.Context, prefix string) (bytes, objects int64, err error)
-	// DeleteAll deletes every object under prefix and returns how many it deleted. Every DeleteCheckEvery objects it
-	// asks goOn (nil: never) whether to go on, and stops with ErrDeleteStopped when it says no.
+	// DeleteAll deletes every object under prefix, as listed when it starts (an object written afterwards stays), and
+	// returns how many it deleted. Every so many objects, and every few seconds, it asks goOn (nil: never) whether to
+	// go on, and stops with ErrDeleteStopped when it says no.
 	DeleteAll(ctx context.Context, prefix string, goOn func(ctx context.Context) (bool, error)) (int64, error)
 }
 
@@ -35,8 +37,12 @@ type GCSBucket struct{ C *gcs.Client }
 // ErrDeleteStopped: DeleteAll stopped because the deletion is no longer due.
 var ErrDeleteStopped = errors.New("procy storage: the deletion was stopped: it is no longer due")
 
-// deleteCheckEvery is how many objects DeleteAll deletes between two checks that the deletion is still due.
-var deleteCheckEvery = 100
+// deleteCheckEvery and deleteCheckAfter are how many objects DeleteAll deletes, and how long it deletes, between two
+// checks that the deletion is still due.
+var (
+	deleteCheckEvery = 100
+	deleteCheckAfter = 2 * time.Second
+)
 
 // Folders implements Bucket.
 func (b GCSBucket) Folders(ctx context.Context, prefix string) ([]string, error) {
@@ -61,16 +67,21 @@ func (b GCSBucket) DeleteAll(ctx context.Context, prefix string, goOn func(ctx c
 	if prefix == "" || !strings.HasSuffix(prefix, "/") {
 		return 0, fmt.Errorf("procy storage: refusing to delete %q: not a folder", prefix)
 	}
-	var names []string
+	type listed struct {
+		name string
+		gen  int64
+	}
+	var objs []listed
 	if err := b.C.List(ctx, prefix, "", func(o gcs.Object) error {
-		names = append(names, o.Name)
+		objs = append(objs, listed{o.Name, o.Generation})
 		return nil
 	}, nil); err != nil {
 		return 0, err
 	}
 	var n int64
-	for i, name := range names {
-		if goOn != nil && i > 0 && i%deleteCheckEvery == 0 {
+	checked := time.Now()
+	for i, o := range objs {
+		if goOn != nil && i > 0 && (i%deleteCheckEvery == 0 || time.Since(checked) >= deleteCheckAfter) {
 			ok, err := goOn(ctx)
 			if err != nil {
 				return n, err
@@ -78,8 +89,17 @@ func (b GCSBucket) DeleteAll(ctx context.Context, prefix string, goOn func(ctx c
 			if !ok {
 				return n, ErrDeleteStopped
 			}
+			checked = time.Now()
 		}
-		if err := b.C.Delete(ctx, name, nil); err != nil && !errors.Is(err, gcs.ErrNotFound) {
+		var gen *int64
+		if o.gen > 0 {
+			gen = &o.gen
+		}
+		err := b.C.Delete(ctx, o.name, gen)
+		switch {
+		case errors.Is(err, gcs.ErrNotFound), errors.Is(err, gcs.ErrPrecondition):
+			continue // gone already, or written again since the listing: kept
+		case err != nil:
 			return n, err
 		}
 		n++

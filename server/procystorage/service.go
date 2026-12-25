@@ -386,3 +386,19 @@ func (s *Service) FeatureChanged(ctx context.Context, tid tenant.ID, enabled boo
 	}
 	return errors.Join(errs...)
 }
+
+// LimitChanged follows an operator's change of tid's limit alone (features OnChange): its full flag is set again,
+// and its devices told when it flips. Nothing is scheduled or canceled.
+func (s *Service) LimitChanged(ctx context.Context, tid tenant.ID) error {
+	if s.o.Config.OrgPrefix(tid) == "" {
+		return nil
+	}
+	st, err := s.o.Store.Get(ctx, tid)
+	if err != nil || st.MeasuredAt == nil {
+		return err
+	}
+	if err := s.evaluate(ctx, st); err != nil {
+		return fmt.Errorf("the limit of %s: %w", tid, err)
+	}
+	return nil
+}

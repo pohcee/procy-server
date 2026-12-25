@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unicode"
 
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -47,14 +48,14 @@ func (c Config) UserAgent() string {
 	return UserAgentName + "-" + c.AgentKey
 }
 
-// own reports whether a request of the usage logs with the user agent ua is the server's own: one of its words is
-// exactly UserAgent (Google adds words, such as " (gzip)").
+// own reports whether a request of the usage logs with the user agent ua is the server's own: one of its words,
+// between spaces or commas, is exactly UserAgent (Google adds words, such as ",gzip(gfe)").
 func (c Config) own(ua string) bool {
 	if c.AgentKey == "" {
 		return false
 	}
 	want := c.UserAgent()
-	for _, f := range strings.Fields(ua) {
+	for _, f := range strings.FieldsFunc(ua, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
 		if f == want {
 			return true
 		}

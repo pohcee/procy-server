@@ -90,7 +90,12 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 			// off: its folder is deleted in 30 days (the features service mails the administrators); on again: kept
 			// when the organization uses it. In the operator's request, so that a failure is theirs to see; the
 			// limit may have changed too.
-			err := svc.FeatureChanged(context.WithoutCancel(ctx), c.Org, c.Enabled)
+			var err error
+			if c.Switched {
+				err = svc.FeatureChanged(context.WithoutCancel(ctx), c.Org, c.Enabled)
+			} else {
+				err = svc.LimitChanged(context.WithoutCancel(ctx), c.Org)
+			}
 			if c.Switched && s.cloudStorage != nil {
 				// shared storage in Procy storage can't be used (or can again): its devices get their settings
 				s.cloudStorage.LocationChanged(tenant.WithID(context.Background(), c.Org), sharedLocationID)

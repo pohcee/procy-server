@@ -468,6 +468,8 @@ func TestPlaceChangeConfirm(t *testing.T) {
 		{ID: "k2", ClientID: "c2", LocationID: "own", Prefix: "elsewhere/"}}
 	f.locs.drives = []cloudstorage.Drive{{ID: "d1", ClientID: "c3", LocationID: cloudstorage.SharedID}}
 	f.open(t, root, false)
+	f.now = f.now.Add(sharedstorage.SessionFresh + time.Minute) // stale: not counted as open
+	f.open(t, root, false)
 
 	// renaming isn't moving
 	c = f.set(t, sharedstorage.Update{Enabled: true, Name: "Team files", Place: sharedstorage.PlaceProcy})

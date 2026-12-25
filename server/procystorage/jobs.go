@@ -228,10 +228,17 @@ func (s *Service) DeleteDue(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		s.o.Log.Infof("procy storage: deleted the folder of %s (%d files; %s)", org, n, st.DeleteReason)
-		s.audit(ctx, st, ActionDelete, map[string]any{"files": n, "reason": st.DeleteReason})
+		details := map[string]any{"files": n, "reason": st.DeleteReason}
 		if !recorded {
-			s.o.Log.Infof("procy storage: the deletion of the folder of %s was canceled or put off as it finished", org)
+			// canceled or put off after the last check: its last files went all the same
+			details["canceled_meanwhile"] = true
+			s.o.Log.Errorf("procy storage: the deletion of the folder of %s was canceled or put off while its last "+
+				"%d files were being deleted", org, n)
+		} else {
+			s.o.Log.Infof("procy storage: deleted the folder of %s (%d files; %s)", org, n, st.DeleteReason)
+		}
+		s.audit(ctx, st, ActionDelete, details)
+		if !recorded {
 			continue
 		}
 		if st.Full {

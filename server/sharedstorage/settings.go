@@ -271,7 +271,11 @@ func (s *Service) placeChange(ctx context.Context, leavesProcy bool) (PlaceChang
 	if err != nil {
 		return pc, err
 	}
-	pc.Sessions = len(sessions)
+	for _, sess := range sessions {
+		if !sess.Stale {
+			pc.Sessions++
+		}
+	}
 	return pc, nil
 }
 
