@@ -159,17 +159,21 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	e.stMu.Lock()
 	e.approved = nil
 	e.stMu.Unlock()
-	if full {
-		if err := e.ix.setMetaTime(keyNeedFull, time.Time{}); err != nil {
+	// Until this run ends well, the next one lists the bucket: a crash may have lost index records of files that
+	// were sent, and an upload copy that trusted its index would then send them again.
+	dirty := p.small.n+p.large.n > 0
+	if dirty {
+		if err := e.ix.setMetaTime(keyNeedFull, start); err != nil {
 			return err
 		}
 	}
 	e.needFull.Store(false)
 	err = e.execute(ctx, cfg, fsys, p, win)
-	if e.needFull.Load() {
-		if serr := e.ix.setMetaTime(keyNeedFull, e.now()); serr != nil && err == nil {
-			err = serr
-		}
+	if ferr := e.ix.flush(); err == nil {
+		err = ferr
+	}
+	if (dirty || full) && err == nil && !e.needFull.Load() {
+		err = e.ix.setMetaTime(keyNeedFull, time.Time{})
 	}
 	if err == nil && full {
 		e.rebuilt = false

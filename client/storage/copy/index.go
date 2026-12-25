@@ -84,6 +84,7 @@ type index struct {
 
 	mu      sync.Mutex
 	staged  []stagedOp
+	lost    bool // tests: a crash, nothing more is committed
 	stopped chan struct{}
 	done    chan struct{}
 }
@@ -205,6 +206,10 @@ func (ix *index) remove(path string) {
 
 func (ix *index) stage(op stagedOp) {
 	ix.mu.Lock()
+	if ix.lost {
+		ix.mu.Unlock()
+		return
+	}
 	ix.staged = append(ix.staged, op)
 	full := len(ix.staged) >= commitBatch
 	ix.mu.Unlock()
