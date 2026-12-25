@@ -2,6 +2,7 @@ package clientdata
 
 import (
 	"context"
+	"encoding/base64"
 	"slices"
 	"strconv"
 	"sync"
@@ -96,6 +97,11 @@ type Client struct {
 	// (chshare.ConnectionRequest.ResumeVersion); 0 for clients before that. Use GetConnectionWithResume to decide
 	// whether to send anything of resuming.
 	ResumeVersion int `json:"resume_version,omitempty"`
+	// StorageVersion and SecretsKey are what the client said at connect about cloud storage
+	// (chshare.ConnectionRequest.StorageVersion, .SecretsKey); 0 and "" for clients before that and for clients with
+	// [storage] enabled = false. Use StorageConnection to decide whether to send anything of cloud storage.
+	StorageVersion int    `json:"storage_version,omitempty"`
+	SecretsKey     string `json:"secrets_key,omitempty"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -381,6 +387,29 @@ func (c *Client) DoorsConnection() (conn ssh.Conn, ok bool) {
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.Connection, c.DoorsVersion >= 1 && c.ConnectVersion >= 1 && c.DeviceKey != ""
+}
+
+// StorageConnection is the client's connection and whether the client said on that very connection that it takes
+// cloud storage: StorageVersion >= 1 and a SecretsKey that is standard base64 of 32 bytes (an X25519 public key).
+// Only then may put_storage be sent on it; a client before cloud storage logs an unknown request.
+func (c *Client) StorageConnection() (conn ssh.Conn, ok bool) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.StorageVersion >= 1 && ValidSecretsKey(c.SecretsKey)
+}
+
+// GetStorageCapability is what the client said at connect about cloud storage (StorageVersion, SecretsKey), also for
+// a client that isn't connected here (as stored).
+func (c *Client) GetStorageCapability() (version int, secretsKey string) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.StorageVersion, c.SecretsKey
+}
+
+// ValidSecretsKey reports whether k is standard base64 of 32 bytes.
+func ValidSecretsKey(k string) bool {
+	b, err := base64.StdEncoding.DecodeString(k)
+	return err == nil && len(b) == 32
 }
 
 // RefusesServer is whether the client refuses connections that the server makes itself ([connections]
@@ -884,6 +913,8 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.DeviceKey = req.DeviceKey
 	client.DoorsVersion = req.DoorsVersion
 	client.ResumeVersion = req.ResumeVersion
+	client.StorageVersion = req.StorageVersion
+	client.SecretsKey = req.SecretsKey
 	client.Refuses = req.Refuses
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost

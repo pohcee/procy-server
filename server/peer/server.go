@@ -282,6 +282,12 @@ func (s *Server) call(ctx context.Context, req callRequest) (any, error) {
 			return nil, err
 		}
 		return nil, d.UpdateAttributes(ctx, id, a)
+	case opPutStorage:
+		var a dispatch.StoragePut
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		return d.PutStorage(ctx, id, a)
 	default:
 		return nil, fmt.Errorf("unknown peer call %q", req.Op)
 	}

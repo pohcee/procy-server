@@ -77,6 +77,12 @@ var DoorMembersDeviceFunctions = []string{"device_door_members(text, text[])", "
 // such group, and the API refuses to turn the setting on (pgaccessrequests.Store.DevicesUngranted).
 var AccessRequestsDeviceFunctions = []string{"device_access_policies(text)", "device_access_gating(text, text, text[])"}
 
+// StorageDeviceFunctions are the functions through which a device process stores what devices report of their cloud
+// storage and asks a process with the vault for a put_storage to a device (migration 2600). Granted by
+// migrate.GrantDevice, allowed by CheckDeviceRole, never required: until they are granted, the device process starts,
+// keeps no cloud storage report and asks for no put_storage (devices get theirs from the API processes' own pushes).
+var StorageDeviceFunctions = []string{"device_storage_report(text, text, jsonb)", "device_storage_request_push(text, text, text)"}
+
 // DeviceMayServeDoors reports whether the role db connects as may execute DoorsDeviceFunctions (false too when the
 // database hasn't the functions yet).
 func DeviceMayServeDoors(ctx context.Context, db *sqlx.DB) (bool, error) {
@@ -87,6 +93,12 @@ func DeviceMayServeDoors(ctx context.Context, db *sqlx.DB) (bool, error) {
 // (false too when the database hasn't the functions yet).
 func DeviceMayStoreTunnelActivity(ctx context.Context, db *sqlx.DB) (bool, error) {
 	return mayExecute(ctx, db, TunnelActivityDeviceFunctions)
+}
+
+// DeviceMayStoreStorage reports whether the role db connects as may execute StorageDeviceFunctions (false too when the
+// database hasn't the functions yet).
+func DeviceMayStoreStorage(ctx context.Context, db *sqlx.DB) (bool, error) {
+	return mayExecute(ctx, db, StorageDeviceFunctions)
 }
 
 // mayExecute reports whether every one of fns exists and the role db connects as may execute it.
@@ -196,6 +208,7 @@ func CheckDeviceRole(ctx context.Context, db *sqlx.DB) error {
 	allowed = append(allowed, existingFunctions(ctx, db, DoorsDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, DoorMembersDeviceFunctions)...)
 	allowed = append(allowed, existingFunctions(ctx, db, AccessRequestsDeviceFunctions)...)
+	allowed = append(allowed, existingFunctions(ctx, db, StorageDeviceFunctions)...)
 	var extra []string
 	if err := db.SelectContext(ctx, &extra, `SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

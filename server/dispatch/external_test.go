@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/pohcee/procy-server/share/session"
+	"github.com/pohcee/procy-server/share/storage"
 
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
@@ -36,6 +37,9 @@ func (externalDispatcher) SetTunnelACL(context.Context, string, string, *string)
 func (externalDispatcher) RefreshUpdatesStatus(context.Context, string) error          { return nil }
 func (externalDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
 	return nil
+}
+func (externalDispatcher) PutStorage(context.Context, string, dispatch.StoragePut) (*storage.PutReply, error) {
+	return nil, nil
 }
 
 func (externalDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
