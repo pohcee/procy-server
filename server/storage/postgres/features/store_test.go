@@ -18,10 +18,12 @@ func newStore(t *testing.T) sf.Store {
 	return Store{DB: d.App}
 }
 
-func TestFeaturesStandaloneAllOn(t *testing.T)       { featurestest.StandaloneAllOn(t, newStore) }
-func TestFeatureSetAndList(t *testing.T)              { featurestest.SetAndList(t, newStore) }
-func TestRequestLifecycle(t *testing.T)               { featurestest.RequestLifecycle(t, newStore) }
-func TestFeatureRequestEmailsOperators(t *testing.T) { featurestest.RequestEmailsOperators(t, newStore) }
+func TestFeaturesStandaloneAllOn(t *testing.T) { featurestest.StandaloneAllOn(t, newStore) }
+func TestFeatureSetAndList(t *testing.T)       { featurestest.SetAndList(t, newStore) }
+func TestRequestLifecycle(t *testing.T)        { featurestest.RequestLifecycle(t, newStore) }
+func TestFeatureRequestEmailsOperators(t *testing.T) {
+	featurestest.RequestEmailsOperators(t, newStore)
+}
 
 // The tables have row-level security, the operators' read of every request works in the system tenant only, and
 // whether the server has operators is whether the system tenant has members.
