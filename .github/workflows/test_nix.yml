@@ -45,6 +45,26 @@ jobs:
           GOOS=darwin go vet ./...
           go test -race ./...
 
+      # share/storage: wire types and the GCS client the server, rport and procy share; standard library only
+      - name: Test the storage module
+        working-directory: share/storage
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+          GOOS=freebsd go vet ./...
+          test "$(go list -m all | wc -l)" = 1 || { echo "share/storage must have no dependencies"; go list -m all; exit 1; }
+          go test -race ./...
+          go test -run XXX -fuzz FuzzParseListPage -fuzztime 20s ./gcs/
+
+      - name: Test the GCS client against fake-gcs-server
+        working-directory: share/storage
+        run: |
+          docker run -d --rm --name fake-gcs -p 4443:4443 fsouza/fake-gcs-server:1.56.1 -scheme http -public-host localhost:4443
+          trap 'docker rm -f fake-gcs >/dev/null' EXIT
+          for i in $(seq 30); do curl -sf http://localhost:4443/storage/v1/b >/dev/null && break; sleep 1; done
+          PROCY_TEST_GCS_EMULATOR=http://localhost:4443 go test -count=1 -v -run Emulator ./gcs/
+
       - name: Test against Samba
         run: go test -race -v -run Samba ./server/drives/smb
         env:
