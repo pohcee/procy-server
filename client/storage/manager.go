@@ -3,9 +3,9 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +15,7 @@ import (
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/storage/gcs"
 )
 
 // Status cadence (storage_status).
@@ -48,6 +49,8 @@ type Options struct {
 	Clock     Clock // nil: the real one
 	// HelperCandidates are where procy is looked for; nil: beside rport, then [storage] procy_path.
 	HelperCandidates []string
+	// Proxy is [client] proxy: Google is reached through it too. nil: the environment's proxy, if any.
+	Proxy *url.URL
 }
 
 // Manager runs the device's copies and cloud drives as the server last asked.
@@ -61,6 +64,11 @@ type Manager struct {
 	candidates []string
 	rules      rules
 	secrets    *secrets
+	transport  http.RoundTripper
+
+	deviceOnce sync.Once
+	deviceTS   gcs.TokenSource
+	deviceErr  error
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -102,8 +110,9 @@ func NewManager(o Options) *Manager {
 		m.clock = realClock{}
 	}
 	if m.newEngine == nil {
-		m.newEngine = defaultEngine
+		m.newEngine = m.copyEngine
 	}
+	m.transport = newTransport(o.Proxy)
 	if m.candidates == nil {
 		m.candidates = helperCandidates(o.Config.ProcyPath)
 	}
@@ -362,10 +371,9 @@ func (m *Manager) spec(c storage.Copy, loc storage.Location) EngineSpec {
 	if loc.Access == storage.AccessKey {
 		key := storage.TokenKey(loc.ID, c.Direction != storage.Download)
 		s.Tokens = tokenSource{s: m.secrets, key: key}
-		s.HTTP = &http.Client{Transport: rejectWatch{base: http.DefaultTransport, s: m.secrets, key: key}}
+		s.HTTP = &http.Client{Transport: rejectWatch{base: m.transport, s: m.secrets, key: key}}
 	} else {
-		s.GoogleCredentials = m.cfg.GoogleCredentials
-		s.HTTP = &http.Client{}
+		s.HTTP = &http.Client{Transport: m.transport}
 	}
 	if c.SourceKind == storage.SourceShare {
 		s.SharePassword, _ = m.secrets.share(c.ID)
@@ -576,8 +584,3 @@ func (m *Manager) cleanup() {
 		}
 	}
 }
-
-// errNoEngine: this build has no copy engine.
-var errNoEngine = errors.New("this client has no copy engine")
-
-func defaultEngine(EngineSpec) (Engine, error) { return nil, errNoEngine }

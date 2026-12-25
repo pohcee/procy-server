@@ -33,6 +33,7 @@ func (c *Client) setupStorage() {
 		DataDir: c.configHolder.Client.DataDir,
 		Key:     k,
 		Logger:  c.Logger.Fork("storage"),
+		Proxy:   c.configHolder.Client.ProxyURL,
 	})
 }
 

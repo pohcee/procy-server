@@ -92,7 +92,9 @@ func (v *env) write(p, content string) {
 	require.NoError(v.t, os.Chtimes(full, mt, mt))
 }
 
-func (v *env) remove(p string) { require.NoError(v.t, os.RemoveAll(filepath.Join(v.dir, filepath.FromSlash(p)))) }
+func (v *env) remove(p string) {
+	require.NoError(v.t, os.RemoveAll(filepath.Join(v.dir, filepath.FromSlash(p))))
+}
 
 func (v *env) put(p, content string) {
 	v.fake.PutObject(testPrefix+p, []byte(content), v.mtime())

@@ -29,9 +29,8 @@ type EngineSpec struct {
 	DataDir  string // the copy's own folder, for its index: <data_dir>/storage/copies/<id>
 	// MaxParallel is [storage] max_parallel.
 	MaxParallel int
-	// Tokens serves tokens for AccessKey locations; nil for AccessDevice (then GoogleCredentials).
-	Tokens            TokenSource
-	GoogleCredentials string
+	// Tokens serves tokens for AccessKey locations; nil for AccessDevice (the device's own credentials).
+	Tokens TokenSource
 	// HTTP is the client for Google; it tells the client when a token is refused.
 	HTTP *http.Client
 	// SharePassword is the password of Copy.Share.
