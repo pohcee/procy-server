@@ -233,5 +233,6 @@
 	"Your request for %s was declined": "Ihre Anfrage für %s wurde abgelehnt",
 	"Procy's operators declined the request of %s for %s.\n": "Die Betreiber von Procy haben die Anfrage von %s für %s abgelehnt.\n",
 	"Their answer:\n%s": "Die Antwort der Betreiber:\n%s",
-	"An administrator can ask again on the website, where the feature is offered.": "Ein Administrator kann auf der Website, dort wo die Funktion angeboten wird, erneut anfragen."
+	"An administrator can ask again on the website, where the feature is offered.": "Ein Administrator kann auf der Website, dort wo die Funktion angeboten wird, erneut anfragen.",
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "Remotedesktops, die jetzt aufgezeichnet werden, werden weiter aufgezeichnet, bis ein Administrator die Aufzeichnung ausschaltet. Die Aufzeichnung kann aber nicht eingeschaltet oder verschärft werden, und aufgezeichnete Desktops können für neue Genehmigungen nicht gewählt werden."
 }

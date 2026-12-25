@@ -69,3 +69,20 @@ func TestFeatureRequestsAdminsOnly(t *testing.T) {
 	assert.True(t, f.OperatorControlled)
 	assert.Nil(t, f.Request, "not an administrator")
 }
+
+// While desktop recordings are off on a server with operators, desktops' recording can't be turned on and recorded
+// desktops can't be chosen for approvals (desktopUnavailable); turned on, the feature no longer stands in the way.
+func TestDesktopRecordingsFeatureGatesApprovals(t *testing.T) {
+	a := newCredentialsAPI(t)
+	ctx := storageTestCtx()
+	code, why := a.al.desktopFeatureOff(ctx)
+	assert.Empty(t, code, "standalone: %s", why)
+
+	a.al.features = features.New(features.Options{Store: withOperators{a.repos.Features}, MultiTenant: true})
+	code, why = a.al.desktopFeatureOff(ctx)
+	assert.Equal(t, ErrCodeFeatureOff, code)
+	assert.Contains(t, why, "Procy's operators")
+	require.NoError(t, a.al.features.Set(ctx, "default", features.DesktopRecordings, true, nil, "op"))
+	code, _ = a.al.desktopFeatureOff(ctx)
+	assert.Empty(t, code)
+}

@@ -391,3 +391,41 @@ func OffNotifiesSubscribers(t *testing.T, newStore NewStore) {
 	assert.Equal(t, "admin@beta.example", f.Mails[0].To)
 	assert.Contains(t, f.Mails[0].Body, "deleted 30 days from now")
 }
+
+// DeclineOnlyThatRequest: closing a request by its id leaves another open request of the feature (filed after the
+// first was withdrawn) open; requests of reserved tenants are refused; whether the server has operators is kept for a
+// while, either way.
+func DeclineOnlyThatRequest(t *testing.T, newStore NewStore) {
+	store := newStore(t)
+	s, _ := Service(store, true, true)
+	a, err := s.Ask(ctx, Acme, features.ProcyStorage, "", "admin@acme.example")
+	require.NoError(t, err)
+	require.NoError(t, s.Withdraw(ctx, Acme, features.ProcyStorage, "admin@acme.example"))
+	b, err := s.Ask(ctx, Acme, features.ProcyStorage, "", "admin@acme.example")
+	require.NoError(t, err)
+	actx := tenant.WithID(ctx, Acme)
+	r, err := store.CloseRequest(actx, features.ProcyStorage, a.ID, features.StatusDeclined, "no", "op", time.Now())
+	require.NoError(t, err)
+	assert.Nil(t, r, "the old request is closed already")
+	_, err = s.Decline(ctx, a.ID, "no", "op")
+	assert.ErrorIs(t, err, features.ErrNoRequest)
+	st, err := s.State(ctx, Acme, features.ProcyStorage)
+	require.NoError(t, err)
+	require.NotNil(t, st.Request)
+	assert.Equal(t, b.ID, st.Request.ID)
+	assert.Equal(t, features.StatusOpen, st.Request.Status)
+
+	_, err = s.Ask(ctx, features.SystemTenant, features.ProcyStorage, "", "op")
+	assert.ErrorIs(t, err, features.ErrInvalid)
+
+	for _, has := range []bool{false, true} {
+		o := &operators{Store: store, has: has}
+		s := features.New(features.Options{Store: o, MultiTenant: true})
+		for range 3 {
+			on, err := s.Enabled(ctx, Acme, features.DesktopRecordings)
+			require.NoError(t, err)
+			assert.Equal(t, !has, on)
+		}
+		assert.Equal(t, 1, o.n, "asked once")
+	}
+}

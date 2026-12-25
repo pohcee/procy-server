@@ -121,12 +121,12 @@ type Store interface {
 	Requests(ctx context.Context) ([]Request, error)
 	// AddRequest stores r (Status open); ErrRequestOpen when the organization has an open request for r.Key.
 	AddRequest(ctx context.Context, r Request) error
-	// CloseRequest gives the organization's open request for key the status, answer, decider and time, and returns
-	// it; nil (and no error) when there is none.
-	CloseRequest(ctx context.Context, key Key, status, answer, by string, at time.Time) (*Request, error)
+	// CloseRequest gives the organization's open request for key (and with the id, unless id is "") the status,
+	// answer, decider and time, and returns it; nil (and no error) when there is none.
+	CloseRequest(ctx context.Context, key Key, id, status, answer, by string, at time.Time) (*Request, error)
 	// AllRequests returns every organization's requests with status ("" for all), oldest first. ctx is in the
 	// system tenant.
 	AllRequests(ctx context.Context, status string) ([]Request, error)
-	// HasOperators reports whether the server has platform operators (members of the system tenant).
+	// HasOperators reports whether the server has platform operators (administrators of the system tenant).
 	HasOperators(ctx context.Context) (bool, error)
 }

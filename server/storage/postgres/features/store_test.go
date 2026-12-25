@@ -60,6 +60,13 @@ func TestStoreTenancy(t *testing.T) {
 	require.NoError(t, tx.Commit())
 	has, err = s.HasOperators(ctx)
 	require.NoError(t, err)
+	assert.False(t, has, "a member who isn't an administrator can't turn features on")
+	tx = d.Owner.MustBegin()
+	tx.MustExec("SELECT set_config('rport.tenant_id', '_system', true)")
+	tx.MustExec("INSERT INTO user_groups (tenant_id, username, group_name) VALUES ('_system', 'op@example.com', 'Administrators')")
+	require.NoError(t, tx.Commit())
+	has, err = s.HasOperators(ctx)
+	require.NoError(t, err)
 	assert.True(t, has)
 
 	// they go with their organization
@@ -73,3 +80,5 @@ func TestStoreTenancy(t *testing.T) {
 func TestFeatureOffNotifiesSubscribers(t *testing.T) {
 	featurestest.OffNotifiesSubscribers(t, newStore)
 }
+
+func TestDeclineOnlyThatRequest(t *testing.T) { featurestest.DeclineOnlyThatRequest(t, newStore) }

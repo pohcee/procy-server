@@ -116,7 +116,7 @@ func (s *SQLiteStore) AddRequest(ctx context.Context, r Request) error {
 }
 
 // CloseRequest implements Store.
-func (s *SQLiteStore) CloseRequest(ctx context.Context, key Key, status, answer, by string, at time.Time) (*Request, error) {
+func (s *SQLiteStore) CloseRequest(ctx context.Context, key Key, id, status, answer, by string, at time.Time) (*Request, error) {
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return nil, err
@@ -127,8 +127,9 @@ func (s *SQLiteStore) CloseRequest(ctx context.Context, key Key, status, answer,
 	}
 	defer func() { _ = tx.Rollback() }()
 	var r Request
-	err = tx.GetContext(ctx, &r, "SELECT "+requestColumns+" FROM feature_requests WHERE tenant_id = ? AND key = ? AND status = ?",
-		tid, string(key), StatusOpen)
+	err = tx.GetContext(ctx, &r, "SELECT "+requestColumns+
+		" FROM feature_requests WHERE tenant_id = ? AND key = ? AND status = ? AND (? = '' OR id = ?)",
+		tid, string(key), StatusOpen, id, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

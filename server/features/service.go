@@ -119,9 +119,10 @@ func (s *Service) Controlled(ctx context.Context) (bool, error) {
 	}
 	now := s.o.Now()
 	s.mu.Lock()
-	if s.operators && now.Sub(s.checkedAt) < operatorsCacheFor {
+	if !s.checkedAt.IsZero() && now.Sub(s.checkedAt) < operatorsCacheFor {
+		has := s.operators
 		s.mu.Unlock()
-		return true, nil
+		return has, nil
 	}
 	s.mu.Unlock()
 	has, err := s.o.Store.HasOperators(ctx)
@@ -129,7 +130,6 @@ func (s *Service) Controlled(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("features: %w", err)
 	}
 	s.mu.Lock()
-	// once a server has operators it keeps them: only that answer is kept for a while
 	s.operators, s.checkedAt = has, now
 	s.mu.Unlock()
 	return has, nil
@@ -141,8 +141,11 @@ func (s *Service) Enabled(ctx context.Context, tid tenant.ID, k Key) (bool, erro
 		return false, ErrUnknown
 	}
 	controlled, err := s.Controlled(ctx)
-	if err != nil || !controlled {
-		return !controlled, err
+	if err != nil {
+		return false, err
+	}
+	if !controlled {
+		return true, nil
 	}
 	sw, err := s.switchOf(ctx, tid, k)
 	if err != nil {
@@ -233,6 +236,9 @@ func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, l
 	if !k.Valid() {
 		return ErrUnknown
 	}
+	if limit != nil && *limit == ResetLimit && !k.HasLimit() {
+		limit = nil // nothing to reset
+	}
 	if limit != nil && !k.HasLimit() {
 		return fmt.Errorf("%w: %s has no limit", ErrInvalid, k)
 	}
@@ -272,7 +278,7 @@ func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, l
 	wasOn := before != nil && before.Enabled
 	var approved *Request
 	if enabled {
-		if approved, err = s.o.Store.CloseRequest(octx, k, StatusApproved, "", by, now); err != nil {
+		if approved, err = s.o.Store.CloseRequest(octx, k, "", StatusApproved, "", by, now); err != nil {
 			return fmt.Errorf("features: %w", err)
 		}
 	}
@@ -299,6 +305,9 @@ func (s *Service) Set(ctx context.Context, tid tenant.ID, k Key, enabled bool, l
 func (s *Service) Ask(ctx context.Context, tid tenant.ID, k Key, message, by string) (*Request, error) {
 	if !k.Valid() {
 		return nil, ErrUnknown
+	}
+	if strings.HasPrefix(string(tid), "_") || tid == "" {
+		return nil, fmt.Errorf("%w: no such organization", ErrInvalid)
 	}
 	message = strings.TrimSpace(message)
 	if len(message) > MaxText || !utf8.ValidString(message) {
@@ -336,7 +345,7 @@ func (s *Service) Withdraw(ctx context.Context, tid tenant.ID, k Key, by string)
 	if !k.Valid() {
 		return ErrUnknown
 	}
-	r, err := s.o.Store.CloseRequest(tenant.WithID(ctx, tid), k, StatusWithdrawn, "", by, s.o.Now().UTC().Truncate(time.Millisecond))
+	r, err := s.o.Store.CloseRequest(tenant.WithID(ctx, tid), k, "", StatusWithdrawn, "", by, s.o.Now().UTC().Truncate(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("features: %w", err)
 	}
@@ -383,12 +392,12 @@ func (s *Service) Decline(ctx context.Context, id, answer, by string) (*Request,
 		return nil, ErrNoRequest
 	}
 	octx := tenant.WithID(ctx, found.Organization)
-	r, err := s.o.Store.CloseRequest(octx, found.Key, StatusDeclined, answer, by, s.o.Now().UTC().Truncate(time.Millisecond))
+	// this request only: another one filed after it was withdrawn meanwhile stays open
+	r, err := s.o.Store.CloseRequest(octx, found.Key, id, StatusDeclined, answer, by, s.o.Now().UTC().Truncate(time.Millisecond))
 	if err != nil {
 		return nil, fmt.Errorf("features: %w", err)
 	}
-	if r == nil || r.ID != id {
-		// closed by someone else meanwhile (and a new one filed: that one stays open)
+	if r == nil {
 		return nil, ErrNoRequest
 	}
 	s.record(ctx, Event{Organization: r.Organization, Action: ActionDecline, Key: r.Key, By: by, RemoteIP: remoteIP(ctx), Request: r})

@@ -28,3 +28,5 @@ func TestFeatureRequestEmailsOperators(t *testing.T) {
 func TestFeatureOffNotifiesSubscribers(t *testing.T) {
 	featurestest.OffNotifiesSubscribers(t, sqliteStore)
 }
+
+func TestDeclineOnlyThatRequest(t *testing.T) { featurestest.DeclineOnlyThatRequest(t, sqliteStore) }

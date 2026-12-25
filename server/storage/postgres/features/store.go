@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/pohcee/procy-server/server/api/users"
 	sf "github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/storage/postgres"
 )
@@ -92,13 +93,13 @@ func (s Store) AddRequest(ctx context.Context, r sf.Request) error {
 }
 
 // CloseRequest implements features.Store.
-func (s Store) CloseRequest(ctx context.Context, key sf.Key, status, answer, by string, at time.Time) (*sf.Request, error) {
+func (s Store) CloseRequest(ctx context.Context, key sf.Key, id, status, answer, by string, at time.Time) (*sf.Request, error) {
 	var out *sf.Request
 	err := postgres.InTenant(ctx, s.DB, func(tx *sqlx.Tx) error {
 		var r sf.Request
 		err := tx.GetContext(ctx, &r, `UPDATE feature_requests SET status = $1, answer = $2, decided_at = $3, decided_by = $4
-			WHERE tenant_id = current_setting('rport.tenant_id') AND key = $5 AND status = 'open'
-			RETURNING `+requestColumns, status, answer, at, by, string(key))
+			WHERE tenant_id = current_setting('rport.tenant_id') AND key = $5 AND status = 'open' AND ($6 = '' OR id = $6)
+			RETURNING `+requestColumns, status, answer, at, by, string(key), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -124,11 +125,13 @@ func (s Store) AllRequests(ctx context.Context, status string) ([]sf.Request, er
 	return utc(out), nil
 }
 
-// HasOperators implements features.Store: the system tenant has members.
+// HasOperators implements features.Store: the system tenant has administrators (the operators, who can turn
+// features on).
 func (s Store) HasOperators(ctx context.Context) (bool, error) {
 	var has bool
 	err := postgres.InTenantID(ctx, s.DB, sf.SystemTenant, func(tx *sqlx.Tx) error {
-		return tx.GetContext(ctx, &has, "SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1)", string(sf.SystemTenant))
+		return tx.GetContext(ctx, &has, "SELECT EXISTS (SELECT 1 FROM user_groups WHERE tenant_id = $1 AND group_name = $2)",
+			string(sf.SystemTenant), users.Administrators)
 	})
 	return has, err
 }

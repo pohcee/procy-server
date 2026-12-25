@@ -121,8 +121,11 @@ func (s *Service) mailSwitched(ctx context.Context, k Key, on bool) {
 		} else {
 			subject = i18n.Sprintf(l, "Procy's operators turned off %s", f)
 			body = i18n.Sprintf(l, "Procy's operators turned off %s for your organization.\n", f)
-			if k == ProcyStorage {
+			switch k {
+			case ProcyStorage:
 				body += "\n" + i18n.T(l, "The files in your organization's Procy storage are deleted 30 days from now, unless Procy storage is turned on again before then.") + "\n"
+			case DesktopRecordings:
+				body += "\n" + i18n.T(l, "Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.") + "\n"
 			}
 		}
 		s.send(ctx, m.Email, subject, body)

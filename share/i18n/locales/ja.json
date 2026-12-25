@@ -227,5 +227,6 @@
 	"Your request for %s was declined": "%sの申請は却下されました",
 	"Procy's operators declined the request of %s for %s.\n": "Procy の運用者が、%sによる%sの申請を却下しました。\n",
 	"Their answer:\n%s": "運用者からの回答:\n%s",
-	"An administrator can ask again on the website, where the feature is offered.": "管理者は、この機能が提供されているウェブサイト上の画面から再度申請できます。"
+	"An administrator can ask again on the website, where the feature is offered.": "管理者は、この機能が提供されているウェブサイト上の画面から再度申請できます。",
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "現在録画されているリモートデスクトップは、管理者が録画を無効にするまで録画され続けます。ただし、録画を有効にしたり厳しくしたりすることはできず、新しい承認で録画付きデスクトップを選ぶこともできません。"
 }

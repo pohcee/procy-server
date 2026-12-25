@@ -260,6 +260,14 @@ func (al *APIListener) handleGetFeatures(w http.ResponseWriter, req *http.Reques
 			list[i].Request = nil
 		}
 	}
+	for i := range list {
+		if list[i].Request != nil {
+			// which operator decided is theirs to know
+			r := *list[i].Request
+			r.DecidedBy = ""
+			list[i].Request = &r
+		}
+	}
 	al.writeJSONResponse(w, http.StatusOK, api.NewSuccessPayload(viewFeatures(list, false)))
 }
 
@@ -476,4 +484,25 @@ func (al *APIListener) desktopModeAllowed(ctx context.Context, mode string, befo
 	return errors2.APIError{HTTPStatus: http.StatusForbidden, ErrCode: ErrCodeFeatureOff,
 		Message: "desktop recordings are turned on by Procy's operators: an administrator can ask for them",
 		Err:     errors.New(string(features.DesktopRecordings))}
+}
+
+// desktopFeatureOff says why desktops of the organization of ctx can't be recorded by the features: desktop
+// recordings off (a server with operators). Empty if they can.
+func (al *APIListener) desktopFeatureOff(ctx context.Context) (string, string) {
+	if al.features == nil {
+		return "", ""
+	}
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return "", ""
+	}
+	on, err := al.features.Enabled(ctx, tid, features.DesktopRecordings)
+	if err != nil {
+		al.Errorf("features: desktop recordings of %s: %v", tid, err)
+		return ErrCodeFeatureOff, "Whether desktop recordings are turned on for this organization can't be checked now. Try again later."
+	}
+	if !on {
+		return ErrCodeFeatureOff, "Desktop recordings are turned on by Procy's operators. An administrator can ask for them."
+	}
+	return "", ""
 }
