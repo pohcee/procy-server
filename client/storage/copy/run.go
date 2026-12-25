@@ -49,8 +49,11 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.pendingFiles.Store(0)
 	e.pendingBytes.Store(0)
 	err = e.runContained(ctx, cfg, start, win)
-	if ferr := e.ix.flush(); err == nil && ferr != nil {
+	if ferr := e.ix.flush(); ferr != nil && (err == nil || isDamage(ferr)) {
 		err = ferr
+		if isDamage(ferr) {
+			err = e.damaged(ferr)
+		}
 	}
 	files, bytes, terr := e.ix.totals()
 	if terr != nil && err == nil {
@@ -89,7 +92,7 @@ func (e *Engine) runContained(ctx context.Context, cfg Config, start time.Time, 
 
 // damaged moves a damaged index aside: the next run rebuilds it.
 func (e *Engine) damaged(err error) error {
-	path := filepath.Join(e.cfg.DataDir, "index.db")
+	path := filepath.Join(e.dataDir, "index.db")
 	if cerr := e.ix.close(); cerr == nil {
 		_ = os.Rename(path, path+".damaged")
 		if ix, _, oerr := openIndex(path); oerr == nil {
@@ -100,17 +103,54 @@ func (e *Engine) damaged(err error) error {
 }
 
 func (e *Engine) hold(reason string, deletes int64) error {
+	h := heldPlan{reason: reason, deletes: deletes}
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.State, st.HeldReason, st.HeldDeletes = storage.StateHeld, reason, deletes
 	})
+	e.stMu.Lock()
+	e.lastHeld = &h
+	e.stMu.Unlock()
+	if err := e.ix.setHeld(&h); err != nil {
+		e.log.Errorf("copy %s: %v", e.id, err)
+	}
 	return ErrHeld
 }
 
-// allowed reports whether Continue was pressed for this.
+// allowed reports whether Continue was pressed for this. Continue for a missing folder also covers finding it empty
+// (it was just made).
 func (e *Engine) allowed(reason string, deletes int64) bool {
 	e.stMu.Lock()
 	defer e.stMu.Unlock()
-	return e.approved != nil && e.approved.reason == reason && deletes <= e.approved.deletes
+	a := e.approved
+	if a == nil {
+		return false
+	}
+	if a.reason == HeldSourceMissing && reason == HeldSourceEmpty {
+		return true
+	}
+	return a.reason == reason && deletes <= a.deletes
+}
+
+// check is the safety check: ErrHeld (and the copy held) if the plan may not run.
+func (e *Engine) check(cfg Config, haveFS, full bool, indexFiles int64, p *plan) error {
+	switch {
+	case haveFS && indexFiles > 0 && p.localFiles == 0 && !e.allowed(HeldSourceEmpty, p.deletes):
+		return e.hold(HeldSourceEmpty, p.deletes)
+	case full && indexFiles > 0 && p.remoteFiles == 0 && p.localDeletes > 0 && !e.allowed(HeldBucketEmpty, p.deletes):
+		return e.hold(HeldBucketEmpty, p.deletes)
+	case cfg.Copy.MaxDeletePct > 0 && cfg.Copy.MaxDeletePct < 100 && p.deletes > minHeldDeletes &&
+		p.deletes*100 > int64(cfg.Copy.MaxDeletePct)*indexFiles && !e.allowed(HeldTooManyDeletes, p.deletes):
+		return e.hold(HeldTooManyDeletes, p.deletes)
+	}
+	return nil
+}
+
+// passed: the safety check let the run go on; Continue is used up.
+func (e *Engine) passed() error {
+	e.stMu.Lock()
+	e.approved, e.lastHeld = nil, nil
+	e.stMu.Unlock()
+	return e.ix.setHeld(nil)
 }
 
 func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win window) error {
@@ -145,7 +185,11 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 		return err
 	}
 	if fsys != nil {
-		defer fsys.Close()
+		// Closing the folder is what ends calls that hang (an SMB server that stopped answering).
+		var once sync.Once
+		closeFS := func() { once.Do(func() { _ = fsys.Close() }) }
+		stop := context.AfterFunc(ctx, closeFS)
+		defer func() { stop(); closeFS() }()
 	}
 
 	lastFull := e.ix.metaTime(keyFullList)
@@ -162,16 +206,12 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	if err != nil {
 		return err
 	}
-	switch {
-	case fsys != nil && indexFiles > 0 && p.localFiles == 0 && !e.allowed(HeldSourceEmpty, p.deletes):
-		return e.hold(HeldSourceEmpty, p.deletes)
-	case cfg.Copy.MaxDeletePct > 0 && cfg.Copy.MaxDeletePct < 100 && p.deletes > minHeldDeletes &&
-		p.deletes*100 > int64(cfg.Copy.MaxDeletePct)*indexFiles && !e.allowed(HeldTooManyDeletes, p.deletes):
-		return e.hold(HeldTooManyDeletes, p.deletes)
+	if err := e.check(cfg, fsys != nil, full, indexFiles, p); err != nil {
+		return err
 	}
-	e.stMu.Lock()
-	e.approved = nil
-	e.stMu.Unlock()
+	if err := e.passed(); err != nil {
+		return err
+	}
 	// Until this run ends well, the next one lists the bucket: a crash may have lost index records of files that
 	// were sent, and an upload copy that trusted its index would then send them again.
 	dirty := p.small.n+p.large.n > 0
@@ -246,7 +286,10 @@ type plan struct {
 	small, large *spool // transfers of up to SmallFile bytes and the others
 	rmdirs       []string
 	localFiles   int64 // files seen on the device (including ones left for later)
+	remoteFiles  int64 // objects seen in the bucket (not folders)
 	deletes      int64 // files to delete on either side
+	localDeletes int64 // ... on the device
+	localDels    atomic.Int64
 	files, bytes atomic.Int64
 	dels         atomic.Int64
 }
@@ -434,12 +477,13 @@ func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, f
 			}
 		})
 	}
+	stopJobs := sync.OnceFunc(func() { close(pl.jobs); wg.Wait() })
+	defer stopJobs() // also when a panic unwinds
 	for more := true; more && ctx.Err() == nil; {
 		more = pl.step()
 	}
-	close(pl.jobs)
-	wg.Wait()
-	p.deletes = p.dels.Load()
+	stopJobs()
+	p.deletes, p.localDeletes = p.dels.Load(), p.localDels.Load()
 	switch {
 	case ctx.Err() != nil:
 		return p, ctx.Err()
@@ -501,6 +545,9 @@ func (pl *planner) step() bool {
 	if L != nil && !L.Dir {
 		pl.p.localFiles++
 	}
+	if R != nil && !R.Dir {
+		pl.p.remoteFiles++
+	}
 	pl.decide(k, L, I, R)
 	return true
 }
@@ -529,6 +576,9 @@ func (pl *planner) decide(k string, L *localItem, I *record, R *remoteItem) {
 	}
 	if strings.HasSuffix(k, "/") {
 		dv := dirView{D: L != nil, Empty: L != nil && L.Empty, HasI: I != nil && I.Dir}
+		if dv.HasI {
+			dv.IGen = I.Gen
+		}
 		var r side
 		if R != nil {
 			dv.R, dv.P, r = true, R.S.Gen, R.S
@@ -599,6 +649,9 @@ func (pl *planner) emit(op opKind, path string, l, r side) {
 	case opDeleteLocal, opDeleteRemote:
 		p.files.Add(1)
 		p.dels.Add(1)
+		if op == opDeleteLocal {
+			p.localDels.Add(1)
+		}
 	}
 	if err := s.add(action{Op: op, Path: path, L: l, R: r}); err != nil {
 		pl.emitErr.CompareAndSwap(nil, err)

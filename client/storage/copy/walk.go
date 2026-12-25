@@ -78,9 +78,15 @@ type frame struct {
 	i       int
 }
 
+// linkAsDir stands for a link's name as a folder ("a/"), so that it is left alone too.
+const linkAsDir source.Kind = 255
+
+// staleTemp: our temporary files older than this are left over from a crash and removed.
+const staleTemp = 24 * time.Hour
+
 // key orders entries so that the full paths come out in byte order: a folder "a" sorts as "a/".
 func key(e source.Entry) string {
-	if e.Kind == source.Dir {
+	if e.Kind == source.Dir || e.Kind == linkAsDir {
 		return e.Name + "/"
 	}
 	return e.Name
@@ -92,15 +98,24 @@ func (w *walker) list(dir string) ([]source.Entry, error) {
 		return nil, err
 	}
 	kept := entries[:0]
+	var unknown []source.Entry
 	for _, e := range entries {
-		if e.Kind != source.File && e.Kind != source.Dir {
-			continue // links and devices are never copied
+		if source.IsTemp(e.Name) && e.Kind == source.File && e.MTime.Before(w.since.Add(-staleTemp)) {
+			_ = w.fsys.Remove(w.ctx, source.Join(strings.TrimSuffix(dir, "/"), e.Name)) // left by a crash
+			continue
 		}
 		if w.skip.skipped(dir + key(e)) {
 			continue
 		}
+		if e.Kind != source.File && e.Kind != source.Dir {
+			// Links and devices are never copied, and what is at their name on the other side is left alone, as a
+			// file and as a folder: a placeholder of a cloud file system may look like this.
+			unknown = append(unknown, source.Entry{Name: e.Name, Kind: linkAsDir})
+			e.Kind = source.Link
+		}
 		kept = append(kept, e)
 	}
+	kept = append(kept, unknown...)
 	slices.SortFunc(kept, func(a, b source.Entry) int { return strings.Compare(key(a), key(b)) })
 	return kept, nil
 }
@@ -129,13 +144,18 @@ func (w *walker) next() (localItem, bool) {
 		e := top.entries[top.i]
 		top.i++
 		p := top.dir + key(e)
-		item := localItem{Path: p, Dir: e.Kind == source.Dir, Size: e.Size, MTime: e.MTime}
+		item := localItem{Path: p, Dir: e.Kind == source.Dir || e.Kind == linkAsDir, Size: e.Size, MTime: e.MTime}
+		if e.Kind == source.Link || e.Kind == linkAsDir {
+			item.Unknown = true
+			return item, true
+		}
 		if err := checkObjectPath(p, w.prefixN); err != nil {
 			item.Unknown, item.Err = true, err
 			return item, true
 		}
 		if !item.Dir {
-			if e.MTime.After(w.since) {
+			// Still being written, maybe. A time far in the future is a wrong clock, not a write: copied.
+			if e.MTime.After(w.since) && e.MTime.Before(w.since.Add(settle+time.Minute)) {
 				item.Unknown = true
 			}
 			return item, true
