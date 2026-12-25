@@ -12,7 +12,8 @@ import (
 // shared drives to a Google Cloud Storage bucket and back, and make cloud drives (share/storage). The file is the
 // authority: the server can't configure a path or bucket that these settings don't allow.
 type StorageConfig struct {
-	// Enabled is enabled; true when the file doesn't set it (the default of rport.conf, SetViperConfigDefaults).
+	// Enabled is enabled. When the file doesn't set it, it follows [remote-commands] enabled (EnableByRemoteCommands):
+	// on by default, off on a device whose remote commands are off.
 	Enabled bool `json:"enabled" mapstructure:"enabled"`
 	// AllowedPaths is allowed_paths: the folders (and \\host\share for shared drives) that copies and cloud drives may
 	// use, with everything inside them. Empty: any.
@@ -30,6 +31,12 @@ type StorageConfig struct {
 	// Error is why the client can't use its [storage]: storage is off, and the client reports this. Never read from a
 	// file.
 	Error string `json:"error,omitempty" mapstructure:"-"`
+}
+
+// EnableByRemoteCommands sets Enabled when the file doesn't: storage is on only if remote commands are, so a device
+// locked down by turning commands off doesn't get a new way to move files.
+func (c *StorageConfig) EnableByRemoteCommands(remoteCommands bool) {
+	c.Enabled = remoteCommands
 }
 
 // DefaultStorageParallel is StorageConfig.MaxParallel when the file doesn't set it.

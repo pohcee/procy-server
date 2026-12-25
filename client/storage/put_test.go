@@ -256,3 +256,62 @@ func (e *fakeEngine) isClosed() bool {
 	defer e.mu.Unlock()
 	return e.closed
 }
+
+func TestSystemFoldersAreWriteProtected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix folders")
+	}
+	r := newRules(clientconfig.StorageConfig{}, t.TempDir(), nil)
+	for _, p := range []string{"/etc", "/etc/rport", "/usr/local/data", "/boot", "/root/x", "/var/spool/cron", "/var",
+		"/var/lib/rport/x", "/lib64"} {
+		assert.ErrorIs(t, r.folder(p, true), errNotAllowed, p)
+	}
+	assert.NoError(t, r.folder("/etc", false), "reading is allowed")
+	assert.NoError(t, r.folder(t.TempDir(), true))
+}
+
+func TestSystemProtectedList(t *testing.T) {
+	env := map[string]string{"SystemRoot": `C:\Windows`, "ProgramFiles": `C:\Program Files`,
+		"ProgramFiles(x86)": `C:\Program Files (x86)`, "ProgramData": `C:\ProgramData`}
+	assert.Equal(t, []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
+		`C:\ProgramData\Microsoft\Windows\Start Menu`, `D:\Tools\rport`},
+		systemProtected("windows", func(k string) string { return env[k] }, `D:\Tools\rport\rport.exe`))
+	assert.Contains(t, systemProtected("linux", os.Getenv, "/usr/bin/rport"), "/var/lib/rport")
+	assert.NotContains(t, systemProtected("linux", os.Getenv, "/opt/rport/rport"), "/opt/rport")
+}
+
+func TestConfigFileIsProtected(t *testing.T) {
+	base := t.TempDir()
+	conf := filepath.Join(base, "conf", "rport.conf")
+	require.NoError(t, os.MkdirAll(filepath.Dir(conf), 0o700))
+	require.NoError(t, os.WriteFile(conf, []byte("#"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "conf", "sub"), 0o700))
+	r := newRules(clientconfig.StorageConfig{}, filepath.Join(t.TempDir(), "data"), nil).withConfigFile(conf)
+	assert.ErrorIs(t, r.folder(base, false), errNotAllowed, "a source that holds the configuration file")
+	assert.ErrorIs(t, r.folder(filepath.Dir(conf), false), errNotAllowed)
+	assert.NoError(t, r.folder(filepath.Join(base, "conf", "sub"), false), "a folder beside it may be read")
+	assert.ErrorIs(t, r.folder(filepath.Join(base, "conf", "sub"), true), errNotAllowed, "but not written")
+	assert.NoError(t, r.folder(filepath.Join(base, "other"), true))
+}
+
+func TestNoFileReception(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	tm.rules.noReceive = true
+	up := testCopy("up", t.TempDir())
+	down := testCopy("down", t.TempDir())
+	down.Direction = storage.Download
+	both := testCopy("both", t.TempDir())
+	both.Direction, both.Deletions = storage.BothWays, ""
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Copies: []storage.Copy{up, down, both},
+		Drives: []storage.Drive{
+			{ID: "ro", LocationID: "loc1", Mount: filepath.Join(t.TempDir(), "ro"), ReadOnly: true},
+			{ID: "rw", LocationID: "loc1", Mount: filepath.Join(t.TempDir(), "rw")},
+		}}
+	a := accepts(tm.Put(put))
+	assert.True(t, a["up"].OK)
+	for _, id := range []string{"down", "both", "rw"} {
+		assert.Equal(t, RefusedConfig, a[id].Refused, id)
+		assert.Contains(t, a[id].Message, "[file-reception] enabled = false", id)
+	}
+	assert.NotEqual(t, RefusedConfig, a["ro"].Refused, "a read-only drive isn't refused for this")
+}

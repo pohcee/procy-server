@@ -109,6 +109,10 @@ func checkCopy(c storage.Copy, locs map[string]storage.Location, r rules) error 
 	default:
 		return invalidf("direction %q isn't known to this client", c.Direction)
 	}
+	if c.Direction != storage.Upload && r.noReceive {
+		return fmt.Errorf("%w: this device doesn't take files ([file-reception] enabled = false), so a copy from the "+
+			"bucket to it (download or both ways) can't be used", errNotAllowed)
+	}
 	if iv := time.Duration(c.IntervalS) * time.Second; iv < MinInterval || iv > MaxInterval {
 		return invalidf("interval_s %d: from %d to %d", c.IntervalS, int(MinInterval.Seconds()), int(MaxInterval.Seconds()))
 	}
@@ -194,6 +198,10 @@ func checkDrive(d storage.Drive, locs map[string]storage.Location, r rules) erro
 		}
 	case !filepath.IsAbs(d.Mount):
 		return invalidf("%q isn't a drive letter or an absolute folder", d.Mount)
+	}
+	if !d.ReadOnly && r.noReceive {
+		return fmt.Errorf("%w: this device doesn't take files ([file-reception] enabled = false), so a cloud drive "+
+			"can only be read-only", errNotAllowed)
 	}
 	if d.CacheMaxMB < 0 || d.CacheMinFreeMB < 0 || d.CacheAgeH < 0 || d.SaveAfterS < 0 || d.FreshS < 0 {
 		return invalidf("cache settings can't be negative")

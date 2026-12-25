@@ -30,6 +30,8 @@ var (
 
 type ClientConfigHolder struct {
 	*clientconfig.Config
+	// ConfigFile is the configuration file that was read, absolute ("" none). Cloud storage protects it.
+	ConfigFile string `json:"-"`
 }
 
 func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) error {

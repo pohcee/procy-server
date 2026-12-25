@@ -51,6 +51,12 @@ type Options struct {
 	HelperCandidates []string
 	// Protected are [file-reception] protected: folders nothing may be written into.
 	Protected []string
+	// NoFileReception is [file-reception] enabled = false: copies that write on the device (download, both ways) and
+	// cloud drives that aren't read-only are refused.
+	NoFileReception bool
+	// ConfigFile is the client's configuration file ("" unknown): no copy reads a folder that holds it, nothing is
+	// written into its folder.
+	ConfigFile string
 	// Endpoint is the GCS API's address; "" = Google's (or $STORAGE_EMULATOR_HOST). For tests.
 	Endpoint string
 	// Proxy is [client] proxy: Google is reached through it too. nil: the environment's proxy, if any.
@@ -108,7 +114,7 @@ func NewManager(o Options) *Manager {
 	m := &Manager{
 		cfg: o.Config, dir: filepath.Join(o.DataDir, "storage"), key: o.Key, log: o.Logger, clock: o.Clock,
 		newEngine: o.NewEngine, candidates: o.HelperCandidates,
-		rules:    newRules(o.Config, o.DataDir, o.Protected),
+		rules:    newRules(o.Config, o.DataDir, o.Protected).withConfigFile(o.ConfigFile),
 		lastNeed: map[string]time.Time{}, helperReady: make(chan struct{}),
 		copies: map[string]*copyRunner{}, drives: map[string]*driveRunner{}, stopping: map[string]*driveRunner{},
 		stoppingCopies: map[string]*copyRunner{}, changedc: make(chan struct{}, 1),
@@ -119,6 +125,7 @@ func NewManager(o Options) *Manager {
 	if m.newEngine == nil {
 		m.newEngine = m.copyEngine
 	}
+	m.rules.noReceive = o.NoFileReception
 	m.transport = newTransport(o.Proxy)
 	m.proxy = o.Proxy
 	m.endpoint = o.Endpoint

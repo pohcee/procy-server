@@ -35,6 +35,9 @@ func (c *Client) setupStorage() {
 		Logger:    c.Logger.Fork("storage"),
 		Proxy:     c.configHolder.Client.ProxyURL,
 		Protected: c.configHolder.FileReceptionConfig.Protected,
+		// [file-reception] enabled = false: nothing from a bucket is written on the device
+		NoFileReception: !c.configHolder.FileReceptionConfig.Enabled,
+		ConfigFile:      c.configHolder.ConfigFile,
 	})
 }
 

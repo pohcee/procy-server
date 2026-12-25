@@ -25,10 +25,25 @@ type rules struct {
 	// protected are [file-reception] protected: globs of folders that nothing may write into (Download and two-way
 	// copies, cloud drives).
 	protected []string
+	// system are the built-in write-protected folders (systemProtected), resolved: no write may be one of them, be in
+	// one, or hold one.
+	system []string
+	// configFile is the client's configuration file, resolved ("" unknown): no copy may read a folder that holds it,
+	// and its folder is write-protected.
+	configFile string
+	// noReceive is [file-reception] enabled = false: nothing from a bucket is written on the device.
+	noReceive bool
 }
 
 func newRules(c clientconfig.StorageConfig, dataDir string, protected []string) rules {
 	r := rules{buckets: c.AllowedBuckets, any: len(c.AllowedPaths) == 0, dataDir: resolve(dataDir), protected: protected}
+	exe, _ := os.Executable()
+	for _, p := range systemProtected(runtime.GOOS, os.Getenv, exe) {
+		r.system = append(r.system, resolve(p))
+	}
+	if r.dataDir != "" {
+		r.system = append(r.system, r.dataDir)
+	}
 	for _, p := range c.AllowedPaths {
 		if clientconfig.IsUNC(p) {
 			r.shares = append(r.shares, uncParts(p))
@@ -40,6 +55,42 @@ func newRules(c clientconfig.StorageConfig, dataDir string, protected []string) 
 		r.paths = append(r.paths, resolve(p))
 	}
 	return r
+}
+
+// withConfigFile adds the client's configuration file: a copy may not read a folder that holds it, and no write may
+// go into its folder (or a folder that holds it).
+func (r rules) withConfigFile(path string) rules {
+	if path == "" {
+		return r
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	r.configFile = resolve(path)
+	r.system = append(slices.Clone(r.system), filepath.Dir(r.configFile))
+	return r
+}
+
+// systemProtected are the folders that storage never writes into, whatever [file-reception] protected says: the
+// system's own and the client's. exe is the client's program (its folder is protected on Windows).
+func systemProtected(goos string, getenv func(string) string, exe string) []string {
+	if goos != "windows" {
+		return []string{"/etc", "/boot", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/usr", "/root", "/var/spool/cron",
+			"/var/lib/rport"}
+	}
+	var out []string
+	for _, v := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)"} {
+		if p := getenv(v); p != "" {
+			out = append(out, p)
+		}
+	}
+	if p := getenv("ProgramData"); p != "" {
+		out = append(out, p+`\Microsoft\Windows\Start Menu`)
+	}
+	if exe != "" {
+		out = append(out, exe[:max(strings.LastIndexAny(exe, `\/`), 0)])
+	}
+	return out
 }
 
 // bucket checks a bucket name against allowed_buckets.
@@ -68,6 +119,9 @@ func (r rules) folder(p string, write bool) error {
 	if r.dataDir != "" && (inside(r.dataDir, resolved) || inside(resolved, r.dataDir)) {
 		return fmt.Errorf("%w: %s is or holds the Procy client's data folder", errNotAllowed, p)
 	}
+	if r.configFile != "" && inside(resolved, r.configFile) {
+		return fmt.Errorf("%w: %s holds the Procy client's configuration file", errNotAllowed, p)
+	}
 	if write {
 		if err := r.writable(p, resolved); err != nil {
 			return err
@@ -88,6 +142,11 @@ func (r rules) folder(p string, write bool) error {
 func (r rules) writable(p, resolved string) error {
 	if filepath.Dir(resolved) == resolved && !isLetter(strings.TrimSuffix(p, string(filepath.Separator))) {
 		return fmt.Errorf("%w: %s is a disk's root", errNotAllowed, p)
+	}
+	for _, s := range r.system {
+		if s != "" && (inside(s, resolved) || inside(resolved, s)) {
+			return fmt.Errorf("%w: %s is, is in, or holds the system folder %s, which Procy never writes into", errNotAllowed, p, s)
+		}
 	}
 	for _, g := range r.protected {
 		g = strings.TrimRight(g, `/\`)
