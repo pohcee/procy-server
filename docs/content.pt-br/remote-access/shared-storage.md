@@ -2,7 +2,7 @@
 title: "Armazenamento compartilhado"
 weight: 8
 slug: shared-storage
-source_hash: da0a4e4d0d3770a5236533347707b409daf3ad95aec5cb2b591821dc0e18ad54
+source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
 ---
 {{< toc >}}
 
@@ -60,6 +60,22 @@ O armazenamento compartilhado fica em um de dois lugares:
 não têm esse acesso. A pasta não pode ser uma que as cópias ou unidades na nuvem do local já usem, nem uma dentro ou em
 volta dela, e nenhum outro local de armazenamento pode usá-la no mesmo bucket.
 
+A conta de serviço do local também precisa de duas coisas no Google Cloud, para que o acesso das pessoas pare de
+funcionar depois de 15 minutos:
+
+* o papel **Criador de token de conta de serviço** (`roles/iam.serviceAccountTokenCreator`) nela mesma;
+* a **API IAM Service Account Credentials** (`iamcredentials.googleapis.com`) ativada no projeto dela.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sem elas, as pessoas não conseguem abrir a unidade: a mensagem diz o que falta, e os administradores veem isso nas
+configurações por 30 minutos. Cópias e unidades na nuvem nos dispositivos não precisam delas.
+
 Enquanto o armazenamento compartilhado fica em um local de armazenamento, esse local não pode ser excluído, e o bucket,
 a pasta e o acesso dele não podem ser alterados.
 
@@ -91,9 +107,10 @@ demais veem as configurações, somente leitura, com o próprio acesso e as pró
 3. **Onde fica**: **Armazenamento do Procy**, ou **Seu próprio bucket** com um **Local de armazenamento** e,
    opcionalmente, uma **Pasta no local**, como `shared/`.
 4. Clique em **Salvar**.
-5. Adicione regras em **Quem pode usá-la** (abaixo). Até lá, somente administradores podem usá-lo.
+5. Adicione regras em **Quem pode usar o armazenamento compartilhado** (abaixo). Até lá, somente administradores podem
+   usá-lo.
 
-## Quem pode usá-lo {#who-can-use-it}
+## Quem pode usar o armazenamento compartilhado {#who-can-use-shared-storage}
 
 O acesso é dado a [grupos de usuários](/docs/hosted/users/), com regras de pasta. Cada regra tem:
 
@@ -113,7 +130,8 @@ Clique em **Adicionar regra**, preencha-a e clique em **Salvar regras**.
 * **Pastas que a pessoa não pode ver não aparecem** na unidade dela.
 * **No máximo 10 pastas por pessoa.** O Google limita cada acesso a 10 pastas, então regras que dariam a alguma pessoa
   mais de 10 pastas, depois de juntadas, são recusadas. A mensagem diz o nome da pessoa: junte regras ou dê acesso a uma
-  pasta mais ampla. Uma pasta dentro de uma pasta que a pessoa já tem, com o mesmo acesso ou um mais amplo, não conta.
+  pasta mais ampla. Uma pasta não conta se estiver dentro de outra pasta da pessoa que já dá o mesmo acesso ou um mais
+  amplo.
 * Um grupo pode ter uma regra por pasta, e há no máximo 200 regras.
 * Uma regra para um grupo que ainda não existe vale assim que ele existir.
 
@@ -212,8 +230,11 @@ nuvem**.
 * **Somente administradores** adicionam cópias e unidades na nuvem, como em qualquer local de armazenamento. Eles leem
   e gravam todo o armazenamento compartilhado, então nenhuma regra é necessária.
 * **Um dispositivo alcança só as pastas das próprias cópias e unidades na nuvem** no armazenamento compartilhado, não o
-  resto dele (com mais de 10 pastas assim de um mesmo tipo, a pasta que contém todas elas). Isso é mais restrito
-  do que nos seus outros locais de armazenamento, onde um dispositivo alcança o local inteiro.
+  resto dele. Isso é mais restrito do que nos seus outros locais de armazenamento, onde um dispositivo alcança o local
+  inteiro.
+* **No máximo 10 pastas por acesso.** Um dispositivo recebe um acesso para as pastas que só lê e outro para as pastas em
+  que escreve. Se um deles tiver mais de 10 pastas, ele cobre, em vez disso, a pasta que contém todas elas, como
+  `devices/<nome do dispositivo>/`.
 * **Elas seguem o armazenamento compartilhado.** Cópias e unidades apontam para o armazenamento compartilhado, não para
   um bucket: quando um administrador o move, elas usam o lugar novo.
 * Os dispositivos precisam do cliente Procy 0.44.0 ou mais recente, como no armazenamento em nuvem. Um dispositivo com
@@ -243,10 +264,10 @@ O seu próprio bucket não tem limite no Procy, e o Procy não o conta: o Google
 
 ## Restaurar arquivos excluídos {#restore-deleted-files}
 
-Um arquivo que foi excluído ou sobrescrito pode ser restaurado enquanto o bucket o mantiver: por 7 dias no
-armazenamento do Procy (em um servidor auto-hospedado, pelo tempo que os operadores dele definirem) e, no seu próprio
-bucket, pelo tempo que a configuração de [exclusão reversível](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while)
-dele indicar.
+Um arquivo que foi excluído ou sobrescrito pode ser restaurado enquanto o bucket o mantiver. No armazenamento do Procy,
+são 7 dias (em um servidor auto-hospedado, o tempo que os operadores dele definirem). No seu próprio bucket, é o tempo
+que a configuração de [exclusão reversível](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while) dele
+indicar.
 
 Administradores: **Configurações → Armazenamento em nuvem → Armazenamento compartilhado → Excluídos recentemente**,
 **Mostrar arquivos excluídos**. Informe uma **Pasta** para ver só essa pasta. Cada arquivo mostra o tamanho, quando foi
@@ -294,8 +315,9 @@ que o armazenamento do Procy seja ativado de novo antes disso.
 * **O conteúdo dos arquivos vai diretamente entre os dispositivos ou os computadores das pessoas e o Google Cloud
   Storage; os servidores do Procy nunca o recebem.** Ele é criptografado com HTTPS no caminho.
 * **O acesso é limitado pelo Google.** Os computadores das pessoas e os dispositivos recebem tokens de acesso que o
-  Google limita às pastas que eles podem usar, e à leitura onde só podem ler. Os tokens das pessoas duram 15 minutos,
-  então uma regra removida ou uma desconexão vale em até 15 minutos.
+  Google limita às pastas que eles podem usar, e à leitura onde só podem ler. Os tokens das pessoas param de funcionar
+  depois de 15 minutos, também se forem copiados do computador, então uma regra removida ou uma desconexão vale em até
+  15 minutos. Os tokens dos dispositivos duram até uma hora, como nas outras cópias deles; o servidor envia novos.
 * **Armazenamento do Procy.** Os arquivos no armazenamento do Procy são guardados no Google Cloud Storage nos Estados
   Unidos, não são criptografados pelo Procy (o Google os criptografa em repouso), podem ser lidos pelos operadores do
   Procy, nunca são usados para mais nada, podem ser restaurados por 7 dias após a exclusão e são excluídos 30 dias
@@ -338,9 +360,11 @@ Cópias e unidades na nuvem no armazenamento compartilhado usam o id de local `s
 
 ## Servidores auto-hospedados {#self-hosted-servers}
 
-O armazenamento compartilhado nos buckets próprios das suas organizações não precisa de nada além do [armazenamento em
-nuvem](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). Para oferecer o armazenamento do Procy, você mantém um
-bucket para ele: veja [armazenamento do Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Em um servidor
+O armazenamento compartilhado nos buckets próprios das suas organizações precisa do [armazenamento em
+nuvem](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), e o servidor precisa alcançar
+`iamcredentials.googleapis.com`. Para oferecer o armazenamento do Procy, você mantém um bucket para ele: veja
+[armazenamento do Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Defina o `procy_token_account` dele,
+para que os tokens das pessoas parem de funcionar depois de 15 minutos. Em um servidor
 com operadores da plataforma, eles ativam o armazenamento do Procy por organização; veja [recursos ativados pelo
 operador](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Um servidor sem operadores o oferece a todas as
 organizações.

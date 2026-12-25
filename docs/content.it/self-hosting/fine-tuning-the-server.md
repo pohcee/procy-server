@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -139,8 +139,10 @@ Le altre impostazioni, con i loro valori predefiniti:
   e ripartono quando la si riattiva.
 * **Accesso in uscita.** Per le posizioni di archiviazione con una chiave di un account di servizio, il server accede a
   `oauth2.googleapis.com` e limita ogni token presso `sts.googleapis.com`. **Verifica accesso** raggiunge anche
-  `storage.googleapis.com`. Tutto su TCP 443; il server usa la variabile d’ambiente `HTTPS_PROXY`, se è impostata. Le
-  posizioni con l’accesso del dispositivo stesso non ne hanno bisogno.
+  `storage.googleapis.com`. Per i token delle persone dell’[archiviazione
+  condivisa](/docs/remote-access/shared-storage/) raggiunge anche `iamcredentials.googleapis.com`. Tutto su TCP 443; il
+  server usa la variabile d’ambiente `HTTPS_PROXY`, se è impostata. Le posizioni con l’accesso del dispositivo stesso
+  non ne hanno bisogno.
 * **La cassaforte.** Le chiavi sono conservate nella [cassaforte](/docs/automation/vault/) dell’organizzazione. Deve
   essere sbloccata per aggiungere o sostituire una chiave e per creare token.
 * **Postgres.** `rportd migrate` aggiunge le tabelle dell’archiviazione cloud (migrazione 2600) e concede al ruolo dei
@@ -179,6 +181,10 @@ Server 0.45.0 e successivi; senza `procy_bucket`, lo spazio Procy non viene offe
   ## Un file di credenziali Google di un account che può gestire procy_bucket. Predefinito: '' (le credenziali
   ## predefinite dell’applicazione: su Google Cloud, l’account di servizio della macchina)
   #procy_credentials = ''
+  ## L’account di servizio da cui sono creati i token delle persone, perché un token copiato da un computer smetta di
+  ## funzionare dopo 15 minuti. Predefinito: '' (i token delle persone sono creati dal token del server stesso e
+  ## funzionano fino a un’ora)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Configura i bucket una volta, con il comando [`gcloud`](https://cloud.google.com/sdk/docs/install). Gli esempi usano il
@@ -211,6 +217,27 @@ sovrascritto. Non aggiungere regole del ciclo di vita che eliminano file nel buc
 di un’organizzazione, quando è il momento. Una regola che interrompe dopo qualche giorno i caricamenti multiparte
 incompleti va bene.
 
+I token delle persone sono creati da un token di 15 minuti di `procy_token_account`, poi limitati alle loro cartelle.
+Quindi un token copiato da un computer smette di funzionare dopo 15 minuti. L’account richiede
+`roles/storage.objectAdmin` sul bucket, e l’account del server (quello di `procy_credentials`) richiede il ruolo
+Creatore token account di servizio su di esso. Può essere l’account del server stesso; allora richiede il ruolo su sé
+stesso. L’API IAM Service Account Credentials deve essere attiva nel progetto dell’account:
+
+```shell
+# L’account da cui sono creati i token delle persone (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Senza `procy_token_account`, i token delle persone sono creati dal token del server stesso, e funzionano fino a un’ora
+dopo la loro creazione; il server lo dice all’avvio. Se il server non può creare i token dell’account, le persone non
+possono aprire l’archiviazione condivisa nello spazio Procy, e il server registra il motivo.
+
 * **Chi lo riceve.** Su un server con [operatori della piattaforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   un operatore attiva lo spazio Procy per ogni organizzazione e può impostarne il limite; le organizzazioni possono
   richiederlo. Su un server senza operatori, ogni organizzazione può sceglierlo.
@@ -228,10 +255,10 @@ incompleti va bene.
   lo spazio Procy; sceglierlo di nuovo prima di allora annulla l’eliminazione. Ogni passaggio è nel registro di audit.
 * **Attività.** Il conteggio, la lettura dei log e l’eliminazione vengono eseguiti su un solo nodo di un cluster alla
   volta.
-* **Accesso in uscita.** Il server crea i token con `sts.googleapis.com`, accede a `oauth2.googleapis.com` (o al server
-  dei metadati su Google Cloud, dove la VM richiede l’ambito di accesso `cloud-platform`; IAM lo limita comunque) ed
-  elenca, ripristina ed elimina su `storage.googleapis.com`, su TCP 443. I computer delle persone e i dispositivi
-  raggiungono `storage.googleapis.com` da soli.
+* **Accesso in uscita.** Il server crea i token con `sts.googleapis.com` e `iamcredentials.googleapis.com`, accede a
+  `oauth2.googleapis.com` (o al server dei metadati su Google Cloud, dove la VM richiede l’ambito di accesso
+  `cloud-platform`; IAM lo limita comunque) ed elenca, ripristina ed elimina su `storage.googleapis.com`, su TCP 443. I
+  computer delle persone e i dispositivi raggiungono `storage.googleapis.com` da soli.
 * **Costi.** Google ti fattura ciò che è archiviato (anche i file eliminati temporaneamente, per 7 giorni), le richieste
   e i dati scaricati verso internet. Vedi i [prezzi di Google](https://cloud.google.com/storage/pricing).
 * **Privacy.** Puoi leggere i file nello spazio Procy, e Procy non li cifra. Dillo alle tue organizzazioni, come fa

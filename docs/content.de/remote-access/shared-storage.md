@@ -2,7 +2,7 @@
 title: "Gemeinsamer Speicher"
 weight: 8
 slug: shared-storage
-source_hash: da0a4e4d0d3770a5236533347707b409daf3ad95aec5cb2b591821dc0e18ad54
+source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
 ---
 {{< toc >}}
 
@@ -60,6 +60,22 @@ Gemeinsamer Speicher liegt an einem von zwei Orten:
 Personen haben ihn nicht. Der Ordner darf keiner sein, den Kopien oder Cloud-Laufwerke des Speicherorts schon verwenden,
 und keiner darin oder darum herum, und kein anderer Speicherort darf ihn im selben Bucket verwenden.
 
+Das Dienstkonto des Speicherorts braucht in Google Cloud außerdem zwei Dinge, damit der Zugriff der Personen nach
+15 Minuten nicht mehr funktioniert:
+
+* die Rolle **Ersteller von Dienstkonto-Tokens** (`roles/iam.serviceAccountTokenCreator`) für sich selbst;
+* die **IAM Service Account Credentials API** (`iamcredentials.googleapis.com`), eingeschaltet in seinem Projekt.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Ohne sie können Personen das Laufwerk nicht öffnen: Die Meldung nennt, was fehlt, und Administratoren sehen es
+30 Minuten lang in den Einstellungen. Kopien und Cloud-Laufwerke auf Geräten brauchen sie nicht.
+
 Solange gemeinsamer Speicher in einem Speicherort liegt, kann dieser Speicherort nicht gelöscht werden, und sein Bucket,
 sein Ordner und sein Zugriff können nicht geändert werden.
 
@@ -91,9 +107,10 @@ Einstellungen schreibgeschützt, mit ihrem eigenen Zugriff und ihren eigenen ge�
 3. **Speicherort**: **Procy-Speicher** oder **Ihr eigener Bucket** mit einem **Speicherort** und optional einem
    **Ordner im Speicherort** wie `shared/`.
 4. Klicken Sie auf **Speichern**.
-5. Fügen Sie unter **Wer sie verwenden kann** Regeln hinzu (unten). Bis dahin können nur Administratoren ihn nutzen.
+5. Fügen Sie unter **Wer den gemeinsamen Speicher verwenden kann** Regeln hinzu (unten). Bis dahin können nur
+   Administratoren ihn nutzen.
 
-## Wer ihn nutzen kann {#who-can-use-it}
+## Wer den gemeinsamen Speicher verwenden kann {#who-can-use-shared-storage}
 
 Zugriff wird [Benutzergruppen](/docs/hosted/users/) gegeben, mit Ordnerregeln. Jede Regel besteht aus:
 
@@ -113,8 +130,8 @@ Klicken Sie auf **Regel hinzufügen**, füllen Sie sie aus und klicken Sie auf *
 * **Ordner, die Personen nicht sehen dürfen, werden nicht angezeigt** auf ihrem Laufwerk.
 * **Höchstens 10 Ordner pro Person.** Google begrenzt jeden Zugriff auf 10 Ordner, deshalb werden Regeln abgelehnt, die
   einer Person nach dem Zusammenfassen mehr als 10 Ordner geben würden. Die Meldung nennt die Person: Fassen Sie Regeln
-  zusammen oder geben Sie einen übergeordneten Ordner frei. Ein Ordner in einem Ordner, den sie schon mit gleichem oder
-  weiterem Zugriff hat, zählt nicht.
+  zusammen oder geben Sie einen übergeordneten Ordner frei. Ein Ordner zählt nicht, wenn er in einem anderen ihrer
+  Ordner liegt, der schon gleichen oder weiteren Zugriff gibt.
 * Eine Gruppe kann eine Regel pro Ordner haben, und es gibt höchstens 200 Regeln.
 * Eine Regel für eine Gruppe, die es noch nicht gibt, gilt, sobald es sie gibt.
 
@@ -216,9 +233,11 @@ Richtungen. Ein Gerät kann den gemeinsamen Speicher oder einen Ordner darin auc
 
 * **Nur Administratoren** fügen Kopien und Cloud-Laufwerke hinzu, wie bei jedem Speicherort. Sie lesen und schreiben den
   ganzen gemeinsamen Speicher, daher ist keine Regel nötig.
-* **Ein Gerät erreicht im gemeinsamen Speicher nur die Ordner seiner eigenen Kopien und Cloud-Laufwerke**, nicht den Rest
-  (bei mehr als 10 solchen Ordnern einer Art den Ordner, der sie alle enthält). Das ist strenger als in Ihren anderen
-  Speicherorten, wo ein Gerät den ganzen Speicherort erreicht.
+* **Ein Gerät erreicht im gemeinsamen Speicher nur die Ordner seiner eigenen Kopien und Cloud-Laufwerke**, nicht den
+  Rest. Das ist strenger als in Ihren anderen Speicherorten, wo ein Gerät den ganzen Speicherort erreicht.
+* **Höchstens 10 Ordner pro Zugriff.** Ein Gerät erhält einen Zugriff für die Ordner, die es nur liest, und einen für
+  die Ordner, in die es schreibt. Hätte einer davon mehr als 10 Ordner, umfasst er stattdessen den einen Ordner, der sie
+  alle enthält, etwa `devices/<Gerätename>/`.
 * **Sie folgen dem gemeinsamen Speicher.** Kopien und Laufwerke zeigen auf den gemeinsamen Speicher, nicht auf einen
   Bucket: Wenn ein Administrator ihn verlegt, verwenden sie den neuen Ort.
 * Geräte brauchen den Procy-Client 0.44.0 oder neuer, wie für Cloud-Speicher. Ein Gerät mit `allowed_buckets` in seinen
@@ -248,9 +267,9 @@ Ihr eigener Bucket hat in Procy keine Begrenzung, und Procy zählt ihn nicht: Go
 
 ## Gelöschte Dateien wiederherstellen {#restore-deleted-files}
 
-Eine gelöschte oder überschriebene Datei kann wiederhergestellt werden, solange der Bucket sie aufbewahrt: im
-Procy-Speicher 7 Tage (auf einem selbst gehosteten Server so lange, wie dessen Betreiber festlegen) und in Ihrem
-eigenen Bucket so lange, wie seine Einstellung für
+Eine gelöschte oder überschriebene Datei kann wiederhergestellt werden, solange der Bucket sie aufbewahrt. Im
+Procy-Speicher sind das 7 Tage (auf einem selbst gehosteten Server so lange, wie dessen Betreiber festlegen). In Ihrem
+eigenen Bucket ist es so lange, wie seine Einstellung für
 [vorläufiges Löschen](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while) sagt.
 
 Administratoren: **Einstellungen → Cloud-Speicher → Gemeinsamer Speicher → Kürzlich gelöscht**, **Gelöschte Dateien
@@ -300,8 +319,10 @@ Procy-Speicher nicht vorher wieder eingeschaltet wird.
 * **Dateiinhalte gehen direkt zwischen Geräten oder den Computern der Personen und Google Cloud Storage; Procy-Server
   erhalten sie nie.** Unterwegs sind sie mit HTTPS verschlüsselt.
 * **Google begrenzt den Zugriff.** Die Computer der Personen und die Geräte erhalten Zugriffstokens, die Google auf die
-  Ordner begrenzt, die sie nutzen dürfen, und auf Lesen, wo sie nur lesen dürfen. Die Tokens der Personen gelten
-  15 Minuten, daher wirkt eine entfernte Regel oder ein Trennen innerhalb von 15 Minuten.
+  Ordner begrenzt, die sie nutzen dürfen, und auf Lesen, wo sie nur lesen dürfen. Die Tokens der Personen
+  funktionieren nach 15 Minuten nicht mehr, auch wenn sie vom Computer kopiert wurden, daher wirkt eine entfernte Regel
+  oder ein Trennen innerhalb von 15 Minuten. Die Tokens der Geräte gelten bis zu einer Stunde, wie für ihre anderen
+  Kopien; der Server schickt ihnen neue.
 * **Procy-Speicher.** Dateien im Procy-Speicher liegen in Google Cloud Storage in den Vereinigten Staaten, werden nicht
   von Procy verschlüsselt (Google verschlüsselt sie im Ruhezustand), können von den Betreibern von Procy gelesen werden,
   werden nie für etwas anderes verwendet, können 7 Tage nach dem Löschen wiederhergestellt werden und werden 30 Tage
@@ -344,9 +365,11 @@ Kopien und Cloud-Laufwerke in den gemeinsamen Speicher verwenden die Speicherort
 
 ## Selbst gehostete Server {#self-hosted-servers}
 
-Gemeinsamer Speicher in den eigenen Buckets Ihrer Organisationen braucht nichts weiter als
-[Cloud-Speicher](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). Um Procy-Speicher anzubieten, betreiben Sie
-einen Bucket dafür: siehe [Procy-Speicher](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Auf einem Server mit
+Gemeinsamer Speicher in den eigenen Buckets Ihrer Organisationen braucht
+[Cloud-Speicher](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), und der Server muss
+`iamcredentials.googleapis.com` erreichen. Um Procy-Speicher anzubieten, betreiben Sie einen Bucket dafür: siehe
+[Procy-Speicher](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Setzen Sie dort `procy_token_account`, damit
+die Tokens der Personen nach 15 Minuten nicht mehr funktionieren. Auf einem Server mit
 Plattformbetreibern schalten diese den Procy-Speicher pro Organisation ein; siehe
 [Funktionen, die Betreiber einschalten](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Ein Server ohne
 Betreiber bietet ihn jeder Organisation an.

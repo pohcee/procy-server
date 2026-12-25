@@ -2,7 +2,7 @@
 title: "procy-cli: la línea de comandos de Procy"
 weight: 20
 slug: cli
-source_hash: 5b34dd1880ab7c7c9ea9c98bdb0536a544b657fd607a61b390901d006238f402
+source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
 ---
 {{< toc >}}
 

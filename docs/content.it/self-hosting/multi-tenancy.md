@@ -2,7 +2,7 @@
 title: "Organizzazioni (multi-tenancy)"
 weight: 70
 slug: multi-tenancy
-source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
+source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
 ---
 {{< toc >}}
 
@@ -173,8 +173,9 @@ procy operator org set example-org desktop-recordings off
 
 Gli amministratori dell’organizzazione ricevono un’email quando attivi o disattivi una funzionalità. Disattivare lo
 **spazio Procy** ne blocca subito l’accesso, e la sua cartella viene eliminata dopo 30 giorni, a meno che tu non lo
-riattivi prima di allora. Disattivare le **registrazioni dei desktop** lascia registrati i desktop che lo sono ora, ma
-la loro registrazione si può solo disattivare.
+riattivi prima di allora. Disattivare le **registrazioni dei desktop** non ferma la registrazione dei desktop che sono
+registrati ora. Gli amministratori dell’organizzazione possono disattivare questa registrazione, ma non cambiarla in
+altro modo.
 
 **Richieste.** Dove una funzionalità è disattivata, gli amministratori dell’organizzazione vedono **Viene attivato dagli
 operatori di Procy** e **Richiedilo**, con un messaggio facoltativo. Ogni richiesta viene inviata via email agli

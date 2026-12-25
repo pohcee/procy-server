@@ -1,0 +1,20 @@
+type: object
+description: >-
+  An error of shared storage's place. `shared_storage_off` (409): shared storage is off or has no place.
+  `shared_storage_unusable` (409): it is on, but its place can't be used as set up: its storage location no longer
+  exists or has no key, the key's service account may not make short-lived tokens (it needs the role Service Account
+  Token Creator on itself, and the IAM Service Account Credentials API on in its project), or this server no longer
+  offers Procy storage. The title says which; an administrator fixes it in the settings, or Procy's operators do.
+  `shared_storage_unavailable` (503): a passing failure; try again shortly.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: shared_storage_unusable
+        title: >-
+          the IAM Service Account Credentials API (iamcredentials.googleapis.com) is off in the project of the storage
+          location's service account procy-storage@example-project.iam.gserviceaccount.com: turn it on there, so that
+          people's tokens last 15 minutes
+        detail: an administrator can fix the place of shared storage in its settings

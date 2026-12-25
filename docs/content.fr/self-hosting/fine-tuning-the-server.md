@@ -2,7 +2,7 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -179,8 +179,10 @@ Les autres paramètres, avec leurs valeurs par défaut :
   les caches des lecteurs, et reprennent lorsqu’il est réactivé.
 * **Accès sortant.** Pour les emplacements de stockage avec une clé de compte de service, le serveur se connecte à
   `oauth2.googleapis.com` et restreint chaque jeton auprès de `sts.googleapis.com`. **Vérifier l’accès** atteint aussi
-  `storage.googleapis.com`. Le tout sur TCP 443 ; le serveur utilise la variable d’environnement `HTTPS_PROXY` si elle
-  est définie. Les emplacements avec l’accès propre de l’appareil n’ont besoin de rien de tout cela.
+  `storage.googleapis.com`. Pour les jetons des personnes du [stockage partagé](/docs/remote-access/shared-storage/), il
+  atteint aussi `iamcredentials.googleapis.com`. Le tout sur TCP 443 ; le serveur utilise la variable d’environnement
+  `HTTPS_PROXY` si elle est définie. Les emplacements avec l’accès propre de l’appareil n’ont besoin de rien de tout
+  cela.
 * **Le coffre-fort.** Les clés sont conservées dans le [coffre-fort](/docs/automation/vault/) de l’organisation. Il doit
   être déverrouillé pour ajouter ou remplacer une clé, et pour créer des jetons.
 * **Postgres.** `rportd migrate` ajoute les tables du stockage cloud (migration 2600) et accorde au rôle des appareils
@@ -219,6 +221,10 @@ règles). Serveur 0.45.0 et ultérieur ; sans `procy_bucket`, le stockage Procy
   ## Un fichier d'identifiants Google d'un compte qui peut gérer procy_bucket. Par défaut : '' (les identifiants
   ## par défaut de l'application : sur Google Cloud, le compte de service de la machine)
   #procy_credentials = ''
+  ## Le compte de service à partir duquel les jetons des personnes sont créés, pour qu'un jeton copié hors d'un
+  ## ordinateur cesse de fonctionner au bout de 15 minutes. Par défaut : '' (les jetons des personnes sont créés à
+  ## partir du propre jeton du serveur et fonctionnent jusqu'à une heure)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Configurez les buckets une fois, avec la commande [`gcloud`](https://cloud.google.com/sdk/docs/install). Les exemples
@@ -251,6 +257,28 @@ Désactivez le versionnage des objets : la suppression réversible conserve dé
 règle de cycle de vie qui supprime des fichiers dans le bucket : le serveur supprime lui-même le dossier d’une
 organisation, à l’échéance. Une règle qui abandonne les envois multipart incomplets au bout de quelques jours convient.
 
+Les jetons des personnes sont créés à partir d’un jeton de 15 minutes de `procy_token_account`, puis limités à leurs
+dossiers. Un jeton copié hors d’un ordinateur cesse donc de fonctionner au bout de 15 minutes. Le compte a besoin de
+`roles/storage.objectAdmin` sur le bucket, et le compte du serveur (celui de `procy_credentials`) a besoin du rôle
+Créateur de jetons du compte de service sur lui. Ce peut être le propre compte du serveur ; il a alors besoin du rôle
+sur lui-même. L’API IAM Service Account Credentials doit être activée dans le projet du compte :
+
+```shell
+# Le compte à partir duquel les jetons des personnes sont créés (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sans `procy_token_account`, les jetons des personnes sont créés à partir du propre jeton du serveur, et fonctionnent
+jusqu’à une heure après leur création ; le serveur le signale au démarrage. Si le serveur ne peut pas créer les jetons
+du compte, les personnes ne peuvent pas ouvrir le stockage partagé dans le stockage Procy, et le serveur en journalise
+la raison.
+
 * **Qui en dispose.** Sur un serveur avec des
   [opérateurs de la plateforme](/docs/self-hosting/multi-tenancy/#operator-enabled-features), un opérateur active le
   stockage Procy pour chaque organisation, et peut fixer sa limite ; les organisations peuvent le demander. Sur un
@@ -269,10 +297,10 @@ organisation, à l’échéance. Une règle qui abandonne les envois multipart i
   stockage Procy pour elle ; le choisir de nouveau d’ici là l’annule. Chaque étape figure dans le journal d’audit.
 * **Tâches.** Le comptage, la lecture des journaux et la suppression s’exécutent sur un seul nœud d’un cluster à la
   fois.
-* **Accès sortant.** Le serveur crée des jetons avec `sts.googleapis.com`, se connecte à `oauth2.googleapis.com` (ou
-  au serveur de métadonnées sur Google Cloud, où la VM a besoin du niveau d’accès `cloud-platform` ; IAM le limite
-  toujours) et liste, restaure et supprime sur `storage.googleapis.com`, en TCP 443. Les ordinateurs des personnes et
-  les appareils atteignent eux-mêmes `storage.googleapis.com`.
+* **Accès sortant.** Le serveur crée des jetons avec `sts.googleapis.com` et `iamcredentials.googleapis.com`, se
+  connecte à `oauth2.googleapis.com` (ou au serveur de métadonnées sur Google Cloud, où la VM a besoin du niveau d’accès
+  `cloud-platform` ; IAM le limite toujours) et liste, restaure et supprime sur `storage.googleapis.com`, en TCP 443.
+  Les ordinateurs des personnes et les appareils atteignent eux-mêmes `storage.googleapis.com`.
 * **Coûts.** Google vous facture ce qui est stocké (y compris les fichiers supprimés de façon réversible, pendant 7
   jours), les requêtes, et les données téléchargées vers internet. Voir les
   [tarifs de Google](https://cloud.google.com/storage/pricing).

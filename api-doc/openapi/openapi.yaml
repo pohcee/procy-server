@@ -67,8 +67,11 @@ tags:
       One storage place per organization (Procy storage, or a storage location with a service account key, and a
       folder in it) that its devices copy into (`location_id` `shared`) and its people open as a drive
       (`procy mount shared`). Rules give user groups read or write access to folders; administrators read and write
-      everything. People get short-lived Google tokens limited to their folders; file contents never pass through
-      Procy servers. Present with cloud storage; otherwise every route answers 404.
+      everything. People get Google tokens limited to their folders that stop working after 15 minutes; devices get
+      tokens of up to an hour, limited to the folders of their own copies and cloud drives (one token for the folders
+      they only read and one for those they write; with more than 10 folders in one, the deepest folder that holds
+      them all). File contents never pass through Procy servers. Present with cloud storage; otherwise every route
+      answers 404 (`GET /status` reports `"shared_storage": true` when present).
   - name: Features
     description: >-
       Operator-enabled features (Procy storage, desktop recordings): features that cost the platform operators per

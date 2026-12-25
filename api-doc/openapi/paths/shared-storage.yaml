@@ -75,7 +75,7 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: 'Not an administrator; or `feature_off` (`feature` `procy_storage`): Procy storage chosen while the platform operators haven''t turned it on for the organization'
+      description: 'Not an administrator; or `feature_off` (`meta.feature` `procy_storage`): Procy storage chosen while the platform operators haven''t turned it on for the organization'
       content:
         application/json:
           schema:

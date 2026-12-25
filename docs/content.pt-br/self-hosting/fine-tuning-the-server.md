@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -139,8 +139,10 @@ As outras configurações, com os padrões:
   recomeçam quando ele é ativado de novo.
 * **Acesso de saída.** Para locais de armazenamento com uma chave de conta de serviço, o servidor entra em
   `oauth2.googleapis.com` e limita cada token em `sts.googleapis.com`. **Verificar acesso** também acessa
-  `storage.googleapis.com`. Tudo em TCP 443; o servidor usa a variável de ambiente `HTTPS_PROXY` se ela estiver
-  definida. Locais com o acesso do próprio dispositivo não precisam de nada disso.
+  `storage.googleapis.com`. Para os tokens das pessoas no [armazenamento
+  compartilhado](/docs/remote-access/shared-storage/), ele também acessa `iamcredentials.googleapis.com`. Tudo em TCP
+  443; o servidor usa a variável de ambiente `HTTPS_PROXY` se ela estiver definida. Locais com o acesso do próprio
+  dispositivo não precisam de nada disso.
 * **O cofre.** As chaves ficam no [cofre](/docs/automation/vault/) da organização. Ele precisa estar desbloqueado para
   adicionar ou substituir uma chave, e para criar tokens.
 * **Postgres.** `rportd migrate` adiciona as tabelas do armazenamento em nuvem (migração 2600) e concede ao papel dos
@@ -179,6 +181,10 @@ mais recente; sem `procy_bucket`, o armazenamento do Procy não é oferecido.
   ## Um arquivo de credenciais do Google de uma conta que pode gerenciar o procy_bucket. Padrão: '' (as credenciais
   ## padrão de aplicativo: no Google Cloud, a conta de serviço da máquina)
   #procy_credentials = ''
+  ## A conta de serviço a partir da qual os tokens das pessoas são criados, para que um token copiado de um computador
+  ## pare de funcionar depois de 15 minutos. Padrão: '' (os tokens das pessoas são criados a partir do próprio token
+  ## do servidor e funcionam até uma hora)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Configure os buckets uma vez, com o comando [`gcloud`](https://cloud.google.com/sdk/docs/install). Os exemplos usam o
@@ -210,6 +216,27 @@ Desative o controle de versões de objetos: a exclusão reversível já guarda o
 regra de ciclo de vida que exclua arquivos no bucket: o próprio servidor exclui a pasta de uma organização quando chega
 a hora. Uma regra que cancela envios em várias partes incompletos depois de alguns dias não tem problema.
 
+Os tokens das pessoas são criados a partir de um token de 15 minutos da `procy_token_account` e depois limitados às
+pastas delas. Assim, um token copiado de um computador para de funcionar depois de 15 minutos. A conta precisa de
+`roles/storage.objectAdmin` no bucket, e a conta do servidor (a de `procy_credentials`) precisa do papel Criador de
+token de conta de serviço nela. Pode ser a própria conta do servidor; então ela precisa do papel nela mesma. A API IAM
+Service Account Credentials precisa estar ativada no projeto da conta:
+
+```shell
+# A conta a partir da qual os tokens das pessoas são criados (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sem `procy_token_account`, os tokens das pessoas são criados a partir do próprio token do servidor, e funcionam até uma
+hora depois de criados; o servidor avisa isso ao iniciar. Se o servidor não puder criar tokens da conta, as pessoas não
+conseguem abrir o armazenamento compartilhado no armazenamento do Procy, e o servidor registra o motivo.
+
 * **Quem o recebe.** Em um servidor com [operadores da plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   um operador ativa o armazenamento do Procy para cada organização e pode definir o limite dela; as organizações podem
   solicitá-lo. Em um servidor sem operadores, todas as organizações podem escolhê-lo.
@@ -226,10 +253,10 @@ a hora. Uma regra que cancela envios em várias partes incompletos depois de alg
   armazenamento do Procy, move o armazenamento compartilhado para fora dele, ou um operador desativa o armazenamento do
   Procy para ela; escolhê-lo de novo antes disso cancela a exclusão. Cada passo fica no log de auditoria.
 * **Tarefas.** A contagem, a leitura dos logs e a exclusão rodam em um nó do cluster de cada vez.
-* **Acesso de saída.** O servidor cria tokens com `sts.googleapis.com`, entra em `oauth2.googleapis.com` (ou no
-  servidor de metadados no Google Cloud, onde a VM precisa do escopo de acesso `cloud-platform`; o IAM ainda o limita)
-  e lista, restaura e exclui em `storage.googleapis.com`, na porta TCP 443. Os computadores das pessoas e os
-  dispositivos acessam `storage.googleapis.com` por conta própria.
+* **Acesso de saída.** O servidor cria tokens com `sts.googleapis.com` e `iamcredentials.googleapis.com`, entra em
+  `oauth2.googleapis.com` (ou no servidor de metadados no Google Cloud, onde a VM precisa do escopo de acesso
+  `cloud-platform`; o IAM ainda o limita) e lista, restaura e exclui em `storage.googleapis.com`, na porta TCP 443. Os
+  computadores das pessoas e os dispositivos acessam `storage.googleapis.com` por conta própria.
 * **Custos.** O Google cobra de você o que fica armazenado (também os arquivos em exclusão reversível, por 7 dias), as
   requisições e os dados baixados para a internet. Veja os [preços do Google](https://cloud.google.com/storage/pricing).
 * **Privacidade.** Você pode ler os arquivos no armazenamento do Procy, e o Procy não os criptografa. Informe as suas

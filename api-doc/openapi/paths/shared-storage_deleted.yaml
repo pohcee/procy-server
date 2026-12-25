@@ -40,7 +40,7 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: 'Not an administrator; or `feature_off` (`feature` `procy_storage`)'
+      description: 'Not an administrator; or `feature_off` (`meta.feature` `procy_storage`)'
       content:
         application/json:
           schema:
@@ -52,8 +52,11 @@ get:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`shared_storage_off`: shared storage is off or has no place'
+      description: >-
+        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
+        storage); the title says why.
       content:
         application/json:
           schema:
-            $ref: ../components/schemas/ErrorPayload.yaml
+            $ref: ../components/schemas/SharedStorageError.yaml

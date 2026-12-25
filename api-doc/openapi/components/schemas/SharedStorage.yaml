@@ -49,5 +49,7 @@ properties:
     type: string
     description: >-
       Why shared storage, turned on, can't be used now (its location lost its key, Procy storage was turned off by
-      the operators, …). Users who aren't administrators get a general text for passing failures. Left out when it
-      can be used.
+      the operators, …). Administrators also see why people's tokens couldn't be made lately, for 30 minutes after
+      the last failure or until a token is made (the key's service account lacks the role Service Account Token
+      Creator on itself, or the IAM Service Account Credentials API is off in its project). Users who aren't
+      administrators get a general text for passing failures. Left out when it can be used.

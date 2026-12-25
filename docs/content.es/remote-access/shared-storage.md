@@ -2,7 +2,7 @@
 title: "Almacenamiento compartido"
 weight: 8
 slug: shared-storage
-source_hash: da0a4e4d0d3770a5236533347707b409daf3ad95aec5cb2b591821dc0e18ad54
+source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
 ---
 {{< toc >}}
 
@@ -61,6 +61,22 @@ El almacenamiento compartido se guarda en uno de dos lugares:
 personas no lo tienen. La carpeta no puede ser una que ya usen las copias o las unidades en la nube de la ubicación, ni
 una que esté dentro o alrededor de ella, y ninguna otra ubicación de almacenamiento puede usarla en el mismo bucket.
 
+La cuenta de servicio de la ubicación también necesita dos cosas en Google Cloud, para que el acceso de las personas
+deje de funcionar a los 15 minutos:
+
+* el rol **Creador de tokens de cuenta de servicio** (`roles/iam.serviceAccountTokenCreator`) sobre sí misma;
+* la **API IAM Service Account Credentials** (`iamcredentials.googleapis.com`) activada en su proyecto.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sin ellas, las personas no pueden abrir la unidad: el mensaje indica qué falta, y los administradores lo ven en los
+ajustes durante 30 minutos. Las copias y las unidades en la nube de los dispositivos no las necesitan.
+
 Mientras el almacenamiento compartido esté en una ubicación de almacenamiento, esa ubicación no se puede eliminar, y no
 se pueden cambiar su bucket, su carpeta ni su acceso.
 
@@ -91,9 +107,10 @@ demás ven los ajustes, en solo lectura, con su propio acceso y sus propias unid
 3. **Dónde se guarda**: **Almacenamiento de Procy**, o **Tu propio bucket** con una **Ubicación de almacenamiento** y,
    opcionalmente, una **Carpeta en la ubicación** como `shared/`.
 4. Haz clic en **Guardar**.
-5. Añade reglas en **Quién puede usarla** (abajo). Hasta entonces, solo los administradores pueden usarlo.
+5. Añade reglas en **Quién puede usar el almacenamiento compartido** (abajo). Hasta entonces, solo los administradores
+   pueden usarlo.
 
-## Quién puede usarlo {#who-can-use-it}
+## Quién puede usar el almacenamiento compartido {#who-can-use-shared-storage}
 
 El acceso se da a [grupos de usuarios](/docs/hosted/users/), con reglas de carpeta. Cada regla tiene:
 
@@ -112,7 +129,7 @@ Haz clic en **Añadir regla**, rellénala y haz clic en **Guardar reglas**.
 * **Las carpetas que alguien no puede ver no se muestran** en su unidad.
 * **Como máximo 10 carpetas por persona.** Google limita cada acceso a 10 carpetas, así que se rechazan las reglas que
   darían a alguien más de 10 carpetas, una vez combinadas. El mensaje nombra a la persona: une reglas o da una carpeta
-  más amplia. Una carpeta dentro de otra que ya tiene con el mismo acceso o uno más amplio no cuenta.
+  más amplia. Una carpeta no cuenta si está dentro de otra de sus carpetas que ya da el mismo acceso o uno más amplio.
 * Un grupo puede tener una regla por carpeta, y hay como máximo 200 reglas.
 * Una regla para un grupo que aún no existe se aplica en cuanto exista.
 
@@ -211,8 +228,11 @@ o una carpeta dentro de él, como **unidad en la nube**.
 * **Solo los administradores** añaden copias y unidades en la nube, como para cualquier ubicación de almacenamiento.
   Ellos leen y escriben todo el almacenamiento compartido, así que no hace falta ninguna regla.
 * **Un dispositivo solo accede a las carpetas de sus propias copias y unidades en la nube** en el almacenamiento
-  compartido, no al resto (con más de 10 carpetas de un mismo tipo, a la carpeta que las contiene todas). Esto es más
-  estricto que en tus otras ubicaciones de almacenamiento, donde un dispositivo accede a toda la ubicación.
+  compartido, no al resto. Esto es más estricto que en tus otras ubicaciones de almacenamiento, donde un dispositivo
+  accede a toda la ubicación.
+* **Como máximo 10 carpetas por acceso.** Un dispositivo recibe un acceso para las carpetas que solo lee y otro para las
+  carpetas en las que escribe. Si uno de ellos tuviera más de 10 carpetas, cubre en su lugar la carpeta que las contiene
+  todas, como `devices/<nombre del dispositivo>/`.
 * **Siguen al almacenamiento compartido.** Las copias y las unidades apuntan al almacenamiento compartido, no a un
   bucket: cuando un administrador lo mueve, usan el nuevo lugar.
 * Los dispositivos necesitan el cliente de Procy 0.44.0 o posterior, como para el almacenamiento en la nube. Un
@@ -241,10 +261,9 @@ Tu propio bucket no tiene límite en Procy, y Procy no lo cuenta: Google te lo f
 
 ## Restaurar archivos eliminados {#restore-deleted-files}
 
-Un archivo que se eliminó o se sobrescribió se puede restaurar mientras el bucket lo conserve: 7 días en el
-almacenamiento de Procy (en un servidor autoalojado, el tiempo que fijen sus operadores), y en tu propio bucket el
-tiempo que indique su ajuste de [eliminación
-temporal](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
+Un archivo que se eliminó o se sobrescribió se puede restaurar mientras el bucket lo conserve. En el almacenamiento de
+Procy son 7 días (en un servidor autoalojado, el tiempo que fijen sus operadores). En tu propio bucket es el tiempo que
+indique su ajuste de [eliminación temporal](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
 
 Administradores: **Ajustes → Almacenamiento en la nube → Almacenamiento compartido → Eliminados recientemente**,
 **Mostrar archivos eliminados**. Introduce una **Carpeta** para ver solo esa carpeta. Cada archivo muestra su tamaño,
@@ -290,8 +309,10 @@ días, salvo que el almacenamiento de Procy se vuelva a activar antes.
 * **El contenido de los archivos va directamente entre los dispositivos o los ordenadores de las personas y Google Cloud
   Storage; los servidores de Procy nunca lo reciben.** Va cifrado con HTTPS por el camino.
 * **Google limita el acceso.** Los ordenadores de las personas y los dispositivos obtienen tokens de acceso que Google
-  limita a las carpetas que pueden usar, y a la lectura donde solo pueden leer. Los tokens de las personas duran 15
-  minutos, así que una regla quitada o una desconexión se aplica en 15 minutos como máximo.
+  limita a las carpetas que pueden usar, y a la lectura donde solo pueden leer. Los tokens de las personas dejan de
+  funcionar a los 15 minutos, también si se copian fuera del ordenador, así que una regla quitada o una desconexión se
+  aplica en 15 minutos como máximo. Los tokens de los dispositivos duran hasta una hora, como para sus otras copias; el
+  servidor les envía otros nuevos.
 * **Almacenamiento de Procy.** Los archivos del almacenamiento de Procy se guardan en Google Cloud Storage en Estados
   Unidos, Procy no los cifra (Google los cifra en reposo), los operadores de Procy pueden leerlos, nunca se usan para
   nada más, se pueden restaurar durante 7 días tras eliminarlos, y se eliminan 30 días después de que tu organización se
@@ -333,9 +354,11 @@ almacenamiento en la nube](/docs/remote-access/cloud-storage/#through-the-api).
 
 ## Servidores autoalojados {#self-hosted-servers}
 
-El almacenamiento compartido en los propios buckets de tus organizaciones no necesita nada más que el [almacenamiento en
-la nube](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). Para ofrecer el almacenamiento de Procy, gestionas
-un bucket para él: consulta [almacenamiento de Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). En un
-servidor con operadores de la plataforma, ellos activan el almacenamiento de Procy por organización; consulta [funciones
-que activa el operador](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Un servidor sin operadores lo
-ofrece a todas las organizaciones.
+El almacenamiento compartido en los propios buckets de tus organizaciones necesita el [almacenamiento en la
+nube](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), y el servidor debe llegar a
+`iamcredentials.googleapis.com`. Para ofrecer el almacenamiento de Procy, gestionas un bucket para él: consulta
+[almacenamiento de Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Define su `procy_token_account`,
+para que los tokens de las personas dejen de funcionar a los 15 minutos. En un servidor con operadores de la plataforma,
+ellos activan el almacenamiento de Procy por organización; consulta [funciones que activa el
+operador](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Un servidor sin operadores lo ofrece a todas las
+organizaciones.

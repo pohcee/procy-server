@@ -2,7 +2,7 @@
 title: "Stockage partagé"
 weight: 8
 slug: shared-storage
-source_hash: da0a4e4d0d3770a5236533347707b409daf3ad95aec5cb2b591821dc0e18ad54
+source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
 ---
 {{< toc >}}
 
@@ -63,6 +63,22 @@ ordinateurs des personnes n’en disposent pas. Le dossier ne peut pas être un 
 l’emplacement utilisent déjà, ni un dossier à l’intérieur ou autour de celui-ci, et aucun autre emplacement de stockage
 ne peut l’utiliser dans le même bucket.
 
+Le compte de service de l’emplacement a aussi besoin de deux choses dans Google Cloud, pour que l’accès des personnes
+cesse de fonctionner au bout de 15 minutes :
+
+* le rôle **Créateur de jetons du compte de service** (`roles/iam.serviceAccountTokenCreator`) sur lui-même ;
+* l’**API IAM Service Account Credentials** (`iamcredentials.googleapis.com`) activée dans son projet.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sans elles, les personnes ne peuvent pas ouvrir le lecteur : le message nomme ce qui manque, et les administrateurs le
+voient dans les réglages pendant 30 minutes. Les copies et les lecteurs cloud des appareils n’en ont pas besoin.
+
 Tant que le stockage partagé se trouve dans un emplacement de stockage, cet emplacement ne peut pas être supprimé, et
 son bucket, son dossier et son accès ne peuvent pas être modifiés.
 
@@ -95,10 +111,10 @@ les réglages en lecture seule, avec leur propre accès et leurs propres lecteur
 3. **Emplacement** : **Stockage Procy**, ou **Votre propre bucket** avec un **Emplacement de stockage** et,
    éventuellement, un **Dossier dans l’emplacement** comme `shared/`.
 4. Cliquez sur **Enregistrer**.
-5. Ajoutez des règles sous **Qui peut les utiliser** (ci-dessous). D’ici là, seuls les administrateurs peuvent
-   l’utiliser.
+5. Ajoutez des règles sous **Qui peut utiliser le stockage partagé** (ci-dessous). D’ici là, seuls les administrateurs
+   peuvent l’utiliser.
 
-## Qui peut l’utiliser {#who-can-use-it}
+## Qui peut utiliser le stockage partagé {#who-can-use-shared-storage}
 
 L’accès est donné à des [groupes d’utilisateurs](/docs/hosted/users/), avec des règles par dossier. Chaque règle
 comprend :
@@ -120,8 +136,8 @@ Cliquez sur **Ajouter une règle**, remplissez-la, et cliquez sur **Enregistrer 
 * **Les dossiers qu’une personne ne peut pas voir ne s’affichent pas** sur son lecteur.
 * **10 dossiers au maximum par personne.** Google limite chaque accès à 10 dossiers : les règles qui donneraient à une
   personne plus de 10 dossiers, après regroupement, sont donc refusées. Le message nomme la personne : regroupez des
-  règles, ou donnez un dossier plus large. Un dossier situé dans un dossier qu’elle a déjà, avec le même accès ou un
-  accès plus large, ne compte pas.
+  règles, ou donnez un dossier plus large. Un dossier ne compte pas s’il se trouve dans un autre de ses dossiers qui
+  donne déjà le même accès ou un accès plus large.
 * Un groupe peut avoir une règle par dossier, et il y a 200 règles au maximum.
 * Une règle pour un groupe qui n’existe pas encore s’applique dès qu’il existe.
 
@@ -225,8 +241,10 @@ Un appareil peut aussi avoir le stockage partagé, ou un dossier à l’intérie
 * **Seuls les administrateurs** ajoutent des copies et des lecteurs cloud, comme pour tout emplacement de stockage. Ils
   lisent et écrivent tout le stockage partagé ; aucune règle n’est donc nécessaire.
 * **Un appareil n’atteint que les dossiers de ses propres copies et lecteurs cloud** dans le stockage partagé, pas le
-  reste (avec plus de 10 dossiers de ce type d’une même sorte, le dossier qui les contient tous). C’est plus strict que
-  dans vos autres emplacements de stockage, où un appareil atteint tout l’emplacement.
+  reste. C’est plus strict que dans vos autres emplacements de stockage, où un appareil atteint tout l’emplacement.
+* **10 dossiers au maximum par accès.** Un appareil reçoit un accès pour les dossiers qu’il lit seulement, et un pour
+  les dossiers où il écrit. Si l’un d’eux devait avoir plus de 10 dossiers, il couvre à la place le seul dossier qui les
+  contient tous, comme `devices/<nom de l’appareil>/`.
 * **Ils suivent le stockage partagé.** Les copies et les lecteurs pointent vers le stockage partagé, pas vers un bucket :
   quand un administrateur le déplace, ils utilisent le nouvel endroit.
 * Les appareils ont besoin du client Procy 0.44.0 ou ultérieur, comme pour le stockage cloud. Un appareil dont les
@@ -258,9 +276,10 @@ Votre propre bucket n’a pas de limite dans Procy, et Procy ne le compte pas :
 
 ## Restaurer des fichiers supprimés {#restore-deleted-files}
 
-Un fichier supprimé ou écrasé peut être restauré tant que le bucket le conserve : 7 jours dans le stockage Procy (sur
-un serveur auto-hébergé, aussi longtemps que ses opérateurs l’ont fixé), et dans votre propre bucket aussi longtemps que
-l’indique son réglage de [suppression réversible](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
+Un fichier supprimé ou écrasé peut être restauré tant que le bucket le conserve. Dans le stockage Procy, c’est 7 jours
+(sur un serveur auto-hébergé, aussi longtemps que ses opérateurs l’ont fixé). Dans votre propre bucket, c’est aussi
+longtemps que l’indique son réglage de
+[suppression réversible](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
 
 Administrateurs : **Paramètres → Stockage cloud → Stockage partagé → Supprimés récemment**, **Afficher les fichiers
 supprimés**. Saisissez un **Dossier** pour ne voir que ce dossier. Chaque fichier indique sa taille, quand il a été
@@ -310,7 +329,9 @@ e-mail, les personnes et les appareils ne peuvent plus atteindre les fichiers, e
   Storage ; les serveurs Procy ne le reçoivent jamais.** Il est chiffré par HTTPS en chemin.
 * **L’accès est limité par Google.** Les ordinateurs des personnes et les appareils reçoivent des jetons d’accès que
   Google limite aux dossiers qu’ils peuvent utiliser, et à la lecture là où ils peuvent seulement lire. Les jetons des
-  personnes durent 15 minutes : une règle supprimée ou une déconnexion prend donc effet en 15 minutes au plus.
+  personnes cessent de fonctionner au bout de 15 minutes, même copiés hors de l’ordinateur : une règle supprimée ou une
+  déconnexion prend donc effet en 15 minutes au plus. Les jetons des appareils durent jusqu’à une heure, comme pour
+  leurs autres copies ; le serveur leur en envoie de nouveaux.
 * **Le stockage Procy.** Les fichiers du stockage Procy sont conservés dans Google Cloud Storage aux États-Unis, ne sont
   pas chiffrés par Procy (Google les chiffre au repos), peuvent être lus par les opérateurs de Procy, ne servent jamais à
   autre chose, peuvent être restaurés pendant 7 jours après leur suppression, et sont supprimés 30 jours après que votre
@@ -352,9 +373,11 @@ l’[API du stockage cloud](/docs/remote-access/cloud-storage/#through-the-api).
 
 ## Serveurs auto-hébergés {#self-hosted-servers}
 
-Le stockage partagé dans les propres buckets de vos organisations ne nécessite rien de plus que le
-[stockage cloud](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). Pour proposer le stockage Procy, vous gérez
-un bucket pour lui : voir [stockage Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Sur un serveur
-avec des opérateurs de la plateforme, ceux-ci activent le stockage Procy par organisation ; voir
-[fonctionnalités activées par les opérateurs](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Un serveur
-sans opérateurs le propose à toutes les organisations.
+Le stockage partagé dans les propres buckets de vos organisations nécessite le [stockage
+cloud](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), et le serveur doit atteindre
+`iamcredentials.googleapis.com`. Pour proposer le stockage Procy, vous gérez un bucket pour lui : voir [stockage
+Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Définissez son `procy_token_account`, pour que les
+jetons des personnes cessent de fonctionner au bout de 15 minutes. Sur un serveur avec des opérateurs de la plateforme,
+ceux-ci activent le stockage Procy par organisation ; voir [fonctionnalités activées par les
+opérateurs](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Un serveur sans opérateurs le propose à toutes
+les organisations.

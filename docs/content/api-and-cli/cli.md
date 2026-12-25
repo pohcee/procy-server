@@ -300,7 +300,7 @@ storage: it uses your Procy sign-in. Like `procy mount`, it works on Linux (amd6
 | "shared storage isn't turned on in this organization" | an administrator turns it on on the website |
 | "you have no access to shared storage" | no rule gives one of your user groups access |
 | a program can't save: read only | you may only read this folder. `procy mounts` shows saves that were waiting then with "Read only: …" |
-| a program can't save: disk full | Procy storage is over its size limit. saves that were waiting stay here (`procy mounts`) and go up later |
+| a program can't save: disk full | Procy storage is over its size limit. Saves that were waiting stay here (`procy mounts`) and go up later |
 | "Shared storage can't be used: …" | shared storage was turned off, or its place can't be used now |
 | "An administrator ended this session of shared storage." | the drive was disconnected on the website. Files not saved yet stay on this computer |
 | "An administrator moved shared storage to another place." | mount it again: `procy mount shared` |

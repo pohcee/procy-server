@@ -2,7 +2,7 @@
 title: "Organisationen"
 weight: 70
 slug: multi-tenancy
-source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
+source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
 ---
 {{< toc >}}
 
@@ -371,8 +371,9 @@ procy operator org set example-org desktop-recordings off
 
 Die Administratoren der Organisation erhalten eine E-Mail, wenn Sie eine Funktion ein- oder ausschalten. Den
 **Procy-Speicher** auszuschalten beendet seinen Zugriff sofort, und sein Ordner wird nach 30 Tagen gelöscht, sofern Sie
-ihn nicht vorher wieder einschalten. Schalten Sie **Desktop-Aufzeichnungen** aus, bleiben Desktops, die jetzt
-aufgezeichnet werden, aufgezeichnet, aber ihre Aufzeichnung kann nur noch ausgeschaltet werden.
+ihn nicht vorher wieder einschalten. **Desktop-Aufzeichnungen** auszuschalten beendet nicht die Aufzeichnung der
+Desktops, die jetzt aufgezeichnet werden. Die Administratoren der Organisation können diese Aufzeichnung ausschalten,
+aber nicht anders ändern.
 
 **Anfragen.** Wo eine Funktion ausgeschaltet ist, sehen die Administratoren der Organisation **Wird von den Betreibern
 von Procy eingeschaltet** und **Anfragen**, mit einer optionalen Nachricht. Jede Anfrage wird per E-Mail an die

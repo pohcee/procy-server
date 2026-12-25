@@ -2,7 +2,7 @@
 title: "Archiviazione cloud su un dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
+source_hash: be75e65db2c7f6292dedda55292d2fb237caecb409eb9d6a1a36c5fea1bfd265
 ---
 {{< toc >}}
 
@@ -60,8 +60,10 @@ dell’organizzazione possono usare qualsiasi bucket raggiungibile dall’accoun
 
 Con `allowed_buckets` impostato, una copia o unità cloud nell’[archiviazione condivisa](/docs/remote-access/shared-storage/)
 viene rifiutata, a meno che anche il bucket dell’archiviazione condivisa non sia nell’elenco. Il rifiuto indica il
-bucket. Nell’archiviazione condivisa i dispositivi raggiungono solo le cartelle delle proprie copie e unità (o la
-cartella che le contiene, con più di 10), con token del server, mai con il proprio accesso a Google.
+bucket. Nell’archiviazione condivisa i dispositivi raggiungono solo le cartelle delle proprie copie e unità, con token
+del server, mai con il proprio accesso a Google. Un dispositivo riceve un token per le cartelle che legge soltanto e uno
+per le cartelle in cui scrive. Se uno dei due avesse più di 10 cartelle, copre invece l’unica cartella che le contiene
+tutte, come `devices/<nome del dispositivo>/`.
 
 Un errore nella sezione, come un percorso relativo, disattiva l’archiviazione cloud. Per il resto il client si avvia e
 funziona come di consueto, e il suo log indica che cosa non va.

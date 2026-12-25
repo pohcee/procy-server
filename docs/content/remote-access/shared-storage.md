@@ -58,6 +58,22 @@ Shared storage lives in one of two places:
 it. The folder may not be one that the location's copies or cloud drives already use, or one inside or around it, and
 no other storage location may use it in the same bucket.
 
+The location's service account also needs two things in Google Cloud, so that people's access stops working after
+15 minutes:
+
+* the role **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`) on itself;
+* the **IAM Service Account Credentials API** (`iamcredentials.googleapis.com`) turned on in its project.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Without them, people can't open the drive: the message names what is missing, and administrators see it in the
+settings for 30 minutes. Copies and cloud drives on devices don't need them.
+
 While shared storage lives in a storage location, that location can't be deleted, and its bucket, folder and access
 can't be changed.
 
@@ -88,9 +104,9 @@ only, with their own access and their own open drives.
 3. **Where it lives**: **Procy storage**, or **Your own bucket** with a **Storage location** and, optionally, a
    **Folder in the location** such as `shared/`.
 4. Click **Save**.
-5. Add rules under **Who can use it** (below). Until then, only administrators can use it.
+5. Add rules under **Who can use shared storage** (below). Until then, only administrators can use it.
 
-## Who can use it
+## Who can use shared storage
 
 Access is given to [user groups](/docs/hosted/users/), with folder rules. Each rule is:
 
@@ -110,7 +126,7 @@ Click **Add rule**, fill it in, and click **Save rules**.
 * **Folders people may not see aren't shown** on their drive.
 * **At most 10 folders per person.** Google limits each access to 10 folders, so rules that would give any person more
   than 10 folders, after merging, are refused. The message names the person: merge rules, or give a wider folder.
-  A folder inside a folder they already have with the same or wider access doesn't count.
+  A folder doesn't count if it is inside another of their folders that already gives the same or wider access.
 * A group may have one rule per folder, and there are at most 200 rules.
 * A rule for a group that doesn't exist yet applies once there is one.
 
@@ -192,7 +208,7 @@ The website shows who has shared storage open:
   copy into it or have it as a cloud drive; drives on people's computers are only in the list.
 
 Administrators can **Disconnect** a drive. The drive closes within 15 minutes; files that weren't saved yet stay on
-that computer. A drive not heard of for 30 minutes is no longer listed.
+that computer. A drive not heard from for 30 minutes is no longer listed.
 
 ## Copies and cloud drives on devices
 
@@ -203,9 +219,11 @@ Upload, Download and Both ways. A device can also have shared storage, or a fold
 
 * **Only administrators** add copies and cloud drives, as for any storage location. They read and write all of shared
   storage, so no rule is needed.
-* **A device reaches only the folders of its own copies and cloud drives** in shared storage, not the rest of it (with
-  more than 10 such folders of one kind, the folder that holds them all). This is stricter
-  than in your other storage locations, where a device reaches the whole location.
+* **A device reaches only the folders of its own copies and cloud drives** in shared storage, not the rest of it. This
+  is stricter than in your other storage locations, where a device reaches the whole location.
+* **At most 10 folders per access.** A device gets one access for the folders it only reads and one for the folders it
+  writes. If one of them would have more than 10 folders, it covers the one folder that holds them all instead, such as
+  `devices/<device name>/`.
 * **They follow shared storage.** Copies and drives point to shared storage, not to a bucket: when an administrator
   moves it, they use the new place.
 * Devices need the Procy client 0.44.0 or later, as for cloud storage. A device with `allowed_buckets` in its
@@ -233,10 +251,9 @@ Your own bucket has no limit in Procy, and Procy doesn't count it: Google bills 
 
 ## Restore deleted files
 
-A file that was deleted or overwritten can be restored while the bucket keeps it: for 7 days in Procy storage (on a self-hosted server, as long as its operators
-set), and in
-your own bucket for as long as its [soft delete](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while)
-setting says.
+A file that was deleted or overwritten can be restored while the bucket keeps it. In Procy storage, that is 7 days (on
+a self-hosted server, as long as its operators set). In your own bucket, it is as long as its
+[soft delete](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while) setting says.
 
 Administrators: **Settings → Cloud storage → Shared storage → Recently deleted**, **Show deleted files**. Enter a
 **Folder** to see only that folder. Each file shows its size, when it was deleted, and how many more days it can be
@@ -282,8 +299,9 @@ then.
 * **File contents go directly between devices or people's computers and Google Cloud Storage; Procy servers never
   receive them.** They are encrypted with HTTPS on the way.
 * **Access is limited by Google.** People's computers and devices get access tokens that Google limits to the folders
-  they may use, and to reading where they may only read. People's tokens last 15 minutes, so a removed rule or a
-  disconnect takes effect within 15 minutes.
+  they may use, and to reading where they may only read. People's tokens stop working after 15 minutes, also when
+  copied off the computer, so a removed rule or a disconnect takes effect within 15 minutes. Devices' tokens last up to
+  an hour, as for their other copies; the server sends them new ones.
 * **Procy storage.** Files in Procy storage are kept in Google Cloud Storage in the United States, not encrypted by
   Procy (Google encrypts them at rest), can be read by Procy's operators, are never used for anything else, can be
   restored for 7 days after deletion, and are deleted 30 days after your organization is deleted or turns Procy storage
@@ -323,9 +341,10 @@ Copies and cloud drives into shared storage use the location id `shared` in the
 
 ## Self-hosted servers
 
-Shared storage in your organizations' own buckets needs nothing more than [cloud
-storage](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). To offer Procy storage, you run a bucket for it:
-see [Procy storage](/docs/self-hosting/fine-tuning-the-server/#procy-storage). On a server with platform operators, they
-turn Procy storage on per organization; see [operator-enabled
-features](/docs/self-hosting/multi-tenancy/#operator-enabled-features). A server without operators offers it to every
-organization.
+Shared storage in your organizations' own buckets needs [cloud
+storage](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), and the server needs to reach
+`iamcredentials.googleapis.com`. To offer Procy storage, you run a bucket for it: see [Procy
+storage](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Set its `procy_token_account`, so that people's
+tokens stop working after 15 minutes. On a server with platform operators, they turn Procy storage on per
+organization; see [operator-enabled features](/docs/self-hosting/multi-tenancy/#operator-enabled-features). A server
+without operators offers it to every organization.

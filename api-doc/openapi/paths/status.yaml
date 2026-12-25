@@ -171,6 +171,11 @@ get:
                         description: >-
                           Cloud storage: storage locations, copies of folders to them and cloud drives (`/storage`
                           and `/clients/{client_id}/storage`). Present only when true.
+                      shared_storage:
+                        type: boolean
+                        description: >-
+                          The organization's shared storage that people open as a drive with procy
+                          (`/shared-storage`). Present only when true.
                       features:
                         type: boolean
                         description: >-
