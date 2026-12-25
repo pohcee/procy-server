@@ -2,7 +2,7 @@
 title: "Le stockage cloud sur un appareil"
 weight: 27
 slug: cloud-storage
-source_hash: f567c51b85c2f769d63a6a949824c8e9f2c430c74dfdc0debb1bc272848037d4
+source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
 ---
 {{< toc >}}
 
@@ -128,7 +128,7 @@ Dans le dossier de données du client (`/var/lib/rport` sous Linux, `C:\Program 
 
 L’appareil ne conserve aucune liste de ses copies et de ses lecteurs. Après un redémarrage du client, ils redémarrent lorsque le serveur les envoie, juste après la connexion du client.
 
-* **Lorsque le client s’arrête**, les lecteurs cloud disposent d’une seconde pour se démonter et sont arrêtés au bout de trois. Les fichiers qui n’avaient pas encore été envoyés restent dans le cache et partent lorsque le lecteur redémarre.
+* **Lorsque le client s’arrête**, les lecteurs cloud disposent d’une seconde pour se démonter et sont arrêtés au bout de trois secondes. Les fichiers qui n’avaient pas encore été envoyés restent dans le cache et partent lorsque le lecteur redémarre.
 * **Une connexion perdue** ne change rien : les copies et les lecteurs continuent, et rendent compte lorsque l’appareil est de retour.
 * **Un serveur Procy sans stockage cloud** (antérieur à la 0.44.0, ou avec le stockage cloud désactivé) : lorsque l’appareil s’y connecte, il arrête ses copies et ses lecteurs cloud, et ne supprime rien. Les copies conservent leur index ; les lecteurs envoient ce qui attend, pendant 10 minutes au plus, puis se démontent et conservent leur cache. Ils redémarrent lorsqu’un serveur doté du stockage cloud les envoie.
 

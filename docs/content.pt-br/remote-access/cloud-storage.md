@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 934ad658fe1dc22dd0ea86d616df4e6075263286c56a0b0c9ed1ef1e11e2c4d1
+source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
 ---
 {{< toc >}}
 
@@ -262,10 +262,10 @@ Uma execução para antes de alterar qualquer coisa, e a cópia mostra **Retido*
 | A pasta de origem está vazia | ela está lá e vazia, e a execução excluiria arquivos no outro lado |
 | A pasta do bucket está vazia | ela está vazia, e a execução excluiria arquivos no dispositivo |
 | Um índice novo | o índice da cópia é novo ou foi refeito (veja [cópias grandes](#large-copies)), e a execução excluiria arquivos |
-| Exclusões demais | a execução excluiria mais do que a porcentagem definida por você dos arquivos da cópia |
+| Exclusões demais | a execução excluiria mais do que a porcentagem definida dos arquivos da cópia |
 
-Uma pasta de origem ou do bucket vazia retém uma execução que excluiria arquivos também quando o índice acabou de ser
-refeito. A primeira execução depois de um índice novo ou refeito nunca exclui nada sem **Continuar**. Uma execução que
+Uma pasta de origem ou do bucket vazia retém uma execução que excluiria arquivos, independentemente do que o índice
+registre. A primeira execução depois de um índice novo ou refeito nunca exclui nada sem **Continuar**. Uma execução que
 exclui 10 arquivos ou menos nunca é retida pela porcentagem. Uma porcentagem de 0 ou 100 desativa essa verificação; as
 outras continuam retendo.
 
@@ -345,10 +345,10 @@ Abra o dispositivo, a aba **Armazenamento em nuvem** dele, e clique em **Adicion
 | Configuração | Opções | Padrão |
 | --- | --- | --- |
 | **Local de armazenamento** | um local de armazenamento e uma pasta dentro dele | — |
-| **Aparece como** | Windows: uma letra de unidade (`Z:`) ou uma pasta vazia; Linux: uma pasta vazia (`/mnt/archive`) | Windows: uma letra livre (abaixo) |
+| **Como letra de unidade** ou **Em uma pasta vazia** | Windows: uma letra de unidade (`Z:`) ou uma pasta vazia; Linux: uma pasta vazia (`/mnt/archive`) | Windows: uma letra livre (abaixo) |
 | **Somente leitura** | sim ou não | não |
-| **Cache local: no máximo** | quanto do disco do dispositivo o cache pode usar, em GiB (1.024 MiB) | 10 GiB |
-| **Deixar livre no disco** | o cache fica menor que isso | 1 GiB |
+| **Cache local**, **No máximo** | quanto do disco do dispositivo o cache pode usar, em GiB (1.024 MiB) | 10 GiB |
+| **Deixar livre no disco** | o cache deixa livre no disco pelo menos essa quantidade | 1 GiB |
 | **Manter arquivos não usados por** | arquivos que ninguém abriu por esse tempo saem do cache | 7 dias |
 | **Enviar após** | segundos que um arquivo precisa ficar fechado e sem alterações antes de ser enviado | 5 segundos |
 | **Atualizar listas de pastas após** | por quanto tempo uma lista de pasta é considerada válida; alterações que outras pessoas fazem no bucket aparecem depois desse tempo | 60 segundos |

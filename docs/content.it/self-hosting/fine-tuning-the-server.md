@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
@@ -123,7 +123,7 @@ Le altre impostazioni, con i loro valori predefiniti:
 
 ```toml
 [cloud_storage]
-  ## Quando, al massimo, viene detto a un dispositivo che il suo token scade, così che ne chieda uno nuovo: da 10 minuti a 1 ora
+  ## Il tempo massimo per cui un dispositivo può usare un token prima di doverne chiedere uno nuovo: da 10 minuti a 1 ora
   #token_lifetime = '1h'
   ## Ogni quanto a ogni dispositivo con copie o unità cloud vengono inviate di nuovo le sue impostazioni, con token nuovi.
   ## Deve essere più breve di token_lifetime.

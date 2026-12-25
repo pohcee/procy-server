@@ -2,7 +2,7 @@
 title: "Cloud-Speicher"
 weight: 8
 slug: cloud-storage
-source_hash: 934ad658fe1dc22dd0ea86d616df4e6075263286c56a0b0c9ed1ef1e11e2c4d1
+source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
 ---
 {{< toc >}}
 
@@ -208,9 +208,9 @@ Ein Lauf hält an, bevor er etwas ändert, und die Kopie zeigt **Festgehalten**,
 | Der Quellordner ist leer | er ist da und leer, und der Lauf würde Dateien auf der anderen Seite löschen |
 | Der Bucket-Ordner ist leer | er ist leer, und der Lauf würde Dateien auf dem Gerät löschen |
 | Ein neuer Index | der Index der Kopie ist neu oder wurde neu aufgebaut (siehe [große Kopien](#large-copies)), und der Lauf würde Dateien löschen |
-| Zu viele Löschungen | der Lauf würde mehr als den von Ihnen festgelegten Prozentsatz der Dateien der Kopie löschen |
+| Zu viele Löschungen | der Lauf würde mehr als den eingestellten Prozentsatz der Dateien der Kopie löschen |
 
-Ein leerer Quell- oder Bucket-Ordner hält einen Lauf, der löschen würde, auch dann an, wenn der Index gerade neu aufgebaut wurde. Der erste Lauf nach einem neuen oder neu aufgebauten Index löscht nie etwas ohne **Weiter**. Ein Lauf, der 10 Dateien oder weniger löscht, wird nie wegen des Prozentsatzes angehalten. Ein Prozentsatz von 0 oder 100 schaltet diese Prüfung aus; die anderen halten weiterhin an.
+Ein leerer Quell- oder Bucket-Ordner hält einen Lauf, der Dateien löschen würde, immer an, unabhängig davon, was der Index verzeichnet. Der erste Lauf nach einem neuen oder neu aufgebauten Index löscht nie etwas ohne **Weiter**. Ein Lauf, der 10 Dateien oder weniger löscht, wird nie wegen des Prozentsatzes angehalten. Ein Prozentsatz von 0 oder 100 schaltet diese Prüfung aus; die anderen halten weiterhin an.
 
 Sehen Sie nach, was passiert ist. Wenn die Löschungen richtig sind, klicken Sie auf **Weiter**: Der Lauf geht weiter, dieses eine Mal. **Abbrechen und pausieren** pausiert die Kopie und löscht nichts. Bei zu vielen Löschungen lässt ein höherer Prozentsatz unter **Bearbeiten** auch den nächsten Lauf weitergehen.
 
@@ -260,10 +260,10 @@ Cloud-Laufwerke funktionieren auf Linux-Geräten (amd64 und arm64) und Windows-G
 | Einstellung | Auswahl | Voreinstellung |
 | --- | --- | --- |
 | **Speicherort** | ein Speicherort und ein Ordner darin | — |
-| **Erscheint als** | Windows: ein Laufwerksbuchstabe (`Z:`) oder ein leerer Ordner; Linux: ein leerer Ordner (`/mnt/archive`) | Windows: ein freier Buchstabe (siehe unten) |
+| **Als Laufwerksbuchstabe** oder **In einem leeren Ordner** | Windows: ein Laufwerksbuchstabe (`Z:`) oder ein leerer Ordner; Linux: ein leerer Ordner (`/mnt/archive`) | Windows: ein freier Buchstabe (siehe unten) |
 | **Schreibgeschützt** | ja oder nein | nein |
-| **Lokaler Cache: Höchstens** | wie viel der Festplatte des Geräts der Cache belegen darf, in GiB (1.024 MiB) | 10 GiB |
-| **Auf der Festplatte frei lassen** | so viel Platz lässt der Cache auf der Festplatte frei | 1 GiB |
+| **Lokaler Cache**, **Höchstens** | wie viel der Festplatte des Geräts der Cache belegen darf, in GiB (1.024 MiB) | 10 GiB |
+| **Auf der Festplatte frei lassen** | der Cache lässt mindestens so viel Platz auf der Festplatte frei | 1 GiB |
 | **Ungenutzte Dateien behalten für** | Dateien, die so lange niemand geöffnet hat, werden aus dem Cache entfernt | 7 Tage |
 | **Hochladen nach** | Sekunden, die eine Datei geschlossen und unverändert sein muss, bevor sie hochgeladen wird | 5 Sekunden |
 | **Ordnerinhalte aktualisieren nach** | wie lange einer Ordnerauflistung vertraut wird; Änderungen, die andere im Bucket vornehmen, erscheinen nach dieser Zeit | 60 Sekunden |

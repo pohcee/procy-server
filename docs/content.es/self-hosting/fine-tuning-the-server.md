@@ -2,7 +2,7 @@
 title: "Ajuste fino del servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
@@ -119,7 +119,7 @@ Los demás ajustes, con sus valores predeterminados:
 
 ```toml
 [cloud_storage]
-  ## Cuándo, como máximo, se le dice a un dispositivo que caduca su token, para que pida uno nuevo: de 10 minutos a 1 hora
+  ## El tiempo máximo que un dispositivo puede usar un token antes de tener que pedir uno nuevo: de 10 minutos a 1 hora
   #token_lifetime = '1h'
   ## Cada cuánto se vuelven a enviar sus ajustes, con tokens nuevos, a cada dispositivo con copias o unidades en la nube.
   ## Debe ser menor que token_lifetime.

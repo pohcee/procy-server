@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube en un dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: f567c51b85c2f769d63a6a949824c8e9f2c430c74dfdc0debb1bc272848037d4
+source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
 ---
 {{< toc >}}
 
@@ -128,7 +128,7 @@ En la carpeta de datos del cliente (`/var/lib/rport` en Linux, `C:\Program Files
 
 El dispositivo no guarda ninguna lista de sus copias y unidades. Tras un reinicio del cliente, vuelven a empezar cuando el servidor las envía, justo después de que el cliente se conecte.
 
-* **Cuando el cliente se detiene**, las unidades en la nube tienen un segundo para desmontarse y se detienen a los tres. Los archivos que aún no se habían subido se quedan en la caché y se suben cuando la unidad vuelve a empezar.
+* **Cuando el cliente se detiene**, las unidades en la nube tienen un segundo para desmontarse y se detienen a los tres segundos. Los archivos que aún no se habían subido se quedan en la caché y se suben cuando la unidad vuelve a empezar.
 * **Una conexión perdida** no cambia nada: las copias y las unidades siguen, e informan cuando el dispositivo vuelve.
 * **Un servidor de Procy sin almacenamiento en la nube** (anterior a 0.44.0, o con él desactivado): cuando el dispositivo se conecta a uno, detiene sus copias y unidades en la nube, y no elimina nada. Las copias conservan su índice; las unidades suben lo pendiente, durante hasta 10 minutos, luego se desmontan y conservan su caché. Vuelven a empezar cuando un servidor con almacenamiento en la nube las envía.
 

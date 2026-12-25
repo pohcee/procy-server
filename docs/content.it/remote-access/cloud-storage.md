@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 934ad658fe1dc22dd0ea86d616df4e6075263286c56a0b0c9ed1ef1e11e2c4d1
+source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
 ---
 {{< toc >}}
 
@@ -268,10 +268,10 @@ Un’esecuzione si ferma prima di modificare qualsiasi cosa, e la copia mostra *
 | La cartella da copiare è vuota | c’è ed è vuota, e l’esecuzione eliminerebbe file dall’altro lato |
 | La cartella del bucket è vuota | è vuota, e l’esecuzione eliminerebbe file sul dispositivo |
 | Un nuovo indice | l’indice della copia è nuovo o è stato ricostruito (vedi [copie di grandi dimensioni](#large-copies)), e l’esecuzione eliminerebbe dei file |
-| Troppe eliminazioni | l’esecuzione eliminerebbe più della percentuale che hai impostato dei file della copia |
+| Troppe eliminazioni | l’esecuzione eliminerebbe più della percentuale impostata dei file della copia |
 
-Una cartella di origine o del bucket vuota trattiene un’esecuzione che eliminerebbe anche quando l’indice è appena
-stato ricostruito. La prima esecuzione dopo un indice nuovo o ricostruito non elimina mai nulla senza **Continua**.
+Una cartella di origine o del bucket vuota trattiene un’esecuzione che eliminerebbe dei file, qualunque cosa
+registri l’indice. La prima esecuzione dopo un indice nuovo o ricostruito non elimina mai nulla senza **Continua**.
 Un’esecuzione che elimina 10 file o meno non viene mai trattenuta per la percentuale. Una percentuale di 0 o 100
 disattiva quel controllo; gli altri trattengono comunque.
 
@@ -352,10 +352,10 @@ Apri il dispositivo, la sua scheda **Archiviazione cloud**, e fai clic su **Aggi
 | Impostazione | Scelte | Predefinito |
 | --- | --- | --- |
 | **Posizione di archiviazione** | una posizione di archiviazione e una sua cartella | — |
-| **Appare come** | Windows: una lettera di unità (`Z:`) o una cartella vuota; Linux: una cartella vuota (`/mnt/archive`) | Windows: una lettera libera (sotto) |
+| **Come lettera di unità** o **In una cartella vuota** | Windows: una lettera di unità (`Z:`) o una cartella vuota; Linux: una cartella vuota (`/mnt/archive`) | Windows: una lettera libera (sotto) |
 | **Sola lettura** | sì o no | no |
-| **Cache locale: al massimo** | quanto disco del dispositivo può usare la cache, in GiB (1.024 MiB) | 10 GiB |
-| **Lascia libero su disco** | la cache resta più piccola di questo valore | 1 GiB |
+| **Cache locale**, **Al massimo** | quanto disco del dispositivo può usare la cache, in GiB (1.024 MiB) | 10 GiB |
+| **Lascia libero su disco** | la cache lascia libera almeno questa quantità del disco | 1 GiB |
 | **Conserva i file non usati per** | i file che nessuno ha aperto per questo tempo vengono tolti dalla cache | 7 giorni |
 | **Carica dopo** | i secondi per cui un file deve essere chiuso e invariato prima di essere caricato | 5 secondi |
 | **Aggiorna gli elenchi delle cartelle dopo** | per quanto tempo ci si fida dell’elenco di una cartella; le modifiche fatte da altri nel bucket compaiono dopo questo tempo | 60 secondi |

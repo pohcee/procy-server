@@ -2,7 +2,7 @@
 title: "サーバーのチューニング（再接続・公開ポート・デバイス間トンネル）"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
@@ -119,7 +119,7 @@ source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
 
 ```toml
 [cloud_storage]
-  ## デバイスに伝えるトークンの有効期限の上限。デバイスはこれを見て新しいトークンを求める。10分～1時間
+  ## デバイスが新しいトークンを求めるまでに、1つのトークンを使える最長の時間。10分～1時間
   #token_lifetime = '1h'
   ## コピーやクラウドドライブを持つ各デバイスに、新しいトークンとともに設定を送り直す間隔。
   ## token_lifetimeより短くすること。

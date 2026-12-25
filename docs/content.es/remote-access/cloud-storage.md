@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube"
 weight: 8
 slug: cloud-storage
-source_hash: 934ad658fe1dc22dd0ea86d616df4e6075263286c56a0b0c9ed1ef1e11e2c4d1
+source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
 ---
 {{< toc >}}
 
@@ -208,9 +208,9 @@ Una ejecución se detiene antes de cambiar nada, y la copia muestra **Retenido**
 | La carpeta de origen está vacía | está ahí y vacía, y la ejecución eliminaría archivos en el otro lado |
 | La carpeta del bucket está vacía | está vacía, y la ejecución eliminaría archivos en el dispositivo |
 | Un índice nuevo | el índice de la copia es nuevo o se reconstruyó (consulta [copias grandes](#large-copies)), y la ejecución eliminaría archivos |
-| Demasiadas eliminaciones | la ejecución eliminaría más del porcentaje de los archivos de la copia que definiste |
+| Demasiadas eliminaciones | la ejecución eliminaría más del porcentaje definido de los archivos de la copia |
 
-Una carpeta de origen o del bucket vacía retiene una ejecución que eliminaría archivos también cuando el índice se acaba de reconstruir. La primera ejecución tras un índice nuevo o reconstruido nunca elimina nada sin **Continuar**. Una ejecución que elimina 10 archivos o menos nunca se retiene por el porcentaje. Un porcentaje de 0 o 100 desactiva esa comprobación; las demás siguen reteniendo.
+Una carpeta de origen o del bucket vacía retiene una ejecución que eliminaría archivos, sea lo que sea lo que registre el índice. La primera ejecución tras un índice nuevo o reconstruido nunca elimina nada sin **Continuar**. Una ejecución que elimina 10 archivos o menos nunca se retiene por el porcentaje. Un porcentaje de 0 o 100 desactiva esa comprobación; las demás siguen reteniendo.
 
 Revisa lo que ha pasado. Si las eliminaciones son correctas, haz clic en **Continuar**: la ejecución sigue, esta vez. **Cancelar y pausar** pausa la copia y no elimina nada. Si se trata de demasiadas eliminaciones, subir el porcentaje en **Editar** permite que también siga la siguiente ejecución.
 
@@ -260,10 +260,10 @@ Abre el dispositivo y su pestaña **Almacenamiento en la nube**, y haz clic en *
 | Ajuste | Opciones | Valor predeterminado |
 | --- | --- | --- |
 | **Ubicación de almacenamiento** | una ubicación de almacenamiento y una carpeta dentro de ella | — |
-| **Aparece como** | Windows: una letra de unidad (`Z:`) o una carpeta vacía; Linux: una carpeta vacía (`/mnt/archive`) | Windows: una letra libre (más abajo) |
+| **Como letra de unidad** o **En una carpeta vacía** | Windows: una letra de unidad (`Z:`) o una carpeta vacía; Linux: una carpeta vacía (`/mnt/archive`) | Windows: una letra libre (más abajo) |
 | **Solo lectura** | sí o no | no |
-| **Caché local: como máximo** | cuánto del disco del dispositivo puede usar la caché, en GiB (1.024 MiB) | 10 GiB |
-| **Dejar libre en el disco** | la caché se mantiene por debajo de esto | 1 GiB |
+| **Caché local**, **Como máximo** | cuánto del disco del dispositivo puede usar la caché, en GiB (1.024 MiB) | 10 GiB |
+| **Dejar libre en el disco** | la caché deja libre en el disco al menos esta cantidad | 1 GiB |
 | **Conservar los archivos sin usar durante** | los archivos que nadie ha abierto en este tiempo salen de la caché | 7 días |
 | **Subir tras** | segundos que un archivo debe estar cerrado y sin cambios antes de subirse | 5 segundos |
 | **Actualizar las listas de carpetas tras** | cuánto tiempo se da por buena una lista de carpeta; los cambios que otros hacen en el bucket aparecen pasado este tiempo | 60 segundos |

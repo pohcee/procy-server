@@ -2,7 +2,7 @@
 title: "Stockage cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 934ad658fe1dc22dd0ea86d616df4e6075263286c56a0b0c9ed1ef1e11e2c4d1
+source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
 ---
 {{< toc >}}
 
@@ -208,9 +208,9 @@ Une exécution s’arrête avant de modifier quoi que ce soit, et la copie affic
 | Le dossier source est vide | il est là et vide, et l’exécution supprimerait des fichiers de l’autre côté |
 | Le dossier du bucket est vide | il est vide, et l’exécution supprimerait des fichiers sur l’appareil |
 | Un nouvel index | l’index de la copie est nouveau ou a été reconstruit (voir [les copies volumineuses](#large-copies)), et l’exécution supprimerait des fichiers |
-| Trop de suppressions | l’exécution supprimerait plus que le pourcentage que vous avez défini des fichiers de la copie |
+| Trop de suppressions | l’exécution supprimerait plus que le pourcentage défini des fichiers de la copie |
 
-Un dossier source ou un dossier du bucket vide retient une exécution qui supprimerait, même lorsque l’index vient d’être reconstruit. La première exécution après un index nouveau ou reconstruit ne supprime jamais rien sans **Continuer**. Une exécution qui supprime 10 fichiers ou moins n’est jamais retenue pour le pourcentage. Un pourcentage de 0 ou de 100 désactive cette vérification ; les autres retiennent toujours.
+Un dossier source ou un dossier du bucket vide retient une exécution qui supprimerait des fichiers, quoi que contienne l’index. La première exécution après un index nouveau ou reconstruit ne supprime jamais rien sans **Continuer**. Une exécution qui supprime 10 fichiers ou moins n’est jamais retenue pour le pourcentage. Un pourcentage de 0 ou de 100 désactive cette vérification ; les autres retiennent toujours.
 
 Examinez ce qui s’est passé. Si les suppressions sont justes, cliquez sur **Continuer** : l’exécution se poursuit, cette fois-ci. **Annuler et suspendre** suspend la copie et ne supprime rien. Pour trop de suppressions, augmenter le pourcentage dans **Modifier** laisse aussi se poursuivre l’exécution suivante.
 
@@ -260,10 +260,10 @@ Ouvrez l’appareil, puis son onglet **Stockage cloud**, et cliquez sur **Ajoute
 | Réglage | Choix | Par défaut |
 | --- | --- | --- |
 | **Emplacement de stockage** | un emplacement de stockage, et un dossier à l’intérieur | — |
-| **Apparaît comme** | Windows : une lettre de lecteur (`Z:`) ou un dossier vide ; Linux : un dossier vide (`/mnt/archive`) | Windows : une lettre libre (ci-dessous) |
+| **Comme lettre de lecteur** ou **Dans un dossier vide** | Windows : une lettre de lecteur (`Z:`) ou un dossier vide ; Linux : un dossier vide (`/mnt/archive`) | Windows : une lettre libre (ci-dessous) |
 | **Lecture seule** | oui ou non | non |
-| **Cache local : au maximum** | la part du disque de l’appareil que le cache peut utiliser, en Gio (1 024 Mio) | 10 Gio |
-| **Laisser libre sur le disque** | le cache reste plus petit que cela | 1 Gio |
+| **Cache local**, **Au maximum** | la part du disque de l’appareil que le cache peut utiliser, en Gio (1 024 Mio) | 10 Gio |
+| **Laisser libre sur le disque** | le cache laisse au moins cet espace libre sur le disque | 1 Gio |
 | **Garder les fichiers inutilisés pendant** | les fichiers que personne n’a ouverts depuis cette durée sont retirés du cache | 7 jours |
 | **Envoyer après** | le nombre de secondes pendant lesquelles un fichier doit être fermé et inchangé avant d’être envoyé | 5 secondes |
 | **Actualiser le contenu des dossiers après** | combien de temps le contenu d’un dossier est considéré comme fiable ; les modifications faites par d’autres dans le bucket apparaissent après cette durée | 60 secondes |

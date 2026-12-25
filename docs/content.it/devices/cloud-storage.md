@@ -2,7 +2,7 @@
 title: "Archiviazione cloud su un dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: f567c51b85c2f769d63a6a949824c8e9f2c430c74dfdc0debb1bc272848037d4
+source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
 ---
 {{< toc >}}
 
@@ -163,8 +163,8 @@ l’installer):
 Il dispositivo non conserva un elenco delle sue copie e unità. Dopo un riavvio del client, ripartono quando il server le
 invia, subito dopo che il client si è connesso.
 
-* **Quando il client si arresta**, le unità cloud hanno un secondo per smontarsi e vengono fermate dopo tre. I file non
-  ancora caricati restano nella cache e vengono caricati quando l’unità riparte.
+* **Quando il client si arresta**, le unità cloud hanno un secondo per smontarsi e vengono fermate dopo tre secondi.
+  I file non ancora caricati restano nella cache e vengono caricati quando l’unità riparte.
 * **Una connessione persa** non cambia nulla: copie e unità proseguono e inviano il loro rapporto quando il dispositivo
   torna.
 * **Un server Procy senza archiviazione cloud** (precedente alla 0.44.0, o con l’archiviazione cloud disattivata):

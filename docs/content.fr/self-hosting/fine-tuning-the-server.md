@@ -2,7 +2,7 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
@@ -119,7 +119,7 @@ Les autres paramètres, avec leurs valeurs par défaut :
 
 ```toml
 [cloud_storage]
-  ## Au bout de combien de temps, au plus, on indique à un appareil que son jeton expire, pour qu’il en demande un nouveau : de 10 minutes à 1 heure
+  ## La durée maximale pendant laquelle un appareil peut utiliser un jeton avant de devoir en demander un nouveau : de 10 minutes à 1 heure
   #token_lifetime = '1h'
   ## À quelle fréquence chaque appareil ayant des copies ou des lecteurs cloud reçoit de nouveau ses réglages, avec de nouveaux jetons.
   ## Doit être plus court que token_lifetime.

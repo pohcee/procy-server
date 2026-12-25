@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
+source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ---
 {{< toc >}}
 
@@ -123,7 +123,7 @@ As outras configurações, com os padrões:
 
 ```toml
 [cloud_storage]
-  ## When a device is told its token expires, at most, so that it asks for a new one: from 10 minutes to 1 hour
+  ## The longest a device may use a token before it must ask for a new one: from 10 minutes to 1 hour
   #token_lifetime = '1h'
   ## How often each device with copies or cloud drives is sent its settings again, with fresh tokens.
   ## Must be shorter than token_lifetime.
