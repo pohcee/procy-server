@@ -164,7 +164,7 @@ const (
 	// PersonTokenLifetime is how long a person's token is said to live: procy asks for a new one by then, so that a
 	// removed rule, user or session takes effect within it.
 	PersonTokenLifetime = 15 * time.Minute
-	// SessionFresh: a session not heard of for this long is no longer open (procy refreshes its token sooner).
+	// SessionFresh: a session not heard of for this long is stale (procy refreshes its token sooner).
 	SessionFresh = 30 * time.Minute
 	// SessionRetention is how long sessions are remembered after they were last heard of.
 	SessionRetention = 7 * 24 * time.Hour
@@ -476,6 +476,27 @@ func shortTokenError(r *Resolved, account string, err error) error {
 	return fmt.Errorf("a short-lived token of %s: %w", account, err)
 }
 
+// hideProcy is err as the organization sees it when shared storage is in Procy storage: a failure of Google or of
+// the server's own account (which may name the operators' account, or carry Google's words) becomes a generic
+// passing failure, its cause logged only. Errors that already say what to show pass as they are, and so does every
+// error of the organization's own location.
+func (s *Service) hideProcy(ctx context.Context, r *Resolved, what string, err error) error {
+	if err == nil || !r.Procy {
+		return err
+	}
+	var passing *PassingError
+	var u UnusableError
+	var api errors2.APIError
+	var off FeatureOffError
+	if errors.As(err, &passing) || errors.As(err, &u) || errors.As(err, &api) || errors.As(err, &off) ||
+		errors.Is(err, context.Canceled) {
+		return err
+	}
+	tid, _ := tenant.FromContext(ctx)
+	s.o.Log.Errorf("shared storage of %s in Procy storage: %s: %v", tid, what, err)
+	return &PassingError{msg: "Procy storage can't " + what + " at the moment; try again shortly", cause: err}
+}
+
 // PassingError is a passing failure whose message is shown and whose cause is logged only (503).
 type PassingError struct {
 	msg   string
@@ -515,7 +536,7 @@ func (s *Service) DevicePlace(ctx context.Context) (*cloudstorage.SharedPlace, e
 	return &cloudstorage.SharedPlace{Name: r.Settings.Name, Bucket: r.Bucket, Prefix: r.Root, Full: r.Full,
 		Token: func(ctx context.Context, folders []string, write bool) (storage.Token, error) {
 			tok, exp, err := s.Mint(ctx, r, DeviceGrants(folders, write))
-			return storage.Token{AccessToken: tok, Expires: exp}, err
+			return storage.Token{AccessToken: tok, Expires: exp}, s.hideProcy(ctx, r, "make the device's token", err)
 		}}, nil
 }
 
@@ -613,7 +634,7 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 	tok, exp, err := s.mintPerson(ctx, r, grants)
 	s.tokenOutcome(ctx, err)
 	if err != nil {
-		return nil, err
+		return nil, s.hideProcy(ctx, r, "make your token", err)
 	}
 	now := s.o.Now()
 	if limit := now.Add(PersonTokenLifetime); exp.IsZero() || exp.After(limit) {
@@ -700,13 +721,28 @@ func (s *Service) TouchSession(ctx context.Context, p Person, id string, written
 		return ErrSessionEnded
 	}
 	if more := min(written-sess.BytesWritten, MaxReportedBytes); more > 0 && !sess.ReadOnly && s.o.Procy != nil {
-		if st, err := s.Settings(ctx); err == nil && st.Place == PlaceProcy {
+		if st, err := s.Settings(ctx); err == nil && st.Place == PlaceProcy && s.mayWrite(ctx, p) {
 			if tid, err := tenant.FromContext(ctx); err == nil {
 				s.o.Procy.Wrote(ctx, tid, more)
 			}
 		}
 	}
 	return nil
+}
+
+// mayWrite reports whether p's rules give them write access anywhere: what someone with read access only reports
+// writing failed, and isn't counted.
+func (s *Service) mayWrite(ctx context.Context, p Person) bool {
+	grants, err := s.Grants(ctx, p)
+	if err != nil {
+		return false
+	}
+	for _, g := range grants {
+		if g.Write {
+			return true
+		}
+	}
+	return false
 }
 
 // EndSession ends session id: p's own, or anyone's when p administers the organization (a disconnect). It returns
@@ -728,15 +764,19 @@ func (s *Service) EndSession(ctx context.Context, p Person, id string) (*Session
 	return sess, nil
 }
 
-// OpenSessions lists the open sessions: everyone's for "" (administrators), else username's.
+// OpenSessions lists the sessions not ended: everyone's for "" (administrators), else username's. Those not heard
+// of for SessionFresh are Stale: listed all the same while they are remembered (SessionRetention), since their
+// computer may come back with them (and an administrator may disconnect them before it does).
 func (s *Service) OpenSessions(ctx context.Context, username string) ([]Session, error) {
-	list, err := s.o.Store.ListSessions(ctx, username, s.o.Now().Add(-SessionFresh))
+	now := s.o.Now()
+	list, err := s.o.Store.ListSessions(ctx, username, now.Add(-SessionRetention))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Session, 0, len(list))
 	for _, sess := range list {
 		if sess.EndedAt == nil {
+			sess.Stale = now.Sub(sess.SeenAt) > SessionFresh
 			out = append(out, sess)
 		}
 	}
@@ -758,11 +798,11 @@ func (s *Service) ListDeleted(ctx context.Context, folder string) ([]Deleted, er
 	}
 	src, err := r.source(ctx)
 	if err != nil {
-		return nil, err
+		return nil, s.hideProcy(ctx, r, "list deleted files", err)
 	}
 	list, err := s.o.Google.ListDeleted(ctx, src, r.Bucket, r.Root+folder)
 	if err != nil {
-		return nil, err
+		return nil, s.hideProcy(ctx, r, "list deleted files", err)
 	}
 	out := make([]Deleted, 0, len(list))
 	for _, d := range list {
@@ -788,7 +828,7 @@ func (s *Service) Restore(ctx context.Context, name string, generation int64) er
 	}
 	src, err := r.source(ctx)
 	if err != nil {
-		return err
+		return s.hideProcy(ctx, r, "restore files", err)
 	}
-	return s.o.Google.Restore(ctx, src, r.Bucket, r.Root+name, generation)
+	return s.hideProcy(ctx, r, "restore files", s.o.Google.Restore(ctx, src, r.Bucket, r.Root+name, generation))
 }

@@ -36,3 +36,8 @@ properties:
   ended_by:
     type: string
     description: Its user, or the administrator who disconnected it
+  stale:
+    type: boolean
+    description: >-
+      Not heard of for 30 minutes (its computer may be asleep). Listed until forgotten (7 days unheard of), since it may
+      come back with its next token; an administrator may disconnect it meanwhile.

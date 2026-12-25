@@ -11,6 +11,8 @@ Wherever shared storage's place is needed (sessions, tokens, deleted files), a p
 answers 409 `shared_storage_unusable` (its location is gone or has no key, its key's account may not make
 short-lived tokens, this server no longer offers Procy storage); off, 409 `shared_storage_off`; Procy storage turned
 off by Procy's operators, 403 `feature_off`; Procy storage failing for a moment, 503 `shared_storage_unavailable`.
+In Procy storage, failures of Google or of the server's own account (tokens, listing or restoring deleted files) are
+always that 503 with a generic message: the operators' account and Google's answer are logged on the server only.
 
 ## Who may
 
@@ -58,7 +60,9 @@ update (`{"old","new"}` rules); `storage.shared.session` start, end, disconnect;
   with a fresh index (two-way and mirror copies hold with `new_index` before deleting anything), drives and sessions
   get the new place with their next token.
 - Turning it off, or leaving Procy storage, schedules the deletion of the organization's Procy storage folder in 30
-  days; choosing Procy storage again cancels it.
+  days (even an empty one); choosing Procy storage again cancels it. When the deletion can't be scheduled, the change
+  is saved and answered all the same: the hourly job of Procy storage schedules it. A folder is never deleted while
+  the organization uses Procy storage (shared storage on in it, and the operators' switch on).
 
 While shared storage is on in a storage location, that location can't be deleted nor its bucket, folder or access
 changed (409 `location_in_use`, `used_by: [{"kind": "shared_storage", "id": "shared"}]`), and copies or drives of that
@@ -78,7 +82,7 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
 ## Sessions and tokens (procy)
 
 - `POST /shared-storage/sessions` `{computer, mount, read_only}` → 201 the session `{id, username, computer, mount,
-  read_only, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by}`. 403 `no_access` without a rule; 409
+  read_only, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by, stale}`. 403 `no_access` without a rule; 409
   `shared_storage_off`; 422 `too_many_rules` (with `"user"` and `"count"`) when the person's groups changed since the
   rules were saved and now give more than 10 folders (an administrator narrows the rules; nothing to retry).
 - `POST /shared-storage/token` `{session_id, read_only}` → `{bucket, root, token, expires_at, rules: [{folder,
@@ -87,12 +91,15 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
   `expires_at` is at most 15 minutes away: ask again before then. 410 `session_ended` once the session ended or an
   administrator disconnected it (procy unmounts); 403 `no_access` once no rule gives access; 404 for another's
   session; 422 `too_many_rules` when the person's groups changed since the rules were saved and now give more than 10
-  folders. The token is the session's heartbeat: a session not heard of for 30 minutes is no longer listed.
+  folders. The token is the session's heartbeat: a session not heard of for 30 minutes is `stale`.
 - `PUT /shared-storage/sessions/{id}` `{bytes_written, bytes_read}` (totals since it opened, never deltas: the same
-  report twice counts once) → 204; 410 when ended. What a read-only session says it wrote isn't counted; one report
-  adds at most 100 GiB to Procy storage's estimate (the hourly count corrects it).
+  report twice counts once) → 204; 410 when ended. What a read-only session, or a person whose rules give read
+  access only, says it wrote isn't counted; one report adds at most 100 GiB to Procy storage's estimate (the hourly
+  count corrects it).
 - `DELETE /shared-storage/sessions/{id}` → 204.
-- `GET /shared-storage/sessions` → the open sessions.
+- `GET /shared-storage/sessions` → the sessions not ended, newest first, each with `stale`: not heard of for 30
+  minutes (its computer may be asleep). Stale sessions are listed until they are forgotten (7 days unheard of), since
+  their computer may come back with them; an administrator may disconnect them meanwhile.
 
 People's tokens are made of a 15-minute token of the account that reaches the bucket (iamcredentials
 `generateAccessToken`), so a token copied off a computer stops working when `expires_at` says:

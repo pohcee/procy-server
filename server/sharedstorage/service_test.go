@@ -31,6 +31,9 @@ type fakeGoogle struct {
 	// shorts are the short-lived tokens made: "<account> by <source> for <lifetime>"
 	shorts       []string
 	shortErr     error
+	downErr      error
+	listErr      error
+	restoreErr   error
 	lastShortExp time.Time
 	now          func() time.Time
 }
@@ -66,11 +69,17 @@ func (g *fakeGoogle) ShortToken(_ context.Context, source, account string, lifet
 func (g *fakeGoogle) Downscope(_ context.Context, source, bucket string, grants []sharedstorage.Grant) (string, time.Time, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.downErr != nil {
+		return "", time.Time{}, g.downErr
+	}
 	g.downs = append(g.downs, down{source, bucket, append([]sharedstorage.Grant(nil), grants...)})
 	return fmt.Sprintf("token-%d", len(g.downs)), time.Now().Add(time.Hour), nil
 }
 
 func (g *fakeGoogle) ListDeleted(_ context.Context, _, _, prefix string) ([]sharedstorage.Deleted, error) {
+	if g.listErr != nil {
+		return nil, g.listErr
+	}
 	var out []sharedstorage.Deleted
 	for _, d := range g.deleted {
 		if strings.HasPrefix(d.Name, prefix) {
@@ -81,6 +90,9 @@ func (g *fakeGoogle) ListDeleted(_ context.Context, _, _, prefix string) ([]shar
 }
 
 func (g *fakeGoogle) Restore(_ context.Context, source, bucket, name string, generation int64) error {
+	if g.restoreErr != nil {
+		return g.restoreErr
+	}
 	g.restored = append(g.restored, fmt.Sprintf("%s %s/%s#%d", source, bucket, name, generation))
 	return nil
 }
@@ -144,13 +156,21 @@ type fakeProcy struct {
 	full      bool
 	failUsage error
 	failDel   error
+	tokenErr  error
 	scheduled map[tenant.ID]bool
 	wrote     int64
 }
 
-func (p *fakeProcy) Token(context.Context) (string, error) { return "procy-source", nil }
-func (p *fakeProcy) Bucket() string                        { return "example-procy" }
-func (p *fakeProcy) Prefix(tid tenant.ID) string           { return "orgs/" + string(tid) + "/" }
+func (p *fakeProcy) Token(context.Context) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tokenErr != nil {
+		return "", p.tokenErr
+	}
+	return "procy-source", nil
+}
+func (p *fakeProcy) Bucket() string              { return "example-procy" }
+func (p *fakeProcy) Prefix(tid tenant.ID) string { return "orgs/" + string(tid) + "/" }
 func (p *fakeProcy) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -339,17 +359,32 @@ func TestSessionDisconnected410(t *testing.T) {
 	got, _ := f.store.GetSession(f.ctx, s.ID)
 	assert.Equal(t, "root", got.EndedBy)
 
-	// a session not heard of for long is no longer open
+	// a session not heard of for long is stale: still listed, so that an administrator can disconnect it before its
+	// computer wakes up and asks a token again
 	s2 := f.open(t, alice, false)
 	f.now = f.now.Add(sharedstorage.SessionFresh + time.Minute)
-	open, err = f.svc.OpenSessions(f.ctx, "alice")
+	open, err = f.svc.OpenSessions(f.ctx, "")
 	require.NoError(t, err)
-	assert.Empty(t, open)
+	require.Len(t, open, 1)
+	assert.True(t, open[0].Stale)
 	_, err = f.svc.Token(f.ctx, alice, s2.ID, false) // the token is the heartbeat
 	require.NoError(t, err)
 	open, err = f.svc.OpenSessions(f.ctx, "alice")
 	require.NoError(t, err)
-	assert.Len(t, open, 1)
+	require.Len(t, open, 1)
+	assert.False(t, open[0].Stale)
+	f.now = f.now.Add(sharedstorage.SessionFresh + time.Minute)
+	_, err = f.svc.EndSession(f.ctx, root, s2.ID)
+	require.NoError(t, err)
+	_, err = f.svc.Token(f.ctx, alice, s2.ID, false)
+	assert.Equal(t, "session_ended", apiCode(err), "disconnected while stale")
+
+	// sessions not heard of for longer than they are remembered are gone
+	f.open(t, alice, false)
+	f.now = f.now.Add(sharedstorage.SessionRetention + time.Minute)
+	open, err = f.svc.OpenSessions(f.ctx, "")
+	require.NoError(t, err)
+	assert.Empty(t, open)
 }
 
 func TestTokenLifetime15m(t *testing.T) {
@@ -603,6 +638,85 @@ func TestProcyDeletionFailures(t *testing.T) {
 	require.Error(t, err, "a deletion that can't be canceled leaves the settings off")
 	st, _ := f.svc.Settings(f.ctx)
 	assert.False(t, st.Enabled)
+}
+
+// M8: a change saved whose Procy storage deletion can't be scheduled succeeds (the hourly job schedules it).
+func TestProcyScheduleFailureAfterSave(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	f.procy.failDel = errors.New("database unreachable")
+	c, err := f.svc.Set(f.ctx, sharedstorage.Update{Enabled: false, Place: sharedstorage.PlaceProcy, Confirm: true}, "root")
+	require.NoError(t, err, "saved: the hourly job schedules the deletion")
+	assert.False(t, c.New.Enabled)
+	assert.True(t, c.Moved)
+	st, _ := f.svc.Settings(f.ctx)
+	assert.False(t, st.Enabled)
+	assert.Equal(t, 2, f.changed, "devices told")
+}
+
+// M5: what a person with read access only reports writing isn't counted (their writes fail).
+func TestReadOnlyPersonWritesNotCounted(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{
+		{Group: "visitors", Folder: "", Access: sharedstorage.Read},
+		{Group: "reports", Folder: "reports/", Access: sharedstorage.Write},
+	}))
+	s := f.open(t, bob, false)
+	require.NoError(t, f.svc.TouchSession(f.ctx, bob, s.ID, 1<<30, 0))
+	assert.Zero(t, f.procy.wrote)
+	a := f.open(t, alice, false)
+	require.NoError(t, f.svc.TouchSession(f.ctx, alice, a.ID, 10, 0))
+	assert.Equal(t, int64(10), f.procy.wrote)
+}
+
+// I3: in Procy storage, failures of Google or of the server's account reach the organization as a generic passing
+// failure: never the operators' account nor Google's words.
+func TestProcyFailuresHidden(t *testing.T) {
+	const secret = "operator-sa@procy-prod.iam.gserviceaccount.com: Google says 403 PERMISSION_DENIED"
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{{Group: "reports", Folder: "reports/", Access: sharedstorage.Write}}))
+	s := f.open(t, alice, false)
+	hidden := func(t *testing.T, err error) {
+		t.Helper()
+		require.Error(t, err)
+		var passing *sharedstorage.PassingError
+		require.ErrorAs(t, err, &passing)
+		assert.NotContains(t, err.Error(), "operator-sa")
+		assert.NotContains(t, err.Error(), "PERMISSION_DENIED")
+	}
+	f.procy.tokenErr = errors.New(secret)
+	_, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	hidden(t, err)
+	_, err = f.svc.ListDeleted(f.ctx, "")
+	hidden(t, err)
+	hidden(t, f.svc.Restore(f.ctx, "reports/a", 3))
+	p, err := f.svc.DevicePlace(f.ctx)
+	require.NoError(t, err)
+	_, err = p.Token(f.ctx, []string{"devices/"}, true)
+	hidden(t, err)
+	f.procy.tokenErr = nil
+
+	f.google.downErr = errors.New("limiting the token: " + secret)
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	hidden(t, err)
+	_, err = p.Token(f.ctx, []string{"devices/"}, true)
+	hidden(t, err)
+	f.google.downErr = nil
+
+	f.google.listErr = errors.New(secret)
+	_, err = f.svc.ListDeleted(f.ctx, "")
+	hidden(t, err)
+	f.google.listErr = nil
+	f.google.restoreErr = errors.New(secret)
+	hidden(t, f.svc.Restore(f.ctx, "reports/a", 3))
+
+	// the organization's own location: its own account's problems are its administrators' to see
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceLocation, LocationID: "own", Folder: "shared", Confirm: true})
+	f.google.restoreErr = errors.New("sa-of-KEY: Google says 403")
+	err = f.svc.Restore(f.ctx, "reports/a", 3)
+	assert.Contains(t, err.Error(), "sa-of-KEY")
 }
 
 func TestSameBucketOtherLocation(t *testing.T) {

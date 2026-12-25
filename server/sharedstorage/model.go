@@ -84,6 +84,9 @@ type Session struct {
 	EndedAt      *time.Time `json:"ended_at" db:"ended_at"`
 	// EndedBy is who ended it: its user, or the administrator who disconnected it.
 	EndedBy string `json:"ended_by" db:"ended_by"`
+	// Stale: not heard of for SessionFresh (its computer may be asleep, or gone); it may still come back with its
+	// next token, until an administrator disconnects it. Set by OpenSessions.
+	Stale bool `json:"stale" db:"-"`
 }
 
 // Store keeps the shared storage of the organizations; the tenant comes from ctx.

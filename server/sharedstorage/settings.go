@@ -104,10 +104,11 @@ func (s *Service) Set(ctx context.Context, u Update, username string) (*Changed,
 		return nil, err
 	}
 	if procy && wasProcy && !isProcy {
+		// the change is saved: it succeeds (audited, devices told); the hourly measuring of Procy storage schedules
+		// the deletion of a folder nobody uses
 		if err := s.o.Procy.ScheduleDeletion(ctx, tid); err != nil {
-			s.o.Log.Errorf("shared storage of %s left Procy storage: scheduling the deletion of its folder: %v", tid, err)
-			return nil, fmt.Errorf("saved, but the deletion of the Procy storage folder couldn't be scheduled "+
-				"(turn Procy storage on and off again): %w", err)
+			s.o.Log.Errorf("shared storage of %s left Procy storage: scheduling the deletion of its folder: %v "+
+				"(the hourly job schedules it)", tid, err)
 		}
 	}
 	c := &Changed{Old: old, New: next, Moved: old.Enabled != next.Enabled || !old.SamePlace(next)}

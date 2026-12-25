@@ -3,8 +3,9 @@ get:
     - Shared Storage
   summary: List the open sessions
   description: |-
-    People's shared storage drives that are open (seen in the last 30 minutes and not ended), newest first. Every
-    signed-in user gets their own; administrators get everyone's.
+    People's shared storage drives that are not ended, newest first; those not seen in the last 30 minutes are
+    `stale` (listed until forgotten after 7 days, so that an administrator can disconnect them before their computer
+    comes back). Every signed-in user gets their own; administrators get everyone's.
   operationId: SharedStorageSessionsList
   responses:
     '200':
