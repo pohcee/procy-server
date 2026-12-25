@@ -325,7 +325,7 @@ Open the device, its **Cloud storage** tab, and click **Add cloud drive**.
 | Setting | Choices | Default |
 | --- | --- | --- |
 | **Storage location** | a storage location, and a folder in it | — |
-| **As a drive letter** or **In an empty folder** | Windows: a drive letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/archive`) | Windows: a free letter (below) |
+| **As a drive letter** or **In an empty folder** | Windows: a letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/x`) | Windows: a free letter |
 | **Read only** | yes or no | no |
 | **Local cache**, **At most** | how much of the device's disk the cache may use, in GiB (1,024 MiB) | 10 GiB |
 | **Leave free on disk** | the cache leaves at least this much of the disk free | 1 GiB |

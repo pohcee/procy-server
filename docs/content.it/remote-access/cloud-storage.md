@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 9fa01f8cd571bce3871122192887c77c59af0d5df445853f938ff0dd65736b67
+source_hash: 67779c8d31bae271d96fca3ee75c7570ba019f644fa6531472f136755d77fcff
 ---
 {{< toc >}}
 
