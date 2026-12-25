@@ -69,3 +69,7 @@ func TestStoreTenancy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
+
+func TestFeatureOffNotifiesSubscribers(t *testing.T) {
+	featurestest.OffNotifiesSubscribers(t, newStore)
+}

@@ -367,3 +367,27 @@ func RequestEmailsOperators(t *testing.T, newStore NewStore) {
 		assert.Equal(t, r.ID, a.Request.ID)
 	}
 }
+
+// OffNotifiesSubscribers: the subscribers hear when an operator turns a feature off (or on), not of a change of the
+// limit alone, and the administrators are told when Procy storage's files go.
+func OffNotifiesSubscribers(t *testing.T, newStore NewStore) {
+	s, f := Service(newStore(t), true, true)
+	type change struct {
+		tid tenant.ID
+		k   features.Key
+		on  bool
+	}
+	var got []change
+	s.OnChange(func(tid tenant.ID, k features.Key, enabled bool) { got = append(got, change{tid, k, enabled}) })
+	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, false, nil, "op"))
+	assert.Empty(t, got, "off and off: no change")
+	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, true, nil, "op"))
+	limit := int64(1 << 30)
+	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, true, &limit, "op"))
+	f.reset()
+	require.NoError(t, s.Set(ctx, Beta, features.ProcyStorage, false, nil, "op"))
+	assert.Equal(t, []change{{Beta, features.ProcyStorage, true}, {Beta, features.ProcyStorage, false}}, got)
+	require.Len(t, f.Mails, 1)
+	assert.Equal(t, "admin@beta.example", f.Mails[0].To)
+	assert.Contains(t, f.Mails[0].Body, "deleted 30 days from now")
+}

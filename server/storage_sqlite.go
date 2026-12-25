@@ -49,6 +49,7 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -522,6 +523,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.AgentAccess == nil {
 		r.AgentAccess = agentaccess.NewSQLiteStore(db)
+	}
+	if r.Features == nil {
+		r.Features = features.NewSQLiteStore(db)
 	}
 }
 

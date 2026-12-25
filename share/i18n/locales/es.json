@@ -222,5 +222,16 @@
 	"Your organization used %s, its whole %s transfer allowance this month (plan %q). Tunnels are slowed and new tunnels and uploads refused once the transfer limit is reached.": "Tu organización usó %s, toda su cuota de transferencia de %s este mes (plan «%s»). Cuando se alcance el límite de transferencia, los túneles irán más lentos y se rechazarán nuevos túneles y subidas.",
 	"Your organization used %s, its whole %s transfer allowance this month (plan %q). Transfer from now on is billed as overage.": "Tu organización usó %s, toda su cuota de transferencia de %s este mes (plan «%s»). A partir de ahora, la transferencia se factura como excedente.",
 	"Transfer limit reached: tunnels are slowed": "Límite de transferencia alcanzado: los túneles van más lentos",
-	"Your organization reached its transfer limit this month (%s used, plan %q). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.": "Tu organización alcanzó su límite de transferencia este mes (%s usados, plan «%s»). Los túneles van más lentos y se rechazan nuevos túneles y subidas hasta el mes que viene; los dispositivos siguen conectados y los comandos siguen funcionando. Elige un plan mayor o sube el límite de gasto para quitarlo."
+	"Your organization reached its transfer limit this month (%s used, plan %q). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.": "Tu organización alcanzó su límite de transferencia este mes (%s usados, plan «%s»). Los túneles van más lentos y se rechazan nuevos túneles y subidas hasta el mes que viene; los dispositivos siguen conectados y los comandos siguen funcionando. Elige un plan mayor o sube el límite de gasto para quitarlo.",
+	"Procy storage": "almacenamiento de Procy",
+	"desktop recordings": "grabaciones de escritorio",
+	"Procy's operators turned on %s": "Los operadores de Procy activaron %s",
+	"Procy's operators turned on %s for your organization. You can use it now.\n": "Los operadores de Procy activaron %s para su organización. Ya puede usarlo.\n",
+	"Procy's operators turned off %s": "Los operadores de Procy desactivaron %s",
+	"Procy's operators turned off %s for your organization.\n": "Los operadores de Procy desactivaron %s para su organización.\n",
+	"The files in your organization's Procy storage are deleted 30 days from now, unless Procy storage is turned on again before then.": "Los archivos del almacenamiento de Procy de su organización se eliminarán dentro de 30 días, a menos que el almacenamiento de Procy se vuelva a activar antes.",
+	"Your request for %s was declined": "Su solicitud de %s fue rechazada",
+	"Procy's operators declined the request of %s for %s.\n": "Los operadores de Procy rechazaron la solicitud de %s para %s.\n",
+	"Their answer:\n%s": "La respuesta de los operadores:\n%s",
+	"An administrator can ask again on the website, where the feature is offered.": "Un administrador puede volver a solicitarlo en el sitio web, donde se ofrece la función."
 }

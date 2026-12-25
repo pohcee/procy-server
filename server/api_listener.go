@@ -32,6 +32,7 @@ import (
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/drivelist"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/languages"
@@ -193,6 +194,10 @@ type APIListener struct {
 	uploads *uploads.Handler
 	// operatorAPI serves the operator routes; nil without APIListenerOptions.Operator
 	operatorAPI *operator.Handler
+	// features are the operator-enabled features of the organizations; nil without Repositories.Features
+	features *features.Service
+	// featureOps is the operator API's service the features routes find organizations with; nil on a standalone server
+	featureOps operator.Service
 	// notifier emails the logins added or invited to an organization (the signup mailer); nil without [signup]
 	notifier membership.Notifier
 	// operatorAccess: nil without APIListenerOptions.OperatorAccess (standalone)
@@ -468,6 +473,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
+	a.initFeatures(repos, o.Operator)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err

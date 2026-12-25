@@ -24,3 +24,7 @@ func TestRequestLifecycle(t *testing.T)        { featurestest.RequestLifecycle(t
 func TestFeatureRequestEmailsOperators(t *testing.T) {
 	featurestest.RequestEmailsOperators(t, sqliteStore)
 }
+
+func TestFeatureOffNotifiesSubscribers(t *testing.T) {
+	featurestest.OffNotifiesSubscribers(t, sqliteStore)
+}

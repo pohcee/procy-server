@@ -222,5 +222,16 @@
 	"tools published to it": "outils qui lui sont publiés",
 	"unknown": "inconnu",
 	"where second-factor codes are sent": "destination des codes de second facteur",
-	"🔐 Procy two-factor code": "🔐 Code à deux facteurs Procy"
+	"🔐 Procy two-factor code": "🔐 Code à deux facteurs Procy",
+	"Procy storage": "stockage Procy",
+	"desktop recordings": "enregistrements de bureau",
+	"Procy's operators turned on %s": "Les opérateurs de Procy ont activé %s",
+	"Procy's operators turned on %s for your organization. You can use it now.\n": "Les opérateurs de Procy ont activé %s pour votre organisation. Vous pouvez l’utiliser dès maintenant.\n",
+	"Procy's operators turned off %s": "Les opérateurs de Procy ont désactivé %s",
+	"Procy's operators turned off %s for your organization.\n": "Les opérateurs de Procy ont désactivé %s pour votre organisation.\n",
+	"The files in your organization's Procy storage are deleted 30 days from now, unless Procy storage is turned on again before then.": "Les fichiers du stockage Procy de votre organisation seront supprimés dans 30 jours, sauf si le stockage Procy est réactivé d’ici là.",
+	"Your request for %s was declined": "Votre demande de %s a été refusée",
+	"Procy's operators declined the request of %s for %s.\n": "Les opérateurs de Procy ont refusé la demande de %s pour %s.\n",
+	"Their answer:\n%s": "La réponse des opérateurs :\n%s",
+	"An administrator can ask again on the website, where the feature is offered.": "Un administrateur peut refaire la demande sur le site web, là où la fonctionnalité est proposée."
 }
