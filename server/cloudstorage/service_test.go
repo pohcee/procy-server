@@ -74,11 +74,26 @@ func (g *fakeGoogle) Check(context.Context, []byte, string, string) cloudstorage
 	return cloudstorage.CheckResult{Read: true, Write: true, Delete: true}
 }
 
-// fakeDevices are devices by id.
-type fakeDevices map[string]cloudstorage.Device
+// fakeDevices are devices by id; a test may change one while the service reads them.
+type fakeDevices struct {
+	mu sync.Mutex
+	m  map[string]cloudstorage.Device
+}
 
-func (f fakeDevices) Device(_ context.Context, id string) (cloudstorage.Device, error) {
-	return f[id], nil
+func (f *fakeDevices) Device(_ context.Context, id string) (cloudstorage.Device, error) {
+	return f.get(id), nil
+}
+
+func (f *fakeDevices) get(id string) cloudstorage.Device {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.m[id]
+}
+
+func (f *fakeDevices) set(id string, d cloudstorage.Device) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.m[id] = d
 }
 
 // fakePusher records what it is sent and accepts all but the refused ids.
@@ -135,7 +150,7 @@ type harness struct {
 	pusher *fakePusher
 	google *fakeGoogle
 	vault  *fakeVault
-	devs   fakeDevices
+	devs   *fakeDevices
 	pub    *[32]byte
 	priv   *[32]byte
 	logs   string
@@ -160,10 +175,10 @@ func newHarness(t *testing.T) *harness {
 	require.NoError(t, out.Start())
 	t.Cleanup(out.Shutdown)
 	h := &harness{store: store, pusher: &fakePusher{}, google: &fakeGoogle{}, vault: &fakeVault{}, pub: pub, priv: priv,
-		devs: fakeDevices{
+		devs: &fakeDevices{m: map[string]cloudstorage.Device{
 			"c1": {Found: true, Connected: true, Name: "web-01", StorageVersion: 1, SecretsKey: base64.StdEncoding.EncodeToString(pub[:])},
 			"c2": {Found: true, Connected: true, Name: "old-01"},
-		}, logs: logPath}
+		}}, logs: logPath}
 	h.svc, err = cloudstorage.NewService(context.Background(), cloudstorage.Options{Store: store, Vault: h.vault,
 		Credentials: fakeShares{7: {ID: 7, ClientID: "c1", Type: credentials.TypeSMB, Username: "backup", Domain: "EXAMPLE",
 			Settings: credentials.Settings{Host: "nas.example.lan", Share: "exports"}}, 8: {ID: 8, Type: credentials.TypeSSH}},
@@ -197,7 +212,7 @@ func TestPushBuildsAndSeals(t *testing.T) {
 	require.NoError(t, h.svc.Push(ctxA, "c1"))
 	require.Equal(t, 1, h.pusher.count())
 	sent := h.pusher.last()
-	assert.Equal(t, h.devs["c1"].SecretsKey, sent.SecretsKey)
+	assert.Equal(t, h.devs.get("c1").SecretsKey, sent.SecretsKey)
 	put := sent.Put
 	assert.Equal(t, []storage.Location{{ID: h.loc.ID, Kind: "gcs", Bucket: "example-archive", Prefix: "procy/", Access: storage.AccessKey}}, put.Locations)
 	require.Len(t, put.Copies, 2)
@@ -262,9 +277,9 @@ func TestPushOnlyToClientsThatTakeIt(t *testing.T) {
 	require.NoError(t, h.store.InsertCopy(ctxA, storetest.NewCopy("c2", h.loc.ID)))
 	assert.ErrorIs(t, h.svc.Push(ctxA, "c2"), cloudstorage.ErrDeviceUnsupported)
 	assert.ErrorIs(t, h.svc.Push(ctxA, "nobody"), cloudstorage.ErrDeviceOffline)
-	off := h.devs["c1"]
+	off := h.devs.get("c1")
 	off.Connected = false
-	h.devs["c1"] = off
+	h.devs.set("c1", off)
 	assert.ErrorIs(t, h.svc.Push(ctxA, "c1"), cloudstorage.ErrDeviceOffline)
 	assert.Zero(t, h.pusher.count())
 	_, err := h.svc.Store().ListStatus(ctxA, "")
@@ -295,15 +310,15 @@ func TestPushLeavesOutWhatCantBeSent(t *testing.T) {
 	for _, s := range st {
 		byID[s.ID] = s
 	}
-	dev := cloudstorage.DeviceViewOf("c1", h.devs["c1"], ptr(byID["c1"]))
+	dev := cloudstorage.DeviceViewOf("c1", h.devs.get("c1"), ptr(byID["c1"]))
 	assert.Contains(t, dev.PushError, "vault")
-	v := cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[gone.ID]), h.devs["c1"])
+	v := cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[gone.ID]), h.devs.get("c1"))
 	assert.Equal(t, cloudstorage.StateRefused, v.State)
 	assert.Equal(t, cloudstorage.RefusedServer, v.Refused)
 	assert.Contains(t, v.Message, "no longer exists")
-	v = cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[notSMB.ID]), h.devs["c1"])
+	v = cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[notSMB.ID]), h.devs.get("c1"))
 	assert.Contains(t, v.Message, "smb")
-	v = cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[ok.ID]), h.devs["c1"])
+	v = cloudstorage.StatusView(cloudstorage.KindCopy, ptr(byID[ok.ID]), h.devs.get("c1"))
 	assert.Equal(t, cloudstorage.StatePending, v.State)
 }
 
@@ -319,7 +334,7 @@ func TestDeviceRefusalShows(t *testing.T) {
 	require.NoError(t, err)
 	for _, s := range st {
 		if s.ID == c.ID {
-			v := cloudstorage.StatusView(cloudstorage.KindCopy, &s, h.devs["c1"])
+			v := cloudstorage.StatusView(cloudstorage.KindCopy, &s, h.devs.get("c1"))
 			assert.Equal(t, cloudstorage.StateRefused, v.State)
 			assert.Equal(t, "config", v.Refused)
 		}
@@ -347,7 +362,7 @@ func TestConnectedRetriesUntilTheDeviceIsSeen(t *testing.T) {
 	h.svc.Connected(ctxA, "c2")
 	time.Sleep(50 * time.Millisecond)
 	assert.Zero(t, h.pusher.count())
-	h.devs["c2"] = cloudstorage.Device{Found: true, Connected: true, StorageVersion: 1, SecretsKey: h.devs["c1"].SecretsKey}
+	h.devs.set("c2", cloudstorage.Device{Found: true, Connected: true, StorageVersion: 1, SecretsKey: h.devs.get("c1").SecretsKey})
 	require.Eventually(t, func() bool { return h.pusher.count() == 1 }, 10*time.Second, 50*time.Millisecond)
 }
 
@@ -386,7 +401,7 @@ func TestReportMetersIncreases(t *testing.T) {
 	require.NoError(t, err)
 	for _, s := range st {
 		if s.Kind == cloudstorage.KindDevice {
-			v := cloudstorage.DeviceViewOf("c1", h.devs["c1"], &s)
+			v := cloudstorage.DeviceViewOf("c1", h.devs.get("c1"), &s)
 			assert.Equal(t, []string{"copy", "drive"}, v.Features)
 			assert.Equal(t, "1.15.0", v.Procy)
 			assert.True(t, v.Supported)
@@ -558,5 +573,5 @@ func TestPushTooLarge(t *testing.T) {
 		}
 	}
 	require.NotNil(t, dev)
-	assert.Contains(t, cloudstorage.DeviceViewOf("c1", h.devs["c1"], dev).PushError, "too large")
+	assert.Contains(t, cloudstorage.DeviceViewOf("c1", h.devs.get("c1"), dev).PushError, "too large")
 }
