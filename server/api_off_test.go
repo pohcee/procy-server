@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,14 @@ import (
 // listeningSockets counts the TCP sockets of this process that are in the LISTEN state.
 func listeningSockets(t *testing.T) int {
 	t.Helper()
-	inodes := map[string]bool{}
+	return len(ownListeningPorts(t))
+}
+
+// ownListeningPorts are the TCP ports this process listens on (one entry per socket). Other processes on the machine,
+// such as other test packages run at the same time, don't count.
+func ownListeningPorts(t *testing.T) []int {
+	t.Helper()
+	ports := map[string]int{} // inode -> local port
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		data, err := os.ReadFile(table)
 		if err != nil {
@@ -32,23 +40,27 @@ func listeningSockets(t *testing.T) int {
 		for _, line := range strings.Split(string(data), "\n")[1:] {
 			f := strings.Fields(line)
 			if len(f) > 9 && f[3] == "0A" { // TCP_LISTEN
-				inodes[f[9]] = true
+				local := f[1]
+				port, err := strconv.ParseInt(local[strings.LastIndex(local, ":")+1:], 16, 32)
+				if err == nil {
+					ports[f[9]] = int(port)
+				}
 			}
 		}
 	}
 	fds, err := os.ReadDir("/proc/self/fd")
 	require.NoError(t, err)
-	n := 0
+	var res []int
 	for _, fd := range fds {
 		target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
 		if err != nil || !strings.HasPrefix(target, "socket:[") {
 			continue
 		}
-		if inodes[strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")] {
-			n++
+		if port, ok := ports[strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")]; ok {
+			res = append(res, port)
 		}
 	}
-	return n
+	return res
 }
 
 // With [api] address = "" the server runs the client listener only: no API or web UI listener is
