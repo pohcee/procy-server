@@ -567,6 +567,11 @@ func (al *APIListener) handleDownloadRecording(w http.ResponseWriter, req *http.
 		al.jsonError(w, badRecordingQuery("format"))
 		return
 	}
+	if rec.State == recordings.StateRecording {
+		// the file would end where the recording is now
+		al.jsonError(w, errors2.APIError{Message: "the recording can be downloaded once the session ends", HTTPStatus: http.StatusConflict})
+		return
+	}
 	al.auditLog.Entry(auditlog.ApplicationClientRecording, auditlog.ActionDownload).
 		WithHTTPRequest(req).
 		WithID(id).
