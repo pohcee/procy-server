@@ -2,7 +2,7 @@
 title: "請求と使用量：プラン、無料トライアル、支払い"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -30,6 +30,8 @@ source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
 ### 転送量の数え方 {#what-counts-as-transfer}
 
 転送量は、トンネルが双方向に運ぶデータと、デバイスにアップロードするファイルの合計です。コマンド、スクリプト、スケジュール、モニタリング、Webインターフェース自体は転送量に含まれません。
+
+[クラウドストレージ](/docs/remote-access/cloud-storage/)も転送量に含まれず、Procyでは料金がかかりません。そのファイルは、Procyを経由せず、デバイスとお客様自身のGoogle Cloud Storageバケットの間で直接やり取りされます。バケット、そのリクエスト、外向きの通信の料金はGoogleから請求されます。
 
 ## 無料トライアル {#the-free-trial}
 

@@ -2,7 +2,7 @@
 title: "Facturation et utilisation"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -37,6 +37,10 @@ appareil allumé une partie du mois seulement ne coûte qu’une partie du mois.
 
 Le transfert correspond à ce que vos tunnels transportent dans les deux sens, plus les fichiers que vous envoyez aux appareils. Les commandes, scripts,
 planifications, la supervision et l’interface web elle-même n’en font pas partie.
+
+Le [stockage cloud](/docs/remote-access/cloud-storage/) n’en fait pas partie non plus, et ne coûte rien dans Procy : ses fichiers passent
+directement entre vos appareils et votre propre bucket Google Cloud Storage, jamais par Procy. Google vous facture le bucket,
+ses requêtes et son trafic sortant.
 
 ## L’essai gratuit {#the-free-trial}
 

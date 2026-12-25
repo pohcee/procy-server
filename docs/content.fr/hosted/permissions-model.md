@@ -2,7 +2,7 @@
 title: "Modèle d’autorisations : rôles et accès aux appareils"
 weight: 40
 slug: "permissions-model"
-source_hash: 3ad314d4eb97ce4de4ec3b2682f3cc0c0f7fa8c6fb118637ca7903a006861d76
+source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
 ---
 {{< toc >}}
 
@@ -39,6 +39,19 @@ Un utilisateur qui n’est pas administrateur ne peut rien faire tant que l’un
 
 Un utilisateur obtient toutes les autorisations de tous les groupes dont il fait partie. Les autorisations ne font que s’additionner : un second groupe ne peut pas retirer
 ce qu’un premier accorde.
+
+## Stockage cloud {#cloud-storage}
+
+Le [stockage cloud](/docs/remote-access/cloud-storage/) n’a pas d’autorisation propre :
+
+| Quoi | Qui |
+| --- | --- |
+| Voir les copies et lecteurs cloud d’un appareil, et leur état | tous ceux qui peuvent accéder à l’appareil |
+| Ajouter, modifier, exécuter, suspendre, poursuivre et supprimer des copies et des lecteurs cloud | les administrateurs |
+| Voir les emplacements de stockage | les administrateurs |
+| Ajouter, modifier, vérifier et supprimer des emplacements de stockage | les administrateurs ayant l’autorisation `vault`, car la clé est conservée dans le coffre-fort |
+
+Chaque modification figure dans le journal d’audit.
 
 ## Accès aux appareils {#device-access}
 

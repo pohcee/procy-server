@@ -2,7 +2,7 @@
 title: "APIリファレンス：Procy REST API"
 weight: 30
 slug: api-reference
-source_hash: cb214e70ec46eaa06993ca2992a395c5d849edc0a0ff6fa6433fd552007fbc21
+source_hash: 5aeb1293cb8ef4e887d28ad030119365f5a30d4e5cb277083f63b8612047e706
 ---
 
 Webインターフェースが行うことはすべてProcyのREST APIを通じて行われるので、同じことを自動化できます。エンドポイント、パラメーター、レスポンスの完全なリファレンスは、OpenAPIの記述から生成されています。
@@ -43,4 +43,5 @@ curl -s -u 'you@example.com:<api-token>' https://procy.sh/api/v1/clients | jq '.
 | スケジュール | [スケジュール](/docs/automation/schedules/#schedules-through-the-api) |
 | ファイルを送る | [ファイルの送信](/docs/automation/file-reception/#send-a-file-through-the-api) |
 | 保管庫の項目 | [保管庫](/docs/automation/vault/#use-the-vault-through-the-api) |
+| クラウドストレージへのコピーとクラウドドライブ | [クラウドストレージ](/docs/remote-access/cloud-storage/#through-the-api) |
 | シェルから | [procy-cli](/docs/api-and-cli/cli/) |

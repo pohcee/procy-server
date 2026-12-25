@@ -2,7 +2,7 @@
 title: "procy-cli: a linha de comando do Procy"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -272,6 +272,32 @@ procy mount office-pc:C:/ P:
 Um dispositivo com `accept_from_server = false` não aceita unidades. `procy mount` então imprime "NAME doesn't accept connections
 made by the Procy server (its [connections] accept_from_server setting).", e no Linux e no macOS
 "Use procy sshfs DEVICE instead.", e para com o código de saída 2.
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+Isto é um beta, desde o procy-cli 1.15.0. Requer um servidor com armazenamento em nuvem (0.44.0 ou mais recente).
+{{< /hint >}}
+
+Veja e execute o [armazenamento em nuvem](/docs/remote-access/cloud-storage/) da sua organização: cópias de pastas de
+dispositivos para buckets do Google Cloud Storage, e unidades na nuvem. Eles são configurados no site; estes comandos os
+mostram e iniciam, pausam e retomam cópias.
+
+```shell
+procy storage locations          # the storage locations (buckets), and how devices reach them
+procy storage list               # every copy and cloud drive, with its state
+procy storage list file-server   # those of one device
+procy storage run COPY           # start a copy now, not at its next check
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # let a held copy go on that would delete many files
+```
+
+`COPY` é o id que `procy storage list` mostra. `--json` imprime o que o servidor respondeu. Executar, pausar, retomar e
+continuar cópias é para administradores. Com um servidor sem armazenamento em nuvem, os comandos dizem isso.
+
+`procy storage drive` e `procy storage capabilities` são para o cliente Procy em um dispositivo, que os usa para
+executar unidades na nuvem. Não são para pessoas.
 
 ### procy-tunnel {#procy-tunnel}
 

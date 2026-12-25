@@ -2,7 +2,7 @@
 title: "Conectar una unidad de red"
 weight: 8
 slug: drives
-source_hash: cc617b404cbaae410bc5adeb67c7a11bd1d546cd4e1cc25fe2ec8b0512c6dd85
+source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 ---
 {{< toc >}}
 
@@ -17,6 +17,8 @@ Usa una carpeta de un dispositivo, o una unidad compartida de su red, como una u
 | un disco o una carpeta de un dispositivo Windows | el uso compartido de archivos de Windows en el propio dispositivo |
 | una carpeta de un dispositivo Linux | el servidor SSH del dispositivo |
 | una unidad compartida (Windows, Samba, un NAS) | a través de un dispositivo de la misma red, también uno Linux |
+
+Para copiar una carpeta de un dispositivo a un bucket de Google Cloud Storage, o para convertir un bucket en una unidad del propio dispositivo, consulta el [almacenamiento en la nube](/docs/remote-access/cloud-storage/).
 
 ## Conectar una unidad {#map-a-drive}
 
@@ -73,7 +75,7 @@ Abrir un archivo que otro programa ha bloqueado puede fallar, y los bloqueos que
 
 ## Quién ha conectado qué {#who-has-mapped-what}
 
-**Conectadas ahora**, en la pestaña Unidades, enumera las unidades de un dispositivo: quién las ha conectado, en qué equipo y qué está aún sin guardar. Allí puedes desconectar tus propias unidades, y los administradores las de todos. El mapa de conexiones de la página Túneles también las muestra.
+**Conectadas ahora**, en la pestaña Unidades, enumera las unidades de un dispositivo: quién las ha conectado, en qué equipo y qué está aún sin guardar. Allí puedes desconectar tus propias unidades, y los administradores las de todos. La página Túneles también las muestra: en el mapa, en cada dispositivo y en la lista cuando eliges **Unidades**, junto con las [unidades en la nube y copias](/docs/remote-access/cloud-storage/#the-tunnels-page) de los dispositivos.
 
 El registro de auditoría recoge quién abrió y cerró una unidad, y el nombre y el tamaño de cada archivo que se cambió a través de ella. También indica cuándo se dañó un archivo porque su guardado se interrumpió. Nunca recoge el contenido de un archivo, ni qué archivos se leyeron.
 

@@ -2,7 +2,7 @@
 title: "procy-cli : la ligne de commande de Procy"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -272,6 +272,32 @@ procy mount office-pc:C:/ P:
 Un appareil avec `accept_from_server = false` n’accepte pas de lecteurs. `procy mount` affiche alors « NAME doesn’t accept connections
 made by the Procy server (its [connections] accept_from_server setting). », et sous Linux et macOS
 « Use procy sshfs DEVICE instead. », puis s’arrête avec le code de sortie 2.
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+Il s’agit d’une bêta, depuis procy-cli 1.15.0. Elle nécessite un serveur doté du stockage cloud (0.44.0 ou plus récent).
+{{< /hint >}}
+
+Consultez et exécutez le [stockage cloud](/docs/remote-access/cloud-storage/) de votre organisation : les copies de dossiers d’appareils vers des
+buckets Google Cloud Storage, et les lecteurs cloud. Ils sont configurés sur le site web ; ces commandes les affichent, et démarrent,
+suspendent et reprennent les copies.
+
+```shell
+procy storage locations          # les emplacements de stockage (buckets), et comment les appareils y accèdent
+procy storage list               # chaque copie et chaque lecteur cloud, avec son état
+procy storage list file-server   # ceux d'un seul appareil
+procy storage run COPY           # démarrer une copie maintenant, pas à sa prochaine vérification
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # laisser continuer une copie retenue qui supprimerait beaucoup de fichiers
+```
+
+`COPY` est l’identifiant qu’affiche `procy storage list`. `--json` affiche la réponse du serveur. Exécuter, suspendre,
+reprendre et poursuivre des copies est réservé aux administrateurs. Avec un serveur sans stockage cloud, les commandes l’indiquent.
+
+`procy storage drive` et `procy storage capabilities` sont destinés au client Procy d’un appareil, qui les utilise pour faire fonctionner les
+lecteurs cloud. Ils ne sont pas destinés aux personnes.
 
 ### procy-tunnel {#procy-tunnel}
 

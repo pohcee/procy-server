@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
 ---
 {{< toc >}}
 
@@ -11,6 +11,23 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Ordner nach Google Cloud Storage kopieren und einen Bucket als Laufwerk verwenden (Beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Geräte können jetzt einen Ordner oder ein freigegebenes Laufwerk in ihrem Netzwerk in einen Bucket in Ihrem eigenen Google
+Cloud Storage kopieren: in eine Richtung oder in beide Richtungen mit Löschungen, nach Zeitplan, auf Wunsch innerhalb eines
+täglichen Zeitfensters. Eine große erste Kopie ist kein Problem: Unveränderte Dateien werden nie erneut gesendet,
+unterbrochene Uploads werden dort fortgesetzt, wo sie aufgehört haben, und ein Lauf, der viele Dateien löschen würde, oder
+alles, weil ein Ordner plötzlich leer ist, hält an und fragt zuerst nach. Kopien löschen immer nur Dateien, die sie selbst
+kopiert haben, und zwei Kopien oder Laufwerke, die schreiben, dürfen sich keinen Ordner eines Buckets teilen. Ein Gerät kann
+außerdem ein **Cloud-Laufwerk** haben, einen Laufwerksbuchstaben oder Ordner, dessen Inhalt ein Bucket ist, mit einem lokalen
+Cache wie bei gcsfuse, sodass Programme darauf ohne Änderung in die Cloud speichern. Dateiinhalte gehen direkt zwischen Ihrem
+Gerät und Ihrem Google Cloud Storage-Bucket; Procy-Server erhalten sie nie. Richten Sie sie unter **Einstellungen →
+Cloud-Speicher** und auf dem Tab **Cloud-Speicher** des Geräts ein. Die Seite „Tunnel“ zeigt jetzt verbundene Laufwerke,
+Cloud-Laufwerke und Kopien auf der Karte und in einer Liste **Laufwerke**. Es braucht den Procy-Client 0.44.0 auf dem Gerät
+(und Server 0.44.0, wenn Sie ihn selbst hosten); `procy` 1.15.0 fügt `procy storage` hinzu. Ältere Clients funktionieren
+weiter und erhalten es nicht. Siehe [Cloud-Speicher](/docs/remote-access/cloud-storage/) und [die Seite des
+Geräts](/docs/devices/cloud-storage/).
 
 ### Verbindungen, die einen Neustart überstehen {#connections-that-survive-a-restart}
 

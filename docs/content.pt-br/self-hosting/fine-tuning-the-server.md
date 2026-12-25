@@ -2,11 +2,11 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 53b0a1681366b3ea1fbebcdafc9800dcaa6c483b8cf106c96b6841eff9885bdc
+source_hash: 60888f6ef91a5fd2b4589ea4af8e5ae5c004f89d62ee0a64155d70fa52eef5b0
 ---
 {{< toc >}}
 
-Configurações de um servidor auto-hospedado: quantos clientes se reconectam ao mesmo tempo após um reinício (`max_concurrent_ssh_handshakes`), quanto de [portas públicas](#public-ports) as suas organizações podem permitir, e os [túneis entre dispositivos](#tunnels-between-devices).
+Configurações de um servidor auto-hospedado: quantos clientes se reconectam ao mesmo tempo após um reinício (`max_concurrent_ssh_handshakes`), quanto de [portas públicas](#public-ports) as suas organizações podem permitir, os [túneis entre dispositivos](#tunnels-between-devices) e o [armazenamento em nuvem](#cloud-storage).
 
 ## Reconexão dos clientes {#reconnecting-clients}
 
@@ -105,3 +105,52 @@ As outras configurações são os limites deles. Estes são os padrões:
 * Desativados, o servidor recusa as conexões deles e a API `/doors` responde `404`. Os túneis que você criou são mantidos.
 
 Em um cluster, use as mesmas configurações em todos os nós.
+
+## Armazenamento em nuvem {#cloud-storage}
+
+O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) (beta, a partir da versão 0.44.0) vem ativado por padrão.
+O conteúdo dos arquivos vai diretamente entre os dispositivos e o Google; o servidor guarda as configurações, envia a
+cada dispositivo tokens de curta duração e mostra o que os dispositivos informam. O `rportd.conf` chama a seção de
+`[cloud_storage]`, porque `[storage]` é onde o servidor guarda os próprios dados. Para desativá-lo, defina isto e
+reinicie o `rportd`:
+
+```toml
+[cloud_storage]
+  enabled = false
+```
+
+As outras configurações, com os padrões:
+
+```toml
+[cloud_storage]
+  ## When a device is told its token expires, at most, so that it asks for a new one: from 10 minutes to 1 hour
+  #token_lifetime = '1h'
+  ## How often each device with copies or cloud drives is sent its settings again, with fresh tokens.
+  ## Must be shorter than token_lifetime.
+  #push_interval = '30m'
+  ## How long the last status of a copy or cloud drive that nothing was heard of is kept
+  #status_retention = '720h'
+```
+
+* **Desativado**, a API `/storage` e `/clients/{id}/storage` responde `404`, os dispositivos não recebem nada e o site
+  oculta o armazenamento em nuvem. Locais, cópias e unidades são mantidos. Os dispositivos da 0.44 param todas as
+  cópias e unidades na nuvem quando se conectam ao servidor reiniciado, também as que usam o acesso do próprio
+  dispositivo ao Google. Nada é excluído: os dispositivos mantêm os índices das cópias e os caches das unidades, e
+  recomeçam quando ele é ativado de novo.
+* **Acesso de saída.** Para locais de armazenamento com uma chave de conta de serviço, o servidor entra em
+  `oauth2.googleapis.com` e limita cada token em `sts.googleapis.com`. **Verificar acesso** também acessa
+  `storage.googleapis.com`. Tudo em TCP 443; o servidor usa a variável de ambiente `HTTPS_PROXY` se ela estiver
+  definida. Locais com o acesso do próprio dispositivo não precisam de nada disso.
+* **O cofre.** As chaves ficam no [cofre](/docs/automation/vault/) da organização. Ele precisa estar desbloqueado para
+  adicionar ou substituir uma chave, e para criar tokens.
+* **Postgres.** `rportd migrate` adiciona as tabelas do armazenamento em nuvem (migração 2600) e concede ao papel dos
+  dispositivos as duas funções pelas quais os processos de dispositivos guardam o que os dispositivos informam.
+  Enquanto isso não for concedido, os processos de dispositivos não guardam status, e os dispositivos só recebem as
+  configurações dos processos de API. Nós da 0.43 ao lado da 0.44 não precisam de nada, e a 0.43 funciona no banco de
+  dados da 0.44 (os dispositivos que se conectam à 0.43 param as cópias e unidades na nuvem, como quando o
+  armazenamento em nuvem está desativado). Veja [Postgres](/docs/self-hosting/postgres/#upgrades).
+* **Um cluster.** Use as mesmas configurações `[cloud_storage]` em todos os nós. Só os processos de API, que têm o
+  cofre, criam tokens; os processos de dispositivos os repassam selados e não conseguem lê-los.
+
+Os dispositivos precisam da versão 0.44.0 ou mais recente do cliente. Clientes mais antigos não recebem nada novo e não
+notam nenhuma diferença.

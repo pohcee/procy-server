@@ -2,7 +2,7 @@
 title: "トンネルの管理（VPNなしでSSH・RDP・Web画面に接続）"
 weight: 10
 slug: managing-tunnels
-source_hash: 4c8bbeff8e03eaa72066b354810986954b5e598e03261a8c0da092570521a336
+source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
 ---
 {{< toc >}}
 
@@ -22,6 +22,8 @@ source_hash: 4c8bbeff8e03eaa72066b354810986954b5e598e03261a8c0da092570521a336
 {{< hint type=note >}}
 **サーバーのポートを使わない方法:** [`procy forward`](/docs/remote-access/connecting-with-procy/) と、`procy ssh`、`scp`、`rsync`、`sshfs`、`rdp` コマンドは、あなたのサインインを使い、ポート443経由でデバイスのポートに接続するため、サーバーでポートを開きません。ポートトンネルを使うのは、別のコンピューター上のプログラムが接続する必要がある場合やUDPの場合で、しかも組織が公開ポートを許可している場合に限ってください。
 {{< /hint >}}
+
+**トンネル** ページには、両方の種類が一覧表示されます。**マップ** には、お使いのデバイスと、デバイスへのトンネルが表示されます。マップと、リストの **ドライブ** の選択肢には、各デバイスの[割り当てたドライブ](/docs/remote-access/drives/)、[クラウドドライブ、コピー](/docs/remote-access/cloud-storage/#the-tunnels-page)も表示されます。
 
 トンネルを作成するには、所属するユーザーグループに **トンネル** 権限が必要です（[権限](/docs/hosted/permissions-model/)を参照）。また、表示されるのはアクセス権のあるデバイスだけです。
 

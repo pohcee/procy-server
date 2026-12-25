@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
 ---
 {{< toc >}}
 
@@ -11,6 +11,23 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Copiare cartelle in Google Cloud Storage e usare un bucket come unità (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Ora i dispositivi possono copiare una cartella, o un’unità condivisa della loro rete, in un bucket del tuo Google Cloud
+Storage: in una direzione, o in entrambe con le eliminazioni, secondo una pianificazione, se vuoi entro una fascia
+oraria giornaliera. Una prima copia di grandi dimensioni non è un problema: i file invariati non vengono mai inviati di
+nuovo, i caricamenti interrotti riprendono da dove si erano fermati e un’esecuzione che eliminerebbe molti file, o
+tutto perché una cartella è improvvisamente vuota, si ferma e chiede prima. Le copie eliminano solo i file che hanno
+copiato loro stesse, e due copie o unità che scrivono non possono condividere una cartella di un bucket. Un dispositivo
+può anche avere un’**unità cloud**, una lettera di unità o una cartella il cui contenuto è un bucket, con una cache
+locale come gcsfuse, così i programmi su di esso salvano nel cloud senza essere modificati. Il contenuto dei file passa
+direttamente tra il tuo dispositivo e il tuo bucket Google Cloud Storage; i server Procy non lo ricevono mai. Si
+configurano in **Impostazioni → Archiviazione cloud** e nella scheda **Archiviazione cloud** del dispositivo. La pagina
+Tunnel ora mostra le unità mappate, le unità cloud e le copie sulla mappa e in un elenco **Unità**. Richiede il client
+Procy 0.44.0 sul dispositivo (e il server 0.44.0 se lo ospiti tu); `procy` 1.15.0 aggiunge `procy storage`. I client
+meno recenti continuano a funzionare e non la ricevono. Vedi [archiviazione cloud](/docs/remote-access/cloud-storage/)
+e [il lato del dispositivo](/docs/devices/cloud-storage/).
 
 ### Connessioni che sopravvivono a un riavvio {#connections-that-survive-a-restart}
 

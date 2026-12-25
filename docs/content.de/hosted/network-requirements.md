@@ -2,7 +2,7 @@
 title: "Netzwerkanforderungen und Firewall-Regeln"
 weight: 60
 slug: network-requirements
-source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
+source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 ---
 {{< toc >}}
 
@@ -36,6 +36,21 @@ Schlüssel-Fingerabdruck des Servers selbst, daher ist Port 80 in der Praxis nic
 zulassen und darf langlebige Verbindungen nicht kappen; der Client verbindet sich nach einer Unterbrechung zwar selbst neu,
 aber jede Unterbrechung beendet laufende Sitzungen. Wenn Ihr Proxy TLS inspiziert, nehmen Sie `connect.procy.sh` von der
 Inspektion aus oder verwenden Sie Port 80.
+
+### Cloud-Speicher {#cloud-storage}
+
+Geräte mit [Kopien oder Cloud-Laufwerken](/docs/remote-access/cloud-storage/) erreichen Google selbst. Dateiinhalte gehen
+direkt zwischen dem Gerät und dem Bucket, nicht über Procy:
+
+| Ziel | Port | Wozu |
+| --- | --- | --- |
+| `storage.googleapis.com` | TCP 443 | Lesen und Schreiben des Buckets. |
+| `oauth2.googleapis.com` | TCP 443 | Nur für Speicherorte mit eigenem Zugriff des Geräts, zur Anmeldung mit seiner Schlüsseldatei oder den Zugangsdaten von gcloud. |
+| `169.254.169.254` | TCP 80 | Nur auf einer Google Cloud-VM, die ihr eigenes Dienstkonto verwendet (der Metadatenserver; nie über einen Proxy). |
+| der Dateiserver des freigegebenen Laufwerks | TCP 445 | Nur für eine Kopie eines in Procy gespeicherten freigegebenen Laufwerks, das das Gerät über SMB liest. |
+
+Kopien gehen über die Proxy-Einstellung des Clients (`[client] proxy`), falls er eine hat. Wenn Ihr Proxy TLS inspiziert,
+nehmen Sie `storage.googleapis.com` von der Inspektion aus.
 
 ## Benutzer der Weboberfläche und von procy {#people-using-the-web-interface-and-procy}
 

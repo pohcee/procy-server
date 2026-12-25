@@ -2,7 +2,7 @@
 title: "Faturamento, planos e uso"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -37,6 +37,10 @@ dispositivo ligado só em parte do mês custa só uma parte do mês.
 
 Transferência é o que os seus túneis carregam nos dois sentidos, mais os arquivos que você envia aos dispositivos. Comandos, scripts,
 agendamentos, monitoramento e a própria interface web não contam.
+
+O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) também não conta, e não custa nada no Procy: os arquivos
+dele vão diretamente entre os seus dispositivos e o seu próprio bucket do Google Cloud Storage, nunca passam pelo Procy.
+O Google cobra de você o bucket, as solicitações a ele e o tráfego de saída dele.
 
 ## O teste grátis {#the-free-trial}
 

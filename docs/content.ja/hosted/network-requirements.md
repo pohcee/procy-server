@@ -2,7 +2,7 @@
 title: "ネットワーク要件：ファイアウォールとプロキシで許可する通信"
 weight: 60
 slug: network-requirements
-source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
+source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 ---
 {{< toc >}}
 
@@ -26,6 +26,19 @@ source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
 **ポート80と443：** クライアントは通常 `connect.procy.sh:80` に接続します。外向きにHTTPSしか許可されていない環境では、クライアントの接続先サーバーを `https://connect.procy.sh`（ポート443）に設定してください。どちらの場合もクライアントはサーバー自身の鍵のフィンガープリントを確認するので、実際にはポート80の安全性が劣ることはありません。
 
 **WebプロキシとTLSインスペクション：** 接続はWebSocketです。プロキシはWebSocketへのHTTP `Upgrade` を許可し、長時間の接続を切断しないようにする必要があります。切断されてもクライアントは自動的に再接続しますが、切断のたびに実行中のセッションは失われます。プロキシでTLSインスペクションを行っている場合は、`connect.procy.sh` を対象外にするか、ポート80を使用してください。
+
+### クラウドストレージ {#cloud-storage}
+
+[コピーやクラウドドライブ](/docs/remote-access/cloud-storage/)を持つデバイスは、自分でGoogleに接続します。ファイルの内容は、Procyを経由せず、デバイスとバケットの間で直接やり取りされます。
+
+| 宛先 | ポート | 用途 |
+| --- | --- | --- |
+| `storage.googleapis.com` | TCP 443 | バケットの読み書き。 |
+| `oauth2.googleapis.com` | TCP 443 | デバイス自身のアクセスを使う保存先で、キーファイルまたはgcloudの認証情報でサインインする場合のみ。 |
+| `169.254.169.254` | TCP 80 | 自身のサービスアカウントを使うGoogle Cloud VMの場合のみ（メタデータサーバー。プロキシは経由しません）。 |
+| 共有ドライブのファイルサーバー | TCP 445 | Procyに保存された共有ドライブのコピーで、デバイスがSMBで読み取る場合のみ。 |
+
+コピーは、クライアントにプロキシ設定（`[client] proxy`）があればそれを経由します。プロキシでTLSインスペクションを行っている場合は、`storage.googleapis.com` を対象外にしてください。
 
 ## WebインターフェースとProcyを使う人 {#people-using-the-web-interface-and-procy}
 

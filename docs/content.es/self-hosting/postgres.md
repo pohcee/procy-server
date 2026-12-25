@@ -2,7 +2,7 @@
 title: "Postgres y clústeres (versión preliminar)"
 weight: 60
 slug: postgres
-source_hash: ac0dc4501adf43f6b2d27d8558311fd3cb00277e9a1edbef0df8f9fc6f61e62a
+source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
 ---
 {{< toc >}}
 
@@ -129,6 +129,18 @@ a través de ellas, los procesos de dispositivos leen qué dispositivos necesita
 grupos de clientes que requieren aprobación coincide cada dispositivo al conectarse. Hasta entonces, el servidor se niega a activar las solicitudes
 de acceso.
 
+### Actualizar a la 0.44 {#upgrading-to-044}
+
+La 0.44 añade el [almacenamiento en la nube](/docs/remote-access/cloud-storage/). `rportd migrate` añade sus tablas (`storage_locations`,
+`storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) y dos funciones para el rol de dispositivos,
+`device_storage_report(text, text, jsonb)` y `device_storage_request_push(text, text, text)`, cuyos derechos concede el mismo comando
+con `--grant-device-to`. Hasta que se conceden, los procesos de dispositivos arrancan, no guardan ningún estado de los que informan los dispositivos
+y no piden ajustes a los procesos de API: los dispositivos reciben entonces los suyos solo cuando un proceso de API se los envía (cuando hay un cambio, y
+cada 30 minutos). Las claves de cuentas de servicio solo se convierten en tokens en los procesos de API, que tienen el almacén seguro.
+
+Los nodos de la 0.43 junto a los de la 0.44 no causan daño: no leen ninguna de las tablas nuevas. Los dispositivos conectados a un proceso de dispositivos
+de la 0.43 detienen sus copias y unidades en la nube (no se elimina nada) hasta que se vuelven a conectar a uno de la 0.44.
+
 ### Actualizar a la 0.38 {#upgrading-to-038}
 
 La 0.38 puede [grabar escritorios remotos](/docs/remote-access/session-recording/#remote-desktops).
@@ -151,6 +163,24 @@ nada por ellas, y lee un grupo de escritorios grabados, o de ambos, como uno de 
 un grupo así, el tipo se mantiene, salvo que desactive el ajuste. Donde los grupos de un dispositivo no permiten ningún terminal grabado
 (solo escritorios grabados, o nada en conjunto), la 0.38 termina las aprobaciones de un terminal grabado y cancela sus
 solicitudes, también las que hace un nodo de la 0.37, en el plazo de un minuto.
+
+### Volver de la 0.44 a la 0.43 {#going-back-from-044-to-043}
+
+La 0.43 arranca sobre la base de datos de la 0.44 en cuanto el rol de dispositivos ya no puede ejecutar las funciones de almacenamiento en la nube
+de la 0.44 (un proceso de dispositivos de la 0.43 se niega a arrancar con una función que no conoce):
+
+```sql
+-- Volver de la 0.44 a la 0.43: ejecútalo como propietario del esquema
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Después pon la versión antigua en un nodo tras otro, como en una actualización. Los dispositivos de la 0.44 que se conectan a un nodo de la 0.43
+detienen todas sus copias al almacenamiento en la nube y sus unidades en la nube, también las que usan el acceso propio del dispositivo a Google.
+No se elimina nada: los archivos ya copiados se quedan donde están, y los dispositivos conservan los índices de las copias y las cachés de las
+unidades, con los archivos que aún no se habían subido. Las tablas de almacenamiento se quedan para cuando vuelvas a la 0.44
+(`rportd migrate --grant-device-to procy_device` vuelve a conceder las funciones); los dispositivos vuelven a empezar entonces donde se
+detuvieron.
 
 ### Volver de la 0.42 a la 0.41 {#going-back-from-042-to-041}
 

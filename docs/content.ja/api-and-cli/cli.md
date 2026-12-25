@@ -2,7 +2,7 @@
 title: "procy-cli：ターミナルからデバイスに接続するコマンドラインツール"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -226,6 +226,28 @@ procy mount office-pc:C:/ P:
 ```
 
 `accept_from_server = false` のデバイスでは、ドライブを使えません。その場合、`procy mount` は「NAME doesn't accept connections made by the Procy server (its [connections] accept_from_server setting).」と表示し、LinuxとmacOSでは「Use procy sshfs DEVICE instead.」とも表示して、終了コード2で停止します。
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+procy-cli 1.15.0からのベータ版です。クラウドストレージのあるサーバー（0.44.0以降）が必要です。
+{{< /hint >}}
+
+組織の[クラウドストレージ](/docs/remote-access/cloud-storage/)を表示し、実行します。デバイスのフォルダーをGoogle Cloud Storageのバケットにコピーするものと、クラウドドライブです。設定はWebサイトで行います。これらのコマンドは、それらを表示し、コピーを開始、一時停止、再開します。
+
+```shell
+procy storage locations          # the storage locations (buckets), and how devices reach them
+procy storage list               # every copy and cloud drive, with its state
+procy storage list file-server   # those of one device
+procy storage run COPY           # start a copy now, not at its next check
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # let a held copy go on that would delete many files
+```
+
+`COPY` は、`procy storage list` に表示されるIDです。`--json` を付けると、サーバーの応答をそのまま出力します。コピーの実行、一時停止、再開、続行は管理者向けです。クラウドストレージのないサーバーでは、コマンドがその旨を表示します。
+
+`procy storage drive` と `procy storage capabilities` は、デバイス上のProcyクライアントがクラウドドライブの実行に使うものです。人が使うためのものではありません。
 
 ### procy-tunnel {#procy-tunnel}
 

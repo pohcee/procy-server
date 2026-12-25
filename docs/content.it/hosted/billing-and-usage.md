@@ -2,7 +2,7 @@
 title: "Fatturazione, piani e utilizzo"
 weight: 50
 slug: billing-and-usage
-source_hash: 40dc56f9cddcde6ab3d6371df40f5a493efb5004fda36c312a773e774ed96459
+source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
 ---
 {{< toc >}}
 
@@ -39,6 +39,10 @@ parte del mese.
 
 Il trasferimento è ciò che i tuoi tunnel trasportano in entrambe le direzioni, più i file che carichi sui dispositivi.
 Comandi, script, pianificazioni, monitoraggio e l’interfaccia web stessa non vengono conteggiati.
+
+Non viene conteggiata nemmeno l’[archiviazione cloud](/docs/remote-access/cloud-storage/), che in Procy non costa nulla: i
+suoi file passano direttamente tra i tuoi dispositivi e il tuo bucket Google Cloud Storage, mai attraverso Procy. Google
+ti fattura il bucket, le sue richieste e il suo traffico in uscita.
 
 ## La prova gratuita {#the-free-trial}
 

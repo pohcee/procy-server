@@ -2,7 +2,7 @@
 title: "Gestire i tunnel"
 weight: 10
 slug: managing-tunnels
-source_hash: 4c8bbeff8e03eaa72066b354810986954b5e598e03261a8c0da092570521a336
+source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
 ---
 {{< toc >}}
 
@@ -22,6 +22,8 @@ Il dispositivo mantiene una sola connessione in uscita verso il server. Quando c
 {{< hint type=note >}}
 **Senza una porta sul server:** [`procy forward`](/docs/remote-access/connecting-with-procy/) e i comandi `procy ssh`, `scp`, `rsync`, `sshfs` e `rdp` raggiungono una porta di un dispositivo tramite il tuo accesso, sulla porta 443, e non aprono alcuna porta sul server. Usa un tunnel su porta quando deve connettersi un programma su un altro computer, oppure per UDP, e solo dove la tua organizzazione consente le porte pubbliche.
 {{< /hint >}}
+
+La pagina **Tunnel** elenca entrambi i tipi. La sua **Mappa** mostra i tuoi dispositivi con i loro tunnel verso un dispositivo. La mappa, e la scelta **Unità** dell’elenco, mostrano anche le [unità mappate](/docs/remote-access/drives/), le [unità cloud e le copie](/docs/remote-access/cloud-storage/#the-tunnels-page) di ogni dispositivo.
 
 Per creare tunnel il tuo gruppo di utenti ha bisogno del permesso **tunnels** (vedi [permessi](/docs/hosted/permissions-model/)) e vedi solo i dispositivi a cui hai accesso.
 

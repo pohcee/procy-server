@@ -2,7 +2,7 @@
 title: "procy-cli: die Procy-Befehlszeile"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -278,6 +278,33 @@ procy mount office-pc:C:/ P:
 Ein Gerät mit `accept_from_server = false` nimmt keine Laufwerke an. `procy mount` gibt dann „NAME doesn't accept connections
 made by the Procy server (its [connections] accept_from_server setting).“ aus, unter Linux und macOS zusätzlich „Use procy
 sshfs DEVICE instead.“, und bricht mit dem Exit-Code 2 ab.
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+Dies ist eine Beta, seit procy-cli 1.15.0. Sie braucht einen Server mit Cloud-Speicher (0.44.0 oder neuer).
+{{< /hint >}}
+
+Sehen und steuern Sie den [Cloud-Speicher](/docs/remote-access/cloud-storage/) Ihrer Organisation: Kopien von Ordnern
+der Geräte in Google Cloud Storage-Buckets sowie Cloud-Laufwerke. Eingerichtet werden sie auf der Website; diese Befehle
+zeigen sie an und starten, pausieren und setzen Kopien fort.
+
+```shell
+procy storage locations          # die Speicherorte (Buckets) und wie Geräte sie erreichen
+procy storage list               # jede Kopie und jedes Cloud-Laufwerk mit Zustand
+procy storage list file-server   # die eines Geräts
+procy storage run COPY           # eine Kopie jetzt starten, nicht erst bei der nächsten Prüfung
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # eine festgehaltene Kopie weiterlaufen lassen, die viele Dateien löschen würde
+```
+
+`COPY` ist die ID, die `procy storage list` anzeigt. `--json` gibt aus, was der Server geantwortet hat. Kopien starten,
+pausieren, fortsetzen und weiterlaufen lassen dürfen nur Administratoren. Bei einem Server ohne Cloud-Speicher sagen die
+Befehle das.
+
+`procy storage drive` und `procy storage capabilities` sind für den Procy-Client auf einem Gerät, der damit
+Cloud-Laufwerke betreibt. Sie sind nicht für Personen gedacht.
 
 ### procy-tunnel {#procy-tunnel}
 

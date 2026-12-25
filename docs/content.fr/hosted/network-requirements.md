@@ -2,7 +2,7 @@
 title: "Exigences réseau : pare-feu et proxy pour procy.sh"
 weight: 60
 slug: network-requirements
-source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
+source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 ---
 {{< toc >}}
 
@@ -34,6 +34,21 @@ si bien qu’en pratique le port 80 n’est pas moins sûr.
 **Proxys web et inspection TLS :** la connexion est un WebSocket. Un proxy doit autoriser l’`Upgrade` HTTP vers WebSocket
 et ne doit pas couper les connexions de longue durée ; le client se reconnecte de lui-même après une coupure, mais chaque coupure interrompt les
 sessions en cours. Si votre proxy inspecte le TLS, excluez `connect.procy.sh` de l’inspection, ou utilisez le port 80.
+
+### Stockage cloud {#cloud-storage}
+
+Les appareils qui ont des [copies ou des lecteurs cloud](/docs/remote-access/cloud-storage/) accèdent eux-mêmes à Google. Le contenu des fichiers passe
+directement entre l’appareil et le bucket, pas par Procy :
+
+| Destination | Port | Pourquoi |
+| --- | --- | --- |
+| `storage.googleapis.com` | TCP 443 | Lecture et écriture du bucket. |
+| `oauth2.googleapis.com` | TCP 443 | Uniquement pour les emplacements de stockage avec l’accès propre de l’appareil, qui se connecte avec son fichier de clé ou les identifiants de gcloud. |
+| `169.254.169.254` | TCP 80 | Uniquement sur une VM Google Cloud qui utilise son propre compte de service (le serveur de métadonnées ; jamais via un proxy). |
+| le serveur de fichiers du lecteur partagé | TCP 445 | Uniquement pour une copie d’un lecteur partagé enregistré dans Procy, que l’appareil lit en SMB. |
+
+Les copies passent par le réglage de proxy du client (`[client] proxy`) s’il en a un. Si votre proxy inspecte le TLS, excluez
+`storage.googleapis.com` de l’inspection.
 
 ## Personnes qui utilisent l’interface web et procy {#people-using-the-web-interface-and-procy}
 

@@ -2,7 +2,7 @@
 title: "Modelo de permisos"
 weight: 40
 slug: "permissions-model"
-source_hash: 3ad314d4eb97ce4de4ec3b2682f3cc0c0f7fa8c6fb118637ca7903a006861d76
+source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
 ---
 {{< toc >}}
 
@@ -39,6 +39,19 @@ a las de otra persona, ni siquiera a los administradores.
 
 Un usuario obtiene todos los permisos de todos los grupos a los que pertenece. Los permisos solo se suman: un segundo grupo no puede quitar
 lo que concede el primero.
+
+## Almacenamiento en la nube {#cloud-storage}
+
+El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) no tiene un permiso propio:
+
+| Qué | Quién |
+| --- | --- |
+| Ver las copias y unidades en la nube de un dispositivo, y su estado | todos los que pueden acceder al dispositivo |
+| Añadir, cambiar, ejecutar, pausar, continuar y eliminar copias y unidades en la nube | administradores |
+| Ver las ubicaciones de almacenamiento | administradores |
+| Añadir, cambiar, comprobar y eliminar ubicaciones de almacenamiento | administradores con el permiso `vault`, porque la clave se guarda en el almacén seguro |
+
+Cada cambio queda en el registro de auditoría.
 
 ## Acceso a dispositivos {#device-access}
 

@@ -2,7 +2,7 @@
 title: "Gérer les tunnels : accès à distance sans VPN"
 weight: 10
 slug: managing-tunnels
-source_hash: 4c8bbeff8e03eaa72066b354810986954b5e598e03261a8c0da092570521a336
+source_hash: d974a14943db890c085336adb90ee5e18c5fec96f994cf1063bbe7e1422f4d3f
 ---
 {{< toc >}}
 
@@ -22,6 +22,8 @@ L’appareil maintient une connexion sortante vers le serveur. Lorsque vous dema
 {{< hint type=note >}}
 **Sans port sur le serveur :** [`procy forward`](/docs/remote-access/connecting-with-procy/) et les commandes `procy ssh`, `scp`, `rsync`, `sshfs` et `rdp` atteignent le port d’un appareil en s’appuyant sur votre session Procy, par le port 443, et n’ouvrent aucun port sur le serveur. Utilisez un tunnel de port lorsqu’un programme situé sur un autre ordinateur doit se connecter, ou pour UDP, et seulement là où votre organisation autorise les ports publics.
 {{< /hint >}}
+
+La page **Tunnels** liste les deux types. Sa **Carte** montre vos appareils avec leurs tunnels vers un appareil. La carte, ainsi que le choix **Lecteurs** de la liste, montrent aussi les [lecteurs connectés](/docs/remote-access/drives/), les [lecteurs cloud et les copies](/docs/remote-access/cloud-storage/#the-tunnels-page) de chaque appareil.
 
 Pour créer des tunnels, votre groupe d’utilisateurs a besoin de l’autorisation **tunnels** (voir [autorisations](/docs/hosted/permissions-model/)), et vous ne voyez que les appareils auxquels vous avez accès.
 

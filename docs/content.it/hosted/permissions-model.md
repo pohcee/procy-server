@@ -2,7 +2,7 @@
 title: "Modello di autorizzazioni: ruoli e permessi"
 weight: 40
 slug: "permissions-model"
-source_hash: 3ad314d4eb97ce4de4ec3b2682f3cc0c0f7fa8c6fb118637ca7903a006861d76
+source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
 ---
 {{< toc >}}
 
@@ -42,6 +42,19 @@ autorizzazione dà accesso a quelle di qualcun altro, nemmeno agli amministrator
 
 Un utente ottiene tutte le autorizzazioni di tutti i gruppi di cui fa parte. Le autorizzazioni si sommano soltanto: un
 secondo gruppo non può togliere ciò che un primo gruppo concede.
+
+## Archiviazione cloud {#cloud-storage}
+
+L’[archiviazione cloud](/docs/remote-access/cloud-storage/) non ha un’autorizzazione propria:
+
+| Cosa | Chi |
+| --- | --- |
+| Vedere le copie e le unità cloud di un dispositivo, e il loro stato | chiunque possa raggiungere il dispositivo |
+| Aggiungere, modificare, eseguire, mettere in pausa, far proseguire ed eliminare copie e unità cloud | gli amministratori |
+| Vedere le posizioni di archiviazione | gli amministratori |
+| Aggiungere, modificare, verificare ed eliminare le posizioni di archiviazione | gli amministratori con l’autorizzazione `vault`, perché la chiave è conservata nella cassaforte |
+
+Ogni modifica è nel registro di audit.
 
 ## Accesso ai dispositivi {#device-access}
 

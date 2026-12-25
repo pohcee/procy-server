@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: ac0dc4501adf43f6b2d27d8558311fd3cb00277e9a1edbef0df8f9fc6f61e62a
+source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
 ---
 {{< toc >}}
 
@@ -131,6 +131,20 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
 
+### Upgrade auf 0.44 {#upgrading-to-044}
+
+0.44 fügt [Cloud-Speicher](/docs/remote-access/cloud-storage/) hinzu. `rportd migrate` fügt seine Tabellen hinzu
+(`storage_locations`, `storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) sowie zwei Funktionen für die
+Geräterolle, `device_storage_report(text, text, jsonb)` und `device_storage_request_push(text, text, text)`, deren Rechte
+derselbe Befehl mit `--grant-device-to` erteilt. Solange sie nicht erteilt sind, starten Geräteprozesse, speichern keinen
+Status, den Geräte melden, und fordern bei API-Prozessen keine Einstellungen an: Geräte erhalten ihre Einstellungen dann nur,
+wenn ein API-Prozess sie sendet (bei einer Änderung und alle 30 Minuten). Dienstkontoschlüssel werden nur in API-Prozessen,
+die den Tresor haben, zu Tokens gemacht.
+
+Knoten mit 0.43 neben 0.44 sind harmlos: Sie lesen keine der neuen Tabellen. Geräte, die mit einem Geräteprozess von 0.43
+verbunden sind, beenden ihre Kopien und Cloud-Laufwerke (nichts wird gelöscht), bis sie sich wieder mit einem von 0.44
+verbinden.
+
 ### Upgrade auf 0.38 {#upgrading-to-038}
 
 0.38 kann [Remotedesktops aufzeichnen](/docs/remote-access/session-recording/#remote-desktops). `rportd migrate` fügt die
@@ -154,6 +168,24 @@ nur mit aufgezeichneten Terminals; ändert er eine solche Gruppe, bleibt die Art
 Einstellung aus. Wo die Gruppen eines Geräts kein aufgezeichnetes Terminal zulassen (nur aufgezeichnete Desktops oder zusammen
 nichts), beendet 0.38 die Genehmigungen eines aufgezeichneten Terminals und bricht deren Anfragen ab, auch solche, die ein Knoten
 mit 0.37 stellt, innerhalb einer Minute.
+
+### Zurück von 0.44 auf 0.43 {#going-back-from-044-to-043}
+
+0.43 startet auf der Datenbank von 0.44, sobald die Geräterolle die Cloud-Speicher-Funktionen von 0.44 nicht mehr ausführen
+darf (ein Geräteprozess von 0.43 startet nicht, wenn es eine Funktion gibt, die er nicht kennt):
+
+```sql
+-- Zurück von 0.44 auf 0.43: als Eigentümer des Schemas ausführen
+REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
+  device_storage_request_push(text, text, text) FROM procy_device;
+```
+
+Stellen Sie dann die alte Version auf einem Knoten nach dem anderen ein, wie bei einem Upgrade. Geräte mit 0.44, die sich mit
+einem Knoten von 0.43 verbinden, beenden alle ihre Kopien in den Cloud-Speicher und ihre Cloud-Laufwerke, auch die, die den
+eigenen Google-Zugriff des Geräts verwenden. Nichts wird gelöscht: Bereits kopierte Dateien bleiben, wo sie sind, und die
+Geräte behalten die Indizes der Kopien und die Caches der Laufwerke, mit den noch nicht hochgeladenen Dateien. Die
+Speichertabellen bleiben für die Rückkehr zu 0.44 erhalten (`rportd migrate --grant-device-to procy_device` erteilt die Rechte
+auf die Funktionen erneut); die Geräte machen dann dort weiter, wo sie aufgehört haben.
 
 ### Zurück von 0.42 auf 0.41 {#going-back-from-042-to-041}
 

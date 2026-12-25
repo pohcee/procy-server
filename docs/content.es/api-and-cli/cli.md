@@ -2,7 +2,7 @@
 title: "procy-cli: la línea de comandos de Procy"
 weight: 20
 slug: cli
-source_hash: a9c6978e794c46713a3b7ca149d54098535a1cce2fc62bc45c4998686f5f939e
+source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
 ---
 {{< toc >}}
 
@@ -272,6 +272,32 @@ procy mount office-pc:C:/ P:
 Un dispositivo con `accept_from_server = false` no admite unidades. `procy mount` muestra entonces «NAME doesn't accept connections
 made by the Procy server (its [connections] accept_from_server setting).», y en Linux y macOS
 «Use procy sshfs DEVICE instead.», y se detiene con el código de salida 2.
+
+### procy storage {#procy-storage}
+
+{{< hint type=note >}}
+Es una beta, desde procy-cli 1.15.0. Necesita un servidor con almacenamiento en la nube (0.44.0 o posterior).
+{{< /hint >}}
+
+Consulta y ejecuta el [almacenamiento en la nube](/docs/remote-access/cloud-storage/) de tu organización: copias de carpetas de
+dispositivos a buckets de Google Cloud Storage, y unidades en la nube. Se configuran en el sitio web; estos comandos las muestran e
+inician, pausan y reanudan copias.
+
+```shell
+procy storage locations          # las ubicaciones de almacenamiento (buckets) y cómo acceden a ellas los dispositivos
+procy storage list               # cada copia y unidad en la nube, con su estado
+procy storage list file-server   # las de un dispositivo
+procy storage run COPY           # inicia una copia ahora, no en su próxima comprobación
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # deja seguir una copia retenida que eliminaría muchos archivos
+```
+
+`COPY` es el id que muestra `procy storage list`. `--json` imprime lo que respondió el servidor. Ejecutar, pausar, reanudar y
+continuar copias es cosa de los administradores. Con un servidor sin almacenamiento en la nube, los comandos lo indican.
+
+`procy storage drive` y `procy storage capabilities` son para el cliente de Procy de un dispositivo, que los usa para ejecutar las
+unidades en la nube. No son para personas.
 
 ### procy-tunnel {#procy-tunnel}
 
