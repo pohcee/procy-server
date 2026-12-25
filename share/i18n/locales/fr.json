@@ -149,7 +149,7 @@
 	"When:    %s\n": "Quand :    %s\n",
 	"Who:     %s\n": "Qui :      %s\n",
 	"You already have an account": "Vous avez déjà un compte",
-	"You have requested a token for the login to your RPort server.\nThe token is: %s\n\nThe token has been requested from %s\nwith user agent %s.\nToken is valid for %.0f seconds.": "Vous avez demandé un jeton pour la connexion à votre serveur RPort.\nLe jeton est : %s\n\nLe jeton a été demandé depuis %s\navec l’agent utilisateur %s.\nLe jeton est valable %.0f secondes.",
+	"You have requested a token for the login to your Procy server.\nThe token is: %s\n\nThe token has been requested from %s\nwith user agent %s.\nToken is valid for %.0f seconds.": "Vous avez demandé un jeton pour la connexion à votre serveur Procy.\nLe jeton est : %s\n\nLe jeton a été demandé depuis %s\navec l’agent utilisateur %s.\nLe jeton est valable %.0f secondes.",
 	"You were added to %s": "Vous avez été ajouté à %s",
 	"You were added to the organization %s as an administrator.": "Vous avez été ajouté à l’organisation %s en tant qu’administrateur.",
 	"You were added to the organization %s.": "Vous avez été ajouté à l’organisation %s.",
@@ -222,5 +222,5 @@
 	"tools published to it": "outils qui lui sont publiés",
 	"unknown": "inconnu",
 	"where second-factor codes are sent": "destination des codes de second facteur",
-	"🔐 RRort Two-Factor Token": "🔐 Jeton à deux facteurs RPort"
+	"🔐 Procy two-factor code": "🔐 Code à deux facteurs Procy"
 }

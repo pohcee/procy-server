@@ -16,7 +16,7 @@ In case you know it. Is the bug related to `rportd` (server) or `rport` (client)
 **Environment**
 Describe the environment where the bug occurs:
 
-* RPort version
+* Procy version
 * OS details (Linux distribution, and version or Windows version)
 * Is rportd running inside a docker container?
 * Are you using a reverse proxy? If yes, which one?

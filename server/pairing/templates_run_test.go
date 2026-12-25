@@ -147,7 +147,7 @@ func (e *env) oldDevice() {
 	e.t.Helper()
 	e.release("0.30.3", "good", "")
 	out := e.mustRunScript(e.baselineScript("rport-installer.sh"), "-x -s -r")
-	require.Contains(e.t, out, "Installation of rport finished", out)
+	require.Regexp(e.t, "Installation of (rport|the Procy client) finished", out)
 	require.True(e.t, e.running())
 }
 
@@ -244,7 +244,7 @@ func (e *env) newDevice(flags string) string {
 	e.t.Helper()
 	e.release("0.31.0", "good", "1.8.0")
 	out := e.mustRunScript(e.installer(), flags)
-	require.Contains(e.t, out, "Installation of rport finished", out)
+	require.Regexp(e.t, "Installation of (rport|the Procy client) finished", out)
 	return out
 }
 
@@ -265,7 +265,7 @@ func TestInstallWithoutProcyInArchive(t *testing.T) {
 	e := newEnv(t)
 	e.release("0.31.0", "good", "")
 	out := e.mustRunScript(e.installer(), "-x -s -r")
-	assert.Contains(t, out, "Installation of rport finished")
+	assert.Regexp(t, "Installation of (rport|the Procy client) finished", out)
 	assert.True(t, e.running())
 	assert.False(t, e.box.Exists(procyDest))
 	p, ok := e.procyJSON()
@@ -322,7 +322,9 @@ func TestInstallUnchangedOtherwise(t *testing.T) {
 	fromNetwork := regexp.MustCompile(`(?m)^(\s*)(id|net_wan|net_lan) = .*$`)
 	assert.Equal(t, fromNetwork.ReplaceAllString(norm(old, confOld), "$1$2 = X"), fromNetwork.ReplaceAllString(norm(cur, confCur), "$1$2 = X"))
 	for _, cmd := range []string{"stat -c '%U:%G %a' /etc/rport/rport.conf", "grep '^rport:' /etc/passwd", "grep '^rport:' /etc/group", "ls -la /var/lib/rport /var/log/rport | sed 1d | awk '{print $1, $3, $4, $NF}'"} {
-		assert.Equal(t, old.box.Exec(cmd), cur.box.Exec(cmd), cmd)
+		// The account's description names the client by its new name; everything else is the same.
+		want := strings.ReplaceAll(old.box.Exec(cmd), "System user for rport client", "System user for Procy client")
+		assert.Equal(t, want, cur.box.Exec(cmd), cmd)
 	}
 	assert.False(t, old.box.Exists(procyDest))
 	assert.True(t, cur.box.Exists(procyDest))
@@ -594,7 +596,7 @@ func TestNothingToDo(t *testing.T) {
 	files := append([]string{procyDest, "/usr/local/bin/rport"}, deviceFiles...)
 	before := e.box.Snapshot(files...)
 	out := e.mustRunScript(e.update(), "-n -m")
-	assert.Contains(t, out, "Nothing to do. RPort is on the latest version 0.31.0.")
+	assert.Contains(t, out, "Nothing to do. The Procy client is on the latest version 0.31.0.")
 	assert.Equal(t, before, e.box.Snapshot(files...))
 	assert.False(t, e.box.Exists("/var/lib/rport-update/status.json"))
 }
@@ -612,7 +614,7 @@ func TestOldScriptNewArchive(t *testing.T) {
 	e2 := newEnv(t)
 	e2.release("0.31.0", "good", "1.8.0")
 	out = e2.mustRunScript(e2.baselineScript("rport-installer.sh"), "-x -s -r")
-	assert.Contains(t, out, "Installation of rport finished")
+	assert.Regexp(t, "Installation of (rport|the Procy client) finished", out)
 	assert.True(t, e2.running())
 }
 
@@ -715,7 +717,7 @@ func TestInstallOverPairedInstallKeepsConfig(t *testing.T) {
 	e.release("0.31.0", "good", "1.8.0")
 	out := e.mustRunScript(e.installer(), "-f -x -s -r")
 	assert.Contains(t, out, "/etc/rport/rport.conf exists and is kept, with its credentials.")
-	assert.Contains(t, out, "Installation of rport finished")
+	assert.Regexp(t, "Installation of (rport|the Procy client) finished", out)
 	assert.Equal(t, before, e.box.Snapshot("/etc/rport/rport.conf", "/etc/sudoers.d/rport-all-cmd", "/etc/sudoers.d/rport-update-status"))
 	assert.True(t, e.box.Exists(procyDest))
 }

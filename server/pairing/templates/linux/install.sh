@@ -20,7 +20,7 @@ clean_up() {
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  test_connection
-#   DESCRIPTION:  Check if the RPort server is reachable or abort.
+#   DESCRIPTION:  Check if the Procy server is reachable or abort.
 #----------------------------------------------------------------------------------------------------------------------
 test_connection() {
   if ! is_available curl; then
@@ -42,11 +42,11 @@ test_connection() {
   done
   echo "$CONN_TEST"
   echo ""
-  echo "Testing the connection to the RPort server on ${CONNECT_URL} failed."
+  echo "Testing the connection to the Procy server on ${CONNECT_URL} failed."
   echo "* Check your internet connection and firewall rules."
   echo "* Check if a transparent HTTP proxy is sniffing and blocking connections."
   echo "* Check if a virus scanner is inspecting HTTP connections."
-  abort "FATAL: No connection to the RPort server."
+  abort "FATAL: No connection to the Procy server."
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -114,7 +114,7 @@ install_bin() {
   mv "${TMP_FOLDER}/${1}" "${EXEC_BIN}"
   confirm "${1} installed to ${EXEC_BIN}"
   TARGET_VERSION=$(${EXEC_BIN} --version | awk '{print $2}')
-  confirm "RPort $TARGET_VERSION installed to $EXEC_BIN"
+  confirm "Procy client $TARGET_VERSION installed to $EXEC_BIN"
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -130,7 +130,7 @@ install_config() {
     elif [ -e "${TMP_FOLDER}/rport.example.conf" ]; then
         mv "${TMP_FOLDER}/rport.example.conf" "${CONFIG_FILE}"
     else
-        throw_hint "If you have used the RPort RPM or DEB package previously, remove it first using the package manager."
+        throw_hint "If you have used the RPM or DEB package previously, remove it first using the package manager."
         throw_fatal "No rport.conf file found."
     fi
     confirm "${CONFIG_FILE} created."
@@ -158,12 +158,12 @@ setup_procy() {
 #   DESCRIPTION:  Create a system user "rport"
 #----------------------------------------------------------------------------------------------------------------------
 create_user() {
-  confirm "RPort will run as user ${USER}"
+  confirm "Procy client will run as user ${USER}"
   if id "${USER}" >/dev/null 2>&1; then
     confirm "User ${USER} already exist."
   else
     if is_available useradd; then
-      useradd -r -d /var/lib/rport -m -s /bin/false -U -c "System user for rport client" $USER
+      useradd -r -d /var/lib/rport -m -s /bin/false -U -c "System user for Procy client" $USER
     elif is_available adduser; then
       addgroup rport
       adduser -h /var/lib/rport -s /bin/false -G rport -S -D $USER
@@ -204,7 +204,7 @@ create_systemd_service() {
     if [ -e /lib/systemd/system/rport.service ]; then
         echo "Systemd service already present."
     else
-        echo "Installing systemd service for rport"
+        echo "Installing the systemd service of the Procy client"
         test -e /etc/systemd/system/rport.service && rm -f /etc/systemd/system/rport.service
         /usr/local/bin/rport --service install --service-user "${USER}" --config /etc/rport/rport.conf
     fi
@@ -216,7 +216,7 @@ create_systemd_service() {
 #   DESCRIPTION:  Install a oprnrc service file
 #----------------------------------------------------------------------------------------------------------------------
 create_openrc_service() {
-  echo "Installing openrc service for rport"
+  echo "Installing the openrc service of the Procy client"
   cat <<EOF >/etc/init.d/rport
 #!/sbin/openrc-run
 command="/usr/local/bin/rport"
@@ -271,7 +271,7 @@ prepare_config() {
   else
     if grep -Eq "\s+use_system_id = true" "$CONFIG_FILE" && [ -e /etc/machine-id ]; then
       # Versions >= 0.5.9 read it dynamically, nothing to do here
-      echo "Using /etc/machine-id as rport client id"
+      echo "Using /etc/machine-id as Procy client id"
     else
       # Older versions need a hard-coded id in the rport.conf, preferably based on /etc/machine-id
       sed -i "s/#id = .*/id = \"$(machine_id)\"/g" "$CONFIG_FILE"
@@ -338,15 +338,15 @@ alt_machine_id() {
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
 #          NAME:  install_client
-#   DESCRIPTION:  Execute all needed steps to install the rport client
+#   DESCRIPTION:  Execute all needed steps to install the Procy client
 #----------------------------------------------------------------------------------------------------------------------
 install_client() {
-  echo "Installing rport client"
+  echo "Installing Procy client"
   print_distro
   if runs_with_selinux && [ "$SELINUX_FORCE" -ne 1 ]; then
     echo ""
     echo "Your system has SELinux enabled. This installer will not create the needed policies."
-    echo "Rport will not connect with out the right policies."
+    echo "Procy client will not connect with out the right policies."
     echo "Excute '$0 ${RAW_ARGS} -l' to skip this warning and install anyways. You must create the polcies later."
     exit 1
   fi
@@ -454,7 +454,7 @@ check_log() {
     true
   else
     echo 2>&1 "[!] Logfile $LOG_FILE does not exist."
-    echo 2>&1 "[!] RPOrt very likely failed to start."
+    echo 2>&1 "[!] The Procy client very likely failed to start."
     return 4
   fi
   if grep -q "client id .* is already in use" "$LOG_FILE"; then
@@ -487,18 +487,18 @@ Options:
 -h  Print this help message.
 -f  Force  overwriting existing files and configurations.
 -t  Use the latest unstable version (DANGEROUS!).
--u  Uninstall the rport client and all configurations and logs.
+-u  Uninstall the Procy client and all configurations and logs.
 -x  Enable unrestricted command execution in rport.conf.
 -s  Create sudo rules to grant full root access to the rport user.
 -r  Enable file reception. (sending files from server to client)
 -b  Create sudo rule for file reception to give full filesystem write access. Requires -r.
 -a  <USER> Use a different user account than 'rport'. Will be created if not present.
--i  Install Tacoscript along with the RPort client.
+-i  Install Tacoscript along with the Procy client.
 -l  Install with SELinux enabled.
 -g <TAG> Add an extra tag to the client.
 -d Do not use /etc/machine-id to identify this machine. A random UUID will be used instead.
 -p  No effect; kept for compatibility (packages always come from the downloads site).
--z  Download the rport client tar.gz from the given URL instead of the downloads site. See environment variables.
+-z  Download the Procy client tar.gz from the given URL instead of the downloads site. See environment variables.
 
 Environment variables:
   If RPORT_INSTALLER_DL_USERNAME and RPORT_INSTALLER_DL_PASSWORD are set, downloads of custom packages triggered with
@@ -515,7 +515,7 @@ EOF
 finish() {
   echo "
 #
-#  Installation of rport finished.
+#  Installation of the Procy client finished.
 #
 #  This client is now connected to $SERVER
 #
@@ -541,7 +541,7 @@ fail() {
 #
 # -------------!!   ERROR  !!-------------
 #
-# Installation of openrport finished with errors.
+# Installation of the Procy client finished with errors.
 #
 
 Try the following to investigate:

@@ -1,12 +1,12 @@
 <#
         .SYNOPSIS
-        Installs the rport clients and connects it to the server
+        Installs the Procy client and connects it to the server
 
         .DESCRIPTION
-        This script will download the latest version of the rport client,
+        This script will download the latest version of the Procy client,
         create the configuration and connect to the server.
         You can change the configuration by editing C:\Program Files\rport\rport.conf
-        Rport runs as a service with a local system account.
+        The Procy client runs as a service with a local system account.
 
         .PARAMETER x
         Enable the execution of scripts via rport.
@@ -15,7 +15,7 @@
         Use the latest unstable development release. Dangerous!
 
         .PARAMETER i
-        Install Tascoscript along with the RPort Client
+        Install Tascoscript along with the Procy client
 
         .PARAMETER r
         Enable file recption

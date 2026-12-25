@@ -210,7 +210,7 @@ wait_for_rport() {
     i=0
     while [ "$i" -lt 40 ]; do
         pidof rport >/dev/null 2>&1 && return 0
-        echo "$i waiting for rport process to come up ..."
+        echo "$i waiting for the Procy client to come up ..."
         sleep 0.2
         i=$((i + 1))
     done
@@ -301,7 +301,7 @@ uninstall() {
   if dpkg -l 2>&1 | grep -q "rport.*Remote access"; then
       apt-get -y remove --purge rport
   fi
-  echo "RPort client successfully uninstalled."
+  echo "Procy client successfully uninstalled."
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -352,7 +352,7 @@ ${USER} ALL=(ALL) NOPASSWD:ALL
 " >$SUDOERS_FILE
     echo "A $SUDOERS_FILE has been created. Please review and change to your needs."
   else
-    echo "You don't have sudo installed. No sudo rules created. RPort will not be able to get elevated right."
+    echo "You don't have sudo installed. No sudo rules created. The Procy client will not be able to get elevated right."
   fi
 }
 
@@ -500,7 +500,7 @@ enable_file_reception() {
 [file-reception]
   ## Receive files pushed by the server, enabled by default
   # enabled = true
-  ## The rport client will reject writing files to any of the following folders and its subfolders.
+  ## The Procy client will reject writing files to any of the following folders and its subfolders.
   ## Wildcards (glob) are supported.
   ## Linux defaults
   # protected = ['/bin', '/sbin', '/boot', '/usr/bin', '/usr/sbin', '/dev', '/lib*', '/run']
@@ -793,9 +793,9 @@ install_from_rpm_download() {
 
 abort_on_rport_subprocess() {
     if is_rport_subprocess; then
-        throw_hint "Execute the rport update in a process decoupled from its parent, e.g."
+        throw_hint "Execute the update in a process decoupled from its parent, e.g."
         throw_hint "  nohup sh -c \"curl -fsSL ${RPORT_PAIRING_URL}/update -o rport-update.sh && sh rport-update.sh\" >/tmp/rport-update.log 2>&1 &"
-        throw_fatal "You cannot update rport from an rport subprocess."
+        throw_fatal "You cannot update the Procy client from one of its own subprocesses."
     fi
 }
 

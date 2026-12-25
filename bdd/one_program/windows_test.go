@@ -141,7 +141,7 @@ func TestWindowsZipInstallAndUpdate(t *testing.T) {
 Invoke-WebRequest -UseBasicParsing -Uri '%s/pairing/%s' -OutFile '%s'
 & '%s' -x -r`, s.dl.URL(), s.pairingCode(), installer, installer))
 	require.NoError(t, err, out)
-	require.Contains(t, out, "Installation of rport finished", out)
+	require.Regexp(t, "Installation of (rport|the Procy client) finished", out)
 	assert.False(t, fileExists(filepath.Join(winDir, "procy.exe")), "the released zip has no procy.exe")
 
 	newRport := readFile(t, goBuild(t, "cmd/rport", "-X github.com/pohcee/procy-server/share.BuildVersion="+newVersion, "CGO_ENABLED=0"))

@@ -87,7 +87,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("api.max_filepush_size", DefaultMaxFilePushBytes)
 	v.SetDefault("api.enable_ws_test_endpoints", false)
 	v.SetDefault("api.totp_login_session_ttl", time.Minute*10)
-	v.SetDefault("api.totp_account_name", "RPort")
+	v.SetDefault("api.totp_account_name", "Procy")
 	v.SetDefault("api.password_min_length", 14)
 	v.SetDefault("api.password_zxcvbn_minscore", 0)
 	v.SetDefault("api.tls_min", "1.2")

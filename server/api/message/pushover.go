@@ -26,7 +26,7 @@ func NewPushoverService(apiToken string) *PushoverService {
 const pushoverAPISuccessStatus = 1
 
 func (s *PushoverService) Send(_ context.Context, data Data) error {
-	body := fmt.Sprintf(`Your RPort 2fa token:<b>%s</b>
+	body := fmt.Sprintf(`Your Procy 2fa token:<b>%s</b>
 requested from %s
 <i>with %s</i>
 <i>valid for %.0f seconds</i>.`, data.Token, data.RemoteAddress, data.UserAgent, data.TTL.Seconds())

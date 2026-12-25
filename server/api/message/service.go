@@ -8,7 +8,7 @@ import (
 )
 
 // TwoFATitle is the title of a two-factor code's message.
-const TwoFATitle = "🔐 RRort Two-Factor Token"
+const TwoFATitle = "🔐 Procy two-factor code"
 
 type Data struct {
 	Title         string

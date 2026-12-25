@@ -126,7 +126,7 @@ func TestPushoverMessage(t *testing.T) {
 		assert.Contains(t, body, "requested from 127.0.0.1")
 		assert.Contains(t, body, "with Go")
 		assert.Contains(t, body, fmt.Sprintf("valid for %d seconds", tokenTTL))
-		assert.Regexp(t, regexp.MustCompile("Your RPort 2fa token:<b>[a-z A-Z 0-9]{6}</b>"), body)
+		assert.Regexp(t, regexp.MustCompile("Your Procy 2fa token:<b>[a-z A-Z 0-9]{6}</b>"), body)
 	})
 
 	gock.New("https://api.pushover.net/1").

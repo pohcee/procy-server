@@ -2,6 +2,7 @@ package signup
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -66,4 +67,14 @@ func TestAddedMailOfAnOperator(t *testing.T) {
 	// organizations are unchanged
 	org := addedMail("https://ui.example", "Acme", membership.Notice{Organization: "acme", Login: "b@x.example", Kind: membership.NoticeInvitation})
 	assert.Equal(t, "Invitation to join Acme", org.subject)
+}
+
+func TestLifetimeInWords(t *testing.T) {
+	assert.Equal(t, "24 hours", lifetime(i18n.English, 24*time.Hour))
+	assert.Equal(t, "1 hour", lifetime(i18n.English, time.Hour))
+	assert.Equal(t, "90 minutes", lifetime(i18n.English, 90*time.Minute))
+	assert.Equal(t, "24 Stunden", lifetime(i18n.German, 24*time.Hour))
+	assert.Equal(t, "24時間", lifetime(i18n.Japanese, 24*time.Hour))
+	m := verifyMail(i18n.English, "https://x.io", "t", "Acme", 24*time.Hour, false)
+	assert.Contains(t, m.body, "open this link within 24 hours:")
 }
