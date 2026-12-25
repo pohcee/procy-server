@@ -13,14 +13,16 @@ properties:
   token:
     type: string
     description: >-
-      Read only when asked, when the session is read only, or while Procy storage is `full`. Google's token lives as
-      long as the account's token it was made from (up to an hour).
+      Read only when asked, when the session is read only, or while Procy storage is `full`. Made from a 15-minute
+      token of the account that reaches the bucket, so it stops working at `expires_at`, also when copied off the
+      computer. Only in Procy storage on a server without `[cloud_storage] procy_token_account` does it work up to an
+      hour.
   expires_at:
     type: string
     format: date-time
     description: >-
-      At most 15 minutes away: ask again before then. A removed rule or a disconnect takes effect with the next
-      token.
+      At most 15 minutes away, when the token stops working: ask again before then. A removed rule or a disconnect
+      takes effect with the next token.
   rules:
     type: array
     maxItems: 10

@@ -337,7 +337,8 @@ procy operator org set example-org desktop-recordings off
 
 The organization's administrators are emailed when you turn a feature on or off. Turning **Procy storage** off stops
 its access at once, and its folder is deleted after 30 days unless you turn it on again before then. Turning **desktop
-recordings** off keeps the desktops that are recorded now recorded, but their recording can only be turned off.
+recordings** off doesn't stop recording the desktops that are recorded now. The organization's administrators can turn
+that recording off, but can't change it otherwise.
 
 **Requests.** Where a feature is off, the organization's administrators see **Turned on by Procy's operators** and
 **Ask for it**, with an optional message. Each request is emailed to the operators, in English, and listed under

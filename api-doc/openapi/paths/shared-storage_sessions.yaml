@@ -73,7 +73,7 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '403':
-      description: '`no_access`: no rule gives the user access. `feature_off` (`feature` `procy_storage`): shared storage is in Procy storage, which the platform operators turned off for the organization.'
+      description: '`no_access`: no rule gives the user access. `feature_off` (`meta.feature` `procy_storage`): shared storage is in Procy storage, which the platform operators turned off for the organization.'
       content:
         application/json:
           schema:
@@ -85,20 +85,17 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: '`shared_storage_off`: shared storage is off or has no place'
+      description: >-
+        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
+        storage); the title says why.
       content:
         application/json:
           schema:
-            $ref: ../components/schemas/ErrorPayload.yaml
+            $ref: ../components/schemas/SharedStorageError.yaml
     '422':
       description: '`too_many_rules`: the user''s groups changed since the rules were saved and now give more than 10 folders'
       content:
         application/json:
           schema:
             $ref: ../components/schemas/SharedStorageTooManyRules.yaml
-    '500':
-      description: Shared storage's place can't be used now (e.g. its storage location no longer exists or has no key)
-      content:
-        application/json:
-          schema:
-            $ref: ../components/schemas/ErrorPayload.yaml

@@ -168,8 +168,9 @@ The other settings, with their defaults:
   the devices keep the copies' indexes and the drives' caches, and start again when it is turned on.
 * **Outbound access.** For storage locations with a service account key, the server signs in at
   `oauth2.googleapis.com` and limits each token at `sts.googleapis.com`. **Check access** also reaches
-  `storage.googleapis.com`. All on TCP 443; the server uses the `HTTPS_PROXY` environment variable if it is set.
-  Locations with the device's own access need none of this.
+  `storage.googleapis.com`. For people's tokens of [shared storage](/docs/remote-access/shared-storage/), it also
+  reaches `iamcredentials.googleapis.com`. All on TCP 443; the server uses the `HTTPS_PROXY` environment variable if
+  it is set. Locations with the device's own access need none of this.
 * **The vault.** Keys are kept in the organization's [vault](/docs/automation/vault/). It must be unlocked to add or
   replace a key, and to make tokens.
 * **Postgres.** `rportd migrate` adds the cloud storage tables (migration 2600) and grants the device role the two
@@ -204,6 +205,9 @@ people, to the folders their rules give). Server 0.45.0 and later; without `proc
   ## A Google credentials file of an account that can manage procy_bucket. Default: '' (the application default
   ## credentials: on Google Cloud, the machine's service account)
   #procy_credentials = ''
+  ## The service account people's tokens are made of, so that a token copied off a computer stops working after
+  ## 15 minutes. Default: '' (people's tokens are made of the server's own token and work up to an hour)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Set up the buckets once, with the [`gcloud`](https://cloud.google.com/sdk/docs/install) command. The examples use the
@@ -235,6 +239,27 @@ Turn object versioning off: soft delete already keeps what was overwritten. Add 
 in the bucket: the server deletes an organization's folder itself, when it is due. A rule that aborts incomplete
 multipart uploads after some days is fine.
 
+People's tokens are made from a 15-minute token of `procy_token_account`, then limited to their folders. So a token
+copied off a computer stops working after 15 minutes. The account needs `roles/storage.objectAdmin` on the bucket, and
+the server's account (of `procy_credentials`) needs the role Service Account Token Creator on it. It may be the
+server's own account; then it needs the role on itself. The IAM Service Account Credentials API must be on in the
+account's project:
+
+```shell
+# The account people's tokens are made of (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Without `procy_token_account`, people's tokens are made of the server's own token, and work up to an hour after they
+are made; the server says so when it starts. If the server may not make the account's tokens, people can't open
+shared storage in Procy storage, and the server logs why.
+
 * **Who gets it.** On a server with [platform operators](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   an operator turns Procy storage on for each organization, and may set its limit; organizations can ask for it. On a
   server without operators, every organization can choose it.
@@ -250,10 +275,10 @@ multipart uploads after some days is fine.
   off, moves shared storage away from it, or an operator turns Procy storage off for it; choosing it again before then
   cancels it. Each step is in the audit log.
 * **Jobs.** Counting, reading the logs and deleting run on one node of a cluster at a time.
-* **Outbound access.** The server makes tokens with `sts.googleapis.com`, signs in at `oauth2.googleapis.com` (or the
-  metadata server on Google Cloud, where the VM needs the access scope `cloud-platform`; IAM still limits it)
-  and lists, restores and deletes at `storage.googleapis.com`, on TCP 443. People's
-  computers and devices reach `storage.googleapis.com` themselves.
+* **Outbound access.** The server makes tokens with `sts.googleapis.com` and `iamcredentials.googleapis.com`, signs in
+  at `oauth2.googleapis.com` (or the metadata server on Google Cloud, where the VM needs the access scope
+  `cloud-platform`; IAM still limits it) and lists, restores and deletes at `storage.googleapis.com`, on TCP 443.
+  People's computers and devices reach `storage.googleapis.com` themselves.
 * **Costs.** Google bills you for what is stored (soft-deleted files too, for 7 days), the requests, and the data
   downloaded to the internet. See [Google's pricing](https://cloud.google.com/storage/pricing).
 * **Privacy.** You can read the files in Procy storage, and Procy doesn't encrypt them. Tell your organizations, as
