@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -169,7 +170,18 @@ type Tunnel struct {
 	activeSince time.Time
 	// stopProxy (nil: no proxy) stops the tunnel's HTTPS proxy, then releases the tunnel's own port (SetStopProxy)
 	stopProxy func()
+	// proxyCut makes the proxy's stop cut its open connections at once instead of letting them finish (CutProxy)
+	// (an int32, not an atomic.Bool: tunnels are copied as values, as stored)
+	proxyCut int32
 }
+
+// CutProxy makes the stop of the tunnel's HTTPS proxy that follows cut its open connections at once, instead of
+// waiting for requests under way to finish: for a tunnel of a connection that a newer one replaced, whose requests
+// can't finish anyway.
+func (t *Tunnel) CutProxy() { atomic.StoreInt32(&t.proxyCut, 1) }
+
+// ProxyCut tells whether CutProxy was called.
+func (t *Tunnel) ProxyCut() bool { return atomic.LoadInt32(&t.proxyCut) == 1 }
 
 // SetStopProxy makes Terminate call stop first: the HTTPS proxy in front of the tunnel stops accepting, and closes
 // its connections, before the tunnel's port goes back to the pool (another device's tunnel may get it).
