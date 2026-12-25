@@ -292,7 +292,7 @@ bucket: give each site its own location (see the security note in the docs).
     "client_id": "c1",
     "name": "web-01",
     "connected": true,
-    "client_version": "0.43.0",
+    "client_version": "0.44.0",
     "supported": true,
     "reason": "client_too_old",
     "features": ["copy", "drive"],

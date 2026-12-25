@@ -139,7 +139,7 @@ In a cluster, use the same settings on every node.
 
 ## Cloud storage
 
-[Cloud storage](/docs/remote-access/cloud-storage/) (beta, from version 0.43.0) is on by default. File contents go
+[Cloud storage](/docs/remote-access/cloud-storage/) (beta, from version 0.44.0) is on by default. File contents go
 directly between the devices and Google; the server keeps the settings, sends each device short-lived tokens and shows
 what the devices report. `rportd.conf` calls the section `[cloud_storage]`, because `[storage]` is where the server
 keeps its own data. To turn it off, set this and restart `rportd`:
@@ -163,7 +163,7 @@ The other settings, with their defaults:
 ```
 
 * **Turned off**, the `/storage` and `/clients/{id}/storage` API answers `404`, devices get nothing, and the website
-  hides cloud storage. Locations, copies and drives are kept. Devices of 0.43 stop all their copies and cloud drives
+  hides cloud storage. Locations, copies and drives are kept. Devices of 0.44 stop all their copies and cloud drives
   when they connect to the restarted server, also those that use the device's own Google access. Nothing is deleted:
   the devices keep the copies' indexes and the drives' caches, and start again when it is turned on.
 * **Outbound access.** For storage locations with a service account key, the server signs in at
@@ -174,10 +174,10 @@ The other settings, with their defaults:
   replace a key, and to make tokens.
 * **Postgres.** `rportd migrate` adds the cloud storage tables (migration 2600) and grants the device role the two
   functions through which device processes store what devices report. Until it is granted, device processes keep no
-  status, and devices get their settings only from the API processes. Nodes of 0.42 beside 0.43 need nothing, and
-  0.42 works on the database of 0.43 (devices that connect to 0.42 stop their copies and cloud drives, as when cloud
+  status, and devices get their settings only from the API processes. Nodes of 0.43 beside 0.44 need nothing, and
+  0.43 works on the database of 0.44 (devices that connect to 0.43 stop their copies and cloud drives, as when cloud
   storage is turned off). See [Postgres](/docs/self-hosting/postgres/#upgrades).
 * **A cluster.** Use the same `[cloud_storage]` settings on every node. Only API processes, which have the vault, make
   tokens; device processes pass them on sealed, and can't read them.
 
-Devices need version 0.43.0 or later of the client. Older clients get nothing new and see no difference.
+Devices need version 0.44.0 or later of the client. Older clients get nothing new and see no difference.

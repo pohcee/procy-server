@@ -6,7 +6,7 @@ slug: cloud-storage
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Cloud storage needs version 0.43.0 or later of the Procy client.
+**Beta.** Cloud storage needs version 0.44.0 or later of the Procy client.
 {{< /hint >}}
 
 [Cloud storage](/docs/remote-access/cloud-storage/) copies folders of a device to a Google Cloud Storage bucket, and
@@ -15,7 +15,7 @@ the website may set up. This page is about the device side.
 
 ## The settings
 
-Cloud storage is in clients from 0.43.0. The `[storage]` section of `rport.conf` sets it. These are the defaults:
+Cloud storage is in clients from 0.44.0. The `[storage]` section of `rport.conf` sets it. These are the defaults:
 
 ```toml
 [storage]
@@ -155,7 +155,7 @@ sends them, right after the client connects.
 * **When the client stops**, cloud drives get a second to unmount and are stopped after three. Files that weren't
   uploaded yet stay in the cache and go up when the drive starts again.
 * **A lost connection** changes nothing: copies and drives go on, and report when the device is back.
-* **A Procy server without cloud storage** (older than 0.43.0, or with it turned off): when the device connects to
+* **A Procy server without cloud storage** (older than 0.44.0, or with it turned off): when the device connects to
   one, it stops its copies and cloud drives, and deletes nothing. Copies keep their index; drives upload what waits,
   for up to 10 minutes, then unmount and keep their cache. They start again when a server with cloud storage sends
   them.
@@ -182,11 +182,11 @@ has cloud storage turned off in its configuration", and keeps its copies and dri
 To remove a cloud drive cleanly, delete it on the website first: the device then uploads what waits before it removes
 the drive.
 
-Clients older than 0.43.0 have no cloud storage and need nothing.
+Clients older than 0.44.0 have no cloud storage and need nothing.
 
 ### When the server turns it off
 
-If the server's cloud storage is turned off, or the server is older than 0.43, a device of 0.43 that is connected to it
+If the server's cloud storage is turned off, or the server is older than 0.44, a device of 0.44 that is connected to it
 stops all its copies and cloud drives, also those that use the device's own access. Nothing is deleted: the copies'
 indexes and the drives' caches stay, with files that weren't uploaded yet, and everything starts again when the
 server sends the settings again.

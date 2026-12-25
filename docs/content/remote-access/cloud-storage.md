@@ -6,7 +6,7 @@ slug: cloud-storage
 {{< toc >}}
 
 {{< hint type=note >}}
-**Beta.** Cloud storage is new. It needs version 0.43.0 or later of the Procy client on the device, and of the Procy
+**Beta.** Cloud storage is new. It needs version 0.44.0 or later of the Procy client on the device, and of the Procy
 server if you host it yourself. Keep a backup of important files, and
 [tell us](https://github.com/pohcee/procy-server/issues) if something goes wrong.
 {{< /hint >}}
@@ -415,7 +415,7 @@ When the device is offline, both show its last report, with its time.
 
 | Message or symptom | What to do |
 | --- | --- |
-| "Update the Procy client on NAME to 0.43.0 or newer to use cloud storage." | [Update the client](/docs/devices/client-pairing/#updating-clients). Older clients keep working; they just don't get cloud storage |
+| "Update the Procy client on NAME to 0.44.0 or newer to use cloud storage." | [Update the client](/docs/devices/client-pairing/#updating-clients). Older clients keep working; they just don't get cloud storage |
 | Refused: "Not allowed by this device's configuration" | not in `allowed_paths` or `allowed_buckets`, a protected folder, or receiving files is off. See [the device side](/docs/devices/cloud-storage/#what-the-device-refuses) |
 | Saving says another copy or cloud drive uses the same folder | another copy or drive of the location uses the same folder, or one inside or around it, and one of them writes. See [one folder, one writer](#one-folder-one-writer) |
 | A shared drive copy stopped: wrong password | it waits until the saved password changes, the copy is edited, or **Run now** |
@@ -510,6 +510,6 @@ procy storage continue COPY      # let a held copy go on
 Cloud storage is on by default. The server needs outbound HTTPS to Google for locations with a key. See
 [cloud storage](/docs/self-hosting/fine-tuning-the-server/#cloud-storage) in the server settings.
 
-If you turn cloud storage off on the server, or go back to a server older than 0.43, the devices of 0.43 that connect
+If you turn cloud storage off on the server, or go back to a server older than 0.44, the devices of 0.44 that connect
 to it stop all their copies and cloud drives, also those that use the device's own access. Nothing is deleted: the
 copies' indexes and the drives' caches stay on the devices, for when it is on again.

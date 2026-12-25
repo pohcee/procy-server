@@ -21,7 +21,7 @@ drive**, a drive letter or folder whose contents are a bucket, with a local cach
 into the cloud without being changed. File contents go directly between your device and your Google Cloud Storage
 bucket; Procy servers never receive them. Set them up under **Settings → Cloud storage** and on the device's **Cloud
 storage** tab. The Tunnels page now shows mapped drives, cloud drives and copies on the map, and in a **Drives** list.
-It needs the device's Procy client 0.43.0 (and server 0.43.0 if you host it yourself); `procy` 1.15.0 adds `procy
+It needs the device's Procy client 0.44.0 (and server 0.44.0 if you host it yourself); `procy` 1.15.0 adds `procy
 storage`. Older clients keep working and don't get it. See [cloud storage](/docs/remote-access/cloud-storage/) and [the
 device side](/docs/devices/cloud-storage/).
 

@@ -275,7 +275,7 @@ made by the Procy server (its [connections] accept_from_server setting).", and o
 ### procy storage
 
 {{< hint type=note >}}
-This is a beta, since procy-cli 1.15.0. It needs a server with cloud storage (0.43.0 or later).
+This is a beta, since procy-cli 1.15.0. It needs a server with cloud storage (0.44.0 or later).
 {{< /hint >}}
 
 See and run the [cloud storage](/docs/remote-access/cloud-storage/) of your organization: copies of devices' folders to
