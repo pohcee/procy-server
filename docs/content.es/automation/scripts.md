@@ -87,7 +87,8 @@ host que ejecuta el servidor de Procy nunca se reinicia automáticamente. El res
 `/var/lib/procy-os-updates/last.json` en el dispositivo.
 En Windows, la búsqueda y la descarga de actualizaciones también se reintentan hasta 3 veces tras un error de red o del servidor.
 La instalación nunca se repite tras un error así, en ningún sistema.
-Cuando termina la ejecución, el servidor pide al dispositivo que vuelva a informar del estado de sus actualizaciones del SO, de modo que la lista de dispositivos
+Cuando termina la ejecución, el servidor pide al dispositivo que vuelva a informar del estado de sus actualizaciones del
+SO, de modo que la lista de dispositivos
 muestra el resultado sin esperar a la siguiente comprobación del cliente.
 
 **Client update** y **Switch server** descargan primero el script de actualización del cliente. Si la conexión falla o el servidor
@@ -162,10 +163,10 @@ curl -s -u "$CREDS" -X POST "$PROCY/library/entries/$ENTRY_ID/run" \
 
 | Método y ruta | Qué hace |
 | --- | --- |
-| `GET /library/entries` | Enumera los elementos. Filtros `filter[name]`, `filter[tags]`, `filter[os]`, `filter[builtin]`, `filter[deleted]=true`; `sort`; paginación. |
+| `GET /library/entries` | Lista. Filtros `filter[name]`, `filter[tags]`, `filter[os]`, `filter[builtin]`, `filter[deleted]=true`; `sort`; páginas. |
 | `POST /library/entries` | Crea un elemento (versión 1). |
 | `GET /library/entries/{id}` | Un elemento con sus implementaciones. |
-| `PUT /library/entries/{id}` | Guarda una versión nueva: el elemento completo más `base_version`; `409 Conflict` si esa no es la versión activa. `message` opcional. |
+| `PUT /library/entries/{id}` | Nueva versión: el elemento entero más `base_version`; `409 Conflict` si no es la activa. `message` opcional. |
 | `DELETE /library/entries/{id}` | Elimina. `409` con las programaciones que lo usan, si las hay. |
 | `POST /library/entries/{id}/undelete` | Recupera. |
 | `GET /library/entries/{id}/used-by` | Las programaciones que ejecutan el elemento. |

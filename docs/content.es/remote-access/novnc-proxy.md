@@ -6,19 +6,28 @@ source_hash: 77cbd222d0900703ae9997527c7fa1533ebeb43ad1e0392960505dba391b3eb5
 ---
 {{< toc >}}
 
-**Solo autoalojado.** Un servidor de Procy autoalojado puede mostrar un escritorio VNC en tu navegador con [noVNC](https://novnc.com/), de modo que no necesitas un visor VNC y la sesión viaja por HTTPS en lugar de por el protocolo VNC sin cifrar. En Procy alojado, y en servidores que no lo tengan configurado, abre un túnel VNC y usa un visor VNC (consulta [gestionar túneles](/docs/remote-access/managing-tunnels/#connect)).
+**Solo autoalojado.** Un servidor de Procy autoalojado puede mostrar un escritorio VNC en tu navegador con
+[noVNC](https://novnc.com/), de modo que no necesitas un visor VNC y la sesión viaja por HTTPS en lugar de por el
+protocolo VNC sin cifrar. En Procy alojado, y en servidores que no lo tengan configurado, abre un túnel VNC y usa un
+visor VNC (consulta [gestionar túneles](/docs/remote-access/managing-tunnels/#connect)).
 
 {{< hint type=note >}}
-Esto abre un puerto en el servidor, por lo que sigue la configuración de [puertos públicos](/docs/hosted/organizations/#public-ports) de tu organización: con los puertos públicos desactivados, no está disponible. Usa en su lugar el [escritorio remoto en el navegador](/docs/remote-access/remote-desktop/) o un visor VNC con `procy forward`.
+Esto abre un puerto en el servidor, por lo que sigue la configuración de [puertos
+públicos](/docs/hosted/organizations/#public-ports) de tu organización: con los puertos públicos desactivados, no está
+disponible. Usa en su lugar el [escritorio remoto en el navegador](/docs/remote-access/remote-desktop/) o un visor VNC
+con `procy forward`.
 {{< /hint >}}
 
 ## Cómo funciona {#how-it-works}
 
-El servidor abre un túnel al puerto VNC del dispositivo y lo deja disponible solo en localhost. Delante de él, el proxy HTTPS del servidor sirve la aplicación noVNC en el puerto del túnel en el servidor y retransmite el tráfico VNC por un WebSocket. Al abrir esa dirección en un navegador se inicia la sesión.
+El servidor abre un túnel al puerto VNC del dispositivo y lo deja disponible solo en localhost. Delante de él, el proxy
+HTTPS del servidor sirve la aplicación noVNC en el puerto del túnel en el servidor y retransmite el tráfico VNC por un
+WebSocket. Al abrir esa dirección en un navegador se inicia la sesión.
 
 ## Requisitos previos {#prerequisites}
 
-* El [proxy HTTPS de túneles](/docs/remote-access/managing-tunnels/#reverse-proxy-for-web-pages): `tunnel_proxy_cert_file` y `tunnel_proxy_key_file` en `[server]`.
+* El [proxy HTTPS de túneles](/docs/remote-access/managing-tunnels/#reverse-proxy-for-web-pages):
+  `tunnel_proxy_cert_file` y `tunnel_proxy_key_file` en `[server]`.
 * La aplicación noVNC en el sistema de archivos del servidor. Procy está probado con noVNC 1.3.0.
 
 ## Instalar noVNC {#install-novnc}
@@ -59,4 +68,5 @@ curl -s -u "$CREDS" -X PUT -G "https://procy.example.com/api/v1/clients/$CLIENT_
   -d acl=203.0.113.7 | jq
 ```
 
-Abre `https://procy.example.com:<lport>/` (o la `tunnel_url` de la respuesta, con [subdominios](/docs/remote-access/tunnels-on-subdomains/)) e introduce la contraseña VNC del dispositivo.
+Abre `https://procy.example.com:<lport>/` (o la `tunnel_url` de la respuesta, con
+[subdominios](/docs/remote-access/tunnels-on-subdomains/)) e introduce la contraseña VNC del dispositivo.

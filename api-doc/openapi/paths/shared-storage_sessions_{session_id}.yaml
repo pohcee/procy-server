@@ -1,0 +1,82 @@
+put:
+  tags:
+    - Shared Storage
+  summary: Report what a session moved
+  description: |-
+    procy's report of the totals since the session opened, never deltas: the same report twice counts once. Bytes
+    written by a read-only session aren't counted; one report adds at most 100 GiB to Procy storage's estimate (the
+    hourly count corrects it). The session's own user only.
+  operationId: SharedStorageSessionPut
+  parameters:
+    - name: session_id
+      in: path
+      description: Session ID
+      required: true
+      schema:
+        type: string
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            bytes_written:
+              type: integer
+              format: int64
+              minimum: 0
+            bytes_read:
+              type: integer
+              format: int64
+              minimum: 0
+    required: true
+  responses:
+    '204':
+      description: Taken
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such session of the user, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '410':
+      description: '`session_ended`: the session ended, or an administrator disconnected it (procy unmounts)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Shared Storage
+  summary: End a session
+  description: |-
+    Its user ends their own; administrators end anyone's (a disconnect: procy unmounts at its next token). Ending a
+    session that already ended is fine. Written to the audit log (`storage.shared.session`, end or disconnect).
+  operationId: SharedStorageSessionDelete
+  parameters:
+    - name: session_id
+      in: path
+      description: Session ID
+      required: true
+      schema:
+        type: string
+  responses:
+    '204':
+      description: Ended
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No such session (or another user's, for a user who isn't an administrator), or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

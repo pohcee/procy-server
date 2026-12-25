@@ -2,7 +2,7 @@
 title: "Nouveautés"
 weight: 5
 slug: whats-new
-source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
+source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
 ---
 {{< toc >}}
 
@@ -11,18 +11,41 @@ de fonctionner avec chacun des changements listés ici : lorsqu’une fonctionn
 
 ## Décembre 2026 {#december-2026}
 
-### Copier des dossiers vers Google Cloud Storage, et utiliser un bucket comme lecteur (bêta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+### Un stockage partagé pour toute l’organisation (bêta) {#shared-storage-for-the-whole-organization-beta}
 
-Les appareils peuvent désormais copier un dossier, ou un lecteur partagé de leur réseau, vers un bucket de votre propre Google Cloud Storage : dans un
-sens, ou dans les deux sens avec les suppressions, selon une planification, et dans une plage horaire quotidienne si vous le souhaitez. Une première copie volumineuse ne pose pas de problème :
+Un seul lieu de stockage pour tous les sites et toutes les personnes d’une organisation. Les appareils y copient des dossiers, chacun
+dans son propre dossier, et chacun l’ouvre comme lecteur sur son propre ordinateur Windows ou Linux avec `procy mount shared`, au lieu
+de connecter un lecteur sur chaque appareil. Les administrateurs donnent aux groupes d’utilisateurs un accès en lecture seule ou en
+lecture et écriture à des dossiers, voient qui l’a ouvert et peuvent les déconnecter, et restaurent les fichiers supprimés ou écrasés.
+Il se trouve dans votre propre bucket Google Cloud Storage, ou dans le **Stockage Procy**, un dossier dans un bucket que Procy gère,
+avec une limite de taille, pour les organisations sans compte Google Cloud ; les opérateurs de Procy l’activent, et les
+administrateurs peuvent le demander. Comme pour le stockage cloud, les fichiers passent directement entre les appareils ou les
+ordinateurs des personnes et Google, jamais par Procy. Il nécessite le serveur 0.45.0 si vous l’hébergez vous-même, et `procy` 1.16.0.
+Voir [stockage partagé](/docs/remote-access/shared-storage/).
+
+### Des fonctionnalités que les opérateurs activent {#features-that-the-operators-turn-on}
+
+Les fonctionnalités qui coûtent aux opérateurs pour chaque organisation, le stockage Procy et les enregistrements de bureaux à
+distance, sont désormais activées par eux pour chaque organisation. Les organisations qui enregistrent déjà des bureaux à distance
+continuent de le faire. Là où une telle fonctionnalité est désactivée, les administrateurs voient **Activé par les opérateurs de
+Procy** et peuvent la demander. Les opérateurs répondent dans la console ou avec `procy operator`. Les serveurs auto-hébergés sans
+opérateurs ont toutes les fonctionnalités activées. Voir
+[fonctionnalités activées par les opérateurs](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
+
+### Copies vers Google Cloud Storage, et un bucket comme lecteur (bêta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
+
+Les appareils peuvent désormais copier un dossier, ou un lecteur partagé de leur réseau, vers un bucket de votre propre Google Cloud Storage : dans un
+sens, ou dans les deux sens avec les suppressions, selon une planification, et dans une plage horaire quotidienne si
+vous le souhaitez. Une première copie volumineuse ne pose pas de problème :
 les fichiers inchangés ne sont jamais renvoyés, les envois interrompus reprennent là où ils se sont arrêtés, et une exécution qui supprimerait beaucoup de
 fichiers, ou tout parce qu’un dossier est soudain vide, s’arrête et demande d’abord. Les copies ne suppriment jamais que des fichiers qu’elles ont
 elles-mêmes copiés, et deux copies ou lecteurs qui écrivent ne peuvent pas partager un dossier d’un bucket. Un appareil peut aussi avoir un **lecteur
 cloud**, une lettre de lecteur ou un dossier dont le contenu est un bucket, avec un cache local comme gcsfuse, si bien que ses programmes enregistrent
-dans le cloud sans être modifiés. Le contenu des fichiers passe directement entre votre appareil et votre bucket Google Cloud Storage ; les serveurs Procy ne le
-reçoivent jamais. Configurez-les sous **Paramètres → Stockage cloud** et dans l’onglet **Stockage cloud** de l’appareil. La page Tunnels montre désormais les lecteurs connectés,
+dans le cloud sans être modifiés. Le contenu des fichiers passe directement entre votre appareil et votre bucket Google Cloud Storage ; les serveurs Procy ne le
+reçoivent jamais. Configurez-les sous **Paramètres → Stockage cloud** et dans l’onglet **Stockage cloud** de l’appareil.
+La page Tunnels montre désormais les lecteurs connectés,
 les lecteurs cloud et les copies sur la carte, ainsi que dans une liste **Lecteurs**.
-Il faut le client Procy 0.44.0 sur l’appareil (et le serveur 0.44.0 si vous l’hébergez vous-même) ; `procy` 1.15.0 ajoute `procy
+Il faut le client Procy 0.44.0 sur l’appareil (et le serveur 0.44.0 si vous l’hébergez vous-même) ; `procy` 1.15.0 ajoute `procy
 storage`. Les anciens clients continuent de fonctionner et ne l’obtiennent pas. Voir [le stockage cloud](/docs/remote-access/cloud-storage/) et [le
 côté appareil](/docs/devices/cloud-storage/).
 
@@ -32,7 +55,8 @@ côté appareil](/docs/devices/cloud-storage/).
 mise à jour, l’appareil se reconnecte ou votre ordinateur change de réseau. Le shell reste le même et une copie reprend là où
 elle en était. L’appareil garde la connexion ouverte pendant 90 secondes, durée que ses paramètres peuvent modifier ou désactiver. À chaque fois,
 votre accès est vérifié de nouveau comme pour une nouvelle connexion. Il faut `procy` 1.13.0 et le client Procy 0.42.0 sur l’appareil, ou
-des versions plus récentes ; avec des versions plus anciennes, les connexions fonctionnent comme avant. Les lecteurs, les terminaux et les bureaux sur le site web, ainsi que les tunnels entre
+des versions plus récentes ; avec des versions plus anciennes, les connexions fonctionnent comme avant. Les lecteurs,
+les terminaux et les bureaux sur le site web, ainsi que les tunnels entre
 appareils, ne reprennent pas encore. Voir [les connexions qui reprennent après une
 coupure](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
 
@@ -71,7 +95,7 @@ La carte **Groupes d’appareils** indique pourquoi l’appareil fait partie de 
 groupes dont les appareils sont choisis un par un, ou de l’en retirer. Les personnes qui ne sont pas administrateurs voient comment elles y accèdent. Voir
 [Qui peut accéder à un appareil](/docs/devices/who-can-reach-a-device/).
 
-### Groupes d’appareils et groupes d’utilisateurs, modifiables là où vous les cherchez {#device-groups-and-user-groups-edited-where-youd-look-for-them}
+### Groupes d’appareils et d’utilisateurs, modifiables là où vous les cherchez {#device-groups-and-user-groups-edited-where-youd-look-for-them}
 
 Les groupes de clients s’appellent désormais **Groupes d’appareils** sur le site web (l’API garde « client groups »). L’éditeur d’un groupe
 choisit les appareils un par un, par tag ou par règles, y compris la nouvelle règle sur les libellés, et affiche un aperçu des appareils correspondants
@@ -87,7 +111,8 @@ Vos appareils n’ont besoin d’aucune mise à jour. Voir [Tags et libellés](/
 
 ### procy ssh se connecte avec vos clés SSH conservées dans Procy {#procy-ssh-signs-in-with-your-ssh-keys-in-procy}
 
-`procy ssh`, `procy scp` et `procy rsync` peuvent se connecter avec une clé SSH que vous conservez dans Procy, de sorte qu’un ordinateur n’a besoin d’aucune copie de
+`procy ssh`, `procy scp` et `procy rsync` peuvent se connecter avec une clé SSH que vous conservez dans Procy, de sorte
+qu’un ordinateur n’a besoin d’aucune copie de
 la clé privée. Activez **Utiliser avec procy ssh** pour la clé : c’est activé pour les clés générées et désactivé pour les clés importées. La
 clé reste sur le serveur, qui ne signe qu’une connexion à un appareil auquel vous pouvez vous connecter à ce moment-là, et enregistre chaque
 signature dans le journal d’audit. Il faut `procy` 1.12.0 ou plus récent, connecté avec `procy login` ; les jetons d’API ne peuvent pas utiliser vos
@@ -106,7 +131,8 @@ vos appareils n’ont besoin d’aucune mise à jour. Les connexions avec `procy
 
 Une approbation peut désormais porter sur un bureau à distance enregistré sur le site web, ou à la fois sur un terminal enregistré et un
 bureau enregistré. Le bureau est toujours enregistré, même là où l’organisation n’enregistre pas les bureaux, et se termine lorsque
-l’enregistrement s’arrête ou que l’approbation prend fin. Son presse-papiers est désactivé dans les deux sens, puisqu’il n’est pas enregistré. Rien d’autre ne s’ouvre avec
+l’enregistrement s’arrête ou que l’approbation prend fin. Son presse-papiers est désactivé dans les deux sens, puisqu’il
+n’est pas enregistré. Rien d’autre ne s’ouvre avec
 lui : ni tunnel, ni VNC, ni `procy rdp`. Un groupe d’appareils peut autoriser
 les terminaux enregistrés, les bureaux enregistrés ou les deux. Voir [Bureau à distance enregistré
 uniquement](/docs/remote-access/access-requests/#recorded-remote-desktop-only).
@@ -119,7 +145,8 @@ est informé aussi, et un opérateur renommé l’est à ses deux adresses. Cela
 opérateur. Voir [les opérateurs sont informés des nouveaux
 opérateurs](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
 
-Le champ **Out** de la vue d’ensemble des opérateurs et le trafic de chaque serveur comptent désormais une seule fois, et non deux, les terminaux, bureaux et lecteurs du
+Le champ **Out** de la vue d’ensemble des opérateurs et le trafic de chaque serveur comptent désormais une seule fois,
+et non deux, les terminaux, bureaux et lecteurs du
 site web. Les chiffres d’avant la mise à niveau restent tels quels.
 
 ### Les opérateurs voient ce que coûte chaque organisation {#operators-see-what-each-organization-costs}
@@ -139,7 +166,8 @@ d’autres opérateurs sur le site web. Voir [Se connecter avec Google ou Micros
 
 Un agent IA, comme Claude ou un assistant dans votre éditeur, peut faire quelques actions choisies sur vos appareils, et rien d’autre.
 Un administrateur lui publie des scripts et des requêtes web, sur des appareils choisis un par un. Les appels risqués attendent l’approbation
-d’une personne, chaque appel figure dans le journal d’audit, et un seul interrupteur arrête tous les agents. C’est désactivé tant qu’un administrateur ne l’active pas.
+d’une personne, chaque appel figure dans le journal d’audit, et un seul interrupteur arrête tous les agents. C’est
+désactivé tant qu’un administrateur ne l’active pas.
 Voir [Agents IA](/docs/automation/agent-access/).
 
 ### Les tunnels entre appareils peuvent basculer {#tunnels-between-devices-can-fail-over}

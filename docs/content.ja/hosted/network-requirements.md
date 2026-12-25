@@ -2,7 +2,7 @@
 title: "ネットワーク要件：ファイアウォールとプロキシで許可する通信"
 weight: 60
 slug: network-requirements
-source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
+source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
 ---
 {{< toc >}}
 
@@ -25,7 +25,8 @@ source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 
 **ポート80と443：** クライアントは通常 `connect.procy.sh:80` に接続します。外向きにHTTPSしか許可されていない環境では、クライアントの接続先サーバーを `https://connect.procy.sh`（ポート443）に設定してください。どちらの場合もクライアントはサーバー自身の鍵のフィンガープリントを確認するので、実際にはポート80の安全性が劣ることはありません。
 
-**WebプロキシとTLSインスペクション：** 接続はWebSocketです。プロキシはWebSocketへのHTTP `Upgrade` を許可し、長時間の接続を切断しないようにする必要があります。切断されてもクライアントは自動的に再接続しますが、切断のたびに実行中のセッションは失われます。プロキシでTLSインスペクションを行っている場合は、`connect.procy.sh` を対象外にするか、ポート80を使用してください。
+**WebプロキシとTLSインスペクション：** 接続はWebSocketです。プロキシはWebSocketへのHTTP `Upgrade`
+を許可し、長時間の接続を切断しないようにする必要があります。切断されてもクライアントは自動的に再接続しますが、切断のたびに実行中のセッションは失われます。プロキシでTLSインスペクションを行っている場合は、`connect.procy.sh` を対象外にするか、ポート80を使用してください。
 
 ### クラウドストレージ {#cloud-storage}
 
@@ -50,6 +51,7 @@ source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
 | `accounts.google.com` | TCP 443 | Googleでサインインする場合のみ。 |
 | `login.microsoftonline.com` | TCP 443 | Microsoftでサインインする場合のみ。 |
 | `usc1-1.connect.procy.sh`、`use1-1.connect.procy.sh` | TCP 20000–30000 | ポートトンネルの場合のみ（後述）。 |
+| `storage.googleapis.com` | TCP 443 | [共有ストレージ](/docs/remote-access/shared-storage/)をドライブとして使う場合（`procy mount shared`）のみ。ファイルはコンピューターとGoogleの間で直接やり取りされます。 |
 
 Webインターフェースと [`procy` コマンド](/docs/remote-access/connecting-with-procy/)（`procy forward`、`procy connect`、`procy ssh`、`scp`、`rsync`、`sshfs`、`rdp`）に必要なのは外向きのポート443だけです。WebSocketを許可するHTTPSプロキシ経由でも動作します。[プロキシ](/docs/remote-access/connecting-with-procy/#proxies)をご覧ください。
 
@@ -73,7 +75,8 @@ Webインターフェースと [`procy` コマンド](/docs/remote-access/connec
 
 ## Procyからのメール {#email-from-procy}
 
-登録、招待、通知のメールは、Google Workspaceを通じて `procy@procy.sh` から送信されます（`procy.sh` にはSPF、DKIM、DMARCを設定済みです）。メールフィルターで保留される場合は、この送信元を許可してください。お問い合わせは [support@procy.sh](mailto:support@procy.sh) へ、セキュリティに関する報告は [security@procy.sh](mailto:security@procy.sh) へお送りください。
+登録、招待、通知のメールは、Google Workspaceを通じて `procy@procy.sh` から送信されます（`procy.sh` にはSPF、DKIM、DMARCを設定済みです）。メールフィルターで保留される場合は、この送信元を許可してください。お問い合わせは
+[support@procy.sh](mailto:support@procy.sh) へ、セキュリティに関する報告は [security@procy.sh](mailto:security@procy.sh) へお送りください。
 
 ## デバイスから確認する {#checking-from-a-device}
 

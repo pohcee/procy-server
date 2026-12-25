@@ -1,0 +1,76 @@
+post:
+  tags:
+    - Shared Storage
+  summary: Get a token for a session
+  description: |-
+    A Google access token limited to the folders the user's rules give (relative to `root` in `bucket`). It expires
+    in at most 15 minutes: procy asks again before then. Asking is also the session's heartbeat: a session not heard
+    of for 30 minutes is no longer listed. Answered with `Cache-Control: no-store`. The session's own user.
+  operationId: SharedStorageToken
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - session_id
+          properties:
+            session_id:
+              type: string
+            read_only:
+              type: boolean
+              default: false
+              description: A token that may only read
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SharedStorageToken.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: '`no_access`: no rule gives the user access any more. `feature_off` (`feature` `procy_storage`): Procy storage was turned off for the organization.'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: No such session of the user, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`shared_storage_off`: shared storage is off or has no place'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '410':
+      description: '`session_ended`: the session ended, or an administrator disconnected it (procy unmounts)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '422':
+      description: '`too_many_rules`: the user''s groups changed since the rules were saved and now give more than 10 folders'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageTooManyRules.yaml
+    '500':
+      description: Shared storage's place can't be used now, or Google refused the token
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

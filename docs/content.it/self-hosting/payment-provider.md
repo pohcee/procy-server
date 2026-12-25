@@ -2,7 +2,7 @@
 title: "Utilizzo, piani e pagamenti (anteprima)"
 weight: 100
 slug: payment-provider
-source_hash: 770d8042b729bc3cc1978367258231c0abe2390eda9418b7c55d163365d61f42
+source_hash: 12dcccded15187600560aabf44481f37340b92e4dd4011473e200cc4d09e41ce
 ---
 {{< toc >}}
 
@@ -42,6 +42,8 @@ Ogni processo conta per organizzazione e per ora UTC:
 | `recording_terminal_seconds`, `recording_desktop_seconds` | tempo registrato |
 | `agent_calls` | chiamate di strumenti degli agenti AI eseguite |
 | `recording_terminal_bytes`, `recording_desktop_bytes` | registrazioni archiviate, rilevate dalla manutenzione oraria: il valore più alto del giorno |
+| `shared_storage_bytes` | byte conservati nello [spazio Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage), misurati ogni ora: il valore più alto del giorno |
+| `shared_storage_download_bytes`, `shared_storage_requests` | byte scaricati dallo spazio Procy e richieste a esso, dai log di utilizzo del bucket |
 
 Ogni processo scrive i propri conteggi ogni `flush_interval`, con una chiave univoca, così i tentativi ripetuti non contano mai due volte. I processi dei dispositivi li inviano tramite la propria coda di uscita.
 
@@ -65,7 +67,7 @@ La pagina dell’utilizzo per gli operatori stima quanto ti costa ogni organizza
   enabled = true
   egress_cost_per_gib = 0.12              # USD per GiB inviato all’esterno dai server
   database_cost_per_gib_month = 0.17      # USD per GiB-mese nel database: registrazioni dei terminali
-  object_cost_per_gib_month = 0.02        # USD per GiB-mese fuori dal database: registrazioni dei desktop
+  object_cost_per_gib_month = 0.02        # USD per GiB-mese fuori dal database: registrazioni dei desktop, spazio Procy
   [metering.fixed_monthly_costs]          # USD al mese non causati da nessuna organizzazione da sola, mostrati a parte
     servers = 26.00
     database = 30.00
@@ -78,7 +80,8 @@ Cosa conta ogni parte:
 
 * **Traffico in uscita** è tutto ciò che i server inviano all’esterno, una volta sola: byte dei tunnel in entrambe le direzioni, caricamenti letti dai dispositivi e byte dell’API (il sito web, l’API, `procy connect`), senza `stream_bytes_to_user`: i byte di terminali, desktop e unità sul sito web, di `procy connect` e degli strumenti HTTP degli agenti arrivano dal dispositivo e il server li inoltra come byte dell’API, quindi sommarli entrambi li conterebbe due volte. Il traffico tra i nodi e le fasce gratuite non vengono considerati.
 * **Database** sono le registrazioni dei terminali archiviate, in GiB-mese.
-* **Object storage** sono le registrazioni dei desktop archiviate, in GiB-mese.
+* **Object storage** sono le registrazioni dei desktop e i file nello spazio Procy archiviati, in GiB-mese. I download e
+  le richieste dello spazio Procy vengono misurati, ma qui non hanno una tariffa.
 
 I costi fissi vengono elencati a parte e non vengono mai ripartiti tra le organizzazioni. La pagina esporta le cifre in CSV.
 

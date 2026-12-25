@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem"
 weight: 8
 slug: cloud-storage
-source_hash: 67779c8d31bae271d96fca3ee75c7570ba019f644fa6531472f136755d77fcff
+source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
 ---
 {{< toc >}}
 
@@ -22,6 +22,10 @@ O armazenamento em nuvem conecta um dispositivo a um bucket do seu próprio Goog
   salvamento rápido.
 
 As duas coisas são configuradas no site, na aba **Armazenamento em nuvem** do dispositivo. O dispositivo faz o trabalho.
+
+Para um só lugar de armazenamento que todos os locais físicos e pessoas da organização compartilham, e que as pessoas
+também abrem como unidade no próprio computador, veja [armazenamento compartilhado](/docs/remote-access/shared-storage/).
+Cópias e unidades na nuvem também podem ir para ele.
 
 ## Para onde vão os seus arquivos {#where-your-files-go}
 
@@ -171,7 +175,7 @@ Abra o dispositivo, a aba **Armazenamento em nuvem** dele, e clique em **Adicion
 | Configuração | Opções | Padrão |
 | --- | --- | --- |
 | **De** | uma pasta no dispositivo (`D:\Exports`, `/srv/exports`, `\\nas01\exports`), ou uma unidade compartilhada salva e uma pasta dentro dela | — |
-| **Para** | um local de armazenamento e uma pasta dentro dele | `<nome do dispositivo>/<última parte da pasta>/`, ou uma livre ([abaixo](#one-folder-one-writer)) |
+| **Para** | um local de armazenamento, ou o [armazenamento compartilhado](/docs/remote-access/shared-storage/#copies-and-cloud-drives-on-devices), e uma pasta dentro dele | `<nome do dispositivo>/<última parte da pasta>/` (no armazenamento compartilhado `devices/<nome do dispositivo>/<última parte da pasta>/`), ou uma livre ([abaixo](#one-folder-one-writer)) |
 | **Direção** | **Enviar** (dispositivo → bucket), **Baixar** (bucket → dispositivo), **Nos dois sentidos** | Enviar |
 | **Exclusões** (um sentido) | **Manter**: um arquivo excluído na origem continua no outro lado. **Espelhar**: ele é excluído lá também, se esta cópia o copiou | Manter |
 | **Quando os dois lados alteraram um arquivo** (nos dois sentidos) | **Manter os dois**, **O mais recente vence**, **O dispositivo vence**, **O bucket vence** | Manter os dois |
@@ -263,6 +267,7 @@ Uma execução para antes de alterar qualquer coisa, e a cópia mostra **Retido*
 | A pasta do bucket está vazia | ela está vazia, e a execução excluiria arquivos no dispositivo |
 | Um índice novo | o índice da cópia é novo ou foi refeito (veja [cópias grandes](#large-copies)), e a execução excluiria arquivos |
 | Exclusões demais | a execução excluiria mais do que a porcentagem definida dos arquivos da cópia |
+| O armazenamento do Procy está cheio | a cópia envia para o [armazenamento compartilhado no armazenamento do Procy](/docs/remote-access/shared-storage/#the-size-limit-procy-storage), que passou do limite de tamanho. Ela recomeça sozinha assim que houver espaço; não há **Continuar** |
 
 Uma pasta de origem ou do bucket vazia retém uma execução que excluiria arquivos, independentemente do que o índice
 registre. A primeira execução depois de um índice novo ou refeito nunca exclui nada sem **Continuar**. Uma execução que
@@ -344,7 +349,7 @@ Abra o dispositivo, a aba **Armazenamento em nuvem** dele, e clique em **Adicion
 
 | Configuração | Opções | Padrão |
 | --- | --- | --- |
-| **Local de armazenamento** | um local de armazenamento e uma pasta dentro dele | — |
+| **Local de armazenamento** | um local de armazenamento, ou o armazenamento compartilhado, e uma pasta dentro dele | — |
 | **Como letra de unidade** ou **Em uma pasta vazia** | Windows: uma letra de unidade (`Z:`) ou uma pasta vazia; Linux: uma pasta vazia (`/mnt/archive`) | Windows: uma letra livre (abaixo) |
 | **Somente leitura** | sim ou não | não |
 | **Cache local**, **No máximo** | quanto do disco do dispositivo o cache pode usar, em GiB (1.024 MiB) | 10 GiB |
@@ -405,7 +410,8 @@ A página **Túneis** também mostra unidades e armazenamento em nuvem:
   são copiados ou enviados, e fica vermelha e tracejada quando algo precisa de atenção. Clique em um dispositivo para
   ver as unidades e cópias dele, com botões para **Mapear unidade** e para abrir **Armazenamento em nuvem**.
 * Na **lista**, escolha **Unidades** para listar as unidades mapeadas (quem as mapeou, de qual computador), as unidades
-  na nuvem e as cópias, por dispositivo. Cada item leva à aba dele.
+  na nuvem e as cópias, por dispositivo. Cada item leva à aba dele. O [armazenamento compartilhado](/docs/remote-access/shared-storage/#open-drives)
+  que as pessoas têm aberto nos computadores delas também aparece na lista.
 
 ## Estados e solução de problemas {#states-and-troubleshooting}
 
@@ -511,6 +517,9 @@ A API tem tudo o que o site tem. Veja a [referência da API](/docs/api/) (*Cloud
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | cópias |
 | `POST …/copies/{copy_id}/run`, `/pause`, `/resume`, `/continue` | Executar agora, Pausar, Retomar, Continuar |
 | `GET`, `POST /clients/{id}/storage/drives`; `GET`, `PUT`, `DELETE …/drives/{drive_id}` | unidades na nuvem |
+
+Uma cópia ou unidade na nuvem no [armazenamento compartilhado](/docs/remote-access/shared-storage/#through-the-api) tem o
+id de local `shared`. `GET /storage/locations` não o lista.
 
 ```shell
 curl -s -u 'you@example.com:<api-token>' -X POST \

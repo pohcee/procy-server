@@ -41,6 +41,13 @@ schedules, monitoring and the web interface itself don't count toward it.
 directly between your devices and your own Google Cloud Storage bucket, never through Procy. Google bills you for the
 bucket, its requests and its outgoing traffic.
 
+### Procy storage
+
+[Shared storage](/docs/remote-access/shared-storage/) in **Procy storage** is kept in a bucket that Procy runs, so it
+is metered per organization: the most stored on each day, the bytes downloaded from it, and the requests to it. These
+figures will be billed; how and at what price isn't decided yet, and nothing is charged for them now. Shared storage in
+your own bucket isn't metered: Google bills you for it. Neither counts toward transfer.
+
 ## The free trial
 
 Every new organization starts with a free trial. You don't need a payment method to start. The billing page shows how
@@ -109,5 +116,7 @@ every few minutes.
 - **Top devices by transfer**: the devices that moved the most this month. Use it to find what used up the
   allowance.
 - **Also metered**: device-days, connected device-hours and monitoring measurements. These aren't billed.
+- **Procy storage**, if your organization uses it: **Procy storage, most stored**, **Procy storage, downloaded** and
+  **Procy storage, requests**. Your own buckets aren't counted here.
 
 Transfer is counted in payload bytes. The overhead of encryption and protocols isn't counted.

@@ -1,0 +1,55 @@
+get:
+  tags:
+    - Operator
+  summary: List the organizations' feature requests. Platform operators only
+  description: Every organization's requests, oldest first.
+  operationId: OperatorFeatureRequestsList
+  parameters:
+    - name: status
+      in: query
+      description: '`open` (the default), `all`, or one status: `declined`, `approved`, `withdrawn`'
+      schema:
+        type: string
+        default: open
+        enum:
+          - open
+          - all
+          - declined
+          - approved
+          - withdrawn
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/OperatorFeatureRequest.yaml
+    '400':
+      description: '`invalid`: unknown status'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: No operator API on this server (standalone), or the request is not from the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

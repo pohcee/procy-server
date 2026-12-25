@@ -13,6 +13,9 @@ slug: cloud-storage
 makes cloud drives on it. It is set up on the website, but the device does the work, and its `rport.conf` decides what
 the website may set up. This page is about the device side.
 
+Copies and cloud drives into the organization's [shared storage](/docs/remote-access/shared-storage/) work the same way
+on the device: shared storage is one more storage location for it, with the id `shared`.
+
 ## The settings
 
 Cloud storage is in clients from 0.44.0. The `[storage]` section of `rport.conf` sets it. These are the defaults:
@@ -49,6 +52,10 @@ With remote commands off, cloud storage is off too unless `enabled = true` is se
 
 With [the device's own access](/docs/remote-access/cloud-storage/#3-give-access), the organization's administrators can
 use any bucket that the device's Google account reaches. Name the buckets in `allowed_buckets`.
+
+With `allowed_buckets` set, a copy or cloud drive into [shared storage](/docs/remote-access/shared-storage/) is refused
+unless shared storage's bucket is in the list too. The refusal names the bucket. Devices reach only the folders of their
+own copies and drives in shared storage (or the folder that holds them, with more than 10), with tokens from the server, never with their own Google access.
 
 A mistake in the section, such as a relative path, turns cloud storage off. The client starts and works as usual
 otherwise, and its log says what is wrong.
@@ -107,6 +114,10 @@ install folder.
 **Copies** work on every system the client runs on. The device needs HTTPS to `storage.googleapis.com`, and, with its
 own access, to `oauth2.googleapis.com` (see [network requirements](/docs/hosted/network-requirements/#cloud-storage)).
 Copies use the client's `proxy` setting of `[client]`, or else the system's proxy.
+
+**Shared storage in Procy storage** has a size limit. While it is full, a client of 0.45.0 or later holds its copies
+that upload, and starts them again by itself once there is room. Older clients get read-only access then, and their
+uploading copies show errors until there is room.
 
 A copy of a shared drive that is saved in Procy reads the share itself, over SMB, port 445, from the device. If the
 file server refuses the saved password, the device stops trying, so the account isn't locked out, until the shared

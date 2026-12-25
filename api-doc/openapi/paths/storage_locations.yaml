@@ -86,8 +86,12 @@ post:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: The vault is locked or not set up, and the request needs it
+      description: >-
+        The vault is locked or not set up, and the request needs it; or `prefix_overlap`: the location is in the
+        bucket of shared storage at its folder, inside it or around it (`used_by` kind `shared_storage`)
       content:
         application/json:
           schema:
-            $ref: ../components/schemas/ErrorPayload.yaml
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/StoragePrefixOverlap.yaml

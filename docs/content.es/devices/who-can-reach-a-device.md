@@ -86,7 +86,8 @@ Las reglas de un grupo de dispositivos deciden qué dispositivos están en él.
 - **Quitar una regla amplía el grupo**: la regla deja de limitarlo, así que pueden coincidir más dispositivos. Revisa la vista previa antes
   de guardar.
 
-Las reglas pueden comparar el ID de cliente, el nombre, el nombre de host, el SO, la familia del SO, la arquitectura, el kernel, las direcciones IP, las etiquetas, los rótulos, la versión
+Las reglas pueden comparar el ID de cliente, el nombre, el nombre de host, el SO, la familia del SO, la arquitectura, el
+kernel, las direcciones IP, las etiquetas, los rótulos, la versión
 del cliente, la credencial de dispositivo con la que se conecta y si está en línea. Un grupo que compara si el dispositivo está
 en línea da y retira acceso a medida que los dispositivos se conectan y desconectan.
 
@@ -110,14 +111,16 @@ compara IDs de cliente, credenciales, etiquetas o rótulos, no lo que informa el
 **En el dispositivo.** La tarjeta **Acceso** enumera quién puede acceder al dispositivo y cómo:
 
 - los **Administradores**, siempre;
-- cada grupo de usuarios, con todas las vías por las que accede al dispositivo: «en la lista propia de este dispositivo» o «a través del grupo de dispositivos `ci-runners`»;
+- cada grupo de usuarios, con todas las vías por las que accede al dispositivo: «en la lista propia de este dispositivo»
+  o «a través del grupo de dispositivos `ci-runners`»;
 - si se necesita una aprobación, de quién y durante cuánto tiempo;
 - los grupos de dispositivos en los que está el dispositivo y, para cada uno, qué reglas coincidieron, por ejemplo «etiqueta `ci`»;
 - los grupos de dispositivos en los que las solicitudes de acceso retienen al dispositivo aunque ya no coincida con ellos.
 
 Quienes no son administradores ven cómo acceden ellos mismos al dispositivo.
 
-**En un grupo de dispositivos.** La vista previa del editor enumera los dispositivos que coinciden, con los valores de las reglas que coincidieron. Cuando un cambio
+**En un grupo de dispositivos.** La vista previa del editor enumera los dispositivos que coinciden, con los valores de
+las reglas que coincidieron. Cuando un cambio
 sacaría dispositivos del grupo, los enumera antes de guardar.
 
 **A través de la API.** `GET /api/v1/clients/{client_id}/access` devuelve lo mismo que la tarjeta Acceso:
@@ -155,7 +158,8 @@ curl -s -u admin@example.com:$TOKEN https://procy.sh/api/v1/clients/web-01/acces
 ```
 
 `via` indica cómo accede un grupo de usuarios al dispositivo: `device` es la lista propia del dispositivo y `client_group`, un grupo de dispositivos.
-Los administradores reciben todos los grupos de dispositivos, también aquellos en los que no está el dispositivo, con las reglas que no coincidieron. Los demás usuarios reciben
+Los administradores reciben todos los grupos de dispositivos, también aquellos en los que no está el dispositivo, con
+las reglas que no coincidieron. Los demás usuarios reciben
 solo lo que afecta a sus propios grupos de usuarios, y `you` indica cómo acceden ellos al dispositivo.
 
 ## Las credenciales de dispositivo no son acceso {#device-credentials-are-not-access}

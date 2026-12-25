@@ -1,0 +1,16 @@
+type: object
+description: >-
+  The answer (403) to a change that needs an operator-enabled feature that is off for the organization. `errors` has
+  code `feature_off`, the feature in `detail` and in `meta.feature`. An administrator can ask for it
+  (`POST /features/{feature_key}/requests`).
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: feature_off
+        title: 'desktop recordings are turned on by Procy''s operators: an administrator can ask for them'
+        detail: desktop_recordings
+        meta:
+          feature: desktop_recordings

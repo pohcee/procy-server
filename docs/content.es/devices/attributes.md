@@ -12,7 +12,8 @@ interfaz web, en el dispositivo y a través de la API. Se aplica a Procy alojado
 - Las **etiquetas** son palabras sueltas: `["win", "server", "vm"]`.
 - Los **rótulos** son pares clave-valor: `{"country": "France", "city": "Lille", "datacenter": "OVH"}`.
 
-Procy guarda las etiquetas y los rótulos de un dispositivo en el servidor. El archivo de atributos de un dispositivo nuevo los define la primera vez que se conecta;
+Procy guarda las etiquetas y los rótulos de un dispositivo en el servidor. El archivo de atributos de un dispositivo
+nuevo los define la primera vez que se conecta;
 a partir de ahí los cambias en el sitio web o a través de la API, esté el dispositivo en línea o no. Úsalos en las reglas de los
 [grupos de dispositivos](/docs/devices/client-groups/), por ejemplo para dar a un equipo acceso a todos los dispositivos con la etiqueta
 `workstation`. Consulta [Quién puede acceder a un dispositivo](/docs/devices/who-can-reach-a-device/).

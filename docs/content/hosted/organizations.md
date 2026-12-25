@@ -224,7 +224,9 @@ Platform operators run the service: on procy.sh the Procy team, on a self-hosted
 members of your organization they see **metadata only**, in their console: its name, status, device count and limit,
 usage, members with their groups and sign-in methods, device names, versions, operating systems and online state,
 pending invitations, and who did what in the audit log, without the contents. They never see device contents, command
-output, files, vault values, device addresses or tags this way. They can suspend or reactivate the organization, set
+output, files, vault values, device addresses or tags this way. The one exception is
+[Procy storage](/docs/remote-access/shared-storage/#security-and-privacy): its files are kept in a bucket that the
+operators run, and they can read them. They can suspend or reactivate the organization, set
 its device limit, require single sign-on, add or remove administrators, move a device to another organization, and
 download the organization's export (configuration without account passwords or stored credentials; scripts and
 settings may still contain secrets someone typed into them).
@@ -294,6 +296,8 @@ Under **Settings → Organization**, **Delete this organization** asks for the o
 - Every administrator with an email address gets a link to cancel the deletion within 30 days.
 - After 30 days everything is deleted for good, and the organization's vault key is destroyed. The ID is never given
   out again.
+- Files in [Procy storage](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) are deleted 30 days
+  after that. Files in your own Google Cloud Storage buckets are never deleted by Procy.
 
 Download an export first if you want to keep the configuration. To cancel, use the link in the email before the
 deletion date.

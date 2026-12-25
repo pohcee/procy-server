@@ -2,7 +2,7 @@
 title: "Organizzazioni e membri"
 weight: 20
 slug: organizations
-source_hash: 01c3f9e956e164184967030260aa65e48788c4826c0186c5828cea240895b912
+source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
 ---
 {{< toc >}}
 
@@ -240,7 +240,9 @@ operatori. Senza essere membri della tua organizzazione vedono **solo i metadati
 numero e limite dei dispositivi, utilizzo, membri con i loro gruppi e metodi di accesso, nomi dei dispositivi,
 versioni, sistemi operativi e stato online, inviti in sospeso, e chi ha fatto cosa nel registro di audit, senza i
 contenuti. In questo modo non vedono mai i contenuti dei dispositivi, l’output dei comandi, i file, i valori della
-cassaforte, gli indirizzi o i tag dei dispositivi. Possono sospendere o riattivare l’organizzazione, impostarne il
+cassaforte, gli indirizzi o i tag dei dispositivi. L’unica eccezione è lo
+[spazio Procy](/docs/remote-access/shared-storage/#security-and-privacy): i suoi file sono conservati in un bucket gestito
+dagli operatori, che possono leggerli. Possono sospendere o riattivare l’organizzazione, impostarne il
 limite di dispositivi, richiedere il single sign-on, aggiungere o rimuovere amministratori, spostare un dispositivo in
 un’altra organizzazione e scaricare l’esportazione dell’organizzazione (la configurazione senza le password degli
 account né le credenziali memorizzate; script e impostazioni possono comunque contenere segreti che qualcuno vi ha
@@ -322,6 +324,8 @@ Poi:
 - Ogni amministratore con un indirizzo email riceve un link per annullare l’eliminazione entro 30 giorni.
 - Dopo 30 giorni tutto viene eliminato definitivamente e la chiave della cassaforte dell’organizzazione viene
   distrutta. L’ID non viene mai più assegnato.
+- I file nello [spazio Procy](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) vengono eliminati 30
+  giorni dopo. I file nei tuoi bucket Google Cloud Storage non vengono mai eliminati da Procy.
 
 Se vuoi conservare la configurazione, scarica prima un’esportazione. Per annullare, usa il link nell’email prima della
 data di eliminazione.

@@ -2,7 +2,7 @@
 title: "Armazenamento em nuvem em um dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
+source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
 ---
 {{< toc >}}
 
@@ -13,6 +13,10 @@ source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
 O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) copia pastas de um dispositivo para um bucket do Google
 Cloud Storage e cria unidades na nuvem nele. Ele é configurado no site, mas o dispositivo faz o trabalho, e o
 `rport.conf` dele decide o que o site pode configurar. Esta página trata do lado do dispositivo.
+
+Cópias e unidades na nuvem no [armazenamento compartilhado](/docs/remote-access/shared-storage/) da organização
+funcionam da mesma forma no dispositivo: para ele, o armazenamento compartilhado é mais um local de armazenamento, com o
+id `shared`.
 
 ## As configurações {#the-settings}
 
@@ -53,6 +57,11 @@ esteja definido.
 Com [o acesso do próprio dispositivo](/docs/remote-access/cloud-storage/#3-give-access), os administradores da
 organização podem usar qualquer bucket que a conta do Google do dispositivo alcance. Indique os buckets em
 `allowed_buckets`.
+
+Com `allowed_buckets` definido, uma cópia ou unidade na nuvem no [armazenamento compartilhado](/docs/remote-access/shared-storage/)
+é recusada, a menos que o bucket do armazenamento compartilhado também esteja na lista. A recusa diz o nome do bucket.
+Os dispositivos alcançam só as pastas das próprias cópias e unidades no armazenamento compartilhado (ou a pasta que as
+contém, com mais de 10), com tokens do servidor, nunca com o próprio acesso ao Google.
 
 Um erro na seção, como um caminho relativo, desativa o armazenamento em nuvem. Fora isso, o cliente inicia e funciona
 normalmente, e o log dele diz o que está errado.
@@ -114,6 +123,10 @@ instalação do cliente.
 `storage.googleapis.com` e, com o próprio acesso, para `oauth2.googleapis.com` (veja
 [requisitos de rede](/docs/hosted/network-requirements/#cloud-storage)). As cópias usam a configuração `proxy` de
 `[client]` do cliente, ou então o proxy do sistema.
+
+**O armazenamento compartilhado no armazenamento do Procy** tem um limite de tamanho. Enquanto ele está cheio, um
+cliente 0.45.0 ou mais recente retém as cópias que enviam e as recomeça sozinho assim que houver espaço. Clientes mais
+antigos recebem então acesso somente leitura, e as cópias de envio deles mostram erros até que haja espaço.
 
 Uma cópia de uma unidade compartilhada salva no Procy lê o compartilhamento por conta própria, por SMB, porta 445, a
 partir do dispositivo. Se o servidor de arquivos recusar a senha salva, o dispositivo para de tentar, para que a conta

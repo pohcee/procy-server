@@ -310,6 +310,49 @@ organization made by `rportd org add`, signup or the console starts with (`open`
 changes nothing: organizations that existed before keep Open to everyone. A lowered `max` closes, at the next start,
 the tunnels it no longer allows. See [public ports](/docs/self-hosting/fine-tuning-the-server/#public-ports).
 
+### Operator-enabled features
+
+Some features cost you, the operators, per organization: you store their data in your own bucket. So you turn them on
+for each organization, and organizations can ask for them. Server 0.45.0 and later. There are two:
+
+| Feature | What it is | In the API and `procy operator` |
+| --- | --- | --- |
+| **Procy storage** | [shared storage](/docs/remote-access/shared-storage/) in your [Procy storage bucket](/docs/self-hosting/fine-tuning-the-server/#procy-storage), with a size limit per organization | `procy_storage`, `procy-storage` |
+| **Desktop recordings** | [recordings of remote desktops](/docs/remote-access/session-recording/#remote-desktops), kept in your desktop recordings store | `desktop_recordings`, `desktop-recordings` |
+
+Only a server with platform operators (a Postgres server with administrators in `_system`) works this way. A standalone
+server, or one without operators, has every feature on and never offers to ask for one. Organizations that recorded
+remote desktops when the server was updated to 0.45 have desktop recordings on; the others ask for them. Terminal
+recordings, and features that don't cost you per organization, need no operator.
+
+**Turning a feature on or off.** In the operator console, open the organization's **Settings** tab: **Operator-enabled
+features** has a switch for each, and for Procy storage the **Size limit** with **Save limit** (empty: the server's
+`procy_default_limit`) and this month's usage. Or with [`procy operator`](/docs/api-and-cli/cli/#procy-operator):
+
+```shell
+procy operator org show example-org
+procy operator org set example-org procy-storage on --limit 50GB
+procy operator org set example-org desktop-recordings off
+```
+
+The organization's administrators are emailed when you turn a feature on or off. Turning **Procy storage** off stops
+its access at once, and its folder is deleted after 30 days unless you turn it on again before then. Turning **desktop
+recordings** off keeps the desktops that are recorded now recorded, but their recording can only be turned off.
+
+**Requests.** Where a feature is off, the organization's administrators see **Turned on by Procy's operators** and
+**Ask for it**, with an optional message. Each request is emailed to the operators, in English, and listed under
+**Feature requests** in the console and by `procy operator requests`. An organization has at most one open request per
+feature, and can withdraw it. Turning the feature on approves it; **Decline** takes an answer that the administrators
+are emailed:
+
+```shell
+procy operator requests
+procy operator requests --decline REQUEST-ID --answer "Please use your own bucket for now."
+```
+
+Every change and request is in the organization's audit log and in the operators' (`organization.feature` and
+`operator.organization.feature`). Usage stays metered per feature, whether or not you bill for it.
+
 ### Members of several organizations
 
 A login (normally an email address) is one **account** with one password, two-factor settings and single sign-on links (at most one per provider), and can

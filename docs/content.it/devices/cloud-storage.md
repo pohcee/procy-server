@@ -2,7 +2,7 @@
 title: "Archiviazione cloud su un dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
+source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
 ---
 {{< toc >}}
 
@@ -13,6 +13,10 @@ source_hash: d2de04996bae9924a604676cd974509e571911b469b413a23a71f399e009ba92
 L’[archiviazione cloud](/docs/remote-access/cloud-storage/) copia cartelle di un dispositivo in un bucket Google Cloud
 Storage e vi crea unità cloud. Si configura sul sito, ma il lavoro lo fa il dispositivo, e il suo `rport.conf` decide
 che cosa il sito può configurare. Questa pagina riguarda il lato del dispositivo.
+
+Copie e unità cloud nell’[archiviazione condivisa](/docs/remote-access/shared-storage/) dell’organizzazione funzionano
+allo stesso modo sul dispositivo: per lui l’archiviazione condivisa è una posizione di archiviazione in più, con l’id
+`shared`.
 
 ## Le impostazioni {#the-settings}
 
@@ -53,6 +57,11 @@ Con i comandi remoti disattivati, anche l’archiviazione cloud è disattivata, 
 Con [l’accesso del dispositivo stesso](/docs/remote-access/cloud-storage/#3-give-access), gli amministratori
 dell’organizzazione possono usare qualsiasi bucket raggiungibile dall’account Google del dispositivo. Elenca i bucket in
 `allowed_buckets`.
+
+Con `allowed_buckets` impostato, una copia o unità cloud nell’[archiviazione condivisa](/docs/remote-access/shared-storage/)
+viene rifiutata, a meno che anche il bucket dell’archiviazione condivisa non sia nell’elenco. Il rifiuto indica il
+bucket. Nell’archiviazione condivisa i dispositivi raggiungono solo le cartelle delle proprie copie e unità (o la
+cartella che le contiene, con più di 10), con token del server, mai con il proprio accesso a Google.
 
 Un errore nella sezione, come un percorso relativo, disattiva l’archiviazione cloud. Per il resto il client si avvia e
 funziona come di consueto, e il suo log indica che cosa non va.
@@ -114,6 +123,10 @@ cartella di installazione del client.
 `storage.googleapis.com` e, con il proprio accesso, verso `oauth2.googleapis.com` (vedi
 [requisiti di rete](/docs/hosted/network-requirements/#cloud-storage)). Le copie usano l’impostazione `proxy` di
 `[client]` del client, oppure il proxy di sistema.
+
+**L’archiviazione condivisa nello spazio Procy** ha un limite di dimensione. Mentre è pieno, un client 0.45.0 o
+successivo trattiene le sue copie che caricano e le fa ripartire da solo appena c’è spazio. I client meno recenti
+ricevono allora un accesso di sola lettura, e le loro copie che caricano mostrano errori finché non c’è spazio.
 
 La copia di un’unità condivisa salvata in Procy legge la condivisione da sé, tramite SMB, porta 445, dal dispositivo. Se
 il file server rifiuta la password salvata, il dispositivo smette di riprovare, così l’account non viene bloccato,

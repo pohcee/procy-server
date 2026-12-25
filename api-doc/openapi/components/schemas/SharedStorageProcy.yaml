@@ -1,0 +1,28 @@
+type: object
+description: The organization's use of Procy storage
+properties:
+  bytes:
+    type: integer
+    format: int64
+    description: The estimate in bytes; the last count plus what drives reported since
+  limit_bytes:
+    type: integer
+    format: int64
+    description: The organization's limit (set by the platform operators, or the server's default)
+  measured_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When the folder was last counted (hourly); `null` before the first count
+  full:
+    type: boolean
+    description: >-
+      Over the limit: nothing may be written until it is under it again (tokens are read only; upload and both-ways
+      copies wait)
+  delete_after:
+    type: string
+    format: date-time
+    nullable: true
+    description: >-
+      When the organization's Procy storage folder is deleted, because shared storage was turned off or left Procy
+      storage; `null` when it isn't. Choosing Procy storage again cancels it.

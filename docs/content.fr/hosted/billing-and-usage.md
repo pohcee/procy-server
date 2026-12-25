@@ -2,7 +2,7 @@
 title: "Facturation et utilisation"
 weight: 50
 slug: billing-and-usage
-source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
+source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
 ---
 {{< toc >}}
 
@@ -38,9 +38,16 @@ appareil allumé une partie du mois seulement ne coûte qu’une partie du mois.
 Le transfert correspond à ce que vos tunnels transportent dans les deux sens, plus les fichiers que vous envoyez aux appareils. Les commandes, scripts,
 planifications, la supervision et l’interface web elle-même n’en font pas partie.
 
-Le [stockage cloud](/docs/remote-access/cloud-storage/) n’en fait pas partie non plus, et ne coûte rien dans Procy : ses fichiers passent
+Le [stockage cloud](/docs/remote-access/cloud-storage/) n’en fait pas partie non plus, et ne coûte rien dans Procy : ses fichiers passent
 directement entre vos appareils et votre propre bucket Google Cloud Storage, jamais par Procy. Google vous facture le bucket,
 ses requêtes et son trafic sortant.
+
+### Stockage Procy {#procy-storage}
+
+Le [stockage partagé](/docs/remote-access/shared-storage/) dans le **Stockage Procy** est conservé dans un bucket que Procy gère ; il
+est donc mesuré par organisation : le maximum stocké chaque jour, les octets qui en sont téléchargés, et les requêtes qui lui sont
+adressées. Ces chiffres seront facturés ; ni la façon ni le prix ne sont encore décidés, et rien n’est facturé pour eux aujourd’hui.
+Le stockage partagé dans votre propre bucket n’est pas mesuré : Google vous le facture. Aucun des deux ne compte dans le transfert.
 
 ## L’essai gratuit {#the-free-trial}
 
@@ -72,7 +79,8 @@ Si vous résiliez, l’organisation passe au forfait gratuit à la fin de la pé
 
 ### Plafond de dépenses {#spending-limit}
 
-Avec un forfait qui facture le dépassement, vous pouvez définir un **Plafond de dépenses** sur la page Facturation : le montant maximal de dépassement que vous acceptez de payer
+Avec un forfait qui facture le dépassement, vous pouvez définir un **Plafond de dépenses** sur la page Facturation : le
+montant maximal de dépassement que vous acceptez de payer
 en un mois. Une fois atteint, il agit comme un plafond de transfert (voir ci-dessous). Laissez-le vide pour ne fixer aucune limite.
 
 ## Lorsque vous atteignez le volume de transfert inclus {#when-you-reach-the-transfer-allowance}
@@ -81,7 +89,7 @@ en un mois. Une fois atteint, il agit comme un plafond de transfert (voir ci-des
 | --- | --- |
 | 80 % du volume inclus | Les administrateurs voient une bannière. Rien n’est limité. |
 | 100 %, avec un forfait à dépassement | Les administrateurs voient une bannière. Le dépassement commence à être compté. Rien n’est limité. |
-| Le plafond (forfait plafonné ou plafond de dépenses atteint) | Les nouveaux tunnels et envois sont refusés jusqu’au mois suivant. Les tunnels ouverts restent actifs mais sont ralentis. |
+| Le plafond (forfait plafonné, ou plafond de dépenses atteint) | Nouveaux tunnels et envois refusés jusqu’au mois suivant. Les tunnels ouverts sont ralentis. |
 
 Quoi qu’il arrive, **les appareils restent connectés**. Les commandes, scripts, planifications et la supervision continuent de fonctionner, et les tunnels
 ouverts ne sont jamais coupés. Les limites sont remises à zéro au début de chaque mois (UTC). Pour continuer tout de suite, relevez votre plafond
@@ -110,5 +118,7 @@ toutes les quelques minutes.
 - **Appareils au plus fort transfert** : les appareils qui ont fait transiter le plus de données ce mois-ci. Servez-vous-en pour trouver ce qui a consommé le
   volume inclus.
 - **Également mesuré** : jours-appareils, heures-appareils connectées et mesures de supervision. Ces éléments ne sont pas facturés.
+- **Stockage Procy**, si votre organisation l’utilise : **Stockage Procy, maximum stocké**, **Stockage Procy, téléchargé** et
+  **Stockage Procy, requêtes**. Vos propres buckets ne sont pas comptés ici.
 
 Le transfert est compté en octets de charge utile. Le surcoût du chiffrement et des protocoles n’est pas compté.

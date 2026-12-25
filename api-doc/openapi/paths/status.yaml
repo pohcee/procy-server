@@ -171,6 +171,13 @@ get:
                         description: >-
                           Cloud storage: storage locations, copies of folders to them and cloud drives (`/storage`
                           and `/clients/{client_id}/storage`). Present only when true.
+                      features:
+                        type: boolean
+                        description: >-
+                          Operator-enabled features: `/features` lists the organization's features and administrators
+                          may ask for one that is off; with `operator`, the operator routes of features too
+                          (`/operator/organizations/{id}/features`, `/operator/feature-requests`). Present only when
+                          true.
                       access_requests:
                         type: boolean
                         description: >-

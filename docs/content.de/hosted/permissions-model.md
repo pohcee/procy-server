@@ -2,7 +2,7 @@
 title: "Berechtigungsmodell: Rollen und Rechte"
 weight: 40
 slug: "permissions-model"
-source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
+source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 ---
 {{< toc >}}
 
@@ -12,7 +12,8 @@ aus einer seiner Benutzergruppen und **Zugriff auf das Gerät**, vergeben pro Ge
 Administratoren brauchen keins von beidem. Das Gesamtbild finden Sie unter
 [Wer ein Gerät erreichen kann](/docs/devices/who-can-reach-a-device/).
 
-![Das Berechtigungsmodell: Administratoren dürfen alles; andere Benutzer brauchen eine Funktionsberechtigung aus einer ihrer Benutzergruppen und Zugriff auf den Client, pro Client oder pro Client-Gruppe](/docs/images/procy-permissions.svg)
+![Das Berechtigungsmodell: Administratoren dürfen alles; andere Benutzer brauchen eine Funktionsberechtigung aus einer
+ihrer Benutzergruppen und Zugriff auf den Client, pro Client oder pro Client-Gruppe](/docs/images/procy-permissions.svg)
 
 ## Administratoren {#administrators}
 
@@ -54,6 +55,18 @@ kann nicht wegnehmen, was eine erste gewährt.
 | Speicherorte hinzufügen, ändern, prüfen und löschen | Administratoren mit der Berechtigung `vault`, weil der Schlüssel im Tresor liegt |
 
 Jede Änderung steht im Audit-Protokoll.
+
+### Gemeinsamer Speicher {#shared-storage}
+
+[Gemeinsamer Speicher](/docs/remote-access/shared-storage/) verwendet ebenfalls Benutzergruppen, mit eigenen Ordnerregeln:
+
+| Was | Wer |
+| --- | --- |
+| Seinen Namen und den eigenen Zugriff sehen; die eigenen geöffneten Laufwerke sehen | alle |
+| Ihn als Laufwerk öffnen (`procy mount shared`) | Administratoren (alles lesen und schreiben) und Mitglieder einer Benutzergruppe mit einer Ordnerregel |
+| Ein- oder ausschalten, Speicherort wählen, Regeln ändern, gelöschte Dateien wiederherstellen, alle geöffneten Laufwerke sehen und trennen | Administratoren |
+| Die Betreiber von Procy um Procy-Speicher bitten | Administratoren |
+| Kopien und Cloud-Laufwerke auf Geräten hinein | Administratoren, wie bei jedem Speicherort |
 
 ## Gerätezugriff {#device-access}
 

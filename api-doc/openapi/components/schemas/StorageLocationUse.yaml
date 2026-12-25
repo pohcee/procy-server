@@ -1,11 +1,16 @@
 type: object
-description: A copy or cloud drive that uses a storage location
+description: A copy or cloud drive that uses a storage location, shared storage, or another storage location
 properties:
   kind:
     type: string
     enum:
       - copy
       - drive
+      - shared_storage
+      - location
+    description: >-
+      `shared_storage` (with `id` `shared`): shared storage is in the location or its folder. `location`: another
+      storage location in the same bucket at the folder (in a `prefix_overlap` of `PUT /shared-storage`).
   id:
     type: string
   client_id:

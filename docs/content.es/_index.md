@@ -11,7 +11,9 @@ y sin redirección de puertos. Un pequeño cliente (`rport`) en cada dispositivo
 conexión abierta. A través de ella puedes ver tu flota, ejecutar comandos y scripts, programar tareas, abrir túneles SSH, de escritorio remoto
 y web desde el navegador, y guardar secretos compartidos en un almacén seguro.
 
-![Cómo funciona Procy: administradores y usuarios llegan al servidor de Procy por HTTPS; los clientes de redes privadas se conectan hacia fuera a través de su firewall, y los túneles viajan por esa conexión](/docs/images/procy-principle.svg)
+![Cómo funciona Procy: administradores y usuarios llegan al servidor de Procy por HTTPS; los clientes de redes privadas
+se conectan hacia fuera a través de su firewall, y los túneles viajan por esa
+conexión](/docs/images/procy-principle.svg)
 
 Toda conexión empieza en el lado del dispositivo. Nada en la red del dispositivo tiene que aceptar conexiones entrantes.
 Las personas acceden a los dispositivos con su inicio de sesión en Procy, desde el sitio web o con el comando [`procy`](/docs/api-and-cli/cli/),

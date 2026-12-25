@@ -20,6 +20,9 @@ Cloud storage connects a device to a bucket in your own Google Cloud Storage. It
 
 Both are set up on the website, on the device's **Cloud storage** tab. The device does the work.
 
+For one storage place that all sites and people of the organization share, which people also open as a drive on their
+own computer, see [shared storage](/docs/remote-access/shared-storage/). Copies and cloud drives can go into it too.
+
 ## Where your files go
 
 ```text
@@ -164,7 +167,7 @@ Open the device, its **Cloud storage** tab, and click **Add copy**.
 | Setting | Choices | Default |
 | --- | --- | --- |
 | **From** | a folder on the device (`D:\Exports`, `/srv/exports`, `\\nas01\exports`), or a saved shared drive and a folder in it | — |
-| **To** | a storage location, and a folder in it | `<device name>/<last part of the folder>/`, or a free one ([below](#one-folder-one-writer)) |
+| **To** | a storage location, or [shared storage](/docs/remote-access/shared-storage/#copies-and-cloud-drives-on-devices), and a folder in it | `<device name>/<last part of the folder>/` (in shared storage `devices/<device name>/<last part of the folder>/`), or a free one ([below](#one-folder-one-writer)) |
 | **Direction** | **Upload** (device → bucket), **Download** (bucket → device), **Both ways** | Upload |
 | **Deletions** (one way) | **Keep**: a file deleted at the source stays at the other side. **Mirror**: it is deleted there too, if this copy copied it | Keep |
 | **When both sides changed a file** (both ways) | **Keep both**, **Newer wins**, **Device wins**, **Bucket wins** | Keep both |
@@ -250,6 +253,7 @@ A run stops before it changes anything, and the copy shows **Held**, when:
 | The bucket folder is empty | it is empty, and the run would delete files on the device |
 | A new index | the copy's index is new or was rebuilt (see [large copies](#large-copies)), and the run would delete files |
 | Too many deletions | the run would delete more than the set percentage of the copy's files |
+| Procy storage is full | the copy uploads into [shared storage in Procy storage](/docs/remote-access/shared-storage/#the-size-limit-procy-storage), which is over its size limit. It starts again by itself once there is room; there is no **Continue** |
 
 An empty source or bucket folder holds a run that would delete files, whatever the index records. The first run
 after a new or rebuilt index never deletes anything without **Continue**. A run that deletes 10 files or fewer is
@@ -324,7 +328,7 @@ Open the device, its **Cloud storage** tab, and click **Add cloud drive**.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
-| **Storage location** | a storage location, and a folder in it | — |
+| **Storage location** | a storage location, or shared storage, and a folder in it | — |
 | **As a drive letter** or **In an empty folder** | Windows: a letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/x`) | Windows: a free letter |
 | **Read only** | yes or no | no |
 | **Local cache**, **At most** | how much of the device's disk the cache may use, in GiB (1,024 MiB) | 10 GiB |
@@ -382,7 +386,8 @@ The **Tunnels** page shows drives and cloud storage too:
   dashed when something needs attention. Click a device to see its drives and copies, with buttons to **Map drive** and
   to open **Cloud storage**.
 * In the **list**, choose **Drives** to list the mapped drives (who mapped them, from which computer), the cloud drives
-  and the copies, by device. Each links to its tab.
+  and the copies, by device. Each links to its tab. [Shared storage](/docs/remote-access/shared-storage/#open-drives)
+  that people have open on their computers is listed too.
 
 ## States and troubleshooting
 
@@ -485,6 +490,9 @@ The API has everything the website does. See the [API reference](/docs/api/) (*C
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copies |
 | `POST …/copies/{copy_id}/run`, `/pause`, `/resume`, `/continue` | Run now, Pause, Resume, Continue |
 | `GET`, `POST /clients/{id}/storage/drives`; `GET`, `PUT`, `DELETE …/drives/{drive_id}` | cloud drives |
+
+A copy or cloud drive into [shared storage](/docs/remote-access/shared-storage/#through-the-api) has the location id
+`shared`. `GET /storage/locations` doesn't list it.
 
 ```shell
 curl -s -u 'you@example.com:<api-token>' -X POST \

@@ -10,6 +10,25 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Shared storage for the whole organization (beta)
+
+One storage place for all sites and people of an organization. Devices copy folders into it, each into its own folder,
+and people open it as a drive on their own Windows or Linux computer with `procy mount shared`, instead of mapping a
+drive on each device. Administrators give user groups read only or read and write access to folders, see who has it
+open and can disconnect them, and restore deleted or overwritten files. It lives in your own Google Cloud Storage
+bucket, or in **Procy storage**, a folder in a bucket that Procy runs, with a size limit, for organizations without a
+Google Cloud account; Procy's operators turn that on, and administrators can ask for it. As with cloud storage, files go
+directly between devices or people's computers and Google, never through Procy. It needs server 0.45.0 if you host it
+yourself, and `procy` 1.16.0. See [shared storage](/docs/remote-access/shared-storage/).
+
+### Features that the operators turn on
+
+Features that cost the operators per organization, Procy storage and recordings of remote desktops, are now turned on
+by them for each organization. Organizations that record remote desktops already keep doing so. Where such a feature
+is off, administrators see **Turned on by Procy's operators** and can ask for it. Operators answer in the console or
+with `procy operator`. Self-hosted servers without operators have every feature on. See [operator-enabled
+features](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
+
 ### Copy folders to Google Cloud Storage, and use a bucket as a drive (beta)
 
 Devices can now copy a folder, or a shared drive on their network, to a bucket in your own Google Cloud Storage: one

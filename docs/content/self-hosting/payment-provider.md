@@ -52,6 +52,8 @@ Every process counts per organization and UTC hour:
 | `recording_terminal_seconds`, `recording_desktop_seconds` | time recorded |
 | `agent_calls` | AI agents' tool calls that ran |
 | `recording_terminal_bytes`, `recording_desktop_bytes` | recordings stored, taken by the hourly upkeep: the day's highest value |
+| `shared_storage_bytes` | bytes kept in [Procy storage](/docs/self-hosting/fine-tuning-the-server/#procy-storage), measured hourly: the day's highest value |
+| `shared_storage_download_bytes`, `shared_storage_requests` | bytes downloaded from Procy storage and requests to it, from the bucket's usage logs |
 
 Each process writes its counts every `flush_interval`, with a unique key, so retries never count twice. Device
 processes ship them through their outbox.
@@ -83,7 +85,7 @@ the platform operators only: nothing is billed with it, and organizations never 
   enabled = true
   egress_cost_per_gib = 0.12              # USD per GiB the servers send out
   database_cost_per_gib_month = 0.17      # USD per GiB-month in the database: terminal recordings
-  object_cost_per_gib_month = 0.02        # USD per GiB-month outside the database: desktop recordings
+  object_cost_per_gib_month = 0.02        # USD per GiB-month outside the database: desktop recordings, Procy storage
   [metering.fixed_monthly_costs]          # USD a month that no organization causes alone, shown apart
     servers = 26.00
     database = 30.00
@@ -103,7 +105,8 @@ What each part counts:
   them on as API bytes, so adding both would count them twice.
   Traffic between nodes, and free tiers, are not taken into account.
 * **Database** is the terminal recordings stored, in GiB-months.
-* **Object storage** is the desktop recordings stored, in GiB-months.
+* **Object storage** is the desktop recordings and the files in Procy storage stored, in GiB-months. Procy storage's
+  downloads and requests are metered, but have no rate here.
 
 Fixed costs are listed apart and never spread over organizations. The page exports the figures as CSV.
 

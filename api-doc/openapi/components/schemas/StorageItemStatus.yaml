@@ -45,7 +45,17 @@ properties:
         enum:
           - source_missing
           - source_empty
+          - bucket_empty
+          - new_index
           - too_many_deletes
+          - storage_full
+        description: >-
+          `source_missing`, `source_empty`: the source folder is gone or empty. `bucket_empty`: the bucket folder is
+          empty while the index has files, and the run would delete files on the device. `new_index`: the index was
+          just made, reset or rebuilt (e.g. shared storage moved), and the run would delete files or folders.
+          `too_many_deletes`: the run would delete more than `max_delete_pct`. These wait until the copy is
+          continued. `storage_full`: Procy storage is over its limit; upload and both-ways copies wait and resume by
+          themselves.
       held_deletes:
         type: integer
         format: int64

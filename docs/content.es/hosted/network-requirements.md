@@ -2,7 +2,7 @@
 title: "Requisitos de red y reglas de firewall"
 weight: 60
 slug: network-requirements
-source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
+source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
 ---
 {{< toc >}}
 
@@ -20,7 +20,7 @@ Cada dispositivo que ejecuta el cliente necesita:
 | Destino | Puerto | Para qué |
 | --- | --- | --- |
 | `connect.procy.sh` | TCP 80 (o 443) | La conexión del dispositivo con Procy (un WebSocket de larga duración). |
-| `us-central1.connect.procy.sh` | TCP 80 | Respaldo regional, se usa si `connect.procy.sh` no está accesible (cuando está configurado como servidor de respaldo). |
+| `us-central1.connect.procy.sh` | TCP 80 | Respaldo regional, si `connect.procy.sh` no está accesible (cuando está configurado como respaldo). |
 | `us-east1.connect.procy.sh` | TCP 80 | Respaldo regional (cuando está configurado como servidor de respaldo). |
 | `procy.sh` | TCP 443 | Instalación y actualización del cliente (`https://procy.sh/downloads/...`) y emparejamiento. |
 
@@ -43,7 +43,7 @@ contenido de los archivos va directamente entre el dispositivo y el bucket, no a
 | Destino | Puerto | Por qué |
 | --- | --- | --- |
 | `storage.googleapis.com` | TCP 443 | Leer y escribir en el bucket. |
-| `oauth2.googleapis.com` | TCP 443 | Solo para ubicaciones de almacenamiento con el acceso propio del dispositivo, que inicia sesión con su archivo de clave o las credenciales de gcloud. |
+| `oauth2.googleapis.com` | TCP 443 | Solo para ubicaciones con el acceso propio del dispositivo, que entra con su archivo de clave o credenciales de gcloud. |
 | `169.254.169.254` | TCP 80 | Solo en una VM de Google Cloud que usa su propia cuenta de servicio (el servidor de metadatos; nunca a través de un proxy). |
 | el servidor de archivos de la unidad compartida | TCP 445 | Solo para una copia de una unidad compartida guardada en Procy, que el dispositivo lee por SMB. |
 
@@ -60,6 +60,7 @@ Los equipos de las personas que gestionan los dispositivos necesitan:
 | `accounts.google.com` | TCP 443 | Solo al iniciar sesión con Google. |
 | `login.microsoftonline.com` | TCP 443 | Solo al iniciar sesión con Microsoft. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Solo para túneles de puerto (ver más abajo). |
+| `storage.googleapis.com` | TCP 443 | Solo para el [almacenamiento compartido](/docs/remote-access/shared-storage/) como unidad (`procy mount shared`): sus archivos van directamente entre el ordenador y Google. |
 
 La interfaz web y los [comandos `procy`](/docs/remote-access/connecting-with-procy/) (`procy forward`,
 `procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` y `rdp`) solo necesitan el puerto 443 saliente. Funcionan a través de un

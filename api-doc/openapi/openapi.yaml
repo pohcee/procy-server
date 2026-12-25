@@ -62,6 +62,19 @@ tags:
       devices and the bucket; Procy servers never receive them. On unless rportd.conf has
       `[cloud_storage] enabled = false`; then every route answers 404 (`GET /status` reports `"storage": true` when
       on).
+  - name: Shared Storage
+    description: >-
+      One storage place per organization (Procy storage, or a storage location with a service account key, and a
+      folder in it) that its devices copy into (`location_id` `shared`) and its people open as a drive
+      (`procy mount shared`). Rules give user groups read or write access to folders; administrators read and write
+      everything. People get short-lived Google tokens limited to their folders; file contents never pass through
+      Procy servers. Present with cloud storage; otherwise every route answers 404.
+  - name: Features
+    description: >-
+      Operator-enabled features (Procy storage, desktop recordings): features that cost the platform operators per
+      organization. Only on servers with platform operators are they controlled: the operators turn them on per
+      organization, and administrators may ask for one. Standalone servers report every feature on with
+      `operator_controlled` false.
   - name: Access Requests
     description: >-
       Client groups whose devices people who aren't administrators use only while an approver has approved their
@@ -227,6 +240,14 @@ paths:
     $ref: paths/operator_organizations_{id}_invitations_{username}.yaml
   /operator/organizations/{id}/invitations/{username}/resend:
     $ref: paths/operator_organizations_{id}_invitations_{username}_resend.yaml
+  /operator/organizations/{id}/features:
+    $ref: paths/operator_organizations_{id}_features.yaml
+  /operator/organizations/{id}/features/{feature_key}:
+    $ref: paths/operator_organizations_{id}_features_{feature_key}.yaml
+  /operator/feature-requests:
+    $ref: paths/operator_feature-requests.yaml
+  /operator/feature-requests/{id}/decline:
+    $ref: paths/operator_feature-requests_{id}_decline.yaml
   /operator/usage:
     $ref: paths/operator_usage.yaml
   /operator/nodes:
@@ -513,6 +534,24 @@ paths:
     $ref: paths/storage_locations_{location_id}.yaml
   /storage/locations/{location_id}/check:
     $ref: paths/storage_locations_{location_id}_check.yaml
+  /shared-storage:
+    $ref: paths/shared-storage.yaml
+  /shared-storage/rules:
+    $ref: paths/shared-storage_rules.yaml
+  /shared-storage/sessions:
+    $ref: paths/shared-storage_sessions.yaml
+  /shared-storage/sessions/{session_id}:
+    $ref: paths/shared-storage_sessions_{session_id}.yaml
+  /shared-storage/token:
+    $ref: paths/shared-storage_token.yaml
+  /shared-storage/deleted:
+    $ref: paths/shared-storage_deleted.yaml
+  /shared-storage/deleted/restore:
+    $ref: paths/shared-storage_deleted_restore.yaml
+  /features:
+    $ref: paths/features.yaml
+  /features/{feature_key}/requests:
+    $ref: paths/features_{feature_key}_requests.yaml
   /clients/{client_id}/storage:
     $ref: paths/clients_{client_id}_storage.yaml
   /clients/{client_id}/storage/copies:
