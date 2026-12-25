@@ -2,6 +2,7 @@ package cloudstorage_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cloudstorage/storetest"
+	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // fakeShared is shared storage that may move, fill up or be turned off.
@@ -21,6 +24,19 @@ type fakeShared struct {
 	mu    sync.Mutex
 	place *cloudstorage.SharedPlace
 	mints []string
+	wrote []int64
+}
+
+func (f *fakeShared) DeviceWrote(_ context.Context, n int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wrote = append(f.wrote, n)
+}
+
+func (f *fakeShared) written() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.wrote...)
 }
 
 func (f *fakeShared) set(bucket, prefix string, full bool) {
@@ -139,3 +155,71 @@ func TestSharedChangedPushesItsDevices(t *testing.T) {
 	h.svc.SharedChanged(ctxA)
 	require.Eventually(t, func() bool { return h.pusher.count() == 1 }, 5*time.Second, 10*time.Millisecond)
 }
+
+// I4: what devices upload into shared storage counts at once (the increase of each item's uploaded bytes, or its
+// total when the client started again); other locations' uploads and downloads don't.
+func TestDeviceCopyBytesCountTowardSharedStorage(t *testing.T) {
+	h, sh := newSharedHarness(t)
+	sh.set("example-shared", "", false)
+	up := storetest.InFolder(storetest.NewCopy("c1", cloudstorage.SharedID), "devices/web-01/")
+	require.NoError(t, h.store.InsertCopy(ctxA, up))
+	other := storetest.NewCopy("c1", h.loc.ID)
+	require.NoError(t, h.store.InsertCopy(ctxA, other))
+	d := storetest.NewDrive("c1", cloudstorage.SharedID, "S:")
+	require.NoError(t, h.store.InsertDrive(ctxA, d))
+	report := func(shared, elsewhere, drive int64) {
+		h.svc.Report(ctxA, "c1", storage.Report{
+			Copies: []storage.CopyStatus{{ID: up.ID, UploadedBytes: shared, DownloadedBytes: 999},
+				{ID: other.ID, UploadedBytes: elsewhere}},
+			Drives: []storage.DriveStatus{{ID: d.ID, UploadedB: drive}}})
+	}
+	report(100, 1000, 5)
+	report(250, 5000, 5)
+	report(40, 0, 7) // the client started again
+	report(40, 0, 7) // nothing new
+	assert.Equal(t, []int64{105, 150, 42}, sh.written())
+}
+
+// I3: a device whose token of shared storage in Procy storage can't be made is told so in general words: never the
+// operators' account nor Google's answer.
+func TestDeviceProblemHidesProcyAccount(t *testing.T) {
+	h := newHarness(t)
+	shared, err := sharedstorage.NewService(sharedstorage.Options{Store: sharedstorage.NewSQLiteStore(h.db, quiet),
+		Locations: h.store, Procy: failingProcy{}, Log: quiet})
+	require.NoError(t, err)
+	_, err = shared.Set(ctxA, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy}, "root")
+	require.NoError(t, err)
+	h.svc, err = cloudstorage.NewService(context.Background(), cloudstorage.Options{Store: h.store, Vault: h.vault,
+		Devices: h.devs, Pusher: h.pusher, Google: h.google, Shared: shared, Debounce: 20 * time.Millisecond, Log: quiet})
+	require.NoError(t, err)
+	require.NoError(t, h.store.InsertCopy(ctxA, storetest.InFolder(storetest.NewCopy("c1", cloudstorage.SharedID), "devices/web-01/")))
+	require.NoError(t, h.svc.Push(ctxA, "c1"))
+	st, err := h.store.ListStatus(ctxA, "c1")
+	require.NoError(t, err)
+	found := false
+	for _, s := range st {
+		if s.Kind == cloudstorage.KindDevice {
+			found = true
+			v := cloudstorage.DeviceViewOf("c1", h.devs.get("c1"), &s)
+			assert.Contains(t, v.PushError, "Procy storage can't")
+			assert.NotContains(t, v.PushError, "operator-sa")
+			assert.NotContains(t, v.PushError, "PERMISSION_DENIED")
+		}
+	}
+	assert.True(t, found)
+}
+
+// failingProcy is Procy storage whose own account can't get a token.
+type failingProcy struct{}
+
+func (failingProcy) Token(context.Context) (string, error) {
+	return "", errors.New("operator-sa@procy-prod.iam.gserviceaccount.com: Google says 403 PERMISSION_DENIED")
+}
+func (failingProcy) Bucket() string              { return "example-procy" }
+func (failingProcy) Prefix(tid tenant.ID) string { return "orgs/" + string(tid) + "/" }
+func (failingProcy) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage, error) {
+	return &sharedstorage.ProcyUsage{LimitBytes: 10}, nil
+}
+func (failingProcy) ScheduleDeletion(context.Context, tenant.ID) error { return nil }
+func (failingProcy) CancelDeletion(context.Context, tenant.ID) error   { return nil }
+func (failingProcy) Wrote(context.Context, tenant.ID, int64)           {}

@@ -10,11 +10,14 @@ import (
 
 	"github.com/pohcee/procy-server/server/api/users"
 	"github.com/pohcee/procy-server/server/chconfig"
+	"github.com/pohcee/procy-server/server/cloudstorage"
+	cloudstoragetest "github.com/pohcee/procy-server/server/cloudstorage/storetest"
 	"github.com/pohcee/procy-server/server/notifications"
 	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/i18n"
 	"github.com/pohcee/procy-server/share/refs"
+	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/storage/gcs/gcstest"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -184,4 +187,46 @@ func TestSharedOnInProcy(t *testing.T) {
 	got, err = on(context.Background(), tenant.Default)
 	require.NoError(t, err)
 	assert.False(t, got, "turned off")
+}
+
+// I4: what a device's copy uploads into shared storage in Procy storage counts toward the limit at once: the
+// organization is found full before the next measurement.
+func TestDeviceCopyBytesFlipFullEarly(t *testing.T) {
+	a := newCredentialsAPI(t, func(c *chconfig.Config) {
+		c.CloudStorage = chconfig.CloudStorageConfig{Enabled: true, TokenLifetime: time.Hour, PushInterval: 30 * time.Minute,
+			StatusRetention: 30 * 24 * time.Hour, ProcyBucket: "example-procy", ProcyPrefix: "orgs/", ProcyDefaultLimit: "10GB"}
+	})
+	ctx := storageTestCtx()
+	f := gcstest.New(t)
+	cfg := procystorage.Config{Bucket: f.Bucket, Prefix: "orgs/", DefaultLimit: 1000}
+	svc, err := procystorage.NewService(procystorage.Options{Config: cfg, Store: a.repos.ProcyStorage, Source: procyTestSource{cfg},
+		Bucket: procystorage.GCSBucket{C: f.Client(t)}, Log: testLog})
+	require.NoError(t, err)
+	shared, err := sharedstorage.NewService(sharedstorage.Options{Store: a.repos.SharedStorage, Locations: a.repos.CloudStorage,
+		Procy: sharedProcy{svc: svc, log: testLog}, Log: testLog})
+	require.NoError(t, err)
+	cs, err := cloudstorage.NewService(ctx, cloudstorage.Options{Store: a.repos.CloudStorage, Vault: a.al.vaultManager,
+		Devices: storageDevices{a.al.clientService}, Pusher: &recordingDispatcher{}, Shared: shared, Log: testLog})
+	require.NoError(t, err)
+	_, err = shared.Set(ctx, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy}, "root")
+	require.NoError(t, err)
+	c := storetestCopy("c1")
+	require.NoError(t, a.repos.CloudStorage.InsertCopy(ctx, c))
+
+	cs.Report(ctx, "c1", storage.Report{Copies: []storage.CopyStatus{{ID: c.ID, UploadedBytes: 600}}})
+	st, err := svc.Status(ctx, tenant.Default)
+	require.NoError(t, err)
+	assert.Equal(t, int64(600), st.Bytes)
+	assert.False(t, st.Full)
+	cs.Report(ctx, "c1", storage.Report{Copies: []storage.CopyStatus{{ID: c.ID, UploadedBytes: 1100}}})
+	st, err = svc.Status(ctx, tenant.Default)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1100), st.Bytes)
+	assert.True(t, st.Full, "full before the next measurement")
+}
+
+func storetestCopy(clientID string) *cloudstorage.Copy {
+	c := cloudstoragetest.NewCopy(clientID, cloudstorage.SharedID)
+	c.Prefix = "devices/name of c1/"
+	return c
 }

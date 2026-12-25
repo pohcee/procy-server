@@ -648,7 +648,38 @@ func (s *Service) Connected(ctx context.Context, clientID string) {
 }
 
 func (s *Service) Report(ctx context.Context, clientID string, r storage.Report) {
-	SaveReport(ctx, s.o.Store, s.o.Meter, s.o.Log, clientID, r)
+	inc := SaveReport(ctx, s.o.Store, s.o.Meter, s.o.Log, clientID, r)
+	if s.o.Shared != nil && len(inc) > 0 {
+		s.sharedWrote(ctx, clientID, inc)
+	}
+}
+
+// sharedWrote tells shared storage what the device's copies and cloud drives into it uploaded since their last
+// report (inc), so that Procy storage counts it toward the organization's limit at once.
+func (s *Service) sharedWrote(ctx context.Context, clientID string, inc map[string]Totals) {
+	var up int64
+	copies, err := s.o.Store.ListCopies(ctx, clientID)
+	if err == nil {
+		for _, c := range copies {
+			if c.LocationID == SharedID {
+				up = saturatingAdd(up, inc[StatusKey(KindCopy, c.ID)].Up)
+			}
+		}
+	}
+	drives, derr := s.o.Store.ListDrives(ctx, clientID)
+	if derr == nil {
+		for _, d := range drives {
+			if d.LocationID == SharedID {
+				up = saturatingAdd(up, inc[StatusKey(KindDrive, d.ID)].Up)
+			}
+		}
+	}
+	if err := errors.Join(err, derr); err != nil {
+		s.o.Log.Errorf("device %s: reading its items to count what it wrote into shared storage: %v", clientID, err)
+	}
+	if up = min(up, MaxReportIncrease); up > 0 {
+		s.o.Shared.DeviceWrote(ctx, up)
+	}
 }
 
 func (s *Service) NeedSecrets(ctx context.Context, clientID string, n storage.NeedSecrets) {

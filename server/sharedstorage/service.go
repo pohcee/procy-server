@@ -540,6 +540,23 @@ func (s *Service) DevicePlace(ctx context.Context) (*cloudstorage.SharedPlace, e
 		}}, nil
 }
 
+// DeviceWrote implements cloudstorage.SharedStorage: in Procy storage, what devices uploaded counts toward the
+// organization's limit at once (up to MaxReportedBytes a report; the hourly measuring corrects the estimate).
+func (s *Service) DeviceWrote(ctx context.Context, bytes int64) {
+	if bytes <= 0 || s.o.Procy == nil {
+		return
+	}
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return
+	}
+	st, err := s.Settings(ctx)
+	if err != nil || !st.Enabled || st.Place != PlaceProcy {
+		return
+	}
+	s.o.Procy.Wrote(ctx, tid, min(bytes, MaxReportedBytes))
+}
+
 // DeviceGrants are the grants of a device's token for the folders its items of one use reach: merged, and the whole
 // of shared storage when they are more than a token takes.
 func DeviceGrants(folders []string, write bool) []Grant {

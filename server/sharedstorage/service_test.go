@@ -832,3 +832,19 @@ func TestPersonTokenShortLivedProcy(t *testing.T) {
 	require.ErrorAs(t, err, &passing)
 	assert.NotContains(t, err.Error(), "tokens@")
 }
+
+// I4: what devices upload counts toward Procy storage's limit only while shared storage is on in it.
+func TestDeviceWroteCountsInProcy(t *testing.T) {
+	f := newFixture(t)
+	f.inOwnBucket(t)
+	f.svc.DeviceWrote(f.ctx, 100)
+	assert.Zero(t, f.procy.wrote, "the organization's own bucket")
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy, Confirm: true})
+	f.svc.DeviceWrote(f.ctx, 100)
+	f.svc.DeviceWrote(f.ctx, -5)
+	f.svc.DeviceWrote(f.ctx, 1<<50)
+	assert.Equal(t, int64(100+sharedstorage.MaxReportedBytes), f.procy.wrote)
+	f.set(t, sharedstorage.Update{Enabled: false, Place: sharedstorage.PlaceProcy, Confirm: true})
+	f.svc.DeviceWrote(f.ctx, 100)
+	assert.Equal(t, int64(100+sharedstorage.MaxReportedBytes), f.procy.wrote, "off")
+}

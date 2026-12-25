@@ -281,6 +281,9 @@ bucket: give each site its own location (see the security note in the docs).
   `share/storage/wire.go` — e.g. `held_reason`, `held_deletes`, `last_run_started`, `last_run_finished`, `next_run`,
   `files`, `bytes`, `pending_files`, `pending_bytes`, `bytes_per_sec`, `uploaded_bytes`, `downloaded_bytes`,
   `conflicts`, `errors: [{path, message}]` (≤ 20), `message`; drives `cache_bytes`, `unsaved_files`, `unsaved_bytes`.
+  The increase of `uploaded_bytes` of copies and drives into shared storage in Procy storage counts toward the
+  organization's limit at once (on a server process that has Procy storage; a separate device process leaves it to
+  the hourly measuring).
 
 ## Device view
 

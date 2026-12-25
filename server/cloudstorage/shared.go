@@ -29,6 +29,9 @@ type SharedPlace struct {
 type SharedStorage interface {
 	// DevicePlace returns where shared storage of the tenant of ctx is now; nil when it is off or has no place.
 	DevicePlace(ctx context.Context) (*SharedPlace, error)
+	// DeviceWrote counts bytes a device's copies and cloud drives uploaded into shared storage of the tenant of ctx
+	// since they last reported (Procy storage's limit).
+	DeviceWrote(ctx context.Context, bytes int64)
 }
 
 // sharedLocation is the location of p as devices get it.
