@@ -266,7 +266,7 @@ func (h *heldServer) count() int {
 func TestHeldReportedAfterConnectAndDropped(t *testing.T) {
 	since := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	f := &fakeHolder{
-		held: []session.HeldStream{{ConnectionID: "c1", Person: "jason", PersonKey: "SHA256:k", Target: "127.0.0.1:22",
+		held: []session.HeldStream{{ConnectionID: "c1", Person: "robin", PersonKey: "SHA256:k", Target: "127.0.0.1:22",
 			Since: since}},
 		streams: map[string][2]string{"c1": {"SHA256:k", "127.0.0.1:22"}},
 	}
@@ -295,7 +295,7 @@ func TestHeldReportedAfterConnectAndDropped(t *testing.T) {
 // An old server answers false: everything stays held, and is reported again every 15 s.
 func TestHeldOldServerKeeps(t *testing.T) {
 	f := &fakeHolder{
-		held:    []session.HeldStream{{ConnectionID: "c1", Person: "jason", PersonKey: "SHA256:k", Target: "t:1"}},
+		held:    []session.HeldStream{{ConnectionID: "c1", Person: "robin", PersonKey: "SHA256:k", Target: "t:1"}},
 		streams: map[string][2]string{"c1": {"SHA256:k", "t:1"}},
 	}
 	c := newDeviceSSH(t, true).client

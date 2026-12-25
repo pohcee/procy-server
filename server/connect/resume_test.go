@@ -72,7 +72,7 @@ func TestAnswerWithoutResumeUnchanged(t *testing.T) {
 			ws := serve(t, b, testRequest(false), Options{Resume: tc.resume})
 			got := readRaw(t, ws)
 			want := `{"type":"answer","v":1,"ok":true,"mode":"device","client_id":"c1","client_name":"erp-gateway",` +
-				`"user":"jason","device_key":"SHA256:dev","connection_id":"` + b.sessionReq.ConnectionID + `"}`
+				`"user":"robin","device_key":"SHA256:dev","connection_id":"` + b.sessionReq.ConnectionID + `"}`
 			assert.Equal(t, want, got)
 		})
 	}
@@ -176,7 +176,7 @@ func TestRecheckDropsHeld(t *testing.T) {
 	for _, tc := range []struct {
 		result *bool
 		person string
-	}{{ptr(true), ""}, {nil, "jason"}} {
+	}{{ptr(true), ""}, {nil, "robin"}} {
 		b := &fakeBackend{}
 		b.session = resumableSession(b, tc.result)
 		ws := serve(t, b, testRequest(false), Options{Resume: true, RecheckEvery: 20 * time.Millisecond})
@@ -282,7 +282,7 @@ func TestResumeRefusedDrops(t *testing.T) {
 			continue
 		}
 		require.Eventually(t, func() bool { return len(b.dropped()) == 1 }, 2*time.Second, 10*time.Millisecond)
-		assert.Equal(t, droppedHeld{"c1", "jason", []session.Drop{{ConnectionID: streamID, Code: drop}}}, b.dropped()[0],
+		assert.Equal(t, droppedHeld{"c1", "robin", []session.Drop{{ConnectionID: streamID, Code: drop}}}, b.dropped()[0],
 			"only if the device knows the stream as this person's")
 	}
 }
@@ -292,21 +292,21 @@ func TestResumeAttempts(t *testing.T) {
 	now := time.Now()
 	att.now = func() time.Time { return now }
 	for i := 0; i < 3; i++ {
-		assert.True(t, att.allow("org-a", "jason", "s1"))
+		assert.True(t, att.allow("org-a", "robin", "s1"))
 	}
-	assert.False(t, att.allow("org-a", "jason", "s1"))
-	assert.True(t, att.allow("org-a", "jason", "s2"), "per stream")
+	assert.False(t, att.allow("org-a", "robin", "s1"))
+	assert.True(t, att.allow("org-a", "robin", "s2"), "per stream")
 	assert.True(t, att.allow("org-a", "ann", "s1"), "per person")
-	assert.True(t, att.allow("org-b", "jason", "s1"), "per organization")
+	assert.True(t, att.allow("org-b", "robin", "s1"), "per organization")
 	now = now.Add(time.Minute)
-	assert.True(t, att.allow("org-a", "jason", "s1"), "a new minute")
+	assert.True(t, att.allow("org-a", "robin", "s1"), "a new minute")
 
 	// a person may try only so many streams a minute; others aren't affected
 	for i := 1; i < attemptsPerUser; i++ {
-		require.True(t, att.allow("org-a", "jason", streamN(i)))
+		require.True(t, att.allow("org-a", "robin", streamN(i)))
 	}
-	assert.False(t, att.allow("org-a", "jason", "one-more"))
-	assert.True(t, att.allow("org-a", "jason", "s1"), "a stream counted already")
+	assert.False(t, att.allow("org-a", "robin", "one-more"))
+	assert.True(t, att.allow("org-a", "robin", "s1"), "a stream counted already")
 	assert.True(t, att.allow("org-a", "ann", "s9"))
 	assert.LessOrEqual(t, len(att.counts), attemptsMax)
 

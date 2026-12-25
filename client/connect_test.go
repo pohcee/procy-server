@@ -158,7 +158,7 @@ func testLogFile(t *testing.T) *os.File {
 }
 
 func channelRequest(target, personKey string) session.ChannelRequest {
-	return session.ChannelRequest{V: session.Version, ALPN: session.ALPNPerson, Person: "jason",
+	return session.ChannelRequest{V: session.Version, ALPN: session.ALPNPerson, Person: "robin",
 		PersonKey: personKey, Target: target, ConnectionID: "c1"}
 }
 

@@ -146,7 +146,7 @@ func TestPeerAttachment(t *testing.T) {
 func TestPeerDropHeld(t *testing.T) {
 	forBothTransports(t, func(t *testing.T, pr *pair) {
 		drops := []session.Drop{{ConnectionID: "conn-1", Code: "access_lost"}}
-		require.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "jason", drops))
+		require.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "robin", drops))
 		require.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "", nil), "nothing to drop: no call")
 		many := make([]session.Drop, session.MaxDrops+3)
 		for i := range many {
@@ -157,7 +157,7 @@ func TestPeerDropHeld(t *testing.T) {
 		got := append([]droppedHeld(nil), pr.local.drops...)
 		pr.local.mu.Unlock()
 		require.Len(t, got, 3)
-		assert.Equal(t, droppedHeld{clientID: "c1", person: "jason", drops: drops}, got[0])
+		assert.Equal(t, droppedHeld{clientID: "c1", person: "robin", drops: drops}, got[0])
 		assert.Len(t, got[1].drops, session.MaxDrops, "in parts the device takes")
 		assert.Len(t, got[2].drops, 3)
 		assert.Equal(t, "", got[1].person)
@@ -166,7 +166,7 @@ func TestPeerDropHeld(t *testing.T) {
 		old := http.NewServeMux()
 		old.HandleFunc("POST "+pathStream, pr.srv.handleStream)
 		pr.reconfigure(t, func(h *http.Server) { h.Handler = pr.srv.authorized(old) })
-		assert.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "jason", drops))
+		assert.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "robin", drops))
 	})
 }
 
@@ -175,7 +175,7 @@ func TestPeerResumeRoles(t *testing.T) {
 	p := newPKI(t)
 	pr := startPair(t, p.auth(t, "node-b", false, RoleDevice), p.auth(t, "node-c", false, RoleDevice))
 	seen := resumableSessions(pr, true)
-	require.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "jason", []session.Drop{{ConnectionID: "x", Code: "access_lost"}}))
+	require.NoError(t, pr.dispatcher.DropHeld(ctxA(), "c1", "robin", []session.Drop{{ConnectionID: "x", Code: "access_lost"}}))
 	assert.Empty(t, pr.local.drops)
 	att := sessionReq
 	att.ResumeOf = "conn-0"
@@ -226,7 +226,7 @@ func TestPeerHeldChecks(t *testing.T) {
 			return len(hub.subs) == 1
 		}, 5*time.Second, 20*time.Millisecond)
 
-		held := []session.HeldStream{{ConnectionID: "conn-1", Person: "jason", Target: "127.0.0.1:22"}}
+		held := []session.HeldStream{{ConnectionID: "conn-1", Person: "robin", Target: "127.0.0.1:22"}}
 		drops, err := hub.CheckHeld(ctxA(), "c1", held)
 		require.NoError(t, err)
 		assert.Equal(t, checker.drops, drops)

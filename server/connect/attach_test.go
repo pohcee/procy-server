@@ -77,10 +77,10 @@ func TestAttemptsCoverMaxPerUser(t *testing.T) {
 	for _, maxPerUser := range []int{100, 500} {
 		att := NewAttempts(30, maxPerUser)
 		for i := range maxPerUser {
-			require.True(t, att.allow("org-a", "jason", streamN(i)), "stream %d of %d", i, maxPerUser)
+			require.True(t, att.allow("org-a", "robin", streamN(i)), "stream %d of %d", i, maxPerUser)
 		}
 		n := maxPerUser
-		for att.allow("org-a", "jason", streamN(n)) {
+		for att.allow("org-a", "robin", streamN(n)) {
 			n++
 		}
 		assert.Equal(t, 2*maxPerUser, n, "twice the open connections, for those that ended in the same minute")

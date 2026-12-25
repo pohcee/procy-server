@@ -139,10 +139,10 @@ const personKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 
 func testRequest(endToEnd bool) Request {
 	return Request{
-		Tenant: "org-a", Username: "jason", ClientID: "c1", ClientName: "erp-gateway",
+		Tenant: "org-a", Username: "robin", ClientID: "c1", ClientName: "erp-gateway",
 		Session: dispatch.SessionRequest{
 			StreamRequest: dispatch.StreamRequest{Host: "127.0.0.1", Port: 22, Scheme: "ssh"},
-			Username:      "jason", PersonKey: personKey, EndToEnd: endToEnd,
+			Username:      "robin", PersonKey: personKey, EndToEnd: endToEnd,
 		},
 	}
 }
@@ -194,7 +194,7 @@ func TestAnswerDevice(t *testing.T) {
 	assert.Equal(t, "SHA256:dev", a["device_key"])
 	assert.Equal(t, "c1", a["client_id"])
 	assert.Equal(t, "erp-gateway", a["client_name"])
-	assert.Equal(t, "jason", a["user"])
+	assert.Equal(t, "robin", a["user"])
 	assert.NotEmpty(t, a["connection_id"])
 	assert.Equal(t, a["connection_id"], b.sessionReq.ConnectionID, "the session is recorded under it")
 

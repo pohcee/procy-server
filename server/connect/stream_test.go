@@ -114,7 +114,7 @@ func TestResumableCleanEndNoAttachment(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			inner, up, err := session.Accept(ctx, d.deviceEnd, session.AcceptOptions{
-				Key: deviceKey, ALPN: session.ALPNPerson, Holder: holder, ConnectionID: req.ConnectionID, Person: "jason",
+				Key: deviceKey, ALPN: session.ALPNPerson, Holder: holder, ConnectionID: req.ConnectionID, Person: "robin",
 				Check: func(string, session.Hello) *session.Refused { return nil },
 				Dial: func(ctx context.Context, target string) (net.Conn, error) {
 					var dl net.Dialer
