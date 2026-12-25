@@ -334,7 +334,7 @@ type Captcha interface {
 }
 
 // Export is the configuration of an organization, without secrets (no passwords, TOTP secrets, API tokens, client
-// credentials or vault values).
+// credentials, vault values or keys of storage locations).
 type Export struct {
 	Format       string         `json:"format"`
 	Organization map[string]any `json:"organization"`
@@ -345,8 +345,12 @@ type Export struct {
 	ClientGroups []any          `json:"client_groups"`
 	Tunnels      []any          `json:"stored_tunnels"`
 	Doors        []any          `json:"doors"`
-	Schedules    []any          `json:"schedules"`
-	Library      []any          `json:"library"`
+	// cloud storage: locations (without their keys), copies and cloud drives
+	StorageLocations []any `json:"storage_locations"`
+	StorageCopies    []any `json:"storage_copies"`
+	StorageDrives    []any `json:"storage_drives"`
+	Schedules        []any `json:"schedules"`
+	Library          []any `json:"library"`
 }
 
 // ExportFormat names the export's format and version.
