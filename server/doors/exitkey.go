@@ -21,6 +21,8 @@ import (
 //   - an entry that answers a door with exits not_configured (its config may name only a key the exit got since, and
 //     then it never attempts) makes its node read the exits' keys again, at the waits of a door without keys: after
 //     noKeyAgain, doubling up to SyncEvery while it stays so.
+// The same waits bring the doors again to an entry that didn't answer put_doors, and to one that answered a door
+// address_in_use: without them its status would stay so until the next sync of every entry, SyncEvery later.
 // None of this lets a key through that the entry's config doesn't name: the entry checks every key against its own.
 
 // noKeyAgain is the first wait before an entry that got a door without any exit's key gets it again; it doubles up
@@ -115,12 +117,13 @@ func (s *Service) tellExitDoors(ctx context.Context) {
 	}
 }
 
-// keyLater schedules the next sync of entry ck while a door it got has no exit's key (noKey); else it resets the wait.
-func (s *Service) keyLater(ctx context.Context, ck clientKey, noKey bool) {
+// keyLater schedules the next sync of entry ck while it must get its doors again soon (again: a door without any exit's
+// key, or one it couldn't take yet); else it resets the wait.
+func (s *Service) keyLater(ctx context.Context, ck clientKey, again bool) {
 	s.keys.mu.Lock()
 	defer s.keys.mu.Unlock()
 	s.keys.init()
-	if !noKey {
+	if !again {
 		delete(s.keys.wait, ck)
 		return
 	}

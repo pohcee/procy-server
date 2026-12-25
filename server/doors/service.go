@@ -952,8 +952,8 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		return
 	}
 	put := sharedoors.Put{Doors: []sharedoors.Definition{}}
-	noKey := false
-	defer func() { s.keyLater(ctx, ck, noKey) }()
+	again := false // sent again soon (exitkey.go): a door without any exit's key, or one the entry couldn't take yet
+	defer func() { s.keyLater(ctx, ck, again) }()
 	for _, d := range list {
 		if !d.Enabled {
 			continue
@@ -971,7 +971,7 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 		if exits := s.exitsOf(ctx, d); len(exits) > 0 {
 			def.Exits = exits
 		} else {
-			noKey = true
+			again = true
 		}
 		put.Doors = append(put.Doors, def)
 	}
@@ -999,12 +999,16 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// no answer (or a refusal): the status would say "hasn't answered" until the next sync of every entry,
+		// SyncEvery later; the doors are sent again sooner, at the waits of a door without keys
 		s.log.Infof("tunnels between devices of client %s: %v", clientID, err)
+		again = len(put.Doors) > 0
 		return
 	}
 	var pr sharedoors.PutReply
 	if err := json.Unmarshal(reply, &pr); err != nil {
 		s.log.Infof("tunnels between devices of client %s: its answer to %s can't be read: %v", clientID, sharedoors.PutRequestType, err)
+		again = len(put.Doors) > 0
 		return
 	}
 	states := make(map[string]sharedoors.Status, len(pr.Doors))
@@ -1015,12 +1019,16 @@ func (s *Service) Sync(ctx context.Context, clientID string) {
 	s.replies[ck] = states
 	// A door with exits that the entry says isn't configured: its config may name only a key the exit got since
 	// (reinstalled, connected to another node), and an entry that doesn't attempt gets no wrong_key. The exits' keys
-	// are read again, at the waits of a door without keys (noKeyAgain doubling up to SyncEvery).
+	// are read again, at the waits of a door without keys (noKeyAgain doubling up to SyncEvery). A door whose address
+	// another program holds is sent again at the same waits: the entry listens once the program lets it go.
 	for _, d := range put.Doors {
+		if states[d.ID].State == sharedoors.StateAddressInUse {
+			again = true
+		}
 		if len(d.Exits) == 0 || states[d.ID].State != sharedoors.StateNotConfigured {
 			continue
 		}
-		noKey = true
+		again = true
 		for _, x := range d.Exits {
 			delete(s.names, clientKey{tid, x.ID})
 		}

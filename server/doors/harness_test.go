@@ -241,6 +241,7 @@ type device struct {
 	exits     map[string][]string
 	puts      []sharedoors.Put
 	putReply  func(sharedoors.Put) sharedoors.PutReply
+	refuse    int          // put_doors refused this many more times (a client whose doors aren't ready yet)
 	channels  atomic.Int32 // every channel the server opened on this device
 	exitOpens []sharedoors.ExitOpen
 	dials     atomic.Int32
@@ -331,6 +332,12 @@ func (d *device) serveRequests(reqs <-chan *ssh.Request) {
 		_ = json.Unmarshal(r.Payload, &p)
 		d.mu.Lock()
 		d.puts = append(d.puts, p)
+		if d.refuse > 0 {
+			d.refuse--
+			d.mu.Unlock()
+			_ = r.Reply(false, []byte("not ready"))
+			continue
+		}
 		reply := sharedoors.PutReply{}
 		if d.putReply != nil {
 			reply = d.putReply(p)

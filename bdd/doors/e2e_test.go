@@ -90,7 +90,9 @@ func startSiteWith(t *testing.T, o siteOptions) *site {
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
 	s := &site{Pair: helpers.StartPairWith(t, rportd, rport, helpers.PairOptions{ServerConf: o.serverConf}),
 		target: o.target}
-	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+	// the entry listens there only once the door is sent: a port the system could hand out meanwhile may be taken
+	// (address_in_use)
+	s.listen = "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
 	if s.target == "" {
 		s.target = "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
 	}
@@ -105,9 +107,28 @@ func startSiteWith(t *testing.T, o siteOptions) *site {
 		exitExtra = exitConf
 	}
 	s.exit.Configure(exitExtra(s.target, entryKey) + o.clientConf)
+	t.Cleanup(s.logOnFailure)
 	s.exit.Start()
 	s.entry.Start()
 	return s
+}
+
+// logOnFailure logs, when the test failed, the doors as the API shows them and the end of the entry's and the exit's
+// logs (WaitFor shows only the pair's own client).
+func (s *site) logOnFailure() {
+	if !s.T.Failed() {
+		return
+	}
+	var list []json.RawMessage
+	s.Get("/doors", &list)
+	s.T.Logf("doors: %s", list)
+	for _, c := range []*helpers.Client{s.entry, s.exit} {
+		b, _ := os.ReadFile(c.Log)
+		if len(b) > 12000 {
+			b = b[len(b)-12000:]
+		}
+		s.T.Logf("%s log:\n%s", c.ID, b)
+	}
 }
 
 func (s *site) createDoor() door {
@@ -128,8 +149,13 @@ func (s *site) door(id string) door {
 // waitStatus waits until the door's status is want.
 func (s *site) waitStatus(id, want string, within time.Duration) door {
 	var d door
+	seen := ""
 	s.WaitFor("door status "+want, within, func() bool {
 		d = s.door(id)
+		if now := d.Status + " (" + d.StatusDetail + ")"; d.Status != want && now != seen {
+			seen = now
+			s.T.Logf("door status %s", now)
+		}
 		return d.Status == want
 	})
 	return d
@@ -209,13 +235,11 @@ func TestDoorEndToEnd(t *testing.T) {
 	})
 
 	t.Run("restarting the exit", func(_ *testing.T) {
-		s.exit.Stop()
-		s.exit.Start()
+		s.exit.Restart()
 		s.waitListening(10 * time.Second)
 	})
 	t.Run("restarting the entry", func(_ *testing.T) {
-		s.entry.Stop()
-		s.entry.Start()
+		s.entry.Restart()
 		s.waitListening(10 * time.Second)
 	})
 	t.Run("restarting rportd", func(_ *testing.T) {
@@ -246,8 +270,7 @@ func TestDoorWrongClock(t *testing.T) {
 		t.Skip("faketime isn't installed")
 	}
 	s := startSite(t, nil)
-	s.exit.Stop()
-	s.exit.StartWith(faketime, "2001-01-01 00:00:00")
+	s.exit.Restart(faketime, "2001-01-01 00:00:00")
 	d := s.createDoor()
 	s.waitStatus(d.ID, "listening", 30*time.Second)
 	echoBothWays(t, s.listen, payload(64<<10))

@@ -186,8 +186,8 @@ func startWebSite(t *testing.T) *webSite {
 	root := helpers.FindProjectRoot(t)
 	rportd, rport := helpers.Build(t, filepath.Join(root, "cmd/rportd")), helpers.Build(t, filepath.Join(root, "cmd/rport"))
 	s := &webSite{Pair: helpers.StartPair(t, rportd, rport)}
-	s.toERP = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
-	s.toWarehouse = "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+	s.toERP = "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
+	s.toWarehouse = "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
 	s.erpAddr, s.erpFiles, s.recvAddr, s.received, s.accessLog = startWebServer(t)
 
 	s.warehouse, s.erp = s.NewClient(rport, "warehouse-gateway"), s.NewClient(rport, "erp-gateway")
