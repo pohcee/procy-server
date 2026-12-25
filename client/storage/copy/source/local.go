@@ -87,7 +87,7 @@ func (l *local) ReadDir(ctx context.Context, dir string) ([]Entry, error) {
 			if err != nil {
 				return nil, err
 			}
-			all = append(all, entryOf(de.Name(), fi))
+			all = append(all, l.entry(Join(dir, de.Name()), fi))
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -103,7 +103,16 @@ func (l *local) Stat(_ context.Context, name string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryOf(filepath.Base(l.name(name)), fi), nil
+	return l.entry(name, fi), nil
+}
+
+// entry is entryOf, with the files of cloud and tiering file systems on Windows taken as files.
+func (l *local) entry(name string, fi fs.FileInfo) Entry {
+	e := entryOf(filepath.Base(l.name(name)), fi)
+	if fi.Mode()&fs.ModeIrregular != 0 && regularReparse(filepath.Join(l.root.Name(), l.name(name))) {
+		e.Kind, e.Size = File, fi.Size()
+	}
+	return e
 }
 
 type localFile struct{ *os.File }
@@ -120,7 +129,7 @@ func (l *local) Open(_ context.Context, name string) (Reader, error) {
 	// Lstat first: Root follows links that stay inside it, and a link is never copied.
 	if fi, err := l.root.Lstat(l.name(name)); err != nil {
 		return nil, err
-	} else if !fi.Mode().IsRegular() {
+	} else if l.entry(name, fi).Kind != File {
 		return nil, fmt.Errorf("%s is not a regular file", name)
 	}
 	f, err := l.root.Open(l.name(name))

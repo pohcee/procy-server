@@ -28,6 +28,7 @@ var (
 	keyIdentity = []byte("identity")  // bucket, prefix and device folder the records are about
 	keySeenRun  = []byte("seen_run")  // the last Copy.RunRequested acted on
 	keySeenCont = []byte("seen_continue")
+	keyHeld     = []byte("held") // "reason deletes" of the last run, if it was held
 )
 
 // record is one agreed path: the device file had Size, MTime (unix ns, as the device reports it) and content CRC, and
@@ -50,8 +51,6 @@ func (r record) encode() []byte {
 	b = binary.AppendVarint(b, r.MTime)
 	return binary.AppendVarint(b, r.Gen)
 }
-
-var errRecord = errors.New("damaged index record")
 
 func decodeRecord(b []byte) (record, error) {
 	if len(b) < 5 || b[0] > 1 {
@@ -87,9 +86,11 @@ type uploadSession struct {
 type index struct {
 	db *bolt.DB
 
+	flushMu sync.Mutex // one commit at a time; flush returns when what was staged before it is committed
 	mu      sync.Mutex
 	staged  []stagedOp
-	lost    bool // tests: a crash, nothing more is committed
+	failed  error // the first commit that failed; its operations are staged again
+	lost    bool  // tests: a crash, nothing more is committed
 	stopped chan struct{}
 	done    chan struct{}
 }
@@ -115,8 +116,8 @@ func openIndex(path string) (ix *index, rebuilt bool, err error) {
 		}
 	}
 	if err != nil {
-		if _, statErr := os.Stat(path); statErr != nil {
-			return nil, false, err // nothing to move aside: a real failure (permissions, disk)
+		if !isDamage(err) {
+			return nil, false, err // busy (another process has it), permissions, disk: not a reason to start over
 		}
 		if mvErr := os.Rename(path, path+".damaged"); mvErr != nil {
 			return nil, false, fmt.Errorf("index damaged (%v), and it can't be moved aside: %w", err, mvErr)
@@ -135,27 +136,35 @@ func openIndex(path string) (ix *index, rebuilt bool, err error) {
 	return ix, rebuilt, nil
 }
 
+// errRecord marks damage of the index file: a record, the version, or something bbolt panicked about.
+var errRecord = errors.New("damaged index")
+
+// isDamage tells damage of the file from other failures to open or use it.
+func isDamage(err error) bool {
+	return errors.Is(err, errRecord) || errors.Is(err, bolt.ErrInvalid) || errors.Is(err, bolt.ErrChecksum) ||
+		errors.Is(err, bolt.ErrVersionMismatch)
+}
+
+// contain turns a bbolt panic (it panics on some damage) into an errRecord.
+func contain(err *error) {
+	if p := recover(); p != nil {
+		*err = fmt.Errorf("%w: %v", errRecord, p)
+	}
+}
+
 func openBolt(path string) (db *bolt.DB, err error) {
-	defer func() {
-		if p := recover(); p != nil { // bbolt panics on some damage
-			err = fmt.Errorf("index damaged: %v", p)
-		}
-	}()
+	defer contain(&err)
 	return bolt.Open(path, 0o600, &bolt.Options{Timeout: 5 * time.Second, FreelistType: bolt.FreelistMapType})
 }
 
 // checkIndex makes the buckets of a new file, or checks the version and a sample of an existing one.
 func checkIndex(db *bolt.DB) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("index damaged: %v", p)
-		}
-	}()
+	defer contain(&err)
 	return db.Update(func(tx *bolt.Tx) error {
 		meta := tx.Bucket(bucketMeta)
 		if meta == nil {
 			if tx.Bucket(bucketFiles) != nil {
-				return errors.New("index without version")
+				return fmt.Errorf("%w: no version", errRecord)
 			}
 			var err error
 			if meta, err = tx.CreateBucket(bucketMeta); err != nil {
@@ -165,7 +174,7 @@ func checkIndex(db *bolt.DB) (err error) {
 				return err
 			}
 		} else if v := meta.Get(keyVersion); len(v) != 1 || v[0] != indexVersion {
-			return fmt.Errorf("index version %v", v)
+			return fmt.Errorf("%w: version %v", errRecord, v)
 		}
 		for _, name := range [][]byte{bucketFiles, bucketUploads} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
@@ -224,15 +233,28 @@ func (ix *index) stage(op stagedOp) {
 }
 
 // flush commits what is staged.
-func (ix *index) flush() error {
+func (ix *index) flush() (err error) {
+	ix.flushMu.Lock()
+	defer ix.flushMu.Unlock()
 	ix.mu.Lock()
 	ops := ix.staged
 	ix.staged = nil
+	failed := ix.failed
 	ix.mu.Unlock()
 	if len(ops) == 0 {
-		return nil
+		return failed
 	}
-	return ix.db.Update(func(tx *bolt.Tx) error {
+	defer func() {
+		if err != nil {
+			ix.mu.Lock()
+			ix.staged = append(ops, ix.staged...)
+			if ix.failed == nil {
+				ix.failed = err
+			}
+			ix.mu.Unlock()
+		}
+	}()
+	return ix.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketFiles)
 		for _, op := range ops {
 			var err error
@@ -249,10 +271,30 @@ func (ix *index) flush() error {
 	})
 }
 
+// fail records a failure to commit or read (it makes flush fail).
+func (ix *index) fail(err error) {
+	ix.mu.Lock()
+	if ix.failed == nil {
+		ix.failed = err
+	}
+	ix.mu.Unlock()
+}
+
+// update and view are db.Update and db.View that turn a bbolt panic into an error.
+func (ix *index) update(f func(tx *bolt.Tx) error) (err error) {
+	defer contain(&err)
+	return ix.db.Update(f)
+}
+
+func (ix *index) view(f func(tx *bolt.Tx) error) (err error) {
+	defer contain(&err)
+	return ix.db.View(f)
+}
+
 func (ix *index) upload(path string) (uploadSession, bool) {
 	var u uploadSession
 	var ok bool
-	_ = ix.db.View(func(tx *bolt.Tx) error {
+	_ = ix.view(func(tx *bolt.Tx) error {
 		if v := tx.Bucket(bucketUploads).Get([]byte(path)); v != nil {
 			ok = json.Unmarshal(v, &u) == nil
 		}
@@ -267,16 +309,16 @@ func (ix *index) setUpload(path string, u uploadSession) error {
 	if err != nil {
 		return err
 	}
-	return ix.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketUploads).Put([]byte(path), b) })
+	return ix.update(func(tx *bolt.Tx) error { return tx.Bucket(bucketUploads).Put([]byte(path), b) })
 }
 
 func (ix *index) dropUpload(path string) error {
-	return ix.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketUploads).Delete([]byte(path)) })
+	return ix.update(func(tx *bolt.Tx) error { return tx.Bucket(bucketUploads).Delete([]byte(path)) })
 }
 
 // dropStaleUploads forgets sessions older than maxAge (Google ends them after a week) and returns how many it dropped.
 func (ix *index) dropStaleUploads(now time.Time, maxAge time.Duration) error {
-	return ix.db.Update(func(tx *bolt.Tx) error {
+	return ix.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketUploads)
 		var old [][]byte
 		_ = b.ForEach(func(k, v []byte) error {
@@ -297,7 +339,7 @@ func (ix *index) dropStaleUploads(now time.Time, maxAge time.Duration) error {
 
 func (ix *index) identity() string {
 	var id string
-	_ = ix.db.View(func(tx *bolt.Tx) error {
+	_ = ix.view(func(tx *bolt.Tx) error {
 		id = string(tx.Bucket(bucketMeta).Get(keyIdentity))
 		return nil
 	})
@@ -309,7 +351,7 @@ func (ix *index) reset(id string) error {
 	ix.mu.Lock()
 	ix.staged = nil
 	ix.mu.Unlock()
-	return ix.db.Update(func(tx *bolt.Tx) error {
+	return ix.update(func(tx *bolt.Tx) error {
 		for _, name := range [][]byte{bucketFiles, bucketUploads} {
 			if err := tx.DeleteBucket(name); err != nil && !errors.Is(err, bolt.ErrBucketNotFound) {
 				return err
@@ -328,9 +370,32 @@ func (ix *index) reset(id string) error {
 	})
 }
 
+func (ix *index) held() (heldPlan, bool) {
+	var h heldPlan
+	var ok bool
+	_ = ix.view(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(bucketMeta).Get(keyHeld); v != nil {
+			_, err := fmt.Sscanf(string(v), "%s %d", &h.reason, &h.deletes)
+			ok = err == nil
+		}
+		return nil
+	})
+	return h, ok
+}
+
+// setHeld saves the held plan; nil forgets it.
+func (ix *index) setHeld(h *heldPlan) error {
+	return ix.update(func(tx *bolt.Tx) error {
+		if h == nil {
+			return tx.Bucket(bucketMeta).Delete(keyHeld)
+		}
+		return tx.Bucket(bucketMeta).Put(keyHeld, fmt.Appendf(nil, "%s %d", h.reason, h.deletes))
+	})
+}
+
 func (ix *index) metaTime(key []byte) time.Time {
 	var t time.Time
-	_ = ix.db.View(func(tx *bolt.Tx) error {
+	_ = ix.view(func(tx *bolt.Tx) error {
 		if ns, n := binary.Varint(tx.Bucket(bucketMeta).Get(key)); n > 0 {
 			t = time.Unix(0, ns)
 		}
@@ -340,7 +405,7 @@ func (ix *index) metaTime(key []byte) time.Time {
 }
 
 func (ix *index) setMetaTime(key []byte, t time.Time) error {
-	return ix.db.Update(func(tx *bolt.Tx) error {
+	return ix.update(func(tx *bolt.Tx) error {
 		if t.IsZero() {
 			return tx.Bucket(bucketMeta).Delete(key)
 		}
@@ -350,7 +415,7 @@ func (ix *index) setMetaTime(key []byte, t time.Time) error {
 
 // totals counts the files in the index and their bytes.
 func (ix *index) totals() (files, bytes int64, err error) {
-	err = ix.db.View(func(tx *bolt.Tx) error {
+	err = ix.view(func(tx *bolt.Tx) error {
 		return tx.Bucket(bucketFiles).ForEach(func(_, v []byte) error {
 			r, err := decodeRecord(v)
 			if err != nil {

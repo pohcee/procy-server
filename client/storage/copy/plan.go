@@ -260,6 +260,7 @@ type dirView struct {
 	R        bool // the bucket has a placeholder or objects in it
 	P        int64
 	HasI     bool
+	IGen     int64 // the placeholder's generation when the folder was recorded (0: only implied by its files)
 }
 
 func decideDir(m mode, v dirView) opKind {
@@ -294,6 +295,9 @@ func decideDir(m mode, v dirView) opKind {
 		}
 	default:
 		switch {
+		case v.D && v.HasI && v.Empty && v.IGen == 0:
+			// The folder was there only through its files, which are gone; the device keeps it, so the bucket gets it.
+			return opPlaceholder
 		case v.D && v.HasI:
 			return opRmdir // deleted in the bucket
 		case v.D && v.Empty:

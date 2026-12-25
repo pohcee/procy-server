@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"path"
 	"slices"
 	"strings"
@@ -190,6 +191,12 @@ func (t *transfers) do(ctx context.Context, a action) {
 		e.beforeAction(a)
 	}
 	var err error
+	defer func() {
+		if p := recover(); p != nil { // bbolt, on a damaged index: the run ends and moves it aside
+			e.ix.fail(fmt.Errorf("%w: %v", errRecord, p))
+			e.pathError(a.Path, fmt.Errorf("%v", p))
+		}
+	}()
 	transfer := true
 	switch a.Op {
 	case opRecord:
@@ -279,6 +286,9 @@ func (t *transfers) recorded(a action, p string, r record) {
 	t.e.ix.put(p, r)
 }
 
+// errExists is reported: it lasts if it is the same name in other capitals.
+var errExists = errors.New("a file of this name is on the device (made meanwhile, or the same name in other capitals)")
+
 // unchanged checks that a device path is still as the plan saw it (L.Exists false: still absent).
 func (t *transfers) unchanged(ctx context.Context, p string, l side) error {
 	st, err := t.fsys.Stat(ctx, p)
@@ -286,7 +296,7 @@ func (t *transfers) unchanged(ctx context.Context, p string, l side) error {
 	case !l.Exists && errors.Is(err, fs.ErrNotExist):
 		return nil
 	case !l.Exists && err == nil:
-		return errChanged // made meanwhile, or the same name in other capitals
+		return errExists
 	case err != nil:
 		if errors.Is(err, fs.ErrNotExist) {
 			return errChanged
@@ -334,7 +344,7 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 			return record{}, err
 		}
 	} else {
-		if crc, err = t.largeCRC(ctx, p, r, l); err != nil {
+		if crc, err = t.largeCRC(ctx, r, l); err != nil {
 			return record{}, err
 		}
 		opts.CRC32C = &crc
@@ -345,12 +355,9 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 	return record{Size: l.Size, MTime: l.MTime.UnixNano(), CRC: crc, Gen: obj.Generation}, nil
 }
 
-func (t *transfers) largeCRC(ctx context.Context, p string, r io.ReaderAt, l side) (uint32, error) {
+func (t *transfers) largeCRC(ctx context.Context, r io.ReaderAt, l side) (uint32, error) {
 	if l.HasCRC {
 		return l.CRC, nil
-	}
-	if s, ok := t.e.ix.upload(p); ok && s.Size == l.Size && s.MTime == l.MTime.UnixNano() {
-		return s.CRC, nil // computed when the session was started
 	}
 	h := gcs.NewCRC32C()
 	n, err := io.Copy(h, &ctxReader{ctx, io.NewSectionReader(r, 0, l.Size)})
@@ -373,8 +380,8 @@ func (t *transfers) resumable(ctx context.Context, p, name string, r io.ReaderAt
 		if s.Size == l.Size && s.MTime == l.MTime.UnixNano() && s.CRC == crc && s.IfGen == ifGen {
 			var err error
 			if up, err = t.cfg.Bucket.ResumeUpload(ctx, s.URI, l.Size); err != nil {
-				if ctx.Err() != nil {
-					return gcs.Object{}, ctx.Err()
+				if ctx.Err() != nil || !sessionGone(err) {
+					return gcs.Object{}, err // keep the session for the next run
 				}
 				e.log.Debugf("copy %s: %s: the upload starts anew: %v", t.cfg.Copy.ID, p, err)
 				up = nil
@@ -526,4 +533,17 @@ func conflictName(p, stamp string, n int) string {
 		tag += fmt.Sprintf(", %d", n)
 	}
 	return dir + stem + " (" + tag + ")" + ext
+}
+
+// sessionGone tells an upload session that can't be continued from a failure to reach Google.
+func sessionGone(err error) bool {
+	if errors.Is(err, gcs.ErrNotFound) {
+		return true
+	}
+	var ge *gcs.Error
+	if errors.As(err, &ge) {
+		return ge.Status >= 400 && ge.Status < 500 && ge.Status != 408 && ge.Status != 429
+	}
+	var ne net.Error
+	return !errors.As(err, &ne) // not a network failure: e.g. a session URI that isn't Google's
 }

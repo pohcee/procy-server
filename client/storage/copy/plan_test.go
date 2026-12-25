@@ -148,6 +148,8 @@ func TestDirs(t *testing.T) {
 		{down, dirView{D: true, HasI: true}, opDrop},
 		{downMirror, dirView{D: true, HasI: true}, opRmdir},
 		{both, dirView{D: true, HasI: true}, opRmdir},
+		{both, dirView{D: true, HasI: true, Empty: true, IGen: 4}, opRmdir},
+		{both, dirView{D: true, HasI: true, Empty: true}, opPlaceholder},
 		{both, dirView{D: true, Empty: true}, opPlaceholder},
 		{both, dirView{R: true, P: 2, HasI: true}, opDeletePlaceholder},
 		{both, dirView{R: true, HasI: true}, opDrop},

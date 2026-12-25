@@ -86,6 +86,9 @@ const (
 	HeldSourceMissing  = "source_missing"
 	HeldSourceEmpty    = "source_empty"
 	HeldTooManyDeletes = "too_many_deletes"
+	// HeldBucketEmpty: the bucket folder has no objects while the index has files, and the run would delete files
+	// on the device (download mirror or both ways). Held whatever MaxDeletePct says.
+	HeldBucketEmpty = "bucket_empty"
 )
 
 // ErrHeld is returned by Run when the safety check stopped it; Status says why.
@@ -111,6 +114,9 @@ type Engine struct {
 	stMu     sync.Mutex
 	st       storage.CopyStatus
 	approved *heldPlan // Continue was pressed for this
+	lastHeld *heldPlan // the last run was held for this (kept in the index across restarts)
+
+	id, dataDir string // don't change
 
 	uploaded, downloaded atomic.Int64 // totals since start
 	conflicts            atomic.Int64
@@ -142,7 +148,7 @@ func New(cfg Config) (*Engine, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
-	e := &Engine{cfg: cfg, log: cfg.Log, now: cfg.Now, small: SmallFile}
+	e := &Engine{cfg: cfg, log: cfg.Log, now: cfg.Now, small: SmallFile, id: cfg.Copy.ID, dataDir: cfg.DataDir}
 	if e.log == nil {
 		e.log = nopLogger{}
 	}
@@ -162,6 +168,12 @@ func New(cfg Config) (*Engine, error) {
 		e.st.State = storage.StatePaused
 	}
 	e.st.Files, e.st.Bytes, _ = ix.totals()
+	if h, ok := ix.held(); ok {
+		e.lastHeld = &h
+		if !cfg.Copy.Paused {
+			e.st.State, e.st.HeldReason, e.st.HeldDeletes = storage.StateHeld, h.reason, h.deletes
+		}
+	}
 	return e, nil
 }
 
@@ -212,12 +224,13 @@ func (e *Engine) setStatus(f func(st *storage.CopyStatus)) {
 }
 
 // Continue lets the held plan run once: the next run goes ahead if it is held for the same reason with no more
-// deletions than were shown. It does nothing if the copy isn't held.
+// deletions than were shown. It does nothing if the last run wasn't held (also across restarts).
 func (e *Engine) Continue() {
 	e.stMu.Lock()
 	defer e.stMu.Unlock()
-	if e.st.State == storage.StateHeld {
-		e.approved = &heldPlan{reason: e.st.HeldReason, deletes: e.st.HeldDeletes}
+	if e.lastHeld != nil {
+		h := *e.lastHeld
+		e.approved = &h
 	}
 }
 
@@ -229,7 +242,7 @@ func (e *Engine) Close() error {
 }
 
 func (e *Engine) pathError(p string, err error) {
-	e.log.Debugf("copy %s: %s: %v", e.cfg.Copy.ID, p, err)
+	e.log.Debugf("copy %s: %s: %v", e.id, p, err)
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.Errors = append(st.Errors, storage.PathError{Path: p, Message: err.Error()})
 		if len(st.Errors) > maxErrors {
