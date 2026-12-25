@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -125,8 +127,9 @@ type helperProc struct {
 	err    error // after exited
 }
 
-func startHelper(path string, log *logger.Logger) (*helperProc, error) {
+func startHelper(path string, proxy *url.URL, log *logger.Logger) (*helperProc, error) {
 	cmd := exec.Command(path, "storage", "drive") // #nosec G204 -- the client's own procy program
+	cmd.Env = helperEnv(os.Environ(), proxy)
 	hideWindow(cmd)
 	newGroup(cmd)
 	// A child of procy that keeps its output open doesn't hide procy's exit.
@@ -368,7 +371,7 @@ func (r *driveRunner) run(ctx context.Context, prev *driveRunner) {
 			err = os.MkdirAll(r.cacheDir(), 0o700)
 		}
 		if err == nil {
-			p, err = startHelper(h.Path, r.log)
+			p, err = startHelper(h.Path, r.m.proxy, r.log)
 		}
 		if err != nil {
 			r.notMounted(fmt.Sprintf("can't start the drive: %v", err))
@@ -514,4 +517,22 @@ func sameConfig(a, b storage.HelperMessage) bool {
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	return bytes.Equal(ja, jb)
+}
+
+// helperEnv is the environment of a procy helper: the client's, with [client] proxy as HTTPS_PROXY (and HTTP_PROXY)
+// when set, so that cloud drives reach Google the way copies do.
+func helperEnv(env []string, proxy *url.URL) []string {
+	if proxy == nil {
+		return env
+	}
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "HTTPS_PROXY", "HTTP_PROXY":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "HTTPS_PROXY="+proxy.String(), "HTTP_PROXY="+proxy.String())
 }

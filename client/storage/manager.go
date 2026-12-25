@@ -69,6 +69,7 @@ type Manager struct {
 	rules      rules
 	secrets    *secrets
 	transport  http.RoundTripper
+	proxy      *url.URL // [client] proxy, also given to procy helpers
 	endpoint   string
 
 	deviceMu sync.Mutex
@@ -119,6 +120,7 @@ func NewManager(o Options) *Manager {
 		m.newEngine = m.copyEngine
 	}
 	m.transport = newTransport(o.Proxy)
+	m.proxy = o.Proxy
 	m.endpoint = o.Endpoint
 	if m.candidates == nil {
 		m.candidates = helperCandidates(o.Config.ProcyPath)

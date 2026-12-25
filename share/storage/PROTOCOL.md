@@ -90,7 +90,7 @@ only with a usable `procy` program) and the `Procy` program's version. The clien
 runs, every 60 s when idle, and at once on a change of state.
 
 - Copy states: `waiting`, `scanning`, `copying`, `up_to_date`, `held` (with `HeldReason` = `"source_missing"`,
-  `"source_empty"` or `"too_many_deletes"`, and `HeldDeletes`), `paused`, `error`, `refused` (with `Message`).
+  `"source_empty"`, `"bucket_empty"` or `"too_many_deletes"`, and `HeldDeletes`), `paused`, `error`, `refused` (with `Message`).
 - Drive states: `mounted`, `mounting`, `not_mounted` (with `Message`), `stopping`.
 - `UploadedBytes`/`DownloadedBytes` (copies) and `UploadedB`/`DownloadedB` (drives) are totals since the client
   started; the server meters the increase. `Errors` holds at most 20 paths.
