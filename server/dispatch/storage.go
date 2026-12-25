@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/storage"
@@ -40,9 +41,25 @@ func (d *Local) PutStorage(ctx context.Context, clientID string, req StoragePut)
 	if _, key := client.GetStorageCapability(); len(req.Put.Sealed) > 0 && key != req.SecretsKey {
 		return nil, ErrSecretsKeyChanged
 	}
-	reply := &storage.PutReply{}
-	if err := comm.SendRequestAndGetResponse(conn, storage.PutStorageRequest, req.Put, reply, d.log); err != nil {
-		return nil, err
+	// the SSH request takes no context: a client that doesn't answer must not hold up the caller past ctx (the late
+	// answer is dropped)
+	type answer struct {
+		reply *storage.PutReply
+		err   error
 	}
-	return reply, nil
+	done := make(chan answer, 1)
+	go func() {
+		reply := &storage.PutReply{}
+		err := comm.SendRequestAndGetResponse(conn, storage.PutStorageRequest, req.Put, reply, d.log)
+		done <- answer{reply, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err != nil {
+			return nil, a.err
+		}
+		return a.reply, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("the device didn't answer put_storage: %w", ctx.Err())
+	}
 }

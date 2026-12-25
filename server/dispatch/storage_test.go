@@ -1,8 +1,10 @@
 package dispatch
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,4 +60,20 @@ func TestLocalPutStorageOldClient(t *testing.T) {
 	d, _ := newLocal(t)
 	_, err := d.PutStorage(defaultCtx(), "nobody", StoragePut{})
 	assert.ErrorIs(t, err, ErrClientNotConnected)
+}
+
+// A client that doesn't answer put_storage doesn't hold the caller past its context.
+func TestLocalPutStorageNoAnswer(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	conn := &recordingConn{ConnMock: test.NewConnMock(), reply: []byte(`{}`), onSend: func() { <-block }}
+	cl := clients.New(t).ID("c1").Logger(testLog).Connection(conn).Build()
+	cl.StorageVersion, cl.SecretsKey = storage.Version, storageKey
+	d, _ := newLocal(t, cl)
+	ctx, cancel := context.WithTimeout(defaultCtx(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := d.PutStorage(ctx, "c1", StoragePut{SecretsKey: storageKey})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), 2*time.Second)
 }

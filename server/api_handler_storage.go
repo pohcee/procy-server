@@ -361,6 +361,22 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	}
 	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
+	if l.Bucket != old.Bucket || l.Prefix != old.Prefix {
+		// a copy that mirrors or syncs both ways would find its whole destination gone and delete on the other side
+		v, err := al.locationView(ctx, *old)
+		if err != nil {
+			al.jsonError(w, err)
+			return
+		}
+		if len(v.UsedBy) > 0 {
+			al.writeJSONResponse(w, http.StatusConflict, locationInUsePayload{
+				ErrorPayload: api.NewErrAPIPayloadFromMessage("location_in_use",
+					"the bucket or folder of a storage location in use can't change",
+					"make a new location, or delete the copies and cloud drives that use this one first"),
+				UsedBy: v.UsedBy})
+			return
+		}
+	}
 	found, err := al.storage.store.UpdateLocation(ctx, l)
 	if err != nil {
 		al.jsonError(w, err)
@@ -684,7 +700,7 @@ type copyInput struct {
 	RateKbps     int       `json:"rate_kbps"`
 	Skip         *[]string `json:"skip"`
 	MaxDeletePct *int      `json:"max_delete_pct"`
-	Paused       bool      `json:"paused"`
+	Paused       *bool     `json:"paused"` // left out: false for a new copy, unchanged by a PUT
 }
 
 // Copy actions (POST /clients/{id}/storage/copies/{copy_id}/{action}).
@@ -695,7 +711,7 @@ const (
 	copyContinue = "continue"
 )
 
-func (al *APIListener) copyFromInput(req *http.Request, clientID string) (*cloudstorage.Copy, error) {
+func (al *APIListener) copyFromInput(req *http.Request, clientID string, old *cloudstorage.Copy) (*cloudstorage.Copy, error) {
 	var in copyInput
 	if err := parseRequestBody(req.Body, &in); err != nil {
 		return nil, err
@@ -703,7 +719,12 @@ func (al *APIListener) copyFromInput(req *http.Request, clientID string) (*cloud
 	c := &cloudstorage.Copy{ClientID: clientID, LocationID: in.LocationID, SourceKind: in.SourceKind, SourcePath: in.SourcePath,
 		CredentialID: in.CredentialID, Direction: in.Direction, Deletions: in.Deletions, Conflicts: in.Conflicts,
 		IntervalS: in.IntervalS, WindowFrom: in.WindowFrom, WindowTo: in.WindowTo, RateKbps: in.RateKbps,
-		MaxDeletePct: cloudstorage.DefaultMaxDeletePct, Paused: in.Paused, Skip: cloudstorage.DefaultSkip()}
+		MaxDeletePct: cloudstorage.DefaultMaxDeletePct, Skip: cloudstorage.DefaultSkip()}
+	if in.Paused != nil {
+		c.Paused = *in.Paused
+	} else if old != nil {
+		c.Paused = old.Paused
+	}
 	if c.SourceKind == "" {
 		c.SourceKind = storage.SourceFolder
 	}
@@ -731,9 +752,12 @@ func (al *APIListener) copyFromInput(req *http.Request, clientID string) (*cloud
 			return nil, err
 		}
 	}
-	if in.Prefix != nil {
+	switch {
+	case in.Prefix != nil:
 		c.Prefix = *in.Prefix
-	} else {
+	case old != nil:
+		c.Prefix = old.Prefix // a renamed device must not move its copy's target
+	default:
 		c.Prefix = al.defaultCopyPrefix(req, c)
 	}
 	if err := c.Validate(); err != nil {
@@ -861,7 +885,7 @@ func (al *APIListener) handlePostCopy(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
-	c, err := al.copyFromInput(req, mux.Vars(req)["client_id"])
+	c, err := al.copyFromInput(req, mux.Vars(req)["client_id"], nil)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -889,7 +913,7 @@ func (al *APIListener) handlePutCopy(w http.ResponseWriter, req *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
-	c, err := al.copyFromInput(req, old.ClientID)
+	c, err := al.copyFromInput(req, old.ClientID, old)
 	if err != nil {
 		al.jsonError(w, err)
 		return
@@ -988,7 +1012,7 @@ type driveInput struct {
 	Mount          string `json:"mount"`
 	ReadOnly       bool   `json:"read_only"`
 	CacheMaxMB     int    `json:"cache_max_mb"`
-	CacheMinFreeMB int    `json:"cache_min_free_mb"`
+	CacheMinFreeMB *int   `json:"cache_min_free_mb"` // 0 is kept: no minimum
 	CacheAgeH      int    `json:"cache_age_h"`
 	SaveAfterS     int    `json:"save_after_s"`
 	FreshS         int    `json:"fresh_s"`
@@ -1001,13 +1025,13 @@ func (al *APIListener) driveFromInput(req *http.Request, clientID string, old *c
 		return nil, err
 	}
 	d := &cloudstorage.Drive{ClientID: clientID, LocationID: in.LocationID, Prefix: in.Prefix, Mount: strings.TrimSpace(in.Mount),
-		ReadOnly: in.ReadOnly, CacheMaxMB: in.CacheMaxMB, CacheMinFreeMB: in.CacheMinFreeMB, CacheAgeH: in.CacheAgeH,
+		ReadOnly: in.ReadOnly, CacheMaxMB: in.CacheMaxMB, CacheMinFreeMB: cloudstorage.DefaultCacheMinFreeMB, CacheAgeH: in.CacheAgeH,
 		SaveAfterS: in.SaveAfterS, FreshS: in.FreshS, AllUsers: in.AllUsers == nil || *in.AllUsers}
 	if d.CacheMaxMB == 0 {
 		d.CacheMaxMB = cloudstorage.DefaultCacheMaxMB
 	}
-	if d.CacheMinFreeMB == 0 {
-		d.CacheMinFreeMB = cloudstorage.DefaultCacheMinFreeMB
+	if in.CacheMinFreeMB != nil {
+		d.CacheMinFreeMB = *in.CacheMinFreeMB
 	}
 	if d.CacheAgeH == 0 {
 		d.CacheAgeH = cloudstorage.DefaultCacheAgeH

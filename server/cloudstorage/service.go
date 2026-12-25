@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pohcee/procy-server/server/cluster"
@@ -98,6 +99,9 @@ type Service struct {
 
 	tokensMu sync.Mutex
 	tokens   map[tokenKey]storage.Token
+
+	// pushing: a PushAll runs (Run starts the next only after it)
+	pushing atomic.Bool
 }
 
 type clientKey struct {
@@ -113,8 +117,11 @@ type pendingPush struct {
 type tokenKey struct {
 	tid      tenant.ID
 	location string
-	write    bool
-	key      [32]byte // of the encrypted key: a new key makes new tokens
+	// bucket and prefix: a token is for what the location was when it was made (another process may not have heard
+	// of a change)
+	bucket, prefix string
+	write          bool
+	key            [32]byte // of the encrypted key: a new key makes new tokens
 }
 
 // Defaults of the options.
@@ -298,8 +305,16 @@ func (s *Service) Push(ctx context.Context, clientID string) error {
 	if err != nil {
 		return err
 	}
+	if size := len(mustJSON(put)); size > MaxPutBytes {
+		err = fmt.Errorf("the settings are too large to send (%d bytes, at most %d): remove copies or skip patterns", size, MaxPutBytes)
+		s.saveFailure(ctx, clientID, left, err)
+		return err
+	}
 	reply, err := s.o.Pusher.PutStorage(ctx, clientID, dispatch.StoragePut{Put: *put, SecretsKey: dev.SecretsKey})
 	if err != nil {
+		if !errors.Is(err, dispatch.ErrClientNotConnected) && !errors.Is(err, dispatch.ErrStorageUnsupported) {
+			s.saveFailure(ctx, clientID, left, err)
+		}
 		return err
 	}
 	kinds := map[string]string{}
@@ -326,6 +341,18 @@ func (s *Service) Push(ctx context.Context, clientID string) error {
 		return fmt.Errorf("storing the device's answer: %w", err)
 	}
 	return nil
+}
+
+// MaxPutBytes is the most a put_storage may have: below the most an SSH request of the client takes (240 KiB).
+const MaxPutBytes = 200 * 1024
+
+// saveFailure keeps that the device couldn't be sent its settings, and why, for the API (DeviceView.PushError).
+func (s *Service) saveFailure(ctx context.Context, clientID string, left []Status, err error) {
+	a := storage.ItemAccept{ID: clientID, Refused: RefusedServer, Message: truncate(err.Error(), maxMessage)}
+	items := append(left, Status{Kind: KindDevice, ID: clientID, Accept: mustJSON(a)})
+	if err := s.o.Store.SaveAccepts(ctx, clientID, items); err != nil {
+		s.o.Log.Errorf("device %s: storing that its settings couldn't be sent: %v", clientID, err)
+	}
 }
 
 // RefusedServer is the refusal of an item the server left out of put_storage (its Message says why), and of a device
@@ -492,7 +519,7 @@ func (s *Service) share(ctx context.Context, clientID string, credentialID int64
 
 // token returns a token for location l: one cached while it is valid long enough, else a new one from its key.
 func (s *Service) token(ctx context.Context, tid tenant.ID, l *Location, write bool) (storage.Token, error) {
-	k := tokenKey{tid: tid, location: l.ID, write: write, key: sha256.Sum256([]byte(l.Secret))}
+	k := tokenKey{tid: tid, location: l.ID, bucket: l.Bucket, prefix: l.Prefix, write: write, key: sha256.Sum256([]byte(l.Secret))}
 	now := s.o.Now()
 	s.tokensMu.Lock()
 	tok, ok := s.tokens[k]
@@ -616,11 +643,36 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			s.PushAll(ctx)
+			if s.pushing.CompareAndSwap(false, true) {
+				go func() {
+					defer s.pushing.Store(false)
+					s.PushAll(ctx)
+				}()
+			}
 		case <-sweep:
 			s.Sweep(ctx)
 		}
 	}
+}
+
+// forgetOld drops expired tokens and old storage_secrets marks, so that the maps don't grow with every location and
+// device ever seen.
+func (s *Service) forgetOld() {
+	now := s.o.Now()
+	s.tokensMu.Lock()
+	for k, t := range s.tokens {
+		if !t.Expires.After(now) {
+			delete(s.tokens, k)
+		}
+	}
+	s.tokensMu.Unlock()
+	s.mu.Lock()
+	for k, at := range s.asked {
+		if now.Sub(at) > secretsEvery {
+			delete(s.asked, k)
+		}
+	}
+	s.mu.Unlock()
 }
 
 // sweepEvery is how often the push requests of device processes are looked for, besides the change feed.
@@ -629,6 +681,7 @@ const sweepEvery = 30 * time.Second
 // PushAll sends every device with copies or drives of every tenant this process holds the push lease of its
 // settings, and prunes the tenant's old statuses.
 func (s *Service) PushAll(ctx context.Context) {
+	s.forgetOld()
 	tenants, err := s.o.Cluster.Tenants(ctx)
 	if err != nil {
 		s.o.Log.Errorf("cloud storage: tenants: %v", err)

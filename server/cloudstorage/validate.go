@@ -155,6 +155,16 @@ func IsDriveLetter(m string) bool { return driveLetter.MatchString(m) }
 
 // checkAbsolute checks an absolute folder on a device: "/…" (Linux, macOS), "C:\…" or "\\host\share\…" (Windows);
 // no ".." parts, no control characters.
+// trimSeparators drops the trailing slashes of a folder ("/mnt/a/" is "/mnt/a"), not of a root ("/", `D:\`).
+func trimSeparators(p string) string {
+	for len(p) > 1 && (strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`)) && !windowsRoot.MatchString(p) {
+		p = p[:len(p)-1]
+	}
+	return p
+}
+
+var windowsRoot = regexp.MustCompile(`^[A-Za-z]:[\\/]$`)
+
 func checkAbsolute(p string) error {
 	switch {
 	case p == "":
@@ -288,7 +298,7 @@ func (d *Drive) Validate() error {
 	if d.Prefix, err = NormalizePrefix(d.Prefix); err != nil {
 		return invalid("prefix", "%v", err)
 	}
-	d.Mount = strings.TrimSpace(d.Mount)
+	d.Mount = trimSeparators(strings.TrimSpace(d.Mount))
 	if IsDriveLetter(d.Mount) {
 		d.Mount = strings.ToUpper(d.Mount)
 	} else if err := checkAbsolute(d.Mount); err != nil {

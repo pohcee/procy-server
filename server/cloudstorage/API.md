@@ -69,7 +69,9 @@ of the item (a location without its key; `key_changed: true` when a new key was 
 }
 ```
 
-`POST` answers 201, `PUT` 200, `DELETE` 204. Deleting a location that copies or drives use is refused:
+`POST` answers 201, `PUT` 200, `DELETE` 204. Deleting a location that copies or drives use, or changing its `bucket`
+or `prefix` (their copies would find everything gone and could delete on the other side), is refused, with what uses
+it:
 
 ```json
 409
@@ -122,7 +124,7 @@ Device locations: `{"device": true}` (each device checks its own access; see its
 | `source_kind` | `folder` (a path on the device) or `share` (a saved shared drive) | `folder` |
 | `source_path` | folder: absolute (`/srv/data`, `D:\Exports`, `\\host\share\dir`); share: the folder in the share, `""` its root | required for folder |
 | `credential_id` | share only: an `smb` credential of this device whose settings name a `share`, visible to the user | — |
-| `prefix` | folder in the location (inside the location's prefix), normalised as above; `""` is the location's top | `<device name>/<last part of the source>/` (the share's name for a share's root) |
+| `prefix` | folder in the location (inside the location's prefix), normalised as above; `""` is the location's top | new copy: `<device name>/<last part of the source>/` (the share's name for a share's root); PUT: the copy's |
 | `direction` | `upload` (device → bucket), `download`, `both` | `upload` |
 | `deletions` | `keep` or `mirror`; one-way only, `""` for `both` | `keep` |
 | `conflicts` | `keep_both`, `newer`, `device`, `bucket`; `both` only, `""` otherwise | `keep_both` |
@@ -130,10 +132,11 @@ Device locations: `{"device": true}` (each device checks its own access; see its
 | `window_from`, `window_to` | `HH:MM` device local time, both or neither, not equal | always |
 | `rate_kbps` | 0 (no limit) – 10,000,000 | 0 |
 | `skip` | ≤ 100 glob patterns (`path.Match`), each ≤ 256 bytes; `[]` for none | the five shown |
-| `max_delete_pct` | 0–100: a run that would delete more than this % of files is held | 25 |
-| `paused` | | false |
+| `max_delete_pct` | 0–100: a run that would delete more than this % of the files is held until Continue; 0 = never hold, 100 = off | 25 |
+| `paused` | | false for a new copy; a PUT keeps the copy's |
 
-A PUT replaces all settings (left out = default again) and keeps `run_requested_at` and `continue_requested_at`.
+A PUT replaces all settings (left out = default again), except `paused` and `prefix` (kept when left out), and keeps
+`run_requested_at` and `continue_requested_at`.
 
 ### Copy (`GET …/copies` → array, `GET|POST|PUT …/copies/{copy_id}` and the actions → one)
 
@@ -193,12 +196,12 @@ sends the device its settings at once.
 
 | Field | Rule | Left out (0) |
 |---|---|---|
-| `mount` | a drive letter `A:`–`Z:` (stored in capitals) or an absolute, non-UNC folder; unique per device (409 `mount_taken`) | Windows devices: the first letter from `Z:` down that no other cloud drive of the device has (a PUT keeps the drive's letter); other devices: required (400) |
+| `mount` | a drive letter `A:`–`Z:` (stored in capitals) or an absolute, non-UNC folder; unique per device (409 `mount_taken`) | Windows devices: the first letter from `Z:` down that no other cloud drive of the device has (a PUT keeps the drive's letter; the automatic pick stops at `D:`); other devices: required (400) |
 | `cache_max_mb` | 64 – 16 TiB | 10240 |
-| `cache_min_free_mb` | ≥ 0 | 1024 |
+| `cache_min_free_mb` | ≥ 0 (0: no minimum; only leaving it out gives the default) | 1024 |
 | `cache_age_h` | 1 – 8760 | 168 |
-| `save_after_s` | 1 – 3600 | 5 |
-| `fresh_s` | 1 – 3600 | 60 |
+| `save_after_s` | 1 – 3600 (0 = the default) | 5 |
+| `fresh_s` | 1 – 3600 (0 = the default) | 60 |
 | `all_users` | all users of the device, or only the Procy client's account | true |
 
 ### Drive (`GET …/drives` → array, `GET|POST|PUT …/drives/{drive_id}` → one)

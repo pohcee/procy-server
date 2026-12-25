@@ -26,7 +26,8 @@ type CloudStorageConfig struct {
 	// Enabled serves the cloud storage API and sends devices their settings; on by default (setCloudStorageDefaults). A
 	// Config made in code without the defaults has it off.
 	Enabled bool `mapstructure:"enabled"`
-	// TokenLifetime is the most time a token handed to a device is valid (Google's are valid for up to an hour).
+	// TokenLifetime is when a device is told its token expires, at most (it then asks for a new one). Google's token
+	// itself stays valid for its own lifetime (up to an hour); this doesn't shorten that.
 	TokenLifetime time.Duration `mapstructure:"token_lifetime"`
 	// PushInterval is how often every device with copies or drives is sent its settings again, with fresh tokens.
 	PushInterval time.Duration `mapstructure:"push_interval"`

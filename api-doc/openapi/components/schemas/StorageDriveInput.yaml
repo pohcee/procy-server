@@ -33,7 +33,7 @@ properties:
     minimum: 0
     maximum: 16777216
     default: 1024
-    description: Free space the cache leaves on the disk
+    description: Free space the cache leaves on the disk; 0 is no minimum (only leaving it out gives the default)
   cache_age_h:
     type: integer
     minimum: 1

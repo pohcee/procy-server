@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -374,10 +375,11 @@ func TestReportMetersIncreases(t *testing.T) {
 	}
 	report(100, 10)
 	report(250, 10)
-	report(40, 0) // the client started again
+	report(40, 0)                                  // the client started again
+	report(40+cloudstorage.MaxReportIncrease*3, 0) // a device's error: counted up to the most one report may
 	require.NoError(t, m.Flush(context.Background()))
 	got := w.sum()
-	assert.EqualValues(t, 100+150+40, got[metering.StorageUpBytes])
+	assert.EqualValues(t, 100+150+40+cloudstorage.MaxReportIncrease, got[metering.StorageUpBytes])
 	assert.EqualValues(t, 10, got[metering.StorageDownBytes])
 
 	st, err := h.store.ListStatus(ctxA, "c1")
@@ -532,3 +534,29 @@ func (c leaseCluster) ClaimRun(context.Context, string, time.Time) (bool, error)
 func (c leaseCluster) Watch(cluster.Watcher)                                     {}
 func (c leaseCluster) Run(context.Context) error                                 { return nil }
 func (c leaseCluster) Clustered() bool                                           { return true }
+
+// Settings too large for one SSH request aren't sent; the device view says why.
+func TestPushTooLarge(t *testing.T) {
+	h := newHarness(t)
+	for i := 0; i < 12; i++ {
+		c := storetest.NewCopy("c1", h.loc.ID)
+		c.Skip = make([]string, cloudstorage.MaxSkipPatterns)
+		for j := range c.Skip {
+			c.Skip[j] = fmt.Sprintf("%0250d", j)
+		}
+		require.NoError(t, h.store.InsertCopy(ctxA, c))
+	}
+	err := h.svc.Push(ctxA, "c1")
+	require.Error(t, err)
+	assert.Zero(t, h.pusher.count())
+	st, err := h.store.ListStatus(ctxA, "c1")
+	require.NoError(t, err)
+	var dev *cloudstorage.Status
+	for i := range st {
+		if st[i].Kind == cloudstorage.KindDevice {
+			dev = &st[i]
+		}
+	}
+	require.NotNil(t, dev)
+	assert.Contains(t, cloudstorage.DeviceViewOf("c1", h.devs["c1"], dev).PushError, "too large")
+}

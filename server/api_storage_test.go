@@ -222,6 +222,15 @@ func TestStorageLocationsAPI(t *testing.T) {
 	require.Len(t, inUse.UsedBy, 1)
 	assert.Equal(t, map[string]string{"kind": "copy", "id": c.ID, "client_id": "c1", "client_name": "name of c1"}, inUse.UsedBy[0])
 
+	// in use, its bucket or folder can't change; its name can
+	got = a.code(http.StatusConflict, "root", http.MethodPut, "/storage/locations/"+dev.ID,
+		map[string]any{"name": "Own", "bucket": "example-other", "access": "device"})
+	assert.Contains(t, got, "location_in_use")
+	a.code(http.StatusConflict, "root", http.MethodPut, "/storage/locations/"+dev.ID,
+		map[string]any{"name": "Own", "bucket": "example-own", "prefix": "elsewhere", "access": "device"})
+	a.ok(http.StatusOK, "root", http.MethodPut, "/storage/locations/"+dev.ID,
+		map[string]any{"name": "Own 2", "bucket": "example-own", "access": "device"})
+
 	a.code(http.StatusNoContent, "root", http.MethodDelete, "/storage/locations/"+l.ID, nil)
 	a.code(http.StatusNotFound, "root", http.MethodGet, "/storage/locations/"+l.ID, nil)
 
@@ -236,7 +245,7 @@ func TestStorageLocationsAPI(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(b), "PRIVATE KEY")
 	}
-	assert.Equal(t, []string{"create", "update", "check", "create", "update", "delete"}, actions)
+	assert.Equal(t, []string{"create", "update", "check", "create", "update", "update", "delete"}, actions)
 	assert.NotContains(t, a.seen.String(), "PRIVATE KEY")
 	assert.NotContains(t, a.seen.String(), "private_key")
 }
@@ -330,11 +339,20 @@ func TestStorageCopiesAPI(t *testing.T) {
 	assert.False(t, act.Paused)
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPost, "/clients/c1/storage/copies/"+c.ID+"/continue", nil), &act))
 	require.NotNil(t, act.ContinueRequestedAt)
+	// a PUT without paused keeps it; with it, sets it
+	a.ok(http.StatusOK, "root", http.MethodPost, "/clients/c1/storage/copies/"+c.ID+"/pause", nil)
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
+		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`}), &put))
+	assert.True(t, put.Paused)
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
+		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`, "paused": false}), &put))
+	assert.False(t, put.Paused)
 	// a PUT keeps the requests
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodPut, "/clients/c1/storage/copies/"+c.ID,
 		map[string]any{"location_id": l.ID, "source_path": `D:\Exports`}), &put))
 	require.NotNil(t, put.RunRequestedAt)
 	assert.Equal(t, act.RunRequestedAt.Unix(), put.RunRequestedAt.Unix())
+	assert.Equal(t, "exports/", put.Prefix, "a PUT without prefix keeps it")
 
 	a.code(http.StatusNoContent, "root", http.MethodDelete, "/clients/c1/storage/copies/"+both.ID, nil)
 	a.code(http.StatusNotFound, "root", http.MethodGet, "/clients/c1/storage/copies/"+both.ID, nil)
@@ -346,7 +364,8 @@ func TestStorageCopiesAPI(t *testing.T) {
 			assert.Equal(t, "c1", e.ClientID)
 		}
 	}
-	assert.Equal(t, []string{"create", "create", "create", "update", "run", "pause", "resume", "continue", "update", "delete"}, actions)
+	assert.Equal(t, []string{"create", "create", "create", "update", "run", "pause", "resume", "continue", "pause", "update",
+		"update", "update", "delete"}, actions)
 	assert.NotContains(t, a.seen.String(), "s3cret")
 }
 
@@ -373,8 +392,11 @@ func TestStorageDrivesAPI(t *testing.T) {
 	assert.Contains(t, got, "mount_taken")
 	// elsewhere a folder is required
 	a.code(http.StatusBadRequest, "root", http.MethodPost, "/clients/c1/storage/drives", map[string]any{"location_id": l.ID})
-	m := a.drive("c1", map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "prefix": "shared"})
+	m := a.drive("c1", map[string]any{"location_id": l.ID, "mount": "/mnt/archive", "prefix": "shared", "cache_min_free_mb": 0})
+	assert.Equal(t, "/mnt/archive", m.Mount)
+	a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c1/storage/drives", map[string]any{"location_id": l.ID, "mount": "/mnt/archive/"})
 	assert.Equal(t, "shared/", m.Prefix)
+	assert.Equal(t, 0, m.CacheMinFreeMB, "0 is no minimum, not the default")
 	for name, bad := range map[string]map[string]any{
 		"relative":  {"location_id": l.ID, "mount": "mnt/archive"},
 		"cache":     {"location_id": l.ID, "mount": "/mnt/a", "cache_max_mb": 1},

@@ -97,11 +97,15 @@ put:
           schema:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
-      description: The vault is locked or not set up, and the request needs it
+      description: >-
+        The vault is locked or not set up, and the request needs it; or `location_in_use`: the bucket or prefix of a
+        location that copies or cloud drives use can't change (the answer lists them in `used_by`)
       content:
         application/json:
           schema:
-            $ref: ../components/schemas/ErrorPayload.yaml
+            oneOf:
+              - $ref: ../components/schemas/ErrorPayload.yaml
+              - $ref: ../components/schemas/StorageLocationInUse.yaml
 delete:
   tags:
     - Cloud Storage

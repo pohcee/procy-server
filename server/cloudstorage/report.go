@@ -2,6 +2,7 @@ package cloudstorage
 
 import (
 	"context"
+	"math"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -110,11 +111,24 @@ func SaveReport(ctx context.Context, rs ReportStore, meter *metering.Meter, log 
 			continue // not an item of the organization: skipped by the store
 		}
 		now := TotalsOf(it.Kind, it.Info)
-		up += increase(before.Up, now.Up)
-		down += increase(before.Down, now.Down)
+		up = saturatingAdd(up, increase(before.Up, now.Up))
+		down = saturatingAdd(down, increase(before.Down, now.Down))
 	}
+	up, down = min(up, MaxReportIncrease), min(down, MaxReportIncrease)
 	meter.AddCtx(ctx, clientID, metering.StorageUpBytes, up)
 	meter.AddCtx(ctx, clientID, metering.StorageDownBytes, down)
+}
+
+// MaxReportIncrease is the most one report of a device counts each way: what no device moves between two reports
+// (30 to 60 s apart), and below the usage ingest's ceiling of a delta (10 TiB), which refuses an organization's whole
+// batch beyond it. A larger increase is a device's error, not usage.
+const MaxReportIncrease int64 = 1 << 40 // 1 TiB
+
+func saturatingAdd(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 func increase(before, now int64) int64 {

@@ -31,7 +31,8 @@ properties:
     type: string
     description: >-
       The folder in the location (inside the location's prefix), normalised like a location's prefix; `""` is the
-      location's top. Left out: `<device name>/<last part of the source>/` (the share's name for a share's root).
+      location's top. Left out of a new copy: `<device name>/<last part of the source>/` (the share's name for a
+      share's root); left out of a PUT: the copy's.
     example: web-01/Exports/
   direction:
     type: string
@@ -96,7 +97,8 @@ properties:
     minimum: 0
     maximum: 100
     default: 25
-    description: A run that would delete more than this % of files is held until it is continued
+    description: A run that would delete more than this % of the files is held until it is continued; 0 = never hold, 100 = off
   paused:
     type: boolean
     default: false
+    description: Left out of a PUT, the copy keeps whether it is paused
