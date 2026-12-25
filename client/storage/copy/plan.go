@@ -41,7 +41,7 @@ func (o opKind) String() string { return opNames[o] }
 // mode is how a copy decides.
 type mode struct {
 	direction string // storage.Upload, Download or BothWays
-	mirror    bool   // one-way: deletions propagate
+	mirror    bool   // one-way: deletions of recorded paths propagate
 	conflicts string // BothWays
 }
 
@@ -145,7 +145,9 @@ func decideOneWay(v *fileView, up bool, mirror bool) (opKind, error) {
 		}
 		return opNone, nil
 	case !src:
-		if mirror {
+		// Mirror deletes only what this copy copied or found equal (it has a record) and the source no longer has; a
+		// destination file it never had a record of is left alone, as with Keep.
+		if mirror && v.HasI {
 			if up {
 				return opDeleteRemote, nil
 			}
@@ -283,14 +285,14 @@ func decideDir(m mode, v dirView) opKind {
 			return opPlaceholder
 		case v.D:
 			return opNone // its files make it
-		case v.P != 0 && m.mirror:
+		case v.P != 0 && m.mirror && v.HasI:
 			return opDeletePlaceholder
 		}
 	case storage.Download:
 		switch {
 		case v.R:
 			return opMkdir
-		case m.mirror:
+		case m.mirror && v.HasI:
 			return opRmdir
 		}
 	default:

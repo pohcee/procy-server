@@ -413,6 +413,17 @@ func (ix *index) setMetaTime(key []byte, t time.Time) error {
 	})
 }
 
+// hasRecords reports whether the index has a record of any file or folder.
+func (ix *index) hasRecords() (bool, error) {
+	var found bool
+	err := ix.view(func(tx *bolt.Tx) error {
+		k, _ := tx.Bucket(bucketFiles).Cursor().First()
+		found = k != nil
+		return nil
+	})
+	return found, err
+}
+
 // totals counts the files in the index and their bytes.
 func (ix *index) totals() (files, bytes int64, err error) {
 	err = ix.view(func(tx *bolt.Tx) error {

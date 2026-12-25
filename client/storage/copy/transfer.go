@@ -107,7 +107,17 @@ func (e *Engine) execute(ctx context.Context, cfg Config, fsys source.FS, p *pla
 	if ctx.Err() == nil && !outside && spoolErr == nil {
 		slices.Reverse(p.rmdirs) // children sort after their folder
 		for _, d := range p.rmdirs {
-			err := fsys.Remove(ctx, strings.TrimSuffix(d, "/"))
+			name := strings.TrimSuffix(d, "/")
+			// Only a folder is removed: a file (or link) made in its place since the plan is left for the next run.
+			st, err := fsys.Stat(ctx, name)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				e.ix.remove(d)
+				continue
+			case err != nil || st.Kind != source.Dir:
+				continue
+			}
+			err = fsys.Remove(ctx, name)
 			if err == nil || errors.Is(err, fs.ErrNotExist) {
 				e.ix.remove(d)
 			}
