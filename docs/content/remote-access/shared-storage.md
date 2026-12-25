@@ -54,7 +54,7 @@ Shared storage lives in one of two places:
 | **Your own bucket** | one of your [storage locations](/docs/remote-access/cloud-storage/#set-up-a-bucket) that uses a service account key, and optionally a folder in it | you pay Google, and keep control |
 | **Procy storage** | a folder in a bucket that the server's operators run, with a size limit, for organizations without their own Google Cloud | metered ([below](#usage-and-costs)) |
 
-**Your own bucket** comes first. Locations with the device's own access can't be used: people's computers don't have
+**Your own bucket**: locations with the device's own access can't be used: people's computers don't have
 it. The folder may not be one that the location's copies or cloud drives already use, or one inside or around it, and
 no other storage location may use it in the same bucket.
 
@@ -70,7 +70,8 @@ Procy storage costs Procy's operators per organization, so on procy.sh, and on o
 [platform operators](/docs/self-hosting/multi-tenancy/#operator-enabled-features), they turn it on for each
 organization. Until they do, the setting shows **Turned on by Procy's operators** and **Ask for it**:
 
-1. Click **Ask for it**. Under **What you need it for** you may write a message.
+1. Turn on the switch (below) to see **Where it lives**, and click **Ask for it**. In **Message** you may write what
+   you need it for.
 2. Click **Send request**. The operators are emailed. You and the other administrators get their answer by email.
 3. While the request is open, the setting shows when it was asked, and **Withdraw**.
 
@@ -79,8 +80,8 @@ administrators can ask. Meanwhile you can use your own bucket.
 
 ## Turn it on
 
-**Settings → Cloud storage → Shared storage**. Only administrators can change it; everybody else sees its name and their
-own access.
+**Settings → Cloud storage → Shared storage**. Only administrators can change it; everybody else sees the settings, read
+only, with their own access and their own open drives.
 
 1. Turn on the switch (**Shared storage is on**).
 2. **Name**: what people see as the drive's name. Default: "Shared storage".
@@ -93,7 +94,7 @@ own access.
 
 Access is given to [user groups](/docs/hosted/users/), with folder rules. Each rule is:
 
-| Column | What it is |
+| Field | What it is |
 | --- | --- |
 | **User group** | the group the rule is for |
 | **Folder** | a folder in shared storage, such as `reports/`; empty for **Everything**. A rule covers the folders inside it |
@@ -120,7 +121,8 @@ from a group or from the organization.
 
 {{< hint type=note >}}
 `procy mount shared` works on Linux (amd64 and arm64) and Windows, as [`procy mount`](/docs/api-and-cli/cli/#procy-mount)
-does. It needs `procy` 1.16.0 or later. On Windows it needs no SSH: `procy` installs the drive driver WinFsp.
+does. It needs `procy` 1.16.0 or later. On Windows it needs no SSH, only the drive driver WinFsp, which
+the [Windows installer](/docs/api-and-cli/cli/#procy-mount) of `procy` adds. On macOS it says it can't be mounted there.
 {{< /hint >}}
 
 Sign in with [`procy login`](/docs/api-and-cli/cli/), then:
@@ -130,7 +132,7 @@ procy mount shared S:                     # Windows: as a drive letter
 procy mount shared ~/shared               # Linux: in an empty folder
 procy mount shared S: --read-only         # change nothing, even where you may
 procy mount shared S: --cache-size 20GB   # keep more of what you read on this computer
-procy mount                               # your drives, and whether shared storage can be mounted
+procy mount                               # your drives, and how to mount shared storage if you can
 procy unmount shared
 ```
 
@@ -140,7 +142,7 @@ procy unmount shared
 | `--cache-size SIZE` | how much of what was only read is kept on this computer, such as `20GB`. Default: 10 GiB |
 | `--at-login` | mounts it again each time you sign in to this computer |
 
-`procy mount` without arguments lists your drives, and says if shared storage can be mounted here.
+`procy mount` without arguments lists your drives and, if shared storage can be mounted here and isn't, how.
 
 The drive works as a [cloud drive](/docs/remote-access/cloud-storage/#how-it-behaves) does:
 
@@ -149,8 +151,9 @@ The drive works as a [cloud drive](/docs/remote-access/cloud-storage/#how-it-beh
 * **Reading.** Files are read in pieces, as programs ask for them, and kept in a cache on your computer.
 * **Changed by someone else.** If a file was changed in shared storage after you opened it, your save doesn't replace
   it: it goes to a copy next to it with "conflict" in its name.
-* **Read only folders.** In a folder you may only read, saving fails with "Read only: your access to shared storage
-  lets you read this folder, not change it."
+* **Read only folders.** In a folder you may only read, programs can't save: the system reports the folder as read
+  only. A save that was waiting to go up when your access shrank stays on your computer, and `procy mounts` shows it
+  with "Read only: your access to shared storage lets you read this folder, not change it."
 * **Breaks.** Files that aren't saved in shared storage yet stay on your computer, also after a restart, and are saved
   when it can be reached again.
 
@@ -166,22 +169,27 @@ takes effect within 15 minutes:
 * **Less access:** saving in a folder you may no longer change fails as read only, and folders you may no longer see
   are gone.
 * **No access:** the drive says "You have no access to shared storage" and stops.
+* **More than 10 folders:** when your groups change so that you would get more than 10 folders, the drive gets no
+  more access until an administrator fixes the rules.
+* **Turned off, or can't be used:** the drive says "Shared storage can't be used:" and the server's reason, and stops.
 * **Disconnected by an administrator:** the drive says "An administrator ended this session of shared storage." and is
   unmounted.
 * **Moved elsewhere by an administrator:** the drive says "An administrator moved shared storage to another place. Mount
   it again: procy mount shared".
 
-In each case, what you saved and couldn't be saved in shared storage yet stays on your computer, in the drive's folder,
-and `procy` tells you which files. Nothing is silently dropped.
+In each case, what you saved and couldn't be saved in shared storage yet stays on your computer, in `procy`'s folder
+for the drive. `procy` says how many files and where, and saves them when you mount shared storage again. Nothing is
+silently dropped.
 
 ## Open drives
 
 The website shows who has shared storage open:
 
-* **Settings → Cloud storage → Shared storage**, under **Open drives**: who, on which computer, read only or not, and
-  since when. Administrators see everyone's; other people see **Your open drives**.
+* **Settings → Cloud storage → Shared storage**, under **Open drives**: who, on which computer, and read only or not.
+  Administrators see everyone's; other people see **Your open drives**.
 * **Tunnels**, in the list under **Drives**: each open drive is a **Shared storage** row with the person's computer,
-  **Open on a computer** or **Open on a computer, read only**. On the map, shared storage is a destination too.
+  **Open on a computer** or **Open on a computer, read only**. On the map, shared storage is the cloud of the devices that
+  copy into it or have it as a cloud drive; drives on people's computers are only in the list.
 
 Administrators can **Disconnect** a drive. The drive closes within 15 minutes; files that weren't saved yet stay on
 that computer. A drive not heard of for 30 minutes is no longer listed.
@@ -195,8 +203,9 @@ Upload, Download and Both ways. A device can also have shared storage, or a fold
 
 * **Only administrators** add copies and cloud drives, as for any storage location. They read and write all of shared
   storage, so no rule is needed.
-* **A device reaches only the folders of its own copies and cloud drives** in shared storage, not the rest of it. This
-  is stricter than in your other storage locations, where a device reaches the whole location.
+* **A device reaches only the folders of its own copies and cloud drives** in shared storage, not the rest of it (with
+  more than 10 such folders of one kind, the folder that holds them all). This is stricter
+  than in your other storage locations, where a device reaches the whole location.
 * **They follow shared storage.** Copies and drives point to shared storage, not to a bucket: when an administrator
   moves it, they use the new place.
 * Devices need the Procy client 0.44.0 or later, as for cloud storage. A device with `allowed_buckets` in its
@@ -209,8 +218,9 @@ storage → Shared storage** shows how much is used of it.
 
 * **Administrators are emailed** when 80% is used, and when it is full.
 * **When it is full**, people and devices can still read, but nothing new can be written until files are deleted or the
-  operators raise the limit. Saving on a drive fails with "Shared storage is full"; the files stay on the computer and
-  are saved when there is room again. Copies that upload wait with "Procy storage is full, so this copy waits", and start
+  operators raise the limit. New saves on a drive fail, as on a full disk. Saves that were
+  already waiting stay on the computer, `procy mounts` shows them with "Shared storage is full", and they are saved
+  when there is room again. Copies that upload wait with "Procy storage is full, so this copy waits", and start
   again by themselves once there is room. Download copies go on.
 * **The limit is soft.** Files go straight to Google, so Procy only learns afterwards how much was written: within
   minutes from what `procy` and the devices report, and for certain within an hour, when it counts the folder. So an
@@ -223,7 +233,8 @@ Your own bucket has no limit in Procy, and Procy doesn't count it: Google bills 
 
 ## Restore deleted files
 
-A file that was deleted or overwritten can be restored while the bucket keeps it: for 7 days in Procy storage, and in
+A file that was deleted or overwritten can be restored while the bucket keeps it: for 7 days in Procy storage (on a self-hosted server, as long as its operators
+set), and in
 your own bucket for as long as its [soft delete](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while)
 setting says.
 
@@ -253,9 +264,9 @@ Click **Move it** to go on.
 
 ## Turn it off
 
-Turn off the switch and click **Save**. **Turn off shared storage?**: drives and copies lose access to it. Files in your
-own bucket stay. Files in Procy storage are deleted after 30 days, unless you turn it on again before then; the
-settings show the date.
+Turn off the switch and click **Save**. Drives and copies lose access to it. Files in your own bucket stay. In Procy
+storage, **Turn off shared storage?** asks first: its files are deleted after 30 days, unless you turn it on again
+before then.
 
 ## When the organization is deleted
 
@@ -271,14 +282,13 @@ then.
 * **File contents go directly between devices or people's computers and Google Cloud Storage; Procy servers never
   receive them.** They are encrypted with HTTPS on the way.
 * **Access is limited by Google.** People's computers and devices get access tokens that Google limits to the folders
-  they may use, and to reading where they may only read. `procy` must ask again every 15 minutes, which is when a
-  removed rule or a disconnect takes effect. Google doesn't let Procy make a token shorter than the key's own token, so
-  a token that someone took out of their computer works for up to an hour.
+  they may use, and to reading where they may only read. People's tokens last 15 minutes, so a removed rule or a
+  disconnect takes effect within 15 minutes.
 * **Procy storage.** Files in Procy storage are kept in Google Cloud Storage in the United States, not encrypted by
   Procy (Google encrypts them at rest), can be read by Procy's operators, are never used for anything else, can be
   restored for 7 days after deletion, and are deleted 30 days after your organization is deleted or turns Procy storage
   off. Moving shared storage away from Procy storage counts as turning it off. Procy counts how much each organization
-  stores and downloads from the bucket's own usage logs. On a self-hosted server, the bucket is wherever its operators
+  stores and downloads from the bucket's own access logs. On a self-hosted server, the bucket is wherever its operators
   put it.
 * **Your own bucket.** Its key is kept encrypted in the organization's [vault](/docs/automation/vault/) and never goes
   to a device or a computer. Procy never deletes your files in it, also not when shared storage is turned off or the

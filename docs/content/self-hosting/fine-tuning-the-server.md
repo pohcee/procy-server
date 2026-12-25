@@ -214,10 +214,11 @@ project `example-project` and the buckets above:
 gcloud storage buckets create gs://example-procy-storage --project=example-project \
   --location=us-central1 --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
 
-# The usage logs: Google writes them hourly; delete them after some days with a lifecycle rule
+# The usage logs: Google writes them hourly; delete them after 30 days (the server remembers what it read for 40)
 gcloud storage buckets create gs://example-procy-storage-logs --project=example-project \
   --location=us-central1 --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update gs://example-procy-storage-logs --clear-soft-delete
+gcloud storage buckets update gs://example-procy-storage-logs --clear-soft-delete \
+  --lifecycle-file=logs-lifecycle.json   # {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
 gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
   --member=group:cloud-storage-analytics@google.com --role=roles/storage.objectCreator
 gcloud storage buckets update gs://example-procy-storage \
@@ -250,7 +251,8 @@ multipart uploads after some days is fine.
   cancels it. Each step is in the audit log.
 * **Jobs.** Counting, reading the logs and deleting run on one node of a cluster at a time.
 * **Outbound access.** The server makes tokens with `sts.googleapis.com`, signs in at `oauth2.googleapis.com` (or the
-  metadata server on Google Cloud) and lists, restores and deletes at `storage.googleapis.com`, on TCP 443. People's
+  metadata server on Google Cloud, where the VM needs the access scope `cloud-platform`; IAM still limits it)
+  and lists, restores and deletes at `storage.googleapis.com`, on TCP 443. People's
   computers and devices reach `storage.googleapis.com` themselves.
 * **Costs.** Google bills you for what is stored (soft-deleted files too, for 7 days), the requests, and the data
   downloaded to the internet. See [Google's pricing](https://cloud.google.com/storage/pricing).

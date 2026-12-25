@@ -237,7 +237,7 @@ procy mount web-01:/var/www ~/www               # a folder of a device
 procy mount web-01://nas/projects ~/projects    # a share that the device can reach
 procy mount 'office-pc:C:\Data' ~/data          # a folder of a Windows device
 procy mounts                                    # your drives, and what isn't saved yet
-procy mount                                     # the same, and whether shared storage can be mounted
+procy mount                                     # the same, and how to mount shared storage if you can
 procy unmount ~/www
 ```
 
@@ -290,7 +290,7 @@ procy mount shared S: --cache-size 20GB   # how much of what was only read is ke
 procy unmount shared
 ```
 
-The files go directly between this computer and Google; the server only gives access, for at most 15 minutes at a time,
+The files go directly between this computer and Google; the server only gives access, for 15 minutes at a time,
 to the folders your user groups may use. Folders you may only read are read only on the drive, and folders you may
 not see aren't shown. `--at-login` mounts it again at each sign-in, as for other drives. `--as` isn't for shared
 storage: it uses your Procy sign-in. Like `procy mount`, it works on Linux (amd64 and arm64) and Windows.
@@ -299,8 +299,9 @@ storage: it uses your Procy sign-in. Like `procy mount`, it works on Linux (amd6
 | --- | --- |
 | "shared storage isn't turned on in this organization" | an administrator turns it on on the website |
 | "you have no access to shared storage" | no rule gives one of your user groups access |
-| "Read only: your access to shared storage lets you read this folder, not change it." | you saved in a folder you may only read |
-| "Shared storage is full" | Procy storage is over its size limit. Your files stay on this computer and are saved later |
+| a program can't save: read only | you may only read this folder. `procy mounts` shows saves that were waiting then with "Read only: …" |
+| a program can't save: disk full | Procy storage is over its size limit. saves that were waiting stay here (`procy mounts`) and go up later |
+| "Shared storage can't be used: …" | shared storage was turned off, or its place can't be used now |
 | "An administrator ended this session of shared storage." | the drive was disconnected on the website. Files not saved yet stay on this computer |
 | "An administrator moved shared storage to another place." | mount it again: `procy mount shared` |
 | "this Procy server has no shared storage" | the server is older than 0.45.0 |

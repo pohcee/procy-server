@@ -55,7 +55,7 @@ use any bucket that the device's Google account reaches. Name the buckets in `al
 
 With `allowed_buckets` set, a copy or cloud drive into [shared storage](/docs/remote-access/shared-storage/) is refused
 unless shared storage's bucket is in the list too. The refusal names the bucket. Devices reach only the folders of their
-own copies and drives in shared storage, with tokens from the server, never with their own Google access.
+own copies and drives in shared storage (or the folder that holds them, with more than 10), with tokens from the server, never with their own Google access.
 
 A mistake in the section, such as a relative path, turns cloud storage off. The client starts and works as usual
 otherwise, and its log says what is wrong.

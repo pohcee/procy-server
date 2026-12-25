@@ -149,8 +149,8 @@ turn desktop recording on without the operators. Update every node before you of
 ### Going back from 0.45 to 0.44
 
 0.44 starts on the database of 0.45 with no SQL: set the old version on one node after the other. Shared storage stops:
-people's drives get no more access, and copies and cloud drives into it stop. 0.44 lists a storage location `shared`
-without a bucket: that is shared storage's, leave it as it is. Nothing is deleted,
+people's drives get no more access, and copies and cloud drives into it stop. If devices copied into shared storage, 0.44 lists a storage
+location **Shared storage** (id `shared`) without a bucket: leave it as it is. Nothing is deleted,
 also not in Procy storage, whose deletions wait for 0.45. The tables stay for when you're back on 0.45.
 
 ### Upgrading to 0.44

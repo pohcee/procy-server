@@ -120,8 +120,7 @@ for each organization. Until they do, the desktops' setting stays **Off** and sh
 with **Ask for it**: an administrator sends a request, with an optional message, and the administrators get the
 operators' answer by email. Organizations that recorded desktops before this came (server 0.45.0) keep them on.
 Terminal recordings don't need the operators. If the operators turn desktop recordings off, desktops that are recorded
-now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made
-stricter, and recorded desktops can't be chosen for new
+now stay recorded, but their recording can only be turned off, and recorded desktops can't be chosen for new
 [approvals](/docs/remote-access/access-requests/). A standalone server, or one without operators, has them on for every organization.
 
 ## Replaying
