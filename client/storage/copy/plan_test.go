@@ -110,7 +110,7 @@ func TestOneWayTable(t *testing.T) {
 		{storage.Download, false, 2, 1, 1, opDownload},
 		{storage.Download, false, 1, 1, 0, opDrop},
 		{storage.Download, true, 1, 1, 0, opDeleteLocal},
-		{storage.Download, true, 1, 0, 0, opNone}, // the device's own file: left alone
+		{storage.Download, true, 1, 0, 0, opNone},        // the device's own file: left alone
 		{storage.Download, true, 2, 1, 0, opDeleteLocal}, // recorded, changed since: still the copy's path
 		{storage.Download, false, 1, 0, 0, opNone},
 		{storage.Download, false, 1, 1, 1, opNone},

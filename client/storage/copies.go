@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pohcee/procy-server/client/storage/copy/source/smbsource"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/storage"
 )
@@ -43,6 +44,11 @@ type EngineFactory func(EngineSpec) (Engine, error)
 // engineRetry is when a copy whose engine couldn't start is tried again.
 const engineRetry = time.Minute
 
+// signInRefusedMessage is the copy's error after the shared drive refused the saved account. The copy isn't tried
+// again with the same password (that could lock the account): only a new password, an edit of the copy or Run now
+// try again.
+const signInRefusedMessage = "The shared drive refused the sign-in; check the saved password"
+
 // engineFields are the parts of a copy whose change needs a new engine; the others are the schedule.
 func engineFields(c storage.Copy) storage.Copy {
 	c.IntervalS, c.WindowFrom, c.WindowTo, c.Paused = 0, "", "", false
@@ -72,6 +78,8 @@ type copyRunner struct {
 	retry    time.Time          // a run that couldn't start is tried again then
 	// needPassword: next asks for the share's password once it has released mu
 	needPassword bool
+	// signInRefused: the share refused the sign-in; no run until the spec changes or Run now is pressed
+	signInRefused bool
 
 	prev   *copyRunner // a removed runner of the same ID: this one starts when it is done (one index, one user)
 	wake   chan struct{}
@@ -111,6 +119,9 @@ func (r *copyRunner) update(spec EngineSpec) {
 	if changed {
 		r.gen++
 		r.runNow = true
+	}
+	if !reflect.DeepEqual(old, spec) {
+		r.signInRefused = false // a new password, an edit or Run now: try again
 	}
 	r.spec = spec
 	cancel := r.cancel
@@ -211,6 +222,10 @@ func (r *copyRunner) nextLocked() (time.Duration, bool) {
 	if r.cont {
 		r.runNow = true // once acts on it
 	}
+	if r.signInRefused && !r.runNow {
+		r.nextRun = time.Time{}
+		return 0, false
+	}
 	if !r.lastEnd.IsZero() && !r.runNow {
 		r.nextRun = r.lastEnd.Add(time.Duration(c.IntervalS) * time.Second)
 		if !r.retry.IsZero() && r.retry.Before(r.nextRun) {
@@ -266,6 +281,7 @@ func (r *copyRunner) once(ctx context.Context) {
 	}
 	r.engine, r.engineAt = e, gen
 	r.retry = time.Time{}
+	r.signInRefused = false
 	if r.cont {
 		e.Continue()
 		r.cont = false
@@ -287,7 +303,13 @@ func (r *copyRunner) once(ctx context.Context) {
 	r.cancel = nil
 	r.running = false
 	r.lastEnd = r.m.clock.Now()
-	if err != nil && !(stoppedByUs && errors.Is(err, context.Canceled)) {
+	switch {
+	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):
+	case errors.Is(err, smbsource.ErrWrongPassword) || errors.Is(err, smbsource.ErrSignIn):
+		r.errMsg = signInRefusedMessage
+		r.signInRefused = reflect.DeepEqual(r.spec, spec) // a new password or an edit came meanwhile: try it
+		r.log.Errorf("Copy %s: %v; not tried again with this password", r.spec.Copy.ID, err)
+	default:
 		r.errMsg = err.Error()
 		r.log.Errorf("Copy %s: %v", r.spec.Copy.ID, err)
 	}
