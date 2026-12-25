@@ -55,7 +55,7 @@ func (m *Manager) bucket(loc storage.Location, tokens TokenSource, hc *http.Clie
 			return nil, err
 		}
 	}
-	return gcs.New(gcs.Options{Bucket: loc.Bucket, Tokens: ts, HTTP: hc, UserAgent: "procy-client/" + chshare.BuildVersion})
+	return gcs.New(gcs.Options{Bucket: loc.Bucket, Endpoint: m.endpoint, Tokens: ts, HTTP: hc, UserAgent: "procy-client/" + chshare.BuildVersion})
 }
 
 // copyEngine makes the engine of client/storage/copy.

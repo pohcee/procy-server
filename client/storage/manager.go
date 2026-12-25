@@ -51,6 +51,8 @@ type Options struct {
 	HelperCandidates []string
 	// Protected are [file-reception] protected: folders nothing may be written into.
 	Protected []string
+	// Endpoint is the GCS API's address; "" = Google's (or $STORAGE_EMULATOR_HOST). For tests.
+	Endpoint string
 	// Proxy is [client] proxy: Google is reached through it too. nil: the environment's proxy, if any.
 	Proxy *url.URL
 }
@@ -67,6 +69,7 @@ type Manager struct {
 	rules      rules
 	secrets    *secrets
 	transport  http.RoundTripper
+	endpoint   string
 
 	deviceMu sync.Mutex
 	deviceTS gcs.TokenSource
@@ -116,6 +119,7 @@ func NewManager(o Options) *Manager {
 		m.newEngine = m.copyEngine
 	}
 	m.transport = newTransport(o.Proxy)
+	m.endpoint = o.Endpoint
 	if m.candidates == nil {
 		m.candidates = helperCandidates(o.Config.ProcyPath)
 	}

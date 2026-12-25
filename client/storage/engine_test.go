@@ -20,7 +20,6 @@ import (
 func TestCopyEngineWithFakeGCS(t *testing.T) {
 	fake := gcstest.New(t)
 	fake.RequireToken("tok-good")
-	t.Setenv("STORAGE_EMULATOR_HOST", fake.URL)
 
 	src := t.TempDir()
 	file := filepath.Join(src, "a.txt")
@@ -34,7 +33,7 @@ func TestCopyEngineWithFakeGCS(t *testing.T) {
 	l, log := testLog(t)
 	clock := newFakeClock()
 	m := NewManager(Options{Config: clientconfig.StorageConfig{Enabled: true}, DataDir: dataDir, Key: k, Logger: l,
-		Clock: clock, HelperCandidates: []string{}})
+		Clock: clock, HelperCandidates: []string{}, Endpoint: fake.URL})
 	m.Start()
 	t.Cleanup(m.Close)
 	conn := &fakeConn{}
