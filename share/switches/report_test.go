@@ -101,7 +101,7 @@ func TestReportLeavesOut(t *testing.T) {
 		t.Errorf("got %s", b)
 	}
 	// A new field must be thought about: it is for every user of the device.
-	if n := reflect.TypeFor[Device]().NumField(); n != 13 {
+	if n := reflect.TypeFor[Device]().NumField(); n != 14 {
 		t.Errorf("Device has %d fields: decide whether a report shows the new one, then change this test", n)
 	}
 }
@@ -196,4 +196,28 @@ func FuzzReportNoPassword(f *testing.F) {
 			t.Errorf("%s", b)
 		}
 	})
+}
+
+// A client with cloud storage says so; one without it writes the report of before.
+func TestReportStorage(t *testing.T) {
+	d := full
+	d.Storage = true
+	b, err := NewReport(d, "0.43.0").JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"storage": true`) {
+		t.Errorf("got %s", b)
+	}
+	r, err := ReadReport(writeReport(t, string(b)), "0.43.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Device().Storage {
+		t.Error("storage not read back")
+	}
+	b, _ = NewReport(full, "0.32.0").JSON()
+	if strings.Contains(string(b), "storage") {
+		t.Errorf("got %s", b)
+	}
 }

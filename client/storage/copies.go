@@ -1,0 +1,332 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/storage"
+)
+
+// Engine runs one copy (client/storage/copy). Run does one run and returns when it is done, held or ctx ends;
+// Status may be called at any time, from any goroutine.
+type Engine interface {
+	Run(ctx context.Context) error
+	Status() storage.CopyStatus
+	// Continue lets the next run do what a held run would have done.
+	Continue()
+	Close() error
+}
+
+// EngineSpec is what an engine needs.
+type EngineSpec struct {
+	Copy     storage.Copy
+	Location storage.Location
+	DataDir  string // <data_dir>/storage
+	// MaxParallel is [storage] max_parallel.
+	MaxParallel int
+	// Tokens serves tokens for AccessKey locations; nil for AccessDevice (then GoogleCredentials).
+	Tokens            TokenSource
+	GoogleCredentials string
+	// HTTP is the client for Google; it tells the client when a token is refused.
+	HTTP *http.Client
+	// SharePassword is the password of Copy.Share.
+	SharePassword string
+}
+
+// EngineFactory makes an engine.
+type EngineFactory func(EngineSpec) (Engine, error)
+
+// engineFields are the parts of a copy whose change needs a new engine; the others are the schedule.
+func engineFields(c storage.Copy) storage.Copy {
+	c.IntervalS, c.WindowFrom, c.WindowTo, c.Paused = 0, "", "", false
+	c.RunRequested, c.ContinueRequested = time.Time{}, time.Time{}
+	return c
+}
+
+// copyRunner schedules one copy's runs: every interval after the last run ended, inside its window, not while
+// paused; at once for Run now and Continue.
+type copyRunner struct {
+	m   *Manager
+	log *logger.Logger
+
+	mu       sync.Mutex
+	spec     EngineSpec
+	engine   Engine
+	gen      int // spec generation: a change of engine fields
+	engineAt int // gen of engine
+	runNow   bool
+	cont     bool
+	running  bool
+	lastEnd  time.Time
+	nextRun  time.Time
+	errMsg   string
+	waitMsg  string
+	last     storage.CopyStatus // the engine's last status, kept when it is closed
+
+	wake   chan struct{}
+	cancel context.CancelFunc // of the current run
+	done   chan struct{}
+	stopc  chan struct{}
+}
+
+func newCopyRunner(m *Manager, spec EngineSpec) *copyRunner {
+	r := &copyRunner{
+		m: m, log: m.log, spec: spec, runNow: true,
+		wake: make(chan struct{}, 1), done: make(chan struct{}), stopc: make(chan struct{}),
+	}
+	return r
+}
+
+func (r *copyRunner) poke() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// update takes a new spec of the same copy: Run now and Continue are acted on once per new value, a change of the
+// engine's fields makes a new engine before the next run (and ends the run under way).
+func (r *copyRunner) update(spec EngineSpec) {
+	r.mu.Lock()
+	old := r.spec
+	if spec.Copy.RunRequested.After(old.Copy.RunRequested) {
+		r.runNow = true
+	}
+	if spec.Copy.ContinueRequested.After(old.Copy.ContinueRequested) {
+		r.cont = true
+	}
+	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) || old.Location != spec.Location ||
+		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
+	if changed {
+		r.gen++
+		r.runNow = true
+	}
+	r.spec = spec
+	cancel := r.cancel
+	stopRun := changed || (spec.Copy.Paused && !old.Copy.Paused)
+	r.mu.Unlock()
+	if stopRun && cancel != nil {
+		cancel()
+	}
+	r.poke()
+}
+
+func (r *copyRunner) stop() {
+	select {
+	case <-r.stopc:
+	default:
+		close(r.stopc)
+	}
+	r.mu.Lock()
+	cancel := r.cancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// run is the copy's goroutine.
+func (r *copyRunner) run(ctx context.Context) {
+	defer close(r.done)
+	defer func() {
+		r.mu.Lock()
+		e := r.engine
+		r.engine = nil
+		r.mu.Unlock()
+		if e != nil {
+			r.last = e.Status()
+			_ = e.Close()
+		}
+	}()
+	for {
+		wait, ok := r.next()
+		if ok {
+			r.once(ctx)
+			continue
+		}
+		var timer <-chan time.Time
+		if wait > 0 {
+			timer = r.m.clock.After(wait)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.stopc:
+			return
+		case <-r.wake:
+		case <-timer:
+		}
+	}
+}
+
+// next says whether to run now, else how long to wait (0: until woken).
+func (r *copyRunner) next() (time.Duration, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case <-r.stopc:
+		return 0, false
+	default:
+	}
+	c := r.spec.Copy
+	now := r.m.clock.Now()
+	r.waitMsg = ""
+	if c.Paused {
+		r.nextRun = time.Time{}
+		return 0, false
+	}
+	if r.cont {
+		r.runNow = true // once acts on it
+	}
+	if !r.lastEnd.IsZero() && !r.runNow {
+		r.nextRun = r.lastEnd.Add(time.Duration(c.IntervalS) * time.Second)
+	} else {
+		r.nextRun = now
+	}
+	if open, at := inWindow(c, r.nextRun); !open {
+		r.nextRun = at
+	}
+	if r.nextRun.After(now) {
+		return r.nextRun.Sub(now), false
+	}
+	if c.SourceKind == storage.SourceShare && r.spec.SharePassword == "" {
+		r.waitMsg = "waiting for the shared drive's password from Procy"
+		r.m.needSecrets(ReasonStart)
+		return time.Minute, false
+	}
+	return 0, true
+}
+
+// once does one run.
+func (r *copyRunner) once(ctx context.Context) {
+	r.mu.Lock()
+	if r.engine != nil && r.engineAt != r.gen {
+		r.last = r.engine.Status()
+		_ = r.engine.Close()
+		r.engine = nil
+	}
+	if r.engine == nil {
+		e, err := r.m.newEngine(r.spec)
+		if err != nil {
+			r.errMsg = err.Error()
+			r.runNow = false
+			r.lastEnd = r.m.clock.Now()
+			r.mu.Unlock()
+			r.log.Errorf("Copy %s can't start: %v", r.spec.Copy.ID, err)
+			r.m.changed()
+			return
+		}
+		r.engine, r.engineAt = e, r.gen
+	}
+	e := r.engine
+	if r.cont {
+		e.Continue()
+		r.cont = false
+	}
+	// The engine itself stops starting files when the window closes during the run.
+	runCtx, cancel := context.WithCancel(ctx)
+	r.cancel = cancel
+	r.running = true
+	r.runNow = false
+	r.errMsg = ""
+	r.mu.Unlock()
+	r.m.changed()
+
+	err := e.Run(runCtx)
+	stoppedByUs := runCtx.Err() != nil && ctx.Err() == nil
+	cancel()
+
+	r.mu.Lock()
+	r.cancel = nil
+	r.running = false
+	r.lastEnd = r.m.clock.Now()
+	if err != nil && !(stoppedByUs && errors.Is(err, context.Canceled)) {
+		r.errMsg = err.Error()
+		r.log.Errorf("Copy %s: %v", r.spec.Copy.ID, err)
+	}
+	r.mu.Unlock()
+	r.m.changed()
+}
+
+// status is the copy's state for the server.
+func (r *copyRunner) status() storage.CopyStatus {
+	r.mu.Lock()
+	e, running := r.engine, r.running
+	c := r.spec.Copy
+	s := r.last
+	errMsg, waitMsg, next := r.errMsg, r.waitMsg, r.nextRun
+	r.mu.Unlock()
+	if e != nil {
+		s = e.Status()
+	}
+	s.ID = c.ID
+	switch {
+	case running:
+		if s.State == "" || s.State == storage.StateWaiting || s.State == storage.StateUpToDate {
+			s.State = storage.StateScanning
+		}
+	case c.Paused:
+		s.State = storage.StatePaused
+	case errMsg != "":
+		s.State, s.Message = storage.StateError, errMsg
+	case s.State == storage.StateHeld:
+	case waitMsg != "":
+		s.State, s.Message = storage.StateWaiting, waitMsg
+	case s.State == "" || s.State == storage.StateScanning || s.State == storage.StateCopying:
+		s.State = storage.StateWaiting
+	}
+	if !running && !c.Paused {
+		s.NextRun = next
+	} else {
+		s.NextRun = time.Time{}
+	}
+	return s
+}
+
+// active reports whether the copy is running now.
+func (r *copyRunner) active() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+// inWindow reports whether now is inside c's daily window and, if not, when it opens next; if it is, the time it
+// closes. Without a window it is always open (zero time).
+func inWindow(c storage.Copy, now time.Time) (bool, time.Time) {
+	if c.WindowFrom == "" || c.WindowTo == "" {
+		return true, time.Time{}
+	}
+	from, err1 := parseClock(c.WindowFrom)
+	to, err2 := parseClock(c.WindowTo)
+	if err1 != nil || err2 != nil || from == to {
+		return true, time.Time{}
+	}
+	local := now.Local()
+	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+	at := func(day, minute int) time.Time {
+		return midnight.AddDate(0, 0, day).Add(time.Duration(minute) * time.Minute)
+	}
+	m := local.Hour()*60 + local.Minute()
+	if from < to { // e.g. 08:00–18:00
+		switch {
+		case m < from:
+			return false, at(0, from)
+		case m >= to:
+			return false, at(1, from)
+		}
+		return true, at(0, to)
+	}
+	// over midnight, e.g. 20:00–06:00
+	switch {
+	case m >= from:
+		return true, at(1, to)
+	case m < to:
+		return true, at(0, to)
+	}
+	return false, at(0, from)
+}

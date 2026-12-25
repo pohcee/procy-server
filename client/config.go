@@ -38,6 +38,10 @@ func (c *ClientConfigHolder) ParseAndValidate(skipScriptsDirValidation bool) err
 		// may be the only way to reach this device and correct the mistake.
 		c.Doors = clientconfig.DoorsConfig{Error: err.Error()}
 	}
+	if err := c.Storage.Validate(); err != nil {
+		// Cloud storage is off, and the client says why; everything else works.
+		c.Storage = clientconfig.StorageConfig{Error: err.Error()}
+	}
 	if err := c.parseHeaders(); err != nil {
 		return err
 	}

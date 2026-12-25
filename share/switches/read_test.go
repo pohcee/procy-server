@@ -261,3 +261,21 @@ func TestStep2KeysOptional(t *testing.T) {
 		t.Errorf("AcceptPeople, AcceptFromServer = %v, %v", d.AcceptPeople, d.AcceptFromServer)
 	}
 }
+
+func TestReadStorage(t *testing.T) {
+	dir := t.TempDir()
+	for content, want := range map[string]bool{
+		"":                               true,
+		"[storage]\n":                    true,
+		"[storage]\n  enabled = false\n": false,
+		"[storage]\n  enabled = true\n":  true,
+	} {
+		p := filepath.Join(dir, "rport.conf")
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if d := mustRead(t, p); d.Storage != want {
+			t.Errorf("%q: storage %v, want %v", content, d.Storage, want)
+		}
+	}
+}

@@ -196,3 +196,21 @@ func tempKeyPath(path string) string {
 	_, _ = rand.Read(r[:])
 	return path + ".tmp-" + hex.EncodeToString(r[:])
 }
+
+// ErrFileExists is what WritePrivateFile returns when path exists.
+var ErrFileExists = errKeyExists
+
+// WritePrivateFile writes b to a new file at path that only its owner can read, as a device key (Unix: mode 0600;
+// Windows: SYSTEM, Administrators and the current user), through a temporary file in the same folder. It never
+// replaces a file: ErrFileExists when one is there. For other secrets of a device, such as its secrets key.
+func WritePrivateFile(path string, b []byte) error { return writeNewKeyFile(path, b) }
+
+// ReadPrivateFile reads a file that WritePrivateFile made. On Unix a file that group or others can access is refused,
+// with an error that says how to correct it.
+func ReadPrivateFile(path string) ([]byte, error) {
+	b, err := readKeyFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, keyReadError(path, err)
+	}
+	return b, err
+}

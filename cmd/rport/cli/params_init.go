@@ -143,4 +143,6 @@ func SetViperConfigDefaults(viperCfg *viper.Viper) {
 
 	viperCfg.SetDefault("file-reception.protected", chclient.FileReceptionGlobs)
 	viperCfg.SetDefault("file-reception.enabled", true)
+
+	viperCfg.SetDefault("storage.enabled", true)
 }

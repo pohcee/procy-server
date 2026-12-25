@@ -15,6 +15,9 @@ type Device struct {
 	Commands        bool     // [remote-commands] enabled, default true
 	Scripts         bool     // [remote-scripts] enabled, default false
 	FileReception   bool     // [file-reception] enabled, default true
+	// Storage is [storage] enabled, default true (clients before it have no cloud storage: false). It doesn't change
+	// Managed: it is shown next to the other things the server may do.
+	Storage bool
 	// Step 2 keys, nil when absent (and on clients before step 2)
 	AcceptFromServer *bool // [connections] accept_from_server
 	AcceptPeople     *bool // [connections] accept_people

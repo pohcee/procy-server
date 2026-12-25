@@ -1,0 +1,582 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/pohcee/procy-server/share/clientconfig"
+	"github.com/pohcee/procy-server/share/logger"
+	"github.com/pohcee/procy-server/share/storage"
+)
+
+// Status cadence (storage_status).
+const (
+	StatusActive   = 30 * time.Second // while a copy runs or a drive has work
+	StatusIdle     = 60 * time.Second
+	StatusDebounce = time.Second // after a change of state
+	// NeedSecretsEvery is the least time between two storage_secrets of one reason.
+	NeedSecretsEvery = time.Minute
+	// tokenCheckEvery is how often the tokens in use are checked for expiry.
+	tokenCheckEvery = time.Minute
+	// KeepRemovedIndex is how long the index of a removed copy is kept, in case it comes back.
+	KeepRemovedIndex = 7 * 24 * time.Hour
+	// removedMarker is the file in a removed copy's folder that says since when.
+	removedMarker = "removed"
+)
+
+// Conn is the client's connection to the server (an ssh.Conn).
+type Conn interface {
+	SendRequest(name string, wantReply bool, payload []byte) (bool, []byte, error)
+}
+
+// Options make a Manager.
+type Options struct {
+	Config  clientconfig.StorageConfig
+	DataDir string // the client's data_dir; the manager uses <data_dir>/storage
+	Key     *SecretsKey
+	Logger  *logger.Logger
+	// NewEngine makes copy engines; nil: the copy engine of client/storage/copy.
+	NewEngine EngineFactory
+	Clock     Clock // nil: the real one
+	// HelperCandidates are where procy is looked for; nil: beside rport, then [storage] procy_path.
+	HelperCandidates []string
+}
+
+// Manager runs the device's copies and cloud drives as the server last asked.
+type Manager struct {
+	cfg        clientconfig.StorageConfig
+	dir        string
+	key        *SecretsKey
+	log        *logger.Logger
+	clock      Clock
+	newEngine  EngineFactory
+	candidates []string
+	rules      rules
+	secrets    *secrets
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	connMu        sync.Mutex
+	conn          Conn
+	serverVersion int
+
+	needMu   sync.Mutex
+	lastNeed map[string]time.Time
+
+	helperMu    sync.Mutex
+	helperInfo  helperInfo
+	helperReady chan struct{}
+
+	mu            sync.Mutex
+	put           storage.Put // accepted items only, without Sealed
+	refusedCopies []storage.CopyStatus
+	refusedDrives []storage.DriveStatus
+	copies        map[string]*copyRunner
+	drives        map[string]*driveRunner
+	stopping      map[string]*driveRunner // removed drives, until their helper stopped
+	closed        bool
+
+	changedc chan struct{}
+}
+
+// NewManager makes a manager; Start starts it.
+func NewManager(o Options) *Manager {
+	m := &Manager{
+		cfg: o.Config, dir: filepath.Join(o.DataDir, "storage"), key: o.Key, log: o.Logger, clock: o.Clock,
+		newEngine: o.NewEngine, candidates: o.HelperCandidates,
+		rules:    newRules(o.Config, o.DataDir),
+		lastNeed: map[string]time.Time{}, helperReady: make(chan struct{}),
+		copies: map[string]*copyRunner{}, drives: map[string]*driveRunner{}, stopping: map[string]*driveRunner{}, changedc: make(chan struct{}, 1),
+	}
+	if m.clock == nil {
+		m.clock = realClock{}
+	}
+	if m.newEngine == nil {
+		m.newEngine = defaultEngine
+	}
+	if m.candidates == nil {
+		m.candidates = helperCandidates(o.Config.ProcyPath)
+	}
+	m.secrets = newSecrets(m.clock.Now, m.needSecrets)
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	return m
+}
+
+// Start looks for procy and starts reporting. Work starts with the first put_storage from a server that has storage.
+func (m *Manager) Start() {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		m.log.Errorf("Can't make %s: %v", m.dir, err)
+	}
+	m.wg.Add(3)
+	go func() {
+		defer m.wg.Done()
+		h := findHelper(m.ctx, m.candidates)
+		h.Checked = m.clock.Now()
+		m.setHelper(h)
+		close(m.helperReady)
+	}()
+	go func() {
+		defer m.wg.Done()
+		m.statusLoop(m.ctx)
+	}()
+	go func() {
+		defer m.wg.Done()
+		m.maintain(m.ctx)
+	}()
+}
+
+// Close stops everything: runs end where they are (they go on at the next start), cloud drives get
+// ShutdownDeadline to stop, then their processes are killed.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.cancel()
+	m.wg.Wait()
+}
+
+func (m *Manager) setHelper(h helperInfo) {
+	m.helperMu.Lock()
+	old := m.helperInfo
+	m.helperInfo = h
+	m.helperMu.Unlock()
+	if h.usable() {
+		m.log.Infof("Cloud drives use %s (procy %s)", h.Path, h.Caps.Procy)
+	} else if old.Path != h.Path || old.usable() || old.Checked.IsZero() {
+		m.log.Infof("Cloud drives can't be used: %s", h.why())
+	}
+	if old.usable() != h.usable() {
+		m.changed()
+	}
+}
+
+func (m *Manager) helper() helperInfo {
+	m.helperMu.Lock()
+	defer m.helperMu.Unlock()
+	return m.helperInfo
+}
+
+// recheckHelper looks for procy again if the last look is a minute old: it may have been installed meanwhile.
+func (m *Manager) recheckHelper(ctx context.Context) {
+	if m.clock.Now().Sub(m.helper().Checked) < time.Minute {
+		return
+	}
+	h := findHelper(ctx, m.candidates)
+	h.Checked = m.clock.Now()
+	m.setHelper(h)
+}
+
+// Connected is called with the server's capabilities: work starts (or goes on) with a server whose StorageVersion
+// is 1 or more, and stops with one without storage.
+func (m *Manager) Connected(conn Conn, serverVersion int) {
+	m.connMu.Lock()
+	m.conn, m.serverVersion = conn, serverVersion
+	m.connMu.Unlock()
+	m.needMu.Lock()
+	clear(m.lastNeed) // a new connection may reach a server process that can answer
+	m.needMu.Unlock()
+	m.apply()
+	m.changed()
+}
+
+// Disconnected ends reporting on conn. The work goes on.
+func (m *Manager) Disconnected(conn Conn) {
+	m.connMu.Lock()
+	defer m.connMu.Unlock()
+	if m.conn == conn {
+		m.conn = nil
+	}
+}
+
+func (m *Manager) connection() (Conn, int) {
+	m.connMu.Lock()
+	defer m.connMu.Unlock()
+	return m.conn, m.serverVersion
+}
+
+// Put is a put_storage from the server: the whole desired set. Items that the client can't take are
+// refused in the reply, with the reason, and are not run.
+func (m *Manager) Put(put storage.Put) storage.PutReply {
+	select {
+	case <-m.helperReady:
+	case <-m.ctx.Done():
+	}
+	if len(put.Sealed) > 0 {
+		if m.key == nil {
+			m.log.Errorf("Cloud storage secrets can't be opened: this client has no secrets key")
+		} else if s, err := m.key.Open(put.Sealed); err != nil {
+			m.log.Errorf("Cloud storage secrets can't be opened: %v", err)
+		} else {
+			for _, k := range m.secrets.merge(s) {
+				m.log.Debugf("New token for %s", k)
+			}
+		}
+	}
+	locs := map[string]storage.Location{}
+	for _, l := range put.Locations {
+		locs[l.ID] = l
+	}
+	h := m.helper()
+	var reply storage.PutReply
+	accepted := storage.Put{Locations: put.Locations}
+	var refusedCopies []storage.CopyStatus
+	var refusedDrives []storage.DriveStatus
+	seen := map[string]bool{}
+	for _, c := range put.Copies {
+		err := checkCopy(c, locs, m.rules)
+		if err == nil && seen[c.ID] {
+			err = invalidf("id %s is used twice", c.ID)
+		}
+		seen[c.ID] = true
+		a := refusal(c.ID, err)
+		reply.Items = append(reply.Items, a)
+		if a.OK {
+			accepted.Copies = append(accepted.Copies, c)
+		} else {
+			m.log.Errorf("Copy %s refused (%s): %s", c.ID, a.Refused, a.Message)
+			refusedCopies = append(refusedCopies, storage.CopyStatus{ID: c.ID, State: storage.StateRefused, Message: a.Message})
+		}
+	}
+	for _, d := range put.Drives {
+		err := checkDrive(d, locs, m.rules)
+		if err == nil && seen[d.ID] {
+			err = invalidf("id %s is used twice", d.ID)
+		}
+		if err == nil && !h.usable() {
+			err = fmt.Errorf("%w: %s", errUnsupported, h.why())
+		}
+		seen[d.ID] = true
+		a := refusal(d.ID, err)
+		reply.Items = append(reply.Items, a)
+		if a.OK {
+			accepted.Drives = append(accepted.Drives, d)
+		} else {
+			m.log.Errorf("Cloud drive %s refused (%s): %s", d.ID, a.Refused, a.Message)
+			refusedDrives = append(refusedDrives, storage.DriveStatus{ID: d.ID, State: storage.DriveNotMounted, Message: a.Message})
+		}
+	}
+	m.mu.Lock()
+	m.put, m.refusedCopies, m.refusedDrives = accepted, refusedCopies, refusedDrives
+	m.mu.Unlock()
+	m.apply()
+	m.changed()
+	return reply
+}
+
+// apply makes the runners match the accepted set, when the server has storage; else stops them all.
+func (m *Manager) apply() {
+	_, version := m.connection()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	put := m.put
+	if version < storage.Version {
+		put = storage.Put{}
+	}
+	locs := map[string]storage.Location{}
+	for _, l := range put.Locations {
+		locs[l.ID] = l
+	}
+	tokens, shares := map[string]bool{}, map[string]bool{}
+	want := map[string]bool{}
+	for _, c := range put.Copies {
+		want[c.ID] = true
+		loc := locs[c.LocationID]
+		if loc.Access == storage.AccessKey {
+			tokens[storage.TokenKey(loc.ID, c.Direction != storage.Download)] = true
+		}
+		if c.SourceKind == storage.SourceShare {
+			shares[c.ID] = true
+		}
+		spec := m.spec(c, loc)
+		if r, ok := m.copies[c.ID]; ok {
+			r.update(spec)
+			continue
+		}
+		unmarkRemoved(m.copyDir(c.ID))
+		r := newCopyRunner(m, spec)
+		m.copies[c.ID] = r
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			r.run(m.ctx)
+		}()
+	}
+	for id, r := range m.copies {
+		if !want[id] {
+			r.stop()
+			delete(m.copies, id)
+			markRemoved(m.copyDir(id), m.clock.Now())
+			m.log.Infof("Copy %s removed; its index is kept for %s", id, KeepRemovedIndex)
+		}
+	}
+	for _, d := range put.Drives {
+		want[d.ID] = true
+		loc := locs[d.LocationID]
+		if loc.Access == storage.AccessKey {
+			tokens[storage.TokenKey(loc.ID, !d.ReadOnly)] = true
+		}
+		if r, ok := m.drives[d.ID]; ok {
+			r.set(d, loc)
+			continue
+		}
+		r := newDriveRunner(m, d, loc)
+		m.drives[d.ID] = r
+		prev := m.stopping[d.ID]
+		delete(m.stopping, d.ID)
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			r.run(m.ctx, prev)
+		}()
+	}
+	for id, r := range m.drives {
+		if !want[id] {
+			r.remove(RemoveDeadline)
+			delete(m.drives, id)
+			m.stopping[id] = r
+			m.log.Infof("Cloud drive %s removed: it unmounts once what waits is uploaded (up to %s)", id, RemoveDeadline)
+		}
+	}
+	m.secrets.forget(tokens, shares)
+	for _, r := range m.drives {
+		r.poke() // new tokens
+	}
+}
+
+// spec is the engine spec of c.
+func (m *Manager) spec(c storage.Copy, loc storage.Location) EngineSpec {
+	s := EngineSpec{Copy: c, Location: loc, DataDir: m.dir, MaxParallel: m.cfg.Parallel()}
+	if loc.Access == storage.AccessKey {
+		key := storage.TokenKey(loc.ID, c.Direction != storage.Download)
+		s.Tokens = tokenSource{s: m.secrets, key: key}
+		s.HTTP = &http.Client{Transport: rejectWatch{base: http.DefaultTransport, s: m.secrets, key: key}}
+	} else {
+		s.GoogleCredentials = m.cfg.GoogleCredentials
+		s.HTTP = &http.Client{}
+	}
+	if c.SourceKind == storage.SourceShare {
+		s.SharePassword, _ = m.secrets.share(c.ID)
+	}
+	return s
+}
+
+// needSecrets sends storage_secrets, at most once a NeedSecretsEvery per reason.
+func (m *Manager) needSecrets(reason string) {
+	conn, version := m.connection()
+	if conn == nil || version < storage.Version {
+		return
+	}
+	m.needMu.Lock()
+	now := m.clock.Now()
+	if last, ok := m.lastNeed[reason]; ok && now.Sub(last) < NeedSecretsEvery {
+		m.needMu.Unlock()
+		return
+	}
+	m.lastNeed[reason] = now
+	m.needMu.Unlock()
+	b, _ := json.Marshal(storage.NeedSecrets{Reason: reason})
+	if _, _, err := conn.SendRequest(storage.SecretsRequest, false, b); err != nil {
+		m.log.Debugf("Can't ask for cloud storage secrets: %v", err)
+	}
+}
+
+// changed says that the state of an item changed: a report goes out after StatusDebounce.
+func (m *Manager) changed() {
+	select {
+	case m.changedc <- struct{}{}:
+	default:
+	}
+}
+
+// Report is the status of every item.
+func (m *Manager) Report() storage.Report {
+	m.mu.Lock()
+	copies := make([]*copyRunner, 0, len(m.copies))
+	for _, c := range m.put.Copies {
+		if r, ok := m.copies[c.ID]; ok {
+			copies = append(copies, r)
+		}
+	}
+	drives := make([]*driveRunner, 0, len(m.drives))
+	for _, d := range m.put.Drives {
+		if r, ok := m.drives[d.ID]; ok {
+			drives = append(drives, r)
+		}
+	}
+	rep := storage.Report{
+		Copies: append([]storage.CopyStatus{}, m.refusedCopies...),
+		Drives: append([]storage.DriveStatus{}, m.refusedDrives...),
+	}
+	m.mu.Unlock()
+	for _, r := range copies {
+		rep.Copies = append(rep.Copies, r.status())
+	}
+	for _, r := range drives {
+		rep.Drives = append(rep.Drives, r.status())
+	}
+	h := m.helper()
+	rep.Features = []string{"copy"}
+	if h.usable() {
+		rep.Features = append(rep.Features, "drive")
+	}
+	rep.Procy = h.Caps.Procy
+	return rep
+}
+
+// active reports whether anything runs now.
+func (m *Manager) active() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.copies {
+		if r.active() {
+			return true
+		}
+	}
+	for _, r := range m.drives {
+		if r.active() {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) sendStatus() {
+	conn, version := m.connection()
+	if conn == nil || version < storage.Version {
+		return
+	}
+	b, err := json.Marshal(m.Report())
+	if err != nil {
+		m.log.Errorf("Can't encode the cloud storage status: %v", err)
+		return
+	}
+	if _, _, err := conn.SendRequest(storage.StatusRequest, false, b); err != nil {
+		m.log.Debugf("Can't send the cloud storage status: %v", err)
+	}
+}
+
+// statusLoop sends storage_status every StatusActive while something runs, StatusIdle when not, and
+// StatusDebounce after a change.
+func (m *Manager) statusLoop(ctx context.Context) {
+	for {
+		every := StatusIdle
+		if m.active() {
+			every = StatusActive
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.clock.After(every):
+		case <-m.changedc:
+			select {
+			case <-ctx.Done():
+				return
+			case <-m.clock.After(StatusDebounce):
+			}
+			select { // changes during the wait are in this report
+			case <-m.changedc:
+			default:
+			}
+		}
+		m.sendStatus()
+	}
+}
+
+// maintain checks the tokens in use every minute and removes the index of copies removed long ago once a day.
+func (m *Manager) maintain(ctx context.Context) {
+	m.cleanup()
+	lastCleanup := m.clock.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.clock.After(tokenCheckEvery):
+		}
+		m.secrets.check(m.tokensInUse())
+		if m.clock.Now().Sub(lastCleanup) >= 24*time.Hour {
+			m.cleanup()
+			lastCleanup = m.clock.Now()
+		}
+	}
+}
+
+func (m *Manager) tokensInUse() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	locs := map[string]storage.Location{}
+	for _, l := range m.put.Locations {
+		locs[l.ID] = l
+	}
+	var keys []string
+	for _, c := range m.put.Copies {
+		if l := locs[c.LocationID]; l.Access == storage.AccessKey {
+			keys = append(keys, storage.TokenKey(l.ID, c.Direction != storage.Download))
+		}
+	}
+	for _, d := range m.put.Drives {
+		if l := locs[d.LocationID]; l.Access == storage.AccessKey {
+			keys = append(keys, storage.TokenKey(l.ID, !d.ReadOnly))
+		}
+	}
+	return keys
+}
+
+// safeID: item IDs name folders in data_dir.
+var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// copyDir is the folder of a copy's index.
+func (m *Manager) copyDir(id string) string { return filepath.Join(m.dir, id) }
+
+func markRemoved(dir string, now time.Time) {
+	if _, err := os.Stat(dir); err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, removedMarker), []byte(now.UTC().Format(time.RFC3339)), 0o600)
+}
+
+func unmarkRemoved(dir string) {
+	_ = os.Remove(filepath.Join(dir, removedMarker))
+}
+
+// cleanup deletes the folders of copies removed more than KeepRemovedIndex ago.
+func (m *Manager) cleanup() {
+	entries, err := os.ReadDir(m.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == "drives" {
+			continue
+		}
+		dir := filepath.Join(m.dir, e.Name())
+		b, err := os.ReadFile(filepath.Join(dir, removedMarker))
+		if err != nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, string(b))
+		if err != nil || m.clock.Now().Sub(at) < KeepRemovedIndex {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			m.log.Errorf("Can't remove the index of removed copy %s: %v", e.Name(), err)
+		}
+	}
+}
+
+// errNoEngine: this build has no copy engine.
+var errNoEngine = errors.New("this client has no copy engine")
+
+func defaultEngine(EngineSpec) (Engine, error) { return nil, errNoEngine }
