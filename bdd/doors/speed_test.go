@@ -158,8 +158,7 @@ func TestDoorSpeed(t *testing.T) {
 	sink := newSink(t)
 	s := startSiteTo(t, sink, nil)
 	s.entry.Configure(entryConf(s.listen, s.target, s.exit.DeviceKey()) + "\n[remote-commands]\n  enabled = true\n")
-	s.entry.Stop()
-	s.entry.Start()
+	s.entry.Restart()
 	d := s.createDoor()
 	s.waitStatus(d.ID, "listening", 30*time.Second)
 	s.WaitFor("the door to reach the sink", 10*time.Second, func() bool {
