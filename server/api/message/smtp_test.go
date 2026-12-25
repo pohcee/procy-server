@@ -13,8 +13,8 @@ func TestTwoFAMail(t *testing.T) {
 	data := Data{Title: TwoFATitle, SendTo: "sam@x.io", Token: "123456", UserAgent: "Firefox", RemoteAddress: "192.0.2.1",
 		TTL: 600 * time.Second}
 	subject, body := twoFAMail(data)
-	assert.Equal(t, "🔐 RRort Two-Factor Token", subject)
-	assert.Equal(t, `You have requested a token for the login to your RPort server.
+	assert.Equal(t, "🔐 Procy two-factor code", subject)
+	assert.Equal(t, `You have requested a token for the login to your Procy server.
 The token is: 123456
 
 The token has been requested from 192.0.2.1

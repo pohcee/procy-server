@@ -92,7 +92,7 @@ Section: misc
 Priority: optional
 Homepage: https://procy.sh/docs/
 Description: Remote access and remote management of heterogeneous IT infrastructures
- RPort provides remote access to and script execution on systems
+ Procy provides remote access to and script execution on systems
  behind firewalls and NAT
 EOF
 

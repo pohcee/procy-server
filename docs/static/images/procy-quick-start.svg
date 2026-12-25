@@ -70,7 +70,7 @@
     <text x="14" y="88" class="mono cmd">key_seed = "a1f3…"</text>
     <text x="14" y="108" class="mono cmd">auth = "client1:…"</text>
   </g>
-  <text x="64" y="356" class="body">Unpack rportd, create the</text>
+  <text x="64" y="356" class="body">Unpack the server, create the</text>
   <text x="64" y="380" class="body">rport user and set your own</text>
   <text x="64" y="404" class="body">key_seed and client</text>
   <text x="64" y="428" class="body">credentials.</text>

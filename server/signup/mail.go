@@ -47,6 +47,15 @@ func link(base, path, token string) string {
 
 type mail struct{ subject, body string }
 
+// lifetime says in l how long a link works: whole hours, else minutes. Never days, whose form after "within" differs
+// from the catalogs' in some languages.
+func lifetime(l i18n.Lang, d time.Duration) string {
+	if d >= time.Hour && d%time.Hour == 0 {
+		return i18n.N(l, "%d hour", "%d hours", int(d/time.Hour))
+	}
+	return i18n.N(l, "%d minute", "%d minutes", max(1, int(d/time.Minute)))
+}
+
 func verifyMail(l i18n.Lang, base, token, org string, ttl time.Duration, takeOver bool) mail {
 	extra := ""
 	if takeOver {
@@ -66,7 +75,7 @@ To confirm, choose your password and create it, open this link within %s:
 %s
 %s
 If you didn't ask for this, ignore this email: nothing is created without the link.
-`, org, ttl.Round(time.Minute), link(base, VerifyPath, token), extra),
+`, org, lifetime(l, ttl), link(base, VerifyPath, token), extra),
 	}
 }
 
@@ -81,7 +90,7 @@ the account with this address asked to confirm it. Sign in to that account and o
 
 If you don't have an account with this address, ignore this email: nobody else can use the link. To make an
 account someone else created for this address yours, sign up with this address instead.
-`, ttl.Round(time.Minute), link(base, ConfirmEmailPath, token)),
+`, lifetime(l, ttl), link(base, ConfirmEmailPath, token)),
 	}
 }
 

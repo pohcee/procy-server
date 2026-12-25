@@ -594,7 +594,7 @@ func TestNothingToDo(t *testing.T) {
 	files := append([]string{procyDest, "/usr/local/bin/rport"}, deviceFiles...)
 	before := e.box.Snapshot(files...)
 	out := e.mustRunScript(e.update(), "-n -m")
-	assert.Contains(t, out, "Nothing to do. RPort is on the latest version 0.31.0.")
+	assert.Contains(t, out, "Nothing to do. The Procy client is on the latest version 0.31.0.")
 	assert.Equal(t, before, e.box.Snapshot(files...))
 	assert.False(t, e.box.Exists("/var/lib/rport-update/status.json"))
 }

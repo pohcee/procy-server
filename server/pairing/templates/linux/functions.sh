@@ -301,7 +301,7 @@ uninstall() {
   if dpkg -l 2>&1 | grep -q "rport.*Remote access"; then
       apt-get -y remove --purge rport
   fi
-  echo "RPort client successfully uninstalled."
+  echo "Procy client successfully uninstalled."
 }
 
 #---  FUNCTION  -------------------------------------------------------------------------------------------------------
@@ -352,7 +352,7 @@ ${USER} ALL=(ALL) NOPASSWD:ALL
 " >$SUDOERS_FILE
     echo "A $SUDOERS_FILE has been created. Please review and change to your needs."
   else
-    echo "You don't have sudo installed. No sudo rules created. RPort will not be able to get elevated right."
+    echo "You don't have sudo installed. No sudo rules created. The Procy client will not be able to get elevated right."
   fi
 }
 
@@ -500,7 +500,7 @@ enable_file_reception() {
 [file-reception]
   ## Receive files pushed by the server, enabled by default
   # enabled = true
-  ## The rport client will reject writing files to any of the following folders and its subfolders.
+  ## The Procy client will reject writing files to any of the following folders and its subfolders.
   ## Wildcards (glob) are supported.
   ## Linux defaults
   # protected = ['/bin', '/sbin', '/boot', '/usr/bin', '/usr/sbin', '/dev', '/lib*', '/run']

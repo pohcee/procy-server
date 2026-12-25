@@ -122,9 +122,9 @@ sudo rights** (`-b`) creates these:
 
 ```text
 # /etc/sudoers.d/rport-filereception
-# Lets the rport client change the owner of files it received from the server
+# Lets the Procy client change the owner of files it received from the server
 rport ALL=NOPASSWD: /usr/bin/chown * /var/lib/rport/filepush/*_rport_filepush
-# Lets the rport client move received files to any folder
+# Lets the Procy client move received files to any folder
 rport ALL=NOPASSWD: /usr/bin/mv /var/lib/rport/filepush/*_rport_filepush *
 ```
 

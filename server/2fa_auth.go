@@ -100,7 +100,7 @@ func (srv *TwoFAService) SendToken(ctx context.Context, username string, userAge
 
 	token, err := security.NewRandomToken(twoFATokenLength)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate 2fa token: %wv", err)
+		return "", fmt.Errorf("failed to generate 2fa token: %w", err)
 	}
 
 	data := message.Data{

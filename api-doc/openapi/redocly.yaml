@@ -1,5 +1,5 @@
 #https://redocly.com/docs/cli/configuration/
-organization: RPort
+organization: Procy
 apis:
   external@v1:
     root: ./openapi.yaml

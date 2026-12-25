@@ -341,7 +341,7 @@ func (tp *InternalTunnelProxy) handleProxyError(w http.ResponseWriter, _ *http.R
 func (tp *InternalTunnelProxy) sendHTML(w http.ResponseWriter, statusCode int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 	w.WriteHeader(statusCode)
-	m := fmt.Sprintf("[%d] Rport tunnel proxy: %s", statusCode, msg)
+	m := fmt.Sprintf("[%d] Procy tunnel proxy: %s", statusCode, msg)
 	_, _ = w.Write([]byte(m))
 }
 

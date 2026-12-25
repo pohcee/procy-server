@@ -79,7 +79,7 @@ Requires:       passwd
 
 %description
 Remote access and remote management of heterogeneous IT infrastructures
-RPort provides remote access to and script execution on systems
+Procy provides remote access to and script execution on systems
 behind firewalls and NAT
 
 %prep

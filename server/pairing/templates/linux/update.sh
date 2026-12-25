@@ -1,5 +1,5 @@
 set -e
-# Updates are installed by a supervisor running detached from the rport client (see
+# Updates are installed by a supervisor running detached from the Procy client (see
 # update_supervisor.sh). It keeps the previous binary and config, checks that the new client
 # connects to the server and rolls back if it does not.
 UPDATE_STAGE=/var/lib/rport-update
@@ -16,7 +16,7 @@ current_binary() {
     elif [ -e /usr/local/bin/rport ]; then
         echo /usr/local/bin/rport
     else
-        throw_fatal "No rport client found in /usr/bin or /usr/local/bin. Nothing to update." >&2
+        throw_fatal "No Procy client found in /usr/bin or /usr/local/bin. Nothing to update." >&2
     fi
 }
 
@@ -299,7 +299,7 @@ update() {
           throw_fatal "Could not read the latest version from ${RPORT_DOWNLOAD_BASE}/rport/${RELEASE}/VERSION: ${DOWNLOAD_ERROR}"
       fi
       if ! version_newer "$LATEST_VERSION" "$CURRENT_VERSION"; then
-          throw_info "Nothing to do. RPort is on the latest version ${CURRENT_VERSION}."
+          throw_info "Nothing to do. The Procy client is on the latest version ${CURRENT_VERSION}."
           refresh_procy_json
           [ "$ENABLE_TACOSCRIPT" -eq 1 ] && install_tacoscript
           exit 0
@@ -336,7 +336,7 @@ update() {
 
   start_supervisor
   if is_rport_subprocess; then
-      throw_info "The update runs in the background, because this script was started by the rport client."
+      throw_info "The update runs in the background, because this script was started by the Procy client."
       throw_info "The client restarts; if ${TARGET_VERSION} does not connect within ${HEALTH_TIMEOUT}s, ${CURRENT_VERSION} is restored."
       throw_info "Result: ${UPDATE_STAGE}/status.json, log: ${UPDATE_STAGE}/update.log"
       exit 0
@@ -390,7 +390,7 @@ switch_server() {
 
   start_supervisor
   if is_rport_subprocess; then
-      throw_info "The switch runs in the background, because this script was started by the rport client."
+      throw_info "The switch runs in the background, because this script was started by the Procy client."
       throw_info "The client restarts; if it does not connect within ${HEALTH_TIMEOUT}s, the previous config is restored."
       throw_info "Result: ${UPDATE_STAGE}/status.json, log: ${UPDATE_STAGE}/update.log"
       exit 0
@@ -489,7 +489,7 @@ check_sudo() {
     # shellcheck disable=SC2317  # Don't warn about unreachable commands in this function
     exit 1
   fi
-  if ask_yes_no "Do you want to activate sudo rights for RPort remote script execution?"; then
+  if ask_yes_no "Do you want to activate sudo rights for scripts run through Procy?"; then
     create_sudoers_all
   fi
 }
@@ -509,13 +509,13 @@ enable_monitoring() {
   fi
   cat <<EOF >>"$CONFIG_FILE"
 [monitoring]
-  ## The rport client can collect and report performance data of the operating system.
+  ## The Procy client can collect and report performance data of the operating system.
   ## Monitoring is enabled by default
   enabled = true
   ## How often (seconds) monitoring data should be collected.
   ## A value below 60 seconds will be overwritten by the hard-coded default of 60 seconds.
   # interval = 60
-  ## RPort monitors the fill level of almost all volumes or mount points.
+  ## The Procy client monitors the fill level of almost all volumes or mount points.
   ## Change the below defaults to include or exclude volumes or mount points from the monitoring.
   #fs_type_include = ['ext3','ext4','xfs','jfs','ntfs','btrfs','hfs','apfs','exfat','smbfs','nfs']
   ## List of excluded mount points or device letters
@@ -608,20 +608,20 @@ help() {
   cat <<EOF
 Usage $0 [OPTION(s)]
 
-Update the current version of RPort to the latest version.
+Update the current version of the Procy client to the latest version.
 
 Options:
 -h  print this help message
--c  update the rport client, default action
+-c  update the Procy client, default action
 -t  use the latest unstable version (DANGEROUS!)
--u  uninstall the rport client and all configurations and logs
+-u  uninstall the Procy client and all configurations and logs
 -x  enable script execution in rport.conf
 -d  disable script execution in rport.conf
 -s  create sudo rules to grant full root access to the rport user
 -n  do not change sudo rights (no question asked)
 -m  do not install or update tacoscript
 -p  No effect; kept for compatibility (packages always come from the downloads site).
--z  Install the rport client tar.gz|deb|rpm from the given URL or local file instead of the downloads site.
+-z  Install the Procy client tar.gz|deb|rpm from the given URL or local file instead of the downloads site.
     Set PKG_SHA256 to verify its checksum.
 -S  Point the client at this server's connect URLs ([server] url): the first as server, the others as
     fallback_servers. Supervised: if the client does not reconnect, the previous rport.conf is restored.

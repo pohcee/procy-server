@@ -44,7 +44,7 @@ rm -f v1.3.0.zip
 
 This leaves the app in `/var/lib/rport/noVNC-1.3.0`.
 
-## Configure rportd
+## Configure the server
 
 Set `novnc_root` in the `[server]` section of `rportd.conf` to that directory and restart `rportd`:
 

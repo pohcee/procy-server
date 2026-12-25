@@ -12,7 +12,7 @@ and the installer sets up `rport` with the right server address, fingerprint and
 you a script to update clients safely. On hosted Procy pairing is always on. On a self-hosted server you enable it in
 `rportd.conf`. For the steps in the web interface, see [Add a device](/docs/devices/install-and-run-a-client/).
 
-![Pairing: create a code in the web UI, run the one-liner on the device, the installer sets up rport, and the client connects](/docs/images/procy-pairing.svg)
+![Pairing: create a code in the web UI, run the one-liner on the device, the installer sets up the Procy client, and the client connects](/docs/images/procy-pairing.svg)
 
 ## How pairing works
 

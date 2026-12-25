@@ -44,7 +44,7 @@ func NewSMTPService(hostPort, username, password, fromEmail string, withTLS bool
 
 // twoFAMail is the email of a two-factor code, in data.Lang.
 func twoFAMail(data Data) (subject, body string) {
-	body = i18n.Sprintf(data.Lang, `You have requested a token for the login to your RPort server.
+	body = i18n.Sprintf(data.Lang, `You have requested a token for the login to your Procy server.
 The token is: %s
 
 The token has been requested from %s
@@ -52,7 +52,7 @@ with user agent %s.
 Token is valid for %.0f seconds.`, data.Token, data.RemoteAddress, data.UserAgent, data.TTL.Seconds())
 	subject = data.Title
 	if subject == TwoFATitle {
-		subject = i18n.T(data.Lang, "🔐 RRort Two-Factor Token")
+		subject = i18n.T(data.Lang, "🔐 Procy two-factor code")
 	}
 	return subject, body
 }

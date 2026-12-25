@@ -774,7 +774,7 @@ sc stop rport
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(''SYSTEM\CurrentControlSet\Control\Session Manager\Environment'', $true); $d = $env:ProgramFiles + ''\rport''; $p = [string]$k.GetValue(''Path'', '''', ''DoNotExpandEnvironmentNames''); $n = @($p -split '';'' | Where-Object { $_ -and $_.Trim().TrimEnd(''\'') -ine $d }) -join '';''; if ($n -and $n -cne $p) { $k.SetValue(''Path'', $n, ''ExpandString'') }"
 cd C:\
 rmdir /S /Q "%PROGRAMFILES%"\rport\
-echo RPort removed
+echo Procy client removed
 ping -n 2 127.0.0.1 > NUL
 '
     Write-Output "* Uninstaller created in $( $installDir )\uninstall.bat."
