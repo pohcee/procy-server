@@ -40,6 +40,7 @@ type meter struct {
 	ctx   context.Context
 	lim   *limiter
 	count func(int64)
+	hook  func(off int64) // tests
 }
 
 type meteredReader struct {
@@ -67,6 +68,9 @@ type meteredReaderAt struct {
 }
 
 func (r meteredReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if r.m.hook != nil {
+		r.m.hook(off)
+	}
 	if err := r.m.lim.wait(r.m.ctx, len(p)); err != nil {
 		return 0, err
 	}

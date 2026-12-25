@@ -18,9 +18,9 @@ import (
 func TestLocal(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "f.txt"), []byte("hello"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "f.txt"), []byte("hello"), 0o600))
 	outside := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600))
 	if runtime.GOOS != "windows" {
 		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "out")))
 		require.NoError(t, os.Symlink("a/f.txt", filepath.Join(dir, "in")))

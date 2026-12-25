@@ -36,7 +36,7 @@ func (e *Engine) execute(ctx context.Context, cfg Config, fsys source.FS, p *pla
 	e.moved.Store(0)
 
 	t := &transfers{e: e, cfg: cfg, fsys: fsys, prefix: fullPrefix(cfg)}
-	t.meter = meter{ctx: ctx, lim: newLimiter(cfg.Copy.RateKbps), count: func(n int64) { e.moved.Add(n) }}
+	t.meter = meter{ctx: ctx, lim: newLimiter(cfg.Copy.RateKbps), count: func(n int64) { e.moved.Add(n) }, hook: e.readAtHook}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -186,6 +186,9 @@ func (e *Engine) measureSpeed() (stop func()) {
 // do carries out one action. Errors are recorded per path; a changed file or bucket is left for the next run.
 func (t *transfers) do(ctx context.Context, a action) {
 	e := t.e
+	if e.beforeAction != nil {
+		e.beforeAction(a)
+	}
 	var err error
 	transfer := true
 	switch a.Op {

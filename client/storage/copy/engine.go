@@ -120,6 +120,8 @@ type Engine struct {
 
 	// hooks for tests
 	afterTransfer func(a action) // after a transfer, before its index record
+	beforeAction  func(a action)
+	readAtHook    func(off int64)
 	needFull      atomic.Bool
 	small         int64 // SmallFile, smaller in tests
 }

@@ -162,6 +162,9 @@ func (l *local) Rename(_ context.Context, from, to string) error {
 		time.Sleep(200 * time.Millisecond)
 		err = l.root.Rename(l.name(from), l.name(to))
 	}
+	if err == nil && IsTemp(filepath.Base(l.name(from))) {
+		unhide(filepath.Join(l.root.Name(), l.name(to)))
+	}
 	return err
 }
 

@@ -66,8 +66,7 @@ type walker struct {
 	fsys    source.FS
 	skip    skipper
 	since   time.Time // files modified after this are Unknown (still being written)
-	windows bool
-	prefixN int // length of the object prefix, for the name length check
+	prefixN int       // length of the object prefix, for the name length check
 	stack   []frame
 	started bool
 	err     error // fatal: the root can't be listed

@@ -40,31 +40,36 @@ type record struct {
 	Gen   int64
 }
 
-const recordLen = 1 + 8 + 8 + 4 + 8
-
 func (r record) encode() []byte {
-	b := make([]byte, recordLen)
+	b := make([]byte, 1, 1+4+3*binary.MaxVarintLen64)
 	if r.Dir {
 		b[0] = 1
 	}
-	binary.BigEndian.PutUint64(b[1:], uint64(r.Size))
-	binary.BigEndian.PutUint64(b[9:], uint64(r.MTime))
-	binary.BigEndian.PutUint32(b[17:], r.CRC)
-	binary.BigEndian.PutUint64(b[21:], uint64(r.Gen))
-	return b
+	b = binary.BigEndian.AppendUint32(b, r.CRC)
+	b = binary.AppendVarint(b, r.Size)
+	b = binary.AppendVarint(b, r.MTime)
+	return binary.AppendVarint(b, r.Gen)
 }
 
+var errRecord = errors.New("damaged index record")
+
 func decodeRecord(b []byte) (record, error) {
-	if len(b) != recordLen || b[0] > 1 {
-		return record{}, errors.New("damaged index record")
+	if len(b) < 5 || b[0] > 1 {
+		return record{}, errRecord
 	}
-	return record{
-		Dir:   b[0] == 1,
-		Size:  int64(binary.BigEndian.Uint64(b[1:])),
-		MTime: int64(binary.BigEndian.Uint64(b[9:])),
-		CRC:   binary.BigEndian.Uint32(b[17:]),
-		Gen:   int64(binary.BigEndian.Uint64(b[21:])),
-	}, nil
+	r := record{Dir: b[0] == 1, CRC: binary.BigEndian.Uint32(b[1:])}
+	b = b[5:]
+	for _, f := range []*int64{&r.Size, &r.MTime, &r.Gen} {
+		v, n := binary.Varint(b)
+		if n <= 0 {
+			return record{}, errRecord
+		}
+		*f, b = v, b[n:]
+	}
+	if len(b) != 0 {
+		return record{}, errRecord
+	}
+	return r, nil
 }
 
 // uploadSession is a resumable upload in progress, saved before its first byte is sent so that a restart continues it.
@@ -84,6 +89,7 @@ type index struct {
 
 	mu      sync.Mutex
 	staged  []stagedOp
+	lost    bool // tests: a crash, nothing more is committed
 	stopped chan struct{}
 	done    chan struct{}
 }
@@ -205,6 +211,10 @@ func (ix *index) remove(path string) {
 
 func (ix *index) stage(op stagedOp) {
 	ix.mu.Lock()
+	if ix.lost {
+		ix.mu.Unlock()
+		return
+	}
 	ix.staged = append(ix.staged, op)
 	full := len(ix.staged) >= commitBatch
 	ix.mu.Unlock()
@@ -237,22 +247,6 @@ func (ix *index) flush() error {
 		}
 		return nil
 	})
-}
-
-func (ix *index) get(path string) (record, bool, error) {
-	var r record
-	var ok bool
-	err := ix.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketFiles).Get([]byte(path))
-		if v == nil {
-			return nil
-		}
-		var err error
-		r, err = decodeRecord(v)
-		ok = err == nil
-		return err
-	})
-	return r, ok, err
 }
 
 func (ix *index) upload(path string) (uploadSession, bool) {
@@ -337,8 +331,8 @@ func (ix *index) reset(id string) error {
 func (ix *index) metaTime(key []byte) time.Time {
 	var t time.Time
 	_ = ix.db.View(func(tx *bolt.Tx) error {
-		if v := tx.Bucket(bucketMeta).Get(key); len(v) == 8 {
-			t = time.Unix(0, int64(binary.BigEndian.Uint64(v)))
+		if ns, n := binary.Varint(tx.Bucket(bucketMeta).Get(key)); n > 0 {
+			t = time.Unix(0, ns)
 		}
 		return nil
 	})
@@ -350,9 +344,7 @@ func (ix *index) setMetaTime(key []byte, t time.Time) error {
 		if t.IsZero() {
 			return tx.Bucket(bucketMeta).Delete(key)
 		}
-		b := make([]byte, 8)
-		binary.BigEndian.PutUint64(b, uint64(t.UnixNano()))
-		return tx.Bucket(bucketMeta).Put(key, b)
+		return tx.Bucket(bucketMeta).Put(key, binary.AppendVarint(nil, t.UnixNano()))
 	})
 }
 
@@ -414,10 +406,10 @@ func (ic *indexCursor) peek() (string, bool) {
 	return string(ic.k), true
 }
 
-// next returns the next record and moves on.
-func (ic *indexCursor) next() (string, record, bool) {
+// next returns the next record and moves on. Call it only after peek said there is one.
+func (ic *indexCursor) next() (string, record) {
 	if ic.k == nil {
-		return "", record{}, false
+		return "", record{}
 	}
 	path := string(ic.k)
 	r, err := decodeRecord(ic.v)
@@ -425,7 +417,7 @@ func (ic *indexCursor) next() (string, record, bool) {
 		ic.err = fmt.Errorf("%s: %w", path, err)
 	}
 	ic.k, ic.v = ic.c.Next()
-	return path, r, true
+	return path, r
 }
 
 func (ic *indexCursor) close() { _ = ic.tx.Rollback() }
