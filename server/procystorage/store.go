@@ -47,6 +47,12 @@ type State struct {
 // Bytes is the estimate of what the folder holds: measured plus reported since.
 func (s State) Bytes() int64 { return s.MeasuredBytes + s.ReportedBytes }
 
+// Gone is what a Store has when it knows which organizations were deleted (Postgres: deleted_tenant_ids).
+type Gone interface {
+	// Gone reports whether org was deleted.
+	Gone(ctx context.Context, org tenant.ID) (bool, error)
+}
+
 // Store keeps the State of each organization and the usage logs counted. Organizations are named by id and outlive
 // their tenant; methods take no tenant from the context.
 type Store interface {
@@ -61,8 +67,12 @@ type Store interface {
 	// SetFull sets org's full flag and warning level if its level is still fromWarned, and reports whether it did
 	// (so that, in a cluster, one node mails each crossing).
 	SetFull(ctx context.Context, org tenant.ID, full bool, warned, fromWarned int) (bool, error)
-	// SetDeletion sets (after not nil) or clears when org's folder is deleted, and why.
-	SetDeletion(ctx context.Context, org tenant.ID, after *time.Time, reason string) error
+	// ScheduleDeletion has org's folder deleted at after for reason, in one statement: an earlier date already set
+	// stays, and so does ReasonOrganizationDeleted.
+	ScheduleDeletion(ctx context.Context, org tenant.ID, after time.Time, reason string) (State, error)
+	// CancelDeletion clears org's deletion if its reason is one of reasons, in one statement, and reports whether it
+	// did.
+	CancelDeletion(ctx context.Context, org tenant.ID, reasons []string) (bool, error)
 	// Due returns the organizations whose folder is to be deleted at now.
 	Due(ctx context.Context, now time.Time) ([]State, error)
 	// Deleted records that org's folder was deleted at at: nothing measured, reported, full or scheduled any more.

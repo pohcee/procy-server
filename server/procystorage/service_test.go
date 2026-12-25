@@ -297,7 +297,8 @@ func TestFullEmails80And100(t *testing.T) {
 	measure(1000)
 	measure(1200)
 	assert.Equal(t, []string{"Procy storage is almost full", "Procy storage is full"}, e.mailer.subjects("t1"))
-	measure(900) // back under the limit, still over 80%: no mail
+	measure(900) // back under the limit, but not 10% under: still full, no mail
+	assert.True(t, e.state(t, "t1").Full)
 	measure(100) // well under
 	assert.Len(t, e.mailer.subjects("t1"), 2)
 	measure(900) // a new crossing
@@ -313,6 +314,84 @@ func TestFullEmails80And100(t *testing.T) {
 	e.put("orgs/t2/a", 5000)
 	require.NoError(t, e.svc.Measure(ctx))
 	assert.Equal(t, []string{"Procy storage is full"}, e.mailer.subjects("t2"))
+}
+
+// An organization near its limit that overwrites files: its reports (which only add up) find it full, the next
+// measurement under the limit doesn't clear it, so nothing flaps every hour.
+func TestNoFlappingNearLimit(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 950)
+	require.NoError(t, e.svc.Measure(ctx))
+	require.NoError(t, e.svc.AddWritten(ctx, "t1", 100))
+	assert.True(t, e.state(t, "t1").Full)
+	for range 3 {
+		require.NoError(t, e.svc.Measure(ctx))
+		require.NoError(t, e.svc.AddWritten(ctx, "t1", 100))
+	}
+	assert.True(t, e.state(t, "t1").Full)
+	assert.Equal(t, []string{"t1:true"}, e.full.list())
+	assert.Equal(t, []string{"Procy storage is almost full", "Procy storage is full"}, e.mailer.subjects("t1"))
+	assert.Equal(t, []string{procystorage.ActionFull}, e.audit.actions("t1"))
+
+	e.bucket.DeleteObject("orgs/t1/a")
+	e.put("orgs/t1/a", 850)
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.False(t, e.state(t, "t1").Full, "under 90%")
+	assert.Len(t, e.mailer.subjects("t1"), 2, "still over 80%: not mailed again")
+}
+
+// goneStore knows deleted organizations, as the Postgres store does.
+type goneStore struct {
+	procystorage.Store
+	gone map[tenant.ID]bool
+}
+
+func (g goneStore) Gone(_ context.Context, org tenant.ID) (bool, error) { return g.gone[org], nil }
+
+// A folder of a deleted organization that its deletion missed is found by the measuring and scheduled.
+func TestMeasureSchedulesFoldersOfDeletedOrganizations(t *testing.T) {
+	ctx := context.Background()
+	gs := goneStore{gone: map[tenant.ID]bool{"t9": true}}
+	e := newEnv(t, func(o *procystorage.Options) {
+		gs.Store = o.Store
+		o.Store = gs
+	})
+	e.put("orgs/t9/late", 5000)
+	e.put("orgs/t1/a", 10)
+	require.NoError(t, e.svc.Measure(ctx))
+	st := e.state(t, "t9")
+	require.NotNil(t, st.DeleteAfter)
+	assert.Equal(t, procystorage.ReasonOrganizationDeleted, st.DeleteReason)
+	assert.False(t, st.Full)
+	assert.Empty(t, e.mailer.subjects("t9"))
+	assert.Zero(t, e.usage.get("t9", metering.SharedStorageBytes))
+	assert.Nil(t, e.state(t, "t1").DeleteAfter)
+}
+
+// staleDue answers Due with what was due before a deletion was canceled.
+type staleDue struct {
+	procystorage.Store
+	due []procystorage.State
+}
+
+func (s staleDue) Due(context.Context, time.Time) ([]procystorage.State, error) { return s.due, nil }
+
+func TestDeleteDueSkipsCanceled(t *testing.T) {
+	ctx := context.Background()
+	sd := &staleDue{}
+	e := newEnv(t, func(o *procystorage.Options) {
+		sd.Store = o.Store
+		o.Store = sd
+	})
+	e.put("orgs/t1/a", 10)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	st := e.state(t, "t1")
+	sd.due = []procystorage.State{st}
+	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
+	e.advance(31 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Equal(t, []string{"orgs/t1/a"}, e.bucket.Names(), "canceled meanwhile: kept")
 }
 
 func TestDeletionAfter30Days(t *testing.T) {
@@ -359,8 +438,12 @@ func usageLog(rows ...string) []byte {
 }
 
 func logRow(at time.Time, method, uri string, scBytes int, bucket, object string) string {
-	return fmt.Sprintf(`"%d","192.0.2.1","1","","%s","%s","200","0","%d","1000","storage.googleapis.com","","procy","id","op","%s","%s"`,
-		at.UnixMicro(), method, uri, scBytes, bucket, object)
+	return logRowBy("procy/1.16.0", at, method, uri, scBytes, bucket, object)
+}
+
+func logRowBy(agent string, at time.Time, method, uri string, scBytes int, bucket, object string) string {
+	return fmt.Sprintf(`"%d","192.0.2.1","1","","%s","%s","200","0","%d","1000","storage.googleapis.com","","%s","id","op","%s","%s"`,
+		at.UnixMicro(), method, uri, scBytes, agent, bucket, object)
 }
 
 func TestUsageLogIngestOnce(t *testing.T) {
@@ -376,7 +459,15 @@ func TestUsageLogIngestOnce(t *testing.T) {
 		logRow(h.Add(4*time.Minute), "GET", "/storage/v1/b/other/o/orgs%2Ft1%2Fa", 999, "other-bucket", "orgs/t1/a"),
 		logRow(h.Add(5*time.Minute), "GET", "/storage/v1/b/"+b+"/o/shared%2Fa", 999, b, "shared/a"),
 		logRow(h.Add(6*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2F", 999, b, ""),
+		// the server measuring t1's folder: not t1's use
+		logRowBy(procystorage.UserAgent+" (gzip)", h.Add(7*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2Ft1%2F", 5000, b, ""),
+		// an object name written escaped
+		logRow(h.Add(8*time.Minute), "GET", "/storage/v1/b/"+b+"/o/orgs%2Ft3%2Fa?alt=media", 30, b, "orgs%2Ft3%2Fa"),
+		// older than metering takes: left out, the rest of t4's use is counted
+		logRow(h.Add(-8*24*time.Hour), "GET", "/storage/v1/b/"+b+"/o/orgs%2Ft4%2Fa?alt=media", 99, b, "orgs/t4/a"),
+		logRow(h.Add(9*time.Minute), "GET", "/storage/v1/b/"+b+"/o/orgs%2Ft4%2Fa?alt=media", 11, b, "orgs/t4/a"),
 	), h)
+	e.logs.PutObject("example_usage_logs_usage_2026_12_25_00_00_00_0003_v0.tmp", []byte("x"), h)
 	e.logs.PutObject("example-procy_storage_2026_12_25_00_00_00_0002_v0", []byte(`"bucket","storage_byte_hours"`+"\n"), h)
 
 	require.NoError(t, e.svc.IngestLogs(ctx))
@@ -386,6 +477,9 @@ func TestUsageLogIngestOnce(t *testing.T) {
 		assert.Equal(t, int64(2), e.usage.get("t1", metering.SharedStorageRequests))
 		assert.Equal(t, int64(50), e.usage.get("t2", metering.SharedStorageDownloadBytes))
 		assert.Equal(t, int64(2), e.usage.get("t2", metering.SharedStorageRequests), "two hours")
+		assert.Equal(t, int64(30), e.usage.get("t3", metering.SharedStorageDownloadBytes))
+		assert.Equal(t, int64(11), e.usage.get("t4", metering.SharedStorageDownloadBytes))
+		assert.Equal(t, int64(1), e.usage.get("t4", metering.SharedStorageRequests))
 	}
 	check()
 	writes := e.usage.writes

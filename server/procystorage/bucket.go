@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/pohcee/procy-server/share/storage/gcs"
@@ -98,11 +99,14 @@ func (b GCSBucket) DeleteAll(ctx context.Context, prefix string) (int64, error) 
 // GCSLogs is the Logs of a gcs.Client of the logs bucket.
 type GCSLogs struct{ C *gcs.Client }
 
-// List implements Logs: the objects whose names have "_usage_" (Google names them <prefix>_usage_<time>_<id>_v0).
+// usageLogName matches the names Google gives usage logs: <prefix>_usage_<YYYY_MM_DD_HH_MM_SS>_<id>_v<n>.
+var usageLogName = regexp.MustCompile(`_usage_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}_[^/]*_v\d+$`)
+
+// List implements Logs: the usage logs (not the daily storage logs).
 func (l GCSLogs) List(ctx context.Context) ([]string, error) {
 	var out []string
 	err := l.C.List(ctx, "", "", func(o gcs.Object) error {
-		if strings.Contains(o.Name, "_usage_") {
+		if usageLogName.MatchString(o.Name) {
 			out = append(out, o.Name)
 		}
 		return nil
@@ -115,16 +119,20 @@ func (l GCSLogs) Open(ctx context.Context, name string) (io.ReadCloser, error) {
 	return l.C.Read(ctx, name, 0, 0, -1)
 }
 
+// UserAgent is the user agent of the server's own requests to the bucket (measuring, deleting): the usage logs
+// show it, and what it did is not counted as an organization's use.
+const UserAgent = "procy-server-storage/1"
+
 // NewGCS returns the Bucket and Logs (nil without a logs bucket) of cfg, with src's credentials.
 func NewGCS(cfg Config, src Source) (Bucket, Logs, error) {
-	c, err := gcs.New(gcs.Options{Bucket: cfg.Bucket, Tokens: tokenSource{src}})
+	c, err := gcs.New(gcs.Options{Bucket: cfg.Bucket, Tokens: tokenSource{src}, UserAgent: UserAgent})
 	if err != nil {
 		return nil, nil, err
 	}
 	if cfg.LogsBucket == "" {
 		return GCSBucket{c}, nil, nil
 	}
-	lc, err := gcs.New(gcs.Options{Bucket: cfg.LogsBucket, Tokens: tokenSource{src}})
+	lc, err := gcs.New(gcs.Options{Bucket: cfg.LogsBucket, Tokens: tokenSource{src}, UserAgent: UserAgent})
 	if err != nil {
 		return nil, nil, err
 	}

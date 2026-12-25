@@ -21,8 +21,12 @@ import (
 // LogRetention is how long the names of counted usage logs are kept (the logs bucket keeps them 30 days).
 const LogRetention = 40 * 24 * time.Hour
 
-// maxLogBytes bounds one usage log read (Google writes one an hour).
+// maxLogBytes bounds one usage log read (Google writes one an hour); a larger one is not counted, and is tried
+// again (and logged) at each run.
 const maxLogBytes = 512 << 20
+
+// ingestWindow is how old an hour metering still takes (ingest_usage: 7 days), with a margin.
+const ingestWindow = 7*24*time.Hour - time.Hour
 
 // IngestLogs counts the usage logs not counted yet: per organization and hour, the bytes Google sent out of its
 // folder and the requests to it. Each log is counted once: its records have keys of the log's name (metering
@@ -68,22 +72,38 @@ func (s *Service) ingest(ctx context.Context, name string) error {
 		return err
 	}
 	defer r.Close()
-	use, err := ParseUsageLog(io.LimitReader(r, maxLogBytes), s.o.Config)
+	lr := &io.LimitedReader{R: r, N: maxLogBytes + 1}
+	use, err := ParseUsageLog(lr, s.o.Config)
 	if err != nil {
 		return err
 	}
+	if lr.N <= 0 {
+		return fmt.Errorf("larger than %d bytes: not counted", maxLogBytes)
+	}
+	// ingest_usage takes hours of the last 7 days only, and refuses a record with an older one whole
+	oldest := s.o.Now().Add(-ingestWindow)
+	dropped := 0
 	sum := sha256.Sum256([]byte(name))
 	key := "procy-storage-log:" + hex.EncodeToString(sum[:12]) + ":"
 	var recs []metering.Record
 	for _, tid := range sortedTenants(use) {
 		rec := metering.Record{Tenant: tid, Key: key + string(tid)}
 		for _, u := range use[tid] {
+			if u.Hour.Before(oldest) {
+				dropped++
+				continue
+			}
 			if u.Bytes > 0 {
 				rec.Deltas = append(rec.Deltas, metering.Delta{Hour: u.Hour, Metric: metering.SharedStorageDownloadBytes, Value: u.Bytes})
 			}
 			rec.Deltas = append(rec.Deltas, metering.Delta{Hour: u.Hour, Metric: metering.SharedStorageRequests, Value: u.Requests})
 		}
-		recs = append(recs, rec)
+		if len(rec.Deltas) > 0 {
+			recs = append(recs, rec)
+		}
+	}
+	if dropped > 0 {
+		s.o.Log.Errorf("procy storage: usage log %s: %d hours of organizations older than metering takes, not counted", name, dropped)
 	}
 	return s.writeUsage(ctx, recs)
 }
@@ -105,7 +125,7 @@ type HourUsage struct {
 }
 
 // ParseUsageLog reads a usage log of the bucket (Google's CSV with a header: time_micros, cs_bucket, cs_object,
-// cs_uri, sc_bytes, ...) and returns, per organization, its downloads (sc_bytes of every answer) and requests per
+// cs_uri, sc_bytes, cs_user_agent, ...); requests of the server itself (UserAgent) are left out and returns, per organization, its downloads (sc_bytes of every answer) and requests per
 // hour, in hour order. A request is the organization's when its object, or the prefix it lists, is in the
 // organization's folder; requests of other buckets and outside the folders are left out.
 func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
@@ -123,7 +143,7 @@ func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 	for i, h := range head {
 		col[strings.TrimSpace(h)] = i
 	}
-	for _, need := range []string{"time_micros", "cs_bucket", "cs_object", "cs_uri", "sc_bytes"} {
+	for _, need := range []string{"time_micros", "cs_bucket", "cs_object", "cs_uri", "sc_bytes", "cs_user_agent"} {
 		if _, ok := col[need]; !ok {
 			return nil, fmt.Errorf("not a usage log: no column %s", need)
 		}
@@ -147,8 +167,8 @@ func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 		if err != nil {
 			return nil, err
 		}
-		if field(rec, "cs_bucket") != cfg.Bucket {
-			continue
+		if field(rec, "cs_bucket") != cfg.Bucket || strings.Contains(field(rec, "cs_user_agent"), UserAgent) {
+			continue // another bucket, or the server's own measuring and deleting
 		}
 		tid := orgOf(cfg, field(rec, "cs_object"), field(rec, "cs_uri"))
 		if tid == "" {
@@ -184,6 +204,11 @@ func ParseUsageLog(r io.Reader, cfg Config) (map[tenant.ID][]HourUsage, error) {
 // folder its prefix parameter is in; "" for none.
 func orgOf(cfg Config, object, uri string) tenant.ID {
 	name := object
+	if strings.Contains(name, "%") { // in case the log has it escaped as in the URI
+		if u, err := url.PathUnescape(name); err == nil {
+			name = u
+		}
+	}
 	if name == "" {
 		u, err := url.Parse(uri)
 		if err != nil {

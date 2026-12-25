@@ -106,14 +106,30 @@ func (s *SQLiteStore) SetFull(ctx context.Context, org tenant.ID, full bool, war
 	return n > 0, err
 }
 
-// SetDeletion implements Store.
-func (s *SQLiteStore) SetDeletion(ctx context.Context, org tenant.ID, after *time.Time, reason string) error {
-	if after == nil {
-		reason = ""
+// ScheduleDeletion implements Store.
+func (s *SQLiteStore) ScheduleDeletion(ctx context.Context, org tenant.ID, after time.Time, reason string) (State, error) {
+	return s.change(ctx, org, `UPDATE procy_storage_orgs SET
+		delete_after = CASE WHEN delete_after IS NULL OR delete_after > ?1 THEN ?1 ELSE delete_after END,
+		delete_reason = CASE WHEN delete_reason = ?3 THEN delete_reason ELSE ?2 END
+		WHERE organization_id = ?4`, after.UTC(), reason, ReasonOrganizationDeleted)
+}
+
+// CancelDeletion implements Store.
+func (s *SQLiteStore) CancelDeletion(ctx context.Context, org tenant.ID, reasons []string) (bool, error) {
+	if len(reasons) == 0 {
+		return false, nil
 	}
-	_, err := s.change(ctx, org, "UPDATE procy_storage_orgs SET delete_after = ?, delete_reason = ? WHERE organization_id = ?",
-		utc(after), reason)
-	return err
+	q, args, err := sqlx.In(`UPDATE procy_storage_orgs SET delete_after = NULL, delete_reason = ''
+		WHERE organization_id = ? AND delete_after IS NOT NULL AND delete_reason IN (?)`, string(org), reasons)
+	if err != nil {
+		return false, err
+	}
+	r, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
 }
 
 // Due implements Store.

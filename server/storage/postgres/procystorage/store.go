@@ -24,7 +24,10 @@ type Store struct {
 	db *sqlx.DB
 }
 
-var _ procystorage.Store = (*Store)(nil)
+var (
+	_ procystorage.Store = (*Store)(nil)
+	_ procystorage.Gone  = (*Store)(nil)
+)
 
 // NewStore returns a store on db (the application role, migrated).
 func NewStore(db *sqlx.DB) *Store { return &Store{db: db} }
@@ -110,17 +113,35 @@ func (s *Store) SetFull(ctx context.Context, org tenant.ID, full bool, warned, f
 	return ok, err
 }
 
-// SetDeletion implements procystorage.Store.
-func (s *Store) SetDeletion(ctx context.Context, org tenant.ID, after *time.Time, reason string) error {
-	var at any
-	if after == nil {
-		reason = ""
-	} else {
-		at = after.UTC()
-	}
-	_, err := s.change(ctx, org, `UPDATE procy_storage_orgs SET delete_after = $2, delete_reason = $3
-		WHERE tenant_id = '_system' AND organization_id = $1`, at, reason)
-	return err
+// ScheduleDeletion implements procystorage.Store.
+func (s *Store) ScheduleDeletion(ctx context.Context, org tenant.ID, after time.Time, reason string) (procystorage.State, error) {
+	return s.change(ctx, org, `UPDATE procy_storage_orgs SET
+		delete_after = CASE WHEN delete_after IS NULL OR delete_after > $2 THEN $2 ELSE delete_after END,
+		delete_reason = CASE WHEN delete_reason = $4 THEN delete_reason ELSE $3 END
+		WHERE tenant_id = '_system' AND organization_id = $1`, after.UTC(), reason, procystorage.ReasonOrganizationDeleted)
+}
+
+// CancelDeletion implements procystorage.Store.
+func (s *Store) CancelDeletion(ctx context.Context, org tenant.ID, reasons []string) (ok bool, err error) {
+	err = s.inSystem(ctx, func(tx *sqlx.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE procy_storage_orgs SET delete_after = NULL, delete_reason = ''
+			WHERE tenant_id = '_system' AND organization_id = $1 AND delete_after IS NOT NULL AND delete_reason = ANY($2)`,
+			string(org), reasons)
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		ok = n > 0
+		return err
+	})
+	return ok, err
+}
+
+// Gone implements procystorage.Gone: org is in deleted_tenant_ids (migration 1550), which only the deletion of an
+// organization writes.
+func (s *Store) Gone(ctx context.Context, org tenant.ID) (gone bool, err error) {
+	err = s.db.GetContext(ctx, &gone, "SELECT EXISTS (SELECT 1 FROM deleted_tenant_ids WHERE id = $1)", string(org))
+	return gone, err
 }
 
 // Due implements procystorage.Store.

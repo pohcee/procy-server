@@ -196,6 +196,20 @@ func level(bytes, limit int64) int {
 	return WarnedNone
 }
 
+// belowRearm reports whether bytes are far enough under the level warned to leave it: under 90% of the limit to
+// stop being full, under 70% to be mailed at 80% again. Reported bytes only add up (overwrites and deletions are
+// not subtracted), so an organization near its limit would otherwise be found full by its reports and not full by
+// the next measurement, every hour.
+func belowRearm(bytes, limit int64, warned int) bool {
+	switch warned {
+	case Warned100:
+		return bytes < limit-limit/10
+	case Warned80:
+		return bytes < limit-3*(limit/10)
+	}
+	return true
+}
+
 // evaluate sets st's full flag and warning level from its bytes and limit, mails the administrators when a level is
 // crossed upward (once per crossing; not while the folder is to be deleted), and tells the OnFull subscribers.
 func (s *Service) evaluate(ctx context.Context, st State) error {
@@ -204,6 +218,9 @@ func (s *Service) evaluate(ctx context.Context, st State) error {
 		return err
 	}
 	lv := level(st.Bytes(), limit)
+	if lv < st.Warned && !belowRearm(st.Bytes(), limit, st.Warned) {
+		lv = st.Warned // not far enough under the level yet: no flapping between reports and measurements
+	}
 	full := lv == Warned100
 	if lv == st.Warned && full == st.Full {
 		return nil
@@ -258,11 +275,11 @@ func (s *Service) ScheduleDeletion(ctx context.Context, tid tenant.ID, reason st
 	if st.DeleteAfter != nil && after.Equal(*st.DeleteAfter) && reason == st.DeleteReason {
 		return nil
 	}
-	if err := s.o.Store.SetDeletion(ctx, tid, &after, reason); err != nil {
+	st, err = s.o.Store.ScheduleDeletion(ctx, tid, after, reason)
+	if err != nil {
 		return err
 	}
-	st.DeleteReason = reason
-	s.audit(ctx, st, ActionDeleteSchedule, map[string]any{"delete_after": after, "reason": reason})
+	s.audit(ctx, st, ActionDeleteSchedule, map[string]any{"delete_after": *st.DeleteAfter, "reason": st.DeleteReason})
 	return nil
 }
 
@@ -277,22 +294,23 @@ func (s *Service) cancel(ctx context.Context, tid tenant.ID, reasons ...string) 
 	if err != nil || st.DeleteAfter == nil {
 		return err
 	}
-	ok := false
-	for _, r := range reasons {
-		ok = ok || st.DeleteReason == r
-	}
-	if !ok {
-		return nil
-	}
-	if err := s.o.Store.SetDeletion(ctx, tid, nil, ""); err != nil {
+	ok, err := s.o.Store.CancelDeletion(ctx, tid, reasons)
+	if err != nil || !ok {
 		return err
 	}
 	s.audit(ctx, st, ActionDeleteCancel, map[string]any{"reason": st.DeleteReason})
 	return nil
 }
 
-// OrganizationDeleted schedules the deletion of the folder of an organization that is being deleted.
+// organizationDeletedTimeout bounds what OrganizationDeleted waits for Google: the deletion of an organization
+// waits for it.
+const organizationDeletedTimeout = 30 * time.Second
+
+// OrganizationDeleted schedules the deletion of the folder of an organization that is being deleted. A folder it
+// misses (written to afterwards, or deleted by a node without this hook) is scheduled by Measure.
 func (s *Service) OrganizationDeleted(ctx context.Context, tid tenant.ID) error {
+	ctx, cancel := context.WithTimeout(ctx, organizationDeletedTimeout)
+	defer cancel()
 	return s.ScheduleDeletion(ctx, tid, ReasonOrganizationDeleted)
 }
 

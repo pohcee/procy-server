@@ -105,6 +105,19 @@ func (s *Service) Measure(ctx context.Context) error {
 		if st.DeleteReason == ReasonOrganizationDeleted {
 			continue // its folder waits for deletion: no limit, no emails, no metering
 		}
+		if gone, ok := s.o.Store.(Gone); ok && bytes > 0 {
+			deleted, err := gone.Gone(ctx, tid)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if deleted { // the hook missed it: files written afterwards, or deleted by a node without it
+				if err := s.ScheduleDeletion(ctx, tid, ReasonOrganizationDeleted); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", tid, err))
+				}
+				continue
+			}
+		}
 		if err := s.evaluate(ctx, st); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", tid, err))
 		}
@@ -140,6 +153,15 @@ func (s *Service) DeleteDue(ctx context.Context) error {
 	for _, st := range due {
 		prefix := s.o.Config.OrgPrefix(st.Org)
 		if prefix == "" {
+			continue
+		}
+		// read again: the deletion may have been canceled while the folders before this one were deleted
+		st, err = s.o.Store.Get(ctx, st.Org)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if st.DeleteAfter == nil || st.DeleteAfter.After(s.o.Now()) {
 			continue
 		}
 		n, err := s.o.Bucket.DeleteAll(ctx, prefix)
