@@ -928,6 +928,10 @@ func (s *Server) Close() error {
 	s.Logger.Debugf("closing server")
 	// first, while the clients are connected and the audit log takes entries
 	s.apiListener.CloseRemoteSessions()
+	// before the databases it uses close
+	if s.apiListener.stopRecordings != nil {
+		s.apiListener.stopRecordings()
+	}
 	wg := &errgroup.Group{}
 
 	if s.clientListener != nil {

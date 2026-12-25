@@ -268,6 +268,8 @@ type APIListener struct {
 	// recordings records browser terminals and replays them; nil without Repositories.Recordings or remoteSessions:
 	// nothing is recorded, no routes
 	recordings *recordings.Service
+	// stopRecordings stops the sweeps of recordings and waits for them; nil without recordings.
+	stopRecordings func()
 	// views remembers recent replays, so that one viewing is one audit entry
 	views *recentViews
 	// desktopStore keeps the pictures of desktop recordings; nil without remote desktops or a store
