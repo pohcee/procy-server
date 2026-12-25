@@ -358,7 +358,7 @@ func (m *Manager) apply() {
 
 // spec is the engine spec of c.
 func (m *Manager) spec(c storage.Copy, loc storage.Location) EngineSpec {
-	s := EngineSpec{Copy: c, Location: loc, DataDir: m.dir, MaxParallel: m.cfg.Parallel()}
+	s := EngineSpec{Copy: c, Location: loc, DataDir: m.copyDir(c.ID), MaxParallel: m.cfg.Parallel()}
 	if loc.Access == storage.AccessKey {
 		key := storage.TokenKey(loc.ID, c.Direction != storage.Download)
 		s.Tokens = tokenSource{s: m.secrets, key: key}
@@ -537,8 +537,9 @@ func (m *Manager) tokensInUse() []string {
 // safeID: item IDs name folders in data_dir.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-// copyDir is the folder of a copy's index.
-func (m *Manager) copyDir(id string) string { return filepath.Join(m.dir, id) }
+// copyDir is the folder of a copy's index: <data_dir>/storage/copies/<id> (cloud drives' caches are in
+// <data_dir>/storage/drives/<id>).
+func (m *Manager) copyDir(id string) string { return filepath.Join(m.dir, "copies", id) }
 
 func markRemoved(dir string, now time.Time) {
 	if _, err := os.Stat(dir); err != nil {
@@ -553,15 +554,15 @@ func unmarkRemoved(dir string) {
 
 // cleanup deletes the folders of copies removed more than KeepRemovedIndex ago.
 func (m *Manager) cleanup() {
-	entries, err := os.ReadDir(m.dir)
+	entries, err := os.ReadDir(filepath.Join(m.dir, "copies"))
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if !e.IsDir() || e.Name() == "drives" {
+		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(m.dir, e.Name())
+		dir := m.copyDir(e.Name())
 		b, err := os.ReadFile(filepath.Join(dir, removedMarker))
 		if err != nil {
 			continue

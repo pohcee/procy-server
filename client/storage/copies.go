@@ -26,7 +26,7 @@ type Engine interface {
 type EngineSpec struct {
 	Copy     storage.Copy
 	Location storage.Location
-	DataDir  string // <data_dir>/storage
+	DataDir  string // the copy's own folder, for its index: <data_dir>/storage/copies/<id>
 	// MaxParallel is [storage] max_parallel.
 	MaxParallel int
 	// Tokens serves tokens for AccessKey locations; nil for AccessDevice (then GoogleCredentials).
