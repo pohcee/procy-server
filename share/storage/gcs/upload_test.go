@@ -290,3 +290,37 @@ func TestUploadStalledChunkIsCut(t *testing.T) {
 		t.Fatal("did not stall")
 	}
 }
+
+// changing is content whose bytes change after the first chunk has been read.
+type changing struct {
+	data  []byte
+	reads int
+}
+
+func (c *changing) ReadAt(p []byte, off int64) (int, error) {
+	c.reads++
+	n := copy(p, c.data[off:])
+	if c.reads > 1 {
+		for i := range p[:n] {
+			p[i] ^= 0xff
+		}
+	}
+	return n, nil
+}
+
+func TestUploadNoticesChangedContent(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	data := content(600<<10, 16)
+	sum := gcs.Checksum(data) // as the copy engine computes it while scanning
+	u, err := c.StartUpload(context.Background(), "f", int64(len(data)), gcs.PutOptions{CRC32C: &sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = u.Send(context.Background(), &changing{data: data}, nil); err == nil {
+		t.Fatal("content that changed during the upload was accepted")
+	}
+	if _, _, ok := f.Object("f"); ok {
+		t.Fatal("stored")
+	}
+}

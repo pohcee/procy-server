@@ -75,9 +75,10 @@ private half of `storage.key`, keeps secrets in memory only, and drops them with
 
 - `Tokens`, keyed by `TokenKey(locationID, write)` = `"<location id>/ro"` or `"<location id>/rw"`: a `Token`
   (`AccessToken`, `Expires`) for `AccessKey` locations. It is made from the location's service-account key (OAuth2
-  JWT-bearer, `gcs.ServiceAccountKey`) and then downscoped by Google's STS (`gcs.Downscope`) to the location's bucket
-  and prefix: `ro` (`roles/storage.objectViewer`) for Download copies and read-only drives, `rw`
-  (`roles/storage.objectUser`) for the others. One hour.
+  JWT-bearer, `gcs.ServiceAccountKey(key, gcs.ScopeCloudPlatform)` — STS refuses a source token without the
+  cloud-platform scope — minted fresh for each exchange) and then downscoped by Google's STS (`gcs.Downscope`) to the
+  location's bucket and prefix: `ro` (`roles/storage.objectViewer`) for Download copies and read-only drives, `rw`
+  (`roles/storage.objectUser`) for the others. `Expires` is what STS says (about an hour).
 - `Shares`: the SMB password of each `SourceShare` copy, by copy ID.
 
 `AccessDevice` locations carry no token: the device uses `gcs.DeviceCredentials([storage] google_credentials)`.
@@ -122,21 +123,25 @@ A client for the JSON API of Google Cloud Storage, standard library only (no Goo
 engine and the cloud drive rely on:
 
 **Requests.** Objects are addressed at `/storage/v1/b/BUCKET/o/NAME` with `NAME` escaped as one path segment (a `/` is
-`%2F`); uploads at `/upload/storage/v1/b/BUCKET/o`. `Options.Endpoint` defaults to `$STORAGE_EMULATOR_HOST` when set,
-else `https://storage.googleapis.com`. Object names are checked before sending: 1–1024 bytes of UTF-8, no CR or LF,
+`%2F`); uploads at `/upload/storage/v1/b/BUCKET/o`. `Options.Endpoint` defaults to `$STORAGE_EMULATOR_HOST` when set
+(and then no token is sent, so credentials never go in clear to a host named by the environment), else
+`https://storage.googleapis.com`. Object names are checked before sending: 1–1024 bytes of UTF-8, no CR or LF,
 not `.` or `..`.
 
 **Objects.** `Object` has `Size`, `CRC32C`, `Generation`, `Metageneration`, `Updated`, custom `Metadata`, and `MTime`:
-metadata `goog-reserved-file-mtime` (Unix seconds, as `gcloud storage` and gcsfuse write it), else `Updated`. `Put`,
-`StartUpload` and `SetMTime` write `goog-reserved-file-mtime`; `Copy` keeps the source's metadata.
+metadata `goog-reserved-file-mtime` (Unix seconds, as `gcloud storage` and gcsfuse write it), else `Updated`. `Put` and
+`StartUpload` write `goog-reserved-file-mtime` when `PutOptions.MTime` is not zero, `SetMTime` always; `Copy` keeps the source's metadata.
 
 **Preconditions.** `IfGenerationMatch` `0` means "must not exist", `n` means "its generation is n". A failed
 precondition is `ErrPrecondition` (412); a missing object or generation is `ErrNotFound` (404, and 410 for a gone
 upload session). Every other API error is a `*gcs.Error` with `Op`, `Name`, `Status`, `Message`.
 
-**Integrity.** Every write sends the content's CRC32C (`X-Goog-Hash` and the resource's `crc32c`, base64 of the 4
-big-endian bytes), so Google refuses a body that changed on the way; `Put` checks the stored size and CRC32C, and a
-resumable upload the stored size (and CRC32C when given). Reading a whole object checks its CRC32C at the end (not for
+**Integrity.** CRC32C is written as base64 of the 4 big-endian bytes. `Put` computes the content's CRC32C and sends it
+(`X-Goog-Hash` and the resource's `crc32c`), so Google refuses a body that changed on the way, and checks the stored
+size and CRC32C. A resumable upload sends `crc32c` in the session's resource **only when `PutOptions.CRC32C` is given**
+— callers should give it (the copy engine computes it while scanning), because only that catches a file that changed
+while it was being uploaded; Google then refuses the upload at its end. Without it, `Send` still checks the stored
+size, and, for a session it followed from byte 0, that the stored CRC32C is the one of the bytes it read and sent. Reading a whole object checks its CRC32C at the end (not for
 gzip-stored objects). A read keeps to the generation of its first answer, so a resumed read can't mix two versions.
 
 **Retries.** Exponential backoff from `Options.Backoff` (1 s) doubling to 32 s, with jitter, up to `Options.Attempts`
@@ -145,10 +150,10 @@ gzip-stored objects). A read keeps to the generation of its first answer, so a r
 | Request | Retried on 408, 429, 5xx, broken connections |
 |---|---|
 | `Stat`, `List` (per page), `Read` (and resuming a broken or stalled download where it stopped), `SoftDeleteDays`, opening an upload session, resumable chunks and status queries, `Copy` calls that continue a rewrite token, `SetMTime`, `Downscope` | yes |
-| `Put`, `Delete`, `Copy` **with** a generation precondition | yes; a 412 or 404 on a retry, after an earlier attempt whose answer was lost, is checked (`Put`: the object has the sent size and CRC32C; `Delete`: gone; `Copy`: the destination has the source's size and CRC32C; `SetMTime`: the metadata is set) and is then success |
-| `Put`, `Delete`, `Copy` **without** a precondition | only when the attempt surely didn't reach Google (connection refused, DNS, 429). After a doubtful failure `Put` returns success if the object has the sent content, `Delete` if the object is gone; else the error is returned and the caller decides |
+| `Put`, `Delete`, `Copy` **with** a generation precondition | yes; a 412 or 404 on a retry, after an earlier attempt whose answer was lost, is checked (with a retried Stat; when that fails the error says the outcome is unknown, never a false 412) (`Put`: the object has the sent size, CRC32C and metadata; `Delete`: gone; `Copy`: the destination has the source's size and CRC32C; `SetMTime`: the metadata is set) and is then success |
+| `Put`, `Delete`, `Copy` **without** a precondition | only when the attempt surely didn't reach Google (connection refused, DNS, 429). After a doubtful failure `Put` returns success if the object has the sent content and metadata, `Copy` if the destination has the source's, `Delete` if the object is gone; else the error is returned and the caller decides |
 
-401, 403, 400 and other 4xx are never retried. A token source that can't make a token for a lasting reason (refused
+401, 403, 400 and other 4xx are never retried, nor are certificate errors. A token source that can't make a token for a lasting reason (refused
 grant, no credentials, no metadata server) is not retried either.
 
 **Resumable uploads.** `StartUpload` opens a session (the precondition is checked when it completes); `Upload.Send`
@@ -176,7 +181,7 @@ and `dir` (prefixes, only with a delimiter) together in name order.
 - `DeviceCredentials(path)`: `path`, else `$GOOGLE_APPLICATION_CREDENTIALS`, else gcloud's
   `application_default_credentials.json` (`$CLOUDSDK_CONFIG`, else `~/.config/gcloud`, `%APPDATA%\gcloud` on
   Windows), else the metadata server. Files may hold a `service_account` key or `authorized_user` credentials.
-- `Downscope(ctx, hc, source, bucket, prefix, write)`: a token exchange at `https://sts.googleapis.com/v1/token`
+- `Downscope(ctx, hc, source, bucket, prefix, write)`: `source` must have scope `ScopeCloudPlatform`. A token exchange at `https://sts.googleapis.com/v1/token`
   (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, subject and requested token types
   `urn:ietf:params:oauth:token-type:access_token`, `options` = the Credential Access Boundary JSON from
   `AccessBoundary`). The boundary has one rule: `availablePermissions` `inRole:roles/storage.objectViewer` (or
@@ -184,10 +189,14 @@ and `dir` (prefixes, only with a delimiter) together in name order.
   `prefix` is not `""` (it must end in `/`), the condition
   `resource.name.startsWith('projects/_/buckets/BUCKET/objects/PREFIX') || api.getAttribute('storage.googleapis.com/objectListPrefix', '').startsWith('PREFIX')`,
   which allows the objects under the prefix and listings of it. A downscoped token can't read bucket metadata, so
-  `SoftDeleteDays` needs the undownscoped credentials.
+  `SoftDeleteDays` needs the undownscoped credentials. When STS gives no `expires_in` (a person's source token, whose
+  downscoped token expires with it), `Downscope` says 30 minutes from now.
 
 **The fake (`gcs/gcstest`).** `gcstest.New(t)` serves one bucket (`example-bucket`) with everything above, plus
-Google's OAuth token endpoint, STS (whose tokens it holds to their boundary) and a metadata server (`UseForAuth`).
+Google's OAuth token endpoint, STS (which refuses key-made source tokens without the cloud-platform scope, and holds
+its tokens to their boundary) and a metadata server (`UseForAuth`).
 Fault hooks: `Fail(op, n, status)` (status 0 drops the connection), `LoseAnswer(op, n)` (the request takes effect, the
 answer is lost), `CutUpload(after)`, `CutRead(after)`, `ExpireUploads()`; `Calls(op)` and `LastQuery(op)` count and
 show requests. `TestEmulator` runs the client against fsouza/fake-gcs-server when `PROCY_TEST_GCS_EMULATOR` is its URL.
+The fake ignores `fields=` (it always answers whole resources) and has no per-object write rate limit (Google answers
+429 to more than about one write per second to one name); inject that with `Fail(op, n, 429)`.

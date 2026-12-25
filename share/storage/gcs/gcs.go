@@ -6,8 +6,8 @@
 //
 // What it guarantees:
 //
-//   - Every write sends the content's CRC32C, so Google refuses a body that changed on the way, and the answer is
-//     checked against what was sent.
+//   - Put sends the content's CRC32C, so Google refuses a body that changed on the way, and the answer is checked
+//     against what was sent; a resumable upload does so when PutOptions.CRC32C is given (give it).
 //   - Requests that are safe to send twice are retried on 408, 429, 5xx and broken connections, with exponential
 //     backoff and jitter: reads, lists, writes with a generation precondition, metadata patches, resumable upload
 //     chunks. A write without a precondition is sent again only when the first attempt surely did not reach Google
@@ -22,6 +22,8 @@ package gcs
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -86,8 +88,8 @@ func (s StaticToken) Token(context.Context) (string, error) {
 // Options configure a Client. Zero values mean the defaults.
 type Options struct {
 	Bucket string
-	// Endpoint is the API's address: "" = $STORAGE_EMULATOR_HOST when set (http:// added when it has no scheme),
-	// else https://storage.googleapis.com.
+	// Endpoint is the API's address: "" = $STORAGE_EMULATOR_HOST when set (http:// added when it has no scheme;
+	// Tokens are then not used), else https://storage.googleapis.com.
 	Endpoint string
 	// Tokens gives the access token of each request; nil = no Authorization header (an emulator).
 	Tokens TokenSource
@@ -201,6 +203,7 @@ func New(o Options) (*Client, error) {
 	if o.Endpoint == "" {
 		o.Endpoint = DefaultEndpoint
 		if h := os.Getenv("STORAGE_EMULATOR_HOST"); h != "" {
+			o.Tokens = nil // never send credentials to an emulator named by the environment
 			o.Endpoint = h
 			if !strings.Contains(h, "://") {
 				o.Endpoint = "http://" + h
@@ -482,6 +485,13 @@ func (e *tokenError) Unwrap() error { return e.err }
 func retryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, errDecode) || errors.Is(err, errFinal) {
 		return false
+	}
+	var certErr *tls.CertificateVerificationError
+	var unknownCA x509.UnknownAuthorityError
+	var badHost x509.HostnameError
+	var badCert x509.CertificateInvalidError
+	if errors.As(err, &certErr) || errors.As(err, &unknownCA) || errors.As(err, &badHost) || errors.As(err, &badCert) {
+		return false // a certificate won't become valid by asking again
 	}
 	var te *tokenError
 	if errors.As(err, &te) {

@@ -40,6 +40,9 @@ var googleTokenURLs = []string{
 	"https://www.googleapis.com/oauth2/v4/token",
 }
 
+// ScopeCloudPlatform is the OAuth scope a source token of Downscope must have.
+const ScopeCloudPlatform = "https://www.googleapis.com/auth/cloud-platform"
+
 // renewBefore: cached tokens are renewed this long before they expire.
 const renewBefore = 5 * time.Minute
 
@@ -389,11 +392,13 @@ func DeviceCredentials(path string) (TokenSource, error) {
 
 // --- downscoping
 
-// Downscope exchanges the access token source (of an account with access to the bucket) at Google's STS for a token
+// Downscope exchanges the access token source (of an account with access to the bucket, made with scope
+// ScopeCloudPlatform, e.g. ServiceAccountKey(key, ScopeCloudPlatform); mint it fresh, as the result lives no longer
+// than it) at Google's STS for a token
 // limited by a Credential Access Boundary to bucket and, when prefix is not "", to objects whose names start with
 // prefix (which must end with "/") and listings of such prefixes. write=false gives roles/storage.objectViewer,
 // write=true roles/storage.objectUser. expires is the token's expiry as STS says; when it doesn't (a person's
-// token), 30 minutes from now. hc nil: a client with a 30 s timeout. Failures on 429, 5xx and broken connections are
+// token, whose downscoped token expires with it), 30 minutes from now, which may be too long. hc nil: a client with a 30 s timeout. Failures on 429, 5xx and broken connections are
 // retried 3 times.
 func Downscope(ctx context.Context, hc *http.Client, source string, bucket, prefix string, write bool) (string,
 	time.Time, error,
