@@ -29,7 +29,7 @@ func (c *Client) Stat(ctx context.Context, name string) (Object, error) {
 	}
 	var j objectJSON
 	rq := request{method: http.MethodGet, url: c.objectURL(name) + "?fields=" + objectFields}
-	if err := c.call(ctx, idempotent, "stat", name, rq, maxObjectJSON, &j); err != nil {
+	if err := c.call(ctx, "stat", name, rq, &j); err != nil {
 		return Object{}, err
 	}
 	return j.object()
@@ -78,10 +78,47 @@ func parseListPage(b []byte, prefix string) (objs []Object, dirs []string, next 
 func (c *Client) List(ctx context.Context, prefix, delim string, obj func(Object) error,
 	dir func(prefix string) error,
 ) error {
+	return c.list(ctx, prefix, delim, listFields, nil, obj, dir)
+}
+
+// softDeletedFields is the fields= value of a listing of soft-deleted objects.
+const softDeletedFields = "items(" + objectFields + ",softDeleteTime,hardDeleteTime),nextPageToken"
+
+// ListSoftDeleted calls obj for every soft-deleted object under prefix (deleted or overwritten while the bucket has
+// a soft-delete policy, and not yet gone for good), in name order, a name's generations in the order the bucket
+// gives them. The objects carry SoftDeleteTime and HardDeleteTime; Restore brings one back.
+func (c *Client) ListSoftDeleted(ctx context.Context, prefix string, obj func(Object) error) error {
+	return c.list(ctx, prefix, "", softDeletedFields, url.Values{"softDeleted": {"true"}}, obj, nil)
+}
+
+// sizeFields is the fields= value of PrefixSize's listing.
+const sizeFields = "items(name,size),nextPageToken"
+
+// PrefixSize returns the bytes and the number of the live objects under prefix ("" = the whole bucket), by listing
+// them with only their names and sizes. Soft-deleted objects (billed until their hard-delete time) are not counted.
+func (c *Client) PrefixSize(ctx context.Context, prefix string) (bytes, objects int64, err error) {
+	err = c.list(ctx, prefix, "", sizeFields, nil, func(o Object) error {
+		bytes += o.Size
+		objects++
+		return nil
+	}, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	return bytes, objects, nil
+}
+
+// list is List with a fields= value and more query parameters.
+func (c *Client) list(ctx context.Context, prefix, delim, fields string, extra url.Values, obj func(Object) error,
+	dir func(prefix string) error,
+) error {
 	token := ""
 	seen := map[string]bool{}
 	for {
-		q := url.Values{"prefix": {prefix}, "maxResults": {"1000"}, "fields": {listFields}}
+		q := url.Values{"prefix": {prefix}, "maxResults": {"1000"}, "fields": {fields}}
+		for k, v := range extra {
+			q[k] = v
+		}
 		if prefix == "" {
 			q.Del("prefix")
 		}
@@ -638,8 +675,7 @@ func (c *Client) copied(ctx context.Context, src string, srcGen int64, dst strin
 		u += "&generation=" + strconv.FormatInt(srcGen, 10)
 	}
 	var j objectJSON
-	if err := c.call(ctx, idempotent, "stat", src, request{method: http.MethodGet, url: u}, maxObjectJSON,
-		&j); err != nil {
+	if err := c.call(ctx, "stat", src, request{method: http.MethodGet, url: u}, &j); err != nil {
 		return Object{}, false, err
 	}
 	s, err := j.object()
@@ -702,6 +738,80 @@ func (c *Client) SetMTimeIf(ctx context.Context, name string, gen, metagen int64
 	return out, err
 }
 
+// Restore brings back generation gen of the soft-deleted object name (see ListSoftDeleted) as its live object, with
+// a new generation; a live object of that name is replaced (and soft-deleted in turn). ErrNotFound when there is no
+// such soft-deleted generation. The token needs storage.objects.restore (roles/storage.objectUser or objectAdmin).
+// The soft-deleted generation and the live object are read first; the restore is sent with ifGenerationMatch of the
+// live generation (0: none), so a retry after a lost answer can never restore twice, and a retry's 404 or 412 is
+// success when the live object is a newer one with the restored content. A second Restore call after one that
+// succeeded may answer ErrNotFound (the generation is no longer soft-deleted).
+func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, error) {
+	if err := ValidName(name); err != nil {
+		return Object{}, err
+	}
+	if gen <= 0 {
+		return Object{}, fmt.Errorf("gcs: restore %q: a generation is needed", name)
+	}
+	g := strconv.FormatInt(gen, 10)
+	// what is restored, to recognize it after a lost answer
+	var sj objectJSON
+	if err := c.call(ctx, "stat", name, request{method: http.MethodGet, url: c.objectURL(name) + "?" +
+		url.Values{"softDeleted": {"true"}, "generation": {g}, "fields": {objectFields}}.Encode()},
+		&sj); err != nil {
+		return Object{}, err
+	}
+	soft, err := sj.object()
+	if err != nil {
+		return Object{}, fmt.Errorf("gcs: restore %q: %w: %v", name, errDecode, err)
+	}
+	var live int64
+	switch lo, err := c.Stat(ctx, name); {
+	case err == nil:
+		live = lo.Generation
+	case !errors.Is(err, ErrNotFound):
+		return Object{}, err
+	}
+	restored := func(ctx context.Context) (Object, bool, error) {
+		o, err := c.Stat(ctx, name)
+		if errors.Is(err, ErrNotFound) {
+			return Object{}, false, nil
+		}
+		if err != nil {
+			return Object{}, false, err
+		}
+		return o, o.Generation > gen && o.Generation > live && o.Size == soft.Size && o.HasCRC32C == soft.HasCRC32C &&
+			o.CRC32C == soft.CRC32C && o.Metadata[MTimeKey] == soft.Metadata[MTimeKey], nil
+	}
+	rq := request{method: http.MethodPost, url: c.objectURL(name) + "/restore?" +
+		url.Values{"generation": {g}, "ifGenerationMatch": {strconv.FormatInt(live, 10)},
+			"fields": {objectFields}}.Encode(), header: jsonHeader(), body: []byte("{}")}
+	var out Object
+	// sent again after any retryable failure: the precondition makes a second restore fail with 412
+	err = c.retry(ctx, idempotent, func(ctx context.Context, attempt int) error {
+		resp, err := c.send(ctx, "restore", name, rq)
+		if attempt > 0 && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrPrecondition)) {
+			if o, ok, serr := restored(ctx); serr == nil && ok {
+				out = o
+				return nil
+			}
+			return final(err)
+		}
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		out, err = decodeObject(resp.Body)
+		return err
+	})
+	if err != nil && retryable(err) && ctx.Err() == nil {
+		// doubtful: did it land?
+		if o, ok, serr := restored(ctx); serr == nil && ok {
+			return o, nil
+		}
+	}
+	return out, err
+}
+
 // SoftDeleteDays returns the bucket's soft-delete retention in days (rounded down, at least 1 when on); 0 = off.
 func (c *Client) SoftDeleteDays(ctx context.Context) (int, error) {
 	var b struct {
@@ -711,7 +821,7 @@ func (c *Client) SoftDeleteDays(ctx context.Context) (int, error) {
 	}
 	rq := request{method: http.MethodGet,
 		url: c.endpoint.String() + "/storage/v1/b/" + url.PathEscape(c.bucket) + "?fields=softDeletePolicy"}
-	if err := c.call(ctx, idempotent, "bucket", "", rq, maxObjectJSON, &b); err != nil {
+	if err := c.call(ctx, "bucket", "", rq, &b); err != nil {
 		return 0, err
 	}
 	if b.SoftDeletePolicy == nil || b.SoftDeletePolicy.RetentionDurationSeconds == "" {
