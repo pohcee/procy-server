@@ -572,6 +572,8 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
+	// of two overlapping connections of the client, the one accepted later is the device's
+	ctx = clients.WithConnectAcceptedAt(ctx, ts1)
 	client, err := cl.getClientService().StartClient(ctx, clientAuthID, clientID, sshConn, clientHostname(req.Host), cl.server.config.Server.AuthMultiuseCreds, connRequest, clientLog.GetLogger())
 	if err != nil {
 		clientLog.Infof("refused client %s: %v", clientID, err)

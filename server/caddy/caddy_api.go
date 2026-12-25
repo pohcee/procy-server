@@ -87,3 +87,16 @@ func newHTTPDomainSocketClient() (httpClient http.Client) {
 	}
 	return httpClient
 }
+
+// NewAPIClient is a client of a caddy admin API that listens on the unix socket at socket, other than the one the
+// server runs (tests).
+func NewAPIClient(socket string) *Server {
+	return &Server{httpClient: http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
+		},
+	}}
+}

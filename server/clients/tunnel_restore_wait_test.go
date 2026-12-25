@@ -161,6 +161,7 @@ type slowDevice struct {
 	echoDevice
 	delay       time.Duration
 	now, most   atomic.Int32
+	calls       atomic.Int32
 	panicOnNext bool
 	// err, when set, is the device's answer instead
 	err error
@@ -170,6 +171,7 @@ func (d *slowDevice) SendRequest(name string, _ bool, _ []byte) (bool, []byte, e
 	if name == "ping" {
 		return true, nil, nil
 	}
+	d.calls.Add(1)
 	n := d.now.Add(1)
 	defer d.now.Add(-1)
 	for {
@@ -201,21 +203,25 @@ func startSlow(t *testing.T, env *portsEnv, d *slowDevice) (*clientdata.Client, 
 	return c, took
 }
 
-// The device's tunnel_allowed checks of the tunnels to start again run 8 at once: the connect doesn't take one
-// round trip per tunnel.
-func TestRestoreChecksRunAtOnce(t *testing.T) {
+// The device's tunnel_allowed checks run one after another within the limit: once it passed, no further check is
+// sent, so that at most the one under way is still outstanding.
+func TestRestoreChecksStopAtTheLimit(t *testing.T) {
 	away := time.Now().Add(-time.Minute)
 	env, _ := restoreEnv(t, publicports.Open, 16, nil)
+	env.s.restoreCheckFor = 250 * time.Millisecond
 	var tunnels []*clienttunnel.Tunnel
 	for i, p := range env.pool {
 		tunnels = append(tunnels, apiTunnel(t, strconv.Itoa(i+1), p, time.Now(), func(r *models.Remote) { r.RemotePort = strconv.Itoa(1000 + i) }))
 	}
 	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &deviceStore{stored: storedClient(&away, tunnels...)}, testLog)
-	d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, delay: 200 * time.Millisecond}
+	d := &slowDevice{echoDevice: echoDevice{test.NewConnMock()}, delay: 100 * time.Millisecond}
 	c, took := startSlow(t, env, d)
-	assert.Len(t, c.GetTunnels(), 16)
-	assert.Equal(t, int32(restoreChecksAtOnce), d.most.Load(), "8 at once")
-	assert.Less(t, took, 2*time.Second, "16 checks of 200 ms, 8 at once")
+	assert.Less(t, took, time.Second, "the connect didn't wait for all the checks")
+	n := len(c.GetTunnels())
+	assert.True(t, n >= 1 && n <= 3, "the tunnels checked within the limit come back: %d", n)
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, int32(1), d.most.Load(), "one check at a time")
+	assert.LessOrEqual(t, int(d.calls.Load()), n+1, "at most the check under way was sent after the limit")
 }
 
 // Checks that take longer than the limit don't hold the connect: those tunnels don't come back, and say why.

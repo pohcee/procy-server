@@ -1015,7 +1015,8 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 
 			newTunnel := newTunnels[0]
 
-			assert.Equal(t, "12345678", mockCaddyAPI.NewRouteRequest.RouteID)
+			// a route of its own: the subdomain and what tells it from a newer tunnel's
+			assert.Regexp(t, `^12345678-[0-9a-f]{12}$`, mockCaddyAPI.NewRouteRequest.RouteID)
 			assert.Equal(t, "12345678", mockCaddyAPI.NewRouteRequest.DownstreamProxySubdomain)
 			assert.Equal(t, "tunnels.rport.test", mockCaddyAPI.NewRouteRequest.DownstreamProxyBaseDomain)
 
@@ -1026,7 +1027,7 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 			err = clientService.TerminateTunnel(defaultCtx, c1, newTunnel, true)
 			require.NoError(t, err)
 
-			assert.Equal(t, "12345678", mockCaddyAPI.DeletedRouteID)
+			assert.Equal(t, mockCaddyAPI.NewRouteRequest.RouteID, mockCaddyAPI.DeletedRouteID)
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/go-version"
@@ -123,9 +124,6 @@ func sameAccess(a, b *clienttunnel.Tunnel) bool {
 		ra.AuthPassword == rb.AuthPassword && ra.HTTPProxy == rb.HTTPProxy && ra.TunnelURL == rb.TunnelURL
 }
 
-// restoreChecksAtOnce is how many tunnel_allowed checks of a client's connect run at once.
-const restoreChecksAtOnce = 8
-
 // restoreAtConnect returns the tunnels of client clientID's previous session to start again at its connect (see
 // previousTunnels and tunnelsToRestore), cached its client as this process held it (nil: it didn't), own its own
 // remotes. It never fails the connect: whatever goes wrong (a store that can't be read, a version that can't be
@@ -233,61 +231,57 @@ func (s *ClientServiceProvider) tunnelsToRestore(ctx context.Context, clog *logg
 // a connect after 30 s).
 const restoreCheckFor = 10 * time.Second
 
-// allowedByDevice asks the device whether it still allows the target of each of remotes (tunnel_allowed), at most
-// restoreChecksAtOnce at once and restoreCheckFor (s.restoreCheckFor in tests) in all. A target is allowed only when the device said so (or it
-// doesn't know the request, as clients before 0.6.4); an error, or no answer in time, means it isn't (logged).
+// allowedByDevice asks the device whether it still allows the target of each of remotes (tunnel_allowed), one after
+// another (the SSH connection sends one request that wants a reply at a time anyway), for restoreCheckFor
+// (s.restoreCheckFor in tests) in all: once that passes, at most the request under way is still outstanding, and no
+// other is sent. A target is allowed only when the device said so (or it doesn't know the request, as clients before
+// 0.6.4); an error, or no answer in time, means it isn't (logged).
 func (s *ClientServiceProvider) allowedByDevice(clog *logger.Logger, clientID string, remotes []*models.Remote, conn ssh.Conn) []bool {
 	type answer struct {
-		i       int
 		allowed bool
 		err     error
 	}
-	answers := make(chan answer, len(remotes))
-	slots := make(chan struct{}, restoreChecksAtOnce)
+	answers := make(chan answer, len(remotes)) // the checker never blocks on an answer nobody waits for
+	var over atomic.Bool
+	go func() {
+		for _, r := range remotes {
+			if over.Load() {
+				return
+			}
+			a := func() (a answer) {
+				defer func() {
+					if p := recover(); p != nil {
+						a = answer{err: fmt.Errorf("%v", p)}
+					}
+				}()
+				ok, err := clienttunnel.IsAllowed(r.Remote(), conn, s.log())
+				return answer{allowed: ok, err: err}
+			}()
+			answers <- a
+		}
+	}()
 	limit := cmp.Or(s.restoreCheckFor, restoreCheckFor)
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
-	timedOut := make(chan struct{})
-	for i, r := range remotes {
-		go func() {
-			select {
-			case slots <- struct{}{}:
-			case <-timedOut:
-				return
-			}
-			defer func() { <-slots }()
-			defer func() {
-				if p := recover(); p != nil {
-					answers <- answer{i: i, err: fmt.Errorf("%v", p)}
-				}
-			}()
-			ok, err := clienttunnel.IsAllowed(r.Remote(), conn, s.log())
-			answers <- answer{i: i, allowed: ok, err: err}
-		}()
-	}
 	allowed := make([]bool, len(remotes))
-	done := make([]bool, len(remotes))
-	for n := 0; n < len(remotes); n++ {
+	for i := range remotes {
 		select {
 		case a := <-answers:
-			done[a.i] = true
 			switch {
 			case a.err != nil && strings.Contains(a.err.Error(), "unknown request"):
 				// a device without the check (as before: it allows them all)
-				allowed[a.i] = true
+				allowed[i] = true
 			case a.err != nil:
-				clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check failed: %v", clientID, remotes[a.i].Remote(), a.err)
+				clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check failed: %v", clientID, remotes[i].Remote(), a.err)
 			case !a.allowed:
-				clog.Infof("Tunnel %q is no longer allowed by client config, removing.", remotes[a.i])
+				clog.Infof("Tunnel %q is no longer allowed by client config, removing.", remotes[i])
 			default:
-				allowed[a.i] = true
+				allowed[i] = true
 			}
 		case <-deadline.C:
-			close(timedOut)
-			for i, d := range done {
-				if !d {
-					clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check didn't answer within %s", clientID, remotes[i].Remote(), limit)
-				}
+			over.Store(true)
+			for _, r := range remotes[i:] {
+				clog.Infof("client %s: tunnel to %s is not started again: the device's tunnel_allowed check didn't answer within %s", clientID, r.Remote(), limit)
 			}
 			return allowed
 		}

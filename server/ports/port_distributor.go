@@ -15,12 +15,15 @@ type PortDistributor struct {
 
 	portsPools map[string]mapset.Set
 	mu         sync.RWMutex
+	// held are ports kept out of the pools whether or not anything listens on them (Hold)
+	held mapset.Set
 }
 
 func NewPortDistributor(allowedPorts mapset.Set) *PortDistributor {
 	return &PortDistributor{
 		allowedPorts: allowedPorts,
 		portsPools:   make(map[string]mapset.Set),
+		held:         mapset.NewSet(),
 	}
 }
 
@@ -32,6 +35,7 @@ func NewPortDistributorForTests(allowedPorts, tcpPortsPool, udpPortsPool mapset.
 			models.ProtocolTCP: tcpPortsPool,
 			models.ProtocolUDP: udpPortsPool,
 		},
+		held: mapset.NewSet(),
 	}
 }
 
@@ -62,6 +66,22 @@ func (d *PortDistributor) GetRandomPort(protocol string) (int, error) {
 	}
 
 	return port.(int), nil
+}
+
+// Hold keeps port out of the pools of every protocol until Release, also when nothing listens on it: it is neither
+// given out nor free for a tunnel that asks for it.
+func (d *PortDistributor) Hold(port int) {
+	d.held.Add(port)
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for _, pool := range d.portsPools {
+		pool.Remove(port)
+	}
+}
+
+// Release ends Hold: the port is back in its pools at their next Refresh when nothing listens on it.
+func (d *PortDistributor) Release(port int) {
+	d.held.Remove(port)
 }
 
 func (d *PortDistributor) IsPortAllowed(port int) bool {
@@ -98,7 +118,7 @@ func (d *PortDistributor) refresh(protocol string) error {
 		return err
 	}
 
-	pool := d.allowedPorts.Difference(busyPorts)
+	pool := d.allowedPorts.Difference(busyPorts).Difference(d.held)
 	d.setPool(protocol, pool)
 
 	return nil

@@ -206,7 +206,7 @@ device's `tunnel_allowed` and `accept_from_server`, and the server's allowed por
   the server can't set up;
 * it was opened in another organization, for example before the device was moved. Moving a device doesn't take its
   open tunnels along;
-* the device's `tunnel_allowed` check fails or doesn't answer: the device checks its tunnels several at once, and
+* the device's `tunnel_allowed` check fails or doesn't answer: the device checks its tunnels one after another, and
   those not answered within about 10 seconds of the reconnect don't come back;
 * the device's version can't be read, as with a build of its own;
 * on a cluster, two nodes hold different copies of the tunnel (another IP list, auth or target) and it can't be told
@@ -223,6 +223,14 @@ holds when the node stops right after; if the database can't be reached at that 
 answered, and written once the database is back.
 
 The server's log says which tunnel didn't come back and why. The device itself connects either way.
+
+When the device comes back on a new connection before the server noticed that the old one is gone (a short network
+break), the server closes the old connection first and waits up to about 3 seconds for its tunnels to stop, so that
+they come back on the same ports.
+
+A tunnel with a subdomain gets its own route in the web server for that subdomain. When the tunnel ends and the route
+can't be removed at once, the server tries again in the background and keeps the tunnel's port out of use until the
+route is gone, so that the subdomain never leads to another device.
 
 The host of a tunnel that came back is the node holding the device now: on a cluster with a name per node, the host
 can change while the port stays. Always use the host and port the tunnel shows.

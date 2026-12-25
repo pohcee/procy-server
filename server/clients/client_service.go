@@ -3,6 +3,8 @@ package clients
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -146,6 +147,14 @@ type ClientServiceProvider struct {
 	activitySaveEvery, restoreRetryFor time.Duration
 	// restoreCheckFor, in tests, replaces the const restoreCheckFor
 	restoreCheckFor time.Duration
+	// clientStarts are the clientStart of each client by tenant and id (lockStart)
+	clientStarts sync.Map
+	// afterStartLocked, when set, is called with a start's connection once it holds its client's start lock (tests)
+	afterStartLocked func(conn ssh.Conn)
+	// replacedStopFor overrides replacedStopFor (tests)
+	replacedStopFor time.Duration
+	// caddyRetryEvery is the first wait before a caddy route not removed is tried again (0: a second; tests)
+	caddyRetryEvery time.Duration
 
 	mu sync.RWMutex
 }
@@ -407,6 +416,7 @@ func (s *ClientServiceProvider) StartClient(
 	req *chshare.ConnectionRequest, clog *logger.Logger,
 ) (*clientdata.Client, error) {
 	clog.Debugf("Starting client session: %s", clientID)
+	entered := time.Now()
 	repo := s.GetRepo()
 
 	clientAddr := sshConn.RemoteAddr().String()
@@ -426,9 +436,6 @@ func (s *ClientServiceProvider) StartClient(
 	var prev []*clienttunnel.Tunnel
 	var restores []*restoreTunnel
 
-	// a connection of the same client session this one replaces: the client left it (it may not have ended yet)
-	var replaced ssh.Conn
-
 	// if found existing client
 	if client != nil {
 		clog.Debugf("found existing client %s", clientID)
@@ -443,11 +450,14 @@ func (s *ClientServiceProvider) StartClient(
 			clog.Debugf("client is already connected:  %s", clientID)
 			return nil, fmt.Errorf("client is already connected: %s [%s]", client.GetName(), clientID)
 		}
-		if client.IsConnected() {
-			replaced = client.GetConnection()
-		}
 
 		clog.Infof("tunnels to create %d: %v", len(req.Remotes), req.Remotes)
+	}
+
+	// check if client auth ID is already used by another client
+	if !authMultiuseCreds && s.isClientAuthIDInUse(ctx, clientAuthID, clientID) {
+		clog.Debugf("client auth ID is already in use: %s: %q: ", clientID, clientAuthID)
+		return nil, fmt.Errorf("client auth ID is already in use: %q", clientAuthID)
 	}
 
 	// the tunnels of its previous session: of the stored client, and only those the cache has too when this process
@@ -459,13 +469,37 @@ func (s *ClientServiceProvider) StartClient(
 		req.Remotes = append(req.Remotes, restored...)
 	}
 
-	// check if client auth ID is already used by another client
-	if !authMultiuseCreds && s.isClientAuthIDInUse(ctx, clientAuthID, clientID) {
-		clog.Debugf("client auth ID is already in use: %s: %q: ", clientID, clientAuthID)
-		return nil, fmt.Errorf("client auth ID is already in use: %q", clientAuthID)
+	// From here to the save, the starts of one client run one at a time, and a start never replaces the connection
+	// of a newer one (connections of the same client session that overlap: the device left the older one). No other
+	// check refuses the connection from here on: the connection it replaces can be closed.
+	unlock, err := s.lockStart(ctx, clientID, sshConn, connectAcceptedAt(ctx, entered))
+	if err != nil {
+		clog.Infof("client %s: %v", clientID, err)
+		return nil, err
+	}
+	defer unlock()
+	// as the newest start of the client left it (the cache's own client, when it has one)
+	if cur, err := repo.GetByID(ctx, clientID); err == nil && cur != nil {
+		client = cur
+	}
+	// a connection of the same client session this one replaces: the client left it (it may not have ended yet)
+	var replaced ssh.Conn
+	var replacedTunnels []*clienttunnel.Tunnel
+	if client != nil && client.IsConnected() && client.GetConnection() != sshConn {
+		replaced = client.GetConnection()
+		replacedTunnels = client.GetTunnels()
 	}
 
 	client = clientdata.NewClientFromConnRequest(ctx, client, clientAuthID, clientID, req, clientHost, connectedHost, sshConn, clog)
+
+	if replaced != nil {
+		// the client has this connection now: the end of the replaced one doesn't disconnect it. Its streams end as
+		// lost now (resumable ones pause), not when its silence is noticed; its tunnels stop before those of this
+		// connection start, so that they get their ports again
+		clog.Infof("client %s connected again: closing its previous connection", clientID)
+		go func() { _ = replaced.Close() }() // a dead TCP connection must not hold the connect
+		s.stopReplacedTunnels(clientID, replacedTunnels, clog)
+	}
 
 	client.SetConnected()
 	// tunnels started again keep their ids
@@ -491,6 +525,7 @@ func (s *ClientServiceProvider) StartClient(
 	if err != nil {
 		return nil, err
 	}
+	unlock()
 	s.recheckPortsAfterSave(ctx, client, clog)
 	if s.connectNoter != nil {
 		s.connectNoter(context.WithoutCancel(ctx), client) // returns at once
@@ -499,17 +534,99 @@ func (s *ClientServiceProvider) StartClient(
 		go s.retryGuarded(client, skip.retry, clog)
 	}
 
-	if replaced != nil && replaced != sshConn {
-		// its streams end as lost now (resumable ones pause), not when its silence is noticed
-		clog.Infof("client %s connected again: closing its previous connection", clientID)
-		go func() { _ = replaced.Close() }()
-	}
-
 	// TODO: (rs): should we keep this?
 	totalClients := repo.GetAllActiveClients(ctx)
 	s.log().Debugf("total clients = %d (last: %s)", len(totalClients), client.GetName())
 
 	return client, nil
+}
+
+// acceptedAtKey is the context key of the time a device's connection was accepted (WithConnectAcceptedAt).
+type acceptedAtKey struct{}
+
+// WithConnectAcceptedAt is ctx telling StartClient when the device's connection was accepted: of two overlapping
+// connections of a client, the one accepted later is the device's.
+func WithConnectAcceptedAt(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, acceptedAtKey{}, at)
+}
+
+// connectAcceptedAt is the time WithConnectAcceptedAt put in ctx, else otherwise.
+func connectAcceptedAt(ctx context.Context, otherwise time.Time) time.Time {
+	if at, ok := ctx.Value(acceptedAtKey{}).(time.Time); ok {
+		return at
+	}
+	return otherwise
+}
+
+// clientStart serializes the starts of a client (StartClient): newest is when the connection of the newest start that
+// got in was accepted.
+type clientStart struct {
+	mu     sync.Mutex
+	newest time.Time
+}
+
+// errNewerConnection refuses a start of a client whose connection is older than one already in place.
+var errNewerConnection = errors.New("a newer connection of the client is in place")
+
+// lockStart takes the start lock of client clientID for the
+// connection conn accepted at acceptedAt, and returns its release (it may be called more than once). It refuses
+// when a connection accepted later already got in. The lock is held only while a start installs its connection and
+// tunnels (a replaced connection's tunnels are waited for at most replacedStopFor): a stalled start of the same client
+// waits, other clients never do.
+func (s *ClientServiceProvider) lockStart(ctx context.Context, clientID string, conn ssh.Conn, acceptedAt time.Time) (func(), error) {
+	tid, _ := tenant.FromContext(ctx) // the device's: the connection's context carries it
+	v, _ := s.clientStarts.LoadOrStore(string(tid)+"\x00"+clientID, &clientStart{})
+	st := v.(*clientStart)
+	st.mu.Lock()
+	if st.newest.After(acceptedAt) {
+		st.mu.Unlock()
+		return nil, errNewerConnection
+	}
+	st.newest = acceptedAt
+	if s.afterStartLocked != nil {
+		s.afterStartLocked(conn)
+	}
+	return sync.OnceFunc(st.mu.Unlock), nil
+}
+
+// replacedStopFor limits how long a connect waits for the tunnels of the connection it replaces to stop.
+const replacedStopFor = 3 * time.Second
+
+// stopReplacedTunnels stops tunnels, those of a connection of the client that a newer one replaces, and waits until
+// they no longer listen, up to replacedStopFor: a connect isn't held longer, its tunnels may then not get their ports
+// (logged). They stop as when their connection ends: nothing is recorded as closed.
+func (s *ClientServiceProvider) stopReplacedTunnels(clientID string, tunnels []*clienttunnel.Tunnel, clog *logger.Logger) {
+	if len(tunnels) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, t := range tunnels {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					clog.Errorf("client %s: stopping tunnel %s of its previous connection: %v", clientID, t.ID, r)
+				}
+			}()
+			if err := t.Terminate(true); err != nil {
+				clog.Infof("client %s: stopping tunnel %s of its previous connection: %v", clientID, t.ID, err)
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	limit := cmp.Or(s.replacedStopFor, replacedStopFor)
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		clog.Infof("client %s: the tunnels of its previous connection didn't stop within %s; connecting all the same", clientID, limit)
+	}
 }
 
 // StartClientTunnels returns a new tunnel for each requested remote or nil if error occurred
@@ -1549,6 +1666,7 @@ func (s *ClientServiceProvider) startCaddyDownstreamProxy(
 	client *clientdata.Client,
 	remote *models.Remote,
 	tunnel *clienttunnel.Tunnel,
+	routeID string,
 ) (err error) {
 	clientLogger := client.Log()
 
@@ -1561,7 +1679,7 @@ func (s *ClientServiceProvider) startCaddyDownstreamProxy(
 	}
 
 	nrr := &caddy.NewRouteRequest{
-		RouteID:                   subdomain,
+		RouteID:                   routeID,
 		TargetTunnelHost:          tunnel.LocalHost,
 		TargetTunnelPort:          tunnel.LocalPort,
 		DownstreamProxySubdomain:  subdomain,
@@ -1672,17 +1790,33 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 	t.Remote.LocalHost = t.InternalTunnelProxy.Host
 	t.Remote.LocalPort = t.InternalTunnelProxy.Port
 
+	// a subdomain tunnel has a caddy route of its own (routeID), and its proxy's port stays held, so that the route
+	// never leads to the port while another tunnel has it, until the route is gone (removeCaddyRoute)
+	routeID, routePort := "", 0
+	if remote.HasSubdomainTunnel() {
+		subdomain, _, err := remote.GetTunnelDomains()
+		if err != nil {
+			_ = tProxy.Stop(context.Background())
+			innerCancel()
+			_ = t.Terminate(true)
+			return nil, err
+		}
+		routeID = newRouteID(subdomain)
+		if routePort, err = strconv.Atoi(tProxy.Port); err == nil {
+			s.portDistributor.Hold(routePort)
+		}
+	}
+
 	// the proxy stops, by whichever way the tunnel ends (its client's context: the device's disconnect, a newer
 	// connection, a move, the server's stop, its auto-close; or Terminate), before the inner tunnel's port is released
-	var routed atomic.Bool
 	stopped := make(chan struct{})
 	stop := sync.OnceFunc(func() {
 		defer close(stopped)
 		if err := tProxy.Stop(context.Background()); err != nil {
 			clientLogger.Errorf("tunnel %s: stopping its proxy: %v", t.ID, err)
 		}
-		if routed.Load() {
-			_ = s.removeCaddyDownstreamProxy(client, t)
+		if routeID != "" {
+			s.removeCaddyRoute(clientLogger, t.Remote.TunnelURL, routeID, routePort)
 		}
 		if s.beforeInnerRelease != nil {
 			s.beforeInnerRelease(t)
@@ -1698,15 +1832,24 @@ func (s *ClientServiceProvider) startTunnelWithProxy(
 		}
 	}()
 
-	if remote.HasSubdomainTunnel() {
-		if err := s.startCaddyDownstreamProxy(ctx, client, remote, t); err != nil {
-			// the proxy and the inner tunnel stop: nothing is left listening
+	if routeID != "" {
+		if err := s.startCaddyDownstreamProxy(ctx, client, remote, t, routeID); err != nil {
+			// the proxy and the inner tunnel stop (and the route, should it have been made all the same): nothing is
+			// left listening
 			if tErr := t.Terminate(true); tErr != nil {
 				clientLogger.Infof("unable to stop tunnel %s after failing to create caddy downstream proxy: %v", t.ID, tErr)
 			}
 			return nil, err
 		}
-		routed.Store(true)
+		select {
+		case <-stopped:
+			// the tunnel ended while its route was made: the route goes too
+			if routePort > 0 {
+				s.portDistributor.Hold(routePort)
+			}
+			s.removeCaddyRoute(clientLogger, t.Remote.TunnelURL, routeID, routePort)
+		default:
+		}
 	}
 
 	// named fields only: the proxy already runs (printing it all would race with it), and the remote holds a password
@@ -1773,10 +1916,16 @@ func (s *ClientServiceProvider) cleanupAfterAutoClose(c *clientdata.Client, t *c
 	// stop the tunnel proxy and its caddy route, then release the inner tunnel's port
 	t.StopProxy()
 
+	if !slices.Contains(c.GetTunnels(), t) {
+		// a tunnel of a connection the client replaced: the tunnel of that id now is the newer connection's
+		clientLogger.Debugf("auto closed tunnel %s was of an earlier connection", t.ID)
+		return
+	}
 	c.RemoveTunnelByID(t.ID)
 
-	// runs in a tunnel goroutine: the client's context carries its tenant
-	err := s.repo.Save(c.GetContext(), c)
+	// runs in a tunnel goroutine: the client's context carries its tenant; it may have just ended (the device left),
+	// and the close is saved all the same
+	err := s.repo.Save(context.WithoutCancel(c.GetContext()), c)
 	if err != nil {
 		clientLogger.Errorf("unable to save client after auto close cleanup: %v", err)
 	}
@@ -1894,26 +2043,69 @@ func (s *ClientServiceProvider) SetTunnelACL(ctx context.Context, c *clientdata.
 	return nil
 }
 
-func (s *ClientServiceProvider) removeCaddyDownstreamProxy(c *clientdata.Client, t *clienttunnel.Tunnel) (err error) {
-	clientLogger := c.Log()
+// caddyCallFor limits each call of the caddy API made when a tunnel ends.
+const caddyCallFor = 5 * time.Second
 
-	clientLogger.Infof("removing downstream caddy proxy at %s", t.Remote.TunnelURL)
+// newRouteID is the id of a new caddy route for subdomain: one per tunnel, so that removing the route of a tunnel that
+// ended never removes the route of a newer tunnel of the same subdomain (caddy uses the newest route for a host).
+func newRouteID(subdomain string) string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return subdomain + "-" + hex.EncodeToString(b)
+}
 
-	subdomain, _, err := t.Remote.GetTunnelDomains()
+// removeCaddyRoute removes routeID, the caddy route of a tunnel that ended (to url), and then gives back port, the
+// tunnel's proxy port (held, -1/0: none). The client's context isn't used: it may have ended. When caddy can't remove
+// it, it is tried again in the background, and the port stays held until the route is gone: the subdomain never
+// leads to the port while another tunnel has it.
+func (s *ClientServiceProvider) removeCaddyRoute(clog *logger.Logger, url, routeID string, port int) {
+	release := func() {
+		if port > 0 {
+			s.portDistributor.Release(port)
+		}
+	}
+	err := s.deleteCaddyRoute(routeID)
+	if err == nil {
+		clog.Infof("removed downstream caddy proxy at %s", url)
+		release()
+		return
+	}
+	clog.Errorf("downstream caddy proxy at %s not removed, tried again in the background (its port %d stays taken): %v", url, port, err)
+	go func() {
+		wait := cmp.Or(s.caddyRetryEvery, time.Second)
+		for {
+			time.Sleep(wait)
+			if err := s.deleteCaddyRoute(routeID); err != nil {
+				clog.Debugf("downstream caddy proxy at %s still not removed: %v", url, err)
+				wait = min(2*wait, time.Minute)
+				continue
+			}
+			clog.Infof("removed downstream caddy proxy at %s", url)
+			release()
+			return
+		}
+	}()
+}
+
+// deleteCaddyRoute deletes the caddy route routeID; one caddy no longer has is gone too.
+func (s *ClientServiceProvider) deleteCaddyRoute(routeID string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), caddyCallFor)
+	defer cancel()
+	res, err := s.caddyAPI.DeleteRoute(ctx, routeID)
 	if err != nil {
 		return err
 	}
-
-	res, err := s.caddyAPI.DeleteRoute(c.GetContext(), subdomain)
-	if err != nil {
-		return err
+	if res.Body != nil {
+		_ = res.Body.Close()
 	}
-
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to delete downstream caddy proxy: status_code: %d", res.StatusCode)
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("status_code: %d", res.StatusCode)
 	}
-
-	clientLogger.Infof("removed downstream caddy proxy at %s", t.Remote.TunnelURL)
 	return nil
 }
 
