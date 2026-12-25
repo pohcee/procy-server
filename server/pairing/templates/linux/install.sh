@@ -204,7 +204,7 @@ create_systemd_service() {
     if [ -e /lib/systemd/system/rport.service ]; then
         echo "Systemd service already present."
     else
-        echo "Installing systemd service for rport"
+        echo "Installing the systemd service of the Procy client"
         test -e /etc/systemd/system/rport.service && rm -f /etc/systemd/system/rport.service
         /usr/local/bin/rport --service install --service-user "${USER}" --config /etc/rport/rport.conf
     fi
@@ -216,7 +216,7 @@ create_systemd_service() {
 #   DESCRIPTION:  Install a oprnrc service file
 #----------------------------------------------------------------------------------------------------------------------
 create_openrc_service() {
-  echo "Installing openrc service for rport"
+  echo "Installing the openrc service of the Procy client"
   cat <<EOF >/etc/init.d/rport
 #!/sbin/openrc-run
 command="/usr/local/bin/rport"
@@ -515,7 +515,7 @@ EOF
 finish() {
   echo "
 #
-#  Installation of rport finished.
+#  Installation of the Procy client finished.
 #
 #  This client is now connected to $SERVER
 #
@@ -541,7 +541,7 @@ fail() {
 #
 # -------------!!   ERROR  !!-------------
 #
-# Installation of openrport finished with errors.
+# Installation of the Procy client finished with errors.
 #
 
 Try the following to investigate:

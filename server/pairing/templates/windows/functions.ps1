@@ -7,7 +7,7 @@ trap
 #
 # -------------!!   ERROR  !!-------------
 #
-# Installation or updare of rport finished with errors.
+# Installation or update of the Procy client finished with errors.
 #
 
 Error in line $( $_.InvocationInfo.ScriptLineNumber )
@@ -531,7 +531,7 @@ function Invoke-Download
         }
         else
         {
-            Write-Error "PkgUrl $( $pkgUrl ) is not a valid rport download url."
+            Write-Error "PkgUrl $( $pkgUrl ) is not a valid download URL of the Procy client."
         }
         $url = $pkgUrl
         if ($env:RPORT_INSTALLER_DL_USERNAME -and $env:RPORT_INSTALLER_DL_PASSWORD)
@@ -767,7 +767,7 @@ IF %ERRORLEVEL% EQU 0 (
     PING -n 5 127.0.0.1 > NUL 2>&1
     EXIT /B 1
 )
-echo Removing rport now
+echo Removing the Procy client now
 ping -n 5 127.0.0.1 > NUL
 sc stop rport
 "%PROGRAMFILES%"\rport\rport.exe --service uninstall -c "%PROGRAMFILES%"\rport\rport.conf

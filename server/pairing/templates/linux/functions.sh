@@ -210,7 +210,7 @@ wait_for_rport() {
     i=0
     while [ "$i" -lt 40 ]; do
         pidof rport >/dev/null 2>&1 && return 0
-        echo "$i waiting for rport process to come up ..."
+        echo "$i waiting for the Procy client to come up ..."
         sleep 0.2
         i=$((i + 1))
     done
@@ -793,9 +793,9 @@ install_from_rpm_download() {
 
 abort_on_rport_subprocess() {
     if is_rport_subprocess; then
-        throw_hint "Execute the rport update in a process decoupled from its parent, e.g."
+        throw_hint "Execute the update in a process decoupled from its parent, e.g."
         throw_hint "  nohup sh -c \"curl -fsSL ${RPORT_PAIRING_URL}/update -o rport-update.sh && sh rport-update.sh\" >/tmp/rport-update.log 2>&1 &"
-        throw_fatal "You cannot update rport from an rport subprocess."
+        throw_fatal "You cannot update the Procy client from one of its own subprocesses."
     fi
 }
 

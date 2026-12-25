@@ -228,7 +228,7 @@ if (-not(Get-Service rport -erroraction 'silentlycontinue'))
 {
     # Register the service
     Write-Output ""
-    Write-Output "* Registering rport as a windows service."
+    Write-Output "* Registering the Procy client as a Windows service."
     & "$( $installDir )\rport.exe" --service install --config $configFile
     # Set the service startup and recovery actions
     Optimize-ServiceStartup
@@ -265,7 +265,7 @@ function Finish
     Set-Location $myLocation
     Write-Output "#
 #
-#  Installation of rport finished.
+#  Installation of the Procy client finished.
 #
 #  This client is now connected to $( $connect_url )
 #
@@ -293,7 +293,7 @@ function Fail
 #
 # -------------!!   ERROR  !!-------------
 #
-# Installation of rport finished with errors.
+# Installation of the Procy client finished with errors.
 #
 
 Try the following to investigate:
