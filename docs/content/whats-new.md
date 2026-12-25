@@ -39,8 +39,8 @@ reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects).
 
 The website, sign-in, the portal and the viewers' controls now also come in German, French, Spanish, Brazilian
 Portuguese, Japanese and Italian. Procy starts in your browser's language; choose another on the sign-in page
-or under **Profile**, and it follows you to your other browsers. These docs, the command line and the programs on your
-devices stay in English.
+or under **Profile**, and it follows you to your other browsers. These docs come in the
+same languages, except the API reference. The command line and the programs on your devices stay in English.
 
 Procy's emails follow too: signup, sign-in and two-factor codes, invitations, access requests, billing and deletion
 notices. Each member gets the language of their profile; administrators set the organization's language for everyone

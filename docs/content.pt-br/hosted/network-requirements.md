@@ -1,0 +1,98 @@
+---
+title: "Requisitos de rede e regras de firewall"
+weight: 60
+slug: network-requirements
+source_hash: 1fd801eab15d83c90753305bce9bb005da58ae9c71ec07e4f15b475c282696bb
+---
+{{< toc >}}
+
+Esta página lista o que o seu firewall, proxy ou lista de permissões precisa deixar passar para o Procy hospedado em `procy.sh`. Ela é para os
+administradores de TI e de rede dos locais onde estão os seus dispositivos e usuários. Se você opera o seu próprio servidor Procy, as
+mesmas regras valem, com os nomes e as portas do seu servidor.
+
+Todo o tráfego é **de saída** a partir da sua rede. O Procy nunca precisa de uma porta de entrada nem de redirecionamento de porta do seu lado:
+o dispositivo se conecta para fora e mantém a conexão aberta.
+
+## Dispositivos (o cliente Procy) {#devices-the-procy-client}
+
+Cada dispositivo que executa o cliente precisa de:
+
+| Destino | Porta | Por quê |
+| --- | --- | --- |
+| `connect.procy.sh` | TCP 80 (ou 443) | A conexão do dispositivo com o Procy (um WebSocket de longa duração). |
+| `us-central1.connect.procy.sh` | TCP 80 | Alternativa regional, usada se `connect.procy.sh` estiver inacessível (quando configurado como servidor de fallback). |
+| `us-east1.connect.procy.sh` | TCP 80 | Alternativa regional (quando configurado como servidor de fallback). |
+| `procy.sh` | TCP 443 | Instalação e atualização do cliente (`https://procy.sh/downloads/...`) e pareamento. |
+
+Durante a instalação, os instaladores para Linux e Windows também consultam `ip-api.com` (TCP 80) para obter a cidade e o país do dispositivo,
+e defini-los como [rótulos](/docs/devices/attributes/). Se isso falhar, o dispositivo simplesmente fica sem rótulos de localização.
+
+**Portas 80 e 443:** os clientes normalmente se conectam a `connect.procy.sh:80`. Onde só HTTPS é permitido na saída, defina o
+servidor do cliente como `https://connect.procy.sh` (porta 443). O cliente verifica a impressão digital da chave do próprio servidor nos
+dois casos, então a porta 80 não é mais fraca na prática.
+
+**Proxies web e inspeção de TLS:** a conexão é um WebSocket. Um proxy precisa permitir o `Upgrade` HTTP para WebSocket
+e não pode cortar conexões de longa duração; o cliente se reconecta sozinho depois de um corte, mas cada corte derruba as
+sessões em andamento. Se o seu proxy inspeciona TLS, exclua `connect.procy.sh` da inspeção ou use a porta 80.
+
+## Pessoas que usam a interface web e o procy {#people-using-the-web-interface-and-procy}
+
+Os computadores das pessoas que gerenciam os dispositivos precisam de:
+
+| Destino | Porta | Por quê |
+| --- | --- | --- |
+| `procy.sh` | TCP 443 | A interface web, a API, esta documentação e os comandos `procy`. |
+| `accounts.google.com` | TCP 443 | Só ao entrar com Google. |
+| `login.microsoftonline.com` | TCP 443 | Só ao entrar com Microsoft. |
+| `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Só para túneis de porta (veja abaixo). |
+
+A interface web e os [comandos `procy`](/docs/remote-access/connecting-with-procy/) (`procy forward`,
+`procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` e `rdp`) só precisam da porta de saída 443. Eles funcionam através de um
+proxy HTTPS que permita WebSockets; veja [proxies](/docs/remote-access/connecting-with-procy/#proxies).
+
+As portas 20000–30000 só são necessárias para [túneis de porta](/docs/remote-access/managing-tunnels/): um túnel abre no
+servidor que mantém o dispositivo, em uma porta dessa faixa; o link do túnel mostra qual. Ao abrir um túnel, você pode restringi-lo
+ao seu próprio endereço (a lista de acesso do túnel). Faça isso para tudo o que for sensível.
+
+Se a sua organização está com as [portas públicas](/docs/hosted/organizations/#public-ports) desativadas, ninguém precisa dessa faixa: não
+há túneis de porta, e tudo passa pela porta 443. UDP para um dispositivo é a única coisa que precisa de um túnel de porta.
+
+Isto se refere aos computadores das pessoas. Os próprios dispositivos continuam se conectando como descrito
+[acima](#devices-the-procy-client), na porta 80 ou 443.
+
+## Se o seu firewall só permite endereços IP {#if-your-firewall-allows-ip-addresses-only}
+
+Prefira regras por nome de host: os endereços podem mudar quando o Procy adicionar regiões. Se o seu equipamento só consegue permitir
+endereços, estes são os atuais:
+
+| Nome | Endereço |
+| --- | --- |
+| `connect.procy.sh`, `procy.sh` | `34.149.36.189` (balanceador de carga global do Google; um único endereço no mundo todo) |
+| `us-central1.connect.procy.sh`, `usc1-1.connect.procy.sh` | `35.232.37.46` |
+| `us-east1.connect.procy.sh`, `use1-1.connect.procy.sh` | `34.26.223.147` |
+
+Esses endereços são estáticos. Consulte esta página quando um dispositivo parar de se conectar depois de uma mudança no firewall.
+
+## E-mails do Procy {#email-from-procy}
+
+Os e-mails de cadastro, convite e notificação vêm de `procy@procy.sh` pelo Google Workspace (SPF, DKIM e
+DMARC estão configurados para `procy.sh`). Se o seu filtro de e-mail os retiver, libere esse remetente. Perguntas vão para
+[support@procy.sh](mailto:support@procy.sh); relatórios de segurança para [security@procy.sh](mailto:security@procy.sh).
+
+## Testar a partir de um dispositivo {#checking-from-a-device}
+
+Na rede do dispositivo:
+
+```sh
+# Linux / macOS: um 404 significa que a conexão funciona (o servidor responde a requisições web comuns com 404).
+curl -s -o /dev/null -w '%{http_code}\n' http://connect.procy.sh/
+curl -s -o /dev/null -w '%{http_code}\n' https://connect.procy.sh/
+```
+
+```powershell
+# Windows
+Test-NetConnection connect.procy.sh -Port 80
+Test-NetConnection connect.procy.sh -Port 443
+```
+
+Se esses testes falharem enquanto outros sites funcionam, o seu firewall ou proxy está bloqueando o Procy: libere os destinos acima.

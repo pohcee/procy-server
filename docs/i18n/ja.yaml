@@ -1,0 +1,65 @@
+---
+edit_page: ページを編集
+
+nav_navigation: ナビゲーション
+nav_tags: タグ
+nav_more: その他
+nav_top: ページの先頭へ
+
+form_placeholder_search: 検索
+
+error_page_title: お探しのページが見つかりません
+error_message_title: 迷子になりましたか？
+error_message_code: エラー 404
+error_message_text: >
+  お探しのページは見つかりませんでした。ご心配なく、<a class="gdoc-error__link" href="{{ . }}">ホームページ</a>に戻れます。
+
+button_toggle_dark: ダーク/ライト/自動モードを切り替え
+button_nav_open: ナビゲーションを開く
+button_nav_close: ナビゲーションを閉じる
+button_menu_open: メニューバーを開く
+button_menu_close: メニューバーを閉じる
+button_homepage: ホームページに戻る
+
+title_anchor_prefix: "アンカー："
+
+posts_read_more: 記事全文を読む
+posts_read_time:
+  one: "1分で読めます"
+  other: "{{ . }}分で読めます"
+posts_update_prefix: 更新日
+posts_count:
+  one: "1件の記事"
+  other: "{{ . }}件の記事"
+posts_tagged_with: "「{{ . }}」のタグが付いたすべての記事"
+
+footer_build_with: >
+  <a href="https://gohugo.io/" class="gdoc-footer__link">Hugo</a>と
+  <svg class="gdoc-icon gdoc_heart"><use xlink:href="#gdoc_heart"></use></svg>で作成
+footer_legal_notice: 法的通知
+footer_privacy_policy: プライバシーポリシー
+footer_content_license_prefix: >
+  コンテンツのライセンス：
+
+language_switch_no_tranlation_prefix: "翻訳されていないページ："
+
+propertylist_required: 必須
+propertylist_optional: 任意
+propertylist_default: デフォルト
+
+# Procy's own texts (layouts/).
+procy_docs: ドキュメント
+procy_home: Procyホーム
+procy_sign_in: サインイン
+procy_outdated: >
+  この翻訳の作成後に英語版のページが更新されています。<a href="{{ . }}">最新の英語版を読む</a>。
+procy_cookie_settings: Cookie設定
+procy_consent_title: 分析用Cookie
+procy_consent_text: >
+  これらの公開ページへのアクセス数を数えるために、Google AnalyticsのCookieを使用してもよろしいですか？分析目的のみで、広告用Cookieは使用せず、アプリ内の情報も一切含みません。拒否した場合、分析用Cookieは送信されません。
+procy_consent_accept: 同意する
+procy_consent_decline: 拒否する
+procy_hint_note: 注記
+procy_hint_tip: ヒント
+procy_hint_important: 重要
+procy_hint_caution: 注意

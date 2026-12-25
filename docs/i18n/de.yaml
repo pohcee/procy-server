@@ -1,0 +1,67 @@
+---
+edit_page: Seite bearbeiten
+
+nav_navigation: Navigation
+nav_tags: Tags
+nav_more: Mehr
+nav_top: Nach oben
+
+form_placeholder_search: Suchen
+
+error_page_title: Verirrt? Keine Sorge
+error_message_title: Verirrt?
+error_message_code: Fehler 404
+error_message_text: >
+  Was Sie suchen, scheint es hier nicht zu geben. Keine Sorge, wir bringen Sie
+  zurück zur <a class="gdoc-error__link" href="{{ . }}">Startseite</a>.
+
+button_toggle_dark: Zwischen dunklem, hellem und automatischem Modus wechseln
+button_nav_open: Navigation öffnen
+button_nav_close: Navigation schließen
+button_menu_open: Menüleiste öffnen
+button_menu_close: Menüleiste schließen
+button_homepage: Zurück zur Startseite
+
+title_anchor_prefix: "Anker zu:"
+
+posts_read_more: Ganzen Beitrag lesen
+posts_read_time:
+  one: "Eine Minute Lesezeit"
+  other: "{{ . }} Minuten Lesezeit"
+posts_update_prefix: Aktualisiert am
+posts_count:
+  one: "Ein Beitrag"
+  other: "{{ . }} Beiträge"
+posts_tagged_with: Alle Beiträge mit dem Tag „{{ . }}“
+
+footer_build_with: >
+  Erstellt mit <a href="https://gohugo.io/" class="gdoc-footer__link">Hugo</a> und
+  <svg class="gdoc-icon gdoc_heart"><use xlink:href="#gdoc_heart"></use></svg>
+footer_legal_notice: Impressum
+footer_privacy_policy: Datenschutzerklärung
+footer_content_license_prefix: >
+  Inhalte lizenziert unter
+
+language_switch_no_tranlation_prefix: "Seite nicht übersetzt:"
+
+propertylist_required: erforderlich
+propertylist_optional: optional
+propertylist_default: Standard
+
+# Eigene Texte von Procy (layouts/).
+procy_docs: Dokumentation
+procy_home: Procy-Startseite
+procy_sign_in: Anmelden
+procy_outdated: >
+  Die englische Seite wurde geändert, seit diese Übersetzung entstanden ist. <a href="{{ . }}">Aktuelle englische Seite lesen</a>.
+procy_cookie_settings: Cookie-Einstellungen
+procy_consent_title: Analyse-Cookies
+procy_consent_text: >
+  Dürfen wir Google-Analytics-Cookies verwenden, um Besuche auf diesen öffentlichen Seiten zu zählen? Es geht nur um
+  Statistik: keine Werbe-Cookies und nichts aus der App selbst. Wenn Sie ablehnen, werden keine Analyse-Cookies gesetzt.
+procy_consent_accept: Akzeptieren
+procy_consent_decline: Ablehnen
+procy_hint_note: Hinweis
+procy_hint_tip: Tipp
+procy_hint_important: Wichtig
+procy_hint_caution: Vorsicht

@@ -1,0 +1,259 @@
+---
+title: "Novità di Procy"
+weight: 5
+slug: whats-new
+source_hash: ca10054b8e03baae75f4bd266fe794bac117351b8a9fa069a633eee0dec25e9f
+---
+{{< toc >}}
+
+Le modifiche più importanti a Procy, a partire dalle più recenti. Ognuna rimanda alla pagina con i dettagli. I client e
+i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui: dove una funzionalità richiede un
+client più recente, viene indicato.
+
+## Dicembre 2026 {#december-2026}
+
+### Connessioni che sopravvivono a un riavvio {#connections-that-survive-a-restart}
+
+`procy ssh`, `scp`, `rsync`, `rdp`, `forward` e `connect` ora proseguono dopo una breve interruzione: il server si
+riavvia per un aggiornamento, il dispositivo si riconnette o il tuo computer cambia rete. La shell resta la stessa e una
+copia riprende da dove era arrivata. Il dispositivo tiene aperta la connessione per 90 secondi, un tempo che le sue
+impostazioni possono cambiare o disattivare. Ogni volta il tuo accesso viene verificato di nuovo come per una nuova
+connessione. Richiede `procy` 1.13.0 e il client Procy 0.42.0 sul dispositivo, o versioni successive; con versioni
+precedenti le connessioni funzionano come prima. Le unità, i terminali e i desktop sul sito web e i tunnel tra
+dispositivi non proseguono ancora. Vedi [connessioni che proseguono dopo
+un’interruzione](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
+
+### procy riprova da solo {#procy-tries-again-by-itself}
+
+Quando il server o il dispositivo sono momentaneamente assenti, `procy` 1.13.0 attende fino a un minuto invece di
+fallire e `procy forward` continua ad ascoltare. Una shell persa viene riaperta come nuova shell e una copia riparte
+da capo. Un comando non viene mai eseguito una seconda volta. Funziona con qualsiasi server e dispositivo. Vedi
+[quando il server o il dispositivo sono momentaneamente
+assenti](/docs/remote-access/connecting-with-procy/#when-the-server-or-the-device-is-away-for-a-moment).
+
+### I tunnel tornano su un cluster {#tunnels-come-back-on-a-cluster}
+
+Su un cluster, un tunnel aperto sul sito web o tramite l’API ora torna attivo quando il suo dispositivo si riconnette
+dopo il riavvio di un processo dei dispositivi, per esempio durante un aggiornamento, o quando il dispositivo passa a un
+altro nodo. Prima doveva essere riaperto. Mantiene la sua porta dove possibile e viene verificato di nuovo come se
+venisse aperto in quel momento: uno che era stato chiuso, era scaduto o che le porte pubbliche dell’organizzazione non
+consentono più resta chiuso. Vedi [quando il dispositivo si
+riconnette](/docs/remote-access/managing-tunnels/#when-the-device-reconnects).
+
+### Procy nella tua lingua {#procy-in-your-language}
+
+Il sito web, l’accesso, il portale e i controlli dei visualizzatori sono ora disponibili anche in tedesco, francese,
+spagnolo, portoghese brasiliano, giapponese e italiano. Procy si apre nella lingua del tuo browser; puoi sceglierne
+un’altra nella pagina di accesso o in **Profilo**, e la scelta ti segue negli altri browser. Questa documentazione è
+nelle stesse lingue, tranne il riferimento dell’API. La riga di comando e i programmi sui tuoi dispositivi restano in inglese.
+
+Anche le email di Procy seguono la lingua: registrazione, codici di accesso e a due fattori, inviti, richieste di
+accesso, avvisi di fatturazione e di eliminazione. Ogni membro riceve la lingua del proprio profilo; gli amministratori
+impostano la lingua dell’organizzazione per tutti gli altri, e una registrazione fatta in un’altra lingua parte con
+quella. Vedi [lingue delle email](/docs/self-hosting/multi-tenancy/#languages-of-the-emails).
+
+### Vedi chi può raggiungere un dispositivo e concedi l’accesso in due clic {#see-who-can-reach-a-device-and-give-access-in-two-clicks}
+
+La scheda Panoramica di ogni dispositivo ha una scheda **Accesso**: chi può raggiungere il dispositivo e perché
+(amministratori, gruppi di utenti tramite un gruppo di dispositivi o l’elenco proprio del dispositivo), con
+**Concedi accesso** per aggiungere un gruppo di utenti all’elenco proprio del dispositivo. La scheda **Gruppi di
+dispositivi** indica perché il dispositivo fa parte di ciascun gruppo e permette agli amministratori di aggiungerlo ai
+gruppi di dispositivi scelti o di rimuoverlo da essi. Chi non è amministratore vede come lo raggiunge. Vedi
+[Chi può raggiungere un dispositivo](/docs/devices/who-can-reach-a-device/).
+
+### Gruppi di dispositivi e gruppi di utenti, modificabili dove li cercheresti {#device-groups-and-user-groups-edited-where-youd-look-for-them}
+
+I client group ora si chiamano **Gruppi di dispositivi** sul sito web (l’API mantiene "client groups"). L’editor di un
+gruppo sceglie i dispositivi uno per uno, per tag o tramite regole, compresa la nuova regola sulle etichette, e mostra
+in anteprima i dispositivi che corrispondono prima del salvataggio. La pagina di un gruppo di utenti mostra e modifica
+i suoi membri, le sue autorizzazioni e i gruppi di dispositivi che può raggiungere. L’eliminazione di un gruppo di
+utenti lo rimuove da ogni gruppo di dispositivi e da ogni dispositivo. **Client access** ora si chiama
+**Credenziali di dispositivo**. Vedi [Gruppi di dispositivi](/docs/devices/client-groups/).
+
+### Tag ed etichette sono conservati da Procy {#tags-and-labels-are-kept-by-procy}
+
+Puoi modificare i tag e le etichette di un dispositivo mentre è offline. Il file degli attributi di un dispositivo ora
+fornisce i suoi tag e le sue etichette solo alla prima connessione; in seguito li conserva Procy, e modificare il file
+sul dispositivo non li cambia più. I tuoi dispositivi non hanno bisogno di aggiornamenti. Vedi
+[Tag ed etichette](/docs/devices/attributes/).
+
+### procy ssh accede con le tue chiavi SSH in Procy {#procy-ssh-signs-in-with-your-ssh-keys-in-procy}
+
+`procy ssh`, `procy scp` e `procy rsync` possono accedere con una chiave SSH che conservi in Procy, così un computer non
+ha bisogno di una copia della chiave privata. Attiva **Use with procy ssh** per la chiave: le chiavi generate lo hanno
+attivo, quelle importate disattivo. La chiave resta sul server, che firma solo un accesso a un dispositivo a cui puoi
+connetterti in quel momento e registra ogni firma nel registro di audit. Richiede `procy` 1.12.0 o successivo, con
+l’accesso effettuato tramite `procy login`; i token API non possono usare le tue chiavi. I tuoi dispositivi non hanno
+bisogno di aggiornamenti. Vedi [Use with procy ssh](/docs/remote-access/terminal/#use-with-procy-ssh).
+
+### Registrazioni dei desktop remoti {#recordings-of-remote-desktops}
+
+Un’organizzazione può registrare i desktop remoti aperti sul sito web e riprodurli lì, come già per i terminali:
+disattivata, quando possibile o obbligatoria. Una registrazione contiene immagini dello schermo, circa una al secondo,
+e il puntatore; i tasti digitati, gli appunti e l’audio non vengono registrati. La persona vede che il desktop viene
+registrato. Le registrazioni sono cifrate con la chiave propria dell’organizzazione ed eliminate dopo il tempo che
+imposti. È disattivata finché un amministratore non la attiva, e i tuoi dispositivi non hanno bisogno di
+aggiornamenti. Le connessioni con `procy rdp`, i tunnel e VNC non vengono registrati. Vedi
+[Registrare i desktop remoti](/docs/remote-access/session-recording/#remote-desktops).
+
+### Approvazioni per un desktop remoto registrato {#approvals-for-a-recorded-remote-desktop}
+
+Un’approvazione ora può valere per un desktop remoto registrato sul sito web, oppure per un terminale registrato e un
+desktop registrato insieme. Il desktop viene sempre registrato, anche dove l’organizzazione non registra i desktop, e
+termina quando la registrazione si ferma o l’approvazione termina. I suoi appunti sono disattivati in entrambe le
+direzioni, perché non vengono registrati. Con esso non si apre nient’altro: nessun tunnel, VNC o `procy rdp`. Un gruppo
+di client può consentire terminali registrati, desktop registrati o entrambi. Vedi [Solo desktop remoto
+registrato](/docs/remote-access/access-requests/#recorded-remote-desktop-only).
+
+### Gli operatori vengono avvisati dei nuovi operatori {#operators-are-told-of-new-operators}
+
+Quando un operatore della piattaforma viene aggiunto, invitato, rinominato o rimosso, sul sito web, tramite l’API o
+dalla riga di comando del server, tutti gli altri operatori ricevono un’email: chi l’ha fatto, a chi, quando e come
+annullarlo. Viene avvisato anche l’operatore rimosso, e uno rinominato a entrambi gli indirizzi. Non si può
+disattivare. Una registrazione non prende mai il controllo dell’account dell’ultimo operatore. Vedi [gli operatori
+vengono avvisati dei nuovi
+operatori](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
+
+Il valore **Out** della panoramica degli operatori e il traffico di ogni server ora contano una sola volta, invece che
+due, terminali, desktop e unità sul sito web. I dati precedenti all’aggiornamento restano com’erano.
+
+### Gli operatori vedono quanto costa ogni organizzazione {#operators-see-what-each-organization-costs}
+
+La panoramica degli operatori stima il costo mensile di ogni organizzazione in base al suo traffico e al suo spazio di
+archiviazione, registrazioni comprese, con i prezzi che imposti, e lo esporta come file CSV. Vedi [Stime dei costi per
+gli operatori](/docs/self-hosting/payment-provider/#cost-estimates-for-operators).
+
+### Google e Microsoft, alla pari {#google-and-microsoft-side-by-side}
+
+Tutto ciò che puoi fare con un account Google puoi farlo con un account Microsoft aziendale o dell’istituto di
+istruzione: registrarti, accedere, accettare un invito e gestire un server come operatore della piattaforma. Il tuo
+profilo elenca i tuoi **Metodi di accesso**, dove puoi aggiungere un secondo account che apre lo stesso utente Procy.
+Gli account Microsoft personali non sono accettati. Gli operatori ora aggiungono e rimuovono altri operatori sul sito
+web. Vedi [Accesso con Google o Microsoft](/docs/self-hosting/oidc/).
+
+### Agenti IA, entro i limiti che stabilisci {#ai-agents-within-limits-you-set}
+
+Un agente IA, come Claude o un assistente nel tuo editor, può fare alcune cose scelte sui tuoi dispositivi e
+nient’altro. Un amministratore gli pubblica script e richieste web, su dispositivi scelti uno per uno. Le chiamate
+rischiose attendono l’approvazione di una persona, ogni chiamata finisce nel registro di audit e un unico interruttore
+ferma tutti gli agenti. È disattivato finché un amministratore non lo attiva. Vedi
+[Agenti IA](/docs/automation/agent-access/).
+
+### I tunnel tra dispositivi supportano il failover {#tunnels-between-devices-can-fail-over}
+
+Un tunnel può avere più dispositivi di ingresso e di uscita. Quando uno non funziona, le nuove connessioni passano da
+un altro; le connessioni che erano aperte attraverso quello terminano e l’applicazione deve riconnettersi. Richiede il
+client 0.36.0 o successivo sui dispositivi del tunnel. Vedi
+[Failover](/docs/remote-access/tunnels-between-devices/#failover-several-entry-or-exit-devices).
+
+### Approvazioni solo per un terminale registrato {#approvals-for-a-recorded-terminal-only}
+
+Per un gruppo di client che richiede approvazione, gli amministratori possono consentire soltanto un terminale
+registrato nel browser: niente registrazione, niente sessione. Vedi
+[Solo terminale registrato](/docs/remote-access/access-requests/#recorded-terminal-only).
+
+### Richieste di accesso: accesso approvato e a tempo limitato {#access-requests-time-limited-approved-access}
+
+Gli amministratori possono richiedere un’approvazione per i dispositivi di un gruppo di client. Chi non è
+amministratore chiede allora l’accesso indicando un motivo, qualcuno del gruppo degli approvatori lo concede per un
+tempo stabilito e l’accesso termina da solo allo scadere di quel tempo. Questo vale per il sito web e per i comandi
+`procy`. Le porte pubbliche su quei dispositivi sono chiuse e ogni richiesta e decisione finisce nel registro di audit.
+I tunnel tra dispositivi configurati dagli amministratori continuano a funzionare.
+
+I gruppi senza questa impostazione funzionano come prima. Vedi [Richieste di accesso](/docs/remote-access/access-requests/).
+
+### Registrazioni dei terminali nel browser {#recordings-of-browser-terminals}
+
+Un’organizzazione può registrare i terminali che le sue persone aprono sul sito web e riprodurli in seguito. È
+disattivata finché un amministratore non la attiva: **Registra quando possibile** oppure **Obbligatoria** (niente
+registrazione, niente terminale). La persona vede che la sessione viene registrata.
+
+Le registrazioni mostrano ciò che c’era sullo schermo. Le connessioni tramite `procy` e i tunnel sono cifrati fino al
+dispositivo e non possono essere registrati. Vedi
+[Registrare terminali e desktop remoti](/docs/remote-access/session-recording/).
+
+### Vieni avvisato quando un operatore ottiene l’accesso {#you-are-told-when-an-operator-gets-access}
+
+Quando un operatore della piattaforma (su procy.sh, le persone che lo gestiscono) entra nella tua organizzazione,
+aggiunge o rimuove un amministratore, sposta un dispositivo dentro o fuori, o ne scarica l’esportazione, i tuoi
+amministratori ricevono un’email. Gli operatori non possono disattivarlo. Vedi
+[Organizzazioni](/docs/hosted/organizations/).
+
+### Più provider di accesso su un solo server {#several-sign-in-providers-on-one-server}
+
+Un server self-hosted può offrire più di un provider di accesso, per esempio Google, Microsoft e uno tuo, e una stessa
+organizzazione può avere membri di ciascuno. Vedi [Accesso con OpenID Connect](/docs/self-hosting/oidc/).
+
+### Connessioni tramite il tuo accesso, per impostazione predefinita {#connections-through-your-sign-in-by-default}
+
+Raggiungere un dispositivo non richiede più una porta su internet. `procy ssh`, `scp`, `rsync`, `sshfs`, `rdp`,
+[`procy forward`](/docs/remote-access/connecting-with-procy/#forward-a-port) e `procy connect` passano attraverso il tuo
+accesso a Procy, solo sulla porta 443 in uscita, anche attraverso un proxy. Per ogni connessione Procy verifica chi sei,
+la tua organizzazione e il tuo accesso al dispositivo.
+
+- Con un dispositivo che ha il client 0.31.0 o successivo, la connessione è cifrata da `procy` sul tuo computer fino al
+  dispositivo: i server Procy inoltrano questo traffico cifrato e non ne vedono il contenuto. Questo non vale per il
+  terminale e il desktop remoto del sito web, per le unità o per i tunnel su porta. `--end-to-end` rifiuta qualsiasi
+  altro tipo di connessione.
+- L’[attività dei tunnel](/docs/remote-access/tunnel-activity/#person-and-encryption) mostra chi si è connesso e se la
+  connessione era cifrata fino al dispositivo.
+
+Vedi [Connettersi con procy](/docs/remote-access/connecting-with-procy/).
+
+### Porte pubbliche: una scelta per ogni organizzazione {#public-ports-your-choice-per-organization}
+
+Un tunnel su porta è una porta pubblica: chiunque può provare a connettersi e solo il suo elenco di IP lo tiene fuori.
+Gli amministratori ora scelgono in **Impostazioni → Organizzazione → Porte pubbliche** se la loro organizzazione debba
+averne: **Disattivate**, **Con un elenco di IP** o **Aperte a tutti**.
+
+- Su procy.sh **le nuove organizzazioni partono con Disattivate**: le persone si connettono tramite il proprio accesso.
+  Le organizzazioni che esistevano già mantengono la loro impostazione finché un amministratore non la modifica.
+- Con le porte disattivate, al posto del modulo dei tunnel il sito web mostra il comando `procy` che funziona.
+
+Vedi [Porte pubbliche](/docs/hosted/organizations/#public-ports).
+
+### I dispositivi decidono cosa accettare {#devices-decide-what-they-accept}
+
+La configurazione propria di un dispositivo può rifiutare le connessioni che il server stabilisce per conto suo, o le
+connessioni delle persone. Procy lo rispetta e spiega il motivo, e i comandi `procy` si fermano senza tentare un’altra
+via d’accesso. `procy status --switches` mostra cosa consente un computer: connect out, accept connections, be
+managed. Vedi [Cosa accetta il dispositivo](/docs/devices/install-and-run-a-client/#what-the-device-accepts).
+
+### Tunnel tra dispositivi {#tunnels-between-devices}
+
+La pagina Tunnel ora ha due tipi di tunnel: **Verso un dispositivo**, come prima, e **Tra dispositivi**. Un tunnel tra
+dispositivi permette ai programmi di una sede di raggiungere un servizio in un’altra, per esempio ai terminali di un
+magazzino di raggiungere il loro server ERP, attraverso i client Procy da entrambe le parti. I server Procy inoltrano
+questo traffico cifrato e non ne vedono il contenuto. Su internet non si apre nulla, e le configurazioni di entrambi i
+dispositivi devono concordare.
+
+I tunnel tra dispositivi sono attivi per impostazione predefinita con il client 0.34.0 o successivo, non appena la
+configurazione di un dispositivo contiene le righe di un tunnel. Vedi
+[Tunnel tra dispositivi](/docs/remote-access/tunnels-between-devices/) e
+l’[esempio completo](/docs/remote-access/tcp-tunnel/).
+
+### Un unico programma `procy` {#one-procy-program}
+
+Tutti i comandi `procy` sono ora un unico programma, su Linux, macOS, FreeBSD e Windows, con gli stessi nomi, le stesse
+opzioni e gli stessi codici di uscita di prima.
+
+- Non ha più bisogno di `jq` né di `curl`, e l’installer installa altri pacchetti solo quando glielo chiedi.
+- Funziona attraverso i proxy, anche SOCKS5 e i proxy che ispezionano l’HTTPS.
+- Su Windows, `procy.exe` ha tutti i comandi tranne `rsync` e `sshfs`. Desktop remoto, inoltro di porte e unità non
+  richiedono SSH, né sul tuo computer né sul dispositivo.
+- `procy service` gestisce il client Procy del computer su cui gira: stato, avvio e arresto, log, aggiornamento e
+  rimozione.
+
+Vedi [procy-cli](/docs/api-and-cli/cli/) e [procy su un dispositivo](/docs/devices/procy-on-a-device/).
+
+### Unità (beta) {#drives-beta}
+
+`procy mount` mappa una cartella di un dispositivo, o una condivisione Windows che un dispositivo può raggiungere, come
+un’unità sul tuo computer, su Linux e Windows. Non serve condividere nulla su internet. Vedi
+[Unità](/docs/remote-access/drives/).
+
+### Più affidabile {#more-reliable}
+
+- Un dispositivo connesso non viene più mostrato offline dopo la ripresa della sua connessione (server 0.33.1).
+- Il collegamento tra il server e i dispositivi è più veloce (server 0.30.4).
+- Le credenziali dei dispositivi non vengono più mostrate nell’API né nei log (server 0.30.4).

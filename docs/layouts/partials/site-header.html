@@ -13,7 +13,7 @@
       </label>
     {{ end }}
     <div>
-      <a class="gdoc-brand gdoc-header__link" href="{{ .Root.Site.BaseURL }}">
+      <a class="gdoc-brand gdoc-header__link" href="{{ "/" | relLangURL }}">
         <span class="flex align-center">
           <img
             class="gdoc-brand__img"
@@ -21,7 +21,7 @@
             alt=""
           />
           <span class="gdoc-brand__title">{{ .Root.Site.Title }}</span>
-          <span class="procy-brand__docs">Docs</span>
+          <span class="procy-brand__docs">{{ i18n "procy_docs" }}</span>
         </span>
       </a>
     </div>
@@ -49,10 +49,10 @@
 
         <!-- Procy override: links back to the main site (the brand on the left goes to the docs root). -->
         <span class="procy-header-links">
-          <a href="/" class="gdoc-header__link procy-header-link">Procy home</a>
+          <a href="{{ if eq .Root.Site.Language.Lang "en" }}/{{ else }}/{{ .Root.Site.Language.Lang }}/{{ end }}" class="gdoc-header__link procy-header-link">{{ i18n "procy_home" }}</a>
           <a href="{{ "api/" | relURL }}" class="gdoc-header__link procy-header-link">API</a>
           <a href="https://github.com/pohcee/procy-server" rel="noopener" class="gdoc-header__link procy-header-link">GitHub</a>
-          <a href="/auth" class="gdoc-header__link procy-header-link procy-header-link--button">Sign in</a>
+          <a href="/auth" class="gdoc-header__link procy-header-link procy-header-link--button">{{ i18n "procy_sign_in" }}</a>
         </span>
 
         {{ partial "language" .Root }}
