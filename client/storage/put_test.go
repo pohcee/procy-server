@@ -214,7 +214,7 @@ func TestPutDataDirAndProtected(t *testing.T) {
 	other := t.TempDir()
 	assert.NoError(t, r.folder(other, true))
 	sys := newRules(clientconfig.StorageConfig{}, dataDir, nil)
-	assert.ErrorIs(t, sys.folder(string(filepath.Separator), true), errNotAllowed, "a disk's root")
+	assert.ErrorIs(t, sys.folder(filepath.VolumeName(base)+string(filepath.Separator), true), errNotAllowed, "a disk's root")
 	holder := newRules(clientconfig.StorageConfig{}, filepath.Join(other, "dd"), []string{protected})
 	assert.ErrorIs(t, holder.folder(base, true), errNotAllowed, "a folder holding a protected one")
 }

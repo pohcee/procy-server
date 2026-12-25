@@ -215,7 +215,7 @@ func (r rules) writable(p, resolved string) error {
 		}
 	}
 	for _, g := range r.protected {
-		g = strings.TrimRight(g, `/\`)
+		g = resolveGlob(strings.TrimRight(g, `/\`))
 		if g == "" {
 			continue
 		}
@@ -289,6 +289,27 @@ func resolve(p string) string {
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent
 	}
+}
+
+// resolveGlob is resolve for a [file-reception] protected entry: the folders before its first wildcard are resolved,
+// as the folders it is compared with are (on Windows a short name such as RUNNER~1 becomes the long one).
+func resolveGlob(g string) string {
+	if g == "" {
+		return ""
+	}
+	if !strings.ContainsAny(g, "*?[") {
+		return resolve(g)
+	}
+	dir, rest := filepath.Clean(g), ""
+	for strings.ContainsAny(dir, "*?[") {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return g
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
+	return filepath.Join(resolve(dir), rest)
 }
 
 func isNotDir(err error) bool {
