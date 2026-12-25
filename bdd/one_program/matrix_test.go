@@ -30,7 +30,7 @@ func oldDevice(t *testing.T, d *device, version string) {
 	t.Helper()
 	d.s.publish(version, released(t, version))
 	out := d.installBaseline("-x -s -r")
-	require.Contains(t, out, "Installation of rport finished", out+d.diagnose())
+	require.Regexp(t, "Installation of (rport|the Procy client) finished", out, out+d.diagnose())
 	require.Equal(t, "version "+version, d.version())
 	require.True(t, d.connectedSince(0), "the released client %s connects", version)
 }
@@ -111,7 +111,7 @@ func TestRow6NewInstallerOverOldInstall(t *testing.T) {
 		d.s.publish(newVersion, newClientArchive(t))
 		offset := d.logSize()
 		out := d.installByLink("-f -x -s -r")
-		assert.Contains(t, out, "Installation of rport finished")
+		assert.Regexp(t, "Installation of (rport|the Procy client) finished", out)
 		// as before this step, the installer doesn't restart a running client; the next start runs the new one
 		d.box.MustRun("service rport restart")
 		assert.True(t, d.connectedSince(offset), d.diagnose())
