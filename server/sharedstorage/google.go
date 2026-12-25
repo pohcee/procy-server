@@ -2,7 +2,6 @@ package sharedstorage
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -53,7 +52,3 @@ func (g GCS) KeyToken(ctx context.Context, key []byte) (string, time.Time, error
 
 // MaxDeletedListed is the most deleted objects listed at once.
 const MaxDeletedListed = 1000
-
-// errNeedsNewGCS is the answer of what needs share/storage v0.2.0 (more than one downscoping rule, soft-deleted
-// objects) in a server built without it.
-var errNeedsNewGCS = errors.New("this server can't do this with Google Cloud Storage yet")
