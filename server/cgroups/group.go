@@ -157,7 +157,7 @@ func ParseTag(p *json.RawMessage) (string, []string, error) {
 	if err == nil && len(curGenericParam) == 1 {
 		operator = reflect.ValueOf(curGenericParam).MapKeys()[0].String()
 		if !allowedOperator(operator) {
-			return operator, nil, fmt.Errorf("error, only and/or is allowed for tags group definitions")
+			return operator, nil, fmt.Errorf(`tag rule: the operator must be "and" or "or", in lower case (got %q)`, operator)
 		}
 		if len(curGenericParam[operator]) == 0 {
 			return operator, nil, fmt.Errorf("error parsing tags group definitions")
@@ -173,14 +173,11 @@ func ParseTag(p *json.RawMessage) (string, []string, error) {
 	// also unmarshaling as [ "first", "second"] failed
 	return operator, nil, fmt.Errorf("error parsing tags group definitions")
 }
+
+// allowedOperator is exact: matching compares the operator as written, so "AND" would be accepted yet match no
+// device (pohcee/procy#112).
 func allowedOperator(op string) bool {
-	switch strings.ToLower(op) {
-	case
-		"and",
-		"or":
-		return true
-	}
-	return false
+	return op == "and" || op == "or"
 }
 
 func (p *ClientParams) Scan(value interface{}) error {
