@@ -2,7 +2,7 @@
 title: "Organisations : Procy multi-locataire auto-hébergé"
 weight: 70
 slug: multi-tenancy
-source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -373,9 +373,14 @@ procy operator org set example-org desktop-recordings off
 ```
 
 Les administrateurs de l’organisation reçoivent un e-mail quand vous activez ou désactivez une fonctionnalité.
-Désactiver le **Stockage Procy** coupe aussitôt son accès, et son dossier est supprimé au bout de 30 jours, sauf si vous
-le réactivez d’ici là. Désactiver les **Enregistrements de bureau** n’arrête pas l’enregistrement des bureaux qui sont
-enregistrés maintenant. Les administrateurs de l’organisation peuvent désactiver cet enregistrement, mais pas le
+Désactiver le **Stockage Procy** coupe aussitôt son accès, et son dossier est supprimé au bout de 30 jours. Le réactiver
+d’ici là conserve le dossier si le stockage partagé de l’organisation est toujours activé dans le stockage Procy ; un
+dossier n’est jamais supprimé tant que l’organisation l’utilise. Modifier seulement la limite prend aussi effet
+aussitôt : l’organisation est considérée comme pleine, ou ne l’est plus, et ses appareils sont prévenus. Une limite
+vaut au moins 1 octet ; dans l’API (`limit_bytes`), une valeur inférieure est refusée avec 400 `invalid`. Si une
+modification est enregistrée mais que son application échoue (500 `not_applied` dans l’API), elle reste enregistrée,
+et les tâches horaires du stockage Procy l’appliquent. Désactiver les **Enregistrements de bureau** n’arrête pas
+l’enregistrement des bureaux qui sont enregistrés maintenant. Les administrateurs de l’organisation peuvent désactiver cet enregistrement, mais pas le
 modifier autrement.
 
 **Demandes.** Là où une fonctionnalité est désactivée, les administrateurs de l’organisation voient **Activé par les

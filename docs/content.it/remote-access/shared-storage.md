@@ -2,7 +2,7 @@
 title: "Archiviazione condivisa"
 weight: 8
 slug: shared-storage
-source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
+source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
 ---
 {{< toc >}}
 
@@ -220,7 +220,9 @@ Il sito mostra chi ha l’archiviazione condivisa aperta:
   solo nell’elenco.
 
 Gli amministratori possono disconnettere un’unità con **Disconnetti**. L’unità si chiude entro 15 minuti; i file non ancora salvati
-restano su quel computer. Un’unità di cui non si hanno notizie da 30 minuti non viene più elencata.
+restano su quel computer. Un’unità di cui non si hanno notizie da 30 minuti (il suo computer forse è in sospensione o
+spento) appare come **Nessun segnale da un po’**. Resta elencata fino a 7 giorni, perché il suo computer può tornare
+con essa, così gli amministratori possono ancora disconnetterla nel frattempo.
 
 ## Copie e unità cloud sui dispositivi {#copies-and-cloud-drives-on-devices}
 
@@ -254,9 +256,10 @@ altro. **Impostazioni → Archiviazione cloud → Archiviazione condivisa** most
   pieno. I salvataggi già in attesa restano sul computer, `procy mounts` li mostra con “Shared storage is full”, e
   vengono salvati quando c’è di nuovo spazio. Le copie che caricano aspettano con “Lo spazio di Procy è pieno, quindi
   questa copia aspetta” e ripartono da sole appena c’è spazio. Le copie in download continuano.
-* **Il limite è flessibile.** I file vanno direttamente a Google, quindi Procy sa solo dopo quanto è stato scritto:
-  entro pochi minuti da ciò che `procy` e i dispositivi segnalano, e con certezza entro un’ora, quando conta la
-  cartella. Così un’organizzazione può superare un po’ il limite prima che la scrittura si fermi.
+* **Il limite è flessibile.** I file vanno direttamente a Google, quindi Procy sa solo dopo quanto è stato scritto.
+  Ciò che le unità sui computer delle persone, e le copie e le unità cloud dei dispositivi, segnalano di aver scritto
+  conta subito per il limite, entro pochi minuti; il conteggio orario della cartella poi lo corregge. Così
+  un’organizzazione può superare un po’ il limite prima che la scrittura si fermi.
 * Contano solo i file presenti; i file eliminati che si possono ancora ripristinare no.
 
 I dispositivi con un client Procy precedente a 0.45.0 non aspettano: le loro copie che caricano mostrano errori finché
@@ -301,6 +304,12 @@ Disattiva l’interruttore e fai clic su **Salva**. Unità e copie perdono l’a
 spazio Procy, **Disattivare l’archiviazione condivisa?** chiede prima: i suoi file vengono eliminati dopo 30 giorni, a
 meno che tu non la riattivi prima di allora.
 
+Le impostazioni mostrano la data in cui i file nello spazio Procy vengono eliminati, anche quando la cartella è vuota.
+Una cartella non viene mai eliminata finché l’organizzazione usa lo spazio Procy: finché l’archiviazione condivisa vi è
+attiva e gli operatori di Procy lo tengono attivo per l’organizzazione. Se l’eliminazione non si può programmare nel
+momento in cui sposti o disattivi l’archiviazione condivisa, la modifica viene salvata comunque, e l’eliminazione viene
+programmata entro un’ora.
+
 ## Quando l’organizzazione viene eliminata {#when-the-organization-is-deleted}
 
 Quando l’organizzazione viene [eliminata](/docs/hosted/organizations/#delete-your-organization), i suoi file nello
@@ -324,7 +333,10 @@ spazio Procy non venga riattivato prima di allora.
   mai usati per nient’altro, si possono ripristinare per 7 giorni dopo l’eliminazione e vengono eliminati 30 giorni dopo
   che la tua organizzazione viene eliminata o disattiva lo spazio Procy. Spostare l’archiviazione condivisa fuori dallo
   spazio Procy conta come disattivarlo. Procy conta quanto ogni organizzazione archivia e scarica dai log di accesso del
-  bucket stesso. Su un server ospitato in proprio, il bucket è dove lo mettono i suoi operatori.
+  bucket stesso. Su un server ospitato in proprio, il bucket è dove lo mettono i suoi operatori. Quando lo spazio Procy
+  non funziona, persone, dispositivi e amministratori ricevono un messaggio generico, come “Procy storage can't make
+  your token at the moment; try again shortly”. I dettagli, che possono nominare l’account degli operatori o riportare
+  il messaggio di Google, vanno solo nel log del server.
 * **Il tuo bucket.** La sua chiave è conservata cifrata nella [cassaforte](/docs/automation/vault/) dell’organizzazione
   e non va mai a un dispositivo o a un computer. Procy non elimina mai i tuoi file al suo interno, nemmeno quando
   l’archiviazione condivisa viene disattivata o l’organizzazione viene eliminata.

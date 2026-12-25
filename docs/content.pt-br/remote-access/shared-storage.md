@@ -2,7 +2,7 @@
 title: "Armazenamento compartilhado"
 weight: 8
 slug: shared-storage
-source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
+source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
 ---
 {{< toc >}}
 
@@ -216,7 +216,9 @@ O site mostra quem está com o armazenamento compartilhado aberto:
   computadores das pessoas só aparecem na lista.
 
 Administradores podem **Desconectar** uma unidade. A unidade se fecha em até 15 minutos; os arquivos que ainda não
-foram salvos ficam naquele computador. Uma unidade da qual não se tem notícia há 30 minutos deixa de ser listada.
+foram salvos ficam naquele computador. Uma unidade da qual não se tem notícia há 30 minutos (o computador dela pode
+estar em repouso ou desligado) aparece como **Sem notícias há algum tempo**. Ela continua listada por até 7 dias, já
+que o computador pode voltar com ela, então os administradores ainda podem desconectá-la nesse meio-tempo.
 
 ## Cópias e unidades na nuvem nos dispositivos {#copies-and-cloud-drives-on-devices}
 
@@ -253,8 +255,9 @@ No armazenamento do Procy, cada organização tem um limite de tamanho: 10 GB, a
   salvos quando houver espaço de novo. As cópias que enviam aguardam com "O armazenamento do Procy está cheio, então esta
   cópia aguarda" e recomeçam sozinhas assim que houver espaço. As cópias de download continuam.
 * **O limite é flexível.** Os arquivos vão direto para o Google, então o Procy só fica sabendo depois quanto foi
-  gravado: em minutos, pelo que o `procy` e os dispositivos informam, e com certeza em até uma hora, quando ele conta a
-  pasta. Assim, uma organização pode passar um pouco do limite antes que a gravação pare.
+  gravado. O que as unidades nos computadores das pessoas, e as cópias e unidades na nuvem dos dispositivos, informam
+  ter gravado conta para o limite na hora, em minutos; a contagem horária da pasta corrige isso depois. Assim, uma
+  organização pode passar um pouco do limite antes que a gravação pare.
 * Só contam os arquivos que estão lá; arquivos excluídos que ainda podem ser restaurados não contam.
 
 Dispositivos com um cliente Procy anterior ao 0.45.0 não aguardam: as cópias de envio deles mostram erros até que haja
@@ -300,6 +303,12 @@ Desative a chave e clique em **Salvar**. Unidades e cópias perdem o acesso a el
 continuam lá. No armazenamento do Procy, **Desativar o armazenamento compartilhado?** pergunta antes: os arquivos dele
 são excluídos após 30 dias, a menos que você o ative de novo antes disso.
 
+As configurações mostram a data em que os arquivos no armazenamento do Procy são excluídos, também quando a pasta está
+vazia. Uma pasta nunca é excluída enquanto a organização usa o armazenamento do Procy: enquanto o armazenamento
+compartilhado está ativado nele e os operadores do Procy o mantêm ativado para a organização. Se a exclusão não puder
+ser programada no momento em que você move ou desativa o armazenamento compartilhado, sua alteração é salva mesmo
+assim, e a exclusão é programada em até uma hora.
+
 ## Quando a organização é excluída {#when-the-organization-is-deleted}
 
 Quando a organização é [excluída](/docs/hosted/organizations/#delete-your-organization), os arquivos dela no
@@ -324,7 +333,9 @@ que o armazenamento do Procy seja ativado de novo antes disso.
   depois que a sua organização é excluída ou desativa o armazenamento do Procy. Mover o armazenamento compartilhado para
   fora do armazenamento do Procy conta como desativá-lo. O Procy conta quanto cada organização armazena e baixa a partir
   dos próprios logs de acesso do bucket. Em um servidor auto-hospedado, o bucket fica onde os operadores dele o
-  colocarem.
+  colocarem. Quando o armazenamento do Procy falha, as pessoas, os dispositivos e os administradores recebem uma
+  mensagem geral, como "Procy storage can't make your token at the moment; try again shortly". Os detalhes, que podem
+  citar a conta dos operadores ou trazer a mensagem do Google, vão só para o log do servidor.
 * **Seu próprio bucket.** A chave dele é guardada criptografada no [cofre](/docs/automation/vault/) da organização e
   nunca vai para um dispositivo ou computador. O Procy nunca exclui os seus arquivos nele, nem quando o armazenamento
   compartilhado é desativado ou a organização é excluída.

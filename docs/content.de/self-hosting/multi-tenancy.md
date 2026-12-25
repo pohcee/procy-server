@@ -2,7 +2,7 @@
 title: "Organisationen"
 weight: 70
 slug: multi-tenancy
-source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -370,9 +370,14 @@ procy operator org set example-org desktop-recordings off
 ```
 
 Die Administratoren der Organisation erhalten eine E-Mail, wenn Sie eine Funktion ein- oder ausschalten. Den
-**Procy-Speicher** auszuschalten beendet seinen Zugriff sofort, und sein Ordner wird nach 30 Tagen gelöscht, sofern Sie
-ihn nicht vorher wieder einschalten. **Desktop-Aufzeichnungen** auszuschalten beendet nicht die Aufzeichnung der
-Desktops, die jetzt aufgezeichnet werden. Die Administratoren der Organisation können diese Aufzeichnung ausschalten,
+**Procy-Speicher** auszuschalten beendet seinen Zugriff sofort, und sein Ordner wird nach 30 Tagen gelöscht. Ihn vorher
+wieder einzuschalten behält den Ordner, wenn der gemeinsame Speicher der Organisation noch im Procy-Speicher eingeschaltet
+ist; ein Ordner wird nie gelöscht, solange die Organisation ihn verwendet. Eine Änderung nur der Begrenzung wirkt
+ebenfalls sofort: Die Organisation gilt als voll oder nicht mehr voll, und ihre Geräte werden benachrichtigt. Eine
+Begrenzung ist mindestens 1 Byte; in der API (`limit_bytes`) wird weniger mit 400 `invalid` abgelehnt. Wird eine
+Änderung gespeichert, aber ihr Anwenden schlägt fehl (500 `not_applied` in der API), bleibt sie gespeichert, und die
+stündlichen Jobs des Procy-Speichers wenden sie an. **Desktop-Aufzeichnungen** auszuschalten beendet nicht die
+Aufzeichnung der Desktops, die jetzt aufgezeichnet werden. Die Administratoren der Organisation können diese Aufzeichnung ausschalten,
 aber nicht anders ändern.
 
 **Anfragen.** Wo eine Funktion ausgeschaltet ist, sehen die Administratoren der Organisation **Wird von den Betreibern

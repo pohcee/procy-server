@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -238,12 +238,18 @@ Senza `procy_token_account`, i token delle persone sono creati dal token del ser
 dopo la loro creazione; il server lo dice all’avvio. Se il server non può creare i token dell’account, le persone non
 possono aprire l’archiviazione condivisa nello spazio Procy, e il server registra il motivo.
 
+Le organizzazioni non vedono mai il tuo account né il messaggio di Google. Un errore dello spazio Procy (creare token,
+elencare o ripristinare file eliminati) risponde loro 503 `shared_storage_unavailable` in termini generici, e anche un
+problema di un dispositivo con esso è segnalato in termini generici; la causa è solo nel log del server.
+
 * **Chi lo riceve.** Su un server con [operatori della piattaforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   un operatore attiva lo spazio Procy per ogni organizzazione e può impostarne il limite; le organizzazioni possono
   richiederlo. Su un server senza operatori, ogni organizzazione può sceglierlo.
-* **Il limite è flessibile.** Il server conta la cartella di ogni organizzazione ogni ora e aggiunge nel frattempo ciò
-  che `procy` e i dispositivi segnalano, così smette di dare accesso in scrittura entro pochi minuti da quando
-  un’organizzazione supera il limite, e con certezza entro un’ora. Gli amministratori ricevono un’email all’80% e al
+* **Il limite è flessibile.** Il server conta la cartella di ogni organizzazione ogni ora. Nel frattempo, ciò che
+  `procy` e le copie e le unità cloud dei dispositivi segnalano di aver scritto conta subito per il limite, così smette
+  di dare accesso in scrittura entro pochi minuti da quando un’organizzazione supera il limite, e con certezza entro
+  un’ora. Dove i dispositivi si connettono a un [processo dei dispositivi](/docs/self-hosting/postgres/#node-roles)
+  separato, ciò che caricano conta solo al conteggio orario. Gli amministratori ricevono un’email all’80% e al
   100%. Contano solo i file presenti: i file eliminati temporaneamente te li fattura Google, ma non contano per il
   limite.
 * **Utilizzo.** Il conteggio orario, e i download e le richieste letti dai log di utilizzo, sono le metriche
@@ -252,7 +258,13 @@ possono aprire l’archiviazione condivisa nello spazio Procy, e il server regis
   Senza `procy_usage_logs_bucket`, vengono contati solo i byte archiviati.
 * **Eliminazione.** La cartella di un’organizzazione viene eliminata 30 giorni dopo che l’organizzazione viene
   eliminata, disattiva lo spazio Procy o sposta altrove l’archiviazione condivisa, o dopo che un operatore le disattiva
-  lo spazio Procy; sceglierlo di nuovo prima di allora annulla l’eliminazione. Ogni passaggio è nel registro di audit.
+  lo spazio Procy; sceglierlo di nuovo prima di allora annulla l’eliminazione. Anche una cartella vuota viene
+  programmata, perché token rilasciati prima possono ancora scriverci. Una cartella non viene mai eliminata finché
+  l’organizzazione usa lo spazio Procy: il tuo interruttore è attivo per lei, e la sua archiviazione condivisa è attiva
+  nello spazio Procy. L’attività oraria si regola su questo: programma l’eliminazione di una cartella che ha file e che
+  nessuno usa, e annulla quella di una cartella in uso. Così una modifica di un’organizzazione che lascia lo spazio
+  Procy riesce anche quando l’eliminazione non si può programmare in quel momento; l’attività oraria recupera. Ogni
+  passaggio è nel registro di audit.
 * **Attività.** Il conteggio, la lettura dei log e l’eliminazione vengono eseguiti su un solo nodo di un cluster alla
   volta.
 * **Accesso in uscita.** Il server crea i token con `sts.googleapis.com` e `iamcredentials.googleapis.com`, accede a

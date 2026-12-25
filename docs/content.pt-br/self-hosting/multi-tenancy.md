@@ -2,7 +2,7 @@
 title: "Organizações (multi-tenant)"
 weight: 70
 slug: multi-tenancy
-source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -172,10 +172,14 @@ procy operator org set example-org desktop-recordings off
 ```
 
 Os administradores da organização recebem um e-mail quando vocês ativam ou desativam um recurso. Desativar o
-**armazenamento do Procy** encerra o acesso a ele na hora, e a pasta dele é excluída após 30 dias, a menos que vocês o
-ativem de novo antes disso. Desativar as **gravações de áreas de trabalho** não interrompe a gravação das áreas de
-trabalho que são gravadas agora. Os administradores da organização podem desativar essa gravação, mas não mudá-la de
-outra forma.
+**armazenamento do Procy** encerra o acesso a ele na hora, e a pasta dele é excluída após 30 dias. Ativá-lo de novo
+antes disso mantém a pasta se o armazenamento compartilhado da organização ainda estiver ativado no armazenamento do
+Procy; uma pasta nunca é excluída enquanto a organização o usa. Alterar só o limite também vale na hora: a organização
+passa a contar como cheia, ou deixa de contar, e os dispositivos dela são avisados. Um limite é de pelo menos 1 byte;
+na API (`limit_bytes`), um valor menor é recusado com 400 `invalid`. Se uma alteração é salva, mas aplicá-la falha
+(500 `not_applied` na API), ela continua salva, e as tarefas horárias do armazenamento do Procy a aplicam. Desativar
+as **gravações de áreas de trabalho** não interrompe a gravação das áreas de trabalho que são gravadas agora. Os
+administradores da organização podem desativar essa gravação, mas não mudá-la de outra forma.
 
 **Solicitações.** Onde um recurso está desativado, os administradores da organização veem **Ativado pelos operadores do
 Procy** e **Solicitar**, com uma mensagem opcional. Cada solicitação é enviada por e-mail aos operadores, em inglês, e

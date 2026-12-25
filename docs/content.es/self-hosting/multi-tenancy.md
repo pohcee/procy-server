@@ -2,7 +2,7 @@
 title: "Organizaciones (multiinquilino)"
 weight: 70
 slug: multi-tenancy
-source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -364,8 +364,13 @@ procy operator org set example-org desktop-recordings off
 ```
 
 Los administradores de la organización reciben un correo cuando activas o desactivas una función. Desactivar el
-**almacenamiento de Procy** detiene su acceso de inmediato, y su carpeta se elimina a los 30 días salvo que lo vuelvas a
-activar antes. Desactivar las **grabaciones de escritorio** no detiene la grabación de los escritorios que se graban
+**almacenamiento de Procy** detiene su acceso de inmediato, y su carpeta se elimina a los 30 días. Volver a activarlo
+antes conserva la carpeta si el almacenamiento compartido de la organización sigue activado en el almacenamiento de
+Procy; una carpeta nunca se elimina mientras la organización lo usa. Cambiar solo el límite también tiene efecto de
+inmediato: la organización pasa a estar llena, o deja de estarlo, y se avisa a sus dispositivos. Un límite es de al
+menos 1 byte; en la API (`limit_bytes`), un valor menor se rechaza con 400 `invalid`. Si un cambio se guarda pero
+aplicarlo falla (500 `not_applied` en la API), sigue guardado, y las tareas horarias del almacenamiento de Procy lo
+aplican. Desactivar las **grabaciones de escritorio** no detiene la grabación de los escritorios que se graban
 ahora. Los administradores de la organización pueden desactivar esa grabación, pero no cambiarla de otro modo.
 
 **Solicitudes.** Donde una función está desactivada, los administradores de la organización ven **Lo activan los

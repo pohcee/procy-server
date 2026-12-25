@@ -2,7 +2,7 @@
 title: "Den Server feinabstimmen"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -267,12 +267,19 @@ bis zu einer Stunde, nachdem sie erstellt wurden; der Server sagt das beim Start
 Kontos erstellen, können Personen den gemeinsamen Speicher im Procy-Speicher nicht öffnen, und der Server protokolliert
 den Grund.
 
+Organisationen sehen nie Ihr Konto oder die Meldung von Google. Ein Fehler des Procy-Speichers (Tokens erstellen,
+gelöschte Dateien auflisten oder wiederherstellen) beantwortet ihnen 503 `shared_storage_unavailable` in allgemeinen
+Worten, und ein Problem eines Geräts damit wird ebenfalls in allgemeinen Worten gemeldet; die Ursache steht nur im
+Protokoll des Servers.
+
 * **Wer ihn erhält.** Auf einem Server mit [Plattformbetreibern](/docs/self-hosting/multi-tenancy/#operator-enabled-features)
   schaltet ein Betreiber den Procy-Speicher für jede Organisation ein und kann ihre Begrenzung festlegen; Organisationen
   können ihn anfragen. Auf einem Server ohne Betreiber kann jede Organisation ihn wählen.
-* **Die Begrenzung ist weich.** Der Server zählt den Ordner jeder Organisation stündlich und addiert, was `procy` und die
-  Geräte dazwischen melden. So vergibt er innerhalb von Minuten, nachdem eine Organisation darüber liegt, keinen
-  Schreibzugriff mehr, und sicher innerhalb einer Stunde. Administratoren erhalten bei 80 % und 100 % eine E-Mail. Nur
+* **Die Begrenzung ist weich.** Der Server zählt den Ordner jeder Organisation stündlich. Dazwischen zählt, was `procy`
+  und die Kopien und Cloud-Laufwerke der Geräte als geschrieben melden, sofort zur Begrenzung. So vergibt er innerhalb
+  von Minuten, nachdem eine Organisation darüber liegt, keinen Schreibzugriff mehr, und sicher innerhalb einer Stunde.
+  Wo sich Geräte mit einem eigenen [Geräteprozess](/docs/self-hosting/postgres/#node-roles) verbinden, zählt, was sie
+  hochladen, erst bei der stündlichen Zählung. Administratoren erhalten bei 80 % und 100 % eine E-Mail. Nur
   vorhandene Dateien zählen: Vorläufig gelöschte Dateien stellt Google Ihnen in Rechnung, sie zählen aber nicht zur
   Begrenzung.
 * **Nutzung.** Die stündliche Zählung und die aus den Nutzungsprotokollen gelesenen Downloads und Anfragen sind die
@@ -281,7 +288,13 @@ den Grund.
   `procy_usage_logs_bucket` werden nur die gespeicherten Bytes gezählt.
 * **Löschung.** Der Ordner einer Organisation wird 30 Tage gelöscht, nachdem die Organisation gelöscht wird, den
   Procy-Speicher ausschaltet, den gemeinsamen Speicher von dort wegverlegt oder ein Betreiber den Procy-Speicher für sie
-  ausschaltet; ihn vorher wieder zu wählen, bricht das ab. Jeder Schritt steht im Audit-Protokoll.
+  ausschaltet; ihn vorher wieder zu wählen, bricht das ab. Auch ein leerer Ordner wird geplant, da früher ausgegebene
+  Tokens noch hineinschreiben können. Ein Ordner wird nie gelöscht, solange die Organisation den Procy-Speicher
+  verwendet: Ihr Schalter ist für sie eingeschaltet, und ihr gemeinsamer Speicher ist im Procy-Speicher eingeschaltet.
+  Der stündliche Job folgt dem: Er plant die Löschung eines Ordners, der Dateien hat und den niemand verwendet, und
+  bricht die eines verwendeten Ordners ab. Eine Änderung einer Organisation, die den Procy-Speicher verlässt, gelingt
+  daher auch, wenn die Löschung in dem Moment nicht geplant werden kann; der stündliche Job holt es nach. Jeder Schritt
+  steht im Audit-Protokoll.
 * **Jobs.** Zählen, Lesen der Protokolle und Löschen laufen in einem Cluster jeweils auf einem Knoten.
 * **Ausgehender Zugriff.** Der Server erstellt Tokens mit `sts.googleapis.com` und `iamcredentials.googleapis.com`,
   meldet sich bei `oauth2.googleapis.com` an (oder beim Metadatenserver auf Google Cloud, wo die VM den Zugriffsbereich

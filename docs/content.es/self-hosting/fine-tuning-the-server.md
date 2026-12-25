@@ -2,7 +2,7 @@
 title: "Ajuste fino del servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -275,13 +275,20 @@ hasta una hora después de crearse; el servidor lo indica al arrancar. Si el ser
 cuenta, las personas no pueden abrir el almacenamiento compartido en el almacenamiento de Procy, y el servidor registra
 el motivo.
 
+Las organizaciones nunca ven tu cuenta ni el mensaje de Google. Un fallo del almacenamiento de Procy (crear tokens,
+listar o restaurar archivos eliminados) les responde 503 `shared_storage_unavailable` en términos generales, y un
+problema de un dispositivo con él también se indica en términos generales; la causa solo está en el registro del
+servidor.
+
 * **Quién lo recibe.** En un servidor con [operadores de la
   plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features), un operador activa el almacenamiento de
   Procy para cada organización, y puede fijar su límite; las organizaciones pueden solicitarlo. En un servidor sin
   operadores, cualquier organización puede elegirlo.
-* **El límite es flexible.** El servidor cuenta la carpeta de cada organización cada hora, y suma lo que informan
-  `procy` y los dispositivos entre medias, así que deja de dar acceso de escritura unos minutos después de que una
-  organización lo supere, y con seguridad en una hora. Los administradores reciben un correo al 80 % y al 100 %. Solo
+* **El límite es flexible.** El servidor cuenta la carpeta de cada organización cada hora. Entre medias, lo que `procy`
+  y las copias y unidades en la nube de los dispositivos informan haber escrito cuenta para el límite de inmediato, así
+  que deja de dar acceso de escritura unos minutos después de que una organización lo supere, y con seguridad en una
+  hora. Donde los dispositivos se conectan a un [proceso de dispositivos](/docs/self-hosting/postgres/#node-roles)
+  aparte, lo que suben solo cuenta en el recuento horario. Los administradores reciben un correo al 80 % y al 100 %. Solo
   cuentan los archivos activos: Google te factura los archivos con eliminación temporal, pero no cuentan para el límite.
 * **Uso.** El recuento horario, y las descargas y solicitudes leídas de los registros de uso, son las métricas
   `shared_storage_bytes`, `shared_storage_download_bytes` y `shared_storage_requests` de la [medición del
@@ -289,7 +296,13 @@ el motivo.
   `procy_usage_logs_bucket`, solo se cuentan los bytes guardados.
 * **Eliminación.** La carpeta de una organización se elimina 30 días después de que la organización se elimine,
   desactive el almacenamiento de Procy o traslade el almacenamiento compartido fuera de él, o de que un operador le
-  desactive el almacenamiento de Procy; volver a elegirlo antes lo cancela. Cada paso queda en el registro de auditoría.
+  desactive el almacenamiento de Procy; volver a elegirlo antes lo cancela. También se programa una carpeta vacía,
+  porque los tokens entregados antes aún pueden escribir en ella. Una carpeta nunca se elimina mientras la organización
+  usa el almacenamiento de Procy: tu interruptor está activado para ella, y su almacenamiento compartido está activado
+  en el almacenamiento de Procy. La tarea horaria lo sigue: programa la eliminación de una carpeta que tiene archivos y
+  que nadie usa, y cancela la de una carpeta en uso. Por eso, un cambio de una organización que deja el almacenamiento
+  de Procy funciona aunque la eliminación no se pueda programar en ese momento; la tarea horaria lo recupera. Cada paso
+  queda en el registro de auditoría.
 * **Tareas.** El recuento, la lectura de los registros y la eliminación se ejecutan en un solo nodo del clúster a la vez.
 * **Acceso saliente.** El servidor crea tokens con `sts.googleapis.com` y `iamcredentials.googleapis.com`, inicia sesión
   en `oauth2.googleapis.com` (o en el servidor de metadatos en Google Cloud, donde la VM necesita el ámbito de acceso

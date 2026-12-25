@@ -2,7 +2,7 @@
 title: "Organizzazioni (multi-tenancy)"
 weight: 70
 slug: multi-tenancy
-source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -172,8 +172,13 @@ procy operator org set example-org desktop-recordings off
 ```
 
 Gli amministratori dell’organizzazione ricevono un’email quando attivi o disattivi una funzionalità. Disattivare lo
-**spazio Procy** ne blocca subito l’accesso, e la sua cartella viene eliminata dopo 30 giorni, a meno che tu non lo
-riattivi prima di allora. Disattivare le **registrazioni dei desktop** non ferma la registrazione dei desktop che sono
+**spazio Procy** ne blocca subito l’accesso, e la sua cartella viene eliminata dopo 30 giorni. Riattivarlo prima di
+allora conserva la cartella se l’archiviazione condivisa dell’organizzazione è ancora attiva nello spazio Procy; una
+cartella non viene mai eliminata finché l’organizzazione lo usa. Anche una modifica del solo limite ha effetto subito:
+l’organizzazione risulta piena, o non più piena, e i suoi dispositivi vengono avvisati. Un limite è di almeno 1 byte;
+nell’API (`limit_bytes`), un valore inferiore viene rifiutato con 400 `invalid`. Se una modifica viene salvata ma
+applicarla non riesce (500 `not_applied` nell’API), resta salvata, e le attività orarie dello spazio Procy la
+applicano. Disattivare le **registrazioni dei desktop** non ferma la registrazione dei desktop che sono
 registrati ora. Gli amministratori dell’organizzazione possono disattivare questa registrazione, ma non cambiarla in
 altro modo.
 

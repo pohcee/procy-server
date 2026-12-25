@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -237,12 +237,18 @@ Sem `procy_token_account`, os tokens das pessoas são criados a partir do própr
 hora depois de criados; o servidor avisa isso ao iniciar. Se o servidor não puder criar tokens da conta, as pessoas não
 conseguem abrir o armazenamento compartilhado no armazenamento do Procy, e o servidor registra o motivo.
 
+As organizações nunca veem a sua conta nem a mensagem do Google. Uma falha do armazenamento do Procy (criar tokens,
+listar ou restaurar arquivos excluídos) responde a elas 503 `shared_storage_unavailable` em termos gerais, e um
+problema de um dispositivo com ele também é informado em termos gerais; a causa fica só no log do servidor.
+
 * **Quem o recebe.** Em um servidor com [operadores da plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   um operador ativa o armazenamento do Procy para cada organização e pode definir o limite dela; as organizações podem
   solicitá-lo. Em um servidor sem operadores, todas as organizações podem escolhê-lo.
-* **O limite é flexível.** O servidor conta a pasta de cada organização a cada hora e soma o que o `procy` e os
-  dispositivos informam nesse meio-tempo, então ele para de fornecer acesso de gravação em minutos depois que uma
-  organização passa do limite, e com certeza em até uma hora. Os administradores recebem um e-mail em 80% e em 100%. Só
+* **O limite é flexível.** O servidor conta a pasta de cada organização a cada hora. Nesse meio-tempo, o que o
+  `procy` e as cópias e unidades na nuvem dos dispositivos informam ter gravado conta para o limite na hora, então ele
+  para de fornecer acesso de gravação em minutos depois que uma organização passa do limite, e com certeza em até uma
+  hora. Onde os dispositivos se conectam a um [processo de dispositivos](/docs/self-hosting/postgres/#node-roles)
+  separado, o que eles enviam só conta na contagem horária. Os administradores recebem um e-mail em 80% e em 100%. Só
   os arquivos ativos contam: os arquivos em exclusão reversível são cobrados de você pelo Google, mas não contam para o
   limite.
 * **Uso.** A contagem horária, e os downloads e requisições lidos dos logs de uso, são as métricas
@@ -251,7 +257,13 @@ conseguem abrir o armazenamento compartilhado no armazenamento do Procy, e o ser
   `procy_usage_logs_bucket`, só os bytes armazenados são contados.
 * **Exclusão.** A pasta de uma organização é excluída 30 dias depois que a organização é excluída, desativa o
   armazenamento do Procy, move o armazenamento compartilhado para fora dele, ou um operador desativa o armazenamento do
-  Procy para ela; escolhê-lo de novo antes disso cancela a exclusão. Cada passo fica no log de auditoria.
+  Procy para ela; escolhê-lo de novo antes disso cancela a exclusão. Uma pasta vazia também é programada, já que
+  tokens entregues antes ainda podem gravar nela. Uma pasta nunca é excluída enquanto a organização usa o
+  armazenamento do Procy: a sua chave está ativada para ela, e o armazenamento compartilhado dela está ativado no
+  armazenamento do Procy. A tarefa horária segue isso: programa a exclusão de uma pasta que tem arquivos e que ninguém
+  usa, e cancela a de uma pasta em uso. Assim, uma alteração de uma organização que sai do armazenamento do Procy dá
+  certo mesmo quando a exclusão não pode ser programada naquele momento; a tarefa horária compensa depois. Cada passo
+  fica no log de auditoria.
 * **Tarefas.** A contagem, a leitura dos logs e a exclusão rodam em um nó do cluster de cada vez.
 * **Acesso de saída.** O servidor cria tokens com `sts.googleapis.com` e `iamcredentials.googleapis.com`, entra em
   `oauth2.googleapis.com` (ou no servidor de metadados no Google Cloud, onde a VM precisa do escopo de acesso

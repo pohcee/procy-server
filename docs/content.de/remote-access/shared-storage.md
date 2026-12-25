@@ -2,7 +2,7 @@
 title: "Gemeinsamer Speicher"
 weight: 8
 slug: shared-storage
-source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
+source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
 ---
 {{< toc >}}
 
@@ -220,8 +220,9 @@ Die Website zeigt, wer den gemeinsamen Speicher geöffnet hat:
   Laufwerke auf den Computern von Personen stehen nur in der Liste.
 
 Administratoren können ein Laufwerk **Trennen**. Das Laufwerk wird innerhalb von 15 Minuten geschlossen; noch nicht
-gespeicherte Dateien bleiben auf diesem Computer. Ein Laufwerk, von dem 30 Minuten lang nichts kam, wird nicht mehr
-aufgeführt.
+gespeicherte Dateien bleiben auf diesem Computer. Ein Laufwerk, von dem 30 Minuten lang nichts kam (sein Computer schläft
+vielleicht oder ist aus), wird als **Seit einer Weile nicht gemeldet** angezeigt. Es bleibt bis zu 7 Tage aufgeführt,
+da sein Computer damit zurückkommen kann, sodass Administratoren es in der Zwischenzeit noch trennen können.
 
 ## Kopien und Cloud-Laufwerke auf Geräten {#copies-and-cloud-drives-on-devices}
 
@@ -256,8 +257,9 @@ Im Procy-Speicher hat jede Organisation eine Größenbegrenzung: 10 GB, sofern d
   „Der Procy-Speicher ist voll, daher wartet diese Kopie.“ und starten von selbst wieder, sobald Platz ist.
   Herunterladende Kopien laufen weiter.
 * **Die Begrenzung ist weich.** Dateien gehen direkt zu Google, daher erfährt Procy erst danach, wie viel geschrieben
-  wurde: innerhalb von Minuten aus dem, was `procy` und die Geräte melden, und sicher innerhalb einer Stunde, wenn es den
-  Ordner zählt. Eine Organisation kann ihre Begrenzung daher etwas überschreiten, bevor das Schreiben anhält.
+  wurde. Was Laufwerke auf den Computern von Personen und die Kopien und Cloud-Laufwerke der Geräte als geschrieben
+  melden, zählt sofort zur Begrenzung, innerhalb von Minuten; die stündliche Zählung des Ordners korrigiert es dann.
+  Eine Organisation kann ihre Begrenzung daher etwas überschreiten, bevor das Schreiben anhält.
 * Nur die vorhandenen Dateien zählen; gelöschte Dateien, die noch wiederhergestellt werden können, nicht.
 
 Geräte mit einem Procy-Client älter als 0.45.0 warten nicht: Ihre hochladenden Kopien zeigen Fehler, bis wieder Platz
@@ -305,6 +307,12 @@ Schalten Sie den Schalter aus und klicken Sie auf **Speichern**. Laufwerke und K
 Ihrem eigenen Bucket bleiben. Im Procy-Speicher fragt zuerst **Gemeinsamen Speicher ausschalten?**: Seine Dateien werden
 nach 30 Tagen gelöscht, sofern Sie ihn nicht vorher wieder einschalten.
 
+Die Einstellungen zeigen das Datum, an dem die Dateien im Procy-Speicher gelöscht werden, auch wenn der Ordner leer ist.
+Ein Ordner wird nie gelöscht, solange die Organisation den Procy-Speicher verwendet: solange der gemeinsame Speicher darin
+eingeschaltet ist und die Betreiber von Procy ihn für die Organisation eingeschaltet haben. Kann die Löschung in dem
+Moment, in dem Sie den gemeinsamen Speicher verlegen oder ausschalten, nicht geplant werden, wird Ihre Änderung trotzdem
+gespeichert, und die Löschung wird innerhalb einer Stunde geplant.
+
 ## Wenn die Organisation gelöscht wird {#when-the-organization-is-deleted}
 
 Wenn die Organisation [gelöscht](/docs/hosted/organizations/#delete-your-organization) wird, werden ihre Dateien im
@@ -329,7 +337,9 @@ Procy-Speicher nicht vorher wieder eingeschaltet wird.
   gelöscht, nachdem Ihre Organisation gelöscht wurde oder den Procy-Speicher ausschaltet. Den gemeinsamen Speicher aus
   dem Procy-Speicher wegzuverlegen zählt als Ausschalten. Procy zählt aus den eigenen Zugriffsprotokollen des Buckets,
   wie viel jede Organisation speichert und herunterlädt. Auf einem selbst gehosteten Server liegt der Bucket dort, wo
-  dessen Betreiber ihn ablegen.
+  dessen Betreiber ihn ablegen. Wenn der Procy-Speicher einen Fehler hat, erhalten Personen, Geräte und Administratoren
+  eine allgemeine Meldung, etwa „Procy storage can't make your token at the moment; try again shortly“. Die Einzelheiten,
+  die das Konto der Betreiber nennen oder die Meldung von Google enthalten können, gehen nur ins Protokoll des Servers.
 * **Ihr eigener Bucket.** Sein Schlüssel wird verschlüsselt im [Tresor](/docs/automation/vault/) der Organisation
   aufbewahrt und gelangt nie auf ein Gerät oder einen Computer. Procy löscht nie Ihre Dateien darin, auch nicht, wenn der
   gemeinsame Speicher ausgeschaltet oder die Organisation gelöscht wird.

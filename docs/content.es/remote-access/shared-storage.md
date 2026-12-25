@@ -2,7 +2,7 @@
 title: "Almacenamiento compartido"
 weight: 8
 slug: shared-storage
-source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
+source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
 ---
 {{< toc >}}
 
@@ -213,8 +213,9 @@ El sitio web muestra quién tiene abierto el almacenamiento compartido:
   unidades en los ordenadores de las personas solo están en la lista.
 
 Los administradores pueden **Desconectar** una unidad. La unidad se cierra en 15 minutos como máximo; los archivos que
-aún no se guardaron se quedan en ese ordenador. Una unidad de la que no se sabe nada durante 30 minutos deja de aparecer
-en la lista.
+aún no se guardaron se quedan en ese ordenador. Una unidad de la que no se sabe nada durante 30 minutos (puede que su
+ordenador esté en reposo o apagado) aparece como **Sin noticias desde hace un rato**. Sigue en la lista hasta 7 días,
+porque su ordenador puede volver con ella, así que los administradores pueden desconectarla mientras tanto.
 
 ## Copias y unidades en la nube en dispositivos {#copies-and-cloud-drives-on-devices}
 
@@ -250,9 +251,10 @@ En el almacenamiento de Procy, cada organización tiene un límite de tamaño: 1
   lleno. Los guardados que ya esperaban se quedan en el ordenador, `procy mounts` los muestra con "Shared storage is
   full", y se guardan cuando vuelve a haber espacio. Las copias que suben esperan con "El almacenamiento de Procy está
   lleno, así que esta copia espera" y vuelven a empezar solas en cuanto hay espacio. Las copias de descarga siguen.
-* **El límite es flexible.** Los archivos van directamente a Google, así que Procy solo sabe después cuánto se escribió:
-  en minutos por lo que informan `procy` y los dispositivos, y con certeza en una hora, cuando cuenta la carpeta. Por
-  eso una organización puede superar algo su límite antes de que se detenga la escritura.
+* **El límite es flexible.** Los archivos van directamente a Google, así que Procy solo sabe después cuánto se escribió.
+  Lo que las unidades en los ordenadores de las personas, y las copias y unidades en la nube de los dispositivos,
+  informan haber escrito cuenta para el límite de inmediato, en minutos; el recuento horario de la carpeta lo corrige
+  después. Por eso una organización puede superar algo su límite antes de que se detenga la escritura.
 * Solo cuentan los archivos que están; los archivos eliminados que aún se pueden restaurar no cuentan.
 
 Los dispositivos con un cliente de Procy anterior a 0.45.0 no esperan: sus copias que suben muestran errores hasta que haya espacio.
@@ -294,6 +296,12 @@ Desactiva el interruptor y haz clic en **Guardar**. Las unidades y copias pierde
 bucket se quedan. En el almacenamiento de Procy, **¿Desactivar el almacenamiento compartido?** pregunta primero: sus
 archivos se eliminan a los 30 días, salvo que lo vuelvas a activar antes.
 
+Los ajustes muestran la fecha en que se eliminan los archivos del almacenamiento de Procy, también cuando la carpeta está
+vacía. Una carpeta nunca se elimina mientras la organización usa el almacenamiento de Procy: mientras el almacenamiento
+compartido está activado en él y los operadores de Procy lo tienen activado para la organización. Si la eliminación no
+se puede programar en el momento en que trasladas o desactivas el almacenamiento compartido, tu cambio se guarda igual,
+y la eliminación se programa en menos de una hora.
+
 ## Cuando se elimina la organización {#when-the-organization-is-deleted}
 
 Cuando la organización se [elimina](/docs/hosted/organizations/#delete-your-organization), sus archivos del
@@ -318,7 +326,10 @@ días, salvo que el almacenamiento de Procy se vuelva a activar antes.
   nada más, se pueden restaurar durante 7 días tras eliminarlos, y se eliminan 30 días después de que tu organización se
   elimine o desactive el almacenamiento de Procy. Mover el almacenamiento compartido fuera del almacenamiento de Procy
   cuenta como desactivarlo. Procy cuenta cuánto guarda y descarga cada organización a partir de los propios registros de
-  acceso del bucket. En un servidor autoalojado, el bucket está donde lo pongan sus operadores.
+  acceso del bucket. En un servidor autoalojado, el bucket está donde lo pongan sus operadores. Cuando el
+  almacenamiento de Procy falla, las personas, los dispositivos y los administradores reciben un mensaje general, como
+  "Procy storage can't make your token at the moment; try again shortly". Los detalles, que pueden nombrar la cuenta de
+  los operadores o llevar el mensaje de Google, van solo al registro del servidor.
 * **Tu propio bucket.** Su clave se guarda cifrada en el [almacén seguro](/docs/automation/vault/) de la organización y
   nunca va a un dispositivo ni a un ordenador. Procy nunca elimina tus archivos en él, tampoco cuando se desactiva el
   almacenamiento compartido o se elimina la organización.

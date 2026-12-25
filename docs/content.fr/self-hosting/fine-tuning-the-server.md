@@ -2,7 +2,7 @@
 title: "Réglage fin du serveur"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -279,13 +279,20 @@ jusqu’à une heure après leur création ; le serveur le signale au démarrag
 du compte, les personnes ne peuvent pas ouvrir le stockage partagé dans le stockage Procy, et le serveur en journalise
 la raison.
 
+Les organisations ne voient jamais votre compte ni le message de Google. Un échec du stockage Procy (création de
+jetons, liste ou restauration des fichiers supprimés) leur répond 503 `shared_storage_unavailable` en termes généraux,
+et un problème d’un appareil avec lui est aussi signalé en termes généraux ; la cause figure uniquement dans le journal
+du serveur.
+
 * **Qui en dispose.** Sur un serveur avec des
   [opérateurs de la plateforme](/docs/self-hosting/multi-tenancy/#operator-enabled-features), un opérateur active le
   stockage Procy pour chaque organisation, et peut fixer sa limite ; les organisations peuvent le demander. Sur un
   serveur sans opérateurs, chaque organisation peut le choisir.
-* **La limite est souple.** Le serveur compte le dossier de chaque organisation toutes les heures, et ajoute entre-temps
-  ce que signalent `procy` et les appareils ; il cesse donc de donner un accès en écriture quelques minutes après qu’une
-  organisation a dépassé sa limite, et avec certitude en une heure. Les administrateurs reçoivent un e-mail à 80 % et à
+* **La limite est souple.** Le serveur compte le dossier de chaque organisation toutes les heures. Entre-temps, ce que
+  `procy` et les copies et lecteurs cloud des appareils signalent avoir écrit compte aussitôt dans la limite ; il cesse
+  donc de donner un accès en écriture quelques minutes après qu’une organisation a dépassé sa limite, et avec certitude
+  en une heure. Là où les appareils se connectent à un [processus d’appareils](/docs/self-hosting/postgres/#node-roles)
+  séparé, ce qu’ils téléversent ne compte qu’au comptage horaire. Les administrateurs reçoivent un e-mail à 80 % et à
   100 %. Seuls les fichiers présents comptent : les fichiers supprimés de façon réversible vous sont facturés par Google,
   mais ne comptent pas dans la limite.
 * **Utilisation.** Le comptage horaire, ainsi que les téléchargements et requêtes lus dans les journaux d’utilisation,
@@ -294,7 +301,13 @@ la raison.
   coûts. Sans `procy_usage_logs_bucket`, seuls les octets stockés sont comptés.
 * **Suppression.** Le dossier d’une organisation est supprimé 30 jours après que l’organisation a été supprimée, a
   désactivé le stockage Procy, a déplacé le stockage partagé hors de celui-ci, ou qu’un opérateur a désactivé le
-  stockage Procy pour elle ; le choisir de nouveau d’ici là l’annule. Chaque étape figure dans le journal d’audit.
+  stockage Procy pour elle ; le choisir de nouveau d’ici là l’annule. Un dossier vide est programmé aussi, car des
+  jetons donnés auparavant peuvent encore y écrire. Un dossier n’est jamais supprimé tant que l’organisation utilise le
+  stockage Procy : votre interrupteur est activé pour elle, et son stockage partagé est activé dans le stockage Procy.
+  La tâche horaire s’y conforme : elle programme la suppression d’un dossier qui contient des fichiers et que personne
+  n’utilise, et annule celle d’un dossier utilisé. Une modification d’une organisation qui quitte le stockage Procy
+  réussit donc même si la suppression ne peut pas être programmée à ce moment-là ; la tâche horaire rattrape. Chaque
+  étape figure dans le journal d’audit.
 * **Tâches.** Le comptage, la lecture des journaux et la suppression s’exécutent sur un seul nœud d’un cluster à la
   fois.
 * **Accès sortant.** Le serveur crée des jetons avec `sts.googleapis.com` et `iamcredentials.googleapis.com`, se

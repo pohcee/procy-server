@@ -2,7 +2,7 @@
 title: "Stockage partagé"
 weight: 8
 slug: shared-storage
-source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
+source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
 ---
 {{< toc >}}
 
@@ -227,8 +227,10 @@ Le site web indique qui a ouvert le stockage partagé :
   sur les ordinateurs des personnes ne figurent que dans la liste.
 
 Les administrateurs peuvent **Déconnecter** un lecteur. Le lecteur se ferme en 15 minutes au plus ; les fichiers qui
-n’étaient pas encore enregistrés restent sur cet ordinateur. Un lecteur sans nouvelles depuis 30 minutes n’est plus
-listé.
+n’étaient pas encore enregistrés restent sur cet ordinateur. Un lecteur sans nouvelles depuis 30 minutes (son
+ordinateur est peut-être en veille ou éteint) apparaît comme **Sans nouvelles depuis un moment**. Il reste listé
+jusqu’à 7 jours, puisque son ordinateur peut revenir avec lui ; les administrateurs peuvent donc encore le déconnecter
+entre-temps.
 
 ## Copies et lecteurs cloud sur les appareils {#copies-and-cloud-drives-on-devices}
 
@@ -264,9 +266,9 @@ Dans le stockage Procy, chaque organisation a une limite de taille : 10 Go, sau
   nouveau de la place. Les copies qui envoient attendent avec « Le stockage Procy est plein : cette copie attend », et
   reprennent d’elles-mêmes dès qu’il y a de la place. Les copies qui téléchargent continuent.
 * **La limite est souple.** Les fichiers vont directement chez Google : Procy n’apprend donc qu’après coup combien a
-  été écrit, en quelques minutes d’après ce que signalent `procy` et les appareils, et avec certitude en une heure,
-  quand il compte le dossier. Une organisation peut donc dépasser quelque peu sa limite avant que l’écriture ne
-  s’arrête.
+  été écrit. Ce que les lecteurs sur les ordinateurs des personnes, et les copies et lecteurs cloud des appareils,
+  signalent avoir écrit compte aussitôt dans la limite, en quelques minutes ; le comptage horaire du dossier le corrige
+  ensuite. Une organisation peut donc dépasser quelque peu sa limite avant que l’écriture ne s’arrête.
 * Seuls les fichiers présents comptent ; les fichiers supprimés qui peuvent encore être restaurés ne comptent pas.
 
 Les appareils dont le client Procy est antérieur à la 0.45.0 n’attendent pas : leurs copies qui envoient affichent des
@@ -313,6 +315,12 @@ Désactivez l’interrupteur et cliquez sur **Enregistrer**. Les lecteurs et les
 de votre propre bucket restent. Dans le stockage Procy, **Désactiver le stockage partagé ?** demande d’abord : ses
 fichiers sont supprimés au bout de 30 jours, sauf si vous le réactivez d’ici là.
 
+Les paramètres indiquent la date à laquelle les fichiers du stockage Procy sont supprimés, même quand le dossier est
+vide. Un dossier n’est jamais supprimé tant que l’organisation utilise le stockage Procy : tant que le stockage partagé
+y est activé et que les opérateurs de Procy l’ont activé pour l’organisation. Si la suppression ne peut pas être
+programmée au moment où vous déplacez ou désactivez le stockage partagé, votre modification est tout de même
+enregistrée, et la suppression est programmée dans l’heure.
+
 ## Quand l’organisation est supprimée {#when-the-organization-is-deleted}
 
 Quand l’organisation est [supprimée](/docs/hosted/organizations/#delete-your-organization), ses fichiers dans le
@@ -337,7 +345,10 @@ e-mail, les personnes et les appareils ne peuvent plus atteindre les fichiers, e
   autre chose, peuvent être restaurés pendant 7 jours après leur suppression, et sont supprimés 30 jours après que votre
   organisation a été supprimée ou a désactivé le stockage Procy. Déplacer le stockage partagé hors du stockage Procy
   compte comme le désactiver. Procy compte ce que chaque organisation stocke et télécharge d’après les journaux d’accès
-  du bucket lui-même. Sur un serveur auto-hébergé, le bucket se trouve là où ses opérateurs l’ont placé.
+  du bucket lui-même. Sur un serveur auto-hébergé, le bucket se trouve là où ses opérateurs l’ont placé. Quand le
+  stockage Procy échoue, les personnes, les appareils et les administrateurs reçoivent un message général, comme
+  « Procy storage can't make your token at the moment; try again shortly ». Les détails, qui peuvent nommer le compte
+  des opérateurs ou contenir le message de Google, vont uniquement dans le journal du serveur.
 * **Votre propre bucket.** Sa clé est conservée chiffrée dans le [coffre-fort](/docs/automation/vault/) de
   l’organisation et ne va jamais sur un appareil ni sur un ordinateur. Procy ne supprime jamais vos fichiers qui s’y
   trouvent, pas même quand le stockage partagé est désactivé ou que l’organisation est supprimée.
