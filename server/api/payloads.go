@@ -29,6 +29,8 @@ type ErrorPayloadItem struct {
 	Code   string `json:"code"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
+	// Meta holds what a client reads of an error besides its code (such as the feature of "feature_off").
+	Meta map[string]any `json:"meta,omitempty"`
 }
 
 func NewErrAPIPayloadFromMessage(code, title, detail string) ErrorPayload {

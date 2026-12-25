@@ -35,6 +35,9 @@ type Deleted struct {
 type GCS struct {
 	Endpoint string
 	HTTP     *http.Client
+	// UserAgent is sent on the server's own bucket requests (listing and restoring deleted files), so that the
+	// usage logs of Procy storage leave them out (procystorage.UserAgent); "": the default.
+	UserAgent string
 }
 
 var _ Google = GCS{}

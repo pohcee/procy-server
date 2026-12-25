@@ -72,6 +72,51 @@ var releases = map[string]map[string]uint{
 		"tunnel_activity": 5,
 		"recordings":      2,
 	},
+	// 0.38 added access request kinds (clients 16) and desktop recordings (recordings 3)
+	"0.38": {
+		"clients":         16,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      3,
+	},
+	// 0.39 added clients 17; 0.40 to 0.43 changed no database
+	"0.43": {
+		"clients":         17,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      3,
+	},
+	// 0.44 added cloud storage locations (clients 18)
+	"0.44": {
+		"clients":         18,
+		"jobs":            4,
+		"client_groups":   3,
+		"monitoring":      5,
+		"notifications":   2,
+		"library":         6,
+		"api_token":       4,
+		"api_sessions":    7,
+		"vaults":          2,
+		"auditlog":        2,
+		"tunnel_activity": 5,
+		"recordings":      3,
+	},
 }
 
 // Releases returns the releases Release knows, in order.

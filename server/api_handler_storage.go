@@ -20,6 +20,7 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -84,10 +85,15 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	}
 	var svc *cloudstorage.Service
 	var shared *sharedstorage.Service
+	sharedGoogle := o.SharedGoogle
+	if sharedGoogle == nil {
+		// the server's own requests to the Procy bucket are left out of what the organization is billed for
+		sharedGoogle = sharedstorage.GCS{UserAgent: procystorage.UserAgent}
+	}
 	if repos.SharedStorage != nil {
 		var err error
 		shared, err = sharedstorage.NewService(sharedstorage.Options{Store: repos.SharedStorage, Locations: repos.CloudStorage,
-			Vault: al.vaultManager, Google: o.SharedGoogle, Procy: o.Procy, ProcyEnabled: o.ProcyEnabled,
+			Vault: al.vaultManager, Google: sharedGoogle, Procy: o.Procy, ProcyEnabled: o.ProcyEnabled,
 			Changed: func(ctx context.Context) {
 				if svc != nil {
 					svc.SharedChanged(ctx)

@@ -17,6 +17,7 @@ import (
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/doors"
 	"github.com/pohcee/procy-server/server/drivelist"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/library"
 	"github.com/pohcee/procy-server/server/monitoring"
@@ -24,6 +25,7 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/sharedstorage"
@@ -118,6 +120,9 @@ type Repositories struct {
 	// SharedStorage stores the organizations' shared storage settings, rules and people's sessions (clients.db or
 	// Postgres, [cloud_storage] enabled only).
 	SharedStorage sharedstorage.Store
+	// ProcyStorage keeps what the server measured of each organization's Procy storage and when its folder is
+	// deleted (clients.db or Postgres; [cloud_storage] procy_bucket set only).
+	ProcyStorage procystorage.Store
 	// Recordings keeps the recordings of terminal sessions and each organization's setting (recordings.db, or Postgres).
 	// A recordings.db that can't be opened is a recordings.UnavailableStore: the server runs without recordings.
 	Recordings recordings.Store
@@ -136,4 +141,7 @@ type Repositories struct {
 	AccessPolicies accessrequests.GatingSource
 	// Drives shares the list of open drives between processes. nil: each knows only its own, as with a single one.
 	Drives drivelist.Store
+	// Features keeps the operator-enabled features of the organizations and their requests for them (clients.db, or
+	// Postgres). nil: no features API, and every feature is on.
+	Features features.Store
 }

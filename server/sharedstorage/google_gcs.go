@@ -12,7 +12,7 @@ var errEnough = errors.New("enough")
 
 func (g GCS) client(source, bucket string) (*gcs.Client, error) {
 	return gcs.New(gcs.Options{Bucket: bucket, Endpoint: g.Endpoint, Tokens: gcs.StaticToken(source), HTTP: g.HTTP,
-		Attempts: 3, Backoff: 500 * time.Millisecond})
+		UserAgent: g.UserAgent, Attempts: 3, Backoff: 500 * time.Millisecond})
 }
 
 // Downscope implements Google (gcs.DownscopeRules).

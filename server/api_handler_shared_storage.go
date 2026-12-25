@@ -75,11 +75,12 @@ func (al *APIListener) writeSharedError(ctx context.Context, w http.ResponseWrit
 		}{api.NewErrAPIPayloadFromMessage("confirm_place_change", confirm.Error(),
 			"send the change again with confirm: true; nothing is moved"), confirm.PlaceChange})
 	case errors.As(err, &off):
+		// as errFeatureOff (code feature_off, the feature in detail and meta.feature), and at the top level
 		al.writeJSONResponse(w, http.StatusForbidden, struct {
 			api.ErrorPayload
 			Feature string `json:"feature"`
-		}{api.NewErrAPIPayloadFromMessage("feature_off", off.Error(), "an administrator can ask Procy's operators for it"),
-			off.Feature})
+		}{api.ErrorPayload{Errors: []api.ErrorPayloadItem{{Code: ErrCodeFeatureOff, Title: off.Error(), Detail: off.Feature,
+			Meta: map[string]any{"feature": off.Feature}}}}, off.Feature})
 	default:
 		al.writeStorageError(ctx, w, err)
 	}

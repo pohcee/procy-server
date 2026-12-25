@@ -130,6 +130,12 @@ type Totals struct {
 	// device and Google, not through this server, so neither transfer nor egress, and no cost.
 	StorageUpBytes   int64 `json:"storage_up_bytes"`
 	StorageDownBytes int64 `json:"storage_down_bytes"`
+	// SharedStorageByteMonths is what the organization kept in Procy storage, in byte-months; SharedStorageDownloadBytes
+	// and SharedStorageRequests the bytes downloaded from it and the requests to it (Procy storage only: an
+	// organization's own bucket is billed to it by Google).
+	SharedStorageByteMonths    int64 `json:"shared_storage_byte_months"`
+	SharedStorageDownloadBytes int64 `json:"shared_storage_download_bytes"`
+	SharedStorageRequests      int64 `json:"shared_storage_requests"`
 
 	deviceSeconds int64
 }
@@ -174,6 +180,12 @@ func (t *Totals) add(metric string, v int64) {
 		t.StorageUpBytes += v
 	case StorageDownBytes:
 		t.StorageDownBytes += v
+	case SharedStorageBytes: // already byte-months, as the recordings
+		t.SharedStorageByteMonths += v
+	case SharedStorageDownloadBytes:
+		t.SharedStorageDownloadBytes += v
+	case SharedStorageRequests:
+		t.SharedStorageRequests += v
 	}
 	if IsTransfer(Metric(metric)) {
 		t.TransferBytes += v
@@ -451,7 +463,7 @@ type Rates struct {
 	EgressPerGiB *float64 `json:"egress_per_gib"`
 	// DatabasePerGiBMonth prices what is stored in the database: terminal recordings.
 	DatabasePerGiBMonth *float64 `json:"database_per_gib_month"`
-	// ObjectPerGiBMonth prices what is stored outside the database: desktop recordings.
+	// ObjectPerGiBMonth prices what is stored outside the database: desktop recordings and Procy storage.
 	ObjectPerGiBMonth *float64 `json:"object_per_gib_month"`
 }
 
@@ -488,7 +500,7 @@ func EstimateCost(t Totals, r Rates) Cost {
 	c := Cost{
 		Egress:   part(float64(t.EgressBytes)/gib, r.EgressPerGiB),
 		Database: part(float64(t.RecordingTerminalByteMonths)/gib, r.DatabasePerGiBMonth),
-		Object:   part(float64(t.RecordingDesktopByteMonths)/gib, r.ObjectPerGiBMonth),
+		Object:   part(float64(t.RecordingDesktopByteMonths+t.SharedStorageByteMonths)/gib, r.ObjectPerGiBMonth),
 	}
 	if c.Egress != nil && c.Database != nil && c.Object != nil {
 		v := roundCents(*c.Egress + *c.Database + *c.Object)

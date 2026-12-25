@@ -509,6 +509,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}
 	s.setBillingProviderNotifier(opts.Billing)
 	s.setupCloudStorage()
+	s.setupProcyStorage(opts)
 
 	if s.config.CaddyEnabled() {
 		cfg := s.config
@@ -673,6 +674,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.runPublicPorts(ctx)
 	s.runDoors(ctx)
 	s.runCloudStorage(ctx)
+	s.runProcyStorage(ctx)
 
 	// TODO(m-terel): add graceful shutdown of background task
 	if s.clientListener != nil {

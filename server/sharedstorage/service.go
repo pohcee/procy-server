@@ -131,6 +131,12 @@ func NewService(o Options) (*Service, error) {
 	return &Service{o: o, sources: map[sourceKey]source{}}, nil
 }
 
+// SetProcy offers Procy storage p, which the operator turns on per organization with enabled (nil: always on).
+// Procy storage is made after the API (Server.setupProcyStorage): call it before the server serves requests.
+func (s *Service) SetProcy(p Procy, enabled func(ctx context.Context, tid tenant.ID) (bool, error)) {
+	s.o.Procy, s.o.ProcyEnabled = p, enabled
+}
+
 // ProcyOffered reports whether this server offers Procy storage.
 func (s *Service) ProcyOffered() bool { return s.o.Procy != nil }
 
