@@ -310,6 +310,9 @@ type Object struct {
 	MTime    time.Time
 	Updated  time.Time
 	Metadata map[string]string
+	// SoftDeleteTime and HardDeleteTime are set for soft-deleted objects (ListSoftDeleted): when the object was
+	// deleted or overwritten, and when it is gone for good.
+	SoftDeleteTime, HardDeleteTime time.Time
 }
 
 // objectFields is the fields= value for one object.
@@ -323,6 +326,8 @@ type objectJSON struct {
 	Metageneration string            `json:"metageneration"`
 	Updated        string            `json:"updated"`
 	Metadata       map[string]string `json:"metadata"`
+	SoftDeleteTime string            `json:"softDeleteTime"`
+	HardDeleteTime string            `json:"hardDeleteTime"`
 }
 
 func (j *objectJSON) object() (Object, error) {
@@ -350,6 +355,17 @@ func (j *objectJSON) object() (Object, error) {
 	if j.Updated != "" {
 		if o.Updated, err = time.Parse(time.RFC3339Nano, j.Updated); err != nil {
 			return o, fmt.Errorf("invalid updated %q", j.Updated)
+		}
+	}
+	for _, t := range []struct {
+		s    string
+		to   *time.Time
+		what string
+	}{{j.SoftDeleteTime, &o.SoftDeleteTime, "softDeleteTime"}, {j.HardDeleteTime, &o.HardDeleteTime, "hardDeleteTime"}} {
+		if t.s != "" {
+			if *t.to, err = time.Parse(time.RFC3339Nano, t.s); err != nil {
+				return o, fmt.Errorf("invalid %s %q", t.what, t.s)
+			}
 		}
 	}
 	o.MTime = o.Updated
@@ -591,9 +607,9 @@ func retryLoop(ctx context.Context, attempts int, backoff time.Duration,
 	return err
 }
 
-// call sends a request with retries and decodes a JSON answer into v (when not nil).
-func (c *Client) call(ctx context.Context, p policy, op, name string, rq request, limit int64, v any) error {
-	return c.retry(ctx, p, func(ctx context.Context, _ int) error {
+// call sends an idempotent request with retries and decodes a JSON answer into v (when not nil).
+func (c *Client) call(ctx context.Context, op, name string, rq request, v any) error {
+	return c.retry(ctx, idempotent, func(ctx context.Context, _ int) error {
 		resp, err := c.send(ctx, op, name, rq)
 		if err != nil {
 			return err
@@ -603,7 +619,7 @@ func (c *Client) call(ctx context.Context, p policy, op, name string, rq request
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxObjectJSON))
 			return nil
 		}
-		return decodeJSON(resp.Body, limit, v)
+		return decodeJSON(resp.Body, maxObjectJSON, v)
 	})
 }
 
