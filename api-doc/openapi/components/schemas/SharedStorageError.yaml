@@ -5,7 +5,9 @@ description: >-
   exists or has no key, the key's service account may not make short-lived tokens (it needs the role Service Account
   Token Creator on itself, and the IAM Service Account Credentials API on in its project), or this server no longer
   offers Procy storage. The title says which; an administrator fixes it in the settings, or Procy's operators do.
-  `shared_storage_unavailable` (503): a passing failure; try again shortly.
+  `shared_storage_unavailable` (503): a passing failure; try again shortly. In Procy storage, every failure of Google
+  or of the server's own account (tokens, deleted files, restoring) is this 503 in general words; the cause is logged
+  on the server only.
 properties:
   errors:
     type: array

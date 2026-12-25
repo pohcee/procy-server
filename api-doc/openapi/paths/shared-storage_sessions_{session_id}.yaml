@@ -4,8 +4,9 @@ put:
   summary: Report what a session moved
   description: |-
     procy's report of the totals since the session opened, never deltas: the same report twice counts once. Bytes
-    written by a read-only session aren't counted; one report adds at most 100 GiB to Procy storage's estimate (the
-    hourly count corrects it). The session's own user only.
+    written by a read-only session, or by a person whose rules give read access only, aren't counted; in Procy
+    storage, the rest counts toward the organization's limit at once, at most 100 GiB a report (the hourly count
+    corrects the estimate). The session's own user only.
   operationId: SharedStorageSessionPut
   parameters:
     - name: session_id

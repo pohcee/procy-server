@@ -208,7 +208,9 @@ The website shows who has shared storage open:
   copy into it or have it as a cloud drive; drives on people's computers are only in the list.
 
 Administrators can **Disconnect** a drive. The drive closes within 15 minutes; files that weren't saved yet stay on
-that computer. A drive not heard from for 30 minutes is no longer listed.
+that computer. A drive not heard from for 30 minutes (its computer may be asleep or off) is shown as **Not heard from
+for a while**. It stays listed for up to 7 days, since its computer may come back with it, so administrators can still
+disconnect it meanwhile.
 
 ## Copies and cloud drives on devices
 
@@ -240,9 +242,10 @@ storage → Shared storage** shows how much is used of it.
   already waiting stay on the computer, `procy mounts` shows them with "Shared storage is full", and they are saved
   when there is room again. Copies that upload wait with "Procy storage is full, so this copy waits", and start
   again by themselves once there is room. Download copies go on.
-* **The limit is soft.** Files go straight to Google, so Procy only learns afterwards how much was written: within
-  minutes from what `procy` and the devices report, and for certain within an hour, when it counts the folder. So an
-  organization can go somewhat over its limit before writing stops.
+* **The limit is soft.** Files go straight to Google, so Procy only learns afterwards how much was written. What
+  drives on people's computers and the copies and cloud drives of devices report having written counts toward the
+  limit at once, within minutes; the hourly count of the folder then corrects it. So an organization can go somewhat
+  over its limit before writing stops.
 * Only the files that are there count; deleted files that can still be restored don't.
 
 Devices with a Procy client older than 0.45.0 don't wait: their uploading copies show errors until there is room.
@@ -285,6 +288,11 @@ Turn off the switch and click **Save**. Drives and copies lose access to it. Fil
 storage, **Turn off shared storage?** asks first: its files are deleted after 30 days, unless you turn it on again
 before then.
 
+The settings show the date the files in Procy storage are deleted on, also when the folder is empty. A folder is never
+deleted while the organization uses Procy storage: while shared storage is on in it and Procy's operators have it on
+for the organization. If the deletion can't be scheduled at the moment you move or turn off shared storage, your change
+is saved all the same, and the deletion is scheduled within an hour.
+
 ## When the organization is deleted
 
 When the organization is [deleted](/docs/hosted/organizations/#delete-your-organization), its files in Procy storage are
@@ -307,7 +315,9 @@ then.
   restored for 7 days after deletion, and are deleted 30 days after your organization is deleted or turns Procy storage
   off. Moving shared storage away from Procy storage counts as turning it off. Procy counts how much each organization
   stores and downloads from the bucket's own access logs. On a self-hosted server, the bucket is wherever its operators
-  put it.
+  put it. When Procy storage fails, people, devices and administrators get a general message, such as "Procy storage
+  can't make your token at the moment; try again shortly". The details, which may name the operators' account or
+  carry Google's message, go only to the server's log.
 * **Your own bucket.** Its key is kept encrypted in the organization's [vault](/docs/automation/vault/) and never goes
   to a device or a computer. Procy never deletes your files in it, also not when shared storage is turned off or the
   organization is deleted.

@@ -60,3 +60,11 @@ get:
         application/json:
           schema:
             $ref: ../components/schemas/SharedStorageError.yaml
+    '503':
+      description: >-
+        `shared_storage_unavailable`: a passing failure (in Procy storage, any failure of Google or of the server's
+        account, told in general words only); try again shortly
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml

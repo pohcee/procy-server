@@ -25,7 +25,7 @@ properties:
       limit_bytes:
         type: integer
         format: int64
-        minimum: 0
+        minimum: 1
         description: >-
           The organization's own size limit set by an operator (`procy_storage` only). Left out: the server's default
           applies.

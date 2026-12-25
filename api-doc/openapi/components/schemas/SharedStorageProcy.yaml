@@ -4,7 +4,9 @@ properties:
   bytes:
     type: integer
     format: int64
-    description: The estimate in bytes; the last count plus what drives reported since
+    description: >-
+      The estimate in bytes: the last count plus what people's drives, and devices' copies and cloud drives, reported
+      writing since
   limit_bytes:
     type: integer
     format: int64
@@ -25,4 +27,5 @@ properties:
     nullable: true
     description: >-
       When the organization's Procy storage folder is deleted, because shared storage was turned off or left Procy
-      storage; `null` when it isn't. Choosing Procy storage again cancels it.
+      storage; `null` when it isn't. Set even when the folder is empty. Choosing Procy storage again cancels it; a
+      folder is never deleted while the organization uses Procy storage.

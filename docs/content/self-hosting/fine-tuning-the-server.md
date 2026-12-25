@@ -260,20 +260,30 @@ Without `procy_token_account`, people's tokens are made of the server's own toke
 are made; the server says so when it starts. If the server may not make the account's tokens, people can't open
 shared storage in Procy storage, and the server logs why.
 
+Organizations never see your account or Google's message. A failure of Procy storage (making tokens, listing or
+restoring deleted files) answers them 503 `shared_storage_unavailable` in general words, and a device's problem with
+it is told in general words too; the cause is only in the server's log.
+
 * **Who gets it.** On a server with [platform operators](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
   an operator turns Procy storage on for each organization, and may set its limit; organizations can ask for it. On a
   server without operators, every organization can choose it.
-* **The limit is soft.** The server counts each organization's folder every hour, and adds what `procy` and the
-  devices report in between, so it stops handing out write access within minutes of an organization going over, and
-  for certain within an hour. Administrators are emailed at 80% and 100%. Only live files count: soft-deleted files
-  are billed to you by Google, but not counted toward the limit.
+* **The limit is soft.** The server counts each organization's folder every hour. In between, what `procy` and the
+  devices' copies and cloud drives report having written counts toward the limit at once, so it stops handing out
+  write access within minutes of an organization going over, and for certain within an hour. Where devices connect to
+  a separate [device process](/docs/self-hosting/postgres/#node-roles), what they upload counts only at the hourly
+  count. Administrators are emailed at 80% and 100%. Only live files count: soft-deleted files are billed to you by
+  Google, but not counted toward the limit.
 * **Usage.** The hourly count, and the downloads and requests read from the usage logs, are the metrics
   `shared_storage_bytes`, `shared_storage_download_bytes` and `shared_storage_requests` of [usage
   metering](/docs/self-hosting/payment-provider/), on the Usage pages and in cost estimates. Without
   `procy_usage_logs_bucket`, only the bytes stored are counted.
 * **Deletion.** An organization's folder is deleted 30 days after the organization is deleted, turns Procy storage
   off, moves shared storage away from it, or an operator turns Procy storage off for it; choosing it again before then
-  cancels it. Each step is in the audit log.
+  cancels it. An empty folder is scheduled too, since tokens handed out before may still write into it. A folder is
+  never deleted while the organization uses Procy storage: your switch is on for it, and its shared storage is on in
+  Procy storage. The hourly job follows that: it schedules the deletion of a folder that has files and that nobody
+  uses, and cancels one of a folder in use. So an organization's change that leaves Procy storage succeeds even when
+  the deletion can't be scheduled at that moment; the hourly job catches up. Each step is in the audit log.
 * **Jobs.** Counting, reading the logs and deleting run on one node of a cluster at a time.
 * **Outbound access.** The server makes tokens with `sts.googleapis.com` and `iamcredentials.googleapis.com`, signs in
   at `oauth2.googleapis.com` (or the metadata server on Google Cloud, where the VM needs the access scope

@@ -38,8 +38,10 @@ put:
 
     A folder that copies or cloud drives of the location use (or one inside or around it), or another storage
     location in the same bucket at that folder (inside or around it), is refused (409 `prefix_overlap`). Turning it
-    off, or leaving Procy storage, schedules the deletion of the organization's Procy storage folder in 30 days;
-    choosing Procy storage again cancels it.
+    off, or leaving Procy storage, schedules the deletion of the organization's Procy storage folder in 30 days (even
+    an empty one); choosing Procy storage again cancels it. When the deletion can't be scheduled, the change is saved
+    and answered all the same: the hourly job of Procy storage schedules it. A folder is never deleted while the
+    organization uses Procy storage (shared storage on in it, and the operators' switch on).
 
     While shared storage is on in a storage location, that location can't be deleted nor its bucket, folder or
     access changed (409 `location_in_use`, `used_by` kind `shared_storage`), its copies and cloud drives can't use
