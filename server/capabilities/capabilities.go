@@ -89,6 +89,9 @@ type Capabilities struct {
 	// Storage: cloud storage — storage locations (Google Cloud Storage buckets), copies of device folders to them and
 	// cloud drives (/storage, /clients/{id}/storage); off with [cloud_storage] enabled = false.
 	Storage bool `json:"storage,omitempty"`
+	// SharedStorage: the organization's shared storage that people mount with procy (/shared-storage), with cloud
+	// storage and a store. Reported only when true.
+	SharedStorage bool `json:"shared_storage,omitempty"`
 	// SessionRecording: the recordings API is here (/api/v1/recordings). Whether this server records, or can now, is in
 	// GET /recordings/settings (server_records, problem). Reported only when true.
 	SessionRecording bool `json:"session_recording,omitempty"`

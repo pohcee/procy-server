@@ -2,6 +2,9 @@ package sharedstorage
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -11,8 +14,13 @@ import (
 // Google is what shared storage needs of Google Cloud Storage (share/storage/gcs). source is an access token of an
 // account with access to the bucket (scope cloud-platform); it never leaves this process.
 type Google interface {
-	// KeyToken signs in with a service-account key (JSON) and returns its access token.
-	KeyToken(ctx context.Context, key []byte) (token string, expires time.Time, err error)
+	// KeyToken signs in with a service-account key (JSON) and returns its access token and the key's account
+	// (client_email).
+	KeyToken(ctx context.Context, key []byte) (token, account string, expires time.Time, err error)
+	// ShortToken returns a token of the service account account (scope cloud-platform) that lives lifetime
+	// (iamcredentials generateAccessToken, called with source). source's account needs the role Service Account Token
+	// Creator on account (on itself when the same): without, ErrTokenCreator.
+	ShortToken(ctx context.Context, source, account string, lifetime time.Duration) (token string, expires time.Time, err error)
 	// Downscope exchanges source for a token limited to grants (absolute folders of bucket, at most MaxGrants): one
 	// Credential Access Boundary rule each, objectUser when Write, else objectViewer.
 	Downscope(ctx context.Context, source, bucket string, grants []Grant) (token string, expires time.Time, err error)
@@ -38,19 +46,32 @@ type GCS struct {
 	// UserAgent is sent on the server's own bucket requests (listing and restoring deleted files), so that the
 	// usage logs of Procy storage leave them out (procystorage.UserAgent); "": the default.
 	UserAgent string
+	// IAMEndpoint replaces https://iamcredentials.googleapis.com (tests).
+	IAMEndpoint string
 }
+
+// ErrTokenCreator: the account may not make short-lived tokens of the account asked for (it lacks the role Service
+// Account Token Creator on it).
+var ErrTokenCreator = errors.New("the service account may not make short-lived tokens: give it the role " +
+	"Service Account Token Creator (roles/iam.serviceAccountTokenCreator) on itself")
 
 var _ Google = GCS{}
 
 // KeyToken implements Google.
-func (g GCS) KeyToken(ctx context.Context, key []byte) (string, time.Time, error) {
+func (g GCS) KeyToken(ctx context.Context, key []byte) (string, string, time.Time, error) {
+	var k struct {
+		ClientEmail string `json:"client_email"`
+	}
+	if err := json.Unmarshal(key, &k); err != nil {
+		return "", "", time.Time{}, fmt.Errorf("the key is no service account key (JSON): %w", err)
+	}
 	ts, err := gcs.ServiceAccountKey(key, gcs.ScopeCloudPlatform)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	tok, err := ts.Token(ctx)
-	// a key's token lives an hour; the downscoped tokens made from it live no longer
-	return tok, time.Now().Add(time.Hour), err
+	// a key's token lives an hour
+	return tok, k.ClientEmail, time.Now().Add(time.Hour), err
 }
 
 // MaxDeletedListed is the most deleted objects listed at once.

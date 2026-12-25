@@ -2,6 +2,9 @@ package sharedstorage_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -22,9 +25,10 @@ func TestGCSAdapter(t *testing.T) {
 	ctx := context.Background()
 	g := sharedstorage.GCS{Endpoint: f.URL}
 
-	src, exp, err := g.KeyToken(ctx, f.ServiceAccountKeyJSON())
+	src, account, exp, err := g.KeyToken(ctx, f.ServiceAccountKeyJSON())
 	require.NoError(t, err)
 	assert.NotEmpty(t, src)
+	assert.Contains(t, account, "@", "the key's client_email")
 	assert.True(t, exp.After(time.Now()))
 
 	tok, _, err := g.Downscope(ctx, src, f.Bucket, []sharedstorage.Grant{{Prefix: "shared/", Write: false},
@@ -48,4 +52,36 @@ func TestGCSAdapter(t *testing.T) {
 	_, _, back := f.Object("shared/reports/q4.xlsx")
 	assert.True(t, back)
 	require.NoError(t, g.Restore(ctx, src, f.Bucket, list[0].Name, list[0].Generation), "again: restored already")
+}
+
+// ShortToken asks iamcredentials for a token of the account that lives the lifetime asked; a 403 is ErrTokenCreator.
+func TestGCSShortToken(t *testing.T) {
+	var got struct {
+		path, auth string
+		body       map[string]any
+	}
+	deny := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.path, got.auth = r.URL.EscapedPath(), r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&got.body)
+		if deny {
+			http.Error(w, `{"error":{"code":403,"status":"PERMISSION_DENIED"}}`, http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"accessToken":"short-lived","expireTime":"2030-01-01T00:15:00Z"}`))
+	}))
+	defer srv.Close()
+	g := sharedstorage.GCS{IAMEndpoint: srv.URL}
+	tok, exp, err := g.ShortToken(context.Background(), "src", "storage@example.iam.gserviceaccount.com", 15*time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, "short-lived", tok)
+	assert.Equal(t, time.Date(2030, 1, 1, 0, 15, 0, 0, time.UTC), exp)
+	assert.Equal(t, "/v1/projects/-/serviceAccounts/storage@example.iam.gserviceaccount.com:generateAccessToken", got.path)
+	assert.Equal(t, "Bearer src", got.auth)
+	assert.Equal(t, "900s", got.body["lifetime"])
+	assert.Equal(t, []any{"https://www.googleapis.com/auth/cloud-platform"}, got.body["scope"])
+
+	deny = true
+	_, _, err = g.ShortToken(context.Background(), "src", "storage@example.iam.gserviceaccount.com", 15*time.Minute)
+	assert.ErrorIs(t, err, sharedstorage.ErrTokenCreator)
 }

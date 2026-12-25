@@ -151,6 +151,6 @@ func TestSharedProcy(t *testing.T) {
 	// shared storage set up before Procy storage gets it afterwards
 	require.NotNil(t, a.al.shared)
 	assert.False(t, a.al.shared.service.ProcyOffered())
-	a.al.shared.service.SetProcy(p, svc.Enabled)
+	a.al.shared.service.SetProcy(p, svc.Enabled, "")
 	assert.True(t, a.al.shared.service.ProcyOffered())
 }

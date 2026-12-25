@@ -3,8 +3,14 @@
 One storage place per organization that its devices copy into and its people open as a drive (`procy mount shared`).
 Design: `docs/superpowers/specs/2026-12-25-shared-storage-design.md` of the umbrella repository. Present with cloud
 storage (`[cloud_storage] enabled`); otherwise every route answers 404. Answers are wrapped as usual (`{"data": …}`);
-errors are `{"errors":[{"code","title","detail"}]}`, some with more fields beside `errors` (below). A setting that
-isn't valid is 400 `invalid_shared_storage`.
+errors are `{"errors":[{"code","title","detail","meta"}]}`, some with more fields beside `errors` (below). A setting
+that isn't valid is 400 `invalid_shared_storage`. `GET /status` reports `capabilities.shared_storage: true` where these
+routes are.
+
+Wherever shared storage's place is needed (sessions, tokens, deleted files), a place that can't be used as set up
+answers 409 `shared_storage_unusable` (its location is gone or has no key, its key's account may not make
+short-lived tokens, this server no longer offers Procy storage); off, 409 `shared_storage_off`; Procy storage turned
+off by Procy's operators, 403 `feature_off`.
 
 ## Who may
 
@@ -44,7 +50,8 @@ update (`{"old","new"}` rules); `storage.shared.session` start, end, disconnect;
 - A folder that the location's own copies or drives use (or one inside or around it), or another storage location
   in the same bucket at that folder (inside or around it), is 409 `prefix_overlap` with `used_by`.
 - `place: "procy"` without Procy storage on this server: 400. While Procy's operators haven't turned it on for the
-  organization: 403 `feature_off` with `"feature": "procy_storage"`.
+  organization: 403, as other operator-enabled features: `{"errors":[{"code": "feature_off", "detail":
+  "procy_storage", "meta": {"feature": "procy_storage"}}]}`.
 - Changing the place (or folder) of shared storage that had one without `confirm: true`: 409
   `confirm_place_change` with `copies`, `drives`, `sessions` (open) and `schedules_procy_deletion` (it leaves Procy
   storage, whose folder is deleted after 30 days unless chosen again). Nothing is moved: copies start in the new place
@@ -72,7 +79,8 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
 
 - `POST /shared-storage/sessions` `{computer, mount, read_only}` → 201 the session `{id, username, computer, mount,
   read_only, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by}`. 403 `no_access` without a rule; 409
-  `shared_storage_off`.
+  `shared_storage_off`; 422 `too_many_rules` (with `"user"` and `"count"`) when the person's groups changed since the
+  rules were saved and now give more than 10 folders (an administrator narrows the rules; nothing to retry).
 - `POST /shared-storage/token` `{session_id, read_only}` → `{bucket, root, token, expires_at, rules: [{folder,
   write}], full}` (`Cache-Control: no-store`). `token` is a Google access token limited to `rules` (folders relative
   to `root` in `bucket`); read only when asked, when the session is read only, or while Procy storage is `full`.
@@ -86,8 +94,17 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
 - `DELETE /shared-storage/sessions/{id}` → 204.
 - `GET /shared-storage/sessions` → the open sessions.
 
-Google's token itself lives as long as the account's token it was made from (up to an hour): the 15 minutes are how
-soon procy must come back, and when a removed rule or a disconnect takes effect for procy.
+People's tokens are made of a 15-minute token of the account that reaches the bucket (iamcredentials
+`generateAccessToken`), so a token copied off a computer stops working when `expires_at` says:
+
+- A storage location's key: its service account needs the role Service Account Token Creator
+  (`roles/iam.serviceAccountTokenCreator`) on itself, besides its access to the bucket. Without it, `POST
+  /shared-storage/token` answers 409 `shared_storage_unusable` saying so.
+- Procy storage: the account `[cloud_storage] procy_token_account`. Without it set, people's tokens are made of the
+  server's own token and work up to an hour after they are made, though procy still comes back every 15 minutes.
+
+Devices' tokens for copies and cloud drives into shared storage are made like those of their other copies (up to an
+hour; the server pushes new ones).
 
 ## Recently deleted
 

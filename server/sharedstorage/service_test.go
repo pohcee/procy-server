@@ -28,6 +28,9 @@ type fakeGoogle struct {
 	deleted   []sharedstorage.Deleted
 	restored  []string
 	keyTokens int
+	// shorts are the short-lived tokens made: "<account> by <source> for <lifetime>"
+	shorts         []string
+	noTokenCreator bool
 }
 
 type down struct {
@@ -35,12 +38,22 @@ type down struct {
 	grants         []sharedstorage.Grant
 }
 
-func (g *fakeGoogle) KeyToken(_ context.Context, key []byte) (string, time.Time, error) {
+func (g *fakeGoogle) KeyToken(_ context.Context, key []byte) (string, string, time.Time, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.keys = append(g.keys, string(key))
 	g.keyTokens++
-	return "source-of-" + string(key), time.Now().Add(time.Hour), nil
+	return "source-of-" + string(key), "sa-of-" + string(key), time.Now().Add(time.Hour), nil
+}
+
+func (g *fakeGoogle) ShortToken(_ context.Context, source, account string, lifetime time.Duration) (string, time.Time, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.noTokenCreator {
+		return "", time.Time{}, sharedstorage.ErrTokenCreator
+	}
+	g.shorts = append(g.shorts, fmt.Sprintf("%s by %s for %s", account, source, lifetime))
+	return "short-" + account, time.Now().Add(lifetime), nil
 }
 
 func (g *fakeGoogle) Downscope(_ context.Context, source, bucket string, grants []sharedstorage.Grant) (string, time.Time, error) {
@@ -243,7 +256,9 @@ func TestTokenReadOnlyRules(t *testing.T) {
 	assert.Equal(t, []sharedstorage.Grant{{Prefix: "", Write: false}, {Prefix: "reports/", Write: true}}, tok.Rules)
 	assert.False(t, tok.Full)
 	d := f.google.last()
-	assert.Equal(t, "source-of-KEY", d.source, "minted from the location's key, decrypted by the vault")
+	assert.Equal(t, "short-sa-of-KEY", d.source, "minted from a 15-minute token of the location key's account")
+	assert.Equal(t, []string{"sa-of-KEY by source-of-KEY for 15m0s"}, f.google.shorts,
+		"the key (decrypted by the vault) signs in, then asks for its short-lived token")
 	assert.Equal(t, "example-archive", d.bucket)
 	assert.Equal(t, []sharedstorage.Grant{{Prefix: "procy/shared/", Write: false}, {Prefix: "procy/shared/reports/", Write: true}},
 		d.grants, "absolute folders; the read-only rule is a read-only (objectViewer) rule of the boundary")
@@ -616,4 +631,49 @@ func TestTooManyGrantsAtTokenTime(t *testing.T) {
 	var tm *sharedstorage.TooManyRulesError
 	require.ErrorAs(t, err, &tm)
 	assert.Equal(t, 11, tm.Count)
+}
+
+// People's tokens are made of a 15-minute token of the account, so a copied token stops working in 15 minutes: a
+// location key whose account may not make one makes shared storage unusable (409) until an administrator grants it.
+// Devices' tokens (like their other copies') are not.
+func TestPersonTokenShortLived(t *testing.T) {
+	f := newFixture(t)
+	f.inOwnBucket(t)
+	s := f.open(t, alice, false)
+	f.google.noTokenCreator = true
+	_, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	var u sharedstorage.UnusableError
+	require.ErrorAs(t, err, &u)
+	assert.Contains(t, u.Why, "roles/iam.serviceAccountTokenCreator")
+	assert.Contains(t, u.Why, "sa-of-KEY")
+
+	r, err := f.svc.Resolve(f.ctx)
+	require.NoError(t, err)
+	_, _, err = f.svc.Mint(f.ctx, r, []sharedstorage.Grant{{Prefix: "devices/"}})
+	require.NoError(t, err, "a device's token")
+	assert.Equal(t, "source-of-KEY", f.google.last().source)
+}
+
+// Procy storage: people's tokens are made of the configured account's 15-minute token; without one, of the
+// server's own token.
+func TestPersonTokenShortLivedProcy(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{{Group: "reports", Folder: "reports/", Access: sharedstorage.Write}}))
+	s := f.open(t, alice, false)
+	_, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.Empty(t, f.google.shorts, "no account set")
+
+	f.svc.SetProcy(f.procy, func(context.Context, tenant.ID) (bool, error) { return true, nil }, "tokens@example.iam.gserviceaccount.com")
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tokens@example.iam.gserviceaccount.com by procy-source for 15m0s"}, f.google.shorts)
+	assert.Equal(t, "short-tokens@example.iam.gserviceaccount.com", f.google.last().source)
+
+	f.google.noTokenCreator = true
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	var u sharedstorage.UnusableError
+	require.ErrorAs(t, err, &u)
+	assert.NotContains(t, u.Why, "tokens@", "the operators' account isn't shown to the organization")
 }

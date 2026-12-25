@@ -1,8 +1,16 @@
 package sharedstorage
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pohcee/procy-server/share/storage/gcs"
@@ -57,4 +65,64 @@ func (g GCS) Restore(ctx context.Context, source, bucket, name string, generatio
 		return nil
 	}
 	return err
+}
+
+// ShortToken implements Google (iamcredentials generateAccessToken).
+func (g GCS) ShortToken(ctx context.Context, source, account string, lifetime time.Duration) (string, time.Time, error) {
+	if account == "" {
+		return "", time.Time{}, errors.New("no service account to make a short-lived token of")
+	}
+	base := g.IAMEndpoint
+	if base == "" {
+		base = "https://iamcredentials.googleapis.com"
+	}
+	body, err := json.Marshal(map[string]any{"scope": []string{gcs.ScopeCloudPlatform},
+		"lifetime": strconv.Itoa(int(lifetime.Seconds())) + "s"})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	u := strings.TrimSuffix(base, "/") + "/v1/projects/-/serviceAccounts/" + url.PathEscape(account) + ":generateAccessToken"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+source)
+	req.Header.Set("Content-Type", "application/json")
+	if g.UserAgent != "" {
+		req.Header.Set("User-Agent", g.UserAgent)
+	}
+	hc := g.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("short-lived token: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("short-lived token: %w", err)
+	}
+	switch {
+	case res.StatusCode == http.StatusForbidden:
+		return "", time.Time{}, ErrTokenCreator
+	case res.StatusCode != http.StatusOK:
+		return "", time.Time{}, fmt.Errorf("short-lived token: Google answered %s: %s", res.Status, truncate(string(data), 300))
+	}
+	var out struct {
+		AccessToken string    `json:"accessToken"`
+		ExpireTime  time.Time `json:"expireTime"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || out.AccessToken == "" {
+		return "", time.Time{}, fmt.Errorf("short-lived token: an answer without a token (%v)", err)
+	}
+	return out.AccessToken, out.ExpireTime, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
 }

@@ -55,11 +55,15 @@ func (al *APIListener) sharedPerson(ctx context.Context) (sharedstorage.Person, 
 	return sharedstorage.Person{Username: u.Username, Groups: u.Groups, Admin: u.IsAdmin()}, nil
 }
 
+// ErrCodeSharedUnusable: shared storage is on, but its place can't be used as set up (409).
+const ErrCodeSharedUnusable = "shared_storage_unusable"
+
 // writeSharedError answers the errors of shared storage that carry more than a message.
 func (al *APIListener) writeSharedError(ctx context.Context, w http.ResponseWriter, err error) {
 	var tooMany *sharedstorage.TooManyRulesError
 	var confirm *sharedstorage.ConfirmError
 	var off sharedstorage.FeatureOffError
+	var unusable sharedstorage.UnusableError
 	switch {
 	case errors.As(err, &tooMany):
 		al.writeJSONResponse(w, http.StatusUnprocessableEntity, struct {
@@ -75,12 +79,13 @@ func (al *APIListener) writeSharedError(ctx context.Context, w http.ResponseWrit
 		}{api.NewErrAPIPayloadFromMessage("confirm_place_change", confirm.Error(),
 			"send the change again with confirm: true; nothing is moved"), confirm.PlaceChange})
 	case errors.As(err, &off):
-		// as errFeatureOff (code feature_off, the feature in detail and meta.feature), and at the top level
-		al.writeJSONResponse(w, http.StatusForbidden, struct {
-			api.ErrorPayload
-			Feature string `json:"feature"`
-		}{api.ErrorPayload{Errors: []api.ErrorPayloadItem{{Code: ErrCodeFeatureOff, Title: off.Error(), Detail: off.Feature,
-			Meta: map[string]any{"feature": off.Feature}}}}, off.Feature})
+		// as errFeatureOff: code feature_off, the feature in detail and meta.feature
+		al.writeJSONResponse(w, http.StatusForbidden, api.ErrorPayload{Errors: []api.ErrorPayloadItem{{
+			Code: ErrCodeFeatureOff, Title: off.Error(), Detail: off.Feature, Meta: map[string]any{"feature": off.Feature}}}})
+	case errors.As(err, &unusable):
+		// a settled problem of its place an administrator fixes (its location is gone, has no key, ...)
+		al.writeJSONResponse(w, http.StatusConflict, api.NewErrAPIPayloadFromMessage(ErrCodeSharedUnusable,
+			unusable.Error(), "an administrator can fix the place of shared storage in its settings"))
 	default:
 		al.writeStorageError(ctx, w, err)
 	}

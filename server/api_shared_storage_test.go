@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/server/api"
 	"github.com/pohcee/procy-server/server/auditlog"
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/sharedstorage"
@@ -24,8 +25,12 @@ type sharedGoogle struct {
 	restored []string
 }
 
-func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, time.Time, error) {
-	return "source", time.Now().Add(time.Hour), nil
+func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, string, time.Time, error) {
+	return "source", "storage@example.iam.gserviceaccount.com", time.Now().Add(time.Hour), nil
+}
+
+func (g *sharedGoogle) ShortToken(_ context.Context, _, _ string, lifetime time.Duration) (string, time.Time, error) {
+	return "short", time.Now().Add(lifetime), nil
 }
 
 func (g *sharedGoogle) Downscope(_ context.Context, _, bucket string, grants []sharedstorage.Grant) (string, time.Time, error) {
@@ -309,12 +314,14 @@ func TestSharedStorageProcyFeatureOff(t *testing.T) {
 	a.al.shared.service = shared
 
 	got := a.code(http.StatusForbidden, "root", http.MethodPut, "/shared-storage", map[string]any{"enabled": true, "place": "procy"})
-	var off struct {
-		Feature string `json:"feature"`
-	}
+	var off api.ErrorPayload
 	require.NoError(t, json.Unmarshal([]byte(got), &off))
-	assert.Equal(t, "procy_storage", off.Feature)
-	assert.Contains(t, got, "feature_off")
+	require.Len(t, off.Errors, 1)
+	assert.Equal(t, ErrCodeFeatureOff, off.Errors[0].Code)
+	assert.Equal(t, "procy_storage", off.Errors[0].Detail)
+	assert.Equal(t, map[string]any{"feature": "procy_storage"}, off.Errors[0].Meta)
+	assert.Contains(t, off.Errors[0].Title, "Procy storage", "readable")
+	assert.NotContains(t, got, `"feature":"procy_storage","`, "not at the top level")
 
 	p.on = true
 	var v sharedStorageView
@@ -323,4 +330,48 @@ func TestSharedStorageProcyFeatureOff(t *testing.T) {
 	assert.True(t, v.ProcyOffered)
 	require.NotNil(t, v.Procy)
 	assert.Equal(t, int64(10), v.Procy.LimitBytes)
+}
+
+// A place that can't be used as set up (here: Procy storage, no longer offered) answers 409 shared_storage_unusable,
+// not 500.
+func TestSharedStorageUnusablePlace(t *testing.T) {
+	a := newSharedAPI(t)
+	p := &fakeProcyStorage{on: true}
+	shared, err := sharedstorage.NewService(sharedstorage.Options{Store: a.repos.SharedStorage, Locations: a.repos.CloudStorage,
+		Google: a.sg, Procy: p})
+	require.NoError(t, err)
+	a.al.shared.service = shared
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage", map[string]any{"enabled": true, "place": "procy"})
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage/rules",
+		[]map[string]any{{"group": "tunnels", "folder": "reports", "access": "write"}})
+	var s sharedstorage.Session
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusCreated, "tunnels", http.MethodPost, "/shared-storage/sessions",
+		map[string]any{"computer": "laptop", "mount": "S:"}), &s))
+
+	// the server stops offering Procy storage
+	shared, err = sharedstorage.NewService(sharedstorage.Options{Store: a.repos.SharedStorage, Locations: a.repos.CloudStorage,
+		Google: a.sg})
+	require.NoError(t, err)
+	a.al.shared.service = shared
+	for _, c := range []struct {
+		user, method, path string
+		body               any
+	}{
+		{"tunnels", http.MethodPost, "/shared-storage/sessions", map[string]any{"computer": "laptop", "mount": "S:"}},
+		{"tunnels", http.MethodPost, "/shared-storage/token", map[string]any{"session_id": s.ID}},
+		{"root", http.MethodGet, "/shared-storage/deleted", nil},
+		{"root", http.MethodPost, "/shared-storage/deleted/restore", map[string]any{"name": "a.txt", "generation": 1}},
+	} {
+		assert.Contains(t, a.code(http.StatusConflict, c.user, c.method, c.path, c.body), ErrCodeSharedUnusable, c.path)
+	}
+}
+
+// /status says shared storage is here.
+func TestSharedStorageCapability(t *testing.T) {
+	a := newSharedAPI(t)
+	c := a.al.statusCapabilities()
+	assert.True(t, c.SharedStorage)
+	assert.True(t, c.Storage)
+	a.al.shared = nil
+	assert.False(t, a.al.statusCapabilities().SharedStorage)
 }

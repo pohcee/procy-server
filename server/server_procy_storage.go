@@ -98,7 +98,10 @@ func (s *Server) setupProcyStorage(o *ServerOpts) {
 		})
 	}
 	if al.shared != nil {
-		al.shared.service.SetProcy(sharedProcy{svc: svc, log: s.Logger}, svc.Enabled)
+		if s.config.CloudStorage.ProcyTokenAccount == "" {
+			s.Infof("procy storage: no procy_token_account: people's tokens of shared storage work up to an hour")
+		}
+		al.shared.service.SetProcy(sharedProcy{svc: svc, log: s.Logger}, svc.Enabled, s.config.CloudStorage.ProcyTokenAccount)
 	}
 	al.procyStorage = svc
 }

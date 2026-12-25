@@ -68,6 +68,9 @@ type Options struct {
 	Google Google
 	// Procy is Procy storage; nil: not offered.
 	Procy Procy
+	// ProcyAccount is the service account people's short-lived tokens of Procy storage are made of
+	// ([cloud_storage] procy_token_account); "": made of Procy.Token, and live up to an hour.
+	ProcyAccount string
 	// ProcyEnabled says whether the operator turned Procy storage on for the organization (features.ProcyStorage);
 	// nil: on (a server without operator-enabled features).
 	ProcyEnabled func(ctx context.Context, tid tenant.ID) (bool, error)
@@ -93,8 +96,8 @@ type sourceKey struct {
 }
 
 type source struct {
-	token   string
-	expires time.Time
+	token, account string
+	expires        time.Time
 }
 
 // Lifetimes.
@@ -133,8 +136,8 @@ func NewService(o Options) (*Service, error) {
 
 // SetProcy offers Procy storage p, which the operator turns on per organization with enabled (nil: always on).
 // Procy storage is made after the API (Server.setupProcyStorage): call it before the server serves requests.
-func (s *Service) SetProcy(p Procy, enabled func(ctx context.Context, tid tenant.ID) (bool, error)) {
-	s.o.Procy, s.o.ProcyEnabled = p, enabled
+func (s *Service) SetProcy(p Procy, enabled func(ctx context.Context, tid tenant.ID) (bool, error), account string) {
+	s.o.Procy, s.o.ProcyEnabled, s.o.ProcyAccount = p, enabled, account
 }
 
 // ProcyOffered reports whether this server offers Procy storage.
@@ -181,6 +184,9 @@ type Resolved struct {
 	Procy bool
 	// source returns a token of the account that reaches Bucket.
 	source func(ctx context.Context) (string, error)
+	// account returns that account's email, of which people's short-lived tokens are made; "": unknown (people's
+	// tokens are made of source, and live up to an hour).
+	account func(ctx context.Context) (string, error)
 }
 
 // Errors of resolving and of tokens.
@@ -196,7 +202,7 @@ var (
 	// ErrSessionNotFound: no such session of the user (404).
 	ErrSessionNotFound = errors2.APIError{Message: "shared storage session not found", HTTPStatus: http.StatusNotFound}
 	// ErrProcyOff: the operator hasn't turned Procy storage on for the organization (403 feature_off).
-	ErrProcyOff = FeatureOffError{Feature: "procy_storage"}
+	ErrProcyOff = FeatureOffError{Feature: FeatureProcyStorage}
 )
 
 // UnusableError: shared storage is on, but its place can't be used as set up (a settled problem an administrator
@@ -221,8 +227,15 @@ type FeatureOffError struct {
 }
 
 func (e FeatureOffError) Error() string {
-	return "Procy's operators haven't turned " + e.Feature + " on for this organization; an administrator can ask for it"
+	name := e.Feature
+	if name == FeatureProcyStorage {
+		name = "Procy storage"
+	}
+	return "Procy's operators haven't turned " + name + " on for this organization; an administrator can ask for it"
 }
+
+// FeatureProcyStorage is the operator-enabled feature of Procy storage (features.ProcyStorage).
+const FeatureProcyStorage = "procy_storage"
 
 // Resolve returns where the organization's shared storage is now: ErrOff when it is off, or why its place can't be
 // used.
@@ -262,6 +275,8 @@ func (s *Service) resolve(ctx context.Context, tid tenant.ID, st Settings) (*Res
 		r.Procy, r.Full = true, u != nil && u.Full
 		r.Bucket, r.Root = s.o.Procy.Bucket(), s.o.Procy.Prefix(tid)+st.Folder
 		r.source = s.o.Procy.Token
+		account := s.o.ProcyAccount
+		r.account = func(context.Context) (string, error) { return account, nil }
 	case PlaceLocation:
 		l, err := s.o.Locations.GetLocation(ctx, st.LocationID)
 		if err != nil {
@@ -275,15 +290,23 @@ func (s *Service) resolve(ctx context.Context, tid tenant.ID, st Settings) (*Res
 		}
 		r.Bucket, r.Root = l.Bucket, l.Prefix+st.Folder
 		secret := l.Secret
-		r.source = func(ctx context.Context) (string, error) { return s.keySource(ctx, tid, secret) }
+		r.source = func(ctx context.Context) (string, error) {
+			src, err := s.keySource(ctx, tid, secret)
+			return src.token, err
+		}
+		r.account = func(ctx context.Context) (string, error) {
+			src, err := s.keySource(ctx, tid, secret)
+			return src.account, err
+		}
 	default:
 		return nil, ErrOff
 	}
 	return r, nil
 }
 
-// keySource returns a token of the location key secret (encrypted): one made a moment ago, else a new one.
-func (s *Service) keySource(ctx context.Context, tid tenant.ID, secret string) (string, error) {
+// keySource returns a token of the location key secret (encrypted), and the key's account: one made a moment ago,
+// else a new one.
+func (s *Service) keySource(ctx context.Context, tid tenant.ID, secret string) (source, error) {
 	k := sourceKey{tid: tid, key: sha256.Sum256([]byte(secret))}
 	now := s.o.Now()
 	s.mu.Lock()
@@ -295,27 +318,29 @@ func (s *Service) keySource(ctx context.Context, tid tenant.ID, secret string) (
 	}
 	s.mu.Unlock()
 	if ok && src.expires.Sub(now) > sourceReuse {
-		return src.token, nil
+		return src, nil
 	}
 	if s.o.Vault == nil {
-		return "", errors.New("this server process has no vault to read the location's key")
+		return source{}, errors.New("this server process has no vault to read the location's key")
 	}
 	key, err := s.o.Vault.Decrypt(ctx, secret)
 	if err != nil {
-		return "", fmt.Errorf("the vault can't decrypt the location's key (is it unlocked?): %w", err)
+		return source{}, fmt.Errorf("the vault can't decrypt the location's key (is it unlocked?): %w", err)
 	}
 	defer clear(key)
-	tok, exp, err := s.o.Google.KeyToken(ctx, key)
+	tok, account, exp, err := s.o.Google.KeyToken(ctx, key)
 	if err != nil {
-		return "", fmt.Errorf("signing in with the location's key: %w", err)
+		return source{}, fmt.Errorf("signing in with the location's key: %w", err)
 	}
+	src = source{token: tok, account: account, expires: exp}
 	s.mu.Lock()
-	s.sources[k] = source{token: tok, expires: exp}
+	s.sources[k] = src
 	s.mu.Unlock()
-	return tok, nil
+	return src, nil
 }
 
-// Mint returns a token of r limited to grants (relative to its root), and when it expires.
+// Mint returns a token of r limited to grants (relative to its root), and when it expires (devices: up to an hour,
+// like the tokens of their other copies).
 func (s *Service) Mint(ctx context.Context, r *Resolved, grants []Grant) (string, time.Time, error) {
 	if len(grants) == 0 || len(grants) > MaxGrants {
 		return "", time.Time{}, fmt.Errorf("a token takes 1 to %d folders, not %d", MaxGrants, len(grants))
@@ -324,6 +349,43 @@ func (s *Service) Mint(ctx context.Context, r *Resolved, grants []Grant) (string
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	return s.downscope(ctx, r, src, grants)
+}
+
+// mintPerson is Mint for a person's procy: the token is made of a short-lived token of r's account
+// (PersonTokenLifetime), so that a copied token stops working when expires_at says, not up to an hour later.
+func (s *Service) mintPerson(ctx context.Context, r *Resolved, grants []Grant) (string, time.Time, error) {
+	if len(grants) == 0 || len(grants) > MaxGrants {
+		return "", time.Time{}, fmt.Errorf("a token takes 1 to %d folders, not %d", MaxGrants, len(grants))
+	}
+	src, err := r.source(ctx)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	account := ""
+	if r.account != nil {
+		if account, err = r.account(ctx); err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	if account != "" {
+		short, _, err := s.o.Google.ShortToken(ctx, src, account, PersonTokenLifetime)
+		switch {
+		case errors.Is(err, ErrTokenCreator) && r.Procy:
+			return "", time.Time{}, unusable("Procy storage can't make people's tokens now; Procy's operators are told")
+		case errors.Is(err, ErrTokenCreator):
+			return "", time.Time{}, unusable("the storage location's service account " + account +
+				" needs the role Service Account Token Creator (roles/iam.serviceAccountTokenCreator) on itself, so " +
+				"that people's tokens last 15 minutes")
+		case err != nil:
+			return "", time.Time{}, fmt.Errorf("a short-lived token of %s: %w", account, err)
+		}
+		src = short
+	}
+	return s.downscope(ctx, r, src, grants)
+}
+
+func (s *Service) downscope(ctx context.Context, r *Resolved, src string, grants []Grant) (string, time.Time, error) {
 	abs := make([]Grant, 0, len(grants))
 	for _, g := range grants {
 		abs = append(abs, Grant{Prefix: r.Root + g.Prefix, Write: g.Write})
@@ -449,8 +511,11 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 	if readOnly || sess.ReadOnly || r.Full {
 		grants = ReadOnly(grants)
 	}
-	tok, exp, err := s.Mint(ctx, r, grants)
+	tok, exp, err := s.mintPerson(ctx, r, grants)
 	if err != nil {
+		if errors.Is(err, ErrTokenCreator) || Unusable(err) {
+			s.o.Log.Errorf("shared storage: a token for %s: %v", p.Username, err)
+		}
 		return nil, err
 	}
 	now := s.o.Now()

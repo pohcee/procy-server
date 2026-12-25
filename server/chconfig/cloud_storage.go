@@ -59,6 +59,11 @@ type CloudStorageConfig struct {
 	// ProcyCredentials is a Google credentials file of an account that can manage ProcyBucket; "": the application
 	// default credentials (on Google Cloud, the machine's service account).
 	ProcyCredentials string `mapstructure:"procy_credentials"`
+	// ProcyTokenAccount is the service account (email) people's tokens of shared storage in Procy storage are made
+	// of, so that they last 15 minutes (iamcredentials generateAccessToken): the account of ProcyCredentials needs
+	// roles/iam.serviceAccountTokenCreator on it, and it needs roles/storage.objectAdmin on ProcyBucket. "": made of
+	// ProcyCredentials' own token, and work up to an hour.
+	ProcyTokenAccount string `mapstructure:"procy_token_account"`
 }
 
 func setCloudStorageDefaults(v *viper.Viper) {
