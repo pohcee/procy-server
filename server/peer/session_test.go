@@ -17,7 +17,7 @@ import (
 )
 
 var sessionReq = dispatch.SessionRequest{
-	StreamRequest: streamReq, Username: "jason", PersonKey: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+	StreamRequest: streamReq, Username: "robin", PersonKey: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
 	ConnectionID: "conn-1",
 }
 

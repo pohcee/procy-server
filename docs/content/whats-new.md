@@ -10,6 +10,31 @@ working with every change listed here: where a feature needs a newer client, it 
 
 ## December 2026
 
+### Connections that survive a restart
+
+`procy ssh`, `scp`, `rsync`, `rdp`, `forward` and `connect` now go on after a short break: the server restarts for an
+update, the device reconnects, or your computer changes networks. The shell stays the same one and a copy goes on where
+it was. The device keeps the connection open for 90 seconds, which its settings can change or turn off. Each time,
+your access is checked again as for a new connection. It needs `procy` 1.13.0 and the device's Procy client 0.42.0, or
+newer; with older ones, connections work as before. Drives, terminals and desktops on the website, and tunnels between
+devices don't go on yet. See [connections that go on after a
+break](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
+
+### procy tries again by itself
+
+When the server or the device is away for a moment, `procy` 1.13.0 waits up to a minute instead of failing, and
+`procy forward` keeps listening. A lost shell is opened again as a new one, and a copy starts again. A command is never
+run a second time. This works with any server and device. See [when the server or the device is
+away](/docs/remote-access/connecting-with-procy/#when-the-server-or-the-device-is-away-for-a-moment).
+
+### Tunnels come back on a cluster
+
+On a cluster, a tunnel opened on the website or through the API now comes back when its device reconnects after a
+device process restarted, for example during an update, or when the device moves to another node. Before, it had to be
+opened again. It keeps its port where it can, and is checked again as if it were opened now: one that was closed,
+expired or that the organization's public ports no longer allow stays closed. See [when the device
+reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects).
+
 ### Procy in your language
 
 The website, sign-in, the portal and the viewers' controls now also come in German, French, Spanish, Brazilian

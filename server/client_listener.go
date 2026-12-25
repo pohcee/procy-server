@@ -28,6 +28,7 @@ import (
 	"github.com/pohcee/procy-server/server/chconfig"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
+	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/clientsauth"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/jobrunner"
@@ -39,6 +40,7 @@ import (
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
 	"github.com/pohcee/procy-server/share/security"
+	"github.com/pohcee/procy-server/share/session"
 	"github.com/pohcee/procy-server/share/tenant"
 	"github.com/pohcee/procy-server/share/ws"
 )
@@ -95,6 +97,9 @@ type ClientListenerOptions struct {
 	// Doors, when set ([doors] enabled), serves the doors of the clients that take them; nil: procy-door channels
 	// are refused as any unknown type, and capabilities don't name doors.
 	Doors ClientDoors
+	// HeldChecker returns what checks the streams devices hold detached (procy-connect-held); nil, or nil from it:
+	// they are kept until their hold time ends.
+	HeldChecker func() dispatch.HeldChecker
 }
 
 // ClientDoors serves tunnels between devices on the client listener (server/doors.Service). The listener calls it only for
@@ -124,6 +129,9 @@ type listenerServices struct {
 	deviceTenants      DeviceTenants
 	meter              *metering.Meter
 	doors              ClientDoors
+	// heldChecker is what checks the streams devices hold detached (nil: none, they are kept); held its state.
+	heldChecker func() dispatch.HeldChecker
+	held        heldChecks
 	// onJobResult, when set, runs in the background after a client's job result is saved.
 	onJobResult func(ctx context.Context, job *models.Job)
 }
@@ -216,6 +224,10 @@ func NewClientListener(o ClientListenerOptions) (*ClientListener, error) {
 		deviceTenants:      o.DeviceTenants,
 		meter:              o.Meter,
 		doors:              o.Doors,
+		heldChecker:        o.HeldChecker,
+	}
+	if server.heldChecker == nil {
+		server.heldChecker = func() dispatch.HeldChecker { return nil }
 	}
 	privateKey := o.PrivateKey
 	config := server.config
@@ -435,7 +447,8 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 		clog.Debugf("Failed to upgrade (%s)", err)
 		return nil, nil, nil, nil, err
 	}
-	conn := chshare.NewWebSocketConn(wsConn)
+	// reads are timed: a resumable connection over it watches that something arrives (clienttunnel.keepAlive)
+	conn, clock := clienttunnel.TimeReads(chshare.NewWebSocketConn(wsConn))
 	// perform SSH handshake on net.Conn
 	clog.Debugf("SSH Handshaking...")
 	// a client that stops answering here would keep one of the few places for handshakes
@@ -454,6 +467,13 @@ func (cl *ClientListener) acceptSSHConnection(w http.ResponseWriter, req *http.R
 		return nil, nil, nil, nil, err
 	}
 	clog.Debugf("SSH Handshake finished after %s", time.Since(ts))
+	forget := clienttunnel.Register(sshConn, clock, func(idle time.Duration) {
+		clog.Infof("nothing came from the client for %s while a resumable connection ran: its connection is lost", idle.Round(time.Second))
+	})
+	go func() {
+		_ = sshConn.Wait()
+		forget()
+	}()
 
 	return sshConn, chans, reqs, clog, err
 }
@@ -552,6 +572,8 @@ func (cl *ClientListener) handleWebsocket(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
+	// of two overlapping connections of the client, the one accepted later is the device's
+	ctx = clients.WithConnectAcceptedAt(ctx, ts1)
 	client, err := cl.getClientService().StartClient(ctx, clientAuthID, clientID, sshConn, clientHostname(req.Host), cl.server.config.Server.AuthMultiuseCreds, connRequest, clientLog.GetLogger())
 	if err != nil {
 		clientLog.Infof("refused client %s: %v", clientID, err)
@@ -856,6 +878,8 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				clientLog.Errorf("Failed to save IPAddresses status: %s", err)
 				continue
 			}
+		case session.HeldRequest:
+			cl.handleHeld(clientCtx, clientLog, clientID, r)
 		case sharedoors.DenialsType:
 			if cl.server.doors == nil {
 				continue
@@ -864,7 +888,7 @@ func (cl *ClientListener) handleSSHRequests(clientCtx context.Context, clientLog
 				cl.doorDenials(client, r.Payload)
 			}
 		default:
-			clientLog.Debugf("Unknown request: %s", r.Type)
+			unknownRequest(clientLog, r)
 		}
 	}
 
@@ -1183,6 +1207,7 @@ func (cl *ClientListener) capabilitiesPayload() ([]byte, error) {
 	if cl.server.doors != nil {
 		caps.DoorsVersion = sharedoors.VersionFailover
 	}
+	cl.setResumeCapability(&caps)
 	return json.Marshal(caps)
 }
 

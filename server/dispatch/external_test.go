@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 
+	"github.com/pohcee/procy-server/share/session"
+
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/comm"
@@ -33,6 +35,10 @@ func (externalDispatcher) CloseTunnel(context.Context, string, string, bool) err
 func (externalDispatcher) SetTunnelACL(context.Context, string, string, *string) error { return nil }
 func (externalDispatcher) RefreshUpdatesStatus(context.Context, string) error          { return nil }
 func (externalDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
+	return nil
+}
+
+func (externalDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
 	return nil
 }
 func (externalDispatcher) OpenStream(context.Context, string, dispatch.StreamRequest) (io.ReadWriteCloser, error) {

@@ -262,6 +262,12 @@ func (al *APIListener) checkUnrestrictedTunnels(ctx context.Context, user *users
 }
 
 func (al *APIListener) permissionsMiddleware(permission string) mux.MiddlewareFunc {
+	return al.permissionsMiddlewareSaying(permission, "")
+}
+
+// permissionsMiddlewareSaying is permissionsMiddleware; a user without the permission gets message, when set, in
+// place of the store's (the same status and error code).
+func (al *APIListener) permissionsMiddlewareSaying(permission, message string) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if al.insecureForTests {
@@ -285,6 +291,11 @@ func (al *APIListener) permissionsMiddleware(permission string) mux.MiddlewareFu
 				}
 			} else {
 				err = al.userService.CheckPermission(r.Context(), currUser, permission)
+				var refused errors2.APIError
+				if err != nil && message != "" && errors.As(err, &refused) && refused.HTTPStatus == http.StatusForbidden {
+					refused.Message = message
+					err = refused
+				}
 				if err != nil {
 					al.jsonError(w, err)
 					return

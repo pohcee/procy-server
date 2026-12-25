@@ -160,6 +160,9 @@ type ServerOpts struct {
 	// Dispatcher, when set, does the work on clients (commands, scripts, tunnels, uploads) instead of
 	// dispatch.Local, which uses the connections of the clients connected to this server.
 	Dispatcher dispatch.Dispatcher
+	// HeldChecker, when set, checks the streams devices of this process hold detached (a device process: the peer
+	// node's hub, which asks api processes). Else a process that serves the API checks them itself.
+	HeldChecker dispatch.HeldChecker
 	// Capabilities, when set, adjusts the capabilities reported by GET /api/v1/status.
 	// It receives the capabilities computed from the config and returns the ones to report.
 	Capabilities func(servercaps.Capabilities) servercaps.Capabilities
@@ -361,12 +364,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			p.SetTunnelRates(s.enforcer)
 		}
 	}
-	local := dispatch.NewLocal(s.clientService, s.fileGrants, s.Logger.Fork("dispatch"))
-	local.SetMeter(s.meter)
-	if s.enforcer != nil {
-		local.SetTransferGuard(s.enforcer)
-	}
-	s.localDispatcher = local
+	s.localDispatcher = s.newLocalDispatcher()
 	s.dispatcher = opts.Dispatcher
 	if s.dispatcher == nil {
 		s.dispatcher = s.localDispatcher
@@ -412,6 +410,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 			DeviceTenants: opts.DeviceTenants,
 			Meter:         s.meter,
 			Doors:         s.clientDoors(),
+			HeldChecker:   func() dispatch.HeldChecker { return s.heldChecker(opts.HeldChecker) },
 		})
 		if err != nil {
 			return nil, err
@@ -523,6 +522,7 @@ func NewServer(ctx context.Context, config *chconfig.Config, opts *ServerOpts) (
 	}
 	s.setupPublicPorts(repos.PublicPorts, portsMax)
 	s.setupPortGuard(repos)
+	s.setupStateFlusher()
 
 	// from here on the caches follow the changes other nodes make
 	s.watchCluster()
@@ -607,6 +607,29 @@ func initPrivateKey(seed string) (ssh.Signer, error) {
 // jobs, API sessions, measurements, notifications and library versions, the purge of disconnected clients and the
 // sync of the built-in library entries. A device process ([storage] role = "device") runs none of it: it holds no
 // lease and has no access to what these tasks change; the api processes of the cluster run them.
+// newLocalDispatcher is the dispatcher of the clients connected to this process.
+func (s *Server) newLocalDispatcher() *dispatch.Local {
+	local := dispatch.NewLocal(s.clientService, s.fileGrants, s.Logger.Fork("dispatch"))
+	local.SetMeter(s.meter)
+	local.SetResume(s.config.Connect.Resume && !s.config.Connect.Disabled)
+	if s.enforcer != nil {
+		local.SetTransferGuard(s.enforcer)
+	}
+	return local
+}
+
+// heldChecker checks the streams this process's devices hold: given (a device process), else the API's own checks
+// when this process serves the API.
+func (s *Server) heldChecker(given dispatch.HeldChecker) dispatch.HeldChecker {
+	if given != nil {
+		return given
+	}
+	if s.runsAPIWork() && s.apiListener != nil {
+		return s.apiListener
+	}
+	return nil
+}
+
 func (s *Server) runsAPIWork() bool {
 	return s.config.Storage.Role != chconfig.StorageRoleDevice
 }
@@ -763,6 +786,16 @@ func (s *Server) setupPortGuard(repos *Repositories) {
 	}
 }
 
+// setupStateFlusher makes a close of a tunnel wait until the database has it, on a device process (its coordinator
+// ships the outbox: clients.StateFlusher).
+func (s *Server) setupStateFlusher() {
+	p, ok := s.clientService.(*clients.ClientServiceProvider)
+	f, isFlusher := s.cluster.(clients.StateFlusher)
+	if ok && isFlusher {
+		p.SetStateFlusher(f)
+	}
+}
+
 // setupPublicPorts checks every tunnel this process starts against its organization's public ports, read from store
 // and capped by maxMode ([public_ports] max), and closes what a change no longer allows: through the change feed in
 // a cluster, through EnforcePorts standalone. Each tunnel it closes is in the audit log (client.tunnel delete,
@@ -900,6 +933,10 @@ func (s *Server) Close() error {
 	s.Logger.Debugf("closing server")
 	// first, while the clients are connected and the audit log takes entries
 	s.apiListener.CloseRemoteSessions()
+	// before the databases it uses close
+	if s.apiListener.stopRecordings != nil {
+		s.apiListener.stopRecordings()
+	}
 	wg := &errgroup.Group{}
 
 	if s.clientListener != nil {

@@ -28,6 +28,9 @@ type Session struct {
 type Location struct {
 	NodeID      string
 	PeerAddress string
+	// Incarnation names the process's start (its version and start time), where known (DeviceNodes): a new one is a
+	// restarted or updated process.
+	Incarnation string
 }
 
 // NodeInfo is what a device process reports about itself.

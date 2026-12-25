@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -311,4 +312,125 @@ func TestAddAll(t *testing.T) {
 	assert.Equal(t, []string{"t2", "t3"}, keys(t, o, KindTunnelConnection))
 	assert.Error(t, o.AddAll(ctx, []Item{{Kind: KindAudit, Tenant: "", Key: "x"}}))
 	assert.NoError(t, o.AddAll(ctx, nil))
+}
+
+func TestLatestClientState(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 0)
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k1", []byte(`{"client_id":"c1","n":1}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k2", []byte(`{"client_id":"c2","n":2}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k3", []byte(`{"client_id":"c1","n":3}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "b", "k4", []byte(`{"client_id":"c1","n":4}`)))
+	require.NoError(t, o.Add(ctx, KindConnectionEvent, "a", "k5", []byte(`{"client_id":"c1","n":5}`)))
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k6", []byte(`not json`)), "a payload that isn't JSON is still taken")
+
+	it, err := o.LatestClientState(ctx, "a", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it)
+	assert.Equal(t, "k3", it.Key, "the newest of the kind and tenant")
+
+	it, err = o.LatestClientState(ctx, "a", "c9")
+	require.NoError(t, err)
+	assert.Nil(t, it)
+
+	require.NoError(t, o.Remove(ctx, []int64{3}))
+	it, err = o.LatestClientState(ctx, "a", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it)
+	assert.Equal(t, "k1", it.Key, "a shipped item is gone")
+
+	var plan []struct {
+		ID, Parent, NotUsed int
+		Detail              string
+	}
+	require.NoError(t, o.db.Select(&plan, `EXPLAIN QUERY PLAN SELECT id FROM outbox
+		WHERE tenant_id = ? AND kind = 'client_state' AND `+clientIDOf+` = ? ORDER BY id DESC LIMIT 1`, "a", "c1"))
+	require.NotEmpty(t, plan)
+	assert.Contains(t, plan[0].Detail, "outbox_client_state", "the lookup reads the index")
+}
+
+// schema039 is the schema of the outbox of 0.39, which has no index of client states.
+const schema039 = `CREATE TABLE IF NOT EXISTS outbox (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	kind      TEXT    NOT NULL,
+	tenant_id TEXT    NOT NULL,
+	key       TEXT    NOT NULL,
+	payload   BLOB    NOT NULL,
+	added_at  DATETIME NOT NULL,
+	UNIQUE (kind, tenant_id, key)
+);
+CREATE INDEX IF NOT EXISTS outbox_kind ON outbox (kind, id);
+CREATE INDEX IF NOT EXISTS outbox_tenant_kind ON outbox (tenant_id, kind, id);`
+
+// An outbox file of 0.39 keeps its pending items when this version opens it, and 0.39 can use the file again.
+func TestLatestClientStateUpgradeAndBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "outbox.db")
+	old, err := sqlx.Open("sqlite3", "file:"+path+"?_journal_mode=WAL")
+	require.NoError(t, err)
+	_, err = old.Exec(schema039)
+	require.NoError(t, err)
+	_, err = old.Exec(`INSERT INTO outbox (kind, tenant_id, key, payload, added_at) VALUES ('client_state', 'a', 'k1', ?, ?)`,
+		[]byte(`{"client_id":"c1"}`), time.Now())
+	require.NoError(t, err)
+	require.NoError(t, old.Close())
+
+	o, err := Open(path, Options{})
+	require.NoError(t, err)
+	it, err := o.LatestClientState(ctx, "a", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it, "the pending state written by 0.39 is found")
+	require.NoError(t, o.Add(ctx, KindClientState, "a", "k2", []byte(`{"client_id":"c1"}`)))
+	require.NoError(t, o.Close())
+
+	// back to 0.39: its open and its writes work on the file with the index
+	old, err = sqlx.Open("sqlite3", "file:"+path+"?_journal_mode=WAL")
+	require.NoError(t, err)
+	_, err = old.Exec(schema039)
+	require.NoError(t, err)
+	_, err = old.Exec(`INSERT INTO outbox (kind, tenant_id, key, payload, added_at) VALUES ('client_state', 'a', 'k3', ?, ?)`,
+		[]byte(`{"client_id":"c1"}`), time.Now())
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, old.Get(&n, `SELECT count(*) FROM outbox WHERE kind = 'client_state'`))
+	assert.Equal(t, 3, n)
+	_, err = old.Exec(`DELETE FROM outbox WHERE key = 'k1'`)
+	require.NoError(t, err)
+	require.NoError(t, old.Close())
+
+	o, err = Open(path, Options{})
+	require.NoError(t, err)
+	defer o.Close()
+	it, err = o.LatestClientState(ctx, "a", "c1")
+	require.NoError(t, err)
+	require.NotNil(t, it)
+	assert.Equal(t, "k3", it.Key, "what 0.39 wrote meanwhile is in the index")
+}
+
+// Flush ships the items of one kind now, waits for a round that is shipping, and leaves them when the database is down.
+func TestFlush(t *testing.T) {
+	o := open(t, filepath.Join(t.TempDir(), "outbox.db"), 0)
+	for i := 0; i < 5; i++ {
+		require.NoError(t, o.Add(ctx, KindClientState, "a", fmt.Sprintf("s%d", i), []byte(`{"client_id":"c"}`)))
+	}
+	require.NoError(t, o.Add(ctx, KindAudit, "a", "x", []byte(`{}`)))
+	sink := &fakeSink{down: true}
+	s := &Shipper{Outbox: o, Sink: sink, Batch: 2}
+
+	require.Error(t, s.Flush(ctx, KindClientState))
+	assert.Len(t, keys(t, o, KindClientState), 5, "kept while the database is down")
+
+	sink.mu.Lock()
+	sink.down = false
+	sink.mu.Unlock()
+	require.NoError(t, s.Flush(ctx, KindClientState))
+	assert.Empty(t, keys(t, o, KindClientState))
+	assert.Equal(t, []string{"x"}, keys(t, o, KindAudit), "only the kind asked for")
+
+	// a round that holds the shipping keeps Flush waiting until its context ends
+	unlock, err := s.lock(ctx)
+	require.NoError(t, err)
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	assert.ErrorIs(t, s.Flush(short, KindClientState), context.DeadlineExceeded)
+	unlock()
+	require.NoError(t, s.Flush(ctx, KindClientState))
 }

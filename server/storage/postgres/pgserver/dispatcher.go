@@ -9,6 +9,7 @@ import (
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // ErrNotConnected is what every NotConnectedDispatcher call returns. It wraps dispatch.ErrClientNotConnected, so the
@@ -63,4 +64,8 @@ func (NotConnectedDispatcher) OpenStream(context.Context, string, dispatch.Strea
 
 func (NotConnectedDispatcher) OpenSession(context.Context, string, dispatch.SessionRequest) (*dispatch.Session, error) {
 	return nil, ErrNotConnected
+}
+
+func (NotConnectedDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
+	return ErrNotConnected
 }

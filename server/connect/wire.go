@@ -38,13 +38,21 @@ const (
 	CodeDeviceRefuses = "device_refuses"
 	// CodeServerError: the server couldn't check or open the connection (not in the plan's table: added).
 	CodeServerError = "server_error"
+	// CodeResumeUnknown (/ws/resume): the device holds no such stream, or not for this person, key and target.
+	CodeResumeUnknown = "resume_unknown"
 
 	// end only
 	CodeSignedOut      = "signed_out"
 	CodeAccessLost     = "access_lost"
 	CodeDeviceGone     = "device_gone"
 	CodeServerStopping = "server_stopping"
+
+	// pause only (a resumable connection: procy attaches again)
+	CodeDeviceReconnecting = "device_reconnecting"
 )
+
+// ResumeVersion is the answer's "resume" of a process that serves /ws/resume (share/session ResumeVersion).
+const ResumeVersion = 1
 
 // Modes of an answer.
 const (
@@ -74,12 +82,17 @@ type answer struct {
 	ConnectionID string `json:"connection_id,omitempty"`
 	// HalfClose (mode server): procy may send eof; the server passes it on to the device and keeps relaying the
 	// device's bytes until its side ends. Without it procy closes both ways at its end (PROTOCOL.md).
-	HalfClose bool   `json:"half_close,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Message   string `json:"message,omitempty"`
+	HalfClose bool `json:"half_close,omitempty"`
+	// Resume (mode device): this process serves /ws/resume and the device's node can make the connection
+	// resumable; procy offers resuming only then. ResumeOf: an attachment's stream (/ws/resume).
+	Resume   int    `json:"resume,omitempty"`
+	ResumeOf string `json:"resume_of,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Message  string `json:"message,omitempty"`
 }
 
-// control is any later text frame: {"type":"eof"} either way, {"type":"end",…} server → procy.
+// control is any later text frame: {"type":"eof"} either way, {"type":"end",…} and {"type":"pause",…} (resumable
+// connections only) server → procy.
 type control struct {
 	Type    string `json:"type"`
 	Code    string `json:"code,omitempty"`
@@ -102,11 +115,18 @@ var messages = map[string]string{
 	CodeBadRequest:        "The request is invalid.",
 	CodeDeviceRefuses:     "The device doesn't accept this connection (its [connections] settings).",
 	CodeServerError:       "The server couldn't check or open the connection. Try again later.",
+	CodeResumeUnknown:     "The device doesn't hold this connection anymore.",
 	CodeSignedOut:         "Your sign-in ended.",
 	CodeAccessLost:        "You don't have access to this device anymore.",
 	CodeDeviceGone:        "The device is gone.",
 	CodeServerStopping:    "The server is stopping.",
+
+	CodeDeviceReconnecting: "The connection through the device broke; the device is reconnecting.",
 }
+
+// msgDeviceBroke is the end of a connection that can't be resumed when its way through the device broke. Its code is
+// device_offline, which no procy takes as final: the device may be back in a moment.
+const msgDeviceBroke = "The connection through the device broke. The device may be reconnecting."
 
 // refusalOf returns the code and message of an error of a check or of opening the connection.
 func refusalOf(err error) (code, message string) {
@@ -115,6 +135,8 @@ func refusalOf(err error) (code, message string) {
 	switch {
 	case errors.As(err, &r):
 		code, message = r.Code, r.Message
+	case errors.Is(err, dispatch.ErrResumeUnknown):
+		code = CodeResumeUnknown
 	case errors.Is(err, dispatch.ErrDeviceRefuses):
 		code = CodeDeviceRefuses
 	case errors.Is(err, dispatch.ErrDeviceOld):
@@ -151,9 +173,8 @@ func endCode(code string) string {
 	switch code {
 	case CodeUnauthorized:
 		return CodeSignedOut
-	case CodeDeviceOffline:
-		return CodeDeviceGone
-	case CodeTransferLimit, CodeDevicePaused, CodeSignedOut, CodeAccessLost, CodeDeviceGone, CodeServerStopping:
+	case CodeTransferLimit, CodeDevicePaused, CodeSignedOut, CodeAccessLost, CodeDeviceGone, CodeServerStopping,
+		CodeDeviceOffline: // not final for any procy (device_gone is, for those before automatic retry)
 		return code
 	}
 	return CodeAccessLost
@@ -170,3 +191,6 @@ func DeviceRefusal(name, what string) *Refusal {
 	}
 	return &Refusal{Code: CodeDeviceRefuses, Message: messages[CodeDeviceRefuses]}
 }
+
+// EndCode is the code a check's refusal ends an open connection (or a held stream) with.
+func EndCode(code string) string { return endCode(code) }

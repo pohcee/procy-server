@@ -27,6 +27,7 @@ import (
 type channelConn struct {
 	*test.ConnMock
 	openErr error
+	result  []byte // the device's procy-connect-result on every channel; nil: none
 	targets []string
 	kinds   []string
 }
@@ -52,7 +53,10 @@ func (c *channelConn) OpenChannel(kind string, extra []byte) (ssh.Channel, <-cha
 		_, _ = b.Write([]byte("hello"))
 		_, _ = io.Copy(b, b)
 	}()
-	reqs := make(chan *ssh.Request)
+	reqs := make(chan *ssh.Request, 1)
+	if c.result != nil {
+		reqs <- &ssh.Request{Type: "procy-connect-result", Payload: c.result}
+	}
 	close(reqs)
 	return pipeChannel{Conn: a}, reqs, nil
 }

@@ -162,6 +162,8 @@ func toWire(err error) *wireError {
 		return &wireError{Kind: kindExitNotReady, Message: err.Error()}
 	case errors.Is(err, doors.ErrRefused):
 		return &wireError{Kind: kindExitRefused, Message: err.Error()}
+	case errors.Is(err, dispatch.ErrResumeUnknown):
+		return &wireError{Kind: kindResumeUnknown, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrClientNotConnected):
 		return &wireError{Kind: kindNotConnected, Message: err.Error()}
 	case errors.Is(err, dispatch.ErrTunnelNotFound):
@@ -198,6 +200,8 @@ func (w *wireError) err() error {
 		return doors.ErrExitNotReady
 	case kindExitRefused:
 		return doors.ErrRefused
+	case kindResumeUnknown:
+		return dispatch.ErrResumeUnknown
 	case kindNotConnected:
 		return dispatch.ErrClientNotConnected
 	case kindTunnelNotFound:

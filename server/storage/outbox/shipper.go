@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,36 @@ type Shipper struct {
 	mu sync.Mutex
 	// unavailable holds the kinds set aside (ErrUnavailable) and when to try them again
 	unavailable map[Kind]time.Time
+	// shipping is held by one ShipAll or Flush at a time, so that an item isn't shipped twice at once
+	shipping     chan struct{}
+	shippingOnce sync.Once
+}
+
+// lock takes shipping, or returns ctx's error once it is done first.
+func (s *Shipper) lock(ctx context.Context) (func(), error) {
+	s.shippingOnce.Do(func() { s.shipping = make(chan struct{}, 1) })
+	select {
+	case s.shipping <- struct{}{}:
+		return func() { <-s.shipping }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Flush ships the pending items of kind now, waiting for a round of Run that is shipping. It returns when they are
+// shipped, or with an error when they can't be (they stay, Run ships them later) or ctx is done first.
+func (s *Shipper) Flush(ctx context.Context, kind Kind) error {
+	s.defaults()
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if s.setAside(kind) {
+		return fmt.Errorf("outbox: %s can't be shipped for now: %w", kind, ErrUnavailable)
+	}
+	_, err = s.shipKind(ctx, kind)
+	return err
 }
 
 func (s *Shipper) defaults() {
@@ -118,6 +149,11 @@ func (s *Shipper) Run(ctx context.Context) {
 // round; the other kinds are still shipped, and the first error is returned.
 func (s *Shipper) ShipAll(ctx context.Context) (int, error) {
 	s.defaults()
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	total := 0
 	var firstErr error
 	for _, kind := range Kinds {

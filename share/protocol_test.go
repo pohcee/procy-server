@@ -103,6 +103,7 @@ func TestConnectionRequestNoDoors(t *testing.T) {
 	assert.Equal(t, string(step1), string(out))
 	assert.NotContains(t, string(out), "DoorsVersion")
 	assert.NotContains(t, string(out), `"doors"`)
+	assert.NotContains(t, string(out), "ResumeVersion")
 
 	// a client with doors says so
 	c.DoorsVersion = 1
@@ -113,4 +114,63 @@ func TestConnectionRequestNoDoors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.DoorsVersion)
 	assert.True(t, got.ClientConfiguration.Doors.Enabled)
+}
+
+// Released clients say nothing about resuming: ResumeVersion 0. A client that holds streams says so, and the field
+// is omitted when 0, so a client without it sends the request of before.
+func TestConnectionRequestResume(t *testing.T) {
+	for _, f := range []string{
+		"testdata/connection_request_0.30.json",
+		"testdata/connection_request_openrport_0.9.14.json",
+		"testdata/connection_request_step1.json",
+	} {
+		b, err := os.ReadFile(f)
+		require.NoError(t, err)
+		c, err := DecodeConnectionRequest(b)
+		require.NoError(t, err)
+		assert.Equal(t, 0, c.ResumeVersion, f)
+	}
+	c := &ConnectionRequest{ID: "c", ConnectVersion: 1, ResumeVersion: 1}
+	out, err := EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"ResumeVersion":1`)
+	got, err := DecodeConnectionRequest(out)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.ResumeVersion)
+}
+
+// A client without resuming sends the request of before, byte for byte, and old requests decode without it
+// (share/session/PROTOCOL.md, section 10).
+func TestConnectionRequestNoResume(t *testing.T) {
+	for _, f := range []string{
+		"testdata/connection_request_0.30.json",
+		"testdata/connection_request_openrport_0.9.14.json",
+		"testdata/connection_request_step1.json",
+	} {
+		t.Run(f, func(t *testing.T) {
+			b, err := os.ReadFile(f)
+			require.NoError(t, err)
+			c, err := DecodeConnectionRequest(b)
+			require.NoError(t, err)
+			assert.Equal(t, 0, c.ResumeVersion)
+		})
+	}
+
+	step1, err := os.ReadFile("testdata/connection_request_step1.json")
+	require.NoError(t, err)
+	c, err := DecodeConnectionRequest(step1)
+	require.NoError(t, err)
+	out, err := EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	assert.Equal(t, string(step1), string(out))
+	assert.NotContains(t, string(out), "ResumeVersion")
+
+	// a client that holds streams says so
+	c.ResumeVersion = 1
+	out, err = EncodeConnectionRequest(c)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"ResumeVersion":1`)
+	got, err := DecodeConnectionRequest(out)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.ResumeVersion)
 }

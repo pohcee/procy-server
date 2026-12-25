@@ -21,6 +21,7 @@ import (
 
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/dispatch"
+	"github.com/pohcee/procy-server/share/session"
 )
 
 // fakeBackend opens sessions as told, and refuses rechecks with recheckErr.
@@ -33,6 +34,25 @@ type fakeBackend struct {
 	streams    int // OpenStream calls
 	sessionReq dispatch.SessionRequest
 	device     *fakeDevice
+	drops      []droppedHeld
+}
+
+type droppedHeld struct {
+	clientID, person string
+	drops            []session.Drop
+}
+
+func (b *fakeBackend) DropHeld(_ context.Context, clientID, person string, drops []session.Drop) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.drops = append(b.drops, droppedHeld{clientID, person, drops})
+	return nil
+}
+
+func (b *fakeBackend) dropped() []droppedHeld {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]droppedHeld(nil), b.drops...)
 }
 
 func (b *fakeBackend) Recheck(context.Context) error {
@@ -119,10 +139,10 @@ const personKey = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 
 func testRequest(endToEnd bool) Request {
 	return Request{
-		Tenant: "org-a", Username: "jason", ClientID: "c1", ClientName: "erp-gateway",
+		Tenant: "org-a", Username: "robin", ClientID: "c1", ClientName: "erp-gateway",
 		Session: dispatch.SessionRequest{
 			StreamRequest: dispatch.StreamRequest{Host: "127.0.0.1", Port: 22, Scheme: "ssh"},
-			Username:      "jason", PersonKey: personKey, EndToEnd: endToEnd,
+			Username:      "robin", PersonKey: personKey, EndToEnd: endToEnd,
 		},
 	}
 }
@@ -174,7 +194,7 @@ func TestAnswerDevice(t *testing.T) {
 	assert.Equal(t, "SHA256:dev", a["device_key"])
 	assert.Equal(t, "c1", a["client_id"])
 	assert.Equal(t, "erp-gateway", a["client_name"])
-	assert.Equal(t, "jason", a["user"])
+	assert.Equal(t, "robin", a["user"])
 	assert.NotEmpty(t, a["connection_id"])
 	assert.Equal(t, a["connection_id"], b.sessionReq.ConnectionID, "the session is recorded under it")
 
@@ -278,7 +298,7 @@ func TestRecheckEnds(t *testing.T) {
 		&Refusal{Code: CodeNoAccess}:          "access_lost",
 		&Refusal{Code: CodeRestrictedTunnels}: "access_lost",
 		&Refusal{Code: CodeTransferLimit}:     "transfer_limit",
-		&Refusal{Code: CodeDeviceOffline}:     "device_gone",
+		&Refusal{Code: CodeDeviceOffline}:     "device_offline",
 	} {
 		b := &fakeBackend{}
 		b.session = deviceSession(b, true)

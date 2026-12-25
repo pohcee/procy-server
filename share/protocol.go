@@ -53,6 +53,12 @@ type ConnectionRequest struct {
 	// procy-door-exit channels only to a client with 1 or more. Omitted when 0, so a client without doors sends the
 	// request of before (share/doors/PROTOCOL.md).
 	DoorsVersion int `json:",omitempty"`
+
+	// ResumeVersion is session.ResumeVersion when the client holds resumable streams ([connections] resume on,
+	// ConnectVersion >= 1, a DeviceKey); else 0 (every client before it). The server sends procy-connect-drop and
+	// attachment channels only to a client with 1 or more. Omitted when 0, so a client without it sends the request
+	// of before (share/session/PROTOCOL.md, section 10).
+	ResumeVersion int `json:",omitempty"`
 }
 
 // What a client can refuse (ConnectionRequest.Refuses).

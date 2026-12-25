@@ -6,6 +6,8 @@ import "errors"
 const (
 	DefaultConnectMaxPerUser         = 100
 	DefaultConnectMaxPerOrganization = 1000
+	// DefaultResumeAttemptsPerMinute bounds the attempts to continue one paused connection, per API process.
+	DefaultResumeAttemptsPerMinute = 30
 )
 
 // ConnectConfig is the [connect] section: people's connections to devices through their sign-in (procy forward,
@@ -17,11 +19,23 @@ type ConnectConfig struct {
 	// process.
 	MaxPerUser         int `mapstructure:"max_per_user"`
 	MaxPerOrganization int `mapstructure:"max_per_organization"`
+	// Resume lets connections encrypted to a device continue after a short break of the path (a restart, an update,
+	// the network): this process answers /ws/resume, says "resume" in its answers, and, with a client listener,
+	// tells devices that it routes attachments (Capabilities.ResumeVersion). Default true (SetDefaults).
+	Resume bool `mapstructure:"resume"`
+	// ResumeAttemptsPerMinute bounds the attempts to continue one paused connection, per API process.
+	ResumeAttemptsPerMinute int `mapstructure:"resume_attempts_per_minute"`
 }
 
 func (c *ConnectConfig) validate() error {
 	if c.MaxPerUser < 0 || c.MaxPerOrganization < 0 {
 		return errors.New("[connect] max_per_user and max_per_organization must not be negative")
+	}
+	if c.ResumeAttemptsPerMinute < 0 {
+		return errors.New("[connect] resume_attempts_per_minute must not be negative")
+	}
+	if c.ResumeAttemptsPerMinute == 0 {
+		c.ResumeAttemptsPerMinute = DefaultResumeAttemptsPerMinute
 	}
 	if c.MaxPerUser == 0 {
 		c.MaxPerUser = DefaultConnectMaxPerUser

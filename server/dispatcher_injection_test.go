@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pohcee/procy-server/share/session"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -75,6 +77,10 @@ func (d *recordingDispatcher) OpenSession(context.Context, string, dispatch.Sess
 }
 func (d *recordingDispatcher) RefreshUpdatesStatus(context.Context, string) error { return nil }
 func (d *recordingDispatcher) UpdateAttributes(context.Context, string, models.Attributes) error {
+	return nil
+}
+
+func (d *recordingDispatcher) DropHeld(context.Context, string, string, []session.Drop) error {
 	return nil
 }
 

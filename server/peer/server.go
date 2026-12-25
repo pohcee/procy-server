@@ -43,7 +43,10 @@ type ServerOptions struct {
 	MaxUploadBytes int64
 	// Doors, when set ([doors] enabled), answers the calls of the tunnels between devices; nil: their paths don't exist.
 	Doors doors.Node
-	Log   *logger.Logger
+	// Held, when set, takes the offers of api processes to check the streams devices hold (pathConnectHeld); nil:
+	// the path doesn't exist.
+	Held *HeldHub
+	Log  *logger.Logger
 }
 
 // Server is the peer listener of a device process: it accepts work on its clients from api processes, and
@@ -56,6 +59,8 @@ type Server struct {
 	http   *http.Server
 	ln     net.Listener
 	served chan error
+	// results are the resumable sessions open here (pathConnectResult)
+	results results
 
 	closeOnce sync.Once
 	closeErr  error
@@ -87,6 +92,10 @@ func NewServer(o ServerOptions) (*Server, error) {
 	handle(pathUpload, s.handleUpload)
 	handle(pathStream, s.handleStream)
 	handle(pathSession, s.handleSession)
+	handle(pathResume, s.handleResume)
+	handle(pathConnectDrop, s.handleConnectDrop)
+	handle(pathConnectResult, s.handleConnectResult)
+	handle(pathConnectHeld, s.handleConnectHeld) // 404 without a hub (Held)
 	if o.Doors != nil {
 		handle(pathDoor, s.handleDoor, RoleDevice) // the entry's node calls the exit's
 		handle(pathDoorsChanged, s.handleDoorsChanged)

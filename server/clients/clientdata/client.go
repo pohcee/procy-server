@@ -92,6 +92,10 @@ type Client struct {
 	// DoorsVersion is what the client said at connect about doors (chshare.ConnectionRequest.DoorsVersion); 0 for
 	// clients before that and after a reconnect with one. Use DoorsConnection to decide whether to send doors.
 	DoorsVersion int `json:"doors_version,omitempty"`
+	// ResumeVersion is what the client said at connect about resumable connections
+	// (chshare.ConnectionRequest.ResumeVersion); 0 for clients before that. Use GetConnectionWithResume to decide
+	// whether to send anything of resuming.
+	ResumeVersion int `json:"resume_version,omitempty"`
 
 	Connection   ssh.Conn        `json:"-"`
 	Context      context.Context `json:"-"`
@@ -350,6 +354,23 @@ func (c *Client) GetConnectionWithCapability() (conn ssh.Conn, version int, devi
 	c.flock.RLock()
 	defer c.flock.RUnlock()
 	return c.Connection, c.ConnectVersion, c.DeviceKey
+}
+
+// GetConnectionWithResume is GetConnectionWithCapability with what the client said on that very connection about
+// resumable connections (ResumeVersion).
+func (c *Client) GetConnectionWithResume() (conn ssh.Conn, version int, deviceKey string, resumeVersion int) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.ConnectVersion, c.DeviceKey, c.ResumeVersion
+}
+
+// ResumeConnection is the client's connection and whether the client said on that very connection that it holds
+// resumable streams: ResumeVersion >= 1, ConnectVersion >= 1 and a DeviceKey. Only then may procy-connect-drop be
+// sent on it.
+func (c *Client) ResumeConnection() (conn ssh.Conn, ok bool) {
+	c.flock.RLock()
+	defer c.flock.RUnlock()
+	return c.Connection, c.ResumeVersion >= 1 && c.ConnectVersion >= 1 && c.DeviceKey != ""
 }
 
 // DoorsConnection is the client's connection and whether the client said on that very connection that it takes
@@ -652,6 +673,23 @@ func (c *Client) generateNewTunnelID() int64 {
 	return atomic.AddInt64(&c.tunnelIDAutoIncrement, 1)
 }
 
+// KeepTunnelIDsAbove makes the tunnel ids NewTunnelID gives from now on greater than the id of each of tunnels that
+// is a number: tunnels of an earlier session started again keep their ids, and new ones don't take them.
+func (c *Client) KeepTunnelIDsAbove(tunnels []*clienttunnel.Tunnel) {
+	for _, t := range tunnels {
+		n, err := strconv.ParseInt(t.ID, 10, 64)
+		if err != nil {
+			continue
+		}
+		for {
+			cur := atomic.LoadInt64(&c.tunnelIDAutoIncrement)
+			if cur >= n || atomic.CompareAndSwapInt64(&c.tunnelIDAutoIncrement, cur, n) {
+				break
+			}
+		}
+	}
+}
+
 func (c *Client) RemoveTunnelByID(tunnelID string) {
 	updatedTunnelList := make([]*clienttunnel.Tunnel, 0)
 	// TODO: (rs): not thread-safe
@@ -845,6 +883,7 @@ func NewClientFromConnRequest(ctx context.Context, existingClient *Client, clien
 	client.ConnectVersion = req.ConnectVersion
 	client.DeviceKey = req.DeviceKey
 	client.DoorsVersion = req.DoorsVersion
+	client.ResumeVersion = req.ResumeVersion
 	client.Refuses = req.Refuses
 	client.Address = clientHost
 	client.ConnectedHost = connectedHost

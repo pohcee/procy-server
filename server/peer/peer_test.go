@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pohcee/procy-server/share/session"
+
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,6 +103,12 @@ type fakeLocal struct {
 	noResult bool
 	stream   func(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error)
 	session  func(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error)
+	drops    []droppedHeld
+}
+
+type droppedHeld struct {
+	clientID, person string
+	drops            []session.Drop
 }
 
 func (f *fakeLocal) seen(ctx context.Context) {
@@ -187,6 +195,14 @@ func (f *fakeLocal) RefreshUpdatesStatus(ctx context.Context, _ string) error {
 }
 func (f *fakeLocal) UpdateAttributes(ctx context.Context, _ string, _ models.Attributes) error {
 	f.seen(ctx)
+	return f.err
+}
+
+func (f *fakeLocal) DropHeld(ctx context.Context, clientID, person string, drops []session.Drop) error {
+	f.seen(ctx)
+	f.mu.Lock()
+	f.drops = append(f.drops, droppedHeld{clientID: clientID, person: person, drops: drops})
+	f.mu.Unlock()
 	return f.err
 }
 

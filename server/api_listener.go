@@ -262,9 +262,9 @@ type APIListener struct {
 	// Repositories.Credentials and KnownHosts: no route
 	remoteSessions *remotesession.Manager
 	// people's connections (api_handler_connect.go)
-	connectOptions  connect.Options
-	connectStop     chan struct{}
-	connectStopOnce sync.Once
+	connectOptions connect.Options
+	connectStopper *connect.Stopper
+	heldSlots      heldSlots // the held checks running here
 	// driveStore is the list of drives that the processes of a cluster share; nil with a single one
 	driveStore drivelist.Store
 	// guacd opens remote desktops; nil if it isn't configured.
@@ -279,6 +279,8 @@ type APIListener struct {
 	// recordings records browser terminals and replays them; nil without Repositories.Recordings or remoteSessions:
 	// nothing is recorded, no routes
 	recordings *recordings.Service
+	// stopRecordings stops the sweeps of recordings and waits for them; nil without recordings.
+	stopRecordings func()
 	// views remembers recent replays, so that one viewing is one audit entry
 	views *recentViews
 	// desktopStore keeps the pictures of desktop recordings; nil without remote desktops or a store

@@ -2,6 +2,9 @@ package clienttunnel
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -13,6 +16,7 @@ import (
 	"github.com/pohcee/procy-server/server/tunnelactivity"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/models"
+	"github.com/pohcee/procy-server/share/tenant"
 )
 
 // ErrNotFound is the error for a tunnel its client doesn't have, or no longer has.
@@ -153,12 +157,87 @@ type Tunnel struct {
 	TunnelHost string `json:"tunnel_host,omitempty"`
 	// Bytes counts what the tunnel carried, only when usage metering is on (it is omitted otherwise).
 	Bytes *metering.TunnelBytes `json:"bytes,omitempty"`
+	// LastActivityAt is when the tunnel was last in use as far as it is known (LastActivity), written with the
+	// client's state: a tunnel started again after the device reconnects counts its idle timeout from it. Absent in
+	// what servers of 0.41 and earlier wrote.
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+	// Tenant is the organization the tunnel was opened in (absent in what servers of 0.41 and earlier wrote): a tunnel
+	// is never started again in another one.
+	Tenant tenant.ID `json:"tenant,omitempty"`
 	// stopCounting releases the context hook that ends the counting (set by Start when metered)
 	stopCounting func() bool
+	// activeSince is the earliest time its activity counts from (LastActivity); zero: its creation
+	activeSince time.Time
+	// stopProxy (nil: no proxy) stops the tunnel's HTTPS proxy, then releases the tunnel's own port (SetStopProxy)
+	stopProxy func()
+	// proxyCut makes the proxy's stop cut its open connections at once instead of letting them finish (CutProxy)
+	// (an int32, not an atomic.Bool: tunnels are copied as values, as stored)
+	proxyCut int32
 }
 
-// Terminate stops the tunnel; once it is stopped its byte counting ends.
+// CutProxy makes the stop of the tunnel's HTTPS proxy that follows cut its open connections at once, instead of
+// waiting for requests under way to finish: for a tunnel of a connection that a newer one replaced, whose requests
+// can't finish anyway.
+func (t *Tunnel) CutProxy() { atomic.StoreInt32(&t.proxyCut, 1) }
+
+// ProxyCut tells whether CutProxy was called.
+func (t *Tunnel) ProxyCut() bool { return atomic.LoadInt32(&t.proxyCut) == 1 }
+
+// SetStopProxy makes Terminate call stop first: the HTTPS proxy in front of the tunnel stops accepting, and closes
+// its connections, before the tunnel's port goes back to the pool (another device's tunnel may get it).
+func (t *Tunnel) SetStopProxy(stop func()) { t.stopProxy = stop }
+
+// StopProxy stops the tunnel's HTTPS proxy and releases the tunnel's port (see SetStopProxy); nothing without a proxy.
+func (t *Tunnel) StopProxy() {
+	if t.stopProxy != nil {
+		t.stopProxy()
+	}
+}
+
+// SetActiveSince makes at the tunnel's last activity until a connection comes: a tunnel started again keeps the
+// activity it had before.
+func (t *Tunnel) SetActiveSince(at time.Time) { t.activeSince = at }
+
+// LastActivity is when the tunnel was last in use: now while a connection is open, else the later of its last
+// connection's end, the start of its activity (SetActiveSince, else its creation) and the stored LastActivityAt.
+// It never goes back.
+func (t *Tunnel) LastActivity() time.Time {
+	last := t.activeSince
+	if last.IsZero() {
+		last = t.CreatedAt
+	}
+	if t.LastActivityAt != nil && t.LastActivityAt.After(last) {
+		last = *t.LastActivityAt
+	}
+	if t.TunnelProtocol != nil {
+		if at := t.TunnelProtocol.LastActive(); at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// MarshalJSON writes the tunnel with its LastActivity as last_activity_at, once it was started.
+func (t *Tunnel) MarshalJSON() ([]byte, error) {
+	type plain Tunnel
+	p := plain(*t)
+	if t.TunnelProtocol != nil {
+		at := t.LastActivity().UTC()
+		p.LastActivityAt = &at
+	}
+	return json.Marshal(&p)
+}
+
+// Terminate stops the tunnel; once it is stopped its byte counting ends. Its HTTPS proxy, if any, stops first.
 func (t *Tunnel) Terminate(force bool) error {
+	if t.stopProxy != nil {
+		if oc, ok := t.TunnelProtocol.(interface{ openConnections() int }); ok && !force {
+			if n := oc.openConnections(); n > 0 {
+				return fmt.Errorf("tunnel has %d active connection(s)", n)
+			}
+		}
+		t.stopProxy()
+	}
 	if err := t.TunnelProtocol.Terminate(force); err != nil {
 		return err
 	}

@@ -153,6 +153,13 @@ such a group, the kind stays, unless it turns the setting off. Where a device's 
 (recorded desktops only, or nothing together), 0.38 ends the approvals of a recorded terminal and cancels their
 requests, also those a node of 0.37 makes, within a minute.
 
+### Going back from 0.42 to 0.41
+
+0.41 starts and works on the database of 0.42 with no SQL: set the old version on one node after the other, as for an
+upgrade. Remove `resume` from the `[connect]` section first if you set it: 0.41 doesn't know the setting and doesn't
+start with it. Connections end at a break again, and tunnels opened on the website or through the API are lost when a
+device process restarts.
+
 ### Going back from 0.41 to 0.40
 
 0.40 starts and works on the database of 0.41 with no SQL: set the old version on one node after the other, as for an
@@ -626,6 +633,15 @@ send a user's requests to the same one (session affinity) for:
   up to about 20 seconds for it, and fails as "client is not connected" if the device takes longer. A command that may
   have reached the device is never sent twice: if the connection between the nodes breaks before the answer, the error
   says that it is unknown whether the command was carried out.
+* **Tunnels after a restart.** The tunnels of a device come back when it reconnects, to the restarted node or to
+  another one: the node reads them from the database, and a device process also from its outbox, so that a tunnel
+  closed just before the restart stays closed. Each is checked again as if it were opened now (see
+  [when the device reconnects](/docs/remote-access/managing-tunnels/#when-the-device-reconnects)). Nodes of 0.41 and
+  earlier don't do this; a cluster with both brings tunnels back only on the newer nodes. It needs no migration and no
+  new right for the device role. A device process ships its outbox before it stops, and answers a close of a tunnel
+  once the database has it. Its outbox file gets an index of client states on the first start; 0.41 can still use the
+  file. While the cluster has nodes of both versions, don't move devices between organizations: a tunnel written by
+  0.41 doesn't record its organization, so a newer node may start it again in the device's new one.
 
 ### Operating a cluster
 

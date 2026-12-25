@@ -280,6 +280,37 @@ or `procy rdp NAME` for a Windows device. Nothing on Windows needs SSH.
 person's key of its own choosing. A list of people's keys that the device accepts whatever the server says
 (`people_keys`) is not yet available. With both `false`, only commands, scripts and file reception remain.
 
+### Connections that survive a break
+
+A person's `procy` connection (`ssh`, `scp`, `rsync`, `rdp`, `forward`) continues after a short break of its path: a
+restart or update of the Procy server, or a network change on either side. The application sees a pause, then
+continues; nothing is lost or repeated. Meanwhile the device keeps its connection to the service (sshd, RDP, …) open.
+Three settings in `[connections]` control this:
+
+```toml
+[connections]
+  #resume = true
+  #resume_hold = '90s'
+  #resume_memory = '64MiB'
+```
+
+- **`resume`** turns it off with `false`. Connections then end at a break, as before.
+- **`resume_hold`** is how long the device keeps a connection whose path broke, from `10s` to `10m`. After that it
+  closes the connection to the service.
+- **`resume_memory`** is the most memory for the data of all these connections, from `1MiB` to `4GiB`. Beyond it, new
+  connections still work but end at the next break. A small device can set `'8MiB'`.
+
+A value that can't be used doesn't stop the client: it logs the mistake and uses the default. Restart the client after
+a change.
+
+While such a connection is open, the device checks its connection to the server every 5 seconds, and takes it as lost
+after 20 seconds in which nothing arrived. While it keeps a connection whose path broke, it connects again within 5
+seconds. A connection it keeps is closed within about 15 seconds when the person lost access to the device. When the
+person signed out during the break, nobody can continue it, and it is closed at the end of its hold time.
+
+What it can't do: a restart of the client, or of the person's `procy`, ends the connections, as before. It needs a
+client, a server and a `procy` that all have it; with an older one, connections work as before.
+
 ## Check the connection
 
 If the device doesn't show up:

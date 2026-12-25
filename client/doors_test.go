@@ -351,7 +351,7 @@ func TestConnectChannelUnchangedWithDoors(t *testing.T) {
 	entryKey := personKey(t)
 	c, d := exitClient(t, target.addr, entryKey)
 	// a door's key and ALPN on a person's channel: refused before TLS as in step 1
-	data, err := json.Marshal(session.ChannelRequest{V: session.Version, ALPN: session.ALPNDoor, Person: "jason",
+	data, err := json.Marshal(session.ChannelRequest{V: session.Version, ALPN: session.ALPNDoor, Person: "robin",
 		PersonKey: entryKey.Fingerprint(), Target: target.addr, ConnectionID: "c1"})
 	require.NoError(t, err)
 	_, _, err = d.server.OpenChannel(session.ChannelType, data)

@@ -68,7 +68,9 @@ localhost:11112 → erp-gateway 127.0.0.1:11112        Ctrl+C to stop
 
 * The local port is the device's port unless you give another one with `--local`. If it is in use, `procy` says so
   and stops; it never picks another port by itself.
-* It runs until you press Ctrl+C. There is no idle limit. It stops when you sign out or lose access to the device.
+* It runs until you press Ctrl+C. There is no idle limit. It stops when you sign out, lose access to the device, or
+  the device or its settings refuse the connection. When the server or the device is away for a moment, it keeps
+  listening (see [below](#when-the-server-or-the-device-is-away-for-a-moment)).
 * Point your program at `localhost:11112`.
 
 ## SSH, files and remote desktop
@@ -121,6 +123,66 @@ through Procy. `--scheme` only names the service in [tunnel activity](/docs/remo
 
 `procy ssh`, `scp`, `rsync` and `sshfs` stop with the same codes `2` and `4` when they can't connect; otherwise they
 end with the code of `ssh`, `scp`, `rsync` or `sshfs`.
+
+## When the server or the device is away for a moment
+
+The Procy server restarts for an update, and devices reconnect now and then. `procy ssh`, `scp`, `rsync`, `sshfs`,
+`rdp`, `forward` and `connect --stdio` wait for it while they connect, and say so in one line:
+
+```text
+The Procy server is stopping. Trying again for up to 60 s (Ctrl+C to stop).
+```
+
+* They wait up to 60 seconds, with pauses of 1 to 8 seconds that differ from one computer to the next, so that the
+  computers of an organization don't all come back at once. Only connecting is tried again: nothing is sent twice.
+* A device that has been offline for more than two minutes isn't waited for.
+* Refusals are never tried again: your sign-in, your access, the rules of your organization, the device's settings.
+  Waiting never lowers `--end-to-end` and never opens a port tunnel instead.
+* `PROCY_CONNECT_WAIT=SECONDS` sets the wait, `PROCY_CONNECT_WAIT=0` turns it off; `procy connect` and
+  `procy forward` also take `--wait SECONDS`. `procy connect --check` answers at once unless one of them is given.
+
+### Connections that go on after a break
+
+A connection encrypted from your computer to the device goes on after a short break of its way: a restart or update
+of the Procy server, the load balancer cutting long connections, the device's or your computer's network, or your
+computer sleeping for a moment. The device keeps its connection to the service (sshd, Remote Desktop, a database) open
+while `procy` connects again by itself, through any server, and both ends send what the other missed. Your program sees
+a stall, never a gap or a repeat: the shell is the same one, a copy goes on where it was.
+
+```text
+Connection to web-01 paused (server restarting); continuing…
+Connection to web-01 continued after 7 s.
+```
+
+* Nothing is said for a pause under 3 seconds; `--quiet` says nothing about pauses.
+* It needs server 0.42.0, a device's Procy client 0.42.0 and `procy` 1.13.0, or newer. With older ones, or a
+  device that has it off, connections work as before. `PROCY_RESUME=0` turns it off in `procy`.
+  `PROCY_CONNECT_WAIT` doesn't change it.
+* The device holds a paused connection for 90 seconds unless its settings say otherwise; `procy` tries for that long
+  and 15 seconds more, spread out so that many computers don't come back at once.
+* Each new try is checked as a new connection: your sign-in, your access, the device not paused. A refusal ends the
+  connection, and so does the server ending it (a sign-out, lost access, the transfer limit). The device must prove the
+  same key as before, and only your `procy` can continue it: it needs your computer's key and a secret that the server
+  never sees. A try that meets another key sends nothing and counts as failed: the next tries go on, and if none
+  works in time, `procy` says that the key didn't match.
+* When you lose access while the connection is paused, the device ends it. The Procy server can't continue it for
+  anyone.
+* A self-hosted server can turn this off with `resume = false` in the `[connect]` section of `rportd.conf`.
+* Ctrl+C, or the end of the program, ends a paused connection at once; `procy` tells the device to close its side
+  when it can reach it, else the device closes it at the end of its hold time.
+* A restart of the device's Procy client, or of `procy` itself, ends the connection: then it is lost, as below.
+
+When a connection is lost after it was open (it couldn't go on, or isn't one that can):
+
+* `procy ssh` at a terminal, without a command, connects again and opens a new shell, and says that it is a new one.
+  It does so three times in a row at most. Ctrl+C stops it.
+* `procy ssh` with a command never runs it a second time. It says that the connection was lost and that the command
+  may or may not have finished, and ends with the code of `ssh` (`255`).
+* `procy scp` and `procy rsync` copy again from the start, three times at most, unless one side is standard input or
+  output, a pipe, or a special file.
+* `procy forward` and `procy rdp` keep listening. The open connection ends; new connections wait for the server or the
+  device, and a waiting one ends as soon as its program closes it.
+* `procy sshfs` reconnects by itself, and each new connection waits as above.
 
 ## What the messages mean
 

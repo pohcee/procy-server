@@ -60,10 +60,35 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 	if err := al.recordings.SyncMirror(ctx); err != nil {
 		al.Errorf("COPYING THE RECORDING MODES next to the recordings failed: %v", err)
 	}
-	go al.recordings.Run(ctx)
-	go al.endUnrecordedTerminals(ctx, endUnrecordedEvery)
+	sweepCtx, stop := context.WithCancel(ctx)
+	var work sync.WaitGroup
+	work.Add(2)
+	go func() {
+		defer work.Done()
+		al.recordings.Run(sweepCtx)
+	}()
+	go func() {
+		defer work.Done()
+		al.endUnrecordedTerminals(sweepCtx, endUnrecordedEvery)
+	}()
+	al.stopRecordings = func() {
+		stop()
+		done := make(chan struct{})
+		go func() {
+			work.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(recordingsStopWait):
+			al.Errorf("the sweeps of recordings didn't stop within %v", recordingsStopWait)
+		}
+	}
 	al.initDesktopStore(ctx)
 }
+
+// recordingsStopWait bounds how long the server waits, when it closes, for a sweep that is running.
+const recordingsStopWait = 5 * time.Second
 
 // endUnrecordedEvery is how often a server ends the terminals that an administrator ended for not being recorded.
 var endUnrecordedEvery = 10 * time.Second

@@ -78,7 +78,13 @@ func newDeviceSSHConfig(t *testing.T, withKey bool, cfg *clientconfig.Config) *d
 		require.NoError(t, err)
 		c.deviceKey = k
 	}
+	return connectDeviceSSH(t, c)
+}
 
+// connectDeviceSSH gives c a new SSH connection, as when it connects to the server (again).
+// serverRequests, if given, gets the client's global requests; else they are refused.
+func connectDeviceSSH(t *testing.T, c *Client, serverRequests ...func(*ssh.Request)) *deviceSSH {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer l.Close()
@@ -102,7 +108,15 @@ func newDeviceSSHConfig(t *testing.T, withKey bool, cfg *clientconfig.Config) *d
 		}
 		conn, chans, reqs, err := ssh.NewServerConn(nc, serverConf)
 		if err == nil {
-			go ssh.DiscardRequests(reqs)
+			if len(serverRequests) > 0 {
+				go func() {
+					for r := range reqs {
+						serverRequests[0](r)
+					}
+				}()
+			} else {
+				go ssh.DiscardRequests(reqs)
+			}
 			go func() {
 				for ch := range chans {
 					_ = ch.Reject(ssh.Prohibited, "test server")
@@ -144,7 +158,7 @@ func testLogFile(t *testing.T) *os.File {
 }
 
 func channelRequest(target, personKey string) session.ChannelRequest {
-	return session.ChannelRequest{V: session.Version, ALPN: session.ALPNPerson, Person: "jason",
+	return session.ChannelRequest{V: session.Version, ALPN: session.ALPNPerson, Person: "robin",
 		PersonKey: personKey, Target: target, ConnectionID: "c1"}
 }
 

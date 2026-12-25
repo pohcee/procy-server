@@ -72,7 +72,9 @@ func (b ClientBuilder) ClientAuthID(clientAuthID string) ClientBuilder {
 }
 
 func (b ClientBuilder) DisconnectedDuration(disconnectedDuration time.Duration) ClientBuilder {
-	// override client Now with static value
+	// override client Now with static value, for the rest of the test
+	now := clientdata.Now
+	b.t.Cleanup(func() { clientdata.Now = now })
 	clientdata.Now = nowMockF
 	disconnectedAt := clientdata.Now().Add(-disconnectedDuration)
 	b.disconnectedAt = &disconnectedAt

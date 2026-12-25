@@ -107,15 +107,17 @@ func (c *InternalTunnelProxyConfig) validateHost() error {
 }
 
 type InternalTunnelProxy struct {
-	Tunnel               *Tunnel
-	Logger               *logger.Logger
-	Config               *InternalTunnelProxyConfig
-	Host                 string
-	Port                 string
-	TunnelHost           string
-	TunnelPort           string
-	acl                  atomic.Pointer[TunnelACL]
-	proxyServer          *http.Server
+	Tunnel      *Tunnel
+	Logger      *logger.Logger
+	Config      *InternalTunnelProxyConfig
+	Host        string
+	Port        string
+	TunnelHost  string
+	TunnelPort  string
+	acl         atomic.Pointer[TunnelACL]
+	proxyServer *http.Server
+	// listener is the proxy's port, taken by Start; Stop closes it (also before the server serves it)
+	listener             net.Listener
 	tunnelProxyConnector TunnelProxyConnector
 	acme                 *acme.Acme
 	// activity records each TCP connection to the proxy (tunnel activity); nil: not recorded
@@ -184,33 +186,36 @@ func (tp *InternalTunnelProxy) Start(_ context.Context) error {
 	// every connection is tracked with its source (a changed IP list ends those it no longer allows)
 	tp.proxyServer.ConnContext = withProxyConn
 
-	go tp.listen()
+	// this tlsmin is the InternalTunnelProxyConfig config in the server section
+	tp.proxyServer.TLSConfig = security.TLSConfig(tp.Config.TLSMin)
+	if tp.Config.EnableAcme {
+		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
+	} else if _, err := tls.LoadX509KeyPair(tp.Config.CertFile, tp.Config.KeyFile); err != nil {
+		return fmt.Errorf("tunnel proxy: certificate: %w", err)
+	}
+	// the port is taken before the tunnel is reported started: one the proxy can't listen on is an error
+	l, err := net.Listen("tcp", tp.proxyServer.Addr)
+	if err != nil {
+		return fmt.Errorf("tunnel proxy: %w", err)
+	}
+	tp.listener = l
+	go tp.serve(l)
 
 	tp.Logger.Infof("tunnel proxy started")
 	return nil
 }
 
-func (tp *InternalTunnelProxy) listen() {
+func (tp *InternalTunnelProxy) serve(l net.Listener) {
 	tp.Logger.Debugf("listener starting")
-
-	// this tlsmin is the InternalTunnelProxyConfig config in the server section
-	tp.proxyServer.TLSConfig = security.TLSConfig(tp.Config.TLSMin)
-	if tp.Config.EnableAcme {
-		tp.proxyServer.TLSConfig = tp.acme.ApplyTLSConfig(tp.proxyServer.TLSConfig)
-	}
-	var l net.Listener
-	l, err := net.Listen("tcp", tp.proxyServer.Addr)
-	if err == nil {
-		err = tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
-		// ServeTLS leaves the listener open when it can't load the certificate
-		_ = l.Close()
-	}
+	err := tp.proxyServer.ServeTLS(proxyListener{Listener: l, tp: tp}, tp.Config.CertFile, tp.Config.KeyFile)
+	// ServeTLS leaves the listener open when it can't load the certificate
+	_ = l.Close()
 	if err != nil && err == http.ErrServerClosed {
 		tp.Logger.Infof("tunnel proxy closed")
 		return
 	}
 	if err != nil {
-		tp.Logger.Debugf("tunnel proxy ended with %v", err)
+		tp.Logger.Errorf("tunnel proxy ended with %v", err)
 	}
 }
 
@@ -220,6 +225,10 @@ func (tp *InternalTunnelProxy) Stop(ctx context.Context) error {
 
 	if err := tp.proxyServer.Shutdown(ctxShutDown); err != nil {
 		tp.Logger.Infof("tunnel proxy shutdown failed:%+s", err)
+	}
+	// the port is free when Stop returns, also when the server didn't serve it yet
+	if tp.listener != nil {
+		_ = tp.listener.Close()
 	}
 	// Shutdown leaves the connections a websocket hijacked, and those still active when it gave up
 	for _, pc := range tp.openConns() {

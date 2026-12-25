@@ -41,6 +41,10 @@ type Local struct {
 	meter *metering.Meter
 	// transfer refuses new tunnels and uploads of tenants at their transfer limit (billing); nil: allowed
 	transfer TransferGuard
+	// resume: sessions may be made resumable here (SetResume)
+	resume bool
+	// owners are the persons of the resumable streams sessions were opened for here (DropHeld)
+	owners streamOwners
 }
 
 // TransferGuard refuses new tunnels and uploads of a tenant at its hard transfer cap (billing.Enforcer).

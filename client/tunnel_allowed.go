@@ -134,3 +134,24 @@ func ParseTunnelAllowed(input string) (*net.IPNet, string, error) {
 
 	return ipnet, portStr, nil
 }
+
+// upstreamAllowed checks tunnelAllowed against upstream, the address (ip:port) a connection to target is connected to,
+// without a lookup. The port is target's, as for a new connection.
+func upstreamAllowed(tunnelAllowed []string, upstream, target string) (bool, error) {
+	if len(tunnelAllowed) == 0 {
+		return true, nil
+	}
+	host, _, err := net.SplitHostPort(upstream)
+	if err != nil {
+		return false, err
+	}
+	_, port, err := net.SplitHostPort(target)
+	if err != nil {
+		return false, err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false, errors.Errorf("%q isn't an IP address", host)
+	}
+	return ipsAllowed(tunnelAllowed, []net.IP{ip}, port)
+}

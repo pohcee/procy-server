@@ -1,9 +1,12 @@
 package chserver
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -15,6 +18,7 @@ import (
 	"github.com/pohcee/procy-server/server/api"
 	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/server/api/users"
+	"github.com/pohcee/procy-server/server/cgroups"
 	"github.com/pohcee/procy-server/server/clients"
 	"github.com/pohcee/procy-server/server/clients/clientdata"
 	"github.com/pohcee/procy-server/server/clients/clienttunnel"
@@ -37,11 +41,14 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 	if al.config.Connect.Disabled {
 		return
 	}
+	al.connectStopper = connect.NewStopper()
 	al.connectOptions = connect.Options{
-		Limits: connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
-		Log:    al.Logger,
+		Limits:   connect.NewLimits(al.config.Connect.MaxPerUser, al.config.Connect.MaxPerOrganization),
+		Resume:   al.config.Connect.Resume,
+		Attempts: connect.NewAttempts(al.config.Connect.ResumeAttemptsPerMinute, al.config.Connect.MaxPerUser),
+		Stopper:  al.connectStopper,
+		Log:      al.Logger,
 	}
-	al.connectStop = make(chan struct{})
 	// The preflight accepts only the credentials that could open the connection: it checks them as the websocket
 	// does (a read-only token is 403 forbidden), so that procy says nothing about a connection that can't open.
 	auth := al.connectPreflightAuth
@@ -52,6 +59,18 @@ func (al *APIListener) addConnectRoutes(r *mux.Router, systemGuard mux.Middlewar
 	r.Handle("/connect", connectHeader(auth(systemGuard(al.billingReadOnly(tunnels(http.HandlerFunc(al.handleConnectPreflight))))))).
 		Methods(http.MethodGet)
 	r.Handle("/ws/connect", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(tunnels(al.transferGuard(http.HandlerFunc(al.handleConnectWS)))))))).
+		Methods(http.MethodGet)
+	// an attachment of a resumable connection: every check of a new one ([connect] resume = false: 404 with
+	// Procy-Connect, so that procy ends the streams it holds)
+	resume := http.HandlerFunc(al.handleResumeWS)
+	if !al.config.Connect.Resume {
+		resume = func(w http.ResponseWriter, _ *http.Request) {
+			al.jsonErrorResponseWithErrCode(w, http.StatusNotFound, connect.CodeResumeUnknown, "This server doesn't continue connections.")
+		}
+	}
+	// a person whose permission went while the connection was paused is told so plainly
+	resumeTunnels := al.permissionsMiddlewareSaying(users.PermissionTunnels, msgNoPermissionAnymore)
+	r.Handle("/ws/resume", connectHeader(al.wsAuth(systemGuard(al.billingReadOnly(resumeTunnels(al.transferGuard(resume))))))).
 		Methods(http.MethodGet)
 }
 
@@ -75,14 +94,71 @@ func (al *APIListener) connectPreflightAuth(next http.Handler) http.Handler {
 func connectHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(headerProcyConnect, "1")
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(&codedErrors{ResponseWriter: w}, r)
 	})
 }
 
-// closeConnections ends the open connections with server_stopping.
+// codedErrors gives an answer of a connect route of status 500 or more a code: server_error. Command line clients
+// before automatic retry take an error without a code as final (forbidden), and stop procy forward; with
+// server_error they try again. Refusals keep their codes.
+type codedErrors struct {
+	http.ResponseWriter
+	rewrite bool // the body is replaced
+}
+
+func (c *codedErrors) WriteHeader(status int) {
+	if status < http.StatusInternalServerError {
+		c.ResponseWriter.WriteHeader(status)
+		return
+	}
+	c.rewrite = true
+	c.Header().Del("Content-Length")
+	c.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *codedErrors) Write(b []byte) (int, error) {
+	if !c.rewrite {
+		return c.ResponseWriter.Write(b)
+	}
+	var e struct {
+		Errors []struct {
+			Code string `json:"code"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(b, &e) == nil && len(e.Errors) > 0 && e.Errors[0].Code != "" {
+		c.rewrite = false
+		return c.ResponseWriter.Write(b)
+	}
+	body, err := json.Marshal(api.NewErrAPIPayloadFromMessage(connect.CodeServerError,
+		"The server couldn't check or open the connection. Try again later.", ""))
+	if err != nil {
+		return 0, err
+	}
+	c.rewrite = false
+	if _, err := c.ResponseWriter.Write(body); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// Hijack lets the websocket upgrade through.
+func (c *codedErrors) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(c.ResponseWriter).Hijack()
+}
+
+func (c *codedErrors) Flush() { _ = http.NewResponseController(c.ResponseWriter).Flush() }
+
+func (c *codedErrors) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// connectStopWait bounds how long a stopping server waits for connections to tell procy (pause or end) and for its
+// close: a paused connection continues elsewhere only when procy knows.
+const connectStopWait = 7 * time.Second
+
+// closeConnections ends the open connections (resumable ones are paused) and waits until procy knows.
 func (al *APIListener) closeConnections() {
-	if al.connectStop != nil {
-		al.connectStopOnce.Do(func() { close(al.connectStop) })
+	if al.connectStopper != nil {
+		al.connectStopper.Stop(connectStopWait)
 	}
 }
 
@@ -143,66 +219,114 @@ func (al *APIListener) connectError(w http.ResponseWriter, err error) {
 	al.jsonErrorResponseWithErrCode(w, status, r.Code, r.Message)
 }
 
-var errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
+var (
+	errConnectNoAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: "There is no such device, or you don't have access to it."}
+	// errConnectNoDeviceAccess is errConnectNoAccess where the device exists: the person has no access to it.
+	errConnectNoDeviceAccess = &connect.Refusal{Code: connect.CodeNoAccess, Message: errConnectNoAccess.Message}
+)
+
+// What an attachment of a paused connection is told when the person lost the permission or the access meanwhile.
+const (
+	msgNoPermissionAnymore = "You no longer have permission to connect to devices."
+	msgNoAccessAnymore     = "You no longer have access to this device."
+	// errNoTunnelsPermission is checkAnyPermission's refusal for a person without the tunnels permission.
+	errNoTunnelsPermission = `user does not have "tunnels" permission`
+)
 
 // connectChecks checks what a connection to clientID needs besides the sign-in: the tunnels permission, no Plus
 // tunnel rules, access to the device (or, through an approved access request, to the service of use), which isn't
 // paused, and the transfer limit. A refusal is a *connect.Refusal; another error is a failure to check. It returns
 // when an approved access request that the access relies on ends (zero: none).
 func (al *APIListener) connectChecks(ctx context.Context, username, clientID string, use clients.Use) (*clientdata.Client, time.Time, error) {
-	ctx = api.WithUser(ctx, username)
-	u, err := al.getUserModelForAuth(ctx)
+	ctx, u, err := al.connectPerson(ctx, username)
 	if err != nil {
-		if isRefusal(err) {
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
-		}
 		return nil, time.Time{}, err
-	}
-	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
-		if isRefusal(err) {
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
-		}
-		return nil, time.Time{}, err
-	}
-	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
-		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
-			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
 	}
 	groups, err := al.clientGroupProvider.GetAll(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	until, err := al.connectAccess(ctx, u, groups, clientID, use)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	client, err := al.connectDevice(ctx, clientID)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return client, until, nil
+}
+
+// connectPerson checks the person's part of connectChecks: signed in, the tunnels permission, no Plus tunnel rules.
+// It returns ctx with the person.
+func (al *APIListener) connectPerson(ctx context.Context, username string) (context.Context, *users.User, error) {
+	ctx = api.WithUser(ctx, username)
+	u, err := al.getUserModelForAuth(ctx)
+	if err != nil {
+		if isRefusal(err) {
+			return ctx, nil, &connect.Refusal{Code: connect.CodeUnauthorized, Message: "Your sign-in isn't valid anymore."}
+		}
+		return ctx, nil, err
+	}
+	if err := al.checkAnyPermission(ctx, u, []string{users.PermissionTunnels}); err != nil {
+		if isRefusal(err) {
+			if al.userService.SupportsGroupPermissions() {
+				err = errors.New(errNoTunnelsPermission) // the permission is missing (not a store without group permissions)
+			}
+			return ctx, nil, &connect.Refusal{Code: connect.CodeForbidden, Message: err.Error()}
+		}
+		return ctx, nil, err
+	}
+	if err := al.checkUnrestrictedTunnels(ctx, u); err != nil {
+		return ctx, nil, &connect.Refusal{Code: connect.CodeRestrictedTunnels,
+			Message: "Your tunnel permission is restricted, so you can't connect this way. Use procy tunnel instead."}
+	}
+	return ctx, u, nil
+}
+
+// connectAccess checks u's access to the device (or, through an approved access request, to the service of use).
+func (al *APIListener) connectAccess(ctx context.Context, u *users.User, groups []*cgroups.ClientGroup, clientID string, use clients.Use) (time.Time, error) {
 	until, err := al.clientService.CheckClientAccessFor(ctx, clientID, u, groups, use)
 	if err != nil {
 		if accessrequests.IsRefusal(err) {
 			// no_access, which every procy shows with this message and doesn't try again
-			return nil, time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
+			return time.Time{}, &connect.Refusal{Code: connect.CodeNoAccess, Message: refusalMessage(err)}
+		}
+		var ae errors2.APIError
+		if errors.As(err, &ae) && ae.HTTPStatus == http.StatusForbidden {
+			return time.Time{}, errConnectNoDeviceAccess // the device exists
 		}
 		if isRefusal(err) {
-			return nil, time.Time{}, errConnectNoAccess
+			return time.Time{}, errConnectNoAccess
 		}
-		return nil, time.Time{}, err
+		return time.Time{}, err
 	}
+	return until, nil
+}
+
+// connectDevice checks the device's part of connectChecks: it exists, isn't paused, accepts people, and the transfer
+// limit allows.
+func (al *APIListener) connectDevice(ctx context.Context, clientID string) (*clientdata.Client, error) {
 	client, err := al.clientService.GetByID(ctx, clientID)
 	switch {
 	case err != nil:
-		return nil, time.Time{}, err
+		return nil, err
 	case client == nil:
-		return nil, time.Time{}, errConnectNoAccess
+		return nil, errConnectNoAccess
 	case client.IsPaused():
-		return nil, time.Time{}, &connect.Refusal{Code: connect.CodeDevicePaused,
+		return nil, &connect.Refusal{Code: connect.CodeDevicePaused,
 			Message: "The device is paused (" + client.GetPausedReason() + "), so nothing can connect to it."}
 	case client.RefusesPeople():
-		return nil, time.Time{}, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
+		return nil, connect.DeviceRefusal(client.GetName(), chshare.RefusePeople)
 	}
 	if al.billing != nil && al.billing.Enforcer != nil {
 		if tid, err := tenant.FromContext(ctx); err == nil {
 			if err := al.billing.Enforcer.Allow(tid); err != nil {
-				return nil, time.Time{}, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
+				return nil, &connect.Refusal{Code: connect.CodeTransferLimit, Message: err.Error()}
 			}
 		}
 	}
-	return client, until, nil
+	return client, nil
 }
 
 // connectUse is a connection to the target of t, for the access check.
@@ -301,9 +425,41 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 		al.jsonError(w, err)
 		return
 	}
+	al.serveConnection(w, r, t, b)
+}
+
+// handleResumeWS serves an attachment of a resumable connection (/ws/resume): as a new connection, to the device
+// itself only.
+func (al *APIListener) handleResumeWS(w http.ResponseWriter, r *http.Request) {
+	t, err := connectTargetOf(r)
+	if err == nil {
+		t.req.ResumeOf = r.URL.Query().Get("resume_of")
+		switch {
+		case !clienttunnel.ValidConnectionID(t.req.ResumeOf):
+			err = &connect.Refusal{Code: connect.CodeBadRequest, Message: "resume_of must be a connection's id"}
+		case t.req.PersonKey == "":
+			err = &connect.Refusal{Code: connect.CodeBadRequest, Message: "key is required"}
+		case t.req.EndToEnd:
+			t.req.EndToEnd = false // an attachment is to the device only anyway
+		}
+	}
+	if err != nil {
+		al.connectError(w, err)
+		return
+	}
+	b, err := al.newRemoteSessionBackend(r)
+	if err != nil {
+		al.jsonError(w, err)
+		return
+	}
+	al.serveConnection(w, r, t, b)
+}
+
+// serveConnection upgrades and serves the connection to t.
+func (al *APIListener) serveConnection(w http.ResponseWriter, r *http.Request, t connectTarget, b *remoteSessionBackend) {
 	t.req.Username = b.owner.Username
 	t.req.SourceIP, t.req.SourcePort = b.remoteIP, b.remotePort
-	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t)}
+	cb := &connectBackend{al: al, rs: b, clientID: t.clientID, use: connectUse(t), resume: t.req.ResumeOf != ""}
 	name, refusesServer := "", false
 	if c, err := al.clientService.GetByID(r.Context(), t.clientID); err == nil && c != nil {
 		name, refusesServer = c.GetName(), c.RefusesServer()
@@ -314,7 +470,6 @@ func (al *APIListener) handleConnectWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := al.connectOptions
-	o.Stopping = al.connectStop
 	connect.Serve(context.WithoutCancel(r.Context()), ws, cb, connect.Request{
 		Tenant: b.owner.Tenant, Username: b.owner.Username, ClientID: t.clientID, ClientName: name, Session: t.req,
 		RefusesServer: refusesServer,
@@ -327,6 +482,7 @@ type connectBackend struct {
 	rs       *remoteSessionBackend
 	clientID string
 	use      clients.Use // the connection's target
+	resume   bool        // an attachment of a resumable connection (/ws/resume)
 	mu       sync.Mutex
 	until    time.Time // when an approved access request ends, as of the last check; zero: none
 }
@@ -344,6 +500,24 @@ func (b *connectBackend) Recheck(ctx context.Context) error {
 		b.until = until
 		b.mu.Unlock()
 	}
+	if b.resume {
+		err = attachmentRefusal(err)
+	}
+	return err
+}
+
+// attachmentRefusal says plainly why an attachment of a paused connection is refused when the person lost the
+// tunnels permission or the access to the device meanwhile; the code stays.
+func attachmentRefusal(err error) error {
+	var r *connect.Refusal
+	switch {
+	case err == nil || !errors.As(err, &r):
+		return err
+	case r == errConnectNoDeviceAccess:
+		return &connect.Refusal{Code: r.Code, Message: msgNoAccessAnymore}
+	case r.Code == connect.CodeForbidden && r.Message == errNoTunnelsPermission:
+		return &connect.Refusal{Code: r.Code, Message: msgNoPermissionAnymore}
+	}
 	return err
 }
 
@@ -356,6 +530,10 @@ func (b *connectBackend) AccessEnds() time.Time {
 
 func (b *connectBackend) OpenSession(ctx context.Context, clientID string, req dispatch.SessionRequest) (*dispatch.Session, error) {
 	return b.al.dispatcher.OpenSession(ctx, clientID, req)
+}
+
+func (b *connectBackend) DropHeld(ctx context.Context, clientID, person string, drops []procysession.Drop) error {
+	return b.al.dispatcher.DropHeld(ctx, clientID, person, drops)
 }
 
 func (b *connectBackend) OpenStream(ctx context.Context, clientID string, req dispatch.StreamRequest) (io.ReadWriteCloser, error) {

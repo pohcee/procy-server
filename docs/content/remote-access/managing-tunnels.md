@@ -185,6 +185,56 @@ every tunnel without a list or with an entry wider than allowed closes; to **Off
 connections end with them. [Tunnel activity](/docs/remote-access/tunnel-activity/#why-a-connection-ended) shows such
 a connection as "Closed: public ports were turned down".
 
+## When the device reconnects
+
+A tunnel opened on the website, through the API or with `procy tunnel` comes back when its device reconnects: after a
+network break, after the device or the server restarted, and on a cluster also when the device comes back to another
+node. It keeps its id, its port when that port is free (else it gets another one, for a port the server had chosen),
+its IP list, its proxy and basic auth settings, and the time it was opened.
+
+Each one is checked again as if it were opened now: your organization's public ports, approved access requests, the
+device's `tunnel_allowed` and `accept_from_server`, and the server's allowed ports. A tunnel doesn't come back when:
+
+* someone closed it;
+* the organization's public ports no longer allow it;
+* its **Destroy after** time has passed. It keeps that time: a tunnel opened for two hours closes two hours after it
+  was opened, also when the device was away in between;
+* it was idle for its **inactivity** time. The time counts from the tunnel's last use, which the server notes when
+  the device leaves and every few minutes while the tunnel is in use; reconnecting doesn't reset it. For a tunnel noted
+  by a server of 0.41 or earlier, which didn't note its use, the time counts from when the tunnel was opened;
+* it can't come back as it was: a port you chose that is taken now (or no free port at all), a proxy or basic auth
+  the server can't set up;
+* it was opened in another organization, for example before the device was moved. Moving a device doesn't take its
+  open tunnels along;
+* the device's `tunnel_allowed` check fails or doesn't answer: the device checks its tunnels one after another, and
+  those not answered within about 10 seconds of the reconnect don't come back;
+* the device's version can't be read, as with a build of its own;
+* on a cluster, two nodes hold different copies of the tunnel (another IP list, auth or target) and it can't be told
+  which is newer.
+
+A tunnel that comes back while the device's access requests can't be checked yet is tried again for two minutes, and
+not after its **Destroy after** time; it isn't listed until it is open. After that it is given up.
+
+A tunnel that comes back keeps the transfer limit of its organization as it is: when the organization is over its
+plan's transfer, the tunnel comes back at the slowed rate, as tunnels that stayed open are.
+
+On a cluster, closing a tunnel or narrowing its IP list is in the database before the change is answered, so that it
+holds when the node stops right after; if the database can't be reached at that moment, the change is still made and
+answered, and written once the database is back.
+
+The server's log says which tunnel didn't come back and why. The device itself connects either way.
+
+When the device comes back on a new connection before the server noticed that the old one is gone (a short network
+break), the server closes the old connection first and waits up to about 3 seconds for its tunnels to stop, so that
+they come back on the same ports.
+
+A tunnel with a subdomain gets its own route in the web server for that subdomain. When the tunnel ends and the route
+can't be removed at once, the server tries again in the background and keeps the tunnel's port out of use until the
+route is gone, so that the subdomain never leads to another device.
+
+The host of a tunnel that came back is the node holding the device now: on a cluster with a name per node, the host
+can change while the port stays. Always use the host and port the tunnel shows.
+
 ## Reach other hosts through a device
 
 A device can forward to other hosts on its network, for example a printer's web page, a switch or a server without

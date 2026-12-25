@@ -24,7 +24,7 @@ const (
 )
 
 func sessionReq(endToEnd bool) SessionRequest {
-	return SessionRequest{StreamRequest: streamReq, Username: "jason", PersonKey: personKey, EndToEnd: endToEnd, ConnectionID: "conn-1"}
+	return SessionRequest{StreamRequest: streamReq, Username: "robin", PersonKey: personKey, EndToEnd: endToEnd, ConnectionID: "conn-1"}
 }
 
 // newSessionLocal holds one client c1 of org-a, which said connectVersion and key at connect.
@@ -63,7 +63,7 @@ func TestLocalSessionOldClient(t *testing.T) {
 	assert.Equal(t, tenant.ID("org-a"), c.TenantID)
 	assert.Equal(t, tunnelactivity.ProtocolConnect, c.Protocol)
 	assert.Equal(t, tunnelactivity.EncryptionServer, c.Encryption)
-	assert.Equal(t, "jason", c.Username)
+	assert.Equal(t, "robin", c.Username)
 	assert.Equal(t, "conn-1", c.Key)
 
 	// with EndToEnd: nothing is opened
