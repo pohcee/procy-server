@@ -2,7 +2,7 @@
 title: "Organizações (multi-tenant)"
 weight: 70
 slug: multi-tenancy
-source_hash: b72a231259036eff44476e58058405279a18f6292b6d9bd58f8934441cf55cb9
+source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
 ---
 {{< toc >}}
 
@@ -143,6 +143,52 @@ O limite de dispositivos de uma organização é o máximo de dispositivos que e
 ### Portas públicas {#public-ports}
 
 Os administradores de cada organização escolhem se ela tem [portas públicas](/docs/hosted/organizations/#public-ports): Desativado, Com uma lista de IPs ou Abertas a todos. Os operadores veem a escolha de cada organização no console, mas não podem alterá-la. `[public_ports] max` no `rportd.conf` limita o que as organizações podem escolher, e `new_organizations` é aquilo com que uma organização criada pelo `rportd org add`, pelo cadastro ou pelo console começa (`open`, a menos que você altere). Atualizar não muda nada: as organizações que já existiam mantêm Abertas a todos. Um `max` reduzido fecha, na próxima inicialização, os túneis que ele não permite mais. Veja [portas públicas](/docs/self-hosting/fine-tuning-the-server/#public-ports).
+
+### Recursos ativados pelo operador {#operator-enabled-features}
+
+Alguns recursos custam a vocês, os operadores, por organização: vocês guardam os dados deles no seu próprio bucket. Por
+isso, vocês os ativam para cada organização, e as organizações podem solicitá-los. Servidor 0.45.0 ou mais recente. Há
+dois:
+
+| Recurso | O que é | Na API e no `procy operator` |
+| --- | --- | --- |
+| **Armazenamento do Procy** | [armazenamento compartilhado](/docs/remote-access/shared-storage/) no seu [bucket do armazenamento do Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage), com um limite de tamanho por organização | `procy_storage`, `procy-storage` |
+| **Gravações de áreas de trabalho** | [gravações de áreas de trabalho remotas](/docs/remote-access/session-recording/#remote-desktops), guardadas no seu armazenamento de gravações de áreas de trabalho | `desktop_recordings`, `desktop-recordings` |
+
+Só um servidor com operadores da plataforma (um servidor Postgres com administradores em `_system`) funciona assim. Um
+servidor independente, ou um sem operadores, tem todos os recursos ativados e nunca oferece solicitá-los. As
+organizações que gravavam áreas de trabalho remotas quando o servidor foi atualizado para a 0.45 têm as gravações de
+áreas de trabalho ativadas; as outras as solicitam. As gravações de terminais, e os recursos que não custam a vocês por
+organização, não precisam de operador.
+
+**Ativar ou desativar um recurso.** No console do operador, abra a aba **Settings** da organização: **Operator-enabled
+features** tem uma chave para cada um e, para o armazenamento do Procy, o **Size limit** com **Save limit** (vazio: o
+`procy_default_limit` do servidor) e o uso deste mês. Ou com [`procy operator`](/docs/api-and-cli/cli/#procy-operator):
+
+```shell
+procy operator org show example-org
+procy operator org set example-org procy-storage on --limit 50GB
+procy operator org set example-org desktop-recordings off
+```
+
+Os administradores da organização recebem um e-mail quando vocês ativam ou desativam um recurso. Desativar o
+**armazenamento do Procy** encerra o acesso a ele na hora, e a pasta dele é excluída após 30 dias, a menos que vocês o
+ativem de novo antes disso. Desativar as **gravações de áreas de trabalho** mantém gravadas as áreas de trabalho que são
+gravadas agora, mas a gravação delas só pode ser desativada.
+
+**Solicitações.** Onde um recurso está desativado, os administradores da organização veem **Ativado pelos operadores do
+Procy** e **Solicitar**, com uma mensagem opcional. Cada solicitação é enviada por e-mail aos operadores, em inglês, e
+listada em **Feature requests** no console e pelo `procy operator requests`. Uma organização tem no máximo uma
+solicitação em aberto por recurso e pode retirá-la. Ativar o recurso a aprova; **Decline** pede uma resposta, que os
+administradores recebem por e-mail:
+
+```shell
+procy operator requests
+procy operator requests --decline REQUEST-ID --answer "Please use your own bucket for now."
+```
+
+Toda alteração e solicitação fica no log de auditoria da organização e no dos operadores (`organization.feature` e
+`operator.organization.feature`). O uso continua medido por recurso, quer vocês o cobrem ou não.
 
 ### Membros de várias organizações {#members-of-several-organizations}
 

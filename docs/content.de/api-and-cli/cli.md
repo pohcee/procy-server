@@ -2,7 +2,7 @@
 title: "procy-cli: die Procy-Befehlszeile"
 weight: 20
 slug: cli
-source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
+source_hash: 5b34dd1880ab7c7c9ea9c98bdb0536a544b657fd607a61b390901d006238f402
 ---
 {{< toc >}}
 
@@ -243,6 +243,7 @@ procy mount web-01:/var/www ~/www               # ein Ordner eines Geräts
 procy mount web-01://nas/projects ~/projects    # eine Freigabe, die das Gerät erreichen kann
 procy mount 'office-pc:C:\Data' ~/data          # ein Ordner eines Windows-Geräts
 procy mounts                                    # Ihre Laufwerke und was noch nicht gespeichert ist
+procy mount                                     # dasselbe, und wie Sie den gemeinsamen Speicher einbinden, wenn Sie können
 procy unmount ~/www
 ```
 
@@ -279,6 +280,41 @@ Ein Gerät mit `accept_from_server = false` nimmt keine Laufwerke an. `procy mou
 made by the Procy server (its [connections] accept_from_server setting).“ aus, unter Linux und macOS zusätzlich „Use procy
 sshfs DEVICE instead.“, und bricht mit dem Exit-Code 2 ab.
 
+### procy mount shared {#procy-mount-shared}
+
+{{< hint type=note >}}
+Dies ist eine Beta, seit procy-cli 1.16.0. Es braucht einen Server mit gemeinsamem Speicher (0.45.0 oder neuer).
+{{< /hint >}}
+
+Öffnet den [gemeinsamen Speicher](/docs/remote-access/shared-storage/) Ihrer Organisation als Laufwerk dieses Computers. Ein
+Administrator schaltet ihn auf der Website ein und gibt Benutzergruppen Zugriff (**Einstellungen → Cloud-Speicher →
+Gemeinsamer Speicher**).
+
+```shell
+procy mount shared S:                     # Windows: ein Laufwerksbuchstabe
+procy mount shared ~/shared               # Linux: ein leerer Ordner
+procy mount shared S: --read-only
+procy mount shared S: --cache-size 20GB   # wie viel vom nur Gelesenen hier behalten wird (Standard 10 GiB)
+procy unmount shared
+```
+
+Die Dateien gehen direkt zwischen diesem Computer und Google; der Server gibt nur Zugriff, jeweils für 15 Minuten, auf
+die Ordner, die Ihre Benutzergruppen nutzen dürfen. Ordner, die Sie nur lesen dürfen, sind auf dem Laufwerk
+schreibgeschützt, und Ordner, die Sie nicht sehen dürfen, werden nicht angezeigt. `--at-login` bindet es bei jeder
+Anmeldung erneut ein, wie bei anderen Laufwerken. `--as` gilt nicht für den gemeinsamen Speicher: Er verwendet Ihre
+Procy-Anmeldung. Wie `procy mount` funktioniert es unter Linux (amd64 und arm64) und Windows.
+
+| Meldung | Was sie bedeutet |
+| --- | --- |
+| „shared storage isn't turned on in this organization“ | ein Administrator schaltet ihn auf der Website ein |
+| „you have no access to shared storage“ | keine Regel gibt einer Ihrer Benutzergruppen Zugriff |
+| ein Programm kann nicht speichern: schreibgeschützt | Sie dürfen diesen Ordner nur lesen. `procy mounts` zeigt da Wartendes mit „Read only: …“ |
+| ein Programm kann nicht speichern: Datenträger voll | Procy-Speicher über der Größenbegrenzung. Wartendes bleibt hier (`procy mounts`) und geht später hoch |
+| „Shared storage can't be used: …“ | der gemeinsame Speicher wurde ausgeschaltet, oder sein Ort kann gerade nicht genutzt werden |
+| „An administrator ended this session of shared storage.“ | das Laufwerk wurde auf der Website getrennt. Ungespeicherte Dateien bleiben auf diesem Computer |
+| „An administrator moved shared storage to another place.“ | binden Sie ihn erneut ein: `procy mount shared` |
+| „this Procy server has no shared storage“ | der Server ist älter als 0.45.0 |
+
 ### procy storage {#procy-storage}
 
 {{< hint type=note >}}
@@ -305,6 +341,26 @@ Befehle das.
 
 `procy storage drive` und `procy storage capabilities` sind für den Procy-Client auf einem Gerät, der damit
 Cloud-Laufwerke betreibt. Sie sind nicht für Personen gedacht.
+
+### procy operator {#procy-operator}
+
+Für Plattformbetreiber, die Administratoren der Organisation `_system`: die
+[Funktionen, die Betreiber einschalten](/docs/self-hosting/multi-tenancy/#operator-enabled-features), für jede
+Organisation, und die Anfragen der Organisationen danach. Seit procy-cli 1.16.0, mit einem Server ab 0.45.0.
+
+```shell
+procy operator org show ORG                                # Funktionen und offene Anfragen einer Organisation
+procy operator org set ORG procy-storage on --limit 50GB   # Procy-Speicher, mit der Größenbegrenzung der Organisation
+procy operator org set ORG desktop-recordings off
+procy operator requests                                    # die offenen Anfragen aller Organisationen
+procy operator requests --decline ID --answer "TEXT"       # die Administratoren erhalten die Antwort per E-Mail
+```
+
+`ORG` ist die ID oder der Name einer Organisation. Eine Funktion einzuschalten schließt auch ihre offene Anfrage. Ohne
+`--limit` behält die Organisation ihre Begrenzung oder die Standardbegrenzung des Servers. Den Procy-Speicher
+auszuschalten beendet seinen Zugriff sofort, und seine Dateien werden nach 30 Tagen gelöscht, sofern er nicht vorher
+wieder eingeschaltet wird. `--json` gibt aus, was der Server geantwortet hat. Alle anderen erhalten „Only Procy's
+operators (administrators of the organization _system) may do this.“
 
 ### procy-tunnel {#procy-tunnel}
 

@@ -2,7 +2,7 @@
 title: "Modelo de permissões e controle de acesso"
 weight: 40
 slug: "permissions-model"
-source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
+source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 ---
 {{< toc >}}
 
@@ -52,6 +52,19 @@ O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) não tem permiss�
 | Adicionar, alterar, verificar e excluir locais de armazenamento | administradores com a permissão `vault`, porque a chave fica no cofre |
 
 Toda alteração fica no log de auditoria.
+
+### Armazenamento compartilhado {#shared-storage}
+
+O [armazenamento compartilhado](/docs/remote-access/shared-storage/) também usa grupos de usuários, com regras de pasta
+próprias:
+
+| O quê | Quem |
+| --- | --- |
+| Ver o nome dele e o próprio acesso; ver as próprias unidades abertas | todos |
+| Abri-lo como unidade (`procy mount shared`) | administradores (leem e gravam tudo) e membros de um grupo de usuários a que uma regra dá uma pasta |
+| Ativá-lo ou desativá-lo, escolher onde fica, alterar as regras, restaurar arquivos excluídos, ver e desconectar as unidades abertas | administradores |
+| Pedir o armazenamento do Procy aos operadores do Procy | administradores |
+| Cópias e unidades na nuvem de dispositivos nele | administradores, como em todo local de armazenamento |
 
 ## Acesso a dispositivos {#device-access}
 

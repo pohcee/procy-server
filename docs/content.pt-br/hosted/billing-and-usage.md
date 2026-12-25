@@ -2,7 +2,7 @@
 title: "Faturamento, planos e uso"
 weight: 50
 slug: billing-and-usage
-source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
+source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
 ---
 {{< toc >}}
 
@@ -41,6 +41,14 @@ agendamentos, monitoramento e a própria interface web não contam.
 O [armazenamento em nuvem](/docs/remote-access/cloud-storage/) também não conta, e não custa nada no Procy: os arquivos
 dele vão diretamente entre os seus dispositivos e o seu próprio bucket do Google Cloud Storage, nunca passam pelo Procy.
 O Google cobra de você o bucket, as solicitações a ele e o tráfego de saída dele.
+
+### Armazenamento do Procy {#procy-storage}
+
+O [armazenamento compartilhado](/docs/remote-access/shared-storage/) no **armazenamento do Procy** fica em um bucket que
+o Procy mantém, por isso é medido por organização: o máximo armazenado em cada dia, os bytes baixados dele e as
+requisições a ele. Esses números serão cobrados; como e a que preço ainda não foi decidido, e nada é cobrado por eles
+agora. O armazenamento compartilhado no seu próprio bucket não é medido: o Google cobra por ele. Nenhum dos dois conta
+para a transferência.
 
 ## O teste grátis {#the-free-trial}
 
@@ -110,5 +118,8 @@ a cada poucos minutos.
 - **Dispositivos com mais transferência**: os dispositivos que mais movimentaram dados neste mês. Use para descobrir o que consumiu a
   franquia.
 - **Também medido**: dispositivos-dia, horas de dispositivos conectados e medições de monitoramento. Esses itens não são cobrados.
+- **Armazenamento do Procy**, se a sua organização o usa: **Armazenamento do Procy, máximo armazenado**,
+  **Armazenamento do Procy, baixado** e **Armazenamento do Procy, requisições**. Os seus próprios buckets não são
+  contados aqui.
 
 A transferência é contada em bytes de carga útil. O overhead de criptografia e de protocolos não é contado.

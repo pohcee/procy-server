@@ -2,7 +2,7 @@
 title: "Mapear uma unidade de rede"
 weight: 8
 slug: drives
-source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
+source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
 ---
 {{< toc >}}
 
@@ -19,7 +19,8 @@ Use uma pasta de um dispositivo, ou uma unidade compartilhada na rede dele, como
 | uma unidade compartilhada (Windows, Samba, um NAS) | por meio de um dispositivo na mesma rede, inclusive um Linux |
 
 Para copiar uma pasta de um dispositivo para um bucket do Google Cloud Storage, ou para transformar um bucket em uma
-unidade no próprio dispositivo, veja [armazenamento em nuvem](/docs/remote-access/cloud-storage/).
+unidade no próprio dispositivo, veja [armazenamento em nuvem](/docs/remote-access/cloud-storage/). Para um só lugar que
+toda a organização abre como unidade, sem um dispositivo no meio, veja [armazenamento compartilhado](/docs/remote-access/shared-storage/).
 
 ## Mapear uma unidade {#map-a-drive}
 

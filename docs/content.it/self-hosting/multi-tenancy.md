@@ -2,7 +2,7 @@
 title: "Organizzazioni (multi-tenancy)"
 weight: 70
 slug: multi-tenancy
-source_hash: b72a231259036eff44476e58058405279a18f6292b6d9bd58f8934441cf55cb9
+source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
 ---
 {{< toc >}}
 
@@ -143,6 +143,53 @@ Il limite di dispositivi di un’organizzazione è il numero massimo di disposit
 ### Porte pubbliche {#public-ports}
 
 Gli amministratori di ogni organizzazione scelgono se avere [porte pubbliche](/docs/hosted/organizations/#public-ports): Disattivate, Con un elenco di IP o Aperte a tutti. Gli operatori vedono la scelta di ogni organizzazione nella console, ma non possono modificarla. `[public_ports] max` in `rportd.conf` limita ciò che le organizzazioni possono scegliere e `new_organizations` è il valore iniziale di un’organizzazione creata da `rportd org add`, dalla registrazione o dalla console (`open`, a meno che tu non lo modifichi). L’aggiornamento non cambia nulla: le organizzazioni esistenti in precedenza mantengono Aperte a tutti. Un `max` abbassato chiude, al successivo avvio, i tunnel che non consente più. Vedi [porte pubbliche](/docs/self-hosting/fine-tuning-the-server/#public-ports).
+
+### Funzionalità attivate dagli operatori {#operator-enabled-features}
+
+Alcune funzionalità costano a te, l’operatore, per ogni organizzazione: conservi i loro dati nel tuo bucket. Perciò le
+attivi per ogni organizzazione, e le organizzazioni possono richiederle. Server 0.45.0 e successivi. Sono due:
+
+| Funzionalità | Che cos’è | Nell’API e in `procy operator` |
+| --- | --- | --- |
+| **Spazio Procy** | l’[archiviazione condivisa](/docs/remote-access/shared-storage/) nel tuo [bucket dello spazio Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage), con un limite di dimensione per organizzazione | `procy_storage`, `procy-storage` |
+| **Registrazioni dei desktop** | le [registrazioni dei desktop remoti](/docs/remote-access/session-recording/#remote-desktops), conservate nel tuo archivio delle registrazioni dei desktop | `desktop_recordings`, `desktop-recordings` |
+
+Funziona così solo un server con operatori della piattaforma (un server Postgres con amministratori in `_system`). Un
+server autonomo, o uno senza operatori, ha tutte le funzionalità attive e non propone mai di richiederne una. Le
+organizzazioni che registravano i desktop remoti quando il server è stato aggiornato a 0.45 hanno le registrazioni dei
+desktop attive; le altre le richiedono. Le registrazioni dei terminali, e le funzionalità che non ti costano per
+organizzazione, non richiedono un operatore.
+
+**Attivare o disattivare una funzionalità.** Nella console degli operatori, apri la scheda **Settings**
+dell’organizzazione: **Operator-enabled features** ha un interruttore per ciascuna e, per lo spazio Procy, il campo
+**Size limit** con **Save limit** (vuoto: il `procy_default_limit` del server) e l’utilizzo di questo mese. Oppure con
+[`procy operator`](/docs/api-and-cli/cli/#procy-operator):
+
+```shell
+procy operator org show example-org
+procy operator org set example-org procy-storage on --limit 50GB
+procy operator org set example-org desktop-recordings off
+```
+
+Gli amministratori dell’organizzazione ricevono un’email quando attivi o disattivi una funzionalità. Disattivare lo
+**spazio Procy** ne blocca subito l’accesso, e la sua cartella viene eliminata dopo 30 giorni, a meno che tu non lo
+riattivi prima di allora. Disattivare le **registrazioni dei desktop** lascia registrati i desktop che lo sono ora, ma
+la loro registrazione si può solo disattivare.
+
+**Richieste.** Dove una funzionalità è disattivata, gli amministratori dell’organizzazione vedono **Viene attivato dagli
+operatori di Procy** e **Richiedilo**, con un messaggio facoltativo. Ogni richiesta viene inviata via email agli
+operatori, in inglese, ed elencata in **Feature requests** nella console e da `procy operator requests`.
+Un’organizzazione ha al massimo una richiesta aperta per funzionalità, e può ritirarla. Attivare la funzionalità la
+approva; **Decline** chiede una risposta che gli amministratori ricevono via email:
+
+```shell
+procy operator requests
+procy operator requests --decline REQUEST-ID --answer "Please use your own bucket for now."
+```
+
+Ogni modifica e ogni richiesta è nel registro di audit dell’organizzazione e in quello degli operatori
+(`organization.feature` e `operator.organization.feature`). L’utilizzo resta misurato per funzionalità, che tu lo
+fatturi o no.
 
 ### Membri di più organizzazioni {#members-of-several-organizations}
 

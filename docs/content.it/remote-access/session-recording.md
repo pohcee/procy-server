@@ -2,7 +2,7 @@
 title: "Registrazione di terminali e desktop remoti"
 weight: 7
 slug: session-recording
-source_hash: 8cdb69dd176161d8a0585aef3d8376681d7cc274bfbfc88e229ae2fe5c4abc60
+source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
 ---
 {{< toc >}}
 
@@ -68,6 +68,17 @@ Il server Procy gestisce la connessione di un desktop remoto nel browser (tramit
 **Cosa può mancare:** qualcosa che resta visibile per meno di un secondo (o meno del tempo tra due immagini) potrebbe non comparire nella registrazione. Le immagini vengono archiviate in parti, ogni 10 secondi. Un server che si ferma senza chiudere una registrazione, come in caso di crash, perde ciò che non aveva ancora archiviato: con un archivio che risponde subito, al massimo gli ultimi 10 secondi e ciò che era ancora in fase di disegno: al massimo 8 secondi e, per un desktop che deve essere registrato e che viene invece rallentato, circa ciò che il server disegna in un secondo e mezzo (circa 2 secondi misurati sotto carico elevato). Con un archivio lento, le parti attendono quella precedente e si può perdere fino a circa un minuto e mezzo.
 
 Per attivare la registrazione dei desktop serve un server in grado di registrarli: desktop remoti attivi, registrazione non disabilitata, un [archivio per le registrazioni dei desktop](#where-desktop-recordings-are-kept) che abbia superato la verifica e, in un cluster, tutti i nodi alla versione 0.38 o successiva che condividono quell’archivio. Fino ad allora l’impostazione spiega perché non può essere attivata. Le sue modifiche compaiono nel registro di audit, come per l’impostazione dei terminali.
+
+**Viene attivato dagli operatori di Procy.** Le registrazioni dei desktop sono conservate nello spazio degli operatori,
+perciò su procy.sh, e sugli altri server con [operatori della piattaforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
+sono gli operatori ad attivarle per ogni organizzazione. Finché non lo fanno, l’impostazione dei desktop resta
+**Disattivata** e mostra **Viene attivato dagli operatori di Procy** con **Richiedilo**: un amministratore invia una
+richiesta, con un messaggio facoltativo, e gli amministratori ricevono la risposta degli operatori via email. Le
+organizzazioni che registravano i desktop prima di questa novità (server 0.45.0) le mantengono attive. Le registrazioni
+dei terminali non richiedono gli operatori. Se gli operatori disattivano le registrazioni dei desktop, i desktop che
+sono registrati ora restano registrati, ma la loro registrazione si può solo disattivare, e i desktop registrati non si
+possono scegliere per nuove [approvazioni](/docs/remote-access/access-requests/). Un server autonomo, o uno senza
+operatori, le ha attive per ogni organizzazione.
 
 ## Riproduzione {#replaying}
 

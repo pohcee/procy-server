@@ -10,7 +10,8 @@ Ejecuta un comando o un script en uno o muchos dispositivos y ve la salida de ca
 alojado y en servidores autoalojados. El comando y su salida viajan por la conexión que el dispositivo ya mantiene;
 no hace falta ningún túnel.
 
-![Ejecutar comandos: envías un comando para un grupo de clientes; el servidor crea un trabajo por cliente; cada cliente comprueba el comando con sus propias reglas, lo ejecuta y devuelve el resultado](/docs/images/procy-commands.svg)
+![Ejecutar comandos: envías un comando para un grupo de clientes; el servidor crea un trabajo por cliente; cada cliente
+comprueba el comando con sus propias reglas, lo ejecuta y devuelve el resultado](/docs/images/procy-commands.svg)
 
 Cada ejecución es un **multitrabajo**: el servidor crea un **trabajo** por dispositivo, cada dispositivo comprueba el comando con sus
 propias reglas, lo ejecuta y devuelve el código de salida, la salida estándar y la salida de error estándar.
@@ -167,7 +168,8 @@ La sección `[remote-commands]`:
   ## Se permiten los comandos que coinciden con una de estas expresiones regulares. Usa rutas completas.
   allow = ['^/usr/bin/.*', '^/usr/local/bin/.*', '^C:\\Windows\\System32\\.*']
 
-  ## Se rechazan los comandos que coinciden con una de estas. Por defecto se rechazan tuberías, redirecciones y cadenas de comandos.
+  ## Se rechazan los comandos que coinciden con una de estas.
+  ## Por defecto se rechazan tuberías, redirecciones y cadenas de comandos.
   deny = ['(\||<|>|;|,|\n|&)']
 
   ## Qué lista se aplica primero.

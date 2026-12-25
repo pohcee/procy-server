@@ -2,7 +2,7 @@
 title: "Ottimizzare il server"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
+source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
 ---
 {{< toc >}}
 
@@ -154,3 +154,85 @@ Le altre impostazioni, con i loro valori predefiniti:
 
 I dispositivi richiedono la versione 0.44.0 o successiva del client. I client meno recenti non ricevono nulla di nuovo e
 non notano alcuna differenza.
+
+### Spazio Procy {#procy-storage}
+
+L’[archiviazione condivisa](/docs/remote-access/shared-storage/) si trova nel bucket di un’organizzazione, che non
+richiede nulla di più, oppure nello **spazio Procy**: un bucket che tu, l’operatore del server, gestisci per le
+organizzazioni senza un proprio account Google Cloud. Ogni organizzazione vi ha una cartella, con un limite di
+dimensione. I file passano direttamente tra i dispositivi o i computer delle persone e Google, con token di breve durata
+che il server limita alla cartella dell’organizzazione (e, per le persone, alle cartelle che danno le loro regole).
+Server 0.45.0 e successivi; senza `procy_bucket`, lo spazio Procy non viene offerto.
+
+```toml
+[cloud_storage]
+  ## Il bucket dello spazio Procy. Predefinito: '' (non offerto)
+  #procy_bucket = 'example-procy-storage'
+  ## La cartella delle cartelle delle organizzazioni: ognuna riceve <procy_prefix><organization id>/. Predefinito: 'orgs/'
+  #procy_prefix = 'orgs/'
+  ## Il limite di dimensione di un’organizzazione, se un operatore non ne imposta un altro (GB = 10^9 byte, GiB = 2^30).
+  ## Predefinito: '10GB'
+  #procy_default_limit = '10GB'
+  ## Il bucket in cui Google scrive i log di utilizzo di procy_bucket, per i download e le richieste di ogni organizzazione.
+  ## Predefinito: '' (vengono contati solo i byte archiviati)
+  #procy_usage_logs_bucket = 'example-procy-storage-logs'
+  ## Un file di credenziali Google di un account che può gestire procy_bucket. Predefinito: '' (le credenziali
+  ## predefinite dell’applicazione: su Google Cloud, l’account di servizio della macchina)
+  #procy_credentials = ''
+```
+
+Configura i bucket una volta, con il comando [`gcloud`](https://cloud.google.com/sdk/docs/install). Gli esempi usano il
+progetto `example-project` e i bucket qui sopra:
+
+```shell
+# Il bucket: privato, con i file eliminati e sovrascritti conservati 7 giorni (gli amministratori li ripristinano dal sito)
+gcloud storage buckets create gs://example-procy-storage --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
+
+# I log di utilizzo: Google li scrive ogni ora; eliminali dopo 30 giorni (il server ricorda cosa ha letto per 40)
+gcloud storage buckets create gs://example-procy-storage-logs --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://example-procy-storage-logs --clear-soft-delete \
+  --lifecycle-file=logs-lifecycle.json   # {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=group:cloud-storage-analytics@google.com --role=roles/storage.objectCreator
+gcloud storage buckets update gs://example-procy-storage \
+  --log-bucket=gs://example-procy-storage-logs --log-object-prefix=example-procy-storage
+
+# L’account del server (qui l’account di servizio dei nodi) gestisce i file e legge i log
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectViewer
+```
+
+Disattiva il controllo delle versioni degli oggetti: l’eliminazione temporanea conserva già ciò che è stato
+sovrascritto. Non aggiungere regole del ciclo di vita che eliminano file nel bucket: il server elimina da sé la cartella
+di un’organizzazione, quando è il momento. Una regola che interrompe dopo qualche giorno i caricamenti multiparte
+incompleti va bene.
+
+* **Chi lo riceve.** Su un server con [operatori della piattaforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
+  un operatore attiva lo spazio Procy per ogni organizzazione e può impostarne il limite; le organizzazioni possono
+  richiederlo. Su un server senza operatori, ogni organizzazione può sceglierlo.
+* **Il limite è flessibile.** Il server conta la cartella di ogni organizzazione ogni ora e aggiunge nel frattempo ciò
+  che `procy` e i dispositivi segnalano, così smette di dare accesso in scrittura entro pochi minuti da quando
+  un’organizzazione supera il limite, e con certezza entro un’ora. Gli amministratori ricevono un’email all’80% e al
+  100%. Contano solo i file presenti: i file eliminati temporaneamente te li fattura Google, ma non contano per il
+  limite.
+* **Utilizzo.** Il conteggio orario, e i download e le richieste letti dai log di utilizzo, sono le metriche
+  `shared_storage_bytes`, `shared_storage_download_bytes` e `shared_storage_requests` della
+  [misurazione dell’utilizzo](/docs/self-hosting/payment-provider/), nelle pagine di utilizzo e nelle stime dei costi.
+  Senza `procy_usage_logs_bucket`, vengono contati solo i byte archiviati.
+* **Eliminazione.** La cartella di un’organizzazione viene eliminata 30 giorni dopo che l’organizzazione viene
+  eliminata, disattiva lo spazio Procy o sposta altrove l’archiviazione condivisa, o dopo che un operatore le disattiva
+  lo spazio Procy; sceglierlo di nuovo prima di allora annulla l’eliminazione. Ogni passaggio è nel registro di audit.
+* **Attività.** Il conteggio, la lettura dei log e l’eliminazione vengono eseguiti su un solo nodo di un cluster alla
+  volta.
+* **Accesso in uscita.** Il server crea i token con `sts.googleapis.com`, accede a `oauth2.googleapis.com` (o al server
+  dei metadati su Google Cloud, dove la VM richiede l’ambito di accesso `cloud-platform`; IAM lo limita comunque) ed
+  elenca, ripristina ed elimina su `storage.googleapis.com`, su TCP 443. I computer delle persone e i dispositivi
+  raggiungono `storage.googleapis.com` da soli.
+* **Costi.** Google ti fattura ciò che è archiviato (anche i file eliminati temporaneamente, per 7 giorni), le richieste
+  e i dati scaricati verso internet. Vedi i [prezzi di Google](https://cloud.google.com/storage/pricing).
+* **Privacy.** Puoi leggere i file nello spazio Procy, e Procy non li cifra. Dillo alle tue organizzazioni, come fa
+  procy.sh nella sua [informativa sulla privacy](https://procy.sh/privacy).

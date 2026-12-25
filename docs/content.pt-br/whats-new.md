@@ -2,7 +2,7 @@
 title: "Novidades do Procy"
 weight: 5
 slug: whats-new
-source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
+source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
 ---
 {{< toc >}}
 
@@ -10,6 +10,28 @@ As maiores mudanças do Procy, das mais recentes para as mais antigas. Cada uma 
 funcionando com todas as mudanças listadas aqui: quando um recurso precisa de um cliente mais novo, isso é informado.
 
 ## Dezembro de 2026 {#december-2026}
+
+### Armazenamento compartilhado para toda a organização (beta) {#shared-storage-for-the-whole-organization-beta}
+
+Um só lugar de armazenamento para todos os locais físicos e pessoas de uma organização. Os dispositivos copiam pastas
+para ele, cada um para a própria pasta, e as pessoas o abrem como unidade no próprio computador Windows ou Linux com
+`procy mount shared`, em vez de mapear uma unidade em cada dispositivo. Os administradores dão a grupos de usuários
+acesso somente leitura ou de leitura e escrita a pastas, veem quem o tem aberto e podem desconectar essas pessoas, e
+restauram arquivos excluídos ou sobrescritos. Ele fica no seu próprio bucket do Google Cloud Storage ou no
+**armazenamento do Procy**, uma pasta em um bucket que o Procy mantém, com limite de tamanho, para organizações sem conta
+do Google Cloud; os operadores do Procy o ativam, e os administradores podem solicitá-lo. Como no armazenamento em
+nuvem, os arquivos vão diretamente entre os dispositivos ou os computadores das pessoas e o Google, nunca passam pelo
+Procy. Ele requer o servidor 0.45.0, se você mesmo o hospeda, e o `procy` 1.16.0. Veja [armazenamento
+compartilhado](/docs/remote-access/shared-storage/).
+
+### Recursos que os operadores ativam {#features-that-the-operators-turn-on}
+
+Recursos que custam aos operadores por organização, o armazenamento do Procy e as gravações de áreas de trabalho
+remotas, agora são ativados por eles para cada organização. As organizações que já gravam áreas de trabalho remotas
+continuam gravando. Onde um recurso assim está desativado, os administradores veem **Ativado pelos operadores do Procy**
+e podem solicitá-lo. Os operadores respondem no console ou com `procy operator`. Servidores auto-hospedados sem
+operadores têm todos os recursos ativados. Veja [recursos ativados pelo
+operador](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
 
 ### Copiar pastas para o Google Cloud Storage e usar um bucket como unidade (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
 

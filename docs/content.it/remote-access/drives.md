@@ -2,7 +2,7 @@
 title: "Mappare un’unità di rete"
 weight: 8
 slug: drives
-source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
+source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
 ---
 {{< toc >}}
 
@@ -19,7 +19,8 @@ Usa una cartella di un dispositivo, o un’unità condivisa della sua rete, come
 | un’unità condivisa (Windows, Samba, un NAS) | tramite un dispositivo sulla stessa rete, anche Linux |
 
 Per copiare una cartella di un dispositivo in un bucket Google Cloud Storage, o per fare di un bucket un’unità sul
-dispositivo stesso, vedi l’[archiviazione cloud](/docs/remote-access/cloud-storage/).
+dispositivo stesso, vedi l’[archiviazione cloud](/docs/remote-access/cloud-storage/). Per un unico posto che tutta l’organizzazione apre
+come unità, senza un dispositivo in mezzo, vedi l’[archiviazione condivisa](/docs/remote-access/shared-storage/).
 
 ## Mappare un’unità {#map-a-drive}
 

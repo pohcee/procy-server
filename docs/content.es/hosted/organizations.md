@@ -2,7 +2,7 @@
 title: "Organizaciones y miembros"
 weight: 20
 slug: organizations
-source_hash: 01c3f9e956e164184967030260aa65e48788c4826c0186c5828cea240895b912
+source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
 ---
 {{< toc >}}
 
@@ -52,7 +52,8 @@ Lo que ocurre después depende de si la dirección ya tiene una cuenta de Procy:
 
 - **Dirección nueva.** Se crea una cuenta que es miembro de inmediato. Si la organización
   [exige SSO](#require-single-sign-on), la cuenta no tiene contraseña: la persona inicia sesión con la
-  cuenta de Google o Microsoft de esa dirección. En caso contrario, el diálogo muestra una contraseña de un solo uso. Transmítela de forma segura. Solo se muestra
+  cuenta de Google o Microsoft de esa dirección. En caso contrario, el diálogo muestra una contraseña de un solo uso.
+  Transmítela de forma segura. Solo se muestra
   una vez, y la persona debe cambiarla en su primer inicio de sesión. Si se pierde, quita al miembro y vuelve a
   invitarlo.
 - **Cuenta existente.** La persona recibe una invitación. Se convierte en miembro cuando la acepta. Hasta entonces, aparece
@@ -76,10 +77,12 @@ Para aceptar una invitación, la dirección de correo de tu cuenta debe estar co
 Las organizaciones creadas al registrarse en procy.sh exigen SSO desde el principio (ver
 [más abajo](#require-single-sign-on)), así que sus miembros siempre inician sesión con Google o Microsoft. En otras
 organizaciones, los miembros pueden iniciar sesión con contraseña, con Google o Microsoft, o de ambas formas. Una cuenta de Google o Microsoft
-se vincula a un nombre de inicio de sesión la primera vez que alguien inicia sesión con ella usando la dirección de correo de ese nombre. La lista Usuarios muestra
+se vincula a un nombre de inicio de sesión la primera vez que alguien inicia sesión con ella usando la dirección de
+correo de ese nombre. La lista Usuarios muestra
 cuáles están vinculadas, por ejemplo **Google vinculado** o **Vinculado: Google y Microsoft**.
 
-Un nombre de inicio de sesión puede tener una cuenta de Google y una de Microsoft: ambas son formas de iniciar sesión como el mismo usuario, y cualquiera de las dos
+Un nombre de inicio de sesión puede tener una cuenta de Google y una de Microsoft: ambas son formas de iniciar sesión
+como el mismo usuario, y cualquiera de las dos
 funciona. Un miembro añade la otra en **Ajustes → Perfil → Formas de iniciar sesión**. Procy muestra qué cuenta
 añadiría y a qué nombre de inicio de sesión antes de vincular nada, y pide confirmación cuando la dirección de la cuenta no coincide con el
 nombre de inicio de sesión. No se puede añadir una cuenta que ya inicia sesión como otro usuario.
@@ -93,7 +96,8 @@ siguiente inicio de sesión con ese proveedor volverá a vincular una. Eso tambi
 [claves SSH](/docs/remote-access/terminal/#who-can-use-a-key) del miembro que no tienen frase de contraseña, igual que al restablecer la contraseña.
 
 Procy no pide su propio código de doble factor después de iniciar sesión con Google o Microsoft. Esos inicios de sesión los protege
-el segundo factor del propio proveedor: la verificación en dos pasos de Google o la autenticación multifactor de Microsoft. Los administradores de Google Workspace
+el segundo factor del propio proveedor: la verificación en dos pasos de Google o la autenticación multifactor de
+Microsoft. Los administradores de Google Workspace
 y Microsoft 365 pueden imponerlo en su organización.
 
 ### Exigir SSO {#require-single-sign-on}
@@ -225,7 +229,9 @@ Los operadores de la plataforma gestionan el servicio: en procy.sh, el equipo de
 miembros de tu organización, ven **solo metadatos** en su consola: su nombre, estado, número de dispositivos y límite,
 uso, miembros con sus grupos y métodos de inicio de sesión, nombres de dispositivos, versiones, sistemas operativos y estado de conexión,
 invitaciones pendientes y quién hizo qué en el registro de auditoría, sin el contenido. Así nunca ven el contenido de los dispositivos, la salida
-de los comandos, los archivos, los valores del almacén seguro, las direcciones de los dispositivos ni las etiquetas. Pueden suspender o reactivar la organización, fijar
+de los comandos, los archivos, los valores del almacén seguro, las direcciones de los dispositivos ni las etiquetas. La única excepción es el
+[almacenamiento de Procy](/docs/remote-access/shared-storage/#security-and-privacy): sus archivos se guardan en un bucket que gestionan los
+operadores, y ellos pueden leerlos. Pueden suspender o reactivar la organización, fijar
 su límite de dispositivos, exigir SSO, añadir o quitar administradores, mover un dispositivo a otra organización y
 descargar la exportación de la organización (la configuración sin contraseñas de cuentas ni credenciales guardadas; los scripts y
 ajustes pueden seguir conteniendo secretos que alguien haya escrito en ellos).
@@ -272,7 +278,8 @@ se avisó a los administradores por correo solo cuando se envió un aviso a algu
 Ocurre igualmente aunque el operador se vaya de nuevo enseguida, y los operadores no pueden desactivarlo. Si no lo esperabas,
 quítalos con **Quitar de la organización** y responde al correo. El correo se envía al menos una vez; no lo recibes
 si el servidor no puede enviar correo, si la entrega falla definitivamente o si tu organización no tiene ningún administrador con un
-nombre de inicio de sesión de correo. El registro de auditoría tiene la entrada en cualquier caso (un traslado, en sus propias entradas). Mientras se actualiza el servicio
+nombre de inicio de sesión de correo. El registro de auditoría tiene la entrada en cualquier caso (un traslado, en sus
+propias entradas). Mientras se actualiza el servicio
 hay unos minutos en los que es posible que no se avise de un traslado, una exportación o un administrador añadido; se pide a los operadores que no
 hagan estas cosas en ese momento. Como cualquiera que gestione los servidores y la base de datos, los operadores podrían eludir esto fuera del
 producto; el correo te informa de lo que ocurre a través de él.
@@ -295,6 +302,8 @@ En **Ajustes → Organización**, **Eliminar esta organización** pide el ID de 
 - Todos los administradores con dirección de correo reciben un enlace para cancelar la eliminación en un plazo de 30 días.
 - Pasados 30 días, todo se elimina definitivamente y se destruye la clave del almacén seguro de la organización. El ID no se vuelve a
   asignar nunca.
+- Los archivos del [almacenamiento de Procy](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) se eliminan 30 días
+  después. Procy nunca elimina los archivos de tus propios buckets de Google Cloud Storage.
 
 Descarga antes una exportación si quieres conservar la configuración. Para cancelar, usa el enlace del correo antes de la
 fecha de eliminación.

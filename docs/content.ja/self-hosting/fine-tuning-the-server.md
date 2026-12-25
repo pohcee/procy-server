@@ -2,7 +2,7 @@
 title: "サーバーのチューニング（再接続・公開ポート・デバイス間トンネル）"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
+source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
 ---
 {{< toc >}}
 
@@ -53,7 +53,8 @@ source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 
 ## 公開ポート {#public-ports}
 
-各組織は、公開ポートを持つかどうかを選びます。**オフ**、**IPリストあり**、**全員に公開** のいずれかです（[組織](/docs/hosted/organizations/#public-ports)を参照）。SQLiteを使う、組織が1つのサーバーでも、組織ページに同じ設定があります。`rportd.conf` では、組織が選べる最大の範囲と、新しい組織の初期値を設定します。
+各組織は、公開ポートを持つかどうかを選びます。**オフ**、**IPリストあり**、**全員に公開**
+のいずれかです（[組織](/docs/hosted/organizations/#public-ports)を参照）。SQLiteを使う、組織が1つのサーバーでも、組織ページに同じ設定があります。`rportd.conf` では、組織が選べる最大の範囲と、新しい組織の初期値を設定します。
 
 ```toml
 [public_ports]
@@ -63,12 +64,15 @@ source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
   #new_organizations = "open"
 ```
 
-* **`max`** は、組織が選べる範囲の上限です。組織には、自身の選択と `max` のうち低いほうが適用されます。組織自身の選択は保持されるため、`max` を再び上げればその選択に戻ります。それまでは、組織ページにサーバーが許可する範囲が狭いことが表示され、上位の選択肢は選べません。`max` を超える選択は `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX` で拒否されます。
-* **`new_organizations`** は、組織が作成されたときの初期値です。`rportd org add`、登録、運用者コンソールで作成された組織と、新しいSQLiteデータベースの `default` 組織に適用されます。現時点では `open` です。`rportd` は、知らない値が設定されている場合や、`new_organizations` が `max` を超えている場合は起動しません。
+* **`max`** は、組織が選べる範囲の上限です。組織には、自身の選択と `max` のうち低いほうが適用されます。組織自身の選択は保持されるため、`max` を再び上げればその選択に戻ります。それまでは、組織ページにサーバーが許可する範囲が狭いことが表示され、上位の選択肢は選べません。`max` を超える選択は
+  `ERR_CODE_PUBLIC_PORTS_ABOVE_MAX` で拒否されます。
+* **`new_organizations`** は、組織が作成されたときの初期値です。`rportd org add`、登録、運用者コンソールで作成された組織と、新しいSQLiteデータベースの `default` 組織に適用されます。現時点では `open` です。`rportd`
+  は、知らない値が設定されている場合や、`new_organizations` が `max` を超えている場合は起動しません。
 * **アップグレードしても何も変わりません。** この設定ができる前から存在していた組織はすべて、SQLiteでもPostgresでも、管理者が変更するまで「全員に公開」のままです。
 * **`max` を下げると、許可されなくなったものは閉じられます。** 起動時、各サーバーはデバイスが戻ったあとで、組織の設定と `max` で許可されなくなったトンネルを、その開いている接続とともに閉じます。デバイス自身のトンネル（`remotes`）と、再接続時に復元されるトンネルは、開く時点で確認されます。
 
-クラスターでは、すべてのノードで同じ `max` を設定してください。各ノードは、自分が保持しているデバイスのトンネルを確認します。組織の設定の変更は、数秒以内にすべてのノードに届きます。古いリリースを実行しているノードがある間は、設定を下げる操作は `ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`（「Try again when the update is finished.」）で拒否されます。上げる操作はできます。
+クラスターでは、すべてのノードで同じ `max` を設定してください。各ノードは、自分が保持しているデバイスのトンネルを確認します。組織の設定の変更は、数秒以内にすべてのノードに届きます。古いリリースを実行しているノードがある間は、設定を下げる操作は
+`ERR_CODE_PUBLIC_PORTS_NODES_UPDATING`（「Try again when the update is finished.」）で拒否されます。上げる操作はできます。
 
 たとえばPostgresが停止している間など、ノードが組織の設定を読めない場合は、その組織に新しい公開ポートを開かず（`ERR_CODE_PUBLIC_PORTS_UNKNOWN`）、開いているポートも閉じません。デバイスは引き続き接続します。
 
@@ -76,7 +80,8 @@ source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 
 {{< anchor "local-doors" >}}
 
-[デバイス間トンネル](/docs/remote-access/tunnels-between-devices/)（ベータ版、バージョン0.33.0から）を使うと、あるネットワーク上のマシンから、別のデバイスの背後にある1つのサービスに接続できます。バージョン0.34.0からは有効になっています。それより前は `enabled = true` が必要でした。`rportd.conf` では、これらをdoorと呼びます。無効にするには、次のように設定して `rportd` を再起動します。
+[デバイス間トンネル](/docs/remote-access/tunnels-between-devices/)（ベータ版、バージョン0.33.0から）を使うと、あるネットワーク上のマシンから、別のデバイスの背後にある1つのサービスに接続できます。バージョン0.34.0からは有効になっています。それより前は
+`enabled = true` が必要でした。`rportd.conf` では、これらをdoorと呼びます。無効にするには、次のように設定して `rportd` を再起動します。
 
 ```toml
 [doors]
@@ -108,7 +113,8 @@ source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 
 ## クラウドストレージ {#cloud-storage}
 
-[クラウドストレージ](/docs/remote-access/cloud-storage/)（ベータ版、バージョン0.44.0から）は既定でオンです。ファイルの内容はデバイスとGoogleの間で直接やり取りされます。サーバーは設定を保持し、各デバイスに短期間だけ有効なトークンを送り、デバイスが報告する内容を表示します。`[storage]` はサーバーが自身のデータを保存する場所を指すため、`rportd.conf` ではこのセクションを `[cloud_storage]` と呼びます。オフにするには、次を設定して `rportd` を再起動します。
+[クラウドストレージ](/docs/remote-access/cloud-storage/)（ベータ版、バージョン0.44.0から）は既定でオンです。ファイルの内容はデバイスとGoogleの間で直接やり取りされます。サーバーは設定を保持し、各デバイスに短期間だけ有効なトークンを送り、デバイスが報告する内容を表示します。`[storage]`
+はサーバーが自身のデータを保存する場所を指すため、`rportd.conf` ではこのセクションを `[cloud_storage]` と呼びます。オフにするには、次を設定して `rportd` を再起動します。
 
 ```toml
 [cloud_storage]
@@ -129,9 +135,69 @@ source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
 ```
 
 * **オフにした場合**、`/storage` と `/clients/{id}/storage` のAPIは `404` を返し、デバイスには何も送られず、Webサイトにはクラウドストレージが表示されなくなります。保存先、コピー、ドライブは保持されます。0.44のデバイスは、再起動したサーバーに接続すると、デバイス自身のGoogleアクセスを使うものも含め、すべてのコピーとクラウドドライブを停止します。何も削除されません。デバイスはコピーのインデックスとドライブのキャッシュを保持し、再びオンになると開始します。
-* **外向きの通信。** サービスアカウントキーを使う保存先では、サーバーは `oauth2.googleapis.com` でサインインし、`sts.googleapis.com` で各トークンを制限します。**アクセスを確認** では `storage.googleapis.com` にも接続します。いずれもTCP 443で、環境変数 `HTTPS_PROXY` が設定されていればそれを使います。デバイス自身のアクセスを使う保存先では、どれも必要ありません。
+* **外向きの通信。** サービスアカウントキーを使う保存先では、サーバーは `oauth2.googleapis.com` でサインインし、`sts.googleapis.com` で各トークンを制限します。**アクセスを確認** では `storage.googleapis.com`
+  にも接続します。いずれもTCP 443で、環境変数 `HTTPS_PROXY` が設定されていればそれを使います。デバイス自身のアクセスを使う保存先では、どれも必要ありません。
 * **保管庫。** キーは組織の[保管庫](/docs/automation/vault/)に保存されます。キーの追加や置き換え、トークンの作成には、保管庫のロックが解除されている必要があります。
 * **Postgres。** `rportd migrate` は、クラウドストレージのテーブル（マイグレーション2600）を追加し、デバイスプロセスがデバイスの報告を保存するための2つの関数を、デバイスロールに付与します。付与されるまでは、デバイスプロセスは状態を保持せず、デバイスはAPIプロセスからしか設定を受け取りません。0.44と並んで動く0.43のノードには何も必要なく、0.43は0.44のデータベースで動作します（0.43に接続したデバイスは、クラウドストレージをオフにしたときと同様に、コピーとクラウドドライブを停止します）。[Postgres](/docs/self-hosting/postgres/#upgrades)を参照してください。
 * **クラスター。** すべてのノードで同じ `[cloud_storage]` 設定を使ってください。トークンを作るのは、保管庫を持つAPIプロセスだけです。デバイスプロセスはそれを暗号化されたまま中継し、中身を読み取ることはできません。
 
 デバイスには、バージョン0.44.0以降のクライアントが必要です。古いクライアントには何も新しく送られず、何も変わりません。
+
+### Procyストレージ {#procy-storage}
+
+[共有ストレージ](/docs/remote-access/shared-storage/)の保存場所は、組織自身のバケット（追加で必要なものはありません）か、**Procyストレージ** です。Procyストレージは、サーバーの運用者であるあなたが、自分のGoogle
+Cloudアカウントを持たない組織のために運用するバケットです。各組織はその中にフォルダーを1つ持ち、容量の上限があります。ファイルは、デバイスや人々のコンピューターとGoogleの間で直接やり取りされます。その際に使う短期間のトークンは、サーバーが組織のフォルダー（人の場合は、さらにルールで与えられたフォルダー）に限定します。サーバー0.45.0以降です。`procy_bucket`
+がない場合、Procyストレージは提供されません。
+
+```toml
+[cloud_storage]
+  ## Procyストレージのバケット。既定値: ''（提供しない）
+  #procy_bucket = 'example-procy-storage'
+  ## 組織のフォルダーを置くフォルダー。各組織は <procy_prefix><組織ID>/ を持つ。既定値: 'orgs/'
+  #procy_prefix = 'orgs/'
+  ## 運用者がほかの値を設定しない場合の、組織の容量の上限（GB = 10^9バイト、GiB = 2^30）。既定値: '10GB'
+  #procy_default_limit = '10GB'
+  ## Googleがprocy_bucketの使用状況ログを書き込むバケット。各組織のダウンロードとリクエストを数えるため。
+  ## 既定値: ''（保存されたバイト数だけを数える）
+  #procy_usage_logs_bucket = 'example-procy-storage-logs'
+  ## procy_bucketを管理できるアカウントのGoogle認証情報ファイル。既定値: ''（アプリケーションのデフォルト
+  ## 認証情報。Google Cloudではマシンのサービスアカウント）
+  #procy_credentials = ''
+```
+
+バケットは、[`gcloud`](https://cloud.google.com/sdk/docs/install) コマンドで一度だけ設定します。例では、プロジェクト `example-project` と上記のバケットを使います。
+
+```shell
+# バケット: 非公開。削除・上書きされたファイルを7日間保持（管理者がWebサイトから復元）
+gcloud storage buckets create gs://example-procy-storage --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
+
+# 使用状況ログ: Googleが1時間ごとに書き込む。30日後に削除（サーバーは読んだ内容を40日間覚えている）
+gcloud storage buckets create gs://example-procy-storage-logs --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://example-procy-storage-logs --clear-soft-delete \
+  --lifecycle-file=logs-lifecycle.json   # {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=group:cloud-storage-analytics@google.com --role=roles/storage.objectCreator
+gcloud storage buckets update gs://example-procy-storage \
+  --log-bucket=gs://example-procy-storage-logs --log-object-prefix=example-procy-storage
+
+# サーバーのアカウント（ここではノードのサービスアカウント）がファイルを管理し、ログを読む
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectViewer
+```
+
+オブジェクトのバージョニングはオフにしてください。上書きされたものは、ソフト削除がすでに保持します。バケット内のファイルを削除するライフサイクルルールは追加しないでください。組織のフォルダーは、期限が来たときにサーバー自身が削除します。数日後に未完了のマルチパートアップロードを中止するルールは問題ありません。
+
+* **使える組織。** [プラットフォーム運用者](/docs/self-hosting/multi-tenancy/#operator-enabled-features)のいるサーバーでは、運用者が組織ごとにProcyストレージを有効にし、上限を設定できます。組織はそれをリクエストできます。運用者のいないサーバーでは、すべての組織が選べます。
+* **上限は厳密ではありません。** サーバーは各組織のフォルダーを1時間ごとに数え、その間は `procy` とデバイスの報告を加えます。そのため、組織が上限を超えてから数分以内に、遅くとも1時間以内には、書き込みのアクセスを渡すのをやめます。80%と100%に達したときに管理者にメールが送信されます。数えるのは現在あるファイルだけです。ソフト削除されたファイルはGoogleからあなたに請求されますが、上限には数えられません。
+* **使用量。** 1時間ごとの集計と、使用状況ログから読んだダウンロードとリクエストは、[使用量の計測](/docs/self-hosting/payment-provider/)の指標
+  `shared_storage_bytes`、`shared_storage_download_bytes`、`shared_storage_requests` になり、使用量のページとコストの見積もりに表示されます。`procy_usage_logs_bucket` がない場合は、保存されたバイト数だけが数えられます。
+* **削除。** 組織のフォルダーは、組織が削除されたとき、Procyストレージを無効にしたとき、共有ストレージをそこから移動したとき、または運用者がその組織のProcyストレージを無効にしたときから、30日後に削除されます。それまでに再び選ぶと、削除は取り消されます。各手順は監査ログに記録されます。
+* **ジョブ。** 集計、ログの読み取り、削除は、クラスターでは一度に1つのノードだけで実行されます。
+* **外向きの通信。** サーバーは `sts.googleapis.com` でトークンを作り、`oauth2.googleapis.com`（Google Cloudではメタデータサーバー。VMにはアクセススコープ `cloud-platform`
+  が必要ですが、制限はIAMで行われます）でサインインし、`storage.googleapis.com` で一覧表示、復元、削除を行います。いずれもTCP 443です。人々のコンピューターとデバイスは、自分で `storage.googleapis.com` に接続します。
+* **料金。** Googleからは、保存されているもの（ソフト削除されたファイルも7日間）、リクエスト、インターネットへダウンロードされたデータについて請求されます。[Googleの料金](https://cloud.google.com/storage/pricing)を参照してください。
+* **プライバシー。** あなたはProcyストレージのファイルを読むことができ、Procyはそれを暗号化しません。procy.shが[プライバシーポリシー](https://procy.sh/privacy)でそうしているように、組織にそのことを伝えてください。

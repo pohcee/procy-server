@@ -2,7 +2,7 @@
 title: "Modelo de permisos"
 weight: 40
 slug: "permissions-model"
-source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
+source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 ---
 {{< toc >}}
 
@@ -11,7 +11,9 @@ cosas para trabajar en un dispositivo: un **permiso** para la función (por ejem
 **acceso al dispositivo**, concedido por dispositivo o a través de un grupo de dispositivos. Los administradores no necesitan ninguna de las dos. Consulta
 [Quién puede acceder a un dispositivo](/docs/devices/who-can-reach-a-device/) para ver el panorama completo.
 
-![El modelo de permisos: los administradores pueden hacerlo todo; los demás usuarios necesitan un permiso de función de uno de sus grupos de usuarios y acceso al cliente, por cliente o por grupo de clientes](/docs/images/procy-permissions.svg)
+![El modelo de permisos: los administradores pueden hacerlo todo; los demás usuarios necesitan un permiso de función de
+uno de sus grupos de usuarios y acceso al cliente, por cliente o por grupo de
+clientes](/docs/images/procy-permissions.svg)
 
 ## Administradores {#administrators}
 
@@ -52,6 +54,18 @@ El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) no tiene un p
 | Añadir, cambiar, comprobar y eliminar ubicaciones de almacenamiento | administradores con el permiso `vault`, porque la clave se guarda en el almacén seguro |
 
 Cada cambio queda en el registro de auditoría.
+
+### Almacenamiento compartido {#shared-storage}
+
+El [almacenamiento compartido](/docs/remote-access/shared-storage/) también usa grupos de usuarios, con sus propias reglas de carpeta:
+
+| Qué | Quién |
+| --- | --- |
+| Ver su nombre y tu propio acceso; ver tus propias unidades abiertas | todos |
+| Abrirlo como unidad (`procy mount shared`) | administradores (leer y escribir todo), y miembros de un grupo de usuarios al que una regla da una carpeta |
+| Activarlo o desactivarlo, elegir dónde se guarda, cambiar reglas, restaurar archivos, ver y desconectar las unidades abiertas de todos | administradores |
+| Solicitar a los operadores de Procy el almacenamiento de Procy | administradores |
+| Copias y unidades en la nube de dispositivos hacia él | administradores, como en cualquier ubicación de almacenamiento |
 
 ## Acceso a dispositivos {#device-access}
 

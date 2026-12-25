@@ -2,7 +2,7 @@
 title: "Postgres e cluster (anteprima)"
 weight: 60
 slug: postgres
-source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
+source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
 ---
 {{< toc >}}
 
@@ -137,6 +137,31 @@ e i diritti del ruolo dei dispositivi su `device_access_policies(text)` e
 leggono tramite queste funzioni quali dispositivi richiedono approvazione, per rifiutare loro le porte pubbliche, e
 registrano a quali gruppi di client che richiedono approvazione corrisponde ogni dispositivo quando si connette. Fino
 ad allora il server si rifiuta di attivare le richieste di accesso.
+
+### Aggiornare alla 0.45 {#upgrading-to-045}
+
+La 0.45 aggiunge l’[archiviazione condivisa](/docs/remote-access/shared-storage/), lo [spazio
+Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage) e le [funzionalità attivate dagli
+operatori](/docs/self-hosting/multi-tenancy/#operator-enabled-features). `rportd migrate` aggiunge le loro tabelle
+(`organization_features`, `feature_requests`, `shared_storage`, `shared_storage_rules`, `shared_storage_sessions`,
+`procy_storage_orgs`, `procy_storage_logs`) e la funzione `rport_operator_feature_requests(text)` per la console degli
+operatori, che concede ai ruoli che eseguono già le letture degli operatori. Niente di nuovo per il ruolo dei
+dispositivi: solo i processi API usano queste tabelle.
+
+La stessa migrazione attiva le registrazioni dei desktop per ogni organizzazione che oggi registra i desktop remoti,
+così continuano come prima; le altre organizzazioni hanno bisogno che un operatore le attivi.
+
+I nodi della 0.44 accanto alla 0.45 non leggono nessuna delle nuove tabelle: non servono l’archiviazione condivisa e
+permettono agli amministratori di attivare la registrazione dei desktop senza gli operatori. Aggiorna tutti i nodi
+prima di offrire l’archiviazione condivisa.
+
+### Tornare dalla 0.45 alla 0.44 {#going-back-from-045-to-044}
+
+La 0.44 si avvia sul database della 0.45 senza SQL: imposta la vecchia versione su un nodo dopo l’altro. L’archiviazione
+condivisa si ferma: le unità delle persone non ricevono più accesso, e copie e unità cloud al suo interno si fermano. Se
+i dispositivi copiavano nell’archiviazione condivisa, la 0.44 elenca una posizione di archiviazione **Shared storage**
+(id `shared`) senza bucket: lasciala com’è. Non viene eliminato nulla, nemmeno nello spazio Procy, le cui eliminazioni
+aspettano la 0.45. Le tabelle restano per quando tornerai alla 0.45.
 
 ### Aggiornare alla 0.44 {#upgrading-to-044}
 

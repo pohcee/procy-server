@@ -2,7 +2,7 @@
 title: "Organisations et membres"
 weight: 20
 slug: organizations
-source_hash: 01c3f9e956e164184967030260aa65e48788c4826c0186c5828cea240895b912
+source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
 ---
 {{< toc >}}
 
@@ -108,7 +108,8 @@ recommandé : personne n’a de mot de passe à perdre ou à réutiliser.
 
 - Les membres se connectent avec le compte Google ou Microsoft de leur adresse e-mail. Les mots de passe ne fonctionnent pas dans cette
   organisation.
-- Les sessions ouvertes par mot de passe se terminent immédiatement, et les membres qui n’ont qu’un mot de passe ne peuvent pas se connecter tant qu’ils n’utilisent pas Google ou
+- Les sessions ouvertes par mot de passe se terminent immédiatement, et les membres qui n’ont qu’un mot de passe ne
+  peuvent pas se connecter tant qu’ils n’utilisent pas Google ou
   Microsoft.
 - Les nouveaux membres que vous invitez ne reçoivent pas de mot de passe.
 - Les [jetons d’API](/docs/api-and-cli/api-authentication/) continuent de fonctionner.
@@ -161,7 +162,8 @@ Passer de Ouverts à tous à Avec une liste d’IP, ou à Désactivé, affiche d
 
 Les rubriques vides sont omises. Lorsque vous confirmez, les tunnels qui ne sont plus autorisés se ferment immédiatement, avec
 leurs connexions ouvertes ; l’[activité des tunnels](/docs/remote-access/tunnel-activity/#why-a-connection-ended) les affiche comme
-« Fermée : les ports publics ont été restreints ». Les tunnels enregistrés restent, marqués comme ne pouvant pas démarrer. Si quelque chose a changé pendant que la
+« Fermée : les ports publics ont été restreints ». Les tunnels enregistrés restent, marqués comme ne pouvant pas
+démarrer. Si quelque chose a changé pendant que la
 liste était ouverte, comme un nouveau tunnel, Procy affiche « Quelque chose a changé depuis l’ouverture. » et présente la nouvelle liste à
 confirmer. Élargir le paramètre ne demande aucune confirmation et n’ouvre rien de lui-même.
 
@@ -222,9 +224,12 @@ session de connexion : les jetons d’API appartiennent à une seule organisati
 
 Les opérateurs de la plateforme exploitent le service : sur procy.sh, l’équipe Procy ; sur un serveur auto-hébergé, ses opérateurs. Sans être
 membres de votre organisation, ils ne voient que des **métadonnées**, dans leur console : son nom, son statut, son nombre d’appareils et sa limite,
-son utilisation, les membres avec leurs groupes et leurs méthodes de connexion, les noms des appareils, leurs versions, systèmes d’exploitation et leur état en ligne,
-les invitations en attente, et qui a fait quoi dans le journal d’audit, sans le contenu. Ils ne voient jamais par ce biais le contenu des appareils, la sortie
-des commandes, les fichiers, les valeurs du coffre-fort, les adresses des appareils ni les tags. Ils peuvent suspendre ou réactiver l’organisation, définir
+son utilisation, les membres avec leurs groupes et leurs méthodes de connexion, les noms des appareils, leurs versions,
+systèmes d’exploitation et leur état en ligne, les invitations en attente, et qui a fait quoi dans le journal d’audit, sans le
+contenu. Ils ne voient jamais par ce biais le contenu des appareils, la sortie
+des commandes, les fichiers, les valeurs du coffre-fort, les adresses des appareils ni les tags. La seule exception est le
+[stockage Procy](/docs/remote-access/shared-storage/#security-and-privacy) : ses fichiers sont conservés dans un bucket que les
+opérateurs gèrent, et ils peuvent les lire. Ils peuvent suspendre ou réactiver l’organisation, définir
 sa limite d’appareils, exiger l’authentification unique, ajouter ou retirer des administrateurs, déplacer un appareil vers une autre organisation et
 télécharger l’export de l’organisation (la configuration sans les mots de passe des comptes ni les identifiants enregistrés ; les scripts et
 paramètres peuvent toutefois contenir des secrets que quelqu’un y a saisis).
@@ -233,7 +238,8 @@ Pour vous aider sur quelque chose à l’intérieur de l’organisation, un opé
 administrateur. Il voit alors et peut faire tout ce que peut un administrateur, y compris les enregistrements de terminal lorsqu’ils sont
 activés. **Chaque fois qu’un opérateur obtient un accès aux données ou aux appareils de votre organisation, vous en êtes informé :**
 
-- lorsqu’un opérateur rejoint l’organisation, accepte une invitation (y compris l’une des vôtres), obtient des groupes supplémentaires, ou que l’un de vos membres devient
+- lorsqu’un opérateur rejoint l’organisation, accepte une invitation (y compris l’une des vôtres), obtient des groupes
+  supplémentaires, ou que l’un de vos membres devient
   opérateur ;
 - lorsqu’un opérateur ajoute quelqu’un à votre organisation, opérateur ou non, ou l’invite : au moment de l’invitation, puis de nouveau lorsque
   la personne accepte. Seul le premier administrateur d’une nouvelle organisation est ajouté sans prévenir personne, puisqu’il n’y a encore
@@ -271,8 +277,10 @@ administrateurs ont été prévenus par e-mail uniquement lorsqu’un avis a ét
 Cela se produit même si l’opérateur repart aussitôt, et les opérateurs ne peuvent pas le désactiver. Si vous ne vous y attendiez pas,
 retirez-les avec **Retirer de l’organisation** et répondez à l’e-mail. L’e-mail est envoyé au moins une fois ; vous ne le recevez pas
 si le serveur ne peut pas envoyer d’e-mails, si la remise échoue définitivement ou si votre organisation n’a aucun administrateur avec un
-identifiant de type adresse e-mail. Le journal d’audit contient l’entrée dans tous les cas (un déplacement, dans ses propres entrées). Pendant la mise à jour du service,
-il existe quelques minutes durant lesquelles un déplacement, un export ou l’ajout d’un administrateur peut ne pas être signalé ; il est demandé aux opérateurs de ne pas
+identifiant de type adresse e-mail. Le journal d’audit contient l’entrée dans tous les cas (un déplacement, dans ses
+propres entrées). Pendant la mise à jour du service,
+il existe quelques minutes durant lesquelles un déplacement, un export ou l’ajout d’un administrateur peut ne pas être
+signalé ; il est demandé aux opérateurs de ne pas
 les effectuer à ce moment-là. Comme toute personne qui exploite les serveurs et la base de données, les opérateurs pourraient contourner cela en dehors du
 produit ; l’e-mail vous informe de ce qui passe par le produit.
 
@@ -294,6 +302,8 @@ Dans **Paramètres → Organisation**, **Supprimer cette organisation** demande 
 - Chaque administrateur disposant d’une adresse e-mail reçoit un lien pour annuler la suppression dans les 30 jours.
 - Au bout de 30 jours, tout est supprimé définitivement, et la clé du coffre-fort de l’organisation est détruite. L’ID n’est plus jamais
   attribué.
+- Les fichiers du [stockage Procy](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) sont supprimés 30 jours
+  plus tard. Les fichiers de vos propres buckets Google Cloud Storage ne sont jamais supprimés par Procy.
 
 Téléchargez d’abord un export si vous souhaitez conserver la configuration. Pour annuler, utilisez le lien de l’e-mail avant la
 date de suppression.

@@ -2,7 +2,7 @@
 title: "Archiviazione cloud"
 weight: 8
 slug: cloud-storage
-source_hash: 67779c8d31bae271d96fca3ee75c7570ba019f644fa6531472f136755d77fcff
+source_hash: 0527c3b5a0ca02a2dfd143859bd072d023a4069205d075ca0910efc8a1821b79
 ---
 {{< toc >}}
 
@@ -22,6 +22,10 @@ L’archiviazione cloud collega un dispositivo a un bucket del tuo Google Cloud 
   rapido il salvataggio.
 
 Entrambe si configurano sul sito, nella scheda **Archiviazione cloud** del dispositivo. Il lavoro lo fa il dispositivo.
+
+Per un unico spazio di archiviazione condiviso da tutte le sedi e le persone dell’organizzazione, che le persone aprono
+anche come unità sul proprio computer, vedi l’[archiviazione condivisa](/docs/remote-access/shared-storage/). Anche copie
+e unità cloud possono andarci.
 
 ## Dove vanno i tuoi file {#where-your-files-go}
 
@@ -175,7 +179,7 @@ Apri il dispositivo, la sua scheda **Archiviazione cloud**, e fai clic su **Aggi
 | Impostazione | Scelte | Predefinito |
 | --- | --- | --- |
 | **Da** | una cartella sul dispositivo (`D:\Exports`, `/srv/exports`, `\\nas01\exports`), oppure un’unità condivisa salvata e una sua cartella | — |
-| **A** | una posizione di archiviazione e una sua cartella | `<nome del dispositivo>/<ultima parte della cartella>/`, oppure una libera ([sotto](#one-folder-one-writer)) |
+| **A** | una posizione di archiviazione, o l’[archiviazione condivisa](/docs/remote-access/shared-storage/#copies-and-cloud-drives-on-devices), e una sua cartella | `<nome del dispositivo>/<ultima parte della cartella>/` (nell’archiviazione condivisa `devices/<nome del dispositivo>/<ultima parte della cartella>/`), oppure una libera ([sotto](#one-folder-one-writer)) |
 | **Direzione** | **Carica** (dispositivo → bucket), **Scarica** (bucket → dispositivo), **Entrambe le direzioni** | Carica |
 | **Eliminazioni** (una direzione) | **Mantieni**: un file eliminato all’origine resta dall’altro lato. **Rispecchia**: viene eliminato anche lì, se l’ha copiato questa copia | Mantieni |
 | **Quando un file cambia da entrambe le parti** (entrambe le direzioni) | **Mantieni entrambe**, **Vince la più recente**, **Vince il dispositivo**, **Vince il bucket** | Mantieni entrambe |
@@ -269,6 +273,7 @@ Un’esecuzione si ferma prima di modificare qualsiasi cosa, e la copia mostra *
 | La cartella del bucket è vuota | è vuota, e l’esecuzione eliminerebbe file sul dispositivo |
 | Un nuovo indice | l’indice della copia è nuovo o è stato ricostruito (vedi [copie di grandi dimensioni](#large-copies)), e l’esecuzione eliminerebbe dei file |
 | Troppe eliminazioni | l’esecuzione eliminerebbe più della percentuale impostata dei file della copia |
+| Lo spazio Procy è pieno | la copia carica nell’[archiviazione condivisa nello spazio Procy](/docs/remote-access/shared-storage/#the-size-limit-procy-storage), che ha superato il suo limite di dimensione. Riparte da sola appena c’è spazio; non c’è **Continua** |
 
 Una cartella di origine o del bucket vuota trattiene un’esecuzione che eliminerebbe dei file, qualunque cosa
 registri l’indice. La prima esecuzione dopo un indice nuovo o ricostruito non elimina mai nulla senza **Continua**.
@@ -351,7 +356,7 @@ Apri il dispositivo, la sua scheda **Archiviazione cloud**, e fai clic su **Aggi
 
 | Impostazione | Scelte | Predefinito |
 | --- | --- | --- |
-| **Posizione di archiviazione** | una posizione di archiviazione e una sua cartella | — |
+| **Posizione di archiviazione** | una posizione di archiviazione, o l’archiviazione condivisa, e una sua cartella | — |
 | **Come lettera di unità** o **In una cartella vuota** | Windows: una lettera di unità (`Z:`) o una cartella vuota; Linux: una cartella vuota (`/mnt/archive`) | Windows: una lettera libera (sotto) |
 | **Sola lettura** | sì o no | no |
 | **Cache locale**, **Al massimo** | quanto disco del dispositivo può usare la cache, in GiB (1.024 MiB) | 10 GiB |
@@ -412,7 +417,8 @@ Anche la pagina **Tunnel** mostra le unità e l’archiviazione cloud:
   vengono copiati o caricati, ed è rossa e tratteggiata quando qualcosa richiede attenzione. Fai clic su un dispositivo
   per vedere le sue unità e copie, con i pulsanti **Mappa unità** e per aprire **Archiviazione cloud**.
 * Nell’**Elenco**, scegli **Unità** per elencare le unità mappate (chi le ha mappate, da quale computer), le unità cloud
-  e le copie, per dispositivo. Ognuna rimanda alla sua scheda.
+  e le copie, per dispositivo. Ognuna rimanda alla sua scheda. Viene elencata anche
+  l’[archiviazione condivisa](/docs/remote-access/shared-storage/#open-drives) che le persone hanno aperta sui loro computer.
 
 ## Stati e risoluzione dei problemi {#states-and-troubleshooting}
 
@@ -517,6 +523,9 @@ L’API offre tutto ciò che offre il sito. Vedi il [riferimento dell’API](/do
 | `GET`, `POST /clients/{id}/storage/copies`; `GET`, `PUT`, `DELETE …/copies/{copy_id}` | copie |
 | `POST …/copies/{copy_id}/run`, `/pause`, `/resume`, `/continue` | Esegui ora, Pausa, Riprendi, Continua |
 | `GET`, `POST /clients/{id}/storage/drives`; `GET`, `PUT`, `DELETE …/drives/{drive_id}` | unità cloud |
+
+Una copia o unità cloud nell’[archiviazione condivisa](/docs/remote-access/shared-storage/#through-the-api) ha l’id di
+posizione `shared`. `GET /storage/locations` non la elenca.
 
 ```shell
 curl -s -u 'you@example.com:<api-token>' -X POST \

@@ -71,8 +71,10 @@ El editor de herramientas indica cuándo la versión elegida se ejecuta como roo
 todo lo que hace el script con esos derechos.
 
 Nunca uses parámetros para secretos: los envía un agente, y el script que Procy envía al dispositivo los define al principio, así que
-el valor está en el comando del trabajo, que el servidor guarda en el historial de trabajos del dispositivo (pueden leerlo los miembros que pueden ejecutar comandos)
-y que el dispositivo muestra en su lista de procesos mientras se ejecuta. Marca un parámetro como **confidencial** (**Ocultar a las personas que aprueban, en la actividad y en el registro de auditoría**) para mantener su valor
+el valor está en el comando del trabajo, que el servidor guarda en el historial de trabajos del dispositivo (pueden
+leerlo los miembros que pueden ejecutar comandos)
+y que el dispositivo muestra en su lista de procesos mientras se ejecuta. Marca un parámetro como **confidencial**
+(**Ocultar a las personas que aprueban, en la actividad y en el registro de auditoría**) para mantener su valor
 fuera del registro de auditoría, de la lista de actividad de Procy y de lo que se muestra a quienes aprueban; el historial de trabajos lo sigue teniendo.
 
 ## Publicar peticiones HTTP {#publish-http-requests}
@@ -116,13 +118,15 @@ con un `call_id`. Una vez que una persona la aprueba, el agente vuelve a llamar 
 una vez: la aprobación termina tras esa llamada. Otra llamada, o la misma herramienta con otros argumentos, necesita su propia aprobación. El
 agente puede preguntar a la herramienta integrada `procy_call_status` si ya se ha decidido su llamada.
 
-En un dispositivo de un grupo de clientes que requiere solicitudes de acceso aprobadas, un agente también necesita una aprobación antes de las llamadas que no necesitan
+En un dispositivo de un grupo de clientes que requiere solicitudes de acceso aprobadas, un agente también necesita una
+aprobación antes de las llamadas que no necesitan
 ninguna propia: pide una hora en el dispositivo (o en el servicio), o la aprobación más larga del grupo si es más corta,
 y sus llamadas se ejecutan hasta que termina la aprobación. Solo cuenta una solicitud de tiempo así: una aprobación para una llamada permite que esa llamada
 se ejecute una vez y nada más, aunque siga vigente. Editar o eliminar una herramienta termina las aprobaciones de sus llamadas y cancela
 las que están en espera.
 
-Quién aprueba lo definen los ajustes de solicitudes de acceso de los grupos de clientes; en los dispositivos que no los tienen, deciden los administradores. Solo
+Quién aprueba lo definen los ajustes de solicitudes de acceso de los grupos de clientes; en los dispositivos que no los
+tienen, deciden los administradores. Solo
 una persona con la sesión iniciada en la interfaz web puede aprobar.
 
 Un agente no puede usar un dispositivo de un grupo de clientes que solo permite aprobaciones de sesiones grabadas (un
@@ -184,14 +188,16 @@ anteriores, de `2025-03-26` a `2025-11-25`.
 
 ## Detener a los agentes {#stop-agents}
 
-- **Detener todos los agentes**: desactiva el acceso de agentes en **Ajustes → Agentes de IA**. Todos los nodos rechazan de inmediato las llamadas nuevas, y las llamadas
+- **Detener todos los agentes**: desactiva el acceso de agentes en **Ajustes → Agentes de IA**. Todos los nodos rechazan
+  de inmediato las llamadas nuevas, y las llamadas
   en curso se detienen en cuestión de segundos.
 - Desactiva o elimina un agente, o elimina su token: lo mismo, para ese agente.
 - Retira la publicación de una herramienta o modifícala: se detienen sus llamadas en curso.
 
 Un agente puede enviar 300 peticiones por minuto, contadas en todos los nodos, incluidas las rechazadas; por encima de eso, el endpoint responde
 `429` hasta el minuto siguiente (cada nodo lo recuerda, así que no cuenta esas peticiones). Un inicio de sesión fallido (un token
-incorrecto) no se cuenta contra una dirección: los tokens de agente contienen un secreto de 256 bits que no se puede adivinar, y bloquear una dirección dejaría fuera a todos los agentes que hay detrás.
+incorrecto) no se cuenta contra una dirección: los tokens de agente contienen un secreto de 256 bits que no se puede
+adivinar, y bloquear una dirección dejaría fuera a todos los agentes que hay detrás.
 
 Un script que ya se ha iniciado en un dispositivo sigue ejecutándose allí hasta que termina o alcanza su tiempo límite: Procy deja de
 esperarlo y registra la llamada como cancelada, pero no puede detenerlo en el dispositivo.
@@ -207,7 +213,8 @@ en solo lectura, o que ha superado su límite de transferencia, también rechaza
 agentes, tokens, herramientas y el interruptor se registran con el administrador que los hizo; cuando los hace un operador de la plataforma,
 también se avisa por correo a los administradores de la organización, como con el token de API de una cuenta de servicio. Lo que recibió un agente
 se conserva un día, para que `procy_call_status` pueda responderle, y después se olvida; las propias llamadas se
-conservan 90 días (el registro de auditoría guarda su propio registro). Las versiones de la biblioteca que ejecuta una herramienta se conservan cuando se depuran
+conservan 90 días (el registro de auditoría guarda su propio registro). Las versiones de la biblioteca que ejecuta una
+herramienta se conservan cuando se depuran
 las versiones antiguas.
 
 ## El riesgo que queda {#the-risk-that-remains}
@@ -218,7 +225,8 @@ la salida de un dispositivo. Procy limita lo que puede hacer; no puede hacer que
 - **La salida no es de confianza.** Procy marca lo que respondió un dispositivo o un servicio como datos no fiables, entre marcadores que el dispositivo
   no puede falsificar, y se lo indica al agente, pero que un cliente y su modelo lo tengan en cuenta depende de ellos.
 - **Las herramientas son tan seguras como las hagas.** Un script que ejecuta lo que se le da, o un endpoint de un servicio que cambia cosas
-  mediante `GET`, da ese poder al agente. Publica herramientas acotadas, mantén la aprobación **Cada llamada necesita la aprobación de una persona** para todo lo que
+  mediante `GET`, da ese poder al agente. Publica herramientas acotadas, mantén la aprobación **Cada llamada necesita la
+  aprobación de una persona** para todo lo que
   modifique un dispositivo y da a los agentes los menos dispositivos posibles.
 - **Las aprobaciones muestran lo que se ejecuta, no lo que significa.** Lee los argumentos, y el cuerpo, antes de aprobar.
 - **Los tokens son llaves.** Quien tenga el token de un agente es ese agente. Pon caducidad a los tokens, guárdalos en el almacén de secretos

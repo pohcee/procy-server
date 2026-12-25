@@ -2,12 +2,13 @@
 title: "procy-cli : la ligne de commande de Procy"
 weight: 20
 slug: cli
-source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
+source_hash: 5b34dd1880ab7c7c9ea9c98bdb0536a544b657fd607a61b390901d006238f402
 ---
 {{< toc >}}
 
 `procy` est un programme unique pour travailler avec vos appareils depuis votre terminal : les lister, ouvrir des sessions SSH et des bureaux
-à distance, copier et synchroniser des fichiers, monter des lecteurs, rediriger des ports et ouvrir des tunnels, le tout via votre connexion à Procy. Il fonctionne sous
+à distance, copier et synchroniser des fichiers, monter des lecteurs, rediriger des ports et ouvrir des tunnels, le tout
+via votre connexion à Procy. Il fonctionne sous
 Linux, macOS, FreeBSD et Windows, avec Procy hébergé comme avec les serveurs auto-hébergés. Le code source se trouve sur [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli).
 
 ## Installation {#install}
@@ -67,7 +68,7 @@ variables `PROCY_*` ne sont pas définies. Passez aux nouveaux noms ; les ancie
 Les commandes désignent un appareil par son **nom**, qui doit correspondre à exactement un appareil.
 
 Pour atteindre un appareil, `procy ssh`, `scp`, `rsync`, `sshfs` et `rdp` passent par votre connexion à Procy, avec
-[`procy connect`](#procy-connect) : aucun port n’est ouvert sur le serveur, et votre ordinateur n’a besoin que du port sortant 443.
+[`procy connect`](#procy-connect) : aucun port n’est ouvert sur le serveur, et votre ordinateur n’a besoin que du port sortant 443.
 Voir [se connecter avec procy](/docs/remote-access/connecting-with-procy/) pour la signification des messages concernant le chiffrement.
 
 Lorsque le serveur ne peut pas encore le faire, elles ouvrent (ou réutilisent) à la place un [tunnel à la demande](/docs/remote-access/on-demand-tunnels/)
@@ -238,6 +239,7 @@ procy mount web-01:/var/www ~/www               # un dossier d'un appareil
 procy mount web-01://nas/projects ~/projects    # un partage que l'appareil peut atteindre
 procy mount 'office-pc:C:\Data' ~/data          # un dossier d'un appareil Windows
 procy mounts                                    # vos lecteurs, et ce qui n'est pas encore enregistré
+procy mount                                     # la même chose, et comment monter le stockage partagé si vous le pouvez
 procy unmount ~/www
 ```
 
@@ -273,14 +275,49 @@ Un appareil avec `accept_from_server = false` n’accepte pas de lecteurs. `proc
 made by the Procy server (its [connections] accept_from_server setting). », et sous Linux et macOS
 « Use procy sshfs DEVICE instead. », puis s’arrête avec le code de sortie 2.
 
+### procy mount shared {#procy-mount-shared}
+
+{{< hint type=note >}}
+Il s’agit d’une bêta, depuis procy-cli 1.16.0. Elle nécessite un serveur doté du stockage partagé (0.45.0 ou ultérieur).
+{{< /hint >}}
+
+Ouvre le [stockage partagé](/docs/remote-access/shared-storage/) de votre organisation comme lecteur de cet ordinateur. Un
+administrateur l’active et donne l’accès à des groupes d’utilisateurs sur le site web (**Paramètres → Stockage cloud → Stockage
+partagé**).
+
+```shell
+procy mount shared S:                     # Windows : une lettre de lecteur
+procy mount shared ~/shared               # Linux : un dossier vide
+procy mount shared S: --read-only
+procy mount shared S: --cache-size 20GB   # la quantité de ce qui a seulement été lu que l'on garde ici (par défaut 10 Gio)
+procy unmount shared
+```
+
+Les fichiers passent directement entre cet ordinateur et Google ; le serveur ne fait que donner l’accès, pour 15 minutes à la
+fois, aux dossiers que vos groupes d’utilisateurs peuvent utiliser. Les dossiers que vous pouvez seulement lire sont en lecture
+seule sur le lecteur, et les dossiers que vous ne pouvez pas voir ne s’affichent pas. `--at-login` le monte de nouveau à chaque
+connexion, comme pour les autres lecteurs. `--as` ne sert pas pour le stockage partagé : il utilise votre connexion à Procy.
+Comme `procy mount`, il fonctionne sous Linux (amd64 et arm64) et Windows.
+
+| Message | Ce qu’il signifie |
+| --- | --- |
+| « shared storage isn't turned on in this organization » | un administrateur l’active sur le site web |
+| « you have no access to shared storage » | aucune règle ne donne accès à l’un de vos groupes d’utilisateurs |
+| un programme ne peut pas enregistrer : lecture seule | ce dossier est en lecture seule pour vous. `procy mounts` montre ce qui attendait : « Read only: … » |
+| un programme ne peut pas enregistrer : disque plein | le stockage Procy dépasse sa limite. Ce qui attendait reste ici (`procy mounts`) et part plus tard |
+| « Shared storage can't be used: … » | le stockage partagé a été désactivé, ou son emplacement n’est pas utilisable pour l’instant |
+| « An administrator ended this session of shared storage. » | le lecteur a été déconnecté sur le site web. Ce qui n’est pas encore enregistré reste ici |
+| « An administrator moved shared storage to another place. » | montez-le de nouveau : `procy mount shared` |
+| « this Procy server has no shared storage » | le serveur est antérieur à la 0.45.0 |
+
 ### procy storage {#procy-storage}
 
 {{< hint type=note >}}
 Il s’agit d’une bêta, depuis procy-cli 1.15.0. Elle nécessite un serveur doté du stockage cloud (0.44.0 ou plus récent).
 {{< /hint >}}
 
-Consultez et exécutez le [stockage cloud](/docs/remote-access/cloud-storage/) de votre organisation : les copies de dossiers d’appareils vers des
-buckets Google Cloud Storage, et les lecteurs cloud. Ils sont configurés sur le site web ; ces commandes les affichent, et démarrent,
+Consultez et exécutez le [stockage cloud](/docs/remote-access/cloud-storage/) de votre organisation : les copies de dossiers d’appareils vers des
+buckets Google Cloud Storage, et les lecteurs cloud. Ils sont configurés sur le site web ; ces commandes les affichent, et démarrent,
 suspendent et reprennent les copies.
 
 ```shell
@@ -298,6 +335,25 @@ reprendre et poursuivre des copies est réservé aux administrateurs. Avec un se
 
 `procy storage drive` et `procy storage capabilities` sont destinés au client Procy d’un appareil, qui les utilise pour faire fonctionner les
 lecteurs cloud. Ils ne sont pas destinés aux personnes.
+
+### procy operator {#procy-operator}
+
+Pour les opérateurs de la plateforme, les administrateurs de l’organisation `_system` : les
+[fonctionnalités que les opérateurs activent](/docs/self-hosting/multi-tenancy/#operator-enabled-features) pour chaque
+organisation, et les demandes des organisations pour celles-ci. Depuis procy-cli 1.16.0, avec un serveur 0.45.0 ou ultérieur.
+
+```shell
+procy operator org show ORG                                # les fonctionnalités d'une organisation et ses demandes ouvertes
+procy operator org set ORG procy-storage on --limit 50GB   # le stockage Procy, avec la limite de taille de l'organisation
+procy operator org set ORG desktop-recordings off
+procy operator requests                                    # les demandes ouvertes de toutes les organisations
+procy operator requests --decline ID --answer "TEXT"       # les administrateurs reçoivent la réponse par e-mail
+```
+
+`ORG` est l’identifiant ou le nom d’une organisation. Activer une fonctionnalité clôt aussi sa demande ouverte. Sans
+`--limit`, l’organisation garde sa limite, ou celle du serveur par défaut. Désactiver le stockage Procy coupe aussitôt son
+accès, et ses fichiers sont supprimés au bout de 30 jours, sauf s’il est réactivé d’ici là. `--json` affiche la réponse du
+serveur. Les autres reçoivent « Only Procy's operators (administrators of the organization _system) may do this. »
 
 ### procy-tunnel {#procy-tunnel}
 

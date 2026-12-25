@@ -2,7 +2,7 @@
 title: "Requisiti di rete e regole del firewall"
 weight: 60
 slug: network-requirements
-source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
+source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
 ---
 {{< toc >}}
 
@@ -62,6 +62,7 @@ I computer delle persone che gestiscono i dispositivi hanno bisogno di:
 | `procy.sh` | TCP 443 | L’interfaccia web, l’API, questa documentazione e i comandi `procy`. |
 | `accounts.google.com` | TCP 443 | Solo per l’accesso con Google. |
 | `login.microsoftonline.com` | TCP 443 | Solo per l’accesso con Microsoft. |
+| `storage.googleapis.com` | TCP 443 | Solo per l’[archiviazione condivisa](/docs/remote-access/shared-storage/) come unità (`procy mount shared`): i suoi file passano direttamente tra il computer e Google. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Solo per i tunnel su porta (vedi sotto). |
 
 L’interfaccia web e i [comandi `procy`](/docs/remote-access/connecting-with-procy/) (`procy forward`,

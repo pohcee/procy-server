@@ -2,7 +2,7 @@
 title: "Gravar sessões de terminal e de área de trabalho remota"
 weight: 7
 slug: session-recording
-source_hash: 8cdb69dd176161d8a0585aef3d8376681d7cc274bfbfc88e229ae2fe5c4abc60
+source_hash: bdfc8c98e06c89447f1a6e4e75b379bc1e852014d2905edb7fe29e8c9106ac05
 ---
 {{< toc >}}
 
@@ -68,6 +68,17 @@ O servidor Procy executa a conexão de uma área de trabalho remota no navegador
 **O que pode faltar:** algo que aparece por menos de um segundo (ou por menos do que o tempo entre duas imagens) pode não estar na gravação. As imagens são armazenadas em partes, a cada 10 segundos. Um servidor que para sem fechar uma gravação, como em uma falha, perde o que ainda não tinha armazenado: com um armazenamento que responde na hora, no máximo os últimos 10 segundos e o que ainda estava sendo desenhado: no máximo 8 segundos e, para uma área de trabalho que precisa ser gravada, que é desacelerada no lugar, mais ou menos o que o servidor desenha em um segundo e meio (cerca de 2 segundos medidos sob carga pesada). Com um armazenamento lento, as partes esperam pela anterior, e pode-se perder até cerca de um minuto e meio.
 
 Ativar a gravação de áreas de trabalho requer um servidor capaz de gravá-las: áreas de trabalho remotas ativadas, gravação não desativada, um [armazenamento para gravações de áreas de trabalho](#where-desktop-recordings-are-kept) que passou na verificação e, em um cluster, todos os nós na versão 0.38 ou mais recente compartilhando esse armazenamento. Até lá, a configuração informa por que não pode ser ativada. Alterá-la fica no log de auditoria, como a configuração dos terminais.
+
+**Ativado pelos operadores do Procy.** As gravações de áreas de trabalho ficam no armazenamento dos operadores, por isso,
+no procy.sh e em outros servidores com [operadores da plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
+os operadores as ativam para cada organização. Até que o façam, a configuração das áreas de trabalho continua
+**Desativado** e mostra **Ativado pelos operadores do Procy** com **Solicitar**: um administrador envia uma solicitação,
+com uma mensagem opcional, e os administradores recebem a resposta dos operadores por e-mail. Organizações que já
+gravavam áreas de trabalho antes disso (servidor 0.45.0) as mantêm ativadas. As gravações de terminais não precisam dos
+operadores. Se os operadores desativarem as gravações de áreas de trabalho, as áreas de trabalho gravadas agora continuam
+gravadas, mas a gravação delas só pode ser desativada, e áreas de trabalho gravadas não podem ser escolhidas para novas
+[aprovações](/docs/remote-access/access-requests/). Um servidor independente, ou um sem operadores, as tem ativadas para
+todas as organizações.
 
 ## Reproduzir {#replaying}
 

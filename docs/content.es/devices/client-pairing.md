@@ -11,7 +11,8 @@ y el instalador configura `rport` con la dirección del servidor, la huella y la
 un script para actualizar los clientes de forma segura. En Procy alojado, el emparejamiento está siempre activado. En un servidor autoalojado se activa en
 `rportd.conf`. Para los pasos en la interfaz web, consulta [Añadir un dispositivo](/docs/devices/install-and-run-a-client/).
 
-![Emparejamiento: crea un código en la interfaz web, ejecuta el comando de una línea en el dispositivo, el instalador configura el cliente de Procy y el cliente se conecta](/docs/images/procy-pairing.svg)
+![Emparejamiento: crea un código en la interfaz web, ejecuta el comando de una línea en el dispositivo, el instalador
+configura el cliente de Procy y el cliente se conecta](/docs/images/procy-pairing.svg)
 
 ## Cómo funciona el emparejamiento {#how-pairing-works}
 
@@ -27,7 +28,8 @@ En Procy alojado, el servidor es `https://procy.sh` y los clientes se conectan a
 
 ### Seguridad {#security}
 
-- Un código de emparejamiento da acceso a las credenciales del cliente que contiene el instalador. Los códigos tienen 20 caracteres aleatorios, funcionan una sola vez
+- Un código de emparejamiento da acceso a las credenciales del cliente que contiene el instalador. Los códigos tienen 20
+  caracteres aleatorios, funcionan una sola vez
   y caducan al cabo de una hora (autoalojado: `code_ttl`).
 - Los códigos se guardan en memoria. En un servidor autoalojado, reiniciar `rportd` invalida todos los códigos abiertos.
 - Las búsquedas fallidas de códigos tienen un límite de frecuencia por dirección IP, y las respuestas nunca se guardan en caché.

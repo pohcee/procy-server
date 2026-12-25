@@ -2,14 +2,37 @@
 title: "Novedades"
 weight: 5
 slug: whats-new
-source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
+source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
 ---
 {{< toc >}}
 
-Los cambios más importantes de Procy, empezando por los más recientes. Cada uno enlaza con la página que da los detalles. Los clientes y dispositivos más antiguos siguen
+Los cambios más importantes de Procy, empezando por los más recientes. Cada uno enlaza con la página que da los
+detalles. Los clientes y dispositivos más antiguos siguen
 funcionando con todos los cambios de esta lista: cuando una función necesita un cliente más reciente, se indica.
 
 ## Diciembre de 2026 {#december-2026}
+
+### Almacenamiento compartido para toda la organización (beta) {#shared-storage-for-the-whole-organization-beta}
+
+Un único lugar de almacenamiento para todos los sitios y todas las personas de una organización. Los dispositivos copian
+carpetas en él, cada uno en su propia carpeta, y las personas lo abren como unidad en su propio ordenador Windows o
+Linux con `procy mount shared`, en lugar de conectar una unidad en cada dispositivo. Los administradores dan a los
+grupos de usuarios acceso de solo lectura o de lectura y escritura a carpetas, ven quién lo tiene abierto y pueden
+desconectarlo, y restauran archivos eliminados o sobrescritos. Se guarda en tu propio bucket de Google Cloud Storage o
+en el **almacenamiento de Procy**, una carpeta en un bucket que gestiona Procy, con un límite de tamaño, para
+organizaciones sin cuenta de Google Cloud; los operadores de Procy lo activan, y los administradores pueden solicitarlo.
+Como en el almacenamiento en la nube, los archivos van directamente entre los dispositivos o los ordenadores de las
+personas y Google, nunca a través de Procy. Necesita el servidor 0.45.0 si lo alojas tú mismo, y `procy` 1.16.0.
+Consulta el [almacenamiento compartido](/docs/remote-access/shared-storage/).
+
+### Funciones que activan los operadores {#features-that-the-operators-turn-on}
+
+Las funciones que les cuestan a los operadores por organización, el almacenamiento de Procy y las grabaciones de
+escritorios remotos, ahora las activan ellos para cada organización. Las organizaciones que ya graban escritorios
+remotos siguen haciéndolo. Donde una de estas funciones está desactivada, los administradores ven **Lo activan los
+operadores de Procy** y pueden solicitarla. Los operadores responden en la consola o con `procy operator`. Los
+servidores autoalojados sin operadores tienen todas las funciones activadas. Consulta las [funciones que activan los
+operadores](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
 
 ### Copiar carpetas a Google Cloud Storage y usar un bucket como unidad (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
 
@@ -32,7 +55,8 @@ lado del dispositivo](/docs/devices/cloud-storage/).
 actualización, el dispositivo se reconecta o tu equipo cambia de red. El shell sigue siendo el mismo y una copia continúa donde
 estaba. El dispositivo mantiene la conexión abierta durante 90 segundos, algo que sus ajustes pueden cambiar o desactivar. Cada vez,
 tu acceso se comprueba de nuevo como si fuera una conexión nueva. Requiere `procy` 1.13.0 y el cliente de Procy 0.42.0 en el dispositivo, o
-versiones posteriores; con versiones anteriores, las conexiones funcionan como antes. Las unidades, los terminales y escritorios del sitio web y los túneles entre
+versiones posteriores; con versiones anteriores, las conexiones funcionan como antes. Las unidades, los terminales y
+escritorios del sitio web y los túneles entre
 dispositivos todavía no continúan. Consulta [conexiones que continúan tras una
 interrupción](/docs/remote-access/connecting-with-procy/#connections-that-go-on-after-a-break).
 
@@ -74,21 +98,25 @@ de dispositivos elegidos o quitarlo de ellos. Quienes no son administradores ven
 ### Grupos de dispositivos y grupos de usuarios, editados donde los buscarías {#device-groups-and-user-groups-edited-where-youd-look-for-them}
 
 Los grupos de clientes ahora se llaman **Grupos de dispositivos** en el sitio web (la API mantiene «client groups»). El editor de un grupo
-elige los dispositivos uno a uno, por etiqueta o mediante reglas, incluida la nueva regla de rótulos, y muestra una vista previa de los dispositivos que coinciden
+elige los dispositivos uno a uno, por etiqueta o mediante reglas, incluida la nueva regla de rótulos, y muestra una
+vista previa de los dispositivos que coinciden
 antes de guardar. La página de un grupo de usuarios muestra y cambia sus miembros, sus permisos y los grupos de dispositivos a los que puede acceder.
-Eliminar un grupo de usuarios lo quita de todos los grupos de dispositivos y dispositivos. **Acceso de clientes** ahora se llama **Credenciales de dispositivo**.
+Eliminar un grupo de usuarios lo quita de todos los grupos de dispositivos y dispositivos. **Acceso de clientes** ahora
+se llama **Credenciales de dispositivo**.
 Consulta [Grupos de dispositivos](/docs/devices/client-groups/).
 
 ### Procy conserva las etiquetas y los rótulos {#tags-and-labels-are-kept-by-procy}
 
-Puedes cambiar las etiquetas y los rótulos de un dispositivo mientras está sin conexión. El archivo de atributos de un dispositivo ahora solo aporta sus etiquetas y
+Puedes cambiar las etiquetas y los rótulos de un dispositivo mientras está sin conexión. El archivo de atributos de un
+dispositivo ahora solo aporta sus etiquetas y
 rótulos la primera vez que se conecta; a partir de ahí, Procy los conserva, y cambiar el archivo en el dispositivo ya no los
 modifica. Tus dispositivos no necesitan ninguna actualización. Consulta [Etiquetas y rótulos](/docs/devices/attributes/).
 
 ### procy ssh inicia sesión con tus claves SSH de Procy {#procy-ssh-signs-in-with-your-ssh-keys-in-procy}
 
 `procy ssh`, `procy scp` y `procy rsync` pueden iniciar sesión con una clave SSH que guardas en Procy, de modo que un equipo no necesita una copia de
-la clave privada. Activa **procy ssh puede iniciar sesión con esta clave** para la clave: las claves generadas lo tienen activado y las importadas, desactivado. La
+la clave privada. Activa **procy ssh puede iniciar sesión con esta clave** para la clave: las claves generadas lo tienen
+activado y las importadas, desactivado. La
 clave se queda en el servidor, que solo firma un inicio de sesión en un dispositivo al que puedes conectarte en ese momento, y registra cada
 firma en el registro de auditoría. Requiere `procy` 1.12.0 o posterior, con la sesión iniciada mediante `procy login`; los tokens de API no pueden usar tus
 claves. Tus dispositivos no necesitan ninguna actualización. Consulta [Usar con procy ssh](/docs/remote-access/terminal/#use-with-procy-ssh).
@@ -139,7 +167,8 @@ a otros operadores en el sitio web. Consulta [Iniciar sesión con Google o Micro
 
 Un agente de IA, como Claude o un asistente de tu editor, puede hacer unas pocas cosas elegidas en tus dispositivos y nada más.
 Un administrador le publica scripts y peticiones web, en dispositivos elegidos uno a uno. Las llamadas arriesgadas esperan la aprobación de
-una persona, cada llamada queda en el registro de auditoría y un solo interruptor detiene a todos los agentes. Está desactivado hasta que un administrador lo activa.
+una persona, cada llamada queda en el registro de auditoría y un solo interruptor detiene a todos los agentes. Está
+desactivado hasta que un administrador lo activa.
 Consulta [Agentes de IA](/docs/automation/agent-access/).
 
 ### Los túneles entre dispositivos admiten conmutación por error {#tunnels-between-devices-can-fail-over}
@@ -174,7 +203,8 @@ grabar. Consulta [Grabar terminales y escritorios remotos](/docs/remote-access/s
 ### Se te avisa cuando un operador obtiene acceso {#you-are-told-when-an-operator-gets-access}
 
 Cuando un operador de la plataforma (en procy.sh, las personas que lo gestionan) se une a tu organización, añade o quita a un administrador,
-mueve un dispositivo hacia dentro o hacia fuera, o descarga su exportación, tus administradores reciben un correo. Los operadores no pueden desactivarlo. Consulta
+mueve un dispositivo hacia dentro o hacia fuera, o descarga su exportación, tus administradores reciben un correo. Los
+operadores no pueden desactivarlo. Consulta
 [Organizaciones](/docs/hosted/organizations/).
 
 ### Varios proveedores de inicio de sesión en un servidor {#several-sign-in-providers-on-one-server}
@@ -219,7 +249,8 @@ un equipo: conectarse hacia fuera, aceptar conexiones, ser gestionado. Consulta
 ### Túneles entre dispositivos {#tunnels-between-devices}
 
 La página Túneles ahora tiene dos tipos de túnel: **A un dispositivo**, como antes, y **Entre dispositivos**. Un túnel entre
-dispositivos permite que los programas de una sede accedan a un servicio de otra, por ejemplo los terminales de un almacén que acceden a su servidor ERP, a través de
+dispositivos permite que los programas de una sede accedan a un servicio de otra, por ejemplo los terminales de un
+almacén que acceden a su servidor ERP, a través de
 los clientes de Procy de ambos lados. Los servidores de Procy retransmiten este tráfico cifrado y no ven su contenido. No se abre nada
 en internet, y las configuraciones de ambos dispositivos deben coincidir.
 

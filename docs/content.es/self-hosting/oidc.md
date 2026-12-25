@@ -22,7 +22,8 @@ este servidor, bien porque el proveedor avala la dirección, bien porque la conf
 
 * **Un inicio de sesión nunca crea una cuenta.** Inicia sesión en un nombre de inicio de sesión existente cuyo nombre de usuario es la dirección de correo de la
   cuenta. Las direcciones se comparan solo en minúsculas ASCII; una dirección con cualquier otro carácter (una letra parecida,
-  como el signo Kelvin en lugar de la K) no coincide con ningún nombre de inicio de sesión. Los usuarios siguen procediendo de un administrador, de una invitación o del
+  como el signo Kelvin en lugar de la K) no coincide con ningún nombre de inicio de sesión. Los usuarios siguen
+  procediendo de un administrador, de una invitación o del
   [registro de autoservicio](/docs/self-hosting/multi-tenancy/#self-service-signup), donde las cuentas de Google y Microsoft
   se registran de la misma forma. Añadir un miembro nunca indica qué proveedor usará.
 * **El proveedor avala la dirección**, cada uno a su manera:
@@ -32,7 +33,8 @@ este servidor, bien porque el proveedor avala la dirección, bien porque la conf
   * **Microsoft:** solo un **miembro** del inquilino (tenant) del token (`acct` 0, y ningún `idp` que nombre a otro emisor) cuyo
     inquilino verificó el dominio de la dirección (`xms_edov` true). Con `tenant` definido, también la dirección de un miembro en un
     dominio de los `allowed_domains` de ese proveedor. Nunca la dirección de un invitado (`acct` 1): para un invitado, `xms_edov` solo
-    indica cómo inició sesión el invitado en su propia organización, y el administrador del inquilino que invita puede asignar cualquier dirección a un invitado.
+    indica cómo inició sesión el invitado en su propia organización, y el administrador del inquilino que invita puede
+    asignar cualquier dirección a un invitado.
     Las cuentas personales de Microsoft (outlook.com, hotmail.com) se rechazan (`personal_account`).
   * **Otro proveedor:** cuando su ID token indica `email_verified`.
 * **En los demás casos, un código confirma la dirección.** Consulta [más abajo](#when-the-provider-doesnt-vouch-for-the-address). Una
@@ -65,7 +67,8 @@ este servidor, bien porque el proveedor avala la dirección, bien porque la conf
 * **Quitar fijaciones antiguas en un servidor que no puede enviar correo:** un administrador abre el miembro en la página **Usuarios**
   y quita sus cuentas de inicio de sesión, o llama a `GET /api/v1/users/{user}/oidc-identities` para verlas y a
   `DELETE /api/v1/users/{user}/oidc-identity` (todas las fijaciones; con `?provider=<id>`, las de un proveedor configurado). Las fijaciones de un
-  proveedor que ya no está configurado solo se quitan con la llamada sin `provider`. El siguiente inicio de sesión vincula entonces el nombre de inicio de sesión por
+  proveedor que ya no está configurado solo se quitan con la llamada sin `provider`. El siguiente inicio de sesión
+  vincula entonces el nombre de inicio de sesión por
   su dirección, mediante un proveedor que la avale.
 * Un administrador quita una fijación en la página **Usuarios** (`DELETE /api/v1/users/{user}/oidc-identity?provider=<id>`;
   sin `provider`, todas) cuando alguien cambia de cuenta; `GET /api/v1/users/{user}/oidc-identities` las enumera,
@@ -202,9 +205,9 @@ uno gratuito.
 
 | Notificación | Para qué sirve aquí | Cómo añadirla | Sin ella |
 | --- | --- | --- | --- |
-| `email` | la dirección que se asocia | **Token configuration → Add optional claim**, tipo **ID** | la persona escribe su dirección y la confirma con un código |
+| `email` | la dirección que se asocia | **Token configuration → Add optional claim**, tipo **ID** | la persona escribe su dirección y la confirma con código |
 | `acct` | distingue miembros (0) de invitados (1) | igual | cada primer inicio de sesión necesita un código |
-| `xms_edov` | el dominio está verificado | en **Manifest** (ver más abajo) | cada primer inicio de sesión necesita un código, salvo que `tenant` y `allowed_domains` avalen la dirección |
+| `xms_edov` | el dominio está verificado | en **Manifest** (abajo) | cada primer inicio pide código, salvo si `tenant` y `allowed_domains` avalan el correo |
 | `idp` | nombra el emisor de origen de un invitado | nada: Microsoft la envía cuando difiere del emisor | — |
 
 El portal ya no muestra `xms_edov`: abre **Manifest** y añade `{"name": "xms_edov", "essential": false}` a
@@ -285,7 +288,8 @@ Añade una tabla `[[oidc.providers]]` por proveedor. El orden es el de los boton
   mantienen los formatos que aceptan esas versiones. Es fijo, nunca el primero de la lista por posición: el proveedor de la
   forma de un solo proveedor; si no, el que tenga `legacy = true` (como máximo uno); y si no, el proveedor de tipo `google`. Marca tu
   proveedor anterior con `legacy = true` cuando no sea Google. Sin proveedor heredado, las sesiones que no nombran ninguno terminan, todas las
-  sesiones tienen el formato nuevo y los nombres de inicio de sesión que solo fijaron versiones anteriores necesitan un código por correo; el servidor registra un
+  sesiones tienen el formato nuevo y los nombres de inicio de sesión que solo fijaron versiones anteriores necesitan un
+  código por correo; el servidor registra un
   aviso al arrancar. Reordenar la lista no cambia nada.
 * Puede haber un solo proveedor `microsoft`; un proveedor genérico no puede usar el emisor de Google.
 
@@ -332,7 +336,8 @@ anteriores rechazan lo que solo deberían aceptar los más nuevos:
 
 * por https, la cookie de inicio de sesión es ahora `__Host-procy_oidc` (definida solo por este host, ruta `/`), donde las versiones anteriores
   usaban `procy_oidc`. Un inicio de sesión iniciado en un nodo anterior termina igualmente en uno más nuevo, que acepta la cookie antigua
-  solo para eso: un inicio de sesión pendiente o un código de inicio de sesión que escribió un nodo anterior (no nombra ningún proveedor), nunca uno que escribió
+  solo para eso: un inicio de sesión pendiente o un código de inicio de sesión que escribió un nodo anterior (no nombra
+  ningún proveedor), nunca uno que escribió
   un nodo más nuevo, una confirmación ni una conexión. Uno iniciado en un nodo más nuevo y terminado en uno anterior falla
   con «started in another browser», y la persona vuelve a iniciar sesión. La cookie antigua se puede eliminar en la versión
   siguiente a esta, una vez que todos los nodos ejecuten esta.
@@ -376,7 +381,8 @@ Para revertir:
 
 **No sirvas otras páginas web en este nombre de host.** Las cookies no distinguen puertos: una página servida en el propio nombre de host
 del servidor en otro puerto, como la página web de un dispositivo a través de un túnel, recibe las cookies de vinculación y puede definir las suyas.
-Con una de ellas podría iniciar la sesión de un visitante en la cuenta del propietario de la página (login CSRF); no puede apropiarse de un inicio de sesión ni de una
+Con una de ellas podría iniciar la sesión de un visitante en la cuenta del propietario de la página (login CSRF); no
+puede apropiarse de un inicio de sesión ni de una
 conexión, que también necesitan los valores de un solo uso que solo ven las páginas del propio servidor. Da a los túneles otro nombre de host
 (`[server] tunnel_host`).
 
@@ -396,7 +402,8 @@ rportd org remove-admin _system ops@example.com -c /etc/rport/rportd.conf
 
 Los operadores también pueden añadir y quitar operadores en la página **Operadores** del sitio web, con una cuenta de Google o de Microsoft
 indistintamente. Se haga como se haga, los demás operadores (y el que se quita) reciben un correo al respecto, que indica quién lo hizo y
-cómo deshacerlo; un cambio desde la línea de comandos se notifica por correo a todos los operadores. Renombrar el nombre de inicio de sesión de un operador también se notifica
+cómo deshacerlo; un cambio desde la línea de comandos se notifica por correo a todos los operadores. Renombrar el nombre
+de inicio de sesión de un operador también se notifica
 por correo, a ambas direcciones: el cambio de nombre desvincula su cuenta de Google o Microsoft, y quien tenga la nueva dirección vincula
 la suya en el primer inicio de sesión. Consulta [se avisa a los operadores de los nuevos
 operadores](/docs/self-hosting/multi-tenancy/#the-operators-are-told-of-new-operators).
