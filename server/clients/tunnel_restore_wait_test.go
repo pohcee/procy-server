@@ -241,8 +241,10 @@ func TestRestoreNeverFailsTheConnect(t *testing.T) {
 	away := time.Now().Add(-time.Minute)
 
 	env, _ := restoreEnv(t, publicports.Open, 1, nil)
-	env.s.repo = NewClientRepositoryWithDB(nil, &hour, &panickingStore{}, testLog)
+	store := &panickingStore{}
+	env.s.repo = NewClientRepositoryWithDB(nil, &hour, store, testLog)
 	c, _ := startWith(t, env, "0.6.0", true)
+	assert.True(t, store.panicked)
 	assert.True(t, c.IsConnected(), "a store that panics")
 
 	env, _ = restoreEnv(t, publicports.Open, 1, nil)
@@ -270,9 +272,17 @@ func TestRestoreCheckErrors(t *testing.T) {
 	}
 }
 
-// panickingStore is a deviceStore whose Get panics.
-type panickingStore struct{ deviceStore }
+// panickingStore is a deviceStore whose first Get, the one for the tunnels to restore, panics (the connect reads the
+// stored tags with a later one).
+type panickingStore struct {
+	deviceStore
+	panicked bool
+}
 
-func (*panickingStore) Get(context.Context, string, *logger.Logger) (*clientdata.Client, error) {
-	panic("the stored client can't be read")
+func (p *panickingStore) Get(ctx context.Context, id string, l *logger.Logger) (*clientdata.Client, error) {
+	if !p.panicked {
+		p.panicked = true
+		panic("the stored client can't be read")
+	}
+	return p.deviceStore.Get(ctx, id, l)
 }
