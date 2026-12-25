@@ -156,6 +156,7 @@ require (
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e // indirect
 	github.com/pohcee/procy-server/share/session v0.0.0-00010101000000-000000000000
 	github.com/pohcee/procy-server/share/switches v0.0.0-00010101000000-000000000000
+	github.com/pohcee/procy-server/share/storage v0.0.0-00010101000000-000000000000
 	github.com/power-devops/perfstat v0.0.0-20210106213030-5aafc221ea8c // indirect
 	github.com/rs/cors v1.11.1
 	github.com/test-go/testify v1.1.4 // indirect
@@ -168,6 +169,8 @@ replace github.com/cloudsoda/go-smb2 => ./third_party/go-smb2
 replace github.com/pohcee/procy-server/share/session => ./share/session
 
 replace github.com/pohcee/procy-server/share/switches => ./share/switches
+
+replace github.com/pohcee/procy-server/share/storage => ./share/storage
 
 // The parser that the client and the server read their config files with. share/switches asks for a newer one, for
 // procy; it works with this one too. Remove this line to update the parser on purpose, not by accident: a config file
