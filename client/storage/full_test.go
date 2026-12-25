@@ -1,12 +1,13 @@
 package storage
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/client/storage/copy/source/smbsource"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/storage"
 )
@@ -31,9 +32,9 @@ func fullPut(full bool, c ...storage.Copy) storage.Put {
 	return p
 }
 
-// A location that becomes full ends the run under way of a copy that writes to it, and its engine starts again with
-// the new location (and holds); when it is no longer full the copy runs at once, not after its interval. A download
-// copy's run isn't ended.
+// A location that becomes full ends the run under way of a copy that writes to it and runs it again at once (the
+// engine, told of it, holds); when it is no longer full the copy runs at once, not after its interval. The engine is
+// kept throughout (a Continue it was given stays). A download copy's run isn't ended.
 func TestFullChangeRestartsWritingCopies(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
 	block := make(chan struct{})
@@ -43,37 +44,59 @@ func TestFullChangeRestartsWritingCopies(t *testing.T) {
 	down := testCopy("down", t.TempDir())
 	down.Direction = storage.Download
 	tm.Put(fullPut(false, up, down))
-	eventually(t, func() bool { return tm.engines.n() == 2 && tm.active() })
-	byID := func(id string) []*fakeEngine {
+	byID := func(id string) *fakeEngine {
 		tm.engines.mu.Lock()
 		defer tm.engines.mu.Unlock()
-		var out []*fakeEngine
 		for _, e := range tm.engines.all {
 			if e.spec.Copy.ID == id {
-				out = append(out, e)
+				return e
 			}
 		}
-		return out
+		return nil
 	}
-	eventually(t, func() bool { return len(byID("up")) == 1 && len(byID("down")) == 1 })
-	firstDown := byID("down")[0]
-	eventually(t, func() bool { return runs(firstDown) == 1 })
+	eventually(t, func() bool { return byID("up") != nil && byID("down") != nil })
+	ue, de := byID("up"), byID("down")
+	eventually(t, func() bool { return runs(ue) == 1 && runs(de) == 1 })
+	fulls := func(e *fakeEngine) []bool { e.mu.Lock(); defer e.mu.Unlock(); return append([]bool(nil), e.full...) }
 
 	tm.Put(fullPut(true, up, down))
-	eventually(t, func() bool { return len(byID("up")) == 2 && runs(byID("up")[1]) == 1 }, "the upload copy starts again")
-	assert.True(t, byID("up")[0].isClosed())
-	assert.True(t, byID("up")[1].spec.Location.Full)
+	eventually(t, func() bool { return runs(ue) == 2 }, "the upload copy's run is ended and it runs again")
+	assert.Equal(t, []bool{true}, fulls(ue))
+	assert.Equal(t, []bool{true}, fulls(de))
 	time.Sleep(20 * time.Millisecond)
-	assert.Len(t, byID("down"), 1, "the download copy keeps its engine")
-	assert.False(t, firstDown.isClosed())
-	assert.Equal(t, 1, runs(firstDown), "and its run")
+	assert.Equal(t, 1, runs(de), "the download copy's run goes on")
+	assert.Equal(t, 2, tm.engines.n(), "no new engines")
 
 	close(block)
 	eventually(t, func() bool { return !tm.active() })
 	tm.Put(fullPut(false, up, down))
-	eventually(t, func() bool { return len(byID("up")) == 3 && runs(byID("up")[2]) == 1 }, "runs at once, not after 5 minutes")
-	assert.False(t, byID("up")[2].spec.Location.Full)
-	require.Len(t, byID("down"), 1)
+	eventually(t, func() bool { return runs(ue) == 3 }, "runs at once, not after 5 minutes")
+	assert.Equal(t, []bool{true, false}, fulls(ue))
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, runs(de))
+	assert.Equal(t, 2, tm.engines.n())
+}
+
+// A shared drive that refused the saved password isn't signed in to again because the location's Full changed.
+func TestFullChangeKeepsRefusedPassword(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	tm.Connected(tm.conn, MinServerVersion)
+	refused := &smbsource.Error{Kind: smbsource.ErrWrongPassword, Message: "Wrong username or password."}
+	tm.engines.make = func(e *fakeEngine) { e.err = fmt.Errorf("opening: %w", refused) }
+	c := testCopy("c1", "")
+	c.SourceKind, c.SourcePath = storage.SourceShare, "daily"
+	c.Share = &storage.Share{Host: "nas01", Share: "exports", Username: "backup"}
+	secrets := storage.Secrets{Shares: map[string]string{"c1": "pw"}}
+	tm.Put(sealedPut(t, tm, fullPut(false, c), secrets))
+	e := waitEngine(t, tm)
+	eventually(t, func() bool { return copyStatus(tm, "c1").State == storage.StateError })
+	for _, full := range []bool{true, false, true, false} {
+		tm.Put(sealedPut(t, tm, fullPut(full, c), secrets))
+		tm.clock.Advance(time.Hour)
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.Equal(t, 1, runs(e))
+	assert.Equal(t, signInRefusedMessage, copyStatus(tm, "c1").Message)
 }
 
 // The client tells the server it understands Location.Full, and works with servers of 0.44 (StorageVersion 1).

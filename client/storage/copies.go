@@ -20,6 +20,8 @@ type Engine interface {
 	Status() storage.CopyStatus
 	// Continue lets the next run do what a held run would have done.
 	Continue()
+	// SetFull says whether the copy's location is full (storage.Location.Full); a run in progress keeps the old value.
+	SetFull(full bool)
 	Close() error
 }
 
@@ -116,7 +118,8 @@ func (r *copyRunner) checkFailed(err error) {
 // sameSpec: nothing the person or the server can change differs (the copy, its location, the password, the
 // parallelism); the HTTP client and token source are made anew for each spec and aren't compared.
 func sameSpec(a, b EngineSpec) bool {
-	return reflect.DeepEqual(a.Copy, b.Copy) && a.Location == b.Location && a.SharePassword == b.SharePassword &&
+	return reflect.DeepEqual(a.Copy, b.Copy) && locationFields(a.Location) == locationFields(b.Location) &&
+		a.SharePassword == b.SharePassword &&
 		a.MaxParallel == b.MaxParallel && a.DataDir == b.DataDir
 }
 
@@ -141,10 +144,16 @@ func (r *copyRunner) update(spec EngineSpec) {
 	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) ||
 		locationFields(old.Location) != locationFields(spec.Location) ||
 		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
-	// A location that becomes full ends the run of a copy that writes to it (the new engine holds it); one that is no
-	// longer full lets it run at once. A download copy goes on as it was.
-	if old.Location.Full != spec.Location.Full && spec.Copy.Direction != storage.Download {
-		changed = true
+	// Full is told to the engine, which is kept (with a Continue it was given). A location that becomes full ends
+	// the run of a copy that writes to it, and the next run holds; one that is no longer full lets it run at once,
+	// unless the shared drive refused the saved password. A download copy goes on as it was.
+	fullChanged := old.Location.Full != spec.Location.Full
+	if fullChanged && r.engine != nil {
+		r.engine.SetFull(spec.Location.Full)
+	}
+	writingFull := fullChanged && spec.Copy.Direction != storage.Download
+	if writingFull && !r.signInRefused {
+		r.runNow = true
 	}
 	if changed {
 		r.gen++
@@ -155,7 +164,7 @@ func (r *copyRunner) update(spec EngineSpec) {
 	}
 	r.spec = spec
 	cancel := r.cancel
-	stopRun := changed || (spec.Copy.Paused && !old.Copy.Paused)
+	stopRun := changed || (writingFull && spec.Location.Full) || (spec.Copy.Paused && !old.Copy.Paused)
 	r.mu.Unlock()
 	if stopRun && cancel != nil {
 		cancel()

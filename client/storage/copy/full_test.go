@@ -1,6 +1,7 @@
 package copy
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -20,8 +21,7 @@ func TestFullHoldsUploadCopies(t *testing.T) {
 				c.Conflicts = storage.ConflictKeepBoth
 			}
 			v := newEnv(t, c)
-			v.cfg.Location.Full = true
-			require.NoError(t, v.e.Update(v.cfg))
+			v.e.SetFull(true)
 			v.write("a.txt", "alpha")
 			v.put("b.txt", "beta")
 
@@ -78,4 +78,28 @@ func TestFullKeepsIndex(t *testing.T) {
 	id := identity(v.cfg)
 	v.cfg.Location.Full = true
 	assert.Equal(t, id, identity(v.cfg))
+}
+
+// A Continue given for a safety hold isn't lost while the location is full: it applies once it is no longer full.
+func TestFullKeepsContinue(t *testing.T) {
+	v := newEnv(t, storage.Copy{Deletions: storage.DeletionsMirror, MaxDeletePct: 25})
+	for i := range 40 {
+		v.write(fmt.Sprintf("f%02d", i), "x")
+	}
+	v.mustRun()
+	for i := range 20 {
+		v.remove(fmt.Sprintf("f%02d", i))
+	}
+	v.advance(25 * time.Hour)
+	require.ErrorIs(t, v.run(), ErrHeld)
+	require.Equal(t, HeldTooManyDeletes, v.e.Status().HeldReason)
+
+	v.e.Continue()
+	v.e.SetFull(true)
+	require.ErrorIs(t, v.run(), ErrHeld)
+	assert.Equal(t, storage.HeldStorageFull, v.e.Status().HeldReason)
+	assert.Len(t, v.remote(), 40)
+	v.e.SetFull(false)
+	v.mustRun()
+	assert.Len(t, v.remote(), 20)
 }
