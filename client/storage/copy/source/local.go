@@ -16,9 +16,14 @@ import (
 
 // Local opens a folder on the device. Everything goes through an os.Root, so no name, link or ".." leads out of it.
 func Local(path string) Opener {
-	return func(context.Context) (FS, error) {
+	return func(_ context.Context, create bool) (FS, error) {
 		if !filepath.IsAbs(path) {
 			return nil, fmt.Errorf("%q is not an absolute path", path)
+		}
+		if create {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				return nil, err
+			}
 		}
 		fi, err := os.Stat(path)
 		switch {

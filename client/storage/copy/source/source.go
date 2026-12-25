@@ -70,8 +70,9 @@ type FS interface {
 	Close() error
 }
 
-// Opener opens the copy's folder for one run. It returns ErrRootMissing (errors.Is) if the folder doesn't exist.
-type Opener func(ctx context.Context) (FS, error)
+// Opener opens the copy's folder for one run. It returns ErrRootMissing (errors.Is) if the folder doesn't exist, unless
+// create is true: then it makes the folder (and its parents).
+type Opener func(ctx context.Context, create bool) (FS, error)
 
 // Temporary files of downloads are named TempPrefix + random + TempSuffix. Walks skip them.
 const (

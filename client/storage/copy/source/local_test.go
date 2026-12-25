@@ -26,7 +26,7 @@ func TestLocal(t *testing.T) {
 		require.NoError(t, os.Symlink("a/f.txt", filepath.Join(dir, "in")))
 	}
 
-	fsys, err := source.Local(dir)(t.Context())
+	fsys, err := source.Local(dir)(t.Context(), false)
 	require.NoError(t, err)
 	defer fsys.Close()
 
@@ -86,8 +86,13 @@ func TestLocal(t *testing.T) {
 }
 
 func TestLocalRootMissing(t *testing.T) {
-	_, err := source.Local(filepath.Join(t.TempDir(), "gone"))(t.Context())
+	gone := filepath.Join(t.TempDir(), "gone", "deeper")
+	_, err := source.Local(gone)(t.Context(), false)
 	assert.ErrorIs(t, err, source.ErrRootMissing)
-	_, err = source.Local("relative")(t.Context())
+	fsys, err := source.Local(gone)(t.Context(), true)
+	require.NoError(t, err)
+	require.NoError(t, fsys.Close())
+	assert.DirExists(t, gone)
+	_, err = source.Local("relative")(t.Context(), false)
 	assert.Error(t, err)
 }
