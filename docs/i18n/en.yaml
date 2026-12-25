@@ -61,3 +61,7 @@ procy_consent_text: >
   cookies, and nothing from inside the app. Declining sends no analytics cookies.
 procy_consent_accept: Accept
 procy_consent_decline: Decline
+procy_hint_note: Note
+procy_hint_tip: Tip
+procy_hint_important: Important
+procy_hint_caution: Caution

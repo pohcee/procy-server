@@ -1,0 +1,67 @@
+---
+edit_page: Editar página
+
+nav_navigation: Navegación
+nav_tags: Etiquetas
+nav_more: Más
+nav_top: Volver arriba
+
+form_placeholder_search: Buscar
+
+error_page_title: ¿Te has perdido? No te preocupes
+error_message_title: ¿Te has perdido?
+error_message_code: Error 404
+error_message_text: >
+  Parece que no encontramos lo que buscas. No te preocupes, podemos
+  llevarte de vuelta a la <a class="gdoc-error__link" href="{{ . }}">página de inicio</a>.
+
+button_toggle_dark: Cambiar entre modo oscuro, claro y automático
+button_nav_open: Abrir la navegación
+button_nav_close: Cerrar la navegación
+button_menu_open: Abrir la barra de menú
+button_menu_close: Cerrar la barra de menú
+button_homepage: Volver a la página de inicio
+
+title_anchor_prefix: "Enlace a:"
+
+posts_read_more: Leer la entrada completa
+posts_read_time:
+  one: "Un minuto de lectura"
+  other: "{{ . }} minutos de lectura"
+posts_update_prefix: Actualizado el
+posts_count:
+  one: "Una entrada"
+  other: "{{ . }} entradas"
+posts_tagged_with: Todas las entradas con la etiqueta «{{ . }}»
+
+footer_build_with: >
+  Hecho con <a href="https://gohugo.io/" class="gdoc-footer__link">Hugo</a> y
+  <svg class="gdoc-icon gdoc_heart"><use xlink:href="#gdoc_heart"></use></svg>
+footer_legal_notice: Aviso legal
+footer_privacy_policy: Política de privacidad
+footer_content_license_prefix: >
+  Contenido bajo licencia
+
+language_switch_no_tranlation_prefix: "Página no traducida:"
+
+propertylist_required: obligatorio
+propertylist_optional: opcional
+propertylist_default: predeterminado
+
+# Textos propios de Procy (layouts/).
+procy_docs: Documentación
+procy_home: Inicio de Procy
+procy_sign_in: Iniciar sesión
+procy_outdated: >
+  La página en inglés ha cambiado desde que se hizo esta traducción. <a href="{{ . }}">Lee la página actual en inglés</a>.
+procy_cookie_settings: Configuración de cookies
+procy_consent_title: Cookies de análisis
+procy_consent_text: >
+  ¿Podemos usar cookies de Google Analytics para contar las visitas a estas páginas públicas? Son solo de análisis: ninguna cookie
+  publicitaria, y nada del interior de la aplicación. Si las rechazas, no se envía ninguna cookie de análisis.
+procy_consent_accept: Aceptar
+procy_consent_decline: Rechazar
+procy_hint_note: Nota
+procy_hint_tip: Consejo
+procy_hint_important: Importante
+procy_hint_caution: Precaución

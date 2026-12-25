@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent.parent
-NAMES = ["commands", "on-demand-tunnel", "pairing", "permissions", "principle", "quick-start"]
+NAMES = ["hero", "commands", "on-demand-tunnel", "pairing", "permissions", "principle", "quick-start"]
 
 for file in sorted((DOCS / "image-texts").glob("*.json")):
     lang = file.stem

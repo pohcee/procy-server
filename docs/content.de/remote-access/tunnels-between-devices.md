@@ -1,0 +1,451 @@
+---
+title: "Tunnel zwischen Geräten: Standorte ohne VPN verbinden"
+weight: 11
+slug: tunnels-between-devices
+source_hash: a0a2fa1659007d65a036722e07f299d6da4d898f67de49c0a0c8a4209d854b2a
+---
+{{< toc >}}
+
+{{< hint type=note >}}
+**Beta.** Tunnel zwischen Geräten sind neu. Sie brauchen Version 0.33.0 oder neuer des Procy-Clients auf beiden Geräten und des Procy-Servers, wenn Sie ihn selbst hosten.
+{{< /hint >}}
+
+Ein Tunnel zwischen Geräten lässt einen Rechner, auf dem Procy nicht laufen kann, etwa ein Lagerterminal oder eine Steuerung, **einen** Dienst an einem anderen Standort erreichen. Der Rechner verbindet sich mit einer Adresse auf einem nahe gelegenen Gerät. Die Verbindung kommt an einem zweiten Gerät heraus, das sie an den Dienst weitergibt.
+
+```text
+LAN machine ─────────▶ entry device ═════════▶ Procy ═════════▶ exit device ─────────▶ target
+192.0.2.31             192.0.2.20:11112                                                127.0.0.1:11112
+       not encrypted               encrypted from the entry               not encrypted
+       by Procy                    device to the exit device              by Procy
+```
+
+| Name | Was es ist |
+| --- | --- |
+| **Eingangsgerät** | das Gerät, an dem der Tunnel beginnt: Es lauscht für die Rechner im LAN |
+| **Ausgangsgerät** | das Gerät, das sich mit dem Ziel verbindet |
+| **Ziel** | das eine `host:port`, zu dem der Tunnel führt, aus Sicht des Ausgangsgeräts |
+| **Erlaubte Quellen** | die Adressen der Rechner im LAN, die den Tunnel verwenden dürfen |
+
+Der Rechner im LAN braucht keine Software, kein VPN und kein Passwort. Sie geben ihm lediglich eine andere Adresse, mit der er sich verbindet. Ein Tunnel zwischen Geräten überträgt jedes TCP-Protokoll unverändert, und nur TCP. Beide Geräte müssen in derselben Organisation sein.
+
+`rport.conf`, `rportd.conf` und die API nennen diese Tunnel *doors*: `[doors]`, `[[doors.entry]]`, `/doors`.
+
+Um ein Gerät von Ihrem eigenen Computer aus zu erreichen, verwenden Sie stattdessen einen [Tunnel zu einem Gerät](/docs/remote-access/managing-tunnels/) oder [`procy`](/docs/remote-access/connecting-with-procy/). Für ein ausgearbeitetes Beispiel lesen Sie zuerst diese Seite und dann [Eine Anwendung durch einen Tunnel](/docs/remote-access/tcp-tunnel/).
+
+## Was verschlüsselt ist {#what-is-encrypted}
+
+Procy-Server leiten diesen Datenverkehr verschlüsselt weiter und sehen seinen Inhalt nicht. Die beiden anderen Teile des Wegs verschlüsselt Procy nicht: vom Rechner im LAN zum Eingangsgerät und vom Ausgangsgerät zum Ziel.
+
+| Teil des Wegs | Verschlüsselt |
+| --- | --- |
+| Rechner im LAN → Eingangsgerät | nur, wenn die Anwendung es tut |
+| Eingangsgerät → Procy → Ausgangsgerät | ja, mit TLS 1.3 von Gerät zu Gerät |
+| Ausgangsgerät → Ziel | nur, wenn die Anwendung es tut |
+
+Halten Sie die beiden unverschlüsselten Teile kurz:
+
+* **Betreiben Sie den Client des Ausgangsgeräts auf dem Zielrechner selbst**, mit einem Ziel wie `127.0.0.1:11112`. Dieser Teil verlässt den Rechner dann nie.
+* **Stellen Sie das Eingangsgerät an denselben Switch oder in dasselbe VLAN wie den Rechner im LAN.** Kann der sendende Rechner den Procy-Client ausführen, machen Sie ihn zum Eingangsgerät und lassen ihn auf `127.0.0.1` lauschen.
+
+Der Server sieht durchaus, welcher Tunnel verwendet wird, die Quelladresse, die Zeiten und die Anzahl der Bytes.
+
+### Was dies nicht abdeckt {#what-this-doesnt-cover}
+
+Ein Tunnel zwischen Geräten schützt den Datenverkehr, der durch ihn läuft. Er schließt nicht die anderen Wege in die beiden Geräte. Wer den Procy-Server oder das Konto eines Administrators kontrolliert, könnte diese nutzen:
+
+* **Befehle, Skripte und Dateiempfang**, sofern eingeschaltet. Sie laufen als derselbe Benutzer wie der Client und könnten daher den Schlüssel des Geräts lesen oder seine Konfiguration ändern.
+* **Gespeicherte Anmeldungen.** Eine in Procy gespeicherte oder darüber verwendete SSH- oder Windows-Anmeldung öffnet das Gerät selbst.
+* **Tunnel zum Gerät und andere Verbindungen** zum selben Ziel, wenn das Gerät sie annimmt.
+* **Client-Updates**, die über Procy kommen.
+
+Um sie zu schließen, tun Sie Folgendes auf **beiden** Geräten:
+
+1. Schalten Sie aus, was Sie nicht brauchen, und lehnen Sie andere Verbindungen ab, in `rport.conf`:
+
+   ```toml
+   [remote-commands]
+     enabled = false
+   [remote-scripts]
+     enabled = false
+   [file-reception]
+     enabled = false
+   [connections]
+     accept_from_server = false
+     accept_people = false
+   ```
+
+   Ändern Sie diese Abschnitte dort, wo sie in der Datei bereits vorhanden sind; ein Abschnitt darf nur einmal vorkommen. Tunnel zwischen Geräten funktionieren weiter, wenn all das ausgeschaltet ist. Terminal, Remotedesktop, Laufwerke, Tunnel zum Gerät und `procy` nicht.
+2. Lassen Sie Verbindungen eingeschaltet, setzen Sie `tunnel_allowed` auf eine Liste, die das Ziel des Tunnels auslässt. Für Tunnel zwischen Geräten gilt sie nicht.
+3. Löschen Sie die gespeicherten Anmeldungen des Geräts aus Procy.
+4. Lesen Sie die Geräteschlüssel auf den Geräten selbst aus, wie in [Schritt 3](#3-read-both-device-keys).
+5. Installieren Sie Client-Updates auf dem Gerät selbst.
+
+## Einen Tunnel zwischen Geräten einrichten {#set-up-a-tunnel-between-devices}
+
+{{< anchor "set-up-a-door" "1-prepare-the-server-and-the-devices" >}}
+
+Sie müssen in Procy **Administrator** sein und `rport.conf` auf beiden Geräten bearbeiten können. Jeder Tunnel wird an drei Stellen festgelegt: in Procy, auf dem Eingangsgerät und auf dem Ausgangsgerät. Er funktioniert nur, wenn alle drei übereinstimmen. Der Procy-Server allein kann also keinen öffnen oder ihn woandershin führen.
+
+Die Beispiele verwenden ein Eingangsgerät `warehouse-gateway` mit der Adresse `192.0.2.20`, Rechner im LAN in `192.0.2.0/28` und ein Ausgangsgerät `erp-gateway`, das auf dem Zielrechner läuft.
+
+### 1. Beide Clients aktualisieren {#1-update-both-clients}
+
+[Aktualisieren Sie den Client](/docs/devices/client-pairing/#updating-clients) auf beiden Geräten auf 0.34.0 oder neuer. Version 0.33.0 funktioniert auch, mit [einer zusätzlichen Zeile](#clients-of-version-0330). Es muss nichts eingeschaltet werden.
+
+### 2. Den Tunnel in Procy anlegen {#2-create-the-tunnel-in-procy}
+
+{{< anchor "2-create-the-door-in-procy" >}}
+
+Öffnen Sie **Tunnel**, wählen Sie **Neuer Tunnel** und lassen Sie ihn an einer Adresse auf einem Gerät beginnen. Geben Sie ein:
+
+* **Name**: 1 bis 100 Zeichen.
+* **Eingangsgerät**, **Adresse** und **Port**: eine der eigenen IP-Adressen des Geräts und einen freien Port, zum Beispiel `192.0.2.20` und `11112`. Namen werden hier nicht akzeptiert.
+* **Erlaubte Quellen**: mindestens eine Adresse oder ein Netzwerk, zum Beispiel `192.0.2.31` oder `192.0.2.0/28`. Für einen Tunnel, der auf `127.0.0.1` lauscht, verwenden Sie `127.0.0.1`. Netzwerke, die weiter gefasst sind als `/8` (IPv4) oder `/32` (IPv6), werden abgelehnt.
+* **Ausgangsgerät**, **Ziel** und **Port**: zum Beispiel `127.0.0.1` und `11112`. Als Ziel ist ein Hostname erlaubt; das Ausgangsgerät löst ihn auf.
+
+In `rport.conf` und in der API sind Adresse und Port ein Wert, mit IPv6-Adressen in eckigen Klammern: `[2001:db8::20]:11112`.
+
+Procy zeigt dann die Zeilen für die `rport.conf` jedes Geräts an. Sie können das auch [über die API](#api) erledigen.
+
+### 3. Beide Geräteschlüssel auslesen {#3-read-both-device-keys}
+
+Jedes Gerät hat seinen eigenen Schlüssel. Die Zeilen von Procy enthalten bereits seinen Fingerabdruck. Vergleichen Sie ihn mit dem, den das Gerät ausgibt, damit Sie sich dafür nicht auf den Server verlassen müssen.
+
+Unter Linux:
+
+```shell
+sudo rport --print-device-key -c /etc/rport/rport.conf
+```
+
+Unter Windows in PowerShell als Administrator:
+
+```powershell
+& 'C:\Program Files\rport\rport.exe' --print-device-key -c 'C:\Program Files\rport\rport.conf'
+```
+
+Es gibt eine Zeile aus, die mit `SHA256:` beginnt. Der Schlüssel des **Ausgangsgeräts** gehört in die Datei des **Eingangsgeräts** (`exit_key`), der Schlüssel des **Eingangsgeräts** in die Datei des **Ausgangsgeräts** (`entry_keys`).
+
+Beginnt jede Zeile mit `#` und lautet der Schlüssel `SHA256:…`, kennt Procy den Schlüssel des anderen Geräts noch nicht. Setzen Sie dort den ausgegebenen Schlüssel ein und entfernen Sie das erste `#` jeder Zeile, oder verbinden Sie das andere Gerät einmal mit einem Client ab 0.33.0 und kopieren Sie die Zeilen erneut.
+
+### 4. Die Zeilen auf jedem Gerät hinzufügen {#4-add-the-lines-on-each-device}
+
+Bearbeiten Sie unter Linux `/etc/rport/rport.conf`. Unter Windows öffnen Sie die Datei aus PowerShell als Administrator:
+
+```powershell
+notepad 'C:\Program Files\rport\rport.conf'
+```
+
+Fügen Sie auf dem **Eingangsgerät** am Ende der Datei hinzu:
+
+```toml
+[[doors.entry]]
+  # Tunnel Lager zum ERP, zum Ausgangsgerät erp-gateway
+  listen = '192.0.2.20:11112'
+  target = '127.0.0.1:11112'
+  exit_key = 'SHA256:<key of erp-gateway>'
+  sources = ['192.0.2.0/28']
+```
+
+Auf dem **Ausgangsgerät**:
+
+```toml
+[[doors.exit]]
+  # Tunnel Lager zum ERP, vom Eingangsgerät warehouse-gateway
+  target = '127.0.0.1:11112'
+  entry_keys = ['SHA256:<key of warehouse-gateway>']
+```
+
+Die Zeilen genügen: Sie schalten Tunnel zwischen Geräten für diesen Client ein. Fügen Sie die Zeilen weiterer Tunnel darunter hinzu. Ein Gerät ohne solche Zeilen lauscht auf nichts und lässt nichts herein.
+
+Ein falscher Wert in diesen Zeilen hält den Client nicht an. Er läuft dann ohne Tunnel zwischen Geräten, und der Status des Tunnels sowie das Protokoll des Clients nennen den Fehler.
+
+#### Clients der Version 0.33.0 {#clients-of-version-0330}
+
+Ein Client der Version 0.33.0 verwendet die Zeilen nur mit diesem Abschnitt darüber:
+
+```toml
+[doors]
+  enabled = true
+```
+
+**`[doors]` darf in der Datei nur einmal vorkommen.** Mit einem zweiten kann der Client die Datei nicht lesen und startet nicht, und das Gerät bleibt offline, bis Sie die Datei auf dem Gerät korrigieren. Spätere Versionen funktionieren mit dem Abschnitt weiter. Dort schaltet `enabled = false` alle Tunnel zwischen Geräten auf diesem Gerät aus, unabhängig davon, welche Zeilen die Datei enthält.
+
+### 5. Das Eingangsgerät lauschen lassen {#5-let-the-entry-device-listen}
+
+**Windows: Öffnen Sie die Firewall** auf dem Eingangsgerät, nur für den Port des Tunnels und die Rechner im LAN. In PowerShell als Administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName 'Procy tunnel 11112' -Direction Inbound -Protocol TCP `
+  -LocalPort 11112 -RemoteAddress 192.0.2.0/28 -Action Allow
+```
+
+**Linux:** Hat das Eingangsgerät eine Firewall, erlauben Sie dort dasselbe.
+
+**Linux mit einem Port unter 1024**, etwa 515: Der Client läuft nicht als root, daher muss systemd es erlauben. Führen Sie `sudo systemctl edit rport` aus und fügen Sie hinzu:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+```
+
+Windows braucht keinen solchen Schritt. Das Ausgangsgerät braucht keinen offenen Port und der Procy-Server ebenso wenig: Tunnel zwischen Geräten funktionieren auch, wenn Ihre Organisation [öffentliche Ports](/docs/hosted/organizations/#public-ports) ausgeschaltet hat.
+
+### 6. Beide Clients neu starten {#6-restart-both-clients}
+
+Unter Linux mit systemd:
+
+```shell
+sudo systemctl restart rport
+```
+
+Unter Windows in PowerShell als Administrator:
+
+```powershell
+Restart-Service rport
+```
+
+### 7. Den Tunnel prüfen {#7-check-the-tunnel}
+
+{{< anchor "7-check-the-door" >}}
+
+1. Der Status des Tunnels in Procy ist **listening**. Falls nicht, siehe [Status](#status).
+2. Verbinden Sie den Rechner im LAN mit der Adresse des Eingangsgeräts, hier `192.0.2.20:11112`. Um nur den Port von einem Windows-Rechner unter den erlaubten Quellen aus zu testen:
+
+   ```powershell
+   Test-NetConnection 192.0.2.20 -Port 11112
+   ```
+
+   Das zeigt, dass das Eingangsgerät antwortet, nicht dass das Ziel antwortet.
+3. Sehen Sie sich die Verbindung in der [Tunnelaktivität](/docs/remote-access/tunnel-activity/) an. `allowed` bedeutet, dass das Ausgangsgerät das Ziel erreicht hat.
+
+## Status {#status}
+
+Angezeigt wird der erste zutreffende, mit einem Detail, das das Gerät oder die Einstellung nennt.
+
+| Status | Was zu tun ist |
+| --- | --- |
+| `listening` | Nichts. Das Eingangsgerät lauscht, und beide Konfigurationen stimmen überein. Procy testet das Ziel nicht. |
+| `degraded` | Ein Tunnel mit [mehreren Geräten](#failover-several-entry-or-exit-devices) funktioniert, aber mindestens eines seiner Geräte nicht. Das Detail und der Zustand jedes Geräts sagen, welches. |
+| `disabled` | Der Tunnel ist in Procy ausgeschaltet. Schalten Sie ihn ein. |
+| `entry_offline`, `exit_offline` | Das Gerät ist nicht mit Procy verbunden. Siehe [Der Client startet nicht](#the-client-doesnt-start). |
+| `entry_needs_update`, `exit_needs_update` | Aktualisieren Sie den Client auf diesem Gerät auf 0.33.0 oder neuer. Sagt das Detail, dass der Server aktualisiert wird, warten Sie einfach. |
+| `entry_no_key`, `exit_no_key` | Der Client kann seinen `device.key` nicht verwenden. Sein Protokoll sagt, warum, zum Beispiel dass andere Benutzer die Datei lesen können. |
+| `entry_not_configured`, `exit_not_configured` | Seiner `rport.conf` fehlen die Zeilen, sie passen nicht, oder sie enthält einen falschen Wert. Korrigieren Sie sie und starten Sie den Client neu. |
+| `address_in_use` | Ein anderes Programm auf dem Eingangsgerät verwendet den Port. Beenden Sie es oder wählen Sie einen anderen Port. Siehe unten. |
+| `error` | Das Eingangsgerät kann nicht lauschen. Das Detail sagt, warum. Siehe unten. |
+
+`listening` mit einem Detail: `sources` auf dem Eingangsgerät lässt weniger Rechner herein als der Tunnel.
+
+In einem Detail werden Einstellungen ab 0 gezählt: `doors.exit[1]` ist der zweite `[[doors.exit]]`.
+
+Nachdem Sie einen belegten Port freigegeben haben, versucht es der Client innerhalb von 5 Minuten erneut, oder sofort, wenn Sie den Tunnel in Procy aus- und wieder einschalten.
+
+Details von `error`:
+
+* `permission denied`: ein [Port unter 1024](#5-let-the-entry-device-listen) unter Linux.
+* `cannot assign requested address`: Das Eingangsgerät hat diese IP-Adresse nicht.
+* `hasn't answered for this tunnel yet`: Warten Sie einen Moment und sehen Sie erneut nach.
+* `couldn't ask the node of the entry device`: Der Server wird aktualisiert, oder wer ihn betreibt, muss in sein Protokoll sehen.
+
+### Der Client startet nicht {#the-client-doesnt-start}
+
+Der Client kann seine `rport.conf` nicht lesen, zum Beispiel weil ein Abschnitt wie `[doors]` zweimal vorkommt. Er nennt die Zeile oder die Einstellung.
+
+Unter Linux mit systemd:
+
+```shell
+sudo journalctl -u rport -n 20
+```
+
+Unter Windows starten Sie den Client von Hand in PowerShell als Administrator. Er gibt den Fehler aus und beendet sich:
+
+```powershell
+& 'C:\Program Files\rport\rport.exe' -c 'C:\Program Files\rport\rport.conf'
+```
+
+Läuft er weiter, ist die Datei korrekt: Beenden Sie ihn mit Strg+C und führen Sie `Start-Service rport` aus.
+
+## Wenn eine Verbindung fehlschlägt {#when-a-connection-fails}
+
+Der Rechner im LAN sieht nur, dass die Verbindung geschlossen oder abgelehnt wird. Der Grund steht in Worten in der [Tunnelaktivität](/docs/remote-access/tunnel-activity/) und in den Protokollen beider Clients. Die API liefert die Werte in dieser Tabelle.
+
+| Was der Rechner im LAN sieht | Grund in der Tunnelaktivität | Was passiert ist |
+| --- | --- | --- |
+| Verbindung abgelehnt | kein Eintrag | Das Eingangsgerät ist nicht mit Procy verbunden, oder der Tunnel ist ausgeschaltet oder nicht eingerichtet. |
+| Verbindung geschlossen | `source not allowed` | Die Adresse ist keine erlaubte Quelle. Diese erscheinen innerhalb von etwa einer Minute, zusammengefasst. |
+| Verbindung geschlossen | `exit_offline` | Das Ausgangsgerät ist nicht verbunden. |
+| Verbindung geschlossen | `exit_needs_update` | Der Client des Ausgangsgeräts ist zu alt, oder der Server wurde gerade aktualisiert. Der Status des Tunnels sagt, was zutrifft. |
+| Verbindung geschlossen | `exit_not_ready` | Das Ausgangsgerät hat keine Zeilen für Tunnel, hat sie ausgeschaltet oder kann seinen Schlüssel nicht verwenden. Der Status des Tunnels sagt, was zutrifft. |
+| Verbindung geschlossen | `unreachable` | Das Ziel hat die Verbindung abgelehnt oder nicht innerhalb von 10 Sekunden geantwortet. |
+| Verbindung geschlossen | `wrong_key` | `exit_key` auf dem Eingangsgerät ist nicht der Schlüssel des Ausgangsgeräts. |
+| Verbindung geschlossen | `exit_unknown` | Das Eingangsgerät hat ein Ausgangsgerät angefragt, das der Tunnel nicht (mehr) hat. |
+| Verbindung geschlossen | `not_configured` | Das Ausgangsgerät hat keinen `[[doors.exit]]` mit diesem Ziel und dem Schlüssel des Eingangsgeräts. |
+| Verbindung geschlossen | `door limit: …` | Der Tunnel hat ein [Limit](#limits) erreicht. |
+| Verbindung geschlossen | `the organization's transfer limit` | Die Organisation hat ihre [Übertragungsobergrenze](/docs/hosted/billing-and-usage/) erreicht. |
+
+**Der Status ist `listening`, aber ein Rechner wird abgelehnt:** Seine Adresse muss in Procy **und** in `sources` auf dem Eingangsgerät erlaubt sein. Der Status nennt den Unterschied, wenn `sources` die engere Liste ist.
+
+## Einen Tunnel ändern, ausschalten oder löschen {#change-turn-off-or-delete-a-tunnel}
+
+{{< anchor "change-turn-off-or-delete-a-door" >}}
+
+* **Das Ausschalten oder Löschen eines Tunnels** wirkt ohne Neustart und beendet seine offenen Verbindungen. Entfernen Sie danach die Zeilen eines gelöschten Tunnels von beiden Geräten.
+* **Das Entfernen einer erlaubten Quelle** in Procy wirkt ebenfalls ohne Neustart und beendet die Verbindungen dieser Quelle.
+* **Eine erlaubte Quelle hinzufügen:** Ändern Sie sie in Procy, kopieren Sie die neue Zeile `sources` auf das Eingangsgerät und starten Sie dessen Client neu. Hat das Eingangsgerät keine Zeile `sources`, gilt allein die Liste von Procy.
+* **Ein Gerät in eine andere Organisation verschieben** ist nicht möglich, solange ein Tunnel zwischen Geräten es verwendet. Löschen Sie diese Tunnel zuerst.
+* **Eine Adresse oder das Ziel ändern:** Ändern Sie sie in Procy und auf den Geräten und starten Sie dann die Clients neu.
+
+Änderungen stehen im Audit-Protokoll als `client.door`, mit den alten und neuen Werten. Das Löschen eines Geräts aus Procy löscht die Tunnel zwischen Geräten, deren einziges Eingangs- oder einziges Ausgangsgerät es ist. Aus einem Tunnel, der weitere Geräte in seiner Rolle hat, wird es nur entfernt; war es das erste, tritt das nächste an seine Stelle. Der Dialog listet beides auf, bevor Sie bestätigen, und das Audit-Protokoll enthält jede Änderung.
+
+Ist `purge_disconnected_clients` eingeschaltet, wird ein Gerät, das Eingangs- oder Ausgangsgerät eines Tunnels ist, nie entfernt, weil es länger als `keep_disconnected_clients` offline war: Es bleibt in der Geräteliste, bis Sie es löschen. Solange es so lange offline ist, zählt es in einem Postgres-Cluster nicht zum Gerätelimit einer Organisation, und wenn es sich wieder verbindet, wird es als neues Gerät aufgenommen: Eine Organisation an ihrem Gerätelimit lehnt es ab. Beachten Sie das bei einem Ausgangsgerät in Bereitschaft, das lange ausgeschaltet ist: Lassen Sie unter dem Limit Platz dafür oder löschen Sie Geräte, die Sie nicht mehr verwenden.
+
+## Failover: mehrere Eingangs- oder Ausgangsgeräte {#failover-several-entry-or-exit-devices}
+
+{{< hint type=important >}}
+**Neue Verbindungen laufen weiter, offene brechen ab.** Fällt ein Gerät eines Tunnels aus, enden die Verbindungen, die darüber offen sind. Die Anwendung des Rechners im LAN muss sich neu verbinden; ihre neue Verbindung läuft über ein Gerät, das funktioniert. Procy sendet nie ein Byte doppelt: Eine Verbindung, die zu einem anderen Ausgangsgerät wechselt, hat noch nichts gesendet.
+{{< /hint >}}
+
+Ein Tunnel kann bis zu 8 Eingangsgeräte und bis zu 8 Ausgangsgeräte haben. Dafür ist Version 0.36.0 oder neuer des Clients auf jedem Gerät nötig und des Servers, wenn Sie ihn selbst hosten. Ein älteres Eingangsgerät funktioniert weiterhin, aber nur über das erste Ausgangsgerät: Der Status des Tunnels ist dann `degraded` und nennt es.
+
+### Mehrere Ausgangsgeräte {#several-exit-devices}
+
+Das Eingangsgerät versucht die Ausgangsgeräte in der Reihenfolge des Tunnels. Es wechselt zum nächsten, wenn ein Ausgangsgerät nicht verbunden ist, ablehnt, das Ziel nicht erreicht oder nicht innerhalb von 12 Sekunden antwortet. Ein Ausgangsgerät, das ausgefallen ist, wird eine Zeit lang (von 5 Sekunden bis zu einer Minute) als letztes versucht, damit neue Verbindungen nicht jedes Mal darauf warten. Solange ein Ausgangsgerät eine Verbindung länger als 3 Sekunden unbeantwortet lässt, versuchen neue Verbindungen zuerst die anderen.
+
+Gemessen in einem Test: Wenn das erste Ausgangsgerät stoppt oder sein Ziel ablehnt, merken neue Verbindungen nichts davon. Wenn sein Ziel oder seine Verbindung zu Procy verstummt, brauchen die Verbindungen, die bereits darauf warten, etwa 10 Sekunden länger, und neue gehen nach 3 Sekunden zum nächsten Ausgangsgerät. In keinem der Fälle schlug eine Verbindung fehl.
+
+Fallen alle aus, wartet eine neue Verbindung, solange der Ausfall jung ist: Das Eingangsgerät versucht es bis zu 30 Sekunden lang erneut. Ein Ausgangsgerät, das länger als `reconnect_grace` (30 Sekunden) ausgefallen ist, bekommt einen Versuch pro Verbindung, und die Verbindung wird dann sofort geschlossen, wie ohne Failover. Höchstens so viele Verbindungen eines Tunnels, wie sein Limit für offene Verbindungen (100) beträgt, warten gleichzeitig; weitere werden sofort abgelehnt, und die Aktivität zeigt sie als abgelehnt.
+
+Um ein Ausgangsgerät aus einem Tunnel zu nehmen, entfernen Sie es in Procy. Die Eingangsgeräte verwenden es sofort nicht mehr, auch wenn ihre Konfiguration noch seinen Schlüssel enthält; nehmen Sie den Schlüssel dort später heraus.
+
+In den folgenden Beispielen erreicht eine ältere Anwendung im LAN eine Datenbank auf Port 5432 über zwei Ausgangsgeräte am Standort der Datenbank. Jedes Ausgangsgerät braucht das Ziel und die Schlüssel **aller** Eingangsgeräte. Jedes Eingangsgerät listet die Schlüssel aller Ausgangsgeräte auf: `exit_key` für das erste, `exit_keys` für die anderen. Die Zeilen, die Procy für jedes Gerät anzeigt, enthalten sie.
+
+```toml
+[[doors.entry]]
+  listen    = '192.0.2.20:5432'
+  target    = '127.0.0.1:5432'
+  exit_key  = 'SHA256:…'                # das erste Ausgangsgerät
+  exit_keys = ['SHA256:…']              # die anderen, in Reihenfolge
+  sources   = ['192.0.2.0/28']
+```
+
+### Mehrere Eingangsgeräte {#several-entry-devices}
+
+Die Rechner im LAN verbinden sich mit einer Adresse. Etwas am Standort muss diese Adresse auf ein Eingangsgerät verlegen, das funktioniert. Procy verlegt keine Adressen; es teilt dem Werkzeug, das das tut, mit, ob das Eingangsgerät bereit ist:
+
+```shell
+rport --doors-health -c /etc/rport/rport.conf
+```
+
+Es gibt `ok` aus und endet mit 0, wenn der Client läuft, mit Procy verbunden ist und auf den Adressen seiner Tunnel lauscht; andernfalls schreibt es den Grund in die Standardfehlerausgabe und endet mit 1. Für 10 Sekunden, nachdem seine Verbindung zu Procy geschlossen wurde, endet es weiterhin mit 0, solange der Client die Adressen behält: Wenn Procy neu startet, verliert jedes Eingangsgerät die Verbindung gleichzeitig, und die Adresse soll dann nicht wandern.
+
+Mit `shared_address = true` in einem `[[doors.entry]]` lauscht der Client auf dieser Adresse, sobald sie auf das Gerät wandert, und nur diese Einträge zählen für die Prüfung:
+
+```toml
+[[doors.entry]]
+  listen         = '192.0.2.20:5432'   # die gemeinsame Adresse
+  target         = '127.0.0.1:5432'
+  exit_key       = 'SHA256:…'
+  shared_address = true
+```
+
+#### Linux: keepalived {#linux-keepalived}
+
+Verwenden Sie auf zwei Linux-Eingangsgeräten mit [keepalived](https://www.keepalived.org/) im selben Netzwerk wie die Rechner im LAN auf beiden dieselbe `/etc/keepalived/keepalived.conf`:
+
+```text
+global_defs {
+  enable_script_security
+  script_user root
+}
+
+vrrp_script procy_tunnels {
+  script "/usr/local/bin/rport --doors-health -c /etc/rport/rport.conf"
+  interval 2
+  fall 2
+  rise 2
+  weight -50
+}
+
+vrrp_instance procy {
+  state BACKUP
+  interface eth0
+  virtual_router_id 51
+  priority 100
+  advert_int 1
+  virtual_ipaddress {
+    192.0.2.20/24
+  }
+  track_script {
+    procy_tunnels
+  }
+}
+```
+
+Verwenden Sie die Pfade, die Schnittstelle und eine freie `virtual_router_id` Ihres Netzwerks. `rport --doors-health` liest das Datenverzeichnis des Clients aus der `rport.conf`, die `-c` angibt. keepalived führt die Prüfung nur aus, wenn das Programm `rport` root gehört und niemand sonst es ändern kann, so wie das Installationsprogramm es hinterlässt.
+
+So verhält es sich, gemessen in einem Test mit dieser Konfiguration:
+
+* Das Gerät, das die Adresse hält und nicht mehr funktioniert, verliert seine Priorität, und das andere übernimmt die Adresse: Neue Verbindungen schlagen 6 bis 10 Sekunden lang fehl, wenn der Client stoppt, etwa 4 Sekunden, wenn das ganze Gerät hängt oder ausgeht, und etwa 20 Sekunden, wenn seine Verbindung zu Procy nicht mehr antwortet, ohne geschlossen zu werden (15 Sekunden bis zur Erkennung, dann der Wechsel).
+* Funktioniert es wieder, holt es sich die Adresse nicht zurück: Beide haben dieselbe Priorität, die Adresse wandert also nur, wenn das Gerät ausfällt, das sie hat. Offene Verbindungen werden nicht ein zweites Mal getrennt.
+* Die Ausnahme ist ein Gerät, das als Ganzes eingefroren war und später weiterläuft, etwa eine pausierte virtuelle Maschine: Es glaubt noch, die Adresse zu haben. Ist seine eigene IP-Adresse die höhere der beiden, holt es sich die gemeinsame Adresse zurück, und offene Verbindungen enden erneut.
+* Friert nur der Client ein und das Gerät läuft weiter, hängen neue Verbindungen bis zu 20 Sekunden, bevor die Adresse wandert.
+* Verlieren beide Geräte gleichzeitig Procy, etwa während Procy neu startet, bleibt die Prüfung 10 Sekunden lang gut, sodass die Adresse bleibt, wo sie ist. Neue Verbindungen warten währenddessen und laufen dann weiter (im Test bis zu etwa 8 Sekunden, keine schlug fehl). Ist Procy länger weg, verlieren beide ihre Priorität, und die Adresse geht an das, das zuerst zurück ist; Verbindungen, die am anderen gewartet haben, schlagen fehl.
+
+#### Windows {#windows}
+
+Nichts unter Windows braucht dafür SSH. Wählen Sie eine dieser Möglichkeiten:
+
+* **Zwei kleine Linux-Eingangsgeräte** (virtuelle Maschinen genügen) mit keepalived wie oben, neben den Windows-Rechnern. Die Ausgangsgeräte können Windows sein.
+* **Ein Windows-Failovercluster**: Fügen Sie den Procy-Client (Dienst `rport`) als Rolle *Generischer Dienst* hinzu, mit einem *Clientzugriffspunkt*, der die gemeinsame Adresse hat. Der Cluster verlegt die Adresse und startet den Dienst auf dem anderen Knoten. Geben Sie beiden Knoten dieselben Tunnelzeilen, mit `shared_address = true`.
+* **Eine Anwendung, die zwei Ziele kennt**: Geben Sie jedem Eingangsgerät seine eigene Adresse und seinen eigenen Tunnel, und tragen Sie beide Adressen in der Anwendung ein.
+
+### Neustarts und Updates von Procy {#restarts-and-updates-of-procy}
+
+Ein Client behält die Adressen seiner Tunnel 30 Sekunden lang, nachdem er seine Verbindung zu Procy verloren hat. Er nimmt währenddessen neue Verbindungen an und bedient sie, sobald er wieder verbunden ist; Verbindungen, die in diesem Moment offen sind, enden. Legen Sie `reconnect_grace` unter `[doors]` fest (`0s` bis `5m`; `0s` beendet das Lauschen sofort, wie bisher).
+
+Der Client liest nichts von einer Verbindung, die er hält, und merkt daher nicht, wenn die Anwendung sie währenddessen aufgibt: Eine solche Verbindung belegt trotzdem einen der Plätze des Tunnels für wartende Verbindungen, und wenn der Client wieder verbunden ist, wird sie wie die anderen über ein Ausgangsgerät aufgebaut, sodass das Ziel eine Verbindung sehen kann, die sofort ohne Daten endet.
+
+Auf einem Eingangsgerät eines Tunnels mit mehreren Ausgangsgeräten oder einer gemeinsamen Adresse wird eine Verbindung zu Procy, von der 15 Sekunden lang nichts ankommt, geschlossen, und der Client verbindet sich neu. Alle Daten zählen, sodass eine ausgelastete, langsame Leitung nicht getrennt wird. Andere Geräte behalten das eigene `keep_alive`-Timing des Clients.
+
+## Grenzen {#limits}
+
+| Grenze | Wert |
+| --- | --- |
+| Offene Verbindungen pro Tunnel | 100 |
+| Neue Verbindungen pro Tunnel | 20 pro Sekunde, bis zu 100 gleichzeitig |
+| Tunnel pro Eingangsgerät | 50 |
+| Zeit für den Aufbau einer Verbindung | 30 Sekunden |
+| Leerlaufzeit | keine Grenze |
+
+Auf Ihrem eigenen Server können Sie sie [ändern](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-devices), außer der Leerlaufzeit.
+
+* **Eine offene Verbindung endet, wenn eines der beiden Geräte seine Verbindung zu Procy verliert**, zum Beispiel wenn ein Client neu startet. Bei gehostetem Procy ist damit mindestens einmal täglich zu rechnen. Die Anwendung muss sich neu verbinden. Mit [Failover](#failover-several-entry-or-exit-devices) funktioniert ihre neue Verbindung sofort.
+* Ein Tunnel hat höchstens 8 Eingangsgeräte und 8 Ausgangsgeräte.
+* Die Bytes zählen als Tunnelverkehr des Eingangsgeräts, das die Verbindung angenommen hat, einmal pro Verbindung.
+
+## API {#api}
+
+In der API ist ein Tunnel zwischen Geräten eine *door*. Administratoren verwalten sie. Benutzer mit der Berechtigung `tunnels` sehen die, auf deren Geräte sie alle Zugriff haben. Die Beispiele verwenden ein [API-Token](/docs/api-and-cli/api-authentication/):
+
+```bash
+export PROCY=https://procy.sh/api/v1
+export CREDS='you@example.com:<api-token>'
+
+curl -s -u "$CREDS" -X POST "$PROCY/doors" -H 'Content-Type: application/json' --data-raw '{
+  "name": "Warehouse to ERP",
+  "entry_client_id": "warehouse-gateway",
+  "listen": "192.0.2.20:11112",
+  "sources": ["192.0.2.0/28"],
+  "exit_client_id": "erp-gateway",
+  "target": "127.0.0.1:11112"
+}'
+```
+
+`entry_client_id` und `exit_client_id` sind die IDs der Geräte, nicht ihre Namen. Die Antwort enthält die `id` des Tunnels, die Zeilen `entry_config` und `exit_config` für die Geräte, beide Fingerabdrücke und `status` mit `status_detail`.
+
+* `GET /doors` listet sie auf; `filter[client_id]` beschränkt die Liste auf ein Gerät. `GET /doors/{id}` liefert einen.
+* `PUT /doors/{id}` ersetzt den **ganzen** Tunnel, senden Sie also jedes Feld. `"enabled": false` schaltet ihn aus; ohne `enabled` wird der Tunnel eingeschaltet.
+* `DELETE /doors/{id}` löscht ihn.
+* Für [Failover](#failover-several-entry-or-exit-devices) senden Sie statt `entry_client_id` und `exit_client_id` die Felder `entry_client_ids` und `exit_client_ids` mit allen Geräten, in Reihenfolge. Die Antwort enthält beide Listen und `devices`, den Zustand und die Zeilen jedes Geräts. Ein `PUT` ohne die Listen behält die anderen Geräte, solange das erste bleibt.
+
+Auf einem Server, auf dem Tunnel zwischen Geräten [ausgeschaltet](/docs/self-hosting/fine-tuning-the-server/#tunnels-between-devices) sind, antworten diese Routen mit `404`.
