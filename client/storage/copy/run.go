@@ -131,13 +131,18 @@ func (e *Engine) allowed(reason string, deletes int64) bool {
 	return a.reason == reason && deletes <= a.deletes
 }
 
-// check is the safety check: ErrHeld (and the copy held) if the plan may not run.
-func (e *Engine) check(cfg Config, haveFS, full bool, indexFiles int64, p *plan) error {
+// check is the safety check: ErrHeld (and the copy held) if the plan may not run. The holds don't depend on how many
+// files the index has: a source with no files that would delete anything is held, and so is a run on an index that
+// was just made, reset or rebuilt that would delete anything (with Mirror deleting only recorded paths this can't
+// happen, but the rule stands on its own).
+func (e *Engine) check(cfg Config, haveFS, full, fresh bool, indexFiles int64, p *plan) error {
 	switch {
-	case haveFS && indexFiles > 0 && p.localFiles == 0 && !e.allowed(HeldSourceEmpty, p.deletes):
+	case haveFS && p.localFiles == 0 && p.deletes+p.placeholderDeletes.Load() > 0 && !e.allowed(HeldSourceEmpty, p.deletes):
 		return e.hold(HeldSourceEmpty, p.deletes)
-	case full && indexFiles > 0 && p.remoteFiles == 0 && p.localDeletes > 0 && !e.allowed(HeldBucketEmpty, p.deletes):
+	case full && p.remoteFiles == 0 && p.localDeletes > 0 && !e.allowed(HeldBucketEmpty, p.deletes):
 		return e.hold(HeldBucketEmpty, p.deletes)
+	case fresh && p.deletes+p.dirDeletes.Load() > 0 && !e.allowed(HeldTooManyDeletes, p.deletes+p.dirDeletes.Load()):
+		return e.hold(HeldTooManyDeletes, p.deletes+p.dirDeletes.Load())
 	case cfg.Copy.MaxDeletePct > 0 && cfg.Copy.MaxDeletePct < 100 && p.deletes > minHeldDeletes &&
 		p.deletes*100 > int64(cfg.Copy.MaxDeletePct)*indexFiles && !e.allowed(HeldTooManyDeletes, p.deletes):
 		return e.hold(HeldTooManyDeletes, p.deletes)
@@ -154,6 +159,7 @@ func (e *Engine) passed() error {
 }
 
 func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win window) error {
+	// A first run has an index without an identity: it is reset here too.
 	if id := identity(cfg); e.ix.identity() != id {
 		if err := e.ix.reset(id); err != nil {
 			return err
@@ -167,16 +173,22 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	if err != nil {
 		return e.damaged(err)
 	}
+	records, err := e.ix.hasRecords()
+	if err != nil {
+		return e.damaged(err)
+	}
+	fresh := e.rebuilt
 	m := modeOf(cfg.Copy)
 
 	fsys, err := cfg.Source(ctx, false)
 	missing := errors.Is(err, source.ErrRootMissing)
 	switch {
-	case missing && indexFiles > 0 && !e.allowed(HeldSourceMissing, 0):
+	// Held if the index has any record (of a file or a folder): going on would take the folder for empty.
+	case missing && records && !e.allowed(HeldSourceMissing, 0):
 		return e.hold(HeldSourceMissing, 0)
 	case missing && m.direction != storage.Upload:
 		fsys, err = cfg.Source(ctx, true)
-	case missing && indexFiles == 0:
+	case missing && !records:
 		return err
 	case missing:
 		fsys, err = nil, nil // Continue was pressed: the folder counts as empty
@@ -206,7 +218,7 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	if err != nil {
 		return err
 	}
-	if err := e.check(cfg, fsys != nil, full, indexFiles, p); err != nil {
+	if err := e.check(cfg, fsys != nil, full, fresh, indexFiles, p); err != nil {
 		return err
 	}
 	if err := e.passed(); err != nil {
@@ -290,8 +302,11 @@ type plan struct {
 	deletes      int64 // files to delete on either side
 	localDeletes int64 // ... on the device
 	localDels    atomic.Int64
-	files, bytes atomic.Int64
-	dels         atomic.Int64
+	dirDeletes   atomic.Int64 // folders to remove on the device or folder objects to delete
+	// placeholderDeletes: folder objects to delete in the bucket
+	placeholderDeletes atomic.Int64
+	files, bytes       atomic.Int64
+	dels               atomic.Int64
 }
 
 func (p *plan) remove() {
@@ -627,7 +642,11 @@ func (pl *planner) emit(op opKind, path string, l, r side) {
 	switch op {
 	case opRmdir:
 		p.rmdirs = append(p.rmdirs, path) // only from the merge goroutine
+		p.dirDeletes.Add(1)
 		return
+	case opDeletePlaceholder:
+		p.dirDeletes.Add(1)
+		p.placeholderDeletes.Add(1)
 	case opUpload:
 		p.files.Add(1)
 		p.bytes.Add(l.Size)

@@ -166,15 +166,23 @@ func TestWorkOnlyWithStorageServer(t *testing.T) {
 	tm.Connected(tm.conn, storage.Version)
 	require.Eventually(t, func() bool { e := tm.engines.last(); return e != nil && runs(e) == 1 }, 5*time.Second, 5*time.Millisecond)
 
-	// a server without storage (an older node) changes nothing: the copy goes on, nothing is removed
-	tm.Connected(tm.conn, 0)
-	time.Sleep(50 * time.Millisecond)
+	// a plain disconnect changes nothing
+	tm.Disconnected(tm.conn)
+	time.Sleep(20 * time.Millisecond)
 	assert.False(t, tm.engines.last().isClosed())
+
+	// a server without storage (an older node) stops the copy, but nothing is removed
+	require.NoError(t, os.MkdirAll(tm.copyDir("c1"), 0o700)) // the fake engine makes no index
+	tm.Connected(tm.conn, 0)
+	eventually(t, func() bool { return tm.engines.last().isClosed() })
 	assert.NoFileExists(t, tm.copyDir("c1")+"/"+removedMarker)
+	assert.DirExists(t, tm.copyDir("c1"), "the index stays")
+	// a server with storage again: the copy waits for its put
 	tm.Connected(tm.conn, storage.Version)
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, 1, tm.engines.n())
-	assert.False(t, tm.engines.last().isClosed())
+	assert.True(t, accepts(tm.Put(put))["c1"].OK)
+	eventually(t, func() bool { return tm.engines.n() == 2 && runs(tm.engines.last()) == 1 })
 }
 
 // A put_storage that comes before put_capabilities keeps its secrets for when work starts.
@@ -255,4 +263,137 @@ func (e *fakeEngine) isClosed() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.closed
+}
+
+func TestSystemFoldersAreWriteProtected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix folders")
+	}
+	r := newRules(clientconfig.StorageConfig{}, t.TempDir(), nil)
+	for _, p := range []string{"/etc", "/etc/rport", "/usr/local/data", "/boot", "/root/x", "/var/spool/cron", "/var",
+		"/var/lib/rport/x", "/lib64"} {
+		assert.ErrorIs(t, r.folder(p, true), errNotAllowed, p)
+	}
+	assert.NoError(t, r.folder("/etc", false), "reading is allowed")
+	assert.NoError(t, r.folder(t.TempDir(), true))
+}
+
+func TestSystemProtectedList(t *testing.T) {
+	env := map[string]string{"SystemRoot": `C:\Windows`, "ProgramFiles": `C:\Program Files`,
+		"ProgramFiles(x86)": `C:\Program Files (x86)`, "ProgramData": `C:\ProgramData`}
+	assert.Equal(t, []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
+		`C:\ProgramData\Microsoft\Windows\Start Menu`, `D:\Tools\rport`},
+		systemProtected("windows", func(k string) string { return env[k] }, `D:\Tools\rport\rport.exe`))
+	assert.Contains(t, systemProtected("windows", func(string) string { return "" }, `C:\rport.exe`), `C:\`)
+	assert.Contains(t, systemProtected("linux", os.Getenv, "/usr/bin/rport"), "/var/lib/rport")
+	assert.NotContains(t, systemProtected("linux", os.Getenv, "/opt/rport/rport"), "/opt/rport")
+}
+
+func TestConfigFileIsProtected(t *testing.T) {
+	base := t.TempDir()
+	conf := filepath.Join(base, "conf", "rport.conf")
+	require.NoError(t, os.MkdirAll(filepath.Dir(conf), 0o700))
+	require.NoError(t, os.WriteFile(conf, []byte("#"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "conf", "sub"), 0o700))
+	r := newRules(clientconfig.StorageConfig{}, filepath.Join(t.TempDir(), "data"), nil).withConfigFile(conf)
+	assert.ErrorIs(t, r.folder(base, false), errNotAllowed, "a source that holds the configuration file")
+	assert.ErrorIs(t, r.folder(filepath.Dir(conf), false), errNotAllowed)
+	assert.NoError(t, r.folder(filepath.Join(base, "conf", "sub"), false), "a folder beside it may be read")
+	assert.ErrorIs(t, r.folder(filepath.Join(base, "conf", "sub"), true), errNotAllowed, "but not written")
+	assert.NoError(t, r.folder(filepath.Join(base, "other"), true))
+}
+
+func TestNoFileReception(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	tm.rules.noReceive = true
+	up := testCopy("up", t.TempDir())
+	down := testCopy("down", t.TempDir())
+	down.Direction = storage.Download
+	both := testCopy("both", t.TempDir())
+	both.Direction, both.Deletions = storage.BothWays, ""
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Copies: []storage.Copy{up, down, both},
+		Drives: []storage.Drive{
+			{ID: "ro", LocationID: "loc1", Mount: filepath.Join(t.TempDir(), "ro"), ReadOnly: true},
+			{ID: "rw", LocationID: "loc1", Mount: filepath.Join(t.TempDir(), "rw")},
+		}}
+	a := accepts(tm.Put(put))
+	assert.True(t, a["up"].OK)
+	for _, id := range []string{"down", "both", "rw"} {
+		assert.Equal(t, RefusedConfig, a[id].Refused, id)
+		assert.Contains(t, a[id].Message, "[file-reception] enabled = false", id)
+	}
+	assert.NotEqual(t, RefusedConfig, a["ro"].Refused, "a read-only drive isn't refused for this")
+}
+
+// A disk that doesn't answer doesn't hold up put_storage: the item is taken and marked, and puts keep their order.
+func TestPutWithAFolderThatHangs(t *testing.T) {
+	old := folderCheckTimeout
+	folderCheckTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { folderCheckTimeout = old })
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	hung := filepath.Join(t.TempDir(), "hung")
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	tm.rules.checks.hook = func(p string) {
+		if p == hung {
+			<-release
+		}
+	}
+	tm.Connected(tm.conn, storage.Version)
+	c := testCopy("c1", hung)
+
+	start := time.Now()
+	seq1 := tm.NextPutSeq()
+	seq2 := tm.NextPutSeq()
+	reply2 := tm.PutSeq(seq2, tm.conn, devicePut(testCopy("c2", t.TempDir()))) // the newer put, checked first
+	assert.True(t, accepts(reply2)["c2"].OK)
+	reply1 := tm.PutSeq(seq1, tm.conn, devicePut(c)) // the older one, ending after it
+	assert.Less(t, time.Since(start), 2*time.Second)
+	a := accepts(reply1)["c1"]
+	assert.True(t, a.OK, "taken: the folder is checked again before it runs")
+	tm.mu.Lock()
+	ids := []string{}
+	for _, c := range tm.put.Copies {
+		ids = append(ids, c.ID)
+	}
+	tm.mu.Unlock()
+	assert.Equal(t, []string{"c2"}, ids, "the older put doesn't replace the newer one")
+
+	reply3 := tm.Put(devicePut(c))
+	assert.True(t, accepts(reply3)["c1"].OK)
+	eventually(t, func() bool {
+		s := copyStatus(tm, "c1")
+		return s.State == storage.StateError && s.Message == "can't check the folder (the disk or share doesn't answer)"
+	})
+	tm.engines.mu.Lock()
+	for _, e := range tm.engines.all {
+		assert.NotEqual(t, "c1", e.spec.Copy.ID, "it doesn't run before its folder is checked")
+	}
+	tm.engines.mu.Unlock()
+}
+
+// A put from an older connection that ends after a server without storage stopped everything doesn't resume work;
+// a put that comes on a new connection before its capabilities does, once they say storage.
+func TestSuspendedResumesOnlyWithAPutOfTheConnection(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	a, b, c := &fakeConn{}, &fakeConn{}, &fakeConn{}
+	tm.Connected(a, storage.Version)
+	put := devicePut(testCopy("c1", t.TempDir()))
+	tm.Put(put)
+	eventually(t, func() bool { e := tm.engines.last(); return e != nil && runs(e) == 1 })
+
+	seq := tm.NextPutSeq() // a put of a, still being checked
+	tm.Connected(b, 0)
+	eventually(t, func() bool { return tm.engines.last().isClosed() })
+	tm.PutSeq(seq, a, put) // ends late
+	tm.Connected(c, storage.Version)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, tm.engines.n(), "nothing runs before c's own put")
+
+	tm.Connected(b, 0)
+	tm.PutSeq(tm.NextPutSeq(), c, put) // c's put, before c's capabilities
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, tm.engines.n())
+	tm.Connected(c, storage.Version)
+	eventually(t, func() bool { return tm.engines.n() == 2 && runs(tm.engines.last()) == 1 })
 }

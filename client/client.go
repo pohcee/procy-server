@@ -848,8 +848,11 @@ func (c *Client) handleSSHRequests(ctx context.Context, sshClientConn *sshClient
 			resp, err = c.putDoors(sshClientConn.Connection, r.Payload)
 			// fall through for err and resp handling
 		case storage.PutStorageRequest:
-			resp, err = c.putStorage(r.Payload)
-			// fall through for err and resp handling
+			// Checking folders may wait for a disk or share: not in this loop, which also answers pings. The number
+			// keeps the puts in the order they came.
+			seq := c.nextPutSeq()
+			go c.handlePutStorage(r, sshClientConn.Connection, seq)
+			continue
 		case session.DropRequest:
 			if c.resume.streams == nil {
 				c.Debugf("Unknown request: %q", r.Type)

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pohcee/procy-server/client/storage/copy/source/smbsource"
 	"github.com/pohcee/procy-server/share/clientconfig"
 	"github.com/pohcee/procy-server/share/storage"
 )
@@ -237,4 +239,45 @@ func TestStatusCadence(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, 4, tm.conn.count(storage.StatusRequest))
 	assert.True(t, tm.active())
+}
+
+func TestShareCopyWrongPasswordIsNotTriedAgain(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	tm.Connected(tm.conn, storage.Version)
+	refused := &smbsource.Error{Kind: smbsource.ErrWrongPassword, Message: "Wrong username or password."}
+	tm.engines.make = func(e *fakeEngine) { e.err = fmt.Errorf("opening: %w", refused) }
+	c := testCopy("c1", "")
+	c.SourceKind, c.SourcePath = storage.SourceShare, "daily"
+	c.Share = &storage.Share{Host: "nas01", Share: "exports", Username: "backup"}
+	put := devicePut(c)
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Shares: map[string]string{"c1": "pw"}}))
+	e := waitEngine(t, tm)
+	eventually(t, func() bool { return copyStatus(tm, "c1").State == storage.StateError })
+	assert.Equal(t, "The shared drive refused the sign-in; check the saved password", copyStatus(tm, "c1").Message)
+	assert.Equal(t, 1, runs(e))
+
+	// hours later: no more sign-ins with the same password, also when the same put comes again
+	for range 5 {
+		tm.clock.Advance(time.Hour)
+		time.Sleep(5 * time.Millisecond)
+	}
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Shares: map[string]string{"c1": "pw"}}))
+	time.Sleep(30 * time.Millisecond)
+	assert.Equal(t, 1, runs(e))
+	assert.Equal(t, storage.StateError, copyStatus(tm, "c1").State)
+
+	// Run now tries once
+	c.RunRequested = tm.clock.Now()
+	put = devicePut(c)
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Shares: map[string]string{"c1": "pw"}}))
+	eventually(t, func() bool { return runs(e) == 2 })
+	tm.clock.Advance(time.Hour)
+	time.Sleep(30 * time.Millisecond)
+	assert.Equal(t, 2, runs(e))
+
+	// a new password: tried (with a new engine)
+	tm.engines.make = nil
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Shares: map[string]string{"c1": "new"}}))
+	eventually(t, func() bool { e2 := tm.engines.last(); return e2 != e && runs(e2) == 1 })
+	eventually(t, func() bool { return copyStatus(tm, "c1").State == storage.StateUpToDate })
 }

@@ -26,9 +26,9 @@ Some device clients can't be updated, so:
 
 | Where | Field | Meaning |
 |---|---|---|
-| `chshare.ConnectionRequest` (client → server) | `StorageVersion int` | `storage.Version` (1) when the client's `[storage] enabled = true` and it has a secrets key; else 0 (every client before it sends nothing, which is 0). |
+| `chshare.ConnectionRequest` (client → server) | `StorageVersion int` | `storage.Version` (1) when the client's storage is on and it has a secrets key; else 0 (every client before it sends nothing, which is 0). Storage is on with `[storage] enabled = true`; when the file doesn't set it, it follows `[remote-commands] enabled` (on by default). |
 | | `SecretsKey string` | the client's X25519 public key for sealed secrets: standard base64 of 32 bytes, from `<data_dir>/storage.key` (0600, made by the client on first start); `""` with `StorageVersion` 0. |
-| `models.Capabilities` (server → client) | `StorageVersion int` | `storage.Version` when the server's `[storage] enabled = true`; omitted when 0. A client starts cloud storage work only when it is >= 1. |
+| `models.Capabilities` (server → client) | `StorageVersion int` | `storage.Version` when the server's `[storage] enabled = true`; omitted when 0. A client starts cloud storage work only when it is >= 1. When a connected server says 0, the client stops every copy and cloud drive without deleting anything (copies keep their index; drives upload what waits for up to 600 s and keep their cache) and starts them again with the next `put_storage`; a plain disconnect changes nothing. |
 
 ## 2. SSH requests on the device's connection
 
@@ -47,12 +47,18 @@ The payload of each request is the JSON of the Go type named.
 before they expire). Items not in it are stopped and forgotten: copies keep their index for 7 days in case they come
 back; cloud drives unmount after uploading what waits.
 
+The client answers `put_storage` outside its request loop (checking a folder may wait for a disk or share), in the
+order the puts came: a put whose checks end after those of a newer one is answered but not applied. A folder whose
+check takes more than 5 s is accepted, shown in error ("can't check the folder (the disk or share doesn't answer)")
+and checked again before each run or start.
+
 - `Location`: `ID`, `Kind` (`"gcs"`), `Bucket`, `Prefix` (`""` or ending in `/`), `Access` (`AccessKey` = `"key"`:
   the device gets only short-lived tokens; `AccessDevice` = `"device"`: the device's own Google credentials).
 - `Copy`: `LocationID` and `Prefix` (inside the location's prefix, `""` or ending in `/`; objects are named
   `Location.Prefix + Copy.Prefix + <slash path of the file>`); the source (`SourceKind` `"folder"` with an absolute
   `SourcePath`, or `"share"` with `Share` and a folder inside it); `Direction` (`"upload"`, `"download"`, `"both"`);
-  `Deletions` (`"keep"`/`"mirror"`, one-way only); `Conflicts` (`"keep_both"`, `"newer"`, `"device"`, `"bucket"`,
+  `Deletions` (`"keep"`/`"mirror"`, one-way only; `"mirror"` deletes at the destination only files and folders this
+  copy copied or found equal, as its index records, that are gone at the source — never one it never had); `Conflicts` (`"keep_both"`, `"newer"`, `"device"`, `"bucket"`,
   two-way only); `IntervalS`; the optional daily window `WindowFrom`/`WindowTo` (`"HH:MM"`, device local time, both
   empty = always); `RateKbps` (0 = no limit); `Skip` globs; `MaxDeletePct` (a run that would delete more is *Held*;
   0 = never hold, 100 = off); `Paused`; `RunRequested` and `ContinueRequested`, which change when someone presses
@@ -61,8 +67,11 @@ back; cloud drives unmount after uploading what waits.
   settings `CacheMaxMB`, `CacheMinFreeMB`, `CacheAgeH`, `SaveAfterS`, `FreshS`.
 
 `PutReply.Items` has one `ItemAccept` per copy and drive: `OK`, or `Refused` = `"config"` (not allowed by the device's
-`[storage] allowed_paths`/`allowed_buckets`), `"disabled"` (`[storage] enabled = false`), `"unsupported"` (e.g. a
-cloud drive without a usable `procy` program), `"invalid"`, with a `Message`.
+settings: `[storage] allowed_paths`/`allowed_buckets`; a write into, inside or around a built-in system folder or a
+`[file-reception] protected` one; a download or two-way copy or a cloud drive that isn't read-only while
+`[file-reception] enabled = false`; a copy that would read the client's data folder or a folder holding its
+configuration file), `"disabled"` (storage is off), `"unsupported"` (e.g. a cloud drive without a usable `procy`
+program), `"invalid"`, with a `Message`.
 
 ### Sealed secrets
 
@@ -109,7 +118,7 @@ expires within minutes), `"rejected"` (Google refused a token). An API process a
 |---|---|---|---|
 | `config` (`HelperConfig`) | rport → helper | `Drive`, `Location`, `CacheDir`, `GoogleCredentials` (AccessDevice: key file path or `""`) | first message, then again on change |
 | `token` (`HelperToken`) | rport → helper | `Token` | a fresh token (AccessKey locations) |
-| `stop` (`HelperStop`) | rport → helper | `DeadlineS` | upload what waits (up to `DeadlineS` seconds), unmount, exit 0 |
+| `stop` (`HelperStop`) | rport → helper | `DeadlineS` | upload what waits (up to `DeadlineS` seconds), unmount, exit 0. A removed (or suspended) drive gets 600; when `rport` itself stops it sends 1 and kills the helper after 3 s. |
 | `status` (`HelperStatus`) | helper → rport | `Status` (`DriveStatus`) | every 10 s and on change |
 
 `procy storage capabilities` prints `HelperCapabilities` (`Version` = `HelperVersion`, `Procy` = its version, `Features`

@@ -219,7 +219,8 @@ func TestUploadKeepAndMirror(t *testing.T) {
 		v.advance(25 * time.Hour) // a full listing
 		v.mustRun()
 		if mirror {
-			assert.Equal(t, map[string]string{"b": "2"}, v.remote())
+			// a is deleted (copied by this copy, gone on the device); extra was never copied by it: left alone
+			assert.Equal(t, map[string]string{"b": "2", "extra": "x"}, v.remote())
 		} else {
 			assert.Equal(t, map[string]string{"a": "1", "b": "2", "extra": "x"}, v.remote())
 		}
@@ -249,7 +250,8 @@ func TestDownloadKeepAndMirror(t *testing.T) {
 		v.put("d/b", "2 changed")
 		v.mustRun()
 		if mirror {
-			assert.Equal(t, map[string]string{"d/": "", "d/b": "2 changed", "empty/": ""}, v.local())
+			// a is deleted (downloaded by this copy, gone in the bucket); mine was never copied by it: left alone
+			assert.Equal(t, map[string]string{"d/": "", "d/b": "2 changed", "empty/": "", "mine": "m"}, v.local())
 		} else {
 			assert.Equal(t, map[string]string{"a": "1", "d/": "", "d/b": "2 changed", "empty/": "", "mine": "m"}, v.local())
 		}

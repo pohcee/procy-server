@@ -101,7 +101,8 @@ func TestOneWayTable(t *testing.T) {
 		{storage.Upload, false, 1, 0, 1, opRecord},
 		{storage.Upload, false, 0, 1, 1, opDrop},
 		{storage.Upload, true, 0, 1, 1, opDeleteRemote},
-		{storage.Upload, true, 0, 0, 1, opDeleteRemote},
+		{storage.Upload, true, 0, 0, 1, opNone}, // never copied by this copy: left alone
+		{storage.Upload, true, 0, 0, 2, opNone},
 		{storage.Upload, false, 0, 0, 1, opNone},
 		{storage.Upload, true, 0, 1, 0, opDrop},
 		{storage.Download, false, 0, 0, 1, opDownload},
@@ -109,6 +110,8 @@ func TestOneWayTable(t *testing.T) {
 		{storage.Download, false, 2, 1, 1, opDownload},
 		{storage.Download, false, 1, 1, 0, opDrop},
 		{storage.Download, true, 1, 1, 0, opDeleteLocal},
+		{storage.Download, true, 1, 0, 0, opNone},        // the device's own file: left alone
+		{storage.Download, true, 2, 1, 0, opDeleteLocal}, // recorded, changed since: still the copy's path
 		{storage.Download, false, 1, 0, 0, opNone},
 		{storage.Download, false, 1, 1, 1, opNone},
 	} {
@@ -147,6 +150,8 @@ func TestDirs(t *testing.T) {
 		{down, dirView{R: true}, opMkdir},
 		{down, dirView{D: true, HasI: true}, opDrop},
 		{downMirror, dirView{D: true, HasI: true}, opRmdir},
+		{downMirror, dirView{D: true}, opNone},
+		{upMirror, dirView{R: true, P: 3}, opNone},
 		{both, dirView{D: true, HasI: true}, opRmdir},
 		{both, dirView{D: true, HasI: true, Empty: true, IGen: 4}, opRmdir},
 		{both, dirView{D: true, HasI: true, Empty: true}, opPlaceholder},
