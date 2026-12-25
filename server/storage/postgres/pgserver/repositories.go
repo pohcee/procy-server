@@ -24,6 +24,7 @@ import (
 	pgnotifications "github.com/pohcee/procy-server/server/storage/postgres/notifications"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	pgportuse "github.com/pohcee/procy-server/server/storage/postgres/portuse"
+	pgprocystorage "github.com/pohcee/procy-server/server/storage/postgres/procystorage"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
 	pgrecordings "github.com/pohcee/procy-server/server/storage/postgres/recordings"
 	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
@@ -78,6 +79,9 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 	}
 	if cfg.CloudStorage.Enabled {
 		r.CloudStorage = pgcloudstorage.NewStore(db)
+		if cfg.CloudStorage.ProcyBucket != "" {
+			r.ProcyStorage = pgprocystorage.NewStore(db)
+		}
 	}
 	return r
 }

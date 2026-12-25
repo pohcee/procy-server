@@ -1,0 +1,533 @@
+package procystorage_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pohcee/procy-server/server/metering"
+	"github.com/pohcee/procy-server/server/procystorage"
+	"github.com/pohcee/procy-server/share/i18n"
+	"github.com/pohcee/procy-server/share/storage/gcs/gcstest"
+	"github.com/pohcee/procy-server/share/tenant"
+)
+
+func procyTenant(s string) tenant.ID { return tenant.ID(s) }
+
+type staticSource struct{ cfg procystorage.Config }
+
+func (s staticSource) Token(context.Context) (string, error) { return "source-token", nil }
+func (s staticSource) Bucket() string                        { return s.cfg.Bucket }
+func (s staticSource) Prefix(tid tenant.ID) string           { return s.cfg.OrgPrefix(tid) }
+
+type fakeFeatures struct {
+	mu    sync.Mutex
+	off   map[tenant.ID]bool
+	limit map[tenant.ID]int64
+}
+
+func (f *fakeFeatures) ProcyStorage(_ context.Context, tid tenant.ID) (bool, *int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if l, ok := f.limit[tid]; ok {
+		return !f.off[tid], &l, nil
+	}
+	return !f.off[tid], nil, nil
+}
+
+type mail struct {
+	tid           tenant.ID
+	subject, body string
+}
+
+type fakeMailer struct {
+	mu    sync.Mutex
+	mails []mail
+}
+
+func (m *fakeMailer) MailAdmins(_ context.Context, tid tenant.ID, f func(l i18n.Lang) (string, string)) error {
+	s, b := f(i18n.English)
+	m.mu.Lock()
+	m.mails = append(m.mails, mail{tid, s, b})
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *fakeMailer) subjects(tid tenant.ID) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, x := range m.mails {
+		if x.tid == tid {
+			out = append(out, x.subject)
+		}
+	}
+	return out
+}
+
+type entry struct {
+	tid     tenant.ID
+	gone    bool
+	action  string
+	details map[string]any
+}
+
+type fakeAudit struct {
+	mu      sync.Mutex
+	entries []entry
+}
+
+func (a *fakeAudit) Audit(_ context.Context, tid tenant.ID, gone bool, action string, details map[string]any) {
+	a.mu.Lock()
+	a.entries = append(a.entries, entry{tid, gone, action, details})
+	a.mu.Unlock()
+}
+
+func (a *fakeAudit) actions(tid tenant.ID) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, e := range a.entries {
+		if e.tid == tid {
+			out = append(out, e.action)
+		}
+	}
+	return out
+}
+
+// fakeUsage adds each record once, by key, as ingest_usage does; gauges keep the highest value.
+type fakeUsage struct {
+	mu     sync.Mutex
+	keys   map[string]bool
+	values map[tenant.ID]map[metering.Metric]int64
+	writes int
+}
+
+func (u *fakeUsage) WriteUsage(_ context.Context, recs []metering.Record) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.writes++
+	for _, r := range recs {
+		if u.keys[r.Key] {
+			continue
+		}
+		u.keys[r.Key] = true
+		for _, d := range r.Deltas {
+			if u.values[r.Tenant] == nil {
+				u.values[r.Tenant] = map[metering.Metric]int64{}
+			}
+			if metering.IsGauge(d.Metric) {
+				u.values[r.Tenant][d.Metric] = max(u.values[r.Tenant][d.Metric], d.Value)
+			} else {
+				u.values[r.Tenant][d.Metric] += d.Value
+			}
+		}
+	}
+	return nil
+}
+
+func (u *fakeUsage) get(tid tenant.ID, m metering.Metric) int64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.values[tid][m]
+}
+
+type env struct {
+	svc      *procystorage.Service
+	store    procystorage.Store
+	bucket   *gcstest.Fake
+	logs     *gcstest.Fake
+	features *fakeFeatures
+	mailer   *fakeMailer
+	audit    *fakeAudit
+	usage    *fakeUsage
+	full     *fullCalls
+
+	mu  sync.Mutex
+	now time.Time
+}
+
+type fullCalls struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fullCalls) add(_ context.Context, tid tenant.ID, full bool) {
+	f.mu.Lock()
+	f.calls = append(f.calls, fmt.Sprintf("%s:%v", tid, full))
+	f.mu.Unlock()
+}
+
+func (f *fullCalls) list() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (e *env) clock() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.now
+}
+
+func (e *env) advance(d time.Duration) {
+	e.mu.Lock()
+	e.now = e.now.Add(d)
+	e.mu.Unlock()
+}
+
+const testLimit = 1000
+
+func newEnv(t *testing.T, mod ...func(o *procystorage.Options)) *env {
+	t.Helper()
+	e := &env{store: newSQLiteStore(t), bucket: gcstest.New(t), logs: gcstest.New(t), features: &fakeFeatures{off: map[tenant.ID]bool{},
+		limit: map[tenant.ID]int64{}}, mailer: &fakeMailer{}, audit: &fakeAudit{},
+		usage: &fakeUsage{keys: map[string]bool{}, values: map[tenant.ID]map[metering.Metric]int64{}}, full: &fullCalls{},
+		now: time.Now().UTC().Truncate(time.Second)}
+	e.logs.Bucket = "example-procy-logs"
+	cfg := procystorage.Config{Bucket: e.bucket.Bucket, Prefix: "orgs/", DefaultLimit: testLimit, LogsBucket: e.logs.Bucket}
+	o := procystorage.Options{Config: cfg, Store: e.store, Source: staticSource{cfg}, Bucket: procystorage.GCSBucket{C: e.bucket.Client(t)},
+		Logs: procystorage.GCSLogs{C: e.logs.Client(t)}, Features: e.features, Mailer: e.mailer, Audit: e.audit, Usage: e.usage,
+		Now: e.clock}
+	for _, m := range mod {
+		m(&o)
+	}
+	svc, err := procystorage.NewService(o)
+	require.NoError(t, err)
+	svc.OnFull(e.full.add)
+	e.svc = svc
+	return e
+}
+
+func (e *env) put(name string, size int) {
+	e.bucket.PutObject(name, bytes.Repeat([]byte("x"), size), e.clock())
+}
+
+func (e *env) state(t *testing.T, tid tenant.ID) procystorage.State {
+	t.Helper()
+	st, err := e.store.Get(context.Background(), tid)
+	require.NoError(t, err)
+	return st
+}
+
+func TestHourlyMeasureSetsFull(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 600)
+	e.put("orgs/t1/docs/b", 500)
+	e.put("orgs/t2/x", 10)
+	e.put("other/y", 5000)
+	e.put("orgs/t10/z", 2000)
+	e.features.limit["t10"] = 5000
+
+	require.NoError(t, e.svc.Measure(ctx))
+	st, err := e.svc.Status(ctx, "t1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1100), st.Bytes)
+	assert.Equal(t, int64(testLimit), st.LimitBytes)
+	assert.True(t, st.Full)
+	require.NotNil(t, st.MeasuredAt)
+	full, err := e.svc.Full(ctx, "t1")
+	require.NoError(t, err)
+	assert.True(t, full, "shared storage tokens drop write access")
+	assert.Equal(t, []string{"t1:true"}, e.full.list(), "devices are sent their settings again")
+	assert.False(t, e.state(t, "t2").Full)
+	assert.False(t, e.state(t, "t10").Full, "the operator's limit, not the default")
+	assert.Equal(t, int64(2000), e.state(t, "t10").MeasuredBytes, "t1's folder is not t10's")
+	assert.Equal(t, []string{"Procy storage is full"}, e.mailer.subjects("t1"))
+	assert.Equal(t, []string{procystorage.ActionFull}, e.audit.actions("t1"))
+
+	// metered as the day's highest value
+	assert.Equal(t, int64(1100), e.usage.get("t1", metering.SharedStorageBytes))
+	assert.Equal(t, int64(10), e.usage.get("t2", metering.SharedStorageBytes))
+
+	// files deleted: under the limit again at the next measurement
+	e.bucket.DeleteObject("orgs/t1/docs/b")
+	e.advance(time.Hour)
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.False(t, e.state(t, "t1").Full)
+	assert.Equal(t, []string{"t1:true", "t1:false"}, e.full.list())
+	assert.Equal(t, int64(1100), e.usage.get("t1", metering.SharedStorageBytes), "the day's highest stays")
+}
+
+func TestReportedBytesFlipFullEarly(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 500)
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.False(t, e.state(t, "t1").Full)
+
+	require.NoError(t, e.svc.AddWritten(ctx, "t1", 300))
+	assert.False(t, e.state(t, "t1").Full)
+	assert.Equal(t, []string{"Procy storage is almost full"}, e.mailer.subjects("t1"))
+	require.NoError(t, e.svc.AddWritten(ctx, "t1", 250))
+	st := e.state(t, "t1")
+	assert.True(t, st.Full, "full before the next measurement")
+	assert.Equal(t, int64(1050), st.Bytes())
+	assert.Equal(t, []string{"t1:true"}, e.full.list())
+	assert.Equal(t, []string{"Procy storage is almost full", "Procy storage is full"}, e.mailer.subjects("t1"))
+
+	// the measurement counts what was really written: here the writes failed or were deleted
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.False(t, e.state(t, "t1").Full)
+
+	require.NoError(t, e.svc.AddWritten(ctx, "", 5000), "no organization: nothing")
+	require.NoError(t, e.svc.AddWritten(ctx, "t1", -5))
+}
+
+func TestFullEmails80And100(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	measure := func(size int) {
+		t.Helper()
+		e.bucket.DeleteObject("orgs/t1/a")
+		e.put("orgs/t1/a", size)
+		require.NoError(t, e.svc.Measure(ctx))
+	}
+	measure(850)
+	measure(860)
+	assert.Equal(t, []string{"Procy storage is almost full"}, e.mailer.subjects("t1"), "once per crossing")
+	measure(1000)
+	measure(1200)
+	assert.Equal(t, []string{"Procy storage is almost full", "Procy storage is full"}, e.mailer.subjects("t1"))
+	measure(900) // back under the limit, still over 80%: no mail
+	measure(100) // well under
+	assert.Len(t, e.mailer.subjects("t1"), 2)
+	measure(900) // a new crossing
+	assert.Equal(t, []string{"Procy storage is almost full", "Procy storage is full", "Procy storage is almost full"}, e.mailer.subjects("t1"))
+	e.mailer.mu.Lock()
+	body := e.mailer.mails[0].body
+	e.mailer.mu.Unlock()
+	assert.Contains(t, body, "850 B")
+	assert.Contains(t, body, "1000 B")
+	assert.Contains(t, body, "t1")
+
+	// straight over the limit: one mail, the full one
+	e.put("orgs/t2/a", 5000)
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.Equal(t, []string{"Procy storage is full"}, e.mailer.subjects("t2"))
+}
+
+func TestDeletionAfter30Days(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10)
+	e.put("orgs/t1/b/c", 10)
+	e.put("orgs/t10/a", 10)
+	e.put("orgs/t2/a", 10)
+	start := e.clock()
+
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	st, err := e.svc.Status(ctx, "t1")
+	require.NoError(t, err)
+	require.NotNil(t, st.DeleteAfter)
+	assert.True(t, start.Add(30*24*time.Hour).Equal(*st.DeleteAfter))
+	assert.Equal(t, []string{procystorage.ActionDeleteSchedule}, e.audit.actions("t1"))
+
+	e.advance(30*24*time.Hour - time.Minute)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Len(t, e.bucket.Names(), 4, "not yet")
+
+	e.advance(time.Minute)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.ElementsMatch(t, []string{"orgs/t10/a", "orgs/t2/a"}, e.bucket.Names(), "only t1's folder")
+	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDelete}, e.audit.actions("t1"))
+	e.audit.mu.Lock()
+	last := e.audit.entries[len(e.audit.entries)-1]
+	e.audit.mu.Unlock()
+	assert.Equal(t, int64(2), last.details["files"])
+	assert.False(t, last.gone)
+	st, err = e.svc.Status(ctx, "t1")
+	require.NoError(t, err)
+	assert.Nil(t, st.DeleteAfter)
+	assert.Zero(t, st.Bytes)
+
+	require.NoError(t, e.svc.DeleteDue(ctx), "nothing more to do")
+	assert.Len(t, e.audit.actions("t1"), 2)
+}
+
+func usageLog(rows ...string) []byte {
+	head := `"time_micros","c_ip","c_ip_type","c_ip_region","cs_method","cs_uri","sc_status","cs_bytes","sc_bytes","time_taken_micros","cs_host","cs_referer","cs_user_agent","s_request_id","cs_operation","cs_bucket","cs_object"`
+	return []byte(head + "\n" + strings.Join(rows, "\n") + "\n")
+}
+
+func logRow(at time.Time, method, uri string, scBytes int, bucket, object string) string {
+	return fmt.Sprintf(`"%d","192.0.2.1","1","","%s","%s","200","0","%d","1000","storage.googleapis.com","","procy","id","op","%s","%s"`,
+		at.UnixMicro(), method, uri, scBytes, bucket, object)
+}
+
+func TestUsageLogIngestOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	b := e.bucket.Bucket
+	h := e.clock().Truncate(time.Hour)
+	e.logs.PutObject("example-procy_usage_2026_12_25_10_00_00_0001_v0", usageLog(
+		logRow(h.Add(time.Minute), "GET", "/download/storage/v1/b/"+b+"/o/orgs%2Ft1%2Fa?alt=media", 1000, b, "orgs/t1/a"),
+		logRow(h.Add(2*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2Ft1%2Fdocs%2F&delimiter=%2F", 200, b, ""),
+		logRow(h.Add(3*time.Minute), "GET", "/storage/v1/b/"+b+"/o/orgs%2Ft2%2Fx?alt=media", 50, b, "orgs/t2/x"),
+		logRow(h.Add(61*time.Minute), "PUT", "/upload/storage/v1/b/"+b+"/o", 0, b, "orgs/t2/y"),
+		logRow(h.Add(4*time.Minute), "GET", "/storage/v1/b/other/o/orgs%2Ft1%2Fa", 999, "other-bucket", "orgs/t1/a"),
+		logRow(h.Add(5*time.Minute), "GET", "/storage/v1/b/"+b+"/o/shared%2Fa", 999, b, "shared/a"),
+		logRow(h.Add(6*time.Minute), "GET", "/storage/v1/b/"+b+"/o?prefix=orgs%2F", 999, b, ""),
+	), h)
+	e.logs.PutObject("example-procy_storage_2026_12_25_00_00_00_0002_v0", []byte(`"bucket","storage_byte_hours"`+"\n"), h)
+
+	require.NoError(t, e.svc.IngestLogs(ctx))
+	check := func() {
+		t.Helper()
+		assert.Equal(t, int64(1200), e.usage.get("t1", metering.SharedStorageDownloadBytes))
+		assert.Equal(t, int64(2), e.usage.get("t1", metering.SharedStorageRequests))
+		assert.Equal(t, int64(50), e.usage.get("t2", metering.SharedStorageDownloadBytes))
+		assert.Equal(t, int64(2), e.usage.get("t2", metering.SharedStorageRequests), "two hours")
+	}
+	check()
+	writes := e.usage.writes
+
+	require.NoError(t, e.svc.IngestLogs(ctx))
+	check()
+	assert.Equal(t, writes, e.usage.writes, "a counted log is not read again")
+
+	// a node that lost the mark (it stopped after storing the records): the keys keep it counted once
+	e2 := newEnv(t, func(o *procystorage.Options) {
+		o.Logs = procystorage.GCSLogs{C: e.logs.Client(t)}
+		o.Usage = e.usage
+	})
+	require.NoError(t, e2.svc.IngestLogs(ctx))
+	check()
+}
+
+func TestParseUsageLog(t *testing.T) {
+	cfg := procystorage.Config{Bucket: "example-procy", Prefix: "orgs/"}
+	got, err := procystorage.ParseUsageLog(strings.NewReader(""), cfg)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = procystorage.ParseUsageLog(strings.NewReader("\"a\",\"b\"\n1,2\n"), cfg)
+	assert.Error(t, err, "not a usage log")
+}
+
+func TestJobsTakeLease(t *testing.T) {
+	ctx := context.Background()
+	held := false
+	var names []string
+	var ttls []time.Duration
+	e := newEnv(t, func(o *procystorage.Options) {
+		o.Lease = func(_ context.Context, name string, ttl time.Duration) (bool, error) {
+			names, ttls = append(names, name), append(ttls, ttl)
+			return held, nil
+		}
+	})
+	e.put("orgs/t1/a", 10)
+	require.NoError(t, e.svc.RunOnce(ctx))
+	assert.Nil(t, e.state(t, "t1").MeasuredAt, "another node runs the jobs")
+
+	held = true
+	require.NoError(t, e.svc.RunOnce(ctx))
+	assert.NotNil(t, e.state(t, "t1").MeasuredAt)
+	assert.Equal(t, []string{procystorage.JobLease, procystorage.JobLease}, names)
+	assert.Greater(t, ttls[0], procystorage.JobInterval, "held until after the next run")
+}
+
+func TestOrgDeletionSchedules(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10)
+	start := e.clock()
+
+	require.NoError(t, e.svc.OrganizationDeleted(ctx, "t1"))
+	st := e.state(t, "t1")
+	require.NotNil(t, st.DeleteAfter)
+	assert.True(t, start.Add(30*24*time.Hour).Equal(*st.DeleteAfter))
+	assert.Equal(t, procystorage.ReasonOrganizationDeleted, st.DeleteReason)
+	e.audit.mu.Lock()
+	assert.True(t, e.audit.entries[0].gone, "the organization's own log goes with it")
+	e.audit.mu.Unlock()
+
+	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
+	e.svc.FeatureChanged(ctx, "t1", true)
+	assert.NotNil(t, e.state(t, "t1").DeleteAfter, "nothing cancels it")
+
+	// its folder is not measured, limited or metered any more
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.Zero(t, e.usage.get("t1", metering.SharedStorageBytes))
+
+	e.advance(30 * 24 * time.Hour)
+	require.NoError(t, e.svc.DeleteDue(ctx))
+	assert.Empty(t, e.bucket.Names())
+	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDelete}, e.audit.actions("t1"))
+
+	// an organization that never kept anything has nothing to delete
+	require.NoError(t, e.svc.OrganizationDeleted(ctx, "t3"))
+	assert.Nil(t, e.state(t, "t3").DeleteAfter)
+	assert.Error(t, e.svc.OrganizationDeleted(ctx, "a/b"))
+}
+
+func TestTurnOffSchedules(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 10)
+
+	// the administrators turn shared storage off (or move it away from Procy storage), then use it again
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	first := e.state(t, "t1").DeleteAfter
+	require.NotNil(t, first)
+	e.advance(time.Hour)
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	assert.Equal(t, first, e.state(t, "t1").DeleteAfter, "the earlier date stays")
+	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
+	assert.Nil(t, e.state(t, "t1").DeleteAfter)
+	assert.Equal(t, []string{procystorage.ActionDeleteSchedule, procystorage.ActionDeleteCancel}, e.audit.actions("t1"))
+
+	// the operator turns Procy storage off: scheduled and mailed; on again: cancelled
+	e.features.off["t1"] = true
+	e.svc.FeatureChanged(ctx, "t1", false)
+	st := e.state(t, "t1")
+	require.NotNil(t, st.DeleteAfter)
+	assert.Equal(t, procystorage.ReasonFeatureOff, st.DeleteReason)
+	assert.Equal(t, []string{"Procy storage was turned off"}, e.mailer.subjects("t1"))
+	e.mailer.mu.Lock()
+	assert.Contains(t, e.mailer.mails[0].body, st.DeleteAfter.Format("2006-01-02"))
+	e.mailer.mu.Unlock()
+	enabled, err := e.svc.Enabled(ctx, "t1")
+	require.NoError(t, err)
+	assert.False(t, enabled)
+	e.features.off["t1"] = false
+	e.svc.FeatureChanged(ctx, "t1", true)
+	assert.Nil(t, e.state(t, "t1").DeleteAfter)
+
+	// turned off by the administrators: the operator turning the feature on doesn't keep the files
+	require.NoError(t, e.svc.ScheduleDeletion(ctx, "t1", procystorage.ReasonTurnedOff))
+	e.svc.FeatureChanged(ctx, "t1", true)
+	assert.NotNil(t, e.state(t, "t1").DeleteAfter)
+	// the operator turning it off as well keeps the first reason: using it again cancels
+	e.svc.FeatureChanged(ctx, "t1", false)
+	assert.Equal(t, procystorage.ReasonTurnedOff, e.state(t, "t1").DeleteReason)
+	require.NoError(t, e.svc.CancelDeletion(ctx, "t1"))
+	assert.Nil(t, e.state(t, "t1").DeleteAfter)
+}
+
+func TestLimitRaisedClearsFull(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.put("orgs/t1/a", 1500)
+	require.NoError(t, e.svc.Measure(ctx))
+	assert.True(t, e.state(t, "t1").Full)
+	e.features.limit["t1"] = 10_000
+	e.svc.FeatureChanged(ctx, "t1", true)
+	assert.False(t, e.state(t, "t1").Full, "the operator raised the limit")
+	assert.Equal(t, []string{"t1:true", "t1:false"}, e.full.list())
+}
+
+func TestFormatBytes(t *testing.T) {
+	assert.Equal(t, "0 B", procystorage.FormatBytes(0))
+	assert.Equal(t, "1.0 KiB", procystorage.FormatBytes(1024))
+	assert.Equal(t, "8.0 GiB", procystorage.FormatBytes(8<<30))
+	assert.Equal(t, "1.5 TiB", procystorage.FormatBytes(3<<39))
+}
+

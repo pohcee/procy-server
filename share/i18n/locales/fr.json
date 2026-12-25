@@ -222,5 +222,12 @@
 	"tools published to it": "outils qui lui sont publiés",
 	"unknown": "inconnu",
 	"where second-factor codes are sent": "destination des codes de second facteur",
-	"🔐 Procy two-factor code": "🔐 Code à deux facteurs Procy"
+	"🔐 Procy two-factor code": "🔐 Code à deux facteurs Procy",
+	"Procy storage is full": "Le stockage Procy est plein",
+	"Procy storage is almost full": "Le stockage Procy est presque plein",
+	"Procy storage was turned off": "Le stockage Procy a été désactivé",
+	"Shared storage settings: %s": "Paramètres du stockage partagé : %s",
+	"Organization %[1]s keeps %[2]s in Procy storage, its limit of %[3]s. People and devices can still read the files of its shared storage, but nothing new can be written until files are deleted or Procy's operators raise the limit. Copies into shared storage wait and go on by themselves when there is room again.": "L'organisation %[1]s occupe %[2]s dans le stockage Procy, sa limite de %[3]s. Les personnes et les appareils peuvent toujours lire les fichiers de son stockage partagé, mais rien de nouveau ne peut être écrit tant que des fichiers ne sont pas supprimés ou que les opérateurs de Procy n'ont pas relevé la limite. Les copies vers le stockage partagé attendent et reprennent d'elles-mêmes dès qu'il y a de nouveau de la place.",
+	"Organization %[1]s keeps %[2]s in Procy storage, of its limit of %[3]s. When the limit is reached, nothing new can be written to its shared storage until files are deleted or Procy's operators raise the limit.": "L'organisation %[1]s occupe %[2]s dans le stockage Procy, sur sa limite de %[3]s. Une fois la limite atteinte, rien de nouveau ne peut être écrit dans son stockage partagé tant que des fichiers ne sont pas supprimés ou que les opérateurs de Procy n'ont pas relevé la limite.",
+	"Procy's operators turned off Procy storage for organization %[1]s. People and devices can't reach its files any more. The files will be deleted on %[2]s (UTC) unless Procy storage is turned on again before then.": "Les opérateurs de Procy ont désactivé le stockage Procy pour l'organisation %[1]s. Les personnes et les appareils ne peuvent plus accéder à ses fichiers. Les fichiers seront supprimés le %[2]s (UTC), sauf si le stockage Procy est réactivé d'ici là."
 }

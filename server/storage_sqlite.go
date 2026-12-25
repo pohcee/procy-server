@@ -56,6 +56,7 @@ import (
 	"github.com/pohcee/procy-server/server/oidc"
 	"github.com/pohcee/procy-server/server/portuse"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/publicports"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/sshkeys"
@@ -516,6 +517,9 @@ func openClientData(db *sqlx.DB, r *Repositories, config *chconfig.Config, l *lo
 	}
 	if r.CloudStorage == nil && config.CloudStorage.Enabled {
 		r.CloudStorage = cloudstorage.NewSQLiteStore(db, l)
+	}
+	if r.ProcyStorage == nil && config.CloudStorage.Enabled && config.CloudStorage.ProcyBucket != "" {
+		r.ProcyStorage = procystorage.NewSQLiteStore(db)
 	}
 	if r.AccessRequests == nil {
 		r.AccessRequests = accessrequests.NewSQLiteStore(db)

@@ -48,6 +48,7 @@ import (
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
@@ -261,6 +262,8 @@ type APIListener struct {
 	doors *doorsAPI
 	// storage serves /storage and /clients/{id}/storage; nil without [cloud_storage] enabled or a store: no routes
 	storage *storageAPI
+	// procyStorage is Procy storage ([cloud_storage] procy_bucket); nil without it. Set by Server.setupProcyStorage.
+	procyStorage *procystorage.Service
 	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
 	credentials *credentials.Service
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
@@ -999,7 +1002,7 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
 	// the blobs of desktop recordings are found from their rows: they go first
-	o.Signup.SetBeforeDelete(al.deleteOrganizationDesktops)
+	o.Signup.SetBeforeDelete(al.beforeDeleteOrganization)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil
 }
 
