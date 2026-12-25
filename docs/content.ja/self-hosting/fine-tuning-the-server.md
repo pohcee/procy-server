@@ -2,7 +2,7 @@
 title: "サーバーのチューニング（再接続・公開ポート・デバイス間トンネル）"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -136,7 +136,7 @@ source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
 
 * **オフにした場合**、`/storage` と `/clients/{id}/storage` のAPIは `404` を返し、デバイスには何も送られず、Webサイトにはクラウドストレージが表示されなくなります。保存先、コピー、ドライブは保持されます。0.44のデバイスは、再起動したサーバーに接続すると、デバイス自身のGoogleアクセスを使うものも含め、すべてのコピーとクラウドドライブを停止します。何も削除されません。デバイスはコピーのインデックスとドライブのキャッシュを保持し、再びオンになると開始します。
 * **外向きの通信。** サービスアカウントキーを使う保存先では、サーバーは `oauth2.googleapis.com` でサインインし、`sts.googleapis.com` で各トークンを制限します。**アクセスを確認** では `storage.googleapis.com`
-  にも接続します。いずれもTCP 443で、環境変数 `HTTPS_PROXY` が設定されていればそれを使います。デバイス自身のアクセスを使う保存先では、どれも必要ありません。
+  にも接続します。[共有ストレージ](/docs/remote-access/shared-storage/)の人々のトークンのために、`iamcredentials.googleapis.com` にも接続します。いずれもTCP 443で、環境変数 `HTTPS_PROXY` が設定されていればそれを使います。デバイス自身のアクセスを使う保存先では、どれも必要ありません。
 * **保管庫。** キーは組織の[保管庫](/docs/automation/vault/)に保存されます。キーの追加や置き換え、トークンの作成には、保管庫のロックが解除されている必要があります。
 * **Postgres。** `rportd migrate` は、クラウドストレージのテーブル（マイグレーション2600）を追加し、デバイスプロセスがデバイスの報告を保存するための2つの関数を、デバイスロールに付与します。付与されるまでは、デバイスプロセスは状態を保持せず、デバイスはAPIプロセスからしか設定を受け取りません。0.44と並んで動く0.43のノードには何も必要なく、0.43は0.44のデータベースで動作します（0.43に接続したデバイスは、クラウドストレージをオフにしたときと同様に、コピーとクラウドドライブを停止します）。[Postgres](/docs/self-hosting/postgres/#upgrades)を参照してください。
 * **クラスター。** すべてのノードで同じ `[cloud_storage]` 設定を使ってください。トークンを作るのは、保管庫を持つAPIプロセスだけです。デバイスプロセスはそれを暗号化されたまま中継し、中身を読み取ることはできません。
@@ -163,6 +163,9 @@ Cloudアカウントを持たない組織のために運用するバケットで
   ## procy_bucketを管理できるアカウントのGoogle認証情報ファイル。既定値: ''（アプリケーションのデフォルト
   ## 認証情報。Google Cloudではマシンのサービスアカウント）
   #procy_credentials = ''
+  ## 人々のトークンの作成元となるサービスアカウント。コンピューターからコピーされたトークンは15分後に使えなく
+  ## なります。既定値: ''（人々のトークンはサーバー自身のトークンから作られ、最大1時間使えます）
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 バケットは、[`gcloud`](https://cloud.google.com/sdk/docs/install) コマンドで一度だけ設定します。例では、プロジェクト `example-project` と上記のバケットを使います。
@@ -191,13 +194,28 @@ gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
 
 オブジェクトのバージョニングはオフにしてください。上書きされたものは、ソフト削除がすでに保持します。バケット内のファイルを削除するライフサイクルルールは追加しないでください。組織のフォルダーは、期限が来たときにサーバー自身が削除します。数日後に未完了のマルチパートアップロードを中止するルールは問題ありません。
 
+人々のトークンは、`procy_token_account` の15分間のトークンから作られ、その人のフォルダーに限定されます。そのため、コンピューターからコピーされたトークンは15分後に使えなくなります。このアカウントにはバケットに対する `roles/storage.objectAdmin` が必要で、サーバーのアカウント（`procy_credentials` のアカウント）には、このアカウントに対するサービスアカウントトークン作成者ロールが必要です。サーバー自身のアカウントでもかまいません。その場合は、自分自身に対するロールが必要です。アカウントのプロジェクトで、IAM Service Account Credentials APIが有効になっている必要があります。
+
+```shell
+# 人々のトークンの作成元となるアカウント（procy_token_account）
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+`procy_token_account` がない場合、人々のトークンはサーバー自身のトークンから作られ、作成後最大1時間使えます。サーバーは起動時にそのことを示します。サーバーがこのアカウントのトークンを作れない場合、人々はProcyストレージにある共有ストレージを開けず、サーバーはその理由をログに記録します。
+
 * **使える組織。** [プラットフォーム運用者](/docs/self-hosting/multi-tenancy/#operator-enabled-features)のいるサーバーでは、運用者が組織ごとにProcyストレージを有効にし、上限を設定できます。組織はそれをリクエストできます。運用者のいないサーバーでは、すべての組織が選べます。
 * **上限は厳密ではありません。** サーバーは各組織のフォルダーを1時間ごとに数え、その間は `procy` とデバイスの報告を加えます。そのため、組織が上限を超えてから数分以内に、遅くとも1時間以内には、書き込みのアクセスを渡すのをやめます。80%と100%に達したときに管理者にメールが送信されます。数えるのは現在あるファイルだけです。ソフト削除されたファイルはGoogleからあなたに請求されますが、上限には数えられません。
 * **使用量。** 1時間ごとの集計と、使用状況ログから読んだダウンロードとリクエストは、[使用量の計測](/docs/self-hosting/payment-provider/)の指標
   `shared_storage_bytes`、`shared_storage_download_bytes`、`shared_storage_requests` になり、使用量のページとコストの見積もりに表示されます。`procy_usage_logs_bucket` がない場合は、保存されたバイト数だけが数えられます。
 * **削除。** 組織のフォルダーは、組織が削除されたとき、Procyストレージを無効にしたとき、共有ストレージをそこから移動したとき、または運用者がその組織のProcyストレージを無効にしたときから、30日後に削除されます。それまでに再び選ぶと、削除は取り消されます。各手順は監査ログに記録されます。
 * **ジョブ。** 集計、ログの読み取り、削除は、クラスターでは一度に1つのノードだけで実行されます。
-* **外向きの通信。** サーバーは `sts.googleapis.com` でトークンを作り、`oauth2.googleapis.com`（Google Cloudではメタデータサーバー。VMにはアクセススコープ `cloud-platform`
+* **外向きの通信。** サーバーは `sts.googleapis.com` と `iamcredentials.googleapis.com` でトークンを作り、`oauth2.googleapis.com`（Google Cloudではメタデータサーバー。VMにはアクセススコープ `cloud-platform`
   が必要ですが、制限はIAMで行われます）でサインインし、`storage.googleapis.com` で一覧表示、復元、削除を行います。いずれもTCP 443です。人々のコンピューターとデバイスは、自分で `storage.googleapis.com` に接続します。
 * **料金。** Googleからは、保存されているもの（ソフト削除されたファイルも7日間）、リクエスト、インターネットへダウンロードされたデータについて請求されます。[Googleの料金](https://cloud.google.com/storage/pricing)を参照してください。
 * **プライバシー。** あなたはProcyストレージのファイルを読むことができ、Procyはそれを暗号化しません。procy.shが[プライバシーポリシー](https://procy.sh/privacy)でそうしているように、組織にそのことを伝えてください。

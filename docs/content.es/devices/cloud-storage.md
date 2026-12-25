@@ -2,7 +2,7 @@
 title: "Almacenamiento en la nube en un dispositivo"
 weight: 27
 slug: cloud-storage
-source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
+source_hash: be75e65db2c7f6292dedda55292d2fb237caecb409eb9d6a1a36c5fea1bfd265
 ---
 {{< toc >}}
 
@@ -60,8 +60,9 @@ organización pueden usar cualquier bucket al que llegue la cuenta de Google del
 Con `allowed_buckets` definido, una copia o unidad en la nube hacia el [almacenamiento
 compartido](/docs/remote-access/shared-storage/) se rechaza salvo que el bucket del almacenamiento compartido también
 esté en la lista. El rechazo indica el bucket. En el almacenamiento compartido, los dispositivos solo llegan a las
-carpetas de sus propias copias y unidades (o a la carpeta que las contiene, si son más de 10), con tokens del servidor,
-nunca con su propio acceso a Google.
+carpetas de sus propias copias y unidades, con tokens del servidor, nunca con su propio acceso a Google. Un dispositivo
+recibe un token para las carpetas que solo lee y otro para las carpetas en las que escribe. Si uno de ellos tuviera más
+de 10 carpetas, cubre en su lugar la carpeta que las contiene todas, como `devices/<nombre del dispositivo>/`.
 
 Un error en la sección, como una ruta relativa, desactiva el almacenamiento en la nube. Por lo demás, el cliente se
 inicia y funciona como siempre, y su registro indica qué está mal.

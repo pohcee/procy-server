@@ -2,7 +2,7 @@
 title: "Den Server feinabstimmen"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -173,8 +173,9 @@ Die übrigen Einstellungen mit ihren Voreinstellungen:
   Laufwerke und starten wieder, wenn er eingeschaltet wird.
 * **Ausgehender Zugriff.** Für Speicherorte mit einem Dienstkontoschlüssel meldet sich der Server bei
   `oauth2.googleapis.com` an und beschränkt jedes Token bei `sts.googleapis.com`. **Zugriff prüfen** erreicht außerdem
-  `storage.googleapis.com`. Alles über TCP 443; der Server verwendet die Umgebungsvariable `HTTPS_PROXY`, wenn sie gesetzt
-  ist. Speicherorte mit eigenem Zugriff des Geräts brauchen nichts davon.
+  `storage.googleapis.com`. Für die Tokens der Personen im [gemeinsamen Speicher](/docs/remote-access/shared-storage/)
+  erreicht er außerdem `iamcredentials.googleapis.com`. Alles über TCP 443; der Server verwendet die Umgebungsvariable
+  `HTTPS_PROXY`, wenn sie gesetzt ist. Speicherorte mit eigenem Zugriff des Geräts brauchen nichts davon.
 * **Der Tresor.** Schlüssel werden im [Tresor](/docs/automation/vault/) der Organisation gespeichert. Er muss entsperrt sein,
   um einen Schlüssel hinzuzufügen oder zu ersetzen und um Tokens zu erstellen.
 * **Postgres.** `rportd migrate` fügt die Tabellen für Cloud-Speicher hinzu (Migration 2600) und erteilt der Geräterolle die
@@ -210,6 +211,9 @@ Ordner der Organisation begrenzt (und bei Personen auf die Ordner, die ihre Rege
   ## A Google credentials file of an account that can manage procy_bucket. Default: '' (the application default
   ## credentials: on Google Cloud, the machine's service account)
   #procy_credentials = ''
+  ## The service account people's tokens are made of, so that a token copied off a computer stops working after
+  ## 15 minutes. Default: '' (people's tokens are made of the server's own token and work up to an hour)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Richten Sie die Buckets einmal mit dem Befehl [`gcloud`](https://cloud.google.com/sdk/docs/install) ein. Die Beispiele
@@ -241,6 +245,28 @@ Schalten Sie die Objektversionierung aus: Vorläufiges Löschen bewahrt bereits 
 keine Lebenszyklusregel hinzu, die Dateien im Bucket löscht: Der Server löscht den Ordner einer Organisation selbst,
 wenn es so weit ist. Eine Regel, die unvollständige Multipart-Uploads nach einigen Tagen abbricht, ist in Ordnung.
 
+Die Tokens der Personen werden aus einem 15-Minuten-Token von `procy_token_account` erstellt und dann auf ihre Ordner
+begrenzt. Ein Token, das von einem Computer kopiert wurde, funktioniert also nach 15 Minuten nicht mehr. Das Konto
+braucht `roles/storage.objectAdmin` für den Bucket, und das Konto des Servers (von `procy_credentials`) braucht die
+Rolle Ersteller von Dienstkonto-Tokens dafür. Es kann das eigene Konto des Servers sein; dann braucht es die Rolle für
+sich selbst. Die IAM Service Account Credentials API muss im Projekt des Kontos eingeschaltet sein:
+
+```shell
+# Das Konto, aus dem die Tokens der Personen erstellt werden (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Ohne `procy_token_account` werden die Tokens der Personen aus dem eigenen Token des Servers erstellt und funktionieren
+bis zu einer Stunde, nachdem sie erstellt wurden; der Server sagt das beim Start. Darf der Server keine Tokens des
+Kontos erstellen, können Personen den gemeinsamen Speicher im Procy-Speicher nicht öffnen, und der Server protokolliert
+den Grund.
+
 * **Wer ihn erhält.** Auf einem Server mit [Plattformbetreibern](/docs/self-hosting/multi-tenancy/#operator-enabled-features)
   schaltet ein Betreiber den Procy-Speicher für jede Organisation ein und kann ihre Begrenzung festlegen; Organisationen
   können ihn anfragen. Auf einem Server ohne Betreiber kann jede Organisation ihn wählen.
@@ -257,10 +283,11 @@ wenn es so weit ist. Eine Regel, die unvollständige Multipart-Uploads nach eini
   Procy-Speicher ausschaltet, den gemeinsamen Speicher von dort wegverlegt oder ein Betreiber den Procy-Speicher für sie
   ausschaltet; ihn vorher wieder zu wählen, bricht das ab. Jeder Schritt steht im Audit-Protokoll.
 * **Jobs.** Zählen, Lesen der Protokolle und Löschen laufen in einem Cluster jeweils auf einem Knoten.
-* **Ausgehender Zugriff.** Der Server erstellt Tokens mit `sts.googleapis.com`, meldet sich bei `oauth2.googleapis.com`
-  an (oder beim Metadatenserver auf Google Cloud, wo die VM den Zugriffsbereich `cloud-platform` braucht; IAM begrenzt
-  sie trotzdem) und listet, stellt wieder her und löscht bei `storage.googleapis.com`, über TCP 443. Die Computer der
-  Personen und die Geräte erreichen `storage.googleapis.com` selbst.
+* **Ausgehender Zugriff.** Der Server erstellt Tokens mit `sts.googleapis.com` und `iamcredentials.googleapis.com`,
+  meldet sich bei `oauth2.googleapis.com` an (oder beim Metadatenserver auf Google Cloud, wo die VM den Zugriffsbereich
+  `cloud-platform` braucht; IAM begrenzt sie trotzdem) und listet, stellt wieder her und löscht bei
+  `storage.googleapis.com`, über TCP 443. Die Computer der Personen und die Geräte erreichen `storage.googleapis.com`
+  selbst.
 * **Kosten.** Google stellt Ihnen in Rechnung, was gespeichert ist (auch vorläufig gelöschte Dateien, 7 Tage lang), die
   Anfragen und die ins Internet heruntergeladenen Daten. Siehe [die Preise von Google](https://cloud.google.com/storage/pricing).
 * **Datenschutz.** Sie können die Dateien im Procy-Speicher lesen, und Procy verschlüsselt sie nicht. Sagen Sie das Ihren

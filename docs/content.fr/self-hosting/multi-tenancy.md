@@ -2,7 +2,7 @@
 title: "Organisations : Procy multi-locataire auto-hébergé"
 weight: 70
 slug: multi-tenancy
-source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
+source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
 ---
 {{< toc >}}
 
@@ -374,8 +374,9 @@ procy operator org set example-org desktop-recordings off
 
 Les administrateurs de l’organisation reçoivent un e-mail quand vous activez ou désactivez une fonctionnalité.
 Désactiver le **Stockage Procy** coupe aussitôt son accès, et son dossier est supprimé au bout de 30 jours, sauf si vous
-le réactivez d’ici là. Désactiver les **Enregistrements de bureau** laisse enregistrés les bureaux qui le sont
-actuellement, mais leur enregistrement ne peut plus qu’être désactivé.
+le réactivez d’ici là. Désactiver les **Enregistrements de bureau** n’arrête pas l’enregistrement des bureaux qui sont
+enregistrés maintenant. Les administrateurs de l’organisation peuvent désactiver cet enregistrement, mais pas le
+modifier autrement.
 
 **Demandes.** Là où une fonctionnalité est désactivée, les administrateurs de l’organisation voient **Activé par les
 opérateurs de Procy** et **Le demander**, avec un message facultatif. Chaque demande est envoyée par e-mail aux

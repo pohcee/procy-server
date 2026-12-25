@@ -2,7 +2,7 @@
 title: "Organizaciones (multiinquilino)"
 weight: 70
 slug: multi-tenancy
-source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
+source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
 ---
 {{< toc >}}
 
@@ -365,8 +365,8 @@ procy operator org set example-org desktop-recordings off
 
 Los administradores de la organización reciben un correo cuando activas o desactivas una función. Desactivar el
 **almacenamiento de Procy** detiene su acceso de inmediato, y su carpeta se elimina a los 30 días salvo que lo vuelvas a
-activar antes. Desactivar las **grabaciones de escritorio** mantiene grabados los escritorios que se graban ahora, pero
-su grabación solo se puede desactivar.
+activar antes. Desactivar las **grabaciones de escritorio** no detiene la grabación de los escritorios que se graban
+ahora. Los administradores de la organización pueden desactivar esa grabación, pero no cambiarla de otro modo.
 
 **Solicitudes.** Donde una función está desactivada, los administradores de la organización ven **Lo activan los
 operadores de Procy** y **Solicitarlo**, con un mensaje opcional. Cada solicitud se envía por correo a los operadores,

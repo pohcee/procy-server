@@ -2,7 +2,7 @@
 title: "Ajuste fino del servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: b6aafde37f388a5bd5dd74a7eb15a92de5deddc427e0a9e399fa35bd89891634
+source_hash: d6e9bb94b5446fa84d492841eaad24d2c99d4c32e4d2dcb851108e3e30b71d18
 ---
 {{< toc >}}
 
@@ -173,8 +173,10 @@ Los demás ajustes, con sus valores predeterminados:
   índices de las copias y las cachés de las unidades, y vuelven a empezar cuando se activa de nuevo.
 * **Acceso saliente.** Para las ubicaciones de almacenamiento con una clave de cuenta de servicio, el servidor inicia
   sesión en `oauth2.googleapis.com` y limita cada token en `sts.googleapis.com`. **Comprobar acceso** también se conecta
-  a `storage.googleapis.com`. Todo por TCP 443; el servidor usa la variable de entorno `HTTPS_PROXY` si está definida.
-  Las ubicaciones con el acceso propio del dispositivo no necesitan nada de esto.
+  a `storage.googleapis.com`. Para los tokens de las personas del [almacenamiento
+  compartido](/docs/remote-access/shared-storage/), también se conecta a `iamcredentials.googleapis.com`. Todo por TCP
+  443; el servidor usa la variable de entorno `HTTPS_PROXY` si está definida. Las ubicaciones con el acceso propio del
+  dispositivo no necesitan nada de esto.
 * **El almacén seguro.** Las claves se guardan en el [almacén seguro](/docs/automation/vault/) de la organización. Debe
   estar desbloqueado para añadir o reemplazar una clave, y para crear tokens.
 * **Postgres.** `rportd migrate` añade las tablas del almacenamiento en la nube (migración 2600) y concede al rol de
@@ -214,6 +216,10 @@ sus reglas). Servidor 0.45.0 y posteriores; sin `procy_bucket`, no se ofrece el 
   ## Un archivo de credenciales de Google de una cuenta que puede gestionar procy_bucket. Predeterminado: ''
   ## (las credenciales predeterminadas de aplicación: en Google Cloud, la cuenta de servicio de la máquina)
   #procy_credentials = ''
+  ## La cuenta de servicio a partir de la que se crean los tokens de las personas, para que un token copiado fuera de
+  ## un ordenador deje de funcionar a los 15 minutos. Predeterminado: '' (los tokens de las personas se crean a partir
+  ## del propio token del servidor y funcionan hasta una hora)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
 ```
 
 Configura los buckets una vez, con el comando [`gcloud`](https://cloud.google.com/sdk/docs/install). Los ejemplos usan
@@ -247,6 +253,28 @@ Desactiva el control de versiones de objetos: la eliminación temporal ya conser
 ninguna regla de ciclo de vida que elimine archivos del bucket: el servidor elimina él mismo la carpeta de una
 organización cuando toca. Una regla que cancela las subidas multiparte incompletas al cabo de unos días no es problema.
 
+Los tokens de las personas se crean a partir de un token de 15 minutos de `procy_token_account` y luego se limitan a
+sus carpetas. Así, un token copiado fuera de un ordenador deja de funcionar a los 15 minutos. La cuenta necesita
+`roles/storage.objectAdmin` sobre el bucket, y la cuenta del servidor (la de `procy_credentials`) necesita el rol
+Creador de tokens de cuenta de servicio sobre ella. Puede ser la propia cuenta del servidor; entonces necesita el rol
+sobre sí misma. La API IAM Service Account Credentials debe estar activada en el proyecto de la cuenta:
+
+```shell
+# La cuenta a partir de la que se crean los tokens de las personas (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sin `procy_token_account`, los tokens de las personas se crean a partir del propio token del servidor, y funcionan
+hasta una hora después de crearse; el servidor lo indica al arrancar. Si el servidor no puede crear los tokens de la
+cuenta, las personas no pueden abrir el almacenamiento compartido en el almacenamiento de Procy, y el servidor registra
+el motivo.
+
 * **Quién lo recibe.** En un servidor con [operadores de la
   plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features), un operador activa el almacenamiento de
   Procy para cada organización, y puede fijar su límite; las organizaciones pueden solicitarlo. En un servidor sin
@@ -263,10 +291,10 @@ organización cuando toca. Una regla que cancela las subidas multiparte incomple
   desactive el almacenamiento de Procy o traslade el almacenamiento compartido fuera de él, o de que un operador le
   desactive el almacenamiento de Procy; volver a elegirlo antes lo cancela. Cada paso queda en el registro de auditoría.
 * **Tareas.** El recuento, la lectura de los registros y la eliminación se ejecutan en un solo nodo del clúster a la vez.
-* **Acceso saliente.** El servidor crea tokens con `sts.googleapis.com`, inicia sesión en `oauth2.googleapis.com` (o en
-  el servidor de metadatos en Google Cloud, donde la VM necesita el ámbito de acceso `cloud-platform`; IAM lo sigue
-  limitando) y lista, restaura y elimina en `storage.googleapis.com`, por TCP 443. Los ordenadores de las personas y los
-  dispositivos llegan a `storage.googleapis.com` por sí mismos.
+* **Acceso saliente.** El servidor crea tokens con `sts.googleapis.com` y `iamcredentials.googleapis.com`, inicia sesión
+  en `oauth2.googleapis.com` (o en el servidor de metadatos en Google Cloud, donde la VM necesita el ámbito de acceso
+  `cloud-platform`; IAM lo sigue limitando) y lista, restaura y elimina en `storage.googleapis.com`, por TCP 443. Los
+  ordenadores de las personas y los dispositivos llegan a `storage.googleapis.com` por sí mismos.
 * **Costes.** Google te factura lo que se guarda (también los archivos con eliminación temporal, durante 7 días), las
   solicitudes y los datos descargados a internet. Consulta los [precios de
   Google](https://cloud.google.com/storage/pricing).

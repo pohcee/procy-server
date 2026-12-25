@@ -2,7 +2,7 @@
 title: "Cloud-Speicher auf einem Gerät"
 weight: 27
 slug: cloud-storage
-source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
+source_hash: be75e65db2c7f6292dedda55292d2fb237caecb409eb9d6a1a36c5fea1bfd265
 ---
 {{< toc >}}
 
@@ -57,9 +57,10 @@ Organisation jeden Bucket verwenden, den das Google-Konto des Geräts erreicht. 
 
 Ist `allowed_buckets` gesetzt, wird eine Kopie oder ein Cloud-Laufwerk in den
 [gemeinsamen Speicher](/docs/remote-access/shared-storage/) abgelehnt, sofern der Bucket des gemeinsamen Speichers nicht
-auch in der Liste steht. Die Ablehnung nennt den Bucket. Geräte erreichen im gemeinsamen Speicher nur die Ordner ihrer
-eigenen Kopien und Laufwerke (oder, bei mehr als 10, den Ordner, der sie enthält), mit Tokens vom Server, nie mit ihrem
-eigenen Google-Zugriff.
+auch in der Liste steht. Die Ablehnung nennt den Bucket. Im gemeinsamen Speicher erreichen Geräte nur die Ordner ihrer
+eigenen Kopien und Laufwerke, mit Tokens vom Server, nie mit ihrem eigenen Google-Zugriff. Ein Gerät erhält ein Token
+für die Ordner, die es nur liest, und eines für die Ordner, in die es schreibt. Hätte eines davon mehr als 10 Ordner,
+umfasst es stattdessen den einen Ordner, der sie alle enthält, etwa `devices/<Gerätename>/`.
 
 Ein Fehler im Abschnitt, etwa ein relativer Pfad, schaltet Cloud-Speicher aus. Ansonsten startet und arbeitet der Client
 wie gewohnt, und sein Protokoll sagt, was falsch ist.

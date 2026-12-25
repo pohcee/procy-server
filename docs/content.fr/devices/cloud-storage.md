@@ -2,7 +2,7 @@
 title: "Le stockage cloud sur un appareil"
 weight: 27
 slug: cloud-storage
-source_hash: 41a2728176cb824d9f15136f709980c3fcd0f3754ff930a3baadf13b2f14e621
+source_hash: be75e65db2c7f6292dedda55292d2fb237caecb409eb9d6a1a36c5fea1bfd265
 ---
 {{< toc >}}
 
@@ -57,10 +57,12 @@ Avec [l’accès propre de l’appareil](/docs/remote-access/cloud-storage/#3-gi
 l’organisation peuvent utiliser n’importe quel bucket qu’atteint le compte Google de l’appareil. Nommez les buckets dans
 `allowed_buckets`.
 
-Avec `allowed_buckets` défini, une copie ou un lecteur cloud dans le [stockage partagé](/docs/remote-access/shared-storage/) est refusé,
-sauf si le bucket du stockage partagé figure aussi dans la liste. Le refus nomme le bucket. Les appareils n’atteignent que les dossiers de
-leurs propres copies et lecteurs dans le stockage partagé (ou le dossier qui les contient, avec plus de 10), avec des jetons du serveur,
-jamais avec leur propre accès Google.
+Avec `allowed_buckets` défini, une copie ou un lecteur cloud dans le [stockage
+partagé](/docs/remote-access/shared-storage/) est refusé, sauf si le bucket du stockage partagé figure aussi dans la
+liste. Le refus nomme le bucket. Dans le stockage partagé, les appareils n’atteignent que les dossiers de leurs propres
+copies et lecteurs, avec des jetons du serveur, jamais avec leur propre accès Google. Un appareil reçoit un jeton pour
+les dossiers qu’il lit seulement, et un pour les dossiers où il écrit. Si l’un d’eux devait avoir plus de 10 dossiers,
+il couvre à la place le seul dossier qui les contient tous, comme `devices/<nom de l’appareil>/`.
 
 Une erreur dans la section, comme un chemin relatif, désactive le stockage cloud. Le client démarre et fonctionne
 normalement par ailleurs, et son journal indique ce qui ne va pas.

@@ -2,7 +2,7 @@
 title: "Organizações (multi-tenant)"
 weight: 70
 slug: multi-tenancy
-source_hash: 079b332e10eb701d24b555b683afb63d895857e9c14d5e36ca9f2141881085a5
+source_hash: 276cdbd05369142c5c6f37f62ed4461027a685dec32ffb77078c8b3277543463
 ---
 {{< toc >}}
 
@@ -173,8 +173,9 @@ procy operator org set example-org desktop-recordings off
 
 Os administradores da organização recebem um e-mail quando vocês ativam ou desativam um recurso. Desativar o
 **armazenamento do Procy** encerra o acesso a ele na hora, e a pasta dele é excluída após 30 dias, a menos que vocês o
-ativem de novo antes disso. Desativar as **gravações de áreas de trabalho** mantém gravadas as áreas de trabalho que são
-gravadas agora, mas a gravação delas só pode ser desativada.
+ativem de novo antes disso. Desativar as **gravações de áreas de trabalho** não interrompe a gravação das áreas de
+trabalho que são gravadas agora. Os administradores da organização podem desativar essa gravação, mas não mudá-la de
+outra forma.
 
 **Solicitações.** Onde um recurso está desativado, os administradores da organização veem **Ativado pelos operadores do
 Procy** e **Solicitar**, com uma mensagem opcional. Cada solicitação é enviada por e-mail aos operadores, em inglês, e

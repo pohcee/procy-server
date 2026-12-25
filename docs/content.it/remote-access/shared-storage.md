@@ -2,7 +2,7 @@
 title: "Archiviazione condivisa"
 weight: 8
 slug: shared-storage
-source_hash: da0a4e4d0d3770a5236533347707b409daf3ad95aec5cb2b591821dc0e18ad54
+source_hash: 162ac8ff9c860f78142d399ffa70876322fb5f4f6bfa18a898c85506f63b015d
 ---
 {{< toc >}}
 
@@ -61,6 +61,22 @@ L’archiviazione condivisa si trova in uno di due posti:
 ce l’hanno. La cartella non può essere una che le copie o le unità cloud della posizione usano già, né una al suo
 interno o che la contiene, e nessun’altra posizione di archiviazione può usarla nello stesso bucket.
 
+L’account di servizio della posizione ha anche bisogno di due cose in Google Cloud, perché l’accesso delle persone
+smetta di funzionare dopo 15 minuti:
+
+* il ruolo **Creatore token account di servizio** (`roles/iam.serviceAccountTokenCreator`) su sé stesso;
+* l’**API IAM Service Account Credentials** (`iamcredentials.googleapis.com`) attiva nel suo progetto.
+
+```shell
+gcloud iam service-accounts add-iam-policy-binding procy-storage@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-storage@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Senza di esse, le persone non possono aprire l’unità: il messaggio indica cosa manca, e gli amministratori lo vedono
+nelle impostazioni per 30 minuti. Le copie e le unità cloud sui dispositivi non ne hanno bisogno.
+
 Finché l’archiviazione condivisa si trova in una posizione di archiviazione, quella posizione non si può eliminare, e il
 suo bucket, la sua cartella e il suo accesso non si possono modificare.
 
@@ -93,9 +109,10 @@ gli altri vedono le impostazioni in sola lettura, con il proprio accesso e le pr
 3. **Dove si trova**: **Spazio Procy**, oppure **Il tuo bucket** con una **Posizione di archiviazione** e,
    facoltativamente, una **Cartella nella posizione** come `shared/`.
 4. Fai clic su **Salva**.
-5. Aggiungi le regole in **Chi può usarla** (sotto). Fino ad allora, solo gli amministratori possono usarla.
+5. Aggiungi le regole in **Chi può usare l’archiviazione condivisa** (sotto). Fino ad allora, solo gli amministratori
+   possono usarla.
 
-## Chi può usarla {#who-can-use-it}
+## Chi può usare l’archiviazione condivisa {#who-can-use-shared-storage}
 
 L’accesso si dà ai [gruppi di utenti](/docs/hosted/users/), con regole per cartella. Ogni regola ha:
 
@@ -115,8 +132,8 @@ Fai clic su **Aggiungi regola**, compilala e fai clic su **Salva regole**.
 * **Le cartelle che una persona non può vedere non vengono mostrate** sulla sua unità.
 * **Al massimo 10 cartelle per persona.** Google limita ogni accesso a 10 cartelle, quindi le regole che darebbero a una
   persona più di 10 cartelle, dopo l’unione, vengono rifiutate. Il messaggio indica la persona: unisci le regole o
-  indica una cartella più ampia. Una cartella all’interno di una cartella che la persona ha già con lo stesso accesso o
-  uno più ampio non conta.
+  indica una cartella più ampia. Una cartella non conta se si trova dentro un’altra delle sue cartelle che dà già lo
+  stesso accesso o uno più ampio.
 * Un gruppo può avere una regola per cartella, e ci sono al massimo 200 regole.
 * Una regola per un gruppo che non esiste ancora si applica non appena esiste.
 
@@ -216,8 +233,10 @@ può anche avere l’archiviazione condivisa, o una sua cartella, come **unità 
 * **Solo gli amministratori** aggiungono copie e unità cloud, come per ogni posizione di archiviazione. Leggono e
   scrivono tutta l’archiviazione condivisa, quindi non serve una regola.
 * **Un dispositivo raggiunge solo le cartelle delle proprie copie e unità cloud** nell’archiviazione condivisa, non il
-  resto (con più di 10 cartelle dello stesso tipo, la cartella che le contiene tutte). È più rigido che
-  nelle tue altre posizioni di archiviazione, dove un dispositivo raggiunge l’intera posizione.
+  resto. È più rigido che nelle tue altre posizioni di archiviazione, dove un dispositivo raggiunge l’intera posizione.
+* **Al massimo 10 cartelle per accesso.** Un dispositivo riceve un accesso per le cartelle che legge soltanto e uno per
+  le cartelle in cui scrive. Se uno dei due avesse più di 10 cartelle, copre invece l’unica cartella che le contiene
+  tutte, come `devices/<nome del dispositivo>/`.
 * **Seguono l’archiviazione condivisa.** Copie e unità puntano all’archiviazione condivisa, non a un bucket: quando un
   amministratore la sposta, usano il nuovo posto.
 * I dispositivi richiedono il client Procy 0.44.0 o successivo, come per l’archiviazione cloud. Un dispositivo con
@@ -247,9 +266,9 @@ Il tuo bucket non ha limiti in Procy, e Procy non lo conta: te lo fattura Google
 
 ## Ripristinare i file eliminati {#restore-deleted-files}
 
-Un file eliminato o sovrascritto si può ripristinare finché il bucket lo conserva: per 7 giorni nello spazio Procy (su
-un server ospitato in proprio, per quanto stabiliscono i suoi operatori), e nel tuo bucket per quanto dice la sua
-impostazione di [eliminazione temporanea](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
+Un file eliminato o sovrascritto si può ripristinare finché il bucket lo conserva. Nello spazio Procy sono 7 giorni (su
+un server ospitato in proprio, quanto stabiliscono i suoi operatori). Nel tuo bucket è quanto dice la sua impostazione
+di [eliminazione temporanea](/docs/remote-access/cloud-storage/#2-keep-deleted-files-for-a-while).
 
 Amministratori: **Impostazioni → Archiviazione cloud → Archiviazione condivisa → Eliminati di recente**, **Mostra file
 eliminati**. Inserisci una **Cartella** per vedere solo quella cartella. Ogni file mostra la dimensione, quando è stato
@@ -296,8 +315,10 @@ spazio Procy non venga riattivato prima di allora.
 * **Il contenuto dei file passa direttamente tra i dispositivi o i computer delle persone e Google Cloud Storage; i
   server Procy non lo ricevono mai.** Lungo il percorso è cifrato con HTTPS.
 * **L’accesso è limitato da Google.** I computer delle persone e i dispositivi ricevono token di accesso che Google
-  limita alle cartelle che possono usare, e alla lettura dove possono solo leggere. I token delle persone durano 15
-  minuti, quindi una regola rimossa o una disconnessione ha effetto entro 15 minuti.
+  limita alle cartelle che possono usare, e alla lettura dove possono solo leggere. I token delle persone smettono di
+  funzionare dopo 15 minuti, anche se copiati dal computer, quindi una regola rimossa o una disconnessione ha effetto
+  entro 15 minuti. I token dei dispositivi durano fino a un’ora, come per le loro altre copie; il server ne invia di
+  nuovi.
 * **Spazio Procy.** I file nello spazio Procy sono conservati in Google Cloud Storage negli Stati Uniti, non sono
   cifrati da Procy (Google li cifra quando sono archiviati), possono essere letti dagli operatori di Procy, non vengono
   mai usati per nient’altro, si possono ripristinare per 7 giorni dopo l’eliminazione e vengono eliminati 30 giorni dopo
@@ -339,9 +360,11 @@ nell’[API dell’archiviazione cloud](/docs/remote-access/cloud-storage/#throu
 
 ## Server ospitati in proprio {#self-hosted-servers}
 
-L’archiviazione condivisa nei bucket delle tue organizzazioni non richiede nulla di più
-dell’[archiviazione cloud](/docs/self-hosting/fine-tuning-the-server/#cloud-storage). Per offrire lo spazio Procy, gestisci
-un bucket apposito: vedi [spazio Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Su un server con
+L’archiviazione condivisa nei bucket delle tue organizzazioni richiede
+l’[archiviazione cloud](/docs/self-hosting/fine-tuning-the-server/#cloud-storage), e il server deve raggiungere
+`iamcredentials.googleapis.com`. Per offrire lo spazio Procy, gestisci un bucket apposito: vedi
+[spazio Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage). Imposta il suo `procy_token_account`, perché i
+token delle persone smettano di funzionare dopo 15 minuti. Su un server con
 operatori della piattaforma, sono loro ad attivare lo spazio Procy per ogni organizzazione; vedi [funzionalità attivate
 dagli operatori](/docs/self-hosting/multi-tenancy/#operator-enabled-features). Un server senza operatori lo offre a ogni
 organizzazione.
