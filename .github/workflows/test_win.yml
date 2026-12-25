@@ -12,6 +12,9 @@ jobs:
           go-version-file: go.mod
       - name: Test
         run: go test -race -v ./client/...
+      - name: Test the storage module
+        working-directory: share/storage
+        run: go test -race ./...
       # The scripts that devices run, in the Windows PowerShell 5.1 they have
       - name: Scripts in Windows PowerShell
         run: go test -v -run "PowerShell" ./server/pairing/
