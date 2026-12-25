@@ -30,7 +30,8 @@ type env struct {
 	e     *Engine
 	mu    sync.Mutex
 	clock time.Time
-	tick  int // file times go up by a second per write
+	tick  int         // file times go up by a second per write
+	armed func() bool // see onDelete
 }
 
 func newEnv(t *testing.T, c storage.Copy) *env {

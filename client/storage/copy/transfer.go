@@ -109,16 +109,14 @@ func (e *Engine) execute(ctx context.Context, cfg Config, fsys source.FS, p *pla
 		for _, d := range p.rmdirs {
 			name := strings.TrimSuffix(d, "/")
 			// Only a folder is removed: a file (or link) made in its place since the plan is left for the next run.
-			st, err := fsys.Stat(ctx, name)
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
+			if _, err := fsys.Stat(ctx, name); errors.Is(err, fs.ErrNotExist) {
 				e.ix.remove(d)
 				continue
-			case err != nil || st.Kind != source.Dir:
-				continue
 			}
-			err = fsys.Remove(ctx, name)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
+			if entries, err := fsys.ReadDir(ctx, name); err != nil || len(entries) > 0 {
+				continue // not a folder, or not empty: not renamed for the check below, which programs in it might see
+			}
+			if removeAsPlanned(ctx, fsys, name, func(st source.Entry) bool { return st.Kind == source.Dir }) == nil {
 				e.ix.remove(d)
 			}
 		}
@@ -233,6 +231,7 @@ func (t *transfers) do(ctx context.Context, a action) {
 		err = t.conflict(ctx, a)
 	case opDeleteRemote, opDeletePlaceholder:
 		transfer = a.Op == opDeleteRemote
+		// Only the generation the plan saw: a newer object is left for the next run (gcs.ErrPrecondition, below).
 		gen := a.R.Gen
 		err = t.cfg.Bucket.Delete(ctx, t.prefix+a.Path, &gen)
 		if err == nil || errors.Is(err, gcs.ErrNotFound) {
@@ -240,11 +239,11 @@ func (t *transfers) do(ctx context.Context, a action) {
 			e.ix.remove(a.Path)
 		}
 	case opDeleteLocal:
-		if err = t.unchanged(ctx, a.Path, a.L); err == nil {
-			if err = t.fsys.Remove(ctx, a.Path); err == nil || errors.Is(err, fs.ErrNotExist) {
-				err = nil
-				e.ix.remove(a.Path)
-			}
+		// Only if the file is still as L at the moment it goes (as the object above goes only at R.Gen).
+		if err = removeAsPlanned(ctx, t.fsys, a.Path, func(st source.Entry) bool {
+			return st.Kind == source.File && st.Size == a.L.Size && st.MTime.Equal(a.L.MTime)
+		}); err == nil {
+			e.ix.remove(a.Path)
 		}
 	case opMkdir:
 		transfer = false
@@ -532,13 +531,17 @@ func (t *transfers) conflict(ctx context.Context, a action) error {
 
 // conflictName: "dir/name (conflict, bucket, 2026-12-25 14.03).ext", with ", 2" and up when taken.
 func conflictName(p, stamp string, n int) string {
+	return taggedName(p, "conflict, bucket, "+stamp, n)
+}
+
+// taggedName: "dir/name (tag).ext", with ", 2" and up when n > 1.
+func taggedName(p, tag string, n int) string {
 	dir, base := path.Split(p)
 	ext := path.Ext(base)
 	if ext == base || len(ext) > 10 || strings.ContainsAny(ext, " ") {
 		ext = "" // ".profile", or a dot that isn't an extension
 	}
 	stem := strings.TrimSuffix(base, ext)
-	tag := "conflict, bucket, " + stamp
 	if n > 1 {
 		tag += fmt.Sprintf(", %d", n)
 	}
