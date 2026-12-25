@@ -60,8 +60,13 @@ UIは、有効にしない限り、第三者に何も送りません。ご自身
 これを設定した場合に限り、次のようになります。
 
 * Tag Managerが読み込まれるのは、誰もサインインしていない間の公開ページだけです。ホームページ、サインインページ（とGoogleからの戻り先ページ）、登録ページです。サインイン後のページで読み込まれることはありません。Tag Managerを読み込んだページからサインイン後のページへ移るとき（たとえばサインインしたとき）はページ全体が読み込み直されるため、アプリから何かが送られることはありません。
-* ページビューに含まれるのはページのパスだけで、サインインのコードやメールのリンクのトークンが含まれるクエリ文字列やフラグメントは含まれません。メールのリンクのように、クエリ文字列やフラグメント付きで開かれたページでは、Tag Managerはまったく読み込まれません。
+* ページビューに含まれるのはページのパスだけで、サインインのコードやメールのリンクのトークンが含まれるクエリ文字列やフラグメントは含まれません。メールのリンクのように、クエリ文字列やフラグメント付きで開かれたページでは、Tag Managerは読み込まれません。唯一の例外は、登録が完了するページです。トークンやメールアドレスをアドレスバーから取り除き、登録が成功した後に、`procy_sign_up` を送信するためにTag Managerを読み込みます。対象は、以前に承諾した訪問者だけです。
 * [Consent Mode v2](https://developers.google.com/tag-platform/security/guides/consent)の既定値では、コンテナーが読み込まれる前に、すべてのストレージ（`ad_storage`、`ad_user_data`、`ad_personalization`、`analytics_storage`）が拒否されます。バナーで分析用Cookieの同意を求め、*承諾* で許可されるのは `analytics_storage` だけで、広告への同意は拒否されたままです。ブラウザーはこの選択を12か月間保持し、ページのフッターにある *Cookie設定* で変更できます。
 * `rportd` はContent-Security-Policyを送らないため、変更すべきものはありません。リバースプロキシがCSPを追加する場合は、UIのページで `https://www.googletagmanager.com`（script、img、connect）と、`https://*.google-analytics.com` と `https://*.analytics.google.com`（connect、img）を許可してください。
 
 `analytics_storage` を必要とするGoogle アナリティクス 4のタグなど、タグそのものはTag Managerのコンテナーで設定します。最初のページビューを含め、公開ページのページビューのたびに、UIは `page_path`、`page_location`、`page_title` を含む `procy_page_view` イベントを `dataLayer` にプッシュします。
+
+ほかに、キーイベントとして使うためのイベントが2つあります。どちらも *承諾* の後にのみ、同じ3つのページ項目とともに送信されます。
+
+* `procy_sign_up`：登録が成功したとき（承認待ちの場合も含む）。`method` は `google`、`microsoft`、`generic`（その他のプロバイダー）、`email` のいずれかです。誰が登録したかは含まれません。
+* `procy_generate_lead`：ホームページのプランの下にある連絡先アドレスのクリック。`lead_type` は `sales` です。

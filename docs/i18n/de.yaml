@@ -57,7 +57,7 @@ procy_outdated: >
 procy_cookie_settings: Cookie-Einstellungen
 procy_consent_title: Analyse-Cookies
 procy_consent_text: >
-  Dürfen wir Google-Analytics-Cookies verwenden, um Besuche auf diesen öffentlichen Seiten zu zählen? Es geht nur um
+  Dürfen wir Google-Analytics-Cookies verwenden, um Besuche auf diesen öffentlichen Seiten und Registrierungen zu zählen? Es geht nur um
   Statistik: keine Werbe-Cookies und nichts aus der App selbst. Wenn Sie ablehnen, werden keine Analyse-Cookies gesetzt.
 procy_consent_accept: Akzeptieren
 procy_consent_decline: Ablehnen

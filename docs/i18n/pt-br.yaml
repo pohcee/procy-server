@@ -57,7 +57,7 @@ procy_outdated: >
 procy_cookie_settings: Configurações de cookies
 procy_consent_title: Cookies de análise
 procy_consent_text: >
-  Podemos usar cookies do Google Analytics para contar as visitas a estas páginas públicas? São só para análise: nenhum
+  Podemos usar cookies do Google Analytics para contar as visitas a estas páginas públicas e os cadastros? São só para análise: nenhum
   cookie de publicidade, e nada de dentro do aplicativo. Se você recusar, nenhum cookie de análise é enviado.
 procy_consent_accept: Aceitar
 procy_consent_decline: Recusar

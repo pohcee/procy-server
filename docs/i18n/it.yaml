@@ -57,7 +57,7 @@ procy_outdated: >
 procy_cookie_settings: Impostazioni cookie
 procy_consent_title: Cookie di analisi
 procy_consent_text: >
-  Possiamo usare i cookie di Google Analytics per contare le visite a queste pagine pubbliche? Servono solo per
+  Possiamo usare i cookie di Google Analytics per contare le visite a queste pagine pubbliche e le registrazioni? Servono solo per
   le statistiche: nessun cookie pubblicitario e nulla dall’interno dell’app. Se rifiuti, non viene inviato alcun cookie di analisi.
 procy_consent_accept: Accetta
 procy_consent_decline: Rifiuta

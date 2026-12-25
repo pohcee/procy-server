@@ -79,7 +79,9 @@ With it set, and only then:
   Google return page) and the signup pages. Signed-in pages never load it. Leaving a page that loaded it for a
   signed-in page (signing in, for example) is a full page load, so nothing is sent from the app.
 * Page views carry the page's path only, never its query string or fragment, where sign-in codes and email-link tokens
-  travel. A page opened with a query string or a fragment, such as an email link, doesn't load Tag Manager at all.
+  travel. A page opened with a query string or a fragment, such as an email link, doesn't load Tag Manager. The one
+  exception is the page a signup ends on: once it has taken the token or email address out of the address bar and the
+  signup went through, it loads Tag Manager to send `procy_sign_up`, only for a visitor who had accepted before.
 * [Consent Mode v2](https://developers.google.com/tag-platform/security/guides/consent) defaults deny all storage
   (`ad_storage`, `ad_user_data`, `ad_personalization`, `analytics_storage`) before the container loads. A banner asks
   for analytics cookies: *Accept* grants `analytics_storage` only, ads consent stays denied. The browser keeps the
@@ -91,3 +93,9 @@ With it set, and only then:
 The tags themselves, such as a Google Analytics 4 tag that requires `analytics_storage`, are set up in the Tag Manager
 container. On every public page view, the first one included, the UI pushes a `procy_page_view` event with
 `page_path`, `page_location` and `page_title` to `dataLayer`.
+
+Two more events are meant as key events, and only go out after *Accept*, with the same three page fields:
+
+* `procy_sign_up`: a signup went through, also one that waits for approval. `method` is `google`, `microsoft`,
+  `generic` (another provider) or `email`. It never says who signed up.
+* `procy_generate_lead`: a click on the contact address under the plans of the home page. `lead_type` is `sales`.

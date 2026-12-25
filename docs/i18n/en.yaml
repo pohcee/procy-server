@@ -57,7 +57,7 @@ procy_outdated: >
 procy_cookie_settings: Cookie settings
 procy_consent_title: Analytics cookies
 procy_consent_text: >
-  May we use Google Analytics cookies to count visits to these public pages? It's analytics only: no advertising
+  May we use Google Analytics cookies to count visits to these public pages and signups? It's analytics only: no advertising
   cookies, and nothing from inside the app. Declining sends no analytics cookies.
 procy_consent_accept: Accept
 procy_consent_decline: Decline
