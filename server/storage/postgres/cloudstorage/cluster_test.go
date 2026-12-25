@@ -25,7 +25,7 @@ type countingPusher struct {
 	sent []string
 }
 
-func (p *countingPusher) PutStorage(_ context.Context, clientID string, req dispatch.StoragePut) (*storage.PutReply, error) {
+func (p *countingPusher) PutStorage(_ context.Context, clientID string, _ dispatch.StoragePut) (*storage.PutReply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, clientID)
@@ -46,8 +46,10 @@ func (d oneDevice) Device(context.Context, string) (cloudstorage.Device, error) 
 
 type tenantsA struct{ cluster.Standalone }
 
-func (tenantsA) Tenants(context.Context) ([]tenant.ID, error) { return []tenant.ID{repotest.TenantA}, nil }
-func (tenantsA) Clustered() bool                              { return true }
+func (tenantsA) Tenants(context.Context) ([]tenant.ID, error) {
+	return []tenant.ID{repotest.TenantA}, nil
+}
+func (tenantsA) Clustered() bool { return true }
 
 // The cluster path: a device process (device role, no vault) hears a device connect and writes a push request; the
 // api processes take it, one of them only, and send the device its settings.

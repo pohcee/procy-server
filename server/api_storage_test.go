@@ -35,7 +35,7 @@ type checkGoogle struct {
 	keys []string
 }
 
-func (g *checkGoogle) Check(_ context.Context, key []byte, bucket, prefix string) cloudstorage.CheckResult {
+func (g *checkGoogle) Check(_ context.Context, key []byte, bucket, _ string) cloudstorage.CheckResult {
 	g.keys = append(g.keys, string(key))
 	days := 7
 	return cloudstorage.CheckResult{Read: true, Write: true, Delete: bucket != "example-readonly", SoftDeleteDays: &days}
@@ -448,9 +448,9 @@ func TestStorageCapability(t *testing.T) {
 
 	off := newCredentialsAPI(t)
 	assert.Nil(t, off.al.storage)
-	code, body := off.do("root", http.MethodGet, "/storage", nil)
+	code, _ := off.do("root", http.MethodGet, "/storage", nil)
 	assert.Equal(t, http.StatusNotFound, code)
-	code, body = off.do("root", http.MethodGet, "/status", nil)
+	code, body := off.do("root", http.MethodGet, "/status", nil)
 	require.Equal(t, http.StatusOK, code)
 	assert.NotContains(t, body, `"storage"`)
 }

@@ -43,10 +43,11 @@ type storageAPI struct {
 
 // initCloudStorage sets al.storage with [cloud_storage] enabled and a store, in a process that serves the API (not a
 // device process): it makes the service that sends devices their settings. ctx is the server's.
-func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories, o *CloudStorageAPIOptions) error {
+// It can't fail with what the listener has; should it, cloud storage is off and says why in the log.
+func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories, o *CloudStorageAPIOptions) {
 	cfg := al.config.CloudStorage
 	if !cfg.Enabled || repos.CloudStorage == nil || al.config.Storage.Role == chconfig.StorageRoleDevice {
-		return nil
+		return
 	}
 	if o == nil {
 		o = &CloudStorageAPIOptions{}
@@ -75,10 +76,10 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	}
 	svc, err := cloudstorage.NewService(ctx, so)
 	if err != nil {
-		return err
+		al.Errorf("cloud storage is off: %v", err)
+		return
 	}
 	al.storage = &storageAPI{store: repos.CloudStorage, service: svc}
-	return nil
 }
 
 // cloudStorageService is the API's cloud storage service; nil without cloud storage.

@@ -465,9 +465,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initAccessRequests(repos)
 	a.initAgentAccess(repos)
 	a.initDoors(ctx, repos, o.Doors)
-	if err := a.initCloudStorage(ctx, repos, o.CloudStorage); err != nil {
-		return nil, err
-	}
+	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
