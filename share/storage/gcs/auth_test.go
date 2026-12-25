@@ -327,3 +327,22 @@ func TestAccessBoundaryEscapes(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestDownscopeNeedsCloudPlatformScope(t *testing.T) {
+	f := gcstest.New(t)
+	f.UseForAuth(t)
+	ctx := context.Background()
+	for scope, ok := range map[string]bool{gcs.ScopeReadWrite: false, gcs.ScopeCloudPlatform: true} {
+		ts, err := gcs.ServiceAccountKey(f.ServiceAccountKeyJSON(), scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := ts.Token(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := gcs.Downscope(ctx, nil, src, f.Bucket, "a/", true); (err == nil) != ok {
+			t.Errorf("scope %s: %v", scope, err)
+		}
+	}
+}

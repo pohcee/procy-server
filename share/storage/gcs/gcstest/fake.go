@@ -74,6 +74,7 @@ type object struct {
 }
 
 type session struct {
+	mu          sync.Mutex // held by the request using the session
 	name        string
 	size        int64 // -1: not known yet
 	data        []byte
@@ -111,8 +112,9 @@ type Fake struct {
 	pageSize  int
 	rewriteN  int64
 	rewrites  map[string]int64
-	required  map[string]bool // tokens accepted; empty = any or none
-	issued    map[string]bool // tokens the fake made
+	required  map[string]bool   // tokens accepted; empty = any or none
+	issued    map[string]bool   // tokens the fake made
+	scopes    map[string]string // scope of tokens made from a service-account key
 	scoped    map[string]boundary
 	stsReqs   []url.Values
 	saKey     *rsa.PrivateKey
@@ -127,7 +129,7 @@ func New(t testing.TB) *Fake {
 		now:   func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) },
 		fails: map[string][]int{}, cut: -1, cutRead: -1, lose: map[string]int{}, calls: map[string]int{}, queries: map[string]url.Values{},
 		sessions: map[string]*session{}, pageSize: 1000, rewrites: map[string]int64{}, required: map[string]bool{},
-		issued: map[string]bool{}, scoped: map[string]boundary{}, metaToken: "fake-metadata-token"}
+		issued: map[string]bool{}, scopes: map[string]string{}, scoped: map[string]boundary{}, metaToken: "fake-metadata-token"}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	f.URL = f.srv.URL
 	t.Cleanup(f.srv.Close)
@@ -1049,6 +1051,9 @@ func (f *Fake) serveChunk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "No such upload session")
 		return
 	}
+	// one request at a time per session (a client's retry may overlap a request it gave up)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.done != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxBody))
 		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
@@ -1320,12 +1325,14 @@ func (f *Fake) serveToken(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.PostForm.Get("grant_type") {
 	case "urn:ietf:params:oauth:grant-type:jwt-bearer":
-		if err := f.checkJWT(r.PostForm.Get("assertion")); err != nil {
+		scope, err := f.checkJWT(r.PostForm.Get("assertion"))
+		if err != nil {
 			tokenErr(w, http.StatusBadRequest, "invalid_grant", err.Error())
 			return
 		}
 		f.mu.Lock()
 		t := f.issue("fake-sa-token")
+		f.scopes[t] = scope
 		f.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"access_token": t, "expires_in": 3599, "token_type": "Bearer"})
 	case "refresh_token":
@@ -1347,17 +1354,17 @@ func (f *Fake) serveToken(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *Fake) checkJWT(jwt string) error {
+func (f *Fake) checkJWT(jwt string) (string, error) {
 	parts := strings.Split(jwt, ".")
 	if len(parts) != 3 {
-		return fmt.Errorf("not a JWT")
+		return "", fmt.Errorf("not a JWT")
 	}
 	enc := base64.RawURLEncoding
 	hb, err1 := enc.DecodeString(parts[0])
 	cb, err2 := enc.DecodeString(parts[1])
 	sig, err3 := enc.DecodeString(parts[2])
 	if err1 != nil || err2 != nil || err3 != nil {
-		return fmt.Errorf("invalid JWT encoding")
+		return "", fmt.Errorf("invalid JWT encoding")
 	}
 	var h struct{ Alg, Typ, Kid string }
 	var c struct {
@@ -1365,32 +1372,32 @@ func (f *Fake) checkJWT(jwt string) error {
 		Iat, Exp        int64
 	}
 	if json.Unmarshal(hb, &h) != nil || json.Unmarshal(cb, &c) != nil {
-		return fmt.Errorf("invalid JWT JSON")
+		return "", fmt.Errorf("invalid JWT JSON")
 	}
 	f.mu.Lock()
 	key := f.saKey
 	f.mu.Unlock()
 	if key == nil {
-		return fmt.Errorf("no key made")
+		return "", fmt.Errorf("no key made")
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if h.Alg != "RS256" || rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, sum[:], sig) != nil {
-		return fmt.Errorf("invalid JWT signature")
+		return "", fmt.Errorf("invalid JWT signature")
 	}
 	now := time.Now().Unix()
 	switch {
 	case c.Aud != f.URL+"/oauth2/token":
-		return fmt.Errorf("invalid JWT audience %q", c.Aud)
+		return "", fmt.Errorf("invalid JWT audience %q", c.Aud)
 	case c.Iss != "copier@example-project.iam.gserviceaccount.com":
-		return fmt.Errorf("invalid issuer")
+		return "", fmt.Errorf("invalid issuer")
 	case c.Scope == "":
-		return fmt.Errorf("invalid scope")
+		return "", fmt.Errorf("invalid scope")
 	case c.Exp < now || c.Iat > now+60 || c.Exp-c.Iat > 3600:
-		return fmt.Errorf("invalid JWT: token must be a short-lived token (60 minutes) and in a reasonable timeframe")
+		return "", fmt.Errorf("invalid JWT: token must be a short-lived token (60 minutes) and in a reasonable timeframe")
 	case h.Kid != "fake-key-1":
-		return fmt.Errorf("invalid key id")
+		return "", fmt.Errorf("invalid key id")
 	}
-	return nil
+	return c.Scope, nil
 }
 
 var (
@@ -1413,7 +1420,12 @@ func (f *Fake) serveSTS(w http.ResponseWriter, r *http.Request) {
 	subject := form.Get("subject_token")
 	subjectOK := subject != "" && (len(f.required) == 0 || f.required[subject] || f.issued[subject])
 	_, scopedSubject := f.scoped[subject]
+	scope, fromKey := f.scopes[subject]
 	f.mu.Unlock()
+	if fromKey && !strings.Contains(" "+scope+" ", " https://www.googleapis.com/auth/cloud-platform ") {
+		tokenErr(w, http.StatusBadRequest, "invalid_request", "the subject token lacks the cloud-platform scope")
+		return
+	}
 	switch {
 	case form.Get("grant_type") != "urn:ietf:params:oauth:grant-type:token-exchange",
 		form.Get("subject_token_type") != "urn:ietf:params:oauth:token-type:access_token",

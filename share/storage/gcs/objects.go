@@ -439,15 +439,31 @@ func (c *Client) Put(ctx context.Context, name string, r io.Reader, size int64, 
 		header: http.Header{"Content-Type": {"multipart/related; boundary=" + boundary},
 			"X-Goog-Hash": {"crc32c=" + EncodeCRC32C(sum)}}}
 
-	matches := func(ob Object) bool { return ob.Size == size && ob.HasCRC32C && ob.CRC32C == sum }
+	wantMeta, _ := o.resource(name, nil)["metadata"].(map[string]string)
+	matches := func(ob Object) bool {
+		if ob.Size != size || !ob.HasCRC32C || ob.CRC32C != sum {
+			return false
+		}
+		for k, v := range wantMeta {
+			if ob.Metadata[k] != v {
+				return false
+			}
+		}
+		return true
+	}
 	var out Object
 	try := func(ctx context.Context, attempt int) error {
 		resp, err := c.send(ctx, "put", name, rq)
 		if attempt > 0 && errors.Is(err, ErrPrecondition) {
 			// an earlier attempt may have written it
-			if ob, serr := c.statOnce(ctx, name); serr == nil && matches(ob) {
+			ob, serr := c.Stat(ctx, name)
+			switch {
+			case serr == nil && matches(ob):
 				out = ob
 				return nil
+			case serr != nil && !errors.Is(serr, ErrNotFound):
+				return final(fmt.Errorf("gcs: put %q: can't tell whether an earlier attempt was written: %w",
+					name, serr))
 			}
 			return final(err)
 		}
@@ -478,17 +494,6 @@ func (c *Client) Put(ctx context.Context, name string, r io.Reader, size int64, 
 		}
 	}
 	return out, err
-}
-
-// statOnce is Stat without retries.
-func (c *Client) statOnce(ctx context.Context, name string) (Object, error) {
-	resp, err := c.send(ctx, "stat", name, request{method: http.MethodGet,
-		url: c.objectURL(name) + "?fields=" + objectFields})
-	if err != nil {
-		return Object{}, err
-	}
-	defer resp.Body.Close()
-	return decodeObject(resp.Body)
 }
 
 func randomHex(n int) string {
@@ -536,8 +541,8 @@ func (c *Client) Delete(ctx context.Context, name string, ifGenerationMatch *int
 
 // Copy copies src (generation srcGen, 0 = the live one) to dst in the bucket, server-side (objects.rewrite, called
 // until done). The copy keeps the metadata, so the mtime too. ifDstGeneration as PutOptions.IfGenerationMatch. Without
-// it the first call is sent again only when it surely didn't arrive (as Put); later calls continue a rewrite token and
-// are retried.
+// it the first call is sent again only when it surely didn't arrive, and after a doubtful failure Copy returns success
+// when dst has src's content (as Put); later calls continue a rewrite token and are retried.
 func (c *Client) Copy(ctx context.Context, src string, srcGen int64, dst string, ifDstGeneration *int64) (Object,
 	error,
 ) {
@@ -575,9 +580,14 @@ func (c *Client) Copy(ctx context.Context, src string, srcGen int64, dst string,
 			resp, err := c.send(ctx, "copy", dst, rq)
 			if attempt > 0 && errors.Is(err, ErrPrecondition) {
 				// an earlier attempt whose answer was lost may have made the copy
-				if ob, ok := c.copied(ctx, src, srcGen, dst); ok {
+				ob, ok, cerr := c.copied(ctx, src, srcGen, dst)
+				switch {
+				case ok:
 					landed = &ob
 					return nil
+				case cerr != nil:
+					return final(fmt.Errorf("gcs: copy %q: can't tell whether an earlier attempt copied: %w",
+						dst, cerr))
 				}
 				return final(err)
 			}
@@ -587,6 +597,12 @@ func (c *Client) Copy(ctx context.Context, src string, srcGen int64, dst string,
 			defer resp.Body.Close()
 			return decodeJSON(resp.Body, maxObjectJSON, &res)
 		})
+		if err != nil && p == ifUnsent && retryable(err) && ctx.Err() == nil {
+			// doubtful: did it land?
+			if ob, ok, _ := c.copied(ctx, src, srcGen, dst); ok {
+				return ob, nil
+			}
+		}
 		if err != nil {
 			return Object{}, err
 		}
@@ -608,26 +624,33 @@ func (c *Client) Copy(ctx context.Context, src string, srcGen int64, dst string,
 	return Object{}, fmt.Errorf("gcs: copy %q: too many rewrite calls", dst)
 }
 
-// copied says whether dst has the content of src (same size and CRC32C).
-func (c *Client) copied(ctx context.Context, src string, srcGen int64, dst string) (Object, bool) {
-	d, err := c.statOnce(ctx, dst)
+// copied says whether dst has the content and mtime of src (generation srcGen); err when that can't be told.
+func (c *Client) copied(ctx context.Context, src string, srcGen int64, dst string) (Object, bool, error) {
+	d, err := c.Stat(ctx, dst)
+	if errors.Is(err, ErrNotFound) {
+		return Object{}, false, nil
+	}
 	if err != nil {
-		return Object{}, false
+		return Object{}, false, err
 	}
 	u := c.objectURL(src) + "?fields=" + objectFields
 	if srcGen > 0 {
 		u += "&generation=" + strconv.FormatInt(srcGen, 10)
 	}
-	resp, err := c.send(ctx, "stat", src, request{method: http.MethodGet, url: u})
+	var j objectJSON
+	if err := c.call(ctx, idempotent, "stat", src, request{method: http.MethodGet, url: u}, maxObjectJSON,
+		&j); err != nil {
+		return Object{}, false, err
+	}
+	s, err := j.object()
 	if err != nil {
-		return Object{}, false
+		return Object{}, false, err
 	}
-	defer resp.Body.Close()
-	s, err := decodeObject(resp.Body)
-	if err != nil || s.Size != d.Size || !s.HasCRC32C || !d.HasCRC32C || s.CRC32C != d.CRC32C {
-		return Object{}, false
+	if s.Size != d.Size || !s.HasCRC32C || !d.HasCRC32C || s.CRC32C != d.CRC32C ||
+		s.Metadata[MTimeKey] != d.Metadata[MTimeKey] {
+		return Object{}, false, nil
 	}
-	return d, true
+	return d, true, nil
 }
 
 // SetMTime sets metadata goog-reserved-file-mtime of the live generation (with ifMetagenerationMatch when metagen > 0)
@@ -648,10 +671,14 @@ func (c *Client) SetMTime(ctx context.Context, name string, metagen int64, mtime
 	err := c.retry(ctx, idempotent, func(ctx context.Context, attempt int) error {
 		resp, err := c.send(ctx, "patch", name, rq)
 		if attempt > 0 && errors.Is(err, ErrPrecondition) {
-			if ob, serr := c.statOnce(ctx, name); serr == nil && ob.Metadata[MTimeKey] == sec &&
-				ob.Metageneration == metagen+1 {
+			ob, serr := c.Stat(ctx, name)
+			switch {
+			case serr == nil && ob.Metadata[MTimeKey] == sec && ob.Metageneration == metagen+1:
 				out = ob
 				return nil
+			case serr != nil && !errors.Is(serr, ErrNotFound):
+				return final(fmt.Errorf("gcs: patch %q: can't tell whether an earlier attempt was applied: %w",
+					name, serr))
 			}
 			return final(err)
 		}
