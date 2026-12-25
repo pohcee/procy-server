@@ -123,6 +123,12 @@ func (c *CloudStorageConfig) validateProcy() error {
 			return fmt.Errorf("[cloud_storage] procy_usage_logs_bucket must be another bucket than procy_bucket")
 		}
 	}
+	c.ProcyTokenAccount = strings.TrimSpace(c.ProcyTokenAccount)
+	if a := c.ProcyTokenAccount; a != "" && (strings.Count(a, "@") != 1 || strings.HasPrefix(a, "@") ||
+		!strings.HasSuffix(a, ".gserviceaccount.com") || strings.ContainsAny(a, "/ ")) {
+		return fmt.Errorf("[cloud_storage] procy_token_account %q: a service account's email, such as "+
+			"'procy-tokens@example-project.iam.gserviceaccount.com'", a)
+	}
 	if c.ProcyPrefix == "" {
 		c.ProcyPrefix = DefaultProcyPrefix
 	}

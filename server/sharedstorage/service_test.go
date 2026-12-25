@@ -29,8 +29,10 @@ type fakeGoogle struct {
 	restored  []string
 	keyTokens int
 	// shorts are the short-lived tokens made: "<account> by <source> for <lifetime>"
-	shorts         []string
-	noTokenCreator bool
+	shorts       []string
+	shortErr     error
+	lastShortExp time.Time
+	now          func() time.Time
 }
 
 type down struct {
@@ -49,11 +51,16 @@ func (g *fakeGoogle) KeyToken(_ context.Context, key []byte) (string, string, ti
 func (g *fakeGoogle) ShortToken(_ context.Context, source, account string, lifetime time.Duration) (string, time.Time, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.noTokenCreator {
-		return "", time.Time{}, sharedstorage.ErrTokenCreator
+	if g.shortErr != nil {
+		return "", time.Time{}, g.shortErr
 	}
 	g.shorts = append(g.shorts, fmt.Sprintf("%s by %s for %s", account, source, lifetime))
-	return "short-" + account, time.Now().Add(lifetime), nil
+	now := time.Now()
+	if g.now != nil {
+		now = g.now()
+	}
+	g.lastShortExp = now.Add(lifetime - time.Minute) // a minute less: the answer's expiry wins
+	return "short-" + account, g.lastShortExp, nil
 }
 
 func (g *fakeGoogle) Downscope(_ context.Context, source, bucket string, grants []sharedstorage.Grant) (string, time.Time, error) {
@@ -211,6 +218,7 @@ func newFixture(t *testing.T) *fixture {
 		Changed:      func(context.Context) { f.changed++ }})
 	require.NoError(t, err)
 	f.svc = svc
+	f.google.now = func() time.Time { return f.now }
 	return f
 }
 
@@ -350,7 +358,14 @@ func TestTokenLifetime15m(t *testing.T) {
 	s := f.open(t, alice, false)
 	tok, err := f.svc.Token(f.ctx, alice, s.ID, false)
 	require.NoError(t, err)
-	assert.Equal(t, f.now.Add(15*time.Minute), tok.ExpiresAt, "Google's hour is cut to 15 minutes")
+	assert.Equal(t, f.google.lastShortExp, tok.ExpiresAt, "when the short-lived token it was made of expires")
+	assert.Equal(t, []string{"sa-of-KEY by source-of-KEY for 15m0s"}, f.google.shorts)
+
+	// without a short-lived token (Procy storage without procy_token_account): Google's hour is cut to 15 minutes
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy, Confirm: true})
+	tok, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, f.now.Add(15*time.Minute), tok.ExpiresAt)
 }
 
 func TestTokenFullDropsWrite(t *testing.T) {
@@ -640,12 +655,31 @@ func TestPersonTokenShortLived(t *testing.T) {
 	f := newFixture(t)
 	f.inOwnBucket(t)
 	s := f.open(t, alice, false)
-	f.google.noTokenCreator = true
+	f.google.shortErr = sharedstorage.ErrTokenCreator
 	_, err := f.svc.Token(f.ctx, alice, s.ID, false)
 	var u sharedstorage.UnusableError
 	require.ErrorAs(t, err, &u)
 	assert.Contains(t, u.Why, "roles/iam.serviceAccountTokenCreator")
 	assert.Contains(t, u.Why, "sa-of-KEY")
+	assert.False(t, u.Operators)
+	require.ErrorAs(t, f.svc.TokenProblem(f.ctx), &u, "administrators see it in the settings")
+
+	f.google.shortErr = sharedstorage.ErrIAMAPIOff
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	require.ErrorAs(t, err, &u)
+	assert.Contains(t, u.Why, "iamcredentials.googleapis.com")
+
+	f.google.shortErr = errors.New("Google answered 503")
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	require.Error(t, err)
+	assert.False(t, sharedstorage.Unusable(err), "a passing failure")
+
+	f.google.shortErr = nil
+	tok, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.NoError(t, f.svc.TokenProblem(f.ctx), "a token made: the problem is gone")
+	assert.Equal(t, f.google.lastShortExp, tok.ExpiresAt, "never later than the short-lived token")
+	f.google.shortErr = sharedstorage.ErrTokenCreator
 
 	r, err := f.svc.Resolve(f.ctx)
 	require.NoError(t, err)
@@ -671,9 +705,16 @@ func TestPersonTokenShortLivedProcy(t *testing.T) {
 	assert.Equal(t, []string{"tokens@example.iam.gserviceaccount.com by procy-source for 15m0s"}, f.google.shorts)
 	assert.Equal(t, "short-tokens@example.iam.gserviceaccount.com", f.google.last().source)
 
-	f.google.noTokenCreator = true
+	f.google.shortErr = sharedstorage.ErrTokenCreator
 	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
 	var u sharedstorage.UnusableError
 	require.ErrorAs(t, err, &u)
 	assert.NotContains(t, u.Why, "tokens@", "the operators' account isn't shown to the organization")
+	assert.True(t, u.Operators)
+
+	f.google.shortErr = errors.New("Google answered 503: tokens@example.iam.gserviceaccount.com")
+	_, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	var passing *sharedstorage.PassingError
+	require.ErrorAs(t, err, &passing)
+	assert.NotContains(t, err.Error(), "tokens@")
 }

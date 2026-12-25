@@ -82,33 +82,30 @@ func (g GCS) ShortToken(ctx context.Context, source, account string, lifetime ti
 		return "", time.Time{}, err
 	}
 	u := strings.TrimSuffix(base, "/") + "/v1/projects/-/serviceAccounts/" + url.PathEscape(account) + ":generateAccessToken"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+source)
-	req.Header.Set("Content-Type", "application/json")
-	if g.UserAgent != "" {
-		req.Header.Set("User-Agent", g.UserAgent)
-	}
 	hc := g.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
-	res, err := hc.Do(req)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("short-lived token: %w", err)
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		var status int
+		status, data, err = g.post(ctx, hc, u, source, body)
+		if err == nil {
+			err = shortTokenStatus(status, data)
+		}
+		retry := err != nil && !errors.Is(err, ErrTokenCreator) && !errors.Is(err, ErrIAMAPIOff) &&
+			!errors.Is(err, ErrNoAccount) && (status == 0 || status == http.StatusTooManyRequests || status >= 500)
+		if !retry || attempt >= 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", time.Time{}, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 500 * time.Millisecond):
+		}
 	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("short-lived token: %w", err)
-	}
-	switch {
-	case res.StatusCode == http.StatusForbidden:
-		return "", time.Time{}, ErrTokenCreator
-	case res.StatusCode != http.StatusOK:
-		return "", time.Time{}, fmt.Errorf("short-lived token: Google answered %s: %s", res.Status, truncate(string(data), 300))
+		return "", time.Time{}, err
 	}
 	var out struct {
 		AccessToken string    `json:"accessToken"`
@@ -125,4 +122,54 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "..."
+}
+
+func (g GCS) post(ctx context.Context, hc *http.Client, u, source string, body []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+source)
+	req.Header.Set("Content-Type", "application/json")
+	if g.UserAgent != "" {
+		req.Header.Set("User-Agent", g.UserAgent)
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("short-lived token: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return 0, nil, fmt.Errorf("short-lived token: %w", err)
+	}
+	return res.StatusCode, data, nil
+}
+
+// shortTokenStatus is the error of a generateAccessToken answer (nil for 200).
+func shortTokenStatus(status int, data []byte) error {
+	if status == http.StatusOK {
+		return nil
+	}
+	var e struct {
+		Error struct {
+			Status  string `json:"status"`
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(data, &e)
+	for _, d := range e.Error.Details {
+		if d.Reason == "SERVICE_DISABLED" {
+			return ErrIAMAPIOff
+		}
+	}
+	switch status {
+	case http.StatusForbidden:
+		return ErrTokenCreator
+	case http.StatusNotFound, http.StatusBadRequest:
+		return ErrNoAccount
+	}
+	return fmt.Errorf("short-lived token: Google answered %d: %s", status, truncate(string(data), 300))
 }

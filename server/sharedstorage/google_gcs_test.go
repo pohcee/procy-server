@@ -85,3 +85,37 @@ func TestGCSShortToken(t *testing.T) {
 	_, _, err = g.ShortToken(context.Background(), "src", "storage@example.iam.gserviceaccount.com", 15*time.Minute)
 	assert.ErrorIs(t, err, sharedstorage.ErrTokenCreator)
 }
+
+// ShortToken tells a turned-off API and an unknown account apart from a missing role, and tries again after a
+// passing failure.
+func TestGCSShortTokenErrors(t *testing.T) {
+	var answers []func(w http.ResponseWriter)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		a := answers[min(calls, len(answers)-1)]
+		calls++
+		a(w)
+	}))
+	defer srv.Close()
+	g := sharedstorage.GCS{IAMEndpoint: srv.URL}
+	short := func() error {
+		calls = 0
+		_, _, err := g.ShortToken(context.Background(), "src", "storage@example.iam.gserviceaccount.com", 15*time.Minute)
+		return err
+	}
+	answer := func(code int, body string) func(w http.ResponseWriter) {
+		return func(w http.ResponseWriter) { w.WriteHeader(code); _, _ = w.Write([]byte(body)) }
+	}
+
+	answers = []func(http.ResponseWriter){answer(http.StatusForbidden,
+		`{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}`)}
+	assert.ErrorIs(t, short(), sharedstorage.ErrIAMAPIOff)
+	answers = []func(http.ResponseWriter){answer(http.StatusNotFound, `{"error":{"code":404,"status":"NOT_FOUND"}}`)}
+	assert.ErrorIs(t, short(), sharedstorage.ErrNoAccount)
+	assert.Equal(t, 1, calls, "settled: not tried again")
+
+	answers = []func(http.ResponseWriter){answer(http.StatusServiceUnavailable, `{}`),
+		answer(http.StatusOK, `{"accessToken":"t","expireTime":"2030-01-01T00:15:00Z"}`)}
+	require.NoError(t, short())
+	assert.Equal(t, 2, calls)
+}

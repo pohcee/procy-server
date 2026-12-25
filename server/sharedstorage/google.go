@@ -19,7 +19,7 @@ type Google interface {
 	KeyToken(ctx context.Context, key []byte) (token, account string, expires time.Time, err error)
 	// ShortToken returns a token of the service account account (scope cloud-platform) that lives lifetime
 	// (iamcredentials generateAccessToken, called with source). source's account needs the role Service Account Token
-	// Creator on account (on itself when the same): without, ErrTokenCreator.
+	// Creator on account (on itself when the same): without, ErrTokenCreator; ErrIAMAPIOff and ErrNoAccount too.
 	ShortToken(ctx context.Context, source, account string, lifetime time.Duration) (token string, expires time.Time, err error)
 	// Downscope exchanges source for a token limited to grants (absolute folders of bucket, at most MaxGrants): one
 	// Credential Access Boundary rule each, objectUser when Write, else objectViewer.
@@ -54,6 +54,13 @@ type GCS struct {
 // Account Token Creator on it).
 var ErrTokenCreator = errors.New("the service account may not make short-lived tokens: give it the role " +
 	"Service Account Token Creator (roles/iam.serviceAccountTokenCreator) on itself")
+
+// ErrIAMAPIOff: the IAM Service Account Credentials API is off in the project of the account.
+var ErrIAMAPIOff = errors.New("the IAM Service Account Credentials API (iamcredentials.googleapis.com) is off in the " +
+	"project of the service account")
+
+// ErrNoAccount: Google doesn't know the service account (deleted, or a wrong address).
+var ErrNoAccount = errors.New("Google doesn't know the service account")
 
 var _ Google = GCS{}
 

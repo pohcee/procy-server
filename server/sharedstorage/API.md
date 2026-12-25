@@ -10,7 +10,7 @@ routes are.
 Wherever shared storage's place is needed (sessions, tokens, deleted files), a place that can't be used as set up
 answers 409 `shared_storage_unusable` (its location is gone or has no key, its key's account may not make
 short-lived tokens, this server no longer offers Procy storage); off, 409 `shared_storage_off`; Procy storage turned
-off by Procy's operators, 403 `feature_off`.
+off by Procy's operators, 403 `feature_off`; Procy storage failing for a moment, 503 `shared_storage_unavailable`.
 
 ## Who may
 
@@ -98,8 +98,10 @@ People's tokens are made of a 15-minute token of the account that reaches the bu
 `generateAccessToken`), so a token copied off a computer stops working when `expires_at` says:
 
 - A storage location's key: its service account needs the role Service Account Token Creator
-  (`roles/iam.serviceAccountTokenCreator`) on itself, besides its access to the bucket. Without it, `POST
-  /shared-storage/token` answers 409 `shared_storage_unusable` saying so.
+  (`roles/iam.serviceAccountTokenCreator`) on itself, besides its access to the bucket, and the IAM Service Account
+  Credentials API (`iamcredentials.googleapis.com`) must be on in its project. Without, `POST /shared-storage/token`
+  answers 409 `shared_storage_unusable` saying which, and administrators see it as `problem` in `GET /shared-storage`
+  (for 30 minutes, or until a token is made).
 - Procy storage: the account `[cloud_storage] procy_token_account`. Without it set, people's tokens are made of the
   server's own token and work up to an hour after they are made, though procy still comes back every 15 minutes.
 

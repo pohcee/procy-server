@@ -58,12 +58,16 @@ func (al *APIListener) sharedPerson(ctx context.Context) (sharedstorage.Person, 
 // ErrCodeSharedUnusable: shared storage is on, but its place can't be used as set up (409).
 const ErrCodeSharedUnusable = "shared_storage_unusable"
 
+// ErrCodeSharedUnavailable: a passing failure of Google's (503).
+const ErrCodeSharedUnavailable = "shared_storage_unavailable"
+
 // writeSharedError answers the errors of shared storage that carry more than a message.
 func (al *APIListener) writeSharedError(ctx context.Context, w http.ResponseWriter, err error) {
 	var tooMany *sharedstorage.TooManyRulesError
 	var confirm *sharedstorage.ConfirmError
 	var off sharedstorage.FeatureOffError
 	var unusable sharedstorage.UnusableError
+	var passing *sharedstorage.PassingError
 	switch {
 	case errors.As(err, &tooMany):
 		al.writeJSONResponse(w, http.StatusUnprocessableEntity, struct {
@@ -83,9 +87,17 @@ func (al *APIListener) writeSharedError(ctx context.Context, w http.ResponseWrit
 		al.writeJSONResponse(w, http.StatusForbidden, api.ErrorPayload{Errors: []api.ErrorPayloadItem{{
 			Code: ErrCodeFeatureOff, Title: off.Error(), Detail: off.Feature, Meta: map[string]any{"feature": off.Feature}}}})
 	case errors.As(err, &unusable):
-		// a settled problem of its place an administrator fixes (its location is gone, has no key, ...)
+		// a settled problem of its place an administrator fixes (its location is gone, has no key, ...), or Procy's
+		// operators do
+		hint := "an administrator can fix the place of shared storage in its settings"
+		if unusable.Operators {
+			hint = "Procy's operators need to fix it"
+		}
 		al.writeJSONResponse(w, http.StatusConflict, api.NewErrAPIPayloadFromMessage(ErrCodeSharedUnusable,
-			unusable.Error(), "an administrator can fix the place of shared storage in its settings"))
+			unusable.Error(), hint))
+	case errors.As(err, &passing):
+		al.writeJSONResponse(w, http.StatusServiceUnavailable, api.NewErrAPIPayloadFromMessage(ErrCodeSharedUnavailable,
+			passing.Error(), "try again shortly"))
 	default:
 		al.writeStorageError(ctx, w, err)
 	}
@@ -132,6 +144,9 @@ func (al *APIListener) sharedView(ctx context.Context, p sharedstorage.Person) (
 			if p.Admin || sharedstorage.Unusable(err) {
 				v.Problem = err.Error()
 			}
+		} else if err := svc.TokenProblem(ctx); err != nil && p.Admin {
+			// the place resolves, but people's tokens can't be made (e.g. a key's account may not make short ones)
+			v.Problem = err.Error()
 		}
 	}
 	if p.Admin && st.Place == sharedstorage.PlaceProcy {

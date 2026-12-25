@@ -88,6 +88,65 @@ type Service struct {
 
 	mu      sync.Mutex
 	sources map[sourceKey]source // tokens of the locations' keys
+	// tokenProblems are why people's tokens of an organization couldn't be made lately (settled problems)
+	tokenProblems map[tenant.ID]tokenProblem
+}
+
+type tokenProblem struct {
+	err          error
+	at, loggedAt time.Time
+}
+
+// tokenProblemKept is how long a problem of people's tokens is shown to administrators without a new failure, and
+// how often the same problem is logged.
+const tokenProblemKept = 30 * time.Minute
+
+// tokenOutcome remembers (and logs, now and then) why a person's token couldn't be made, or forgets it on success.
+func (s *Service) tokenOutcome(ctx context.Context, err error) {
+	tid, terr := tenant.FromContext(ctx)
+	if terr != nil {
+		return
+	}
+	var u UnusableError
+	var passing *PassingError
+	isUnusable := errors.As(err, &u)
+	now := s.o.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil:
+		delete(s.tokenProblems, tid)
+	case isUnusable:
+		p := s.tokenProblems[tid]
+		p.err, p.at = u, now
+		if now.Sub(p.loggedAt) >= tokenProblemKept {
+			p.loggedAt = now
+			if u.Operators {
+				s.o.Log.Errorf("shared storage of %s: people's tokens: %v (%v)", tid, u, u.cause)
+			} else {
+				s.o.Log.Infof("shared storage of %s: people's tokens: %v", tid, u)
+			}
+		}
+		s.tokenProblems[tid] = p
+	case errors.As(err, &passing):
+		s.o.Log.Errorf("shared storage of %s: people's tokens: %v (%v)", tid, passing, passing.cause)
+	}
+}
+
+// TokenProblem is why people's tokens of the organization couldn't be made lately (nil: none known): shown to
+// administrators, since the place itself resolves.
+func (s *Service) TokenProblem(ctx context.Context) error {
+	tid, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.tokenProblems[tid]
+	if !ok || s.o.Now().Sub(p.at) > tokenProblemKept {
+		return nil
+	}
+	return p.err
 }
 
 type sourceKey struct {
@@ -131,7 +190,7 @@ func NewService(o Options) (*Service, error) {
 	if o.Changed == nil {
 		o.Changed = func(context.Context) {}
 	}
-	return &Service{o: o, sources: map[sourceKey]source{}}, nil
+	return &Service{o: o, sources: map[sourceKey]source{}, tokenProblems: map[tenant.ID]tokenProblem{}}, nil
 }
 
 // SetProcy offers Procy storage p, which the operator turns on per organization with enabled (nil: always on).
@@ -207,7 +266,12 @@ var (
 
 // UnusableError: shared storage is on, but its place can't be used as set up (a settled problem an administrator
 // fixes, not a passing failure).
-type UnusableError struct{ Why string }
+type UnusableError struct {
+	Why string
+	// Operators: Procy's operators fix it, not the organization's administrators.
+	Operators bool
+	cause     error // logged only
+}
 
 func (e UnusableError) Error() string { return e.Why }
 
@@ -368,22 +432,57 @@ func (s *Service) mintPerson(ctx context.Context, r *Resolved, grants []Grant) (
 			return "", time.Time{}, err
 		}
 	}
+	var shortExp time.Time
 	if account != "" {
-		short, _, err := s.o.Google.ShortToken(ctx, src, account, PersonTokenLifetime)
-		switch {
-		case errors.Is(err, ErrTokenCreator) && r.Procy:
-			return "", time.Time{}, unusable("Procy storage can't make people's tokens now; Procy's operators are told")
-		case errors.Is(err, ErrTokenCreator):
-			return "", time.Time{}, unusable("the storage location's service account " + account +
-				" needs the role Service Account Token Creator (roles/iam.serviceAccountTokenCreator) on itself, so " +
-				"that people's tokens last 15 minutes")
-		case err != nil:
-			return "", time.Time{}, fmt.Errorf("a short-lived token of %s: %w", account, err)
+		var short string
+		short, shortExp, err = s.o.Google.ShortToken(ctx, src, account, PersonTokenLifetime)
+		if err != nil {
+			return "", time.Time{}, shortTokenError(r, account, err)
 		}
 		src = short
 	}
-	return s.downscope(ctx, r, src, grants)
+	tok, exp, err := s.downscope(ctx, r, src, grants)
+	if err == nil && !shortExp.IsZero() && (exp.IsZero() || shortExp.Before(exp)) {
+		exp = shortExp // the token dies with the short-lived one it was made of
+	}
+	return tok, exp, err
 }
+
+// shortTokenError is what people are told when no short-lived token of account could be made: in Procy storage
+// never the operators' account nor Google's words (logged instead).
+func shortTokenError(r *Resolved, account string, err error) error {
+	settled := errors.Is(err, ErrTokenCreator) || errors.Is(err, ErrIAMAPIOff) || errors.Is(err, ErrNoAccount)
+	if r.Procy {
+		if settled {
+			return UnusableError{Why: "Procy storage can't make people's tokens now; Procy's operators need to fix it",
+				Operators: true, cause: fmt.Errorf("%s: %w", account, err)}
+		}
+		return &PassingError{msg: "Procy storage can't make people's tokens at the moment; try again shortly",
+			cause: fmt.Errorf("%s: %w", account, err)}
+	}
+	switch {
+	case errors.Is(err, ErrTokenCreator):
+		return UnusableError{Why: "the storage location's service account " + account + " needs the role Service " +
+			"Account Token Creator (roles/iam.serviceAccountTokenCreator) on itself, so that people's tokens last 15 " +
+			"minutes", cause: err}
+	case errors.Is(err, ErrIAMAPIOff):
+		return UnusableError{Why: "the IAM Service Account Credentials API (iamcredentials.googleapis.com) is off in " +
+			"the project of the storage location's service account " + account + ": turn it on there, so that " +
+			"people's tokens last 15 minutes", cause: err}
+	case errors.Is(err, ErrNoAccount):
+		return UnusableError{Why: "Google doesn't know the storage location's service account " + account +
+			" (deleted?): give the location a key of an existing service account", cause: err}
+	}
+	return fmt.Errorf("a short-lived token of %s: %w", account, err)
+}
+
+// PassingError is a passing failure whose message is shown and whose cause is logged only (503).
+type PassingError struct {
+	msg   string
+	cause error
+}
+
+func (e *PassingError) Error() string { return e.msg }
 
 func (s *Service) downscope(ctx context.Context, r *Resolved, src string, grants []Grant) (string, time.Time, error) {
 	abs := make([]Grant, 0, len(grants))
@@ -512,10 +611,8 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 		grants = ReadOnly(grants)
 	}
 	tok, exp, err := s.mintPerson(ctx, r, grants)
+	s.tokenOutcome(ctx, err)
 	if err != nil {
-		if errors.Is(err, ErrTokenCreator) || Unusable(err) {
-			s.o.Log.Errorf("shared storage: a token for %s: %v", p.Username, err)
-		}
 		return nil, err
 	}
 	now := s.o.Now()

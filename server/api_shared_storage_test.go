@@ -3,6 +3,7 @@ package chserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -23,6 +24,7 @@ import (
 type sharedGoogle struct {
 	deleted  []sharedstorage.Deleted
 	restored []string
+	shortErr error
 }
 
 func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, string, time.Time, error) {
@@ -30,6 +32,9 @@ func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, string, time.T
 }
 
 func (g *sharedGoogle) ShortToken(_ context.Context, _, _ string, lifetime time.Duration) (string, time.Time, error) {
+	if g.shortErr != nil {
+		return "", time.Time{}, g.shortErr
+	}
 	return "short", time.Now().Add(lifetime), nil
 }
 
@@ -374,4 +379,35 @@ func TestSharedStorageCapability(t *testing.T) {
 	assert.True(t, c.Storage)
 	a.al.shared = nil
 	assert.False(t, a.al.statusCapabilities().SharedStorage)
+}
+
+// A key whose account may not make short-lived tokens: people get 409 saying why, and administrators see it in the
+// settings; a passing failure of Google's is 503.
+func TestSharedStorageTokenProblem(t *testing.T) {
+	a := newSharedAPI(t)
+	l := a.ownLocation()
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage",
+		map[string]any{"enabled": true, "place": "location", "location_id": l.ID, "folder": "shared"})
+	a.ok(http.StatusOK, "root", http.MethodPut, "/shared-storage/rules",
+		[]map[string]any{{"group": "tunnels", "folder": "reports", "access": "write"}})
+	var s sharedstorage.Session
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusCreated, "tunnels", http.MethodPost, "/shared-storage/sessions",
+		map[string]any{"computer": "laptop", "mount": "S:"}), &s))
+
+	a.sg.shortErr = sharedstorage.ErrTokenCreator
+	got := a.code(http.StatusConflict, "tunnels", http.MethodPost, "/shared-storage/token", map[string]any{"session_id": s.ID})
+	assert.Contains(t, got, ErrCodeSharedUnusable)
+	assert.Contains(t, got, "roles/iam.serviceAccountTokenCreator")
+	var v sharedStorageView
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/shared-storage", nil), &v))
+	assert.Contains(t, v.Problem, "roles/iam.serviceAccountTokenCreator")
+
+	a.sg.shortErr = errors.New("Google answered 503")
+	a.code(http.StatusInternalServerError, "tunnels", http.MethodPost, "/shared-storage/token", map[string]any{"session_id": s.ID})
+
+	a.sg.shortErr = nil
+	a.ok(http.StatusOK, "tunnels", http.MethodPost, "/shared-storage/token", map[string]any{"session_id": s.ID})
+	v = sharedStorageView{}
+	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/shared-storage", nil), &v))
+	assert.Empty(t, v.Problem, "a token made: gone")
 }

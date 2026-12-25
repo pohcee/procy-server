@@ -70,13 +70,14 @@ func TestProcyStorageConfig(t *testing.T) {
 	assert.Equal(t, int64(1.5e12), c.ProcyDefaultLimitBytes)
 
 	for name, toml := range map[string]string{
-		"bad bucket":   "procy_bucket = 'Example'",
-		"bad logs":     "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'x'",
-		"same buckets": "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'example-procy'",
-		"bad prefix":   "procy_bucket = 'example-procy'\nprocy_prefix = 'a/../b'",
-		"empty prefix": "procy_bucket = 'example-procy'\nprocy_prefix = '/'",
-		"bad limit":    "procy_bucket = 'example-procy'\nprocy_default_limit = 'lots'",
-		"zero limit":   "procy_bucket = 'example-procy'\nprocy_default_limit = '0GB'",
+		"bad bucket":        "procy_bucket = 'Example'",
+		"bad logs":          "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'x'",
+		"same buckets":      "procy_bucket = 'example-procy'\nprocy_usage_logs_bucket = 'example-procy'",
+		"bad prefix":        "procy_bucket = 'example-procy'\nprocy_prefix = 'a/../b'",
+		"empty prefix":      "procy_bucket = 'example-procy'\nprocy_prefix = '/'",
+		"bad token account": "procy_bucket = 'example-procy'\nprocy_token_account = 'tokens'",
+		"bad limit":         "procy_bucket = 'example-procy'\nprocy_default_limit = 'lots'",
+		"zero limit":        "procy_bucket = 'example-procy'\nprocy_default_limit = '0GB'",
 	} {
 		bad := loadCloudStorage(t, "[cloud_storage]\n"+toml+"\n")
 		assert.Error(t, bad.validate(), name)
