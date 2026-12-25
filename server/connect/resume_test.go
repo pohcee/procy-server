@@ -288,7 +288,7 @@ func TestResumeRefusedDrops(t *testing.T) {
 }
 
 func TestResumeAttempts(t *testing.T) {
-	att := NewAttempts(3)
+	att := NewAttempts(3, 0)
 	now := time.Now()
 	att.now = func() time.Time { return now }
 	for i := 0; i < 3; i++ {
@@ -312,7 +312,7 @@ func TestResumeAttempts(t *testing.T) {
 
 	// through Serve: counted once the checks passed; limit then
 	b := &fakeBackend{session: func(dispatch.SessionRequest) (*dispatch.Session, error) { return nil, dispatch.ErrResumeUnknown }}
-	o := Options{Resume: true, Attempts: NewAttempts(2)}
+	o := Options{Resume: true, Attempts: NewAttempts(2, 0)}
 	for i := 0; i < 2; i++ {
 		assert.Equal(t, "resume_unknown", readJSON(t, serve(t, b, resumeRequest(streamID), o))["code"])
 	}

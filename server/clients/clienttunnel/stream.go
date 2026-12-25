@@ -35,9 +35,33 @@ var (
 	ErrDeviceConnectionLost = fmt.Errorf("%w: its connection to the server ended", ErrDeviceGone)
 )
 
-// eofGrace is how long an EOF waits for the device's connection to end, which tells a cut from the device's end:
-// x/crypto/ssh ends the channels just before the connection.
+// eofGrace is how long an EOF on a connection the server didn't register (Register; tests' stand-ins) waits for the
+// connection to end, which tells a cut from the device's end: x/crypto/ssh ends the channels just before the
+// connection. A registered connection's read clock tells at once.
 const eofGrace = 100 * time.Millisecond
+
+// connLost returns what tells whether conn ended under a stream that read io.EOF.
+func connLost(conn ssh.Conn) func() bool {
+	if v, ok := deviceConns.Load(conn); ok {
+		if c := v.(deviceConn).clock; c != nil {
+			return c.broken
+		}
+	}
+	gone := connGone(conn)
+	if gone == nil {
+		return func() bool { return false }
+	}
+	return func() bool {
+		t := time.NewTimer(eofGrace)
+		defer t.Stop()
+		select {
+		case <-gone:
+			return true
+		case <-t.C:
+			return false
+		}
+	}
+}
 
 // connEnds are the device connections streams watch: closed when the connection ended.
 var connEnds sync.Map // ssh.Conn → chan struct{}
@@ -128,8 +152,8 @@ type stream struct {
 	wroteEOF  atomic.Bool           // closeWrite was called: an end without an answer is an end, not an unreachable target
 	outcome   func() (string, bool) // nil: none
 	reason    func(deviceEOF bool) string
-	deviceEOF atomic.Bool     // the device ended its direction of the channel
-	gone      <-chan struct{} // closed when the device's connection ended
+	deviceEOF atomic.Bool // the device ended its direction of the channel
+	lost      func() bool // after io.EOF: the device's connection ended (connLost)
 	rec       *tunnelactivity.Conn
 	bytes     *metering.TunnelBytes
 	cancel    context.CancelFunc // of the limits' waits
@@ -254,7 +278,7 @@ func openStream(ctx context.Context, conn ssh.Conn, req StreamRequest, o StreamO
 		written:   make(chan writeResult, 1),
 		closed:    make(chan struct{}),
 		ended:     make(chan struct{}),
-		gone:      connGone(conn),
+		lost:      connLost(conn),
 		onEnd:     o.onEnd,
 	}
 	s.stopWatch = context.AfterFunc(ctx, func() { s.closeWith(ctx.Err()) })
@@ -350,20 +374,8 @@ func (s *stream) pumpReads() {
 	}
 }
 
-// lostConnection tells whether the device's connection ended, waiting eofGrace for it.
-func (s *stream) lostConnection() bool {
-	if s.gone == nil {
-		return false
-	}
-	t := time.NewTimer(eofGrace)
-	defer t.Stop()
-	select {
-	case <-s.gone:
-		return true
-	case <-t.C:
-		return false
-	}
-}
+// lostConnection tells whether the device's connection ended (after io.EOF).
+func (s *stream) lostConnection() bool { return s.lost != nil && s.lost() }
 
 func (s *stream) pumpWrites() {
 	for {

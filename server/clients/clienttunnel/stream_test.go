@@ -66,8 +66,11 @@ func newDevice(t *testing.T, handle func(ssh.NewChannel)) *device {
 	require.NoError(t, err)
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
 	cfg.AddHostKey(signer)
-	srv, schans, sreqs, err := ssh.NewServerConn(nc, cfg)
+	timed, clock := TimeReads(nc) // as the client listener does
+	srv, schans, sreqs, err := ssh.NewServerConn(timed, cfg)
 	require.NoError(t, err)
+	forget := Register(srv, clock, nil)
+	t.Cleanup(forget)
 	go ssh.DiscardRequests(sreqs)
 	go func() {
 		for range schans { //nolint:revive // none expected

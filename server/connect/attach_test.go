@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/share/tenant"
@@ -45,7 +46,7 @@ func TestAttachmentDeviceBreakBeforeResult(t *testing.T) {
 // Another person of the organization who knows a stream's id (and has no access to the device) doesn't use up its
 // owner's attempts.
 func TestAttemptsOfAnotherPerson(t *testing.T) {
-	o := Options{Resume: true, Attempts: NewAttempts(2)}
+	o := Options{Resume: true, Attempts: NewAttempts(2, 0)}
 	mallory := &fakeBackend{recheckErr: &Refusal{Code: CodeNoAccess}}
 	req := resumeRequest(streamID)
 	req.Username, req.Session.Username = "mallory", "mallory"
@@ -60,7 +61,7 @@ func TestAttemptsOfAnotherPerson(t *testing.T) {
 
 // A full table lets attempts through: nobody can fill it for the others.
 func TestAttemptsTableFull(t *testing.T) {
-	att := NewAttempts(30)
+	att := NewAttempts(30, 0)
 	for i := 0; len(att.counts) < attemptsMax; i++ {
 		att.allow(tenantN(i/attemptsPerUser), "u", streamN(i))
 	}
@@ -69,3 +70,19 @@ func TestAttemptsTableFull(t *testing.T) {
 
 func tenantN(i int) tenant.ID { return tenant.ID(time.Duration(i).String()) }
 func streamN(i int) string    { return "s" + time.Duration(i).String() }
+
+// Every connection a person may have open can come back after a restart: the streams a person may try a minute
+// cover [connect] max_per_user, also when it is set higher than the default.
+func TestAttemptsCoverMaxPerUser(t *testing.T) {
+	for _, maxPerUser := range []int{100, 500} {
+		att := NewAttempts(30, maxPerUser)
+		for i := range maxPerUser {
+			require.True(t, att.allow("org-a", "jason", streamN(i)), "stream %d of %d", i, maxPerUser)
+		}
+		n := maxPerUser
+		for att.allow("org-a", "jason", streamN(n)) {
+			n++
+		}
+		assert.Equal(t, 2*maxPerUser, n, "twice the open connections, for those that ended in the same minute")
+	}
+}
