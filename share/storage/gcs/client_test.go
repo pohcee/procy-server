@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -727,5 +728,75 @@ func TestCopyLostAnswer(t *testing.T) {
 	f.Fail(gcstest.OpCopy, 1, 503)
 	if _, err := c.Copy(context.Background(), "src", 0, "dst2", ptr(int64(0))); !errors.Is(err, gcs.ErrPrecondition) {
 		t.Fatal(err)
+	}
+}
+
+func TestLostAnswerCheckSurvivesAFailedStat(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	f.LoseAnswer(gcstest.OpPut, 1)
+	f.Fail(gcstest.OpStat, 1, 503)
+	if _, err := c.Put(context.Background(), "f", strings.NewReader("x"), 1, gcs.PutOptions{IfGenerationMatch: ptr(int64(0))}); err != nil {
+		t.Fatal(err)
+	}
+	// when the check can't be made, the answer is not a false 412
+	f.LoseAnswer(gcstest.OpPut, 1)
+	f.Fail(gcstest.OpStat, 100, 503)
+	_, err := c.Put(context.Background(), "g", strings.NewReader("x"), 1, gcs.PutOptions{IfGenerationMatch: ptr(int64(0))})
+	if err == nil || errors.Is(err, gcs.ErrPrecondition) {
+		t.Fatal(err)
+	}
+}
+
+func TestDoubtfulPutComparesTheMTime(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	f.PutObject("f", []byte("same"), time.Unix(1000, 0))
+	f.Fail(gcstest.OpPut, 1, 503)
+	if _, err := c.Put(context.Background(), "f", strings.NewReader("same"), 4, gcs.PutOptions{MTime: time.Unix(2000, 0)}); err == nil {
+		t.Fatal("a put that did not land, of the same bytes with another mtime, is success")
+	}
+}
+
+func TestCopyDoubtfulWithoutPrecondition(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	f.PutObject("src", []byte("data"), time.Unix(5, 0))
+	f.LoseAnswer(gcstest.OpCopy, 1)
+	if _, err := c.Copy(context.Background(), "src", 0, "dst", nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.Calls(gcstest.OpCopy) != 1 {
+		t.Fatal("sent again")
+	}
+}
+
+func TestEmulatorHostGetsNoToken(t *testing.T) {
+	var auth []string
+	var mu sync.Mutex
+	srv := newScripted(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth = append(auth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		http.Error(w, "{}", http.StatusNotFound)
+	})
+	t.Setenv("STORAGE_EMULATOR_HOST", strings.TrimPrefix(srv, "http://"))
+	c, _ := gcs.New(gcs.Options{Bucket: "abc", Tokens: gcs.StaticToken("secret")})
+	_, _ = c.Stat(context.Background(), "x")
+	if len(auth) != 1 || auth[0] != "" {
+		t.Fatalf("%q", auth)
+	}
+}
+
+func TestBadCertificateIsNotRetried(t *testing.T) {
+	n := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { n++ }))
+	defer srv.Close()
+	c, _ := gcs.New(gcs.Options{Bucket: "abc", Endpoint: srv.URL, Backoff: time.Millisecond})
+	if _, err := c.Stat(context.Background(), "x"); err == nil {
+		t.Fatal("no error")
+	}
+	if n != 0 {
+		t.Fatal("reached")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -27,6 +28,10 @@ type Upload struct {
 	offset int64
 	crc    *uint32
 	done   *Object
+	// the CRC32C of the bytes Google committed, while known from offset 0
+	hashOK bool
+	hashed int64
+	sum    uint32
 }
 
 // StartUpload opens a resumable upload of size bytes to name. o.CRC32C, when given, is checked by Google at the end;
@@ -70,7 +75,7 @@ func (c *Client) StartUpload(ctx context.Context, name string, size int64, o Put
 	if err != nil {
 		return nil, err
 	}
-	return &Upload{c: c, name: name, uri: uri, size: size, crc: o.CRC32C}, nil
+	return &Upload{c: c, name: name, uri: uri, size: size, crc: o.CRC32C, hashOK: true}, nil
 }
 
 // checkSessionURI refuses a session URI on another host than the endpoint: chunks are sent there.
@@ -189,9 +194,21 @@ func (u *Upload) Send(ctx context.Context, r io.ReaderAt, progress func(n int64)
 		if err != nil {
 			return Object{}, err
 		}
+		// the bytes newly committed are buf[:u.offset-before]: the last chunk read, at before
+		switch {
+		case u.offset < before || u.hashed != before:
+			u.hashOK = false
+		case u.hashOK && u.offset > before:
+			u.sum = crc32.Update(u.sum, castagnoli, buf[:u.offset-before])
+			u.hashed = u.offset
+		}
 		if progress != nil && u.offset > before {
 			progress(u.offset - before)
 		}
+	}
+	if u.hashOK && u.hashed == u.size && u.done.HasCRC32C && u.done.CRC32C != u.sum {
+		return Object{}, fmt.Errorf("gcs: upload %q: the bucket stored CRC32C %s, the bytes read had %s (did the"+
+			" content change during the upload?)", u.name, EncodeCRC32C(u.done.CRC32C), EncodeCRC32C(u.sum))
 	}
 	return *u.done, nil
 }
