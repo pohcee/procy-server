@@ -145,6 +145,15 @@ func TestRecordedTerminal(t *testing.T) {
 	assert.Equal(t, 80, page.Events[0].Cols)
 	a.ok(http.StatusOK, "viewer", http.MethodGet, "/recordings/"+r.ID+"/events?from=1", nil) // the same viewing
 
+	// downloading: administrators only, and in the audit log
+	code, _ = a.do("viewer", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "cast"})
+	assert.Equal(t, http.StatusForbidden, code, "replaying isn't downloading")
+	code, _ = a.do("root", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "mp3"})
+	assert.Equal(t, http.StatusBadRequest, code)
+	code, _ = a.do("root", http.MethodPost, "/recordings/no-such-recording/download", map[string]any{"format": "cast"})
+	assert.Equal(t, http.StatusNotFound, code)
+	a.ok(http.StatusNoContent, "root", http.MethodPost, "/recordings/"+r.ID+"/download", map[string]any{"format": "cast"})
+
 	code, _ = a.do("viewer", http.MethodDelete, "/recordings/"+r.ID, nil)
 	assert.Equal(t, http.StatusForbidden, code, "replaying isn't deleting")
 	a.ok(http.StatusNoContent, "root", http.MethodDelete, "/recordings/"+r.ID, nil)
@@ -155,6 +164,7 @@ func TestRecordedTerminal(t *testing.T) {
 		"organization.recordings update root",
 		"client.remote_session.recording start tunnels",
 		"client.remote_session.recording view viewer",
+		"client.remote_session.recording download root",
 		"client.remote_session.recording delete root",
 	}, actions(a.recordingAudit()))
 	for _, e := range a.recordingAudit() {

@@ -2,9 +2,11 @@ package chserver
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -105,6 +107,10 @@ func TestNewServerWithoutClientListener(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // let every listener that would start do so
 	assert.Equal(t, before+1, listeningSockets(t), "only the API listener listens")
 
-	_, err = http.Get("http://" + config.Server.ListenAddress + "/")
-	assert.Error(t, err, "nothing listens on the client address")
+	// Not dialed: on a busy machine another process may have taken the port since freeAddr.
+	_, clientPort, err := net.SplitHostPort(config.Server.ListenAddress)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(clientPort)
+	require.NoError(t, err)
+	assert.NotContains(t, ownListeningPorts(t), port, "nothing of this server listens on the client address")
 }
