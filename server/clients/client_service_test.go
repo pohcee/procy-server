@@ -959,21 +959,25 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 	connMock.ReturnOk = true
 	connMock.ReturnResponsePayload = []byte("{ \"IsAllowed\": true }")
 
+	// free ports, not fixed ones: other tests and programs use those
+	free := freeTestPorts(t, 6)
+	local, remote := free[0].(int), free[1].(int)
+
 	cases := []struct {
 		name            string
 		requestedTunnel string
 	}{
 		{
 			name:            "basic tunnel with remote only",
-			requestedTunnel: "127.0.0.1:4001",
+			requestedTunnel: fmt.Sprintf("127.0.0.1:%d", remote),
 		},
 		{
 			name:            "basic tunnel with local and remote",
-			requestedTunnel: "4000:127.0.0.1:4001",
+			requestedTunnel: fmt.Sprintf("%d:127.0.0.1:%d", local, remote),
 		},
 		{
 			name:            "full tunnel",
-			requestedTunnel: "127.0.0.1:4000:127.0.0.1:4001",
+			requestedTunnel: fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", local, remote),
 		},
 	}
 	for _, tc := range cases {
@@ -990,8 +994,8 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 			}
 
 			pd := ports.NewPortDistributorForTests(
-				mapset.NewSetFromSlice([]interface{}{4000, 4001, 4002, 4003, 4004, 4005}),
-				mapset.NewSetFromSlice([]interface{}{4000, 4002, 4003, 4004, 4005}),
+				mapset.NewSetFromSlice(free),
+				mapset.NewSetFromSlice(append([]interface{}{local}, free[2:]...)),
 				mapset.NewSetFromSlice([]interface{}{5002, 5003, 5004, 5005}),
 			)
 
@@ -1030,6 +1034,19 @@ func TestShouldStartTunnelsWithSubdomains(t *testing.T) {
 			assert.Equal(t, mockCaddyAPI.NewRouteRequest.RouteID, mockCaddyAPI.DeletedRouteID)
 		})
 	}
+}
+
+// freeTestPorts returns n different local ports (int) that nothing listened on just now.
+func freeTestPorts(t *testing.T, n int) []interface{} {
+	t.Helper()
+	res := make([]interface{}, 0, n)
+	for i := 0; i < n; i++ {
+		l, err := net.Listen("tcp", ":0") //nolint:gosec // a test
+		require.NoError(t, err)
+		defer l.Close()
+		res = append(res, l.Addr().(*net.TCPAddr).Port)
+	}
+	return res
 }
 
 // getTunnelsToReestablish is unmatchedOld as the old tunnels to establish again, those whose port the server chose
