@@ -272,6 +272,32 @@ A device with `accept_from_server = false` takes no drives. `procy mount` then p
 made by the Procy server (its [connections] accept_from_server setting).", and on Linux and macOS
 "Use procy sshfs DEVICE instead.", and stops with exit code 2.
 
+### procy storage
+
+{{< hint type=note >}}
+This is a beta, since procy-cli 1.15.0. It needs a server with cloud storage (0.43.0 or later).
+{{< /hint >}}
+
+See and run the [cloud storage](/docs/remote-access/cloud-storage/) of your organization: copies of devices' folders to
+Google Cloud Storage buckets, and cloud drives. They are set up on the website; these commands show them and start,
+pause and resume copies.
+
+```shell
+procy storage locations          # the storage locations (buckets), and how devices reach them
+procy storage list               # every copy and cloud drive, with its state
+procy storage list file-server   # those of one device
+procy storage run COPY           # start a copy now, not at its next check
+procy storage pause COPY
+procy storage resume COPY
+procy storage continue COPY      # let a held copy go on that would delete many files
+```
+
+`COPY` is the id that `procy storage list` shows. `--json` prints what the server answered. Running, pausing,
+resuming and continuing copies is for administrators. With a server that has no cloud storage, the commands say so.
+
+`procy storage drive` and `procy storage capabilities` are for the Procy client on a device, which uses them to run
+cloud drives. They aren't for people.
+
 ### procy-tunnel
 
 Open (or reuse) a tunnel and print how to reach it, for use in your own scripts. To reach a port without opening one on

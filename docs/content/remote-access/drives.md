@@ -20,6 +20,9 @@ server.
 | a folder of a Linux device | the device's SSH server |
 | a shared drive (Windows, Samba, a NAS) | through a device on the same network, also a Linux one |
 
+To copy a device's folder to a Google Cloud Storage bucket, or to make a bucket a drive on the device itself, see
+[cloud storage](/docs/remote-access/cloud-storage/).
+
 ## Map a drive
 
 1. Open the device, and its **Drives** tab. **Map drive** at the top of the page leads there too.
@@ -96,8 +99,9 @@ or Outlook data files on a mapped drive.
 ## Who has mapped what
 
 **Mapped now** on the Drives tab lists the drives of a device: who has mapped them, on which computer, and what isn't saved
-yet. You can disconnect your own drives there, and administrators everybody's. The connection map on the Tunnels page shows
-them as well.
+yet. You can disconnect your own drives there, and administrators everybody's. The Tunnels page shows them as well: on
+the map, on each device, and in the list when you choose **Drives**, with the [cloud drives and copies](/docs/remote-access/cloud-storage/#the-tunnels-page)
+of the devices.
 
 The audit log has who opened and closed a drive, and the name and size of each file that was changed
 through it. It also says when a file was damaged because saving it broke off. It never has what is in a file, nor which files were read.

@@ -41,6 +41,19 @@ to somebody else's, not even to administrators.
 A user gets every permission of every group they're in. Permissions only add up: a second group can't take away
 what a first one grants.
 
+## Cloud storage
+
+[Cloud storage](/docs/remote-access/cloud-storage/) has no permission of its own:
+
+| What | Who |
+| --- | --- |
+| See a device's copies and cloud drives, and their state | everybody who can reach the device |
+| Add, change, run, pause, continue and delete copies and cloud drives | administrators |
+| See storage locations | administrators |
+| Add, change, check and delete storage locations | administrators with the `vault` permission, because the key is kept in the vault |
+
+Every change is in the audit log.
+
 ## Device access
 
 Function permissions say what a user can do, not on which devices. A user also needs access to the device. There are
