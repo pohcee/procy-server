@@ -33,6 +33,7 @@ import (
 	"github.com/pohcee/procy-server/server/repotest"
 	"github.com/pohcee/procy-server/server/sshkeys"
 	"github.com/pohcee/procy-server/server/storage/postgres/pgtest"
+	"github.com/pohcee/procy-server/server/vault"
 	"github.com/pohcee/procy-server/share/tenant"
 )
 
@@ -75,6 +76,9 @@ func fullDataDir(t *testing.T) (*dataDir, string) {
 	writeHistory(t, d)
 	writeVault(t, d)
 	writeRemoteAccess(t, d, "admin")
+	locationKey, err := vault.EncryptValue([]byte(`{"client_email":"copier@example-project.iam.gserviceaccount.com"}`), vault.PassphraseKey(vaultPass))
+	require.NoError(t, err)
+	writeStorage(t, d, locationKey)
 	d.with("clients.db", clientsmigration.FS, func(db *sqlx.DB) {
 		addSSHKey(t, db, &users.User{Username: "admin"}, "laptop", "")
 		require.NoError(t, sshkeys.NewSQLiteStore(db, testLog).SetLastLogin(ctxDefault, "admin", sshkeys.Target{ClientID: "c1", Host: "127.0.0.1", Port: 22}, "root"))
@@ -108,8 +112,8 @@ func TestImportIdempotent(t *testing.T) {
 		case entAuditLog, entNotifications:
 			// no natural key: copied only into an empty table
 			assert.Equal(t, EntityCount{Name: e.Name, Read: e.Read, Skipped: e.Read}, e)
-		case entJobs:
-			assert.Equal(t, first.Entities[i].Skipped, e.Skipped, "the orphan job")
+		case entJobs, entStorageCopies:
+			assert.Equal(t, first.Entities[i].Skipped, e.Skipped, "the orphan job or copy")
 			assert.Equal(t, e.Read-e.Skipped, e.Present)
 		default:
 			assert.Equal(t, EntityCount{Name: e.Name, Read: e.Read, Present: e.Read}, e)
