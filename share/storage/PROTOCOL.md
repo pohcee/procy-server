@@ -184,15 +184,16 @@ the listing with an error.
 **Listing.** `List(prefix, delim, obj, dir)` asks `maxResults=1000` and
 `fields=items(name,size,crc32c,generation,metageneration,updated,metadata),prefixes,nextPageToken`, and calls `obj`
 and `dir` (prefixes, only with a delimiter) together in name order. `PrefixSize(prefix)` sums the live objects'
-sizes with `fields=items(name,size),nextPageToken`.
+sizes with `fields=items(name,size),nextPageToken` (soft-deleted objects are not counted).
 
 **Soft-deleted objects.** With a bucket soft-delete policy, deleted and overwritten generations are kept until their
 hard-delete time. `ListSoftDeleted(prefix, obj)` lists them (`softDeleted=true`; objects carry `SoftDeleteTime` and
 `HardDeleteTime`). `Restore(name, generation)` first reads the soft-deleted generation (`softDeleted=true&generation=G`),
-then `POST .../o/NAME/restore?generation=G`: the object becomes live again with a new generation (a live object of the
-name is replaced, and soft-deleted in turn). It is retried like an idempotent request — a generation is restored at
-most once — and a 404 on a retry, or a doubtful failure, is success when the live object is newer than `G` and has its
-size, CRC32C and mtime. Restoring needs `storage.objects.restore`.
+and the live object, then `POST .../o/NAME/restore?generation=G&ifGenerationMatch=LIVE` (`LIVE` 0 when there is
+none): the object becomes live again with a new generation (a live object of the name is replaced, and soft-deleted in
+turn). The precondition makes retries safe: a 404 or 412 on a retry, or a doubtful failure, is success when the live
+object is newer than both and has the soft-deleted generation's size, CRC32C and mtime. A second `Restore` call after
+one that succeeded may answer `ErrNotFound`. Restoring needs `storage.objects.restore`.
 
 **Credentials.**
 

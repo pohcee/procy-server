@@ -214,7 +214,8 @@ func TestRestore(t *testing.T) {
 	if o.Name != "docs/a.txt" || o.Size != 3 || o.Generation <= old.Generation || !o.MTime.Equal(old.MTime) {
 		t.Fatalf("%+v", o)
 	}
-	if q := f.LastQuery(gcstest.OpRestore); q.Get("generation") != fmt.Sprint(old.Generation) {
+	if q := f.LastQuery(gcstest.OpRestore); q.Get("generation") != fmt.Sprint(old.Generation) ||
+		q.Get("ifGenerationMatch") != "0" {
 		t.Fatal(q)
 	}
 	if data := readAll(t, c, "docs/a.txt", 0, 0, -1); string(data) != "one" {
@@ -234,9 +235,12 @@ func TestRestore(t *testing.T) {
 
 	// restoring over a live object: the live one is soft-deleted in turn
 	v1 := f.PutObject("docs/b.txt", []byte("v1"), time.Time{})
-	f.PutObject("docs/b.txt", []byte("v2"), time.Time{})
+	v2 := f.PutObject("docs/b.txt", []byte("v2"), time.Time{})
 	if _, err := c.Restore(ctx, "docs/b.txt", v1.Generation); err != nil {
 		t.Fatal(err)
+	}
+	if q := f.LastQuery(gcstest.OpRestore); q.Get("ifGenerationMatch") != fmt.Sprint(v2.Generation) {
+		t.Fatal(q)
 	}
 	if data := readAll(t, c, "docs/b.txt", 0, 0, -1); string(data) != "v1" {
 		t.Fatal(string(data))
@@ -260,6 +264,18 @@ func TestRestore(t *testing.T) {
 	}
 	if n := len(f.Names()); n != 3 {
 		t.Fatal(f.Names())
+	}
+
+	// a 503 is retried
+	v = f.PutObject("docs/d.txt", []byte("dee"), time.Time{})
+	f.DeleteObject("docs/d.txt")
+	f.Fail(gcstest.OpRestore, 1, 503)
+	o, err = c.Restore(ctx, "docs/d.txt", v.Generation)
+	if err != nil || o.Size != 3 {
+		t.Fatal(o, err)
+	}
+	if f.Calls(gcstest.OpRestore) < 2 {
+		t.Fatal("a 503 was not retried")
 	}
 }
 

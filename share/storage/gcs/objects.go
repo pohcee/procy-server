@@ -95,7 +95,7 @@ func (c *Client) ListSoftDeleted(ctx context.Context, prefix string, obj func(Ob
 const sizeFields = "items(name,size),nextPageToken"
 
 // PrefixSize returns the bytes and the number of the live objects under prefix ("" = the whole bucket), by listing
-// them with only their names and sizes.
+// them with only their names and sizes. Soft-deleted objects (billed until their hard-delete time) are not counted.
 func (c *Client) PrefixSize(ctx context.Context, prefix string) (bytes, objects int64, err error) {
 	err = c.list(ctx, prefix, "", sizeFields, nil, func(o Object) error {
 		bytes += o.Size
@@ -740,9 +740,11 @@ func (c *Client) SetMTimeIf(ctx context.Context, name string, gen, metagen int64
 
 // Restore brings back generation gen of the soft-deleted object name (see ListSoftDeleted) as its live object, with
 // a new generation; a live object of that name is replaced (and soft-deleted in turn). ErrNotFound when there is no
-// such soft-deleted generation. The token needs storage.objects.restore (roles/storage.objectUser or objectAdmin). An
-// attempt whose answer was lost is found again: when a retry finds the generation gone and the live object has its
-// content, that is returned. The object's soft-deleted metadata is read first (a stat with softDeleted=true).
+// such soft-deleted generation. The token needs storage.objects.restore (roles/storage.objectUser or objectAdmin).
+// The soft-deleted generation and the live object are read first; the restore is sent with ifGenerationMatch of the
+// live generation (0: none), so a retry after a lost answer can never restore twice, and a retry's 404 or 412 is
+// success when the live object is a newer one with the restored content. A second Restore call after one that
+// succeeded may answer ErrNotFound (the generation is no longer soft-deleted).
 func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, error) {
 	if err := ValidName(name); err != nil {
 		return Object{}, err
@@ -762,6 +764,13 @@ func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, e
 	if err != nil {
 		return Object{}, fmt.Errorf("gcs: restore %q: %w: %v", name, errDecode, err)
 	}
+	var live int64
+	switch lo, err := c.Stat(ctx, name); {
+	case err == nil:
+		live = lo.Generation
+	case !errors.Is(err, ErrNotFound):
+		return Object{}, err
+	}
 	restored := func(ctx context.Context) (Object, bool, error) {
 		o, err := c.Stat(ctx, name)
 		if errors.Is(err, ErrNotFound) {
@@ -770,16 +779,17 @@ func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, e
 		if err != nil {
 			return Object{}, false, err
 		}
-		return o, o.Generation > gen && o.Size == soft.Size && o.HasCRC32C == soft.HasCRC32C &&
+		return o, o.Generation > gen && o.Generation > live && o.Size == soft.Size && o.HasCRC32C == soft.HasCRC32C &&
 			o.CRC32C == soft.CRC32C && o.Metadata[MTimeKey] == soft.Metadata[MTimeKey], nil
 	}
 	rq := request{method: http.MethodPost, url: c.objectURL(name) + "/restore?" +
-		url.Values{"generation": {g}, "fields": {objectFields}}.Encode(), header: jsonHeader(), body: []byte("{}")}
+		url.Values{"generation": {g}, "ifGenerationMatch": {strconv.FormatInt(live, 10)},
+			"fields": {objectFields}}.Encode(), header: jsonHeader(), body: []byte("{}")}
 	var out Object
-	// sent again after any retryable failure: a generation is restored at most once (a second attempt gets 404)
+	// sent again after any retryable failure: the precondition makes a second restore fail with 412
 	err = c.retry(ctx, idempotent, func(ctx context.Context, attempt int) error {
 		resp, err := c.send(ctx, "restore", name, rq)
-		if attempt > 0 && errors.Is(err, ErrNotFound) {
+		if attempt > 0 && (errors.Is(err, ErrNotFound) || errors.Is(err, ErrPrecondition)) {
 			if o, ok, serr := restored(ctx); serr == nil && ok {
 				out = o
 				return nil

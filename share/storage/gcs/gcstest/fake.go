@@ -777,8 +777,11 @@ func (f *Fake) serveStat(w http.ResponseWriter, r *http.Request, name string) {
 	if e == nil {
 		j = f.objectJSON(name, o)
 		if q.Get("softDeleted") == "true" {
-			g, _ := parseGen(q, "generation")
-			j = f.softJSON(f.soft[f.findSoft(name, *g)])
+			for _, so := range f.soft {
+				if so.o == o {
+					j = f.softJSON(so)
+				}
+			}
 		}
 	}
 	f.mu.Unlock()
@@ -886,8 +889,13 @@ func (f *Fake) serveList(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("softDeleted") == "true" {
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.serveListSoft(w, q, prefix, min(maxN, f.pageSize))
+		out, e := f.listSoft(q, prefix, min(maxN, f.pageSize))
+		f.mu.Unlock()
+		if e != nil {
+			writeErr(w, e.status, e.msg)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	after, afterPrefix := "", false
@@ -1388,9 +1396,9 @@ func (f *Fake) serveCopy(w http.ResponseWriter, r *http.Request, src, dst string
 		"done": true, "resource": f.objectJSON(dst, n)})
 }
 
-// serveListSoft lists soft-deleted objects (f.mu held): by name, then generation; the page token is the index of the
-// next entry.
-func (f *Fake) serveListSoft(w http.ResponseWriter, q url.Values, prefix string, maxN int) {
+// listSoft is a page of soft-deleted objects (f.mu held): by name, then generation; the page token is the last
+// entry sent (name and generation), so changes between pages neither skip nor repeat entries.
+func (f *Fake) listSoft(q url.Values, prefix string, maxN int) (map[string]any, *apiErr) {
 	f.expireSoft()
 	var all []softObject
 	for _, so := range f.soft {
@@ -1398,20 +1406,17 @@ func (f *Fake) serveListSoft(w http.ResponseWriter, q url.Values, prefix string,
 			all = append(all, so)
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].name != all[j].name {
-			return all[i].name < all[j].name
-		}
-		return all[i].o.gen < all[j].o.gen
-	})
+	less := func(n1 string, g1 int64, n2 string, g2 int64) bool { return n1 < n2 || n1 == n2 && g1 < g2 }
+	sort.Slice(all, func(i, j int) bool { return less(all[i].name, all[i].o.gen, all[j].name, all[j].o.gen) })
 	start := 0
 	if t := q.Get("pageToken"); t != "" {
-		n, err := strconv.Atoi(t)
-		if err != nil || n < 0 || n > len(all) {
-			writeErr(w, http.StatusBadRequest, "Invalid pageToken")
-			return
+		b, err := base64.RawURLEncoding.DecodeString(t)
+		name, gs, ok := strings.Cut(string(b), "\x00")
+		gen, gerr := strconv.ParseInt(gs, 10, 64)
+		if err != nil || !ok || gerr != nil {
+			return nil, &apiErr{http.StatusBadRequest, "Invalid pageToken"}
 		}
-		start = n
+		start = sort.Search(len(all), func(i int) bool { return less(name, gen, all[i].name, all[i].o.gen) })
 	}
 	end := min(start+maxN, len(all))
 	items := []map[string]any{}
@@ -1423,9 +1428,11 @@ func (f *Fake) serveListSoft(w http.ResponseWriter, q url.Values, prefix string,
 		out["items"] = items
 	}
 	if end < len(all) {
-		out["nextPageToken"] = strconv.Itoa(end)
+		last := all[end-1]
+		out["nextPageToken"] = base64.RawURLEncoding.EncodeToString([]byte(last.name + "\x00" +
+			strconv.FormatInt(last.o.gen, 10)))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // serveRestore makes a soft-deleted generation the live object again, with a new generation.
