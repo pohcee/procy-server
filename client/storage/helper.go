@@ -28,9 +28,12 @@ const (
 	CapabilitiesTimeout = 10 * time.Second
 	// RemoveDeadline is how long a removed drive's helper may upload what waits before it unmounts.
 	RemoveDeadline = 600 * time.Second
-	// ShutdownDeadline is what a helper gets when the client stops: its cache keeps what isn't uploaded, and the next
-	// start uploads it.
+	// ShutdownDeadline is how long a helper has when the client stops before it is killed: its cache keeps what isn't
+	// uploaded, and the next start uploads it.
 	ShutdownDeadline = 3 * time.Second
+	// shutdownStop is the deadline_s the helper is told then: less than ShutdownDeadline, so that it unmounts and
+	// exits before it is killed.
+	shutdownStop     = time.Second
 	minHelperBackoff = time.Second
 	maxHelperBackoff = 5 * time.Minute
 	// helperHealthy: a helper that ran this long starts again after minHelperBackoff.
@@ -268,6 +271,8 @@ type driveRunner struct {
 	stopReq  chan time.Duration
 	done     chan struct{}
 	stopOnce sync.Once
+	// keepCache: stopped by suspend, not removed; the cache stays even when everything was uploaded
+	keepCache bool
 }
 
 func newDriveRunner(m *Manager, d storage.Drive, loc storage.Location) *driveRunner {
@@ -295,6 +300,14 @@ func (r *driveRunner) poke() {
 // remove stops the drive: the helper uploads what waits for up to deadline.
 func (r *driveRunner) remove(deadline time.Duration) {
 	r.stopOnce.Do(func() { r.stopReq <- deadline })
+}
+
+// suspend stops the drive like remove, but its cache stays.
+func (r *driveRunner) suspend(deadline time.Duration) {
+	r.mu.Lock()
+	r.keepCache = true
+	r.mu.Unlock()
+	r.remove(deadline)
 }
 
 func (r *driveRunner) setStatus(s storage.DriveStatus) {
@@ -439,7 +452,7 @@ func (r *driveRunner) supervise(ctx context.Context, p *helperProc) bool {
 			r.finish(ctx, p, d)
 			return true
 		case <-ctx.Done():
-			p.end(ctx, ShutdownDeadline, 2*time.Second)
+			p.end(ctx, shutdownStop, 2*time.Second)
 			return true
 		case <-p.exited:
 			return false
@@ -458,6 +471,15 @@ func (r *driveRunner) finish(ctx context.Context, p *helperProc, d time.Duration
 // removed forgets a removed drive's cache when its helper uploaded everything and stopped by itself; otherwise the
 // cache stays, so that nothing written to the drive is lost.
 func (r *driveRunner) removed(clean bool) {
+	r.mu.Lock()
+	keep := r.keepCache
+	r.mu.Unlock()
+	if keep {
+		if !clean {
+			r.log.Errorf("The cloud drive stopped before it uploaded everything; its cache %s stays", r.cacheDir())
+		}
+		return
+	}
 	if clean {
 		if err := os.RemoveAll(r.cacheDir()); err != nil {
 			r.log.Errorf("Can't remove the cache %s: %v", r.cacheDir(), err)

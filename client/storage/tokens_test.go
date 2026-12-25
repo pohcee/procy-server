@@ -58,7 +58,7 @@ func TestTokenSourceRefreshAndRequests(t *testing.T) {
 	assert.Len(t, tm.conn.reasons(), 2, "at most once a minute")
 
 	// an older token doesn't replace a newer one; a put without secrets changes nothing
-	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "old", Expires: tm.clock.Now()}}})
+	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "old", Expires: tm.clock.Now()}}}, true)
 	tm.Put(put)
 	tok, _ = ts.Token(context.Background())
 	assert.Equal(t, "tok-1", tok)
@@ -71,7 +71,7 @@ func TestTokenSourceRefreshAndRequests(t *testing.T) {
 	assert.ErrorIs(t, err, errNoToken)
 
 	// Google refuses a token: it is dropped and a new one asked for
-	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "tok-2", Expires: tm.clock.Now().Add(time.Hour)}}})
+	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "tok-2", Expires: tm.clock.Now().Add(time.Hour)}}}, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "Bearer tok-2" {
 			w.WriteHeader(http.StatusUnauthorized)

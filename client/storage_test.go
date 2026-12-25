@@ -91,14 +91,14 @@ func TestStorageOffNotReported(t *testing.T) {
 
 	// put_storage is answered, every item refused as disabled
 	put, _ := json.Marshal(storage.Put{Copies: []storage.Copy{{ID: "c1"}}, Drives: []storage.Drive{{ID: "d1"}}})
-	reply, err := c.putStorage(put)
+	reply, err := c.putStorage(put, 1)
 	require.NoError(t, err)
 	require.Len(t, reply.Items, 2)
 	for _, a := range reply.Items {
 		assert.False(t, a.OK)
 		assert.Equal(t, clientstorage.RefusedDisabled, a.Refused)
 	}
-	_, err = c.putStorage([]byte("{"))
+	_, err = c.putStorage([]byte("{"), 1)
 	assert.Error(t, err)
 }
 
@@ -115,7 +115,7 @@ func TestStorageConfigInvalidAtStart(t *testing.T) {
 	assert.Zero(t, req.StorageVersion)
 	assert.Contains(t, b, `"storage":{"enabled":false,"error":"storage.max_parallel: from 1 to 64"}`)
 	put, _ := json.Marshal(storage.Put{Copies: []storage.Copy{{ID: "c1"}}})
-	reply, err := c.putStorage(put)
+	reply, err := c.putStorage(put, 1)
 	require.NoError(t, err)
 	assert.Contains(t, reply.Items[0].Message, "storage.max_parallel")
 }

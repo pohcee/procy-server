@@ -96,6 +96,13 @@ func newCopyRunner(m *Manager, spec EngineSpec, prev *copyRunner) *copyRunner {
 	return r
 }
 
+// checkFailed shows why the folder couldn't be checked until the next run checks it again.
+func (r *copyRunner) checkFailed(err error) {
+	r.mu.Lock()
+	r.errMsg = err.Error()
+	r.mu.Unlock()
+}
+
 func (r *copyRunner) poke() {
 	select {
 	case r.wake <- struct{}{}:

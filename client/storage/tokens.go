@@ -43,9 +43,10 @@ func newSecrets(now func() time.Time, need func(string)) *secrets {
 	return &secrets{tokens: map[string]storage.Token{}, shares: map[string]string{}, changed: make(chan struct{}), now: now, need: need}
 }
 
-// merge takes what s has: a token replaces one that expires sooner, a password replaces the one before. A put
-// without secrets (from a server process that can't make them) changes nothing.
-func (s *secrets) merge(in storage.Secrets) (changedTokens []string) {
+// merge takes what s has: a token replaces one that expires sooner, a password replaces the one before (only with
+// shares: the secrets of the newest put). A put without secrets (from a server process that can't make them) changes
+// nothing.
+func (s *secrets) merge(in storage.Secrets, shares bool) (changedTokens []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, t := range in.Tokens {
@@ -57,7 +58,9 @@ func (s *secrets) merge(in storage.Secrets) (changedTokens []string) {
 		}
 	}
 	for k, p := range in.Shares {
-		s.shares[k] = p
+		if shares {
+			s.shares[k] = p
+		}
 	}
 	close(s.changed)
 	s.changed = make(chan struct{})

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pohcee/procy-server/share/clientconfig"
 )
@@ -33,10 +35,58 @@ type rules struct {
 	configFile string
 	// noReceive is [file-reception] enabled = false: nothing from a bucket is written on the device.
 	noReceive bool
+	// checks bounds the file system checks of folder (shared by the copies of rules).
+	checks *folderChecks
+}
+
+// folderCheckTimeout is how long a check of a folder may take: a disk or share that doesn't answer must not hold up
+// a put_storage (the item is taken, marked, and checked again before each run or start).
+var folderCheckTimeout = 5 * time.Second
+
+// errSlowCheck: the file system didn't answer within folderCheckTimeout.
+var errSlowCheck = errors.New("can't check the folder (the disk or share doesn't answer)")
+
+// folderChecks runs folder checks with a time limit, one at a time per folder: a check that hangs is waited for
+// again rather than started again, so hung checks don't pile up.
+type folderChecks struct {
+	mu      sync.Mutex
+	running map[string]*folderCheck
+	hook    func(p string) // tests: called at the start of each check
+}
+
+type folderCheck struct {
+	done chan struct{}
+	err  error
+}
+
+func (fc *folderChecks) do(key string, f func() error) error {
+	fc.mu.Lock()
+	c, ok := fc.running[key]
+	if !ok {
+		c = &folderCheck{done: make(chan struct{})}
+		fc.running[key] = c
+		go func() {
+			c.err = f()
+			fc.mu.Lock()
+			delete(fc.running, key)
+			fc.mu.Unlock()
+			close(c.done)
+		}()
+	}
+	fc.mu.Unlock()
+	t := time.NewTimer(folderCheckTimeout)
+	defer t.Stop()
+	select {
+	case <-c.done:
+		return c.err
+	case <-t.C:
+		return errSlowCheck
+	}
 }
 
 func newRules(c clientconfig.StorageConfig, dataDir string, protected []string) rules {
-	r := rules{buckets: c.AllowedBuckets, any: len(c.AllowedPaths) == 0, dataDir: resolve(dataDir), protected: protected}
+	r := rules{buckets: c.AllowedBuckets, any: len(c.AllowedPaths) == 0, dataDir: resolve(dataDir), protected: protected,
+		checks: &folderChecks{running: map[string]*folderCheck{}}}
 	exe, _ := os.Executable()
 	for _, p := range systemProtected(runtime.GOOS, os.Getenv, exe) {
 		r.system = append(r.system, resolve(p))
@@ -105,8 +155,20 @@ func (r rules) bucket(name string) error {
 // must be inside one of them once the part of it that exists is resolved (symlinks, . and ..; on Windows a junction
 // or other mount point in it is refused). Nothing inside the client's data_dir, or containing it, is allowed: it
 // holds the device's keys. write is for a folder that the client writes into: then it must not be a disk's root or
-// be or contain a protected folder.
+// be or contain a protected folder. A check that takes longer than folderCheckTimeout gives errSlowCheck.
 func (r rules) folder(p string, write bool) error {
+	if r.checks == nil {
+		return r.folderNow(p, write)
+	}
+	return r.checks.do(fmt.Sprintf("%t %s", write, p), func() error {
+		if r.checks.hook != nil {
+			r.checks.hook(p)
+		}
+		return r.folderNow(p, write)
+	})
+}
+
+func (r rules) folderNow(p string, write bool) error {
 	if isLetter(p) {
 		p += string(filepath.Separator)
 	} else if !filepath.IsAbs(p) {

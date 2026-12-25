@@ -36,7 +36,8 @@ const (
 // Deletions for one-way copies.
 const (
 	DeletionsKeep   = "keep"   // a file deleted at the source stays at the destination
-	DeletionsMirror = "mirror" // ... is deleted at the destination too
+	DeletionsMirror = "mirror" // ... is deleted at the destination too, if this copy copied it (or found it equal):
+	// a destination file the copy never had is never deleted
 )
 
 // Conflict policies for two-way copies.
@@ -157,7 +158,9 @@ type PutReply struct {
 type ItemAccept struct {
 	ID string `json:"id"`
 	OK bool   `json:"ok"`
-	// Refused: "config" (not allowed by the device's [storage] settings), "disabled" ([storage] enabled = false),
+	// Refused: "config" (not allowed by the device's settings: [storage] allowed_paths and allowed_buckets, a system
+	// or [file-reception] protected folder, [file-reception] enabled = false for anything that writes on the device),
+	// "disabled" (storage is off: [storage] enabled = false, or remote commands off without [storage] enabled = true),
 	// "unsupported" (e.g. a cloud drive without a usable procy program), "invalid".
 	Refused string `json:"refused,omitempty"`
 	Message string `json:"message,omitempty"`

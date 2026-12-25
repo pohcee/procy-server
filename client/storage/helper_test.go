@@ -186,7 +186,7 @@ func TestDriveHelperStoppedWithClient(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close didn't end")
 	}
-	assert.Contains(t, strings.Join(helperLog(t, logPath), "\n"), `{"type":"stop","deadline_s":3}`)
+	assert.Contains(t, strings.Join(helperLog(t, logPath), "\n"), `{"type":"stop","deadline_s":1}`)
 	assert.DirExists(t, filepath.Join(tm.dataDir, "storage", "drives", "drive1"), "the cache stays")
 }
 
@@ -217,4 +217,29 @@ func TestDriveHelperDeafKilledAtStop(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("Close didn't end")
 	}
+}
+
+// A server without storage stops cloud drives like a removal (they upload what waits), but their caches stay.
+func TestDriveSuspendedKeepsCache(t *testing.T) {
+	procy := fakeHelper(t)
+	logPath := filepath.Join(t.TempDir(), "helper.log")
+	t.Setenv("FAKE_CAPS", fakeCaps)
+	t.Setenv("FAKE_LOG", logPath)
+	t.Setenv("FAKE_MODE", "")
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, []string{procy})
+	tm.Connected(tm.conn, storage.Version)
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Drives: []storage.Drive{testDrive(t)}}
+	put.Locations[0].Access = storage.AccessDevice
+	tm.Put(put)
+	eventually(t, func() bool { r := tm.Report(); return len(r.Drives) == 1 && r.Drives[0].State == storage.DriveMounted })
+	tm.Connected(tm.conn, 0)
+	eventually(t, func() bool { return countLines(helperLog(t, logPath), "stopped") == 1 })
+	assert.Contains(t, strings.Join(helperLog(t, logPath), "\n"), `{"type":"stop","deadline_s":600}`)
+	cache := filepath.Join(tm.dataDir, "storage", "drives", "drive1")
+	time.Sleep(50 * time.Millisecond)
+	assert.DirExists(t, cache, "the cache stays")
+	tm.Connected(tm.conn, storage.Version)
+	tm.Put(put)
+	eventually(t, func() bool { return countLines(helperLog(t, logPath), "start") == 2 })
+	eventually(t, func() bool { r := tm.Report(); return len(r.Drives) == 1 && r.Drives[0].State == storage.DriveMounted })
 }

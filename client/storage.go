@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 
+	"golang.org/x/crypto/ssh"
+
 	clientstorage "github.com/pohcee/procy-server/client/storage"
+	"github.com/pohcee/procy-server/share/comm"
 	"github.com/pohcee/procy-server/share/storage"
 )
 
@@ -62,15 +65,35 @@ func (c *Client) storageVersion() (int, string) {
 	return storage.Version, c.secretsKey.Public()
 }
 
+// nextPutSeq numbers a put_storage in the order it came (0 with storage off: nothing is applied then).
+func (c *Client) nextPutSeq() uint64 {
+	if c.storage == nil {
+		return 0
+	}
+	return c.storage.NextPutSeq()
+}
+
+// handlePutStorage answers a put_storage; it runs in its own goroutine (ssh.Request.Reply may be called from any).
+func (c *Client) handlePutStorage(r *ssh.Request, seq uint64) {
+	resp, err := c.putStorage(r.Payload, seq)
+	if err != nil {
+		c.Errorf("Failed to handle %q request: %v", r.Type, err)
+		comm.ReplyError(c.Logger, r, err)
+		return
+	}
+	comm.ReplySuccessJSON(c.Logger, r, resp)
+}
+
 // putStorage is a put_storage request: the whole desired set. With storage off, every item is refused.
-func (c *Client) putStorage(payload []byte) (*storage.PutReply, error) {
+func (c *Client) putStorage(payload []byte, seq uint64) (*storage.PutReply, error) {
 	var put storage.Put
 	if err := json.Unmarshal(payload, &put); err != nil {
 		return nil, fmt.Errorf("can't read the cloud storage settings: %w", err)
 	}
 	if c.storage == nil {
 		reply := &storage.PutReply{}
-		msg := "cloud storage is off in this device's configuration ([storage] enabled = false)"
+		msg := "cloud storage is off in this device's configuration ([storage] enabled = false, or [remote-commands] " +
+			"enabled = false without [storage] enabled = true)"
 		if c.configHolder.Storage.Error != "" {
 			msg = "the [storage] settings of this device can't be used: " + c.configHolder.Storage.Error
 		}
@@ -82,7 +105,7 @@ func (c *Client) putStorage(payload []byte) (*storage.PutReply, error) {
 		}
 		return reply, nil
 	}
-	reply := c.storage.Put(put)
+	reply := c.storage.PutSeq(seq, put)
 	return &reply, nil
 }
 

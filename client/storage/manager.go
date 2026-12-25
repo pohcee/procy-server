@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pohcee/procy-server/share/clientconfig"
@@ -96,8 +98,15 @@ type Manager struct {
 	helperInfo  helperInfo
 	helperReady chan struct{}
 
+	putSeq     atomic.Uint64 // NextPutSeq
+	secretsMu  sync.Mutex
+	secretsSeq uint64 // the newest put whose secrets were merged
+
 	mu             sync.Mutex
-	put            storage.Put // accepted items only, without Sealed
+	appliedSeq     uint64          // the newest put applied
+	slow           map[string]bool // items whose folder check timed out in the put applied
+	suspended      bool            // a server without storage said so: nothing runs until the next put
+	put            storage.Put     // accepted items only, without Sealed
 	refusedCopies  []storage.CopyStatus
 	refusedDrives  []storage.DriveStatus
 	copies         map[string]*copyRunner
@@ -202,7 +211,8 @@ func (m *Manager) recheckHelper(ctx context.Context) {
 }
 
 // Connected is called with the server's capabilities: work starts with a server whose StorageVersion is 1 or more.
-// A server without storage changes nothing: what runs goes on, without reports.
+// A server without storage (StorageVersion 0) stops everything without deleting anything (suspend); work resumes with
+// the next put_storage. A plain disconnect changes nothing.
 func (m *Manager) Connected(conn Conn, serverVersion int) {
 	m.connMu.Lock()
 	m.conn, m.serverVersion = conn, serverVersion
@@ -210,8 +220,46 @@ func (m *Manager) Connected(conn Conn, serverVersion int) {
 	m.needMu.Lock()
 	clear(m.lastNeed) // a new connection may reach a server process that can answer
 	m.needMu.Unlock()
+	if conn != nil && serverVersion < storage.Version {
+		m.suspend()
+		return
+	}
 	m.apply()
 	m.changed()
+}
+
+// suspend stops every copy and cloud drive as if removed, but deletes nothing: copies keep their index, drives upload
+// what waits (up to RemoveDeadline) and keep their cache. The next put_storage starts them again.
+func (m *Manager) suspend() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.suspended = true
+	if len(m.copies)+len(m.drives) > 0 {
+		m.log.Infof("The server has no cloud storage: copies and cloud drives stop until it sends their settings again")
+	}
+	for id, r := range m.copies {
+		r.stop()
+		delete(m.copies, id)
+		m.stoppingCopies[id] = r
+		go m.forgetWhenDone(r.done, func() {
+			if m.stoppingCopies[id] == r {
+				delete(m.stoppingCopies, id)
+			}
+		})
+	}
+	for id, r := range m.drives {
+		r.suspend(RemoveDeadline)
+		delete(m.drives, id)
+		m.stopping[id] = r
+		go m.forgetWhenDone(r.done, func() {
+			if m.stopping[id] == r {
+				delete(m.stopping, id)
+			}
+		})
+	}
 }
 
 // Disconnected ends reporting on conn. The work goes on.
@@ -229,9 +277,18 @@ func (m *Manager) connection() (Conn, int) {
 	return m.conn, m.serverVersion
 }
 
+// NextPutSeq numbers a put_storage in the order it came; the client's request loop takes the number before it hands
+// the put to a goroutine (PutSeq), so that the loop never waits for a disk.
+func (m *Manager) NextPutSeq() uint64 { return m.putSeq.Add(1) }
+
 // Put is a put_storage from the server: the whole desired set. Items that the client can't take are
 // refused in the reply, with the reason, and are not run.
-func (m *Manager) Put(put storage.Put) storage.PutReply {
+func (m *Manager) Put(put storage.Put) storage.PutReply { return m.PutSeq(m.NextPutSeq(), put) }
+
+// PutSeq is Put with the number NextPutSeq gave it. Puts may be checked at the same time; a put whose check ends after
+// that of a newer one is answered but not applied (the newer one is the server's wish). A folder whose check takes
+// longer than folderCheckTimeout is taken, marked with errSlowCheck, and checked again before each run or start.
+func (m *Manager) PutSeq(seq uint64, put storage.Put) storage.PutReply {
 	select {
 	case <-m.helperReady:
 	case <-m.ctx.Done():
@@ -242,9 +299,15 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 		} else if s, err := m.key.Open(put.Sealed); err != nil {
 			m.log.Errorf("Cloud storage secrets can't be opened: %v", err)
 		} else {
-			for _, k := range m.secrets.merge(s) {
+			m.secretsMu.Lock()
+			newest := seq > m.secretsSeq // an older put's passwords don't replace newer ones
+			if newest {
+				m.secretsSeq = seq
+			}
+			for _, k := range m.secrets.merge(s, newest) {
 				m.log.Debugf("New token for %s", k)
 			}
+			m.secretsMu.Unlock()
 		}
 	}
 	locs := map[string]storage.Location{}
@@ -256,6 +319,7 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 	accepted := storage.Put{Locations: put.Locations}
 	var refusedCopies []storage.CopyStatus
 	var refusedDrives []storage.DriveStatus
+	slow := map[string]bool{}
 	seen := map[string]bool{}
 	for _, c := range put.Copies {
 		err := checkCopy(c, locs, m.rules)
@@ -263,6 +327,10 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 			err = invalidf("id %s is used twice", c.ID)
 		}
 		seen[c.ID] = true
+		if errors.Is(err, errSlowCheck) {
+			slow[c.ID], err = true, nil
+			m.log.Errorf("Copy %s: %v; it is checked again before it runs", c.ID, errSlowCheck)
+		}
 		a := refusal(c.ID, err)
 		reply.Items = append(reply.Items, a)
 		if a.OK {
@@ -280,6 +348,10 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 		if err == nil && !h.usable() {
 			err = fmt.Errorf("%w: %s", errUnsupported, h.why())
 		}
+		if errors.Is(err, errSlowCheck) && h.usable() {
+			slow[d.ID], err = true, nil
+			m.log.Errorf("Cloud drive %s: %v; it is checked again before it starts", d.ID, errSlowCheck)
+		}
 		seen[d.ID] = true
 		a := refusal(d.ID, err)
 		reply.Items = append(reply.Items, a)
@@ -291,20 +363,27 @@ func (m *Manager) Put(put storage.Put) storage.PutReply {
 		}
 	}
 	m.mu.Lock()
-	m.put, m.refusedCopies, m.refusedDrives = accepted, refusedCopies, refusedDrives
+	if seq < m.appliedSeq {
+		m.mu.Unlock()
+		m.log.Debugf("A cloud storage put was overtaken by a newer one; the newer one applies")
+		return reply
+	}
+	m.appliedSeq = seq
+	m.put, m.refusedCopies, m.refusedDrives, m.slow = accepted, refusedCopies, refusedDrives, slow
+	m.suspended = false // a put comes only from a server with storage
 	m.mu.Unlock()
 	m.apply()
 	m.changed()
 	return reply
 }
 
-// apply makes the runners match the accepted set, when the connection's server has storage. With a server without
-// it (one node of a cluster during an upgrade, say) nothing changes: what runs goes on, as while disconnected.
+// apply makes the runners match the accepted set, when the connection's server has storage and no server without it
+// stopped everything since the last put (suspend).
 func (m *Manager) apply() {
 	_, version := m.connection()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || version < storage.Version {
+	if m.closed || version < storage.Version || m.suspended {
 		return
 	}
 	put := m.put
@@ -326,10 +405,16 @@ func (m *Manager) apply() {
 		spec := m.spec(c, loc)
 		if r, ok := m.copies[c.ID]; ok {
 			r.update(spec)
+			if m.slow[c.ID] {
+				r.checkFailed(errSlowCheck)
+			}
 			continue
 		}
 		unmarkRemoved(m.copyDir(c.ID))
 		r := newCopyRunner(m, spec, m.stoppingCopies[c.ID])
+		if m.slow[c.ID] {
+			r.checkFailed(errSlowCheck)
+		}
 		delete(m.stoppingCopies, c.ID)
 		m.copies[c.ID] = r
 		m.wg.Add(1)
@@ -363,6 +448,9 @@ func (m *Manager) apply() {
 			continue
 		}
 		r := newDriveRunner(m, d, loc)
+		if m.slow[d.ID] {
+			r.st = storage.DriveStatus{ID: d.ID, State: storage.DriveNotMounted, Message: errSlowCheck.Error()}
+		}
 		m.drives[d.ID] = r
 		prev := m.stopping[d.ID]
 		delete(m.stopping, d.ID)
