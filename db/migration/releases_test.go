@@ -66,7 +66,7 @@ func TestRelease035(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]uint{"clients": 12, "jobs": 4, "client_groups": 3, "monitoring": 5, "notifications": 2,
 		"library": 6, "api_token": 4, "api_sessions": 7, "vaults": 2, "auditlog": 2, "tunnel_activity": 5, "recordings": 1}, versions)
-	assert.Equal(t, []string{"0.34", "0.35", "0.36", "0.37"}, Releases())
+	assert.Equal(t, []string{"0.34", "0.35", "0.36", "0.37", "0.38", "0.43", "0.44"}, Releases())
 }
 
 // 0.36 (release 2 of the bridge) knew recordings 2, before desktop recordings (3)
