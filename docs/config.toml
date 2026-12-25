@@ -22,6 +22,40 @@ unsafe = true
 startLevel = 1
 endLevel = 9
 
+# One content folder per language; the pages' addresses are /docs/... in English and /docs/de/... in German. A page
+# without a translation is missing in that language, and links to it lead to the English page
+# (layouts/_default/_markup/render-link.html). See "Translations" in README.md.
+defaultContentLanguage = 'en'
+
+[languages.en]
+languageName = "English"
+contentDir = "content"
+weight = 1
+[languages.de]
+languageName = "Deutsch"
+contentDir = "content.de"
+weight = 2
+[languages.fr]
+languageName = "Français"
+contentDir = "content.fr"
+weight = 3
+[languages.es]
+languageName = "Español"
+contentDir = "content.es"
+weight = 4
+[languages.pt-br]
+languageName = "Português (Brasil)"
+contentDir = "content.pt-br"
+weight = 5
+[languages.ja]
+languageName = "日本語"
+contentDir = "content.ja"
+weight = 6
+[languages.it]
+languageName = "Italiano"
+contentDir = "content.it"
+weight = 7
+
 [taxonomies]
 tag = "tags"
 
