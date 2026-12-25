@@ -15,7 +15,7 @@ import (
 // Shared storage reaches the device as an ordinary location with the id "shared".
 func TestSharedLocationIDWorks(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
-	tm.Connected(tm.conn, MinServerVersion)
+	tm.Connected(tm.conn, storage.Version)
 	loc := storage.Location{ID: "shared", Kind: "gcs", Bucket: "example-shared", Prefix: "orgs/example/", Access: storage.AccessDevice}
 	c := testCopy("c1", t.TempDir())
 	c.LocationID, c.Prefix = "shared", "devices/web-01/"
@@ -39,7 +39,7 @@ func TestFullChangeRestartsWritingCopies(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
 	block := make(chan struct{})
 	tm.engines.make = func(e *fakeEngine) { e.block = block }
-	tm.Connected(tm.conn, MinServerVersion)
+	tm.Connected(tm.conn, storage.Version)
 	up := testCopy("up", t.TempDir())
 	down := testCopy("down", t.TempDir())
 	down.Direction = storage.Download
@@ -80,7 +80,7 @@ func TestFullChangeRestartsWritingCopies(t *testing.T) {
 // A shared drive that refused the saved password isn't signed in to again because the location's Full changed.
 func TestFullChangeKeepsRefusedPassword(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
-	tm.Connected(tm.conn, MinServerVersion)
+	tm.Connected(tm.conn, storage.Version)
 	refused := &smbsource.Error{Kind: smbsource.ErrWrongPassword, Message: "Wrong username or password."}
 	tm.engines.make = func(e *fakeEngine) { e.err = fmt.Errorf("opening: %w", refused) }
 	c := testCopy("c1", "")
@@ -99,10 +99,8 @@ func TestFullChangeKeepsRefusedPassword(t *testing.T) {
 	assert.Equal(t, signInRefusedMessage, copyStatus(tm, "c1").Message)
 }
 
-// The client tells the server it understands Location.Full, and works with servers of 0.44 (StorageVersion 1).
+// The client works with servers of 0.44 (StorageVersion 1); it reports storage.VersionFull (client/storage_test.go).
 func TestStorageVersions(t *testing.T) {
-	assert.Equal(t, 2, ProtocolVersion)
-	assert.Equal(t, 1, MinServerVersion)
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
 	tm.Connected(tm.conn, 1)
 	tm.Put(devicePut(testCopy("c1", t.TempDir())))

@@ -60,7 +60,7 @@ type ConnectionRequest struct {
 	// of before (share/session/PROTOCOL.md, section 10).
 	ResumeVersion int `json:",omitempty"`
 
-	// StorageVersion is the client's cloud storage version (client/storage ProtocolVersion: 1 in 0.44, 2 when it
+	// StorageVersion is the client's cloud storage version (share/storage: Version in 0.44, VersionFull when it
 	// understands Location.Full) when its [storage] enabled = true and it has a SecretsKey; else 0 (every client before
 	// it). The server sends put_storage only to a client with 1 or more, and Location.Full only with 2 or more.
 	// Omitted when 0, so a client without it sends the request of before (share/storage/PROTOCOL.md).

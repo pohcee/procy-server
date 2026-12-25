@@ -210,14 +210,6 @@ func (m *Manager) recheckHelper(ctx context.Context) {
 	m.setHelper(h)
 }
 
-// ProtocolVersion is the cloud storage version this client reports at connect (ConnectionRequest.StorageVersion):
-// 1 is cloud storage (0.44); 2 also understands Location.Full and HeldStorageFull (shared storage). It is not
-// storage.Version, which a server may raise for its own reasons.
-const ProtocolVersion = 2
-
-// MinServerVersion is the lowest server StorageVersion that cloud storage works with.
-const MinServerVersion = 1
-
 // Connected is called with the server's capabilities: work starts with a server whose StorageVersion is 1 or more.
 // A server without storage (StorageVersion 0) stops everything without deleting anything (suspend); work resumes with
 // the next put_storage. A plain disconnect changes nothing.
@@ -228,7 +220,7 @@ func (m *Manager) Connected(conn Conn, serverVersion int) {
 	m.needMu.Lock()
 	clear(m.lastNeed) // a new connection may reach a server process that can answer
 	m.needMu.Unlock()
-	if conn != nil && serverVersion < MinServerVersion {
+	if conn != nil && serverVersion < storage.Version {
 		m.suspend()
 		return
 	}
@@ -400,7 +392,7 @@ func (m *Manager) resumeOn(conn Conn) {
 	cur, version := m.connection()
 	switch {
 	case !m.suspended:
-	case conn == cur && version >= MinServerVersion:
+	case conn == cur && version >= storage.Version:
 		m.suspended, m.resumeConn = false, nil
 	case conn != cur:
 		m.resumeConn = conn
@@ -416,7 +408,7 @@ func (m *Manager) applyWith(slow map[string]bool) {
 	_, version := m.connection()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || version < MinServerVersion || m.suspended {
+	if m.closed || version < storage.Version || m.suspended {
 		return
 	}
 	put := m.put
@@ -547,7 +539,7 @@ func (m *Manager) spec(c storage.Copy, loc storage.Location) EngineSpec {
 // needSecrets sends storage_secrets, at most once a NeedSecretsEvery per reason.
 func (m *Manager) needSecrets(reason string) {
 	conn, version := m.connection()
-	if conn == nil || version < MinServerVersion {
+	if conn == nil || version < storage.Version {
 		return
 	}
 	m.needMu.Lock()
@@ -626,7 +618,7 @@ func (m *Manager) active() bool {
 
 func (m *Manager) sendStatus() {
 	conn, version := m.connection()
-	if conn == nil || version < MinServerVersion {
+	if conn == nil || version < storage.Version {
 		return
 	}
 	b, err := json.Marshal(m.Report())
