@@ -1,0 +1,612 @@
+package copy
+
+import (
+	"context"
+	"encoding/gob"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/pohcee/procy-server/client/storage/copy/source"
+	"github.com/pohcee/procy-server/share/storage"
+	"github.com/pohcee/procy-server/share/storage/gcs"
+)
+
+// action is one step of a plan, with what the plan saw of both sides (the step is skipped if that changed).
+type action struct {
+	Op   opKind
+	Path string
+	L, R side
+}
+
+// Run makes one run: compare, plan, check, transfer. It returns ErrHeld, ErrOutsideWindow, a context error, or the
+// error that stopped the run; errors of single files don't stop it and are in Status.
+func (e *Engine) Run(ctx context.Context) error {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	cfg := e.config()
+	start := e.now()
+	win, err := parseWindow(cfg.Copy.WindowFrom, cfg.Copy.WindowTo)
+	if err != nil {
+		return err
+	}
+	if !win.open(start) {
+		e.setStatus(func(st *storage.CopyStatus) {
+			st.State, st.Message, st.NextRun = storage.StateWaiting, "", win.next(start)
+		})
+		return ErrOutsideWindow
+	}
+	e.setStatus(func(st *storage.CopyStatus) {
+		st.State, st.LastRunStarted, st.Errors, st.Message = storage.StateScanning, start, nil, ""
+		st.HeldReason, st.HeldDeletes, st.BytesPerSec = "", 0, 0
+	})
+	e.pendingFiles.Store(0)
+	e.pendingBytes.Store(0)
+	err = e.run(ctx, cfg, start, win)
+	if ferr := e.ix.flush(); err == nil && ferr != nil {
+		err = ferr
+	}
+	files, bytes, terr := e.ix.totals()
+	if terr != nil && err == nil {
+		err = e.damaged(terr)
+	}
+	e.setStatus(func(st *storage.CopyStatus) {
+		st.Files, st.Bytes, st.BytesPerSec = files, bytes, 0
+		st.PendingFiles, st.PendingBytes = e.pendingFiles.Load(), e.pendingBytes.Load()
+		switch {
+		case errors.Is(err, ErrHeld):
+		case errors.Is(err, ErrOutsideWindow):
+			st.State, st.NextRun = storage.StateWaiting, win.next(e.now())
+			st.Message = "The time window closed; the rest is copied when it opens again."
+		case err != nil:
+			st.State, st.Message = storage.StateError, err.Error()
+		default:
+			st.State, st.LastRunFinished = storage.StateUpToDate, e.now()
+			st.PendingFiles, st.PendingBytes = 0, 0
+		}
+	})
+	if err != nil && !errors.Is(err, ErrHeld) {
+		e.log.Errorf("copy %s: %v", cfg.Copy.ID, err)
+	}
+	return err
+}
+
+// damaged moves a damaged index aside: the next run rebuilds it.
+func (e *Engine) damaged(err error) error {
+	path := filepath.Join(e.cfg.DataDir, "index.db")
+	if cerr := e.ix.close(); cerr == nil {
+		_ = os.Rename(path, path+".damaged")
+		if ix, _, oerr := openIndex(path); oerr == nil {
+			e.ix, e.rebuilt = ix, true
+		}
+	}
+	return fmt.Errorf("the index was damaged (%w); the next run rebuilds it", err)
+}
+
+func (e *Engine) hold(reason string, deletes int64) error {
+	e.setStatus(func(st *storage.CopyStatus) {
+		st.State, st.HeldReason, st.HeldDeletes = storage.StateHeld, reason, deletes
+	})
+	return ErrHeld
+}
+
+// allowed reports whether Continue was pressed for this.
+func (e *Engine) allowed(reason string, deletes int64) bool {
+	e.stMu.Lock()
+	defer e.stMu.Unlock()
+	return e.approved != nil && e.approved.reason == reason && deletes <= e.approved.deletes
+}
+
+func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win window) error {
+	if id := identity(cfg); e.ix.identity() != id {
+		if err := e.ix.reset(id); err != nil {
+			return err
+		}
+		e.rebuilt = true
+	}
+	if err := e.ix.dropStaleUploads(start, sessionMaxAge); err != nil {
+		return e.damaged(err)
+	}
+	indexFiles, _, err := e.ix.totals()
+	if err != nil {
+		return e.damaged(err)
+	}
+	m := modeOf(cfg.Copy)
+
+	fsys, err := cfg.Source(ctx, false)
+	missing := errors.Is(err, source.ErrRootMissing)
+	switch {
+	case missing && indexFiles > 0 && !e.allowed(HeldSourceMissing, 0):
+		return e.hold(HeldSourceMissing, 0)
+	case missing && m.direction != storage.Upload:
+		fsys, err = cfg.Source(ctx, true)
+	case missing && indexFiles == 0:
+		return err
+	case missing:
+		fsys, err = nil, nil // Continue was pressed: the folder counts as empty
+	}
+	if err != nil {
+		return err
+	}
+	if fsys != nil {
+		defer fsys.Close()
+	}
+
+	lastFull := e.ix.metaTime(keyFullList)
+	full := m.direction != storage.Upload || e.rebuilt || !e.ix.metaTime(keyNeedFull).IsZero() || lastFull.IsZero() ||
+		start.Sub(lastFull) >= verifyEvery
+
+	p, err := e.plan(ctx, cfg, m, fsys, full, start)
+	if p != nil {
+		defer p.remove()
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case fsys != nil && indexFiles > 0 && p.localFiles == 0 && !e.allowed(HeldSourceEmpty, p.deletes):
+		return e.hold(HeldSourceEmpty, p.deletes)
+	case cfg.Copy.MaxDeletePct > 0 && cfg.Copy.MaxDeletePct < 100 && p.deletes > minHeldDeletes &&
+		p.deletes*100 > int64(cfg.Copy.MaxDeletePct)*indexFiles && !e.allowed(HeldTooManyDeletes, p.deletes):
+		return e.hold(HeldTooManyDeletes, p.deletes)
+	}
+	e.stMu.Lock()
+	e.approved = nil
+	e.stMu.Unlock()
+	if full {
+		if err := e.ix.setMetaTime(keyNeedFull, time.Time{}); err != nil {
+			return err
+		}
+	}
+	e.needFull.Store(false)
+	err = e.execute(ctx, cfg, fsys, p, win)
+	if e.needFull.Load() {
+		if serr := e.ix.setMetaTime(keyNeedFull, e.now()); serr != nil && err == nil {
+			err = serr
+		}
+	}
+	if err == nil && full {
+		e.rebuilt = false
+		err = e.ix.setMetaTime(keyFullList, start)
+	}
+	return err
+}
+
+// --- the plan
+
+// spool keeps a plan's actions in a file, so a plan of millions of files doesn't sit in memory.
+type spool struct {
+	mu   sync.Mutex
+	f    *os.File
+	enc  *gob.Encoder
+	n    int
+	path string
+}
+
+func newSpool(path string) (*spool, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &spool{f: f, enc: gob.NewEncoder(f), path: path}, nil
+}
+
+func (s *spool) add(a action) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.n++
+	return s.enc.Encode(a)
+}
+
+// each reads the actions back in order.
+func (s *spool) each(f func(a action) bool) error {
+	if s.n == 0 {
+		return nil
+	}
+	if _, err := s.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	dec := gob.NewDecoder(s.f)
+	for range s.n {
+		var a action
+		if err := dec.Decode(&a); err != nil {
+			return err
+		}
+		if !f(a) {
+			return nil
+		}
+	}
+	return nil
+}
+
+type plan struct {
+	small, large *spool // transfers of up to SmallFile bytes and the others
+	rmdirs       []string
+	localFiles   int64 // files seen on the device (including ones left for later)
+	deletes      int64 // files to delete on either side
+	files, bytes atomic.Int64
+	dels         atomic.Int64
+}
+
+func (p *plan) remove() {
+	for _, s := range []*spool{p.small, p.large} {
+		if s != nil {
+			_ = s.f.Close()
+			_ = os.Remove(s.path)
+		}
+	}
+}
+
+// errChanged: the file changed since it was looked at; the next run decides.
+var errChanged = errors.New("changed while it was copied; it is copied in the next run")
+
+// remoteItem is an object, or a folder placeholder (Dir, Path ends with "/").
+type remoteItem struct {
+	Path    string
+	Dir     bool
+	S       side
+	Invalid error
+}
+
+// remoteStream gives the bucket side in name order.
+type remoteStream interface {
+	peek() (remoteItem, bool)
+	next() remoteItem
+	err() error
+	close()
+}
+
+// listing reads the bucket's listing in the background.
+type listing struct {
+	ch     chan remoteItem
+	head   *remoteItem
+	done   bool
+	cancel context.CancelFunc
+	errMu  sync.Mutex
+	e      error
+}
+
+func (e *Engine) listRemote(ctx context.Context, b Bucket, prefix string, checkName func(p string) error) *listing {
+	ctx, cancel := context.WithCancel(ctx)
+	l := &listing{ch: make(chan remoteItem, 1000), cancel: cancel}
+	go func() {
+		defer close(l.ch)
+		err := b.List(ctx, prefix, "", func(o gcs.Object) error {
+			rel := strings.TrimPrefix(o.Name, prefix)
+			if rel == "" || len(rel) == len(o.Name) && prefix != "" {
+				return nil
+			}
+			it := remoteItem{Path: rel, Dir: strings.HasSuffix(rel, "/"), S: side{Exists: true, Size: o.Size,
+				CRC: o.CRC32C, HasCRC: o.HasCRC32C, Gen: o.Generation, MTime: o.MTime}}
+			it.Invalid = checkName(rel)
+			select {
+			case l.ch <- it:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, nil)
+		if err != nil {
+			l.errMu.Lock()
+			l.e = fmt.Errorf("listing the bucket: %w", err)
+			l.errMu.Unlock()
+		}
+	}()
+	return l
+}
+
+func (l *listing) peek() (remoteItem, bool) {
+	if l.head == nil && !l.done {
+		it, ok := <-l.ch
+		if !ok {
+			l.done = true
+		} else {
+			l.head = &it
+		}
+	}
+	if l.head == nil {
+		return remoteItem{}, false
+	}
+	return *l.head, true
+}
+
+func (l *listing) next() remoteItem {
+	it, _ := l.peek()
+	l.head = nil
+	return it
+}
+
+func (l *listing) err() error {
+	l.errMu.Lock()
+	defer l.errMu.Unlock()
+	return l.e
+}
+
+func (l *listing) close() {
+	l.cancel()
+	for range l.ch { //nolint:revive // drain so the lister ends
+	}
+}
+
+// trusted gives the bucket side from the index (upload copies between full listings).
+type trusted struct{ c *indexCursor }
+
+func (t trusted) peek() (remoteItem, bool) {
+	k, ok := t.c.peek()
+	return remoteItem{Path: k}, ok
+}
+
+func (t trusted) next() remoteItem {
+	k, r, _ := t.c.next()
+	return remoteItem{Path: k, Dir: r.Dir, S: side{Exists: true, Size: r.Size, CRC: r.CRC, HasCRC: !r.Dir, Gen: r.Gen}}
+}
+
+func (t trusted) err() error { return t.c.err }
+func (t trusted) close()     { t.c.close() }
+
+// plan merges the device walk, the index and the bucket in name order and writes what to do.
+func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, full bool, start time.Time) (*plan, error) {
+	p := &plan{}
+	var err error
+	if p.small, err = newSpool(filepath.Join(cfg.DataDir, "plan-small")); err != nil {
+		return p, err
+	}
+	if p.large, err = newSpool(filepath.Join(cfg.DataDir, "plan-large")); err != nil {
+		return p, err
+	}
+	prefix := fullPrefix(cfg)
+	sk := skipper{patterns: cfg.Copy.Skip}
+	windows := fsys != nil && fsys.WindowsNames()
+	downloads := m.direction != storage.Upload
+
+	ic, err := e.ix.cursor()
+	if err != nil {
+		return p, err
+	}
+	defer ic.close()
+	var rs remoteStream
+	if full {
+		rs = e.listRemote(ctx, cfg.Bucket, prefix, func(rel string) error {
+			if err := checkObjectPath(rel, 0); err != nil {
+				return err
+			}
+			if downloads {
+				return checkLocalPath(rel, windows)
+			}
+			return nil
+		})
+	} else {
+		c, err := e.ix.cursor()
+		if err != nil {
+			return p, err
+		}
+		rs = trusted{c}
+	}
+	defer rs.close()
+
+	var w *walker
+	if fsys != nil {
+		w = &walker{ctx: ctx, fsys: fsys, skip: sk, since: start.Add(-settle), prefixN: len(prefix)}
+	}
+	var lhead *localItem
+	peekLocal := func() (*localItem, bool) {
+		if lhead == nil && w != nil {
+			if it, ok := w.next(); ok {
+				lhead = &it
+			}
+		}
+		return lhead, lhead != nil
+	}
+
+	var emitErr atomic.Value
+	emit := func(op opKind, path string, l, r side) {
+		if op == opNone {
+			return
+		}
+		a := action{Op: op, Path: path, L: l, R: r}
+		s := p.small
+		switch op {
+		case opRmdir:
+			p.rmdirs = append(p.rmdirs, path) // only from the merge goroutine
+			return
+		case opUpload:
+			p.files.Add(1)
+			p.bytes.Add(l.Size)
+			if l.Size > e.small {
+				s = p.large
+			}
+		case opDownload:
+			p.files.Add(1)
+			p.bytes.Add(r.Size)
+			if r.Size > e.small {
+				s = p.large
+			}
+		case opConflict:
+			p.files.Add(1)
+			p.bytes.Add(l.Size + r.Size)
+			if l.Size > e.small || r.Size > e.small {
+				s = p.large
+			}
+		case opDeleteLocal, opDeleteRemote:
+			p.files.Add(1)
+			p.dels.Add(1)
+		}
+		if err := s.add(a); err != nil {
+			emitErr.CompareAndSwap(nil, err)
+		}
+	}
+	finish := func(path string, v *fileView) {
+		op, err := decideFile(m, v)
+		switch {
+		case errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			e.pathError(path, err)
+		default:
+			emit(op, path, v.L, v.R)
+		}
+	}
+
+	jobs := make(chan func())
+	var wg sync.WaitGroup
+	for range e.parallel(cfg) {
+		wg.Go(func() {
+			for j := range jobs {
+				j()
+			}
+		})
+	}
+
+	unknown := "" // a folder whose contents are left alone in this run
+	for ctx.Err() == nil {
+		var k string
+		found := false
+		consider := func(key string, ok bool) {
+			if ok && (!found || key < k) {
+				k, found = key, true
+			}
+		}
+		lh, lok := peekLocal()
+		if lok {
+			consider(lh.Path, true)
+		}
+		consider(ic.peek())
+		rh, rok := rs.peek()
+		consider(rh.Path, rok)
+		if !found {
+			break
+		}
+		var L *localItem
+		if lok && lh.Path == k {
+			L, lhead = lh, nil
+		}
+		var I *record
+		if ik, ok := ic.peek(); ok && ik == k {
+			_, r, _ := ic.next()
+			I = &r
+		}
+		var R *remoteItem
+		if rok && rh.Path == k {
+			it := rs.next()
+			R = &it
+		}
+		if L != nil && !L.Dir {
+			p.localFiles++
+		}
+		if unknown != "" && strings.HasPrefix(k, unknown) {
+			continue
+		}
+		unknown = ""
+		if sk.skipped(k) {
+			continue
+		}
+		if L != nil && L.Unknown {
+			if L.Err != nil {
+				e.pathError(k, L.Err)
+			}
+			if L.Dir {
+				unknown = k
+			}
+			continue
+		}
+		if R != nil && R.Invalid != nil {
+			if downloads && L == nil {
+				e.pathError(k, R.Invalid)
+			}
+			continue
+		}
+		if strings.HasSuffix(k, "/") {
+			dv := dirView{D: L != nil, Empty: L != nil && L.Empty, HasI: I != nil && I.Dir}
+			var r side
+			if R != nil {
+				dv.R, dv.P, r = true, R.S.Gen, R.S
+			} else if nk, ok := rs.peek(); ok && strings.HasPrefix(nk.Path, k) {
+				dv.R = true
+			}
+			emit(decideDir(m, dv), k, side{Exists: dv.D}, r)
+			continue
+		}
+		v := &fileView{}
+		if L != nil {
+			v.L = side{Exists: true, Size: L.Size, MTime: L.MTime}
+			path, size := k, L.Size
+			v.crc = func() (uint32, error) { return fileCRC(ctx, fsys, path, size, v.L.MTime) }
+		}
+		if I != nil && !I.Dir {
+			v.I, v.HasI = *I, true
+		}
+		if R != nil {
+			v.R = R.S
+		}
+		if v.needsCRC() {
+			path := k
+			jobs <- func() { finish(path, v) }
+		} else {
+			finish(k, v)
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	p.files.Load()
+	p.deletes = p.dels.Load()
+	switch {
+	case ctx.Err() != nil:
+		return p, ctx.Err()
+	case w != nil && w.err != nil:
+		return p, fmt.Errorf("reading the folder: %w", w.err)
+	case rs.err() != nil:
+		return p, rs.err()
+	case ic.err != nil:
+		return p, e.damaged(ic.err)
+	}
+	if err, _ := emitErr.Load().(error); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
+// fileCRC reads a device file and returns its CRC32C; errChanged if it isn't as it was seen.
+func fileCRC(ctx context.Context, fsys source.FS, path string, size int64, mtime time.Time) (uint32, error) {
+	r, err := fsys.Open(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	h := gcs.NewCRC32C()
+	n, err := io.Copy(h, &ctxReader{ctx, io.NewSectionReader(r, 0, size+1)})
+	if err != nil {
+		return 0, err
+	}
+	st, err := r.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if n != size || st.Size != size || !st.MTime.Equal(mtime) {
+		return 0, errChanged
+	}
+	return h.Sum32(), nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func (e *Engine) parallel(cfg Config) int {
+	if cfg.MaxParallel > 0 {
+		return cfg.MaxParallel
+	}
+	return defaultParallel
+}
