@@ -123,6 +123,12 @@ func TestSharedStorageAPI(t *testing.T) {
 	c := a.copy("c1", map[string]any{"location_id": "shared", "source_path": `D:\Exports`})
 	assert.Equal(t, "devices/name of c1/Exports/", c.Prefix)
 	assert.Equal(t, "Shared storage", c.LocationName)
+	// folders inside shared storage are checked as in any location: a copy writing into another's folder is refused
+	got = a.code(http.StatusConflict, "root", http.MethodPost, "/clients/c2/storage/copies",
+		map[string]any{"location_id": "shared", "source_path": `D:\Exports`, "prefix": "devices/", "direction": "upload",
+			"deletions": "mirror"})
+	assert.Contains(t, got, "prefix_overlap")
+	assert.Contains(t, got, c.ID)
 	var locs []locationAnswer
 	require.NoError(t, json.Unmarshal(a.ok(http.StatusOK, "root", http.MethodGet, "/storage/locations", nil), &locs))
 	assert.Len(t, locs, 2, "shared storage isn't a location of its own")
@@ -280,14 +286,14 @@ func TestRestoreAdminsOnly(t *testing.T) {
 type fakeProcyStorage struct{ on bool }
 
 func (fakeProcyStorage) Token(context.Context) (string, error) { return "procy", nil }
-func (fakeProcyStorage) Bucket() string                       { return "example-procy" }
-func (fakeProcyStorage) Prefix(tid tenant.ID) string          { return "orgs/" + string(tid) + "/" }
+func (fakeProcyStorage) Bucket() string                        { return "example-procy" }
+func (fakeProcyStorage) Prefix(tid tenant.ID) string           { return "orgs/" + string(tid) + "/" }
 func (fakeProcyStorage) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage, error) {
 	return &sharedstorage.ProcyUsage{Bytes: 1, LimitBytes: 10}, nil
 }
 func (fakeProcyStorage) ScheduleDeletion(context.Context, tenant.ID) error { return nil }
 func (fakeProcyStorage) CancelDeletion(context.Context, tenant.ID) error   { return nil }
-func (fakeProcyStorage) Wrote(context.Context, tenant.ID, int64)          {}
+func (fakeProcyStorage) Wrote(context.Context, tenant.ID, int64)           {}
 
 func TestSharedStorageProcyFeatureOff(t *testing.T) {
 	a := newSharedAPI(t)

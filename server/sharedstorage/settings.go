@@ -102,7 +102,7 @@ func (s *Service) Set(ctx context.Context, u Update, username string) (*Changed,
 			}
 		case isProcy && !wasProcy:
 			if err := s.o.Procy.CancelDeletion(ctx, tid); err != nil {
-				s.o.Log.Errorf("shared storage of %s chose Procy storage: cancelling the deletion of its folder: %v", tid, err)
+				s.o.Log.Errorf("shared storage of %s chose Procy storage: canceling the deletion of its folder: %v", tid, err)
 			}
 		}
 	}

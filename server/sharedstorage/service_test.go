@@ -50,7 +50,7 @@ func (g *fakeGoogle) Downscope(_ context.Context, source, bucket string, grants 
 	return fmt.Sprintf("token-%d", len(g.downs)), time.Now().Add(time.Hour), nil
 }
 
-func (g *fakeGoogle) ListDeleted(_ context.Context, _, bucket, prefix string) ([]sharedstorage.Deleted, error) {
+func (g *fakeGoogle) ListDeleted(_ context.Context, _, _, prefix string) ([]sharedstorage.Deleted, error) {
 	var out []sharedstorage.Deleted
 	for _, d := range g.deleted {
 		if strings.HasPrefix(d.Name, prefix) {
@@ -97,8 +97,12 @@ func (f *fakeLocations) LocationUses(_ context.Context, id string) ([]cloudstora
 	return out, nil
 }
 
-func (f *fakeLocations) ListCopies(context.Context, string) ([]cloudstorage.Copy, error) { return f.copies, nil }
-func (f *fakeLocations) ListDrives(context.Context, string) ([]cloudstorage.Drive, error) { return f.drives, nil }
+func (f *fakeLocations) ListCopies(context.Context, string) ([]cloudstorage.Copy, error) {
+	return f.copies, nil
+}
+func (f *fakeLocations) ListDrives(context.Context, string) ([]cloudstorage.Drive, error) {
+	return f.drives, nil
+}
 
 type fakeVault struct{}
 
@@ -115,8 +119,8 @@ type fakeProcy struct {
 }
 
 func (p *fakeProcy) Token(context.Context) (string, error) { return "procy-source", nil }
-func (p *fakeProcy) Bucket() string                       { return "example-procy" }
-func (p *fakeProcy) Prefix(tid tenant.ID) string          { return "orgs/" + string(tid) + "/" }
+func (p *fakeProcy) Bucket() string                        { return "example-procy" }
+func (p *fakeProcy) Prefix(tid tenant.ID) string           { return "orgs/" + string(tid) + "/" }
 func (p *fakeProcy) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -337,6 +341,9 @@ func TestTokenFullDropsWrite(t *testing.T) {
 	require.NoError(t, f.svc.TouchSession(f.ctx, alice, s.ID, 100, 0))
 	require.NoError(t, f.svc.TouchSession(f.ctx, alice, s.ID, 150, 10))
 	assert.Equal(t, int64(150), f.procy.wrote)
+	require.NoError(t, f.svc.TouchSession(f.ctx, alice, s.ID, 150, 10)) // the same totals again (a final report)
+	require.NoError(t, f.svc.TouchSession(f.ctx, alice, s.ID, 120, 10)) // lower: never counted back
+	assert.Equal(t, int64(150), f.procy.wrote, "reports are totals: each byte counts once")
 
 	// the operator turns Procy storage off: no more tokens
 	f.on = false
@@ -422,7 +429,7 @@ func TestPlaceChangeSchedulesProcyDeletion(t *testing.T) {
 	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceLocation, LocationID: "own", Confirm: true})
 	assert.True(t, f.procy.scheduled[tid], "away from Procy storage")
 	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy, Confirm: true})
-	assert.False(t, f.procy.scheduled[tid], "chosen again: cancelled")
+	assert.False(t, f.procy.scheduled[tid], "chosen again: canceled")
 
 	// turning it off schedules too, and off_since says when
 	f.set(t, sharedstorage.Update{Enabled: false, Place: sharedstorage.PlaceProcy})
