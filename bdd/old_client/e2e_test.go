@@ -160,7 +160,7 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 
 	t.Run("doors with the released client as entry and as exit", func(t *testing.T) {
 		newClient := p.NewClient(helpers.Build(t, filepath.Join(root, "cmd/rport")), "doors-new-client")
-		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+		listen := "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
 		target := "127.0.0.1:" + strconv.Itoa(p.Echo)
 		releasedKey := personKey
 		if hasDoors(oldVersion(t, old)) {
@@ -263,7 +263,7 @@ func TestReleasedClientWithNewServer(t *testing.T) {
 func TestNewClientWithReleasedServer(t *testing.T) {
 	old := oldDir(t)
 	newClient := helpers.Build(t, filepath.Join(helpers.FindProjectRoot(t), "cmd/rport"))
-	listen := "127.0.0.1:" + strconv.Itoa(helpers.FreePort(t))
+	listen := "127.0.0.1:" + strconv.Itoa(helpers.FreeFixedPort(t))
 	p := pair{helpers.StartPairWith(t, filepath.Join(old, "rportd"), newClient, helpers.PairOptions{
 		ClientConf: func(p *helpers.Pair) string {
 			return fmt.Sprintf("\n[[doors.entry]]\n  listen = %q\n  target = '127.0.0.1:%d'\n"+
@@ -337,7 +337,7 @@ func checkDoors(t *testing.T, p *helpers.Pair, oldClient, newClient string) {
 	current.Configure("")
 	releasedKey, currentKey := released.DeviceKey(), current.DeviceKey()
 	target := "127.0.0.1:" + strconv.Itoa(helpers.EchoServer(t))
-	toCurrent, toReleased := helpers.FreePort(t), helpers.FreePort(t)
+	toCurrent, toReleased := helpers.FreeFixedPort(t), helpers.FreeFixedPort(t)
 	listen := func(port int) string { return "127.0.0.1:" + strconv.Itoa(port) }
 	released.Configure(doorsOn + doorLines(listen(toCurrent), target, currentKey))
 	current.Configure(doorLines(listen(toReleased), target, releasedKey))

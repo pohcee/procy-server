@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -69,7 +70,7 @@ func StartPairWith(t *testing.T, rportd, rport string, o PairOptions) *Pair {
 	p := &Pair{T: t, Dir: dir, Echo: EchoServer(t), TunnelEcho: EchoServer(t), rportd: rportd, rport: rport}
 	srvPort, apiPort := FreePort(t), FreePort(t)
 	p.ServerPort = srvPort
-	p.OwnPort = FreePort(t)
+	p.OwnPort = FreeFixedPort(t) // rportd listens there only once the client connects
 	p.API = fmt.Sprintf("http://127.0.0.1:%d/api/v1", apiPort)
 	p.ClientLog = filepath.Join(dir, "client.log")
 	p.ClientData = filepath.Join(dir, "client-data")
@@ -223,6 +224,26 @@ func (c *Client) StartWith(prefix ...string) {
 // Stop stops the client.
 func (c *Client) Stop() { c.proc.stop() }
 
+// Restart stops the client and starts it again; it returns once the new connection is connected. It waits for the
+// server to see the old connection end first: right after the stop the server may still list the client as connected,
+// and Start would return before the new process connected (after its random wait of up to 10 s).
+func (c *Client) Restart(prefix ...string) {
+	c.Stop()
+	c.WaitDisconnected()
+	c.StartWith(prefix...)
+}
+
+// WaitDisconnected waits until the server no longer lists the client as connected.
+func (c *Client) WaitDisconnected() {
+	c.p.WaitFor("client "+c.ID+" to be disconnected", 60*time.Second, func() bool {
+		var cl struct {
+			ConnectionState string `json:"connection_state"`
+		}
+		return c.p.Get("/clients/"+c.ID+"?fields[clients]=connection_state", &cl) == http.StatusOK &&
+			cl.ConnectionState != "connected"
+	})
+}
+
 // WaitConnected waits until the server lists the client as connected.
 func (c *Client) WaitConnected() {
 	c.p.WaitFor("client "+c.ID, 60*time.Second, func() bool {
@@ -249,6 +270,24 @@ func FreePort(t *testing.T) int {
 	require.NoError(t, err)
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// FreeFixedPort is a TCP port of 127.0.0.1 that was free a moment ago, for another process to listen on later. It is
+// outside the ports the system hands out by itself (ephemeral: 32768 and up on Linux, 49152 and up on Windows and
+// macOS), the used_ports of a Pair's rportd (20000-25050) and the fixed ports other tests use (11112, 11113, 12345):
+// a port of FreePort is in the ephemeral range, and anything that listens on port 0 or connects meanwhile, in this
+// test or another program, may get it first.
+func FreeFixedPort(t *testing.T) int {
+	for range 1000 {
+		port := 13000 + rand.IntN(7000) //nolint:gosec // a test's port
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil {
+			l.Close()
+			return port
+		}
+	}
+	t.Fatal("no free port in 13000-19999")
+	return 0
 }
 
 // EchoServer serves an echo on a free port of 127.0.0.1 until the test ends.

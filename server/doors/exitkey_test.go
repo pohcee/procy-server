@@ -283,3 +283,60 @@ func TestExitKeysToldByFewWorkers(t *testing.T) {
 	// once each, those being told when the shared exit connected aside: their news came after (their shared key)
 	assert.LessOrEqual(t, total, n+tellWorkers)
 }
+
+// An entry that couldn't take its door when it got it: it refused put_doors (its doors weren't ready), or another
+// program held the door's address. The door is sent again within seconds, not only at the next sync of every entry
+// (SyncEvery), so its status doesn't stay "hasn't answered" or address_in_use for minutes.
+func TestDoorSentAgainUntilTheEntryTakesIt(t *testing.T) {
+	inUse := func(p sharedoors.Put) sharedoors.PutReply {
+		r := sharedoors.PutReply{}
+		for _, d := range p.Doors {
+			r.Doors = append(r.Doors, sharedoors.Status{ID: d.ID, State: sharedoors.StateAddressInUse, Detail: "in use"})
+		}
+		return r
+	}
+	listening := func(p sharedoors.Put) sharedoors.PutReply {
+		r := sharedoors.PutReply{}
+		for _, d := range p.Doors {
+			r.Doors = append(r.Doors, sharedoors.Status{ID: d.ID, State: sharedoors.StateListening})
+		}
+		return r
+	}
+	for name, first := range map[string]func(*device){
+		"refused":        func(d *device) { d.refuse = 1 },
+		"address in use": func(d *device) { d.putReply = inUse },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.noKeyAgain = 50 * time.Millisecond
+			h.connect(testTenant, "exit", takesFailover)
+			entry := h.connect(testTenant, "entry", takesFailover)
+			door := Door{TenantID: testTenant, ID: "d1", Name: "d1", EntryClientID: "entry", Listen: "192.0.2.20:5432",
+				Sources: []string{"192.0.2.0/24"}, ExitClientID: "exit", Target: "127.0.0.1:5432", Enabled: true}
+			h.store.put(door)
+			entry.mu.Lock()
+			first(entry)
+			entry.mu.Unlock()
+			h.svc.Sync(tenantCtx(), "entry")
+			assert.NotEqual(t, sharedoors.StateListening, stateOf(h.svc.Reply(door)))
+
+			entry.mu.Lock()
+			entry.putReply = listening
+			entry.mu.Unlock()
+			require.Eventually(t, func() bool { return stateOf(h.svc.Reply(door)) == sharedoors.StateListening },
+				3*time.Second, 20*time.Millisecond)
+
+			// taken: no more syncs than the periodic one
+			n := entry.putCount()
+			time.Sleep(300 * time.Millisecond)
+			assert.Equal(t, n, entry.putCount(), "not sent again once taken")
+		})
+	}
+}
+
+func stateOf(st *sharedoors.Status) string {
+	if st == nil {
+		return ""
+	}
+	return st.State
+}

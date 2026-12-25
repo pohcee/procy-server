@@ -60,8 +60,13 @@ A interface não envia nada a terceiros, a menos que você ative isso. Para medi
 Com ele definido, e somente nesse caso:
 
 * O Tag Manager carrega somente nas páginas públicas, enquanto ninguém está conectado: a página inicial, a página de login (e a página de retorno do Google) e as páginas de cadastro. As páginas de quem está conectado nunca o carregam. Sair de uma página que o carregou para uma página de quem está conectado (ao fazer login, por exemplo) é um carregamento completo de página, então nada é enviado a partir do aplicativo.
-* As visualizações de página levam somente o caminho da página, nunca a query string nem o fragmento, por onde passam os códigos de login e os tokens dos links de e-mail. Uma página aberta com uma query string ou um fragmento, como um link de e-mail, não carrega o Tag Manager.
+* As visualizações de página levam somente o caminho da página, nunca a query string nem o fragmento, por onde passam os códigos de login e os tokens dos links de e-mail. Uma página aberta com uma query string ou um fragmento, como um link de e-mail, não carrega o Tag Manager. A única exceção é a página em que um cadastro termina: depois de tirar o token ou o endereço de e-mail da barra de endereços, e se o cadastro deu certo, ela carrega o Tag Manager para enviar `procy_sign_up`, somente se o visitante já tinha aceitado antes.
 * Os padrões do [Consent Mode v2](https://developers.google.com/tag-platform/security/guides/consent) negam todo o armazenamento (`ad_storage`, `ad_user_data`, `ad_personalization`, `analytics_storage`) antes de o contêiner carregar. Um banner pede permissão para cookies de análise: *Aceitar* concede somente `analytics_storage`, e o consentimento para anúncios continua negado. O navegador guarda a escolha por 12 meses, e *Configurações de cookies*, no rodapé da página, a altera.
 * O `rportd` não envia nenhuma Content-Security-Policy, então não há nenhuma a alterar. Se o seu proxy reverso adicionar uma, permita `https://www.googletagmanager.com` (script, img, connect) e `https://*.google-analytics.com` e `https://*.analytics.google.com` (connect, img) nas páginas da interface.
 
 As tags em si, como uma tag do Google Analytics 4 que exige `analytics_storage`, são configuradas no contêiner do Tag Manager. Em toda visualização de página pública, inclusive a primeira, a interface envia ao `dataLayer` um evento `procy_page_view` com `page_path`, `page_location` e `page_title`.
+
+Outros dois eventos servem como eventos principais. Eles só são enviados depois de *Aceitar*, com os mesmos três campos de página:
+
+* `procy_sign_up`: um cadastro foi concluído, mesmo que aguarde aprovação. `method` é `google`, `microsoft`, `generic` (outro provedor) ou `email`. Nunca diz quem se cadastrou.
+* `procy_generate_lead`: um clique no endereço de contato abaixo dos planos da página inicial. `lead_type` é `sales`.

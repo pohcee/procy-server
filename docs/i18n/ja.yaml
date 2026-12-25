@@ -56,7 +56,7 @@ procy_outdated: >
 procy_cookie_settings: Cookie設定
 procy_consent_title: 分析用Cookie
 procy_consent_text: >
-  これらの公開ページへのアクセス数を数えるために、Google AnalyticsのCookieを使用してもよろしいですか？分析目的のみで、広告用Cookieは使用せず、アプリ内の情報も一切含みません。拒否した場合、分析用Cookieは送信されません。
+  これらの公開ページへのアクセス数と登録数を数えるために、Google AnalyticsのCookieを使用してもよろしいですか？分析目的のみで、広告用Cookieは使用せず、アプリ内の情報も一切含みません。拒否した場合、分析用Cookieは送信されません。
 procy_consent_accept: 同意する
 procy_consent_decline: 拒否する
 procy_hint_note: 注記

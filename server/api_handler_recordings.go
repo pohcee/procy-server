@@ -67,9 +67,10 @@ func (al *APIListener) initRecordings(ctx context.Context, repos *Repositories) 
 		defer work.Done()
 		al.recordings.Run(sweepCtx)
 	}()
+	every := endUnrecordedEvery // read here, not in the goroutine: tests change it between listeners
 	go func() {
 		defer work.Done()
-		al.endUnrecordedTerminals(sweepCtx, endUnrecordedEvery)
+		al.endUnrecordedTerminals(sweepCtx, every)
 	}()
 	al.stopRecordings = func() {
 		stop()
