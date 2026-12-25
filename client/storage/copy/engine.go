@@ -198,6 +198,14 @@ func (e *Engine) Update(cfg Config) error {
 	return nil
 }
 
+// SetFull says whether the location is full (Location.Full), keeping the engine and what it holds in memory (an
+// approved Continue). A run in progress keeps the old value: end it to have it take effect.
+func (e *Engine) SetFull(full bool) {
+	e.cfgMu.Lock()
+	e.cfg.Location.Full = full
+	e.cfgMu.Unlock()
+}
+
 func (e *Engine) config() Config {
 	e.cfgMu.Lock()
 	defer e.cfgMu.Unlock()

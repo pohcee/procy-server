@@ -163,6 +163,7 @@ type fakeEngine struct {
 	state     string
 	err       error
 	started   chan struct{}
+	full      []bool // SetFull calls
 }
 
 func (e *fakeEngine) Run(ctx context.Context) error {
@@ -200,6 +201,12 @@ func (e *fakeEngine) Continue() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.continues++
+}
+
+func (e *fakeEngine) SetFull(full bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.full = append(e.full, full)
 }
 
 func (e *fakeEngine) Close() error {

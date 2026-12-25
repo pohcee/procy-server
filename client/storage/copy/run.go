@@ -36,6 +36,15 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if writesBucket(cfg) && cfg.Location.Full {
+		// Held without a plan: nothing is compared or written, Continue doesn't apply, and the index doesn't keep
+		// it (the server says with every put whether the location is still full).
+		e.setStatus(func(st *storage.CopyStatus) {
+			st.State, st.HeldReason, st.HeldDeletes = storage.StateHeld, storage.HeldStorageFull, 0
+			st.Message, st.BytesPerSec, st.NextRun = "", 0, time.Time{}
+		})
+		return ErrHeld
+	}
 	if !win.open(start) {
 		e.setStatus(func(st *storage.CopyStatus) {
 			st.State, st.Message, st.NextRun = storage.StateWaiting, "", win.next(start)
@@ -101,6 +110,9 @@ func (e *Engine) damaged(err error) error {
 	}
 	return fmt.Errorf("the index was damaged (%w); the next run rebuilds it", err)
 }
+
+// writesBucket: the copy may write to the bucket (upload and both ways).
+func writesBucket(cfg Config) bool { return cfg.Copy.Direction != storage.Download }
 
 func (e *Engine) hold(reason string, deletes int64) error {
 	h := heldPlan{reason: reason, deletes: deletes}

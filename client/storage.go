@@ -56,13 +56,13 @@ func LoadSecretsKey(dataDir string) (*clientstorage.SecretsKey, error) {
 	return k, nil
 }
 
-// storageVersion is what the client says at connect: storage.Version and the secrets key with storage on, else 0
+// storageVersion is what the client says at connect: storage.VersionFull (it understands Location.Full) and the secrets key with storage on, else 0
 // and "".
 func (c *Client) storageVersion() (int, string) {
 	if c.storage == nil || c.secretsKey == nil {
 		return 0, ""
 	}
-	return storage.Version, c.secretsKey.Public()
+	return storage.VersionFull, c.secretsKey.Public()
 }
 
 // nextPutSeq numbers a put_storage in the order it came (0 with storage off: nothing is applied then).
