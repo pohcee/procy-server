@@ -152,7 +152,7 @@ In the client's data folder (`/var/lib/rport` on Linux, `C:\Program Files\rport\
 The device keeps no list of its copies and drives. After a restart of the client, they start again when the server
 sends them, right after the client connects.
 
-* **When the client stops**, cloud drives get a second to unmount and are stopped after three. Files that weren't
+* **When the client stops**, cloud drives get one second to unmount and are stopped after three seconds. Files that weren't
   uploaded yet stay in the cache and go up when the drive starts again.
 * **A lost connection** changes nothing: copies and drives go on, and report when the device is back.
 * **A Procy server without cloud storage** (older than 0.44.0, or with it turned off): when the device connects to

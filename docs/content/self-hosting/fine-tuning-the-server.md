@@ -153,7 +153,7 @@ The other settings, with their defaults:
 
 ```toml
 [cloud_storage]
-  ## When a device is told its token expires, at most, so that it asks for a new one: from 10 minutes to 1 hour
+  ## The longest a device may use a token before it must ask for a new one: from 10 minutes to 1 hour
   #token_lifetime = '1h'
   ## How often each device with copies or cloud drives is sent its settings again, with fresh tokens.
   ## Must be shorter than token_lifetime.

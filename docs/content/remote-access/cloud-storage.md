@@ -249,9 +249,9 @@ A run stops before it changes anything, and the copy shows **Held**, when:
 | The folder to copy from is empty | it is there and empty, and the run would delete files at the other side |
 | The bucket folder is empty | it is empty, and the run would delete files on the device |
 | A new index | the copy's index is new or was rebuilt (see [large copies](#large-copies)), and the run would delete files |
-| Too many deletions | the run would delete more than the percentage that you set of the files in the copy |
+| Too many deletions | the run would delete more than the set percentage of the copy's files |
 
-An empty source or bucket folder holds a run that would delete also when the index was just rebuilt. The first run
+An empty source or bucket folder holds a run that would delete files, whatever the index records. The first run
 after a new or rebuilt index never deletes anything without **Continue**. A run that deletes 10 files or fewer is
 never held for the percentage. A percentage of 0 or 100 turns that check off; the others still hold.
 
@@ -325,10 +325,10 @@ Open the device, its **Cloud storage** tab, and click **Add cloud drive**.
 | Setting | Choices | Default |
 | --- | --- | --- |
 | **Storage location** | a storage location, and a folder in it | — |
-| **Appears as** | Windows: a drive letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/archive`) | Windows: a free letter (below) |
+| **As a drive letter** or **In an empty folder** | Windows: a drive letter (`Z:`) or an empty folder; Linux: an empty folder (`/mnt/archive`) | Windows: a free letter (below) |
 | **Read only** | yes or no | no |
-| **Local cache: at most** | how much of the device's disk the cache may use, in GiB (1,024 MiB) | 10 GiB |
-| **Leave free on disk** | the cache stays smaller than this | 1 GiB |
+| **Local cache**, **At most** | how much of the device's disk the cache may use, in GiB (1,024 MiB) | 10 GiB |
+| **Leave free on disk** | the cache leaves at least this much of the disk free | 1 GiB |
 | **Keep unused files for** | files nobody opened for this long are dropped from the cache | 7 days |
 | **Upload after** | seconds a file must be closed and unchanged before it is uploaded | 5 seconds |
 | **Refresh folder listings after** | how long a folder listing is trusted; changes others make in the bucket show up after this long | 60 seconds |
