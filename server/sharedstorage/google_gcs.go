@@ -59,7 +59,11 @@ func (g GCS) Restore(ctx context.Context, source, bucket, name string, generatio
 	if err != nil {
 		return err
 	}
-	_, err = c.Restore(ctx, name, generation)
+	// never over a live object (the same file restored already, or one written since): ifGenerationMatch=0
+	_, err = c.RestoreIfAbsent(ctx, name, generation)
+	if errors.Is(err, gcs.ErrPrecondition) {
+		return ErrFileExists
+	}
 	if errors.Is(err, gcs.ErrNotFound) {
 		// restored a moment ago (the restored object has a new generation): done
 		return nil

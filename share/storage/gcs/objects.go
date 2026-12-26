@@ -746,6 +746,17 @@ func (c *Client) SetMTimeIf(ctx context.Context, name string, gen, metagen int64
 // success when the live object is a newer one with the restored content. A second Restore call after one that
 // succeeded may answer ErrNotFound (the generation is no longer soft-deleted).
 func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, error) {
+	return c.restore(ctx, name, gen, false)
+}
+
+// RestoreIfAbsent is Restore that never replaces a live object: the restore is sent with ifGenerationMatch=0, so it
+// fails with ErrPrecondition when an object of that name exists (atomically, whoever wrote it meanwhile). A retry's
+// 404 or 412 is success when the live object is the restored content, as with Restore.
+func (c *Client) RestoreIfAbsent(ctx context.Context, name string, gen int64) (Object, error) {
+	return c.restore(ctx, name, gen, true)
+}
+
+func (c *Client) restore(ctx context.Context, name string, gen int64, ifAbsent bool) (Object, error) {
 	if err := ValidName(name); err != nil {
 		return Object{}, err
 	}
@@ -765,11 +776,13 @@ func (c *Client) Restore(ctx context.Context, name string, gen int64) (Object, e
 		return Object{}, fmt.Errorf("gcs: restore %q: %w: %v", name, errDecode, err)
 	}
 	var live int64
-	switch lo, err := c.Stat(ctx, name); {
-	case err == nil:
-		live = lo.Generation
-	case !errors.Is(err, ErrNotFound):
-		return Object{}, err
+	if !ifAbsent {
+		switch lo, err := c.Stat(ctx, name); {
+		case err == nil:
+			live = lo.Generation
+		case !errors.Is(err, ErrNotFound):
+			return Object{}, err
+		}
 	}
 	restored := func(ctx context.Context) (Object, bool, error) {
 		o, err := c.Stat(ctx, name)

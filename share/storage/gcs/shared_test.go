@@ -307,3 +307,41 @@ func TestPrefixSize(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+// RestoreIfAbsent never replaces a live object: the restore is sent with ifGenerationMatch=0, so it fails with
+// ErrPrecondition when one exists (atomic, whoever wrote it meanwhile).
+func TestRestoreIfAbsent(t *testing.T) {
+	f := gcstest.New(t)
+	c := f.Client(t)
+	ctx := context.Background()
+	f.SetSoftDeleteDays(7)
+	v1 := f.PutObject("docs/b.txt", []byte("v1"), time.Time{})
+	f.PutObject("docs/b.txt", []byte("v2"), time.Time{})
+	if _, err := c.RestoreIfAbsent(ctx, "docs/b.txt", v1.Generation); !errors.Is(err, gcs.ErrPrecondition) {
+		t.Fatal(err)
+	}
+	if q := f.LastQuery(gcstest.OpRestore); q.Get("ifGenerationMatch") != "0" {
+		t.Fatal(q)
+	}
+	if data := readAll(t, c, "docs/b.txt", 0, 0, -1); string(data) != "v2" {
+		t.Fatal("the live object was replaced:", string(data))
+	}
+
+	v := f.PutObject("docs/c.txt", []byte("cee"), time.Time{})
+	f.DeleteObject("docs/c.txt")
+	o, err := c.RestoreIfAbsent(ctx, "docs/c.txt", v.Generation)
+	if err != nil || o.Size != 3 {
+		t.Fatal(o, err)
+	}
+	if q := f.LastQuery(gcstest.OpRestore); q.Get("ifGenerationMatch") != "0" {
+		t.Fatal(q)
+	}
+
+	// an answer lost after the restore took effect: the retry's 412 is the restored object, success
+	v = f.PutObject("docs/d.txt", []byte("dee"), time.Time{})
+	f.DeleteObject("docs/d.txt")
+	f.LoseAnswer(gcstest.OpRestore, 1)
+	if o, err = c.RestoreIfAbsent(ctx, "docs/d.txt", v.Generation); err != nil || o.Size != 3 {
+		t.Fatal(o, err)
+	}
+}
