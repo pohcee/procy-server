@@ -352,7 +352,7 @@ type plan struct {
 	placeholderDeletes atomic.Int64
 	files, bytes       atomic.Int64
 	dels               atomic.Int64
-	recent       atomic.Int64 // device files left for the next run: changed in the last seconds (settle)
+	recent             atomic.Int64 // device files left for the next run: changed in the last seconds (settle)
 	// waiting: uploads left out because the location is full (fullLimited)
 	waitingFiles, waitingBytes atomic.Int64
 }
