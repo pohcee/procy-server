@@ -11,7 +11,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test
-        run: go test -race -v ./client/...
+        run: go test -race -timeout 30m -v ./client/... # client/storage/copy alone takes 7-10 min with -race here
       - name: Test the storage module
         working-directory: share/storage
         run: go test -race ./...
