@@ -93,6 +93,22 @@ const (
 	HeldNewIndex = "new_index"
 )
 
+// FilesFailedError is returned by Run when the run went through but files failed (they are in Status.Errors): the
+// run didn't do all its work, so the copy is in StateError with this as its message, not up to date. The message
+// holds only what the device saw (the path and the error of the first file).
+type FilesFailedError struct {
+	N     int64
+	First storage.PathError
+}
+
+func (e *FilesFailedError) Error() string {
+	files := "files"
+	if e.N == 1 {
+		files = "file"
+	}
+	return fmt.Sprintf("%d %s failed: %s: %s", e.N, files, e.First.Path, e.First.Message)
+}
+
 // ErrHeld is returned by Run when the safety check stopped it; Status says why.
 var ErrHeld = errors.New("held by the safety check")
 
@@ -121,6 +137,8 @@ type Engine struct {
 	id, dataDir string // don't change
 
 	uploaded, downloaded atomic.Int64 // totals since start
+	failed               atomic.Int64 // files that failed in the current run (pathError)
+	firstFailure         storage.PathError
 	conflicts            atomic.Int64
 	moved                atomic.Int64 // bytes moved in the current run, for the speed
 	pendingFiles         atomic.Int64
@@ -253,7 +271,11 @@ func (e *Engine) Close() error {
 
 func (e *Engine) pathError(p string, err error) {
 	e.log.Debugf("copy %s: %s: %v", e.id, p, err)
+	e.failed.Add(1)
 	e.setStatus(func(st *storage.CopyStatus) {
+		if e.firstFailure.Path == "" {
+			e.firstFailure = storage.PathError{Path: p, Message: err.Error()}
+		}
 		st.Errors = append(st.Errors, storage.PathError{Path: p, Message: err.Error()})
 		if len(st.Errors) > maxErrors {
 			st.Errors = st.Errors[len(st.Errors)-maxErrors:]

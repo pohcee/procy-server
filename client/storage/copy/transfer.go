@@ -334,8 +334,9 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 	}
 	name := t.prefix + p
 	opts := gcs.PutOptions{IfGenerationMatch: &ifGen, MTime: l.MTime}
+	// Only the speed counts bytes as they go: UploadedBytes (which the server meters as storage written) counts an
+	// object once it is stored, below; a refused or broken upload adds nothing.
 	m := t.meter
-	m.count = func(n int64) { e.moved.Add(n); e.uploaded.Add(n) }
 	var obj gcs.Object
 	var crc uint32
 	if l.Size <= e.small {
@@ -361,6 +362,7 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 			return record{}, err
 		}
 	}
+	e.uploaded.Add(l.Size)
 	return record{Size: l.Size, MTime: l.MTime.UnixNano(), CRC: crc, Gen: obj.Generation}, nil
 }
 

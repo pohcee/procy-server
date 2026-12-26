@@ -54,6 +54,8 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.State, st.LastRunStarted, st.Errors, st.Message = storage.StateScanning, start, nil, ""
 		st.HeldReason, st.HeldDeletes, st.BytesPerSec = "", 0, 0
+		e.failed.Store(0)
+		e.firstFailure = storage.PathError{}
 	})
 	e.pendingFiles.Store(0)
 	e.pendingBytes.Store(0)
@@ -68,6 +70,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	if terr != nil && err == nil {
 		err = e.damaged(terr)
 	}
+	if n := e.failed.Load(); n > 0 && (err == nil || errors.Is(err, ErrHeld) && cfg.Location.Full) {
+		// Files failed in a run that otherwise went through (also one held only because the location is full):
+		// it is an error, not up to date.
+		e.stMu.Lock()
+		err = &FilesFailedError{N: n, First: e.firstFailure}
+		e.stMu.Unlock()
+	}
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.Files, st.Bytes, st.BytesPerSec = files, bytes, 0
 		st.PendingFiles, st.PendingBytes = e.pendingFiles.Load(), e.pendingBytes.Load()
@@ -76,6 +85,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		case errors.Is(err, ErrOutsideWindow):
 			st.State, st.NextRun = storage.StateWaiting, win.next(e.now())
 			st.Message = "The time window closed; the rest is copied when it opens again."
+		case errors.As(err, new(*FilesFailedError)):
+			// The run went through: what could be done was done (LastRunFinished), but not all of it.
+			st.State, st.Message, st.LastRunFinished = storage.StateError, err.Error(), e.now()
 		case err != nil:
 			st.State, st.Message = storage.StateError, err.Error()
 		default:
