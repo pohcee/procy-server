@@ -295,6 +295,8 @@ func TestHideProcyStatus(t *testing.T) {
 	assert.Equal(t, `x gcs: delete "x": 403 `+cloudstorage.ProcyHidden, h.Drive.Message)
 	assert.Equal(t, google, v.Copy.Errors[0].Message, "the original isn't changed")
 	assert.Equal(t, "nothing to hide", cloudstorage.HideProcyMessage("nothing to hide"))
+	assert.Equal(t, "gcs: metadata token: 403 "+cloudstorage.ProcyHidden,
+		cloudstorage.HideProcyMessage("gcs: metadata token: 403 Forbidden"))
 	assert.Equal(t, "upload: "+cloudstorage.ProcyHidden, cloudstorage.HideProcyMessage("upload: denied to a-b@c-d.iam.gserviceaccount.com"))
 }
 

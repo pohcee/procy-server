@@ -16,7 +16,7 @@ var (
 	serviceAccount = regexp.MustCompile(`[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com`)
 	// gcsAnswer is the start of an error of share/storage/gcs (gcs.Error): what failed and Google's status, which
 	// are kept; Google's message follows.
-	gcsAnswer = regexp.MustCompile(`gcs: [a-z]+(?: "(?:[^"\\]|\\.)*")?: \d{3} `)
+	gcsAnswer = regexp.MustCompile(`gcs: [a-z][a-z ]*?(?: "(?:[^"\\]|\\.)*")?: \d{3} `)
 )
 
 // HideProcyMessage returns s without Google's message nor any service account: an error of share/storage/gcs keeps

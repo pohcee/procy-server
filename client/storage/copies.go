@@ -93,6 +93,9 @@ type copyRunner struct {
 	waitMsg  string
 	last     storage.CopyStatus // the engine's last status, kept when it is closed
 	retry    time.Time          // a run that couldn't start is tried again then
+	// recentRetried: the last run was a quick rerun for files that had just changed (recentRetry); the next such
+	// rerun waits for a run without them
+	recentRetried bool
 	// needPassword: next asks for the share's password once it has released mu
 	needPassword bool
 	// signInRefused: the share refused the sign-in; no run until the spec changes or Run now is pressed
@@ -351,8 +354,13 @@ func (r *copyRunner) once(ctx context.Context) {
 	r.cancel = nil
 	r.running = false
 	r.lastEnd = r.m.clock.Now()
+	// once per streak: a file that changes all the time (a log, a database) is recent at every run
 	if rf, ok := e.(recentFiles); ok && err == nil && rf.RecentFiles() > 0 {
-		r.retry = r.lastEnd.Add(recentRetry)
+		if !r.recentRetried {
+			r.retry, r.recentRetried = r.lastEnd.Add(recentRetry), true
+		}
+	} else if err == nil {
+		r.recentRetried = false
 	}
 	switch {
 	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):

@@ -301,3 +301,23 @@ func TestCopyRunsAgainSoonForRecentFiles(t *testing.T) {
 	eventually(t, func() bool { return runs(e) == 2 })
 	eventually(t, func() bool { return tm.clock.waiting(5*time.Minute) == 1 }, "then the interval again")
 }
+
+// A file that changes all the time (a log, a database) is recent at every run: the copy runs again soon once, then
+// at its interval, not every few seconds.
+func TestCopyRunsAgainSoonOncePerStreak(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	var recent atomic.Int64
+	recent.Store(1)
+	tm.engines.make = func(e *fakeEngine) { e.recent = &recent }
+	tm.Connected(tm.conn, storage.Version)
+	tm.Put(devicePut(testCopy("c1", t.TempDir())))
+	e := waitEngine(t, tm)
+	eventually(t, func() bool { return runs(e) == 1 })
+	eventually(t, func() bool { return tm.clock.waiting(recentRetry) == 1 })
+	tm.clock.Advance(recentRetry)
+	eventually(t, func() bool { return runs(e) == 2 })
+	eventually(t, func() bool { return tm.clock.waiting(5*time.Minute) == 1 }, "still recent: the interval")
+	tm.clock.Advance(5 * time.Minute)
+	eventually(t, func() bool { return runs(e) == 3 })
+	eventually(t, func() bool { return tm.clock.waiting(5*time.Minute) == 1 }, "and again the interval")
+}
