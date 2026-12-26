@@ -57,8 +57,8 @@ func TestTokenSourceRefreshAndRequests(t *testing.T) {
 	assert.Equal(t, "tok-1", tok)
 	assert.Len(t, tm.conn.reasons(), 2, "at most once a minute")
 
-	// an older token doesn't replace a newer one; a put without secrets changes nothing
-	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "old", Expires: tm.clock.Now()}}}, true)
+	// an older put's token doesn't replace a newer one; a put without secrets changes nothing
+	tm.secrets.merge(storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "old", Expires: tm.clock.Now()}}}, false)
 	tm.Put(put)
 	tok, _ = ts.Token(context.Background())
 	assert.Equal(t, "tok-1", tok)
@@ -114,4 +114,41 @@ func waitEngine(t *testing.T, tm *testManager) *fakeEngine {
 	t.Helper()
 	require.Eventually(t, func() bool { return tm.engines.last() != nil }, 5*time.Second, 5*time.Millisecond)
 	return tm.engines.last()
+}
+
+// Full → no longer full: the server mints a fresh token on every put. The token of the newest put is used at once,
+// even when it expires no later than the one held (a read-only token minted while the location was full); a put that
+// is older than the newest one applied never replaces a token.
+func TestNewestPutTokenReplaces(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	tm.Connected(tm.conn, storage.Version)
+	key := storage.TokenKey("loc1", true)
+	ts := tokenSource{s: tm.secrets, key: key}
+	put := storage.Put{Locations: []storage.Location{testLocation()}, Copies: []storage.Copy{testCopy("c1", t.TempDir())}}
+	now := tm.clock.Now()
+	full := put
+	full.Locations = []storage.Location{testLocation()}
+	full.Locations[0].Full = true
+	tm.Put(sealedPut(t, tm, full, storage.Secrets{Tokens: map[string]storage.Token{
+		key: {AccessToken: "read-only", Expires: now.Add(time.Hour)}}}))
+	tok, err := ts.Token(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "read-only", tok)
+
+	for i, exp := range []time.Duration{time.Hour, 50 * time.Minute} {
+		w := "write-" + string(rune('1'+i))
+		tm.Put(sealedPut(t, tm, put, storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: w, Expires: now.Add(exp)}}}))
+		tok, err = ts.Token(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, w, tok, "the newest put's token is used at once (expiry %s)", exp)
+	}
+
+	// a put that started before the newest one applied but ends after it doesn't replace the newer token
+	late := tm.NextPutSeq()
+	tm.Put(sealedPut(t, tm, put, storage.Secrets{Tokens: map[string]storage.Token{key: {AccessToken: "write-3", Expires: now.Add(40 * time.Minute)}}}))
+	tm.PutSeq(late, tm.conn, sealedPut(t, tm, full, storage.Secrets{Tokens: map[string]storage.Token{
+		key: {AccessToken: "stale", Expires: now.Add(2 * time.Hour)}}}))
+	tok, err = ts.Token(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "write-3", tok, "an older put's token never wins")
 }
