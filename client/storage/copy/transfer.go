@@ -31,8 +31,8 @@ type transfers struct {
 // execute carries out a plan: MaxParallel workers, half of them preferring large files so that neither kind waits for
 // the other; no file is started outside the window; folders are removed last, deepest first.
 func (e *Engine) execute(ctx context.Context, cfg Config, fsys source.FS, p *plan, win window) error {
-	e.pendingFiles.Store(p.files.Load())
-	e.pendingBytes.Store(p.bytes.Load())
+	e.pendingFiles.Store(p.files.Load() + p.waitingFiles.Load()) // the uploads that wait stay pending
+	e.pendingBytes.Store(p.bytes.Load() + p.waitingBytes.Load())
 	e.setStatus(func(st *storage.CopyStatus) { st.State = storage.StateCopying })
 	e.moved.Store(0)
 

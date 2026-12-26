@@ -33,7 +33,7 @@ func fullPut(full bool, c ...storage.Copy) storage.Put {
 }
 
 // A location that becomes full ends the run under way of a copy that writes to it and runs it again at once (the
-// engine, told of it, holds); when it is no longer full the copy runs at once, not after its interval. The engine is
+// engine, told of it, uploads nothing then); when it is no longer full the copy runs at once, not after its interval. The engine is
 // kept throughout (a Continue it was given stays). A download copy's run isn't ended.
 func TestFullChangeRestartsWritingCopies(t *testing.T) {
 	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)

@@ -36,15 +36,6 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if writesBucket(cfg) && cfg.Location.Full {
-		// Held without a plan: nothing is compared or written, Continue doesn't apply, and the index doesn't keep
-		// it (the server says with every put whether the location is still full).
-		e.setStatus(func(st *storage.CopyStatus) {
-			st.State, st.HeldReason, st.HeldDeletes = storage.StateHeld, storage.HeldStorageFull, 0
-			st.Message, st.BytesPerSec, st.NextRun = "", 0, time.Time{}
-		})
-		return ErrHeld
-	}
 	if !win.open(start) {
 		e.setStatus(func(st *storage.CopyStatus) {
 			st.State, st.Message, st.NextRun = storage.StateWaiting, "", win.next(start)
@@ -54,6 +45,9 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.State, st.LastRunStarted, st.Errors, st.Message = storage.StateScanning, start, nil, ""
 		st.HeldReason, st.HeldDeletes, st.BytesPerSec = "", 0, 0
+		if fullLimited(cfg) {
+			st.HeldReason = storage.HeldStorageFull // why uploads wait, also while the run goes
+		}
 		e.failed.Store(0)
 		e.firstFailure = storage.PathError{}
 	})
@@ -70,7 +64,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if terr != nil && err == nil {
 		err = e.damaged(terr)
 	}
-	if n := e.failed.Load(); n > 0 && (err == nil || errors.Is(err, ErrHeld) && cfg.Location.Full) {
+	if n := e.failed.Load(); n > 0 && (err == nil || errors.Is(err, errStorageFull)) {
 		// Files failed in a run that otherwise went through (also one held only because the location is full):
 		// it is an error, not up to date.
 		e.stMu.Lock()
@@ -80,7 +74,14 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.setStatus(func(st *storage.CopyStatus) {
 		st.Files, st.Bytes, st.BytesPerSec = files, bytes, 0
 		st.PendingFiles, st.PendingBytes = e.pendingFiles.Load(), e.pendingBytes.Load()
+		if fullLimited(cfg) && !errors.Is(err, ErrHeld) || errors.Is(err, errStorageFull) {
+			// Uploads wait: said with StateError and the other states too. A safety hold keeps its own reason.
+			st.HeldReason, st.HeldDeletes = storage.HeldStorageFull, 0
+		}
 		switch {
+		case errors.Is(err, errStorageFull):
+			// The run did all it may: deletions and downloads. Uploads wait (PendingFiles, PendingBytes).
+			st.State, st.LastRunFinished = storage.StateHeld, e.now()
 		case errors.Is(err, ErrHeld):
 		case errors.Is(err, ErrOutsideWindow):
 			st.State, st.NextRun = storage.StateWaiting, win.next(e.now())
@@ -125,6 +126,18 @@ func (e *Engine) damaged(err error) error {
 
 // writesBucket: the copy may write to the bucket (upload and both ways).
 func writesBucket(cfg Config) bool { return cfg.Copy.Direction != storage.Download }
+
+// fullLimited: the copy writes to a location that is full (Location.Full, Procy storage over its limit). Its runs
+// compare both sides and do everything but add to the bucket: deletions in the bucket (mirror, both ways) and on the
+// device, and downloads, go on, so that people can free space; uploads of new and changed files, conflict copies and
+// folder objects wait. Such a run ends Held with storage.HeldStorageFull (errStorageFull), the uploads that wait as
+// PendingFiles and PendingBytes. The hold isn't kept in the index and Continue doesn't apply: it ends when a put says
+// the location is no longer full. Its safety checks (too many deletions, ...) hold as at any time. A run whose files
+// failed is StateError (FilesFailedError) and keeps HeldReason HeldStorageFull, so the reason uploads wait still shows.
+func fullLimited(cfg Config) bool { return writesBucket(cfg) && cfg.Location.Full }
+
+// errStorageFull: the run did what it may while the location is full; uploads wait (see fullLimited).
+var errStorageFull = fmt.Errorf("%w: the location is full; uploads wait", ErrHeld)
 
 func (e *Engine) hold(reason string, deletes int64) error {
 	h := heldPlan{reason: reason, deletes: deletes}
@@ -271,6 +284,9 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 		e.rebuilt = false
 		err = e.ix.setMetaTime(keyFullList, start)
 	}
+	if err == nil && fullLimited(cfg) {
+		err = errStorageFull
+	}
 	return err
 }
 
@@ -334,6 +350,8 @@ type plan struct {
 	placeholderDeletes atomic.Int64
 	files, bytes       atomic.Int64
 	dels               atomic.Int64
+	// waiting: uploads left out because the location is full (fullLimited)
+	waitingFiles, waitingBytes atomic.Int64
 }
 
 func (p *plan) remove() {
@@ -461,6 +479,7 @@ type planner struct {
 	fsys      source.FS
 	sk        skipper
 	downloads bool
+	noUploads bool // the location is full: what would add to the bucket waits (fullLimited)
 	w         *walker
 	lhead     *localItem
 	ic        *indexCursor
@@ -481,7 +500,7 @@ func (e *Engine) plan(ctx context.Context, cfg Config, m mode, fsys source.FS, f
 	}
 	prefix := fullPrefix(cfg)
 	pl := &planner{e: e, ctx: ctx, m: m, p: p, fsys: fsys, sk: skipper{patterns: cfg.Copy.Skip},
-		downloads: m.direction != storage.Upload}
+		downloads: m.direction != storage.Upload, noUploads: fullLimited(cfg)}
 	windows := fsys != nil && fsys.WindowsNames()
 
 	if pl.ic, err = e.ix.cursor(); err != nil {
@@ -666,6 +685,16 @@ func (pl *planner) emit(op opKind, path string, l, r side) {
 		return
 	}
 	s := p.small
+	if pl.noUploads {
+		switch op {
+		case opUpload, opConflict, opPlaceholder:
+			if op != opPlaceholder {
+				p.waitingFiles.Add(1)
+				p.waitingBytes.Add(l.Size)
+			}
+			return
+		}
+	}
 	switch op {
 	case opRmdir:
 		p.rmdirs = append(p.rmdirs, path) // only from the merge goroutine

@@ -145,7 +145,8 @@ func (r *copyRunner) update(spec EngineSpec) {
 		locationFields(old.Location) != locationFields(spec.Location) ||
 		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
 	// Full is told to the engine, which is kept (with a Continue it was given). A location that becomes full ends
-	// the run of a copy that writes to it, and the next run holds; one that is no longer full lets it run at once,
+	// the run of a copy that writes to it (it may be uploading), and the next run, at once, only deletes and downloads
+	// and is then held with storage_full; one that is no longer full lets it run at once,
 	// unless the shared drive refused the saved password. A download copy goes on as it was.
 	fullChanged := old.Location.Full != spec.Location.Full
 	if fullChanged && r.engine != nil {
