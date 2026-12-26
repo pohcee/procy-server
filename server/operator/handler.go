@@ -331,9 +331,11 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 }
 
 // systemTenantRoutes are the routes (below routes.AllRoutesPrefix) the system tenant is served: its own account,
-// tokens and 2FA, its users and groups (the operators), its audit log and the operator API.
+// tokens and 2FA, its users and groups (the operators), its audit log, the operator API, and the approval of their
+// own CLI sign-in (procy login: /cli-login/{user_code}, /approve, /deny; the handler checks the sign-in policy, so
+// operators approve with an OIDC session of an allowed provider only).
 var systemTenantRoutes = []string{
-	"/status", "/me", "/users", "/user-groups", "/auditlog", RoutePrefix,
+	"/status", "/me", "/users", "/user-groups", "/auditlog", "/cli-login", RoutePrefix,
 }
 
 // SystemTenantGuard serves requests of the system tenant only on the routes it needs (systemTenantRoutes) and

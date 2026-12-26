@@ -131,6 +131,9 @@ func newRouter(svc Service, who testUser) *mux.Router {
 	secure.HandleFunc("/me/tokens", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	secure.HandleFunc("/users/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	secure.HandleFunc("/usersx", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	secure.HandleFunc("/cli-login/{code}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	secure.HandleFunc("/cli-login/{code}/approve", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	secure.HandleFunc("/cli-loginx", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	return r
 }
 
@@ -301,6 +304,10 @@ func TestSystemTenantGuard(t *testing.T) {
 		"/me":        http.StatusTeapot,
 		"/me/tokens": http.StatusTeapot,
 		"/users/bob": http.StatusTeapot,
+		// operators approve their own CLI sign-in (procy login) with their web session
+		"/cli-login/ABCD-EFGH":         http.StatusTeapot,
+		"/cli-login/ABCD-EFGH/approve": http.StatusTeapot,
+		"/cli-loginx":                  http.StatusForbidden,
 	} {
 		code, out := do(t, r, http.MethodGet, path, "")
 		assert.Equal(t, want, code, "%s: %s", path, out["_raw"])
