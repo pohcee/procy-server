@@ -606,6 +606,8 @@ type storageViews struct {
 	devices   map[string]cloudstorage.Device
 	// sharedName is the name of shared storage ("" without)
 	sharedName string
+	// sharedProcy: shared storage is in Procy storage (its items' statuses are hidden)
+	sharedProcy bool
 }
 
 func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*storageViews, error) {
@@ -626,6 +628,7 @@ func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*s
 		if st, err := al.shared.service.Settings(ctx); err == nil {
 			v.sharedName = st.Name
 		}
+		v.sharedProcy = al.shared.service.InProcy(ctx)
 	}
 	for i := range sts {
 		s := &sts[i]
@@ -656,13 +659,22 @@ func (v *storageViews) status(clientID, kind, id string) *cloudstorage.Status {
 func (v *storageViews) copy(c cloudstorage.Copy) copyView {
 	dev := v.device(c.ClientID)
 	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locationName(c.LocationID),
-		Status: cloudstorage.StatusView(cloudstorage.KindCopy, v.status(c.ClientID, cloudstorage.KindCopy, c.ID), dev)}
+		Status: v.hide(c.LocationID, cloudstorage.StatusView(cloudstorage.KindCopy, v.status(c.ClientID, cloudstorage.KindCopy, c.ID), dev))}
 }
 
 func (v *storageViews) drive(d cloudstorage.Drive) driveView {
 	dev := v.device(d.ClientID)
 	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locationName(d.LocationID),
-		Status: cloudstorage.StatusView(cloudstorage.KindDrive, v.status(d.ClientID, cloudstorage.KindDrive, d.ID), dev)}
+		Status: v.hide(d.LocationID, cloudstorage.StatusView(cloudstorage.KindDrive, v.status(d.ClientID, cloudstorage.KindDrive, d.ID), dev))}
+}
+
+// hide hides Google's words and service accounts in the status of an item in shared storage while it is in Procy
+// storage: reports stored by a device process weren't hidden when they came in (cloudstorage.HideProcyStatus).
+func (v *storageViews) hide(locationID string, st cloudstorage.ItemStatus) cloudstorage.ItemStatus {
+	if locationID != cloudstorage.SharedID || !v.sharedProcy {
+		return st
+	}
+	return cloudstorage.HideProcyStatus(st)
 }
 
 func (v *storageViews) locationName(id string) string {

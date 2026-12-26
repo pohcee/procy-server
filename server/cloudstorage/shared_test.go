@@ -25,6 +25,13 @@ type fakeShared struct {
 	place *cloudstorage.SharedPlace
 	mints []string
 	wrote []int64
+	procy bool
+}
+
+func (f *fakeShared) InProcy(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.procy
 }
 
 func (f *fakeShared) DeviceWrote(_ context.Context, n int64) {
@@ -107,8 +114,14 @@ func TestSharedLocationInPut(t *testing.T) {
 		"limited to the folders of the device's items")
 	assert.Equal(t, "shared-example-shared/shared/[common/]-false", secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, false)].AccessToken)
 
-	// full: a client that knows it is told; every client gets read-only tokens
+	// full: a client before StorageVersion 2 can't be told, so its token is read only
 	sh.set("example-shared", "shared/", true)
+	require.NoError(t, h.svc.Push(ctxA, "c1"))
+	secrets = h.open(t, h.pusher.last().Put.Sealed)
+	assert.Equal(t, "shared-example-shared/shared/[devices/web-01/]-false", secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, true)].AccessToken)
+
+	// a client that knows it is told, and keeps its write token: it holds uploads itself, and its deletions (two-way
+	// copies, cloud drives) still free space
 	h.devs.set("c1", func() cloudstorage.Device { d := h.devs.get("c1"); d.StorageVersion = storage.VersionFull; return d }())
 	require.NoError(t, h.svc.Push(ctxA, "c1"))
 	put = h.pusher.last().Put
@@ -118,7 +131,7 @@ func TestSharedLocationInPut(t *testing.T) {
 		}
 	}
 	secrets = h.open(t, put.Sealed)
-	assert.Equal(t, "shared-example-shared/shared/[devices/web-01/]-false", secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, true)].AccessToken)
+	assert.Equal(t, "shared-example-shared/shared/[devices/web-01/]-true", secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, true)].AccessToken)
 
 	// moved: the next put has the new place (the device's index is of its bucket and folder: a fresh one)
 	sh.set("example-elsewhere", "", false)
@@ -223,3 +236,73 @@ func (failingProcy) Usage(context.Context, tenant.ID) (*sharedstorage.ProcyUsage
 func (failingProcy) ScheduleDeletion(context.Context, tenant.ID) error { return nil }
 func (failingProcy) CancelDeletion(context.Context, tenant.ID) error   { return nil }
 func (failingProcy) Wrote(context.Context, tenant.ID, int64)           {}
+
+// B: in Procy storage, what devices report of their items in shared storage never shows the operators' service
+// account nor Google's words (they are logged on the server); items of the organization's own locations keep them.
+func TestDeviceReportHidesProcyDetails(t *testing.T) {
+	h, sh := newSharedHarness(t)
+	sh.set("example-procy", "orgs/t/", false)
+	sh.procy = true
+	up := storetest.InFolder(storetest.NewCopy("c1", cloudstorage.SharedID), "devices/web-01/")
+	require.NoError(t, h.store.InsertCopy(ctxA, up))
+	other := storetest.NewCopy("c1", h.loc.ID)
+	require.NoError(t, h.store.InsertCopy(ctxA, other))
+	d := storetest.NewDrive("c1", cloudstorage.SharedID, "S:")
+	require.NoError(t, h.store.InsertDrive(ctxA, d))
+	const google = `gcs: put "orgs/t/devices/web-01/a.txt": 403 operator-sa@procy-prod.iam.gserviceaccount.com does ` +
+		`not have storage.objects.create access to the Google Cloud Storage object. (the credentials lack a permission on the bucket)`
+	h.svc.Report(ctxA, "c1", storage.Report{
+		Copies: []storage.CopyStatus{
+			{ID: up.ID, State: storage.StateError, Message: "3 files failed: " + google,
+				Errors: []storage.PathError{{Path: "a.txt", Message: google}, {Path: "b.txt", Message: "open b.txt: permission denied"}}},
+			{ID: other.ID, State: storage.StateError, Message: google}},
+		Drives: []storage.DriveStatus{{ID: d.ID, State: "error", Message: "uploads fail: sa-2@x-1.iam.gserviceaccount.com denied"}}})
+	sts, err := h.store.ListStatus(ctxA, "c1")
+	require.NoError(t, err)
+	seen := 0
+	for _, st := range sts {
+		info := string(st.Info)
+		switch st.ID {
+		case up.ID, d.ID:
+			seen++
+			assert.NotContains(t, info, "gserviceaccount.com", st.ID)
+			assert.NotContains(t, info, "does not have", st.ID)
+			assert.Contains(t, info, cloudstorage.ProcyHidden, st.ID)
+		case other.ID:
+			seen++
+			assert.Contains(t, info, "operator-sa@procy-prod.iam.gserviceaccount.com", "the organization's own location")
+		}
+	}
+	assert.Equal(t, 3, seen)
+	v := cloudstorage.StatusView(cloudstorage.KindCopy, statusOf(sts, up.ID), h.devs.get("c1"))
+	require.NotNil(t, v.Copy)
+	require.Len(t, v.Copy.Errors, 2)
+	assert.Equal(t, `gcs: put "orgs/t/devices/web-01/a.txt": 403 `+cloudstorage.ProcyHidden, v.Copy.Errors[0].Message,
+		"what failed and Google's status are kept")
+	assert.Equal(t, "open b.txt: permission denied", v.Copy.Errors[1].Message, "the device's own words stay")
+}
+
+// What a device process stored (it can't tell where shared storage is) is hidden when it is read.
+func TestHideProcyStatus(t *testing.T) {
+	const google = `gcs: delete "x": 403 sa@p-1.iam.gserviceaccount.com does not have storage.objects.delete access.`
+	v := cloudstorage.ItemStatus{State: storage.StateError, Message: google,
+		Copy:  &storage.CopyStatus{Message: google, Errors: []storage.PathError{{Path: "x", Message: google}}},
+		Drive: &storage.DriveStatus{Message: "x " + google}}
+	h := cloudstorage.HideProcyStatus(v)
+	assert.Equal(t, `gcs: delete "x": 403 `+cloudstorage.ProcyHidden, h.Message)
+	assert.Equal(t, `gcs: delete "x": 403 `+cloudstorage.ProcyHidden, h.Copy.Message)
+	assert.Equal(t, `gcs: delete "x": 403 `+cloudstorage.ProcyHidden, h.Copy.Errors[0].Message)
+	assert.Equal(t, `x gcs: delete "x": 403 `+cloudstorage.ProcyHidden, h.Drive.Message)
+	assert.Equal(t, google, v.Copy.Errors[0].Message, "the original isn't changed")
+	assert.Equal(t, "nothing to hide", cloudstorage.HideProcyMessage("nothing to hide"))
+	assert.Equal(t, "upload: "+cloudstorage.ProcyHidden, cloudstorage.HideProcyMessage("upload: denied to a-b@c-d.iam.gserviceaccount.com"))
+}
+
+func statusOf(sts []cloudstorage.Status, id string) *cloudstorage.Status {
+	for i := range sts {
+		if sts[i].ID == id {
+			return &sts[i]
+		}
+	}
+	return nil
+}

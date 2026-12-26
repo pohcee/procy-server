@@ -105,6 +105,10 @@ type Service struct {
 
 	// pushing: a PushAll runs (Run starts the next only after it)
 	pushing atomic.Bool
+
+	// hidden: the messages of devices' items in Procy storage logged already (hideProcy), to log each once
+	hiddenMu sync.Mutex
+	hidden   map[string]struct{}
 }
 
 type clientKey struct {
@@ -513,7 +517,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			var tok storage.Token
 			var err error
 			if id == SharedID {
-				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write)
+				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, dev.StorageVersion)
 			} else {
 				tok, err = s.token(ctx, tid, l, write)
 			}
@@ -648,10 +652,83 @@ func (s *Service) Connected(ctx context.Context, clientID string) {
 }
 
 func (s *Service) Report(ctx context.Context, clientID string, r storage.Report) {
+	if s.o.Shared != nil && (len(r.Copies) > 0 || len(r.Drives) > 0) && s.o.Shared.InProcy(ctx) {
+		r = s.hideProcy(ctx, clientID, r)
+	}
 	inc := SaveReport(ctx, s.o.Store, s.o.Meter, s.o.Log, clientID, r)
 	if s.o.Shared != nil && len(inc) > 0 {
 		s.sharedWrote(ctx, clientID, inc)
 	}
+}
+
+// hideProcy returns r with the messages of the device's items in shared storage (in Procy storage) hidden
+// (HideProcyMessage), logging what was hidden.
+func (s *Service) hideProcy(ctx context.Context, clientID string, r storage.Report) storage.Report {
+	copies, err := s.o.Store.ListCopies(ctx, clientID)
+	drives, derr := s.o.Store.ListDrives(ctx, clientID)
+	if err := errors.Join(err, derr); err != nil {
+		// unknown which are in shared storage: every item's messages are hidden rather than show the operators'
+		s.o.Log.Errorf("device %s: reading its items to hide Procy storage's details in its report: %v", clientID, err)
+	}
+	shared := map[string]bool{}
+	for _, c := range copies {
+		shared[StatusKey(KindCopy, c.ID)] = c.LocationID == SharedID
+	}
+	for _, d := range drives {
+		shared[StatusKey(KindDrive, d.ID)] = d.LocationID == SharedID
+	}
+	in := func(kind, id string) bool {
+		v, known := shared[StatusKey(kind, id)]
+		return v || !known
+	}
+	tid, _ := tenant.FromContext(ctx)
+	logged := func(kind, id, before, after string) {
+		if before != after && s.firstHidden(string(tid)+"/"+clientID+"/"+kind+"/"+id, before) {
+			s.o.Log.Infof("device %s of %s: %s %s in Procy storage reported (hidden from the organization): %s",
+				clientID, tid, kind, id, truncate(before, maxMessage))
+		}
+	}
+	out := r
+	out.Copies = make([]storage.CopyStatus, len(r.Copies))
+	for i, c := range r.Copies {
+		out.Copies[i] = c
+		if in(KindCopy, c.ID) {
+			h := hideCopyStatus(c)
+			logged(KindCopy, c.ID, c.Message, h.Message)
+			for j := range h.Errors {
+				logged(KindCopy, c.ID, c.Errors[j].Message, h.Errors[j].Message)
+			}
+			out.Copies[i] = h
+		}
+	}
+	out.Drives = make([]storage.DriveStatus, len(r.Drives))
+	for i, d := range r.Drives {
+		out.Drives[i] = d
+		if in(KindDrive, d.ID) {
+			h := hideDriveStatus(d)
+			logged(KindDrive, d.ID, d.Message, h.Message)
+			for j := range h.Errors {
+				logged(KindDrive, d.ID, d.Errors[j].Message, h.Errors[j].Message)
+			}
+			out.Drives[i] = h
+		}
+	}
+	return out
+}
+
+// firstHidden reports whether msg is new for item key since it was last logged (devices report every minute).
+func (s *Service) firstHidden(key, msg string) bool {
+	s.hiddenMu.Lock()
+	defer s.hiddenMu.Unlock()
+	if s.hidden == nil || len(s.hidden) > 10000 {
+		s.hidden = map[string]struct{}{}
+	}
+	k := key + "\x00" + msg
+	if _, ok := s.hidden[k]; ok {
+		return false
+	}
+	s.hidden[k] = struct{}{}
+	return true
 }
 
 // sharedWrote tells shared storage what the device's copies and cloud drives into it uploaded since their last
