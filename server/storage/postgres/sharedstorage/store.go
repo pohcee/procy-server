@@ -108,7 +108,7 @@ func (s *Store) InsertSession(ctx context.Context, in *sharedstorage.Session) er
 	err := s.inTenant(ctx, func(tx *sqlx.Tx, tid tenant.ID) error {
 		v.TenantID = tid
 		_, err := tx.NamedExecContext(ctx, `INSERT INTO shared_storage_sessions (tenant_id, `+sharedstorage.SessionColumns+`)
-			VALUES (:tenant_id, :id, :username, :computer, :mount, :read_only, :bytes_written, :bytes_read, :opened_at,
+			VALUES (:tenant_id, :id, :username, :computer, :mount, :read_only, :asked_read_only, :capabilities, :bytes_written, :bytes_read, :opened_at,
 			:seen_at, :ended_at, :ended_by)`, v)
 		return err
 	})
@@ -155,6 +155,12 @@ func (s *Store) TouchSession(ctx context.Context, id string, written, read int64
 	n, err := s.exec(ctx, `UPDATE shared_storage_sessions SET bytes_written = greatest(bytes_written, $3),
 		bytes_read = greatest(bytes_read, $4), seen_at = $5 WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL`,
 		id, written, read, at.UTC())
+	return n > 0, err
+}
+
+func (s *Store) SetSessionReadOnly(ctx context.Context, id string, readOnly bool) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE shared_storage_sessions SET read_only = $3
+		WHERE tenant_id = $1 AND id = $2 AND ended_at IS NULL`, id, readOnly)
 	return n > 0, err
 }
 

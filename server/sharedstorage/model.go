@@ -9,7 +9,11 @@ package sharedstorage
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/pohcee/procy-server/share/tenant"
@@ -71,17 +75,23 @@ type Rule struct {
 
 // Session is a person's shared storage drive on their computer (procy mount shared).
 type Session struct {
-	TenantID     tenant.ID  `json:"-" db:"tenant_id"`
-	ID           string     `json:"id" db:"id"`
-	Username     string     `json:"username" db:"username"`
-	Computer     string     `json:"computer" db:"computer"`
-	Mount        string     `json:"mount" db:"mount"`
-	ReadOnly     bool       `json:"read_only" db:"read_only"`
-	BytesWritten int64      `json:"bytes_written" db:"bytes_written"`
-	BytesRead    int64      `json:"bytes_read" db:"bytes_read"`
-	OpenedAt     time.Time  `json:"opened_at" db:"opened_at"`
-	SeenAt       time.Time  `json:"seen_at" db:"seen_at"`
-	EndedAt      *time.Time `json:"ended_at" db:"ended_at"`
+	TenantID tenant.ID `json:"-" db:"tenant_id"`
+	ID       string    `json:"id" db:"id"`
+	Username string    `json:"username" db:"username"`
+	Computer string    `json:"computer" db:"computer"`
+	Mount    string    `json:"mount" db:"mount"`
+	// ReadOnly: the session can't write, because procy asked (AskedReadOnly) or the person's rules give read access
+	// only; brought up to date with each token.
+	ReadOnly bool `json:"read_only" db:"read_only"`
+	// AskedReadOnly: procy opened it read only (procy mount --read-only).
+	AskedReadOnly bool `json:"-" db:"asked_read_only"`
+	// Capabilities are what the client said it understands (CapStorageFull); none for old clients.
+	Capabilities Capabilities `json:"capabilities" db:"capabilities"`
+	BytesWritten int64        `json:"bytes_written" db:"bytes_written"`
+	BytesRead    int64        `json:"bytes_read" db:"bytes_read"`
+	OpenedAt     time.Time    `json:"opened_at" db:"opened_at"`
+	SeenAt       time.Time    `json:"seen_at" db:"seen_at"`
+	EndedAt      *time.Time   `json:"ended_at" db:"ended_at"`
 	// EndedBy is who ended it: its user, or the administrator who disconnected it.
 	EndedBy string `json:"ended_by" db:"ended_by"`
 	// Stale: not heard of for SessionFresh (its computer may be asleep, or gone); it may still come back with its
@@ -103,6 +113,8 @@ type Store interface {
 	InsertSession(ctx context.Context, s *Session) error
 	// GetSession returns nil, nil for an unknown id.
 	GetSession(ctx context.Context, id string) (*Session, error)
+	// SetSessionReadOnly sets ReadOnly of an open session; false when it isn't open.
+	SetSessionReadOnly(ctx context.Context, id string, readOnly bool) (bool, error)
 	// TouchSession sets the totals (only ever higher) and SeenAt of an open session; false when it isn't open.
 	TouchSession(ctx context.Context, id string, written, read int64, at time.Time) (bool, error)
 	// EndSession ends an open session; false when it isn't open.
@@ -115,3 +127,51 @@ type Store interface {
 
 // ErrNoTenant: a call without a tenant in its context.
 var ErrNoTenant = errors.New("shared storage: no organization in the context")
+
+// CapStorageFull: the client understands POST /shared-storage/token's storage_full and refuses new writes itself
+// while Procy storage is full, so its tokens keep their write rules then (people can still delete to free space).
+const CapStorageFull = "storage_full"
+
+// knownCapabilities are the capabilities a session keeps (others are dropped).
+var knownCapabilities = []string{CapStorageFull}
+
+// Capabilities of a session's client; stored as a comma-separated text.
+type Capabilities []string
+
+// Has reports whether c holds capability.
+func (c Capabilities) Has(capability string) bool { return slices.Contains(c, capability) }
+
+// knownOnly returns the known capabilities of in, once each, in the order of knownCapabilities.
+func knownOnly(in []string) Capabilities {
+	out := Capabilities{}
+	for _, k := range knownCapabilities {
+		if slices.Contains(in, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Value implements driver.Valuer.
+func (c Capabilities) Value() (driver.Value, error) { return strings.Join(c, ","), nil }
+
+// Scan implements sql.Scanner.
+func (c *Capabilities) Scan(src any) error {
+	var s string
+	switch v := src.(type) {
+	case nil:
+	case string:
+		s = v
+	case []byte:
+		s = string(v)
+	default:
+		return fmt.Errorf("shared storage session capabilities: can't scan %T", src)
+	}
+	*c = Capabilities{}
+	for _, f := range strings.Split(s, ",") {
+		if f != "" {
+			*c = append(*c, f)
+		}
+	}
+	return nil
+}

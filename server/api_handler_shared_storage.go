@@ -268,6 +268,8 @@ type sharedSessionInput struct {
 	ReadOnly     bool   `json:"read_only"`
 	BytesWritten int64  `json:"bytes_written"`
 	BytesRead    int64  `json:"bytes_read"`
+	// Capabilities the client understands (sharedstorage.CapStorageFull); old clients send none.
+	Capabilities []string `json:"capabilities"`
 }
 
 func (al *APIListener) handleGetSharedStorageSessions(w http.ResponseWriter, req *http.Request) {
@@ -301,7 +303,7 @@ func (al *APIListener) handlePostSharedStorageSession(w http.ResponseWriter, req
 		al.jsonError(w, err)
 		return
 	}
-	s, err := al.shared.service.OpenSession(ctx, p, in.Computer, in.Mount, in.ReadOnly)
+	s, err := al.shared.service.OpenSession(ctx, p, in.Computer, in.Mount, in.ReadOnly, in.Capabilities)
 	if err != nil {
 		al.writeSharedError(ctx, w, err)
 		return

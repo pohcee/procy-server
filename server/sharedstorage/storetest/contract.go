@@ -75,7 +75,8 @@ func Contract(t *testing.T, newStore func(t *testing.T) sharedstorage.Store) {
 
 	t.Run("sessions", func(t *testing.T) {
 		s := newStore(t)
-		in := &sharedstorage.Session{Username: "alice", Computer: "laptop", Mount: "S:", ReadOnly: true, OpenedAt: t0, SeenAt: t0}
+		in := &sharedstorage.Session{Username: "alice", Computer: "laptop", Mount: "S:", ReadOnly: true, AskedReadOnly: true, OpenedAt: t0, SeenAt: t0,
+			Capabilities: sharedstorage.Capabilities{sharedstorage.CapStorageFull}}
 		require.NoError(t, s.InsertSession(a, in))
 		require.NotEmpty(t, in.ID)
 		other := &sharedstorage.Session{Username: "bob", Computer: "desk", Mount: "/mnt/shared", OpenedAt: t0.Add(time.Minute),
@@ -86,6 +87,10 @@ func Contract(t *testing.T, newStore func(t *testing.T) sharedstorage.Store) {
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Equal(t, *in, *got)
+		assert.True(t, got.Capabilities.Has(sharedstorage.CapStorageFull), "the capabilities are kept")
+		got, err = s.GetSession(a, other.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got.Capabilities, "an old client's session: none")
 		none, err := s.GetSession(b, in.ID)
 		require.NoError(t, err)
 		assert.Nil(t, none, "another organization's")
@@ -98,6 +103,7 @@ func Contract(t *testing.T, newStore func(t *testing.T) sharedstorage.Store) {
 		assert.True(t, ok)
 		got, _ = s.GetSession(a, in.ID)
 		assert.Equal(t, int64(100), got.BytesWritten)
+
 		assert.Equal(t, int64(70), got.BytesRead)
 		assert.Equal(t, t0.Add(6*time.Minute), got.SeenAt)
 		ok, err = s.TouchSession(b, in.ID, 1, 1, t0)
@@ -118,6 +124,16 @@ func Contract(t *testing.T, newStore func(t *testing.T) sharedstorage.Store) {
 		require.NoError(t, err)
 		assert.Empty(t, list)
 
+		ok, err = s.SetSessionReadOnly(a, other.ID, true)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		got, _ = s.GetSession(a, other.ID)
+		assert.True(t, got.ReadOnly)
+		assert.False(t, got.AskedReadOnly, "what was asked stays")
+		ok, err = s.SetSessionReadOnly(b, other.ID, false)
+		require.NoError(t, err)
+		assert.False(t, ok, "another organization's")
+
 		ok, err = s.EndSession(a, in.ID, "root", t0.Add(7*time.Minute))
 		require.NoError(t, err)
 		assert.True(t, ok)
@@ -136,5 +152,6 @@ func Contract(t *testing.T, newStore func(t *testing.T) sharedstorage.Store) {
 		assert.Equal(t, int64(1), n, "bob's")
 		gone, _ := s.GetSession(a, other.ID)
 		assert.Nil(t, gone)
+
 	})
 }
