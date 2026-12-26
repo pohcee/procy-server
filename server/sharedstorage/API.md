@@ -136,6 +136,7 @@ Copies and device cloud drives take `location_id: "shared"` (400 while shared st
 defaults to `devices/<device name>/<last part of the source>/`. They follow shared storage when it moves; devices get
 the location `shared` with the resolved bucket and folder, `full` for clients reporting storage version 2, and tokens
 limited to the folders of their own items. While Procy storage is full, clients reporting storage version 2 keep
-their write token (they upload nothing new but still delete); older clients get a read-only one. Becoming full or
+their write token (their copies upload nothing new but still delete); older clients, and devices with a writable
+cloud drive in shared storage (procy's helper doesn't hold its writes yet), get a read-only one. Becoming full or
 not full pushes the devices their settings with fresh tokens at once. In Procy storage, what devices report of their
 items in shared storage hides service accounts and Google's messages (the server logs them). `GET /storage/locations` never lists `shared`.

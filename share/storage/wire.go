@@ -179,8 +179,8 @@ type NeedSecrets struct {
 	Reason string `json:"reason"` // "start", "expiring", "rejected"
 }
 
-// HeldStorageFull is the HeldReason of a copy that writes to a Full location (upload or two-way); it resumes on its
-// own when the location is no longer full.
+// HeldStorageFull is the HeldReason of a copy that writes to a Full location (upload or two-way): its new and changed
+// files wait (deletions and downloads still apply); it resumes on its own when the location is no longer full.
 const HeldStorageFull = "storage_full"
 
 // Copy states.

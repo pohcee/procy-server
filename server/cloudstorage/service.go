@@ -433,6 +433,8 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	secrets := storage.Secrets{}
 	type use struct {
 		ro, rw bool
+		// rwDrive: a cloud drive writes (its helper doesn't hold writes while the location is full)
+		rwDrive bool
 		// folders of the items of shared storage, by use
 		roFolders, rwFolders []string
 	}
@@ -492,6 +494,9 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			continue
 		}
 		need(l, d.Writes(), d.Prefix)
+		if d.Writes() {
+			uses[l.ID].rwDrive = true
+		}
 		put.Drives = append(put.Drives, wireDrive(d))
 	}
 	ids := make([]string, 0, len(uses))
@@ -517,7 +522,11 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			var tok storage.Token
 			var err error
 			if id == SharedID {
-				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, dev.StorageVersion)
+				version := dev.StorageVersion
+				if u.rwDrive {
+					version = 0 // cloud drives don't hold writes while full (procy's helper): read only then
+				}
+				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
 			} else {
 				tok, err = s.token(ctx, tid, l, write)
 			}

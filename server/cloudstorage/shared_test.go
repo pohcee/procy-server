@@ -306,3 +306,23 @@ func statusOf(sts []cloudstorage.Status, id string) *cloudstorage.Status {
 	}
 	return nil
 }
+
+// While full, a device with a writable cloud drive in shared storage still gets a read-only token: the procy helper
+// of device cloud drives doesn't know Location.Full yet and would upload freely with a write token.
+func TestSharedFullDriveKeepsReadOnlyToken(t *testing.T) {
+	h, sh := newSharedHarness(t)
+	sh.set("example-shared", "", true)
+	h.devs.set("c1", func() cloudstorage.Device { d := h.devs.get("c1"); d.StorageVersion = storage.VersionFull; return d }())
+	require.NoError(t, h.store.InsertCopy(ctxA, storetest.InFolder(storetest.NewCopy("c1", cloudstorage.SharedID), "devices/web-01/")))
+	d := storetest.NewDrive("c1", cloudstorage.SharedID, "S:")
+	require.True(t, d.Writes())
+	require.NoError(t, h.store.InsertDrive(ctxA, d))
+	require.NoError(t, h.svc.Push(ctxA, "c1"))
+	secrets := h.open(t, h.pusher.last().Put.Sealed)
+	assert.True(t, strings.HasSuffix(secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, true)].AccessToken, "-false"))
+
+	sh.set("example-shared", "", false)
+	require.NoError(t, h.svc.Push(ctxA, "c1"))
+	secrets = h.open(t, h.pusher.last().Put.Sealed)
+	assert.True(t, strings.HasSuffix(secrets.Tokens[storage.TokenKey(cloudstorage.SharedID, true)].AccessToken, "-true"))
+}
