@@ -76,8 +76,9 @@ type Location struct {
 	Bucket string `json:"bucket"`
 	Prefix string `json:"prefix,omitempty"` // "" or ends with "/"
 	Access string `json:"access"`           // AccessKey or AccessDevice
-	// Full: the location is over its size limit (Procy storage). Copies that write to it are held with
-	// HeldStorageFull; the tokens sent may not write. Only sent to clients reporting VersionFull or later.
+	// Full: the location is over its size limit (Procy storage). The client uploads nothing new to it (copies that
+	// write to it show HeldStorageFull) but still deletes, so space can be freed: the tokens sent keep their write
+	// access (since 0.45.0; servers before sent read-only ones). Only sent to clients reporting VersionFull or later.
 	Full bool `json:"full,omitempty"`
 }
 
@@ -178,8 +179,8 @@ type NeedSecrets struct {
 	Reason string `json:"reason"` // "start", "expiring", "rejected"
 }
 
-// HeldStorageFull is the HeldReason of a copy that writes to a Full location (upload or two-way); it resumes on its
-// own when the location is no longer full.
+// HeldStorageFull is the HeldReason of a copy that writes to a Full location (upload or two-way): its new and changed
+// files wait (deletions and downloads still apply); it resumes on its own when the location is no longer full.
 const HeldStorageFull = "storage_full"
 
 // Copy states.

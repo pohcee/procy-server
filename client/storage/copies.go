@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	storagecopy "github.com/pohcee/procy-server/client/storage/copy"
 	"github.com/pohcee/procy-server/client/storage/copy/source/smbsource"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/storage"
@@ -45,6 +46,13 @@ type EngineFactory func(EngineSpec) (Engine, error)
 
 // engineRetry is when a copy whose engine couldn't start is tried again.
 const engineRetry = time.Minute
+
+// recentRetry is when a copy runs again after a run that left files because they had just changed
+// (storagecopy.Engine.RecentFiles): once they have settled, not after the copy's interval.
+const recentRetry = storagecopy.SettleTime + 5*time.Second
+
+// recentFiles is what an engine tells of files left to settle; storagecopy.Engine has it.
+type recentFiles interface{ RecentFiles() int64 }
 
 // signInRefusedMessage is the copy's error after the shared drive refused the saved account. The copy isn't tried
 // again with the same password (that could lock the account): only a new password, an edit of the copy or Run now
@@ -85,6 +93,9 @@ type copyRunner struct {
 	waitMsg  string
 	last     storage.CopyStatus // the engine's last status, kept when it is closed
 	retry    time.Time          // a run that couldn't start is tried again then
+	// recentRetried: the last run was a quick rerun for files that had just changed (recentRetry); the next such
+	// rerun waits for a run without them
+	recentRetried bool
 	// needPassword: next asks for the share's password once it has released mu
 	needPassword bool
 	// signInRefused: the share refused the sign-in; no run until the spec changes or Run now is pressed
@@ -145,7 +156,8 @@ func (r *copyRunner) update(spec EngineSpec) {
 		locationFields(old.Location) != locationFields(spec.Location) ||
 		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
 	// Full is told to the engine, which is kept (with a Continue it was given). A location that becomes full ends
-	// the run of a copy that writes to it, and the next run holds; one that is no longer full lets it run at once,
+	// the run of a copy that writes to it (it may be uploading), and the next run, at once, only deletes and downloads
+	// and is then held with storage_full; one that is no longer full lets it run at once,
 	// unless the shared drive refused the saved password. A download copy goes on as it was.
 	fullChanged := old.Location.Full != spec.Location.Full
 	if fullChanged && r.engine != nil {
@@ -342,6 +354,14 @@ func (r *copyRunner) once(ctx context.Context) {
 	r.cancel = nil
 	r.running = false
 	r.lastEnd = r.m.clock.Now()
+	// once per streak: a file that changes all the time (a log, a database) is recent at every run
+	if rf, ok := e.(recentFiles); ok && err == nil && rf.RecentFiles() > 0 {
+		if !r.recentRetried {
+			r.retry, r.recentRetried = r.lastEnd.Add(recentRetry), true
+		}
+	} else if err == nil {
+		r.recentRetried = false
+	}
 	switch {
 	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):
 	case errors.Is(err, smbsource.ErrWrongPassword) || errors.Is(err, smbsource.ErrSignIn):

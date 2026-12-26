@@ -39,7 +39,7 @@ func tenantOf(ctx context.Context) (tenant.ID, error) {
 const (
 	SettingsColumns = `enabled, name, place, location_id, folder, off_since, created_at, created_by, updated_at, updated_by`
 	RuleColumns     = `id, group_name, folder, access`
-	SessionColumns  = `id, username, computer, mount, read_only, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by`
+	SessionColumns  = `id, username, computer, mount, read_only, asked_read_only, capabilities, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by`
 )
 
 // UTCSettings returns s with its times in UTC.
@@ -138,7 +138,7 @@ func (s *SQLiteStore) InsertSession(ctx context.Context, in *Session) error {
 		v.ID = uuid.NewString()
 	}
 	if _, err := s.db.NamedExecContext(ctx, `INSERT INTO shared_storage_sessions (tenant_id, `+SessionColumns+`) VALUES
-		(:tenant_id, :id, :username, :computer, :mount, :read_only, :bytes_written, :bytes_read, :opened_at, :seen_at,
+		(:tenant_id, :id, :username, :computer, :mount, :read_only, :asked_read_only, :capabilities, :bytes_written, :bytes_read, :opened_at, :seen_at,
 		:ended_at, :ended_by)`, v); err != nil {
 		return err
 	}
@@ -171,6 +171,20 @@ func (s *SQLiteStore) TouchSession(ctx context.Context, id string, written, read
 	res, err := s.db.ExecContext(ctx, `UPDATE shared_storage_sessions SET bytes_written = max(bytes_written, ?),
 		bytes_read = max(bytes_read, ?), seen_at = ? WHERE tenant_id = ? AND id = ? AND ended_at IS NULL`,
 		written, read, at.UTC(), tid, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *SQLiteStore) SetSessionReadOnly(ctx context.Context, id string, readOnly bool) (bool, error) {
+	tid, err := tenantOf(ctx)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE shared_storage_sessions SET read_only = ?
+		WHERE tenant_id = ? AND id = ? AND ended_at IS NULL`, readOnly, tid, id)
 	if err != nil {
 		return false, err
 	}

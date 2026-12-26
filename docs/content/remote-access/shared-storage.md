@@ -237,18 +237,21 @@ In Procy storage, each organization has a size limit: 10 GB unless the operators
 storage → Shared storage** shows how much is used of it.
 
 * **Administrators are emailed** when 80% is used, and when it is full.
-* **When it is full**, people and devices can still read, but nothing new can be written until files are deleted or the
-  operators raise the limit. New saves on a drive fail, as on a full disk. Saves that were
-  already waiting stay on the computer, `procy mounts` shows them with "Shared storage is full", and they are saved
-  when there is room again. Copies that upload wait with "Procy storage is full, so this copy waits", and start
-  again by themselves once there is room. Download copies go on.
+* **When it is full**, people and devices can still read, and delete files to free space, but nothing new can be
+  written until files are deleted or the operators raise the limit. New saves on a drive fail, as on a full disk.
+  Saves that were already waiting stay on the computer, `procy mounts` shows them with "Shared storage is full", and
+  they are saved when there is room again. Copies that upload wait with "Procy storage is full, so this copy waits"
+  for new and changed files, still pass on deletions, and start again by themselves once there is room. Download
+  copies go on.
 * **The limit is soft.** Files go straight to Google, so Procy only learns afterwards how much was written. What
   drives on people's computers and the copies and cloud drives of devices report having written counts toward the
   limit at once, within minutes; the hourly count of the folder then corrects it. So an organization can go somewhat
   over its limit before writing stops.
 * Only the files that are there count; deleted files that can still be restored don't.
 
-Devices with a Procy client older than 0.45.0 don't wait: their uploading copies show errors until there is room.
+New writes are refused by procy 1.16.1 and later and by Procy clients 0.45.0 and later, which still delete. Older
+ones get read-only access while it is full: they can't delete either, and their uploading copies show errors until
+there is room.
 
 Your own bucket has no limit in Procy, and Procy doesn't count it: Google bills you for it.
 
@@ -260,8 +263,9 @@ a self-hosted server, as long as its operators set). In your own bucket, it is a
 
 Administrators: **Settings → Cloud storage → Shared storage → Recently deleted**, **Show deleted files**. Enter a
 **Folder** to see only that folder. Each file shows its size, when it was deleted, and how many more days it can be
-restored. Click **Restore**: the file comes back under its name. A file that has that name now is replaced, and can be
-restored in turn.
+restored. Click **Restore**: the file comes back under its name. A file that has that name now is never replaced: the
+restore is refused with "A file with this name exists now: rename or delete it first." The same happens when you
+restore a file that was restored already.
 
 In your own bucket, the location's key needs the permissions `storage.objects.list` and `storage.objects.restore`.
 The role `roles/storage.objectUser` from [setting up a bucket](/docs/remote-access/cloud-storage/#3-give-access) has

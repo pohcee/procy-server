@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	errors2 "github.com/pohcee/procy-server/server/api/errors"
 	"github.com/pohcee/procy-server/share/storage/gcs"
 )
 
@@ -26,7 +27,8 @@ type Google interface {
 	Downscope(ctx context.Context, source, bucket string, grants []Grant) (token string, expires time.Time, err error)
 	// ListDeleted lists the soft-deleted objects under prefix.
 	ListDeleted(ctx context.Context, source, bucket, prefix string) ([]Deleted, error)
-	// Restore brings back the soft-deleted generation of name.
+	// Restore brings back the soft-deleted generation of name; ErrFileExists when an object of that name exists (it is
+	// never replaced).
 	Restore(ctx context.Context, source, bucket, name string, generation int64) error
 }
 
@@ -58,6 +60,10 @@ var ErrTokenCreator = errors.New("the service account may not make short-lived t
 // ErrIAMAPIOff: the IAM Service Account Credentials API is off in the project of the account.
 var ErrIAMAPIOff = errors.New("the IAM Service Account Credentials API (iamcredentials.googleapis.com) is off in the " +
 	"project of the service account")
+
+// ErrFileExists: a file of the name to restore exists now (409 file_exists); nothing was replaced.
+var ErrFileExists = errors2.APIError{Message: "A file with this name exists now: rename or delete it first.",
+	HTTPStatus: http.StatusConflict, ErrCode: "file_exists"}
 
 // ErrNoAccount: Google doesn't know the service account (deleted, or a wrong address).
 var ErrNoAccount = errors.New("Google doesn't know the service account")

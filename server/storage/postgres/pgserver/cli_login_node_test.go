@@ -74,8 +74,17 @@ func TestNodeCLILogin(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, code, out["_raw"])
 	assert.Equal(t, "access_denied", errorCode(out))
 
-	// platform operators approve no CLI sign-ins from the system tenant
-	_, userCode = start(t)
-	code, out = one.do(t, http.MethodGet, "/cli-login/"+userCode, one.login(t, "op"), nil)
-	assert.Equal(t, http.StatusForbidden, code, out["_raw"])
+	// platform operators approve their own CLI sign-in from the system tenant (procy login); the sign-in policy
+	// still applies (with [oidc], operators' sessions are OIDC only; this server has none, so passwords sign in)
+	deviceCode, userCode = start(t)
+	opSession := one.login(t, "op")
+	code, out = one.do(t, http.MethodGet, "/cli-login/"+userCode, opSession, nil)
+	assert.Equal(t, http.StatusOK, code, out["_raw"])
+	code, out = one.do(t, http.MethodPost, "/cli-login/"+userCode+"/approve", opSession, nil)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	code, out = poll(t, deviceCode)
+	require.Equal(t, http.StatusOK, code, out["_raw"])
+	assert.Equal(t, "_system", out["data"].(map[string]any)["organization"])
+	code, out = one.do(t, http.MethodGet, "/me", out["data"].(map[string]any)["token"].(string), nil)
+	assert.Equal(t, http.StatusOK, code, out["_raw"])
 }

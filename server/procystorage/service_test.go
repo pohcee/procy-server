@@ -870,4 +870,6 @@ func TestLimitChangedOnlyEvaluates(t *testing.T) {
 	st := e.state(t, "t1")
 	assert.False(t, st.Full)
 	assert.Nil(t, st.DeleteAfter, "nothing scheduled")
+	assert.Equal(t, []string{"t1:true", "t1:false"}, e.full.list(),
+		"the devices are sent their settings (and fresh write tokens) at once, not after the next measuring")
 }

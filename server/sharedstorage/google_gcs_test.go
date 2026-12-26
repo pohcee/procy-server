@@ -52,6 +52,14 @@ func TestGCSAdapter(t *testing.T) {
 	_, _, back := f.Object("shared/reports/q4.xlsx")
 	assert.True(t, back)
 	require.NoError(t, g.Restore(ctx, src, f.Bucket, list[0].Name, list[0].Generation), "again: restored already")
+
+	// a live object of the name is never replaced (ifGenerationMatch=0): ErrFileExists
+	f.PutObject("shared/b.txt", []byte("v1"), time.Now())
+	_, v1, _ := f.Object("shared/b.txt")
+	f.PutObject("shared/b.txt", []byte("v2"), time.Now())
+	assert.ErrorIs(t, g.Restore(ctx, src, f.Bucket, "shared/b.txt", v1.Generation), sharedstorage.ErrFileExists)
+	data, _, _ := f.Object("shared/b.txt")
+	assert.Equal(t, "v2", string(data))
 }
 
 // ShortToken asks iamcredentials for a token of the account that lives the lifetime asked; a 403 is ErrTokenCreator.

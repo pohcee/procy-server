@@ -260,7 +260,7 @@ func (f *fixture) inOwnBucket(t *testing.T) {
 
 func (f *fixture) open(t *testing.T, p sharedstorage.Person, readOnly bool) *sharedstorage.Session {
 	t.Helper()
-	s, err := f.svc.OpenSession(f.ctx, p, "laptop", "S:", readOnly)
+	s, err := f.svc.OpenSession(f.ctx, p, "laptop", "S:", readOnly, nil)
 	require.NoError(t, err)
 	return s
 }
@@ -437,10 +437,85 @@ func TestTokenFullDropsWrite(t *testing.T) {
 	assert.Equal(t, "procy_storage", off.Feature)
 }
 
+// A: a session of a client that understands "full" (procy 1.16.1+, capability storage_full) keeps its write rules
+// while Procy storage is full, so people can still delete to free space (the client refuses new writes itself); the
+// answer says storage_full. Older clients get read-only tokens while full, as before.
+func TestTokenFullKeepsWriteForCapableClients(t *testing.T) {
+	f := newFixture(t)
+	f.set(t, sharedstorage.Update{Enabled: true, Place: sharedstorage.PlaceProcy})
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{{Group: "reports", Folder: "reports/", Access: sharedstorage.Write}}))
+	s, err := f.svc.OpenSession(f.ctx, alice, "laptop", "S:", false, []string{"storage_full", "something_new"})
+	require.NoError(t, err)
+	assert.Equal(t, sharedstorage.Capabilities{sharedstorage.CapStorageFull}, s.Capabilities, "unknown ones are dropped")
+	old := f.open(t, alice, false)
+
+	tok, err := f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.False(t, tok.StorageFull)
+
+	f.procy.full = true
+	tok, err = f.svc.Token(f.ctx, alice, s.ID, false)
+	require.NoError(t, err)
+	assert.True(t, tok.StorageFull)
+	assert.True(t, tok.Full)
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "reports/", Write: true}}, tok.Rules, "write kept: deletions work")
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "orgs/" + string(repotest.TenantA) + "/reports/", Write: true}}, f.google.last().grants)
+
+	tok, err = f.svc.Token(f.ctx, alice, old.ID, false)
+	require.NoError(t, err)
+	assert.True(t, tok.StorageFull)
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "reports/", Write: false}}, tok.Rules, "an old client: read only while full")
+
+	tok, err = f.svc.Token(f.ctx, alice, s.ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "reports/", Write: false}}, tok.Rules, "read only when asked, still")
+}
+
+// E: a session's read_only is what the person may do, not only what procy asked: someone whose rules give read
+// access only gets a read-only session (as GET /shared-storage/sessions lists it).
+func TestSessionReadOnlyFromRules(t *testing.T) {
+	f := newFixture(t)
+	f.inOwnBucket(t)
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{
+		{Group: "visitors", Folder: "", Access: sharedstorage.Read},
+		{Group: "reports", Folder: "reports/", Access: sharedstorage.Write},
+	}))
+	assert.True(t, f.open(t, bob, false).ReadOnly, "read rules only")
+	assert.False(t, f.open(t, alice, false).ReadOnly)
+	assert.True(t, f.open(t, alice, true).ReadOnly, "asked")
+	assert.False(t, f.open(t, root, false).ReadOnly, "administrators write everything")
+	list, err := f.svc.OpenSessions(f.ctx, "bob")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.True(t, list[0].ReadOnly)
+
+	// the rules change: the next token (the heartbeat) brings read_only up to date, both ways
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{{Group: "visitors", Folder: "", Access: sharedstorage.Write}}))
+	tok, err := f.svc.Token(f.ctx, bob, list[0].ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "", Write: true}}, tok.Rules, "not held read only by the old rules")
+	list, err = f.svc.OpenSessions(f.ctx, "bob")
+	require.NoError(t, err)
+	assert.False(t, list[0].ReadOnly)
+	require.NoError(t, f.store.ReplaceRules(f.ctx, []sharedstorage.Rule{{Group: "visitors", Folder: "", Access: sharedstorage.Read}}))
+	_, err = f.svc.Token(f.ctx, bob, list[0].ID, false)
+	require.NoError(t, err)
+	list, err = f.svc.OpenSessions(f.ctx, "bob")
+	require.NoError(t, err)
+	assert.True(t, list[0].ReadOnly)
+
+	// asked read only stays read only whatever the rules give
+	s := f.open(t, root, true)
+	assert.True(t, s.ReadOnly)
+	tok, err = f.svc.Token(f.ctx, root, s.ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, []sharedstorage.Grant{{Prefix: "", Write: false}}, tok.Rules)
+}
+
 func TestNoRulesNoAccess403(t *testing.T) {
 	f := newFixture(t)
 	f.inOwnBucket(t)
-	_, err := f.svc.OpenSession(f.ctx, bob, "desk", "/mnt/shared", false)
+	_, err := f.svc.OpenSession(f.ctx, bob, "desk", "/mnt/shared", false, nil)
 	assert.Equal(t, "no_access", apiCode(err))
 	assert.Equal(t, 403, err.(errors2.APIError).HTTPStatus) //nolint:errorlint // ours
 	g, err := f.svc.Grants(f.ctx, bob)

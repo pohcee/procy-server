@@ -15,6 +15,16 @@ properties:
     example: 'S:'
   read_only:
     type: boolean
+    description: >-
+      The session can't write: procy asked (`--read-only`), or the person's rules give read access only. Brought up
+      to date with each token when the rules change.
+  capabilities:
+    type: array
+    items:
+      type: string
+      enum:
+        - storage_full
+    description: What the client said it understands when it opened the session (empty for older clients)
   bytes_written:
     type: integer
     format: int64

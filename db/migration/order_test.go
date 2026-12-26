@@ -25,7 +25,7 @@ func TestStepMigrationsInOrder(t *testing.T) {
 		released uint
 		latest   uint
 	}{
-		{name: "clients", released: 7, latest: 21},
+		{name: "clients", released: 7, latest: 22},
 		{name: "tunnel_activity", released: 1, latest: 5},
 		{name: "recordings", released: 1, latest: 3},
 	}

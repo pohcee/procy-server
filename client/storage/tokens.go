@@ -43,14 +43,17 @@ func newSecrets(now func() time.Time, need func(string)) *secrets {
 	return &secrets{tokens: map[string]storage.Token{}, shares: map[string]string{}, changed: make(chan struct{}), now: now, need: need}
 }
 
-// merge takes what s has: a token replaces one that expires sooner, a password replaces the one before (only with
-// shares: the secrets of the newest put). A put without secrets (from a server process that can't make them) changes
+// merge takes what s has. newest: in comes from the newest put so far; its tokens and passwords replace the ones
+// held, whatever they expire: the server mints a fresh token for every put, and what a token may do can change between
+// puts (a read-only token while the location is full, a write token once it isn't), so the newest put's token is the
+// one to use, at once. A put older than the newest one applied (its check ended late) only fills a token that is
+// missing: it never replaces a newer one. A put without secrets (from a server process that can't make them) changes
 // nothing.
-func (s *secrets) merge(in storage.Secrets, shares bool) (changedTokens []string) {
+func (s *secrets) merge(in storage.Secrets, newest bool) (changedTokens []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, t := range in.Tokens {
-		if old, ok := s.tokens[k]; !ok || !t.Expires.Before(old.Expires) {
+		if old, ok := s.tokens[k]; !ok || newest {
 			if old.AccessToken != t.AccessToken {
 				changedTokens = append(changedTokens, k)
 			}
@@ -58,7 +61,7 @@ func (s *secrets) merge(in storage.Secrets, shares bool) (changedTokens []string
 		}
 	}
 	for k, p := range in.Shares {
-		if shares {
+		if newest {
 			s.shares[k] = p
 		}
 	}

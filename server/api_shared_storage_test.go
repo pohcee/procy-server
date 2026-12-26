@@ -25,6 +25,8 @@ type sharedGoogle struct {
 	deleted  []sharedstorage.Deleted
 	restored []string
 	shortErr error
+	// exists: names of live objects; restoring over one fails as GCS does with ifGenerationMatch=0
+	exists map[string]bool
 }
 
 func (g *sharedGoogle) KeyToken(context.Context, []byte) (string, string, time.Time, error) {
@@ -47,6 +49,9 @@ func (g *sharedGoogle) ListDeleted(context.Context, string, string, string) ([]s
 }
 
 func (g *sharedGoogle) Restore(_ context.Context, _, _, name string, gen int64) error {
+	if g.exists[name] {
+		return sharedstorage.ErrFileExists
+	}
 	g.restored = append(g.restored, fmt.Sprintf("%s#%d", name, gen))
 	return nil
 }
@@ -295,6 +300,14 @@ func TestRestoreAdminsOnly(t *testing.T) {
 	assert.Equal(t, auditlog.ActionRestore, audit[0].Action)
 	assert.True(t, strings.Contains(a.code(http.StatusBadRequest, "root", http.MethodPost, "/shared-storage/deleted/restore",
 		map[string]any{"name": "../x", "generation": 1}), sharedstorage.ErrCodeInvalid))
+
+	// a live file of that name now (restored already, or written since): 409 file_exists, nothing replaced
+	a.sg.exists = map[string]bool{"procy/shared/report.pdf": true}
+	out := a.code(http.StatusConflict, "root", http.MethodPost, "/shared-storage/deleted/restore",
+		map[string]any{"name": "report.pdf", "generation": 42})
+	assert.Contains(t, out, `"code":"file_exists"`)
+	assert.Contains(t, out, "A file with this name exists now: rename or delete it first.")
+	assert.Len(t, a.sharedAudit(auditlog.ApplicationSharedStorageFile), 1, "a refused restore isn't audited")
 }
 
 // fakeProcyStorage is Procy storage turned on or off by the operator.

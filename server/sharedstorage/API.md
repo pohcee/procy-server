@@ -81,13 +81,19 @@ more dropped. A token carries at most 10 folders, so rules that would give any u
 
 ## Sessions and tokens (procy)
 
-- `POST /shared-storage/sessions` `{computer, mount, read_only}` → 201 the session `{id, username, computer, mount,
-  read_only, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by, stale}`. 403 `no_access` without a rule; 409
+- `POST /shared-storage/sessions` `{computer, mount, read_only, capabilities}` → 201 the session `{id, username,
+  computer, mount, read_only, capabilities, bytes_written, bytes_read, opened_at, seen_at, ended_at, ended_by,
+  stale}`. `read_only` is true when asked or when the person's rules give read access only (each token brings it up
+  to date when the rules change). `capabilities` (optional): `["storage_full"]` from clients that refuse new writes
+  themselves while Procy storage is full (procy 1.16.1+); unknown ones are dropped, older clients send none. 403 `no_access` without a rule; 409
   `shared_storage_off`; 422 `too_many_rules` (with `"user"` and `"count"`) when the person's groups changed since the
   rules were saved and now give more than 10 folders (an administrator narrows the rules; nothing to retry).
 - `POST /shared-storage/token` `{session_id, read_only}` → `{bucket, root, token, expires_at, rules: [{folder,
-  write}], full}` (`Cache-Control: no-store`). `token` is a Google access token limited to `rules` (folders relative
-  to `root` in `bucket`); read only when asked, when the session is read only, or while Procy storage is `full`.
+  write}], full, storage_full}` (`Cache-Control: no-store`). `token` is a Google access token limited to `rules`
+  (folders relative to `root` in `bucket`); read only when asked, when the session was opened read only, when the
+  person's rules give read access only, or while Procy storage is full (`storage_full`, also `full`) for a session
+  without the capability `storage_full`. A session with it keeps its write rules while full: its client refuses new
+  writes, and people can still delete to free space.
   `expires_at` is at most 15 minutes away: ask again before then. 410 `session_ended` once the session ended or an
   administrator disconnected it (procy unmounts); 403 `no_access` once no rule gives access; 404 for another's
   session; 422 `too_many_rules` when the person's groups changed since the rules were saved and now give more than 10
@@ -120,11 +126,17 @@ hour; the server pushes new ones).
 `GET /shared-storage/deleted?folder=` → `[{name, size, generation, deleted_at, hard_delete_at}]` (names relative to
 shared storage's root; at most 1000), from the bucket's soft delete (an own bucket's key needs
 `storage.objects.list` with soft-deleted objects and `storage.objects.restore`). `POST /shared-storage/deleted/restore`
-`{name, generation}` → 204; restoring the same one again is fine.
+`{name, generation}` → 204. A file of that name that exists now (the same one restored already, or one written
+since) is never replaced: 409 `file_exists` ("A file with this name exists now: rename or delete it first."). The
+restore is sent with `ifGenerationMatch=0`, so the check and the restore are one step.
 
 ## Copies and cloud drives into shared storage
 
 Copies and device cloud drives take `location_id: "shared"` (400 while shared storage is off). A copy's folder
 defaults to `devices/<device name>/<last part of the source>/`. They follow shared storage when it moves; devices get
 the location `shared` with the resolved bucket and folder, `full` for clients reporting storage version 2, and tokens
-limited to the folders of their own items. `GET /storage/locations` never lists `shared`.
+limited to the folders of their own items. While Procy storage is full, clients reporting storage version 2 keep
+their write token (their copies upload nothing new but still delete); older clients, and devices with a writable
+cloud drive in shared storage (procy's helper doesn't hold its writes yet), get a read-only one. Becoming full or
+not full pushes the devices their settings with fresh tokens at once. In Procy storage, what devices report of their
+items in shared storage hides service accounts and Google's messages (the server logs them). `GET /storage/locations` never lists `shared`.

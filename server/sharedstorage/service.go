@@ -540,6 +540,19 @@ func (s *Service) DevicePlace(ctx context.Context) (*cloudstorage.SharedPlace, e
 		}}, nil
 }
 
+// InProcy implements cloudstorage.SharedStorage: shared storage is on in Procy storage (a failure to read the
+// settings counts as in it, so that nothing of the operators' is shown).
+func (s *Service) InProcy(ctx context.Context) bool {
+	if s.o.Procy == nil {
+		return false
+	}
+	st, err := s.Settings(ctx)
+	if err != nil {
+		return true
+	}
+	return st.Place == PlaceProcy
+}
+
 // DeviceWrote implements cloudstorage.SharedStorage: in Procy storage, what devices uploaded counts toward the
 // organization's limit at once (up to MaxReportedBytes a report; the hourly measuring corrects the estimate).
 func (s *Service) DeviceWrote(ctx context.Context, bytes int64) {
@@ -619,10 +632,14 @@ type TokenAnswer struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Rules     []Grant   `json:"rules"`
 	Full      bool      `json:"full"`
+	// StorageFull: Procy storage is full. A client of capability CapStorageFull refuses new writes itself then (its
+	// token keeps its write rules, so people can delete to free space); older clients get read-only rules instead.
+	StorageFull bool `json:"storage_full"`
 }
 
 // Token returns a token for p's session sessionID: limited to the folders p's rules give, read only when the
-// session or the request asks, or while Procy storage is full. It is also the session's heartbeat.
+// session or the request asks, or while Procy storage is full for a client without CapStorageFull. It is also the
+// session's heartbeat, and brings the session's ReadOnly up to date with p's rules.
 func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnly bool) (*TokenAnswer, error) {
 	sess, err := s.ownSession(ctx, p, sessionID)
 	if err != nil {
@@ -645,7 +662,12 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 	if len(grants) > MaxGrants { // their groups changed since the rules were saved
 		return nil, &TooManyRulesError{User: p.Username, Count: len(grants)}
 	}
-	if readOnly || sess.ReadOnly || r.Full {
+	if ro := sess.AskedReadOnly || !anyWrite(grants); ro != sess.ReadOnly {
+		if _, err := s.o.Store.SetSessionReadOnly(ctx, sess.ID, ro); err != nil {
+			return nil, err
+		}
+	}
+	if readOnly || sess.AskedReadOnly || (r.Full && !sess.Capabilities.Has(CapStorageFull)) {
 		grants = ReadOnly(grants)
 	}
 	tok, exp, err := s.mintPerson(ctx, r, grants)
@@ -660,7 +682,8 @@ func (s *Service) Token(ctx context.Context, p Person, sessionID string, readOnl
 	if _, err := s.o.Store.TouchSession(ctx, sess.ID, sess.BytesWritten, sess.BytesRead, now); err != nil {
 		return nil, err
 	}
-	return &TokenAnswer{Bucket: r.Bucket, Root: r.Root, Token: tok, ExpiresAt: exp.UTC(), Rules: grants, Full: r.Full}, nil
+	return &TokenAnswer{Bucket: r.Bucket, Root: r.Root, Token: tok, ExpiresAt: exp.UTC(), Rules: grants, Full: r.Full,
+		StorageFull: r.Full}, nil
 }
 
 // ownSession returns p's session id (ErrSessionNotFound for another's).
@@ -683,8 +706,9 @@ const (
 	MaxMountLength    = 1024
 )
 
-// OpenSession opens a session of p (who must have access) and returns it.
-func (s *Service) OpenSession(ctx context.Context, p Person, computer, mount string, readOnly bool) (*Session, error) {
+// OpenSession opens a session of p (who must have access) and returns it: read only when asked or when p's rules
+// give read access only; capabilities are what its client understands (CapStorageFull; others are dropped).
+func (s *Service) OpenSession(ctx context.Context, p Person, computer, mount string, readOnly bool, capabilities []string) (*Session, error) {
 	if _, err := s.Resolve(ctx); err != nil {
 		return nil, err
 	}
@@ -705,7 +729,8 @@ func (s *Service) OpenSession(ctx context.Context, p Person, computer, mount str
 	} else if n > 0 {
 		s.o.Log.Debugf("%d old shared storage sessions pruned", n)
 	}
-	sess := &Session{Username: p.Username, Computer: computer, Mount: mount, ReadOnly: readOnly, OpenedAt: now, SeenAt: now}
+	sess := &Session{Username: p.Username, Computer: computer, Mount: mount, ReadOnly: readOnly || !anyWrite(grants),
+		AskedReadOnly: readOnly, Capabilities: knownOnly(capabilities), OpenedAt: now, SeenAt: now}
 	if err := s.o.Store.InsertSession(ctx, sess); err != nil {
 		return nil, err
 	}
@@ -751,9 +776,11 @@ func (s *Service) TouchSession(ctx context.Context, p Person, id string, written
 // writing failed, and isn't counted.
 func (s *Service) mayWrite(ctx context.Context, p Person) bool {
 	grants, err := s.Grants(ctx, p)
-	if err != nil {
-		return false
-	}
+	return err == nil && anyWrite(grants)
+}
+
+// anyWrite reports whether grants write anywhere.
+func anyWrite(grants []Grant) bool {
 	for _, g := range grants {
 		if g.Write {
 			return true

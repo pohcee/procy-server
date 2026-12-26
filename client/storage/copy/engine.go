@@ -73,6 +73,8 @@ const (
 	SmallFile = 8 << 20
 	// settle: files modified this recently are left for the next run (they may still be written).
 	settle = 10 * time.Second
+	// SettleTime is settle, for callers of RecentFiles.
+	SettleTime = settle
 	// verifyEvery: an upload copy lists the whole bucket this often; between, it trusts its index.
 	verifyEvery = 24 * time.Hour
 	// minHeldDeletes: deleting this many files or fewer never holds a run.
@@ -92,6 +94,22 @@ const (
 	// HeldNewIndex: the index was just made, reset or rebuilt, and the run would delete files or folders.
 	HeldNewIndex = "new_index"
 )
+
+// FilesFailedError is returned by Run when the run went through but files failed (they are in Status.Errors): the
+// run didn't do all its work, so the copy is in StateError with this as its message, not up to date. The message
+// holds only what the device saw (the path and the error of the first file).
+type FilesFailedError struct {
+	N     int64
+	First storage.PathError
+}
+
+func (e *FilesFailedError) Error() string {
+	files := "files"
+	if e.N == 1 {
+		files = "file"
+	}
+	return fmt.Sprintf("%d %s failed: %s: %s", e.N, files, e.First.Path, e.First.Message)
+}
 
 // ErrHeld is returned by Run when the safety check stopped it; Status says why.
 var ErrHeld = errors.New("held by the safety check")
@@ -121,6 +139,9 @@ type Engine struct {
 	id, dataDir string // don't change
 
 	uploaded, downloaded atomic.Int64 // totals since start
+	failed               atomic.Int64 // files that failed in the current run (pathError)
+	recent               atomic.Int64 // RecentFiles
+	firstFailure         storage.PathError
 	conflicts            atomic.Int64
 	moved                atomic.Int64 // bytes moved in the current run, for the speed
 	pendingFiles         atomic.Int64
@@ -233,6 +254,11 @@ func (e *Engine) setStatus(f func(st *storage.CopyStatus)) {
 	e.stMu.Unlock()
 }
 
+// RecentFiles is how many device files the last run left because they changed in its last seconds (they may still
+// be written). They are copied by the next run once they are SettleTime old: a caller should run again soon rather
+// than after the copy's interval (a file saved just before a new copy or Run now).
+func (e *Engine) RecentFiles() int64 { return e.recent.Load() }
+
 // Continue lets the held plan run once: the next run goes ahead if it is held for the same reason with no more
 // deletions than were shown. It does nothing if the last run wasn't held (also across restarts).
 func (e *Engine) Continue() {
@@ -253,7 +279,11 @@ func (e *Engine) Close() error {
 
 func (e *Engine) pathError(p string, err error) {
 	e.log.Debugf("copy %s: %s: %v", e.id, p, err)
+	e.failed.Add(1)
 	e.setStatus(func(st *storage.CopyStatus) {
+		if e.firstFailure.Path == "" {
+			e.firstFailure = storage.PathError{Path: p, Message: err.Error()}
+		}
 		st.Errors = append(st.Errors, storage.PathError{Path: p, Message: err.Error()})
 		if len(st.Errors) > maxErrors {
 			st.Errors = st.Errors[len(st.Errors)-maxErrors:]

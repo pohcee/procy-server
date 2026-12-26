@@ -31,8 +31,8 @@ type transfers struct {
 // execute carries out a plan: MaxParallel workers, half of them preferring large files so that neither kind waits for
 // the other; no file is started outside the window; folders are removed last, deepest first.
 func (e *Engine) execute(ctx context.Context, cfg Config, fsys source.FS, p *plan, win window) error {
-	e.pendingFiles.Store(p.files.Load())
-	e.pendingBytes.Store(p.bytes.Load())
+	e.pendingFiles.Store(p.files.Load() + p.waitingFiles.Load()) // the uploads that wait stay pending
+	e.pendingBytes.Store(p.bytes.Load() + p.waitingBytes.Load())
 	e.setStatus(func(st *storage.CopyStatus) { st.State = storage.StateCopying })
 	e.moved.Store(0)
 
@@ -334,8 +334,9 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 	}
 	name := t.prefix + p
 	opts := gcs.PutOptions{IfGenerationMatch: &ifGen, MTime: l.MTime}
+	// Only the speed counts bytes as they go: UploadedBytes (which the server meters as storage written) counts an
+	// object once it is stored, below; a refused or broken upload adds nothing.
 	m := t.meter
-	m.count = func(n int64) { e.moved.Add(n); e.uploaded.Add(n) }
 	var obj gcs.Object
 	var crc uint32
 	if l.Size <= e.small {
@@ -361,6 +362,7 @@ func (t *transfers) upload(ctx context.Context, p string, l side, ifGen int64) (
 			return record{}, err
 		}
 	}
+	e.uploaded.Add(l.Size)
 	return record{Size: l.Size, MTime: l.MTime.UnixNano(), CRC: crc, Gen: obj.Generation}, nil
 }
 

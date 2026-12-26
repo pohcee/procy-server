@@ -3,7 +3,9 @@ post:
     - Shared Storage
   summary: Restore a deleted file
   description: |-
-    Brings back a version listed by `GET /shared-storage/deleted`; restoring the same one again is fine.
+    Brings back a version listed by `GET /shared-storage/deleted`. A file of that name that exists now (the same
+    version restored already, or one written since) is never replaced: 409 `file_exists`; rename or delete it
+    first. The check and the restore are one step at Google (`ifGenerationMatch=0`).
     Administrators only. Written to the audit log (`storage.shared.file`, restore).
   operationId: SharedStorageDeletedRestore
   requestBody:
@@ -53,7 +55,9 @@ post:
             $ref: ../components/schemas/ErrorPayload.yaml
     '409':
       description: >-
-        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        `file_exists`: a file of that name exists now (title "A file with this name exists now: rename or delete
+        it first."); nothing was replaced. `shared_storage_off`: shared storage is off or has no place.
+        `shared_storage_unusable`: its place can't be
         used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
         storage); the title says why.
       content:

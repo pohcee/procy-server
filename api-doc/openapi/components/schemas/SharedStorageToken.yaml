@@ -13,7 +13,8 @@ properties:
   token:
     type: string
     description: >-
-      Read only when asked, when the session is read only, or while Procy storage is `full`. Made from a 15-minute
+      Read only when asked, when the session is read only, or while Procy storage is full for a session opened
+      without the capability `storage_full`. Made from a 15-minute
       token of the account that reaches the bucket, so it stops working at `expires_at`, also when copied off the
       computer. Only in Procy storage on a server without `[cloud_storage] procy_token_account` does it work up to an
       hour.
@@ -30,4 +31,10 @@ properties:
       $ref: ./SharedStorageGrant.yaml
   full:
     type: boolean
-    description: Procy storage is over its limit
+    description: Procy storage is over its limit (as `storage_full`)
+  storage_full:
+    type: boolean
+    description: >-
+      Procy storage is over its limit. A session opened with the capability `storage_full` keeps its write rules
+      then: its client refuses new writes itself, and may still delete to free space. Other sessions get read-only
+      rules while it is full.

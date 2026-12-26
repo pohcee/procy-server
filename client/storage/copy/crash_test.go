@@ -102,9 +102,16 @@ func TestResumableUploadResumes(t *testing.T) {
 	require.True(t, ok, "the session is saved")
 	v.reopen()
 	starts := v.fake.Calls(gcstest.OpStart)
+	first := int64(-1)
+	v.e.readAtHook = func(off int64) {
+		if first < 0 {
+			first = off
+		}
+	}
 	v.mustRun()
 	assert.Equal(t, starts, v.fake.Calls(gcstest.OpStart), "no new session")
-	assert.EqualValues(t, size-512<<10, v.e.Status().UploadedBytes, "only the rest is sent")
+	assert.EqualValues(t, 512<<10, first, "only the rest is sent")
+	assert.EqualValues(t, size, v.e.Status().UploadedBytes, "the object is counted once, when it is stored")
 	assert.Equal(t, strings.Repeat("0123456789abcdef", size/16), v.remote()["big.bin"])
 	_, ok = v.e.ix.upload("big.bin")
 	assert.False(t, ok)
@@ -221,7 +228,11 @@ func TestWindowsNames(t *testing.T) {
 	for _, n := range []string{"ok.txt", "a:b.txt", "con.txt", "dot.", "x//y", "./z", "sub/aux/q"} {
 		v.fake.PutObject(testPrefix+n, []byte("x"), time.Time{})
 	}
-	v.mustRun()
+	// The names the device can't have are files that weren't copied: the copy is in error until they are renamed.
+	var ff *FilesFailedError
+	require.ErrorAs(t, v.run(), &ff)
+	assert.EqualValues(t, 6, ff.N)
+	assert.Equal(t, storage.StateError, v.e.Status().State)
 	assert.Equal(t, map[string]string{"ok.txt": "x"}, v.local())
 	var bad []string
 	for _, e := range v.e.Status().Errors {
