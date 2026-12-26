@@ -50,6 +50,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 		e.failed.Store(0)
 		e.firstFailure = storage.PathError{}
+		e.recent.Store(0)
 	})
 	e.pendingFiles.Store(0)
 	e.pendingBytes.Store(0)
@@ -251,6 +252,7 @@ func (e *Engine) run(ctx context.Context, cfg Config, start time.Time, win windo
 	p, err := e.plan(ctx, cfg, m, fsys, full, start)
 	if p != nil {
 		defer p.remove()
+		e.recent.Store(p.recent.Load())
 	}
 	if errors.Is(err, errRecord) {
 		return e.damaged(err)
@@ -350,6 +352,7 @@ type plan struct {
 	placeholderDeletes atomic.Int64
 	files, bytes       atomic.Int64
 	dels               atomic.Int64
+	recent       atomic.Int64 // device files left for the next run: changed in the last seconds (settle)
 	// waiting: uploads left out because the location is full (fullLimited)
 	waitingFiles, waitingBytes atomic.Int64
 }
@@ -622,6 +625,9 @@ func (pl *planner) decide(k string, L *localItem, I *record, R *remoteItem) {
 	case pl.sk.skipped(k):
 		return
 	case L != nil && L.Unknown:
+		if L.Recent {
+			pl.p.recent.Add(1)
+		}
 		if L.Err != nil {
 			pl.e.pathError(k, L.Err)
 		}

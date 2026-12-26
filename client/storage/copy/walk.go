@@ -23,6 +23,7 @@ type localItem struct {
 	// files that are only too new).
 	Unknown bool
 	Err     error
+	Recent  bool // Unknown because it changed in the last seconds (settle)
 }
 
 // skipper decides which paths a copy leaves out, on both sides.
@@ -156,7 +157,7 @@ func (w *walker) next() (localItem, bool) {
 		if !item.Dir {
 			// Still being written, maybe. A time far in the future is a wrong clock, not a write: copied.
 			if e.MTime.After(w.since) && e.MTime.Before(w.since.Add(settle+time.Minute)) {
-				item.Unknown = true
+				item.Unknown, item.Recent = true, true
 			}
 			return item, true
 		}

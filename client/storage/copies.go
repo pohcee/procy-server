@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	storagecopy "github.com/pohcee/procy-server/client/storage/copy"
 	"github.com/pohcee/procy-server/client/storage/copy/source/smbsource"
 	"github.com/pohcee/procy-server/share/logger"
 	"github.com/pohcee/procy-server/share/storage"
@@ -45,6 +46,13 @@ type EngineFactory func(EngineSpec) (Engine, error)
 
 // engineRetry is when a copy whose engine couldn't start is tried again.
 const engineRetry = time.Minute
+
+// recentRetry is when a copy runs again after a run that left files because they had just changed
+// (storagecopy.Engine.RecentFiles): once they have settled, not after the copy's interval.
+const recentRetry = storagecopy.SettleTime + 5*time.Second
+
+// recentFiles is what an engine tells of files left to settle; storagecopy.Engine has it.
+type recentFiles interface{ RecentFiles() int64 }
 
 // signInRefusedMessage is the copy's error after the shared drive refused the saved account. The copy isn't tried
 // again with the same password (that could lock the account): only a new password, an edit of the copy or Run now
@@ -343,6 +351,9 @@ func (r *copyRunner) once(ctx context.Context) {
 	r.cancel = nil
 	r.running = false
 	r.lastEnd = r.m.clock.Now()
+	if rf, ok := e.(recentFiles); ok && err == nil && rf.RecentFiles() > 0 {
+		r.retry = r.lastEnd.Add(recentRetry)
+	}
 	switch {
 	case err == nil, stoppedByUs && errors.Is(err, context.Canceled):
 	case errors.Is(err, smbsource.ErrWrongPassword) || errors.Is(err, smbsource.ErrSignIn):

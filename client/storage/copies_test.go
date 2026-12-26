@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -280,4 +281,23 @@ func TestShareCopyWrongPasswordIsNotTriedAgain(t *testing.T) {
 	tm.Put(sealedPut(t, tm, put, storage.Secrets{Shares: map[string]string{"c1": "new"}}))
 	eventually(t, func() bool { e2 := tm.engines.last(); return e2 != e && runs(e2) == 1 })
 	eventually(t, func() bool { return copyStatus(tm, "c1").State == storage.StateUpToDate })
+}
+
+// A run that left files because they were written in the last seconds (the copy's settle time) is followed by
+// another soon, not after the interval: a file saved just before a put or Run now is copied seconds later.
+func TestCopyRunsAgainSoonForRecentFiles(t *testing.T) {
+	tm := newTestManager(t, clientconfig.StorageConfig{Enabled: true}, nil)
+	var recent atomic.Int64
+	recent.Store(1)
+	tm.engines.make = func(e *fakeEngine) { e.recent = &recent }
+	tm.Connected(tm.conn, storage.Version)
+	tm.Put(devicePut(testCopy("c1", t.TempDir())))
+	e := waitEngine(t, tm)
+	eventually(t, func() bool { return runs(e) == 1 })
+	eventually(t, func() bool { return tm.clock.waiting(recentRetry) == 1 })
+	assert.Equal(t, tm.clock.Now().Add(recentRetry), copyStatus(tm, "c1").NextRun)
+	recent.Store(0)
+	tm.clock.Advance(recentRetry)
+	eventually(t, func() bool { return runs(e) == 2 })
+	eventually(t, func() bool { return tm.clock.waiting(5*time.Minute) == 1 }, "then the interval again")
 }

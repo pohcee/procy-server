@@ -73,6 +73,8 @@ const (
 	SmallFile = 8 << 20
 	// settle: files modified this recently are left for the next run (they may still be written).
 	settle = 10 * time.Second
+	// SettleTime is settle, for callers of RecentFiles.
+	SettleTime = settle
 	// verifyEvery: an upload copy lists the whole bucket this often; between, it trusts its index.
 	verifyEvery = 24 * time.Hour
 	// minHeldDeletes: deleting this many files or fewer never holds a run.
@@ -138,6 +140,7 @@ type Engine struct {
 
 	uploaded, downloaded atomic.Int64 // totals since start
 	failed               atomic.Int64 // files that failed in the current run (pathError)
+	recent               atomic.Int64 // RecentFiles
 	firstFailure         storage.PathError
 	conflicts            atomic.Int64
 	moved                atomic.Int64 // bytes moved in the current run, for the speed
@@ -250,6 +253,11 @@ func (e *Engine) setStatus(f func(st *storage.CopyStatus)) {
 	f(&e.st)
 	e.stMu.Unlock()
 }
+
+// RecentFiles is how many device files the last run left because they changed in its last seconds (they may still
+// be written). They are copied by the next run once they are SettleTime old: a caller should run again soon rather
+// than after the copy's interval (a file saved just before a new copy or Run now).
+func (e *Engine) RecentFiles() int64 { return e.recent.Load() }
 
 // Continue lets the held plan run once: the next run goes ahead if it is held for the same reason with no more
 // deletions than were shown. It does nothing if the last run wasn't held (also across restarts).

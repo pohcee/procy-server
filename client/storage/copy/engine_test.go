@@ -290,9 +290,11 @@ func TestSkipAndRecent(t *testing.T) {
 	}
 	v.mustRun()
 	assert.Equal(t, []string{"doc.docx", "logs/new/1.log"}, keys(v.remote()))
+	assert.EqualValues(t, 1, v.e.RecentFiles(), "fresh.txt waits to settle: the next run should come soon")
 	v.advance(time.Minute)
 	v.mustRun()
 	assert.Equal(t, []string{"doc.docx", "fresh.txt", "logs/new/1.log"}, keys(v.remote()), "settled now")
+	assert.Zero(t, v.e.RecentFiles())
 }
 
 func TestHeld(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,7 +164,15 @@ type fakeEngine struct {
 	state     string
 	err       error
 	started   chan struct{}
-	full      []bool // SetFull calls
+	full      []bool        // SetFull calls
+	recent    *atomic.Int64 // RecentFiles; nil: 0
+}
+
+func (e *fakeEngine) RecentFiles() int64 {
+	if e.recent == nil {
+		return 0
+	}
+	return e.recent.Load()
 }
 
 func (e *fakeEngine) Run(ctx context.Context) error {
