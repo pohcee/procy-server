@@ -1,0 +1,26 @@
+type: object
+description: >-
+  The answer (409) to a change of shared storage's place or folder without `confirm: true`: what it affects. `errors`
+  has code `confirm_place_change`. Nothing is moved.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: confirm_place_change
+        title: 'changing where shared storage is affects copies, drives and open sessions: confirm it'
+        detail: 'send the change again with confirm: true; nothing is moved'
+  copies:
+    type: integer
+    description: Copies into shared storage; they start again in the new place with a fresh index
+  drives:
+    type: integer
+    description: Cloud drives of devices into shared storage
+  sessions:
+    type: integer
+    description: Open sessions (people's drives)
+  schedules_procy_deletion:
+    type: boolean
+    description: >-
+      It leaves Procy storage, whose folder is deleted after 30 days unless Procy storage is chosen again

@@ -62,7 +62,7 @@ func TestStorageReported(t *testing.T) {
 	c, _ := storageClient(t, dir, clientconfig.StorageConfig{Enabled: true, AllowedPaths: []string{"/srv/exports"}})
 	require.NotNil(t, c.storage)
 	req, b := encodedRequest(t, c)
-	assert.Equal(t, storage.Version, req.StorageVersion)
+	assert.Equal(t, storage.VersionFull, req.StorageVersion)
 	raw, err := base64.StdEncoding.DecodeString(req.SecretsKey)
 	require.NoError(t, err)
 	assert.Len(t, raw, 32)

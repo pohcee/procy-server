@@ -2,7 +2,7 @@
 title: "Netzwerkanforderungen und Firewall-Regeln"
 weight: 60
 slug: network-requirements
-source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
+source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
 ---
 {{< toc >}}
 
@@ -62,6 +62,7 @@ Die Computer der Personen, die Geräte verwalten, benötigen:
 | `accounts.google.com` | TCP 443 | Nur bei Anmeldung mit Google. |
 | `login.microsoftonline.com` | TCP 443 | Nur bei Anmeldung mit Microsoft. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Nur für Port-Tunnel (siehe unten). |
+| `storage.googleapis.com` | TCP 443 | Nur für [gemeinsamen Speicher](/docs/remote-access/shared-storage/) als Laufwerk (`procy mount shared`): Seine Dateien gehen direkt zwischen dem Computer und Google. |
 
 Die Weboberfläche und die [`procy`-Befehle](/docs/remote-access/connecting-with-procy/) (`procy forward`,
 `procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` und `rdp`) brauchen nur ausgehenden Port 443. Sie funktionieren über

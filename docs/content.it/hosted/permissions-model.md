@@ -2,7 +2,7 @@
 title: "Modello di autorizzazioni: ruoli e permessi"
 weight: 40
 slug: "permissions-model"
-source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
+source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 ---
 {{< toc >}}
 
@@ -55,6 +55,19 @@ L’[archiviazione cloud](/docs/remote-access/cloud-storage/) non ha un’autori
 | Aggiungere, modificare, verificare ed eliminare le posizioni di archiviazione | gli amministratori con l’autorizzazione `vault`, perché la chiave è conservata nella cassaforte |
 
 Ogni modifica è nel registro di audit.
+
+### Archiviazione condivisa {#shared-storage}
+
+Anche l’[archiviazione condivisa](/docs/remote-access/shared-storage/) usa i gruppi di utenti, con le sue regole per
+cartella:
+
+| Cosa | Chi |
+| --- | --- |
+| Vedere il suo nome e il proprio accesso; vedere le proprie unità aperte | tutti |
+| Aprirla come unità (`procy mount shared`) | gli amministratori (tutto in lettura e scrittura) e i membri di gruppi di utenti cui una regola dà una cartella |
+| Attivarla o disattivarla, sceglierne il posto, cambiarne le regole, ripristinare file, vedere e disconnettere le unità aperte di tutti | gli amministratori |
+| Richiedere lo spazio Procy agli operatori di Procy | gli amministratori |
+| Copie e unità cloud dei dispositivi al suo interno | gli amministratori, come per ogni posizione di archiviazione |
 
 ## Accesso ai dispositivi {#device-access}
 

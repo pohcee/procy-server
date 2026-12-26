@@ -2,7 +2,7 @@
 title: "Exigences réseau : pare-feu et proxy pour procy.sh"
 weight: 60
 slug: network-requirements
-source_hash: ac6965dee771334fcbb091b43fc78c2735a63cc13f1cb4497f1877dd57362761
+source_hash: ea829674b9ed280acbd64b91d06aeae4a9b77130f9dfdb0db2f0cc1b88dfd749
 ---
 {{< toc >}}
 
@@ -38,13 +38,13 @@ sessions en cours. Si votre proxy inspecte le TLS, excluez `connect.procy.sh` de
 ### Stockage cloud {#cloud-storage}
 
 Les appareils qui ont des [copies ou des lecteurs cloud](/docs/remote-access/cloud-storage/) accèdent eux-mêmes à Google. Le contenu des fichiers passe
-directement entre l’appareil et le bucket, pas par Procy :
+directement entre l’appareil et le bucket, pas par Procy :
 
 | Destination | Port | Pourquoi |
 | --- | --- | --- |
 | `storage.googleapis.com` | TCP 443 | Lecture et écriture du bucket. |
-| `oauth2.googleapis.com` | TCP 443 | Uniquement pour les emplacements de stockage avec l’accès propre de l’appareil, qui se connecte avec son fichier de clé ou les identifiants de gcloud. |
-| `169.254.169.254` | TCP 80 | Uniquement sur une VM Google Cloud qui utilise son propre compte de service (le serveur de métadonnées ; jamais via un proxy). |
+| `oauth2.googleapis.com` | TCP 443 | Seulement pour les emplacements avec l’accès propre de l’appareil (son fichier de clé ou les identifiants gcloud). |
+| `169.254.169.254` | TCP 80 | Uniquement sur une VM Google Cloud qui utilise son propre compte de service (le serveur de métadonnées ; jamais via un proxy). |
 | le serveur de fichiers du lecteur partagé | TCP 445 | Uniquement pour une copie d’un lecteur partagé enregistré dans Procy, que l’appareil lit en SMB. |
 
 Les copies passent par le réglage de proxy du client (`[client] proxy`) s’il en a un. Si votre proxy inspecte le TLS, excluez
@@ -60,12 +60,13 @@ Les ordinateurs des personnes qui gèrent les appareils ont besoin de :
 | `accounts.google.com` | TCP 443 | Uniquement pour la connexion avec Google. |
 | `login.microsoftonline.com` | TCP 443 | Uniquement pour la connexion avec Microsoft. |
 | `usc1-1.connect.procy.sh`, `use1-1.connect.procy.sh` | TCP 20000–30000 | Uniquement pour les tunnels de port (voir ci-dessous). |
+| `storage.googleapis.com` | TCP 443 | Uniquement pour le [stockage partagé](/docs/remote-access/shared-storage/) comme lecteur (`procy mount shared`) : ses fichiers passent directement entre l’ordinateur et Google. |
 
 L’interface web et les [commandes `procy`](/docs/remote-access/connecting-with-procy/) (`procy forward`,
 `procy connect`, `procy ssh`, `scp`, `rsync`, `sshfs` et `rdp`) n’ont besoin que du port sortant 443. Elles fonctionnent à travers un
 proxy HTTPS qui autorise les WebSockets ; voir [proxys](/docs/remote-access/connecting-with-procy/#proxies).
 
-Les ports 20000–30000 ne sont nécessaires que pour les [tunnels de port](/docs/remote-access/managing-tunnels/) : un tunnel s’ouvre sur le
+Les ports 20000–30000 ne sont nécessaires que pour les [tunnels de port](/docs/remote-access/managing-tunnels/) : un tunnel s’ouvre sur le
 serveur qui gère l’appareil, sur un port de cette plage ; son lien indique lequel. Lorsque vous ouvrez un tunnel, vous pouvez le restreindre
 à votre propre adresse (la liste d’accès du tunnel). Faites-le pour tout ce qui est sensible.
 
@@ -92,7 +93,7 @@ Ces adresses sont statiques. Consultez cette page lorsqu’un appareil ne se con
 
 Les e-mails d’inscription, d’invitation et de notification proviennent de `procy@procy.sh` via Google Workspace (SPF, DKIM et
 DMARC sont configurés pour `procy.sh`). Si votre filtre de messagerie les retient, autorisez cet expéditeur. Les questions vont à
-[support@procy.sh](mailto:support@procy.sh) ; les signalements de sécurité à [security@procy.sh](mailto:security@procy.sh).
+[support@procy.sh](mailto:support@procy.sh) ; les signalements de sécurité à [security@procy.sh](mailto:security@procy.sh).
 
 ## Vérification depuis un appareil {#checking-from-a-device}
 

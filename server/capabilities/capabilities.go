@@ -36,6 +36,10 @@ type Capabilities struct {
 	ScheduledJobs bool `json:"scheduled_jobs"`
 	// Library: the script and command library.
 	Library bool `json:"library"`
+	// Features: GET /api/v1/features lists the organization's operator-enabled features (Procy storage, desktop
+	// recordings), and administrators may ask for one that is off (POST /api/v1/features/{key}/requests); with
+	// Operator, the operator routes of features too. Reported only when true.
+	Features bool `json:"features,omitempty"`
 	// Operator: the operator API (/api/v1/operator) is available to the requesting user, a platform operator.
 	// Reported only when true, so servers without operators report nothing new.
 	Operator bool `json:"operator,omitempty"`
@@ -85,6 +89,9 @@ type Capabilities struct {
 	// Storage: cloud storage — storage locations (Google Cloud Storage buckets), copies of device folders to them and
 	// cloud drives (/storage, /clients/{id}/storage); off with [cloud_storage] enabled = false.
 	Storage bool `json:"storage,omitempty"`
+	// SharedStorage: the organization's shared storage that people mount with procy (/shared-storage), with cloud
+	// storage and a store. Reported only when true.
+	SharedStorage bool `json:"shared_storage,omitempty"`
 	// SessionRecording: the recordings API is here (/api/v1/recordings). Whether this server records, or can now, is in
 	// GET /recordings/settings (server_records, problem). Reported only when true.
 	SessionRecording bool `json:"session_recording,omitempty"`

@@ -6,3 +6,7 @@ properties:
     type: string
   detail:
     type: string
+  meta:
+    type: object
+    additionalProperties: true
+    description: What a client reads of some errors besides the code, such as `feature` of `feature_off`

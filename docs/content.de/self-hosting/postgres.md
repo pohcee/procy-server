@@ -2,7 +2,7 @@
 title: "Postgres und Cluster (Vorschau)"
 weight: 60
 slug: postgres
-source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
+source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
 ---
 {{< toc >}}
 
@@ -130,6 +130,31 @@ Geräterolle auf `device_access_policies(text)` und `device_access_gating(text, 
 `rportd migrate` erteilt: Geräteprozesse lesen darüber, welche Geräte eine Genehmigung brauchen, um ihnen öffentliche Ports zu
 verweigern, und halten fest, welchen genehmigungspflichtigen Client-Gruppen jedes Gerät beim Verbinden entspricht. Bis dahin
 verweigert der Server das Einschalten von Zugriffsanfragen.
+
+### Upgrade auf 0.45 {#upgrading-to-045}
+
+0.45 fügt [gemeinsamen Speicher](/docs/remote-access/shared-storage/),
+[Procy-Speicher](/docs/self-hosting/fine-tuning-the-server/#procy-storage) und
+[Funktionen, die Betreiber einschalten](/docs/self-hosting/multi-tenancy/#operator-enabled-features), hinzu.
+`rportd migrate` fügt ihre Tabellen hinzu (`organization_features`, `feature_requests`, `shared_storage`,
+`shared_storage_rules`, `shared_storage_sessions`, `procy_storage_orgs`, `procy_storage_logs`) sowie die Funktion
+`rport_operator_feature_requests(text)` für die Betreiberkonsole, die es den Rollen gewährt, die bereits die
+Lesezugriffe der Betreiber ausführen. Nichts Neues für die Geräterolle: Nur API-Prozesse verwenden diese Tabellen.
+
+Dieselbe Migration schaltet Desktop-Aufzeichnungen für jede Organisation ein, die jetzt Remotedesktops aufzeichnet,
+sodass es wie bisher weitergeht; andere Organisationen brauchen einen Betreiber, der sie einschaltet.
+
+Knoten mit 0.44 neben 0.45 lesen keine der neuen Tabellen: Sie bedienen keinen gemeinsamen Speicher, und sie lassen
+Administratoren die Desktop-Aufzeichnung ohne die Betreiber einschalten. Aktualisieren Sie jeden Knoten, bevor Sie
+gemeinsamen Speicher anbieten.
+
+### Zurück von 0.45 auf 0.44 {#going-back-from-045-to-044}
+
+0.44 startet ohne SQL auf der Datenbank von 0.45: Setzen Sie die alte Version auf einem Knoten nach dem anderen. Der
+gemeinsame Speicher hält an: Die Laufwerke der Personen erhalten keinen Zugriff mehr, und Kopien und Cloud-Laufwerke
+hinein halten an. Wenn Geräte in den gemeinsamen Speicher kopiert haben, listet 0.44 einen Speicherort
+**Shared storage** (ID `shared`) ohne Bucket auf: Lassen Sie ihn, wie er ist. Nichts wird gelöscht, auch nicht im
+Procy-Speicher, dessen Löschungen auf 0.45 warten. Die Tabellen bleiben für die Rückkehr zu 0.45.
 
 ### Upgrade auf 0.44 {#upgrading-to-044}
 

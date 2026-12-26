@@ -1,0 +1,55 @@
+type: object
+description: >-
+  The organization's shared storage as the caller sees it. Users without access see whether it is on, its name and
+  their access; `place`, `location_id` and `folder` are `""` for them.
+properties:
+  enabled:
+    type: boolean
+  name:
+    type: string
+    example: Shared storage
+  place:
+    type: string
+    enum:
+      - ''
+      - procy
+      - location
+    description: >-
+      `""`: not chosen; `procy`: Procy storage (the operator's bucket); `location`: a storage location with a service
+      account key (`location_id`)
+  location_id:
+    type: string
+    description: The storage location of place `location`; `""` otherwise
+  folder:
+    type: string
+    description: The folder in the place, `""` or ending with `/`
+    example: shared/
+  my_access:
+    type: string
+    enum:
+      - write
+      - read
+      - none
+    description: What the caller may do (administrators `write`)
+  my_rules:
+    type: array
+    description: The folders the caller may use, merged; empty while shared storage is off
+    items:
+      $ref: ./SharedStorageGrant.yaml
+  procy:
+    type: object
+    allOf:
+      - $ref: ./SharedStorageProcy.yaml
+    nullable: true
+    description: Use of Procy storage; administrators only, with place `procy`; `null` otherwise
+  procy_offered:
+    type: boolean
+    description: This server offers Procy storage
+  problem:
+    type: string
+    description: >-
+      Why shared storage, turned on, can't be used now (its location lost its key, Procy storage was turned off by
+      the operators, …). Administrators also see why people's tokens couldn't be made lately, for 30 minutes after
+      the last failure or until a token is made (the key's service account lacks the role Service Account Token
+      Creator on itself, or the IAM Service Account Credentials API is off in its project). Users who aren't
+      administrators get a general text for passing failures. Left out when it can be used.

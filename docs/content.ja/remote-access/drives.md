@@ -2,7 +2,7 @@
 title: "ネットワークドライブとして割り当てる（リモートのフォルダーや共有ドライブ）"
 weight: 8
 slug: drives
-source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
+source_hash: 72118f2ccb81f81b75c4daed6a93d51221943d637763402695460da7628ba401
 ---
 {{< toc >}}
 
@@ -18,7 +18,7 @@ source_hash: 86a4d2e904a440f62d7c5cdef9a662d1b10854bf4e7b949c58d08922e35bc43f
 | Linuxデバイスのフォルダー | デバイスのSSHサーバー |
 | 共有ドライブ（Windows、Samba、NAS） | 同じネットワーク上のデバイス経由（Linuxデバイスも可） |
 
-デバイスのフォルダーをGoogle Cloud Storageのバケットにコピーする場合や、バケットをデバイス自身のドライブにする場合は、[クラウドストレージ](/docs/remote-access/cloud-storage/)を参照してください。
+デバイスのフォルダーをGoogle Cloud Storageのバケットにコピーする場合や、バケットをデバイス自身のドライブにする場合は、[クラウドストレージ](/docs/remote-access/cloud-storage/)を参照してください。組織全体が、間にデバイスを挟まずにドライブとして開く1つの場所については、[共有ストレージ](/docs/remote-access/shared-storage/)を参照してください。
 
 ## ドライブを割り当てる {#map-a-drive}
 
@@ -45,15 +45,20 @@ irm https://procy.sh/install-cli.ps1 | iex          on Windows, in PowerShell
 
 **必要なもの:** `tunnels` 権限と、そのデバイスへのアクセス権（[権限](/docs/hosted/permissions-model/)を参照）。
 
-`rport.conf` に `accept_from_server = false` があるデバイスでは、ドライブは使えません。Procyサーバー自身がファイルにサインインするためです（[デバイスが受け付ける接続](/docs/devices/install-and-run-a-client/#what-the-device-accepts)を参照）。そのデバイスでは **ドライブとして割り当て** が無効になり、`procy mount` は「NAME doesn't accept connections made by the Procy server (its [connections] accept_from_server setting).」と表示して終了します。LinuxとmacOSでは、代わりに `procy sshfs NAME:/path ~/mountpoint` で、SSHサーバーのあるデバイスのフォルダーを、お使いのコンピューターからデバイスまで暗号化された形でマウントできます。Windowsデバイスには `procy rdp NAME` を使ってください。この場合SSHは不要です。
+`rport.conf` に `accept_from_server = false`
+があるデバイスでは、ドライブは使えません。Procyサーバー自身がファイルにサインインするためです（[デバイスが受け付ける接続](/docs/devices/install-and-run-a-client/#what-the-device-accepts)を参照）。そのデバイスでは **ドライブとして割り当て**
+が無効になり、`procy mount` は「NAME doesn't accept connections made by the Procy server (its [connections] accept_from_server setting).」と表示して終了します。LinuxとmacOSでは、代わりに
+`procy sshfs NAME:/path ~/mountpoint` で、SSHサーバーのあるデバイスのフォルダーを、お使いのコンピューターからデバイスまで暗号化された形でマウントできます。Windowsデバイスには `procy rdp NAME` を使ってください。この場合SSHは不要です。
 
 ## 共有ドライブを保存する {#save-a-shared-drive}
 
-ドライブタブで **共有ドライブを追加** をクリックし、`\\nas\projects` などのアドレスとアカウントを入力します。ほかの人はそれをワンクリックで割り当てられ、パスワードを見ることはありません。これには `vault` 権限が必要です。共有ドライブはユーザーグループに限定でき、このアカウントで割り当てるすべての人に対して **読み取り専用** にすることもできます。ユーザーグループへの限定や読み取り専用を設定したとき、または共有ドライブを削除したときは、開いているドライブが1分以内に終了します。
+ドライブタブで **共有ドライブを追加** をクリックし、`\\nas\projects` などのアドレスとアカウントを入力します。ほかの人はそれをワンクリックで割り当てられ、パスワードを見ることはありません。これには `vault`
+権限が必要です。共有ドライブはユーザーグループに限定でき、このアカウントで割り当てるすべての人に対して **読み取り専用** にすることもできます。ユーザーグループへの限定や読み取り専用を設定したとき、または共有ドライブを削除したときは、開いているドライブが1分以内に終了します。
 
 ## Windowsデバイス {#windows-devices}
 
-ファイル共有が有効で、アカウントにその使用が許可されている必要があります。Windowsがディスク全体（`C$`）を開くのは、組み込みのAdministratorとドメインの管理者に対してだけです。それ以外のアカウントでは、必要なフォルダーを共有してその共有を割り当てるか、デバイスで `LocalAccountTokenFilterPolicy` を設定してください。後者を設定すると、デバイスのすべてのローカル管理者にネットワーク経由で完全な権限が与えられます。
+ファイル共有が有効で、アカウントにその使用が許可されている必要があります。Windowsがディスク全体（`C$`）を開くのは、組み込みのAdministratorとドメインの管理者に対してだけです。それ以外のアカウントでは、必要なフォルダーを共有してその共有を割り当てるか、デバイスで
+`LocalAccountTokenFilterPolicy` を設定してください。後者を設定すると、デバイスのすべてのローカル管理者にネットワーク経由で完全な権限が与えられます。
 
 デバイスに保存されたRDPの認証情報で、デバイス自身の共有も開けるため、2つ目の認証情報は必要ありません。
 
@@ -99,4 +104,5 @@ irm https://procy.sh/install-cli.ps1 | iex          on Windows, in PowerShell
   #max_per_organization = 10
 ```
 
-ファイルのコピーには、`rportd` でドライブごとに最大30 MBのメモリーを使い、非常に大きなフォルダーでは最悪で60 MBを使います。アイドル状態のドライブはほとんどメモリーを使いません。リバースプロキシの背後で運用する場合は、[ターミナル](/docs/remote-access/terminal/#self-hosted-settings)と同様に、`/api/v1/ws/` 以下のWebSocketを長時間開いたままにできるようにしてください。
+ファイルのコピーには、`rportd` でドライブごとに最大30 MBのメモリーを使い、非常に大きなフォルダーでは最悪で60
+MBを使います。アイドル状態のドライブはほとんどメモリーを使いません。リバースプロキシの背後で運用する場合は、[ターミナル](/docs/remote-access/terminal/#self-hosted-settings)と同様に、`/api/v1/ws/` 以下のWebSocketを長時間開いたままにできるようにしてください。

@@ -110,7 +110,8 @@ curl -s -u "$ADMIN:$ADMIN_TOKEN" -H 'Content-Type: application/json' \
 Estas rutas responden `409` para quien no sea una cuenta de servicio: las personas gestionan sus propios tokens.
 
 Un miembro existente se convierte en cuenta de servicio con `PUT /users/{login}` `{"sign_in": "service"}` (o con **Editar** en la
-página Usuarios): sus sesiones terminan de inmediato, su contraseña deja de funcionar y los tokens que ya tiene siguen funcionando. Un nombre de inicio de sesión
+página Usuarios): sus sesiones terminan de inmediato, su contraseña deja de funcionar y los tokens que ya tiene siguen
+funcionando. Un nombre de inicio de sesión
 que también pertenece a otras organizaciones no puede convertirse en una, y nadie puede convertirse a sí mismo en una.
 
 **Rotar un token:** crea el token nuevo, cambia el trabajo para que lo use y después revoca el antiguo. Una petición con un token revocado
@@ -138,7 +139,8 @@ ese token para obtener un token de sesión completo; consulta
 
 ### Tokens de sesión para una CLI, sin contraseña {#session-tokens-for-a-cli-without-a-password}
 
-Una herramienta de línea de comandos puede obtener un token de sesión igual que inicia sesión un televisor (una autorización de dispositivo, como en el RFC 8628), con
+Una herramienta de línea de comandos puede obtener un token de sesión igual que inicia sesión un televisor (una
+autorización de dispositivo, como en el RFC 8628), con
 Google, Microsoft o una contraseña, y con el inicio de sesión de doble factor hecho en el navegador:
 
 1. `POST /cli-login` (sin autenticación, opcionalmente `{"client_name": "laptop"}`) devuelve un `device_code`, un

@@ -93,30 +93,35 @@ func contains(list []string, s string) bool {
 
 // SaveReport stores a device's report in rs and counts the bytes it moved since the last report in meter
 // (storage_up_bytes, storage_down_bytes): the increase of each item's totals, or the whole total when it went down
-// (the device's client started again).
-func SaveReport(ctx context.Context, rs ReportStore, meter *metering.Meter, log *logger.Logger, clientID string, r storage.Report) {
+// (the device's client started again). It returns those increases per item (StatusKey) of the organization.
+func SaveReport(ctx context.Context, rs ReportStore, meter *metering.Meter, log *logger.Logger, clientID string, r storage.Report) map[string]Totals {
 	items := Statuses(clientID, r)
 	prev, err := rs.SaveReport(ctx, clientID, items)
 	if err != nil {
 		log.Errorf("device %s: storing its cloud storage status: %v", clientID, err)
-		return
+		return nil
 	}
 	var up, down int64
+	inc := map[string]Totals{}
 	for _, it := range items {
 		if it.Kind == KindDevice {
 			continue
 		}
-		before, known := prev[StatusKey(it.Kind, it.ID)]
+		k := StatusKey(it.Kind, it.ID)
+		before, known := prev[k]
 		if !known {
 			continue // not an item of the organization: skipped by the store
 		}
 		now := TotalsOf(it.Kind, it.Info)
-		up = saturatingAdd(up, increase(before.Up, now.Up))
-		down = saturatingAdd(down, increase(before.Down, now.Down))
+		i := Totals{Up: min(increase(before.Up, now.Up), MaxReportIncrease), Down: min(increase(before.Down, now.Down), MaxReportIncrease)}
+		inc[k] = i
+		up = saturatingAdd(up, i.Up)
+		down = saturatingAdd(down, i.Down)
 	}
 	up, down = min(up, MaxReportIncrease), min(down, MaxReportIncrease)
 	meter.AddCtx(ctx, clientID, metering.StorageUpBytes, up)
 	meter.AddCtx(ctx, clientID, metering.StorageDownBytes, down)
+	return inc
 }
 
 // MaxReportIncrease is the most one report of a device counts each way: what no device moves between two reports
@@ -163,6 +168,8 @@ func (r *Relay) Connected(ctx context.Context, clientID string) {
 	r.request(ctx, clientID, "connect", false)
 }
 
+// Report stores the report. What devices upload into shared storage in Procy storage counts toward its limit at the
+// next measurement only: a device process can't reach Procy storage's state.
 func (r *Relay) Report(ctx context.Context, clientID string, rep storage.Report) {
 	SaveReport(ctx, r.Reports, r.Meter, r.Log, clientID, rep)
 }

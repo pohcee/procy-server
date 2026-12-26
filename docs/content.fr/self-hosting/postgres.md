@@ -2,7 +2,7 @@
 title: "Postgres et clusters (aperçu)"
 weight: 60
 slug: postgres
-source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
+source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
 ---
 {{< toc >}}
 
@@ -140,17 +140,42 @@ y lisent quels appareils nécessitent une approbation, afin de leur refuser les 
 connexion de chaque appareil, les groupes d’appareils soumis à approbation auxquels il correspond. D’ici là, le serveur
 refuse d’activer les demandes d’accès.
 
+### Mise à niveau vers la 0.45 {#upgrading-to-045}
+
+La 0.45 ajoute le [stockage partagé](/docs/remote-access/shared-storage/), le
+[stockage Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage) et les
+[fonctionnalités activées par les opérateurs](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
+`rportd migrate` ajoute leurs tables (`organization_features`, `feature_requests`, `shared_storage`,
+`shared_storage_rules`, `shared_storage_sessions`, `procy_storage_orgs`, `procy_storage_logs`) et la fonction
+`rport_operator_feature_requests(text)` pour la console des opérateurs, qu’il accorde aux rôles qui exécutent déjà les
+lectures des opérateurs. Rien de nouveau pour le rôle des appareils : seuls les processus d’API utilisent ces tables.
+
+La même migration active les enregistrements de bureau pour chaque organisation qui enregistre actuellement des bureaux
+à distance, pour qu’ils continuent comme avant ; les autres organisations ont besoin qu’un opérateur les active.
+
+Les nœuds en 0.44 à côté de nœuds en 0.45 ne lisent aucune des nouvelles tables : ils ne servent pas le stockage
+partagé, et ils laissent les administrateurs activer l’enregistrement des bureaux sans les opérateurs. Mettez à jour
+chaque nœud avant de proposer le stockage partagé.
+
+### Revenir de la 0.45 à la 0.44 {#going-back-from-045-to-044}
+
+La 0.44 démarre sur la base de données de la 0.45 sans SQL : installez l’ancienne version sur un nœud après l’autre. Le
+stockage partagé s’arrête : les lecteurs des personnes ne reçoivent plus d’accès, et les copies et lecteurs cloud vers
+celui-ci s’arrêtent. Si des appareils ont copié vers le stockage partagé, la 0.44 liste un emplacement de stockage
+**Shared storage** (identifiant `shared`) sans bucket : laissez-le tel quel. Rien n’est supprimé, pas même dans le
+stockage Procy, dont les suppressions attendent la 0.45. Les tables restent pour votre retour en 0.45.
+
 ### Mise à niveau vers la 0.44 {#upgrading-to-044}
 
 La 0.44 ajoute le [stockage cloud](/docs/remote-access/cloud-storage/). `rportd migrate` ajoute ses tables (`storage_locations`,
 `storage_copies`, `storage_drives`, `storage_status`, `storage_pushes`) et deux fonctions pour le rôle des appareils,
 `device_storage_report(text, text, jsonb)` et `device_storage_request_push(text, text, text)`, que la même commande
 accorde avec `--grant-device-to`. Tant qu’elles ne sont pas accordées, les processus d’appareils démarrent, ne conservent
-aucun état signalé par les appareils et ne demandent aucun réglage aux processus d’API : les appareils ne reçoivent alors
+aucun état signalé par les appareils et ne demandent aucun réglage aux processus d’API : les appareils ne reçoivent alors
 les leurs que lorsqu’un processus d’API les envoie (lors d’une modification, et toutes les 30 minutes). Les clés de compte
 de service ne sont transformées en jetons que dans les processus d’API, qui ont le coffre-fort.
 
-Des nœuds en 0.43 à côté de nœuds en 0.44 ne posent aucun problème : ils ne lisent aucune des nouvelles tables. Les
+Des nœuds en 0.43 à côté de nœuds en 0.44 ne posent aucun problème : ils ne lisent aucune des nouvelles tables. Les
 appareils connectés à un processus d’appareils en 0.43 arrêtent leurs copies et leurs lecteurs cloud (rien n’est
 supprimé) jusqu’à ce qu’ils se reconnectent à un processus en 0.44.
 
@@ -185,7 +210,7 @@ demandes, y compris celles faites par un nœud en 0.37.
 
 La 0.43 démarre sur la base de données de la 0.44 une fois que le rôle des appareils n’a plus le droit d’exécuter les
 fonctions de stockage cloud de la 0.44 (un processus d’appareils en 0.43 refuse de démarrer avec une fonction qu’il ne
-connaît pas) :
+connaît pas) :
 
 ```sql
 -- Revenir de la 0.44 à la 0.43 : à exécuter en tant que propriétaire du schéma
@@ -195,10 +220,10 @@ REVOKE EXECUTE ON FUNCTION device_storage_report(text, text, jsonb),
 
 Remettez ensuite l’ancienne version nœud après nœud, comme pour une mise à niveau. Les appareils en 0.44 qui se
 connectent à un nœud en 0.43 arrêtent toutes leurs copies vers le stockage cloud et tous leurs lecteurs cloud, y compris
-ceux qui utilisent l’accès Google propre de l’appareil. Rien n’est supprimé : les fichiers déjà copiés restent où ils
+ceux qui utilisent l’accès Google propre de l’appareil. Rien n’est supprimé : les fichiers déjà copiés restent où ils
 sont, et les appareils conservent les index des copies et les caches des lecteurs, avec les fichiers qui n’avaient pas
 encore été envoyés. Les tables de stockage restent en place pour votre retour en 0.44
-(`rportd migrate --grant-device-to procy_device` accorde de nouveau les fonctions) ; les appareils reprennent alors là
+(`rportd migrate --grant-device-to procy_device` accorde de nouveau les fonctions) ; les appareils reprennent alors là
 où ils s’étaient arrêtés.
 
 ### Revenir de la 0.42 à la 0.41 {#going-back-from-042-to-041}
@@ -460,7 +485,7 @@ des appareils :
 REVOKE EXECUTE ON FUNCTION device_public_ports(text), ingest_port_openers(jsonb) FROM procy_device;
 ```
 
-La 0.31 ne connaît pas le paramètre des [ports publics](/docs/self-hosting/fine-tuning-the-server/#public-ports) : les
+La 0.31 ne connaît pas le paramètre des [ports publics](/docs/self-hosting/fine-tuning-the-server/#public-ports) : les
 ports d’une organisation réglée sur Désactivé ou sur Avec une liste d’IP peuvent de nouveau s’ouvrir à tout le monde.
 Pour revenir à la nouvelle version, exécutez de nouveau `rportd migrate` avec `--grant-device-to` avant de démarrer la
 0.32.
@@ -763,11 +788,11 @@ pour :
 
 Ces fonctions nécessitent Postgres et ont leurs propres pages :
 
-* [Organisations](/docs/self-hosting/multi-tenancy/) : opérateurs de la plateforme, organisations, membres de plusieurs
+* [Organisations](/docs/self-hosting/multi-tenancy/) : opérateurs de la plateforme, organisations, membres de plusieurs
   organisations, limites d’appareils et inscription en libre-service.
-* [Utilisation, forfaits et paiements](/docs/self-hosting/payment-provider/) : comptage, forfaits de facturation,
+* [Utilisation, forfaits et paiements](/docs/self-hosting/payment-provider/) : comptage, forfaits de facturation,
   limites de transfert et Stripe.
-* [Se connecter avec Google ou Microsoft](/docs/self-hosting/oidc/) : obligatoire pour les opérateurs de la plateforme.
+* [Se connecter avec Google ou Microsoft](/docs/self-hosting/oidc/) : obligatoire pour les opérateurs de la plateforme.
 
 ## Développement {#developing}
 

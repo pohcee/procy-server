@@ -553,3 +553,54 @@ func Overlaps(t *testing.T, newRepos func(t *testing.T) Repos) {
 		assert.Equal(t, "Renamed", got.Name)
 	})
 }
+
+// Shared checks the copies and drives into shared storage (cloudstorage.SharedID): they need no location of their
+// own, their folders are checked as those of any location, and the stores never list or return the location row
+// they keep for them. The devices c1 to c3 exist as in Contract.
+func Shared(t *testing.T, newRepos func(t *testing.T) Repos) {
+	a, b := repotest.Ctx(repotest.TenantA), repotest.Ctx(repotest.TenantB)
+	r := newRepos(t)
+	for _, ctx := range []context.Context{a, b} {
+		for _, id := range []string{"c1", "c2", "c3"} {
+			require.NoError(t, r.Clients.Save(ctx, repotest.StoreClient(id, nil)))
+		}
+	}
+	s := r.Storage
+	c1 := InFolder(NewCopy("c1", cloudstorage.SharedID), "devices/c1/")
+	require.NoError(t, s.InsertCopy(a, c1))
+	c2 := InFolder(NewCopy("c2", cloudstorage.SharedID), "devices/c2/")
+	require.NoError(t, s.InsertCopy(a, c2), "a second one: the location row is there already")
+	d := DriveInFolder(NewDrive("c3", cloudstorage.SharedID, "S:"), "devices/c3/")
+	require.NoError(t, s.InsertDrive(a, d))
+	require.NoError(t, s.InsertCopy(b, InFolder(NewCopy("c1", cloudstorage.SharedID), "devices/c1/")), "another organization's")
+
+	// overlapping folders are refused as in any location
+	err := s.InsertCopy(a, InFolder(NewCopy("c3", cloudstorage.SharedID), "devices/"))
+	require.ErrorIs(t, err, cloudstorage.ErrPrefixOverlap)
+
+	locs, err := s.ListLocations(a)
+	require.NoError(t, err)
+	assert.Empty(t, locs, "never listed")
+	l, err := s.GetLocation(a, cloudstorage.SharedID)
+	require.NoError(t, err)
+	assert.Nil(t, l, "never returned")
+	uses, err := s.LocationUses(a, cloudstorage.SharedID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []cloudstorage.Use{{Kind: cloudstorage.KindCopy, ID: c1.ID, ClientID: "c1"},
+		{Kind: cloudstorage.KindCopy, ID: c2.ID, ClientID: "c2"}, {Kind: cloudstorage.KindDrive, ID: d.ID, ClientID: "c3"}}, uses)
+
+	// a copy moves into shared storage and out of it
+	own := NewLocation("Archive", "example-archive")
+	require.NoError(t, s.InsertLocation(a, own))
+	c2.LocationID = own.ID
+	found, err := s.UpdateCopy(a, c2)
+	require.NoError(t, err)
+	assert.True(t, found)
+	c2.LocationID = cloudstorage.SharedID
+	found, err = s.UpdateCopy(a, c2)
+	require.NoError(t, err)
+	assert.True(t, found)
+
+	// the organization goes with everything
+	require.NoError(t, r.DeleteTenant(repotest.TenantB))
+}

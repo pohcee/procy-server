@@ -2,7 +2,7 @@
 title: "Postgres e clusters (prévia)"
 weight: 60
 slug: postgres
-source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
+source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
 ---
 {{< toc >}}
 
@@ -128,6 +128,31 @@ As [solicitações de acesso](/docs/remote-access/access-requests/) precisam de 
 concede: por meio delas, os processos de dispositivos leem quais dispositivos precisam de aprovação, para recusar portas públicas a eles, e registram a quais
 grupos de clientes que exigem aprovação cada dispositivo corresponde quando se conecta. Até lá, o servidor se recusa a ativar as solicitações
 de acesso.
+
+### Atualizar para a 0.45 {#upgrading-to-045}
+
+A 0.45 adiciona o [armazenamento compartilhado](/docs/remote-access/shared-storage/), o [armazenamento do
+Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage) e os [recursos ativados pelo
+operador](/docs/self-hosting/multi-tenancy/#operator-enabled-features). O `rportd migrate` adiciona as tabelas deles
+(`organization_features`, `feature_requests`, `shared_storage`, `shared_storage_rules`, `shared_storage_sessions`,
+`procy_storage_orgs`, `procy_storage_logs`) e a função `rport_operator_feature_requests(text)` para o console do
+operador, que ele concede às funções que já executam as leituras do operador. Nada de novo para a função de
+dispositivos: só os processos da API usam essas tabelas.
+
+A mesma migração ativa as gravações de áreas de trabalho para todas as organizações que gravam áreas de trabalho remotas
+agora, para que continuem como antes; as outras organizações precisam que um operador as ative.
+
+Nós da 0.44 ao lado da 0.45 não leem nenhuma das tabelas novas: eles não servem o armazenamento compartilhado e deixam
+os administradores ativarem a gravação de áreas de trabalho sem os operadores. Atualize todos os nós antes de oferecer
+o armazenamento compartilhado.
+
+### Voltar da 0.45 para a 0.44 {#going-back-from-045-to-044}
+
+A 0.44 inicia no banco de dados da 0.45 sem SQL: defina a versão antiga em um nó depois do outro. O armazenamento
+compartilhado para: as unidades das pessoas não recebem mais acesso, e as cópias e unidades na nuvem nele param. Se
+dispositivos copiaram para o armazenamento compartilhado, a 0.44 lista um local de armazenamento **Shared storage** (id
+`shared`) sem bucket: deixe-o como está. Nada é excluído, nem no armazenamento do Procy, cujas exclusões esperam pela
+0.45. As tabelas ficam para quando você voltar à 0.45.
 
 ### Atualizar para a 0.44 {#upgrading-to-044}
 

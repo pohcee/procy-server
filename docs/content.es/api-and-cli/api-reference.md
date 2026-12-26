@@ -2,7 +2,7 @@
 title: "Referencia de la API REST"
 weight: 30
 slug: api-reference
-source_hash: 5aeb1293cb8ef4e887d28ad030119365f5a30d4e5cb277083f63b8612047e706
+source_hash: c9826b9ec5a4d0f4c9fd7d3bfa0b19b5efe66d6e2b25d1fc220710ad0611bed2
 ---
 
 Todo lo que hace la interfaz web pasa por la API REST de Procy, así que también puedes automatizarlo. La referencia completa de
@@ -33,7 +33,8 @@ endpoints, parámetros y respuestas se genera a partir de la descripción OpenAP
   los resultados a medida que los dispositivos los informan.
 
 **Límites**
-: Los cuerpos de las peticiones están limitados a 10 KB (las subidas de archivos, a 10 MB) de forma predeterminada. Tras varios inicios de sesión fallidos, el servidor
+: Los cuerpos de las peticiones están limitados a 10 KB (las subidas de archivos, a 10 MB) de forma predeterminada. Tras
+varios inicios de sesión fallidos, el servidor
   responde `429` durante un tiempo.
 
 ```shell
@@ -51,4 +52,5 @@ curl -s -u 'you@example.com:<api-token>' https://procy.sh/api/v1/clients | jq '.
 | Enviar archivos | [Enviar archivos](/docs/automation/file-reception/#send-a-file-through-the-api) |
 | Entradas del almacén seguro | [Almacén seguro](/docs/automation/vault/#use-the-vault-through-the-api) |
 | Copias al almacenamiento en la nube y unidades en la nube | [Almacenamiento en la nube](/docs/remote-access/cloud-storage/#through-the-api) |
+| Almacenamiento compartido y solicitudes de funciones que activan los operadores | [Almacenamiento compartido](/docs/remote-access/shared-storage/#through-the-api) |
 | Desde el shell | [procy-cli](/docs/api-and-cli/cli/) |

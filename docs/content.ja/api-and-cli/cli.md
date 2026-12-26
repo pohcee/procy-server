@@ -2,11 +2,13 @@
 title: "procy-cli：ターミナルからデバイスに接続するコマンドラインツール"
 weight: 20
 slug: cli
-source_hash: 4a4da78fec9aadc32748aa76d91c2429e4eb9af3529d960436d06d9fb6ca8050
+source_hash: bbb4dddca41de3c99564ace8654c56975a2ae4b005d8aa27e4918597ad1840a9
 ---
 {{< toc >}}
 
-`procy` は、ターミナルからデバイスを操作するための1つのプログラムです。デバイスの一覧表示、SSHセッションとリモートデスクトップの起動、ファイルのコピーと同期、ドライブのマウント、ポートフォワーディング、トンネルの作成を、すべてProcyへのサインインを通じて行えます。Linux、macOS、FreeBSD、Windowsで動作し、ホスト型Procyとセルフホストのサーバーの両方で使えます。ソースコードは [github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli) にあります。
+`procy`
+は、ターミナルからデバイスを操作するための1つのプログラムです。デバイスの一覧表示、SSHセッションとリモートデスクトップの起動、ファイルのコピーと同期、ドライブのマウント、ポートフォワーディング、トンネルの作成を、すべてProcyへのサインインを通じて行えます。Linux、macOS、FreeBSD、Windowsで動作し、ホスト型Procyとセルフホストのサーバーの両方で使えます。ソースコードは
+[github.com/pohcee/procy-cli](https://github.com/pohcee/procy-cli) にあります。
 
 ## インストール {#install}
 
@@ -28,7 +30,10 @@ irm https://procy.sh/install-cli.ps1 | iex
 procy login --host procy.sh
 ```
 
-インストーラーは、管理者権限なしで、あなた専用に最新のリリースをインストールします。Linux、macOS、FreeBSDでは、`~/.local/bin` にあるコマンドはすべて同じ1つのプログラムを指し、bashとzshの補完も付いています。一部のコマンドはシステムのプログラムを使います。`ssh`、`scp`、`rsync`、`sshfs`、そして[ドライブ](#procy-mount)用のFUSE 3です。インストーラーは不足しているものを知らせますが、それ以外は何もインストールしません。`PROCY_INSTALL_PACKAGES=yes` を指定すると、パッケージマネージャー（Debian、Ubuntu、Fedora、openSUSE、Archとその派生ディストリビューション）でそれらをインストールします。その際、`sudo` がパスワードを求めることがあります。
+インストーラーは、管理者権限なしで、あなた専用に最新のリリースをインストールします。Linux、macOS、FreeBSDでは、`~/.local/bin`
+にあるコマンドはすべて同じ1つのプログラムを指し、bashとzshの補完も付いています。一部のコマンドはシステムのプログラムを使います。`ssh`、`scp`、`rsync`、`sshfs`、そして[ドライブ](#procy-mount)用のFUSE
+3です。インストーラーは不足しているものを知らせますが、それ以外は何もインストールしません。`PROCY_INSTALL_PACKAGES=yes`
+を指定すると、パッケージマネージャー（Debian、Ubuntu、Fedora、openSUSE、Archとその派生ディストリビューション）でそれらをインストールします。その際、`sudo` がパスワードを求めることがあります。
 
 Windowsでは、`procy.exe` に `rsync` と `sshfs` 以外の同じコマンドがあります。インストーラーはドライブ用のドライバーもインストールするため、Windowsが管理者権限を求めます。
 
@@ -48,7 +53,8 @@ export PROCY_CREDENTIALS='you@example.com:<api-token>'
 セルフホストのサーバーの場合は、`PROCY_HOST` にそのホスト名を設定します。サーバーにはHTTPSで到達できる必要があります。
 
 {{< hint type=note >}}
-以前、コマンドは `rport-*` という名前でした。`rport-clients`、`rport-ssh` などは、対応する `procy-*` コマンドを実行するラッパーとして今もインストールされます。また、`PROCY_*` の変数が設定されていない場合は、`RPORT_HOST` / `RPORT_CREDENTIALS` も引き続き読み込まれます。新しい名前に移行してください。古い名前は将来のメジャーリリースで削除されます。
+以前、コマンドは `rport-*` という名前でした。`rport-clients`、`rport-ssh` などは、対応する `procy-*` コマンドを実行するラッパーとして今もインストールされます。また、`PROCY_*` の変数が設定されていない場合は、`RPORT_HOST` /
+`RPORT_CREDENTIALS` も引き続き読み込まれます。新しい名前に移行してください。古い名前は将来のメジャーリリースで削除されます。
 {{< /hint >}}
 
 ## デバイスの見つけ方と接続のしかた {#how-it-finds-and-reaches-devices}
@@ -57,9 +63,12 @@ export PROCY_CREDENTIALS='you@example.com:<api-token>'
 
 デバイスに接続するために、`procy ssh`、`scp`、`rsync`、`sshfs`、`rdp` は、[`procy connect`](#procy-connect) を使い、サインインを通じて接続します。サーバーではポートは開かれず、コンピューターに必要なのは外向きのポート443だけです。暗号化に関するメッセージの意味については、[procyで接続する](/docs/remote-access/connecting-with-procy/)をご覧ください。
 
-サーバーがまだこれに対応していない場合は、代わりにデバイスのポートへの[オンデマンドトンネル](/docs/remote-access/on-demand-tunnels/)を開き（または再利用し）、その旨を表示します。このトンネルは現在のパブリックIPアドレスからのみ許可され、5分間アイドル状態が続くと閉じられます。`--end-to-end` または `PROCY_END_TO_END=1` を指定すると、代わりに停止します。組織で[公開ポート](/docs/hosted/organizations/#public-ports)がオフの場合も、終了コード2で停止し、「This Procy server can't connect through a sign-in, and public ports are off in your organization. Ask an administrator.」と表示します。
+サーバーがまだこれに対応していない場合は、代わりにデバイスのポートへの[オンデマンドトンネル](/docs/remote-access/on-demand-tunnels/)を開き（または再利用し）、その旨を表示します。このトンネルは現在のパブリックIPアドレスからのみ許可され、5分間アイドル状態が続くと閉じられます。`--end-to-end`
+または `PROCY_END_TO_END=1` を指定すると、代わりに停止します。組織で[公開ポート](/docs/hosted/organizations/#public-ports)がオフの場合も、終了コード2で停止し、「This Procy server can't connect through a
+sign-in, and public ports are off in your organization. Ask an administrator.」と表示します。
 
-デバイスは接続を拒否できます（[デバイスが受け入れるもの](/docs/devices/install-and-run-a-client/#what-the-device-accepts)をご覧ください）。その場合、コマンドは「NAME doesn't accept connections from people's procy (its [connections] accept_people setting).」のようなサーバーのメッセージを表示し、終了コード2で停止します。ほかの方法は試しません。
+デバイスは接続を拒否できます（[デバイスが受け入れるもの](/docs/devices/install-and-run-a-client/#what-the-device-accepts)をご覧ください）。その場合、コマンドは「NAME doesn't accept connections from people's
+procy (its [connections] accept_people setting).」のようなサーバーのメッセージを表示し、終了コード2で停止します。ほかの方法は試しません。
 
 SSHのユーザー名は、デバイスの既定のSSH[認証情報](/docs/remote-access/terminal/#credentials)から取得されます。デバイスのメタデータタブで追加してください。ない場合は、デバイスの保管庫の `ssh-user` 項目、次にRDPの認証情報のユーザー名が使われます。WindowsデバイスにはSSHの認証情報は不要です。読み取られるのはユーザー名だけです。SSHへの認証は、SSH鍵など通常の方法で行います。
 
@@ -153,7 +162,8 @@ procy rdp client-01 3389 192.168.1.50
 
 別のポートを指定しない限り、デバイスのポートは `3389` です。3つ目の引数を指定すると、デバイスを経由して、そのネットワーク上の別のホストに接続します。
 
-空いているローカルポートをデバイスにフォワードし（[`procy forward`](#procy-forward) と同様）、そのポートでリモートデスクトッププログラムを起動し、プログラムが閉じられると停止します。最初に見つかったプログラムを起動します。リモートデスクトップ接続（Windows）、FreeRDP、Remmina、KRDC、rdesktop、またはmacOSで `.rdp` ファイルを開くアプリ（Windows App）です。どれもない場合は、その旨を表示して何も接続しません。
+空いているローカルポートをデバイスにフォワードし（[`procy forward`](#procy-forward)
+と同様）、そのポートでリモートデスクトッププログラムを起動し、プログラムが閉じられると停止します。最初に見つかったプログラムを起動します。リモートデスクトップ接続（Windows）、FreeRDP、Remmina、KRDC、rdesktop、またはmacOSで `.rdp` ファイルを開くアプリ（Windows App）です。どれもない場合は、その旨を表示して何も接続しません。
 
 ユーザー名は、デバイスの既定のリモートデスクトップ[認証情報](/docs/remote-access/terminal/#credentials)のもの、または `-u` で指定したものです。パスワードはプログラムが求めます。保存されたパスワードは使われません。`procy rdp` にはprocy-cli 1.3.0以降が必要です。
 
@@ -196,6 +206,7 @@ procy mount web-01:/var/www ~/www               # a folder of a device
 procy mount web-01://nas/projects ~/projects    # a share that the device can reach
 procy mount 'office-pc:C:\Data' ~/data          # a folder of a Windows device
 procy mounts                                    # your drives, and what isn't saved yet
+procy mount                                     # the same, and how to mount shared storage if you can
 procy unmount ~/www
 ```
 
@@ -225,7 +236,38 @@ procy login --host procy.sh
 procy mount office-pc:C:/ P:
 ```
 
-`accept_from_server = false` のデバイスでは、ドライブを使えません。その場合、`procy mount` は「NAME doesn't accept connections made by the Procy server (its [connections] accept_from_server setting).」と表示し、LinuxとmacOSでは「Use procy sshfs DEVICE instead.」とも表示して、終了コード2で停止します。
+`accept_from_server = false` のデバイスでは、ドライブを使えません。その場合、`procy mount` は「NAME doesn't accept connections made by the Procy server (its [connections]
+accept_from_server setting).」と表示し、LinuxとmacOSでは「Use procy sshfs DEVICE instead.」とも表示して、終了コード2で停止します。
+
+### procy mount shared {#procy-mount-shared}
+
+{{< hint type=note >}}
+procy-cli 1.16.0からのベータ版です。共有ストレージのあるサーバー（0.45.0以降）が必要です。
+{{< /hint >}}
+
+組織の[共有ストレージ](/docs/remote-access/shared-storage/)を、このコンピューターのドライブとして開きます。管理者がWebサイト（**設定 → クラウドストレージ → 共有ストレージ**）で有効にし、ユーザーグループにアクセスを与えます。
+
+```shell
+procy mount shared S:                     # Windows: a drive letter
+procy mount shared ~/shared               # Linux: an empty folder
+procy mount shared S: --read-only
+procy mount shared S: --cache-size 20GB   # how much of what was only read is kept here (default 10 GiB)
+procy unmount shared
+```
+
+ファイルはこのコンピューターとGoogleの間で直接やり取りされます。サーバーが与えるのはアクセスだけで、1回につき15分間、ユーザーグループが使えるフォルダーに限られます。読み取りしかできないフォルダーはドライブ上で読み取り専用になり、見ることのできないフォルダーは表示されません。`--at-login`
+を付けると、ほかのドライブと同様に、サインインするたびに再びマウントします。`--as` は共有ストレージには使えません。共有ストレージはProcyのサインインを使います。`procy mount` と同様に、Linux（amd64とarm64）とWindowsで動作します。
+
+| メッセージ | 意味 |
+| --- | --- |
+| 「shared storage isn't turned on in this organization」 | 管理者がWebサイトで有効にします |
+| 「you have no access to shared storage」 | ユーザーグループにアクセスを与えるルールがありません |
+| プログラムが保存できない：読み取り専用 | このフォルダーは読み取りしかできません。そのとき待機していた保存は、`procy mounts` に「Read only: …」と表示されます |
+| プログラムが保存できない：ディスクがいっぱい | Procyストレージが容量の上限を超えています。待機していた保存はここに残り（`procy mounts`）、あとでアップロードされます |
+| 「Shared storage can't be used: …」 | 共有ストレージが無効にされたか、その保存場所が今は使えません |
+| 「An administrator ended this session of shared storage.」 | Webサイトでドライブが切断されました。まだ保存されていないファイルはこのコンピューターに残ります |
+| 「An administrator moved shared storage to another place.」 | もう一度マウントしてください：`procy mount shared` |
+| 「this Procy server has no shared storage」 | サーバーが0.45.0より古いです |
 
 ### procy storage {#procy-storage}
 
@@ -249,6 +291,22 @@ procy storage continue COPY      # let a held copy go on that would delete many 
 
 `procy storage drive` と `procy storage capabilities` は、デバイス上のProcyクライアントがクラウドドライブの実行に使うものです。人が使うためのものではありません。
 
+### procy operator {#procy-operator}
+
+プラットフォーム運用者（組織 `_system` の管理者）向けです。運用者が組織ごとに有効にする[機能](/docs/self-hosting/multi-tenancy/#operator-enabled-features)と、それに対する組織のリクエストを扱います。procy-cli 1.16.0以降で、0.45.0以降のサーバーが必要です。
+
+```shell
+procy operator org show ORG                                # an organization's features and open requests
+procy operator org set ORG procy-storage on --limit 50GB   # Procy storage, with the organization's size limit
+procy operator org set ORG desktop-recordings off
+procy operator requests                                    # the open requests of all organizations
+procy operator requests --decline ID --answer "TEXT"       # the administrators are emailed the answer
+```
+
+`ORG` は組織のIDまたは名前です。機能を有効にすると、その未処理のリクエストも閉じられます。`--limit`
+を付けない場合、組織はそれまでの上限、またはサーバーの既定値のままです。Procyストレージを無効にすると、そのアクセスはすぐに止まり、それまでに再び有効にしない限り、ファイルは30日後に削除されます。`--json` を付けると、サーバーの応答をそのまま出力します。ほかの人には「Only Procy's
+operators (administrators of the organization _system) may do this.」と表示されます。
+
 ### procy-tunnel {#procy-tunnel}
 
 トンネルを開いて（または再利用して）、そこへの到達方法を出力します。独自のスクリプトで使うためのものです。サーバーでポートを開かずにポートに到達するには、代わりに [`procy forward`](#procy-forward) を使ってください。2つ目の引数はデバイスのポートです（既定値は `22`）。
@@ -269,7 +327,8 @@ usc1-1.connect.procy.sh|20871
 
 トンネルは公開ポートなので、組織の[公開ポート](/docs/hosted/organizations/#public-ports)で許可されている必要があります。許可されていない場合、`procy tunnel` は標準エラー出力に理由を表示し、終了コード2で停止します。
 
-* **公開ポートがオフ：** 「Public ports are off in your organization. Use procy forward DEVICE PORT instead.」SSHとリモートデスクトップの場合は「(procy ssh DEVICE / procy rdp DEVICE connect without a port.)」も表示されます。
+* **公開ポートがオフ：** 「Public ports are off in your organization. Use procy forward DEVICE PORT instead.」SSHとリモートデスクトップの場合は「(procy ssh DEVICE / procy rdp DEVICE
+  connect without a port.)」も表示されます。
 * **IPリストが必須、またはリストの範囲が広すぎる：** 「This organization allows public ports only with an IP list. Add the addresses that may connect.」のようなサーバーのメッセージ。
 
 ### procy-metadata {#procy-metadata}

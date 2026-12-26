@@ -41,7 +41,7 @@ var exportQueries = []struct {
 		FROM doors d WHERE d.tenant_id = $1 ORDER BY d.name, d.id`},
 	// never the secret column (the service-account key); key_email only says who the key acts as
 	{"storage_locations", `SELECT id, name, kind, bucket, prefix, access, key_email, created_at, created_by, updated_at, updated_by
-		FROM storage_locations WHERE tenant_id = $1 ORDER BY name, id`},
+		FROM storage_locations WHERE tenant_id = $1 AND id <> 'shared' ORDER BY name, id`},
 	{"storage_copies", `SELECT id, client_id, location_id, source_kind, source_path, credential_id, prefix, direction, deletions,
 		conflicts, interval_s, window_from, window_to, rate_kbps, skip, max_delete_pct, paused, created_at, created_by,
 		updated_at, updated_by FROM storage_copies WHERE tenant_id = $1 ORDER BY client_id, id`},

@@ -1,0 +1,102 @@
+get:
+  tags:
+    - Shared Storage
+  summary: List the open sessions
+  description: |-
+    People's shared storage drives that are not ended, newest first; those not seen in the last 30 minutes are
+    `stale` (listed until forgotten after 7 days, so that an administrator can disconnect them before their computer
+    comes back). Every signed-in user gets their own; administrators get everyone's.
+  operationId: SharedStorageSessionsList
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/SharedStorageSession.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+post:
+  tags:
+    - Shared Storage
+  summary: Open a session
+  description: |-
+    What procy does when it mounts shared storage (`procy mount shared`), before asking for tokens. Users a rule
+    gives access, and administrators. Written to the audit log (`storage.shared.session`, start).
+  operationId: SharedStorageSessionCreate
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            computer:
+              type: string
+              description: The computer's name (cut at 200 bytes)
+              example: laptop-07
+            mount:
+              type: string
+              description: Where it is mounted (cut at 1024 bytes)
+              example: 'S:'
+            read_only:
+              type: boolean
+              default: false
+    required: true
+  responses:
+    '201':
+      description: Opened
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SharedStorageSession.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: '`no_access`: no rule gives the user access. `feature_off` (`meta.feature` `procy_storage`): shared storage is in Procy storage, which the platform operators turned off for the organization.'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
+        storage); the title says why.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml
+    '422':
+      description: '`too_many_rules`: the user''s groups changed since the rules were saved and now give more than 10 folders'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageTooManyRules.yaml

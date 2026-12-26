@@ -1,0 +1,88 @@
+post:
+  tags:
+    - Shared Storage
+  summary: Get a token for a session
+  description: |-
+    A Google access token limited to the folders the user's rules give (relative to `root` in `bucket`). It is made
+    from a 15-minute token of the account that reaches the bucket (iamcredentials `generateAccessToken`), so it
+    stops working at `expires_at`, at most 15 minutes away, also when copied off the computer: procy asks again
+    before then. In a storage location, the key's service account needs the role Service Account Token Creator
+    (`roles/iam.serviceAccountTokenCreator`) on itself, and the IAM Service Account Credentials API
+    (`iamcredentials.googleapis.com`) on in its project; without, 409 `shared_storage_unusable` says which, and
+    administrators see it as `problem` in `GET /shared-storage` for 30 minutes. In Procy storage on a server without
+    `[cloud_storage] procy_token_account`, the token works up to an hour, though `expires_at` stays at most 15
+    minutes away. Asking is also the session's heartbeat: a session not heard from for 30 minutes is no longer
+    listed. Answered with `Cache-Control: no-store`. The session's own user.
+  operationId: SharedStorageToken
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - session_id
+          properties:
+            session_id:
+              type: string
+            read_only:
+              type: boolean
+              default: false
+              description: A token that may only read
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/SharedStorageToken.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: '`no_access`: no rule gives the user access any more. `feature_off` (`meta.feature` `procy_storage`): shared storage is in Procy storage, which the platform operators turned off for the organization.'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: No such session of the user, or cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
+        storage, or the key's service account may not make short-lived tokens); the title says why.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml
+    '410':
+      description: '`session_ended`: the session ended, or an administrator disconnected it (procy unmounts)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '422':
+      description: '`too_many_rules`: the user''s groups changed since the rules were saved and now give more than 10 folders'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageTooManyRules.yaml
+    '503':
+      description: >-
+        `shared_storage_unavailable`: a passing failure (in Procy storage, any failure of Google or of the server's
+        account, told in general words only); try again shortly
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml

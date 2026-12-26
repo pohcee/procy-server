@@ -179,6 +179,7 @@ func (al *APIListener) initRouter() {
 	}
 	al.addDoorRoutes(secureAPI)
 	al.addStorageRoutes(secureAPI, clientDetails)
+	al.addSharedStorageRoutes(secureAPI)
 
 	clientMonitoring := clientDetails.NewRoute().Subrouter()
 	clientMonitoring.Use(al.permissionsMiddleware(users.PermissionMonitoring))
@@ -241,6 +242,7 @@ func (al *APIListener) initRouter() {
 	}
 	al.addOrganizationLanguageRoutes(adminOnly)
 	al.addRecordingRoutes(secureAPI, adminOnly)
+	al.addFeatureRoutes(secureAPI, adminOnly, operatorRouter)
 	if al.publicPorts != nil {
 		secureAPI.HandleFunc("/organization/public-ports", al.handleGetPublicPorts).Methods(http.MethodGet)
 		adminOnly.HandleFunc("/organization/public-ports/impact", al.handleGetPublicPortsImpact).Methods(http.MethodGet)

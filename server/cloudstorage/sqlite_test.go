@@ -53,4 +53,5 @@ func newRepos(t *testing.T) storetest.Repos {
 func TestSQLiteContract(t *testing.T) {
 	storetest.Contract(t, newRepos)
 	storetest.Overlaps(t, newRepos)
+	storetest.Shared(t, newRepos)
 }

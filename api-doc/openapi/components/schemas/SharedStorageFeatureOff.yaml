@@ -1,0 +1,18 @@
+type: object
+description: >-
+  The answer (403) while shared storage is in Procy storage, or Procy storage is chosen, and the platform operators
+  haven't turned Procy storage on for the organization: the same shape as the other operator-enabled features
+  (`FeatureOff`). `errors` has code `feature_off`, the feature `procy_storage` in `detail` and in `meta.feature`. An
+  administrator can ask for it (`POST /features/procy_storage/requests`). Other 403 answers of these routes
+  (`no_access`, not an administrator) have the same `errors` without `meta`.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: feature_off
+        title: Procy's operators haven't turned Procy storage on for this organization; an administrator can ask for it
+        detail: procy_storage
+        meta:
+          feature: procy_storage

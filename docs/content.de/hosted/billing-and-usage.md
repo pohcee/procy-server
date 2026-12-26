@@ -2,7 +2,7 @@
 title: "Abrechnung, Tarife und Nutzung"
 weight: 50
 slug: billing-and-usage
-source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
+source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
 ---
 {{< toc >}}
 
@@ -41,6 +41,14 @@ Befehle, Skripte, Zeitpläne, Monitoring und die Weboberfläche selbst zählen n
 Auch [Cloud-Speicher](/docs/remote-access/cloud-storage/) zählt nicht dazu und kostet in Procy nichts: Seine Dateien gehen
 direkt zwischen Ihren Geräten und Ihrem eigenen Google Cloud Storage-Bucket, nie über Procy. Google stellt Ihnen den
 Bucket, seine Anfragen und seinen ausgehenden Datenverkehr in Rechnung.
+
+### Procy-Speicher {#procy-storage}
+
+[Gemeinsamer Speicher](/docs/remote-access/shared-storage/) im **Procy-Speicher** liegt in einem Bucket, den Procy
+betreibt, und wird daher pro Organisation gemessen: der höchste Stand an jedem Tag, die daraus heruntergeladenen Bytes und
+die Anfragen daran. Diese Werte werden abgerechnet werden; wie und zu welchem Preis, ist noch nicht entschieden, und
+derzeit wird dafür nichts berechnet. Gemeinsamer Speicher in Ihrem eigenen Bucket wird nicht gemessen: Google stellt ihn
+Ihnen in Rechnung. Beides zählt nicht zum Datentransfer.
 
 ## Die kostenlose Testphase {#the-free-trial}
 
@@ -113,5 +121,7 @@ Seite wird alle paar Minuten aktualisiert.
 - **Geräte mit dem meisten Datentransfer**: die Geräte, die in diesem Monat am meisten übertragen haben. Damit finden Sie
   heraus, was das Kontingent aufgebraucht hat.
 - **Ebenfalls gemessen**: Gerätetage, verbundene Gerätestunden und Monitoring-Messwerte. Diese werden nicht berechnet.
+- **Procy-Speicher**, wenn Ihre Organisation ihn nutzt: **Procy-Speicher, höchster Stand**,
+  **Procy-Speicher, heruntergeladen** und **Procy-Speicher, Anfragen**. Ihre eigenen Buckets werden hier nicht gezählt.
 
 Der Datentransfer wird in Nutzdaten-Bytes gezählt. Der Overhead von Verschlüsselung und Protokollen zählt nicht mit.

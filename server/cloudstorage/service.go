@@ -75,6 +75,9 @@ type Options struct {
 	Cluster cluster.Coordinator
 	// Claimer takes the push requests of device processes (Postgres); nil: none (a standalone server pushes itself).
 	Claimer PushClaimer
+	// Shared resolves the location SharedID (the organization's shared storage); nil: copies and drives into it are
+	// refused.
+	Shared SharedStorage
 	// TokenLifetime caps the tokens handed out; PushInterval is how often devices get their settings again;
 	// StatusRetention how long a status nothing was heard of is kept ([cloud_storage]).
 	TokenLifetime, PushInterval, StatusRetention time.Duration
@@ -390,23 +393,51 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 		return nil, nil, "", err
 	}
 	locs := map[string]*Location{}
+	var shared *SharedPlace
 	location := func(id string) (*Location, error) {
 		if l, ok := locs[id]; ok {
+			return l, nil
+		}
+		if id == SharedID {
+			if s.o.Shared == nil {
+				locs[id] = nil
+				return nil, nil
+			}
+			p, err := s.o.Shared.DevicePlace(ctx)
+			if err != nil {
+				return nil, err
+			}
+			shared = p
+			var l *Location
+			if p != nil {
+				l = sharedLocation(p)
+			}
+			locs[id] = l
 			return l, nil
 		}
 		l, err := s.o.Store.GetLocation(ctx, id)
 		locs[id] = l
 		return l, err
 	}
+	gone := func(id string) string {
+		if id == SharedID {
+			return "shared storage is off, or its place can't be used now (see its settings)"
+		}
+		return "its storage location no longer exists"
+	}
 	put = &storage.Put{Locations: []storage.Location{}, Copies: []storage.Copy{}, Drives: []storage.Drive{}}
 	secrets := storage.Secrets{}
-	type use struct{ ro, rw bool }
+	type use struct {
+		ro, rw bool
+		// folders of the items of shared storage, by use
+		roFolders, rwFolders []string
+	}
 	uses := map[string]*use{}
 	var problems []string
 	refuse := func(kind, id, why string) {
 		left = append(left, Status{Kind: kind, ID: id, Accept: mustJSON(storage.ItemAccept{ID: id, Refused: RefusedServer, Message: why})})
 	}
-	need := func(l *Location, write bool) {
+	need := func(l *Location, write bool, folder string) {
 		u := uses[l.ID]
 		if u == nil {
 			u = &use{}
@@ -414,8 +445,10 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 		}
 		if write {
 			u.rw = true
+			u.rwFolders = append(u.rwFolders, folder)
 		} else {
 			u.ro = true
+			u.roFolders = append(u.roFolders, folder)
 		}
 	}
 	for _, c := range copies {
@@ -424,7 +457,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			return nil, nil, "", err
 		}
 		if l == nil {
-			refuse(KindCopy, c.ID, "its storage location no longer exists")
+			refuse(KindCopy, c.ID, gone(c.LocationID))
 			continue
 		}
 		w := wireCopy(c)
@@ -442,7 +475,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 				secrets.Shares[c.ID] = password
 			}
 		}
-		need(l, c.Writes())
+		need(l, c.Writes(), c.Prefix)
 		put.Copies = append(put.Copies, w)
 	}
 	for _, d := range drives {
@@ -451,10 +484,10 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			return nil, nil, "", err
 		}
 		if l == nil {
-			refuse(KindDrive, d.ID, "its storage location no longer exists")
+			refuse(KindDrive, d.ID, gone(d.LocationID))
 			continue
 		}
-		need(l, d.Writes())
+		need(l, d.Writes(), d.Prefix)
 		put.Drives = append(put.Drives, wireDrive(d))
 	}
 	ids := make([]string, 0, len(uses))
@@ -464,7 +497,11 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 	slices.Sort(ids)
 	for _, id := range ids {
 		l := locs[id]
-		put.Locations = append(put.Locations, l.Wire())
+		if id == SharedID {
+			put.Locations = append(put.Locations, wireShared(l, shared.Full, dev.StorageVersion))
+		} else {
+			put.Locations = append(put.Locations, l.Wire())
+		}
 		if l.Access != storage.AccessKey {
 			continue
 		}
@@ -473,7 +510,13 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			if (write && !u.rw) || (!write && !u.ro) {
 				continue
 			}
-			tok, err := s.token(ctx, tid, l, write)
+			var tok storage.Token
+			var err error
+			if id == SharedID {
+				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write)
+			} else {
+				tok, err = s.token(ctx, tid, l, write)
+			}
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("no token for the storage location %q: %v", l.Name, err))
 				continue
@@ -605,7 +648,38 @@ func (s *Service) Connected(ctx context.Context, clientID string) {
 }
 
 func (s *Service) Report(ctx context.Context, clientID string, r storage.Report) {
-	SaveReport(ctx, s.o.Store, s.o.Meter, s.o.Log, clientID, r)
+	inc := SaveReport(ctx, s.o.Store, s.o.Meter, s.o.Log, clientID, r)
+	if s.o.Shared != nil && len(inc) > 0 {
+		s.sharedWrote(ctx, clientID, inc)
+	}
+}
+
+// sharedWrote tells shared storage what the device's copies and cloud drives into it uploaded since their last
+// report (inc), so that Procy storage counts it toward the organization's limit at once.
+func (s *Service) sharedWrote(ctx context.Context, clientID string, inc map[string]Totals) {
+	var up int64
+	copies, err := s.o.Store.ListCopies(ctx, clientID)
+	if err == nil {
+		for _, c := range copies {
+			if c.LocationID == SharedID {
+				up = saturatingAdd(up, inc[StatusKey(KindCopy, c.ID)].Up)
+			}
+		}
+	}
+	drives, derr := s.o.Store.ListDrives(ctx, clientID)
+	if derr == nil {
+		for _, d := range drives {
+			if d.LocationID == SharedID {
+				up = saturatingAdd(up, inc[StatusKey(KindDrive, d.ID)].Up)
+			}
+		}
+	}
+	if err := errors.Join(err, derr); err != nil {
+		s.o.Log.Errorf("device %s: reading its items to count what it wrote into shared storage: %v", clientID, err)
+	}
+	if up = min(up, MaxReportIncrease); up > 0 {
+		s.o.Shared.DeviceWrote(ctx, up)
+	}
 }
 
 func (s *Service) NeedSecrets(ctx context.Context, clientID string, n storage.NeedSecrets) {

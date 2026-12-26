@@ -24,7 +24,8 @@ MD5, fija el modo y el propietario si se le pide y lo mueve al destino. Después
 ## Antes de empezar {#before-you-start}
 
 * El dispositivo debe aceptar archivos. Cuando instales un cliente desde la interfaz web, marca **Activar la transferencia de archivos**
-  (opción del instalador `-r`). Para que el dispositivo pueda escribir en cualquier lugar y cambiar los propietarios de los archivos en Linux, marca también **Activar permisos de sudo
+  (opción del instalador `-r`). Para que el dispositivo pueda escribir en cualquier lugar y cambiar los propietarios de
+  los archivos en Linux, marca también **Activar permisos de sudo
   para la transferencia de archivos** (`-b`); consulta [adónde pueden ir los archivos](#where-files-may-go).
 * Tu grupo de usuarios necesita el permiso **uploads** (consulta [permisos](/docs/hosted/permissions-model/)).
 * Los archivos están limitados a 10 MB de forma predeterminada (`[api] max_filepush_size` en servidores autoalojados). En Procy alojado, las subidas

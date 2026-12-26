@@ -20,6 +20,8 @@ type Engine interface {
 	Status() storage.CopyStatus
 	// Continue lets the next run do what a held run would have done.
 	Continue()
+	// SetFull says whether the copy's location is full (storage.Location.Full); a run in progress keeps the old value.
+	SetFull(full bool)
 	Close() error
 }
 
@@ -54,6 +56,13 @@ func engineFields(c storage.Copy) storage.Copy {
 	c.IntervalS, c.WindowFrom, c.WindowTo, c.Paused = 0, "", "", false
 	c.RunRequested, c.ContinueRequested = time.Time{}, time.Time{}
 	return c
+}
+
+// locationFields are the parts of a location whose change needs a new engine: all but Full, which only matters to
+// copies that write to the bucket.
+func locationFields(l storage.Location) storage.Location {
+	l.Full = false
+	return l
 }
 
 // copyRunner schedules one copy's runs: every interval after the last run ended, inside its window, not while
@@ -109,7 +118,8 @@ func (r *copyRunner) checkFailed(err error) {
 // sameSpec: nothing the person or the server can change differs (the copy, its location, the password, the
 // parallelism); the HTTP client and token source are made anew for each spec and aren't compared.
 func sameSpec(a, b EngineSpec) bool {
-	return reflect.DeepEqual(a.Copy, b.Copy) && a.Location == b.Location && a.SharePassword == b.SharePassword &&
+	return reflect.DeepEqual(a.Copy, b.Copy) && locationFields(a.Location) == locationFields(b.Location) &&
+		a.SharePassword == b.SharePassword &&
 		a.MaxParallel == b.MaxParallel && a.DataDir == b.DataDir
 }
 
@@ -131,8 +141,20 @@ func (r *copyRunner) update(spec EngineSpec) {
 	if spec.Copy.ContinueRequested.After(old.Copy.ContinueRequested) {
 		r.cont = true
 	}
-	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) || old.Location != spec.Location ||
+	changed := !reflect.DeepEqual(engineFields(old.Copy), engineFields(spec.Copy)) ||
+		locationFields(old.Location) != locationFields(spec.Location) ||
 		old.SharePassword != spec.SharePassword || old.MaxParallel != spec.MaxParallel
+	// Full is told to the engine, which is kept (with a Continue it was given). A location that becomes full ends
+	// the run of a copy that writes to it, and the next run holds; one that is no longer full lets it run at once,
+	// unless the shared drive refused the saved password. A download copy goes on as it was.
+	fullChanged := old.Location.Full != spec.Location.Full
+	if fullChanged && r.engine != nil {
+		r.engine.SetFull(spec.Location.Full)
+	}
+	writingFull := fullChanged && spec.Copy.Direction != storage.Download
+	if writingFull && !r.signInRefused {
+		r.runNow = true
+	}
 	if changed {
 		r.gen++
 		r.runNow = true
@@ -142,7 +164,7 @@ func (r *copyRunner) update(spec EngineSpec) {
 	}
 	r.spec = spec
 	cancel := r.cancel
-	stopRun := changed || (spec.Copy.Paused && !old.Copy.Paused)
+	stopRun := changed || (writingFull && spec.Location.Full) || (spec.Copy.Paused && !old.Copy.Paused)
 	r.mu.Unlock()
 	if stopRun && cancel != nil {
 		cancel()

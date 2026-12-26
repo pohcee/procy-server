@@ -70,7 +70,7 @@ Cada conjunto de credenciales está pensado para un solo dispositivo. Para añad
 | Opción | Parámetro | Qué hace |
 | --- | --- | --- |
 | Activar scripts y comandos remotos | `-x` | Permite a Procy ejecutar cualquier [comando o script](/docs/automation/command-execution/) en el dispositivo. Sin ella, los comandos remotos están desactivados. |
-| Dar permisos de sudo a scripts y comandos remotos | `-s` | Solo Linux. Permite al usuario del cliente ejecutar cualquier cosa con `sudo` (`/etc/sudoers.d/rport-all-cmd`). |
+| Dar permisos de sudo a scripts y comandos remotos | `-s` | Solo Linux. El usuario del cliente ejecuta todo con `sudo` (`/etc/sudoers.d/rport-all-cmd`). |
 | Activar la transferencia de archivos | `-r` | Te permite [enviar archivos](/docs/automation/file-reception/) al dispositivo. |
 | Activar permisos de sudo para la transferencia de archivos | `-b` | Solo Linux. Permite escribir los archivos recibidos en cualquier lugar. Requiere `-r`. |
 | Instalar Tacoscript junto con el cliente Procy | `-i` | Instala también Tacoscript, un intérprete de scripts. |

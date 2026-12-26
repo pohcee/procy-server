@@ -1,0 +1,94 @@
+put:
+  tags:
+    - Operator
+  summary: Turn a feature of an organization on or off. Platform operators only
+  description: |-
+    Turning it on approves the organization's open request. Its administrators are emailed when the feature is turned
+    on or off. Written to the audit log of the organization (`organization.feature`) and of `_system`
+    (`operator.organization.feature`).
+  operationId: OperatorOrganizationFeaturePut
+  parameters:
+    - name: id
+      in: path
+      description: Organization ID
+      required: true
+      schema:
+        type: string
+    - name: feature_key
+      in: path
+      description: The feature
+      required: true
+      schema:
+        type: string
+        enum:
+          - procy_storage
+          - desktop_recordings
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - enabled
+          properties:
+            enabled:
+              type: boolean
+            limit_bytes:
+              type: integer
+              format: int64
+              minimum: 1
+              nullable: true
+              description: >-
+                The organization's size limit (`procy_storage` only), at least 1 byte. Left out: kept as it is;
+                `null`: the server's default applies again. A change of the limit takes effect at once (the
+                organization is found full, or not, and its devices are told).
+              example: 107374182400
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/Feature.yaml
+    '400':
+      description: '`invalid`: `enabled` is missing, `limit_bytes` is not positive, or the feature has no limit'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '500':
+      description: >-
+        `not_applied`: the change is saved, but applying it failed (for `procy_storage`: keeping or scheduling the
+        deletion of the organization's folder, or setting whether it is full); the hourly jobs try again
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator of the system organization
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: '`unknown_feature`: no such feature; or no operator API on this server, or the organization does not exist'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: '`not_operator_controlled`: the server has no platform operators'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

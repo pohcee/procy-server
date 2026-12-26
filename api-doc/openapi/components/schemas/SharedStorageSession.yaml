@@ -1,0 +1,43 @@
+type: object
+description: A person's shared storage drive on their computer (`procy mount shared`)
+properties:
+  id:
+    type: string
+  username:
+    type: string
+  computer:
+    type: string
+    description: The computer's name, as procy sent it (at most 200 bytes)
+    example: laptop-07
+  mount:
+    type: string
+    description: Where it is mounted, as procy sent it (at most 1024 bytes)
+    example: 'S:'
+  read_only:
+    type: boolean
+  bytes_written:
+    type: integer
+    format: int64
+    description: Reported by procy, since the session opened
+  bytes_read:
+    type: integer
+    format: int64
+  opened_at:
+    type: string
+    format: date-time
+  seen_at:
+    type: string
+    format: date-time
+    description: The last token or report
+  ended_at:
+    type: string
+    format: date-time
+    nullable: true
+  ended_by:
+    type: string
+    description: Its user, or the administrator who disconnected it
+  stale:
+    type: boolean
+    description: >-
+      Not heard of for 30 minutes (its computer may be asleep). Listed until forgotten (7 days unheard of), since it may
+      come back with its next token; an administrator may disconnect it meanwhile.

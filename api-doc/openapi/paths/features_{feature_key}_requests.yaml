@@ -1,0 +1,111 @@
+post:
+  tags:
+    - Features
+  summary: Ask the operators to turn a feature on
+  description: |-
+    Files a request and emails the platform operators. One open request per feature. Administrators only. Written to
+    the audit log (`organization.feature`) of the organization and of `_system`.
+  operationId: FeatureRequestCreate
+  parameters:
+    - name: feature_key
+      in: path
+      description: The feature
+      required: true
+      schema:
+        type: string
+        enum:
+          - procy_storage
+          - desktop_recordings
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            message:
+              type: string
+              maxLength: 2000
+              description: For the operators, at most 2000 bytes (trimmed); may be empty
+              example: We'd like to keep our team's files in Procy storage.
+    required: true
+  responses:
+    '201':
+      description: Requested
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: ../components/schemas/FeatureRequest.yaml
+    '400':
+      description: '`invalid`: the message is longer than 2000 bytes or not UTF-8'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: '`unknown_feature`: no such feature'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `not_operator_controlled`: this server has no platform operators, every feature is on. `already_on`: the
+        feature is on already. `request_open`: the organization has an open request for it already.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+delete:
+  tags:
+    - Features
+  summary: Withdraw the open request for a feature
+  description: |-
+    Administrators only (any of them, not only the one who asked). Written to the audit log of the organization and of
+    `_system`.
+  operationId: FeatureRequestWithdraw
+  parameters:
+    - name: feature_key
+      in: path
+      description: The feature
+      required: true
+      schema:
+        type: string
+        enum:
+          - procy_storage
+          - desktop_recordings
+  responses:
+    '204':
+      description: Withdrawn
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: '`unknown_feature`: no such feature. `no_request`: no open request for it.'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml

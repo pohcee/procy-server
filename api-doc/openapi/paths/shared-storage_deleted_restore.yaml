@@ -1,0 +1,70 @@
+post:
+  tags:
+    - Shared Storage
+  summary: Restore a deleted file
+  description: |-
+    Brings back a version listed by `GET /shared-storage/deleted`; restoring the same one again is fine.
+    Administrators only. Written to the audit log (`storage.shared.file`, restore).
+  operationId: SharedStorageDeletedRestore
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: object
+          required:
+            - name
+            - generation
+          properties:
+            name:
+              type: string
+              description: Relative to shared storage's root
+              example: reports/2026-11.pdf
+            generation:
+              type: integer
+              format: int64
+              minimum: 1
+    required: true
+  responses:
+    '204':
+      description: Restored
+    '400':
+      description: '`invalid_shared_storage`: no name or generation, or an invalid name'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: 'Not an administrator; or `feature_off` (`meta.feature` `procy_storage`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageFeatureOff.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '409':
+      description: >-
+        `shared_storage_off`: shared storage is off or has no place. `shared_storage_unusable`: its place can't be
+        used as set up (its storage location no longer exists or has no key, this server no longer offers Procy
+        storage); the title says why.
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml
+    '503':
+      description: >-
+        `shared_storage_unavailable`: a passing failure (in Procy storage, any failure of Google or of the server's
+        account, told in general words only); try again shortly
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageError.yaml

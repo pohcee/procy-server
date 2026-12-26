@@ -111,7 +111,8 @@ se interpreten como patrones.
 
 ## Hacer una copia de seguridad del almacén seguro {#back-up-the-vault}
 
-Si se pierde la clave del almacén seguro (en servidores autoalojados, la frase de contraseña), sus valores no se pueden leer. Guarda una copia de seguridad de los
+Si se pierde la clave del almacén seguro (en servidores autoalojados, la frase de contraseña), sus valores no se pueden
+leer. Guarda una copia de seguridad de los
 valores, por ejemplo con este script. Necesita un token de API de un miembro de un grupo que pueda leer todas las entradas.
 
 ```bash

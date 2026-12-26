@@ -1,0 +1,48 @@
+type: object
+description: An organization's request that the platform operators turn a feature on
+properties:
+  id:
+    type: string
+  organization:
+    type: string
+    description: The organization's ID
+  key:
+    type: string
+    enum:
+      - procy_storage
+      - desktop_recordings
+  status:
+    type: string
+    enum:
+      - open
+      - declined
+      - approved
+      - withdrawn
+    description: >-
+      `open` until an operator turns the feature on (`approved`) or declines it (`declined`, with `answer`), or an
+      administrator withdraws it (`withdrawn`)
+  message:
+    type: string
+    maxLength: 2000
+    description: The administrator's message to the operators, at most 2000 bytes; may be empty
+    example: We'd like to keep our team's files in Procy storage.
+  answer:
+    type: string
+    maxLength: 2000
+    description: An operator's answer when declined; may be empty
+  created_at:
+    type: string
+    format: date-time
+  created_by:
+    type: string
+    description: The administrator who asked
+  decided_at:
+    type: string
+    format: date-time
+    nullable: true
+    description: When it was approved, declined or withdrawn; `null` while open
+  decided_by:
+    type: string
+    description: >-
+      Who approved, declined or withdrew it. Organizations never see it (always `""` in `GET /features`); the
+      operators do.

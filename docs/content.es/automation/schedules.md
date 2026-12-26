@@ -7,10 +7,12 @@ source_hash: b78eadb9bf73cd02a7cfd52c9bb428ee938412c17383d9912b47f06433dbaead
 {{< toc >}}
 
 Una programación ejecuta un comando, un script o un [elemento de la biblioteca](/docs/automation/scripts/#library-entries) en un conjunto de
-dispositivos a horas fijas, escritas como una expresión cron. Úsala para trabajo periódico, como actualizaciones del sistema operativo, actualizaciones del cliente
+dispositivos a horas fijas, escritas como una expresión cron. Úsala para trabajo periódico, como actualizaciones del
+sistema operativo, actualizaciones del cliente
 o limpiezas. Esta página se aplica a Procy alojado y a los servidores autoalojados.
 
-Una ejecución programada funciona como una ejecución desde la página Ejecutar: los dispositivos necesitan tener activados los comandos remotos (y, para los scripts, los scripts
+Una ejecución programada funciona como una ejecución desde la página Ejecutar: los dispositivos necesitan tener
+activados los comandos remotos (y, para los scripts, los scripts
 remotos); consulta [ejecutar comandos](/docs/automation/command-execution/#before-you-start). Tu grupo de usuarios necesita
 el permiso **scheduler** (consulta [permisos](/docs/hosted/permissions-model/)).
 
@@ -26,7 +28,8 @@ Abre **Programaciones** en el menú y haz clic en **Nueva programación**.
    * **Código**: escribe un comando o un script (o usa **Insertar desde la biblioteca** para partir de un elemento) y define
      **Intérprete**, **Directorio de trabajo**, **Tiempo límite (segundos, 0 = valor del servidor)** y sudo. Con **Ejecutar como** en
      Auto, un único comando con ruta completa (como `/usr/bin/uptime`) se ejecuta como comando, y todo lo demás como script.
-   * **Elemento de la biblioteca**: elige un elemento. El formulario muestra su **Versión activa** y los sistemas operativos para los que está **Implementado para**.
+   * **Elemento de la biblioteca**: elige un elemento. El formulario muestra su **Versión activa** y los sistemas
+     operativos para los que está **Implementado para**.
      Cada ejecución usa la versión activa del elemento en ese momento, y cada dispositivo ejecuta la implementación para su SO;
      el elemento define el intérprete, el directorio de trabajo, el tiempo límite y sudo.
 5. Opciones:
@@ -64,8 +67,10 @@ de la biblioteca, «sigue en curso» se determina según el mayor tiempo límite
 ## Ver los resultados {#watch-the-results}
 
 La página Programaciones muestra la última ejecución de cada programación: **Correcto**, **Error parcial**, **Error**, **En ejecución**,
-**Omitido** o **No hay dispositivos**, con cuántos dispositivos tuvieron éxito. Haz clic en el icono del historial para ver el **Historial de ejecuciones**: todas las ejecuciones,
-de la más reciente a la más antigua; abre una para ver el resultado y la salida de cada dispositivo. Las ejecuciones programadas también aparecen en el historial de ejecuciones de la
+**Omitido** o **No hay dispositivos**, con cuántos dispositivos tuvieron éxito. Haz clic en el icono del historial para
+ver el **Historial de ejecuciones**: todas las ejecuciones,
+de la más reciente a la más antigua; abre una para ver el resultado y la salida de cada dispositivo. Las ejecuciones
+programadas también aparecen en el historial de ejecuciones de la
 página Ejecutar, marcadas como programadas, con un enlace a la programación.
 
 Si un elemento de la biblioteca que ejecuta una programación no tiene implementación para ninguno de sus destinos, la ejecución se registra como fallida; nunca

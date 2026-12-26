@@ -1,0 +1,13 @@
+description: A feature request as the platform operators see it
+allOf:
+  - $ref: ./FeatureRequest.yaml
+  - type: object
+    properties:
+      feature:
+        type: string
+        description: The same as `key`
+        example: procy_storage
+      organization_name:
+        type: string
+        description: The organization's name; `""` when it can't be found
+        example: Example Org

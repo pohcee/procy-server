@@ -2,7 +2,7 @@
 title: "Facturación y uso"
 weight: 50
 slug: billing-and-usage
-source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
+source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
 ---
 {{< toc >}}
 
@@ -41,6 +41,14 @@ las programaciones, la monitorización y la propia interfaz web no cuentan.
 El [almacenamiento en la nube](/docs/remote-access/cloud-storage/) tampoco cuenta, y no cuesta nada en Procy: sus archivos van
 directamente entre tus dispositivos y tu propio bucket de Google Cloud Storage, nunca a través de Procy. Google te factura el
 bucket, sus peticiones y su tráfico saliente.
+
+### Almacenamiento de Procy {#procy-storage}
+
+El [almacenamiento compartido](/docs/remote-access/shared-storage/) en el **almacenamiento de Procy** se guarda en un
+bucket que gestiona Procy, así que se mide por organización: el máximo guardado cada día, los bytes descargados de él y
+las solicitudes a él. Estas cifras se facturarán; aún no se ha decidido cómo ni a qué precio, y ahora no se cobra nada
+por ellas. El almacenamiento compartido en tu propio bucket no se mide: Google te lo factura. Ninguno de los dos cuenta
+como transferencia.
 
 ## La prueba gratuita {#the-free-trial}
 
@@ -81,7 +89,7 @@ en un mes. Alcanzarlo funciona como un tope de transferencia (ver más abajo). D
 | --- | --- |
 | 80 % de lo incluido | Los administradores ven un aviso. No se limita nada. |
 | 100 %, en un plan con excedente | Los administradores ven un aviso. Empieza a contar el excedente. No se limita nada. |
-| El tope (plan limitado o límite de gasto alcanzado) | Se rechazan los túneles y subidas nuevos hasta el mes siguiente. Los túneles abiertos siguen activos, pero más lentos. |
+| El tope (plan limitado o límite de gasto alcanzado) | No hay túneles ni subidas nuevos hasta el mes siguiente. Los túneles abiertos siguen, más lentos. |
 
 Pase lo que pase, **los dispositivos siguen conectados**. Los comandos, scripts, programaciones y la monitorización siguen funcionando, y los
 túneles abiertos nunca se cortan. Los límites se restablecen al principio de cada mes (UTC). Para seguir de inmediato, sube tu límite
@@ -110,5 +118,7 @@ cada pocos minutos.
 - **Dispositivos con más transferencia**: los dispositivos que más datos movieron este mes. Úsalo para averiguar qué agotó lo
   incluido.
 - **También medido**: días-dispositivo, horas de dispositivo conectado y mediciones de monitorización. Esto no se factura.
+- **Almacenamiento de Procy**, si tu organización lo usa: **Almacenamiento de Procy, máximo guardado**, **Almacenamiento de Procy, descargado** y
+  **Almacenamiento de Procy, solicitudes**. Tus propios buckets no se cuentan aquí.
 
 La transferencia se cuenta en bytes de carga útil. La sobrecarga del cifrado y los protocolos no se cuenta.

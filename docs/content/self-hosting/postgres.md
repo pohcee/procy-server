@@ -130,6 +130,29 @@ grants: device processes read through them which devices need approval, to refus
 client groups that need approval each device matches when it connects. Until then, the server refuses to turn access
 requests on.
 
+### Upgrading to 0.45
+
+0.45 adds [shared storage](/docs/remote-access/shared-storage/), [Procy
+storage](/docs/self-hosting/fine-tuning-the-server/#procy-storage) and [operator-enabled
+features](/docs/self-hosting/multi-tenancy/#operator-enabled-features). `rportd migrate` adds their tables
+(`organization_features`, `feature_requests`, `shared_storage`, `shared_storage_rules`, `shared_storage_sessions`,
+`procy_storage_orgs`, `procy_storage_logs`) and the function `rport_operator_feature_requests(text)` for the operator
+console, which it grants to the roles that already run the operator reads. Nothing new for the device role: only API
+processes use these tables.
+
+The same migration turns desktop recordings on for every organization that records remote desktops now, so they go on
+as before; other organizations need an operator to turn them on.
+
+Nodes of 0.44 beside 0.45 read none of the new tables: they don't serve shared storage, and they let administrators
+turn desktop recording on without the operators. Update every node before you offer shared storage.
+
+### Going back from 0.45 to 0.44
+
+0.44 starts on the database of 0.45 with no SQL: set the old version on one node after the other. Shared storage stops:
+people's drives get no more access, and copies and cloud drives into it stop. If devices copied into shared storage, 0.44 lists a storage
+location **Shared storage** (id `shared`) without a bucket: leave it as it is. Nothing is deleted,
+also not in Procy storage, whose deletions wait for 0.45. The tables stay for when you're back on 0.45.
+
 ### Upgrading to 0.44
 
 0.44 adds [cloud storage](/docs/remote-access/cloud-storage/). `rportd migrate` adds its tables (`storage_locations`,

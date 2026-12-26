@@ -2,7 +2,7 @@
 title: "Organisationen, Mitglieder und Einladungen"
 weight: 20
 slug: organizations
-source_hash: 01c3f9e956e164184967030260aa65e48788c4826c0186c5828cea240895b912
+source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
 ---
 {{< toc >}}
 
@@ -235,7 +235,9 @@ Plattformbetreiber betreiben den Dienst: auf procy.sh das Procy-Team, auf einem 
 Ohne Mitglied Ihrer Organisation zu sein, sehen sie in ihrer Konsole **nur Metadaten**: ihren Namen, Status, die Anzahl der
 Geräte und die Gerätegrenze, die Nutzung, Mitglieder mit ihren Gruppen und Anmeldemethoden, Gerätenamen, Versionen,
 Betriebssysteme und den Online-Status, offene Einladungen und im Audit-Protokoll, wer was getan hat, ohne die Inhalte. Auf
-diesem Weg sehen sie nie Geräteinhalte, Befehlsausgaben, Dateien, Tresorwerte, Geräteadressen oder Tags. Sie können die
+diesem Weg sehen sie nie Geräteinhalte, Befehlsausgaben, Dateien, Tresorwerte, Geräteadressen oder Tags. Die einzige
+Ausnahme ist der [Procy-Speicher](/docs/remote-access/shared-storage/#security-and-privacy): Seine Dateien liegen in
+einem Bucket, den die Betreiber betreiben, und sie können sie lesen. Sie können die
 Organisation sperren oder wieder aktivieren, ihre Gerätegrenze festlegen, Single Sign-On vorschreiben, Administratoren
 hinzufügen oder entfernen, ein Gerät in eine andere Organisation verschieben und den Export der Organisation herunterladen
 (Konfiguration ohne Kontopasswörter oder gespeicherte Zugangsdaten; Skripte und Einstellungen können dennoch Geheimnisse
@@ -313,6 +315,8 @@ Unter **Einstellungen → Organisation** fragt **Diese Organisation löschen** z
 - Jeder Administrator mit einer E-Mail-Adresse erhält einen Link, mit dem er die Löschung innerhalb von 30 Tagen abbrechen kann.
 - Nach 30 Tagen wird alles endgültig gelöscht, und der Tresorschlüssel der Organisation wird vernichtet. Die ID wird nie
   wieder vergeben.
+- Dateien im [Procy-Speicher](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) werden 30 Tage
+  danach gelöscht. Dateien in Ihren eigenen Google Cloud Storage-Buckets werden von Procy nie gelöscht.
 
 Laden Sie vorher einen Export herunter, wenn Sie die Konfiguration behalten möchten. Zum Abbrechen verwenden Sie den Link in der
 E-Mail vor dem Löschdatum.

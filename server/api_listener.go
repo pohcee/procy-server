@@ -32,6 +32,7 @@ import (
 	"github.com/pohcee/procy-server/server/credentials"
 	"github.com/pohcee/procy-server/server/dispatch"
 	"github.com/pohcee/procy-server/server/drivelist"
+	"github.com/pohcee/procy-server/server/features"
 	"github.com/pohcee/procy-server/server/jobrunner"
 	"github.com/pohcee/procy-server/server/knownhosts"
 	"github.com/pohcee/procy-server/server/languages"
@@ -48,6 +49,7 @@ import (
 	"github.com/pohcee/procy-server/server/operator"
 	"github.com/pohcee/procy-server/server/operatoraccess"
 	"github.com/pohcee/procy-server/server/preferences"
+	"github.com/pohcee/procy-server/server/procystorage"
 	"github.com/pohcee/procy-server/server/recordings"
 	"github.com/pohcee/procy-server/server/remotedesktop"
 	"github.com/pohcee/procy-server/server/remotesession"
@@ -193,6 +195,10 @@ type APIListener struct {
 	uploads *uploads.Handler
 	// operatorAPI serves the operator routes; nil without APIListenerOptions.Operator
 	operatorAPI *operator.Handler
+	// features are the operator-enabled features of the organizations; nil without Repositories.Features
+	features *features.Service
+	// featureOps is the operator API's service the features routes find organizations with; nil on a standalone server
+	featureOps operator.Service
 	// notifier emails the logins added or invited to an organization (the signup mailer); nil without [signup]
 	notifier membership.Notifier
 	// operatorAccess: nil without APIListenerOptions.OperatorAccess (standalone)
@@ -261,6 +267,10 @@ type APIListener struct {
 	doors *doorsAPI
 	// storage serves /storage and /clients/{id}/storage; nil without [cloud_storage] enabled or a store: no routes
 	storage *storageAPI
+	// shared serves /shared-storage; nil without cloud storage or Repositories.SharedStorage: no routes
+	shared *sharedStorageAPI
+	// procyStorage is Procy storage ([cloud_storage] procy_bucket); nil without it. Set by Server.setupProcyStorage.
+	procyStorage *procystorage.Service
 	// credentials manages the credentials of clients; nil without Repositories.Credentials: no routes
 	credentials *credentials.Service
 	// remoteSessions are the browser terminals, and knownHosts the SSH host keys they remember; nil without
@@ -468,6 +478,7 @@ func NewAPIListener(ctx context.Context, o APIListenerOptions) (*APIListener, er
 	a.initCloudStorage(ctx, repos, o.CloudStorage)
 	a.initRemoteSessions(ctx, repos)
 	a.initRecordings(ctx, repos)
+	a.initFeatures(repos, o.Operator)
 	a.initSSHKeys(repos, userService, o.Memberships, o.Operator)
 	if err := a.initOIDC(repos, o.OIDCClient); err != nil {
 		return nil, err
@@ -999,7 +1010,7 @@ func (al *APIListener) initSignup(o APIListenerOptions) ([]func(r *mux.Router), 
 	al.signup = o.Signup
 	al.notifier = notifierOf(o.Signup)
 	// the blobs of desktop recordings are found from their rows: they go first
-	o.Signup.SetBeforeDelete(al.deleteOrganizationDesktops)
+	o.Signup.SetBeforeDelete(al.beforeDeleteOrganization)
 	return []func(r *mux.Router){al.signupAPI.MountOperator}, nil
 }
 

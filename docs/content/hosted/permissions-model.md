@@ -54,6 +54,18 @@ what a first one grants.
 
 Every change is in the audit log.
 
+### Shared storage
+
+[Shared storage](/docs/remote-access/shared-storage/) uses user groups too, with its own folder rules:
+
+| What | Who |
+| --- | --- |
+| See its name and your own access; see your own open drives | everybody |
+| Open it as a drive (`procy mount shared`) | administrators (read and write everything), and members of a user group that a rule gives a folder |
+| Turn it on or off, choose where it lives, change its rules, restore deleted files, see everyone's open drives and disconnect them | administrators |
+| Ask Procy's operators for Procy storage | administrators |
+| Copies and cloud drives on devices into it | administrators, as for every storage location |
+
 ## Device access
 
 Function permissions say what a user can do, not on which devices. A user also needs access to the device. There are

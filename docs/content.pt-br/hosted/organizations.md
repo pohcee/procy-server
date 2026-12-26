@@ -2,7 +2,7 @@
 title: "Organizações e membros"
 weight: 20
 slug: organizations
-source_hash: 01c3f9e956e164184967030260aa65e48788c4826c0186c5828cea240895b912
+source_hash: d30c5a4a27c2333762a57a25234379dd8c5b4fcd4ab8eb1c96928a94c0dbe57e
 ---
 {{< toc >}}
 
@@ -225,7 +225,9 @@ Os operadores da plataforma operam o serviço: no procy.sh, a equipe do Procy; e
 membros da sua organização, eles veem **apenas metadados**, no console deles: o nome, o status, a quantidade e o limite de dispositivos,
 o uso, os membros com os grupos e as formas de login, os nomes, versões, sistemas operacionais e o estado online dos dispositivos,
 os convites pendentes e quem fez o quê no log de auditoria, sem o conteúdo. Desse jeito eles nunca veem o conteúdo dos dispositivos, a saída de
-comandos, arquivos, valores do cofre, endereços de dispositivos nem tags. Eles podem suspender ou reativar a organização, definir
+comandos, arquivos, valores do cofre, endereços de dispositivos nem tags. A única exceção é o
+[armazenamento do Procy](/docs/remote-access/shared-storage/#security-and-privacy): os arquivos dele ficam em um bucket
+que os operadores mantêm, e eles podem lê-los. Eles podem suspender ou reativar a organização, definir
 o limite de dispositivos, exigir SSO, adicionar ou remover administradores, mover um dispositivo para outra organização e
 baixar a exportação da organização (configuração sem as senhas das contas nem as credenciais armazenadas; scripts e
 configurações ainda podem conter segredos que alguém digitou neles).
@@ -295,6 +297,8 @@ Em **Configurações → Organização**, **Excluir esta organização** pede o 
 - Todo administrador com endereço de e-mail recebe um link para cancelar a exclusão em até 30 dias.
 - Depois de 30 dias, tudo é excluído definitivamente, e a chave do cofre da organização é destruída. O ID nunca é
   reutilizado.
+- Os arquivos no [armazenamento do Procy](/docs/remote-access/shared-storage/#when-the-organization-is-deleted) são
+  excluídos 30 dias depois. Os arquivos nos seus próprios buckets do Google Cloud Storage nunca são excluídos pelo Procy.
 
 Baixe uma exportação antes se quiser guardar a configuração. Para cancelar, use o link do e-mail antes da
 data de exclusão.

@@ -17,6 +17,7 @@ import (
 	pgclients "github.com/pohcee/procy-server/server/storage/postgres/clients"
 	pgcloudstorage "github.com/pohcee/procy-server/server/storage/postgres/cloudstorage"
 	pgdoors "github.com/pohcee/procy-server/server/storage/postgres/doors"
+	pgfeatures "github.com/pohcee/procy-server/server/storage/postgres/features"
 	pgjobs "github.com/pohcee/procy-server/server/storage/postgres/jobs"
 	pglanguages "github.com/pohcee/procy-server/server/storage/postgres/languages"
 	pglibrary "github.com/pohcee/procy-server/server/storage/postgres/library"
@@ -24,10 +25,12 @@ import (
 	pgnotifications "github.com/pohcee/procy-server/server/storage/postgres/notifications"
 	pgoidc "github.com/pohcee/procy-server/server/storage/postgres/oidc"
 	pgportuse "github.com/pohcee/procy-server/server/storage/postgres/portuse"
+	pgprocystorage "github.com/pohcee/procy-server/server/storage/postgres/procystorage"
 	pgpublicports "github.com/pohcee/procy-server/server/storage/postgres/publicports"
 	pgrecordings "github.com/pohcee/procy-server/server/storage/postgres/recordings"
 	"github.com/pohcee/procy-server/server/storage/postgres/remoteaccess"
 	"github.com/pohcee/procy-server/server/storage/postgres/sessions"
+	pgsharedstorage "github.com/pohcee/procy-server/server/storage/postgres/sharedstorage"
 	pgstoredtunnels "github.com/pohcee/procy-server/server/storage/postgres/storedtunnels"
 	pgtunnelactivity "github.com/pohcee/procy-server/server/storage/postgres/tunnelactivity"
 	pgusers "github.com/pohcee/procy-server/server/storage/postgres/users"
@@ -71,6 +74,7 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 		Drives:         remoteaccess.NewDrives(db),
 		AccessRequests: pgaccessrequests.New(db),
 		AgentAccess:    pgagentaccess.New(db),
+		Features:       pgfeatures.Store{DB: db},
 	}
 	r.Recordings = pgrecordings.New(db) // also when recording is disabled here: see Service's Disabled
 	if cfg.Doors.Enabled {
@@ -78,6 +82,10 @@ func Repositories(db *sqlx.DB, cfg *chconfig.Config) *chserver.Repositories {
 	}
 	if cfg.CloudStorage.Enabled {
 		r.CloudStorage = pgcloudstorage.NewStore(db)
+		r.SharedStorage = pgsharedstorage.NewStore(db)
+		if cfg.CloudStorage.ProcyBucket != "" {
+			r.ProcyStorage = pgprocystorage.NewStore(db)
+		}
 	}
 	return r
 }

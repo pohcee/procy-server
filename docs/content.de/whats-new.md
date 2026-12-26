@@ -2,7 +2,7 @@
 title: "Neuigkeiten in Procy"
 weight: 5
 slug: whats-new
-source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
+source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
 ---
 {{< toc >}}
 
@@ -11,6 +11,28 @@ Clients und Geräte funktionieren mit jeder hier aufgeführten Änderung weiter:
 steht das dabei.
 
 ## Dezember 2026 {#december-2026}
+
+### Gemeinsamer Speicher für die ganze Organisation (Beta) {#shared-storage-for-the-whole-organization-beta}
+
+Ein Speicherplatz für alle Standorte und Personen einer Organisation. Geräte kopieren Ordner hinein, jedes in einen
+eigenen Ordner, und Personen öffnen ihn mit `procy mount shared` als Laufwerk auf ihrem eigenen Windows- oder
+Linux-Computer, statt auf jedem Gerät ein Laufwerk zu verbinden. Administratoren geben Benutzergruppen
+schreibgeschützten Zugriff oder Lese- und Schreibzugriff auf Ordner, sehen, wer ihn geöffnet hat, können diese Personen
+trennen und gelöschte oder überschriebene Dateien wiederherstellen. Er liegt in Ihrem eigenen Google Cloud
+Storage-Bucket oder im **Procy-Speicher**, einem Ordner in einem Bucket, den Procy betreibt, mit einer
+Größenbegrenzung, für Organisationen ohne Google-Cloud-Konto; diesen schalten die Betreiber von Procy ein, und
+Administratoren können ihn anfragen. Wie beim Cloud-Speicher gehen Dateien direkt zwischen Geräten oder den Computern
+der Personen und Google, nie über Procy. Er braucht Server 0.45.0, wenn Sie selbst hosten, und `procy` 1.16.0. Siehe
+[Gemeinsamer Speicher](/docs/remote-access/shared-storage/).
+
+### Funktionen, die die Betreiber einschalten {#features-that-the-operators-turn-on}
+
+Funktionen, die die Betreiber pro Organisation kosten, der Procy-Speicher und Aufzeichnungen von Remotedesktops, werden
+jetzt von ihnen für jede Organisation eingeschaltet. Organisationen, die bereits Remotedesktops aufzeichnen, tun das
+weiterhin. Wo eine solche Funktion ausgeschaltet ist, sehen Administratoren **Wird von den Betreibern von Procy
+eingeschaltet** und können sie anfragen. Betreiber antworten in der Konsole oder mit `procy operator`. Selbst gehostete
+Server ohne Betreiber haben jede Funktion eingeschaltet. Siehe
+[Funktionen, die Betreiber einschalten](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
 
 ### Ordner nach Google Cloud Storage kopieren und einen Bucket als Laufwerk verwenden (Beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
 

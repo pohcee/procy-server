@@ -2,7 +2,7 @@
 title: "APIリファレンス：Procy REST API"
 weight: 30
 slug: api-reference
-source_hash: 5aeb1293cb8ef4e887d28ad030119365f5a30d4e5cb277083f63b8612047e706
+source_hash: c9826b9ec5a4d0f4c9fd7d3bfa0b19b5efe66d6e2b25d1fc220710ad0611bed2
 ---
 
 Webインターフェースが行うことはすべてProcyのREST APIを通じて行われるので、同じことを自動化できます。エンドポイント、パラメーター、レスポンスの完全なリファレンスは、OpenAPIの記述から生成されています。
@@ -21,7 +21,8 @@ Webインターフェースが行うことはすべてProcyのREST APIを通じ�
 : リクエストとレスポンスはJSONです。ただし、ファイルのアップロードはマルチパートフォームです。結果は `data` に入り、一覧には `meta.count` も含まれます。エラーは `errors` にリストとして入り、それぞれに `code`、`title`、`detail` があります。
 
 **一覧**
-: ほとんどの一覧のエンドポイントは、`sort=<field>`（降順は `-<field>`）、`filter[<field>]=<value>`（カンマ区切りで値を並べると、いずれかに一致するものを返します）、`page[limit]` / `page[offset]` を受け付けます。curlでは、角かっこがそのまま送られるように `-g` を指定してください。
+: ほとんどの一覧のエンドポイントは、`sort=<field>`（降順は `-<field>`）、`filter[<field>]=<value>`（カンマ区切りで値を並べると、いずれかに一致するものを返します）、`page[limit]` / `page[offset]`
+を受け付けます。curlでは、角かっこがそのまま送られるように `-g` を指定してください。
 
 **リアルタイム出力**
 : コマンド、スクリプト、ライブラリの項目、アップロードには、`/api/v1/ws/` の下にWebSocketのエンドポイントもあり、デバイスから報告されるたびに結果をストリーミングします。
@@ -44,4 +45,5 @@ curl -s -u 'you@example.com:<api-token>' https://procy.sh/api/v1/clients | jq '.
 | ファイルを送る | [ファイルの送信](/docs/automation/file-reception/#send-a-file-through-the-api) |
 | 保管庫の項目 | [保管庫](/docs/automation/vault/#use-the-vault-through-the-api) |
 | クラウドストレージへのコピーとクラウドドライブ | [クラウドストレージ](/docs/remote-access/cloud-storage/#through-the-api) |
+| 共有ストレージと、運用者が有効にする機能のリクエスト | [共有ストレージ](/docs/remote-access/shared-storage/#through-the-api) |
 | シェルから | [procy-cli](/docs/api-and-cli/cli/) |

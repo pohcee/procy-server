@@ -1,0 +1,21 @@
+type: object
+description: >-
+  The answer (422) when rules give a person more than 10 folders (a token carries at most 10). `errors` has code
+  `too_many_rules`.
+properties:
+  errors:
+    type: array
+    items:
+      $ref: ./ErrorPayloadItem.yaml
+    example:
+      - code: too_many_rules
+        title: these rules give user@example.com access to 12 folders; at most 10 per person (a token can carry no more)
+        detail: give fewer folders to the groups of this user, or a folder around several of them
+  user:
+    type: string
+    description: The first user given too many
+    example: user@example.com
+  count:
+    type: integer
+    description: How many folders the rules give them
+    example: 12

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/nacl/box"
@@ -145,6 +146,7 @@ func (f fakeShares) UseForDevice(_ context.Context, _ string, id int64) (*creden
 }
 
 type harness struct {
+	db     *sqlx.DB
 	store  *cloudstorage.SQLiteStore
 	svc    *cloudstorage.Service
 	pusher *fakePusher
@@ -174,7 +176,7 @@ func newHarness(t *testing.T) *harness {
 	out := logger.NewLogOutput(logPath)
 	require.NoError(t, out.Start())
 	t.Cleanup(out.Shutdown)
-	h := &harness{store: store, pusher: &fakePusher{}, google: &fakeGoogle{}, vault: &fakeVault{}, pub: pub, priv: priv,
+	h := &harness{db: db, store: store, pusher: &fakePusher{}, google: &fakeGoogle{}, vault: &fakeVault{}, pub: pub, priv: priv,
 		devs: &fakeDevices{m: map[string]cloudstorage.Device{
 			"c1": {Found: true, Connected: true, Name: "web-01", StorageVersion: 1, SecretsKey: base64.StdEncoding.EncodeToString(pub[:])},
 			"c2": {Found: true, Connected: true, Name: "old-01"},

@@ -20,6 +20,8 @@ import (
 	"github.com/pohcee/procy-server/server/cloudstorage"
 	"github.com/pohcee/procy-server/server/cluster"
 	"github.com/pohcee/procy-server/server/credentials"
+	"github.com/pohcee/procy-server/server/procystorage"
+	"github.com/pohcee/procy-server/server/sharedstorage"
 	"github.com/pohcee/procy-server/share/storage"
 	"github.com/pohcee/procy-server/share/tenant"
 )
@@ -31,6 +33,13 @@ type CloudStorageAPIOptions struct {
 	Google cloudstorage.Google
 	// Cluster runs the periodic push under a lease per tenant; nil: cluster.Standalone.
 	Cluster cluster.Coordinator
+	// SharedGoogle mints the tokens of shared storage; nil: Google's own (sharedstorage.GCS).
+	SharedGoogle sharedstorage.Google
+	// Procy is Procy storage (server/procystorage); nil: not offered.
+	Procy sharedstorage.Procy
+	// ProcyEnabled says whether the operator turned Procy storage on for an organization (operator-enabled feature
+	// procy_storage); nil: always.
+	ProcyEnabled func(ctx context.Context, tid tenant.ID) (bool, error)
 }
 
 // storageAPI serves /storage and /clients/{id}/storage: cloud storage locations, copies and cloud drives
@@ -74,12 +83,38 @@ func (al *APIListener) initCloudStorage(ctx context.Context, repos *Repositories
 	if c, ok := repos.CloudStorage.(cloudstorage.PushClaimer); ok {
 		so.Claimer = c
 	}
+	var svc *cloudstorage.Service
+	var shared *sharedstorage.Service
+	sharedGoogle := o.SharedGoogle
+	if sharedGoogle == nil {
+		// the server's own requests to the Procy bucket are left out of what the organization is billed for
+		sharedGoogle = sharedstorage.GCS{UserAgent: procystorage.Config{AgentKey: procystorage.AgentKey(al.config.API.JWTSecret)}.UserAgent()}
+	}
+	if repos.SharedStorage != nil {
+		var err error
+		shared, err = sharedstorage.NewService(sharedstorage.Options{Store: repos.SharedStorage, Locations: repos.CloudStorage,
+			Vault: al.vaultManager, Google: sharedGoogle, Procy: o.Procy, ProcyEnabled: o.ProcyEnabled,
+			Changed: func(ctx context.Context) {
+				if svc != nil {
+					svc.SharedChanged(ctx)
+				}
+			},
+			Log: al.Logger.Fork("shared-storage")})
+		if err != nil {
+			al.Errorf("shared storage is off: %v", err)
+		} else {
+			so.Shared = shared
+		}
+	}
 	svc, err := cloudstorage.NewService(ctx, so)
 	if err != nil {
 		al.Errorf("cloud storage is off: %v", err)
 		return
 	}
 	al.storage = &storageAPI{store: repos.CloudStorage, service: svc}
+	if shared != nil {
+		al.shared = &sharedStorageAPI{service: shared}
+	}
 }
 
 // cloudStorageService is the API's cloud storage service; nil without cloud storage.
@@ -345,6 +380,12 @@ func (al *APIListener) handlePostLocation(w http.ResponseWriter, req *http.Reque
 		al.jsonError(w, err)
 		return
 	}
+	if al.shared != nil {
+		if err := al.shared.service.OverlapsShared(ctx, *l); err != nil {
+			al.writeStorageError(ctx, w, err)
+			return
+		}
+	}
 	now := time.Now().UTC()
 	l.CreatedAt, l.UpdatedAt, l.CreatedBy, l.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertLocation(ctx, l); err != nil {
@@ -380,6 +421,15 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	}
 	l.ID, l.CreatedAt, l.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	l.UpdatedAt, l.UpdatedBy = time.Now().UTC(), user.Username
+	if (l.Bucket != old.Bucket || l.Prefix != old.Prefix || l.Access != old.Access) && al.sharedBlocksLocation(ctx, w, *old) {
+		return
+	}
+	if al.shared != nil {
+		if err := al.shared.service.OverlapsShared(ctx, *l); err != nil {
+			al.writeStorageError(ctx, w, err)
+			return
+		}
+	}
 	// in use, its bucket and folder stay (checked with the update): a copy that mirrors or syncs both ways would find
 	// its whole destination gone and delete on the other side
 	found, err := al.storage.store.UpdateLocation(ctx, l)
@@ -399,6 +449,11 @@ func (al *APIListener) handlePutLocation(w http.ResponseWriter, req *http.Reques
 	al.auditStorage(req, auditlog.ApplicationStorageLocation, auditlog.ActionUpdate, l.ID, "",
 		storageAuditValues{Old: auditOfLocation(old, false), New: auditOfLocation(l, keyChanged)})
 	al.storage.service.LocationChanged(ctx, l.ID)
+	if al.shared != nil {
+		if uses, err := al.shared.service.UsesLocation(ctx, l.ID); err == nil && uses {
+			al.storage.service.SharedChanged(ctx) // a new key: new tokens for the devices in shared storage
+		}
+	}
 	v, err := al.locationView(ctx, *l)
 	if err != nil {
 		al.jsonError(w, err)
@@ -430,6 +485,9 @@ func (al *APIListener) handleDeleteLocation(w http.ResponseWriter, req *http.Req
 	old, err := al.location(req)
 	if err != nil {
 		al.jsonError(w, err)
+		return
+	}
+	if al.sharedBlocksLocation(ctx, w, *old) {
 		return
 	}
 	found, err := al.storage.store.DeleteLocation(ctx, old.ID)
@@ -546,6 +604,8 @@ type storageViews struct {
 	locations map[string]cloudstorage.Location
 	statuses  map[string]map[string]*cloudstorage.Status // client → StatusKey → status
 	devices   map[string]cloudstorage.Device
+	// sharedName is the name of shared storage ("" without)
+	sharedName string
 }
 
 func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*storageViews, error) {
@@ -561,6 +621,11 @@ func (al *APIListener) newStorageViews(ctx context.Context, clientID string) (*s
 		statuses: map[string]map[string]*cloudstorage.Status{}, devices: map[string]cloudstorage.Device{}}
 	for _, l := range locs {
 		v.locations[l.ID] = l
+	}
+	if al.shared != nil {
+		if st, err := al.shared.service.Settings(ctx); err == nil {
+			v.sharedName = st.Name
+		}
 	}
 	for i := range sts {
 		s := &sts[i]
@@ -590,14 +655,21 @@ func (v *storageViews) status(clientID, kind, id string) *cloudstorage.Status {
 
 func (v *storageViews) copy(c cloudstorage.Copy) copyView {
 	dev := v.device(c.ClientID)
-	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locations[c.LocationID].Name,
+	return copyView{Copy: c, ClientName: dev.Name, LocationName: v.locationName(c.LocationID),
 		Status: cloudstorage.StatusView(cloudstorage.KindCopy, v.status(c.ClientID, cloudstorage.KindCopy, c.ID), dev)}
 }
 
 func (v *storageViews) drive(d cloudstorage.Drive) driveView {
 	dev := v.device(d.ClientID)
-	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locations[d.LocationID].Name,
+	return driveView{Drive: d, ClientName: dev.Name, LocationName: v.locationName(d.LocationID),
 		Status: cloudstorage.StatusView(cloudstorage.KindDrive, v.status(d.ClientID, cloudstorage.KindDrive, d.ID), dev)}
+}
+
+func (v *storageViews) locationName(id string) string {
+	if id == cloudstorage.SharedID {
+		return v.sharedName
+	}
+	return v.locations[id].Name
 }
 
 func (v *storageViews) deviceView(id string) cloudstorage.DeviceView {
@@ -848,6 +920,9 @@ func (al *APIListener) defaultCopyPrefix(req *http.Request, c *cloudstorage.Copy
 		return ""
 	}
 	base := strings.Join(parts, "/")
+	if c.LocationID == cloudstorage.SharedID {
+		base = "devices/" + base // each device into its own folder of shared storage
+	}
 	others := al.locationPlacements(req.Context(), c.LocationID)
 	p := cloudstorage.PlacementOfCopy(c)
 	for n := 1; n <= maxDefaultPrefixTries; n++ {
@@ -947,6 +1022,10 @@ func (al *APIListener) handlePostCopy(w http.ResponseWriter, req *http.Request) 
 		al.jsonError(w, err)
 		return
 	}
+	if err := al.checkSharedItem(ctx, c.LocationID, cloudstorage.PlacementOfCopy(c)); err != nil {
+		al.writeStorageError(ctx, w, err)
+		return
+	}
 	now := time.Now().UTC()
 	c.CreatedAt, c.UpdatedAt, c.CreatedBy, c.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertCopy(ctx, c); err != nil {
@@ -978,6 +1057,10 @@ func (al *APIListener) handlePutCopy(w http.ResponseWriter, req *http.Request) {
 	c.ID, c.CreatedAt, c.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	c.RunRequestedAt, c.ContinueRequestedAt = old.RunRequestedAt, old.ContinueRequestedAt
 	c.UpdatedAt, c.UpdatedBy = time.Now().UTC(), user.Username
+	if err := al.checkSharedItem(ctx, c.LocationID, cloudstorage.PlacementOfCopy(c)); err != nil {
+		al.writeStorageError(ctx, w, err)
+		return
+	}
 	found, err := al.storage.store.UpdateCopy(ctx, c)
 	if err != nil {
 		al.writeStorageError(ctx, w, err)
@@ -1203,6 +1286,10 @@ func (al *APIListener) handlePostCloudDrive(w http.ResponseWriter, req *http.Req
 		al.jsonError(w, err)
 		return
 	}
+	if err := al.checkSharedItem(ctx, d.LocationID, cloudstorage.PlacementOfDrive(d)); err != nil {
+		al.writeStorageError(ctx, w, err)
+		return
+	}
 	now := time.Now().UTC()
 	d.CreatedAt, d.UpdatedAt, d.CreatedBy, d.UpdatedBy = now, now, user.Username, user.Username
 	if err := al.storage.store.InsertDrive(ctx, d); err != nil {
@@ -1233,6 +1320,10 @@ func (al *APIListener) handlePutCloudDrive(w http.ResponseWriter, req *http.Requ
 	}
 	d.ID, d.CreatedAt, d.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 	d.UpdatedAt, d.UpdatedBy = time.Now().UTC(), user.Username
+	if err := al.checkSharedItem(ctx, d.LocationID, cloudstorage.PlacementOfDrive(d)); err != nil {
+		al.writeStorageError(ctx, w, err)
+		return
+	}
 	found, err := al.storage.store.UpdateDrive(ctx, d)
 	if err != nil {
 		al.writeStorageError(ctx, w, err)

@@ -6,10 +6,15 @@ source_hash: b621a46097ccca8dd36c3ff08282d7305534dcab42b0059f709c8508fb1d3cf2
 ---
 {{< toc >}}
 
-**Solo autoalojado.** Esta página trata dónde guarda un `rportd` autoalojado sus usuarios y contraseñas, el inicio de sesión de dos factores y cómo delegar la autenticación en un proxy inverso. En Procy alojado, las personas inician sesión con Google o Microsoft y los miembros se gestionan en [organizaciones](/docs/hosted/organizations/). Para los tokens de API y las llamadas a la API, consulta [tokens de API y autenticación](/docs/api-and-cli/api-authentication/).
+**Solo autoalojado.** Esta página trata dónde guarda un `rportd` autoalojado sus usuarios y contraseñas, el inicio de
+sesión de dos factores y cómo delegar la autenticación en un proxy inverso. En Procy alojado, las personas inician
+sesión con Google o Microsoft y los miembros se gestionan en [organizaciones](/docs/hosted/organizations/). Para los
+tokens de API y las llamadas a la API, consulta [tokens de API y autenticación](/docs/api-and-cli/api-authentication/).
 
 {{< hint type=tip >}}
-Siempre que puedas, deja que las personas inicien sesión a través de tu proveedor de identidad con [OIDC](/docs/self-hosting/oidc/) en lugar de guardar contraseñas en el servidor. Así, los scripts usan [tokens de API](/docs/api-and-cli/api-authentication/).
+Siempre que puedas, deja que las personas inicien sesión a través de tu proveedor de identidad con
+[OIDC](/docs/self-hosting/oidc/) en lugar de guardar contraseñas en el servidor. Así, los scripts usan [tokens de
+API](/docs/api-and-cli/api-authentication/).
 {{< /hint >}}
 
 ## Guardar credenciales y gestionar usuarios {#storing-credentials-managing-users}
@@ -20,10 +25,16 @@ Siempre que puedas, deja que las personas inicien sesión a través de tu provee
 2. un archivo de usuarios con contraseñas con hash bcrypt,
 3. tablas de base de datos con contraseñas con hash bcrypt.
 
-Usa exactamente uno; `rportd` se niega a arrancar con más de uno. Para gestionar los usuarios en la interfaz web o a través de la API, guárdalos en una base de datos. Un servidor sobre [Postgres](/docs/self-hosting/postgres/) guarda los usuarios en Postgres y no necesita ninguna de las opciones siguientes.
+Usa exactamente uno; `rportd` se niega a arrancar con más de uno. Para gestionar los usuarios en la interfaz web o a
+través de la API, guárdalos en una base de datos. Un servidor sobre [Postgres](/docs/self-hosting/postgres/) guarda los
+usuarios en Postgres y no necesita ninguna de las opciones siguientes.
 
 {{< hint type=important title="Los permisos necesitan una base de datos" >}}
-Solo una base de datos con una tabla `group_details` (`auth_group_details_table`) puede guardar [permisos de grupos de usuarios](/docs/hosted/permissions-model/). Con un único usuario o un archivo de usuarios, los permisos no se pueden evaluar, así que solo los miembros de `Administrators` pueden ejecutar comandos y scripts, crear túneles o usar el almacén seguro, el programador y las subidas; todos los demás usuarios reciben "403 Forbidden". `rportd` registra un aviso sobre esto al arrancar.
+Solo una base de datos con una tabla `group_details` (`auth_group_details_table`) puede guardar [permisos de grupos de
+usuarios](/docs/hosted/permissions-model/). Con un único usuario o un archivo de usuarios, los permisos no se pueden
+evaluar, así que solo los miembros de `Administrators` pueden ejecutar comandos y scripts, crear túneles o usar el
+almacén seguro, el programador y las subidas; todos los demás usuarios reciben "403 Forbidden". `rportd` registra un
+aviso sobre esto al arrancar.
 {{< /hint >}}
 
 ### Un único usuario fijo {#hardcoded-single-user}
@@ -35,7 +46,8 @@ En la sección `[api]` de `rportd.conf`:
   auth = "admin:<your-password>"
 ```
 
-`rportd` se niega a arrancar con las credenciales de ejemplo de `rportd.example.conf`. El inicio de sesión de dos factores no está disponible con un único usuario.
+`rportd` se niega a arrancar con las credenciales de ejemplo de `rportd.example.conf`. El inicio de sesión de dos
+factores no está disponible con un único usuario.
 
 ### Archivo de usuarios {#user-file}
 
@@ -99,7 +111,9 @@ Indícaselo a `rportd`, por ejemplo `/var/lib/rport/api-auth.json`, y asegúrate
   auth_file = "/var/lib/rport/api-auth.json"
 ```
 
-El archivo se lee al arrancar y al recargar (`kill -SIGUSR1 <pid>`); los cambios mientras `rportd` se ejecuta no tienen efecto hasta entonces. Crea hashes bcrypt con `htpasswd` de las utilidades de Apache y copia la parte que va después de los dos puntos:
+El archivo se lee al arrancar y al recargar (`kill -SIGUSR1 <pid>`); los cambios mientras `rportd` se ejecuta no tienen
+efecto hasta entonces. Crea hashes bcrypt con `htpasswd` de las utilidades de Apache y copia la parte que va después de
+los dos puntos:
 
 ```shell
 htpasswd -nbB admin 'Super-Secret$Passw0rD'
@@ -108,7 +122,9 @@ admin:$2y$05$Wgzg0fwtiCNYfP69k2uYKuYbmmFtd5RPK7W7mkgemuGkfXB2kgcdW
 
 ### Base de datos {#database}
 
-Para guardar los usuarios en una base de datos (por ejemplo, para compartirlos con otro software), configura la conexión global a la base de datos en la sección `[database]` de `rportd.conf` (MySQL/MariaDB o SQLite; consulta `rportd.example.conf`) y después indica las tablas en `[api]`:
+Para guardar los usuarios en una base de datos (por ejemplo, para compartirlos con otro software), configura la conexión
+global a la base de datos en la sección `[database]` de `rportd.conf` (MySQL/MariaDB o SQLite; consulta
+`rportd.example.conf`) y después indica las tablas en `[api]`:
 
 ```toml
 [api]
@@ -206,7 +222,8 @@ Con el inicio de sesión de dos factores por correo o Pushover, define también 
 
 ### Gestionar usuarios {#manage-users}
 
-Con los usuarios en una base de datos, los administradores los gestionan en la interfaz web (**Ajustes → Usuarios** y **Grupos de usuarios**) o a través de la API:
+Con los usuarios en una base de datos, los administradores los gestionan en la interfaz web (**Ajustes → Usuarios** y
+**Grupos de usuarios**) o a través de la API:
 
 ```shell
 # listar
@@ -221,11 +238,14 @@ curl -s -u admin:$PASSWORD -X PUT https://procy.example.com/api/v1/users/willy \
   --data-raw '{"password": "<NEW_PASSWORD>"}'
 ```
 
-Las contraseñas nuevas necesitan al menos 14 caracteres (`password_min_length`) y deben superar una comprobación frente a palabras y patrones habituales (`password_zxcvbn_minscore`).
+Las contraseñas nuevas necesitan al menos 14 caracteres (`password_min_length`) y deben superar una comprobación frente
+a palabras y patrones habituales (`password_zxcvbn_minscore`).
 
 ### Gestionar usuarios desde la línea de comandos {#manage-users-from-the-command-line}
 
-`rportd user` añade, cambia y elimina usuarios directamente en el archivo de usuarios o la base de datos configurados, el que uses. Ejecútalo con el usuario con el que se ejecuta `rportd` (normalmente `rport`), no como root, para que los permisos de los archivos sigan siendo correctos:
+`rportd user` añade, cambia y elimina usuarios directamente en el archivo de usuarios o la base de datos configurados,
+el que uses. Ejecútalo con el usuario con el que se ejecuta `rportd` (normalmente `rport`), no como root, para que los
+permisos de los archivos sigan siendo correctos:
 
 ```shell
 sudo -u rport rportd user change -u <USERNAME> -p -c /etc/rport/rportd.conf
@@ -235,7 +255,11 @@ sudo -u rport rportd user change -u <USERNAME> -p -c /etc/rport/rportd.conf
 
 ## Autenticación de dos factores {#two-factor-auth}
 
-El inicio de sesión de dos factores confirma cada inicio de sesión con un código, que se **envía** al usuario (correo, Pushover, tu propio script o URL) o que genera una **aplicación de autenticación** (TOTP). Usa uno u otro, no ambos. El inicio de sesión de dos factores necesita un archivo de usuarios o una base de datos (no un único usuario en `rportd.conf`). Una vez activado, la autenticación básica con contraseña deja de funcionar en todos los endpoints salvo `/login`; los scripts usan [tokens de API](/docs/api-and-cli/api-authentication/).
+El inicio de sesión de dos factores confirma cada inicio de sesión con un código, que se **envía** al usuario (correo,
+Pushover, tu propio script o URL) o que genera una **aplicación de autenticación** (TOTP). Usa uno u otro, no ambos. El
+inicio de sesión de dos factores necesita un archivo de usuarios o una base de datos (no un único usuario en
+`rportd.conf`). Una vez activado, la autenticación básica con contraseña deja de funcionar en todos los endpoints salvo
+`/login`; los scripts usan [tokens de API](/docs/api-and-cli/api-authentication/).
 
 ### Códigos enviados al usuario {#codes-sent-to-the-user}
 
@@ -247,8 +271,12 @@ El inicio de sesión de dos factores confirma cada inicio de sesión con un cód
      two_fa_token_ttl_seconds = 600
    ```
 
-2. Configura el envío: [SMTP](/docs/self-hosting/2fa-messaging/#smtp), [Pushover](/docs/self-hosting/2fa-messaging/#pushover), o un script o una URL como se describe en [mensajes de 2FA](/docs/self-hosting/2fa-messaging/).
-3. Da a cada usuario un `two_fa_send_to` (una dirección de correo o una clave de usuario de Pushover). Con un script o una URL, `two_fa_send_to_type` define cómo se comprueban sus cambios: `'email'`, o `'regex'` con `two_fa_send_to_regex`.
+2. Configura el envío: [SMTP](/docs/self-hosting/2fa-messaging/#smtp),
+   [Pushover](/docs/self-hosting/2fa-messaging/#pushover), o un script o una URL como se describe en [mensajes de
+   2FA](/docs/self-hosting/2fa-messaging/).
+3. Da a cada usuario un `two_fa_send_to` (una dirección de correo o una clave de usuario de Pushover). Con un script o
+   una URL, `two_fa_send_to_type` define cómo se comprueban sus cambios: `'email'`, o `'regex'` con
+   `two_fa_send_to_regex`.
 4. Reinicia `rportd`.
 
 A partir de ahí, iniciar sesión requiere dos pasos. `/login` envía el código y devuelve un token de inicio de sesión que solo sirve para `/verify-2fa`:
@@ -279,16 +307,21 @@ Un código funciona una sola vez, y solo con el token de inicio de sesión para 
 
 ### Aplicación de autenticación (TOTP) {#authenticator-app-totp}
 
-1. Define `totp_enabled = true` en `[api]` (y deja `two_fa_token_delivery` sin definir). Los usuarios necesitan un campo `totp_secret` en el archivo de usuarios o la base de datos.
+1. Define `totp_enabled = true` en `[api]` (y deja `two_fa_token_delivery` sin definir). Los usuarios necesitan un campo
+   `totp_secret` en el archivo de usuarios o la base de datos.
 2. Reinicia `rportd`.
 
-En el primer inicio de sesión, `/login` responde con `"delivery_method": "totp_authenticator_app"` y `"totp_key_status": "pending"`. En la interfaz web, los usuarios configuran la aplicación en **Ajustes → Perfil**, que muestra un código QR para escanear. A través de la API, crea el secreto con el token de inicio de sesión:
+En el primer inicio de sesión, `/login` responde con `"delivery_method": "totp_authenticator_app"` y
+`"totp_key_status": "pending"`. En la interfaz web, los usuarios configuran la aplicación en **Ajustes → Perfil**, que
+muestra un código QR para escanear. A través de la API, crea el secreto con el token de inicio de sesión:
 
 ```shell
 curl -s -X POST -H "Authorization: Bearer $LOGIN_TOKEN" https://procy.example.com/api/v1/me/totp-secret
 ```
 
-La respuesta contiene el `secret` y un código `qr` (un PNG en base64). Añádelo a la aplicación de autenticación y después envía el código actual de la aplicación a `/verify-2fa` como se ha descrito. Un secreto solo se puede crear una vez; guárdalo en un lugar seguro.
+La respuesta contiene el `secret` y un código `qr` (un PNG en base64). Añádelo a la aplicación de autenticación y
+después envía el código actual de la aplicación a `/verify-2fa` como se ha descrito. Un secreto solo se puede crear una
+vez; guárdalo en un lugar seguro.
 
 Ajustes en `[api]`:
 
@@ -305,7 +338,12 @@ El usuario crea entonces un secreto nuevo en el siguiente inicio de sesión.
 
 ## Autenticación delegada {#delegated-authentication}
 
-Puedes dejar que un proxy inverso autentique a los usuarios, por ejemplo con Keycloak, un módulo de autenticación de Apache o un portal de autenticación de Caddy. Si el proxy envía una cabecera configurada, `rportd` trata la solicitud como autenticada y toma el nombre de usuario de una cabecera. Solo acepta estas cabeceras de los proxies indicados en `trusted_proxies`, y se niega a arrancar con `auth_header` pero sin `trusted_proxies`; si no, cualquiera que pudiera llegar directamente a `rportd` podría iniciar sesión como cualquier otra persona. La autenticación delegada no es compatible con Postgres; usa allí [OIDC](/docs/self-hosting/oidc/).
+Puedes dejar que un proxy inverso autentique a los usuarios, por ejemplo con Keycloak, un módulo de autenticación de
+Apache o un portal de autenticación de Caddy. Si el proxy envía una cabecera configurada, `rportd` trata la solicitud
+como autenticada y toma el nombre de usuario de una cabecera. Solo acepta estas cabeceras de los proxies indicados en
+`trusted_proxies`, y se niega a arrancar con `auth_header` pero sin `trusted_proxies`; si no, cualquiera que pudiera
+llegar directamente a `rportd` podría iniciar sesión como cualquier otra persona. La autenticación delegada no es
+compatible con Postgres; usa allí [OIDC](/docs/self-hosting/oidc/).
 
 ```toml
 [api]
@@ -320,9 +358,12 @@ Puedes dejar que un proxy inverso autentique a los usuarios, por ejemplo con Key
   default_user_group = "Users"
 ```
 
-Los clientes siguen llamando a `/api/v1/login` para obtener un token de sesión y lo envían con cada solicitud. Para iniciar sesión en la interfaz web directamente, envía a los usuarios a `https://<SERVER>/auth/?auto-login=1&remember-me=24h`.
+Los clientes siguen llamando a `/api/v1/login` para obtener un token de sesión y lo envían con cada solicitud. Para
+iniciar sesión en la interfaz web directamente, envía a los usuarios a
+`https://<SERVER>/auth/?auto-login=1&remember-me=24h`.
 
-El proxy debe exigir su propia autenticación solo en `/api/v1/login`. Si exige autenticación básica en todas las rutas, la interfaz web deja de funcionar, porque sus solicitudes en segundo plano llevan en su lugar un token bearer.
+El proxy debe exigir su propia autenticación solo en `/api/v1/login`. Si exige autenticación básica en todas las rutas,
+la interfaz web deja de funcionar, porque sus solicitudes en segundo plano llevan en su lugar un token bearer.
 
 Ejemplo con Caddy, que comprueba una contraseña en `/api/v1/login` y pasa un nombre de usuario fijo:
 
@@ -338,4 +379,5 @@ https://procy.example.com {
 }
 ```
 
-Aquí inicias sesión como `jomama` con la contraseña del proxy, y Procy te trata como `jopapa`. En la práctica, el proxy establecería el usuario a partir de la sesión de tu proveedor de identidad.
+Aquí inicias sesión como `jomama` con la contraseña del proxy, y Procy te trata como `jopapa`. En la práctica, el proxy
+establecería el usuario a partir de la sesión de tu proveedor de identidad.

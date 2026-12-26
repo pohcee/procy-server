@@ -2,7 +2,7 @@
 title: "Postgres y clústeres (versión preliminar)"
 weight: 60
 slug: postgres
-source_hash: 3117cce7f451896db9f453172b66e635da149afcbe5bd88cbbf4ca6ddc277103
+source_hash: 5bec4ac40cf6734221907ca437cbdc926e5a5904fc3648217a49952139dd37aa
 ---
 {{< toc >}}
 
@@ -20,7 +20,8 @@ El almacenamiento en Postgres y los clústeres son nuevos. Prueba antes las actu
 ## Qué cambia {#what-changes}
 
 Con `[storage] backend = "postgres"`, todos los datos están en Postgres: usuarios, tokens de API, sesiones, credenciales de cliente,
-clientes, trabajos, programaciones, la biblioteca, el almacén seguro, el registro de auditoría, los datos de monitorización y las notificaciones. El directorio de datos
+clientes, trabajos, programaciones, la biblioteca, el almacén seguro, el registro de auditoría, los datos de
+monitorización y las notificaciones. El directorio de datos
 sigue conteniendo archivos de ejecución, como las subidas (y, en un proceso de dispositivos, su outbox).
 
 * **Inquilinos.** Cada fila pertenece a un inquilino (una organización). Un servidor para una sola organización lo guarda todo en el
@@ -64,8 +65,8 @@ Después configura el servidor:
   dsn = "postgres://rport_app:…@db.example.com:5432/rport?sslmode=require"
   ## "all" (predeterminado): API y escucha de clientes; "api": solo API; "device": solo escucha de clientes.
   role = "all"
-  ## Conexiones que abre como máximo este proceso (por defecto 20). La suma de todos los procesos debe quedar por debajo del
-  ## max_connections de la base de datos, con algunas de margen para las migraciones.
+  ## Conexiones que abre como máximo este proceso (por defecto 20). La suma de todos los procesos debe
+  ## quedar por debajo del max_connections de la base de datos, con algunas de margen para las migraciones.
   max_open_conns = 20
 
 [server]
@@ -128,6 +129,31 @@ Las [solicitudes de acceso](/docs/remote-access/access-requests/) necesitan todo
 a través de ellas, los procesos de dispositivos leen qué dispositivos necesitan aprobación, para negarles los puertos públicos, y registran con qué
 grupos de clientes que requieren aprobación coincide cada dispositivo al conectarse. Hasta entonces, el servidor se niega a activar las solicitudes
 de acceso.
+
+### Actualizar a la 0.45 {#upgrading-to-045}
+
+La 0.45 añade el [almacenamiento compartido](/docs/remote-access/shared-storage/), el [almacenamiento de
+Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage) y las [funciones que activan los
+operadores](/docs/self-hosting/multi-tenancy/#operator-enabled-features). `rportd migrate` añade sus tablas
+(`organization_features`, `feature_requests`, `shared_storage`, `shared_storage_rules`, `shared_storage_sessions`,
+`procy_storage_orgs`, `procy_storage_logs`) y la función `rport_operator_feature_requests(text)` para la consola de
+operadores, que concede a los roles que ya ejecutan las lecturas de los operadores. Nada nuevo para el rol de los
+dispositivos: solo los procesos de la API usan estas tablas.
+
+La misma migración activa las grabaciones de escritorio para todas las organizaciones que graban escritorios remotos
+ahora, para que sigan como antes; las demás organizaciones necesitan que un operador las active.
+
+Los nodos de la 0.44 junto a los de la 0.45 no leen ninguna de las tablas nuevas: no sirven el almacenamiento
+compartido, y permiten a los administradores activar la grabación de escritorios sin los operadores. Actualiza todos los
+nodos antes de ofrecer el almacenamiento compartido.
+
+### Volver de la 0.45 a la 0.44 {#going-back-from-045-to-044}
+
+La 0.44 arranca sobre la base de datos de la 0.45 sin SQL: pon la versión antigua en un nodo tras otro. El
+almacenamiento compartido se detiene: las unidades de las personas no reciben más acceso, y las copias y unidades en la
+nube hacia él se detienen. Si hay dispositivos que copiaron al almacenamiento compartido, la 0.44 muestra una ubicación
+de almacenamiento **Shared storage** (id `shared`) sin bucket: déjala como está. No se elimina nada, tampoco en el
+almacenamiento de Procy, cuyas eliminaciones esperan a la 0.45. Las tablas se quedan para cuando vuelvas a la 0.45.
 
 ### Actualizar a la 0.44 {#upgrading-to-044}
 
@@ -213,7 +239,8 @@ respondido por un nodo de la 0.39 se pierde.
 
 ### Volver de la 0.38 a la 0.37 {#going-back-from-038-to-037}
 
-1. Antes de que el primer nodo vuelva atrás, pon la grabación de escritorios en **Desactivado** en todas las organizaciones que la tengan activada, o avisa a sus
+1. Antes de que el primer nodo vuelva atrás, pon la grabación de escritorios en **Desactivado** en todas las
+   organizaciones que la tengan activada, o avisa a sus
    administradores: la 0.37 no graba escritorios y los abre sin grabar diga lo que diga el ajuste.
 2. Detén todos los nodos de la 0.38 y después ejecuta esto como propietario del esquema (el rol que ejecuta `rportd migrate`), para todas las
    organizaciones a la vez, antes de que arranque ningún nodo de la 0.37. Con los nodos detenidos, nadie pide ni aprueba nada
@@ -437,7 +464,8 @@ la actualización.
 
 Cada inquilino recibe su propia clave aleatoria del almacén seguro, guardada en Postgres y envuelta por una clave de 32 bytes de un archivo local
 (`local`: hexadecimal o base64; crea una con `openssl rand -hex 32`) o por una clave de Google Cloud KMS (`kms`, con las
-credenciales predeterminadas de aplicación de Google, que necesitan derechos de cifrado y descifrado sobre la clave). El almacén seguro no necesita frase de contraseña y
+credenciales predeterminadas de aplicación de Google, que necesitan derechos de cifrado y descifrado sobre la clave). El
+almacén seguro no necesita frase de contraseña y
 no se puede bloquear.
 
 {{< hint type=important >}}
@@ -468,7 +496,8 @@ rportd import -c /etc/rport/rportd.conf \
   `RPORT_VAULT_PASSPHRASE`, o con `--vault-passphrase-stdin` en la primera línea de stdin.
 
 La importación se ejecuta en una sola transacción y muestra, para cada tipo de dato, cuántas filas leyó, añadió, encontró ya presentes y
-omitió, con los motivos. Ejecutarla de nuevo no añade nada nuevo. Se conservan los IDs de cliente, las credenciales, las contraseñas, los tokens de API y los IDs de trabajo,
+omitió, con los motivos. Ejecutarla de nuevo no añade nada nuevo. Se conservan los IDs de cliente, las credenciales, las
+contraseñas, los tokens de API y los IDs de trabajo,
 así que los clientes y los usuarios siguen sin cambios. Los usuarios también conservan sus propias claves SSH, salvo que el inquilino ya tenga
 otro usuario con ese nombre.
 
@@ -507,7 +536,8 @@ Da a todos los nodos:
 | `api` | la API y la interfaz; sin escucha de clientes | el rol de aplicación |
 | `device` | solo la escucha de clientes (`[api] address` debe estar vacío) | el rol de dispositivos |
 
-Un **proceso de dispositivos** se conecta con el rol de dispositivos, más restringido: solo puede llamar a las funciones que necesitan los dispositivos (comprobación de
+Un **proceso de dispositivos** se conecta con el rol de dispositivos, más restringido: solo puede llamar a las funciones
+que necesitan los dispositivos (comprobación de
 credenciales, registros de clientes, reglas de túneles, las funciones de ingesta), y nunca leer usuarios, tokens, sesiones ni el almacén seguro. Lo que
 informan los dispositivos va a un outbox local (`outbox.db` en su directorio de datos) y se envía a la base de datos por lotes,
 de modo que no se pierde nada mientras la base de datos está brevemente inaccesible. Un proceso de dispositivos no necesita `jwt_secret` ni `[vault]`.
@@ -541,7 +571,8 @@ subidas, túneles, comprobaciones de puertos, estado de actualizaciones, etiquet
   key_file = "/etc/rport/peer/node.key"
 ```
 
-Las llamadas entre nodos están activadas cuando se definen los archivos de certificado. Todos los certificados proceden de una misma CA y llevan el node id y los
+Las llamadas entre nodos están activadas cuando se definen los archivos de certificado. Todos los certificados proceden
+de una misma CA y llevan el node id y los
 roles del proceso como URI `spiffe://<trust_domain>/role/<role>/node/<node_id>`: el rol `api` para un proceso que hace
 llamadas, `device` para uno que las responde, y ambos para un proceso `all`. Un proceso solo responde a quien llama con el rol `api`,
 de modo que un proceso de dispositivos no puede hacer que otros nodos ejecuten comandos, y quien llama comprueba que el certificado que responde es
@@ -649,7 +680,8 @@ enviar las peticiones de un usuario siempre al mismo (afinidad de sesión) para:
   a través de un canal de cambios en la base de datos (`NOTIFY` más sondeo). Una sesión revocada en un nodo (cierre de sesión, cambio de
   contraseña, usuario eliminado) la rechazan los demás. Un nodo que no puede leer un cliente o una programación modificados lo reintenta cada
   pocos segundos hasta que lo consigue.
-* **Trabajo en segundo plano.** Las limpiezas, la depuración de la biblioteca, los resúmenes de medición y los trabajos de facturación se ejecutan en un nodo cada vez: un nodo
+* **Trabajo en segundo plano.** Las limpiezas, la depuración de la biblioteca, los resúmenes de medición y los trabajos
+  de facturación se ejecutan en un nodo cada vez: un nodo
   toma una concesión en la base de datos y la renueva; cuando se detiene, otro toma el relevo en aproximadamente uno y medio
   intervalos.
 * **Programaciones.** Todos los nodos conocen todas las programaciones. Cada ejecución se registra en la base de datos antes de empezar, así que empieza

@@ -2,7 +2,7 @@
 title: "Fatturazione, piani e utilizzo"
 weight: 50
 slug: billing-and-usage
-source_hash: da2a3d5be5827a0500919c55fc12fdfa728985f62e1d56b8093d5e9b306dc6a1
+source_hash: d2b9c4523b1b5f0531b8c1989a3bd60992d1235bb60e3de405ca3f583fd88c36
 ---
 {{< toc >}}
 
@@ -43,6 +43,14 @@ Comandi, script, pianificazioni, monitoraggio e l’interfaccia web stessa non v
 Non viene conteggiata nemmeno l’[archiviazione cloud](/docs/remote-access/cloud-storage/), che in Procy non costa nulla: i
 suoi file passano direttamente tra i tuoi dispositivi e il tuo bucket Google Cloud Storage, mai attraverso Procy. Google
 ti fattura il bucket, le sue richieste e il suo traffico in uscita.
+
+### Spazio Procy {#procy-storage}
+
+L’[archiviazione condivisa](/docs/remote-access/shared-storage/) nello **spazio Procy** è conservata in un bucket gestito
+da Procy, perciò viene misurata per organizzazione: il massimo archiviato in ogni giorno, i byte scaricati e le richieste.
+Queste cifre verranno fatturate; come e a che prezzo non è ancora deciso, e per ora non vengono addebitate.
+L’archiviazione condivisa nel tuo bucket non viene misurata: te la fattura Google. Nessuna delle due conta nel
+trasferimento.
 
 ## La prova gratuita {#the-free-trial}
 
@@ -119,5 +127,7 @@ pagina viene aggiornata ogni pochi minuti.
   ha consumato la quota.
 - **Altre misurazioni**: giorni-dispositivo, ore di connessione dei dispositivi e misurazioni del monitoraggio. Queste
   non vengono fatturate.
+- **Spazio Procy**, se la tua organizzazione lo usa: **Spazio Procy, massimo archiviato**, **Spazio Procy, scaricato** e
+  **Spazio Procy, richieste**. I tuoi bucket non vengono contati qui.
 
 Il trasferimento si conta in byte di dati utili. Il sovraccarico di cifratura e protocolli non viene conteggiato.

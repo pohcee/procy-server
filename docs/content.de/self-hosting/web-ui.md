@@ -2,7 +2,7 @@
 title: "Weboberfläche installieren"
 weight: 20
 slug: web-ui
-source_hash: 5b9a233bfac652985d3e87b19022052a8a7a326b9bedf7e2ed936475da7838be
+source_hash: 8f5d0504f0acbb5357c22700ef98deac7c7d121f53070c34de411f70c0c47650
 ---
 {{< toc >}}
 

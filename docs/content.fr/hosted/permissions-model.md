@@ -2,7 +2,7 @@
 title: "Modèle d’autorisations : rôles et accès aux appareils"
 weight: 40
 slug: "permissions-model"
-source_hash: eb8193f340abfff7a1d283cab224d0589a868d9b3541735c0813a553ce3b097c
+source_hash: ef7a061fdf56a47dbc89ed0b00883ad32c2b8d7ad7ab22a83299fdff8422b575
 ---
 {{< toc >}}
 
@@ -11,7 +11,9 @@ choses pour travailler sur un appareil : une **autorisation** pour la fonction 
 l’**accès à l’appareil**, donné par appareil ou via un groupe d’appareils. Les administrateurs n’ont besoin ni de l’un ni de l’autre. Voir
 [Qui peut accéder à un appareil](/docs/devices/who-can-reach-a-device/) pour une vue d’ensemble.
 
-![Le modèle d’autorisations : les administrateurs peuvent tout faire ; les autres utilisateurs ont besoin d’une autorisation de fonction accordée par l’un de leurs groupes d’utilisateurs et de l’accès au client, par client ou par groupe d’appareils](/docs/images/procy-permissions.svg)
+![Le modèle d’autorisations : les administrateurs peuvent tout faire ; les autres utilisateurs ont besoin d’une
+autorisation de fonction accordée par l’un de leurs groupes d’utilisateurs et de l’accès au client, par client ou par
+groupe d’appareils](/docs/images/procy-permissions.svg)
 
 ## Administrateurs {#administrators}
 
@@ -20,7 +22,8 @@ les groupes d’utilisateurs, les identifiants d’appareil, les groupes d’app
 
 ## Autorisations de fonction {#function-permissions}
 
-Un utilisateur qui n’est pas administrateur ne peut rien faire tant que l’un de ses groupes d’utilisateurs ne lui accorde pas d’autorisations. Vous les définissez dans
+Un utilisateur qui n’est pas administrateur ne peut rien faire tant que l’un de ses groupes d’utilisateurs ne lui
+accorde pas d’autorisations. Vous les définissez dans
 **Paramètres → Groupes d’utilisateurs**, ou avec l’API `/user-groups` (voir [Utilisateurs et groupes d’utilisateurs](/docs/hosted/users/)).
 
 | Autorisation | Permet à l’utilisateur de |
@@ -37,21 +40,34 @@ Un utilisateur qui n’est pas administrateur ne peut rien faire tant que l’un
 [Vos propres clés SSH](/docs/remote-access/terminal/#your-own-ssh-keys) ne nécessitent aucune autorisation, et aucune autorisation ne donne accès
 à celles de quelqu’un d’autre, pas même aux administrateurs.
 
-Un utilisateur obtient toutes les autorisations de tous les groupes dont il fait partie. Les autorisations ne font que s’additionner : un second groupe ne peut pas retirer
+Un utilisateur obtient toutes les autorisations de tous les groupes dont il fait partie. Les autorisations ne font que
+s’additionner : un second groupe ne peut pas retirer
 ce qu’un premier accorde.
 
 ## Stockage cloud {#cloud-storage}
 
-Le [stockage cloud](/docs/remote-access/cloud-storage/) n’a pas d’autorisation propre :
+Le [stockage cloud](/docs/remote-access/cloud-storage/) n’a pas d’autorisation propre :
 
 | Quoi | Qui |
 | --- | --- |
 | Voir les copies et lecteurs cloud d’un appareil, et leur état | tous ceux qui peuvent accéder à l’appareil |
 | Ajouter, modifier, exécuter, suspendre, poursuivre et supprimer des copies et des lecteurs cloud | les administrateurs |
 | Voir les emplacements de stockage | les administrateurs |
-| Ajouter, modifier, vérifier et supprimer des emplacements de stockage | les administrateurs ayant l’autorisation `vault`, car la clé est conservée dans le coffre-fort |
+| Ajouter, modifier, vérifier et supprimer des emplacements de stockage | les administrateurs ayant l’autorisation `vault` (la clé est dans le coffre-fort) |
 
 Chaque modification figure dans le journal d’audit.
+
+### Stockage partagé {#shared-storage}
+
+Le [stockage partagé](/docs/remote-access/shared-storage/) utilise aussi les groupes d’utilisateurs, avec ses propres règles par dossier :
+
+| Quoi | Qui |
+| --- | --- |
+| Voir son nom et votre propre accès ; voir vos propres lecteurs ouverts | tout le monde |
+| L’ouvrir comme lecteur (`procy mount shared`) | les administrateurs (lecture et écriture sur tout), et les membres d’un groupe qu’une règle autorise |
+| L’activer ou non, choisir son lieu, changer ses règles, restaurer des fichiers, voir et déconnecter les lecteurs ouverts de tous | les administrateurs |
+| Demander le stockage Procy aux opérateurs de Procy | les administrateurs |
+| Copies et lecteurs cloud des appareils vers celui-ci | les administrateurs, comme pour tout emplacement de stockage |
 
 ## Accès aux appareils {#device-access}
 

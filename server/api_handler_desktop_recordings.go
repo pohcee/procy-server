@@ -75,6 +75,9 @@ func (al *APIListener) desktopUnavailable(ctx context.Context) (string, string) 
 	case al.desktopStore == nil:
 		return desktopNoStore, "The server has no place to keep desktop recordings ([recordings] desktop_store)."
 	}
+	if code, why := al.desktopFeatureOff(ctx); code != "" {
+		return code, why
+	}
 	problem, checked := al.desktopStore.Problem()
 	switch {
 	case !checked:

@@ -38,6 +38,8 @@ const (
 	ActionResume   = "resume"
 	ActionContinue = "continue"
 	ActionCheck    = "check"
+	// ActionDisconnect: an administrator ended someone else's session (shared storage)
+	ActionDisconnect = "disconnect"
 )
 
 const (
@@ -66,6 +68,13 @@ const (
 	ApplicationClientStorageCopy  = "client.storage.copy"
 	ApplicationClientStorageDrive = "client.storage.drive"
 	ApplicationStorageLocation    = "storage.location"
+	// ApplicationSharedStorage, ApplicationSharedStorageRules, ApplicationSharedStorageSession and
+	// ApplicationSharedStorageFile: an organization's shared storage (server/sharedstorage), its rules, a person's
+	// drive of it, a deleted file of it brought back
+	ApplicationSharedStorage        = "storage.shared"
+	ApplicationSharedStorageRules   = "storage.shared.rules"
+	ApplicationSharedStorageSession = "storage.shared.session"
+	ApplicationSharedStorageFile    = "storage.shared.file"
 	// ApplicationClientDrive: a folder of a client, opened as a drive on the computer of a user
 	ApplicationClientDrive = "client.drive"
 	// ApplicationClientFile: a file or folder of a client, in the files panel of a browser terminal

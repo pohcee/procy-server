@@ -2,7 +2,7 @@
 title: "Ajuste fino do servidor"
 weight: 110
 slug: fine-tuning-the-server
-source_hash: 9c14fe4e22cbae28589b2f72307e26695906fec2ec8d592c36d9dce66ced7571
+source_hash: 6578c474019fc6762a6e5437df81cc960c3ab01f6377c8cb172471d3e010bbd0
 ---
 {{< toc >}}
 
@@ -139,8 +139,10 @@ As outras configurações, com os padrões:
   recomeçam quando ele é ativado de novo.
 * **Acesso de saída.** Para locais de armazenamento com uma chave de conta de serviço, o servidor entra em
   `oauth2.googleapis.com` e limita cada token em `sts.googleapis.com`. **Verificar acesso** também acessa
-  `storage.googleapis.com`. Tudo em TCP 443; o servidor usa a variável de ambiente `HTTPS_PROXY` se ela estiver
-  definida. Locais com o acesso do próprio dispositivo não precisam de nada disso.
+  `storage.googleapis.com`. Para os tokens das pessoas no [armazenamento
+  compartilhado](/docs/remote-access/shared-storage/), ele também acessa `iamcredentials.googleapis.com`. Tudo em TCP
+  443; o servidor usa a variável de ambiente `HTTPS_PROXY` se ela estiver definida. Locais com o acesso do próprio
+  dispositivo não precisam de nada disso.
 * **O cofre.** As chaves ficam no [cofre](/docs/automation/vault/) da organização. Ele precisa estar desbloqueado para
   adicionar ou substituir uma chave, e para criar tokens.
 * **Postgres.** `rportd migrate` adiciona as tabelas do armazenamento em nuvem (migração 2600) e concede ao papel dos
@@ -154,3 +156,120 @@ As outras configurações, com os padrões:
 
 Os dispositivos precisam da versão 0.44.0 ou mais recente do cliente. Clientes mais antigos não recebem nada novo e não
 notam nenhuma diferença.
+
+### Armazenamento do Procy {#procy-storage}
+
+O [armazenamento compartilhado](/docs/remote-access/shared-storage/) fica no próprio bucket de uma organização, que não
+precisa de nada além disso, ou no **armazenamento do Procy**: um bucket que você, o operador do servidor, mantém para
+organizações sem conta própria do Google Cloud. Cada organização recebe uma pasta nele, com um limite de tamanho. Os
+arquivos vão diretamente entre os dispositivos ou os computadores das pessoas e o Google, com tokens de curta duração
+que o servidor limita à pasta da organização (e, para as pessoas, às pastas que as regras delas dão). Servidor 0.45.0 ou
+mais recente; sem `procy_bucket`, o armazenamento do Procy não é oferecido.
+
+```toml
+[cloud_storage]
+  ## O bucket do armazenamento do Procy. Padrão: '' (não oferecido)
+  #procy_bucket = 'example-procy-storage'
+  ## A pasta das pastas das organizações: cada uma recebe <procy_prefix><id da organização>/. Padrão: 'orgs/'
+  #procy_prefix = 'orgs/'
+  ## O limite de tamanho de uma organização, a menos que um operador defina outro (GB = 10^9 bytes, GiB = 2^30).
+  ## Padrão: '10GB'
+  #procy_default_limit = '10GB'
+  ## O bucket em que o Google grava os logs de uso do procy_bucket, para os downloads e requisições de cada organização.
+  ## Padrão: '' (só os bytes armazenados são contados)
+  #procy_usage_logs_bucket = 'example-procy-storage-logs'
+  ## Um arquivo de credenciais do Google de uma conta que pode gerenciar o procy_bucket. Padrão: '' (as credenciais
+  ## padrão de aplicativo: no Google Cloud, a conta de serviço da máquina)
+  #procy_credentials = ''
+  ## A conta de serviço a partir da qual os tokens das pessoas são criados, para que um token copiado de um computador
+  ## pare de funcionar depois de 15 minutos. Padrão: '' (os tokens das pessoas são criados a partir do próprio token
+  ## do servidor e funcionam até uma hora)
+  #procy_token_account = 'procy-storage-tokens@example-project.iam.gserviceaccount.com'
+```
+
+Configure os buckets uma vez, com o comando [`gcloud`](https://cloud.google.com/sdk/docs/install). Os exemplos usam o
+projeto `example-project` e os buckets acima:
+
+```shell
+# O bucket: privado, com arquivos excluídos e sobrescritos guardados por 7 dias (os administradores os restauram no site)
+gcloud storage buckets create gs://example-procy-storage --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
+
+# Os logs de uso: o Google os grava a cada hora; exclua-os após 30 dias (o servidor lembra o que leu por 40)
+gcloud storage buckets create gs://example-procy-storage-logs --project=example-project \
+  --location=us-central1 --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://example-procy-storage-logs --clear-soft-delete \
+  --lifecycle-file=logs-lifecycle.json   # {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=group:cloud-storage-analytics@google.com --role=roles/storage.objectCreator
+gcloud storage buckets update gs://example-procy-storage \
+  --log-bucket=gs://example-procy-storage-logs --log-object-prefix=example-procy-storage
+
+# A conta do servidor (aqui a conta de serviço dos nós) gerencia os arquivos e lê os logs
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage-logs \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com --role=roles/storage.objectViewer
+```
+
+Desative o controle de versões de objetos: a exclusão reversível já guarda o que foi sobrescrito. Não adicione nenhuma
+regra de ciclo de vida que exclua arquivos no bucket: o próprio servidor exclui a pasta de uma organização quando chega
+a hora. Uma regra que cancela envios em várias partes incompletos depois de alguns dias não tem problema.
+
+Os tokens das pessoas são criados a partir de um token de 15 minutos da `procy_token_account` e depois limitados às
+pastas delas. Assim, um token copiado de um computador para de funcionar depois de 15 minutos. A conta precisa de
+`roles/storage.objectAdmin` no bucket, e a conta do servidor (a de `procy_credentials`) precisa do papel Criador de
+token de conta de serviço nela. Pode ser a própria conta do servidor; então ela precisa do papel nela mesma. A API IAM
+Service Account Credentials precisa estar ativada no projeto da conta:
+
+```shell
+# A conta a partir da qual os tokens das pessoas são criados (procy_token_account)
+gcloud iam service-accounts create procy-storage-tokens --project=example-project
+gcloud storage buckets add-iam-policy-binding gs://example-procy-storage \
+  --member=serviceAccount:procy-storage-tokens@example-project.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud iam service-accounts add-iam-policy-binding procy-storage-tokens@example-project.iam.gserviceaccount.com \
+  --project=example-project --role=roles/iam.serviceAccountTokenCreator \
+  --member=serviceAccount:procy-node@example-project.iam.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+Sem `procy_token_account`, os tokens das pessoas são criados a partir do próprio token do servidor, e funcionam até uma
+hora depois de criados; o servidor avisa isso ao iniciar. Se o servidor não puder criar tokens da conta, as pessoas não
+conseguem abrir o armazenamento compartilhado no armazenamento do Procy, e o servidor registra o motivo.
+
+As organizações nunca veem a sua conta nem a mensagem do Google. Uma falha do armazenamento do Procy (criar tokens,
+listar ou restaurar arquivos excluídos) responde a elas 503 `shared_storage_unavailable` em termos gerais, e um
+problema de um dispositivo com ele também é informado em termos gerais; a causa fica só no log do servidor.
+
+* **Quem o recebe.** Em um servidor com [operadores da plataforma](/docs/self-hosting/multi-tenancy/#operator-enabled-features),
+  um operador ativa o armazenamento do Procy para cada organização e pode definir o limite dela; as organizações podem
+  solicitá-lo. Em um servidor sem operadores, todas as organizações podem escolhê-lo.
+* **O limite é flexível.** O servidor conta a pasta de cada organização a cada hora. Nesse meio-tempo, o que o
+  `procy` e as cópias e unidades na nuvem dos dispositivos informam ter gravado conta para o limite na hora, então ele
+  para de fornecer acesso de gravação em minutos depois que uma organização passa do limite, e com certeza em até uma
+  hora. Onde os dispositivos se conectam a um [processo de dispositivos](/docs/self-hosting/postgres/#node-roles)
+  separado, o que eles enviam só conta na contagem horária. Os administradores recebem um e-mail em 80% e em 100%. Só
+  os arquivos ativos contam: os arquivos em exclusão reversível são cobrados de você pelo Google, mas não contam para o
+  limite.
+* **Uso.** A contagem horária, e os downloads e requisições lidos dos logs de uso, são as métricas
+  `shared_storage_bytes`, `shared_storage_download_bytes` e `shared_storage_requests` da [medição de
+  uso](/docs/self-hosting/payment-provider/), nas páginas de uso e nas estimativas de custo. Sem
+  `procy_usage_logs_bucket`, só os bytes armazenados são contados.
+* **Exclusão.** A pasta de uma organização é excluída 30 dias depois que a organização é excluída, desativa o
+  armazenamento do Procy, move o armazenamento compartilhado para fora dele, ou um operador desativa o armazenamento do
+  Procy para ela; escolhê-lo de novo antes disso cancela a exclusão. Uma pasta vazia também é programada, já que
+  tokens entregues antes ainda podem gravar nela. Uma pasta nunca é excluída enquanto a organização usa o
+  armazenamento do Procy: a sua chave está ativada para ela, e o armazenamento compartilhado dela está ativado no
+  armazenamento do Procy. A tarefa horária segue isso: programa a exclusão de uma pasta que tem arquivos e que ninguém
+  usa, e cancela a de uma pasta em uso. Assim, uma alteração de uma organização que sai do armazenamento do Procy dá
+  certo mesmo quando a exclusão não pode ser programada naquele momento; a tarefa horária compensa depois. Cada passo
+  fica no log de auditoria.
+* **Tarefas.** A contagem, a leitura dos logs e a exclusão rodam em um nó do cluster de cada vez.
+* **Acesso de saída.** O servidor cria tokens com `sts.googleapis.com` e `iamcredentials.googleapis.com`, entra em
+  `oauth2.googleapis.com` (ou no servidor de metadados no Google Cloud, onde a VM precisa do escopo de acesso
+  `cloud-platform`; o IAM ainda o limita) e lista, restaura e exclui em `storage.googleapis.com`, na porta TCP 443. Os
+  computadores das pessoas e os dispositivos acessam `storage.googleapis.com` por conta própria.
+* **Custos.** O Google cobra de você o que fica armazenado (também os arquivos em exclusão reversível, por 7 dias), as
+  requisições e os dados baixados para a internet. Veja os [preços do Google](https://cloud.google.com/storage/pricing).
+* **Privacidade.** Você pode ler os arquivos no armazenamento do Procy, e o Procy não os criptografa. Informe as suas
+  organizações, como o procy.sh faz na [política de privacidade](https://procy.sh/privacy) dele.

@@ -114,6 +114,15 @@ Turning desktop recording on needs a server that can record desktops: remote des
 on 0.38 or later sharing that store. Until then the setting says why it can't be turned on. Changing it is in the audit
 log, like the terminals' setting.
 
+**Turned on by Procy's operators.** Desktop recordings are kept in the operators' storage, so on procy.sh, and on other
+servers with [platform operators](/docs/self-hosting/multi-tenancy/#operator-enabled-features), the operators turn them on
+for each organization. Until they do, the desktops' setting stays **Off** and shows **Turned on by Procy's operators**
+with **Ask for it**: an administrator sends a request, with an optional message, and the administrators get the
+operators' answer by email. Organizations that recorded desktops before this came (server 0.45.0) keep them on.
+Terminal recordings don't need the operators. If the operators turn desktop recordings off, desktops that are recorded
+now stay recorded, but their recording can only be turned off, and recorded desktops can't be chosen for new
+[approvals](/docs/remote-access/access-requests/). A standalone server, or one without operators, has them on for every organization.
+
 ## Replaying
 
 **Recordings** in the menu lists them, newest first, with the device, who used it and as which account, when, how long

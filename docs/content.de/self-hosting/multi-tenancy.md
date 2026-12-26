@@ -2,7 +2,7 @@
 title: "Organisationen"
 weight: 70
 slug: multi-tenancy
-source_hash: b72a231259036eff44476e58058405279a18f6292b6d9bd58f8934441cf55cb9
+source_hash: a5f01724b742ef5b0c2d30f4a8e1b40f1fdc2dc3107d78a8b78196f37833ef7c
 ---
 {{< toc >}}
 
@@ -341,6 +341,59 @@ ist das, womit eine von `rportd org add`, der Registrierung oder der Konsole ang
 Sie es nicht ändern). Ein Upgrade ändert nichts: Bereits bestehende Organisationen behalten Für alle offen. Ein gesenktes
 `max` schließt beim nächsten Start die Tunnel, die es nicht mehr erlaubt. Siehe
 [öffentliche Ports](/docs/self-hosting/fine-tuning-the-server/#public-ports).
+
+### Funktionen, die Betreiber einschalten {#operator-enabled-features}
+
+Manche Funktionen kosten Sie als Betreiber pro Organisation: Sie speichern deren Daten in Ihrem eigenen Bucket. Deshalb
+schalten Sie sie für jede Organisation ein, und Organisationen können sie anfragen. Ab Server 0.45.0. Es gibt zwei:
+
+| Funktion | Was sie ist | In der API und bei `procy operator` |
+| --- | --- | --- |
+| **Procy-Speicher** | [gemeinsamer Speicher](/docs/remote-access/shared-storage/) in Ihrem [Bucket für Procy-Speicher](/docs/self-hosting/fine-tuning-the-server/#procy-storage), mit einer Größenbegrenzung pro Organisation | `procy_storage`, `procy-storage` |
+| **Desktop-Aufzeichnungen** | [Aufzeichnungen von Remotedesktops](/docs/remote-access/session-recording/#remote-desktops), aufbewahrt in Ihrem Speicher für Desktop-Aufzeichnungen | `desktop_recordings`, `desktop-recordings` |
+
+Nur ein Server mit Plattformbetreibern (ein Postgres-Server mit Administratoren in `_system`) arbeitet so. Ein
+Standalone-Server oder einer ohne Betreiber hat jede Funktion eingeschaltet und bietet nie an, eine anzufragen.
+Organisationen, die Remotedesktops aufzeichneten, als der Server auf 0.45 aktualisiert wurde, haben
+Desktop-Aufzeichnungen eingeschaltet; die anderen fragen sie an. Terminal-Aufzeichnungen und Funktionen, die Sie nicht
+pro Organisation kosten, brauchen keinen Betreiber.
+
+**Eine Funktion ein- oder ausschalten.** Öffnen Sie in der Betreiberkonsole den Tab **Settings** der Organisation:
+**Operator-enabled features** hat für jede einen Schalter und für den Procy-Speicher die **Size limit** mit **Save limit**
+(leer: `procy_default_limit` des Servers) und die Nutzung dieses Monats. Oder mit
+[`procy operator`](/docs/api-and-cli/cli/#procy-operator):
+
+```shell
+procy operator org show example-org
+procy operator org set example-org procy-storage on --limit 50GB
+procy operator org set example-org desktop-recordings off
+```
+
+Die Administratoren der Organisation erhalten eine E-Mail, wenn Sie eine Funktion ein- oder ausschalten. Den
+**Procy-Speicher** auszuschalten beendet seinen Zugriff sofort, und sein Ordner wird nach 30 Tagen gelöscht. Ihn vorher
+wieder einzuschalten behält den Ordner, wenn der gemeinsame Speicher der Organisation noch im Procy-Speicher eingeschaltet
+ist; ein Ordner wird nie gelöscht, solange die Organisation ihn verwendet. Eine Änderung nur der Begrenzung wirkt
+ebenfalls sofort: Die Organisation gilt als voll oder nicht mehr voll, und ihre Geräte werden benachrichtigt. Eine
+Begrenzung ist mindestens 1 Byte; in der API (`limit_bytes`) wird weniger mit 400 `invalid` abgelehnt. Wird eine
+Änderung gespeichert, aber ihr Anwenden schlägt fehl (500 `not_applied` in der API), bleibt sie gespeichert, und die
+stündlichen Jobs des Procy-Speichers wenden sie an. **Desktop-Aufzeichnungen** auszuschalten beendet nicht die
+Aufzeichnung der Desktops, die jetzt aufgezeichnet werden. Die Administratoren der Organisation können diese Aufzeichnung ausschalten,
+aber nicht anders ändern.
+
+**Anfragen.** Wo eine Funktion ausgeschaltet ist, sehen die Administratoren der Organisation **Wird von den Betreibern
+von Procy eingeschaltet** und **Anfragen**, mit einer optionalen Nachricht. Jede Anfrage wird per E-Mail an die
+Betreiber gesendet, auf Englisch, und unter **Feature requests** in der Konsole und von `procy operator requests`
+aufgeführt. Eine Organisation hat höchstens eine offene Anfrage pro Funktion und kann sie zurückziehen. Die Funktion
+einzuschalten genehmigt sie; **Decline** nimmt eine Antwort, die die Administratoren per E-Mail erhalten:
+
+```shell
+procy operator requests
+procy operator requests --decline REQUEST-ID --answer "Please use your own bucket for now."
+```
+
+Jede Änderung und jede Anfrage steht im Audit-Protokoll der Organisation und in dem der Betreiber
+(`organization.feature` und `operator.organization.feature`). Die Nutzung wird weiter pro Funktion gemessen, ob Sie sie
+abrechnen oder nicht.
 
 ### Mitglieder mehrerer Organisationen {#members-of-several-organizations}
 

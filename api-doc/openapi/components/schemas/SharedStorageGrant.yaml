@@ -1,0 +1,9 @@
+type: object
+description: A folder a person may use, merged from the rules
+properties:
+  folder:
+    type: string
+    description: Relative to shared storage's root; `""` is everything
+    example: reports/
+  write:
+    type: boolean

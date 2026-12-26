@@ -63,6 +63,7 @@ func (al *APIListener) requestCapabilities(req *http.Request) capabilities.Capab
 	c.SSHKeySigning = c.SSHKeySigning && c.SSHKeys
 	c.SessionRecording = c.SessionRecording && !al.inSystemTenant(req.Context())
 	c.Operator = al.operatorAPI != nil && al.operatorAPI.IsOperator(req.Context())
+	c.Features = al.features != nil && (c.Operator || !al.inSystemTenant(req.Context()))
 	c.OperatorMembers = c.Operator
 	c.OperatorChangeEmails = c.Operator && al.operatorAccess != nil && al.operatorAccess.mailReady
 	return c
@@ -90,6 +91,7 @@ func (al *APIListener) statusCapabilities() capabilities.Capabilities {
 	c.SessionFiles = al.remoteSessions != nil
 	c.Drives = al.remoteSessions != nil && !al.config.Drives.Disabled
 	c.Storage = al.storage != nil
+	c.SharedStorage = al.shared != nil
 	// also where this server doesn't record, or can't: the settings say so (server_records, problem), an administrator
 	// can still change them, and recordings made before are replayed
 	c.SessionRecording = al.recordings != nil

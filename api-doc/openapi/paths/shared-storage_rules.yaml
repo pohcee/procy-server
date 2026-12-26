@@ -1,0 +1,97 @@
+get:
+  tags:
+    - Shared Storage
+  summary: List the rules of shared storage
+  description: Who may read or write which folder. Administrators only (they always read and write everything).
+  operationId: SharedStorageRulesGet
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/SharedStorageRule.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+put:
+  tags:
+    - Shared Storage
+  summary: Replace the rules of shared storage
+  description: |-
+    The whole list; answers it as stored. At most 200 rules, one per group and folder. A person's rules are merged:
+    each folder once with the widest access, folders inside one that gives the same or more dropped. Rules that would
+    give any user more than 10 folders are refused (a token carries at most 10). Administrators only. Written to
+    the audit log (`storage.shared.rules`, the old and new rules).
+  operationId: SharedStorageRulesPut
+  requestBody:
+    content:
+      application/json:
+        schema:
+          type: array
+          maxItems: 200
+          items:
+            $ref: ../components/schemas/SharedStorageRule.yaml
+    required: true
+  responses:
+    '200':
+      description: Successful Operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: ../components/schemas/SharedStorageRule.yaml
+    '400':
+      description: '`invalid_shared_storage`: more than 200 rules, a rule without a group, an invalid folder or access, or two rules for the same group and folder'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '401':
+      description: Not authenticated
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '403':
+      description: Not an administrator
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '404':
+      description: Cloud storage is turned off on this server
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/ErrorPayload.yaml
+    '422':
+      description: '`too_many_rules`: the rules give a user more than 10 folders (`user`, `count`)'
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/SharedStorageTooManyRules.yaml

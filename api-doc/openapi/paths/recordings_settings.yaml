@@ -55,7 +55,15 @@ put:
     '400':
       description: Invalid mode or retention
     '403':
-      description: Not an administrator
+      description: >-
+        Not an administrator; or `feature_off` (`meta.feature` `desktop_recordings`): `desktop_mode` other than `off`
+        or its current mode while the platform operators haven't turned desktop recordings on for the organization
+        (only on servers with platform operators). An administrator can ask for them
+        (`POST /features/desktop_recordings/requests`).
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/FeatureOff.yaml
     '409':
       description: >-
         `confirmation_required`: the change turns recording of terminals or desktops off, or shortens the retention;

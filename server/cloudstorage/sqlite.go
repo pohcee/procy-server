@@ -143,7 +143,7 @@ func (s *SQLiteStore) ListLocations(ctx context.Context) ([]Location, error) {
 		return nil, err
 	}
 	var out []Location
-	if err := s.db.SelectContext(ctx, &out, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? ORDER BY name, id", tid); err != nil {
+	if err := s.db.SelectContext(ctx, &out, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? AND id <> ? ORDER BY name, id", tid, SharedID); err != nil {
 		return nil, err
 	}
 	for i := range out {
@@ -159,6 +159,9 @@ func (s *SQLiteStore) GetLocation(ctx context.Context, id string) (*Location, er
 	tid, err := tenantOf(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if id == SharedID {
+		return nil, nil
 	}
 	var l Location
 	err = s.db.GetContext(ctx, &l, "SELECT tenant_id, "+LocationColumns+" FROM storage_locations WHERE tenant_id = ? AND id = ?", tid, id)
@@ -314,6 +317,11 @@ func (s *SQLiteStore) LocationUses(ctx context.Context, id string) ([]Use, error
 // checkRefs locks the location (lockLocation) and returns ErrNoDevice or ErrNoLocation when the tenant has no client
 // clientID or no location locationID; then a *PrefixOverlapError when p overlaps another item of the location.
 func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locationID string, p Placement) error {
+	if locationID == SharedID {
+		if err := ensureShared(ctx, tx, tid); err != nil {
+			return err
+		}
+	}
 	hasLocation, err := lockLocation(ctx, tx, tid, locationID)
 	if err != nil {
 		return err
@@ -329,6 +337,15 @@ func checkRefs(ctx context.Context, tx *sqlx.Tx, tid tenant.ID, clientID, locati
 		return ErrNoLocation
 	}
 	return checkPlacement(ctx, tx, tid, locationID, p)
+}
+
+// ensureShared makes the location row of SharedID of the tenant, if it has none.
+func ensureShared(ctx context.Context, tx *sqlx.Tx, tid tenant.ID) error {
+	now := time.Now().UTC()
+	_, err := tx.ExecContext(ctx, `INSERT INTO storage_locations (tenant_id, `+LocationColumns+`)
+		VALUES (?, ?, ?, ?, '', '', ?, '', '', ?, '', ?, '') ON CONFLICT (tenant_id, id) DO NOTHING`,
+		tid, SharedID, "Shared storage", KindGCS, storage.AccessKey, now, now)
+	return err
 }
 
 // ---- copies

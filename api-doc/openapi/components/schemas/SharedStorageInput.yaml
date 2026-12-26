@@ -1,0 +1,34 @@
+type: object
+description: Shared storage's settings, all of them
+properties:
+  enabled:
+    type: boolean
+  name:
+    type: string
+    maxLength: 100
+    description: At most 100 characters, no control characters; `""` is "Shared storage"
+    example: Team files
+  place:
+    type: string
+    enum:
+      - ''
+      - procy
+      - location
+    description: >-
+      Required to turn it on. `procy`: Procy storage (400 when the server doesn't offer it; 403 `feature_off` while
+      the platform operators haven't turned it on for the organization). `location`: `location_id`, a storage
+      location with `access` `key` (a `device` location is 400: people's computers can't use a device's own access).
+  location_id:
+    type: string
+    description: Place `location` only
+  folder:
+    type: string
+    description: The folder in the place; normalised like a location's prefix (`""` or ending with `/`)
+    example: shared/
+  confirm:
+    type: boolean
+    default: false
+    description: >-
+      Needed to change the place or folder of shared storage that had one (else 409 `confirm_place_change`). Nothing
+      is moved: copies start again in the new place with a fresh index (two-way and mirror copies hold with
+      `new_index` before deleting anything); cloud drives and sessions get the new place with their next token.

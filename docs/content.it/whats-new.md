@@ -2,7 +2,7 @@
 title: "Novità di Procy"
 weight: 5
 slug: whats-new
-source_hash: cc0ea7d5f324be8a02b378be09aaaf708c00a9df2a9b21652580ac370eb0722a
+source_hash: 2cb092fc9d67219468bb334e2a5f75853785f0c4909e3c9ba701cfe2062dd9f2
 ---
 {{< toc >}}
 
@@ -11,6 +11,27 @@ i dispositivi più vecchi continuano a funzionare con ogni modifica elencata qui
 client più recente, viene indicato.
 
 ## Dicembre 2026 {#december-2026}
+
+### Archiviazione condivisa per tutta l’organizzazione (beta) {#shared-storage-for-the-whole-organization-beta}
+
+Un unico spazio di archiviazione per tutte le sedi e le persone di un’organizzazione. I dispositivi vi copiano cartelle,
+ciascuno nella propria cartella, e le persone la aprono come unità sul proprio computer Windows o Linux con
+`procy mount shared`, invece di mappare un’unità su ogni dispositivo. Gli amministratori danno ai gruppi di utenti
+accesso in sola lettura o in lettura e scrittura alle cartelle, vedono chi la ha aperta e possono disconnetterlo, e
+ripristinano i file eliminati o sovrascritti. Si trova nel tuo bucket Google Cloud Storage, oppure nello **spazio
+Procy**, una cartella in un bucket gestito da Procy, con un limite di dimensione, per le organizzazioni senza un account
+Google Cloud; lo attivano gli operatori di Procy, e gli amministratori possono richiederlo. Come per l’archiviazione
+cloud, i file passano direttamente tra i dispositivi o i computer delle persone e Google, mai attraverso Procy. Richiede
+il server 0.45.0 se lo ospiti tu, e `procy` 1.16.0. Vedi l’[archiviazione condivisa](/docs/remote-access/shared-storage/).
+
+### Funzionalità attivate dagli operatori {#features-that-the-operators-turn-on}
+
+Le funzionalità che costano agli operatori per ogni organizzazione, lo spazio Procy e le registrazioni dei desktop
+remoti, ora vengono attivate da loro per ogni organizzazione. Le organizzazioni che registrano già i desktop remoti
+continuano a farlo. Dove una di queste funzionalità è disattivata, gli amministratori vedono **Viene attivato dagli
+operatori di Procy** e possono richiederla. Gli operatori rispondono nella console o con `procy operator`. I server
+ospitati in proprio senza operatori hanno tutte le funzionalità attive. Vedi le [funzionalità attivate dagli
+operatori](/docs/self-hosting/multi-tenancy/#operator-enabled-features).
 
 ### Copiare cartelle in Google Cloud Storage e usare un bucket come unità (beta) {#copy-folders-to-google-cloud-storage-and-use-a-bucket-as-a-drive-beta}
 

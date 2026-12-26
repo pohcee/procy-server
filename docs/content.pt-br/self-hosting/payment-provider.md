@@ -2,7 +2,7 @@
 title: "Uso, planos e pagamentos (prévia)"
 weight: 100
 slug: payment-provider
-source_hash: 770d8042b729bc3cc1978367258231c0abe2390eda9418b7c55d163365d61f42
+source_hash: 12dcccded15187600560aabf44481f37340b92e4dd4011473e200cc4d09e41ce
 ---
 {{< toc >}}
 
@@ -42,6 +42,8 @@ Cada processo conta por organização e por hora UTC:
 | `recording_terminal_seconds`, `recording_desktop_seconds` | tempo gravado |
 | `agent_calls` | chamadas de ferramentas de agentes de IA que foram executadas |
 | `recording_terminal_bytes`, `recording_desktop_bytes` | gravações armazenadas, medidas pela manutenção horária: o maior valor do dia |
+| `shared_storage_bytes` | bytes guardados no [armazenamento do Procy](/docs/self-hosting/fine-tuning-the-server/#procy-storage), medidos a cada hora: o maior valor do dia |
+| `shared_storage_download_bytes`, `shared_storage_requests` | bytes baixados do armazenamento do Procy e requisições a ele, dos logs de uso do bucket |
 
 Cada processo grava as suas contagens a cada `flush_interval`, com uma chave única, para que novas tentativas nunca contem duas vezes. Os processos de dispositivos as enviam pela sua caixa de saída.
 
@@ -64,7 +66,8 @@ A página de uso do operador estima quanto cada organização custa para você, 
   enabled = true
   egress_cost_per_gib = 0.12              # USD por GiB que os servidores enviam para fora
   database_cost_per_gib_month = 0.17      # USD por GiB-mês no banco de dados: gravações de terminais
-  object_cost_per_gib_month = 0.02        # USD por GiB-mês fora do banco de dados: gravações de áreas de trabalho
+  object_cost_per_gib_month = 0.02        # USD por GiB-mês fora do banco de dados: gravações de áreas de trabalho,
+                                          # armazenamento do Procy
   [metering.fixed_monthly_costs]          # USD por mês que nenhuma organização causa sozinha, mostrados à parte
     servers = 26.00
     database = 30.00
@@ -77,7 +80,8 @@ O que cada parte conta:
 
 * **Tráfego de saída** é tudo o que os servidores enviam para fora, uma vez: os bytes dos túneis nos dois sentidos, os envios lidos pelos dispositivos e os bytes da API (o site, a API, `procy connect`), sem `stream_bytes_to_user`: os bytes de terminais, áreas de trabalho e unidades no site, do `procy connect` e das ferramentas HTTP dos agentes chegam do dispositivo, e o servidor os envia adiante como bytes da API, então somar os dois os contaria duas vezes. O tráfego entre nós e as cotas gratuitas não são levados em conta.
 * **Banco de dados** são as gravações de terminais armazenadas, em GiB-meses.
-* **Armazenamento de objetos** são as gravações de áreas de trabalho armazenadas, em GiB-meses.
+* **Armazenamento de objetos** são as gravações de áreas de trabalho e os arquivos no armazenamento do Procy armazenados,
+  em GiB-meses. Os downloads e as requisições do armazenamento do Procy são medidos, mas não têm tarifa aqui.
 
 Os custos fixos são listados à parte e nunca distribuídos entre as organizações. A página exporta os números em CSV.
 

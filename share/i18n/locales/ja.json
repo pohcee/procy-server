@@ -216,5 +216,22 @@
 	"Your organization used %s, its whole %s transfer allowance this month (plan %q). Tunnels are slowed and new tunnels and uploads refused once the transfer limit is reached.": "あなたの組織は今月%[1]sを使用し、転送量の割り当て%[2]sをすべて使い切りました（プラン「%[3]s」）。転送量の上限に達すると、トンネルは低速になり、新しいトンネルとアップロードは拒否されます。",
 	"Your organization used %s, its whole %s transfer allowance this month (plan %q). Transfer from now on is billed as overage.": "あなたの組織は今月%[1]sを使用し、転送量の割り当て%[2]sをすべて使い切りました（プラン「%[3]s」）。これ以降の転送量は超過分として課金されます。",
 	"Transfer limit reached: tunnels are slowed": "転送量の上限に達しました：トンネルが低速になっています",
-	"Your organization reached its transfer limit this month (%s used, plan %q). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.": "あなたの組織は今月、転送量の上限に達しました（使用量%[1]s、プラン「%[2]s」）。翌月まで、トンネルは低速になり、新しいトンネルとアップロードは拒否されます。デバイスは接続されたままで、コマンドも引き続き使えます。制限を解除するには、より大きなプランを選ぶか、支出上限を引き上げてください。"
+	"Your organization reached its transfer limit this month (%s used, plan %q). Tunnels are slowed and new tunnels and uploads are refused until the next month; devices stay connected and commands keep working. Choose a larger plan or raise the spending limit to lift it.": "あなたの組織は今月、転送量の上限に達しました（使用量%[1]s、プラン「%[2]s」）。翌月まで、トンネルは低速になり、新しいトンネルとアップロードは拒否されます。デバイスは接続されたままで、コマンドも引き続き使えます。制限を解除するには、より大きなプランを選ぶか、支出上限を引き上げてください。",
+	"Procy storage is full": "Procy ストレージがいっぱいです",
+	"Procy storage is almost full": "Procy ストレージがまもなくいっぱいになります",
+	"Shared storage settings: %s": "共有ストレージの設定: %s",
+	"Organization %[1]s keeps %[2]s in Procy storage, its limit of %[3]s. People and devices can still read the files of its shared storage, but nothing new can be written until files are deleted or Procy's operators raise the limit. Copies into shared storage wait and go on by themselves when there is room again.": "組織 %[1]s は Procy ストレージで %[2]s を使用しており、上限の %[3]s に達しました。共有ストレージのファイルは引き続き人やデバイスから読み取れますが、ファイルが削除されるか Procy の運営者が上限を引き上げるまで、新しく書き込むことはできません。共有ストレージへのコピーは待機し、空きができると自動的に再開します。",
+	"Organization %[1]s keeps %[2]s in Procy storage, of its limit of %[3]s. When the limit is reached, nothing new can be written to its shared storage until files are deleted or Procy's operators raise the limit.": "組織 %[1]s は Procy ストレージで %[2]s を使用しています(上限 %[3]s)。上限に達すると、ファイルが削除されるか Procy の運営者が上限を引き上げるまで、共有ストレージに新しく書き込むことはできません。",
+	"Procy storage": "Procy ストレージ",
+	"desktop recordings": "デスクトップ録画",
+	"Procy's operators turned on %s": "Procy の運用者が%sを有効にしました",
+	"Procy's operators turned on %s for your organization. You can use it now.\n": "Procy の運用者が組織の%sを有効にしました。今すぐ利用できます。\n",
+	"Procy's operators turned off %s": "Procy の運用者が%sを無効にしました",
+	"Procy's operators turned off %s for your organization.\n": "Procy の運用者が組織の%sを無効にしました。\n",
+	"The files in your organization's Procy storage are deleted 30 days from now, unless Procy storage is turned on again before then.": "組織の Procy ストレージ内のファイルは、それまでに Procy ストレージが再び有効にされない限り、30 日後に削除されます。",
+	"Your request for %s was declined": "%sの申請は却下されました",
+	"Procy's operators declined the request of %s for %s.\n": "Procy の運用者が、%sによる%sの申請を却下しました。\n",
+	"Their answer:\n%s": "運用者からの回答:\n%s",
+	"An administrator can ask again on the website, where the feature is offered.": "管理者は、この機能が提供されているウェブサイト上の画面から再度申請できます。",
+	"Remote desktops that are recorded now stay recorded until an administrator turns their recording off, but their recording can't be turned on or made stricter, and recorded desktops can't be chosen for new approvals.": "現在録画されているリモートデスクトップは、管理者が録画を無効にするまで録画され続けます。ただし、録画を有効にしたり厳しくしたりすることはできず、新しい承認で録画付きデスクトップを選ぶこともできません。"
 }

@@ -154,14 +154,14 @@ procy service uninstall [--server URL] [--yes]
 
 | Comando | Qué hace |
 | --- | --- |
-| `status` | La versión del cliente, su ruta, el gestor de servicios, si está en marcha, su archivo de configuración y el resultado de la última actualización. |
-| `start`, `stop`, `restart` | Inicia, detiene o reinicia el cliente con el gestor de servicios del sistema, y comprueba que después está en marcha o detenido. |
+| `status` | La versión del cliente, su ruta, el gestor de servicios, si está en marcha, su configuración y el resultado de la última actualización. |
+| `start`, `stop`, `restart` | Inicia, detiene o reinicia el cliente con el gestor de servicios, y comprueba que después está en marcha o detenido. |
 | `logs` | El registro del cliente: el `log_file` de `rport.conf` o, si no, el journal de systemd. `-f` lo sigue, `-n` fija el número de líneas. |
-| `install --pairing-code` | Descarga y ejecuta el instalador de un código de emparejamiento, igual que el comando de **Añadir dispositivo**. Sus parámetros van después de `--`. |
+| `install --pairing-code` | Descarga y ejecuta el instalador de un código de emparejamiento, como **Añadir dispositivo**. Sus parámetros van después de `--`. |
 | `install --config` | Para un cliente instalado a mano: registra e inicia el servicio para un `rport.conf` emparejado. |
 | `update` | Ejecuta el [script de actualización](/docs/devices/client-pairing/#updating-clients) igual que **Client update**. Sus parámetros van después de `--`; `--unstable` para el canal inestable. En un terminal espera el resultado; desde un script, solo con `--wait`. `--no-wait` nunca espera. |
 | `update --status` | El resultado de la última actualización: `success`, `rolled_back`, `rollback_failed` o `running`, con versiones y horas. |
-| `uninstall` | Quita el cliente, igual que la desinstalación del instalador. El inicio de sesión de una persona se mantiene. Pregunta primero; `--yes` responde a la pregunta. |
+| `uninstall` | Quita el cliente, como la desinstalación del instalador. Se mantiene el inicio de sesión de una persona. Pregunta antes; `--yes` responde. |
 
 `--config FILE` es para un archivo de configuración en otro lugar. Funciona con `status`, `logs` e `install`; los demás
 comandos siempre usan el servicio instalado.
@@ -173,7 +173,8 @@ desde un script, ejecútalo en un terminal abierto como administrador.
 
 En un sistema sin `sudo`, `procy` muestra el comando que hay que ejecutar como root.
 
-`procy service update` y, en Linux, `procy service uninstall` necesitan conocer tu servidor. Usan `--server`, o la dirección que el instalador o la última actualización
+`procy service update` y, en Linux, `procy service uninstall` necesitan conocer tu servidor. Usan `--server`, o la
+dirección que el instalador o la última actualización
 guardaron en `procy.json`. Un dispositivo instalado antes de que existiera `procy` no tiene `procy.json` hasta su primera actualización; hasta
 entonces, añade `--server https://procy.sh` (o la dirección de tu propio servidor). Usa `https`: con `http` sin cifrar, cualquiera en el
 camino puede modificar el script que luego se ejecuta como administrador, y `procy` avisa de ello.

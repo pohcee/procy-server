@@ -73,6 +73,14 @@ const (
 	// this server: information only, never a cost or transfer.
 	StorageUpBytes   Metric = "storage_up_bytes"
 	StorageDownBytes Metric = "storage_down_bytes"
+	// SharedStorageBytes (gauge): bytes an organization keeps in Procy storage (server/procystorage), measured hourly
+	// (the highest of the day). Reports give it in byte-months (IsStoredBytes). An organization's own bucket is not
+	// counted: Google bills its owner.
+	SharedStorageBytes Metric = "shared_storage_bytes"
+	// SharedStorageDownloadBytes and SharedStorageRequests: bytes Google sent out of an organization's folder of Procy
+	// storage, and the requests to it, from the bucket's usage logs.
+	SharedStorageDownloadBytes Metric = "shared_storage_download_bytes"
+	SharedStorageRequests      Metric = "shared_storage_requests"
 )
 
 // RecordingKindDesktop is the kind of a recording of a remote desktop (session_recordings.kind); any other kind is
@@ -83,7 +91,7 @@ const RecordingKindDesktop = "desktop"
 var Metrics = []Metric{TunnelBytesToUser, TunnelBytesToDevice, UploadBytesToDevices, APIBytesOut, JobsCommand,
 	JobsScript, JobsLibrary, DeviceSeconds, DevicesPeak, MonitoringRows, StreamBytesToUser, DesktopSeconds,
 	RecordingTerminalSeconds, RecordingDesktopSeconds, AgentCalls, RecordingTerminalBytes, RecordingDesktopBytes,
-	StorageUpBytes, StorageDownBytes}
+	StorageUpBytes, StorageDownBytes, SharedStorageBytes, SharedStorageDownloadBytes, SharedStorageRequests}
 
 // IsGauge reports whether m keeps the highest value of its hour instead of a sum.
 func IsGauge(m Metric) bool {
@@ -93,7 +101,9 @@ func IsGauge(m Metric) bool {
 // IsStoredBytes reports whether m is bytes stored (a gauge taken daily). Over more than a day it is reported in
 // byte-months: the sum over the days of the day's highest value divided by the days of that day's month, so a month
 // of 10 GiB kept every day is 10 GiB-months, never the month's highest value.
-func IsStoredBytes(m Metric) bool { return m == RecordingTerminalBytes || m == RecordingDesktopBytes }
+func IsStoredBytes(m Metric) bool {
+	return m == RecordingTerminalBytes || m == RecordingDesktopBytes || m == SharedStorageBytes
+}
 
 // IsTransfer reports whether m counts toward "transfer" (tunnel bytes both ways and upload bytes delivered).
 func IsTransfer(m Metric) bool {
