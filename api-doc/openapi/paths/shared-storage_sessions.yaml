@@ -56,6 +56,19 @@ post:
             read_only:
               type: boolean
               default: false
+              description: >-
+                Asked read only. The session is read only also when the person's rules give read access only.
+            capabilities:
+              type: array
+              items:
+                type: string
+              description: >-
+                What the client understands. `storage_full`: it refuses new writes itself while Procy storage is
+                full (`storage_full` in the token's answer), so its tokens keep their write rules then and people
+                can delete to free space (procy 1.16.1 and later). Unknown ones are ignored; older clients send
+                none and get read-only tokens while Procy storage is full.
+              example:
+                - storage_full
     required: true
   responses:
     '201':

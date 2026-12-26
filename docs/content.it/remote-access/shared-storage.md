@@ -2,7 +2,7 @@
 title: "Archiviazione condivisa"
 weight: 8
 slug: shared-storage
-source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
+source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
 ---
 {{< toc >}}
 
@@ -251,19 +251,21 @@ Nello spazio Procy, ogni organizzazione ha un limite di dimensione: 10 GB, a men
 altro. **Impostazioni → Archiviazione cloud → Archiviazione condivisa** mostra quanto ne è usato.
 
 * **Gli amministratori ricevono un’email** quando è usato l’80% e quando è pieno.
-* **Quando è pieno**, persone e dispositivi possono ancora leggere, ma non si può scrivere nulla di nuovo finché non si
-  eliminano file o gli operatori non alzano il limite. I nuovi salvataggi su un’unità non riescono, come su un disco
-  pieno. I salvataggi già in attesa restano sul computer, `procy mounts` li mostra con “Shared storage is full”, e
-  vengono salvati quando c’è di nuovo spazio. Le copie che caricano aspettano con “Lo spazio di Procy è pieno, quindi
-  questa copia aspetta” e ripartono da sole appena c’è spazio. Le copie in download continuano.
+* **Quando è pieno**, persone e dispositivi possono ancora leggere, ed eliminare file per liberare spazio, ma non si può
+  scrivere nulla di nuovo finché non si eliminano file o gli operatori non alzano il limite. I nuovi salvataggi su
+  un’unità non riescono, come su un disco pieno. I salvataggi già in attesa restano sul computer, `procy mounts` li
+  mostra con “Shared storage is full”, e vengono salvati quando c’è di nuovo spazio. Le copie che caricano aspettano con
+  “Lo spazio di Procy è pieno, quindi questa copia aspetta” per i file nuovi e modificati, trasmettono comunque le
+  eliminazioni e ripartono da sole appena c’è spazio. Le copie in download continuano.
 * **Il limite è flessibile.** I file vanno direttamente a Google, quindi Procy sa solo dopo quanto è stato scritto.
   Ciò che le unità sui computer delle persone, e le copie e le unità cloud dei dispositivi, segnalano di aver scritto
   conta subito per il limite, entro pochi minuti; il conteggio orario della cartella poi lo corregge. Così
   un’organizzazione può superare un po’ il limite prima che la scrittura si fermi.
 * Contano solo i file presenti; i file eliminati che si possono ancora ripristinare no.
 
-I dispositivi con un client Procy precedente a 0.45.0 non aspettano: le loro copie che caricano mostrano errori finché
-non c’è spazio.
+Le nuove scritture vengono rifiutate da procy 1.16.1 e successivi e dai client Procy 0.45.0 e successivi, che continuano
+a eliminare. Quelli più vecchi hanno accesso in sola lettura finché è pieno: non possono nemmeno eliminare, e le loro
+copie che caricano mostrano errori finché non c’è spazio.
 
 Il tuo bucket non ha limiti in Procy, e Procy non lo conta: te lo fattura Google.
 
@@ -276,7 +278,8 @@ di [eliminazione temporanea](/docs/remote-access/cloud-storage/#2-keep-deleted-f
 Amministratori: **Impostazioni → Archiviazione cloud → Archiviazione condivisa → Eliminati di recente**, **Mostra file
 eliminati**. Inserisci una **Cartella** per vedere solo quella cartella. Ogni file mostra la dimensione, quando è stato
 eliminato e per quanti giorni ancora si può ripristinare. Fai clic su **Ripristina**: il file torna con il suo nome. Un
-file che ora ha quel nome viene sostituito, e si può a sua volta ripristinare.
+file che ora ha quel nome non viene mai sostituito: il ripristino viene rifiutato con “A file with this name exists now:
+rename or delete it first.” Lo stesso succede quando ripristini un file già ripristinato.
 
 Nel tuo bucket, la chiave della posizione richiede le autorizzazioni `storage.objects.list` e
 `storage.objects.restore`. Il ruolo `roles/storage.objectUser` della

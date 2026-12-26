@@ -2,7 +2,7 @@
 title: "Stockage partagé"
 weight: 8
 slug: shared-storage
-source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
+source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
 ---
 {{< toc >}}
 
@@ -259,20 +259,23 @@ Dans le stockage Procy, chaque organisation a une limite de taille : 10 Go, sau
 **Paramètres → Stockage cloud → Stockage partagé** indique la part utilisée.
 
 * **Les administrateurs reçoivent un e-mail** quand 80 % sont utilisés, et quand il est plein.
-* **Quand il est plein**, les personnes et les appareils peuvent encore lire, mais rien de nouveau ne peut être écrit
-  tant que des fichiers ne sont pas supprimés ou que les opérateurs n’ont pas relevé la limite. Les nouveaux
-  enregistrements sur un lecteur échouent, comme sur un disque plein. Les enregistrements qui attendaient déjà restent
-  sur l’ordinateur, `procy mounts` les affiche avec « Shared storage is full », et ils sont enregistrés quand il y a de
-  nouveau de la place. Les copies qui envoient attendent avec « Le stockage Procy est plein : cette copie attend », et
-  reprennent d’elles-mêmes dès qu’il y a de la place. Les copies qui téléchargent continuent.
+* **Quand il est plein**, les personnes et les appareils peuvent encore lire, et supprimer des fichiers pour libérer de
+  la place, mais rien de nouveau ne peut être écrit tant que des fichiers ne sont pas supprimés ou que les opérateurs
+  n’ont pas relevé la limite. Les nouveaux enregistrements sur un lecteur échouent, comme sur un disque plein. Les
+  enregistrements qui attendaient déjà restent sur l’ordinateur, `procy mounts` les affiche avec « Shared storage is
+  full », et ils sont enregistrés quand il y a de nouveau de la place. Les copies qui envoient attendent avec « Le
+  stockage Procy est plein : cette copie attend » pour les fichiers nouveaux et modifiés, transmettent quand même les
+  suppressions, et reprennent d’elles-mêmes dès qu’il y a de la place. Les copies qui téléchargent continuent.
 * **La limite est souple.** Les fichiers vont directement chez Google : Procy n’apprend donc qu’après coup combien a
   été écrit. Ce que les lecteurs sur les ordinateurs des personnes, et les copies et lecteurs cloud des appareils,
   signalent avoir écrit compte aussitôt dans la limite, en quelques minutes ; le comptage horaire du dossier le corrige
   ensuite. Une organisation peut donc dépasser quelque peu sa limite avant que l’écriture ne s’arrête.
 * Seuls les fichiers présents comptent ; les fichiers supprimés qui peuvent encore être restaurés ne comptent pas.
 
-Les appareils dont le client Procy est antérieur à la 0.45.0 n’attendent pas : leurs copies qui envoient affichent des
-erreurs jusqu’à ce qu’il y ait de la place.
+Les nouvelles écritures sont refusées par procy 1.16.1 et versions ultérieures et par les clients Procy 0.45.0 et
+versions ultérieures, qui suppriment quand même. Les plus anciens n’ont qu’un accès en lecture tant qu’il est plein :
+ils ne peuvent pas non plus supprimer, et leurs copies qui envoient affichent des erreurs jusqu’à ce qu’il y ait de la
+place.
 
 Votre propre bucket n’a pas de limite dans Procy, et Procy ne le compte pas : Google vous le facture.
 
@@ -285,8 +288,9 @@ longtemps que l’indique son réglage de
 
 Administrateurs : **Paramètres → Stockage cloud → Stockage partagé → Supprimés récemment**, **Afficher les fichiers
 supprimés**. Saisissez un **Dossier** pour ne voir que ce dossier. Chaque fichier indique sa taille, quand il a été
-supprimé, et pendant combien de jours encore il peut être restauré. Cliquez sur **Restaurer** : le fichier revient
-sous son nom. Un fichier qui porte ce nom actuellement est remplacé, et peut à son tour être restauré.
+supprimé, et pendant combien de jours encore il peut être restauré. Cliquez sur **Restaurer** : le fichier revient sous
+son nom. Un fichier qui porte ce nom actuellement n’est jamais remplacé : la restauration est refusée avec « A file with
+this name exists now: rename or delete it first. » Il en va de même quand vous restaurez un fichier déjà restauré.
 
 Dans votre propre bucket, la clé de l’emplacement a besoin des autorisations `storage.objects.list` et
 `storage.objects.restore`. Le rôle `roles/storage.objectUser` de la

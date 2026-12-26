@@ -2,7 +2,7 @@
 title: "Gemeinsamer Speicher"
 weight: 8
 slug: shared-storage
-source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
+source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
 ---
 {{< toc >}}
 
@@ -250,20 +250,22 @@ Im Procy-Speicher hat jede Organisation eine Größenbegrenzung: 10 GB, sofern d
 **Einstellungen → Cloud-Speicher → Gemeinsamer Speicher** zeigt, wie viel davon belegt ist.
 
 * **Administratoren erhalten eine E-Mail**, wenn 80 % belegt sind und wenn er voll ist.
-* **Wenn er voll ist**, können Personen und Geräte weiter lesen, aber nichts Neues kann geschrieben werden, bis Dateien
-  gelöscht werden oder die Betreiber die Begrenzung erhöhen. Neues Speichern auf einem Laufwerk schlägt fehl wie auf
-  einer vollen Festplatte. Speichervorgänge, die schon warteten, bleiben auf dem Computer, `procy mounts` zeigt sie mit
-  „Shared storage is full“, und sie werden gespeichert, wenn wieder Platz ist. Kopien, die hochladen, warten mit
-  „Der Procy-Speicher ist voll, daher wartet diese Kopie.“ und starten von selbst wieder, sobald Platz ist.
-  Herunterladende Kopien laufen weiter.
+* **Wenn er voll ist**, können Personen und Geräte weiter lesen und Dateien löschen, um Platz zu schaffen, aber nichts
+  Neues kann geschrieben werden, bis Dateien gelöscht werden oder die Betreiber die Begrenzung erhöhen. Neues Speichern
+  auf einem Laufwerk schlägt fehl wie auf einer vollen Festplatte. Speichervorgänge, die schon warteten, bleiben auf dem
+  Computer, `procy mounts` zeigt sie mit „Shared storage is full“, und sie werden gespeichert, wenn wieder Platz ist.
+  Kopien, die hochladen, warten bei neuen und geänderten Dateien mit „Der Procy-Speicher ist voll, daher wartet diese
+  Kopie.“, geben Löschungen weiter und starten von selbst wieder, sobald Platz ist. Herunterladende Kopien laufen
+  weiter.
 * **Die Begrenzung ist weich.** Dateien gehen direkt zu Google, daher erfährt Procy erst danach, wie viel geschrieben
   wurde. Was Laufwerke auf den Computern von Personen und die Kopien und Cloud-Laufwerke der Geräte als geschrieben
   melden, zählt sofort zur Begrenzung, innerhalb von Minuten; die stündliche Zählung des Ordners korrigiert es dann.
   Eine Organisation kann ihre Begrenzung daher etwas überschreiten, bevor das Schreiben anhält.
 * Nur die vorhandenen Dateien zählen; gelöschte Dateien, die noch wiederhergestellt werden können, nicht.
 
-Geräte mit einem Procy-Client älter als 0.45.0 warten nicht: Ihre hochladenden Kopien zeigen Fehler, bis wieder Platz
-ist.
+Neues Schreiben verweigern procy 1.16.1 und neuer sowie Procy-Clients 0.45.0 und neuer, die weiterhin löschen. Ältere
+erhalten nur Lesezugriff, solange er voll ist: Sie können auch nicht löschen, und ihre hochladenden Kopien zeigen
+Fehler, bis wieder Platz ist.
 
 Ihr eigener Bucket hat in Procy keine Begrenzung, und Procy zählt ihn nicht: Google stellt ihn Ihnen in Rechnung.
 
@@ -277,8 +279,9 @@ eigenen Bucket ist es so lange, wie seine Einstellung für
 Administratoren: **Einstellungen → Cloud-Speicher → Gemeinsamer Speicher → Kürzlich gelöscht**, **Gelöschte Dateien
 anzeigen**. Geben Sie einen **Ordner** ein, um nur diesen Ordner zu sehen. Jede Datei zeigt ihre Größe, wann sie
 gelöscht wurde und wie viele Tage sie noch wiederhergestellt werden kann. Klicken Sie auf **Wiederherstellen**: Die
-Datei kommt unter ihrem Namen zurück. Eine Datei, die jetzt diesen Namen hat, wird ersetzt und kann ihrerseits
-wiederhergestellt werden.
+Datei kommt unter ihrem Namen zurück. Eine Datei, die jetzt diesen Namen hat, wird nie ersetzt: Die Wiederherstellung
+wird mit „A file with this name exists now: rename or delete it first.“ abgelehnt. Dasselbe passiert, wenn Sie eine
+Datei wiederherstellen, die schon wiederhergestellt wurde.
 
 In Ihrem eigenen Bucket braucht der Schlüssel des Speicherorts die Berechtigungen `storage.objects.list` und
 `storage.objects.restore`. Die Rolle `roles/storage.objectUser` aus dem

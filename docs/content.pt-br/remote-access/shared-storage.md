@@ -2,7 +2,7 @@
 title: "Armazenamento compartilhado"
 weight: 8
 slug: shared-storage
-source_hash: e3e48512f1b3c014cbe624e0863a62329ddc70a469bccf4ca7487dabdf0913a8
+source_hash: 932ab47db08115db33ab0f355b21599c8c24e97be7bde05c2b0e61db86609e07
 ---
 {{< toc >}}
 
@@ -249,19 +249,21 @@ No armazenamento do Procy, cada organização tem um limite de tamanho: 10 GB, a
 **Configurações → Armazenamento em nuvem → Armazenamento compartilhado** mostra quanto dele está em uso.
 
 * **Os administradores recebem um e-mail** quando 80% estão em uso e quando ele está cheio.
-* **Quando está cheio**, pessoas e dispositivos ainda podem ler, mas nada novo pode ser gravado até que arquivos sejam
-  excluídos ou os operadores aumentem o limite. Novos salvamentos em uma unidade falham, como em um disco cheio. Os
-  salvamentos que já aguardavam ficam no computador, `procy mounts` os mostra com "Shared storage is full", e eles são
-  salvos quando houver espaço de novo. As cópias que enviam aguardam com "O armazenamento do Procy está cheio, então esta
-  cópia aguarda" e recomeçam sozinhas assim que houver espaço. As cópias de download continuam.
+* **Quando está cheio**, pessoas e dispositivos ainda podem ler, e excluir arquivos para liberar espaço, mas nada novo
+  pode ser gravado até que arquivos sejam excluídos ou os operadores aumentem o limite. Novos salvamentos em uma unidade
+  falham, como em um disco cheio. Os salvamentos que já aguardavam ficam no computador, `procy mounts` os mostra com
+  "Shared storage is full", e eles são salvos quando houver espaço de novo. As cópias que enviam aguardam com "O
+  armazenamento do Procy está cheio, então esta cópia aguarda" para arquivos novos e alterados, ainda repassam as
+  exclusões e recomeçam sozinhas assim que houver espaço. As cópias de download continuam.
 * **O limite é flexível.** Os arquivos vão direto para o Google, então o Procy só fica sabendo depois quanto foi
   gravado. O que as unidades nos computadores das pessoas, e as cópias e unidades na nuvem dos dispositivos, informam
   ter gravado conta para o limite na hora, em minutos; a contagem horária da pasta corrige isso depois. Assim, uma
   organização pode passar um pouco do limite antes que a gravação pare.
 * Só contam os arquivos que estão lá; arquivos excluídos que ainda podem ser restaurados não contam.
 
-Dispositivos com um cliente Procy anterior ao 0.45.0 não aguardam: as cópias de envio deles mostram erros até que haja
-espaço.
+Novas gravações são recusadas pelo procy 1.16.1 e posteriores e pelos clientes Procy 0.45.0 e posteriores, que ainda
+excluem. Os mais antigos recebem acesso somente leitura enquanto ele está cheio: também não podem excluir, e as cópias
+de envio deles mostram erros até que haja espaço.
 
 O seu próprio bucket não tem limite no Procy, e o Procy não o conta: o Google cobra por ele.
 
@@ -275,7 +277,8 @@ indicar.
 Administradores: **Configurações → Armazenamento em nuvem → Armazenamento compartilhado → Excluídos recentemente**,
 **Mostrar arquivos excluídos**. Informe uma **Pasta** para ver só essa pasta. Cada arquivo mostra o tamanho, quando foi
 excluído e por quantos dias mais pode ser restaurado. Clique em **Restaurar**: o arquivo volta com o nome dele. Um
-arquivo que tenha esse nome agora é substituído e pode, por sua vez, ser restaurado.
+arquivo que tenha esse nome agora nunca é substituído: a restauração é recusada com "A file with this name exists now:
+rename or delete it first." O mesmo acontece quando você restaura um arquivo que já foi restaurado.
 
 No seu próprio bucket, a chave do local precisa das permissões `storage.objects.list` e `storage.objects.restore`. O
 papel `roles/storage.objectUser` de [configurar um bucket](/docs/remote-access/cloud-storage/#3-give-access) tem as
