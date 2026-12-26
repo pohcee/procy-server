@@ -494,9 +494,7 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			continue
 		}
 		need(l, d.Writes(), d.Prefix)
-		if d.Writes() {
-			uses[l.ID].rwDrive = true
-		}
+		uses[l.ID].rwDrive = uses[l.ID].rwDrive || d.Writes()
 		put.Drives = append(put.Drives, wireDrive(d))
 	}
 	ids := make([]string, 0, len(uses))
@@ -522,10 +520,8 @@ func (s *Service) build(ctx context.Context, clientID string, dev Device) (put *
 			var tok storage.Token
 			var err error
 			if id == SharedID {
-				version := dev.StorageVersion
-				if u.rwDrive {
-					version = 0 // cloud drives don't hold writes while full (procy's helper): read only then
-				}
+				// cloud drives don't hold writes while full (procy's helper): read only then
+				version := dev.StorageVersion * boolInt(!u.rwDrive)
 				tok, err = s.sharedToken(ctx, shared, u.roFolders, u.rwFolders, write, version)
 			} else {
 				tok, err = s.token(ctx, tid, l, write)
@@ -947,4 +943,11 @@ func (s *Service) OnReset(context.Context) {
 	if s.o.Claimer != nil {
 		go s.Sweep(s.life)
 	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
