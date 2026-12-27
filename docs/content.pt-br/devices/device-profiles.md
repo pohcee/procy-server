@@ -2,7 +2,7 @@
 title: "Perfis de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: bd3cc284d1ef848a01b87a4df5995b61bec27f33641d289d6f47378902ffc9f1
+source_hash: 1e6755d36260fbec3154137abda4b8d997141074ff3d8d0a3e472878f437a7a1
 ---
 {{< toc >}}
 
@@ -22,7 +22,8 @@ Os administradores encontram os perfis em **Configurações → Perfis de dispos
 1. Clique em **Adicionar perfil** e dê um nome a ele.
 2. Escolha os grupos de dispositivos para os quais ele vale. Você também pode adicionar dispositivos avulsos.
 3. Marque o que o perfil define. O que você não marcar fica com o próximo perfil e com o `rport.conf` de cada dispositivo.
-4. Clique em **Criar perfil**. A página do perfil mostra como ele está em cada um dos seus dispositivos.
+4. Clique em **Criar perfil**. Abra-o na lista para ver como ele está em cada um dos seus
+   dispositivos.
 
 Um perfil pode definir:
 
@@ -49,15 +50,16 @@ Quando você exclui um perfil, ou um dispositivo sai do grupo, volta a valer o p
 ## Configurações de um só dispositivo {#settings-of-one-device}
 
 A aba **Configurações** de um dispositivo mostra cada configuração, o valor dela e de onde ele vem. Os administradores a
-alteram só para este dispositivo com **Alterar para este dispositivo**. Ali eles também veem as placas de rede do dispositivo.
+alteram só para este dispositivo com **Alterar para este dispositivo**. Em **Placas de rede → Estas placas**, eles
+veem as placas que o dispositivo informou.
 
 O dispositivo pode estar em um destes estados:
 
 - **Aplicado**: o dispositivo está usando as configurações.
 - **Sendo enviado**: as configurações estão a caminho.
 - **Aguardando o dispositivo**: o dispositivo está offline e as recebe quando se conectar.
-- **Problema**: o dispositivo não consegue usar uma delas, por exemplo porque não tem uma placa de rede com esse nome. Para essa
-  configuração vale o `rport.conf` dele; as outras são usadas.
+- **Problema**: o dispositivo não consegue usar uma delas, por exemplo porque não tem uma placa de rede com esse
+  nome, ou não aceitou as configurações. Para a que ele não consegue usar vale o `rport.conf` dele; as outras são usadas.
 - **Precisa de atualização**: o cliente dele é anterior à versão 0.47.0.
 - **Recusado pelo dispositivo**: o `rport.conf` dele recusa configurações do servidor.
 

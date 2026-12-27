@@ -2,7 +2,7 @@
 title: "Geräteprofile"
 weight: 32
 slug: device-profiles
-source_hash: bd3cc284d1ef848a01b87a4df5995b61bec27f33641d289d6f47378902ffc9f1
+source_hash: 1e6755d36260fbec3154137abda4b8d997141074ff3d8d0a3e472878f437a7a1
 ---
 {{< toc >}}
 
@@ -22,7 +22,8 @@ Administratoren finden die Profile unter **Einstellungen → Geräteprofile**.
 2. Wählen Sie die Gerätegruppen, für die es gilt. Sie können auch einzelne Geräte hinzufügen.
 3. Kreuzen Sie an, was das Profil festlegt. Was Sie nicht ankreuzen, bleibt dem nächsten Profil und der `rport.conf` jedes
    Geräts überlassen.
-4. Klicken Sie auf **Profil erstellen**. Die Seite des Profils zeigt den Stand auf jedem seiner Geräte.
+4. Klicken Sie auf **Profil erstellen**. Öffnen Sie es in der Liste, um den Stand auf jedem seiner Geräte
+   zu sehen.
 
 Ein Profil kann festlegen:
 
@@ -48,15 +49,17 @@ Wenn Sie ein Profil löschen oder ein Gerät seine Gruppe verlässt, gilt wieder
 ## Einstellungen eines einzelnen Geräts {#settings-of-one-device}
 
 Der Tab **Einstellungen** eines Geräts zeigt jede Einstellung, ihren Wert und woher sie kommt. Administratoren ändern sie
-mit **Für dieses Gerät ändern** nur für dieses Gerät. Dort sehen sie auch, welche Netzwerkkarten das Gerät hat.
+mit **Für dieses Gerät ändern** nur für dieses Gerät. Unter **Netzwerkkarten → Diese Karten** sehen sie
+die Karten, die das Gerät gemeldet hat.
 
 Mögliche Zustände:
 
 - **Übernommen**: Das Gerät arbeitet mit den Einstellungen.
 - **Wird gesendet**: Die Einstellungen sind unterwegs.
 - **Wartet auf das Gerät**: Das Gerät ist offline und erhält sie, sobald es sich verbindet.
-- **Problem**: Das Gerät kann eine davon nicht verwenden, zum Beispiel weil es keine Netzwerkkarte mit diesem Namen hat. Für
-  diese Einstellung gilt seine `rport.conf`, die anderen werden verwendet.
+- **Problem**: Das Gerät kann eine davon nicht verwenden, zum Beispiel weil es keine Netzwerkkarte mit diesem Namen hat,
+  oder es hat die Einstellungen nicht angenommen. Für eine, die es nicht verwenden kann, gilt seine `rport.conf`; die
+  anderen werden verwendet.
 - **Update nötig**: Sein Client ist älter als 0.47.0.
 - **Vom Gerät abgelehnt**: Seine `rport.conf` lehnt Einstellungen vom Server ab.
 

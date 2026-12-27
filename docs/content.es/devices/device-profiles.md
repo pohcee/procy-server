@@ -2,7 +2,7 @@
 title: "Perfiles de dispositivos"
 weight: 32
 slug: device-profiles
-source_hash: bd3cc284d1ef848a01b87a4df5995b61bec27f33641d289d6f47378902ffc9f1
+source_hash: 1e6755d36260fbec3154137abda4b8d997141074ff3d8d0a3e472878f437a7a1
 ---
 {{< toc >}}
 
@@ -21,7 +21,8 @@ Los administradores encuentran los perfiles en **Ajustes → Perfiles de disposi
 1. Haz clic en **Añadir perfil** y ponle un nombre.
 2. Elige los grupos de dispositivos para los que es. También puedes añadir dispositivos sueltos.
 3. Marca lo que define el perfil. Lo que no marques lo deciden el siguiente perfil y el `rport.conf` de cada dispositivo.
-4. Haz clic en **Crear perfil**. La página del perfil muestra cómo está en cada uno de sus dispositivos.
+4. Haz clic en **Crear perfil**. Ábrelo desde la lista para ver cómo está en cada uno de sus
+   dispositivos.
 
 Un perfil puede definir:
 
@@ -48,15 +49,16 @@ Cuando eliminas un perfil, o un dispositivo sale de su grupo, vuelve a contar el
 ## Ajustes de un solo dispositivo {#settings-of-one-device}
 
 La pestaña **Ajustes** de un dispositivo muestra cada ajuste, su valor y de dónde viene. Los administradores lo cambian solo
-para este dispositivo con **Cambiar para este dispositivo**. Ahí también ven qué tarjetas de red tiene el dispositivo.
+para este dispositivo con **Cambiar para este dispositivo**. En **Tarjetas de red → Estas tarjetas** ven las
+tarjetas que ha indicado el dispositivo.
 
 El dispositivo puede estar en uno de estos estados:
 
 - **Aplicado**: el dispositivo funciona con los ajustes.
 - **Enviándose**: los ajustes van de camino.
 - **Esperando al dispositivo**: el dispositivo está sin conexión y los recibirá cuando se conecte.
-- **Problema**: el dispositivo no puede usar uno de ellos, por ejemplo porque no tiene una tarjeta de red con ese nombre. Para
-  ese ajuste se aplica su `rport.conf`; los demás se usan.
+- **Problema**: el dispositivo no puede usar uno de ellos, por ejemplo porque no tiene una tarjeta de red con ese
+  nombre, o no ha aceptado los ajustes. Para el que no puede usar se aplica su `rport.conf`; los demás se usan.
 - **Necesita actualización**: su cliente es anterior a 0.47.0.
 - **Rechazado por el dispositivo**: su `rport.conf` rechaza los ajustes del servidor.
 

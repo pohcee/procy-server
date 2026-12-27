@@ -14,17 +14,22 @@ properties:
         maximum: 3600
       fs_type_include:
         type: array
-        description: Types of the file systems that are measured (at most 50)
+        description: Types of the file systems that are measured
+        minItems: 1
+        maxItems: 50
         items:
           type: string
+          maxLength: 500
         example:
           - ext4
           - xfs
       fs_path_exclude:
         type: array
-        description: Paths that aren't measured, `*` allowed (at most 100)
+        description: Paths that aren't measured, `*` allowed
+        maxItems: 100
         items:
           type: string
+          maxLength: 500
       network:
         type: object
         description: The network cards that are measured. Both cards are one setting.

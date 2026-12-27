@@ -20,7 +20,8 @@ Administrators find the profiles under **Settings → Device profiles**.
 1. Click **Add profile** and give it a name.
 2. Choose the device groups it is for. You can add single devices too.
 3. Tick what the profile sets. What you don't tick is left to the next profile and to each device's `rport.conf`.
-4. Click **Create profile**. The profile's page shows how it stands on each of its devices.
+4. Click **Create profile**. Open it from the list to see how it stands on each of its
+   devices.
 
 A profile can set:
 
@@ -46,15 +47,16 @@ When you delete a profile, or a device leaves its group, the next in this order 
 ## Settings of one device
 
 The **Settings** tab of a device shows each setting, its value and where it comes from. Administrators change it for this
-device alone with **Change for this device**. There they also see the network cards that the device has.
+device alone with **Change for this device**. Under **Network cards → These cards** they
+see the cards that the device reported.
 
 The device can be in one of these states:
 
 - **Applied**: the device runs with the settings.
 - **Being sent**: the settings are on their way.
 - **Waiting for the device**: the device is offline and gets them when it connects.
-- **Problem**: the device can't use one of them, for example because it has no network card of that name. For this
-  setting its `rport.conf` applies; the others are used.
+- **Problem**: the device can't use one of them, for example because it has no network card of that name, or it
+  didn't take the settings. For one it can't use, its `rport.conf` applies; the others are used.
 - **Needs an update**: its client is older than 0.47.0.
 - **Refused by the device**: its `rport.conf` refuses settings from the server.
 

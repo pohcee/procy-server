@@ -2,7 +2,7 @@
 title: "Profili dei dispositivi"
 weight: 32
 slug: device-profiles
-source_hash: bd3cc284d1ef848a01b87a4df5995b61bec27f33641d289d6f47378902ffc9f1
+source_hash: 1e6755d36260fbec3154137abda4b8d997141074ff3d8d0a3e472878f437a7a1
 ---
 {{< toc >}}
 
@@ -22,7 +22,8 @@ Gli amministratori trovano i profili in **Impostazioni → Profili dei dispositi
 2. Scegli i gruppi di dispositivi per cui vale. Puoi aggiungere anche singoli dispositivi.
 3. Spunta ciò che il profilo imposta. Ciò che non spunti lo decidono il profilo successivo e il `rport.conf` di ogni
    dispositivo.
-4. Fai clic su **Crea profilo**. La pagina del profilo mostra a che punto è su ciascuno dei suoi dispositivi.
+4. Fai clic su **Crea profilo**. Aprilo dall’elenco per vedere a che punto è su ciascuno dei suoi
+   dispositivi.
 
 Un profilo può impostare:
 
@@ -49,16 +50,16 @@ Quando elimini un profilo, o un dispositivo lascia il suo gruppo, torna a contar
 ## Impostazioni di un solo dispositivo {#settings-of-one-device}
 
 La scheda **Impostazioni** di un dispositivo mostra ogni impostazione, il suo valore e da dove viene. Gli amministratori la
-cambiano solo per questo dispositivo con **Modifica per questo dispositivo**. Lì vedono anche le schede di rete del
-dispositivo.
+cambiano solo per questo dispositivo con **Modifica per questo dispositivo**. In **Schede di rete → Queste schede** vedono
+le schede segnalate dal dispositivo.
 
 Il dispositivo può trovarsi in uno di questi stati:
 
 - **Applicate**: il dispositivo usa le impostazioni.
 - **In invio**: le impostazioni sono in arrivo.
 - **In attesa del dispositivo**: il dispositivo è offline e le riceverà quando si connette.
-- **Problema**: il dispositivo non può usarne una, per esempio perché non ha una scheda di rete con quel nome. Per
-  quell’impostazione vale il suo `rport.conf`; le altre vengono usate.
+- **Problema**: il dispositivo non può usarne una, per esempio perché non ha una scheda di rete con quel
+  nome, o non ha accettato le impostazioni. Per quella che non può usare vale il suo `rport.conf`; le altre vengono usate.
 - **Da aggiornare**: il suo client è precedente alla versione 0.47.0.
 - **Rifiutate dal dispositivo**: il suo `rport.conf` rifiuta le impostazioni dal server.
 

@@ -63,9 +63,21 @@ properties:
             items:
               type: string
           lan:
-            $ref: NetworkCardChoice.yaml
+            type: object
+            properties:
+              name:
+                type: string
+              max_mbps:
+                type: integer
+                description: The speed in use, in Mbit/s
           wan:
-            $ref: NetworkCardChoice.yaml
+            type: object
+            properties:
+              name:
+                type: string
+              max_mbps:
+                type: integer
+                description: The speed in use, in Mbit/s
   network_cards:
     type: array
     description: The device's network cards, as it answered last
